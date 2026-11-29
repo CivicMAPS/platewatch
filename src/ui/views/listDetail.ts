@@ -256,7 +256,13 @@ export function listDetailView(params: Record<string, string>, app: App): View {
     ];
     return html`<dialog ${ref(permitDialog)} aria-labelledby="permit-details-title" data-testid="permit-details"
       class="fixed inset-x-0 top-auto bottom-0 m-0 max-h-[85dvh] w-full max-w-none overflow-auto rounded-t-xl border border-neutral-200 bg-surface text-neutral-900 shadow-xl backdrop:bg-black/40 sm:inset-0 sm:m-auto sm:w-[calc(100%_-_2rem)] sm:max-w-md sm:rounded-xl"
-      @close=${() => { unsubscribeSafety?.(); unsubscribeSafety = undefined; selectedPermit = null; app.update(); }}>
+      @close=${() => {
+        if (permitDialog.value?.open) return;
+        unsubscribeSafety?.();
+        unsubscribeSafety = undefined;
+        selectedPermit = null;
+        app.update();
+      }}>
       <header class="sticky top-0 flex items-center justify-between gap-2 border-b border-neutral-200 bg-surface px-4 py-2">
         <h2 id="permit-details-title" class="min-w-0 text-lg font-bold">Permit details</h2>
         <button type="button" class="btn-ghost shrink-0 px-2" aria-label="Close permit details" autofocus

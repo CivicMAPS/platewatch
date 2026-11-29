@@ -30,7 +30,14 @@ export function evidenceViewer(update: () => void) {
       if (!photo) return nothing;
       return html`<dialog ${ref(dialog)} aria-labelledby="evidence-viewer-title" data-testid="evidence-viewer"
         class="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden border-0 bg-black p-0 text-white backdrop:bg-black/70"
-        @close=${() => { unsubscribe?.(); unsubscribe = undefined; photo = undefined; update(); }}>
+        @close=${() => {
+          // A queued close event can arrive after the officer has reopened the dialog.
+          if (dialog.value?.open) return;
+          unsubscribe?.();
+          unsubscribe = undefined;
+          photo = undefined;
+          update();
+        }}>
         <div class="grid h-full grid-rows-[auto_minmax(0,1fr)] pb-[env(safe-area-inset-bottom)]">
           <header class="flex items-center justify-between gap-2 bg-primary pb-2 [padding-inline-end:max(env(safe-area-inset-right),0.75rem)] [padding-inline-start:max(env(safe-area-inset-left),0.75rem)] pt-[calc(env(safe-area-inset-top)+0.5rem)]">
             <h2 id="evidence-viewer-title" class="min-w-0 wrap-anywhere text-base font-bold">Evidence photo</h2>

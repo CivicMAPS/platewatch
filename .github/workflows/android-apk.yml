@@ -41,6 +41,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - run: node --check server/console/console.js
       - run: npm test
       - run: npm run build
       - name: End-to-end smoke test (headless Chrome, fake camera + GPS, production CSP)

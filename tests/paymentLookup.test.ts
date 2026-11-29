@@ -43,6 +43,8 @@ describe('automatic payment lookup (WF-S30 rev B)', () => {
     expect(sessionApplies({ source: 'meter', sourceRef: '', segmentId: 'com-20055', paidFrom: 0, paidTo: 1 }, place)).toBe(true);
     expect(sessionApplies({ source: 'other', sourceRef: '', paidFrom: 0, paidTo: 1 }, place)).toBe(true);
     expect(sessionApplies({ source: 'easypark', sourceRef: '9999', paidFrom: 0, paidTo: 1 }, place)).toBe(false);
+    // A number is matched within its provider: PayStay 7514 is not EasyPark 7514 (review finding).
+    expect(sessionApplies({ source: 'paystay', sourceRef: '7514', paidFrom: 0, paidTo: 1 }, place)).toBe(false);
     // Another payment number on the same segment pays for another restriction (review finding).
     expect(sessionApplies({ source: 'easypark', sourceRef: '9999', segmentId: 'com-20055', paidFrom: 0, paidTo: 1 }, place)).toBe(false);
     // A side on the payment is checked even without a segment (review finding).

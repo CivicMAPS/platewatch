@@ -66,4 +66,13 @@ describe('WF-S35 history queries', () => {
       expect(p.y).toBeLessThanOrEqual(180);
     }
   });
+
+  it('702 alerts follow the timing: a later "nothing found" does not outweigh an earlier session (review finding)', () => {
+    const paid = { status: 'paid' as const, source: 'easypark' as const, paidFrom: d21(8), paidTo: d21(12), checkedAt: 0, checkedBy: '4471', method: 'lookup' as const };
+    const first = scan('t1', 'PAY001', d21(8, 30), { observationId: 'o9', payment: paid });
+    const later = scan('t2', 'PAY001', d21(11), { observationId: 'o9', outcome: 'within_allowance', payment: nf });
+    expect(alertKinds(later, [first, later])).toEqual([]);
+    // Without the earlier session the same scan is a 702.
+    expect(alertKinds(later, [later])).toEqual(['payment_702']);
+  });
 });

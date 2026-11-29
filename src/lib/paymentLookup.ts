@@ -41,6 +41,22 @@ export function paymentRefs(p?: PaymentAreas): string[] {
   return [...new Set([...(p.easyPark ?? []), ...(p.payStay ?? []).map((z) => z.zone), ...(p.meters ?? []).map((m) => m.id), ...(p.parkingArea ? [p.parkingArea] : [])].map((x) => x.trim()).filter(Boolean))];
 }
 
+/**
+ * The numbers a payment from `source` can name here: EasyPark → EasyPark areas and the parking area
+ * (paid in EasyPark by parking area number); PayStay → PayStay zones; meter → meter IDs and the parking
+ * area. Ticket / other carry no provider namespace, so any of the space's numbers.
+ */
+export function refsForSource(source: PaymentSource, p?: PaymentAreas): string[] {
+  if (!p) return [];
+  const area = p.parkingArea ? [p.parkingArea] : [];
+  const pick =
+    source === 'easypark' ? [...(p.easyPark ?? []), ...area]
+    : source === 'paystay' ? (p.payStay ?? []).map((z) => z.zone)
+    : source === 'meter' ? [...(p.meters ?? []).map((m) => m.id), ...area]
+    : paymentRefs(p);
+  return [...new Set(pick.map((x) => x.trim()).filter(Boolean))];
+}
+
 /** The source to record when nothing was found: the kind of the first number checked. */
 export function primarySource(p?: PaymentAreas): { source: PaymentSource; sourceRef?: string } {
   if (p?.easyPark?.[0]) return { source: 'easypark', sourceRef: p.easyPark[0] };
@@ -58,7 +74,7 @@ const sideKey = (s?: string | null): string => {
 };
 
 /** True when the session pays for the place the vehicle was scanned. */
-export function sessionApplies(s: PaymentSession, place: LookupPlace, refs = paymentRefs(place.payment)): boolean {
+export function sessionApplies(s: PaymentSession, place: LookupPlace): boolean {
   const ref = s.sourceRef.trim();
   const seg = s.segmentId?.trim();
   if (seg && place.segmentId && seg !== place.segmentId) return false;
@@ -67,7 +83,7 @@ export function sessionApplies(s: PaymentSession, place: LookupPlace, refs = pay
   // A known side that differs is another side of the street, with or without a segment on the payment.
   if (a && b && a !== b) return false;
   // An explicit number decides: another number on the same segment pays for another restriction (paymentFor).
-  if (ref) return refs.includes(ref);
+  if (ref) return refsForSource(s.source, place.payment).includes(ref);
   // No number on the payment: only its segment can place it; with neither it is not placed at all
   // (a test session entered without a number), which the test provider treats as paying anywhere.
   return seg ? seg === place.segmentId : true;
@@ -89,8 +105,7 @@ const toElsewhere = (s: PaymentSession): PaymentElsewhere => ({
 export function classifySessions(sessions: readonly PaymentSession[], at: number, place: LookupPlace, answeredAt = at): PaymentLookup {
   const dayStart = new Date(at).setHours(0, 0, 0, 0);
   const relevant = sessions.filter((s) => s.paidFrom <= at && s.paidTo >= dayStart && s.paidTo > s.paidFrom);
-  const refs = paymentRefs(place.payment);
-  const here = relevant.filter((s) => sessionApplies(s, place, refs));
+  const here = relevant.filter((s) => sessionApplies(s, place));
   const elsewhere = relevant.filter((s) => !here.includes(s));
   const session = (s: PaymentSession) => ({ source: s.source, sourceRef: s.sourceRef, paidFrom: s.paidFrom, paidTo: s.paidTo });
   if (here.length) {

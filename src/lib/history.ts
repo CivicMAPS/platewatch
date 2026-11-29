@@ -11,6 +11,7 @@
  * State is the record as it now stands: dismissed (S32), issued (S31) or open.
  */
 import { PAID_TO_GRACE_MINUTES } from './offence';
+import { timingPaymentFromScans } from './paymentLookup';
 import { comparePlates, plateKey } from './plate';
 import { localDateString } from './time';
 import type { AllowEntry, AllowList, HotEntry, HotList, Observation, PlateList, ScanRecord, TimedList } from './types';
@@ -33,21 +34,29 @@ export interface DayRow {
 /** The officer's service day of a time on this device (local midnight boundary, as officer lists). */
 export const dayOf = (ms: number): string => localDateString(ms);
 
-/** True when this scan's own payment result supports a 702 (time first: only within the allowance). */
-export function is702(s: ScanRecord): boolean {
+/**
+ * True when the scan supported a 702, as on the scan screen: within the allowance (time first), with
+ * its own undisputed payment result, judged on the timing's payment at that scan — every scan of the
+ * timing up to and including this one (`timingPaymentFromScans`), so a later "nothing found" never
+ * outweighs a session an earlier scan found.
+ */
+export function is702(s: ScanRecord, all: readonly ScanRecord[] = [s], firstScanId?: string): boolean {
   if (s.outcome !== 'recorded' && s.outcome !== 'within_allowance') return false;
-  const p = s.paymentConflict ? undefined : s.payment;
+  if (!s.payment || s.paymentConflict) return false;
+  const timing = s.observationId ? all.filter((x) => x.observationId === s.observationId && x.meta.capturedAt <= s.meta.capturedAt) : [s];
+  const first = firstScanId ?? [...timing].sort((a, b) => a.meta.capturedAt - b.meta.capturedAt)[0]?.id ?? s.id;
+  const p = timingPaymentFromScans(timing.some((x) => x.id === s.id) ? timing : [...timing, s], first);
   if (!p) return false;
   if (p.status === 'not_found') return true;
   return p.paidTo !== undefined && s.meta.capturedAt >= p.paidTo + PAID_TO_GRACE_MINUTES * 60_000;
 }
 
 /** What made this scan an alert, if anything. */
-export function alertKinds(s: ScanRecord): AlertKind[] {
+export function alertKinds(s: ScanRecord, all: readonly ScanRecord[] = [s]): AlertKind[] {
   const out: AlertKind[] = [];
   if (s.outcome === 'hot_sighting') out.push('hot_list');
   if (s.outcome === 'overstay') out.push('overstay_701');
-  if (is702(s)) out.push('payment_702');
+  if (is702(s, all)) out.push('payment_702');
   if (s.lookalikes?.some((l) => l.choice === 'same' || l.choice === 'hot_confirmed' || l.choice === 'permit_plate')) out.push('lookalike');
   return out;
 }
@@ -64,7 +73,7 @@ const newestFirst = (a: ScanRecord, b: ScanRecord) => b.meta.capturedAt - a.meta
 export function alertsFor(scans: readonly ScanRecord[], day: string): AlertRow[] {
   return scans
     .filter((s) => dayOf(s.meta.capturedAt) === day)
-    .map((scan) => ({ scan, kinds: alertKinds(scan), state: alertState(scan) }))
+    .map((scan) => ({ scan, kinds: alertKinds(scan, scans), state: alertState(scan) }))
     .filter((r) => r.kinds.length > 0)
     .sort((a, b) => newestFirst(a.scan, b.scan));
 }
@@ -76,7 +85,7 @@ export function dayRows(scans: readonly ScanRecord[]): DayRow[] {
     const day = dayOf(s.meta.capturedAt);
     const row = by.get(day) ?? { day, scans: 0, alerts: 0 };
     row.scans += 1;
-    if (alertKinds(s).length) row.alerts += 1;
+    if (alertKinds(s, scans).length) row.alerts += 1;
     by.set(day, row);
   }
   return [...by.values()].sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
@@ -86,7 +95,7 @@ export function dayRows(scans: readonly ScanRecord[]): DayRow[] {
 export function todaySummary(scans: readonly ScanRecord[], now: number): { scans: number; alerts: number } {
   const day = dayOf(now);
   const today = scans.filter((s) => dayOf(s.meta.capturedAt) === day);
-  return { scans: today.length, alerts: today.filter((s) => alertKinds(s).length > 0).length };
+  return { scans: today.length, alerts: today.filter((s) => alertKinds(s, scans).length > 0).length };
 }
 
 /** 35d: the day's scans, newest first. */

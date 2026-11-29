@@ -335,7 +335,11 @@ export function timingLocation(list: TimedList): TimingLocation {
 
 /** Older captures can recover a part from the saved bounds without consulting the editable list. */
 export function capturedTimingLocation(scan: ScanRecord | undefined, saved = scan?.meta.timingLocation): TimingLocation | undefined {
-  if (saved && saved.extentId === undefined && scan?.meta.segment) return { ...saved, extentId: extentId(scan.meta.segment) };
+  if (saved && saved.extentId === undefined && scan?.meta.segment) {
+    const extent = extentId(scan.meta.segment);
+    // Old captures without bounds could still belong to an imported part.
+    if (extent !== null) return { ...saved, extentId: extent };
+  }
   return saved;
 }
 

@@ -1792,9 +1792,13 @@ export function scanView(params: Record<string, string>, app: App): View {
         vehicle: handoffVehicle, plateSecondEntry: { plate: plateSecond, at: Date.now() },
       });
       const res = await start(handoff);
-      const out = applyInfringementResult({ scan: r.saved, observation: obs, handoff, result: res });
+      // The payment lookup may have saved while the wizard was open: apply the result to the stored records.
+      const scanNow = (await getScan(r.saved.id)) ?? r.saved;
+      const obsNow = (await getObservation(obs.id)) ?? obs;
+      const out = applyInfringementResult({ scan: scanNow, observation: obsNow, handoff, result: res });
       await saveScan(out.scan, out.observation);
-      result = { ...r, saved: out.scan, ...(r.comparison ? { comparison: { ...r.comparison, observation: out.observation, current: out.scan } } : { observation: out.observation }) };
+      const base = result && result.hotScanIds === r.hotScanIds ? result : r;
+      result = { ...base, saved: out.scan, ...(base.comparison ? { comparison: { ...base.comparison, observation: out.observation, current: out.scan } } : { observation: out.observation }) };
     } catch (e) {
       app.toast(`Infringement not started: ${(e as Error).message}`, 'error');
     }
@@ -1933,8 +1937,13 @@ export function scanView(params: Record<string, string>, app: App): View {
     const next: ScanRecord = { ...cur, ...patch(cur) };
     const obs = await timingAfter(next);
     await saveScan(next, obs);
-    if (result?.saved?.id === scanId) {
-      result = withSaved(result, next, obs);
+    const shown = result ? offerTiming(result) : undefined;
+    if (result?.saved?.id === scanId) result = withSaved(result, next, obs);
+    else if (result && obs && shown?.id === obs.id) {
+      // Another scan of the timing on screen (an earlier scan's lookup finished last): refresh its timing.
+      result = result.comparison ? { ...result, comparison: { ...result.comparison, observation: obs } } : { ...result, observation: obs };
+    }
+    if (result && (result.saved?.id === scanId || (obs && shown?.id === obs.id))) {
       // A hand-off opened before this result no longer matches it: close it (the officer reopens).
       const now = currentOffer();
       if (handoffOffer && (!now || now.code !== handoffOffer.code || now.timeFrom !== handoffOffer.timeFrom)) handoffOffer = null;

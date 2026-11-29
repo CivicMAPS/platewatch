@@ -2,6 +2,7 @@ import { patrol, hasPatrol, frameUrlFor, type Sighting } from '../../lib/patrol'
 import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { isPaidBy, manualPaidWindow, paymentFor, paymentLines, topUpPaidTo } from '../../lib/payment';
+import { serialPayment } from '../../lib/paymentQueue';
 import { approve, classifySessions, paymentRefs, primarySource, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
@@ -1930,7 +1931,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   });
 
   /** Save a payment change on this scan and its timing; the result follows if it is still shown. */
-  const savePayment = async (scanId: string, key: string, patch: (s: ScanRecord) => Partial<ScanRecord>): Promise<boolean> => {
+  const savePayment = (scanId: string, key: string, patch: (s: ScanRecord) => Partial<ScanRecord>): Promise<boolean> => serialPayment(async () => {
     const cur = await getScan(scanId);
     // The plate was corrected meanwhile (record → Save and recheck): this result is for another plate.
     if (!cur || cur.key !== key) return false;
@@ -1949,7 +1950,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       if (handoffOffer && (!now || now.code !== handoffOffer.code || now.timeFrom !== handoffOffer.timeFrom)) handoffOffer = null;
     }
     return true;
-  };
+  });
 
   /**
    * 30a / 30b / 30c / 30d / 30e / 30i: look payment up automatically for this scan. Non-blocking:

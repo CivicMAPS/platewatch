@@ -6,6 +6,7 @@ import { html, nothing, type TemplateResult } from 'lit-html';
 import { evidenceFileName } from '../../lib/capture';
 import { deleteScan, getList, getObservation, getScan, getScansForObservation, putObservation, saveScan } from '../../lib/db';
 import { approve, timingPaymentFromScans } from '../../lib/paymentLookup';
+import { serialPayment } from '../../lib/paymentQueue';
 import { officerNumber } from '../../lib/host';
 import { readExifSummary } from '../../lib/exif';
 import { describeOcr, timingState } from '../../lib/recordSummary';
@@ -310,10 +311,16 @@ export function recordView(params: Record<string, string>, app: App): View {
   const approvePayment = async (method: 'lookup' | 'manual') => {
     if (!scan) return;
     try {
-      const next: ScanRecord = { ...scan, ...approve(scan, method, officerNumber(app.settings.officerNumber), Date.now()) };
-      const others = observation ? (await getScansForObservation(observation.id)).filter((x) => x.id !== next.id) : [];
-      const obs = observation ? { ...observation, payment: timingPaymentFromScans([...others, next], observation.firstScanId) } : undefined;
-      await saveScan(next, obs);
+      const cur = scan;
+      const { next, obs } = await serialPayment(async () => {
+        const stored = (await getScan(cur.id)) ?? cur;
+        const next: ScanRecord = { ...stored, ...approve(stored, method, officerNumber(app.settings.officerNumber), Date.now()) };
+        const o = stored.observationId ? await getObservation(stored.observationId) : undefined;
+        const others = o ? (await getScansForObservation(o.id)).filter((x) => x.id !== next.id) : [];
+        const obs = o ? { ...o, payment: timingPaymentFromScans([...others, next], o.firstScanId) } : undefined;
+        await saveScan(next, obs);
+        return { next, obs };
+      });
       scan = next;
       if (obs) observation = obs;
       timeline = timeline.map((t) => (t.id === next.id ? next : t));

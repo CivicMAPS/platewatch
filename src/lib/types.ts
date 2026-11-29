@@ -462,6 +462,37 @@ export interface PaymentCheck {
   checkedBy: string;
   /** Earlier paid-to values when updated at a later scan (top-up, OQ30-1). */
   history?: { paidTo: number; checkedAt: number; checkedBy: string }[];
+  /** How the result was obtained (WF-S30 rev B): the automatic provider lookup or the officer's own check. Absent = manual (older records). */
+  method?: 'lookup' | 'manual';
+  /** Only payments for another parking area, segment or side were found: the latest of them, as evidence (30i). */
+  lastValidPayment?: PaymentElsewhere;
+  /** The officer chose this result when a manual check and the lookup disagreed (30j). */
+  approved?: { method: 'lookup' | 'manual'; by: string; at: number };
+}
+
+/** A paid session the provider holds for another parking area, segment or side (WF-S30 30i). */
+export interface PaymentElsewhere {
+  source: PaymentSource;
+  sourceRef: string;
+  segmentId?: string;
+  side?: string;
+  paidFrom: number;
+  paidTo: number;
+}
+
+/**
+ * The automatic payment lookup made for one scan (WF-S30 rev B). Kept on the record whatever
+ * happens next. `unchecked` = no authoritative answer; the cause is recorded, never shown.
+ */
+export interface PaymentLookup {
+  state: 'paid' | 'expired' | 'not_found' | 'no_valid_here' | 'unchecked';
+  sessions?: PaymentSession[];
+  reason?: 'offline' | 'provider_unavailable' | 'not_configured';
+  /** When the provider answered, or the attempt ended. */
+  at: number;
+  /** The session for this parking area (paid / expired). */
+  session?: { source: PaymentSource; sourceRef: string; paidFrom: number; paidTo: number };
+  lastValidPayment?: PaymentElsewhere;
 }
 
 export interface PaymentSession {
@@ -470,23 +501,23 @@ export interface PaymentSession {
   paidFrom: number;
   paidTo: number;
   parkingAreaId?: string;
-  segmentId?: string;
-  side?: StreetSide;
+  segmentId?: string | null;
+  side?: string | null;
 }
-
-export type PaymentLookup =
-  | { status: 'offline'; checkedAt: number }
-  | { status: 'available'; checkedAt: number; sessions: PaymentSession[]; applicable?: PaymentSession };
 
 export interface ScanRecord {
   captureMethod?: 'typed';
   ocrPlate?: string;
   plateCorrections?: { from: string; to: string; at: number }[];
-  paymentLookup?: PaymentLookup;
-  paymentApproval?: { manual: PaymentCheck; selected: 'manual' | 'lookup'; approvedBy: string; approvedAt: number };
   revisions?: {at:number; plate:string; outcome:ScanOutcome}[];
-  /** Officer's payment check (first sighting in a paid space, WF-S30). */
+  /** Payment result that drives 701 / 702 for this scan: the lookup's, the officer's, or the one approved (WF-S30). */
   payment?: PaymentCheck;
+  /** Automatic payment lookup made at this scan (WF-S30 rev B). */
+  paymentLookup?: PaymentLookup;
+  /** The officer's manual check when it disagrees with the lookup and awaits approval, or the result not chosen (30j). */
+  paymentAlt?: PaymentCheck;
+  /** A manual check and the lookup disagree: no 702 and no infringement until one is approved (30j). */
+  paymentConflict?: boolean;
   /** Infringement issued (or started and cancelled) from this scan, stored back from EnforcementMAPS (WF-S31). */
   infringement?: InfringementRecord;
   /** Earlier infringements on this sighting, newest last (voided by a reissue, or cancelled reissues). */
@@ -599,6 +630,10 @@ export interface Observation {
   status: ObservationStatus;
   overstayFlaggedAt: number | null;
   closedAt: number | null;
+  /** Closed automatically because the plate was scanned in another location (WF-S27 27h, owner 29/11/2026). */
+  closedReason?: 'seen_elsewhere';
+  /** The scan in the other location that closed it. */
+  closedByScanId?: string;
   scanCount: number;
   /** Set when status is `dismissed`. */
   dismissReason?: DismissReason;

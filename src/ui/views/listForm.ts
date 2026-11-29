@@ -888,6 +888,9 @@ ${allowsPaidParking(l, policy) ? paymentFields(l) : nothing}
           ${listPermissions(l, policy).devOverride
             ? html`<div class="mb-4">${banner('pending', 'System list — editable in this development build', 'This list was imported. Once PlateWatch runs inside EnforcementMAPS, lists imported or created in CommandMAPS cannot be edited on the device.', 'dev-override')}</div>`
             : nothing}
+          ${!editingId && l.type === 'timed' && policy.mode === 'enforcementmaps'
+            ? html`<div class="mb-4">${banner('pending', 'Officer list for today', 'Timed lists made on the handset are for segments not linked to paid parking, and last until midnight tonight. Street, between streets and side identify the segment. Paid parking and system lists come from CommandMAPS.', 'officer-list-notice')}</div>`
+            : nothing}
           <section class="card grid gap-3">
             <div class="flex items-center gap-2">${typeChip(l.type)}<span class="text-sm text-neutral-600">${LIST_TYPE_META[l.type].description}</span></div>
             ${text({

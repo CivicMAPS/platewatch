@@ -341,6 +341,8 @@ const VIEWS = {
     const segment = h('input', { placeholder: 'Road segment ID' });
     const side = h('select', {}, ['', 'both', 'north', 'south', 'east', 'west', 'centre', 'odd', 'even'].map((value) => h('option', { value }, value || 'Select side')));
     const ref = h('input', { placeholder: '7514', autocomplete: 'off' });
+    const seg = h('input', { placeholder: '20055 (optional)', autocomplete: 'off' });
+    const side = h('select', {}, ['', 'north', 'south', 'east', 'west', 'odd', 'even'].map((v) => h('option', { value: v }, v || 'any')));
     const now = new Date();
     const local = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
     const from = h('input', { type: 'datetime-local', value: local(now), required: true });

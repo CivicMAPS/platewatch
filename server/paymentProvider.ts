@@ -15,12 +15,12 @@ export function testPaymentProvider(db: Db): PaymentProvider {
       }>(
         `select source, source_ref, paid_from, paid_to, parking_area_id, segment_id, side from paid_sessions
          where plate_key = $1 and paid_from <= $2 and paid_to >= $3
-         order by paid_to desc, paid_from desc, id desc`,
+         order by paid_to desc, paid_from desc, id desc limit 50`,
         [plate, new Date(at), new Date(at - 86_400_000)],
       );
       return rows.map((row) => ({
         source: row.source, sourceRef: row.source_ref, paidFrom: row.paid_from.getTime(), paidTo: row.paid_to.getTime(),
-        parkingAreaId: row.parking_area_id ?? undefined, segmentId: row.segment_id ?? undefined, side: row.side ?? undefined,
+        parkingAreaId: row.parking_area_id ?? undefined, segmentId: row.segment_id, side: row.side,
       }));
     },
   };

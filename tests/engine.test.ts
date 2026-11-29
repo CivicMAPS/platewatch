@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluate, findPermits, newObservation } from '../src/lib/engine';
+import { evaluate, findPermits, newObservation, seenElsewhere } from '../src/lib/engine';
 import type { AllowList, Observation } from '../src/lib/types';
 import { allow, at, hot, r2P, timed } from './fixtures';
 
@@ -14,6 +14,18 @@ function observe(plate: string, startedAt: number, patch: Partial<Observation> =
 const base = { list, hotLists: [], allowLists: [allow(['RES001'])], observations: [] as Observation[] };
 
 describe('timed list workflow', () => {
+  it('starts the timed allowance after a payment-only control, including for old observations', () => {
+    const withMeter = timed({ restrictions: [r2P({ allDay: false, startTime: '09:00', endTime: '17:00' })],
+      untimedControls: [{ control: 'metered', label: 'Metered', days: [1], allDay: false, startTime: '08:00', endTime: '18:00', description: '' }] });
+    const input = { ...base, list: withMeter, plate: 'ZXQ101', allowLists: [] };
+    const first = evaluate({ ...input, at: MON_0900 - 30 * 60_000 }).decision;
+    expect(first).toMatchObject({ kind: 'timed_new', instance: { end: MON_0900, restriction: { paymentOnly: true } } });
+    const old = observe(input.plate, MON_0900 - 30 * 60_000, { paymentOnly: true });
+    const next = evaluate({ ...input, at: MON_0900, observations: [old] });
+    expect(next.expireObservationIds).toContain(old.id);
+    expect(next.decision).toMatchObject({ kind: 'timed_new', instance: { restriction: { limitMinutes: 120 } } });
+  });
+
   it('a plate on a linked allow list raises the permit pop-up (valid, applies); the officer decides', () => {
     const r = evaluate({ ...base, at: MON_0900, plate: 'res 001' });
     expect(r.decision).toMatchObject({ kind: 'timed_permit', hits: [{ validity: 'valid', scope: 'applies', linked: true }], then: { kind: 'timed_new' } });
@@ -208,5 +220,16 @@ describe('statutory sign in the restriction description', () => {
     const l = timed({ restrictions: [r2P({ code: '2P', description: 'Except authorised vehicles' })] });
     const flag = { key: 'ABC123', plate: 'ABC123', kind: 'disability' as const, createdAt: 0, sourceScanId: 's', confirmedDay: '2026-11-13' };
     expect(evaluate({ ...base, list: l, flags: [flag], at: MON_0900, plate: 'ABC123' }).decision.kind).toBe('timed_new');
+  });
+});
+
+describe('WF-S27 27h: plate seen in another location', () => {
+  const at = new Date(2026, 10, 21, 9, 0).getTime();
+  const o = (id: string, listId: string, startedAt: number, extra: Partial<Observation> = {}): Observation =>
+    ({ id, listId, plate: '1UR6YF', key: '1UR6YF', firstScanId: `s-${id}`, lastScanId: `s-${id}`, startedAt, restrictionId: 'r', restrictionCode: '2P', limitMinutes: 120, graceMinutes: 0, allowanceEndsAt: startedAt + 7_200_000, windowEndsAt: startedAt + 36_000_000, status: 'active', overstayFlaggedAt: null, closedAt: null, scanCount: 1, ...extra }) as Observation;
+
+  it('closes the running timings of the plate on other lists only, started before this scan', () => {
+    const all = [o('a', 'little-bourke', at - 900_000), o('b', 'cardigan', at - 600_000), o('c', 'other', at + 60_000), o('d', 'other', at - 60_000, { status: 'expired' }), o('e', 'other', at - 60_000, { key: 'DTS512', plate: 'DTS512' })];
+    expect(seenElsewhere(all, '1UR6YF', 'cardigan', at).map((x) => x.id)).toEqual(['a']);
   });
 });

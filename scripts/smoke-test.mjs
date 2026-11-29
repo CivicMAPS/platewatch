@@ -166,6 +166,12 @@ async function main() {
     await page.type(selector, value);
   };
   const waitText = (text, timeout = 30000) => page.waitForSelector(`::-p-text(${text})`, { visible: true, timeout });
+  /** WF-S30 rev B: no payment provider in the standalone build → PAYMENT API OFFLINE; open the manual check (30g). */
+  const openManualCheck = async (timeout = 20000) => {
+    await page.waitForSelector('[data-testid=payment-lookup][data-state=unchecked]', { visible: true, timeout });
+    await page.click('[data-testid=pay-manual-open]');
+    await page.waitForSelector('[data-testid=payment-check-form]', { visible: true });
+  };
 
   console.log('PlateWatch smoke test');
   await page.goto(ORIGIN, { waitUntil: 'networkidle0' });
@@ -405,22 +411,25 @@ async function main() {
   await shot('confirm');
   await page.click('[data-testid=check]');
   await page.waitForSelector('[data-testid=result-recorded]', { timeout: 20000 });
-  // WF-S30 rev B: without a provider, the capture stays usable and the officer can check manually.
-  await page.waitForSelector('[data-testid=pay-manual]', { visible: true, timeout: 20000 });
-  await page.click('[data-testid=pay-manual]');
+  // WF-S30 rev B: payment is looked up automatically; with no provider the card reads PAYMENT API
+  // OFFLINE and Next scan stays enabled (OQ30-9). The manual check offers the restriction's own
+  // PayStay zone and its meter.
+  await page.waitForSelector('[data-testid=payment-lookup][data-state=unchecked]', { visible: true, timeout: 20000 });
+  await waitText('Manual payment check required');
+  if (await page.$eval('[data-testid=next-scan]', (b) => b.disabled)) throw new Error('Next scan disabled while the payment API is offline (must not block)');
+  await shot('payment-api-offline');
+  await page.click('[data-testid=pay-manual-open]');
   await page.waitForSelector('[data-testid=payment-check-form]', { visible: true });
   await waitText('PayStay 338851200001');
   await waitText('Meter GLP1');
-  if (await page.$eval('[data-testid=next-scan]', (b) => b.disabled)) throw new Error('Offline payment blocked the next scan');
-  await waitText('PAYMENT API OFFLINE · MANUAL PAYMENT CHECK REQUIRED');
   await shot('payment-check');
   await page.click('[data-testid=pay-found]');
   await click('PayStay 338851200001');
   await page.$eval('[data-testid=pay-to]', (el) => { el.value = '23:59'; el.dispatchEvent(new Event('input')); });
-  await page.click('[data-testid=pay-save]');
+  await page.$eval('[data-testid=pay-save]', (b) => b.click());
   await page.waitForSelector('[data-testid=payment-saved]', { visible: true });
   await waitText('Paid');
-  log('first sighting → recorded; payment check (paid session, PayStay zone of the restriction, paid to) saved before Next scan');
+  log('first sighting → recorded; payment API offline shown (Next scan enabled); manual check (paid session, PayStay zone, paid to) saved');
   const gpsRecordUrl = await page.$eval('a[href^="#/record/"]', (a) => a.href);
   await shot('recorded');
 
@@ -538,12 +547,10 @@ async function main() {
   await page.click('[data-testid=flag-dismiss]');
   await page.waitForSelector('[data-testid=result-recorded]', { timeout: 20000 });
   // Timed as signed in a paid space: payment check; no payment found → 702 at the first scan (WF-S30 30c).
-  await page.waitForSelector('[data-testid=pay-manual]', { visible: true, timeout: 20000 });
-  await page.click('[data-testid=pay-manual]');
-  await page.waitForSelector('[data-testid=payment-check-form]', { visible: true });
+  await openManualCheck();
   await page.click('[data-testid=pay-not-found]');
   await click('PayStay 338851200001');
-  await page.click('[data-testid=pay-save]');
+  await page.$eval('[data-testid=pay-save]', (b) => b.click());
   await page.waitForSelector('[data-testid=offence-offer][data-code="702"]', { visible: true });
   await shot('702-no-payment');
   const tags = await page.evaluate(() => new Promise((res) => { indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('flags').objectStore('flags').count().onsuccess = (c) => res(c.target.result); }; }));
@@ -564,12 +571,10 @@ async function main() {
   await page.waitForSelector('[data-testid=hot-lookalike]', { visible: true, timeout: 20000 });
   await shot('hot-lookalike');
   await page.click('[data-testid=hot-lookalike-not]');
-  await page.waitForSelector('[data-testid=pay-manual]', { visible: true, timeout: 20000 });
-  await page.click('[data-testid=pay-manual]');
-  await page.waitForSelector('[data-testid=payment-check-form]', { visible: true, timeout: 20000 });
+  await openManualCheck();
   await page.click('[data-testid=pay-not-found]');
   await click('PayStay 338851200001');
-  await page.click('[data-testid=pay-save]');
+  await page.$eval('[data-testid=pay-save]', (b) => b.click());
   await page.waitForSelector('[data-testid=offence-offer]', { visible: true });
   // End the 8AD999 test timing: it is itself a look-alike of BAD999 and would (rightly) route the
   // next BAD999 scan to "Possible earlier sighting".
@@ -654,7 +659,7 @@ async function main() {
     await page.waitForSelector('[data-testid=result-exempt]', { timeout: 20000 });
     const permitText = await page.$eval('[data-testid=result-exempt]', (el) => el.textContent);
     const permitClass = await page.$eval('[data-testid=result-exempt]', (el) => el.className);
-    if (!/Permit valid/.test(permitText) || !/Sighting recorded/.test(permitText)) throw new Error(`permit result for ${plate} was "${permitText}"`);
+    if (!/Permit valid/.test(permitText) || !/List/.test(permitText)) throw new Error(`permit result for ${plate} was "${permitText}"`);
     if (!/border-active\b/.test(permitClass)) throw new Error('permit result is not green (CivicMAPS --status-active)');
     await waitText('Saved · SHA-256');
   }
@@ -693,12 +698,10 @@ async function main() {
   await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
   await type('[data-testid=plate-input]', 'NOPAY1');
   await page.click('[data-testid=check]');
-  await page.waitForSelector('[data-testid=pay-manual]', { visible: true, timeout: 20000 });
-  await page.click('[data-testid=pay-manual]');
-  await page.waitForSelector('[data-testid=payment-check-form]', { visible: true, timeout: 20000 });
+  await openManualCheck();
   await page.click('[data-testid=pay-not-found]');
   await click('PayStay 338851200001');
-  await page.click('[data-testid=pay-save]');
+  await page.$eval('[data-testid=pay-save]', (b) => b.click());
   await page.waitForSelector('[data-testid=issue-infringement]', { visible: true });
   await page.click('[data-testid=issue-infringement]');
   await page.waitForSelector('[data-testid=handoff-sheet]', { visible: true });
@@ -883,14 +886,14 @@ async function main() {
 
   await page.evaluate(() => { window.EnforcementMAPS = { officerNumber: '9001', patrolArea: { type: 'patrol_zone', value: '83' } }; });
   await page.goto(`${ORIGIN}/#/history`);
-  await waitText('Search plate');
+  await page.waitForSelector('[data-testid=plate-search]', { visible: true });
   await page.goto(`${ORIGIN}/#/`);
   await page.waitForSelector('[aria-label="Scan Synthetic layout check 3"]', { visible: true });
   if (await page.$('[aria-label="Scan Synthetic layout check 2"], [aria-label="Scan Zone 12 residents"]')) throw new Error('Officer area default contains unrelated lists');
   await click('Unassigned');
   await page.waitForSelector('[aria-label="Scan Zone 12 residents"]', { visible: true });
   await page.goto(`${ORIGIN}/#/history`);
-  await waitText('Search plate');
+  await page.waitForSelector('[data-testid=plate-search]', { visible: true });
   await page.goto(`${ORIGIN}/#/`);
   await page.waitForSelector('[aria-label="Scan Synthetic layout check 3"]', { visible: true });
   await page.reload();
@@ -901,6 +904,53 @@ async function main() {
   await page.goto(`${ORIGIN}/#/text`);
   await waitText('Convert image text into editable text');
   log('text reader available');
+
+  // WF-S35: today summary on Home, alerts today, scan history by day, plate search with look-alikes.
+  // The earlier confirmation corrected A8C123 to ABC123. Add a separate synthetic sighting to test search alternatives.
+  await page.evaluate(async (id) => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open('platewatch');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('scans', 'readwrite');
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+      const store = tx.objectStore('scans');
+      const req = store.get(id);
+      req.onsuccess = () => store.put({ ...req.result, id: 'synthetic-search-lookalike', plate: 'A8C123', key: 'A8C123', observationId: null, image: new Blob(), thumb: new Blob() });
+    });
+    db.close();
+  }, new URL(gpsRecordUrl).hash.split('/').at(-1));
+  await page.goto(`${ORIGIN}/#/`);
+  await page.waitForSelector('[data-testid=today-summary]', { visible: true, timeout: 20000 });
+  await page.goto(`${ORIGIN}/#/history`);
+  await page.waitForSelector('[data-testid=history-day]', { visible: true, timeout: 20000 });
+  await shot('history');
+  const dayHref = await page.$eval('[data-testid=history-day]', (a) => a.getAttribute('href'));
+  await page.goto(`${ORIGIN}/${dayHref}`);
+  await page.waitForSelector('[data-testid=history-scan]', { visible: true, timeout: 20000 });
+  await page.waitForSelector('[data-testid=day-location-map] [data-testid=day-pin]', { visible: true });
+  await shot('history-day');
+  await page.goto(`${ORIGIN}/#/history`);
+  await page.waitForSelector('[data-testid=plate-search]', { visible: true });
+  await type('[data-testid=plate-search]', 'abc123');
+  await page.click('[data-testid=plate-search-form] button[type=submit]');
+  await page.waitForSelector('[data-testid=plate-scans-count]', { visible: true, timeout: 20000 });
+  const nScans = Number(await page.$eval('[data-testid=plate-scans-count]', (e) => e.dataset.count));
+  if (nScans < 2) throw new Error(`plate search found ${nScans} scans of ABC123`);
+  await page.waitForSelector('[data-testid=plate-lookalikes]', { visible: true });
+  await waitText('A8C123');
+  await shot('plate-search');
+  await page.click('[data-testid=plate-scans-count]');
+  await page.waitForSelector('[data-testid=plate-scans] [data-testid=history-scan]', { visible: true, timeout: 20000 });
+  await page.goto(`${ORIGIN}/#/plate/ABC123/lists`);
+  await page.waitForSelector('[data-testid=plate-lists], ::-p-text(Not on any list)', { visible: true, timeout: 20000 });
+  await page.goto(`${ORIGIN}/#/alerts`);
+  await page.waitForSelector('[data-testid=alerts-list], ::-p-text(No alerts today)', { visible: true, timeout: 20000 });
+  await shot('alerts-today');
+  log(`history: today summary, days with counts, day view with positions, plate search (${nScans} scans of ABC123, look-alike A8C123 offered apart), scans / lists for a plate, alerts today`);
 
   // Field diagnostics recorded the camera, captures and confirmed records, and can be exported.
   await page.goto(`${ORIGIN}/#/settings`);
@@ -926,7 +976,7 @@ async function main() {
 
   // S35 uses the same retained patrol records on handset and tablet, including when offline.
   await page.goto(`${ORIGIN}/#/history`);
-  await waitText('Search plate');
+  await page.waitForSelector('[data-testid=plate-search]', { visible: true });
   await page.type('input[type=search]', 'ABC123');
   await page.keyboard.press('Enter');
   await waitText('Search results · ABC123');
@@ -968,8 +1018,8 @@ async function main() {
   await page.goto(`${ORIGIN}/#/alerts`);
   await waitText('Alerts today');
   await page.goto(`${ORIGIN}/#/`);
-  await waitText('Today on this device');
-  const dayUrl = await page.$eval('a[href^="#/history/day/"]', (a) => a.href);
+  await page.waitForSelector('[data-testid=today-summary]', { visible: true });
+  const dayUrl = await page.$eval('[data-testid=today-scans]', (a) => a.href);
   // Exercise a dispersed patrol, in addition to the scans made at the fake camera's fix.
   await page.evaluate(async (id) => {
     const db = await new Promise((resolve, reject) => {
@@ -1014,7 +1064,7 @@ async function main() {
   if (!(await checkDayMap())) throw new Error('Day map did not fit the GPS pins over street tiles');
   await page.click(`${dayMap} ${dayPin}`);
   await page.waitForSelector(`${dayMap} ${dayPin}[aria-pressed=true]`);
-  if (!(await page.$eval('#history-GPSMAP2', (row) => row.classList.contains('bg-pending-bg')))) throw new Error('Selecting a day map pin did not highlight the matching scan');
+  if (!(await page.$eval('#scan-GPSMAP2 a', (row) => row.classList.contains('ring-primary')))) throw new Error('Selecting a day map pin did not highlight the matching scan');
   await shot('history-handset');
   await page.setViewport({ width: 900, height: 1100, isMobile: false });
   await page.waitForFunction(() => document.querySelector('[data-testid=day-location-map] [role=group]')?.clientHeight > 250);

@@ -70,6 +70,18 @@ describe('infringement hand-off payload (WF-S31, requirements §10)', () => {
     expect(h.notesTemplate).toBe('No paid session found at 08:20:05 (EasyPark 7514 checked).');
   });
 
+  it('702 paid to passed with a later "nothing found": the hand-off carries the session that set the offence time (review finding)', () => {
+    const o: Observation = { ...obs, limitMinutes: 240, allowanceEndsAt: t(12, 20, 5), payment: { status: 'paid', paidTo: t(10, 45) } };
+    const s3 = scan('s3', t(11, 2), { outcome: 'within_allowance', payment: { status: 'not_found', method: 'lookup', source: 'easypark', sourceRef: '7514', checkedAt: t(11, 2), checkedBy: '4471' } });
+    const offer702 = offenceFor(o, s3.meta.capturedAt)!;
+    expect(offer702).toMatchObject({ code: '702', basis: 'paid_to_passed' });
+    const h = buildHandoff({ handoffId: '6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d29', list, observation: o, scan: s3, firstScan: first, offer: offer702, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: s3.plate, at: t(11, 3) } });
+    expect(errors(h)).toEqual([]);
+    expect(h.payment).toMatchObject({ status: 'paid', sourceRef: '7514' });
+    expect((h.payment as { paidTo: string }).paidTo).toMatch(/T10:45:00/);
+    expect(h.offence).toMatchObject({ internalVariant: 'expired_session' });
+  });
+
   it('702 paid session expired: internal expired_session (702e) derived with its basis; 701 carries no variant', () => {
     const o: Observation = { ...obs, limitMinutes: 240, allowanceEndsAt: t(12, 20, 5), payment: { status: 'paid', paidTo: t(10, 45) } };
     const s3 = scan('s3', t(11, 2), { outcome: 'within_allowance' });

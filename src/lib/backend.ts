@@ -18,7 +18,7 @@ import { applyInfringementResult, type InfringementHandoff, type InfringementRes
 import { buildIssuedRecord, type WizardValues } from './issuance';
 import { allocateNumber, closeNumber, deviceKey, getBundle, holdWizard, ifAbandoned, raisePoolFloors, setSigningScope, evidenceJob, parseEvidenceJob, type StoredBundle } from './signer';
 import { toLocalIso } from './time';
-import type { HotHitPayload, InfringementRecord, PatrolAreaAssignment, ScanRecord, Settings, VoidReason } from './types';
+import type { HotHitPayload, InfringementRecord, PatrolAreaAssignment, PaymentSession, ScanRecord, Settings, VoidReason } from './types';
 
 export interface BackendState {
   configured: boolean;
@@ -592,9 +592,15 @@ export async function requestVoid(scan: ScanRecord, reason: VoidReason, note: st
   return next;
 }
 
-export async function paymentLookup(plate: string, at: number): Promise<import('./types').PaymentSession[]> {
-  const q = new URLSearchParams({ plate, at: String(at) });
-  return (await request<{ sessions: import('./types').PaymentSession[] }>('GET', `/api/payments/lookup?${q}`, { timeoutMs: 2500 })).sessions;
+/**
+ * Every payment the provider holds for the plate in the 24 hours before `at` (WF-S30 rev B,
+ * OQ30-11), each with its parking area and, where known, its road segment and side. A server that
+ * still answers with one covering `session` is read as a list of one.
+ */
+export async function paymentSessions(plate: string, at: number): Promise<PaymentSession[]> {
+  const q = new URLSearchParams({ plate, at: String(at), window: '24h' });
+  const out = await request<{ sessions?: PaymentSession[]; session?: PaymentSession | null }>('GET', `/api/payments/lookup?${q}`, { timeoutMs: 6000 });
+  return out.sessions ?? (out.session ? [out.session] : []);
 }
 
 /** Install the development host when a backend is configured and EnforcementMAPS is absent. */

@@ -161,7 +161,7 @@ describe('automatic payment evidence', () => {
   });
 
   it('keeps the history, selects the last session for this location and exposes provider failure as offline', async () => {
-    const { lookupCapturedPayment, paymentDisagrees } = await import('../src/lib/payment');
+    const { lookupCapturedPayment } = await import('../src/lib/paymentLookup');
     const capturedAt = 100_000_000;
     const meta = {
       capturedAt, capturedAtLocal: '', timeZone: 'UTC', location: null, locationAgeMs: null, userAgent: 'test',
@@ -176,12 +176,11 @@ describe('automatic payment evidence', () => {
       expect([plate, at]).toEqual(['ZXQ101', capturedAt]);
       return [otherArea, otherSide, otherSegment, expired];
     });
-    expect(response?.lookup).toMatchObject({ status: 'available', applicable: expired, sessions: [otherArea, otherSide, otherSegment, expired] });
+    expect(response?.lookup).toMatchObject({ state: 'expired', session: { paidTo: expired.paidTo }, sessions: [otherArea, otherSide, otherSegment, expired] });
     expect(response?.check).toMatchObject({ status: 'paid', paidTo: expired.paidTo });
-    expect(paymentDisagrees(response!.check!, { ...response!.check!, status: 'not_found' })).toBe(true);
     expect((await lookupCapturedPayment(meta, 'ZXQ101', async () => [otherArea]))?.check?.status).toBe('not_found');
     const offline = await lookupCapturedPayment(meta, 'ZXQ101', async () => { throw new Error('unavailable'); });
-    expect(offline?.lookup.status).toBe('offline');
+    expect(offline?.lookup.state).toBe('unchecked');
     expect(offline?.check).toBeUndefined();
   });
 });

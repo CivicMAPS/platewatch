@@ -1,17 +1,17 @@
 import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
-import { countDismissed, getAllObservations, getAllScans, getLists } from '../../lib/db';
+import { countDismissed, getAllObservations, getLists } from '../../lib/db';
 import { groupByZone, patrolZones, searchTimedLists, zoneKey, zoneLabel, zoneNames, type FieldMatch } from '../../lib/listIndex';
 import { describeRestriction, nextRestrictionStart, restrictionInForce } from '../../lib/restriction';
-import { formatUntil, localDateString } from '../../lib/time';
-import type { ListType, Observation, ScanRecord, PlateList, StreetSide, TimedList } from '../../lib/types';
+import { formatUntil } from '../../lib/time';
+import type { ListType, Observation, PlateList, StreetSide, TimedList } from '../../lib/types';
+import { getScansForObservation, getScansSince } from '../../lib/db';
+import { todaySummary } from '../../lib/history';
 import type { App, View } from '../app';
 import { canImportOnDevice, creatableListTypes, isActiveList, policyContext } from '../../lib/listPolicy';
 import { onBackendChange } from '../../lib/backend';
 import { host } from '../../lib/host';
 import { emptyState, header, icon, LIST_TYPE_META, page, statusPill, typeChip } from '../components';
-
-import { scanAlerts } from './history';
 
 export function segmentLabel(l: Pick<TimedList, 'segment'>): string {
   return `${l.segment.street} — between ${l.segment.fromStreet} & ${l.segment.toStreet}`;
@@ -40,9 +40,8 @@ export function homeView(_p: Record<string, string>, app: App): View {
   const rpaCounts = new Map<string, number>();
   const unassigned = new Set<string>();
   let active: Observation[] = [];
-  let timings = new Map<string, Observation>();
-  let scans: ScanRecord[] = [];
   let dismissedCount = 0;
+  let today = { scans: 0, alerts: 0 };
   let loaded = false;
   let query = '';
   let previewId: string | undefined;
@@ -64,9 +63,13 @@ export function homeView(_p: Record<string, string>, app: App): View {
     }
     const observations = await getAllObservations();
     active = observations.filter((o) => o.status === 'active');
-    timings = new Map(observations.map((o) => [o.id, o]));
-    scans = await getAllScans();
     dismissedCount = await countDismissed();
+    // Today's scans plus the earlier scans of their timings (a timing can start before midnight), so a
+    // 702 is judged on the timing's payment as on Alerts today; only today's scans are counted.
+    const todays = await getScansSince(new Date().setHours(0, 0, 0, 0));
+    const obsIds = [...new Set(todays.map((s) => s.observationId).filter((x): x is string => !!x))];
+    const earlier = (await Promise.all(obsIds.map((id) => getScansForObservation(id)))).flat().filter((s) => !todays.some((t) => t.id === s.id));
+    today = todaySummary([...todays, ...earlier], Date.now());
     loaded = true;
     app.update();
   };
@@ -191,6 +194,18 @@ export function homeView(_p: Record<string, string>, app: App): View {
     </section>`;
   };
 
+  /** WF-S35 35a: today's counts on this device, with scan history (35c). */
+  const todayCard = (): TemplateResult => html`<section class="card mb-3" data-testid="today-summary" data-scans=${today.scans} data-alerts=${today.alerts}>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="font-semibold text-neutral-900">Today</h2>
+      <a class="link text-sm" href="#/history" data-testid="history-link">${icon('clock', 'h-4 w-4 inline')} Scan history</a>
+    </div>
+    <div class="mt-2 grid grid-cols-2 gap-2">
+      <a href="#/history/today" class="rounded-md border border-neutral-200 p-3" data-testid="today-scans"><span class="block font-plate text-2xl font-bold">${today.scans}</span><span class="text-sm text-neutral-700">scan${today.scans === 1 ? '' : 's'} · view →</span></a>
+      <a href="#/alerts" class="rounded-md border p-3 ${today.alerts ? 'border-2 border-alert' : 'border-neutral-200'}" data-testid="today-alerts"><span class="block font-plate text-2xl font-bold">${today.alerts}</span><span class="text-sm text-neutral-700">alert${today.alerts === 1 ? '' : 's'} · view →</span></a>
+    </div>
+  </section>`;
+
   return {
     async mount() {
       let lastAssignment = assignmentKey();
@@ -209,9 +224,6 @@ export function homeView(_p: Record<string, string>, app: App): View {
     },
     render() {
       const now = Date.now();
-      const today = localDateString(now);
-      const todayScans = scans.filter((s) => localDateString(s.meta.capturedAt) === today);
-      const todayAlerts = todayScans.filter((s) => scanAlerts(s, timings.get(s.observationId ?? '')).length > 0);
       const timed = lists.filter((list): list is TimedList => list.type === 'timed');
       const zones = patrolZones(timed);
       const rpas = [...rpaCounts.keys()].sort((a, b) => a.localeCompare(b, 'en-AU', { numeric: true }));
@@ -244,13 +256,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
           `,
         })}
         ${page(html`
-          ${loaded ? html`<section class="card mb-4" aria-labelledby="today-summary">
-            <div class="mb-2 flex items-center justify-between gap-2"><h2 id="today-summary" class="font-semibold">Today on this device</h2><a href="#/history" class="link flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap text-sm">Scan history <span aria-hidden="true">→</span></a></div>
-            <div class="grid grid-cols-2 gap-2">
-              <a class="btn-secondary justify-between" href=${`#/history/day/${today}`}>Scans <span class="font-plate">${todayScans.length}</span></a>
-              <a class="btn-secondary justify-between" href="#/alerts">Alerts <span class="font-plate">${todayAlerts.length}</span></a>
-            </div>
-          </section>` : nothing}
+          ${loaded ? todayCard() : nothing}
           ${!loaded
             ? html`<p class="text-neutral-600">Loading…</p>`
             : lists.length === 0
@@ -261,7 +267,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
                     ${canImport ? html`<button type="button" class="btn-primary" data-testid="empty-import" @click=${() => app.navigate('/import')}>${icon('upload')} Import lists from a file</button>` : nothing}
                     ${canCreate ? html`<button type="button" class=${canImport ? 'btn-secondary' : 'btn-primary'} @click=${() => app.navigate('/new')}>${icon('plus')} Create list</button>` : nothing}</div>`,
                 )
-              : html`<div class="sticky top-[calc(env(safe-area-inset-top)+4rem)] z-20 -mx-4 mb-3 border-b border-neutral-200 bg-surface-raised px-4 py-2">
+              : html`${todayCard()}<div class="sticky top-[calc(env(safe-area-inset-top)+4rem)] z-20 -mx-4 mb-3 border-b border-neutral-200 bg-surface-raised px-4 py-2">
                     <label class="relative block">
                       <span class="sr-only">Search lists</span>
                       <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-neutral-500">${icon('search')}</span>

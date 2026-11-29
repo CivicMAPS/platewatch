@@ -287,6 +287,27 @@ describe('backend outbox (DB v7)', () => {
 });
 
 describe('timing location and correction history', () => {
+  it('reassigns a shared timing and retains its first evidence when the owning list is deleted', async () => {
+    const { timingLocation } = await import('../src/lib/engine');
+    const owner = timed({ id: 'owner', roadSegmentId: 'synthetic', payment: { parkingArea: '1', easyPark: [], payStay: [] } });
+    const other = { ...owner, id: 'other' };
+    await putLists([owner, other]);
+    const atCapture = at(2026, 11, 23, 9);
+    const first = scan('first', owner.id, atCapture, 'shared');
+    first.meta.timingLocation = timingLocation(owner);
+    const timing = newObservation({ id: 'shared', list: owner, plate: first.plate, scanId: first.id, at: atCapture,
+      instance: { restriction: r2P(), start: atCapture, end: atCapture + 3 * 3600_000 } });
+    await saveScan(first, timing);
+    const second = scan('second', other.id, atCapture + 60_000, timing.id);
+    await saveScan(second, { ...timing, scanCount: 2, lastScanId: second.id });
+    await deleteList(owner.id);
+    expect(await getObservations(other.id)).toMatchObject([{ id: timing.id, firstScanId: first.id, scanCount: 2 }]);
+    expect(await getScan(first.id)).toMatchObject({ observationId: timing.id, listId: owner.id });
+    expect(await getScan(second.id)).toMatchObject({ observationId: timing.id });
+    await deleteList(other.id);
+    expect(await getScan(first.id)).toBeUndefined();
+  });
+
   it('moves a corrected cross-list scan between timings for its captured location', async () => {
     const { correctRecord } = await import('../src/lib/corrections');
     const { timingLocation } = await import('../src/lib/engine');

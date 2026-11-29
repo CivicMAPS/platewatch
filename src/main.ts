@@ -1,4 +1,3 @@
-import { historyView } from './ui/views/history';
 import './styles.css';
 import { Capacitor } from '@capacitor/core';
 import { registerSW } from 'virtual:pwa-register';
@@ -20,6 +19,7 @@ import { settingsView } from './ui/views/settings';
 import { textReaderView } from './ui/views/textReader';
 import { tagsView } from './ui/views/tags';
 import { hotLogView } from './ui/views/hotLog';
+import { alertsView, dayView, historyView, plateView } from './ui/views/history';
 
 const root = document.getElementById('app');
 if (!root) throw new Error('#app root missing');
@@ -36,15 +36,15 @@ const app = new App(root)
   .route('/dismissed', dismissedView)
   .route('/tags', tagsView)
   .route('/hotlog/:entryId', hotLogView)
+  .route('/alerts', alertsView)
+  .route('/history', historyView)
+  .route('/history/:day', dayView)
+  .route('/history/day/:day', dayView)
+  .route('/plate/:plate', (p, app) => plateView(p, app, 'summary'))
+  .route('/plate/:plate/scans', (p, app) => plateView(p, app, 'scans'))
+  .route('/plate/:plate/lists', (p, app) => plateView(p, app, 'lists'))
   .route('/import', importView)
-  .route('/settings', settingsView)
-  .route('/history', historyView('days'))
-  .route('/alerts', historyView('alerts'))
-  .route('/history/day/:day', historyView('day'))
-  .route('/history/plate/:plate', historyView('plate'))
-  .route('/history/plate/:plate/scans', historyView('scans'))
-  .route('/history/plate/:plate/lists', historyView('lists'))
-  .route('/history/plate/:plate/issues', historyView('issues'));
+  .route('/settings', settingsView);
 
 // PlateWatch backend (docs/BACKEND.md): development host + sync, only when configured in Settings.
 installBackend(() => app.settings);

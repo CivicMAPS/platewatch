@@ -128,7 +128,10 @@ export function restrictionInForce(list: Pick<TimedList, 'restrictions' | 'untim
     if (control.control !== 'metered' && control.control !== 'ticket') continue;
     const restriction = { ...control, id: `paid-only-${index}`, code: control.label, paymentOnly: true, limitMinutes: 1440, graceMinutes: 0 };
     const instance = instanceFor(restriction, at);
-    if (instance) return instance;
+    if (instance) {
+      const nextTimed = nextRestrictionStart(list, at);
+      return nextTimed ? { ...instance, end: Math.min(instance.end, nextTimed.start) } : instance;
+    }
   }
   return null;
 }

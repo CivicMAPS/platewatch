@@ -292,6 +292,12 @@ export function createApp(db: Db, cfg: Config) {
     };
   });
 
+  /**
+   * Test payment provider (WF-S30 rev B, OQ30-11): every payment for the plate in the 24 hours before
+   * `at`, each with its parking area and the road segment and side it is linked to. The handset
+   * decides which applies where the vehicle was scanned. `session` (the one covering `at`, else the
+   * latest) is kept for handsets from before rev B.
+   */
   r.on('GET', '/api/payments/lookup', async (c) => {
     await deviceAuth(c);
     if (!cfg.payments) throw new HttpError(503, 'payment_offline', 'PAYMENT API OFFLINE');
@@ -300,7 +306,7 @@ export function createApp(db: Db, cfg: Config) {
     if (Math.abs(at) > 8.64e15) throw new HttpError(422, 'invalid', 'Invalid scan time.');
     const sessions = await cfg.payments.history(plate, at);
     const ref = c.url.searchParams.get('ref');
-    return { sessions, session: sessions.find((session) => !ref || session.sourceRef === ref) ?? null };
+    return { sessions, session: sessions.find((session) => !ref || session.sourceRef === ref || session.sourceRef === '') ?? null };
   });
 
   /* ─────────────────────────── Console API (CommandMAPS stand-in) ─────────────────────────── */

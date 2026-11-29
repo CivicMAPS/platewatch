@@ -1,5 +1,6 @@
 import { db, queue, queued, uid } from './db';
 import { evaluate, newObservation, resighting, timingMatches } from './engine';
+import { timingPaymentFromScans } from './paymentLookup';
 import { normalisePlate, isValidPlate, plateKey } from './plate';
 import type { Observation, PaymentCheck, PaymentLookup, ScanRecord } from './types';
 
@@ -16,7 +17,8 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
   if (s.plate === plate) return;
   if (s.infringement && s.infringement.status !== 'cancelled') throw new Error('Issued evidence is locked.');
   const lists = await tx.objectStore('lists').getAll();
-  const currentList = lists.find(l => l.id === s.listId);
+  const previous = s.observationId ? await obs.get(s.observationId) : undefined;
+  const currentList = lists.find(l => l.id === s.listId) ?? lists.find(l => l.id === previous?.listId);
   const location = s.meta.timingLocation;
   const list = currentList?.type === 'timed' && (s.meta.restriction !== undefined || location)
     ? { ...currentList,
@@ -27,7 +29,6 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
     : currentList;
   if (!list) throw new Error('List unavailable.');
   const at = s.meta.capturedAt;
-  const previous = s.observationId ? await obs.get(s.observationId) : undefined;
   const eligible = list.type === 'timed' ? (await obs.getAll()).filter(o =>
     o.key === plateKey(plate) && timingMatches(o, list) && o.windowEndsAt > at && (!o.closedAt || o.closedAt > at)) : [];
   const result = evaluate({at, plate, list, hotLists: lists.filter(l => l.type === 'hot'),
@@ -47,7 +48,7 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
   const revisions = [...(s.revisions ?? []), {at:amendedAt,plate:s.plate,outcome:s.outcome}];
   const amended: ScanRecord = {...s, plate,key:plateKey(plate),corrected:true,revisions,
     plateCorrections: [...(s.plateCorrections ?? []), { from: s.plate, to: plate, at: amendedAt }],
-    payment: payment?.check, paymentLookup: payment?.lookup, paymentApproval: undefined,
+    payment: payment?.check, paymentLookup: payment?.lookup, paymentAlt: undefined, paymentConflict: undefined,
     observationId:target?.id ?? null,
     outcome:target ? 'recorded' : decision.kind === 'timed_exempt' ? 'permit_valid' : decision.kind === 'hot_match' && result.hotHits.some(h => h.strength === 'exact' && h.list.id === list.id) ? 'hot_sighting' : 'reviewed',
     amendmentResult:decision.kind, amendmentMatches:result.hotHits.map(h => h.entry.plate+' · '+h.list.name+' · '+h.strength)};
@@ -69,7 +70,8 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
     const first = rows[0]!;
     const startedAt = first.meta.capturedAt;
     const updated = {...group,startedAt,allowanceEndsAt:startedAt + group.allowanceEndsAt-group.startedAt,
-      firstScanId:first.id,lastScanId:rows[rows.length-1]!.id,scanCount:rows.length,overstayFlaggedAt:null as number|null};
+      firstScanId:first.id,lastScanId:rows[rows.length-1]!.id,scanCount:rows.length,overstayFlaggedAt:null as number|null,
+      payment: timingPaymentFromScans(rows, first.id)};
     for (const row of rows) {
       const outcome = row.id === first.id ? 'recorded' : resighting(updated,row.meta.capturedAt).overstay ? 'overstay' : 'within_allowance';
       if (outcome === 'overstay') updated.overstayFlaggedAt ??= row.meta.capturedAt;

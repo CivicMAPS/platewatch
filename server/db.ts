@@ -3,6 +3,7 @@ import migration001 from './migrations/001_init.sql?raw';
 import migration002 from './migrations/002_safety.sql?raw';
 import migration003 from './migrations/003_rejected.sql?raw';
 import migration004 from './migrations/004_hit_responder.sql?raw';
+import migration005Place from './migrations/005_paid_session_place.sql?raw';
 import migration005 from './migrations/005_portable_boundaries.sql?raw';
 import migration006 from './migrations/006_patrol_area.sql?raw';
 
@@ -15,6 +16,7 @@ const MIGRATIONS: { id: string; sql: string }[] = [
   { id: '002_safety', sql: migration002 },
   { id: '003_rejected', sql: migration003 },
   { id: '004_hit_responder', sql: migration004 },
+  { id: '005_paid_session_place', sql: migration005Place },
   { id: '005_portable_boundaries', sql: migration005 },
   { id: '006_patrol_area', sql: migration006 },
 ];

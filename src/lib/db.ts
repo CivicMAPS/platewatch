@@ -181,10 +181,10 @@ export async function putLists(lists: readonly PlateList[]): Promise<void> {
   await tx.done;
 }
 
-/** Delete a list and everything recorded against it; unlink deleted allow lists. */
+/** Delete a list and unshared records. Shared timings retain their original scan evidence. */
 export async function deleteList(id: string): Promise<void> {
   const d = await db();
-  const tx = d.transaction(['lists', 'scans', 'observations'], 'readwrite');
+  const tx = d.transaction(['lists', 'scans', 'observations', 'outbox'], 'readwrite');
   const lists = tx.objectStore('lists');
   const target = await lists.get(id);
   if (target?.type === 'allow') {
@@ -194,14 +194,39 @@ export async function deleteList(id: string): Promise<void> {
       }
     }
   }
-  for (const key of await tx.objectStore('scans').index('by-list').getAllKeys(id)) {
-    await tx.objectStore('scans').delete(key);
+  const scans = tx.objectStore('scans');
+  const observations = tx.objectStore('observations');
+  const outbox = tx.objectStore('outbox');
+  const ownScans = await scans.index('by-list').getAll(id);
+  for (const timing of await observations.index('by-list').getAll(id)) {
+    const evidence = await scans.index('by-observation').getAll(timing.id);
+    let replacement: string | undefined;
+    for (const scan of evidence) {
+      if (scan.listId !== id && (await lists.get(scan.listId))?.type === 'timed') {
+        replacement = scan.listId;
+        break;
+      }
+    }
+    if (replacement) {
+      await observations.put({ ...timing, listId: replacement });
+      await queue(outbox, 'observation', timing.id);
+    } else {
+      await observations.delete(timing.id);
+      await outbox.delete(`observation:${timing.id}`);
+      for (const scan of evidence) {
+        await scans.delete(scan.id);
+        await outbox.delete(`scan:${scan.id}`);
+      }
+    }
   }
-  for (const key of await tx.objectStore('observations').index('by-list').getAllKeys(id)) {
-    await tx.objectStore('observations').delete(key);
+  for (const scan of ownScans) {
+    if (scan.observationId && await observations.getKey(scan.observationId)) continue;
+    await scans.delete(scan.id);
+    await outbox.delete(`scan:${scan.id}`);
   }
   await lists.delete(id);
   await tx.done;
+  queued();
 }
 
 /* ─────────────────────────── Observations ─────────────────────────── */
@@ -212,6 +237,11 @@ export async function getObservations(listId: string): Promise<Observation[]> {
 
 export async function getActiveObservations(listId: string): Promise<Observation[]> {
   return (await db()).getAllFromIndex('observations', 'by-list-status', [listId, 'active']);
+}
+
+/** Every running timing on any list (WF-S27 27h: a plate seen elsewhere closes its earlier timing). */
+export async function getAllActiveObservations(): Promise<Observation[]> {
+  return (await (await db()).getAll('observations')).filter((o) => o.status === 'active');
 }
 
 export async function getObservation(id: string): Promise<Observation | undefined> {
@@ -261,7 +291,7 @@ export async function saveScan(scan: ScanRecord, observation?: Observation, also
           (location.parkingAreaId === null && open.listId !== scan.listId)
         : open.listId !== scan.listId;
       if (elsewhere) {
-        await timings.put({ ...open, status: 'reset', closedAt: scan.meta.capturedAt });
+        await timings.put({ ...open, status: 'reset', closedAt: scan.meta.capturedAt, closedReason: 'seen_elsewhere', closedByScanId: scan.id });
         await queue(outbox, 'observation', open.id);
       }
     }
@@ -293,6 +323,11 @@ export async function getScansForObservation(observationId: string): Promise<Sca
 
 export async function getAllScans(): Promise<ScanRecord[]> {
   return (await db()).getAll('scans');
+}
+
+/** Scans saved since `ms` (by save time; a scan is saved at or after its shutter time). */
+export async function getScansSince(ms: number): Promise<ScanRecord[]> {
+  return (await db()).getAllFromIndex('scans', 'by-created', IDBKeyRange.lowerBound(ms));
 }
 
 export async function getAllObservations(): Promise<Observation[]> {

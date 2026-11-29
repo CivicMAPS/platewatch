@@ -43,6 +43,10 @@ describe('automatic payment lookup (WF-S30 rev B)', () => {
     expect(sessionApplies({ source: 'meter', sourceRef: '', segmentId: 'com-20055', paidFrom: 0, paidTo: 1 }, place)).toBe(true);
     expect(sessionApplies({ source: 'other', sourceRef: '', paidFrom: 0, paidTo: 1 }, place)).toBe(true);
     expect(sessionApplies({ source: 'easypark', sourceRef: '9999', paidFrom: 0, paidTo: 1 }, place)).toBe(false);
+    // A side on the payment is checked even without a segment (review finding).
+    expect(sessionApplies({ source: 'easypark', sourceRef: '7514', side: 'north', paidFrom: 0, paidTo: 1 }, place)).toBe(false);
+    expect(sessionApplies({ source: 'easypark', sourceRef: '7514', side: 'S', paidFrom: 0, paidTo: 1 }, place)).toBe(true);
+    expect(sessionApplies({ source: 'easypark', sourceRef: '7514', side: 'north', paidFrom: 0, paidTo: 1 }, { ...place, side: 'both' })).toBe(true);
   });
 
   it('the latest paid to wins (top-up found by the lookup)', () => {

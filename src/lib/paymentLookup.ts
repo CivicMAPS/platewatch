@@ -64,7 +64,8 @@ export function sessionApplies(s: PaymentSession, place: LookupPlace, refs = pay
   if (seg && place.segmentId && seg !== place.segmentId) return false;
   const a = sideKey(s.side);
   const b = sideKey(place.side);
-  if (seg && a && b && a !== b) return false;
+  // A known side that differs is another side of the street, with or without a segment on the payment.
+  if (a && b && a !== b) return false;
   if (ref) return refs.includes(ref) || (!!seg && seg === place.segmentId);
   // No number on the payment: only its segment can place it; with neither it is not placed at all
   // (a test session entered without a number), which the test provider treats as paying anywhere.

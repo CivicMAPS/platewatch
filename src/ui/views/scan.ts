@@ -1729,8 +1729,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (!canIssueInfringement() || !result?.saved || result.saved.infringement?.status === 'issued') return nothing;
     // IR-7: in a paid space, only once the payment check is saved.
     if (result.decision.kind === 'timed_new' && isPaidSpace() && !result.saved.payment) return nothing;
-    // 30j.1: not while two payment results disagree.
-    if (result.saved.paymentConflict && offer.code === '702') return nothing;
+    // 30j.1: no infringement of any code while two payment results disagree.
+    if (result.saved.paymentConflict) return nothing;
     return html`<button type="button" class="btn-primary mt-3 w-full" data-testid="issue-infringement" @click=${() => openHandoff(offer)}>Issue infringement · ${offer.code} →</button>`;
   };
 
@@ -1760,6 +1760,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const offer = handoffOffer;
     const obs = r ? offerTiming(r) : undefined;
     if (!start || !r?.saved || !offer || !obs || !list || list.type !== 'timed') return;
+    if (r.saved.paymentConflict) return void app.toast('Choose a payment result first: the manual check and the lookup disagree.', 'error');
     phase = 'saving';
     handoffOffer = null;
     app.update();
@@ -1901,13 +1902,15 @@ export function scanView(params: Record<string, string>, app: App): View {
   });
 
   /** Save a payment change on this scan and its timing; the result follows if it is still shown. */
-  const savePayment = async (scanId: string, at: number, first: boolean, patch: (s: ScanRecord) => Partial<ScanRecord>) => {
+  const savePayment = async (scanId: string, key: string, at: number, first: boolean, patch: (s: ScanRecord) => Partial<ScanRecord>): Promise<boolean> => {
     const cur = await getScan(scanId);
-    if (!cur) return;
+    // The plate was corrected meanwhile (record → Save and recheck): this result is for another plate.
+    if (!cur || cur.key !== key) return false;
     const next: ScanRecord = { ...cur, ...patch(cur) };
     const obs = await timingAfter(next, at, first);
     await saveScan(next, obs);
     if (result?.saved?.id === scanId) result = withSaved(result, next, obs);
+    return true;
   };
 
   /**
@@ -1919,6 +1922,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const r = result;
     if (!r || !pending || !needsLookup(r)) return;
     const scanId = r.saved!.id;
+    const key = r.saved!.key;
     const at = pending.meta.capturedAt;
     const place = lookupPlace();
     const first = r.decision.kind === 'timed_new';
@@ -1934,7 +1938,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       }
     }
     try {
-      await savePayment(scanId, at, first, (s) => withLookup(s, lookup, place, officerNumber(settings().officerNumber)));
+      await savePayment(scanId, key, at, first, (s) => withLookup(s, lookup, place, officerNumber(settings().officerNumber)));
       if (result?.saved?.id === scanId && lookup.state !== 'unchecked' && result.decision.kind === 'timed_new') {
         const o = result.observation;
         feedback(o && offenceFor(o, at) ? 'warn' : 'ok', settings());
@@ -1975,7 +1979,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     app.update();
     try {
       const place = lookupPlace();
-      await savePayment(result.saved.id, scanAt, result.decision.kind === 'timed_new', (s) => withManual(s, check, place));
+      if (!(await savePayment(result.saved.id, result.saved.key, scanAt, result.decision.kind === 'timed_new', (s) => withManual(s, check, place)))) throw new Error('the plate on this record was changed; open the record to check payment.');
       manualOpen = false;
       payForm = emptyPayForm();
       const o = result ? offerTiming(result) : undefined;
@@ -1993,7 +1997,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     phase = 'saving';
     app.update();
     try {
-      await savePayment(result.saved.id, pending.meta.capturedAt, result.decision.kind === 'timed_new', (s) => approve(s, method, officerNumber(settings().officerNumber), Date.now()));
+      if (!(await savePayment(result.saved.id, result.saved.key, pending.meta.capturedAt, result.decision.kind === 'timed_new', (s) => approve(s, method, officerNumber(settings().officerNumber), Date.now())))) throw new Error('the plate on this record was changed; approve on the record instead.');
     } catch (e) {
       app.toast(`Save failed: ${(e as Error).message}`, 'error');
     }

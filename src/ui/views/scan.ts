@@ -1677,7 +1677,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       default:
         body = html`${statusPill('overstay', 'Payment API offline')}
           <p class="mt-2 text-sm font-semibold text-neutral-900">Manual payment check required</p>
-          <p class="mt-1 text-sm text-neutral-700">You can carry on to the next scan and check payment later, from the record or at the next scan of this vehicle. No 702 until a payment result exists.</p>
+          <p class="mt-1 text-sm text-neutral-700">You can carry on to the next scan. Record a manual check now, or payment is looked up again at the next scan of this vehicle. No 702 until a payment result exists.</p>
           <ul class="mt-2 grid gap-1">${paymentLines(pending?.meta.payment).map((line) => html`<li class="font-plate text-sm text-neutral-800">${line}</li>`)}</ul>`;
     }
     const unchecked = l.state === 'unchecked';

@@ -1,6 +1,7 @@
 import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
-import { countDismissed, getAllObservations, getLists } from '../../lib/db';
+import { countDismissed, getAllObservations, getLists, getScansSince } from '../../lib/db';
+import { todaySummary } from '../../lib/history';
 import { groupByZone, NO_ZONE, patrolZones, searchTimedLists, zoneKey, zoneLabel, zoneNames, type FieldMatch } from '../../lib/listIndex';
 import { nextRestrictionStart, restrictionInForce } from '../../lib/restriction';
 import { formatUntil } from '../../lib/time';
@@ -28,6 +29,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
   let lists: PlateList[] = [];
   let active: Observation[] = [];
   let dismissedCount = 0;
+  let today = { scans: 0, alerts: 0 };
   let loaded = false;
   let query = '';
   let timer: number | undefined;
@@ -40,6 +42,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
     lists = (await getLists()).filter((l) => isActiveList(l, policy));
     active = (await getAllObservations()).filter((o) => o.status === 'active');
     dismissedCount = await countDismissed();
+    today = todaySummary(await getScansSince(new Date().setHours(0, 0, 0, 0)), Date.now());
     loaded = true;
     app.update();
   };
@@ -155,6 +158,18 @@ export function homeView(_p: Record<string, string>, app: App): View {
     </section>`;
   };
 
+  /** WF-S35 35a: today's counts on this device, with scan history (35c). */
+  const todayCard = (): TemplateResult => html`<section class="card mb-3" data-testid="today-summary" data-scans=${today.scans} data-alerts=${today.alerts}>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="font-semibold text-neutral-900">Today</h2>
+      <a class="link text-sm" href="#/history" data-testid="history-link">${icon('clock', 'h-4 w-4 inline')} Scan history</a>
+    </div>
+    <div class="mt-2 grid grid-cols-2 gap-2">
+      <a href="#/history/today" class="rounded-md border border-neutral-200 p-3" data-testid="today-scans"><span class="block font-plate text-2xl font-bold">${today.scans}</span><span class="text-sm text-neutral-700">scan${today.scans === 1 ? '' : 's'} · view →</span></a>
+      <a href="#/alerts" class="rounded-md border p-3 ${today.alerts ? 'border-2 border-alert' : 'border-neutral-200'}" data-testid="today-alerts"><span class="block font-plate text-2xl font-bold">${today.alerts}</span><span class="text-sm text-neutral-700">alert${today.alerts === 1 ? '' : 's'} · view →</span></a>
+    </div>
+  </section>`;
+
   return {
     async mount() {
       await load();
@@ -185,7 +200,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
                     ${canImport ? html`<button type="button" class="btn-primary" data-testid="empty-import" @click=${() => app.navigate('/import')}>${icon('upload')} Import lists from a file</button>` : nothing}
                     ${canCreate ? html`<button type="button" class=${canImport ? 'btn-secondary' : 'btn-primary'} @click=${() => app.navigate('/new')}>${icon('plus')} Create list</button>` : nothing}</div>`,
                 )
-              : html`<div class="sticky top-[calc(env(safe-area-inset-top)+4rem)] z-20 -mx-4 mb-3 border-b border-neutral-200 bg-surface-raised px-4 py-2">
+              : html`${todayCard()}<div class="sticky top-[calc(env(safe-area-inset-top)+4rem)] z-20 -mx-4 mb-3 border-b border-neutral-200 bg-surface-raised px-4 py-2">
                     <label class="relative block">
                       <span class="sr-only">Search lists</span>
                       <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-neutral-500">${icon('search')}</span>

@@ -281,6 +281,11 @@ export async function getAllScans(): Promise<ScanRecord[]> {
   return (await db()).getAll('scans');
 }
 
+/** Scans saved since `ms` (by save time; a scan is saved at or after its shutter time). */
+export async function getScansSince(ms: number): Promise<ScanRecord[]> {
+  return (await db()).getAllFromIndex('scans', 'by-created', IDBKeyRange.lowerBound(ms));
+}
+
 export async function getAllObservations(): Promise<Observation[]> {
   return (await db()).getAll('observations');
 }

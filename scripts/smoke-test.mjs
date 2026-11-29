@@ -726,6 +726,36 @@ async function main() {
   await waitText('Convert image text into editable text');
   log('text reader available');
 
+  // WF-S35: today summary on Home, alerts today, scan history by day, plate search with look-alikes.
+  await page.goto(`${ORIGIN}/#/`);
+  await page.waitForSelector('[data-testid=today-summary]', { visible: true, timeout: 20000 });
+  await page.goto(`${ORIGIN}/#/history`);
+  await page.waitForSelector('[data-testid=history-day]', { visible: true, timeout: 20000 });
+  await shot('history');
+  const dayHref = await page.$eval('[data-testid=history-day]', (a) => a.getAttribute('href'));
+  await page.goto(`${ORIGIN}/${dayHref}`);
+  await page.waitForSelector('[data-testid=history-scan]', { visible: true, timeout: 20000 });
+  await page.waitForSelector('[data-testid=day-positions]', { visible: true });
+  await shot('history-day');
+  await page.goto(`${ORIGIN}/#/history`);
+  await page.waitForSelector('[data-testid=plate-search]', { visible: true });
+  await type('[data-testid=plate-search]', 'abc123');
+  await page.click('[data-testid=plate-search-form] button[type=submit]');
+  await page.waitForSelector('[data-testid=plate-scans-count]', { visible: true, timeout: 20000 });
+  const nScans = Number(await page.$eval('[data-testid=plate-scans-count]', (e) => e.dataset.count));
+  if (nScans < 2) throw new Error(`plate search found ${nScans} scans of ABC123`);
+  await page.waitForSelector('[data-testid=plate-lookalikes]', { visible: true });
+  await waitText('A8C123');
+  await shot('plate-search');
+  await page.click('[data-testid=plate-scans-count]');
+  await page.waitForSelector('[data-testid=plate-scans] [data-testid=history-scan]', { visible: true, timeout: 20000 });
+  await page.goto(`${ORIGIN}/#/plate/ABC123/lists`);
+  await page.waitForSelector('[data-testid=plate-lists], ::-p-text(Not on any list)', { visible: true, timeout: 20000 });
+  await page.goto(`${ORIGIN}/#/alerts`);
+  await page.waitForSelector('[data-testid=alerts-list], ::-p-text(No alerts today)', { visible: true, timeout: 20000 });
+  await shot('alerts-today');
+  log(`history: today summary, days with counts, day view with positions, plate search (${nScans} scans of ABC123, look-alike A8C123 offered apart), scans / lists for a plate, alerts today`);
+
   // Field diagnostics recorded the camera, captures and confirmed records, and can be exported.
   await page.goto(`${ORIGIN}/#/settings`);
   await waitText('Field diagnostics');

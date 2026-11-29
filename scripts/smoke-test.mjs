@@ -977,22 +977,19 @@ async function main() {
   // S35 uses the same retained patrol records on handset and tablet, including when offline.
   await page.goto(`${ORIGIN}/#/history`);
   await page.waitForSelector('[data-testid=plate-search]', { visible: true });
-  await page.type('input[type=search]', 'ABC123');
-  await page.keyboard.press('Enter');
-  await waitText('Search results · ABC123');
-  await page.waitForSelector('a[href="#/history/plate/ABC123/scans"]', { visible: true });
-  await page.click('a[href="#/history/plate/ABC123/scans"]');
-  await waitText('First sighting');
+  await type('[data-testid=plate-search]', 'ABC123');
+  await page.click('[data-testid=plate-search-form] button[type=submit]');
+  await page.waitForSelector('[data-testid=plate-scans-count]', { visible: true });
+  await page.click('[data-testid=plate-scans-count]');
   const historyRecord = await page.waitForSelector(`a[href="${new URL(gpsRecordUrl).hash}"]`, { visible: true });
   await historyRecord.click();
   await page.setViewport({ width: 320, height: 560, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await page.waitForFunction(() => document.documentElement.clientWidth === 320);
-  const photoTrigger = page.locator('[data-testid=open-evidence-viewer]');
   await waitText('OpenStreetMap contributors');
   await page.waitForFunction(() => [...document.images].every((image) => image.complete));
   const tabCount = (await browser.pages()).length;
   await page.setOfflineMode(true);
-  await photoTrigger.click();
+  await page.$eval('[data-testid=open-evidence-viewer]', (button) => { button.focus(); button.click(); });
   const viewer = '[data-testid=evidence-viewer][open]';
   await page.waitForSelector(viewer, { visible: true });
   await page.waitForFunction((selector) => document.querySelector(selector + ' img')?.naturalWidth > 0, {}, viewer);

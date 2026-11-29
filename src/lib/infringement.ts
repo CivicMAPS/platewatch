@@ -96,7 +96,16 @@ export function buildHandoff(args: {
   const { list: l, observation: o, scan, offer } = args;
   const first = args.firstScan && args.firstScan.id !== scan.id ? args.firstScan : undefined;
   const r = l.restrictions.find((x) => x.id === o.restrictionId);
-  const payment = (first ?? scan).payment ?? scan.payment;
+  // Payment evidence: for "paid to passed" the check holding the session that set the offence time
+  // (the timing keeps an earlier session over a later "nothing found"); otherwise this scan's result
+  // (WF-S30 rev B: looked up on every scan), else the first scan's.
+  const current = !scan.paymentConflict ? scan.payment : undefined;
+  const sessionCheck =
+    offer.basis === 'paid_to_passed'
+      ? [current, first?.payment].find((p) => p?.status === 'paid' && p.paidTo === offer.timeFrom) ??
+        (o.payment?.paidTo === offer.timeFrom ? { status: 'paid' as const, source: (current ?? first?.payment)?.source ?? 'other', paidTo: offer.timeFrom, checkedAt: (current ?? first?.payment)?.checkedAt ?? scan.meta.capturedAt, checkedBy: (current ?? first?.payment)?.checkedBy ?? '' } : undefined)
+      : undefined;
+  const payment = sessionCheck ?? current ?? first?.payment ?? scan.payment;
   const loc = scan.meta.location;
   const pay = scan.meta.payment;
   const lookalike = actedLookalike(scan.lookalikes);
@@ -176,6 +185,10 @@ export function buildHandoff(args: {
             ...(payment.paidTo !== undefined ? { paidTo: iso(payment.paidTo) } : {}),
             checkedAt: iso(payment.checkedAt),
             checkedBy: payment.checkedBy,
+            ...(payment.method ? { method: payment.method } : {}),
+            ...(payment.lastValidPayment
+              ? { lastValidPayment: { source: payment.lastValidPayment.source, sourceRef: payment.lastValidPayment.sourceRef, ...(payment.lastValidPayment.segmentId ? { segmentId: payment.lastValidPayment.segmentId } : {}), ...(payment.lastValidPayment.side ? { side: payment.lastValidPayment.side } : {}), paidFrom: iso(payment.lastValidPayment.paidFrom), paidTo: iso(payment.lastValidPayment.paidTo) } }
+              : {}),
           },
         }
       : {}),

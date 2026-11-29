@@ -213,6 +213,11 @@ export async function getActiveObservations(listId: string): Promise<Observation
   return (await db()).getAllFromIndex('observations', 'by-list-status', [listId, 'active']);
 }
 
+/** Every running timing on any list (WF-S27 27h: a plate seen elsewhere closes its earlier timing). */
+export async function getAllActiveObservations(): Promise<Observation[]> {
+  return (await (await db()).getAll('observations')).filter((o) => o.status === 'active');
+}
+
 export async function getObservation(id: string): Promise<Observation | undefined> {
   return (await db()).get('observations', id);
 }
@@ -274,6 +279,11 @@ export async function getScansForObservation(observationId: string): Promise<Sca
 
 export async function getAllScans(): Promise<ScanRecord[]> {
   return (await db()).getAll('scans');
+}
+
+/** Scans saved since `ms` (by save time; a scan is saved at or after its shutter time). */
+export async function getScansSince(ms: number): Promise<ScanRecord[]> {
+  return (await db()).getAllFromIndex('scans', 'by-created', IDBKeyRange.lowerBound(ms));
 }
 
 export async function getAllObservations(): Promise<Observation[]> {

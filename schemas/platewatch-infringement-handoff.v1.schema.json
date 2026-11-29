@@ -420,6 +420,24 @@
         },
         "checkedBy": {
           "type": "string"
+        },
+        "method": {
+          "enum": ["lookup", "manual"],
+          "description": "How the result was obtained: the automatic provider lookup or the officer's own check (WF-S30 rev B). Absent on older hand-offs (manual)."
+        },
+        "lastValidPayment": {
+          "type": "object",
+          "description": "Only payments for another parking area, segment or side were found: the latest of them, as evidence (WF-S30 30i).",
+          "required": ["source", "sourceRef", "paidFrom", "paidTo"],
+          "additionalProperties": false,
+          "properties": {
+            "source": { "enum": ["easypark", "paystay", "meter", "ticket", "other"] },
+            "sourceRef": { "type": "string" },
+            "segmentId": { "type": "string" },
+            "side": { "type": "string" },
+            "paidFrom": { "type": "string", "format": "date-time" },
+            "paidTo": { "type": "string", "format": "date-time" }
+          }
         }
       }
     },

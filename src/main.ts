@@ -19,6 +19,7 @@ import { settingsView } from './ui/views/settings';
 import { textReaderView } from './ui/views/textReader';
 import { tagsView } from './ui/views/tags';
 import { hotLogView } from './ui/views/hotLog';
+import { alertsView, dayView, historyView, plateView } from './ui/views/history';
 
 const root = document.getElementById('app');
 if (!root) throw new Error('#app root missing');
@@ -35,6 +36,12 @@ const app = new App(root)
   .route('/dismissed', dismissedView)
   .route('/tags', tagsView)
   .route('/hotlog/:entryId', hotLogView)
+  .route('/alerts', alertsView)
+  .route('/history', historyView)
+  .route('/history/:day', dayView)
+  .route('/plate/:plate', (p, app) => plateView(p, app, 'summary'))
+  .route('/plate/:plate/scans', (p, app) => plateView(p, app, 'scans'))
+  .route('/plate/:plate/lists', (p, app) => plateView(p, app, 'lists'))
   .route('/import', importView)
   .route('/settings', settingsView);
 

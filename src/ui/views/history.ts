@@ -3,7 +3,7 @@
  * their positions (35d), plate search results (35e), scans for a plate (35f) and lists for a plate
  * (35g). Every screen is a query over the records on this device (`src/lib/history.ts`).
  */
-import { html, nothing, type TemplateResult } from 'lit-html';
+import { html, nothing, svg, type TemplateResult } from 'lit-html';
 import { getAllObservations, getAllScans, getLists } from '../../lib/db';
 import { alertsFor, dayOf, dayRows, pinLayout, scansOn, searchPlate, type AlertKind, type AlertRow, type ListHit, type PlateSearch } from '../../lib/history';
 import { formatInfringementNumber } from '../../lib/infringement';
@@ -158,7 +158,7 @@ export function dayView(p: Record<string, string>, app: App): View {
       <svg viewBox="0 0 ${W} ${H}" class="h-auto w-full rounded-md bg-surface-sunken" role="img" aria-label="Positions of the day's scans">
         ${pins.map(({ scan: s, x, y }) => {
           const alert = s.outcome === 'overstay' || s.outcome === 'hot_sighting';
-          return html`<g @click=${() => select(s.id)} class="cursor-pointer" data-testid="day-pin" data-alert=${alert ? '1' : '0'}>
+          return svg`<g @click=${() => select(s.id)} class="cursor-pointer" data-testid="day-pin" data-alert=${alert ? '1' : '0'}>
             <title>${s.plate} · ${formatClock(s.meta.capturedAt)}</title>
             <circle cx=${x} cy=${y} r=${selected === s.id ? 9 : 7} class=${alert ? 'fill-alert stroke-alert-strong' : 'fill-primary stroke-surface'} stroke-width="2"></circle>
           </g>`;

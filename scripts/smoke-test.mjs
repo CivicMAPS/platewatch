@@ -736,6 +736,9 @@ async function main() {
   await page.goto(`${ORIGIN}/${dayHref}`);
   await page.waitForSelector('[data-testid=history-scan]', { visible: true, timeout: 20000 });
   await page.waitForSelector('[data-testid=day-positions]', { visible: true });
+  // Markers must be real SVG elements (an html`` fragment inside <svg> would render nothing).
+  const pinNs = await page.$eval('[data-testid=day-pin] circle', (c) => [c.namespaceURI, c.getBoundingClientRect().width]);
+  if (pinNs[0] !== 'http://www.w3.org/2000/svg' || !(pinNs[1] > 0)) throw new Error(`day position markers not rendered as SVG: ${pinNs}`);
   await shot('history-day');
   await page.goto(`${ORIGIN}/#/history`);
   await page.waitForSelector('[data-testid=plate-search]', { visible: true });

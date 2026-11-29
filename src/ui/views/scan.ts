@@ -1683,9 +1683,25 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
 
   /** The offence for a timing at this scan; a 702 waits while two payment results disagree (30j.1). */
+  /**
+   * The offence for a timing at this scan. 701 never depends on payment. A 702 needs a payment
+   * result on this scan (lookup or manual) that is not in dispute: not while the lookup runs, not
+   * when it gave no answer, never from an earlier scan's result alone (30b, 30j.1).
+   */
   const offerAt = (r: ResultState, o: Observation, at: number): OffenceOffer | null => {
     const off = offenceFor(o, at);
-    return off?.code === '702' && r.saved?.paymentConflict ? null : off;
+    if (off?.code !== '702') return off;
+    const s = r.saved;
+    return s?.payment && !s.paymentConflict && lookupFor !== s.id ? off : null;
+  };
+
+  /** The offer the current result supports now, for the hand-off (re-checked at Start). */
+  const currentOffer = (): OffenceOffer | null => {
+    const r = result;
+    const o = r ? offerTiming(r) : undefined;
+    if (!r || !o || !pending) return null;
+    if (r.dismissedReason && r.dismissedReason !== 'disability_permit') return null;
+    return offerAt(r, o, pending.meta.capturedAt);
   };
 
   /** Payment and offences on the result (WF-S30 rev B). */
@@ -1755,7 +1771,14 @@ export function scanView(params: Record<string, string>, app: App): View {
     const offer = handoffOffer;
     const obs = r ? offerTiming(r) : undefined;
     if (!start || !r?.saved || !offer || !obs || !list || list.type !== 'timed') return;
-    if (r.saved.paymentConflict) return void app.toast('Choose a payment result first: the manual check and the lookup disagree.', 'error');
+    if (r.saved.paymentConflict) return void app.toast('Choose a payment result first.', 'error');
+    // The payment result may have changed since the hand-off opened (late lookup): re-check the offence.
+    const now = currentOffer();
+    if (!now || now.code !== offer.code || now.timeFrom !== offer.timeFrom) {
+      handoffOffer = null;
+      app.update();
+      return void app.toast(now ? `Offence changed to ${now.code}. Open the hand-off again.` : 'No offence on the current payment result.', 'error');
+    }
     phase = 'saving';
     handoffOffer = null;
     app.update();
@@ -1907,7 +1930,12 @@ export function scanView(params: Record<string, string>, app: App): View {
     const next: ScanRecord = { ...cur, ...patch(cur) };
     const obs = await timingAfter(next);
     await saveScan(next, obs);
-    if (result?.saved?.id === scanId) result = withSaved(result, next, obs);
+    if (result?.saved?.id === scanId) {
+      result = withSaved(result, next, obs);
+      // A hand-off opened before this result no longer matches it: close it (the officer reopens).
+      const now = currentOffer();
+      if (handoffOffer && (!now || now.code !== handoffOffer.code || now.timeFrom !== handoffOffer.timeFrom)) handoffOffer = null;
+    }
     return true;
   };
 

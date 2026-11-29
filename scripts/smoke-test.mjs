@@ -250,8 +250,25 @@ async function main() {
   await page.waitForSelector(details, { visible: true });
   await page.keyboard.press('Escape');
   await page.waitForSelector(details, { hidden: true });
+  await page.locator('[data-testid=permit-preview]').click();
+  await page.waitForSelector(details, { visible: true });
+  await page.evaluate(() => {
+    let active = true;
+    window.EnforcementMAPS = {
+      liveAlerts: async () => ({ own: [], branch_code1: active ? [{
+        id: 'synthetic-permit-interrupt', kind: 'code1', status: 'active',
+        officerNumber: '9001', officerName: 'Demo Officer', raisedAt: Date.now(),
+      }] : [] }),
+      receiveCode1: async () => { active = false; },
+    };
+  });
+  await page.waitForSelector('[data-testid=code1-received]', { visible: true, timeout: 15000 });
+  await page.waitForSelector(details, { hidden: true });
+  await page.locator('[data-testid=code1-received]').click();
+  await page.waitForSelector('[data-testid=code1-branch-banner]', { hidden: true, timeout: 15000 });
+  await page.evaluate(() => { delete window.EnforcementMAPS; });
   await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
-  log('imported permit preview opens full details at 320 px and supports close and keyboard dismissal');
+  log('permit preview fits at 320 px and closes by touch, keyboard or a Code 1 interruption');
   await click('Scan number plate');
   await page.waitForSelector('[data-testid=shutter]:not([disabled])');
   await page.click('[data-testid=shutter]');

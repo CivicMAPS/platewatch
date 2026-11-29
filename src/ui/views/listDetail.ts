@@ -4,6 +4,7 @@ import { formatBays } from '../../lib/importer';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { PERMIT_TYPE_LABEL, permitValidity } from '../../lib/permit';
+import { onSafetyChange, ringingBranchCode1, safetyState } from '../../lib/safety';
 import {
   deleteList,
   expireObservations,
@@ -86,6 +87,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
   let recent: ScanRecord[] = [];
   let tick: number | undefined;
   let selectedPermit: AllowEntry | null = null;
+  let unsubscribeSafety: (() => void) | undefined;
   const permitDialog = createRef<HTMLDialogElement>();
   const urls = new UrlBag();
 
@@ -217,10 +219,20 @@ export function listDetailView(params: Record<string, string>, app: App): View {
       : html`<p class="text-sm text-neutral-600">No scan records yet.</p>`}
   </section>`;
 
+  const safetyInterrupt = () => safetyState().pending || ringingBranchCode1();
+  const closePermit = () => {
+    unsubscribeSafety?.();
+    unsubscribeSafety = undefined;
+    permitDialog.value?.close();
+  };
   const openPermit = (entry: AllowEntry) => {
+    if (safetyInterrupt()) return;
     selectedPermit = entry;
     app.update();
     permitDialog.value?.showModal();
+    unsubscribeSafety = onSafetyChange(() => {
+      if (safetyInterrupt()) closePermit();
+    });
   };
 
   const permitDetails = (entry: AllowEntry, listName: string, now: number): TemplateResult => {
@@ -244,11 +256,11 @@ export function listDetailView(params: Record<string, string>, app: App): View {
     ];
     return html`<dialog ${ref(permitDialog)} aria-labelledby="permit-details-title" data-testid="permit-details"
       class="fixed inset-x-0 top-auto bottom-0 m-0 max-h-[85dvh] w-full max-w-none overflow-auto rounded-t-xl border border-neutral-200 bg-surface text-neutral-900 shadow-xl backdrop:bg-black/40 sm:inset-0 sm:m-auto sm:w-[calc(100%_-_2rem)] sm:max-w-md sm:rounded-xl"
-      @close=${() => { selectedPermit = null; app.update(); }}>
+      @close=${() => { unsubscribeSafety?.(); unsubscribeSafety = undefined; selectedPermit = null; app.update(); }}>
       <header class="sticky top-0 flex items-center justify-between gap-2 border-b border-neutral-200 bg-surface px-4 py-2">
         <h2 id="permit-details-title" class="min-w-0 text-lg font-bold">Permit details</h2>
         <button type="button" class="btn-ghost shrink-0 px-2" aria-label="Close permit details" autofocus
-          @click=${() => permitDialog.value?.close()}>${icon('x')}</button>
+          @click=${closePermit}>${icon('x')}</button>
       </header>
       <div class="px-4 pt-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
         <div class="flex flex-wrap items-center gap-2">
@@ -325,7 +337,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
     },
     unmount() {
       clearInterval(tick);
-      permitDialog.value?.close();
+      closePermit();
       urls.revokeAll();
     },
     render() {

@@ -15,7 +15,8 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../server/app';
 import { raiseOverdueSoftCode1, runWatchdog, type SafetyConfig } from '../server/safety';
-import { createPool, migrate, type Db } from '../server/db';
+import { createPool, migrate, txChanges, type Db } from '../server/db';
+import { acceptBundle } from '../server/verify';
 import { newObservation } from '../src/lib/engine';
 import { allocate, canonical, generateSigningKey, GENESIS_HASH, sha256Hex, signStatement, type IssueStatement, type Signed, type AllocationStatement } from '../src/lib/inNumber';
 import { buildHandoff, type InfringementHandoff } from '../src/lib/infringement';
@@ -164,6 +165,24 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(roster.json.staff).toContainEqual(expect.objectContaining({ id: 'O4471', patrolArea }));
     expect((await call('POST', path, { staff: sup, body: { patrolArea: null } })).json).toEqual({ patrolArea: null });
     expect((await call('GET', '/api/devices/me')).json).toMatchObject({ patrolArea: null });
+  });
+
+  it('rejects OIDC officer mismatches before writing to the signing chain', async () => {
+    const { allocation, number } = await nextAllocation(t(8, 24));
+    const opts = { council: 'com', now: t(9), oidcOfficer: '4471' };
+    const bundle = { keyId: key.keyId, scanId: 's1', allocation };
+    await expect(txChanges(db, (q) => acceptBundle(q, bundle, { ...opts, oidcOfficer: '5123' })))
+      .rejects.toMatchObject({ code: 'officer_mismatch' });
+    const record = buildIssuedRecord({ number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso });
+    for (const wrong of [{ ...record, officerNumber: '5123' }, { ...record, handoff: { ...record.handoff, officerNumber: '5123' } }]) {
+      const closing = await signStatement(key.privateKey, {
+        v: 1, type: 'issue', number, keyId: key.keyId, allocationHash: allocation.hash, recordHash: await sha256Hex(canonical(wrong)),
+        timestamp: toLocalIso(t(8, 26)), prevHash: allocation.hash,
+      } satisfies IssueStatement);
+      await expect(txChanges(db, (q) => acceptBundle(q, { ...bundle, closing, record: wrong }, opts)))
+        .rejects.toMatchObject({ code: 'officer_mismatch' });
+    }
+    expect((await db.query('select 1 from statements where hash = $1', [allocation.hash])).rowCount).toBe(0);
   });
 
   it('accepts an allocation, then the issue: 702 with the internal classification derived server-side', async () => {

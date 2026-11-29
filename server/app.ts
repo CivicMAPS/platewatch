@@ -52,7 +52,7 @@ export function createApp(db: Db, cfg: Config) {
   const deviceAuth = async (c: Ctx) => {
     const identity = await auth.authenticate(c, 'device');
     const keyId = str(c.req.headers['x-device-key'], 64) || null;
-    c.device = { keyId };
+    c.device = { keyId, officerNumber: identity?.officerNumber };
     return identity;
   };
   const needDevice = async (c: Ctx): Promise<string> => {
@@ -228,7 +228,9 @@ export function createApp(db: Db, cfg: Config) {
     const b = await c.body<BundleIn>();
     if (b.keyId !== keyId) throw new HttpError(422, 'key_mismatch', 'Bundle key does not match X-Device-Key.');
     if (!str(b.scanId, 64)) throw new HttpError(422, 'invalid', 'scanId is required.');
-    const out = await txChanges(db, (q) => acceptBundle(q, b, { council: cfg.council, now: now() }));
+    const out = await txChanges(db, (q) => acceptBundle(q, b, {
+      council: cfg.council, now: now(), oidcOfficer: auth.mode === 'oidc' ? c.device?.officerNumber ?? '' : undefined,
+    }));
     await touchDevice(keyId);
     return out;
   });

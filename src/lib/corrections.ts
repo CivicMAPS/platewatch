@@ -1,6 +1,6 @@
 import { db, queue, queued, uid } from './db';
-import { evaluate, newObservation, resighting } from './engine';
-import { normalisePlate, isValidPlate } from './plate';
+import { evaluate, newObservation, resighting, timingMatches } from './engine';
+import { normalisePlate, isValidPlate, plateKey } from './plate';
 import type { Observation, PaymentCheck, PaymentLookup, ScanRecord } from './types';
 
 /** Amend the record and repair both affected sighting histories in one transaction. */
@@ -17,15 +17,19 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
   if (s.infringement && s.infringement.status !== 'cancelled') throw new Error('Issued evidence is locked.');
   const lists = await tx.objectStore('lists').getAll();
   const currentList = lists.find(l => l.id === s.listId);
-  const list = currentList?.type === 'timed' && s.meta.restriction !== undefined
-    ? { ...currentList, restrictions: s.meta.restriction ? [s.meta.restriction] : [], untimedControls: [],
-        segment: s.meta.segment ?? currentList.segment, payment: s.meta.payment,
-        roadSegmentId: s.meta.timingLocation?.segmentId ?? currentList.roadSegmentId }
+  const location = s.meta.timingLocation;
+  const list = currentList?.type === 'timed' && (s.meta.restriction !== undefined || location)
+    ? { ...currentList,
+        ...(s.meta.restriction !== undefined ? { restrictions: s.meta.restriction ? [s.meta.restriction] : [], untimedControls: [], payment: s.meta.payment } : {}),
+        segment: { ...(s.meta.segment ?? currentList.segment), ...(location ? { side: location.side } : {}) },
+        ...(location ? { roadSegmentId: location.segmentId,
+          payment: { easyPark: [], payStay: [], ...s.meta.payment, parkingArea: location.parkingAreaId ?? undefined } } : {}) }
     : currentList;
   if (!list) throw new Error('List unavailable.');
   const at = s.meta.capturedAt;
-  const histories = await obs.index('by-list').getAll(list.id);
-  const eligible = histories.filter(o => o.plate === plate && o.windowEndsAt > at && (!o.closedAt || o.closedAt > at));
+  const previous = s.observationId ? await obs.get(s.observationId) : undefined;
+  const eligible = list.type === 'timed' ? (await obs.getAll()).filter(o =>
+    o.key === plateKey(plate) && timingMatches(o, list) && o.windowEndsAt > at && (!o.closedAt || o.closedAt > at)) : [];
   const result = evaluate({at, plate, list, hotLists: lists.filter(l => l.type === 'hot'),
     allowLists: lists.filter(l => l.type === 'allow'), observations: eligible.filter(o => o.startedAt <= at).map(o => ({...o,status:'active'}))});
   // A permit pop-up cannot be asked again here: a permit applying here keeps the record exempt;
@@ -34,15 +38,14 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
   while (decision.kind === 'timed_permit' || decision.kind === 'timed_flag_check')
     decision = decision.kind === 'timed_permit' && decision.hits[0]?.validity === 'valid' && decision.hits[0].scope === 'applies' ? { kind: 'timed_exempt', hit: decision.hits[0] } : decision.then;
   let target: Observation | undefined;
-  if (decision.kind === 'timed_resighting') target = histories.find(o => o.id === decision.observation.id);
+  if (decision.kind === 'timed_resighting') target = eligible.find(o => o.id === decision.observation.id);
   if ((decision.kind === 'timed_new' || decision.kind === 'timed_possible') && list.type === 'timed') {
     target = eligible.find(o => o.windowEndsAt === decision.instance.end && o.startedAt >= at)
       ?? newObservation({id:uid(),list,plate,scanId:id,at,instance:decision.instance});
   }
-  const previousId = s.observationId;
   const amendedAt = Date.now();
   const revisions = [...(s.revisions ?? []), {at:amendedAt,plate:s.plate,outcome:s.outcome}];
-  const amended: ScanRecord = {...s, plate,key:plate,corrected:true,revisions,
+  const amended: ScanRecord = {...s, plate,key:plateKey(plate),corrected:true,revisions,
     plateCorrections: [...(s.plateCorrections ?? []), { from: s.plate, to: plate, at: amendedAt }],
     payment: payment?.check, paymentLookup: payment?.lookup, paymentApproval: undefined,
     observationId:target?.id ?? null,
@@ -55,7 +58,7 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
   }
   await scans.put(amended);
   await queue(outbox, 'scan', amended.id);
-  for (const group of [histories.find(o => o.id === previousId),target]) {
+  for (const group of [previous,target]) {
     if (!group) continue;
     const rows = (await scans.index('by-observation').getAll(group.id)).sort((a,b) => a.meta.capturedAt-b.meta.capturedAt || a.createdAt-b.createdAt);
     if (!rows.length) {

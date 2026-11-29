@@ -328,7 +328,7 @@ export function sameTimingLocation(a: TimingLocation, b: TimingLocation): boolea
   return a.segmentId === b.segmentId && a.side === b.side && a.parkingAreaId === b.parkingAreaId;
 }
 
-function timingMatches(observation: Observation, list: TimedList): boolean {
+export function timingMatches(observation: Observation, list: TimedList): boolean {
   if (!observation.timingLocation) return observation.listId === list.id;
   const current = timingLocation(list);
   return sameTimingLocation(observation.timingLocation, current) && (current.parkingAreaId !== null || observation.listId === list.id);

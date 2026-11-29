@@ -287,6 +287,33 @@ describe('backend outbox (DB v7)', () => {
 });
 
 describe('timing location and correction history', () => {
+  it('moves a corrected cross-list scan between timings for its captured location', async () => {
+    const { correctRecord } = await import('../src/lib/corrections');
+    const { timingLocation } = await import('../src/lib/engine');
+    const owner = timed({ id: 'owner', roadSegmentId: 'test-segment', payment: { parkingArea: '1', easyPark: [], payStay: [] } });
+    const captureList = { ...owner, id: 'capture-list' };
+    const start = at(2026, 11, 23, 9);
+    const instance = { restriction: r2P(), start, end: start + 4 * 3600_000 };
+    await putLists([owner, captureList]);
+    for (const [id, plate] of [['original', 'ABC123'], ['destination', 'ZXQ101']] as const) {
+      await saveScan({ ...scan(id, owner.id, start, id), plate, key: plate },
+        newObservation({ id, list: owner, plate, scanId: id, at: start, instance }));
+    }
+    const sighting = scan('cross-list', captureList.id, start + 3 * 3600_000, 'original');
+    sighting.meta.timingLocation = timingLocation(captureList);
+    const original = (await getObservations(owner.id)).find((item) => item.id === 'original')!;
+    await saveScan(sighting, { ...original, lastScanId: sighting.id, scanCount: 2, overstayFlaggedAt: sighting.createdAt });
+    await putList({ ...captureList, roadSegmentId: 'edited-segment' });
+
+    await correctRecord(sighting.id, 'ZXQ101', sighting.plate);
+
+    expect(await getScan(sighting.id)).toMatchObject({ listId: captureList.id, observationId: 'destination', plate: 'ZXQ101', outcome: 'overstay' });
+    expect(await getObservations(owner.id)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'original', lastScanId: 'original', scanCount: 1, overstayFlaggedAt: null }),
+      expect.objectContaining({ id: 'destination', lastScanId: sighting.id, scanCount: 2, overstayFlaggedAt: sighting.createdAt }),
+    ]));
+  });
+
   it('keeps every scan, closes the earlier parking area and keeps stable retry identities', async () => {
     const { timingLocation, evaluate } = await import('../src/lib/engine');
     const start = at(2026, 11, 23, 9);

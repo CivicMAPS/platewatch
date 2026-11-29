@@ -485,6 +485,9 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(all[0]).toMatchObject({ sourceRef: '7514', segmentId: null, paidTo: t(10, 15) });
     expect(all[1]).toMatchObject({ sourceRef: '7520', segmentId: 'com-20056', side: 'south' });
     expect((await call('GET', `/api/payments/lookup?plate=DA8899&at=${t(9)}`)).json.sessions).toEqual([]);
+    // Older handsets: `session` still honours `ref` (review finding).
+    expect((await call('GET', `/api/payments/lookup?plate=1UR6YF&at=${t(9)}&ref=7520`)).json.session).toMatchObject({ sourceRef: '7520' });
+    expect((await call('GET', `/api/payments/lookup?plate=1UR6YF&at=${t(9)}&ref=9999`)).json.session).toBeNull();
   });
 
   it('analytics split 702 by the derived internal classification; the console never shows "702e" as a code', async () => {

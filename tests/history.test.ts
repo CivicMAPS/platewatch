@@ -75,4 +75,11 @@ describe('WF-S35 history queries', () => {
     // Without the earlier session the same scan is a 702.
     expect(alertKinds(later, [later])).toEqual(['payment_702']);
   });
+
+  it('today\'s count judges a 702 with the timing\'s scans from before midnight (review finding)', () => {
+    const paid = { status: 'paid' as const, source: 'easypark' as const, paidFrom: d20(23), paidTo: d21(2), checkedAt: 0, checkedBy: '4471', method: 'lookup' as const };
+    const late = scan('n1', 'NIGHT1', at(2026, 11, 20, 23, 50), { observationId: 'on', payment: paid });
+    const after = scan('n2', 'NIGHT1', d21(0, 30), { observationId: 'on', outcome: 'within_allowance', payment: nf });
+    expect(todaySummary([after, late], d21(1))).toEqual({ scans: 1, alerts: 0 });
+  });
 });

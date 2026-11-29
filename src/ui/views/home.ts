@@ -1,6 +1,6 @@
 import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
-import { countDismissed, getAllObservations, getLists, getScansSince } from '../../lib/db';
+import { countDismissed, getAllObservations, getLists, getScansForObservation, getScansSince } from '../../lib/db';
 import { todaySummary } from '../../lib/history';
 import { groupByZone, NO_ZONE, patrolZones, searchTimedLists, zoneKey, zoneLabel, zoneNames, type FieldMatch } from '../../lib/listIndex';
 import { nextRestrictionStart, restrictionInForce } from '../../lib/restriction';
@@ -42,7 +42,12 @@ export function homeView(_p: Record<string, string>, app: App): View {
     lists = (await getLists()).filter((l) => isActiveList(l, policy));
     active = (await getAllObservations()).filter((o) => o.status === 'active');
     dismissedCount = await countDismissed();
-    today = todaySummary(await getScansSince(new Date().setHours(0, 0, 0, 0)), Date.now());
+    // Today's scans plus the earlier scans of their timings (a timing can start before midnight), so a
+    // 702 is judged on the timing's payment as on Alerts today; only today's scans are counted.
+    const todays = await getScansSince(new Date().setHours(0, 0, 0, 0));
+    const obsIds = [...new Set(todays.map((s) => s.observationId).filter((x): x is string => !!x))];
+    const earlier = (await Promise.all(obsIds.map((id) => getScansForObservation(id)))).flat().filter((s) => !todays.some((t) => t.id === s.id));
+    today = todaySummary([...todays, ...earlier], Date.now());
     loaded = true;
     app.update();
   };

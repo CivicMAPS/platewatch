@@ -273,7 +273,10 @@ export function createApp(db: Db, cfg: Config) {
       )
     ).rows;
     const sessions = rows.map((row) => ({ source: row.source, sourceRef: row.source_ref, segmentId: row.segment_id, side: row.side, paidFrom: ms(row.paid_from), paidTo: ms(row.paid_to) }));
-    return { sessions, session: sessions[0] ?? null };
+    // Older handsets send `ref` and trust `session`: keep their filter (this ref, or a session with no ref).
+    const ref = c.url.searchParams.get('ref');
+    const legacy = ref ? sessions.find((x) => x.sourceRef === ref || x.sourceRef === '') : sessions[0];
+    return { sessions, session: legacy ?? null };
   });
 
   /* ─────────────────────────── Console API (CommandMAPS stand-in) ─────────────────────────── */

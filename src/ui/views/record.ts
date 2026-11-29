@@ -370,7 +370,7 @@ export function recordView(params: Record<string, string>, app: App): View {
           ${paymentRecord(timeline.length ? timeline : [s], s.id)}
           ${s.paymentConflict && s.payment && s.paymentAlt && !locked
             ? html`<section class="card mt-3 text-sm" data-testid="record-payment-approval">
-                ${banner('alert', 'Payment results disagree', html`Check the plate on the vehicle${s.plate ? html` is <span class="font-plate">${s.plate}</span>` : nothing} (Edit plate below if misread), then choose the result to use. The other stays on the record.`)}
+                ${banner('alert', 'Payment results disagree', html`Check plate <span class="font-plate">${s.plate}</span>, then choose.`)}
                 <div class="mt-2 grid grid-cols-2 gap-2">
                   ${[s.payment, s.paymentAlt].map((p) => html`<button type="button" class="btn-secondary" data-testid="record-pay-approve" data-method=${p.method ?? 'manual'} @click=${() => void approvePayment(p.method ?? 'manual')}>Use ${p.method === 'lookup' ? 'lookup' : 'manual check'}: ${p.status === 'paid' ? `paid to ${p.paidTo !== undefined ? hm(p.paidTo) : '—'}` : 'no payment'}</button>`)}
                 </div>
@@ -386,7 +386,6 @@ export function recordView(params: Record<string, string>, app: App): View {
                 <label for="edit-plate" class="field-label">Corrected plate</label>
                 <input id="edit-plate" class="field text-center font-plate text-2xl font-bold tracking-[0.2em] uppercase" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false"
                   .value=${draft} @input=${(e: Event) => (draft = (e.target as HTMLInputElement).value)} />
-                <p class="mt-2 text-xs text-neutral-600">Re-runs the check at the original capture time. The evidence image and its SHA-256 are not changed.</p>
                 ${draftError ? html`<div class="mt-3">${banner('alert', 'Could not save the corrected plate', draftError)}</div>` : nothing}
                 <div class="mt-3 grid grid-cols-2 gap-3">
                   <button type="button" class="btn-secondary" @click=${() => { draft = null; draftError = ''; app.update(); }}>Cancel</button>

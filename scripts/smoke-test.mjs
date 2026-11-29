@@ -578,7 +578,7 @@ async function main() {
     await page.waitForSelector('[data-testid=result-exempt]', { timeout: 20000 });
     const permitText = await page.$eval('[data-testid=result-exempt]', (el) => el.textContent);
     const permitClass = await page.$eval('[data-testid=result-exempt]', (el) => el.className);
-    if (!/Permit valid/.test(permitText) || !/Sighting recorded/.test(permitText)) throw new Error(`permit result for ${plate} was "${permitText}"`);
+    if (!/Permit valid/.test(permitText) || !/List/.test(permitText)) throw new Error(`permit result for ${plate} was "${permitText}"`);
     if (!/border-active\b/.test(permitClass)) throw new Error('permit result is not green (CivicMAPS --status-active)');
     await waitText('Saved · SHA-256');
   }

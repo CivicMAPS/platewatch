@@ -71,7 +71,7 @@ export function alertsView(_p: Record<string, string>, app: App): View {
     render() {
       return html`${header({ title: 'Alerts today', subtitle: formatIsoDate(today), back: () => app.back('/') })}
         ${page(html`
-          <p class="text-sm text-neutral-700">Scans today whose result needed action: overstay (701), no valid payment (702), hot-list sightings and look-alike decisions. Earlier days: <a class="link" href="#/history">scan history</a>.</p>
+          <a class="link text-sm" href="#/history">Scan history</a>
           ${!loaded
             ? nothing
             : rows.length
@@ -85,7 +85,7 @@ export function alertsView(_p: Record<string, string>, app: App): View {
                     </div>
                   </a></li>`,
                 )}</ul>`
-              : html`<div class="mt-3">${emptyState('No alerts today', 'Overstays, 702s, hot-list sightings and look-alike decisions appear here as they happen.')}</div>`}
+              : html`<div class="mt-3">${emptyState('No alerts today', '')}</div>`}
         `)}`;
     },
   };
@@ -117,7 +117,6 @@ export function historyView(_p: Record<string, string>, app: App): View {
                 .value=${plate} @input=${(e: Event) => (plate = (e.target as HTMLInputElement).value)} />
               <button type="submit" class="btn-primary">${icon('search')} Search</button>
             </div>
-            <p class="mt-1 text-xs text-neutral-600">Exact plate across every scan, list and infringement on this device. Look-alikes are offered, never merged. Segments are searched on Home.</p>
           </form>
           <h2 class="section-title mt-4">Days</h2>
           ${!loaded
@@ -129,8 +128,8 @@ export function historyView(_p: Record<string, string>, app: App): View {
                     <span class="flex flex-wrap items-center gap-2 text-sm">${d.scans} scan${d.scans === 1 ? '' : 's'}${d.alerts ? statusPill('overstay', `${d.alerts} alert${d.alerts === 1 ? '' : 's'}`) : nothing}${icon('chevron', 'h-4 w-4 text-neutral-500')}</span>
                   </a></li>`,
                 )}</ul>`
-              : html`<div class="mt-2">${emptyState('No scans yet', 'Scans recorded on this device are listed here by day.')}</div>`}
-          <p class="mt-3 text-xs text-neutral-600">${retention ? `Records older than ${retention} days are deleted (Settings → Data retention).` : 'Records are kept until deleted (Settings → Data retention).'} Scans from other handsets are not shown.</p>
+              : html`<div class="mt-2">${emptyState('No scans yet', '')}</div>`}
+          <p class="mt-3 text-xs text-neutral-600">This device${retention ? ` · kept ${retention} days` : ''}</p>
         `)}`;
     },
   };
@@ -165,7 +164,7 @@ export function dayView(p: Record<string, string>, app: App): View {
           </g>`;
         })}
       </svg>
-      <figcaption class="mt-1 text-xs text-neutral-600">Scan positions relative to each other (amber = alert). Map tiles are not shown until a map source is chosen (OQ26-11).</figcaption>
+      <figcaption class="mt-1 text-xs text-neutral-600">Positions · amber = alert</figcaption>
     </figure>`;
   };
   return {
@@ -186,7 +185,7 @@ export function dayView(p: Record<string, string>, app: App): View {
             ? nothing
             : scans.length
               ? html`<ul class="mt-3 grid gap-2" data-testid="day-scans">${scans.map((s) => scanRow(s, { lists, observations, urls, withDate: false, highlight: selected === s.id }))}</ul>`
-              : html`<div class="mt-3">${emptyState('No scans on this day', 'Nothing was recorded on this device that day, or it has passed the retention limit.')}</div>`}
+              : html`<div class="mt-3">${emptyState('No scans on this day', '')}</div>`}
         `)}`;
     },
   };
@@ -212,7 +211,6 @@ function listCard(hit: ListHit): TemplateResult {
   if (hit.kind === 'hot')
     return html`<li class="card text-sm border-2 border-alert" data-testid="plate-list-hot">
       <div class="flex flex-wrap items-center gap-2">${statusPill('hot_sighting', 'Hot list')}<span class="font-semibold">${hit.list.name}</span></div>
-      <p class="mt-1 text-neutral-700">On a hot list. The officer-safety interrupt fires on a scan, not here.</p>
       ${hit.entry.alertMessage ? html`<p class="mt-1 font-semibold">${hit.entry.alertMessage}</p>` : nothing}
     </li>`;
   const o = hit.observation;
@@ -233,7 +231,7 @@ export function plateView(p: Record<string, string>, app: App, tab: 'summary' | 
   const base = `/plate/${encodeURIComponent(plate)}`;
   const didYouMean = () =>
     res?.lookalikes.length
-      ? html`<p class="mt-2 text-sm" data-testid="plate-lookalikes">Did you mean ${res.lookalikes.map((x, i) => html`${i ? ', ' : ''}<a class="link font-plate" href="#/plate/${encodeURIComponent(x)}">${x}</a>`)}? Look-alikes are not counted here.</p>`
+      ? html`<p class="mt-2 text-sm" data-testid="plate-lookalikes">Did you mean ${res.lookalikes.map((x, i) => html`${i ? ', ' : ''}<a class="link font-plate" href="#/plate/${encodeURIComponent(x)}">${x}</a>`)}?</p>`
       : nothing;
   const summaryCard = (title: string, n: number, href: string | null, testid: string, note?: string) => html`<li>
     ${href && n
@@ -268,10 +266,10 @@ export function plateView(p: Record<string, string>, app: App, tab: 'summary' | 
               : tab === 'scans'
                 ? res.scans.length
                   ? html`<ul class="mt-1 grid gap-2" data-testid="plate-scans">${res.scans.map((s) => scanRow(s, { lists, observations, urls, withDate: true }))}</ul>`
-                  : emptyState('No scans', 'No scan of this plate on this device.')
+                  : emptyState('No scans', '')
                 : res.lists.length
                   ? html`<ul class="mt-1 grid gap-2" data-testid="plate-lists">${res.lists.map(listCard)}</ul>`
-                  : emptyState('Not on any list', 'No allow or hot list holds this plate, and it has no timing today.')}
+                  : emptyState('Not on any list', '')}
         `)}`;
     },
   };

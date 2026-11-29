@@ -807,8 +807,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (!r.closedElsewhere?.length) return nothing;
     return html`<section class="rounded-md border border-neutral-300 bg-surface p-4 shadow-sm" data-testid="closed-elsewhere">
       ${statusPill('not_in_force', 'Earlier timing closed')}
-      <p class="mt-2 text-sm text-neutral-800">Seen in another location. ${r.closedElsewhere.map((c, i) => html`${i ? '; ' : ''}<span class="font-semibold">${c.listName}</span> (first sighting <span class="font-plate">${formatClock(c.startedAt)}</span>)`)} — that timing can no longer give an overstay or a 702; timing starts again from this scan.</p>
-      <a class="link mt-1 inline-block text-sm" href="#/plate/${encodeURIComponent(r.plate)}" data-testid="plate-history-link">Plate history — every scan is kept</a>
+      <p class="mt-2 text-sm text-neutral-800">Seen elsewhere: ${r.closedElsewhere.map((c, i) => html`${i ? '; ' : ''}<span class="font-semibold">${c.listName}</span> <span class="font-plate">${formatClock(c.startedAt)}</span>`)}</p>
+      <a class="link mt-1 inline-block text-sm" href="#/plate/${encodeURIComponent(r.plate)}" data-testid="plate-history-link">Plate history</a>
     </section>`;
   };
 
@@ -1217,7 +1217,7 @@ export function scanView(params: Record<string, string>, app: App): View {
           <div><p class="text-xs font-bold tracking-[0.08em] uppercase">Officer safety · verify plate</p><p id="hot-verify-title" class="text-lg font-bold">Possible hot list match</p></div>
         </div>
         <div class="p-4">
-          <p class="text-sm text-neutral-800">Check the plate on the vehicle from a safe position. A look-alike is never treated as a match until you choose.</p>
+          <p class="text-sm text-neutral-800">Check plate from a safe position.</p>
           ${items.map(
             (x) => html`<div class="mt-3 rounded-md border border-alert-border bg-alert-bg p-3" data-testid="hot-lookalike-item">
               <div class="grid grid-cols-2 gap-3">
@@ -1247,7 +1247,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       testid: 'permit-lookalike',
       pill: statusPill('verify', 'Similar permit plate'),
       title: 'Check the vehicle’s displayed permit',
-      body: html`<p>The plate as read is similar to a permit plate. A similar plate never exempts: only the permit plate itself can.</p>
+      body: html`<p>Similar to a permit plate. Check the plate.</p>
         <ul class="mt-3 grid gap-3">
           ${items.map(
             (x) => html`<li class="rounded-md border border-neutral-200 bg-surface-sunken p-3" data-testid="permit-lookalike-item">
@@ -1387,7 +1387,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         <dt class="text-neutral-600">Officer</dt><dd class="font-plate">${a.officerNumber || '—'}</dd>
         ${a.note ? html`<dt class="text-neutral-600">Note</dt><dd>${a.note}</dd>` : nothing}
       </dl>
-      <p class="mt-2 text-xs text-neutral-700">Logged on this plate’s hot-list history${backendConfigured() ? ' and sent to CommandMAPS' : ''}.</p>
+      <p class="mt-2 text-xs text-neutral-700">Logged${backendConfigured() ? ' · sent to CommandMAPS' : ''}</p>
       ${logLinks}
     </section>`;
   };
@@ -1434,8 +1434,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         return statusCard(
           'permit_valid',
           'Permit valid',
-          html`<p>Sighting recorded; no time limit applies.</p>
-            <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm">
+          html`<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm">
               <dt class="text-neutral-600">List</dt><dd class="font-semibold">${d.hit.list.name}</dd>
               ${e.label ? html`<dt class="text-neutral-600">Label</dt><dd>${e.label}</dd>` : nothing}
               ${e.permitNo ? html`<dt class="text-neutral-600">Permit</dt><dd class="font-plate">#${e.permitNo}</dd>` : nothing}
@@ -1446,19 +1445,19 @@ export function scanView(params: Record<string, string>, app: App): View {
         );
       }
       case 'permit_unconfirmed':
-        return statusCard('verify', 'Permit unconfirmed', 'Check the vehicle for a displayed area or street permit. This sighting has been recorded.', 'result-zone-unconfirmed', 'Permit zone');
+        return statusCard('verify', 'Permit unconfirmed', 'Check vehicle for a displayed permit.', 'result-zone-unconfirmed', 'Permit zone');
       case 'zone_permits':
       case 'timed_permit':
-        return statusCard('verify', 'Permit on record', 'Check the permit details and decide whether it exempts the vehicle here.', 'result-permit', 'Permit held');
+        return statusCard('verify', 'Permit on record', 'Check permit details.', 'result-permit', 'Permit held');
       case 'timed_flag_check':
-        return statusCard('verify', FLAG_MESSAGE[d.flag.kind], 'Check the vehicle, then confirm or dismiss.', 'result-flag-check', FLAG_LABEL[d.flag.kind]);
+        return statusCard('verify', FLAG_MESSAGE[d.flag.kind], 'Check vehicle.', 'result-flag-check', FLAG_LABEL[d.flag.kind]);
       case 'timed_flag_exempt':
-        return statusCard('permit_valid', 'Known vehicle confirmed', `${FLAG_LABEL[d.flag.kind]}. Scan recorded; no timer applied.`, 'result-flag-confirmed', 'Vehicle confirmed');
+        return statusCard('permit_valid', 'Known vehicle confirmed', `${FLAG_LABEL[d.flag.kind]} · no timer`, 'result-flag-confirmed', 'Vehicle confirmed');
       case 'timed_dismissed':
         return statusCard(
           'permit_valid',
           'Alert dismissed earlier today',
-          html`${DISMISS_LABEL[d.reason]}${d.observation.closedAt ? html` at <span class="font-plate">${formatClock(d.observation.closedAt)}</span>` : nothing}, this restriction period. Scan recorded; no timer applied.`,
+          html`${DISMISS_LABEL[d.reason]}${d.observation.closedAt ? html` · <span class="font-plate">${formatClock(d.observation.closedAt)}</span>` : nothing} · no timer`,
           'result-dismissed-earlier',
           'Exempt',
         );
@@ -1468,14 +1467,13 @@ export function scanView(params: Record<string, string>, app: App): View {
           return statusCard(
             'restrictions_to_enter',
             'Restrictions not entered yet',
-            'This segment was imported without its parking restrictions. Add them under Edit list, then re-scan. No record created.',
+            'Not recorded.',
             'result-not-in-force',
           );
         return statusCard(
           'not_in_force',
           'Restriction not in force',
-          html`<p>${d.next ? html`Next restriction <span class="font-plate">${d.next.restriction.code}</span> from ${formatDateTime(d.next.start)}.` : 'No upcoming restriction found.'} No record created.</p>
-            ${pending ? html`<p class="mt-1 text-sm text-neutral-600">Captured <span class="font-plate">${formatStamp(pending.meta.capturedAt)}</span></p>` : nothing}`,
+          html`${d.next ? html`Next: <span class="font-plate">${d.next.restriction.code}</span> from ${formatDateTime(d.next.start)} · ` : nothing}Not recorded.`,
           'result-not-in-force',
         );
       case 'timed_new': {
@@ -1486,7 +1484,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         return statusCard(
           'timing',
           'First sighting recorded',
-          html`<span class="font-plate">${r0.code}</span> allowance (${formatMinutes(limit)}${doubled ? html`, <strong data-testid="disability-doubled">doubled for disability permit</strong>` : nothing}) started. Expires <strong class="font-plate">${formatClock(ends)}</strong>. Re-scan after that time to check for overstay.`,
+          html`<span class="font-plate">${r0.code}</span> · ${formatMinutes(limit)}${doubled ? html` <strong data-testid="disability-doubled">(2 × disability)</strong>` : nothing} · expires <strong class="font-plate">${formatClock(ends)}</strong>`,
           'result-recorded',
         );
       }
@@ -1499,7 +1497,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         return html`<section class="rounded-md border-2 ${TONE_PANEL.alert} p-4" data-testid="result-possible" data-tone="alert">
           ${statusPill('verify', n > 1 ? `Verify · ${n} candidates` : 'Verify')}
           <p class="mt-2 text-lg font-bold text-neutral-900">Possible earlier sighting</p>
-          <p class="mt-1 text-sm text-neutral-800"><span class="font-plate">${r.plate}</span> looks like ${n > 1 ? 'plates' : 'a plate'} being timed here. Compare the plates and choose; nothing is recorded until you do.</p>
+          <p class="mt-1 text-sm text-neutral-800">Compare and choose.</p>
           <figure class="mt-3">
             <figcaption class="mb-1 text-xs font-semibold text-neutral-700">This scan</figcaption>
             ${here ? html`<img src=${here} alt="This scan" class="aspect-[3/1] w-full rounded-md border border-neutral-200 bg-black object-contain" />` : nothing}
@@ -1524,9 +1522,9 @@ export function scanView(params: Record<string, string>, app: App): View {
         </section>`;
       }
       case 'hot_match':
-        return statusCard('hot_sighting', 'Sighting recorded', 'Evidence image with location and time saved to this hot list.', 'result-hot');
+        return statusCard('hot_sighting', 'Sighting recorded', 'Evidence saved to hot list.', 'result-hot');
       case 'hot_none':
-        return statusCard('not_on_list', 'No hot-list match', `${r.plate} is not on any hot list.`, 'result-hot-none', 'No match');
+        return statusCard('not_on_list', 'No hot-list match', 'Not on any hot list.', 'result-hot-none', 'No match');
       case 'allow_member':
         return statusCard(
           d.validNow ? 'on_list' : 'not_valid',
@@ -1554,9 +1552,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     <div class="flex flex-wrap items-center gap-2">${statusPill('overstay', `${offer.code} eligible`)}
       <span class="chip border-2 border-alert bg-surface font-plate text-xs font-semibold text-alert-strong" data-testid="offence-chip">${offenceChipText(offer)}</span></div>
     <p class="mt-2 text-sm text-neutral-800">${offer.basis === 'no_payment_found'
-      ? offer.internalVariant === 'expired_session' ? 'No valid payment at the first scan: the paid session had already ended.' : 'No payment found at the first scan.'
-      : offer.basis === 'paid_to_passed' ? `Paid to passed (grace ${PAID_TO_GRACE_MINUTES} min ended), within the time allowance.` : 'Time allowance exceeded. Payment does not change a 701.'}
-      Offence from <span class="font-plate">${formatClock(offer.timeFrom)}</span>.</p>
+      ? offer.internalVariant === 'expired_session' ? 'Paid session ended' : 'No payment found'
+      : offer.basis === 'paid_to_passed' ? `Paid to + ${PAID_TO_GRACE_MINUTES} min passed` : 'Allowance exceeded'} · from <span class="font-plate">${formatClock(offer.timeFrom)}</span></p>
     ${issueButton(offer)}
   </section>`;
 
@@ -1586,7 +1583,6 @@ export function scanView(params: Record<string, string>, app: App): View {
     const r0 = result?.decision.kind === 'timed_new' ? result.decision.instance.restriction : undefined;
     return html`<section class="rounded-md border-2 border-alert bg-surface p-4" data-testid="payment-check-form">
       <div class="flex flex-wrap items-center gap-2"><h2 class="font-semibold text-neutral-900">Manual payment check${r0 ? html` · <span class="font-plate">${r0.code}</span>` : nothing}</h2></div>
-      <p class="mt-1 text-sm text-neutral-700">Your own check, for example the provider's app or the meter display. It is kept beside any automatic result; if they disagree you choose one.</p>
       <div class="mt-3 grid grid-cols-2 gap-2" role="group" aria-label="Payment found">
         <button type="button" class="chip-button justify-center" aria-pressed=${f.status === 'paid'} data-testid="pay-found" @click=${() => set({ status: 'paid', paidFrom: f.paidFrom || (pending ? hhmm(pending.meta.capturedAt) : '') })}>Paid session found</button>
         <button type="button" class="chip-button justify-center" aria-pressed=${f.status === 'not_found'} data-testid="pay-not-found" @click=${() => set({ status: 'not_found' })}>No payment found</button>
@@ -1635,19 +1631,19 @@ export function scanView(params: Record<string, string>, app: App): View {
       const manualP = lookupP === s.payment ? s.paymentAlt : s.payment;
       return html`<section class="rounded-md border-2 border-alert bg-surface p-4" data-testid="payment-approval">
         <div class="flex flex-wrap items-center gap-2">${statusPill('verify', 'Approval required')}<h2 class="font-semibold text-neutral-900">Payment results disagree</h2></div>
-        <p class="mt-2 text-sm text-neutral-800">Check the plate on the vehicle is <span class="font-plate font-semibold">${s.plate}</span>. If it was misread, correct it on the <a class="link" href="#/record/${s.id}">record</a> (Save and recheck). Then choose the result to use. No 702 and no infringement until you do; the other result stays on the record.</p>
+        <p class="mt-2 text-sm text-neutral-800">Check plate <span class="font-plate font-semibold">${s.plate}</span> (<a class="link" href="#/record/${s.id}">edit</a>), then choose.</p>
         <div class="mt-3 grid grid-cols-2 gap-2">${side(lookupP, 'Automatic lookup', 'lookup')}${side(manualP, 'Your check', 'manual')}</div>
       </section>`;
     }
     if (lookupFor === s.id && !l) {
-      return html`<section class="card text-sm" data-testid="payment-lookup" data-state="running">${statusPill('timing', 'Checking payment')} <span class="ml-1">Looking up payment for this plate…</span></section>`;
+      return html`<section class="card text-sm" data-testid="payment-lookup" data-state="running">${statusPill('timing', 'Checking payment')}</section>`;
     }
     const auto = l ? html`<p class="mt-1 text-xs text-neutral-600">Lookup automatic · <span class="font-plate">${hm(l.at)}</span></p>` : nothing;
     const approved = s.payment?.approved ? html`<p class="mt-1 text-xs text-neutral-600" data-testid="pay-approved">Approved: ${s.payment.approved.method === 'lookup' ? 'automatic lookup' : 'manual check'} · officer <span class="font-plate">${s.payment.approved.by || '—'}</span></p>` : nothing;
     let body: TemplateResult;
     if (s.payment?.method !== 'lookup' && s.payment) {
       // The officer's check leads (no lookup answer, or both agree).
-      body = html`${paymentBlock(s.payment)}${l && l.state !== 'unchecked' ? html`<p class="mt-2 text-xs text-neutral-600">Automatic lookup agrees.</p>` : nothing}${approved}`;
+      body = html`${paymentBlock(s.payment)}${l && l.state !== 'unchecked' ? html`<p class="mt-2 text-xs text-neutral-600">Lookup agrees</p>` : nothing}${approved}`;
       return html`<div data-testid="payment-lookup" data-state=${l?.state ?? 'manual'}>${body}${manualButton(false)}</div>`;
     }
     if (!l) return paymentCard(r);
@@ -1662,23 +1658,21 @@ export function scanView(params: Record<string, string>, app: App): View {
         break;
       case 'not_found':
         body = html`${statusPill('overstay', 'No payment found')}
-          <p class="mt-2 text-sm">No paid session for this plate and ${paymentRefs(pending?.meta.payment).map((x, i) => html`${i ? ', ' : ''}<span class="font-plate">${x}</span>`)}.</p>`;
+          <p class="mt-2 font-plate text-sm">${paymentRefs(pending?.meta.payment).join(', ')}</p>`;
         break;
       case 'no_valid_here': {
         const v = l.lastValidPayment!;
         body = html`${statusPill('overstay', 'No valid payment')}
-          <p class="mt-2 text-sm">Paid, but not for this parking area, segment or side. Treated as no payment here.</p>
           <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm" data-testid="last-valid-payment">
             <dt class="text-neutral-600">Last valid payment</dt><dd>${refLabel(v.source, v.sourceRef)}${v.segmentId ? html` · segment <span class="font-plate">${v.segmentId}</span>` : nothing}${v.side ? ` · ${SIDE_SHORT[v.side] ?? v.side}` : ''}</dd>
             <dt class="text-neutral-600">Paid</dt><dd class="font-plate">${hm(v.paidFrom)} → ${hm(v.paidTo)}</dd>
           </dl>
-          <p class="mt-1 text-xs text-neutral-600">Saved to this scan's record as evidence.</p>`;
+`;
         break;
       }
       default:
         body = html`${statusPill('overstay', 'Payment API offline')}
           <p class="mt-2 text-sm font-semibold text-neutral-900">Manual payment check required</p>
-          <p class="mt-1 text-sm text-neutral-700">You can carry on to the next scan. Record a manual check now, or payment is looked up again at the next scan of this vehicle. No 702 until a payment result exists.</p>
           <ul class="mt-2 grid gap-1">${paymentLines(pending?.meta.payment).map((line) => html`<li class="font-plate text-sm text-neutral-800">${line}</li>`)}</ul>`;
     }
     const unchecked = l.state === 'unchecked';
@@ -1796,7 +1790,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       pill: html`<span class="chip border-2 border-alert bg-surface font-plate text-xs font-semibold text-alert-strong">${offenceChipText(offer)}</span>`,
       title: `Start infringement for ${first}`,
       onClose: () => { handoffOffer = null; app.update(); },
-      body: html`<p>Filled in from this sighting: location, evidence images with their SHA-256, offence, locked time from (<span class="font-plate">${formatClock(offer.timeFrom)}</span>) and the payment check. The infringement number is allocated on this handset when you start.</p>
+      body: html`<p>Offence from <span class="font-plate">${formatClock(offer.timeFrom)}</span></p>
         <h3 class="mt-3 font-semibold text-neutral-900">Vehicle details</h3>
         <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-3 text-sm"><dt class="text-neutral-600">Licence plate</dt><dd>${plateBadge(first, 'sm')}</dd></dl>
         <div class="mt-2">${vehicleFields({ id: 'handoff', value: handoffVehicle, required: true, onChange: (patch) => { handoffVehicle = { ...handoffVehicle, ...patch }; app.update(); } })}</div>
@@ -2054,7 +2048,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     return banner(
       'active',
       `Offence alert dismissed · ${DISMISS_LABEL[reason]}`,
-      `${reason === 'disability_permit' && result?.comparison ? `Allowance doubled to ${formatMinutes(result.comparison.observation.limitMinutes)}; timing continues (ends ${formatClock(result.comparison.observation.allowanceEndsAt)}). No payment is required while the permit is displayed. ` : ''}The scan is kept in history with this reason.${flag ? ` The plate is tagged: from tomorrow every scan asks you to check the vehicle (“${FLAG_MESSAGE[flag]}”).` : ''}`,
+      [reason === 'disability_permit' && result?.comparison ? `Allowance doubled to ${formatMinutes(result.comparison.observation.limitMinutes)} · ends ${formatClock(result.comparison.observation.allowanceEndsAt)} · no payment required` : '', flag ? 'Plate tagged from tomorrow' : ''].filter(Boolean).join(' · ') || undefined,
       'alert-dismissed',
     );
   };
@@ -2070,7 +2064,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       testid: 'permit-sheet',
       pill: statusPill('verify', d.hits.length === 1 ? 'Permit on record' : `${d.hits.length} permits on record`),
       title: `${result?.plate ?? ''} holds a permit`,
-      body: html`<p>${zone ? `Check the vehicle and verify a street permit’s registered address lies on this segment of ${zone.segment.street} between ${zone.segment.fromStreet} and ${zone.segment.toStreet} (${zone.councilCode.toUpperCase()}, RPA ${zone.rpa}).` : 'Check the permit against the vehicle. Exempt only if holding this permit at this location makes the vehicle exempt; otherwise continue and the vehicle is timed as usual.'}</p>
+      body: html`<p>${zone ? `${zone.segment.street}, ${zone.segment.fromStreet} – ${zone.segment.toStreet} · ${zone.councilCode.toUpperCase()} · RPA ${zone.rpa}` : 'Check permit against vehicle.'}</p>
         <ul class="mt-3 grid gap-3">
           ${d.hits.map((h) => {
             const e = h.entry;
@@ -2111,7 +2105,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       testid: 'flag-sheet',
       pill: statusPill('verify', FLAG_LABEL[d.flag.kind]),
       title: FLAG_MESSAGE[d.flag.kind],
-      body: html`<p>Tagged ${formatIsoDate(localDateString(d.flag.createdAt))} when an overstay alert was dismissed (${FLAG_LABEL[d.flag.kind].toLowerCase()}).</p>`,
+      body: html`<p>Tagged ${formatIsoDate(localDateString(d.flag.createdAt))} · ${FLAG_LABEL[d.flag.kind]}</p>`,
       actions: html`<button type="button" class="btn-primary flex-col gap-0" data-testid="flag-confirm" @click=${() => void confirmKnownVehicle()}>
           <span class="flex items-center gap-2">${icon('check')} Confirmed</span>
           <span class="text-sm font-normal text-white/80">${d.flag.kind === 'disability' ? 'Permit displayed · tag kept · timed at 2 ×' : 'Authorised vehicle · tag kept · no timer'}</span>
@@ -2136,8 +2130,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       pill: statusPill('overstay'),
       title: 'Dismiss offence alert',
       onClose: () => { dismissOpen = false; app.update(); },
-      body: html`<p>Choose why the vehicle is not committing an offence. The scan stays in history with the reason.</p>
-        ${statutory ? html`<p class="mt-2 text-alert-strong"><span class="font-plate">${code}</span>${description ? ` (${description})` : ''} is a statutory restriction: disability and resident permits do not exempt here.</p>` : nothing}`,
+      body: html`<p>Choose a reason.</p>
+        ${statutory ? html`<p class="mt-2 text-alert-strong"><span class="font-plate">${code}</span> statutory: permits do not exempt.</p>` : nothing}`,
       actions: html`${reasons.map((x) => {
         const off = x.reason === 'disability_permit' && blocked;
         return html`<button type="button" class="btn-secondary h-auto flex-col items-start gap-0 text-left" data-testid=${`dismiss-${x.reason}`} ?disabled=${!!off} @click=${() => void dismissAlert(x.reason)}>

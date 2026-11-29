@@ -353,7 +353,7 @@ export function emptyState(title: string, body: string, action?: TemplateResult)
   return html`<div class="card flex flex-col items-center gap-3 py-10 text-center">
     <div class="text-neutral-500">${icon('list', 'h-12 w-12', 1.5)}</div>
     <h2 class="text-lg font-bold text-neutral-900">${title}</h2>
-    <p class="max-w-sm text-neutral-600">${body}</p>
+    ${body ? html`<p class="max-w-sm text-neutral-600">${body}</p>` : nothing}
     ${action ?? nothing}
   </div>`;
 }

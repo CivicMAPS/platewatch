@@ -227,6 +227,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
   };
   const openPermit = (entry: AllowEntry) => {
     if (safetyInterrupt()) return;
+    unsubscribeSafety?.();
     selectedPermit = entry;
     app.update();
     permitDialog.value?.showModal();

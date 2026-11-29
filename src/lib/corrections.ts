@@ -1,5 +1,5 @@
 import { db, queue, queued, uid } from './db';
-import { evaluate, newObservation, resighting, timingMatches } from './engine';
+import { capturedTimingLocation, evaluate, newObservation, resighting, timingMatches } from './engine';
 import { timingPaymentFromScans } from './paymentLookup';
 import { normalisePlate, isValidPlate, plateKey } from './plate';
 import type { Observation, PaymentCheck, PaymentLookup, ScanRecord } from './types';
@@ -19,7 +19,7 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
   const lists = await tx.objectStore('lists').getAll();
   const previous = s.observationId ? await obs.get(s.observationId) : undefined;
   const currentList = lists.find(l => l.id === s.listId) ?? lists.find(l => l.id === previous?.listId);
-  const location = s.meta.timingLocation;
+  const location = capturedTimingLocation(s);
   const list = currentList?.type === 'timed' && (s.meta.restriction !== undefined || location)
     ? { ...currentList,
         ...(s.meta.restriction !== undefined ? { restrictions: s.meta.restriction ? [s.meta.restriction] : [], untimedControls: [], payment: s.meta.payment } : {}),
@@ -29,9 +29,17 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
     : currentList;
   if (!list) throw new Error('List unavailable.');
   const at = s.meta.capturedAt;
-  const eligible = list.type === 'timed' ? (await obs.getAll()).filter(o =>
-    o.key === plateKey(plate) && timingMatches(o, list) && o.windowEndsAt > at && (!o.closedAt || o.closedAt > at)) : [];
-  const result = evaluate({at, plate, list, hotLists: lists.filter(l => l.type === 'hot'),
+  const eligible: Observation[] = [];
+  if (list.type === 'timed') {
+    for (const o of await obs.getAll()) {
+      if (o.key !== plateKey(plate) || o.windowEndsAt <= at || (o.closedAt && o.closedAt <= at)) continue;
+      const timingLocation = o.timingLocation?.extentId !== undefined ? o.timingLocation
+        : capturedTimingLocation(await scans.get(o.firstScanId), o.timingLocation);
+      const candidate = { ...o, timingLocation };
+      if (timingMatches(candidate, list, location)) eligible.push(candidate);
+    }
+  }
+  const result = evaluate({at, plate, list, timingLocation: location, hotLists: lists.filter(l => l.type === 'hot'),
     allowLists: lists.filter(l => l.type === 'allow'), observations: eligible.filter(o => o.startedAt <= at).map(o => ({...o,status:'active'}))});
   // A permit pop-up cannot be asked again here: a permit applying here keeps the record exempt;
   // otherwise the timing behind it applies.
@@ -42,7 +50,7 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
   if (decision.kind === 'timed_resighting') target = eligible.find(o => o.id === decision.observation.id);
   if ((decision.kind === 'timed_new' || decision.kind === 'timed_possible') && list.type === 'timed') {
     target = eligible.find(o => o.windowEndsAt === decision.instance.end && o.startedAt >= at)
-      ?? newObservation({id:uid(),list,plate,scanId:id,at,instance:decision.instance});
+      ?? newObservation({id:uid(),list,plate,scanId:id,at,instance:decision.instance,timingLocation:location});
   }
   const amendedAt = Date.now();
   const revisions = [...(s.revisions ?? []), {at:amendedAt,plate:s.plate,outcome:s.outcome}];

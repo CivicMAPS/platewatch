@@ -9,7 +9,7 @@
 import { comparePlates, plateKey, type MatchStrength } from './plate';
 import { restrictionInForce, nextRestrictionStart, type RestrictionInstance } from './restriction';
 import { localDateString } from './time';
-import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateList, TimedList, TimingLocation } from './types';
+import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateList, ScanRecord, StreetSegment, TimedList, TimingLocation } from './types';
 import { parseArea, parsePermitNumber, permitValidity, validPermitDate } from './permit';
 
 export interface HotHit {
@@ -87,6 +87,7 @@ export interface EngineInput {
   allowLists: readonly AllowList[];
   /** Observations for `list` (timed lists only); any status. */
   observations: readonly Observation[];
+  timingLocation?: TimingLocation;
   /** Plate record tags (disability / emergency vehicles). */
   flags?: readonly PlateFlag[];
 }
@@ -319,25 +320,39 @@ function decideTimed(input: EngineInput, list: TimedList, expireIds: Set<string>
   return flag.confirmedDay === localDateString(at) ? confirmed : { kind: 'timed_flag_check', flag, then: afterFlag, confirmed };
 }
 
+function extentId(segment: StreetSegment, externalId?: string): string | null {
+  const bounds = [segment.subFrom, segment.subTo].map((bound) => bound?.trim().toLowerCase().replace(/\s+/g, ' ') ?? '');
+  if (bounds.some(Boolean)) return JSON.stringify(bounds.every(Boolean) ? bounds.sort() : bounds);
+  const part = externalId?.trim();
+  return part && !part.endsWith(':all') ? part : null;
+}
+
 export function timingLocation(list: TimedList): TimingLocation {
   // Without a council segment ID, the officer's own list is the only reliable segment identity.
-  return { segmentId: list.roadSegmentId?.trim() || list.id, side: list.segment.side, parkingAreaId: list.payment?.parkingArea?.trim() || null };
+  return { segmentId: list.roadSegmentId?.trim() || list.id, side: list.segment.side,
+    parkingAreaId: list.payment?.parkingArea?.trim() || null, extentId: extentId(list.segment, list.externalId) };
+}
+
+/** Older captures can recover a part from the saved bounds without consulting the editable list. */
+export function capturedTimingLocation(scan: ScanRecord | undefined, saved = scan?.meta.timingLocation): TimingLocation | undefined {
+  if (saved && saved.extentId === undefined && scan?.meta.segment) return { ...saved, extentId: extentId(scan.meta.segment) };
+  return saved;
 }
 
 export function sameTimingLocation(a: TimingLocation, b: TimingLocation): boolean {
-  return a.segmentId === b.segmentId && a.side === b.side && a.parkingAreaId === b.parkingAreaId;
+  return a.segmentId === b.segmentId && a.side === b.side && a.parkingAreaId === b.parkingAreaId
+    && (a.extentId ?? null) === (b.extentId ?? null);
 }
 
-export function timingMatches(observation: Observation, list: TimedList): boolean {
-  if (!observation.timingLocation) return observation.listId === list.id;
-  const current = timingLocation(list);
+export function timingMatches(observation: Observation, list: TimedList, current = timingLocation(list)): boolean {
+  if (!observation.timingLocation) return observation.listId === list.id && current.extentId == null;
   return sameTimingLocation(observation.timingLocation, current) && (current.parkingAreaId !== null || observation.listId === list.id);
 }
 
 function decideTiming(input: EngineInput, list: TimedList, expireIds: Set<string>): Decision {
   const { at, plate } = input;
   const active = input.observations.filter(
-    (o) => timingMatches(o, list) && o.status === 'active' && o.startedAt <= at && !expireIds.has(o.id),
+    (o) => timingMatches(o, list, input.timingLocation) && o.status === 'active' && o.startedAt <= at && !expireIds.has(o.id),
   );
 
   const key = plateKey(plate);
@@ -360,7 +375,7 @@ export function evaluate(input: EngineInput): EngineResult {
   const current = list.type === 'timed' ? restrictionInForce(list, at) : null;
   const expireIds = new Set(
     input.observations.filter((o) => o.status === 'active' && (
-      o.windowEndsAt <= at || (o.paymentOnly && current && !current.restriction.paymentOnly && list.type === 'timed' && timingMatches(o, list))
+      o.windowEndsAt <= at || (o.paymentOnly && current && !current.restriction.paymentOnly && list.type === 'timed' && timingMatches(o, list, input.timingLocation))
     )).map((o) => o.id),
   );
   const hotHits = findHotHits(input.plate, input.hotLists);
@@ -401,6 +416,7 @@ export function newObservation(args: {
   scanId: string;
   at: number;
   instance: RestrictionInstance;
+  timingLocation?: TimingLocation;
   /** Disability permit confirmed: allowance twice the signed time. */
   concession?: 'disability';
 }): Observation {
@@ -408,7 +424,7 @@ export function newObservation(args: {
   const base: Observation = {
     id: args.id,
     listId: args.list.id,
-    timingLocation: timingLocation(args.list),
+    timingLocation: args.timingLocation ?? timingLocation(args.list),
     plate: args.plate,
     key: plateKey(args.plate),
     firstScanId: args.scanId,

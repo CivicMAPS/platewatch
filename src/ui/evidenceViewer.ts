@@ -18,6 +18,7 @@ export function evidenceViewer(update: () => void) {
   return {
     open(url: string, description: string) {
       if (safetyState().pending || ringingBranchCode1()) return;
+      unsubscribe?.();
       photo = { url, description };
       update();
       dialog.value?.showModal();

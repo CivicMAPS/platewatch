@@ -20,6 +20,7 @@ import {
   getFlags,
   deleteFlag,
   getObservations,
+  getAllObservations,
   getScan,
   getOutbox,
   removeOutbox,
@@ -287,6 +288,28 @@ describe('backend outbox (DB v7)', () => {
 });
 
 describe('timing location and correction history', () => {
+  it('closes an older timing when the next scan is on another extent of the same road side and area', async () => {
+    const { timingLocation, evaluate } = await import('../src/lib/engine');
+    const base = timed({ id: 'extent-a', roadSegmentId: '20055', payment: { parkingArea: '645', easyPark: [], payStay: [] } });
+    const firstList = { ...base, segment: { ...base.segment, subFrom: 'Bay 58', subTo: 'Bay 70' } };
+    const nextList = { ...base, id: 'extent-b', segment: { ...base.segment, subFrom: 'Bay 72', subTo: 'Bay 80' } };
+    const start = at(2026, 11, 23, 9);
+    const first = scan('extent-first', firstList.id, start, 'extent-timing');
+    const legacyLocation = { ...timingLocation(firstList), extentId: undefined };
+    first.meta = { ...first.meta, segment: firstList.segment, timingLocation: legacyLocation };
+    const instance = { restriction: r2P(), start, end: start + 5 * 3600_000 };
+    const observation = newObservation({ id: 'extent-timing', list: firstList, plate: first.plate, scanId: first.id, at: start, instance, timingLocation: legacyLocation });
+    await saveScan(first, observation);
+    const decide = async (list: typeof firstList) => evaluate({ at: start + 3 * 3600_000, plate: first.plate, list, observations: await getAllObservations(), hotLists: [], allowLists: [] }).decision;
+    expect(await decide(firstList)).toMatchObject({ kind: 'timed_resighting', overstay: true });
+    expect(await decide(nextList)).toMatchObject({ kind: 'timed_new' });
+    const second = scan('extent-second', nextList.id, start + 3 * 3600_000, 'next-timing');
+    second.meta.timingLocation = timingLocation(nextList);
+    await saveScan(second, newObservation({ id: 'next-timing', list: nextList, plate: second.plate, scanId: second.id, at: second.createdAt, instance }));
+    expect(await getObservations(firstList.id)).toMatchObject([{ id: observation.id, status: 'reset', closedByScanId: second.id }]);
+    expect(await getScan(first.id)).toBeDefined();
+  });
+
   it('reassigns a shared timing and retains its first evidence when the owning list is deleted', async () => {
     const { timingLocation } = await import('../src/lib/engine');
     const owner = timed({ id: 'owner', roadSegmentId: 'synthetic', payment: { parkingArea: '1', easyPark: [], payStay: [] } });

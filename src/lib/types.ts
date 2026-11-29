@@ -328,6 +328,8 @@ export interface TimingLocation {
   segmentId: string;
   side: StreetSide;
   parkingAreaId: string | null;
+  /** Distinguishes parts of the same road side. Null means the whole side. */
+  extentId?: string | null;
 }
 
 export interface CaptureMeta {

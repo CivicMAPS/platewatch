@@ -840,7 +840,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     const s = r.saved;
     if (!s || !list || s.listId !== list.id || (list.type !== 'timed' && list.type !== 'permit_zone') || r.closedElsewhere) return r;
     const at = s.meta.capturedAt;
-    const open = seenElsewhere(await getAllActiveObservations(), s.key, list.id, at).filter((o) => o.id !== s.observationId && (list?.type !== 'timed' || !timingMatches(o, list)));
+    const open = seenElsewhere(await getAllActiveObservations(), s.key, list.id, at)
+      .filter((o) => o.id !== s.observationId && (list?.type !== 'timed' || !timingMatches(o, list, s.meta.timingLocation)));
     const atomicallyClosed = (await getAllObservations()).filter((o) => o.closedByScanId === s.id);
     if (!open.length && !atomicallyClosed.length) return r;
     const closed = await Promise.all(atomicallyClosed.map(async (o) => ({ listName: (await getList(o.listId))?.name ?? 'another list', startedAt: o.startedAt })));

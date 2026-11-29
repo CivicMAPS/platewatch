@@ -1,4 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { capturedTimingLocation, sameTimingLocation } from './engine';
 import { registrationTypeCode, vehicleTypeCode } from './vehicle';
 import {
   DEFAULT_SETTINGS,
@@ -241,7 +242,7 @@ export async function getActiveObservations(listId: string): Promise<Observation
 
 /** Every running timing on any list (WF-S27 27h: a plate seen elsewhere closes its earlier timing). */
 export async function getAllActiveObservations(): Promise<Observation[]> {
-  return (await (await db()).getAll('observations')).filter((o) => o.status === 'active');
+  return (await getAllObservations()).filter((o) => o.status === 'active');
 }
 
 export async function getObservation(id: string): Promise<Observation | undefined> {
@@ -281,15 +282,16 @@ export async function saveScan(scan: ScanRecord, observation?: Observation, also
   const scans = tx.objectStore('scans');
   const timings = tx.objectStore('observations');
   const outbox = tx.objectStore('outbox');
-  const location = scan.meta.timingLocation;
+  const location = capturedTimingLocation(scan);
   if (location && scan.outcome !== 'hot_sighting' && !await scans.getKey(scan.id)) {
     for (const open of await timings.getAll()) {
       if (open.key !== scan.key || open.status !== 'active' || open.startedAt > scan.meta.capturedAt || open.id === observation?.id) continue;
-      const previous = open.timingLocation ?? (await scans.get(open.firstScanId))?.meta.timingLocation;
+      const previous = open.timingLocation?.extentId !== undefined ? open.timingLocation
+        : capturedTimingLocation(await scans.get(open.firstScanId), open.timingLocation);
       const elsewhere = previous
-        ? previous.segmentId !== location.segmentId || previous.side !== location.side || previous.parkingAreaId !== location.parkingAreaId ||
+        ? !sameTimingLocation(previous, location) ||
           (location.parkingAreaId === null && open.listId !== scan.listId)
-        : open.listId !== scan.listId;
+        : open.listId !== scan.listId || location.extentId != null;
       if (elsewhere) {
         await timings.put({ ...open, status: 'reset', closedAt: scan.meta.capturedAt, closedReason: 'seen_elsewhere', closedByScanId: scan.id });
         await queue(outbox, 'observation', open.id);
@@ -331,7 +333,14 @@ export async function getScansSince(ms: number): Promise<ScanRecord[]> {
 }
 
 export async function getAllObservations(): Promise<Observation[]> {
-  return (await db()).getAll('observations');
+  const tx = (await db()).transaction(['observations', 'scans'], 'readonly');
+  const observations = await tx.objectStore('observations').getAll();
+  const scans = tx.objectStore('scans');
+  return Promise.all(observations.map(async (o) => {
+    if (o.status !== 'active' || o.timingLocation?.extentId !== undefined) return o;
+    const location = capturedTimingLocation(await scans.get(o.firstScanId), o.timingLocation);
+    return location ? { ...o, timingLocation: location } : o;
+  }));
 }
 
 export async function deleteScan(id: string): Promise<void> {

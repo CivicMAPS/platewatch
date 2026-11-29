@@ -563,6 +563,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const hot = plate ? (await getHotLists()).find(h => h.entries.some(e => plateKey(e.plate) === plateKey(plate))) : undefined;
     if (hot && !(await app.confirm({
       title: 'Hot list plate',
+      status: statusPill('hot_sighting', 'Hot list'),
       body: `${plate} is on the hot list “${hot.name}”. Dismiss it anyway?`,
       confirmLabel: 'Dismiss',
       cancelLabel: 'Keep reviewing',
@@ -2109,7 +2110,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       body: html`<p>Tagged ${formatIsoDate(localDateString(d.flag.createdAt))} when an overstay alert was dismissed (${FLAG_LABEL[d.flag.kind].toLowerCase()}).</p>`,
       actions: html`<button type="button" class="btn-primary flex-col gap-0" data-testid="flag-confirm" @click=${() => void confirmKnownVehicle()}>
           <span class="flex items-center gap-2">${icon('check')} Confirmed</span>
-          <span class="text-sm font-normal text-white/80">${d.flag.kind === 'disability' ? 'Permit displayed' : 'Authorised vehicle'} · tag kept · no timer</span>
+          <span class="text-sm font-normal text-white/80">${d.flag.kind === 'disability' ? 'Permit displayed · tag kept · timed at 2 ×' : 'Authorised vehicle · tag kept · no timer'}</span>
         </button>
         <button type="button" class="btn-secondary flex-col gap-0" data-testid="flag-dismiss" @click=${() => void dismissKnownVehicle()}>
           <span>Dismiss</span>

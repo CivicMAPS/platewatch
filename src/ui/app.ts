@@ -33,6 +33,8 @@ interface ConfirmRequest {
   confirmLabel: string;
   cancelLabel: string;
   danger: boolean;
+  /** Status pill above the title (colour + icon + text), e.g. HOT LIST (WF-S33 33e). */
+  status?: TemplateResult;
   resolve: (ok: boolean) => void;
 }
 
@@ -174,11 +176,12 @@ export class App {
     }, ms);
   }
 
-  confirm(opts: { title: string; body: string; confirmLabel?: string; cancelLabel?: string; danger?: boolean }): Promise<boolean> {
+  confirm(opts: { title: string; body: string; confirmLabel?: string; cancelLabel?: string; danger?: boolean; status?: TemplateResult }): Promise<boolean> {
     this.confirmReq?.resolve(false);
     return new Promise((resolve) => {
       this.confirmReq = {
         title: opts.title,
+        ...(opts.status ? { status: opts.status } : {}),
         body: opts.body,
         confirmLabel: opts.confirmLabel ?? 'Confirm',
         cancelLabel: opts.cancelLabel ?? 'Cancel',
@@ -197,6 +200,7 @@ export class App {
     // Bottom sheet on the handset (design system: modal backdrop rgba(0,0,0,.40), no blur; shadow-xl).
     return html`<div class="fixed inset-0 z-[70] flex items-end justify-center bg-black/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
       <div class="w-full max-w-md rounded-t-xl border border-neutral-200 bg-surface p-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] shadow-xl sm:rounded-xl sm:pb-4">
+        ${c.status ? html`<div class="mb-2" data-testid="confirm-status">${c.status}</div>` : nothing}
         <h2 id="confirm-title" class="text-lg font-bold">${c.title}</h2>
         <p class="mt-2 whitespace-pre-line">${c.body}</p>
         <div class="mt-5 grid grid-cols-2 gap-3">

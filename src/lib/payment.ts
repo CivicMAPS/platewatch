@@ -146,3 +146,15 @@ export function topUpPaidTo(args: { scanAt: number; paidTo: string; currentPaidT
   if (args.currentPaidTo !== undefined && paidTo <= args.currentPaidTo) return { error: 'The new paid to must be later than the current one. Tick "Ends tomorrow" if it runs past midnight.' };
   return { paidTo };
 }
+
+export function paymentConfigurationError(payment?: PaymentAreas): string | undefined {
+  if (!payment) return undefined;
+  if (payment.easyPark.some((area) => !area.trim())) return 'EasyPark AreaNumber is required.';
+  if (payment.payStay.some(({ zone }) => !zone.trim())) return 'PayStay ParkingZone is required.';
+  const normalised = normalisePayment(payment);
+  if (normalised.payStay.some(({ zone }) => !normalised.meters?.some((meter) =>
+    meter.payStay.includes(zone) || (!meter.payStay.length && !meter.easyPark.length)))) {
+    return 'Meter ID is required when a PayStay ParkingZone is set.';
+  }
+  if (payment.meters?.some((meter) => !meter.id.trim())) return 'Meter ID is required.';
+}

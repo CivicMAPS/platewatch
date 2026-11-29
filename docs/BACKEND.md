@@ -27,7 +27,7 @@ the whole workflow and life cycle with a real, persistent database:
 | Hot-list hit (owner 25/11) | Blocking pop-up: plate, make, type, colour, alert message, More information (history, interactions, known locations, owner description); **CODE 1** or **SAFE & CLEAR** + optional note; no answer by the deadline → handset raises a **soft Code 1** | `hot_hits`, `alerts`, `alert_events` | Amber soft Code 1 banner for dispatch and the officer's team supervisor (or the fallback); acknowledge = radio requested → **radio OK** or **no response → Code 1** |
 | Code 1 | Officer: red banner, location every 10 s, cancel if raised in error. Every other handset in the branch: **red alarm with sound** and the location pin until RECEIVED, then a banner until cleared | `alerts`, `alert_locations`, `alert_receipts` | Red banner (always above), siren until acknowledged, location trail, **clear with an outcome** |
 | Roster | — | `staff`, `shifts` | **Roster**: staff, roles, teams, branch, officer numbers, who is on shift today (routes the soft Code 1) |
-| Payment check (S30) | "Look up paid session (test provider)" fills the form; the officer still saves | `paid_sessions` | **Paid sessions (test)**: create sessions as EasyPark / PayStay would |
+| Payment check (S30) | Every paid-space scan looks up the preceding 24 hours; a manual check is available, and an officer approves disagreement | `paid_sessions` | **Paid sessions (test)**: create sessions as EasyPark / PayStay would |
 | Issue infringement (S31) | 4-step wizard (8d-i–8d-iv) on the device; I-N allocated and signed on the device at start; works offline | `statements` (hash chain), `pools`, `infringements`, `infringement_events` | **Infringements** with evidence, notes, signed statements and the life-cycle timeline |
 | Void without reissue | Record → *Request void* (reason) | `void_requested` | Supervisor **Approve void** / **Reject** |
 | Void + reissue | Record → *Reissue* (reason) → wizard → new I-N | Original `voided` when the reissue is accepted — no approval | Both numbers linked |
@@ -58,12 +58,11 @@ cp .env.example .env                    # set the two tokens
 docker compose up --build               # PostgreSQL 16 + the server on :8787
 ```
 
-### AWS (field testing): `platewatch.civicmaps.com.au`
+### Other hosts
 
-`deploy/aws` is a CDK app: a Route 53 zone for the delegated subdomain, RDS PostgreSQL, the server
-on ECS Fargate behind an HTTPS load balancer, tokens in Secrets Manager. Runbook and costs:
-[deploy/aws/README.md](../deploy/aws/README.md). The image is `server/Dockerfile` (verified to build
-and serve here); the server verifies the RDS TLS certificate (`PLATEWATCH_DB_CA_FILE`).
+Build the same image with `docker build -f server/Dockerfile -t platewatch .`. Supply a PostgreSQL connection string via `DATABASE_URL`, set the auth mode explicitly, and configure storage. For the local adapter, mount a writable persistent volume at `/app/platewatch-photos`. For an S3-compatible endpoint, choose `s3` and set the region, bucket, endpoint and credentials. Use a private bucket. The API checks the capture SHA-256 when accepting a full image. PostgreSQL stores the object reference and SHA-256, and can still read older database-stored images. Deploy behind HTTPS for connected handset testing.
+
+The historical CDK recipe under `deploy/aws` uses the previous environment contract. That recipe needs a `DATABASE_URL` secret, auth mode and persistent photo storage before it can deploy this server revision.
 
 ### Field testing on phones
 
@@ -77,10 +76,11 @@ PostgreSQL. For a LAN `http://` address, build the app with
 
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
-| `DATABASE_URL` | yes (or `PG*`) | — | `postgres://user:pass@host:5432/db`, or `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` |
-| `PLATEWATCH_DB_CA_FILE` | no | — | Verify the database's TLS certificate against this CA bundle (`/app/rds-ca.pem` in the image) |
-| `PLATEWATCH_DEVICE_TOKEN` | yes (≥ 24 chars) | — | Bearer token handsets present |
-| `PLATEWATCH_CONSOLE_TOKEN` | yes (≥ 24 chars, ≠ device token) | — | Bearer token for the console |
+| `DATABASE_URL` | yes | — | Standard PostgreSQL connection string, e.g. `postgres://user:pass@host:5432/db` |
+| `PLATEWATCH_DB_CA_FILE` | no | — | Verify the database's TLS certificate against this mounted CA bundle |
+| `PLATEWATCH_AUTH_MODE` | yes | — | `development` or `oidc` |
+| `PLATEWATCH_DEVICE_TOKEN` | development only (≥ 24 chars) | — | Bearer token handsets present |
+| `PLATEWATCH_CONSOLE_TOKEN` | development only (≥ 24 chars, ≠ device token) | — | Bearer token for the console |
 | `PLATEWATCH_COUNCIL` | no | `com` | Council code the I-N statements must name |
 | `PLATEWATCH_CORS_ORIGINS` | no | `*` | Comma-separated origins (bearer tokens, no cookies) |
 | `PLATEWATCH_APP_DIR` | no | `./dist` if present | Built PWA served at `/` |
@@ -91,6 +91,13 @@ PostgreSQL. For a LAN `http://` address, build the app with
 | `PLATEWATCH_RADIO_ESCALATE_SECONDS` | no | `0` | Auto-escalate a soft Code 1 with no radio response (0 = manual) |
 | `PORT` | no | `8787` | Listen port |
 
+### Authentication and storage
+
+- **Development sign-in.** Configure different device and console tokens, use a synthetic officer number on the handset, and choose a synthetic roster identity in the console. Use this mode for demos and tests.
+- **OIDC.** The server validates JWT access tokens against the configured issuer and JWKS URL, requires a subject and expiry, and verifies separate audiences for device and console routes. Configure the officer claim for device access. Match the console roster ID to the token subject and provision the first roster manager in PostgreSQL before switching from development mode. The handset accepts a bearer access token through Settings and the console accepts one at sign-in. Interactive authentication and token renewal belong to the host identity integration. A registered signing key is tied to the authenticated officer and subject.
+- **Storage.** `PLATEWATCH_PHOTO_STORAGE=local` uses `PLATEWATCH_PHOTO_DIR`. `s3` uses `S3_REGION` and `S3_BUCKET`. Set `S3_ENDPOINT` and `S3_PATH_STYLE=true` for services that require an explicit path-style endpoint. Supply credentials through the documented environment variables or the SDK's standard credential chain.
+- **Payments.** Providers default to off. To exercise automatic lookup, set `PLATEWATCH_PAYMENT_PROVIDER=test` in development mode and create synthetic sessions in the console with their parking area, segment and side. The provider contract returns 24-hour history. The handset selects the latest applicable session using the capture snapshot. Offline lookup leaves Next scan available. Officers approve conflicting checks on the handset.
+
 ### Connect a handset
 
 1. **Settings → Officer number** (digits, up to 5: it becomes the I-N officer id).
@@ -100,6 +107,8 @@ PostgreSQL. For a LAN `http://` address, build the app with
    team supervisor and dispatch on shift today. Then **Devices** (team supervisor or compliance
    lead) → **Approve**. Until then the device still issues offline;
    the server accepts the numbers once the key is approved.
+
+In **Roster**, a team supervisor or compliance lead can set an officer's patrol zone or RPA and choose **Save area**. Use the zone identifier from the lists imported on the handset. The assignment remains in effect until changed or cleared. The finder opens to that area after sync and keeps the last synced assignment available offline for the same sign-in.
 
 ## 1a. Hot-list officer safety (owner direction 25/11/2026)
 
@@ -229,7 +238,7 @@ Errors: `{ error: <code>, message, details? }`.
 |---|---|---|---|
 | GET | `/api/health` | anyone | `{ ok, council, version, time }` |
 | POST | `/api/devices/register` | device | `{ publicJwk, label, officerNumber }` → `{ keyId, status, council }` |
-| GET | `/api/devices/me` | device | Key status |
+| GET | `/api/devices/me` | device | Key status and the officer's patrol-area assignment |
 | POST | `/api/sync` | device | `{ scans[], observations[], hotEvents[] }` (≤ 200 each) → `{ accepted, rejected }` |
 | POST | `/api/hot-hits` · `/api/hot-hits/:id/response` | device | Report a hit at once; answer it (`safe_clear` / `code1`, note). Hits and answers also arrive through `/api/sync` |
 | POST | `/api/alerts/soft-code1` | device | `{ hit, at, location }` at the deadline (idempotent per hit) |
@@ -244,6 +253,7 @@ Errors: `{ error: <code>, message, details? }`.
 | GET | `/api/payments/lookup?plate=&at=&ref=` | device | Test provider: covering paid session or `null` |
 | GET | `/api/console/directory` | token | Who can sign in (bootstrap flag when the roster is empty) |
 | GET/POST | `/api/console/staff` · `/staff/:id/shift` | staff / managers | Roster and today's shifts |
+| POST | `/api/console/staff/:id/patrol-area` | managers | Set `{ patrolArea: { type, value } }` or clear with `{ patrolArea: null }`. The type is `patrol_zone` or `rpa`. |
 | GET | `/api/console/summary` · `/alerts` · `/alerts/:id` · `/hits` | staff | Live counts, banners (`forMe`), alert detail with trail, receipts, profile; hits feed |
 | POST | `/api/console/alerts/:id/acknowledge` · `/radio-ok` · `/escalate` · `/clear` · `/cancel` | dispatch / recipients / staff | Soft Code 1: request radio, resolve, escalate. Code 1: acknowledge, clear with an outcome, cancel as raised in error |
 | GET | `/api/console/infringements` · `/:number` | staff | List; detail with events, statements, evidence |

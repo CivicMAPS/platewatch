@@ -1,4 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { capturedTimingLocation, timingLocationsMatch } from './engine';
 import { registrationTypeCode, vehicleTypeCode } from './vehicle';
 import {
   DEFAULT_SETTINGS,
@@ -27,6 +28,7 @@ export interface OutboxItem {
   queuedAt: number;
   attempts: number;
   lastError?: string;
+  rejected?: boolean;
 }
 
 interface PlateWatchDB extends DBSchema {
@@ -180,10 +182,10 @@ export async function putLists(lists: readonly PlateList[]): Promise<void> {
   await tx.done;
 }
 
-/** Delete a list and everything recorded against it; unlink deleted allow lists. */
+/** Delete a list and unshared records. Shared timings retain their original scan evidence. */
 export async function deleteList(id: string): Promise<void> {
   const d = await db();
-  const tx = d.transaction(['lists', 'scans', 'observations'], 'readwrite');
+  const tx = d.transaction(['lists', 'scans', 'observations', 'outbox'], 'readwrite');
   const lists = tx.objectStore('lists');
   const target = await lists.get(id);
   if (target?.type === 'allow') {
@@ -193,14 +195,39 @@ export async function deleteList(id: string): Promise<void> {
       }
     }
   }
-  for (const key of await tx.objectStore('scans').index('by-list').getAllKeys(id)) {
-    await tx.objectStore('scans').delete(key);
+  const scans = tx.objectStore('scans');
+  const observations = tx.objectStore('observations');
+  const outbox = tx.objectStore('outbox');
+  const ownScans = await scans.index('by-list').getAll(id);
+  for (const timing of await observations.index('by-list').getAll(id)) {
+    const evidence = await scans.index('by-observation').getAll(timing.id);
+    let replacement: string | undefined;
+    for (const scan of evidence) {
+      if (scan.listId !== id && (await lists.get(scan.listId))?.type === 'timed') {
+        replacement = scan.listId;
+        break;
+      }
+    }
+    if (replacement) {
+      await observations.put({ ...timing, listId: replacement });
+      await queue(outbox, 'observation', timing.id);
+    } else {
+      await observations.delete(timing.id);
+      await outbox.delete(`observation:${timing.id}`);
+      for (const scan of evidence) {
+        await scans.delete(scan.id);
+        await outbox.delete(`scan:${scan.id}`);
+      }
+    }
   }
-  for (const key of await tx.objectStore('observations').index('by-list').getAllKeys(id)) {
-    await tx.objectStore('observations').delete(key);
+  for (const scan of ownScans) {
+    if (scan.observationId && await observations.getKey(scan.observationId)) continue;
+    await scans.delete(scan.id);
+    await outbox.delete(`scan:${scan.id}`);
   }
   await lists.delete(id);
   await tx.done;
+  queued();
 }
 
 /* ─────────────────────────── Observations ─────────────────────────── */
@@ -215,7 +242,7 @@ export async function getActiveObservations(listId: string): Promise<Observation
 
 /** Every running timing on any list (WF-S27 27h: a plate seen elsewhere closes its earlier timing). */
 export async function getAllActiveObservations(): Promise<Observation[]> {
-  return (await (await db()).getAll('observations')).filter((o) => o.status === 'active');
+  return (await getAllObservations()).filter((o) => o.status === 'active');
 }
 
 export async function getObservation(id: string): Promise<Observation | undefined> {
@@ -252,7 +279,22 @@ export async function expireObservations(ids: readonly string[], at: number): Pr
 export async function saveScan(scan: ScanRecord, observation?: Observation, alsoQueue: readonly { kind: OutboxKind; id: string }[] = []): Promise<void> {
   const d = await db();
   const tx = d.transaction(['scans', 'observations', 'outbox'], 'readwrite');
-  await tx.objectStore('scans').put(scan);
+  const scans = tx.objectStore('scans');
+  const timings = tx.objectStore('observations');
+  const outbox = tx.objectStore('outbox');
+  const location = capturedTimingLocation(scan);
+  if (location && scan.outcome !== 'hot_sighting' && !await scans.getKey(scan.id)) {
+    for (const open of await timings.getAll()) {
+      if (open.key !== scan.key || open.status !== 'active' || open.startedAt > scan.meta.capturedAt || open.id === observation?.id) continue;
+      const previous = open.timingLocation?.extentId !== undefined ? open.timingLocation
+        : capturedTimingLocation(await scans.get(open.firstScanId), open.timingLocation);
+      if (!timingLocationsMatch(previous, location, open.listId === scan.listId)) {
+        await timings.put({ ...open, status: 'reset', closedAt: scan.meta.capturedAt, closedReason: 'seen_elsewhere', closedByScanId: scan.id });
+        await queue(outbox, 'observation', open.id);
+      }
+    }
+  }
+  await scans.put(scan);
   await queue(tx.objectStore('outbox'), 'scan', scan.id);
   if (observation) {
     await tx.objectStore('observations').put(observation);
@@ -287,7 +329,14 @@ export async function getScansSince(ms: number): Promise<ScanRecord[]> {
 }
 
 export async function getAllObservations(): Promise<Observation[]> {
-  return (await db()).getAll('observations');
+  const tx = (await db()).transaction(['observations', 'scans'], 'readonly');
+  const observations = await tx.objectStore('observations').getAll();
+  const scans = tx.objectStore('scans');
+  return Promise.all(observations.map(async (o) => {
+    if (o.status !== 'active' || o.timingLocation?.extentId !== undefined) return o;
+    const location = capturedTimingLocation(await scans.get(o.firstScanId), o.timingLocation);
+    return location ? { ...o, timingLocation: location } : o;
+  }));
 }
 
 export async function deleteScan(id: string): Promise<void> {
@@ -412,11 +461,11 @@ let outboxHook: (() => void) | null = null;
 export function setOutboxHook(fn: (() => void) | null): void {
   outboxHook = fn;
 }
-const queued = () => outboxHook?.();
+export const queued = () => outboxHook?.();
 
 type OutboxStore = { put(value: OutboxItem): Promise<unknown>; get(key: string): Promise<OutboxItem | undefined> };
 
-async function queue(store: OutboxStore, kind: OutboxKind, id: string, now = Date.now()): Promise<void> {
+export async function queue(store: OutboxStore, kind: OutboxKind, id: string, now = Date.now()): Promise<void> {
   const key = `${kind}:${id}`;
   const prev = await store.get(key);
   // Strictly increasing, so a change made while a send is in flight is never dropped by removeOutbox.
@@ -446,10 +495,10 @@ export async function removeOutbox(key: string, queuedAt: number): Promise<void>
   await tx.done;
 }
 
-export async function markOutboxFailed(key: string, queuedAt: number, error: string): Promise<void> {
+export async function markOutboxFailed(key: string, queuedAt: number, error: string, rejected = false): Promise<void> {
   const tx = (await db()).transaction('outbox', 'readwrite');
   const cur = await tx.store.get(key);
-  if (cur && cur.queuedAt === queuedAt) await tx.store.put({ ...cur, attempts: cur.attempts + 1, lastError: error });
+  if (cur && cur.queuedAt === queuedAt) await tx.store.put({ ...cur, attempts: cur.attempts + 1, lastError: error, rejected });
   await tx.done;
 }
 

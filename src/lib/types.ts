@@ -124,6 +124,8 @@ export interface StreetSegment {
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 export interface TimedRestriction {
+  /** A signed paid control with no time allowance. */
+  paymentOnly?: boolean;
   id: string;
   /** Signage code, e.g. "2P", "1/2P", "P15". */
   code: string;
@@ -302,6 +304,11 @@ export interface PermitZoneList extends BaseList {
 
 export type PlateList = AllowList | TimedList | HotList | PermitZoneList;
 
+export interface PatrolAreaAssignment {
+  type: 'patrol_zone' | 'rpa';
+  value: string;
+}
+
 /* ─────────────────────────── Capture metadata ─────────────────────────── */
 
 export interface GeoFix {
@@ -317,7 +324,19 @@ export interface GeoFix {
   timestamp: number;
 }
 
+export interface TimingLocation {
+  segmentId: string;
+  side: StreetSide;
+  parkingAreaId: string | null;
+  /** Distinguishes parts of the same road side. Null means the whole side. */
+  extentId?: string | null;
+}
+
 export interface CaptureMeta {
+  timeSource?: 'photo_exif' | 'file_selection' | 'typed';
+  timingLocation?: TimingLocation;
+  segment?: StreetSegment;
+  restriction?: TimedRestriction | null;
   payment?: PaymentAreas;
   /** Device clock at shutter (epoch ms). */
   capturedAt: number;
@@ -469,6 +488,7 @@ export interface PaymentElsewhere {
  */
 export interface PaymentLookup {
   state: 'paid' | 'expired' | 'not_found' | 'no_valid_here' | 'unchecked';
+  sessions?: PaymentSession[];
   reason?: 'offline' | 'provider_unavailable' | 'not_configured';
   /** When the provider answered, or the attempt ended. */
   at: number;
@@ -477,7 +497,20 @@ export interface PaymentLookup {
   lastValidPayment?: PaymentElsewhere;
 }
 
+export interface PaymentSession {
+  source: PaymentSource;
+  sourceRef: string;
+  paidFrom: number;
+  paidTo: number;
+  parkingAreaId?: string;
+  segmentId?: string | null;
+  side?: string | null;
+}
+
 export interface ScanRecord {
+  captureMethod?: 'typed';
+  ocrPlate?: string;
+  plateCorrections?: { from: string; to: string; at: number }[];
   revisions?: {at:number; plate:string; outcome:ScanOutcome}[];
   /** Payment result that drives 701 / 702 for this scan: the lookup's, the officer's, or the one approved (WF-S30). */
   payment?: PaymentCheck;
@@ -579,6 +612,8 @@ export interface PlateFlag {
  * was in force at that moment ends (or the officer resets it).
  */
 export interface Observation {
+  paymentOnly?: boolean;
+  timingLocation?: TimingLocation;
   id: string;
   listId: string;
   plate: string;
@@ -630,8 +665,6 @@ export interface Settings {
   cameraZoom: number;
   /** Record field diagnostics on this device (see src/lib/diagnostics.ts). */
   diagnostics: boolean;
-  /** Home: patrol zone shown (null = all zones, '' = lists without a zone). */
-  listZoneFilter: string | null;
   /** CivicMAPS display theme: light civic surfaces, or the design system's low-light dark theme. */
   theme: 'light' | 'dark';
   /**
@@ -656,7 +689,6 @@ export const DEFAULT_SETTINGS: Settings = {
   cameraZoom: 1,
   // On during the development field-test stage; turn the default off before production.
   diagnostics: true,
-  listZoneFilter: null,
   theme: 'light',
   officerNumber: '',
   backendUrl: '',

@@ -18,7 +18,7 @@
  */
 import Ajv2020 from 'ajv/dist/2020.js';
 import handoffSchema from '../schemas/platewatch-infringement-handoff.v1.schema.json';
-import { canonical, GENESIS_HASH, numberFor, sha256Hex, verifyStatement, type AllocationStatement, type IssueStatement, type Signed } from '../src/lib/inNumber';
+import { canonical, GENESIS_HASH, numberFor, officerDigits, sha256Hex, verifyStatement, type AllocationStatement, type IssueStatement, type Signed } from '../src/lib/inNumber';
 import { timeFromFor, variantFor } from '../src/lib/issuance';
 import type { InfringementHandoff } from '../src/lib/infringement';
 import type { IssuedRecord, VoidReason } from '../src/lib/types';
@@ -78,13 +78,27 @@ async function reject(c: Tx, number: string, actor: string, e: HttpError, record
   return { number, status: 'rejected', rejection };
 }
 
-export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; now: number }): Promise<BundleResult> {
+function matchesOfficer(value: unknown, officer: string): boolean {
+  if (typeof value !== 'string') return false;
+  try { return officerDigits(value) === officer; } catch { return false; }
+}
+
+export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; now: number; oidcOfficer?: string }): Promise<BundleResult> {
   const dev = (await c.query<{ public_jwk: JsonWebKey; status: string }>('select public_jwk, status from devices where key_id = $1 for update', [b.keyId])).rows[0];
   if (!dev) throw new HttpError(404, 'unknown_device', 'This device key is not registered.');
   if (dev.status !== 'approved') throw new HttpError(403, 'device_not_approved', `Device key ${b.keyId} is ${dev.status}; a supervisor must approve it before its numbers are accepted.`);
 
   const a = b.allocation;
   if (!a?.statement || a.statement.type !== 'allocation') throw new HttpError(422, 'invalid', 'Allocation statement missing.');
+  if (opts.oidcOfficer !== undefined) {
+    let officer: string;
+    try { officer = officerDigits(opts.oidcOfficer); }
+    catch { throw new HttpError(403, 'officer_mismatch', 'The signed-in officer cannot allocate infringement numbers.'); }
+    if (a.statement.officer !== officer || (b.record &&
+        (!matchesOfficer(b.record.officerNumber, officer) || !matchesOfficer(b.record.handoff?.officerNumber, officer)))) {
+      throw new HttpError(403, 'officer_mismatch', 'The infringement must belong to the signed-in officer.');
+    }
+  }
   if ((await sha256Hex(canonical(a.statement))) !== a.hash) throw new HttpError(422, 'hash_mismatch', 'Allocation hash does not match the statement.');
   const number = await numberFor(a);
 
@@ -165,6 +179,8 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
   if (!validateHandoff(r.handoff)) return reject(c, number, officer, new HttpError(422, 'invalid_handoff', 'Hand-off payload does not validate against the schema.'), r);
   const handoff = r.handoff as unknown as InfringementHandoff;
   if (r.offenceCode !== '701' && r.offenceCode !== '702') return reject(c, number, officer, new HttpError(422, 'invalid', 'Offence code must be 701 or 702.'), r);
+  if (handoff.offence.decisionRule === 'time_first' && r.offenceCode !== handoff.offence.suggestedCode)
+    return reject(c, number, officer, new HttpError(422, 'offence_decision', 'The offence must match the sighting decision.'), r);
   const lockedFrom = timeFromFor(handoff, r.offenceCode);
   if (Date.parse(r.timeFrom) !== Date.parse(lockedFrom)) return reject(c, number, officer, new HttpError(422, 'time_from', `Time from must be the locked ${lockedFrom}.`), r);
   if (!(Date.parse(r.timeTo) >= Date.parse(r.timeFrom))) return reject(c, number, officer, new HttpError(422, 'time_to', 'Time to is before time from.'), r);

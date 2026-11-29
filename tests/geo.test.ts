@@ -64,6 +64,12 @@ describe('fix for a manual capture', () => {
     expect((await g.fixForCapture(shutter))?.timestamp).toBe(9_000);
   });
 
+  it('attaches the newest fix even when an earlier fix was more accurate', async () => {
+    const tracker = new GeoTracker();
+    (tracker as unknown as { recent: GeoFix[] }).recent = [fix(8_000, 3), fix(9_000, 40), fix(11_000, 2)];
+    expect(await tracker.fixForCapture(10_000)).toMatchObject({ timestamp: 9_000, accuracy: 40 });
+  });
+
   it('accepts a cached fix from before the shutter without waiting for a new one', async () => {
     const shutter = 10_000;
     const getCurrentPosition = stubGeolocation(position(shutter - 2_000));

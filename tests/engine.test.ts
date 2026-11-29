@@ -14,6 +14,18 @@ function observe(plate: string, startedAt: number, patch: Partial<Observation> =
 const base = { list, hotLists: [], allowLists: [allow(['RES001'])], observations: [] as Observation[] };
 
 describe('timed list workflow', () => {
+  it('starts the timed allowance after a payment-only control, including for old observations', () => {
+    const withMeter = timed({ restrictions: [r2P({ allDay: false, startTime: '09:00', endTime: '17:00' })],
+      untimedControls: [{ control: 'metered', label: 'Metered', days: [1], allDay: false, startTime: '08:00', endTime: '18:00', description: '' }] });
+    const input = { ...base, list: withMeter, plate: 'ZXQ101', allowLists: [] };
+    const first = evaluate({ ...input, at: MON_0900 - 30 * 60_000 }).decision;
+    expect(first).toMatchObject({ kind: 'timed_new', instance: { end: MON_0900, restriction: { paymentOnly: true } } });
+    const old = observe(input.plate, MON_0900 - 30 * 60_000, { paymentOnly: true });
+    const next = evaluate({ ...input, at: MON_0900, observations: [old] });
+    expect(next.expireObservationIds).toContain(old.id);
+    expect(next.decision).toMatchObject({ kind: 'timed_new', instance: { restriction: { limitMinutes: 120 } } });
+  });
+
   it('a plate on a linked allow list raises the permit pop-up (valid, applies); the officer decides', () => {
     const r = evaluate({ ...base, at: MON_0900, plate: 'res 001' });
     expect(r.decision).toMatchObject({ kind: 'timed_permit', hits: [{ validity: 'valid', scope: 'applies', linked: true }], then: { kind: 'timed_new' } });

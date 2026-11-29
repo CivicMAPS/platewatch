@@ -4,7 +4,7 @@ import type { InfringementHandoff } from '../src/lib/infringement';
 
 const base = {
   schemaVersion: '1.0', handoffId: 'h', source: 'platewatch', officerNumber: '4471',
-  vehicle: { registration: 'DTS512' },
+  vehicle: { registration: 'QXS987' },
   times: { timeFrom: '2026-11-21T08:20:05.000+11:00', timeTo: '2026-11-21T10:41:07.000+11:00', firstSightingAt: '2026-11-21T08:20:05.000+11:00', scanAt: '2026-11-21T10:41:07.000+11:00' },
   evidence: [{}, {}],
 } as const;
@@ -36,6 +36,6 @@ describe('issuing from the hand-off', () => {
 
   it('records an override of the suggested code', () => {
     const r = buildIssuedRecord({ number: '04471261121001836393', handoff: h({ suggestedCode: '701', basis: 'allowance_exceeded' }, { status: 'not_found' }), values: { offenceCode: '702', timeTo: Date.parse(base.times.timeTo), notes: ' n ', vehicle: veh }, issuedAt: 'x', toIso: (ms) => new Date(ms).toISOString() });
-    expect(r).toMatchObject({ offenceCode: '702', offenceOverridden: true, internalVariant: 'no_payment', notes: 'n', vehicle: { registration: 'DTS512', colour: 'White' } });
+    expect(r).toMatchObject({ offenceCode: '702', offenceOverridden: true, internalVariant: 'no_payment', notes: 'n', vehicle: { registration: 'QXS987', colour: 'White' } });
   });
 });

@@ -95,7 +95,8 @@ export function buildHandoff(args: {
   if (plateReentry(args.scan.plate, args.plateSecondEntry.plate) !== 'match') throw new Error('The licence plate entries do not match.');
   const { list: l, observation: o, scan, offer } = args;
   const first = args.firstScan && args.firstScan.id !== scan.id ? args.firstScan : undefined;
-  const r = l.restrictions.find((x) => x.id === o.restrictionId);
+  const r = scan.meta.restriction ?? l.restrictions.find((x) => x.id === o.restrictionId);
+  const segment = scan.meta.segment ?? l.segment;
   // Payment evidence: for "paid to passed" the check holding the session that set the offence time
   // (the timing keeps an earlier session over a later "nothing found"); otherwise this scan's result
   // (WF-S30 rev B: looked up on every scan), else the first scan's.
@@ -109,7 +110,7 @@ export function buildHandoff(args: {
   const loc = scan.meta.location;
   const pay = scan.meta.payment;
   const lookalike = actedLookalike(scan.lookalikes);
-  const evidence = [...(first ? [{ s: first, role: 'first_sighting' as const }] : []), { s: scan, role: 'current_scan' as const }].map(({ s, role }) => ({
+  const evidence = [...(first ? [{ s: first, role: 'first_sighting' as const }] : []), { s: scan, role: 'current_scan' as const }].filter(({ s }) => s.captureMethod !== 'typed').map(({ s, role }) => ({
     scanId: s.id,
     role,
     capturedAt: iso(s.meta.capturedAt),
@@ -127,11 +128,11 @@ export function buildHandoff(args: {
       listId: l.id,
       ...(l.displayId ? { displayId: l.displayId } : {}),
       ...(l.externalId ? { externalId: l.externalId } : {}),
-      street: l.segment.street,
-      fromStreet: l.segment.fromStreet,
-      toStreet: l.segment.toStreet,
-      side: l.segment.side,
-      ...(l.segment.suburb ? { suburb: l.segment.suburb } : {}),
+      street: segment.street,
+      fromStreet: segment.fromStreet,
+      toStreet: segment.toStreet,
+      side: segment.side,
+      ...(segment.suburb ? { suburb: segment.suburb } : {}),
       ...(pay?.parkingArea ? { parkingArea: pay.parkingArea } : l.payment?.parkingArea ? { parkingArea: l.payment.parkingArea } : {}),
       easyPark: (pay?.easyPark ?? []).filter(Boolean),
       payStay: [...new Set((pay?.payStay ?? []).map((z) => z.zone).filter(Boolean))],
@@ -153,6 +154,7 @@ export function buildHandoff(args: {
     },
     offence: {
       suggestedCode: offer.code,
+      ...(scan.meta.timingLocation ? { decisionRule: 'time_first' as const } : {}),
       paidToGraceMinutes: PAID_TO_GRACE_MINUTES,
       basis: offer.basis,
       // Internal 702 classification (702 / 702e): derived from the payment check, locked, never on the notice.
@@ -169,7 +171,7 @@ export function buildHandoff(args: {
           }
         : {}),
       restrictionCode: o.restrictionCode,
-      spaceType: spaceType(r?.description ?? ''),
+      spaceType: o.paymentOnly ? (/ticket/i.test(r?.code ?? '') ? 'ticket_all_day' : 'meter_all_day') : spaceType(r?.description ?? ''),
       limitMinutes: o.limitMinutes,
       graceMinutes: o.graceMinutes,
       ...(o.concession ? { concession: o.concession.kind } : {}),

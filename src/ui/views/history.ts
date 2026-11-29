@@ -3,9 +3,9 @@
  * their positions (35d), plate search results (35e), scans for a plate (35f) and lists for a plate
  * (35g). Every screen is a query over the records on this device (`src/lib/history.ts`).
  */
-import { html, nothing, svg, type TemplateResult } from 'lit-html';
+import { html, nothing, type TemplateResult } from 'lit-html';
 import { getAllObservations, getAllScans, getLists } from '../../lib/db';
-import { alertsFor, dayOf, dayRows, pinLayout, scansOn, searchPlate, type AlertKind, type AlertRow, type ListHit, type PlateSearch } from '../../lib/history';
+import { alertsFor, dayOf, dayRows, scansOn, searchPlate, type AlertKind, type AlertRow, type ListHit, type PlateSearch } from '../../lib/history';
 import { formatInfringementNumber } from '../../lib/infringement';
 import { permitValidity } from '../../lib/permit';
 import { normalisePlate } from '../../lib/plate';
@@ -14,6 +14,7 @@ import { formatClock, formatDateTime, formatDuration, formatIsoDate } from '../.
 import type { Observation, PlateList, ScanRecord } from '../../lib/types';
 import type { App, View } from '../app';
 import { emptyState, header, icon, page, plateBadge, statusPill, UrlBag } from '../components';
+import { locationMap } from '../locationMap';
 import { outcomeChip } from './listDetail';
 
 const ALERT_PILL: Record<AlertKind, () => TemplateResult> = {
@@ -144,28 +145,27 @@ export function dayView(p: Record<string, string>, app: App): View {
   let loaded = false;
   let selected: string | null = null;
   const urls = new UrlBag();
-  const W = 340;
-  const H = 180;
+  const dayMap = locationMap(() => app.update());
+  let alertIds = new Set<string>();
   const select = (id: string) => {
     selected = id;
     app.update();
     document.getElementById(`scan-${id}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
   const plot = (): TemplateResult | typeof nothing => {
-    const pins = pinLayout(scans, W, H);
-    if (!pins.length) return nothing;
-    return html`<figure class="card mt-3" data-testid="day-positions">
-      <svg viewBox="0 0 ${W} ${H}" class="h-auto w-full rounded-md bg-surface-sunken" role="img" aria-label="Positions of the day's scans">
-        ${pins.map(({ scan: s, x, y }) => {
-          const alert = s.outcome === 'overstay' || s.outcome === 'hot_sighting';
-          return svg`<g @click=${() => select(s.id)} class="cursor-pointer" data-testid="day-pin" data-alert=${alert ? '1' : '0'}>
-            <title>${s.plate} · ${formatClock(s.meta.capturedAt)}</title>
-            <circle cx=${x} cy=${y} r=${selected === s.id ? 9 : 7} class=${alert ? 'fill-alert stroke-alert-strong' : 'fill-primary stroke-surface'} stroke-width="2"></circle>
-          </g>`;
-        })}
-      </svg>
-      <figcaption class="mt-1 text-xs text-neutral-600">Positions · amber = alert</figcaption>
-    </figure>`;
+    const pins = scans.flatMap((scan) => scan.meta.location ? [{
+      id: scan.id, fix: scan.meta.location, selected: scan.id === selected,
+      marker: html`<button type="button" class="flex h-11 w-11 items-center justify-center rounded-full focus-visible:ring-2 aria-pressed:ring-2 aria-pressed:ring-primary"
+        data-testid="day-pin" aria-label=${`${scan.plate} at ${formatClock(scan.meta.capturedAt)}`} aria-pressed=${scan.id === selected}
+        @click=${() => select(scan.id)}>
+        <span class="h-4 w-4 rounded-full border-2 border-white shadow ${alertIds.has(scan.id) ? 'bg-alert' : 'bg-pending'}"></span>
+      </button>`,
+    }] : []);
+    if (!pins.length) return scans.length ? html`<p class="card text-sm">No recorded GPS locations.</p>` : nothing;
+    return dayMap.render({
+      title: 'Scan locations', testId: 'day-location-map', label: 'Recorded GPS locations, north up', interactive: true, pins,
+      summary: html`<p>${pins.length} of ${scans.length} scans with GPS</p>`,
+    });
   };
   return {
     async mount() {
@@ -173,19 +173,22 @@ export function dayView(p: Record<string, string>, app: App): View {
       lists = d.lists;
       observations = d.observations;
       scans = scansOn(d.scans, day);
+      alertIds = new Set(alertsFor(d.scans, day).map(({ scan }) => scan.id));
       loaded = true;
       app.update();
     },
-    unmount: () => urls.revokeAll(),
+    unmount() { dayMap.close(); urls.revokeAll(); },
     render() {
       return html`${header({ title: formatIsoDate(day), subtitle: loaded ? `${scans.length} scan${scans.length === 1 ? '' : 's'}` : undefined, back: () => app.back('/history') })}
         ${page(html`
+          <div class="grid items-start gap-3 md:grid-cols-2">
           ${plot()}
           ${!loaded
             ? nothing
             : scans.length
               ? html`<ul class="mt-3 grid gap-2" data-testid="day-scans">${scans.map((s) => scanRow(s, { lists, observations, urls, withDate: false, highlight: selected === s.id }))}</ul>`
               : html`<div class="mt-3">${emptyState('No scans on this day', '')}</div>`}
+          </div>
         `)}`;
     },
   };

@@ -9,7 +9,7 @@
 import { comparePlates, plateKey, type MatchStrength } from './plate';
 import { restrictionInForce, nextRestrictionStart, type RestrictionInstance } from './restriction';
 import { localDateString } from './time';
-import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateList, TimedList } from './types';
+import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateList, ScanRecord, StreetSegment, TimedList, TimingLocation } from './types';
 import { parseArea, parsePermitNumber, permitValidity, validPermitDate } from './permit';
 
 export interface HotHit {
@@ -87,6 +87,7 @@ export interface EngineInput {
   allowLists: readonly AllowList[];
   /** Observations for `list` (timed lists only); any status. */
   observations: readonly Observation[];
+  timingLocation?: TimingLocation;
   /** Plate record tags (disability / emergency vehicles). */
   flags?: readonly PlateFlag[];
 }
@@ -140,7 +141,7 @@ export function resighting(observation: Observation, at: number): Extract<Decisi
     observation,
     elapsedMs,
     remainingMs: observation.allowanceEndsAt - at,
-    overstay: elapsedMs >= thresholdMs,
+    overstay: !observation.paymentOnly && elapsedMs >= thresholdMs,
   };
 }
 
@@ -297,7 +298,7 @@ function decideTimed(input: EngineInput, list: TimedList, expireIds: Set<string>
   if (rest.kind === 'timed_not_in_force') return rest;
 
   const dismissed = input.observations
-    .filter((o) => o.listId === list.id && o.status === 'dismissed' && o.key === key && o.windowEndsAt > at && o.startedAt <= at)
+    .filter((o) => timingMatches(o, list) && o.status === 'dismissed' && o.key === key && o.windowEndsAt > at && o.startedAt <= at)
     .sort((a, b) => b.startedAt - a.startedAt)[0];
   if (dismissed) return { kind: 'timed_dismissed', observation: dismissed, reason: dismissed.dismissReason ?? 'permit_displayed' };
 
@@ -319,10 +320,49 @@ function decideTimed(input: EngineInput, list: TimedList, expireIds: Set<string>
   return flag.confirmedDay === localDateString(at) ? confirmed : { kind: 'timed_flag_check', flag, then: afterFlag, confirmed };
 }
 
+function extentId(segment: StreetSegment, externalId?: string): string | null {
+  const bounds = [segment.subFrom, segment.subTo].map((bound) => bound?.trim().toLowerCase().replace(/\s+/g, ' ') ?? '');
+  if (bounds.some(Boolean)) return JSON.stringify(bounds.every(Boolean) ? bounds.sort() : bounds);
+  const part = externalId?.trim();
+  return part && !part.endsWith(':all') ? part : null;
+}
+
+export function timingLocation(list: TimedList): TimingLocation {
+  // Without a council segment ID, the officer's own list is the only reliable segment identity.
+  return { segmentId: list.roadSegmentId?.trim() || list.id, side: list.segment.side,
+    parkingAreaId: list.payment?.parkingArea?.trim() || null, extentId: extentId(list.segment, list.externalId) };
+}
+
+/** Older captures can recover a part from the saved bounds without consulting the editable list. */
+export function capturedTimingLocation(scan: ScanRecord | undefined, saved = scan?.meta.timingLocation): TimingLocation | undefined {
+  if (saved && saved.extentId === undefined && scan?.meta.segment) {
+    const extent = extentId(scan.meta.segment);
+    // Old captures without bounds could still belong to an imported part.
+    if (extent !== null) return { ...saved, extentId: extent };
+  }
+  return saved;
+}
+
+export function sameTimingLocation(a: TimingLocation, b: TimingLocation): boolean {
+  return a.segmentId === b.segmentId && a.side === b.side && a.parkingAreaId === b.parkingAreaId
+    && (a.extentId ?? null) === (b.extentId ?? null);
+}
+
+/** A legacy timing with no saved extent can only continue on its original list. */
+export function timingLocationsMatch(previous: TimingLocation | undefined, current: TimingLocation, sameList: boolean): boolean {
+  if (!previous) return sameList;
+  if (!sameList && (previous.extentId === undefined || current.parkingAreaId === null)) return false;
+  return sameTimingLocation(previous.extentId === undefined ? { ...previous, extentId: current.extentId } : previous, current);
+}
+
+export function timingMatches(observation: Observation, list: TimedList, current = timingLocation(list)): boolean {
+  return timingLocationsMatch(observation.timingLocation, current, observation.listId === list.id);
+}
+
 function decideTiming(input: EngineInput, list: TimedList, expireIds: Set<string>): Decision {
   const { at, plate } = input;
   const active = input.observations.filter(
-    (o) => o.listId === list.id && o.status === 'active' && !expireIds.has(o.id),
+    (o) => timingMatches(o, list, input.timingLocation) && o.status === 'active' && o.startedAt <= at && !expireIds.has(o.id),
   );
 
   const key = plateKey(plate);
@@ -342,8 +382,11 @@ function decideTiming(input: EngineInput, list: TimedList, expireIds: Set<string
 
 export function evaluate(input: EngineInput): EngineResult {
   const { at, list } = input;
+  const current = list.type === 'timed' ? restrictionInForce(list, at) : null;
   const expireIds = new Set(
-    input.observations.filter((o) => o.status === 'active' && o.windowEndsAt <= at).map((o) => o.id),
+    input.observations.filter((o) => o.status === 'active' && (
+      o.windowEndsAt <= at || (o.paymentOnly && current && !current.restriction.paymentOnly && list.type === 'timed' && timingMatches(o, list, input.timingLocation))
+    )).map((o) => o.id),
   );
   const hotHits = findHotHits(input.plate, input.hotLists);
 
@@ -383,6 +426,7 @@ export function newObservation(args: {
   scanId: string;
   at: number;
   instance: RestrictionInstance;
+  timingLocation?: TimingLocation;
   /** Disability permit confirmed: allowance twice the signed time. */
   concession?: 'disability';
 }): Observation {
@@ -390,12 +434,14 @@ export function newObservation(args: {
   const base: Observation = {
     id: args.id,
     listId: args.list.id,
+    timingLocation: args.timingLocation ?? timingLocation(args.list),
     plate: args.plate,
     key: plateKey(args.plate),
     firstScanId: args.scanId,
     lastScanId: args.scanId,
     startedAt: args.at,
     restrictionId: r.id,
+    ...(r.paymentOnly ? { paymentOnly: true } : {}),
     restrictionCode: r.code,
     limitMinutes: r.limitMinutes,
     graceMinutes: r.graceMinutes,

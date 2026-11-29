@@ -17,7 +17,7 @@ const raw = {
 export default defineConfig({
   input: 'server/main.ts',
   platform: 'node',
-  external: ['pg'],
+  external: ['pg', 'jose', '@aws-sdk/client-s3'],
   plugins: [raw],
   output: { file: 'dist-server/server.mjs', format: 'esm' },
 });

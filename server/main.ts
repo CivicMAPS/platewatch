@@ -1,9 +1,10 @@
 /**
  * PlateWatch backend entry point. Configuration by environment (docs/BACKEND.md):
- *   DATABASE_URL                 postgres://… (or PGHOST/PGPORT/PGUSER/PGPASSWORD/PGDATABASE)
+ *   DATABASE_URL                 postgres://…
  *   PLATEWATCH_DB_CA_FILE        CA bundle to verify the database's TLS certificate (Amazon RDS)
- *   PLATEWATCH_DEVICE_TOKEN      bearer token handsets present (required, ≥ 24 chars)
- *   PLATEWATCH_CONSOLE_TOKEN     bearer token for the CommandMAPS console (required, ≥ 24 chars)
+ *   PLATEWATCH_AUTH_MODE         development or oidc
+ *   PLATEWATCH_DEVICE_TOKEN      development bearer token (≥ 24 chars)
+ *   PLATEWATCH_CONSOLE_TOKEN     development console bearer token (≥ 24 chars)
  *   PLATEWATCH_COUNCIL           council code the I-N statements must name (default "com")
  *   PLATEWATCH_CORS_ORIGINS      comma-separated origins, or * (default *; tokens are bearer, no cookies)
  *   PLATEWATCH_APP_DIR           built PlateWatch app to serve at / (default ./dist when present)
@@ -21,6 +22,10 @@ import { fileURLToPath } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
 import { createApp } from './app';
 import { createPool, migrate } from './db';
+import { S3Client } from '@aws-sdk/client-s3';
+import { developmentAuth, oidcAuth } from './auth';
+import { localPhotos, s3Photos } from './photoStorage';
+import { testPaymentProvider } from './paymentProvider';
 import { runWatchdog, type SafetyConfig } from './safety';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -35,17 +40,39 @@ function required(name: string, minLength = 1): string {
   return v;
 }
 
-// DATABASE_URL, or PGHOST + PGUSER + PGPASSWORD + PGDATABASE (AWS: from the RDS secret).
-const databaseUrl = env.DATABASE_URL?.trim() || undefined;
-if (!databaseUrl && !(env.PGHOST && env.PGUSER && env.PGDATABASE)) required('DATABASE_URL');
-// PLATEWATCH_DB_CA_FILE: verify the database's TLS certificate against this CA bundle (RDS).
+const databaseUrl = required('DATABASE_URL');
 const dbCa = env.PLATEWATCH_DB_CA_FILE ? readFileSync(env.PLATEWATCH_DB_CA_FILE, 'utf8') : undefined;
-const deviceToken = required('PLATEWATCH_DEVICE_TOKEN', 24);
-const consoleToken = required('PLATEWATCH_CONSOLE_TOKEN', 24);
-if (deviceToken === consoleToken) {
-  console.error('[platewatch-server] PLATEWATCH_DEVICE_TOKEN and PLATEWATCH_CONSOLE_TOKEN must differ.');
-  process.exit(2);
+const authMode = required('PLATEWATCH_AUTH_MODE');
+if (authMode !== 'development' && authMode !== 'oidc') throw new Error('PLATEWATCH_AUTH_MODE must be development or oidc.');
+if (authMode === 'oidc' && required('OIDC_DEVICE_AUDIENCE') === required('OIDC_CONSOLE_AUDIENCE')) {
+  throw new Error('OIDC device and console audiences must differ.');
 }
+const auth = authMode === 'oidc'
+  ? oidcAuth({
+    issuer: required('OIDC_ISSUER'), jwksUrl: required('OIDC_JWKS_URL'),
+    deviceAudience: required('OIDC_DEVICE_AUDIENCE'), consoleAudience: required('OIDC_CONSOLE_AUDIENCE'),
+    officerClaim: env.OIDC_OFFICER_CLAIM ?? 'officer_number',
+  })
+  : (() => {
+    const device = required('PLATEWATCH_DEVICE_TOKEN', 24);
+    const console = required('PLATEWATCH_CONSOLE_TOKEN', 24);
+    if (device === console) throw new Error('Development device and console tokens must differ.');
+    return developmentAuth(device, console);
+  })();
+const photoDriver = env.PLATEWATCH_PHOTO_STORAGE ?? 'local';
+if (!['local', 's3'].includes(photoDriver)) throw new Error('PLATEWATCH_PHOTO_STORAGE must be local or s3.');
+const photos = photoDriver === 's3' ? s3Photos(new S3Client({
+  region: required('S3_REGION'),
+  endpoint: env.S3_ENDPOINT || undefined,
+  forcePathStyle: env.S3_PATH_STYLE === 'true',
+  credentials: env.S3_ACCESS_KEY_ID ? {
+    accessKeyId: required('S3_ACCESS_KEY_ID'), secretAccessKey: required('S3_SECRET_ACCESS_KEY'),
+    sessionToken: env.S3_SESSION_TOKEN || undefined,
+  } : undefined,
+}), required('S3_BUCKET')) : localPhotos(resolve(env.PLATEWATCH_PHOTO_DIR ?? './platewatch-photos'));
+const paymentMode = env.PLATEWATCH_PAYMENT_PROVIDER ?? 'off';
+if (paymentMode !== 'off' && paymentMode !== 'test') throw new Error('PLATEWATCH_PAYMENT_PROVIDER must be off or test.');
+if (paymentMode === 'test' && authMode !== 'development') throw new Error('The test payment provider requires development sign-in.');
 const appDirCandidate = resolve(env.PLATEWATCH_APP_DIR ?? resolve(here, '../dist'));
 const consoleDir = [resolve(here, 'console'), resolve(here, '../server/console')].find((d) => existsSync(d))!;
 const tokensDir = [resolve(here, 'civicmaps'), resolve(here, '../src/styles/civicmaps')].find((d) => existsSync(d));
@@ -66,8 +93,9 @@ const safety: SafetyConfig = {
 const handler = createApp(db, {
   safety,
   council: (env.PLATEWATCH_COUNCIL ?? 'com').trim(),
-  deviceToken,
-  consoleToken,
+  auth,
+  photos,
+  payments: paymentMode === 'test' ? testPaymentProvider(db) : undefined,
   corsOrigins: (env.PLATEWATCH_CORS_ORIGINS ?? '*').split(',').map((s) => s.trim()).filter(Boolean),
   appDir: existsSync(resolve(appDirCandidate, 'index.html')) ? appDirCandidate : undefined,
   consoleDir,

@@ -201,7 +201,7 @@
 /* Destructive confirmation: outline only, used inside confirm dialogs (assessment D3, OQ26-3).
    Never a filled red button — red fill is reserved for Code 1. */
 @utility btn-danger {
-  @apply btn border-2 border-[var(--status-emergency-text)] bg-surface text-[var(--status-emergency-text)] hover:bg-neutral-50;
+  @apply btn border-2 border-alert bg-surface text-alert-strong hover:bg-neutral-50;
 }
 @utility btn-ghost {
   @apply btn text-neutral-700 hover:bg-neutral-100;
@@ -254,28 +254,18 @@
 }
 
 
-/* Permit status (owner direction 23/11/2026): valid = solid green border; expired = blinking red
-   border. Red here is an owner exception to the Code-1-only rule, limited to expired permits. Reduced
-   motion: steady red border. */
+/* Permit validity uses the CivicMAPS active and warning colours. */
 .permit-valid {
   border: 4px solid var(--status-active);
 }
 .permit-expired {
-  border: 4px solid var(--status-emergency);
-  animation: permit-expired-blink 1s steps(1, end) infinite;
-}
-@keyframes permit-expired-blink {
-  0%, 49% { border-color: var(--status-emergency); }
-  50%, 100% { border-color: var(--status-emergency-border); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .permit-expired { animation: none; }
+  border: 4px solid var(--status-alert);
 }
 .permit-status-valid {
   color: var(--status-active-strong);
 }
 .permit-status-expired {
-  color: var(--status-emergency-text);
+  color: var(--status-alert-strong);
 }
 
 /* Officer-safety alarms (owner 25/11/2026). Amber for the hot-list pop-up and soft Code 1, red for
@@ -287,4 +277,10 @@
 @media (prefers-reduced-motion: reduce) {
   .flash-amber { animation: none; background-color: var(--status-alert-bg); box-shadow: inset 0 0 0 6px var(--status-alert); }
   .flash-red { animation: none; background-color: var(--status-emergency); box-shadow: inset 0 0 0 6px var(--status-emergency-deep); }
+}
+
+.scan-location-plot {
+  background-image: linear-gradient(to right, var(--color-neutral-200) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--color-neutral-200) 1px, transparent 1px);
+  background-size: 24px 24px;
 }

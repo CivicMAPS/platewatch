@@ -1,6 +1,6 @@
 /** Capture pipeline: shutter metadata → evidence JPEG (data bar + EXIF) → thumbnail → SHA-256. */
 import { paymentLines } from './payment';
-import { embedExif } from './exif';
+import { embedExif, readExifSummary } from './exif';
 import { geo } from './geo';
 import { sha256Hex } from './hash';
 import { canvasToJpegDataUrl, makeThumbnail, resizeCanvas } from './image';
@@ -9,9 +9,9 @@ import type { CaptureMeta, PlateList } from './types';
 
 export interface PendingCapture {
   /** Full frame as captured. */
-  frame: HTMLCanvasElement;
+  frame: HTMLCanvasElement | null;
   /** Plate region used for OCR. */
-  crop: HTMLCanvasElement;
+  crop: HTMLCanvasElement | null;
   meta: CaptureMeta;
 }
 
@@ -26,8 +26,7 @@ export interface Evidence {
  * The clock is read *before* awaiting location so a slow fix never shifts
  * the recorded capture time.
  */
-export async function captureMeta(): Promise<CaptureMeta> {
-  const capturedAt = Date.now();
+export async function captureMeta(capturedAt = Date.now()): Promise<CaptureMeta> {
   const location = await geo.fixForCapture(capturedAt);
   return {
     capturedAt,
@@ -37,6 +36,27 @@ export async function captureMeta(): Promise<CaptureMeta> {
     locationAgeMs: location ? capturedAt - location.timestamp : null,
     userAgent: navigator.userAgent,
   };
+}
+
+/** Camera file inputs expose shutter time only when the photo includes a capture timestamp. */
+export async function cameraFileMeta(file: File, selectedAt = Date.now()): Promise<CaptureMeta> {
+  let shutter: number | undefined;
+  if (/jpe?g/i.test(file.type) || /\.jpe?g$/i.test(file.name)) {
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      for (let from = 0; from < bytes.length; from += 0x8000) binary += String.fromCharCode(...bytes.subarray(from, from + 0x8000));
+      const { dateTimeOriginal, offset } = readExifSummary(binary);
+      const match = /^(\d{4}):(\d{2}):(\d{2}) (\d{2}:\d{2}:\d{2})$/.exec(dateTimeOriginal ?? '');
+      if (match) {
+        const parsed = Date.parse(`${match[1]}-${match[2]}-${match[3]}T${match[4]}${offset ?? ''}`);
+        if (Number.isFinite(parsed) && parsed <= selectedAt) shutter = parsed;
+      }
+    } catch {
+      // File selection time is recorded explicitly when capture metadata is unavailable.
+    }
+  }
+  return { ...await captureMeta(shutter ?? selectedAt), timeSource: shutter === undefined ? 'file_selection' : 'photo_exif' };
 }
 
 function drawDataBar(src: HTMLCanvasElement, lines: string[]): HTMLCanvasElement {
@@ -58,6 +78,10 @@ function drawDataBar(src: HTMLCanvasElement, lines: string[]): HTMLCanvasElement
 }
 
 export async function buildEvidence(p: PendingCapture, plate: string, list: PlateList, appVersion: string): Promise<Evidence> {
+  if (!p.frame) {
+    const empty = new Blob();
+    return { image: empty, thumb: empty, sha256: await sha256Hex(empty) };
+  }
   const base = resizeCanvas(p.frame, 2560);
   const loc = p.meta.location;
   const lines = [

@@ -9,7 +9,7 @@ const STRICT_MAP: Record<string, string> = { O: '0', Q: '0', I: '1' };
 /**
  * OCR look-alike classes (WF-S28 OQ28-1): every member of a class is a look-alike of every other.
  * 0·O·Q·D, 1·I·L, 8·B, 5·S, 2·Z, 6·G, 7·T, V·U; owner decision 23/11/2026 adds R·P (the field
- * misread 1UP6YF / 1UR6YF) and the proposed A·4, F·E, N·M. D stays in the 0 class, so P/R are not
+ * misread 1QP6QX / 1QR6QX) and the proposed A·4, F·E, N·M. D stays in the 0 class, so P/R are not
  * look-alikes of 0/O/Q/D. Mirrored in PlateRules.java LOOSE; shared vectors in
  * tests/fixtures/plate-lookalikes.tsv.
  */
@@ -114,9 +114,9 @@ function fitFormat(p: string, maxFixes = MAX_FORMAT_FIXES): string | null {
 
 /**
  * Clean up a plate reading using Australian plate formats. A reading that fits a format is
- * kept, with letters at digit positions corrected (IUR6YF → 1UR6YF). A reading that fits
- * none is retried without the VIC triangle (1URX6YF → 1UR6YF) or without an edge character
- * picked up from the plate frame (EDTS512 → DTS512); the shortened reading must then fit a
+ * kept, with letters at digit positions corrected (IQR6QX → 1QR6QX). A reading that fits
+ * none is retried without the VIC triangle (1QRX6QX → 1QR6QX) or without an edge character
+ * picked up from the plate frame (EQXS987 → QXS987); the shortened reading must then fit a
  * format exactly, so sign words are not bent into plates. Anything else is returned as read:
  * personalised plates do not follow a format and the officer always confirms the reading.
  */
@@ -161,7 +161,7 @@ export function isAutoCapturePlate(plate: string): boolean {
  */
 export function isPlateVariant(a: string, b: string): boolean {
   // Compare the readings as read and cleaned up: clean-up can move one reading of a pair
-  // further from the other (EDAB899 → DAB899 against EDA8899).
+  // further from the other (EQFB877 → DAB899 against EQF8877).
   const xs = new Set([normalisePlate(a), canonicalPlate(a)]);
   const ys = new Set([normalisePlate(b), canonicalPlate(b)]);
   for (const x of xs) for (const y of ys) if (closeReadings(x, y)) return true;
@@ -201,7 +201,7 @@ export function extractPlateCandidates(ocrText: string): string[] {
     if (tokens.length > 2) all.push(tokens.join(''));
   }
   // Typical Australian plates are 5–7 characters mixing letters and digits; a reading that
-  // matches a general-issue format after clean-up (1URX6YF → 1UR6YF) ranks above one that does not.
+  // matches a general-issue format after clean-up (1QRX6QX → 1QR6QX) ranks above one that does not.
   const score = (t: string) =>
     (/\d/.test(t) ? 10 : 0) + (/[A-Z]/.test(t) ? 5 : 0) - Math.abs(t.length - 6) + (fitsPlateFormat(t) ? 4 : 0);
   return [...new Set(all.map(canonicalPlate))]

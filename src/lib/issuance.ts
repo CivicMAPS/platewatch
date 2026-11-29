@@ -69,6 +69,7 @@ export interface WizardValues {
 /** Problems that block Issue (empty = can issue). */
 export function issueProblems(h: HandoffLike, v: WizardValues): string[] {
   const out: string[] = [];
+  if (h.offence.decisionRule === 'time_first' && v.offenceCode !== h.offence.suggestedCode) out.push('The offence must match the sighting decision.');
   if (!Number.isFinite(v.timeTo)) out.push('Enter time to.');
   else if (v.timeTo < Date.parse(timeFromFor(h, v.offenceCode))) out.push('Time to is before time from.');
   if (evidenceCount(h) < MIN_EVIDENCE_IMAGES && !v.evidenceOverride?.trim()) out.push(`Fewer than ${MIN_EVIDENCE_IMAGES} photos: give the override reason.`);

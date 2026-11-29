@@ -14,17 +14,9 @@
  *   one result before a 702 or an infringement (30j, OQ30-13 / OQ30-15).
  */
 import { effectivePayment, PAID_TO_GRACE_MINUTES } from './offence';
-import type { PaymentAreas, PaymentCheck, PaymentElsewhere, PaymentLookup, PaymentSource } from './types';
+import type { PaymentAreas, PaymentCheck, PaymentElsewhere, PaymentLookup, PaymentSource, PaymentSession, CaptureMeta } from './types';
 
-/** One payment as the provider returns it. */
-export interface PaymentSession {
-  source: PaymentSource;
-  sourceRef: string;
-  segmentId?: string | null;
-  side?: string | null;
-  paidFrom: number;
-  paidTo: number;
-}
+export type { PaymentSession } from './types';
 
 /** Where the vehicle was scanned: the payment numbers of the restriction in force, the segment and side. */
 export interface LookupPlace {
@@ -75,6 +67,7 @@ const sideKey = (s?: string | null): string => {
 
 /** True when the session pays for the place the vehicle was scanned. */
 export function sessionApplies(s: PaymentSession, place: LookupPlace): boolean {
+  if (s.parkingAreaId && s.parkingAreaId !== place.payment?.parkingArea) return false;
   const ref = s.sourceRef.trim();
   const seg = s.segmentId?.trim();
   if (seg && place.segmentId && seg !== place.segmentId) return false;
@@ -111,13 +104,13 @@ export function classifySessions(sessions: readonly PaymentSession[], at: number
   if (here.length) {
     // The session with the latest paid to: a top-up or a second session replaces an earlier one.
     const best = here.reduce((a, b) => (b.paidTo > a.paidTo ? b : a));
-    return { state: at < best.paidTo + GRACE_MS ? 'paid' : 'expired', at: answeredAt, session: session(best) };
+    return { state: at < best.paidTo + GRACE_MS ? 'paid' : 'expired', at: answeredAt, sessions: [...sessions], session: session(best) };
   }
   if (elsewhere.length) {
     const last = elsewhere.reduce((a, b) => (b.paidTo > a.paidTo ? b : a));
-    return { state: 'no_valid_here', at: answeredAt, lastValidPayment: toElsewhere(last) };
+    return { state: 'no_valid_here', at: answeredAt, sessions: [...sessions], lastValidPayment: toElsewhere(last) };
   }
-  return { state: 'not_found', at: answeredAt };
+  return { state: 'not_found', at: answeredAt, sessions: [...sessions] };
 }
 
 /** Why no lookup result: distinct states (project instructions), never shown to the officer. */
@@ -229,4 +222,20 @@ export function timingPaymentFromScans(
   let out: { status: 'paid' | 'not_found'; paidTo?: number } | undefined;
   for (const s of [...scans].sort((a, b) => a.meta.capturedAt - b.meta.capturedAt)) out = timingPaymentAfter(out, s, s.meta.capturedAt, s.id === firstScanId);
   return out;
+}
+
+/** Recheck payment at the location and time recorded by the original capture. */
+export async function lookupCapturedPayment(
+  meta: CaptureMeta, plate: string, history: (plate: string, at: number) => Promise<PaymentSession[]>,
+  officer = 'Automatic lookup',
+): Promise<{ lookup: PaymentLookup; check?: PaymentCheck } | undefined> {
+  if (!paymentRefs(meta.payment).length) return undefined;
+  const place = { payment: meta.payment, segmentId: meta.timingLocation?.segmentId, side: meta.timingLocation?.side ?? meta.segment?.side };
+  let lookup: PaymentLookup;
+  try {
+    lookup = classifySessions(await history(plate, meta.capturedAt), meta.capturedAt, place, Date.now());
+  } catch {
+    lookup = { state: 'unchecked', reason: 'provider_unavailable', at: Date.now() };
+  }
+  return { lookup, check: lookupCheck(lookup, place, officer) ?? undefined };
 }

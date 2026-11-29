@@ -20,6 +20,7 @@ import {
   getFlags,
   deleteFlag,
   getObservations,
+  getAllObservations,
   getScan,
   getOutbox,
   removeOutbox,
@@ -283,5 +284,141 @@ describe('backend outbox (DB v7)', () => {
     for (const o of await getOutbox()) await removeOutbox(o.key, o.queuedAt);
     expect(await enqueueAll()).toBe(2);
     expect((await getOutbox()).length).toBe(2);
+  });
+});
+
+describe('timing location and correction history', () => {
+  it('continues a pre-upgrade timing with no location snapshot on its original extent list', async () => {
+    const { timingLocation, evaluate } = await import('../src/lib/engine');
+    const base = timed({ id: 'original-extent', roadSegmentId: '20055', payment: { parkingArea: '645', easyPark: [], payStay: [] } });
+    const list = { ...base, segment: { ...base.segment, subFrom: 'Bay 58', subTo: 'Bay 70' } };
+    const start = at(2026, 11, 23, 9);
+    const first = scan('legacy-first', list.id, start, 'legacy-timing');
+    const instance = { restriction: r2P(), start, end: start + 5 * 3600_000 };
+    const original = { ...newObservation({ id: 'legacy-timing', list, plate: first.plate, scanId: first.id, at: start, instance }), timingLocation: undefined };
+    await saveScan(first, original);
+    const atResighting = start + 3 * 3600_000;
+    const input = { at: atResighting, plate: first.plate, observations: await getAllObservations(), hotLists: [], allowLists: [] };
+    expect(evaluate({ ...input, list }).decision).toMatchObject({ kind: 'timed_resighting', overstay: true });
+    expect(evaluate({ ...input, list: { ...list, id: 'other-list' } }).decision).toMatchObject({ kind: 'timed_new' });
+    const next = scan('legacy-next', list.id, atResighting, original.id);
+    next.meta.timingLocation = timingLocation(list);
+    await saveScan(next);
+    expect(await getObservations(list.id)).toMatchObject([{ id: original.id, status: 'active' }]);
+  });
+
+  it('closes an older timing when the next scan is on another extent of the same road side and area', async () => {
+    const { timingLocation, evaluate } = await import('../src/lib/engine');
+    const base = timed({ id: 'extent-a', roadSegmentId: '20055', payment: { parkingArea: '645', easyPark: [], payStay: [] } });
+    const firstList = { ...base, segment: { ...base.segment, subFrom: 'Bay 58', subTo: 'Bay 70' } };
+    const nextList = { ...base, id: 'extent-b', segment: { ...base.segment, subFrom: 'Bay 72', subTo: 'Bay 80' } };
+    const start = at(2026, 11, 23, 9);
+    const first = scan('extent-first', firstList.id, start, 'extent-timing');
+    const legacyLocation = { ...timingLocation(firstList), extentId: undefined };
+    first.meta = { ...first.meta, segment: firstList.segment, timingLocation: legacyLocation };
+    const instance = { restriction: r2P(), start, end: start + 5 * 3600_000 };
+    const observation = newObservation({ id: 'extent-timing', list: firstList, plate: first.plate, scanId: first.id, at: start, instance, timingLocation: legacyLocation });
+    await saveScan(first, observation);
+    const decide = async (list: typeof firstList) => evaluate({ at: start + 3 * 3600_000, plate: first.plate, list, observations: await getAllObservations(), hotLists: [], allowLists: [] }).decision;
+    expect(await decide(firstList)).toMatchObject({ kind: 'timed_resighting', overstay: true });
+    expect(await decide(nextList)).toMatchObject({ kind: 'timed_new' });
+    const second = scan('extent-second', nextList.id, start + 3 * 3600_000, 'next-timing');
+    second.meta.timingLocation = timingLocation(nextList);
+    await saveScan(second, newObservation({ id: 'next-timing', list: nextList, plate: second.plate, scanId: second.id, at: second.createdAt, instance }));
+    expect(await getObservations(firstList.id)).toMatchObject([{ id: observation.id, status: 'reset', closedByScanId: second.id }]);
+    expect(await getScan(first.id)).toBeDefined();
+  });
+
+  it('reassigns a shared timing and retains its first evidence when the owning list is deleted', async () => {
+    const { timingLocation } = await import('../src/lib/engine');
+    const owner = timed({ id: 'owner', roadSegmentId: 'synthetic', payment: { parkingArea: '1', easyPark: [], payStay: [] } });
+    const other = { ...owner, id: 'other' };
+    await putLists([owner, other]);
+    const atCapture = at(2026, 11, 23, 9);
+    const first = scan('first', owner.id, atCapture, 'shared');
+    first.meta.timingLocation = timingLocation(owner);
+    const timing = newObservation({ id: 'shared', list: owner, plate: first.plate, scanId: first.id, at: atCapture,
+      instance: { restriction: r2P(), start: atCapture, end: atCapture + 3 * 3600_000 } });
+    await saveScan(first, timing);
+    const second = scan('second', other.id, atCapture + 60_000, timing.id);
+    await saveScan(second, { ...timing, scanCount: 2, lastScanId: second.id });
+    await deleteList(owner.id);
+    expect(await getObservations(other.id)).toMatchObject([{ id: timing.id, firstScanId: first.id, scanCount: 2 }]);
+    expect(await getScan(first.id)).toMatchObject({ observationId: timing.id, listId: owner.id });
+    expect(await getScan(second.id)).toMatchObject({ observationId: timing.id });
+    await deleteList(other.id);
+    expect(await getScan(first.id)).toBeUndefined();
+  });
+
+  it('moves a corrected cross-list scan between timings for its captured location', async () => {
+    const { correctRecord } = await import('../src/lib/corrections');
+    const { timingLocation } = await import('../src/lib/engine');
+    const owner = timed({ id: 'owner', roadSegmentId: 'test-segment', payment: { parkingArea: '1', easyPark: [], payStay: [] } });
+    const captureList = { ...owner, id: 'capture-list' };
+    const start = at(2026, 11, 23, 9);
+    const instance = { restriction: r2P(), start, end: start + 4 * 3600_000 };
+    await putLists([owner, captureList]);
+    for (const [id, plate] of [['original', 'ABC123'], ['destination', 'ZXQ101']] as const) {
+      await saveScan({ ...scan(id, owner.id, start, id), plate, key: plate },
+        newObservation({ id, list: owner, plate, scanId: id, at: start, instance }));
+    }
+    const sighting = scan('cross-list', captureList.id, start + 3 * 3600_000, 'original');
+    sighting.meta.timingLocation = timingLocation(captureList);
+    const original = (await getObservations(owner.id)).find((item) => item.id === 'original')!;
+    await saveScan(sighting, { ...original, lastScanId: sighting.id, scanCount: 2, overstayFlaggedAt: sighting.createdAt });
+    await putList({ ...captureList, roadSegmentId: 'edited-segment' });
+
+    await correctRecord(sighting.id, 'ZXQ101', sighting.plate);
+
+    expect(await getScan(sighting.id)).toMatchObject({ listId: captureList.id, observationId: 'destination', plate: 'ZXQ101', outcome: 'overstay' });
+    expect(await getObservations(owner.id)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'original', lastScanId: 'original', scanCount: 1, overstayFlaggedAt: null }),
+      expect.objectContaining({ id: 'destination', lastScanId: sighting.id, scanCount: 2, overstayFlaggedAt: sighting.createdAt }),
+    ]));
+  });
+
+  it('keeps every scan, closes the earlier parking area and keeps stable retry identities', async () => {
+    const { timingLocation, evaluate } = await import('../src/lib/engine');
+    const start = at(2026, 11, 23, 9);
+    const a = timed({ id: 'area-a', roadSegmentId: 'synthetic-segment', payment: { parkingArea: 'A', easyPark: [], payStay: [] } });
+    const same = { ...a, id: 'same-location-list' };
+    const b = { ...a, id: 'area-b', payment: { ...a.payment!, parkingArea: 'B' } };
+    const other = { ...a, id: 'other-segment', roadSegmentId: 'synthetic-other' };
+    const instance = { restriction: r2P(), start, end: start + 3 * 3600_000 };
+    const first = scan('a1', a.id, start, 'timing-a');
+    first.meta.timingLocation = timingLocation(a);
+    const oa = newObservation({ id: 'timing-a', list: a, plate: first.plate, scanId: first.id, at: start, instance });
+    await saveScan(first, oa);
+    const check = (list: typeof a) => evaluate({ list, plate: first.plate, at: start + 60_000, observations: [oa], hotLists: [], allowLists: [] }).decision.kind;
+    expect(check(same)).toBe('timed_resighting');
+    expect(check(b)).toBe('timed_new');
+    expect(check(other)).toBe('timed_new');
+    const second = scan('b1', b.id, start + 60_000, 'timing-b');
+    second.meta.timingLocation = timingLocation(b);
+    const ob = newObservation({ id: 'timing-b', list: b, plate: second.plate, scanId: second.id, at: second.createdAt, instance });
+    await saveScan(second, ob);
+    await saveScan(second, ob);
+    expect(await getObservations(a.id)).toMatchObject([{ id: 'timing-a', status: 'reset', closedAt: second.createdAt }]);
+    expect(await getObservations(b.id)).toMatchObject([{ id: 'timing-b', status: 'active', scanCount: 1 }]);
+    expect(await getScan('a1')).toMatchObject({ plate: first.plate, observationId: 'timing-a' });
+    expect((await getOutbox()).map(({ key }) => key).sort()).toEqual(['observation:timing-a', 'observation:timing-b', 'scan:a1', 'scan:b1']);
+  });
+
+  it('keeps the raw read, image, scan ID and each amendment, and queues the amended record', async () => {
+    const { correctRecord } = await import('../src/lib/corrections');
+    const list = timed();
+    const start = at(2026, 11, 23, 9);
+    await putList(list);
+    const initial = { ...scan('amend-1', list.id, start), ocrText: 'A8C 123', ocrPlate: 'A8C123' };
+    await saveScan(initial);
+    await correctRecord(initial.id, 'ZXQ100', initial.plate);
+    await correctRecord(initial.id, 'ZXQ101', 'ZXQ100');
+    const amended = await getScan(initial.id);
+    expect(amended).toMatchObject({
+      id: initial.id, ocrText: initial.ocrText, ocrPlate: initial.ocrPlate, sha256: initial.sha256,
+      plate: 'ZXQ101', plateCorrections: [{ from: initial.plate, to: 'ZXQ100' }, { from: 'ZXQ100', to: 'ZXQ101' }],
+    });
+    expect(await amended?.image.text()).toBe(await initial.image.text());
+    expect((await getOutbox()).filter(({ kind }) => kind === 'scan')).toMatchObject([{ id: initial.id }]);
   });
 });

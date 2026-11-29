@@ -10,7 +10,7 @@ import { html, nothing, render, type TemplateResult } from 'lit-html';
 import { getHotEventsForEntry } from '../lib/db';
 import { SAFE_CLEAR_HELP, SAFE_CLEAR_LABEL } from '../lib/hotlist';
 import type { HotProfile, LiveAlert } from '../lib/host';
-import { cancelCode1, currentOfficer, escalatedCode1, hotProfile, onSafetyChange, receiveCode1, respond, safetyState, type PendingHit } from '../lib/safety';
+import { cancelCode1, currentOfficer, escalatedCode1, hotProfile, onSafetyChange, receiveCode1, respond, ringingBranchCode1, safetyState, type PendingHit } from '../lib/safety';
 import { formatStamp } from '../lib/time';
 import { RISK_LEVEL_LABELS, RISK_TAG_LABELS, type HotListEvent, type RiskLevel, type RiskTag } from '../lib/types';
 import type { App } from './app';
@@ -187,7 +187,7 @@ export function mountSafetyOverlay(app: App): void {
       note = '';
       moreOpen = false;
     }
-    const ringing = s.branch.find((a) => OPEN.has(a.status) && !a.received);
+    const ringing = ringingBranchCode1();
     render(html`${banners()}${pendingModal()}${ringing ? branchAlarm(ringing) : nothing}`, host);
   };
 

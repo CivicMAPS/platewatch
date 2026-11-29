@@ -5,7 +5,7 @@ import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { evidenceFileName } from '../../lib/capture';
 import { deleteScan, getList, getObservation, getScan, getScansForObservation, putObservation, saveScan } from '../../lib/db';
-import { approve, timingPaymentFromScans } from '../../lib/paymentLookup';
+import { approve, lookupCapturedPayment, timingPaymentFromScans } from '../../lib/paymentLookup';
 import { serialPayment } from '../../lib/paymentQueue';
 import { officerNumber } from '../../lib/host';
 import { readExifSummary } from '../../lib/exif';
@@ -18,13 +18,18 @@ import type { LookalikeLink, Observation, PlateList, ScanRecord } from '../../li
 import { sameVehicleLink } from '../../lib/lookalike';
 import { formatInfringementNumber } from '../../lib/infringement';
 import { VOID_REASON_LABEL } from '../../lib/issuance';
-import { isConfigured, onBackendChange, reissue, requestVoid } from '../../lib/backend';
+import { isConfigured, onBackendChange, paymentSessions, reissue, requestVoid } from '../../lib/backend';
 import { getBundle } from '../../lib/signer';
 import type { VoidReason } from '../../lib/types';
 import type { App, View } from '../app';
 import { banner, header, icon, nearMatchSheet, page, plateBadge, statusPill, UrlBag } from '../components';
 import { outcomeChip } from './listDetail';
 import { DISMISS_LABEL } from '../../lib/dismissal';
+import { getOutbox, type OutboxItem } from '../../lib/db';
+import { evidenceViewer } from '../evidenceViewer';
+import { locationMap } from '../locationMap';
+import { openHotAlert } from '../../lib/safety';
+import { findHotHits } from '../../lib/engine';
 
 const CHOICE_TEXT: Record<LookalikeLink['choice'], string> = {
   same: 'Same vehicle — linked to this timing',
@@ -139,6 +144,7 @@ function paymentRecord(rows: ScanRecord[], currentId: string): TemplateResult | 
 /** Timing status; "overdue" matches OVERDUE on the list once allowance + grace has run out. */
 function timingLine(o: Observation): TemplateResult {
   const now = Date.now();
+  if (o.paymentOnly) return statusPill('reviewed', 'Payment control');
   const state = timingState(o, now);
   const started = `started ${formatDateTime(o.startedAt)}`;
   if (state === 'overdue') {
@@ -162,6 +168,8 @@ export function recordView(params: Record<string, string>, app: App): View {
   let integrity: 'unchecked' | 'checking' | 'ok' | 'mismatch' = 'unchecked';
   let exif: ReturnType<typeof readExifSummary> | null = null;
   const urls = new UrlBag();
+  const viewer = evidenceViewer(() => app.update());
+  const scanMap = locationMap(() => app.update());
 
   let near: string[] = [];
   /** Void / reissue (development host with the backend; owner 23/11/2026). */
@@ -226,7 +234,20 @@ export function recordView(params: Record<string, string>, app: App): View {
         near = entries.filter(e => comparePlates(draft!,e.plate) === 'possible').map(e => e.plate+' · '+e.source);
         if (near.length) {app.update();return;}
       }
-      await correctRecord(id,normalisePlate(draft),scan.plate);
+      const plate = normalisePlate(draft);
+      if (plate !== scan.plate) {
+        const correctedScan = scan;
+        const hits = findHotHits(plate, await getHotLists()).filter((hit) => hit.strength === 'exact');
+        const fix = scan.meta.location;
+        if (hits.length) void openHotAlert({
+          hits: hits.map((hit) => ({ list: hit.list, entry: hit.entry, scanId: correctedScan.id })),
+          at: scan.meta.capturedAt,
+          location: fix ? { lat: fix.latitude, lng: fix.longitude, accuracyM: fix.accuracy } : null,
+          where: { listId: list.id, listName: list.name },
+        });
+        const payment = await lookupCapturedPayment(scan.meta, plate, paymentSessions, officerNumber(app.settings.officerNumber));
+        await serialPayment(() => correctRecord(id, plate, correctedScan.plate, payment));
+      }
       near=[]; draft=null; await load();
     } catch (error) {
       near = [];
@@ -235,6 +256,7 @@ export function recordView(params: Record<string, string>, app: App): View {
     }
   };
   let draft: string | null = null;
+  let delivery: OutboxItem[] = [];
   const load = async () => {
     const s = await getScan(id);
     if (!s) {
@@ -246,6 +268,8 @@ export function recordView(params: Record<string, string>, app: App): View {
     list = await getList(s.listId);
     observation = s.observationId ? await getObservation(s.observationId) : undefined;
     timeline = observation ? await getScansForObservation(observation.id) : [];
+    delivery = (await getOutbox()).filter((item) => (item.kind === 'scan' && item.id === s.id) ||
+      (item.kind === 'observation' && item.id === s.observationId));
     app.update();
   };
 
@@ -345,7 +369,7 @@ export function recordView(params: Record<string, string>, app: App): View {
     app.update();
   };
 
-  const row = (label: string, value: TemplateResult | string) => html`<dt class="text-neutral-600">${label}</dt><dd class="min-w-0 break-words">${value}</dd>`;
+  const row = (label: string, value: TemplateResult | string) => html`<dt class="text-neutral-600">${label}</dt><dd class="min-w-0 wrap-anywhere">${value}</dd>`;
 
   return {
     async mount() {
@@ -357,6 +381,8 @@ export function recordView(params: Record<string, string>, app: App): View {
     },
     unmount: () => {
       unsubBackend?.();
+      viewer.close();
+      scanMap.close();
       urls.revokeAll();
     },
     render() {
@@ -369,11 +395,25 @@ export function recordView(params: Record<string, string>, app: App): View {
           title: s.plate,
           subtitle: list ? list.name : 'Scan record',
           back: () => app.back(`/list/${s.listId}`),
-          actions: html`<button type="button" class="btn-chrome" aria-label="Share evidence" @click=${share}>${icon('share')}</button>`,
+          actions: s.image.size ? html`<button type="button" class="btn-chrome" aria-label="Share evidence" @click=${share}>${icon('share')}</button>` : undefined,
         })}
         ${page(html`
-          <a href=${urls.get(s.image)} target="_blank" rel="noopener"><img src=${urls.get(s.image)} alt="Evidence image" class="w-full rounded-md border border-neutral-200 bg-black" /></a>
+          <div class="grid items-start gap-3 md:grid-cols-2">
+            ${s.image.size ? html`<button type="button" class="block min-w-0 rounded-md focus-visible:outline-2 focus-visible:outline-primary" aria-label="Open evidence image" aria-haspopup="dialog"
+                data-testid="open-evidence-viewer" @click=${() => viewer.open(urls.get(s.image), `Evidence photo for ${s.plate}`)}>
+                <img src=${urls.get(s.image)} alt="" class="w-full rounded-md border border-neutral-200 bg-black" />
+              </button>`
+              : html`<p class="card text-sm text-neutral-600">Typed sighting · no photo captured</p>`}
+            ${loc ? scanMap.render({
+              title: 'Scan location', testId: 'record-location-map', label: 'Recorded GPS position at the centre of the map, north up',
+              pins: [{ id: s.id, fix: loc, marker: html`<span class="block h-4 w-4 rounded-full border-2 border-white bg-pending shadow" data-testid="record-location-pin"></span>` }],
+              action: html`<a class="link ml-auto inline-flex min-h-11 items-center" href=${mapUrl(loc)} target="_blank" rel="noopener noreferrer">Open in Maps</a>`,
+            }) : nothing}
+          </div>
           <div class="mt-3 flex flex-wrap items-center gap-2">${plateBadge(s.plate, 'lg')}${outcomeChip(s.outcome, s)}${s.corrected ? html`<span class="chip border-neutral-300 bg-surface text-xs text-neutral-700">${icon('edit', 'h-3.5 w-3.5')} OCR corrected</span>` : nothing}</div>
+          ${isConfigured() && delivery.length ? html`<section class="card mt-3 text-sm" aria-label="Delivery status"><ul class="grid gap-1">
+            ${delivery.map((item) => html`<li>${item.kind === 'scan' ? 'Scan' : 'Timing'} · ${item.rejected ? 'Rejected' : 'Pending sync'}${item.lastError ? ` · ${item.lastError}` : ''}</li>`)}
+          </ul></section>` : nothing}
           ${paymentRecord(timeline.length ? timeline : [s], s.id)}
           ${s.paymentConflict && s.payment && s.paymentAlt && !locked
             ? html`<section class="card mt-3 text-sm" data-testid="record-payment-approval">
@@ -411,18 +451,17 @@ export function recordView(params: Record<string, string>, app: App): View {
           ${s.amendmentResult
             ? html`<div class="mt-3">${banner('pending', 'Rechecked after plate correction', html`${s.amendmentResult.replaceAll('_', ' ')}${s.amendmentMatches?.length ? html` · <span class="font-plate">${s.amendmentMatches.join(', ')}</span>` : nothing}`)}</div>`
             : nothing}
-          ${s.revisions?.length
-            ? html`<section class="card mt-3">
-                <h2 class="section-title">Plate history</h2>
-                <ul class="grid gap-1 text-sm">${s.revisions.map((r) => html`<li>Previous plate <span class="font-plate font-semibold">${r.plate}</span> · ${r.outcome.replaceAll('_', ' ')} · amended ${formatDateTime(r.at)}</li>`)}</ul>
-              </section>`
-            : nothing}
+          ${s.plateCorrections?.length || s.revisions?.length ? html`<section class="card mt-3">
+            <h2 class="section-title">Plate correction history</h2>
+            <ul class="grid gap-1 text-sm">${s.plateCorrections?.map((r) => html`<li><span class="font-plate font-semibold">${r.from} → ${r.to}</span> · ${formatDateTime(r.at)}</li>`)
+              ?? s.revisions?.map((r) => html`<li><span class="font-plate font-semibold">${r.plate}</span> · ${r.outcome.replaceAll('_', ' ')} · ${formatDateTime(r.at)}</li>`)}</ul>
+          </section>` : nothing}
 
           ${observation
             ? html`<section class="card mt-4">
-                <h2 class="section-title">Timing (${observation.restrictionCode} · ${formatMinutes(observation.limitMinutes)}${observation.graceMinutes ? ` + ${observation.graceMinutes}m grace` : ''})</h2>
+                <h2 class="section-title">Timing (${observation.restrictionCode}${observation.paymentOnly ? '' : ` · ${formatMinutes(observation.limitMinutes)}`}${observation.graceMinutes ? ` + ${observation.graceMinutes}m grace` : ''})</h2>
                 ${timingLine(observation)}
-                <ol class="mt-3 grid gap-2">
+                <ol class="mt-3 grid grid-cols-1 gap-2">
                   ${timeline.map(
                     (t, i) => html`<li>
                       <a href="#/record/${t.id}" class="flex items-center gap-3 rounded-md p-2 ${t.id === s.id ? 'bg-surface-sunken' : ''}">
@@ -476,7 +515,8 @@ export function recordView(params: Record<string, string>, app: App): View {
             <button type="button" class="btn-secondary" @click=${share}>${icon('share')} Share / save</button>
             <button type="button" class="btn-secondary" ?disabled=${locked} @click=${remove}>${icon('trash')} Delete</button>
           </div>
-        `)}`;
+        `)}
+        ${viewer.render()}`;
     },
   };
 }

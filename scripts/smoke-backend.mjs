@@ -90,7 +90,7 @@ async function main() {
   const dir = await mkdtempP(join(tmpdir(), 'platewatch-backend-smoke-'));
   const server = spawn(process.execPath, [join(root, 'dist-server', 'server.mjs')], {
     cwd: root,
-    env: { ...process.env, DATABASE_URL: DB, PLATEWATCH_DEVICE_TOKEN: DEVICE_TOKEN, PLATEWATCH_CONSOLE_TOKEN: CONSOLE_TOKEN, PORT: String(PORT), PLATEWATCH_COUNCIL: 'com', PLATEWATCH_HOT_ACK_SECONDS: '10' },
+    env: { ...process.env, DATABASE_URL: DB, PLATEWATCH_DEVICE_TOKEN: DEVICE_TOKEN, PLATEWATCH_CONSOLE_TOKEN: CONSOLE_TOKEN, PORT: String(PORT), PLATEWATCH_AUTH_MODE: 'development', PLATEWATCH_PAYMENT_PROVIDER: 'test', PLATEWATCH_PHOTO_DIR: join(dir, 'photos'), PLATEWATCH_COUNCIL: 'com', PLATEWATCH_HOT_ACK_SECONDS: '10' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let serverLog = '';
@@ -105,12 +105,12 @@ async function main() {
   // Roster: the first manager bootstraps with the console token; then the rest; shifts for today.
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   const roster = [
-    { id: 'S1', name: 'Sgt Lee', role: 'team_supervisor', team: 'A' },
-    { id: 'S2', name: 'Sgt Ng', role: 'team_supervisor', team: 'B' },
-    { id: 'D1', name: 'Dispatcher Kim', role: 'dispatch' },
-    { id: 'CL1', name: 'Compliance Lead Rao', role: 'compliance_lead' },
-    { id: 'O4471', name: 'Officer Patel', role: 'officer', officerNumber: '4471', team: 'A' },
-    { id: 'O5123', name: 'Officer Chen', role: 'officer', officerNumber: '5123', team: 'B' },
+    { id: 'S1', name: 'Demo Supervisor A', role: 'team_supervisor', team: 'A' },
+    { id: 'S2', name: 'Demo Supervisor B', role: 'team_supervisor', team: 'B' },
+    { id: 'D1', name: 'Demo Dispatcher', role: 'dispatch' },
+    { id: 'CL1', name: 'Demo Compliance Lead', role: 'compliance_lead' },
+    { id: 'O4471', name: 'Demo Officer A', role: 'officer', officerNumber: '4471', team: 'A' },
+    { id: 'O5123', name: 'Demo Officer B', role: 'officer', officerNumber: '5123', team: 'B' },
   ];
   for (const [i, st] of roster.entries()) await consoleApi('POST', '/api/console/staff', i ? 'S1' : null, st);
   for (const id of ['S1', 'S2', 'D1']) await consoleApi('POST', `/api/console/staff/${id}/shift`, 'S1', { day, on: true });
@@ -231,6 +231,27 @@ async function main() {
   await app.click('[data-testid=import-save]');
   await text(app, 'Imported');
   log('field-test pack imported (9 timed lists, hot list)');
+
+  // An assignment set in the roster becomes the handset's default area on sync.
+  const areaForm = '[data-patrol-area=O4471]';
+  await clickText(cons, 'Roster');
+  await cons.waitForSelector(`${areaForm} select`, { visible: true });
+  await cons.select(`${areaForm} select`, 'patrol_zone');
+  await type(cons, `${areaForm} input`, '10');
+  await tap(cons, `${areaForm} button`);
+  await text(cons, 'Patrol area saved.');
+  await deviceSync();
+  await app.goto(`${ORIGIN}/#/`);
+  await app.waitForSelector('[aria-label^="Scan FT Gladstone St N"]', { visible: true });
+  const activeArea = await app.$eval('[data-testid=zone-chip][aria-pressed=true]', (chip) => chip.textContent.trim());
+  if (!activeArea.startsWith('Zone 10 ')) throw new Error(`Expected assigned patrol zone, got ${activeArea}`);
+  await consoleApi('POST', '/api/console/staff/O4471/patrol-area', 'S1', { patrolArea: null });
+  await deviceSync();
+  await app.goto(`${ORIGIN}/#/`);
+  await app.waitForSelector('[data-testid=zone-chip][aria-pressed=true]');
+  await app.waitForFunction(() => document.querySelector('[data-testid=zone-chip][aria-pressed=true]')?.textContent.startsWith('Unassigned'));
+  if (await app.$('[aria-label^="Scan FT Gladstone St N"]')) throw new Error('Cleared patrol area still visible by default');
+  log('roster assignment opens the correct zone on the handset and clearing restores Unassigned');
 
   const scanOn = async (listPrefix, plate) => {
     await app.goto(`${ORIGIN}/#/`);
@@ -425,7 +446,7 @@ async function main() {
   await shot(disp, 'console-code1');
   await focus(field2);
   await field2.waitForSelector('[data-testid=code1-alarm]', { visible: true, timeout: 20000 });
-  await text(field2, 'Officer Patel');
+  await text(field2, 'Demo Officer A');
   await shot(field2, 'branch-code1-alarm');
   // The location pin: the officer's handset shares its location every 10 s while the Code 1 is open.
   await focus(app); // geolocation runs only in the foreground page (as on a phone: see docs/BACKEND.md)
@@ -463,7 +484,7 @@ async function main() {
   for (const want of ['code1_raised', 'alarm_received', 'code1_acknowledged', 'code1_cleared']) if (!actions.includes(want)) throw new Error(`Code 1 life cycle missing ${want}: ${actions}`);
   if (!detail.receipts.some((r) => r.officerNumber === '5123')) throw new Error('receipt by officer 5123 not recorded');
   await clickText(cons, 'Roster');
-  await text(cons, 'Officer Chen');
+  await text(cons, 'Demo Officer B');
   await shot(cons, 'console-roster');
   log('officer answered late; Code 1 acknowledged by dispatch, cleared by the supervisor with an outcome; both handsets updated');
 

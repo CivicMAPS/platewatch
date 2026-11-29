@@ -20,7 +20,7 @@ const list = timed({
 const loc = { latitude: -37.81277, longitude: 144.96443, accuracy: 4, altitude: null, altitudeAccuracy: null, heading: null, speed: null, timestamp: 0 };
 const scan = (id: string, capturedAt: number, patch: Partial<ScanRecord> = {}): ScanRecord =>
   ({
-    id, listId: list.id, observationId: 'o1', plate: 'DTS512', key: 'DTS512', ocrText: 'DTS512', ocrConfidence: 90, corrected: false, outcome: 'recorded',
+    id, listId: list.id, observationId: 'o1', plate: 'QXS987', key: 'QXS987', ocrText: 'QXS987', ocrConfidence: 90, corrected: false, outcome: 'recorded',
     meta: { capturedAt, capturedAtLocal: '', timeZone: 'Australia/Melbourne', location: loc, locationAgeMs: 0, userAgent: 't', payment: { parkingArea: '645', easyPark: ['7514'], payStay: [] } },
     image: new Blob(), thumb: new Blob(), sha256: 'a'.repeat(64), createdAt: capturedAt, ...patch,
   }) as ScanRecord;
@@ -28,30 +28,30 @@ const VEH = { registrationType: 'Standard', make: 'Holden', bodyType: 'Hatchback
 const first = scan('s1', t(8, 20, 5), { payment: { status: 'paid', source: 'easypark', sourceRef: '7514', paidFrom: t(8, 18), paidTo: t(10, 45), checkedAt: t(8, 21, 2), checkedBy: '4471' } });
 const current = scan('s2', t(10, 41, 7), { outcome: 'overstay' });
 const obs: Observation = {
-  ...newObservation({ id: 'o1', list, plate: 'DTS512', scanId: 's1', at: t(8, 20, 5), instance: { restriction: list.restrictions[0]!, start: t(7), end: t(22) } }),
+  ...newObservation({ id: 'o1', list, plate: 'QXS987', scanId: 's1', at: t(8, 20, 5), instance: { restriction: list.restrictions[0]!, start: t(7), end: t(22) } }),
   scanCount: 2, payment: { status: 'paid', paidTo: t(10, 45) },
 };
 
 describe('infringement hand-off payload (WF-S31, requirements §10)', () => {
   const offer = offenceFor(obs, current.meta.capturedAt)!;
-  const handoff = buildHandoff({ handoffId: '6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d20', list, observation: obs, scan: current, firstScan: first, offer, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'DTS512', at: t(10, 43) } });
+  const handoff = buildHandoff({ handoffId: '6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d20', list, observation: obs, scan: current, firstScan: first, offer, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'QXS987', at: t(10, 43) } });
 
   it('validates against the requirements JSON Schema', () => {
     expect(errors(handoff)).toEqual([]);
   });
 
   it('carries the vehicle details in the infringement structure and the matched second plate entry', () => {
-    expect(handoff.vehicle).toMatchObject({ registration: 'DTS512', registrationType: 'Standard', make: 'Holden', type: 'Hatchback', colour: 'White', plateReentry: { second: 'DTS512', matched: true } });
+    expect(handoff.vehicle).toMatchObject({ registration: 'QXS987', registrationType: 'Standard', make: 'Holden', type: 'Hatchback', colour: 'White', plateReentry: { second: 'QXS987', matched: true } });
   });
 
   it('refuses a hand-off whose second plate entry does not match the first', () => {
-    expect(() => buildHandoff({ handoffId: 'x', list, observation: obs, scan: current, firstScan: first, offer, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'DT5512', at: 1 } })).toThrow(/do not match/);
+    expect(() => buildHandoff({ handoffId: 'x', list, observation: obs, scan: current, firstScan: first, offer, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'QX5987', at: 1 } })).toThrow(/do not match/);
   });
 
   it('pre-fills the S31 scenario: 701, time from = first sighting, payment from the first scan, two evidence images', () => {
     expect(handoff).toMatchObject({
       location: { displayId: 'com-20055', street: 'Little Bourke Street', side: 'south', parkingArea: '645', easyPark: ['7514'] },
-      vehicle: { registration: 'DTS512', plateCheckedOnVehicle: false },
+      vehicle: { registration: 'QXS987', plateCheckedOnVehicle: false },
       offence: { suggestedCode: '701', basis: 'allowance_exceeded', restrictionCode: '2P', spaceType: 'meter', limitMinutes: 120 },
       payment: { status: 'paid', source: 'easypark', sourceRef: '7514', checkedBy: '4471' },
     });
@@ -64,7 +64,7 @@ describe('infringement hand-off payload (WF-S31, requirements §10)', () => {
   it('702 no payment: time from = first scan; note names where it was checked', () => {
     const o702: Observation = { ...obs, scanCount: 1, payment: { status: 'not_found' } };
     const f = scan('s1', t(8, 20, 5), { payment: { status: 'not_found', source: 'easypark', sourceRef: '7514', checkedAt: t(8, 21), checkedBy: '4471' } });
-    const h = buildHandoff({ handoffId: '6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d21', list, observation: o702, scan: f, offer: offenceFor(o702, t(8, 20, 5))!, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'DTS512', at: t(10, 43) } });
+    const h = buildHandoff({ handoffId: '6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d21', list, observation: o702, scan: f, offer: offenceFor(o702, t(8, 20, 5))!, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'QXS987', at: t(10, 43) } });
     expect(errors(h)).toEqual([]);
     expect(h.offence).toMatchObject({ suggestedCode: '702', basis: 'no_payment_found', internalVariant: 'no_payment', variantSource: 'derived' });
     expect(h.notesTemplate).toBe('No paid session found at 08:20:05 (EasyPark 7514 checked).');
@@ -75,7 +75,7 @@ describe('infringement hand-off payload (WF-S31, requirements §10)', () => {
     const s3 = scan('s3', t(11, 2), { outcome: 'within_allowance', payment: { status: 'not_found', method: 'lookup', source: 'easypark', sourceRef: '7514', checkedAt: t(11, 2), checkedBy: '4471' } });
     const offer702 = offenceFor(o, s3.meta.capturedAt)!;
     expect(offer702).toMatchObject({ code: '702', basis: 'paid_to_passed' });
-    const h = buildHandoff({ handoffId: '6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d29', list, observation: o, scan: s3, firstScan: first, offer: offer702, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'DTS512', at: t(11, 3) } });
+    const h = buildHandoff({ handoffId: '6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d29', list, observation: o, scan: s3, firstScan: first, offer: offer702, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: s3.plate, at: t(11, 3) } });
     expect(errors(h)).toEqual([]);
     expect(h.payment).toMatchObject({ status: 'paid', sourceRef: '7514' });
     expect((h.payment as { paidTo: string }).paidTo).toMatch(/T10:45:00/);
@@ -86,7 +86,7 @@ describe('infringement hand-off payload (WF-S31, requirements §10)', () => {
     const o: Observation = { ...obs, limitMinutes: 240, allowanceEndsAt: t(12, 20, 5), payment: { status: 'paid', paidTo: t(10, 45) } };
     const s3 = scan('s3', t(11, 2), { outcome: 'within_allowance' });
     const offer702 = offenceFor(o, s3.meta.capturedAt)!;
-    const h = buildHandoff({ handoffId: '6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d23', list, observation: o, scan: s3, firstScan: first, offer: offer702, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'DTS512', at: t(11, 3) } });
+    const h = buildHandoff({ handoffId: '6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d23', list, observation: o, scan: s3, firstScan: first, offer: offer702, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'QXS987', at: t(11, 3) } });
     expect(errors(h)).toEqual([]);
     expect(h.offence).toMatchObject({ suggestedCode: '702', basis: 'paid_to_passed', internalVariant: 'expired_session', variantSource: 'derived', variantBasis: { shortfallMinutes: 17 } });
     expect(h.times.timeFrom).toMatch(/T10:45:00\.000/);
@@ -95,11 +95,11 @@ describe('infringement hand-off payload (WF-S31, requirements §10)', () => {
   });
 
   it('carries the look-alike the officer acted on (the wizard then asks for the plate check, OQ28-6)', () => {
-    const linked = { ...current, plate: '1UP6YF', lookalikes: [{ readAs: '1UP6YF', candidatePlate: '1UR6YF', source: 'timed' as const, candidateId: 'o1', choice: 'same' as const, decidedAt: t(10, 41, 30) }] };
-    const h = buildHandoff({ handoffId: '6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d22', list, observation: obs, scan: linked, firstScan: first, offer, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: '1up 6yf', at: t(10, 43) } });
+    const linked = { ...current, plate: '1QP6QX', lookalikes: [{ readAs: '1QP6QX', candidatePlate: '1QR6QX', source: 'timed' as const, candidateId: 'o1', choice: 'same' as const, decidedAt: t(10, 41, 30) }] };
+    const h = buildHandoff({ handoffId: '6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d22', list, observation: obs, scan: linked, firstScan: first, offer, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: '1qp 6qx', at: t(10, 43) } });
     expect(errors(h)).toEqual([]);
-    expect(h.vehicle).toMatchObject({ registration: '1UP6YF', lookalike: { readAs: '1UP6YF', candidatePlate: '1UR6YF', choice: 'same' } });
-    expect(h.notesTemplate).toContain('Plate read as 1UP6YF; linked to timing for 1UR6YF by officer at 10:41:30.');
+    expect(h.vehicle).toMatchObject({ registration: '1QP6QX', lookalike: { readAs: '1QP6QX', candidatePlate: '1QR6QX', choice: 'same' } });
+    expect(h.notesTemplate).toContain('Plate read as 1QP6QX; linked to timing for 1QR6QX by officer at 10:41:30.');
   });
 
   it('stores the issued infringement back and closes the timing as issued (requirements §11)', () => {

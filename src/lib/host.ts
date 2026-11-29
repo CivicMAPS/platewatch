@@ -6,7 +6,7 @@
  * provides the same contract. When it is absent the officer-safety pop-up still blocks and logs
  * on the device, and tells the officer to use the radio.
  */
-import type { HotHitPayload } from './types';
+import type { HotHitPayload, PatrolAreaAssignment } from './types';
 import type { InfringementHandoff, InfringementResult } from './infringement';
 
 export interface HotHitAnswer {
@@ -50,6 +50,8 @@ export interface HotProfile {
 export interface EnforcementMapsHost {
   /** Officer number from the operating context. */
   officerNumber?: string;
+  /** Area assigned to the signed-in officer. */
+  patrolArea?: PatrolAreaAssignment | null;
   /** Report a hot-list hit at once (the pop-up is open; the deadline runs). Retried until it resolves. */
   reportHotHit?(hit: HotHitPayload): Promise<void>;
   /** The officer's answer to a hit (SAFE & CLEAR or CODE 1, note, time, location). Retried until it resolves. */

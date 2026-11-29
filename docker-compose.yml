@@ -22,16 +22,14 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    env_file: .env
     environment:
       DATABASE_URL: postgres://platewatch:platewatch@db:5432/platewatch
-      PLATEWATCH_DEVICE_TOKEN: ${PLATEWATCH_DEVICE_TOKEN:?set PLATEWATCH_DEVICE_TOKEN in .env}
-      PLATEWATCH_CONSOLE_TOKEN: ${PLATEWATCH_CONSOLE_TOKEN:?set PLATEWATCH_CONSOLE_TOKEN in .env}
-      PLATEWATCH_COUNCIL: ${PLATEWATCH_COUNCIL:-com}
-      PLATEWATCH_CORS_ORIGINS: ${PLATEWATCH_CORS_ORIGINS:-*}
-      PLATEWATCH_TIMEZONE: ${PLATEWATCH_TIMEZONE:-Australia/Melbourne}
-      PLATEWATCH_HOT_ACK_SECONDS: ${PLATEWATCH_HOT_ACK_SECONDS:-60}
-      PLATEWATCH_RADIO_ESCALATE_SECONDS: ${PLATEWATCH_RADIO_ESCALATE_SECONDS:-0}
+      PLATEWATCH_PHOTO_DIR: /app/platewatch-photos
+    volumes:
+      - photos:/app/platewatch-photos
     ports:
       - "8787:8787"
 volumes:
   pgdata:
+  photos:

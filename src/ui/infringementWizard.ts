@@ -94,7 +94,7 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
           <p class="text-xs text-neutral-600">After issue, notes and evidence can only be added to, never changed.</p>`;
       if (step === 2)
         return html`<p class="field-label">Offence</p>
-          <div class="grid gap-2" role="group" aria-label="Offence">${(['701', '702'] as const).map(
+          <div class="grid gap-2" role="group" aria-label="Offence">${(h.offence.decisionRule === 'time_first' ? [h.offence.suggestedCode] : ['701', '702'] as const).map(
             (code) => html`<button type="button" class="chip-button justify-start font-plate" aria-pressed=${v.offenceCode === code} data-testid=${`wiz-code-${code}`} @click=${() => set({ offenceCode: code })}>${chip(code)}${code === h.offence.suggestedCode ? ' · suggested' : ''}</button>`,
           )}</div>
           ${v.offenceCode !== h.offence.suggestedCode ? html`<div class="mt-2">${banner('alert', `Changed from the suggested ${h.offence.suggestedCode}`, 'The change is recorded on the infringement.')}</div>` : nothing}

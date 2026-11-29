@@ -6,7 +6,7 @@ import type { GeoFix, HotEntry } from '../src/lib/types';
 import { hot } from './fixtures';
 
 const fix = (lat: number, ts: number, acc = 4): GeoFix => ({ latitude: lat, longitude: 144.96443, accuracy: acc, altitude: null, altitudeAccuracy: null, heading: null, speed: null, timestamp: ts });
-const list = hot(['ZAF402']);
+const list = hot(['ZQF907']);
 const entry: HotEntry = { ...list.entries[0]!, make: 'Toyota', bodyType: 'sedan', colour: 'Silver', alertMessage: 'Do not approach — prior aggressive male driver interaction', ownerDescription: 'Male, 40s' };
 const hit = (at: number) => hitPayload({ id: `h${at}`, list, entry, scanId: 's1', at, ackSeconds: 60, officerNumber: '4471', location: { lat: -37.81, lng: 144.96, accuracyM: 4 } });
 const ack = (at: number) => responseEvent({ id: `e${at}`, hit: hit(at), hotListId: list.id, key: entry.key, response: 'safe_clear', note: '', at, officerNumber: '4471', location: null, device: 'test' });
@@ -21,7 +21,7 @@ describe('hot-list officer safety: payloads and log (owner 25/11/2026)', () => {
 
   it('the hit carries what the pop-up shows and the deadline for the soft Code 1', () => {
     expect(hit(1000)).toMatchObject({
-      plate: 'ZAF402', hotListEntryId: entry.id, ackDeadline: 61_000, officerNumber: '4471',
+      plate: 'ZQF907', hotListEntryId: entry.id, ackDeadline: 61_000, officerNumber: '4471',
       entry: { make: 'Toyota', type: 'Sedan', colour: 'Silver', alertMessage: 'Do not approach — prior aggressive male driver interaction', ownerDescription: 'Male, 40s' },
     });
   });
@@ -35,8 +35,8 @@ describe('hot-list officer safety: payloads and log (owner 25/11/2026)', () => {
 
   it('merges sightings and events into the entry log, newest first (hit events are not rows)', () => {
     const sightings = [
-      { id: 's1', key: 'ZAF402', outcome: 'hot_sighting', plate: 'ZAF402', meta: { capturedAt: 100 } },
-      { id: 's2', key: '2AF402', outcome: 'hot_sighting', plate: '2AF402', meta: { capturedAt: 300 }, lookalikes: [{ candidateId: entry.id, choice: 'hot_confirmed' }] },
+      { id: 's1', key: 'ZQF907', outcome: 'hot_sighting', plate: 'ZQF907', meta: { capturedAt: 100 } },
+      { id: 's2', key: '2QF907', outcome: 'hot_sighting', plate: '2QF907', meta: { capturedAt: 300 }, lookalikes: [{ candidateId: entry.id, choice: 'hot_confirmed' }] },
       { id: 's3', key: 'OTHER1', outcome: 'hot_sighting', plate: 'OTHER1', meta: { capturedAt: 400 } },
     ];
     const notMatched = { ...ack(250), id: 'n1', kind: 'lookalike_not_matched' as const, readAs: '2AF4O2' };
@@ -60,7 +60,7 @@ describe('hot-list officer safety: handset state machine', () => {
     setWindow();
     const done = openHotAlert({ hits: [{ list, entry, scanId: 's1' }], at: 1000, openedAt: 1000, location: { lat: -37.81, lng: 144.96, accuracyM: 4 } });
     await new Promise((r) => setTimeout(r, 0));
-    expect(safetyState().pending).toMatchObject({ deadline: 61_000, hits: [{ hit: { plate: 'ZAF402' } }] });
+    expect(safetyState().pending).toMatchObject({ deadline: 61_000, hits: [{ hit: { plate: 'ZQF907' } }] });
     expect(await getKv('safety')).toMatchObject({ pending: { deadline: 61_000 } }); // survives a reload
     await respond('safe_clear', 'Driver stayed in the car');
     const events = await done;
@@ -226,7 +226,7 @@ describe('hot-list officer safety: handset state machine', () => {
   });
 
   it('a soft Code 1 that was mid-send when the app closed is retried after a restart', async () => {
-    const pendingHit = { hit: { id: 'hx', plate: 'ZAF402', hotListEntryId: entry.id, scanId: 's1', at: 1000, ackDeadline: 61_000, officerNumber: '4471', location: null, entry: { make: '', type: '', colour: '', riskLevel: 'high', risks: [] } }, hotListId: list.id, key: entry.key, listName: 'x', notes: '' };
+    const pendingHit = { hit: { id: 'hx', plate: 'ZQF907', hotListEntryId: entry.id, scanId: 's1', at: 1000, ackDeadline: 61_000, officerNumber: '4471', location: null, entry: { make: '', type: '', colour: '', riskLevel: 'high', risks: [] } }, hotListId: list.id, key: entry.key, listName: 'x', notes: '' };
     await putKv('safety', { pending: { hits: [pendingHit], openedAt: 1000, deadline: 61_000, softCode1: { status: 'sending', at: 61_000 } }, code1: null, deliveries: [] });
     resetSafety();
     const calls: unknown[] = [];

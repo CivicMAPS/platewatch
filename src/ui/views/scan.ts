@@ -7,7 +7,7 @@ import { approve, classifySessions, paymentRefs, primarySource, timingPaymentFro
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { CameraController, CameraError, fileToCanvas, type CameraCapabilities } from '../../lib/camera';
-import { buildEvidence, captureMeta, type Evidence, type PendingCapture } from '../../lib/capture';
+import { buildEvidence, cameraFileMeta, captureMeta, type Evidence, type PendingCapture } from '../../lib/capture';
 import {
   deleteFlag,
   dismissOverstay,
@@ -15,7 +15,7 @@ import {
   getActiveObservations,
   getAllActiveObservations,
   getFlags,
-  getObservations,
+  getAllObservations,
   putFlag,
   getAllowLists,
   getHotLists,
@@ -29,11 +29,11 @@ import {
   saveScan,
   uid,
 } from '../../lib/db';
-import { disabilityDoubles, evaluate, isStatutoryRestriction, newObservation, resighting, seenElsewhere, timingDecision, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
+import { disabilityDoubles, evaluate, isStatutoryRestriction, newObservation, resighting, seenElsewhere, timingLocation, timingMatches, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
 import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT } from '../../lib/dismissal';
 import { areaId, parseArea, PERMIT_TYPE_LABEL } from '../../lib/permit';
 import { feedback, unlockAudio } from '../../lib/feedback';
-import { accuracyTone, formatLatLng, geo, type GeoState } from '../../lib/geo';
+import { accuracyTone, formatLatLng, FRESH_MS, geo, type GeoState } from '../../lib/geo';
 import { cropCanvas, mapCoverRect, padRect } from '../../lib/image';
 import { onOcrStatus, recognisePlate, warmUpOcr, type OcrStatus, type PlateOcrResult } from '../../lib/ocr';
 import { comparePlates, isValidPlate, normalisePlate, plateKey } from '../../lib/plate';
@@ -42,10 +42,10 @@ import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinut
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { hasNativeOcr, recognisePlateNative } from '../../lib/nativeOcr';
 import { diagnosticsEnabled, logDiag } from '../../lib/diagnostics';
-import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, TimedRestriction, VehicleDetails } from '../../lib/types';
+import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, VehicleDetails } from '../../lib/types';
 import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer } from '../../lib/offence';
 import { SAFE_CLEAR_LABEL } from '../../lib/hotlist';
-import { openHotAlert } from '../../lib/safety';
+import { openHotAlert, raiseCode1 } from '../../lib/safety';
 import { host, officerNumber } from '../../lib/host';
 import { describeVehicle, EMPTY_VEHICLE, hasVehicle, plateReentry, vehicleComplete, vehicleOf } from '../../lib/vehicle';
 import { vehicleFields } from '../vehicleFields';
@@ -113,24 +113,14 @@ interface ResultState {
 
 
 
-const hhmm = (ms: number) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const emptyPayForm = () => ({ status: null, source: null, paidFrom: '', paidTo: '', endsTomorrow: false, error: '' }) as {
   status: 'paid' | 'not_found' | null; source: { kind: PaymentSource; ref?: string } | null; paidFrom: string; paidTo: string; endsTomorrow: boolean; error: string;
-  /** Exact times from the test provider, used when the officer saves them unchanged (HH:MM loses the date). */
-  lookedUp?: { paidFrom: number; paidTo: number };
 };
 const SOURCE_LABEL: Record<PaymentSource, string> = { easypark: 'EasyPark', paystay: 'PayStay', meter: 'Meter', ticket: 'Ticket', other: 'Other' };
 
 /** A capture's GPS fix as stored on hot-list events and payment checks. */
 function fixOf(loc: GeoFix | null | undefined): { lat: number; lng: number; accuracyM: number } | null {
   return loc ? { lat: loc.latitude, lng: loc.longitude, accuracyM: loc.accuracy } : null;
-}
-
-/** The restriction a timed decision is about: the one in force for a new sighting, or the observation's. */
-function restrictionFor(l: TimedList, d: Decision): TimedRestriction | undefined {
-  if (d.kind === 'timed_new' || d.kind === 'timed_possible') return d.instance.restriction;
-  if (d.kind === 'timed_resighting') return l.restrictions.find((r) => r.id === d.observation.restrictionId);
-  return undefined;
 }
 
 export function scanView(params: Record<string, string>, app: App): View {
@@ -157,6 +147,25 @@ export function scanView(params: Record<string, string>, app: App): View {
   let ocrStatus: OcrStatus | null = null;
   let ocrError = '';
   let plateInput = '';
+  let captureId: string | undefined;
+  let captureList: PlateList | undefined;
+  let corrections: NonNullable<ScanRecord['plateCorrections']> = [];
+  const logPlateCorrection = (to: string) => {
+    const from = corrections.at(-1)?.to ?? normalisePlate(ocr?.plate ?? '');
+    if (from && to && from !== to) corrections.push({ from, to, at: Date.now() });
+  };
+  const captureContext = (selected: PlateList | null, at: number): Partial<PendingCapture['meta']> => {
+    if (selected?.type !== 'timed') return {};
+    const restriction = restrictionInForce(selected, at)?.restriction;
+    return {
+      timingLocation: timingLocation(selected),
+      segment: structuredClone(selected.segment),
+      restriction: restriction ? structuredClone(restriction) : null,
+      payment: restriction && (restriction.paymentOnly || restriction.paidBy || !selected.restrictions.some((entry) => entry.paidBy))
+        ? paymentFor(selected.payment, restriction)
+        : undefined,
+    };
+  };
   let result: ResultState | null = null;
   /** "Dismiss offence alert" reasons sheet open. */
   let dismissOpen = false;
@@ -263,7 +272,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   let confirmError: { title: string; body?: string; field?: 'plate' } | null = null;
   const listeners: PluginListenerHandle[] = [];
   /** Patrol captures awaiting review; `variants` are other readings of the same plate seen after it. */
-  const queue: {s:Sighting; meta:PendingCapture['meta']; variants:string[]}[] = [];
+  const queue: {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]}[] = [];
   let nativeActive = false;
   /** The capture under review came from a patrol: it can only be checked or dismissed, not retaken. */
   let fromPatrol = false;
@@ -277,6 +286,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       const frame = await fileToCanvas(await response.blob());
       const crop = cropCanvas(frame,item.s);
       pending = {frame,crop,meta:item.meta};
+      captureList = item.list;
       cropUrl = crop.toDataURL('image/jpeg');
       plateInput = item.s.plate;
       const candidates = [...new Set([item.s.plate,...item.variants].filter(Boolean))];
@@ -292,17 +302,26 @@ export function scanView(params: Record<string, string>, app: App): View {
   const beginPatrol = async (mode:'walking'|'vehicle') => {
     if (nativeActive || !list) return;
     nativeActive = true;
+    if (!localStorage.getItem('platewatch-patrol-explainer')) {
+      const start = await app.confirm({
+        title: 'Patrol capture modes',
+        body: 'Multi captures plates automatically and keeps them for review. Single captures one frame when you press the shutter. Use the mode button to switch during patrol.',
+        confirmLabel: 'Start patrol', cancelLabel: 'Back',
+      });
+      if (!start || disposed) { nativeActive = false; return; }
+      localStorage.setItem('platewatch-patrol-explainer', 'seen');
+    }
     try {
       const [hot,allow,observed] = await Promise.all([getHotLists(),getAllowLists(),getActiveObservations(list.id)]);
-      const selected = list;
+      const selected = structuredClone(list);
       const keys = new Set([...hot.flatMap(l => l.entries),...allow.filter(l => selected.type === 'allow' ? l.id === selected.id : selected.type === 'permit_zone' || selected.type === 'timed' && selected.allowListIds.includes(l.id)).flatMap(l => l.entries),...observed].map(e => plateKey(e.plate)));
       listeners.push(await patrol.addListener('sighting', s => {
         // Best fix produced at or before the frame; a later fix must not displace older valid ones.
-        const location = geo.bestRecent(s.at, s.at);
+        const location = geo.latestAtCapture(s.at);
         void logDiag('sighting', { mode, manual: !!s.manual, captureMode: s.captureMode, plate: s.plate, raw: s.raw ?? s.plate, zoom: s.zoom, fix: fixInfo(location, s.at) });
-        queue.push({s,variants:[],meta:{capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
+        queue.push({s,list:selected,variants:[],meta:{capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
           locationAgeMs:location ? s.at-location.timestamp:null,userAgent:navigator.userAgent,
-          payment:selected.type === 'timed' ? structuredClone(selected.payment) : undefined}});
+          ...captureContext(selected, s.at)}});
         if (keys.has(s.plate) && settings().sound) void patrol.alert();
       }));
       listeners.push(await patrol.addListener('variant', v => {
@@ -314,6 +333,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       listeners.push(await patrol.addListener('zoom', ({ratio}) => void app.updateSettings({cameraZoom: ratio})));
       listeners.push(await patrol.addListener('stats', stats => void logDiag('patrol_stats', {...stats})));
       listeners.push(await patrol.addListener('camera', info => void logDiag('patrol_camera', {mode, ...info})));
+      listeners.push(await patrol.addListener('sos', () => void raiseCode1({ cause: 'duress' })));
       listeners.push(await patrol.addListener('finished',async () => {
         nativeActive=false;
         void logDiag('patrol_end', { mode, queued: queue.length });
@@ -322,7 +342,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       }));
       await camera.stop();
       void logDiag('patrol_start', { mode, captureMode: 'multi', zoom: settings().cameraZoom });
-      await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics});
+      await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: !!host()?.raiseCode1});
     } catch(e) {
       nativeActive=false;
       await Promise.all(listeners.splice(0).map(h => h.remove()));
@@ -343,6 +363,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     lookalikePrompt = null;
     hintSources = null;
     payForm = emptyPayForm();
+    captureId = undefined;
+    captureList = undefined;
+    corrections = [];
     manualOpen = false;
     topUp = { open: false, paidTo: '', endsTomorrow: false, error: '' };
     handoffOffer = null;
@@ -401,6 +424,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     app.update();
     try {
       const frame = camera.captureFrame();
+      const selected = list ? structuredClone(list) : null;
       const metaPromise = captureMeta();
       const vr = video.getBoundingClientRect();
       const gr = guide.getBoundingClientRect();
@@ -413,7 +437,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       const wide = hasNativeOcr() ? cropCanvas(frame, padRect(guideRect, 0.35, frame)) : undefined;
       cropUrl = crop.toDataURL('image/jpeg', 0.85);
       const meta = await metaPromise;
-      if (list?.type === 'timed' && list.payment) meta.payment = structuredClone(list.payment);
+      captureList = selected ?? undefined;
+      Object.assign(meta, captureContext(selected, meta.capturedAt));
       pending = { frame, crop, meta };
       if (!manual) await runOcr(crop, 'line', wide);
       void logDiag('capture', {
@@ -445,10 +470,12 @@ export function scanView(params: Record<string, string>, app: App): View {
     phase = 'processing';
     app.update();
     try {
-      const metaPromise = captureMeta();
+      const selected = list ? structuredClone(list) : null;
+      const metaPromise = cameraFileMeta(file);
       const frame = await fileToCanvas(file);
       const meta = await metaPromise;
-      if (list?.type === 'timed' && list.payment) meta.payment = structuredClone(list.payment);
+      captureList = selected ?? undefined;
+      Object.assign(meta, captureContext(selected, meta.capturedAt));
       pending = { frame, crop: frame, meta };
       frameUrl = urls.get(file);
       cropUrl = '';
@@ -472,6 +499,18 @@ export function scanView(params: Record<string, string>, app: App): View {
     app.update();
   };
 
+  const typedCapture = async () => {
+    const selected = list ? structuredClone(list) : null;
+    phase = 'processing';
+    app.update();
+    const meta = await captureMeta();
+    captureList = selected ?? undefined;
+    pending = { frame: null, crop: null, meta: { ...meta, ...captureContext(selected, meta.capturedAt), timeSource: 'typed' } };
+    phase = 'confirm';
+    app.update();
+    queueMicrotask(() => plateInputRef.value?.focus());
+  };
+
   /* ───────────────────────────── Check ───────────────────────────── */
 
   const ensureEvidence = async (plate: string): Promise<Evidence> => {
@@ -493,12 +532,15 @@ export function scanView(params: Record<string, string>, app: App): View {
     // OCR accuracy in the field: what was read against what the officer confirmed.
     void logDiag('record', { engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome });
     return {
-      id: uid(),
+      id: extra.id ?? (captureId ??= uid()),
       listId: targetListId,
       observationId,
       plate,
       key: plateKey(plate),
       ocrText: ocr?.rawText ?? '',
+      captureMethod: p.frame ? undefined : 'typed',
+      ocrPlate: ocr?.plate || undefined,
+      plateCorrections: corrections.length ? [...corrections] : undefined,
       ocrEngine: ocr?.engine ?? null,
       ocrConfidence: ocr?.durationMs && ocr.engine === 'tesseract' ? ocr.confidence : null,
       corrected,
@@ -517,16 +559,14 @@ export function scanView(params: Record<string, string>, app: App): View {
     plate: string,
     d: Extract<Decision, { kind: 'timed_resighting' }>,
     extra: Partial<ScanRecord> = {},
-    /** Joined through a look-alike link: the timing records the scan (WF-S28). */
-    linked = false,
   ): Promise<{ saved: ScanRecord; comparison: Comparison | null }> => {
     const obs = d.observation;
-    const saved = await makeRecord(plate, obs.listId, d.overstay ? 'overstay' : 'within_allowance', obs.id, extra);
+    const saved = await makeRecord(plate, list!.id, d.overstay ? 'overstay' : 'within_allowance', obs.id, extra);
     const updated: Observation = {
       ...obs,
-      ...(linked ? { linkedScanIds: [...(obs.linkedScanIds ?? []), saved.id] } : {}),
+      ...(lookalikes.some((link) => link.source === 'timed' && link.choice === 'same' && link.candidateId === obs.id) ? { linkedScanIds: [...(obs.linkedScanIds ?? []).filter((id) => id !== saved.id), saved.id] } : {}),
       lastScanId: saved.id,
-      scanCount: obs.scanCount + 1,
+      scanCount: obs.scanCount + (obs.lastScanId === saved.id ? 0 : 1),
       overstayFlaggedAt: d.overstay ? (obs.overstayFlaggedAt ?? saved.meta.capturedAt) : obs.overstayFlaggedAt,
     };
     await saveScan(saved, updated);
@@ -618,13 +658,14 @@ export function scanView(params: Record<string, string>, app: App): View {
     phase = 'saving';
     app.update();
     try {
-      const l = (await getList(listId)) ?? list;
+      const l = captureList ?? list;
+      logPlateCorrection(plate);
       list = l;
       const [hotLists, allowLists, observations, flags] = await Promise.all([
         getHotLists(),
         getAllowLists(),
         // Running timings, and dismissed ones (an alert dismissed earlier this period exempts).
-        l.type === 'timed' ? getObservations(l.id).then((os) => os.filter((o) => o.status === 'active' || o.status === 'dismissed')) : Promise.resolve([] as Observation[]),
+        l.type === 'timed' ? getAllObservations().then((os) => os.filter((o) => o.status === 'active' || o.status === 'dismissed')) : Promise.resolve([] as Observation[]),
         l.type === 'timed' ? getFlags() : Promise.resolve([]),
       ]);
       // Evaluate against the shutter time, not the moment the officer pressed "Check".
@@ -676,8 +717,6 @@ export function scanView(params: Record<string, string>, app: App): View {
       }
       if (dismissed === plate && res.decision.kind === 'allow_none') res.decision.possible = [];
       await expireObservations(res.expireObservationIds, at);
-      // Payment to check, and to keep with the evidence: the numbers tied to the restriction in force.
-      if (l.type === 'timed' && l.payment) pending.meta.payment = paymentFor(l.payment, restrictionFor(l, timingDecision(res.decision)));
 
       let saved: ScanRecord | null = null;
       let comparison: Comparison | null = null;
@@ -708,10 +747,14 @@ export function scanView(params: Record<string, string>, app: App): View {
       } else if (d.kind === 'permit_unconfirmed') {
         saved = await makeRecord(plate, l.id, 'permit_unconfirmed', null);
         await saveScan(saved);
+      } else if (!saved && d.kind !== 'zone_permits') {
+        saved = await makeRecord(plate, l.id, 'reviewed', null);
+        await saveScan(saved);
       }
       dismissOpen = false;
 
-      result = await closeElsewhere({ plate, decision: d, hotHits: res.hotHits, comparison, saved, possibleFirsts, hotScanIds });
+      const observation = saved?.observationId && d.kind === 'timed_new' ? await getObservation(saved.observationId) : undefined;
+      result = await closeElsewhere({ plate, observation, decision: d, hotHits: res.hotHits, comparison, saved, possibleFirsts, hotScanIds });
       phase = 'result';
       manualOpen = false;
       void autoLookup();
@@ -767,6 +810,10 @@ export function scanView(params: Record<string, string>, app: App): View {
         saved = await makeRecord(plate, l.id, 'permit_valid', null, { exemption: { by: 'dismissed_earlier', reason: d.reason }, ...extra });
         await saveScan(saved);
         break;
+      case 'timed_not_in_force':
+        saved = await makeRecord(plate, l.id, 'reviewed', null);
+        await saveScan(saved);
+        break;
       case 'timed_new':
         saved = await recordNew(plate, l, at, d.instance, extra, d.concession);
         break;
@@ -793,9 +840,11 @@ export function scanView(params: Record<string, string>, app: App): View {
     const s = r.saved;
     if (!s || !list || s.listId !== list.id || (list.type !== 'timed' && list.type !== 'permit_zone') || r.closedElsewhere) return r;
     const at = s.meta.capturedAt;
-    const open = seenElsewhere(await getAllActiveObservations(), s.key, list.id, at);
-    if (!open.length) return r;
-    const closed: { listName: string; startedAt: number }[] = [];
+    const open = seenElsewhere(await getAllActiveObservations(), s.key, list.id, at)
+      .filter((o) => o.id !== s.observationId && (list?.type !== 'timed' || !timingMatches(o, list, s.meta.timingLocation)));
+    const atomicallyClosed = (await getAllObservations()).filter((o) => o.closedByScanId === s.id);
+    if (!open.length && !atomicallyClosed.length) return r;
+    const closed = await Promise.all(atomicallyClosed.map(async (o) => ({ listName: (await getList(o.listId))?.name ?? 'another list', startedAt: o.startedAt })));
     for (const o of open) {
       await putObservation({ ...o, status: 'reset', closedAt: at, closedReason: 'seen_elsewhere', closedByScanId: s.id });
       closed.push({ listName: (await getList(o.listId))?.name ?? 'another list', startedAt: o.startedAt });
@@ -857,8 +906,11 @@ export function scanView(params: Record<string, string>, app: App): View {
   });
 
   /** Continue with the timing behind a pop-up (permit not exempting here / known vehicle not confirmed). */
-  const continueTiming = (r: ResultState, l: TimedList, at: number, next: Decision, extra: Partial<ScanRecord> = {}) =>
-    applyTimed(r.plate, l, at, next, extra).then((applied) => ({ ...r, decision: next, ...applied, saved: applied.saved ?? r.saved }));
+  const continueTiming = async (r: ResultState, l: TimedList, at: number, next: Decision, extra: Partial<ScanRecord> = {}) => {
+    const applied = await applyTimed(r.plate, l, at, next, extra);
+    const id = applied.saved?.observationId;
+    return { ...r, decision: next, ...applied, saved: applied.saved ?? r.saved, observation: id ? await getObservation(id) : undefined };
+  };
 
   /** Permit pop-up: holding this permit here makes the vehicle exempt. */
   const acceptPermit = (hit: PermitHit) =>
@@ -940,13 +992,14 @@ export function scanView(params: Record<string, string>, app: App): View {
       const now = Date.now();
       for (const o of d.candidates) lookalikes.push(logChoice(result.plate, { source: 'timed', observation: o }, obs?.id === o.id ? 'same' : 'different', now));
       if (obs) {
-        const r = resighting(obs, at);
-        const { saved, comparison } = await recordResighting(result.plate, r, {}, true);
-        result = { ...result, decision: r, saved, comparison };
-        feedback(r.overstay ? 'warn' : 'info', settings());
+        plateInput = obs.plate;
+        logPlateCorrection(obs.plate);
+        phase = 'confirm';
+        await check();
       } else {
         const saved = await recordNew(result.plate, l, at, d.instance, {}, d.concession);
-        result = { ...result, decision: { kind: 'timed_new', instance: d.instance, concession: d.concession }, saved };
+        const observation = saved.observationId ? await getObservation(saved.observationId) : undefined;
+        result = { ...result, decision: { kind: 'timed_new', instance: d.instance, concession: d.concession }, saved, observation };
         feedback('ok', settings());
       }
       // Same post-record processing as check() and saveDecision(): seen elsewhere (27h), payment lookup.
@@ -991,6 +1044,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     permitDecided = true;
     lookalikePrompt = null;
     plateInput = x.entry.plate;
+    logPlateCorrection(plateInput);
     void check();
   };
 
@@ -1067,6 +1121,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       : nothing}
     <span class="font-plate text-sm text-white tabular-nums">${formatClock(Date.now())}</span>
     ${geoBadge()}
+    ${host()?.raiseCode1 ? html`<button type="button" class="btn min-h-11 bg-emergency px-2 text-white" aria-label="Raise Code 1" @click=${() => void raiseCode1({ cause: 'duress' })}>SOS</button>` : nothing}
   </div>`;
 
   /* Zoom: tap a preset to jump to it; long-press any preset to open the slider. */
@@ -1159,8 +1214,9 @@ export function scanView(params: Record<string, string>, app: App): View {
   const metaSummary = (p: PendingCapture): TemplateResult => {
     const loc = p.meta.location;
     const warn = settings().accuracyWarnMetres;
+    const stale = (p.meta.locationAgeMs ?? 0) > FRESH_MS;
     return html`<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-      <dt class="text-neutral-600">Time</dt>
+      <dt class="text-neutral-600">${p.meta.timeSource === 'file_selection' ? 'Photo selected' : p.meta.timeSource === 'typed' ? 'Entry started' : 'Capture time'}</dt>
       <dd class="font-plate text-neutral-900" title=${p.meta.capturedAtLocal}>${formatStamp(p.meta.capturedAt)}</dd>
       <dt class="text-neutral-600">Zone</dt>
       <dd class="text-neutral-900">${p.meta.timeZone}</dd>
@@ -1168,8 +1224,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       <dd>
         ${loc
           ? html`<span class="font-plate text-neutral-900">${formatLatLng(loc)}</span>
-              ${loc.accuracy > warn
-                ? html`<span class="ml-1 inline-flex items-center gap-1 font-semibold text-alert-strong">${icon('alert', 'h-4 w-4')} ±${Math.round(loc.accuracy)} m · low accuracy</span>`
+              ${(loc.accuracy > warn || stale)
+                ? html`<span class="ml-1 inline-flex items-center gap-1 font-semibold text-alert-strong">${icon('alert', 'h-4 w-4')} ±${Math.round(loc.accuracy)} m · ${stale ? `fix ${Math.round(p.meta.locationAgeMs! / 1000)} s old` : 'low accuracy'}</span>`
                 : html`<span class="ml-1 inline-flex items-center gap-1 text-active-strong">${icon('check', 'h-4 w-4')} ±${Math.round(loc.accuracy)} m</span>`}`
           : html`<span class="inline-flex items-center gap-1 font-semibold text-alert-strong">${icon('alert', 'h-4 w-4')} Unavailable — no GPS fix</span>`}
       </dd>
@@ -1307,6 +1363,7 @@ export function scanView(params: Record<string, string>, app: App): View {
           class="field text-center font-plate text-3xl font-bold tracking-[0.3em] uppercase ${confirmError?.field === 'plate' ? 'field-invalid' : ''}"
           aria-invalid=${confirmError?.field === 'plate' ? 'true' : 'false'}
           .value=${plateInput} maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text"
+          @change=${() => logPlateCorrection(normalisePlate(plateInput))}
           @input=${(e: Event) => {
             plateInput = (e.target as HTMLInputElement).value.toUpperCase().replace(/[^A-Z0-9]/g, '');
             if (confirmError?.field === 'plate') { confirmError = null; app.update(); }
@@ -1316,7 +1373,7 @@ export function scanView(params: Record<string, string>, app: App): View {
               ${ocr.candidates.length > 1
                 ? html`<div class="mt-2 flex flex-wrap gap-2" role="group" aria-label="Other readings">
                     ${ocr.candidates.map(
-                      (c) => html`<button type="button" class="chip-button font-plate" aria-pressed=${plateInput === c} @click=${() => { plateInput = c; if (confirmError?.field === 'plate') confirmError = null; app.update(); }}>${c}</button>`,
+                      (c) => html`<button type="button" class="chip-button font-plate" aria-pressed=${plateInput === c} @click=${() => { plateInput = c; logPlateCorrection(c); if (confirmError?.field === 'plate') confirmError = null; app.update(); }}>${c}</button>`,
                     )}
                   </div>`
                 : nothing}`
@@ -1426,8 +1483,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     const tone = STATUS[kind].tone;
     return html`<section class="rounded-md border-2 ${TONE_PANEL[tone]} p-4" data-testid=${testid} data-tone=${tone}>
       ${statusPill(kind, pillLabel)}
-      <p class="mt-2 text-lg font-bold text-neutral-900">${title}</p>
-      <div class="mt-1 text-neutral-800">${body}</div>
+      ${title ? html`<p class="mt-2 text-lg font-bold text-neutral-900">${title}</p>` : nothing}
+      <div class="mt-1 wrap-anywhere text-neutral-800">${body}</div>
     </section>`;
   };
 
@@ -1438,8 +1495,9 @@ export function scanView(params: Record<string, string>, app: App): View {
         const e = d.hit.entry;
         return statusCard(
           'permit_valid',
-          'Permit valid',
-          html`<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm">
+          '',
+          html`<p>Sighting recorded.</p>
+            <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm">
               <dt class="text-neutral-600">List</dt><dd class="font-semibold">${d.hit.list.name}</dd>
               ${e.label ? html`<dt class="text-neutral-600">Label</dt><dd>${e.label}</dd>` : nothing}
               ${e.permitNo ? html`<dt class="text-neutral-600">Permit</dt><dd class="font-plate">#${e.permitNo}</dd>` : nothing}
@@ -1450,10 +1508,10 @@ export function scanView(params: Record<string, string>, app: App): View {
         );
       }
       case 'permit_unconfirmed':
-        return statusCard('verify', 'Permit unconfirmed', 'Check vehicle for a displayed permit.', 'result-zone-unconfirmed', 'Permit zone');
+        return statusCard('verify', '', 'Check displayed permit.', 'result-zone-unconfirmed', 'Permit unconfirmed');
       case 'zone_permits':
       case 'timed_permit':
-        return statusCard('verify', 'Permit on record', 'Check permit details.', 'result-permit', 'Permit held');
+        return statusCard('verify', '', 'Verify permit.', 'result-permit', 'Permit on record');
       case 'timed_flag_check':
         return statusCard('verify', FLAG_MESSAGE[d.flag.kind], 'Check vehicle.', 'result-flag-check', FLAG_LABEL[d.flag.kind]);
       case 'timed_flag_exempt':
@@ -1472,17 +1530,19 @@ export function scanView(params: Record<string, string>, app: App): View {
           return statusCard(
             'restrictions_to_enter',
             'Restrictions not entered yet',
-            'Not recorded.',
+            'This segment was imported without its parking restrictions. Add them under Edit list, then re-scan. Sighting saved to history.',
             'result-not-in-force',
           );
         return statusCard(
           'not_in_force',
           'Restriction not in force',
-          html`${d.next ? html`Next: <span class="font-plate">${d.next.restriction.code}</span> from ${formatDateTime(d.next.start)} · ` : nothing}Not recorded.`,
+          html`<p>${d.next ? html`Next restriction <span class="font-plate">${d.next.restriction.code}</span> from ${formatDateTime(d.next.start)}.` : 'No upcoming restriction found.'} Sighting saved to history.</p>
+            ${pending ? html`<p class="mt-1 text-sm text-neutral-600">Captured <span class="font-plate">${formatStamp(pending.meta.capturedAt)}</span></p>` : nothing}`,
           'result-not-in-force',
         );
       case 'timed_new': {
         const r0 = d.instance.restriction;
+        if (r0.paymentOnly) return statusCard('reviewed', 'Paid parking sighting recorded', 'This space requires payment and has no signed time limit.', 'result-recorded');
         const doubled = d.concession === 'disability' && disabilityDoubles(r0.code, r0.description);
         const limit = doubled ? r0.limitMinutes * 2 : r0.limitMinutes;
         const ends = (r.saved?.meta.capturedAt ?? Date.now()) + limit * 60_000;
@@ -1494,6 +1554,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         );
       }
       case 'timed_resighting':
+        if (d.observation.paymentOnly) return statusCard('reviewed', 'Paid parking re-sighting', 'This space requires payment and has no signed time limit.', 'result-resighting');
         return r.comparison ? comparisonPanel(r.comparison) : statusCard(d.overstay ? 'overstay' : 'within_allowance', 'Re-sighting', `Elapsed ${formatDuration(d.elapsedMs)}.`, 'result-resighting');
       case 'timed_possible': {
         // WF-S28 28b/28c: this scan and each candidate's scan 1 side by side, one row per candidate.
@@ -1518,7 +1579,7 @@ export function scanView(params: Record<string, string>, app: App): View {
                   ${plateBadge(o.plate, 'md')}
                   <span class="text-xs text-neutral-700">First seen <span class="font-plate">${formatClock(o.startedAt)}</span> · ${formatDuration((pending?.meta.capturedAt ?? Date.now()) - o.startedAt)} ago</span>
                 </div>
-                <button type="button" class="btn-primary mt-3 w-full" data-testid="possible-same" @click=${() => void resolvePossible(o)}>${icon('check')} Same vehicle — link to this timing</button>
+                <button type="button" class="btn-primary mt-3 w-full" data-testid="possible-same" @click=${() => void resolvePossible(o)}>${icon('check')} Same vehicle — confirm ${o.plate}</button>
               </li>`;
             })}
           </ul>
@@ -1529,14 +1590,13 @@ export function scanView(params: Record<string, string>, app: App): View {
       case 'hot_match':
         return statusCard('hot_sighting', 'Sighting recorded', 'Evidence saved to hot list.', 'result-hot');
       case 'hot_none':
-        return statusCard('not_on_list', 'No hot-list match', 'Not on any hot list.', 'result-hot-none', 'No match');
-      case 'allow_member':
-        return statusCard(
-          d.validNow ? 'on_list' : 'not_valid',
-          d.validNow ? 'On allow list' : 'On allow list — not currently valid',
-          html`${d.hit.entry.label || 'No label'}${d.hit.entry.permitNo ? html` · permit <span class="font-plate">#${d.hit.entry.permitNo}</span>` : ''}${d.hit.entry.validTo ? ` · valid to ${formatIsoDate(d.hit.entry.validTo)}` : ''}`,
-          'result-allow',
-        );
+        return statusCard('not_on_list', 'No hot-list match', `${r.plate} is not on any hot list.`, 'result-hot-none', 'No match');
+      case 'allow_member': {
+        const entry = d.hit.entry;
+        const details = [entry.label, entry.permitNo, entry.validTo ? `Valid to ${formatIsoDate(entry.validTo)}` : ''].filter(Boolean);
+        return statusCard(d.validNow ? 'on_list' : 'not_valid', '', details.join(' · '), 'result-allow',
+          d.validNow ? 'On allow list' : 'Permit not current');
+      }
       case 'allow_none':
         return statusCard(
           'not_on_list',
@@ -1563,11 +1623,11 @@ export function scanView(params: Record<string, string>, app: App): View {
   </section>`;
 
   /** Saved payment check block (30b.3, 30c.2). */
-  const paymentBlock = (p: PaymentCheck): TemplateResult => html`<section class="rounded-md border border-neutral-200 bg-surface p-4 shadow-sm" data-testid="payment-saved">
-    ${p.status === 'paid' ? statusPill('permit_valid', 'Paid') : statusPill('not_in_force', 'Not found')}
+  const paymentBlock = (p: PaymentCheck, at = pending?.meta.capturedAt ?? Date.now()): TemplateResult => html`<section class="rounded-md border border-neutral-200 bg-surface p-4 shadow-sm" data-testid="payment-saved">
+    ${p.status === 'paid' ? at >= (p.paidTo ?? Infinity) ? statusPill('overstay', 'Paid session expired') : statusPill('permit_valid', 'Paid') : statusPill('overstay', 'No valid payment')}
     <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm">
       <dt class="text-neutral-600">Checked in</dt><dd>${SOURCE_LABEL[p.source]}${p.sourceRef ? html` <span class="font-plate">${p.sourceRef}</span>` : nothing}</dd>
-      ${p.paidFrom !== undefined || p.paidTo !== undefined ? html`<dt class="text-neutral-600">Paid</dt><dd class="font-plate">${p.paidFrom !== undefined ? formatClock(p.paidFrom).slice(0, 5) : '—'} → ${p.paidTo !== undefined ? formatClock(p.paidTo).slice(0, 5) : '—'}</dd>` : nothing}
+      ${p.paidFrom !== undefined || p.paidTo !== undefined ? html`<dt class="text-neutral-600">Paid</dt><dd class="font-plate">${p.paidFrom !== undefined ? formatDateTime(p.paidFrom) : '—'} → ${p.paidTo !== undefined ? formatDateTime(p.paidTo) : '—'}</dd>` : nothing}
       <dt class="text-neutral-600">Entered</dt><dd><span class="font-plate">${p.checkedBy || '—'}</span> · <span class="font-plate">${formatClock(p.checkedAt)}</span></dd>
     </dl>
   </section>`;
@@ -1589,7 +1649,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     return html`<section class="rounded-md border-2 border-alert bg-surface p-4" data-testid="payment-check-form">
       <div class="flex flex-wrap items-center gap-2"><h2 class="font-semibold text-neutral-900">Manual payment check${r0 ? html` · <span class="font-plate">${r0.code}</span>` : nothing}</h2></div>
       <div class="mt-3 grid grid-cols-2 gap-2" role="group" aria-label="Payment found">
-        <button type="button" class="chip-button justify-center" aria-pressed=${f.status === 'paid'} data-testid="pay-found" @click=${() => set({ status: 'paid', paidFrom: f.paidFrom || (pending ? hhmm(pending.meta.capturedAt) : '') })}>Paid session found</button>
+        <button type="button" class="chip-button justify-center" aria-pressed=${f.status === 'paid'} data-testid="pay-found" @click=${() => set({ status: 'paid' })}>Paid session found</button>
         <button type="button" class="chip-button justify-center" aria-pressed=${f.status === 'not_found'} data-testid="pay-not-found" @click=${() => set({ status: 'not_found' })}>No payment found</button>
       </div>
       <p class="mt-3 field-label">Checked in</p>
@@ -1606,6 +1666,18 @@ export function scanView(params: Record<string, string>, app: App): View {
         <button type="button" class="btn-ghost" @click=${() => { manualOpen = false; payForm = emptyPayForm(); app.update(); }}>Cancel</button>
         <button type="button" class="btn-primary" data-testid="pay-save" ?disabled=${phase === 'saving'} @click=${() => void savePaymentCheck()}>${icon('check')} Save manual check</button>
       </div>
+    </section>`;
+  };
+
+  const paymentCard = (r: ResultState): TemplateResult | typeof nothing => {
+    const lines = paymentLines(pending?.meta.payment);
+    if (!['timed_new', 'timed_resighting'].includes(r.decision.kind) || !lines.length) return nothing;
+    const overstay = r.decision.kind === 'timed_resighting' && r.decision.overstay;
+    // The numbers tied to the restriction in force (pending.meta.payment is already narrowed to it).
+    const enforced = pending?.meta.restriction ?? undefined;
+    return html`<section class="rounded-md border p-4 shadow-sm ${overstay ? 'border-2 border-alert bg-surface' : 'border-neutral-200 bg-surface'}" data-testid="payment-check">
+      <h2 class="flex items-center gap-2 text-md font-semibold text-neutral-900">${overstay ? html`<span class="text-alert-strong">${icon('alert')}</span>` : icon('info', 'h-5 w-5 text-neutral-600')} Check payment before enforcing${isPaidBy(enforced) ? html` · <span class="font-plate">${enforced.code}</span>` : nothing}</h2>
+      <ul class="mt-2 grid gap-1">${lines.map((line) => html`<li class="font-plate text-sm text-neutral-800">${line}</li>`)}</ul>
     </section>`;
   };
 
@@ -1676,7 +1748,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         break;
       }
       default:
-        body = html`${statusPill('overstay', 'Payment API offline')}
+        body = html`${statusPill('overstay', 'PAYMENT API OFFLINE')}
           <p class="mt-2 text-sm font-semibold text-neutral-900">Manual payment check required</p>
           <ul class="mt-2 grid gap-1">${paymentLines(pending?.meta.payment).map((line) => html`<li class="font-plate text-sm text-neutral-800">${line}</li>`)}</ul>`;
     }
@@ -1743,7 +1815,9 @@ export function scanView(params: Record<string, string>, app: App): View {
   const issueButton = (offer: OffenceOffer): TemplateResult | typeof nothing => {
     if (!canIssueInfringement() || !result?.saved || result.saved.infringement?.status === 'issued') return nothing;
     // IR-7: in a paid space, only once the payment check is saved.
-    if (result.decision.kind === 'timed_new' && isPaidSpace() && !result.saved.payment) return nothing;
+    if (offer.code === '702' && !result.saved.payment) return nothing;
+    if (result.saved.captureMethod === 'typed' && !result.comparison?.first.image.size)
+      return html`<p class="mt-2 text-sm">Capture a photo before issuing an infringement.</p>`;
     // 30j.1: no infringement of any code while two payment results disagree.
     if (result.saved.paymentConflict) return nothing;
     return html`<button type="button" class="btn-primary mt-3 w-full" data-testid="issue-infringement" @click=${() => openHandoff(offer)}>Issue infringement · ${offer.code} →</button>`;
@@ -1849,17 +1923,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   </section>`;
 
   /** Paid parking numbers to check before enforcing; promoted to amber on an overstay (WF-S27 27c.4). */
-  const paymentCard = (r: ResultState): TemplateResult | typeof nothing => {
-    const lines = paymentLines(pending?.meta.payment);
-    if (!['timed_new', 'timed_resighting'].includes(r.decision.kind) || !lines.length) return nothing;
-    const overstay = r.decision.kind === 'timed_resighting' && r.decision.overstay;
-    // The numbers tied to the restriction in force (pending.meta.payment is already narrowed to it).
-    const enforced = list?.type === 'timed' ? restrictionFor(list, r.decision) : undefined;
-    return html`<section class="rounded-md border p-4 shadow-sm ${overstay ? 'border-2 border-alert bg-surface' : 'border-neutral-200 bg-surface'}" data-testid="payment-check">
-      <h2 class="flex items-center gap-2 text-md font-semibold text-neutral-900">${overstay ? html`<span class="text-alert-strong">${icon('alert')}</span>` : icon('info', 'h-5 w-5 text-neutral-600')} Check payment before enforcing${isPaidBy(enforced) ? html` · <span class="font-plate">${enforced.code}</span>` : nothing}</h2>
-      <ul class="mt-2 grid gap-1">${lines.map((line) => html`<li class="font-plate text-sm text-neutral-800">${line}</li>`)}</ul>
-    </section>`;
-  };
+
 
   const resultPanel = (): TemplateResult => {
     const r = result!;
@@ -1901,17 +1965,14 @@ export function scanView(params: Record<string, string>, app: App): View {
   /** Where the vehicle was scanned, for matching the provider's payments (OQ30-11). */
   const lookupPlace = (): LookupPlace => ({
     payment: pending?.meta.payment,
-    ...(list?.type === 'timed' ? { ...(list.roadSegmentId ? { segmentId: list.roadSegmentId } : {}), side: list.segment.side } : {}),
+    segmentId: pending?.meta.timingLocation?.segmentId,
+    side: pending?.meta.timingLocation?.side ?? pending?.meta.segment?.side,
   });
 
   /** A scan that needs the automatic payment lookup (WF-S30 rev B): every timed scan in a paid space. */
   const needsLookup = (r: ResultState): boolean => {
-    if (!r.saved || r.saved.paymentLookup || r.saved.infringement || r.dismissedReason) return false;
-    if (r.decision.kind !== 'timed_new' && r.decision.kind !== 'timed_resighting') return false;
-    if (r.decision.kind === 'timed_new' && r.decision.concession === 'disability') return false;
-    const o = offerTiming(r);
-    if (o?.concession || o?.paymentWaived) return false;
-    return isPaidSpace() && paymentRefs(pending?.meta.payment).length > 0;
+    const scan = r.saved;
+    return !!scan && lookupFor !== scan.id && !scan.paymentLookup && !scan.infringement && paymentRefs(scan.meta.payment).length > 0;
   };
 
   /** The timing after this scan's payment result (`timingPaymentAfter`). */
@@ -1988,7 +2049,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     app.update();
   };
 
-  /** 30g.4: save the officer's manual check; a disagreement with the lookup needs approval (30j). */
+  /** Save the manual check and queue a disagreement for officer approval. */
   const savePaymentCheck = async () => {
     if (!result?.saved || !pending || phase === 'saving') return;
     const scanAt = pending.meta.capturedAt;
@@ -1999,7 +2060,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     let paidTo: number | undefined;
     if (f.status === 'paid') {
       // Typed times: paid to moves to tomorrow only when the officer ticks it (never inferred).
-      const w = manualPaidWindow({ scanAt, paidFrom: f.paidFrom || hhmm(scanAt), paidTo: f.paidTo, endsTomorrow: f.endsTomorrow, fromIsDefault: !f.paidFrom || f.paidFrom === hhmm(scanAt) });
+      const w = manualPaidWindow({ scanAt, paidFrom: f.paidFrom || hm(scanAt), paidTo: f.paidTo, endsTomorrow: f.endsTomorrow, fromIsDefault: !f.paidFrom || f.paidFrom === hm(scanAt) });
       if ('error' in w) return void ((payForm = { ...f, error: w.error }), app.update());
       ({ paidFrom, paidTo } = w);
     }
@@ -2108,7 +2169,7 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /**
    * Permit pop-up (owner direction 23/11/2026): valid or expired only, with the same details either
-   * way for the officer to check visually — solid green border when valid, blinking red when expired.
+   * way for the officer to check visually — green for valid and amber for expired.
    */
   const permitSheet = (d: Extract<Decision, { kind: 'timed_permit' | 'zone_permits' }>) => {
     const zone = list?.type === 'permit_zone' ? list : null;
@@ -2116,9 +2177,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     return decisionSheet({
       testid: 'permit-sheet',
       pill: statusPill('verify', d.hits.length === 1 ? 'Permit on record' : `${d.hits.length} permits on record`),
-      title: `${result?.plate ?? ''} holds a permit`,
-      body: html`<p>${zone ? `${zone.segment.street}, ${zone.segment.fromStreet} – ${zone.segment.toStreet} · ${zone.councilCode.toUpperCase()} · RPA ${zone.rpa}` : 'Check permit against vehicle.'}</p>
-        <ul class="mt-3 grid gap-3">
+      title: 'Verify permit',
+      body: html`<ul class="grid gap-3">
           ${d.hits.map((h) => {
             const e = h.entry;
             const valid = h.validity === 'valid';
@@ -2128,8 +2188,8 @@ export function scanView(params: Record<string, string>, app: App): View {
                 ${plateBadge(e.plate, 'sm')}
                 <span class="text-sm font-bold tracking-[0.06em] uppercase ${valid ? 'permit-status-valid' : unverified ? '' : 'permit-status-expired'}" data-testid="permit-validity">${valid ? 'Valid' : unverified ? 'Validity unverified' : 'Expired'}</span>
               </div>
-              <p class="mt-1 text-sm font-semibold text-neutral-900" data-testid="permit-scope">${zone && h.scope !== 'applies' ? 'Area or street entitlement unconfirmed here' : PERMIT_SCOPE_TEXT[h.scope]}${h.basis ? ` (${h.basis})` : ''}</p>
-              <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm">
+              <p class="mt-1 text-sm font-semibold text-neutral-900" data-testid="permit-scope">${zone && h.scope !== 'applies' ? 'Area unconfirmed' : PERMIT_SCOPE_TEXT[h.scope]}</p>
+              <dl class="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-sm [&>dd]:wrap-anywhere">
                 ${e.permitNo ? html`<dt class="text-neutral-600">Permit</dt><dd class="font-plate">${e.permitNo}</dd>` : nothing}
                 ${e.permitTypes?.length ? html`<dt class="text-neutral-600">Type</dt><dd>${e.permitTypes.map((t) => `${t} · ${PERMIT_TYPE_LABEL[t]}`).join(' + ')}</dd>` : nothing}
                 ${e.rpa ? html`<dt class="text-neutral-600">Area</dt><dd class="font-plate">${e.council ? areaId(e.council, parseArea(e.rpa).area) : `RPA ${e.rpa}`}${list?.type === 'timed' && list.rpa ? html` <span class="font-sans text-neutral-600">(here: ${list.rpa})</span>` : nothing}</dd>` : nothing}
@@ -2141,14 +2201,14 @@ export function scanView(params: Record<string, string>, app: App): View {
                 <dt class="text-neutral-600">List</dt><dd>${h.list.name}${h.linked ? ' · linked to this segment' : ''}</dd>
               </dl>
               ${valid && h.scope === 'payment_only'
-                ? html`<button type="button" class="btn-primary mt-3 w-full" data-testid="permit-foreshore" @click=${() => void acceptForeshore(h)}>${icon('check')} No payment (foreshore) — time limits apply</button>`
+                ? html`<button type="button" class="btn-primary mt-3 w-full" data-testid="permit-foreshore" @click=${() => void acceptForeshore(h)}>${icon('check')} Confirm payment exemption</button>`
                 : valid && (!zone || h.scope === 'applies')
-                  ? html`<button type="button" class=${`${h.scope === 'applies' ? 'btn-primary' : 'btn-secondary'} mt-3 w-full`} data-testid="permit-exempt" @click=${() => void (zone ? finishZoneCheck(h) : acceptPermit(h))}>${icon('check')} Exempt here${e.permitNo ? ` — ${e.permitNo}` : ''}</button>`
+                  ? html`<button type="button" class=${`${h.scope === 'applies' ? 'btn-primary' : 'btn-secondary'} mt-3 w-full`} data-testid="permit-exempt" @click=${() => void (zone ? finishZoneCheck(h) : acceptPermit(h))}>${icon('check')} Exempt here</button>`
                   : nothing}
             </li>`;
           })}
         </ul>`,
-      actions: html`<button type="button" class=${anyApplies ? 'btn-secondary' : 'btn-primary'} data-testid="permit-continue" @click=${() => void (zone ? finishZoneCheck() : declinePermit())}>${zone ? 'Record permit unconfirmed' : 'Not exempt here — continue'}</button>`,
+      actions: html`<button type="button" class=${anyApplies ? 'btn-secondary' : 'btn-primary'} data-testid="permit-continue" @click=${() => void (zone ? finishZoneCheck() : declinePermit())}>${zone ? 'Record unconfirmed' : 'Continue without exemption'}</button>`,
     });
   };
 
@@ -2161,7 +2221,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       body: html`<p>Tagged ${formatIsoDate(localDateString(d.flag.createdAt))} · ${FLAG_LABEL[d.flag.kind]}</p>`,
       actions: html`<button type="button" class="btn-primary flex-col gap-0" data-testid="flag-confirm" @click=${() => void confirmKnownVehicle()}>
           <span class="flex items-center gap-2">${icon('check')} Confirmed</span>
-          <span class="text-sm font-normal text-white/80">${d.flag.kind === 'disability' ? 'Permit displayed · tag kept · timed at 2 ×' : 'Authorised vehicle · tag kept · no timer'}</span>
+          <span class="text-sm font-normal text-white/80">${d.flag.kind === 'disability' ? 'Permit displayed · double allowance' : 'Authorised vehicle · no timer'} · tag kept</span>
         </button>
         <button type="button" class="btn-secondary flex-col gap-0" data-testid="flag-dismiss" @click=${() => void dismissKnownVehicle()}>
           <span>Dismiss</span>
@@ -2201,7 +2261,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     <div class="card mt-4">
       <button type="button" class="btn-primary w-full" @click=${() => fileRef.value?.click()}>${icon('camera')} Take photo with device camera</button>
       <button type="button" class="btn-secondary mt-3 w-full" @click=${() => void startCamera()}>${icon('refresh')} Retry live camera</button>
-      <p class="mt-3 text-xs text-neutral-600">Time and location are recorded when the photo is submitted.</p>
+      <button type="button" class="btn-secondary mt-3 w-full" data-testid="typed-capture" @click=${() => void typedCapture()}>${icon('keyboard')} Enter plate without photo</button>
+      <p class="mt-3 text-xs text-neutral-600">If the device photo has no shutter timestamp, the time of selection is shown.</p>
     </div>
     <div class="mt-4 flex items-center justify-center gap-2">${geoBadge(false)}</div>
   </div>`;

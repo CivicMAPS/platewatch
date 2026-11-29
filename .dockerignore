@@ -11,3 +11,4 @@ coverage
 .git
 .env
 *.log
+platewatch-photos

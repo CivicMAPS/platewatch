@@ -15,3 +15,6 @@ keystore.properties
 smoke-screenshots/
 dist-server/
 .env
+
+# Local backend photo objects
+/platewatch-photos/

@@ -5,12 +5,18 @@
  * `npm run test:server` fails if it is not set, so CI cannot pass it silently.
  */
 import { createHash } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { localPhotos } from '../server/photoStorage';
+import { testPaymentProvider } from '../server/paymentProvider';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../server/app';
 import { raiseOverdueSoftCode1, runWatchdog, type SafetyConfig } from '../server/safety';
-import { createPool, migrate, type Db } from '../server/db';
+import { createPool, migrate, txChanges, type Db } from '../server/db';
+import { acceptBundle } from '../server/verify';
 import { newObservation } from '../src/lib/engine';
 import { allocate, canonical, generateSigningKey, GENESIS_HASH, sha256Hex, signStatement, type IssueStatement, type Signed, type AllocationStatement } from '../src/lib/inNumber';
 import { buildHandoff, type InfringementHandoff } from '../src/lib/infringement';
@@ -35,7 +41,7 @@ const list = timed({
 const loc = { latitude: -37.81277, longitude: 144.96443, accuracy: 4, altitude: null, altitudeAccuracy: null, heading: null, speed: null, timestamp: 0 };
 const scan = (id: string, capturedAt: number, patch: Partial<ScanRecord> = {}): ScanRecord =>
   ({
-    id, listId: list.id, observationId: 'o1', plate: 'DTS512', key: 'DTS512', ocrText: 'DTS512', ocrConfidence: 90, corrected: false, outcome: 'recorded',
+    id, listId: list.id, observationId: 'o1', plate: 'QXS987', key: 'QXS987', ocrText: 'QXS987', ocrConfidence: 90, corrected: false, outcome: 'recorded',
     meta: { capturedAt, capturedAtLocal: '', timeZone: 'Australia/Melbourne', location: loc, locationAgeMs: 0, userAgent: 't', payment: { parkingArea: '645', easyPark: ['7514'], payStay: [] } },
     image: new Blob(), thumb: new Blob(), sha256: 'a'.repeat(64), createdAt: capturedAt, ...patch,
   }) as ScanRecord;
@@ -43,6 +49,7 @@ const VEH = { registrationType: 'Standard', make: 'Holden', bodyType: 'Hatchback
 
 describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   let db: Db;
+  let photoDirectory: string;
   let server: Server;
   let base = '';
   let key: Awaited<ReturnType<typeof generateSigningKey>>;
@@ -75,9 +82,9 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   };
 
   const first = scan('s1', t(8, 20, 5), { payment: { status: 'not_found', source: 'easypark', sourceRef: '7514', checkedAt: t(8, 21), checkedBy: '4471' } });
-  const obs702: Observation = { ...newObservation({ id: 'o1', list, plate: 'DTS512', scanId: 's1', at: t(8, 20, 5), instance: { restriction: list.restrictions[0]!, start: t(7), end: t(22) } }), payment: { status: 'not_found' } };
+  const obs702: Observation = { ...newObservation({ id: 'o1', list, plate: 'QXS987', scanId: 's1', at: t(8, 20, 5), instance: { restriction: list.restrictions[0]!, start: t(7), end: t(22) } }), payment: { status: 'not_found' } };
   const handoff702 = (): InfringementHandoff =>
-    buildHandoff({ handoffId: crypto.randomUUID(), list, observation: obs702, scan: first, offer: offenceFor(obs702, t(8, 20, 5))!, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'DTS512', at: t(8, 22) } });
+    buildHandoff({ handoffId: crypto.randomUUID(), list, observation: obs702, scan: first, offer: offenceFor(obs702, t(8, 20, 5))!, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'QXS987', at: t(8, 22) } });
   const values = (code: '701' | '702', timeTo = t(8, 25)): WizardValues => ({ offenceCode: code, timeTo, notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'Vehicle drove off after one photo' });
 
   /** Allocate + issue one 702 and return its number. */
@@ -97,7 +104,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     db = createPool(URL_!);
     await db.query('drop schema public cascade; create schema public;');
     await migrate(db);
-    const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', now: () => t(9), safety: SAFETY });
+    photoDirectory = await mkdtemp(join(tmpdir(), 'platewatch-photos-test-'));
+    const handler = createApp(db, { photos: localPhotos(photoDirectory), payments: testPaymentProvider(db), council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', now: () => t(9), safety: SAFETY });
     server = createServer((req, res) => void handler(req, res));
     await new Promise<void>((r) => server.listen(0, r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -117,6 +125,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   });
 
   afterAll(async () => {
+    if (photoDirectory) await rm(photoDirectory, { recursive: true, force: true });
     await new Promise((r) => server?.close(r));
     await db?.end();
   });
@@ -144,6 +153,38 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await call('POST', `/api/console/devices/${key.keyId}/decision`, { staff: sup, body: { approve: true } })).json).toEqual({ status: 'approved' });
   });
 
+  it('lets a roster manager set and clear a patrol-area default scoped to the handset officer', async () => {
+    const path = '/api/console/staff/O4471/patrol-area';
+    const patrolArea = { type: 'patrol_zone', value: '10' };
+    expect((await call('POST', path, { staff: 'D1', body: { patrolArea } })).status).toBe(403);
+    expect((await call('POST', path, { staff: sup, body: { patrolArea: { type: 'rpa', value: 'invalid' } } })).status).toBe(422);
+    expect((await call('POST', path, { staff: sup, body: { patrolArea } })).json).toEqual({ patrolArea });
+    expect((await call('GET', '/api/devices/me')).json).toMatchObject({ patrolArea });
+    expect((await call('GET', '/api/devices/me', { headers: { 'X-Officer-Number': '5123' } })).json).toMatchObject({ patrolArea: null });
+    const roster = await call('GET', '/api/console/staff', { staff: sup });
+    expect(roster.json.staff).toContainEqual(expect.objectContaining({ id: 'O4471', patrolArea }));
+    expect((await call('POST', path, { staff: sup, body: { patrolArea: null } })).json).toEqual({ patrolArea: null });
+    expect((await call('GET', '/api/devices/me')).json).toMatchObject({ patrolArea: null });
+  });
+
+  it('rejects OIDC officer mismatches before writing to the signing chain', async () => {
+    const { allocation, number } = await nextAllocation(t(8, 24));
+    const opts = { council: 'com', now: t(9), oidcOfficer: '4471' };
+    const bundle = { keyId: key.keyId, scanId: 's1', allocation };
+    await expect(txChanges(db, (q) => acceptBundle(q, bundle, { ...opts, oidcOfficer: '5123' })))
+      .rejects.toMatchObject({ code: 'officer_mismatch' });
+    const record = buildIssuedRecord({ number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso });
+    for (const wrong of [{ ...record, officerNumber: '5123' }, { ...record, handoff: { ...record.handoff, officerNumber: '5123' } }]) {
+      const closing = await signStatement(key.privateKey, {
+        v: 1, type: 'issue', number, keyId: key.keyId, allocationHash: allocation.hash, recordHash: await sha256Hex(canonical(wrong)),
+        timestamp: toLocalIso(t(8, 26)), prevHash: allocation.hash,
+      } satisfies IssueStatement);
+      await expect(txChanges(db, (q) => acceptBundle(q, { ...bundle, closing, record: wrong }, opts)))
+        .rejects.toMatchObject({ code: 'officer_mismatch' });
+    }
+    expect((await db.query('select 1 from statements where hash = $1', [allocation.hash])).rowCount).toBe(0);
+  });
+
   it('accepts an allocation, then the issue: 702 with the internal classification derived server-side', async () => {
     const { number, allocation } = await nextAllocation(t(8, 24));
     const a = await call('POST', '/api/infringements/statements', { body: { keyId: key.keyId, scanId: 's1', allocation } });
@@ -158,7 +199,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(res.json).toEqual({ number, status: 'issued' });
     commit(closing);
     const detail = await call('GET', `/api/console/infringements/${number}`, { staff: sup });
-    expect(detail.json.infringement).toMatchObject({ status: 'issued', offenceCode: '702', internalVariant: 'no_payment', variantSource: 'derived', plate: 'DTS512' });
+    expect(detail.json.infringement).toMatchObject({ status: 'issued', offenceCode: '702', internalVariant: 'no_payment', variantSource: 'derived', plate: 'QXS987' });
     expect(detail.json.statements.map((s: { type: string }) => s.type)).toEqual(['allocation', 'issue']);
   });
 
@@ -306,18 +347,18 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   });
 
   const hit = (id: string, at: number, officer = '4471', patch: Record<string, unknown> = {}) => ({
-    id, plate: 'ZAF402', hotListEntryId: 'e1', scanId: `scan-${id}`, at, officerNumber: officer, location: { lat: -37.81277, lng: 144.96443, accuracyM: 4 },
+    id, plate: 'ZQF907', hotListEntryId: 'e1', scanId: `scan-${id}`, at, officerNumber: officer, location: { lat: -37.81277, lng: 144.96443, accuracyM: 4 },
     entry: { make: 'Toyota', type: 'sedan', colour: 'Silver', riskLevel: 'extreme', risks: ['aggressive'], alertMessage: 'Do not approach — prior aggressive male driver', ownerDescription: 'Male, 40s' },
     where: { listName: 'Little Bourke St S', listId: 'l1', displayId: 'com-20055' }, ...patch,
   });
   const asOfficer = (n: string) => ({ headers: { 'X-Officer-Number': n } });
 
   it('hit synced, then SAFE & CLEAR with a note: logged to the plate history with officer and location', async () => {
-    const ev = (kind: string, extra: Record<string, unknown>) => ({ id: `${kind}-h1`, kind, plate: 'ZAF402', key: 'ZAF402', hotListId: 'hl', hotListEntryId: 'e1', scanId: 'scan-h1', at: t(8, 30), atLocal: '', officerNumber: '4471', location: { lat: -37.81277, lng: 144.96443, accuracyM: 4 }, device: 't', ...extra });
+    const ev = (kind: string, extra: Record<string, unknown>) => ({ id: `${kind}-h1`, kind, plate: 'ZQF907', key: 'ZQF907', hotListId: 'hl', hotListEntryId: 'e1', scanId: 'scan-h1', at: t(8, 30), atLocal: '', officerNumber: '4471', location: { lat: -37.81277, lng: 144.96443, accuracyM: 4 }, device: 't', ...extra });
     expect((await call('POST', '/api/sync', { body: { hotEvents: [ev('hit', { hit: hit('h1', t(8, 30)) })] } })).json.rejected).toEqual([]);
     expect((await call('GET', '/api/console/hits', { staff: 'D1' })).json.hits[0]).toMatchObject({ id: 'h1', response: null, officerNumber: '4471' });
     await call('POST', '/api/sync', { body: { hotEvents: [ev('acknowledged', { hitId: 'h1', response: 'safe_clear', note: 'Driver in car, did not approach', at: t(8, 30, 40) })] } });
-    const p = await call('GET', '/api/hot-profile?plate=ZAF402');
+    const p = await call('GET', '/api/hot-profile?plate=ZQF907');
     expect(p.json.history[0]).toMatchObject({ officerNumber: '4471', response: 'safe_clear', note: 'Driver in car, did not approach', where: 'Little Bourke St S' });
     expect(p.json.interactions).toEqual([expect.objectContaining({ note: 'Driver in car, did not approach' })]);
     expect(p.json.knownLocations[0]).toMatchObject({ label: 'Little Bourke St S (com-20055)', count: 1 });
@@ -341,7 +382,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const other = await call('GET', '/api/alerts/live', asOfficer('5123'));
     expect(other.json.branch_code1[0]).toMatchObject({ id: 'c1-sc1-h2', kind: 'code1', status: 'active', officerNumber: '4471', received: false, location: { lat: -37.8128 } });
     // The escalated Code 1 keeps the hot-list hit: branch handsets see the plate.
-    expect(other.json.branch_code1[0].hit).toMatchObject({ plate: 'ZAF402' });
+    expect(other.json.branch_code1[0].hit).toMatchObject({ plate: 'ZQF907' });
     expect((await call('GET', '/api/alerts/live', asOfficer('4471'))).json.own.map((a: { id: string }) => a.id)).toContain('c1-sc1-h2');
     await call('POST', '/api/alerts/c1-sc1-h2/receipt', asOfficer('5123'));
     expect((await call('GET', '/api/alerts/live', asOfficer('5123'))).json.branch_code1[0].received).toBe(true);
@@ -352,7 +393,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const d = await call('GET', '/api/console/alerts/c1-sc1-h2', { staff: 'CL1' });
     expect(d.json.alert).toMatchObject({ status: 'cleared', outcome: 'Units attended, officer safe', escalatedFrom: 'sc1-h2', location: { lat: -37.8131 } });
     expect(d.json.receipts).toEqual([expect.objectContaining({ officerNumber: '5123' })]);
-    expect(d.json.profile).toMatchObject({ plate: 'ZAF402' });
+    expect(d.json.profile).toMatchObject({ plate: 'ZQF907' });
     expect(d.json.scanId).toBe('scan-h2');
     // A CODE 1 the officer presses later for the same hit is a new emergency, never merged into the cleared one.
     expect((await call('POST', '/api/code1', { body: { id: 'c1-late-h2', hit: hit('h2', t(8, 40)), at: t(8, 50) } })).json.id).toBe('c1-late-h2');
@@ -382,7 +423,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   });
 
   it('CODE 1 is accepted from a handset with no officer number (hit and Code 1 take the officer the device is registered to)', async () => {
-    const res = await call('POST', '/api/code1', { body: { id: 'c1-anon', hit: hit('h6', t(9, 1), '', { plate: 'DA8899' }), at: t(9, 1, 5), location: null } });
+    const res = await call('POST', '/api/code1', { body: { id: 'c1-anon', hit: hit('h6', t(9, 1), '', { plate: 'QF8877' }), at: t(9, 1, 5), location: null } });
     expect(res.json).toEqual({ id: 'c1-anon', status: 'raised' });
     expect((await call('GET', '/api/console/hits', { staff: 'D1' })).json.hits.find((x: { id: string }) => x.id === 'h6')).toMatchObject({ officerNumber: '4471', respondedBy: '4471', response: 'code1' });
     expect((await call('GET', '/api/console/alerts/c1-anon', { staff: 'D1' })).json.alert.officerNumber).toBe('4471');
@@ -457,7 +498,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   it('CODE 1 from the pop-up: hit answered code1, Code 1 raised; the officer can cancel it as raised in error', async () => {
     const r = await call('POST', '/api/code1', { body: { id: 'c1-pop', hit: hit('h5', t(9, 0)), at: t(9, 0, 5), location: { lat: -37.81, lng: 144.96 } }, ...asOfficer('4471') });
     expect(r.json).toEqual({ id: 'c1-pop', status: 'raised' });
-    expect((await call('GET', '/api/hot-profile?plate=ZAF402')).json.history[0]).toMatchObject({ response: 'code1', alerts: [{ kind: 'code1', status: 'active' }] });
+    expect((await call('GET', '/api/hot-profile?plate=ZQF907')).json.history[0]).toMatchObject({ response: 'code1', alerts: [{ kind: 'code1', status: 'active' }] });
     expect((await call('POST', '/api/code1/c1-pop/cancel', { body: { reason: 'pressed by mistake' }, ...asOfficer('5123') })).status).toBe(403);
     expect((await call('POST', '/api/code1/c1-pop/cancel', { body: { reason: 'pressed by mistake' }, ...asOfficer('4471') })).json).toEqual({ status: 'cancelled' });
   });
@@ -465,16 +506,28 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   it('sync stores scans and timings; evidence must match the SHA-256 recorded at capture', async () => {
     const bytes = Buffer.from('jpeg-bytes-for-test');
     const sha = createHash('sha256').update(bytes).digest('hex');
-    const { image: _i, thumb: _t, ...s } = scan('s9', t(9, 5), { sha256: sha, outcome: 'hot_sighting', plate: 'ZAF402', key: 'ZAF402' });
+    const { image: _i, thumb: _t, ...s } = scan('s9', t(9, 5), { sha256: sha, outcome: 'hot_sighting', plate: 'ZQF907', key: 'ZQF907' });
     const res = await call('POST', '/api/sync', { body: { scans: [{ ...s, thumbJpegBase64: bytes.toString('base64') }], observations: [obs702], hotEvents: [] } });
     expect(res.json).toMatchObject({ accepted: { scans: ['s9'], observations: ['o1'] }, rejected: [] });
     expect((await call('PUT', '/api/evidence/s9', { raw: Buffer.from('other'), headers: { 'X-Content-SHA256': sha, 'Content-Type': 'image/jpeg' } })).json).toMatchObject({ error: 'sha256' });
     expect((await call('PUT', '/api/evidence/s9', { raw: bytes, headers: { 'X-Content-SHA256': sha, 'Content-Type': 'image/jpeg' } })).json).toMatchObject({ verifiedAgainstCapture: true });
+    const photo = await db.query('select storage_key, bytes from evidence where scan_id = $1', ['s9']);
+    expect(photo.rows[0]).toEqual({ storage_key: `evidence-${sha}`, bytes: null });
+    expect(await localPhotos(photoDirectory).get(`evidence-${sha}`)).toEqual(bytes);
+    const repeat = await call('POST', '/api/sync', { body: { scans: [s], observations: [obs702] } });
+    expect(repeat.json.accepted).toMatchObject({ scans: ['s9'], observations: ['o1'] });
+    const collision = await call('POST', '/api/sync', { body: { scans: [{ ...s, sha256: 'b'.repeat(64) }] } });
+    expect(collision.json.rejected).toMatchObject([{ kind: 'scan', id: 's9' }]);
     const feed = await call('GET', '/api/console/scans', { staff: 'D1' });
-    expect(feed.json.scans[0]).toMatchObject({ id: 's9', plate: 'ZAF402', hasThumb: true, hasEvidence: true });
+    expect(feed.json.scans[0]).toMatchObject({ id: 's9', plate: 'ZQF907', hasThumb: true, hasEvidence: true });
   });
 
   it('payment lookup finds a paid session testers created', async () => {
+    expect((await call('POST', '/api/console/paid-sessions', { staff: 'D1', body: { plate: '1qr6qx', source: 'easypark', sourceRef: '7514', segmentId: 'synthetic-1', parkingAreaId: '645', side: 'south', paidFrom: t(8, 0), paidTo: t(10, 15) } })).status).toBe(200);
+    expect((await call('GET', `/api/payments/lookup?plate=1QR6QX&at=${t(9)}`)).json.sessions).toMatchObject([
+      { source: 'easypark', sourceRef: '7514', paidTo: t(10, 15), segmentId: 'synthetic-1', parkingAreaId: '645', side: 'south' },
+    ]);
+    expect((await call('GET', `/api/payments/lookup?plate=QF8877&at=${t(9)}`)).json.session).toBeNull();
     expect((await call('POST', '/api/console/paid-sessions', { staff: 'D1', body: { plate: '1ur6yf', source: 'easypark', sourceRef: '7514', paidFrom: t(8, 0), paidTo: t(10, 15) } })).status).toBe(200);
     expect((await call('GET', `/api/payments/lookup?plate=1UR6YF&at=${t(9)}&ref=7514`)).json.session).toMatchObject({ source: 'easypark', sourceRef: '7514', paidTo: t(10, 15) });
     expect((await call('GET', `/api/payments/lookup?plate=DA8899&at=${t(9)}`)).json.session).toBeNull();
@@ -595,7 +648,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     expect((await getOutbox()).map((x) => x.key)).toContain('evidence:sEv');
     const bytes = new TextEncoder().encode('hot-list photo bytes');
     const sha = createHash('sha256').update(bytes).digest('hex');
-    await saveScan(scan('sEv', t(9, 30), { outcome: 'hot_sighting', plate: 'ZAF402', key: 'ZAF402', image: new Blob([bytes], { type: 'image/jpeg' }), sha256: sha }));
+    await saveScan(scan('sEv', t(9, 30), { outcome: 'hot_sighting', plate: 'ZQF907', key: 'ZQF907', image: new Blob([bytes], { type: 'image/jpeg' }), sha256: sha }));
     await backend.syncNow();
     expect(backend.backendState().lastError).toBeUndefined();
     expect((await getOutbox()).map((x) => x.key)).not.toContain('evidence:sEv');
@@ -611,7 +664,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const backend = await import('../src/lib/backend');
     const signer = await import('../src/lib/signer');
     backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '5123' }) as never);
-    const o = newObservation({ id: 'oR', list, plate: 'DTS512', scanId: 'sR', at: t(8, 20, 5), instance: { restriction: list.restrictions[0]!, start: t(7), end: t(22) } });
+    const o = newObservation({ id: 'oR', list, plate: 'QXS987', scanId: 'sR', at: t(8, 20, 5), instance: { restriction: list.restrictions[0]!, start: t(7), end: t(22) } });
     await saveScan(scan('sR', t(8, 20, 5), { observationId: 'oR' }), o);
     const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sR' });
     const record = buildIssuedRecord({ number: n.number, handoff: handoff(), values: { offenceCode: '702', timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x' }, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso });
@@ -640,7 +693,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     await putKv(`inBundle:${n.number}`, { ...bundle, allocation: { ...bundle.allocation, signature: 'AAAA' } });
     // An unrelated hot-list photo waiting to upload.
     const bytes = new TextEncoder().encode('unrelated hot-list photo');
-    await saveScan(scan('sHot', t(9, 40), { outcome: 'hot_sighting', plate: 'ZAF402', key: 'ZAF402', image: new Blob([bytes], { type: 'image/jpeg' }), sha256: createHash('sha256').update(bytes).digest('hex') }));
+    await saveScan(scan('sHot', t(9, 40), { outcome: 'hot_sighting', plate: 'ZQF907', key: 'ZQF907', image: new Blob([bytes], { type: 'image/jpeg' }), sha256: createHash('sha256').update(bytes).digest('hex') }));
     await enqueue('evidence', 'sHot');
     await backend.syncNow();
     expect(backend.backendState().lastError).toMatch(/Infringement sync stopped/);
@@ -697,7 +750,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
     const photo = async (id: string) => {
       const bytes = new TextEncoder().encode(`photo ${id}`);
-      await saveScan(scan(id, t(9, 45), { outcome: 'hot_sighting', plate: 'ZAF402', key: 'ZAF402', image: new Blob([bytes], { type: 'image/jpeg' }), sha256: createHash('sha256').update(bytes).digest('hex') }));
+      await saveScan(scan(id, t(9, 45), { outcome: 'hot_sighting', plate: 'ZQF907', key: 'ZQF907', image: new Blob([bytes], { type: 'image/jpeg' }), sha256: createHash('sha256').update(bytes).digest('hex') }));
     };
     await photo('sOther');
     await photo('sHere');
@@ -795,6 +848,6 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
 function handoff(): InfringementHandoff {
   const list2 = list;
   const f = scan('sB', t(8, 20, 5), { payment: { status: 'not_found', source: 'easypark', sourceRef: '7514', checkedAt: t(8, 21), checkedBy: '5123' } });
-  const o: Observation = { ...newObservation({ id: 'oB', list: list2, plate: 'DTS512', scanId: 'sB', at: t(8, 20, 5), instance: { restriction: list2.restrictions[0]!, start: t(7), end: t(22) } }), payment: { status: 'not_found' } };
-  return buildHandoff({ handoffId: crypto.randomUUID(), list: list2, observation: o, scan: f, offer: offenceFor(o, t(8, 20, 5))!, officerNumber: '5123', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'DTS512', at: t(8, 22) } });
+  const o: Observation = { ...newObservation({ id: 'oB', list: list2, plate: 'QXS987', scanId: 'sB', at: t(8, 20, 5), instance: { restriction: list2.restrictions[0]!, start: t(7), end: t(22) } }), payment: { status: 'not_found' } };
+  return buildHandoff({ handoffId: crypto.randomUUID(), list: list2, observation: o, scan: f, offer: offenceFor(o, t(8, 20, 5))!, officerNumber: '5123', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'QXS987', at: t(8, 22) } });
 }

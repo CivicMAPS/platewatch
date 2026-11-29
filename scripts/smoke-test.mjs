@@ -153,6 +153,12 @@ async function main() {
     await page.type(selector, value);
   };
   const waitText = (text, timeout = 30000) => page.waitForSelector(`::-p-text(${text})`, { visible: true, timeout });
+  /** WF-S30 rev B: no payment provider in the standalone build → PAYMENT API OFFLINE; open the manual check (30g). */
+  const openManualCheck = async (timeout = 20000) => {
+    await page.waitForSelector('[data-testid=payment-lookup][data-state=unchecked]', { visible: true, timeout });
+    await page.click('[data-testid=pay-manual-open]');
+    await page.waitForSelector('[data-testid=payment-check-form]', { visible: true });
+  };
 
   console.log('PlateWatch smoke test');
   await page.goto(ORIGIN, { waitUntil: 'networkidle0' });
@@ -324,20 +330,25 @@ async function main() {
   await shot('confirm');
   await page.click('[data-testid=check]');
   await page.waitForSelector('[data-testid=result-recorded]', { timeout: 20000 });
-  // WF-S30: a first sighting in a paid space needs the payment check before Next scan. The
-  // numbers offered are the restriction's own PayStay zone and its meter.
+  // WF-S30 rev B: payment is looked up automatically; with no provider the card reads PAYMENT API
+  // OFFLINE and Next scan stays enabled (OQ30-9). The manual check offers the restriction's own
+  // PayStay zone and its meter.
+  await page.waitForSelector('[data-testid=payment-lookup][data-state=unchecked]', { visible: true, timeout: 20000 });
+  await waitText('Manual payment check required');
+  if (await page.$eval('[data-testid=next-scan]', (b) => b.disabled)) throw new Error('Next scan disabled while the payment API is offline (must not block)');
+  await shot('payment-api-offline');
+  await page.click('[data-testid=pay-manual-open]');
   await page.waitForSelector('[data-testid=payment-check-form]', { visible: true });
   await waitText('PayStay 338851200001');
   await waitText('Meter GLP1');
-  if (!(await page.$eval('[data-testid=next-scan]', (b) => b.disabled))) throw new Error('Next scan enabled before the payment check');
   await shot('payment-check');
   await page.click('[data-testid=pay-found]');
   await click('PayStay 338851200001');
   await page.$eval('[data-testid=pay-to]', (el) => { el.value = '23:59'; el.dispatchEvent(new Event('input')); });
-  await page.click('[data-testid=pay-save]');
+  await page.$eval('[data-testid=pay-save]', (b) => b.click());
   await page.waitForSelector('[data-testid=payment-saved]', { visible: true });
   await waitText('Paid');
-  log('first sighting → recorded; payment check (paid session, PayStay zone of the restriction, paid to) saved before Next scan');
+  log('first sighting → recorded; payment API offline shown (Next scan enabled); manual check (paid session, PayStay zone, paid to) saved');
   const gpsRecordUrl = await page.$eval('a[href^="#/record/"]', (a) => a.href);
   await shot('recorded');
 
@@ -455,10 +466,10 @@ async function main() {
   await page.click('[data-testid=flag-dismiss]');
   await page.waitForSelector('[data-testid=result-recorded]', { timeout: 20000 });
   // Timed as signed in a paid space: payment check; no payment found → 702 at the first scan (WF-S30 30c).
-  await page.waitForSelector('[data-testid=payment-check-form]', { visible: true });
+  await openManualCheck();
   await page.click('[data-testid=pay-not-found]');
   await click('PayStay 338851200001');
-  await page.click('[data-testid=pay-save]');
+  await page.$eval('[data-testid=pay-save]', (b) => b.click());
   await page.waitForSelector('[data-testid=offence-offer][data-code="702"]', { visible: true });
   await shot('702-no-payment');
   const tags = await page.evaluate(() => new Promise((res) => { indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('flags').objectStore('flags').count().onsuccess = (c) => res(c.target.result); }; }));
@@ -479,10 +490,10 @@ async function main() {
   await page.waitForSelector('[data-testid=hot-lookalike]', { visible: true, timeout: 20000 });
   await shot('hot-lookalike');
   await page.click('[data-testid=hot-lookalike-not]');
-  await page.waitForSelector('[data-testid=payment-check-form]', { visible: true, timeout: 20000 });
+  await openManualCheck();
   await page.click('[data-testid=pay-not-found]');
   await click('PayStay 338851200001');
-  await page.click('[data-testid=pay-save]');
+  await page.$eval('[data-testid=pay-save]', (b) => b.click());
   await page.waitForSelector('[data-testid=offence-offer]', { visible: true });
   // End the 8AD999 test timing: it is itself a look-alike of BAD999 and would (rightly) route the
   // next BAD999 scan to "Possible earlier sighting".
@@ -606,10 +617,10 @@ async function main() {
   await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
   await type('[data-testid=plate-input]', 'NOPAY1');
   await page.click('[data-testid=check]');
-  await page.waitForSelector('[data-testid=payment-check-form]', { visible: true, timeout: 20000 });
+  await openManualCheck();
   await page.click('[data-testid=pay-not-found]');
   await click('PayStay 338851200001');
-  await page.click('[data-testid=pay-save]');
+  await page.$eval('[data-testid=pay-save]', (b) => b.click());
   await page.waitForSelector('[data-testid=issue-infringement]', { visible: true });
   await page.click('[data-testid=issue-infringement]');
   await page.waitForSelector('[data-testid=handoff-sheet]', { visible: true });

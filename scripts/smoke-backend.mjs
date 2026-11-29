@@ -278,11 +278,9 @@ async function main() {
   };
 
   // 4. 702 with no payment at the first scan → issue through the wizard.
+  // WF-S30 rev B: the test provider is looked up automatically; nothing found → 702 at once.
   await scanOn('FT Buckhurst St S P5', 'PWT702');
-  await app.waitForSelector('[data-testid=payment-check-form]', { visible: true, timeout: 20000 });
-  await tap(app, '[data-testid=pay-not-found]');
-  await tap(app, '::-p-text(PayStay 338800002001)');
-  await tap(app, '[data-testid=pay-save]');
+  await app.waitForSelector('[data-testid=payment-lookup][data-state=not_found]', { visible: true, timeout: 20000 });
   await app.waitForSelector('[data-testid=offence-offer][data-code="702"]', { visible: true });
   const chip = await app.$eval('[data-testid=offence-chip]', (e) => e.textContent);
   if (chip !== '702 · No valid payment' || /702e/i.test(await app.evaluate(() => document.body.innerText))) throw new Error(`officer must only see 702: ${chip}`);
@@ -331,10 +329,8 @@ async function main() {
 
   // 7. Second 702, then void + reissue (no approval).
   await scanOn('FT Buckhurst St S P5', 'PWT703');
-  await app.waitForSelector('[data-testid=payment-check-form]', { visible: true, timeout: 20000 });
-  await tap(app, '[data-testid=pay-not-found]');
-  await tap(app, '::-p-text(PayStay 338800002001)');
-  await tap(app, '[data-testid=pay-save]');
+  await app.waitForSelector('[data-testid=payment-lookup][data-state=not_found]', { visible: true, timeout: 20000 });
+  await app.waitForSelector('[data-testid=offence-offer][data-code="702"]', { visible: true });
   await handoffAndWizard('PWT703');
   const n2 = await wizardIssue('wizard2');
   const i2 = await until('second infringement accepted', async () => {
@@ -471,18 +467,23 @@ async function main() {
   await shot(cons, 'console-roster');
   log('officer answered late; Code 1 acknowledged by dispatch, cleared by the supervisor with an outcome; both handsets updated');
 
-  // 9. Paid session from the test provider: looked up on the device, saved, no offence.
+  // 9. Paid session from the test provider: looked up automatically (WF-S30 rev B), no offence.
   const now = Date.now();
   await consoleApi('POST', '/api/console/paid-sessions', 'D1', { plate: 'PWT704', source: 'easypark', sourceRef: '7001', paidFrom: now - 600_000, paidTo: now + 3_600_000 });
   await scanOn('FT Buckhurst St N 1P', 'PWT704');
-  await app.waitForSelector('[data-testid=payment-check-form]', { visible: true, timeout: 20000 });
-  await tap(app, '[data-testid=pay-lookup]');
-  await app.waitForFunction(() => document.querySelector('[data-testid=pay-found]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('[data-testid=pay-to]')?.value, { timeout: 10000 });
-  await tap(app, '[data-testid=pay-save]');
-  await app.waitForSelector('[data-testid=payment-saved]', { visible: true });
+  await app.waitForSelector('[data-testid=payment-lookup][data-state=paid]', { visible: true, timeout: 20000 });
+  await text(app, 'Lookup automatic');
   if (await app.$('[data-testid=offence-offer]')) throw new Error('no offence expected with a current paid session');
+  if (await app.$eval('[data-testid=next-scan]', (b) => b.disabled)) throw new Error('Next scan must stay enabled');
   await shot(app, 'paid-session-lookup');
-  log('test payment provider: paid session found by lookup, saved by the officer, no offence');
+  // 30i: paid, but for another parking area → no valid payment here, last valid payment kept, 702.
+  await consoleApi('POST', '/api/console/paid-sessions', 'D1', { plate: 'PWT705', source: 'easypark', sourceRef: '7520', segmentId: 'com-99999', side: 'south', paidFrom: now - 600_000, paidTo: now + 3_600_000 });
+  await scanOn('FT Buckhurst St N 1P', 'PWT705');
+  await app.waitForSelector('[data-testid=payment-lookup][data-state=no_valid_here]', { visible: true, timeout: 20000 });
+  await app.waitForSelector('[data-testid=last-valid-payment]', { visible: true });
+  await app.waitForSelector('[data-testid=offence-offer][data-code="702"]', { visible: true });
+  await shot(app, 'payment-elsewhere');
+  log('test payment provider looked up automatically: paid session → no offence; payment for another area → no valid payment, last valid payment kept, 702');
 
   // 10. Analytics: 702 split by the derived internal classification.
   const a = await consoleApi('GET', '/api/console/analytics/offences', 'S1');

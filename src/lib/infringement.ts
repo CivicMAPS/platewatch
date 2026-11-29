@@ -96,7 +96,8 @@ export function buildHandoff(args: {
   const { list: l, observation: o, scan, offer } = args;
   const first = args.firstScan && args.firstScan.id !== scan.id ? args.firstScan : undefined;
   const r = l.restrictions.find((x) => x.id === o.restrictionId);
-  const payment = (first ?? scan).payment ?? scan.payment;
+  // The result at this scan when there is one (WF-S30 rev B: looked up on every scan), else the first scan's.
+  const payment = (!scan.paymentConflict ? scan.payment : undefined) ?? first?.payment ?? scan.payment;
   const loc = scan.meta.location;
   const pay = scan.meta.payment;
   const lookalike = actedLookalike(scan.lookalikes);
@@ -176,6 +177,10 @@ export function buildHandoff(args: {
             ...(payment.paidTo !== undefined ? { paidTo: iso(payment.paidTo) } : {}),
             checkedAt: iso(payment.checkedAt),
             checkedBy: payment.checkedBy,
+            ...(payment.method ? { method: payment.method } : {}),
+            ...(payment.lastValidPayment
+              ? { lastValidPayment: { source: payment.lastValidPayment.source, sourceRef: payment.lastValidPayment.sourceRef, ...(payment.lastValidPayment.segmentId ? { segmentId: payment.lastValidPayment.segmentId } : {}), ...(payment.lastValidPayment.side ? { side: payment.lastValidPayment.side } : {}), paidFrom: iso(payment.lastValidPayment.paidFrom), paidTo: iso(payment.lastValidPayment.paidTo) } }
+              : {}),
           },
         }
       : {}),

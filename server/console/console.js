@@ -317,18 +317,20 @@ const VIEWS = {
     const plateIn = h('input', { required: true, placeholder: '1UR6YF', autocomplete: 'off' });
     const source = h('select', {}, ['easypark', 'paystay', 'meter', 'ticket', 'other'].map((v) => h('option', { value: v }, v)));
     const ref = h('input', { placeholder: '7514', autocomplete: 'off' });
+    const seg = h('input', { placeholder: '20055 (optional)', autocomplete: 'off' });
+    const side = h('select', {}, ['', 'north', 'south', 'east', 'west', 'odd', 'even'].map((v) => h('option', { value: v }, v || 'any')));
     const now = new Date();
     const local = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
     const from = h('input', { type: 'datetime-local', value: local(now), required: true });
     const to = h('input', { type: 'datetime-local', value: local(new Date(now.getTime() + 3600_000)), required: true });
     const form = h('form', { class: 'card', onsubmit: async (e) => {
       e.preventDefault();
-      try { await api('POST', '/api/console/paid-sessions', { plate: plateIn.value, source: source.value, sourceRef: ref.value, paidFrom: new Date(from.value).getTime(), paidTo: new Date(to.value).getTime() }); toast('Paid session created.'); refresh(); } catch (err) { toast(err.message); }
+      try { await api('POST', '/api/console/paid-sessions', { plate: plateIn.value, source: source.value, sourceRef: ref.value, segmentId: seg.value, side: side.value, paidFrom: new Date(from.value).getTime(), paidTo: new Date(to.value).getTime() }); toast('Paid session created.'); refresh(); } catch (err) { toast(err.message); }
     } }, h('h2', {}, 'Create a paid session (test provider)'),
-      h('p', { class: 'muted small' }, 'Stands in for EasyPark / PayStay while no payment provider is integrated. The handset’s “Look up paid session” finds these; the officer still confirms and saves the check.'),
-      h('div', { style: 'display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))' }, h('label', { class: 'f' }, 'Plate', plateIn), h('label', { class: 'f' }, 'Source', source), h('label', { class: 'f' }, 'Area / meter', ref), h('label', { class: 'f' }, 'Paid from', from), h('label', { class: 'f' }, 'Paid to', to)),
+      h('p', { class: 'muted small' }, 'Stands in for EasyPark / PayStay while no payment provider is integrated. Handsets look these up automatically on every scan in a paid space. A session counts where the vehicle is scanned when its area / meter is one of the restriction’s numbers and, if given, its road segment and side match; otherwise the handset shows no valid payment and keeps this one as the last valid payment.'),
+      h('div', { style: 'display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))' }, h('label', { class: 'f' }, 'Plate', plateIn), h('label', { class: 'f' }, 'Source', source), h('label', { class: 'f' }, 'Area / meter', ref), h('label', { class: 'f' }, 'Road segment', seg), h('label', { class: 'f' }, 'Side', side), h('label', { class: 'f' }, 'Paid from', from), h('label', { class: 'f' }, 'Paid to', to)),
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn primary', type: 'submit' }, 'Create')));
-    return h('div', { class: 'grid2' }, form, h('section', { class: 'card' }, h('h2', {}, 'Paid sessions'), table(['Plate', 'Source', 'Ref', 'From', 'To', 'By'], (S.data.paid || []).map((p) => [plate(p.plate), p.source, p.sourceRef, stamp(p.paidFrom), stamp(p.paidTo), p.createdBy]))));
+    return h('div', { class: 'grid2' }, form, h('section', { class: 'card' }, h('h2', {}, 'Paid sessions'), table(['Plate', 'Source', 'Ref', 'Segment', 'From', 'To', 'By'], (S.data.paid || []).map((p) => [plate(p.plate), p.source, p.sourceRef, [p.segmentId, p.side].filter(Boolean).join(' · ') || '—', stamp(p.paidFrom), stamp(p.paidTo), p.createdBy]))));
   },
   devices() {
     const sup = isManager();

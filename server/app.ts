@@ -254,20 +254,26 @@ export function createApp(db: Db, cfg: Config) {
     };
   });
 
-  /** Test payment provider: the paid session covering `at` (or the latest) for a plate. */
+  /**
+   * Test payment provider (WF-S30 rev B, OQ30-11): every payment for the plate in the 24 hours before
+   * `at`, each with its parking area and the road segment and side it is linked to. The handset
+   * decides which applies where the vehicle was scanned. `session` (the one covering `at`, else the
+   * latest) is kept for handsets from before rev B.
+   */
   r.on('GET', '/api/payments/lookup', async (c) => {
     deviceAuth(c);
     const plate = plateKey(need(c.url.searchParams.get('plate'), 'plate'));
     const at = new Date(Number(c.url.searchParams.get('at')) || now());
-    const ref = c.url.searchParams.get('ref');
-    const row = (
-      await db.query<{ source: string; source_ref: string; paid_from: Date; paid_to: Date }>(
-        `select source, source_ref, paid_from, paid_to from paid_sessions where plate_key = $1 and paid_from <= $2 ${ref ? 'and (source_ref = $3 or source_ref = \'\')' : ''}
-         order by (paid_to >= $2) desc, paid_to desc limit 1`,
-        ref ? [plate, at, ref] : [plate, at],
+    const since = new Date(at.getTime() - 24 * 3600_000);
+    const rows = (
+      await db.query<{ source: string; source_ref: string; segment_id: string | null; side: string | null; paid_from: Date; paid_to: Date }>(
+        `select source, source_ref, segment_id, side, paid_from, paid_to from paid_sessions
+          where plate_key = $1 and paid_from <= $2 and paid_to >= $3 order by (paid_to >= $2) desc, paid_to desc limit 50`,
+        [plate, at, since],
       )
-    ).rows[0];
-    return { session: row ? { source: row.source, sourceRef: row.source_ref, paidFrom: ms(row.paid_from), paidTo: ms(row.paid_to) } : null };
+    ).rows;
+    const sessions = rows.map((row) => ({ source: row.source, sourceRef: row.source_ref, segmentId: row.segment_id, side: row.side, paidFrom: ms(row.paid_from), paidTo: ms(row.paid_to) }));
+    return { sessions, session: sessions[0] ?? null };
   });
 
   /* ─────────────────────────── Console API (CommandMAPS stand-in) ─────────────────────────── */
@@ -393,19 +399,19 @@ export function createApp(db: Db, cfg: Config) {
   r.on('GET', '/api/console/paid-sessions', async (c) => {
     await staffAuth(c);
     const rows = await db.query('select * from paid_sessions order by created_at desc limit 200');
-    return { sessions: rows.rows.map((p) => ({ id: Number(p.id), plate: p.plate_key, source: p.source, sourceRef: p.source_ref, paidFrom: ms(p.paid_from), paidTo: ms(p.paid_to), createdBy: p.created_by, createdAt: ms(p.created_at) })) };
+    return { sessions: rows.rows.map((p) => ({ id: Number(p.id), plate: p.plate_key, source: p.source, sourceRef: p.source_ref, segmentId: p.segment_id, side: p.side, paidFrom: ms(p.paid_from), paidTo: ms(p.paid_to), createdBy: p.created_by, createdAt: ms(p.created_at) })) };
   });
 
   r.on('POST', '/api/console/paid-sessions', async (c) => {
     const s = await staffAuth(c);
-    const b = await c.body<{ plate?: string; source?: string; sourceRef?: string; paidFrom?: number; paidTo?: number }>();
+    const b = await c.body<{ plate?: string; source?: string; sourceRef?: string; segmentId?: string; side?: string; paidFrom?: number; paidTo?: number }>();
     const plate = plateKey(need(str(b.plate, 16), 'plate'));
     const source = need(str(b.source, 20), 'source');
     if (!['easypark', 'paystay', 'meter', 'ticket', 'other'].includes(source)) throw new HttpError(422, 'invalid', 'Unknown payment source.');
     const from = need(num(b.paidFrom), 'paidFrom');
     const to = need(num(b.paidTo), 'paidTo');
     if (to <= from) throw new HttpError(422, 'invalid', 'Paid to must be after paid from.');
-    const row = (await db.query<{ id: string }>('insert into paid_sessions (plate_key, source, source_ref, paid_from, paid_to, created_by) values ($1,$2,$3,$4,$5,$6) returning id', [plate, source, str(b.sourceRef, 40), new Date(from), new Date(to), s.name])).rows[0]!;
+    const row = (await db.query<{ id: string }>('insert into paid_sessions (plate_key, source, source_ref, segment_id, side, paid_from, paid_to, created_by) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id', [plate, source, str(b.sourceRef, 40), str(b.segmentId, 40) || null, str(b.side, 12) || null, new Date(from), new Date(to), s.name])).rows[0]!;
     await audit(c, 'paid_session_created', 'paid_session', row.id, { plate, source, from, to });
     return { id: Number(row.id) };
   });

@@ -4,7 +4,9 @@ import { correctRecord } from '../../lib/corrections';
 import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { evidenceFileName } from '../../lib/capture';
-import { deleteScan, getList, getObservation, getScan, getScansForObservation, putObservation } from '../../lib/db';
+import { deleteScan, getList, getObservation, getScan, getScansForObservation, putObservation, saveScan } from '../../lib/db';
+import { approve, timingPaymentAfter } from '../../lib/paymentLookup';
+import { officerNumber } from '../../lib/host';
 import { readExifSummary } from '../../lib/exif';
 import { describeOcr, timingState } from '../../lib/recordSummary';
 import { shareFile } from '../../lib/files';
@@ -89,17 +91,47 @@ function infringementRecord(s: ScanRecord, actions: TemplateResult | typeof noth
 const PAY_SOURCE: Record<NonNullable<ScanRecord['payment']>['source'], string> = { easypark: 'EasyPark', paystay: 'PayStay', meter: 'Meter', ticket: 'Ticket', other: 'Other' };
 
 /** 30g.2: the officer's payment check, with earlier paid-to values (top-ups) as history. */
-function paymentRecord(p: NonNullable<ScanRecord['payment']>): TemplateResult {
+const hm = (ms: number) => formatClock(ms).slice(0, 5);
+const payWhere = (p: { source: NonNullable<ScanRecord['payment']>['source']; sourceRef?: string }) => html`${PAY_SOURCE[p.source]}${p.sourceRef ? html` <span class="font-plate">${p.sourceRef}</span>` : nothing}`;
+
+/** One scan's payment result (WF-S30 30h.1): result, number, paid from → to and how it was obtained. */
+function paymentRow(sc: ScanRecord, current: boolean): TemplateResult {
+  const p = sc.payment;
+  const l = sc.paymentLookup;
+  const pill = sc.paymentConflict
+    ? statusPill('verify', 'Approval required')
+    : p
+      ? p.status === 'paid'
+        ? l?.state === 'expired' && p.method === 'lookup' ? statusPill('overstay', 'Paid session expired') : statusPill('permit_valid', 'Paid')
+        : p.lastValidPayment ? statusPill('overstay', 'No valid payment') : statusPill('overstay', 'No payment found')
+      : l?.state === 'unchecked'
+        ? statusPill('not_in_force', 'Unchecked')
+        : statusPill('not_in_force', 'No check');
+  const how = p
+    ? p.method === 'lookup' ? html`Lookup automatic · <span class="font-plate">${hm(p.checkedAt)}</span>` : html`Manual · officer <span class="font-plate">${p.checkedBy || '—'}</span> · <span class="font-plate">${hm(p.checkedAt)}</span>`
+    : l?.state === 'unchecked' ? html`Payment API offline at <span class="font-plate">${hm(l.at)}</span>` : 'Not a paid check';
+  return html`<li class="rounded-md border p-3 ${current ? 'border-primary' : 'border-neutral-200'}" data-testid="record-payment-row">
+    <div class="flex flex-wrap items-center justify-between gap-2"><span class="font-plate text-sm">${formatClock(sc.meta.capturedAt)}${current ? ' · this scan' : ''}</span>${pill}</div>
+    ${p ? html`<p class="mt-1 text-sm">${payWhere(p)}${p.paidTo !== undefined ? html` · <span class="font-plate">${p.paidFrom !== undefined ? hm(p.paidFrom) : '—'} → ${hm(p.paidTo)}</span>` : nothing}</p>` : nothing}
+    ${p?.lastValidPayment
+      ? html`<p class="mt-1 text-sm text-neutral-700" data-testid="record-last-valid">Last valid payment: ${payWhere(p.lastValidPayment)}${p.lastValidPayment.segmentId ? html` · segment <span class="font-plate">${p.lastValidPayment.segmentId}</span>` : nothing}${p.lastValidPayment.side ? ` · ${p.lastValidPayment.side}` : ''} · <span class="font-plate">${hm(p.lastValidPayment.paidFrom)} → ${hm(p.lastValidPayment.paidTo)}</span></p>`
+      : nothing}
+    <p class="mt-1 text-xs text-neutral-600">${how}</p>
+    ${p?.approved ? html`<p class="mt-1 text-xs text-neutral-600">Approved: ${p.approved.method === 'lookup' ? 'automatic lookup' : 'manual check'} · officer <span class="font-plate">${p.approved.by || '—'}</span></p>` : nothing}
+    ${sc.paymentAlt && !sc.paymentConflict
+      ? html`<p class="mt-1 text-xs text-neutral-600">Also on the record: ${sc.paymentAlt.method === 'lookup' ? 'automatic lookup' : 'manual check'} — ${sc.paymentAlt.status === 'paid' ? `paid to ${sc.paymentAlt.paidTo !== undefined ? hm(sc.paymentAlt.paidTo) : '—'}` : 'no payment found'}</p>`
+      : nothing}
+    ${(p?.history ?? []).map((h) => html`<p class="mt-1 text-xs text-neutral-600">Earlier paid to <span class="font-plate">${formatStamp(h.paidTo)}</span> · <span class="font-plate">${h.checkedBy || '—'}</span></p>`)}
+  </li>`;
+}
+
+/** 30h: payment results for every scan of the timing (or this scan alone). */
+function paymentRecord(rows: ScanRecord[], currentId: string): TemplateResult | typeof nothing {
+  const withPay = rows.filter((r) => r.payment || r.paymentLookup);
+  if (!withPay.length) return nothing;
   return html`<section class="card mt-3 text-sm" data-testid="record-payment">
-    <h2 class="section-title flex items-center gap-2">Payment check ${p.status === 'paid' ? statusPill('permit_valid', 'Paid') : statusPill('not_in_force', 'Not found')}</h2>
-    <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-      <dt class="text-neutral-600">Method</dt><dd>${PAY_SOURCE[p.source]}${p.sourceRef ? html` <span class="font-plate">${p.sourceRef}</span>` : nothing}</dd>
-      ${p.paidFrom !== undefined ? html`<dt class="text-neutral-600">Paid from</dt><dd class="font-plate">${formatStamp(p.paidFrom)}</dd>` : nothing}
-      ${p.paidTo !== undefined ? html`<dt class="text-neutral-600">Paid to</dt><dd class="font-plate">${formatStamp(p.paidTo)}</dd>` : nothing}
-      <dt class="text-neutral-600">Entered by</dt><dd class="font-plate">${p.checkedBy || '—'}</dd>
-      <dt class="text-neutral-600">Entered at</dt><dd class="font-plate">${formatStamp(p.checkedAt)}</dd>
-      ${(p.history ?? []).map((h) => html`<dt class="text-neutral-600">Earlier paid to</dt><dd><span class="font-plate">${formatStamp(h.paidTo)}</span> · <span class="font-plate">${h.checkedBy || '—'}</span></dd>`)}
-    </dl>
+    <h2 class="section-title">Payment</h2>
+    <ul class="mt-2 grid gap-2">${withPay.map((r) => paymentRow(r, r.id === currentId))}</ul>
   </section>`;
 }
 
@@ -272,6 +304,24 @@ export function recordView(params: Record<string, string>, app: App): View {
     app.navigate(`/list/${scan.listId}`, true);
   };
 
+  /** 30j.4 from the record: approve one of two disagreeing payment results. */
+  const approvePayment = async (method: 'lookup' | 'manual') => {
+    if (!scan) return;
+    try {
+      const next: ScanRecord = { ...scan, ...approve(scan, method, officerNumber(app.settings.officerNumber), Date.now()) };
+      const first = !observation || observation.firstScanId === next.id;
+      const obs = observation ? { ...observation, payment: timingPaymentAfter(observation.payment, next, next.meta.capturedAt, first) } : undefined;
+      await saveScan(next, obs);
+      scan = next;
+      if (obs) observation = obs;
+      timeline = timeline.map((t) => (t.id === next.id ? next : t));
+      app.toast('Payment result approved.', 'success');
+    } catch (e) {
+      app.toast(`Save failed: ${(e as Error).message}`, 'error');
+    }
+    app.update();
+  };
+
   const endTiming = async () => {
     if (!observation || observation.status !== 'active') return;
     const ok = await app.confirm({
@@ -315,7 +365,15 @@ export function recordView(params: Record<string, string>, app: App): View {
         ${page(html`
           <a href=${urls.get(s.image)} target="_blank" rel="noopener"><img src=${urls.get(s.image)} alt="Evidence image" class="w-full rounded-md border border-neutral-200 bg-black" /></a>
           <div class="mt-3 flex flex-wrap items-center gap-2">${plateBadge(s.plate, 'lg')}${outcomeChip(s.outcome, s)}${s.corrected ? html`<span class="chip border-neutral-300 bg-surface text-xs text-neutral-700">${icon('edit', 'h-3.5 w-3.5')} OCR corrected</span>` : nothing}</div>
-          ${s.payment ? paymentRecord(s.payment) : nothing}
+          ${paymentRecord(timeline.length ? timeline : [s], s.id)}
+          ${s.paymentConflict && s.payment && s.paymentAlt && !locked
+            ? html`<section class="card mt-3 text-sm" data-testid="record-payment-approval">
+                ${banner('alert', 'Payment results disagree', html`Check the plate on the vehicle${s.plate ? html` is <span class="font-plate">${s.plate}</span>` : nothing} (Edit plate below if misread), then choose the result to use. The other stays on the record.`)}
+                <div class="mt-2 grid grid-cols-2 gap-2">
+                  ${[s.payment, s.paymentAlt].map((p) => html`<button type="button" class="btn-secondary" data-testid="record-pay-approve" data-method=${p.method ?? 'manual'} @click=${() => void approvePayment(p.method ?? 'manual')}>Use ${p.method === 'lookup' ? 'lookup' : 'manual check'}: ${p.status === 'paid' ? `paid to ${p.paidTo !== undefined ? hm(p.paidTo) : '—'}` : 'no payment'}</button>`)}
+                </div>
+              </section>`
+            : nothing}
           ${lookalikeCard(s, observation?.firstScanId === s.id ? timeline.filter((t) => observation?.linkedScanIds?.includes(t.id)) : [])}
           ${s.infringement ? infringementRecord(s, lifecycleActions(s)) : nothing}
           ${locked

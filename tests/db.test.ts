@@ -288,6 +288,25 @@ describe('backend outbox (DB v7)', () => {
 });
 
 describe('timing location and correction history', () => {
+  it('continues a pre-upgrade timing with no location snapshot on its original extent list', async () => {
+    const { timingLocation, evaluate } = await import('../src/lib/engine');
+    const base = timed({ id: 'original-extent', roadSegmentId: '20055', payment: { parkingArea: '645', easyPark: [], payStay: [] } });
+    const list = { ...base, segment: { ...base.segment, subFrom: 'Bay 58', subTo: 'Bay 70' } };
+    const start = at(2026, 11, 23, 9);
+    const first = scan('legacy-first', list.id, start, 'legacy-timing');
+    const instance = { restriction: r2P(), start, end: start + 5 * 3600_000 };
+    const original = { ...newObservation({ id: 'legacy-timing', list, plate: first.plate, scanId: first.id, at: start, instance }), timingLocation: undefined };
+    await saveScan(first, original);
+    const atResighting = start + 3 * 3600_000;
+    const input = { at: atResighting, plate: first.plate, observations: await getAllObservations(), hotLists: [], allowLists: [] };
+    expect(evaluate({ ...input, list }).decision).toMatchObject({ kind: 'timed_resighting', overstay: true });
+    expect(evaluate({ ...input, list: { ...list, id: 'other-list' } }).decision).toMatchObject({ kind: 'timed_new' });
+    const next = scan('legacy-next', list.id, atResighting, original.id);
+    next.meta.timingLocation = timingLocation(list);
+    await saveScan(next);
+    expect(await getObservations(list.id)).toMatchObject([{ id: original.id, status: 'active' }]);
+  });
+
   it('closes an older timing when the next scan is on another extent of the same road side and area', async () => {
     const { timingLocation, evaluate } = await import('../src/lib/engine');
     const base = timed({ id: 'extent-a', roadSegmentId: '20055', payment: { parkingArea: '645', easyPark: [], payStay: [] } });

@@ -344,9 +344,15 @@ export function sameTimingLocation(a: TimingLocation, b: TimingLocation): boolea
     && (a.extentId ?? null) === (b.extentId ?? null);
 }
 
+/** A legacy timing with no saved extent can only continue on its original list. */
+export function timingLocationsMatch(previous: TimingLocation | undefined, current: TimingLocation, sameList: boolean): boolean {
+  if (!previous) return sameList;
+  if (!sameList && (previous.extentId === undefined || current.parkingAreaId === null)) return false;
+  return sameTimingLocation(previous.extentId === undefined ? { ...previous, extentId: current.extentId } : previous, current);
+}
+
 export function timingMatches(observation: Observation, list: TimedList, current = timingLocation(list)): boolean {
-  if (!observation.timingLocation) return observation.listId === list.id && current.extentId == null;
-  return sameTimingLocation(observation.timingLocation, current) && (current.parkingAreaId !== null || observation.listId === list.id);
+  return timingLocationsMatch(observation.timingLocation, current, observation.listId === list.id);
 }
 
 function decideTiming(input: EngineInput, list: TimedList, expireIds: Set<string>): Decision {

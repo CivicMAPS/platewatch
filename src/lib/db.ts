@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { capturedTimingLocation, sameTimingLocation } from './engine';
+import { capturedTimingLocation, timingLocationsMatch } from './engine';
 import { registrationTypeCode, vehicleTypeCode } from './vehicle';
 import {
   DEFAULT_SETTINGS,
@@ -288,11 +288,7 @@ export async function saveScan(scan: ScanRecord, observation?: Observation, also
       if (open.key !== scan.key || open.status !== 'active' || open.startedAt > scan.meta.capturedAt || open.id === observation?.id) continue;
       const previous = open.timingLocation?.extentId !== undefined ? open.timingLocation
         : capturedTimingLocation(await scans.get(open.firstScanId), open.timingLocation);
-      const elsewhere = previous
-        ? !sameTimingLocation(previous, location) ||
-          (location.parkingAreaId === null && open.listId !== scan.listId)
-        : open.listId !== scan.listId || location.extentId != null;
-      if (elsewhere) {
+      if (!timingLocationsMatch(previous, location, open.listId === scan.listId)) {
         await timings.put({ ...open, status: 'reset', closedAt: scan.meta.capturedAt, closedReason: 'seen_elsewhere', closedByScanId: scan.id });
         await queue(outbox, 'observation', open.id);
       }

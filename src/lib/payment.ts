@@ -1,4 +1,4 @@
-import type { Meter, PaidBy, PaymentAreas, TimedRestriction } from './types';
+import type { Meter, PaidBy, PaymentAreas, PaymentCheck, PaymentLookup, PaymentSession, CaptureMeta, TimedRestriction, TimingLocation } from './types';
 import { timeOnDay } from './offence';
 
 const uniq = (xs: readonly string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
@@ -145,4 +145,68 @@ export function topUpPaidTo(args: { scanAt: number; paidTo: string; currentPaidT
   const paidTo = args.endsTomorrow ? shiftDays(to, 1) : to;
   if (args.currentPaidTo !== undefined && paidTo <= args.currentPaidTo) return { error: 'The new paid to must be later than the current one. Tick "Ends tomorrow" if it runs past midnight.' };
   return { paidTo };
+}
+
+export function paymentConfigurationError(payment?: PaymentAreas): string | undefined {
+  if (!payment) return undefined;
+  if (payment.easyPark.some((area) => !area.trim())) return 'EasyPark AreaNumber is required.';
+  if (payment.payStay.some(({ zone }) => !zone.trim())) return 'PayStay ParkingZone is required.';
+  const normalised = normalisePayment(payment);
+  if (normalised.payStay.some(({ zone }) => !normalised.meters?.some((meter) =>
+    meter.payStay.includes(zone) || (!meter.payStay.length && !meter.easyPark.length)))) {
+    return 'Meter ID is required when a PayStay ParkingZone is set.';
+  }
+  if (payment.meters?.some((meter) => !meter.id.trim())) return 'Meter ID is required.';
+}
+
+/** Pick a session for the captured parking area and side. Preserve other-area history for review. */
+export function selectPaymentSession(sessions: readonly PaymentSession[], location: TimingLocation, payment: PaymentAreas, at: number): PaymentSession | undefined {
+  return sessions.filter((session) => {
+    if (session.paidFrom > at || session.paidTo < at - 86_400_000) return false;
+    if (session.parkingAreaId && session.parkingAreaId !== location.parkingAreaId) return false;
+    if (session.segmentId && session.segmentId !== location.segmentId) return false;
+    if (session.side && session.side !== location.side) return false;
+    if (session.source === 'easypark') return payment.easyPark.includes(session.sourceRef);
+    if (session.source === 'paystay') return payment.payStay.some(({ zone }) => zone === session.sourceRef);
+    if (session.source === 'meter') return !!payment.meters?.some(({ id }) => id === session.sourceRef);
+    return !!location.parkingAreaId && session.parkingAreaId === location.parkingAreaId
+      && session.segmentId === location.segmentId && session.side === location.side;
+  }).sort((a, b) => b.paidTo - a.paidTo || b.paidFrom - a.paidFrom)[0];
+}
+
+export function checkFromLookup(lookup: PaymentLookup, payment: PaymentAreas): PaymentCheck | undefined {
+  if (lookup.status !== 'available') return undefined;
+  const session = lookup.applicable;
+  return {
+    status: session ? 'paid' : 'not_found',
+    source: session?.source ?? (payment.easyPark.length ? 'easypark' : payment.payStay.length ? 'paystay' : 'meter'),
+    sourceRef: session?.sourceRef || payment.easyPark[0] || payment.payStay[0]?.zone || payment.meters?.[0]?.id,
+    paidFrom: session?.paidFrom,
+    paidTo: session?.paidTo,
+    checkedAt: lookup.checkedAt,
+    checkedBy: 'Automatic lookup',
+  };
+}
+
+export function paymentDisagrees(lookup: PaymentCheck, manual: PaymentCheck): boolean {
+  const minute = (value?: number) => value === undefined ? undefined : Math.floor(value / 60_000);
+  return lookup.status !== manual.status || (lookup.status === 'paid' &&
+    (minute(lookup.paidTo) !== minute(manual.paidTo) ||
+      (manual.paidFrom !== undefined && minute(lookup.paidFrom) !== minute(manual.paidFrom))));
+}
+
+/** Look up the plate as of capture, returning the same field state for every unavailable provider. */
+export async function lookupCapturedPayment(
+  meta: CaptureMeta, plate: string, history: (plate: string, at: number) => Promise<PaymentSession[]>,
+): Promise<{ lookup: PaymentLookup; check?: PaymentCheck } | undefined> {
+  if (!meta.payment || !meta.timingLocation || !paymentLines(meta.payment).length) return undefined;
+  const { payment, timingLocation, capturedAt } = meta;
+  let lookup: PaymentLookup;
+  try {
+    const sessions = await history(plate, capturedAt);
+    lookup = { status: 'available', checkedAt: Date.now(), sessions, applicable: selectPaymentSession(sessions, timingLocation, payment, capturedAt) };
+  } catch {
+    lookup = { status: 'offline', checkedAt: Date.now() };
+  }
+  return { lookup, check: checkFromLookup(lookup, payment) };
 }

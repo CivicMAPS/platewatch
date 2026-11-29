@@ -7,7 +7,7 @@ export type CaptureMode = 'single' | 'multi';
 export interface Sighting {
   /** Plate read by ML Kit, cleaned up by PlateRules; empty for a shutter capture where no plate-shaped text was read. */
   plate:string;
-  /** The ML Kit line as read, before clean-up (e.g. "1URX6YF" for plate 1UR6YF). */
+  /** The ML Kit line as read, before clean-up (e.g. "1QRX6QX" for plate 1QR6QX). */
   raw?:string;
   at:number;
   path:string;
@@ -55,7 +55,7 @@ export interface PatrolStats extends DeviceStatus {
   variants?:number;
 }
 
-/** Another reading of a captured plate (1UP6YF for 1UR6YF), offered at review instead of a second capture. */
+/** Another reading of a captured plate (1QP6QX for 1QR6QX), offered at review instead of a second capture. */
 export interface PlateVariant {
   plate:string;
   variant:string;
@@ -63,14 +63,17 @@ export interface PlateVariant {
 
 interface PatrolPlugin {
   /** `zoom` is the starting zoom ratio; `presets` are the steps of the zoom button. */
-  start(options:{mode:PatrolMode; captureMode:CaptureMode; zoom:number; presets:number[]; diagnostics:boolean}):Promise<void>;
+  start(options:{mode:PatrolMode; captureMode:CaptureMode; zoom:number; presets:number[]; diagnostics:boolean; sos?:boolean}):Promise<void>;
   stop():Promise<void>;
   alert():Promise<void>;
   release(options:{path:string}):Promise<void>;
   /** ML Kit text lines in a JPEG data URL, in image pixels. */
   readText(options:{image:string}):Promise<{lines:TextLine[]; width:number; height:number; durationMs:number}>;
   deviceStatus():Promise<DeviceStatus>;
+  permissionHealth(): Promise<{ camera: boolean; location: boolean; preciseLocation: boolean }>;
+  openAppSettings(): Promise<void>;
   addListener(event:'sighting', handler:(s:Sighting)=>void):Promise<PluginListenerHandle>;
+  addListener(event:'sos', handler:()=>void):Promise<PluginListenerHandle>;
   addListener(event:'finished', handler:()=>void):Promise<PluginListenerHandle>;
   addListener(event:'variant', handler:(v:PlateVariant)=>void):Promise<PluginListenerHandle>;
   /** The officer settled on a new zoom; persisted so the next session starts there. */

@@ -3,7 +3,7 @@ import { getAllowLists, getList, getTimedLists, putList, uid } from '../../lib/d
 import { patrolZones, zoneNames } from '../../lib/listIndex';
 import { formatBays, parseBays } from '../../lib/importer';
 import { isValidPlate, normalisePlate, plateKey } from '../../lib/plate';
-import { normalisePayment, paidByLabel, prunePaidBy } from '../../lib/payment';
+import { paymentConfigurationError, normalisePayment, paidByLabel, prunePaidBy } from '../../lib/payment';
 import { describeRestriction, minutesFromCode, validateRestriction } from '../../lib/restriction';
 import {
   RISK_LEVEL_LABELS,
@@ -160,9 +160,8 @@ export function listFormView(params: Record<string, string>, app: App): View {
       if (!l.segment.toStreet.trim()) e.toStreet = 'Required.';
     }
     if (l.type === 'timed') {
-      if (l.payment?.easyPark.some(area => !area.trim())) e.payment = 'EasyPark AreaNumber is required.';
-      if (l.payment?.payStay.some(p => !p.zone.trim())) e.payment = 'PayStay ParkingZone is required.';
-      if (l.payment?.meters?.some(m => !m.id.trim())) e.payment = 'Meter ID is required.';
+      const paymentError = paymentConfigurationError(l.payment);
+      if (paymentError) e.payment = paymentError;
       if (!l.restrictions.length) e.restrictions = 'Add at least one parking restriction.';
       l.restrictions.forEach((r) => {
         const errs = validateRestriction(r);

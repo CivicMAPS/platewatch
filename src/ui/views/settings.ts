@@ -6,6 +6,7 @@ import { backendSettingsChanged, backendState, onBackendChange, registerDevice, 
 import { clearDiagnostics, countDiagnostics, diagnosticsExport } from '../../lib/diagnostics';
 import { saveFile } from '../../lib/files';
 import { formatLatLng, geo, type GeoState } from '../../lib/geo';
+import { hasPatrol, patrol } from '../../lib/patrol';
 import { warmUpOcr } from '../../lib/ocr';
 import { deviceTimeZone, formatStamp } from '../../lib/time';
 import type { App, View } from '../app';
@@ -28,6 +29,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
   const importRef = createRef<HTMLInputElement>();
   let cameraPerm: PermState = 'unknown';
   let geoPerm: PermState = 'unknown';
+  let androidPermissions: Awaited<ReturnType<typeof patrol.permissionHealth>> | null = null;
   let storage: { usage: number; quota: number; persisted: boolean } | null = null;
   let ocrState: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
   let geoState: GeoState = { status: 'idle' };
@@ -42,7 +44,10 @@ export function settingsView(_p: Record<string, string>, app: App): View {
   let includeDismissed = false;
 
   const refresh = async () => {
-    [cameraPerm, geoPerm] = await Promise.all([permission('camera'), permission('geolocation')]);
+    [cameraPerm, geoPerm, androidPermissions] = await Promise.all([
+      permission('camera'), permission('geolocation'),
+      hasPatrol() ? patrol.permissionHealth().catch(() => null) : Promise.resolve(null),
+    ]);
     diagCount = await countDiagnostics().catch(() => 0);
     dismissedCount = await countDismissed().catch(() => 0);
     if (navigator.storage?.estimate) {
@@ -195,11 +200,11 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     const dev = b.device;
     return html`<section class="card mt-4 grid gap-3" data-testid="backend">
       <h2 class="section-title">Backend</h2>
-      <p class="text-sm text-neutral-700">Development and field testing: syncs scans, timings and hot-list events to the PlateWatch backend, sends soft Code 1 alerts to the CommandMAPS console, and issues infringements with numbers signed on this device. Inside EnforcementMAPS the host connection is used instead.</p>
+      <p class="text-sm text-neutral-700">Set the server URL and an OIDC access token or a development sign-in token. This connection syncs scans, timings and hot-list events to the PlateWatch backend, sends soft Code 1 alerts to the CommandMAPS console, and issues infringements with numbers signed on this device. Inside EnforcementMAPS the host connection is used instead.</p>
       <label class="block"><span class="field-label">Server URL</span>
         <input class="field font-plate" data-testid="backend-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://platewatch.example.org" .value=${s.backendUrl}
           @change=${(e: Event) => void saveBackend({ backendUrl: (e.target as HTMLInputElement).value.trim() })} /></label>
-      <label class="block"><span class="field-label">Device token</span>
+      <label class="block"><span class="field-label">Access token or development device token</span>
         <input class="field font-plate" data-testid="backend-token" type="password" autocomplete="off" spellcheck="false" .value=${s.backendToken}
           @change=${(e: Event) => void saveBackend({ backendToken: (e.target as HTMLInputElement).value.trim() })} /></label>
       ${b.configured
@@ -251,8 +256,8 @@ export function settingsView(_p: Record<string, string>, app: App): View {
           <section class="card">
             <h2 class="section-title">Device & permissions</h2>
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-              <dt class="text-neutral-600">Camera</dt><dd>${permChip(cameraPerm)}</dd>
-              <dt class="text-neutral-600">Location</dt><dd>${permChip(geoPerm)}</dd>
+              <dt class="text-neutral-600">Camera</dt><dd>${permChip(androidPermissions ? androidPermissions.camera ? 'granted' : 'denied' : cameraPerm)}</dd>
+              <dt class="text-neutral-600">Location</dt><dd>${androidPermissions?.location && !androidPermissions.preciseLocation ? statusPill('verify', 'Approximate only') : permChip(androidPermissions ? androidPermissions.location ? 'granted' : 'denied' : geoPerm)}</dd>
               <dt class="text-neutral-600">Device time</dt><dd class="font-plate">${formatStamp(Date.now())}</dd>
               <dt class="text-neutral-600">Time zone</dt><dd>${deviceTimeZone()}</dd>
               <dt class="text-neutral-600">Secure context</dt><dd>${window.isSecureContext ? 'Yes' : html`<span class="inline-flex items-center gap-1 font-semibold text-alert-strong">${icon('alert', 'h-4 w-4')} No — camera and GPS need HTTPS</span>`}</dd>
@@ -266,6 +271,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
                 ${ocrState === 'loading' ? spinner() : icon('text')} ${ocrState === 'ready' ? 'OCR ready' : ocrState === 'error' ? 'OCR failed — retry' : 'Load OCR'}
               </button>
             </div>
+            ${androidPermissions ? html`<button type="button" class="btn-secondary mt-3 w-full" @click=${() => void patrol.openAppSettings()}>Open Android app permissions</button>` : nothing}
             ${geoTesting
               ? html`<p class="mt-2 text-sm text-neutral-700">
                   ${geoState.status === 'fix' ? html`<span class="font-plate">${formatLatLng(geoState.fix)}</span> · ±${geoState.fix.accuracy.toFixed(1)} m` : geoState.status === 'searching' ? 'Searching for GPS fix…' : 'message' in geoState ? geoState.message : geoState.status}
@@ -322,7 +328,10 @@ export function settingsView(_p: Record<string, string>, app: App): View {
             <h2 class="section-title">Officer</h2>
             <label class="block"><span class="field-label">Officer number</span>
               <input class="field font-plate" data-testid="officer-number" inputmode="numeric" maxlength="12" autocomplete="off" .value=${s.officerNumber}
-                @change=${(e: Event) => void app.updateSettings({ officerNumber: (e.target as HTMLInputElement).value.trim() })} /></label>
+                @change=${async (e: Event) => {
+                  await app.updateSettings({ officerNumber: (e.target as HTMLInputElement).value.trim() });
+                  void syncNow();
+                }} /></label>
             <p class="text-xs text-neutral-600">Required to acknowledge hot-list alerts. Development build only: inside EnforcementMAPS the officer number comes from your sign-in.</p>
           </section>
 

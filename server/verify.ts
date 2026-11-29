@@ -165,6 +165,8 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
   if (!validateHandoff(r.handoff)) return reject(c, number, officer, new HttpError(422, 'invalid_handoff', 'Hand-off payload does not validate against the schema.'), r);
   const handoff = r.handoff as unknown as InfringementHandoff;
   if (r.offenceCode !== '701' && r.offenceCode !== '702') return reject(c, number, officer, new HttpError(422, 'invalid', 'Offence code must be 701 or 702.'), r);
+  if (handoff.offence.decisionRule === 'time_first' && r.offenceCode !== handoff.offence.suggestedCode)
+    return reject(c, number, officer, new HttpError(422, 'offence_decision', 'The offence must match the sighting decision.'), r);
   const lockedFrom = timeFromFor(handoff, r.offenceCode);
   if (Date.parse(r.timeFrom) !== Date.parse(lockedFrom)) return reject(c, number, officer, new HttpError(422, 'time_from', `Time from must be the locked ${lockedFrom}.`), r);
   if (!(Date.parse(r.timeTo) >= Date.parse(r.timeFrom))) return reject(c, number, officer, new HttpError(422, 'time_to', 'Time to is before time from.'), r);

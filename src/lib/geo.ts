@@ -20,7 +20,8 @@ const toFix = (p: GeolocationPosition): GeoFix => ({
 });
 
 /** How long a fix stays usable for evidence. */
-const FRESH_MS = 15_000;
+export const FRESH_MS = 15_000;
+const WATCH_HISTORY_MS = 120_000;
 
 /** Assumed motion (m/s) when the receiver reports no speed: brisk walking. */
 const WALKING_MPS = 1.5;
@@ -60,7 +61,7 @@ export class GeoTracker {
     this.watchId = navigator.geolocation.watchPosition(
       (p) => {
         const fix = toFix(p);
-        const cutoff = Date.now() - FRESH_MS;
+        const cutoff = Date.now() - WATCH_HISTORY_MS;
         this.recent = [...this.recent.filter((f) => f.timestamp >= cutoff), fix].slice(-20);
         this.set({ status: 'fix', fix });
       },
@@ -106,16 +107,21 @@ export class GeoTracker {
   }
 
   /**
-   * Fix for a capture taken at `capturedAt`: the best fix produced at or before
-   * the shutter and no older than the freshness window, otherwise null.
+   * Fix for a capture taken at `capturedAt`: the latest watched fix produced at or before
+   * the shutter. Its age is carried into evidence so a stale fix is visible.
    *
    * Never waits for a new fix. A fix obtained after the shutter describes where
    * the officer moved to, not where the vehicle was photographed, so it is not
    * evidence of the capture location. Falls back only to the platform's cached
    * position (`timeout: 0` answers from cache or fails at once).
    */
+  latestAtCapture(capturedAt: number): GeoFix | null {
+    return this.recent.reduce<GeoFix | null>((latest, fix) =>
+      fix.timestamp <= capturedAt && capturedAt - fix.timestamp <= WATCH_HISTORY_MS && (!latest || fix.timestamp >= latest.timestamp) ? fix : latest, null);
+  }
+
   async fixForCapture(capturedAt: number): Promise<GeoFix | null> {
-    const best = this.bestRecent(capturedAt, capturedAt);
+    const best = this.latestAtCapture(capturedAt);
     if (best) return best;
     if (!this.supported || this.state.status === 'denied') return null;
     const cached = await new Promise<GeoFix | null>((resolve) => {

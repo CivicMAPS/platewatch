@@ -39,9 +39,9 @@ export const FLAG_LABEL: Record<PlateFlagKind, string> = {
 /** Where a permit applies here, for the permit pop-up. */
 export const PERMIT_SCOPE_TEXT: Record<PermitScope, string> = {
   applies: 'Applies here',
-  payment_only: 'No payment required here (foreshore) — time limits apply',
-  other_area: 'For another area, street or council',
-  unknown: 'No area or street held — check where it applies',
+  payment_only: 'Payment exempt · time limit applies',
+  other_area: 'Other area',
+  unknown: 'Area unconfirmed',
 };
 
 /** Why "Disability permit displayed" cannot clear this overstay, or null when it can. */

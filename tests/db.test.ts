@@ -285,3 +285,50 @@ describe('backend outbox (DB v7)', () => {
     expect((await getOutbox()).length).toBe(2);
   });
 });
+
+describe('timing location and correction history', () => {
+  it('keeps every scan, closes the earlier parking area and keeps stable retry identities', async () => {
+    const { timingLocation, evaluate } = await import('../src/lib/engine');
+    const start = at(2026, 11, 23, 9);
+    const a = timed({ id: 'area-a', roadSegmentId: 'synthetic-segment', payment: { parkingArea: 'A', easyPark: [], payStay: [] } });
+    const same = { ...a, id: 'same-location-list' };
+    const b = { ...a, id: 'area-b', payment: { ...a.payment!, parkingArea: 'B' } };
+    const other = { ...a, id: 'other-segment', roadSegmentId: 'synthetic-other' };
+    const instance = { restriction: r2P(), start, end: start + 3 * 3600_000 };
+    const first = scan('a1', a.id, start, 'timing-a');
+    first.meta.timingLocation = timingLocation(a);
+    const oa = newObservation({ id: 'timing-a', list: a, plate: first.plate, scanId: first.id, at: start, instance });
+    await saveScan(first, oa);
+    const check = (list: typeof a) => evaluate({ list, plate: first.plate, at: start + 60_000, observations: [oa], hotLists: [], allowLists: [] }).decision.kind;
+    expect(check(same)).toBe('timed_resighting');
+    expect(check(b)).toBe('timed_new');
+    expect(check(other)).toBe('timed_new');
+    const second = scan('b1', b.id, start + 60_000, 'timing-b');
+    second.meta.timingLocation = timingLocation(b);
+    const ob = newObservation({ id: 'timing-b', list: b, plate: second.plate, scanId: second.id, at: second.createdAt, instance });
+    await saveScan(second, ob);
+    await saveScan(second, ob);
+    expect(await getObservations(a.id)).toMatchObject([{ id: 'timing-a', status: 'reset', closedAt: second.createdAt }]);
+    expect(await getObservations(b.id)).toMatchObject([{ id: 'timing-b', status: 'active', scanCount: 1 }]);
+    expect(await getScan('a1')).toMatchObject({ plate: first.plate, observationId: 'timing-a' });
+    expect((await getOutbox()).map(({ key }) => key).sort()).toEqual(['observation:timing-a', 'observation:timing-b', 'scan:a1', 'scan:b1']);
+  });
+
+  it('keeps the raw read, image, scan ID and each amendment, and queues the amended record', async () => {
+    const { correctRecord } = await import('../src/lib/corrections');
+    const list = timed();
+    const start = at(2026, 11, 23, 9);
+    await putList(list);
+    const initial = { ...scan('amend-1', list.id, start), ocrText: 'A8C 123', ocrPlate: 'A8C123' };
+    await saveScan(initial);
+    await correctRecord(initial.id, 'ZXQ100', initial.plate);
+    await correctRecord(initial.id, 'ZXQ101', 'ZXQ100');
+    const amended = await getScan(initial.id);
+    expect(amended).toMatchObject({
+      id: initial.id, ocrText: initial.ocrText, ocrPlate: initial.ocrPlate, sha256: initial.sha256,
+      plate: 'ZXQ101', plateCorrections: [{ from: initial.plate, to: 'ZXQ100' }, { from: 'ZXQ100', to: 'ZXQ101' }],
+    });
+    expect(await amended?.image.text()).toBe(await initial.image.text());
+    expect((await getOutbox()).filter(({ kind }) => kind === 'scan')).toMatchObject([{ id: initial.id }]);
+  });
+});

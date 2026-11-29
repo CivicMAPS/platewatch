@@ -32,9 +32,7 @@ does the same on every scan of a timed list:
   holder and list.
 - **Status is only `valid` or `expired`.** Valid from 00:00 on *valid from* until midnight at the
   end of *valid to*; a permit not yet started shows as expired ("not yet valid"). A **valid**
-  permit has a **solid green border**; an **expired** one a **red blinking border** (steady when
-  the device asks for reduced motion — an owner-approved exception to the Code 1-only red rule,
-  `docs/DESIGN-SYSTEM.md`).
+  permit has a **solid green border**; an **expired** one a **steady amber border**.
 - Where it applies here, from the permit types in the permit number:
 
   | Type | Applies | Here |

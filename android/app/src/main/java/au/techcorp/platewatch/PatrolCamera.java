@@ -56,7 +56,7 @@ import java.util.*;
  *  - Multi: every frame is read; a plate seen in consecutive frames is captured automatically.
  *    Only text the officer can see counts (preview and analysis share one ViewPort); in walking
  *    patrol it must also sit in the plate guide. Readings are cleaned up and filtered by
- *    PlateRules, and a near-duplicate of a recent capture (1UR6YF / 1UP6YF) is not captured
+ *    PlateRules, and a near-duplicate of a recent capture (1QR6QX / 1QP6QX) is not captured
  *    again: it is reported to the web layer as an alternative reading ("variant" event).
  *  - Single: frames are only read when the officer presses the shutter (saves battery).
  * The shutter works in both modes. Every capture flashes the screen and vibrates.
@@ -102,6 +102,29 @@ public class PatrolCamera extends Plugin {
 
     /* ───────────── Lifecycle ───────────── */
 
+    @PluginMethod public void permissionHealth(PluginCall call) {
+        JSObject result = new JSObject();
+        boolean precise = isPermissionGranted(android.Manifest.permission.ACCESS_FINE_LOCATION);
+        result.put("camera", isPermissionGranted(android.Manifest.permission.CAMERA));
+        result.put("location", precise || isPermissionGranted(android.Manifest.permission.ACCESS_COARSE_LOCATION));
+        result.put("preciseLocation", precise);
+        call.resolve(result);
+    }
+
+    private boolean isPermissionGranted(String permission) {
+        return ContextCompat.checkSelfPermission(getContext(), permission)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    @PluginMethod public void openAppSettings(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            android.content.Intent intent = new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(android.net.Uri.fromParts("package", getContext().getPackageName(), null));
+            getActivity().startActivity(intent);
+            call.resolve();
+        });
+    }
+
     @PluginMethod public void start(PluginCall call) {
         // CameraX needs the runtime permission; the WebView camera normally obtains it first,
         // but fail clearly rather than with an opaque bind error if it was revoked.
@@ -129,7 +152,7 @@ public class PatrolCamera extends Plugin {
             try {
                 reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
                 tone = new ToneGenerator(AudioManager.STREAM_NOTIFICATION,70);
-                buildScreen();
+                buildScreen(Boolean.TRUE.equals(call.getBoolean("sos", false)));
                 getActivity().addContentView(panel,new ViewGroup.LayoutParams(-1,-1));
                 ViewCompat.requestApplyInsets(panel);
                 // Android Back (button or gesture) leaves patrol, same as the Exit button.
@@ -204,7 +227,7 @@ public class PatrolCamera extends Plugin {
         return b;
     }
 
-    private void buildScreen() {
+    private void buildScreen(boolean showSos) {
         Context ctx = getContext();
         panel = new FrameLayout(ctx);
         panel.setBackgroundColor(Color.BLACK);
@@ -240,6 +263,15 @@ public class PatrolCamera extends Plugin {
         status.setTextSize(15);
         status.setPadding((int)dp(12),0,0,0);
         topBar.addView(status,new LinearLayout.LayoutParams(0,-2,1f));
+        if (showSos) {
+            Button sos = button("SOS", "Raise Code 1");
+            sos.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFDC2626));
+            sos.setOnClickListener(v -> {
+                notifyListeners("sos", new JSObject());
+                finish();
+            });
+            topBar.addView(sos, new LinearLayout.LayoutParams(-2, -2));
+        }
         panel.addView(topBar,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));
 
         // Bottom controls: optional zoom slider, then zoom | shutter | capture mode.

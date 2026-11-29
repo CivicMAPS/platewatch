@@ -2,6 +2,8 @@ import { paymentLines, restrictionPaymentLabel } from '../../lib/payment';
 import { zoneLabel } from '../../lib/listIndex';
 import { formatBays } from '../../lib/importer';
 import { html, nothing, type TemplateResult } from 'lit-html';
+import { createRef, ref } from 'lit-html/directives/ref.js';
+import { PERMIT_TYPE_LABEL, permitValidity } from '../../lib/permit';
 import {
   deleteList,
   expireObservations,
@@ -16,6 +18,7 @@ import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatUntil
 import {
   RISK_LEVEL_LABELS,
   RISK_TAG_LABELS,
+  type AllowEntry,
   type AllowList,
   type Observation,
   type PlateList,
@@ -82,6 +85,8 @@ export function listDetailView(params: Record<string, string>, app: App): View {
   let firstScans = new Map<string, ScanRecord>();
   let recent: ScanRecord[] = [];
   let tick: number | undefined;
+  let selectedPermit: AllowEntry | null = null;
+  const permitDialog = createRef<HTMLDialogElement>();
   const urls = new UrlBag();
 
   const load = async () => {
@@ -212,6 +217,55 @@ export function listDetailView(params: Record<string, string>, app: App): View {
       : html`<p class="text-sm text-neutral-600">No scan records yet.</p>`}
   </section>`;
 
+  const openPermit = (entry: AllowEntry) => {
+    selectedPermit = entry;
+    app.update();
+    permitDialog.value?.showModal();
+  };
+
+  const permitDetails = (entry: AllowEntry, listName: string, now: number): TemplateResult => {
+    const address = entry.address ? [entry.address.streetNumber, entry.address.street].filter(Boolean).join(' ') : '';
+    const { status, notYetValid } = permitValidity(entry, now);
+    const hasDates = !!(entry.validFrom || entry.validTo);
+    const fields = [
+      ['Permit type', entry.permitTypes?.map((type) => PERMIT_TYPE_LABEL[type]).join(' + ')],
+      ['Label', entry.label],
+      ['Permit number', entry.permitNo],
+      ['Permit area', entry.rpa],
+      ['Registered address', address],
+      ['Applicable streets', entry.streets?.join(', ')],
+      ['Valid from', entry.validFrom ? formatIsoDate(entry.validFrom) : ''],
+      ['Valid to', entry.validTo ? formatIsoDate(entry.validTo) : ''],
+      ['Issuing council', entry.council?.code.toUpperCase()],
+      ['Council reference', entry.council?.linkingId],
+      ['Vehicle', describeVehicle({ ...entry, registrationState: undefined })],
+      ['Registration state', entry.registrationState],
+      ['List', listName],
+    ];
+    return html`<dialog ${ref(permitDialog)} aria-labelledby="permit-details-title" data-testid="permit-details"
+      class="fixed inset-x-0 top-auto bottom-0 m-0 max-h-[85dvh] w-full max-w-none overflow-auto rounded-t-xl border border-neutral-200 bg-surface text-neutral-900 shadow-xl backdrop:bg-black/40 sm:inset-0 sm:m-auto sm:w-[calc(100%_-_2rem)] sm:max-w-md sm:rounded-xl"
+      @close=${() => { selectedPermit = null; app.update(); }}>
+      <header class="sticky top-0 flex items-center justify-between gap-2 border-b border-neutral-200 bg-surface px-4 py-2">
+        <h2 id="permit-details-title" class="min-w-0 text-lg font-bold">Permit details</h2>
+        <button type="button" class="btn-ghost shrink-0 px-2" aria-label="Close permit details" autofocus
+          @click=${() => permitDialog.value?.close()}>${icon('x')}</button>
+      </header>
+      <div class="px-4 pt-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-sm font-semibold">Registration</span>
+          ${plateBadge(entry.plate, 'md')}
+          ${hasDates ? statusPill(status === 'valid' ? 'permit_valid' : 'not_valid', notYetValid ? 'Not yet valid' : status === 'valid' ? 'Valid' : 'Expired') : nothing}
+        </div>
+        <dl class="mt-3 grid grid-cols-[minmax(0,35%)_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
+          ${fields.filter(([, value]) => value).map(([label, value]) => html`
+            <dt class="wrap-anywhere font-medium text-neutral-600">${label}</dt>
+            <dd class="wrap-anywhere ${label === 'Permit number' ? 'font-plate' : ''}">${value}</dd>
+          `)}
+        </dl>
+      </div>
+    </dialog>`;
+  };
+
   const entriesSection = (l: PlateList): TemplateResult => {
     if (l.type === 'permit_zone')
       return html`<section class="card mt-4">
@@ -243,12 +297,17 @@ export function listDetailView(params: Record<string, string>, app: App): View {
         ${l.entries.length
           ? html`<ul class="divide-y divide-neutral-200">
               ${l.entries.map(
-                (e) => html`<li class="flex items-center gap-3 py-2">
-                  ${plateBadge(e.plate, 'sm')}
-                  <div class="min-w-0 flex-1 text-sm">
-                    <p class="truncate">${e.label || '—'}${e.permitNo ? html` <span class="font-plate text-neutral-600">#${e.permitNo}</span>` : nothing}</p>
-                    ${e.validFrom || e.validTo ? html`<p class="text-xs text-neutral-600">Valid ${e.validFrom ? formatIsoDate(e.validFrom) : 'any time'} to ${e.validTo ? formatIsoDate(e.validTo) : 'no end date'}</p>` : nothing}
-                  </div>
+                (e) => html`<li>
+                  <button type="button" class="flex min-h-12 w-full items-center gap-2.5 rounded-md py-2 text-left hover:bg-surface-sunken focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+                    aria-haspopup="dialog" aria-label=${`View permit details for ${e.plate}${e.permitNo ? `, ${e.permitNo}` : ''}`}
+                    data-testid="permit-preview" @click=${() => openPermit(e)}>
+                    ${plateBadge(e.plate, 'sm')}
+                    <span class="min-w-0 flex-1 text-sm">
+                      <span class="block truncate">${e.label || '—'}${e.permitNo ? html` <span class="font-plate text-neutral-600">#${e.permitNo}</span>` : nothing}</span>
+                      ${e.validFrom || e.validTo ? html`<span class="block text-xs text-neutral-600">Valid ${e.validFrom ? formatIsoDate(e.validFrom) : 'any time'} to ${e.validTo ? formatIsoDate(e.validTo) : 'no end date'}</span>` : nothing}
+                    </span>
+                    ${icon('chevron', 'h-4 w-4 text-neutral-600')}
+                  </button>
                 </li>`,
               )}
             </ul>`
@@ -266,6 +325,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
     },
     unmount() {
       clearInterval(tick);
+      permitDialog.value?.close();
       urls.revokeAll();
     },
     render() {
@@ -291,7 +351,8 @@ export function listDetailView(params: Record<string, string>, app: App): View {
           ${l.type === 'timed' ? timedSection(l, now) : entriesSection(l)}
           ${l.type !== 'allow' ? recentSection() : nothing}
           ${perm.delete ? html`<button type="button" class="btn-secondary mt-8 w-full" data-testid="delete-list" @click=${remove}>${icon('trash')} Delete list</button>` : nothing}
-        `)}`;
+        `)}
+        ${selectedPermit ? permitDetails(selectedPermit, l.name, now) : nothing}`;
     },
   };
 }

@@ -1,27 +1,27 @@
 # Shared plate-reading vectors, run by tests/plateRules.test.ts (TypeScript) and
 # android/app/src/test/.../PlateRulesTest.java (native patrol), so both readers agree.
 # Columns (tab-separated): raw reading, canonical plate, auto-capture (yes/no).
-# Most rows are real readings from the 21 Nov 2026 S26 Ultra field test (Coventry St / York St).
+# Synthetic readings model OCR errors from field testing.
 #
 # VIC 1AB2CD read with the VIC triangle as X, the digit 1 as I, and 6 as G
-1URX6YF	1UR6YF	yes
-IUR6YF	1UR6YF	yes
-IUP6YF	1UP6YF	yes
-1UP6YF	1UP6YF	yes
-IUDGYF	1UD6YF	yes
-1UR6YF	1UR6YF	yes
-# Plate frame read as a leading E (officer corrected EDTS512 to DTS512)
-EDTS512	DTS512	yes
-# Leading E but no known format remains after dropping it: left for the officer (corrected to DA8899)
-EDA8899	EDA8899	yes
-DA8899	DA8899	yes
+1QRX6QX	1QR6QX	yes
+IQR6QX	1QR6QX	yes
+IQP6QX	1QP6QX	yes
+1QP6QX	1QP6QX	yes
+IQDGQX	1QD6QX	yes
+1QR6QX	1QR6QX	yes
+# Plate frame read as a leading E (synthetic correction EQXS987 to QXS987)
+EQXS987	QXS987	yes
+# Leading E but no known format remains after dropping it: left for the officer (example QF8877)
+EQF8877	EQF8877	yes
+QF8877	QF8877	yes
 # Correct readings stay as read; letter positions are never changed (O and 0 stay distinct)
-2FE70T	2FE70T	yes
-2FF2NR	2FF2NR	yes
-ZAF402	ZAF402	yes
-1XA5PL	1XA5PL	yes
-DTS512	DTS512	yes
-1DSAVXI	1DSAVXI	yes
+3QF90T	3QF90T	yes
+7QF2QX	7QF2QX	yes
+ZQF907	ZQF907	yes
+5QA5QZ	5QA5QZ	yes
+QXS987	QXS987	yes
+8QSFVQX	8QSFVQX	yes
 ABC123	ABC123	yes
 # Parking-sign words and other text: never captured automatically
 OBEL	OBEL	no

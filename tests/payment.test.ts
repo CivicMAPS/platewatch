@@ -150,3 +150,38 @@ describe('overnight payment across a daylight-saving change (Melbourne)', () => 
     expect(new Date(shiftDays(new Date(2026, 3, 5, 9, 0).getTime(), -1)).getHours()).toBe(9);
   });
 });
+
+describe('automatic payment evidence', () => {
+  it('validates each provider number and requires a meter for its PayStay zone', async () => {
+    const { paymentConfigurationError } = await import('../src/lib/payment');
+    expect(paymentConfigurationError({ easyPark: [' '], payStay: [] })).toBe('EasyPark AreaNumber is required.');
+    expect(paymentConfigurationError({ easyPark: [], payStay: [{ zone: '' }] })).toBe('PayStay ParkingZone is required.');
+    expect(paymentConfigurationError({ easyPark: [], payStay: [{ zone: 'z1' }] })).toBe('Meter ID is required when a PayStay ParkingZone is set.');
+    expect(paymentConfigurationError({ easyPark: [], payStay: [{ zone: 'z1', meter: 'm1' }] })).toBeUndefined();
+  });
+
+  it('keeps the history, selects the last session for this location and exposes provider failure as offline', async () => {
+    const { lookupCapturedPayment, paymentDisagrees } = await import('../src/lib/payment');
+    const capturedAt = 100_000_000;
+    const meta = {
+      capturedAt, capturedAtLocal: '', timeZone: 'UTC', location: null, locationAgeMs: null, userAgent: 'test',
+      timingLocation: { segmentId: 'seg-a', side: 'north' as const, parkingAreaId: 'area-a' },
+      payment: { easyPark: ['a1'], payStay: [], parkingArea: 'area-a' },
+    };
+    const expired = { source: 'easypark' as const, sourceRef: 'a1', paidFrom: capturedAt - 900_000, paidTo: capturedAt - 360_000, segmentId: 'seg-a', side: 'north' as const, parkingAreaId: 'area-a' };
+    const otherArea = { ...expired, paidTo: capturedAt + 360_000, parkingAreaId: 'area-b' };
+    const otherSide = { ...expired, paidTo: capturedAt + 360_000, side: 'south' as const };
+    const otherSegment = { ...expired, paidTo: capturedAt + 360_000, segmentId: 'seg-b' };
+    const response = await lookupCapturedPayment(meta, 'ZXQ101', async (plate, at) => {
+      expect([plate, at]).toEqual(['ZXQ101', capturedAt]);
+      return [otherArea, otherSide, otherSegment, expired];
+    });
+    expect(response?.lookup).toMatchObject({ status: 'available', applicable: expired, sessions: [otherArea, otherSide, otherSegment, expired] });
+    expect(response?.check).toMatchObject({ status: 'paid', paidTo: expired.paidTo });
+    expect(paymentDisagrees(response!.check!, { ...response!.check!, status: 'not_found' })).toBe(true);
+    expect((await lookupCapturedPayment(meta, 'ZXQ101', async () => [otherArea]))?.check?.status).toBe('not_found');
+    const offline = await lookupCapturedPayment(meta, 'ZXQ101', async () => { throw new Error('unavailable'); });
+    expect(offline?.lookup.status).toBe('offline');
+    expect(offline?.check).toBeUndefined();
+  });
+});

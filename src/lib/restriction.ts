@@ -116,14 +116,21 @@ function instanceFor(r: TimedRestriction, at: number): RestrictionInstance | nul
  * The restriction in force on a segment at `at`. When several overlap, the
  * most restrictive (shortest allowance) wins.
  */
-export function restrictionInForce(list: Pick<TimedList, 'restrictions'>, at: number): RestrictionInstance | null {
+export function restrictionInForce(list: Pick<TimedList, 'restrictions' | 'untimedControls'>, at: number): RestrictionInstance | null {
   let best: RestrictionInstance | null = null;
   for (const r of list.restrictions) {
     const inst = instanceFor(r, at);
     if (!inst) continue;
     if (!best || inst.restriction.limitMinutes < best.restriction.limitMinutes) best = inst;
   }
-  return best;
+  if (best) return best;
+  for (const [index, control] of (list.untimedControls ?? []).entries()) {
+    if (control.control !== 'metered' && control.control !== 'ticket') continue;
+    const restriction = { ...control, id: `paid-only-${index}`, code: control.label, paymentOnly: true, limitMinutes: 1440, graceMinutes: 0 };
+    const instance = instanceFor(restriction, at);
+    if (instance) return instance;
+  }
+  return null;
 }
 
 /** Next time (within 8 days) any restriction on the segment comes into force. */

@@ -227,6 +227,7 @@
       ],
       "additionalProperties": false,
       "properties": {
+        "decisionRule": { "const": "time_first" },
         "suggestedCode": {
           "enum": [
             "701",

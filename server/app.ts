@@ -9,15 +9,23 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import { keyIdOf } from '../src/lib/inNumber';
 import { normalisePlate, plateKey } from '../src/lib/plate';
 import { tx, txChanges, type Db } from './db';
-import { bearer, CONSOLE_ROLES, HttpError, MANAGER_ROLES, need, num, readBody, Router, secretMatches, send, STAFF_ROLES, str, type Ctx, type StaffRole } from './http';
+import { CONSOLE_ROLES, HttpError, MANAGER_ROLES, need, num, readBody, Router, send, STAFF_ROLES, str, type Ctx, type StaffRole } from './http';
 import { councilDay, recordResponse, registerSafety, upsertHit, type SafetyConfig } from './safety';
 import { acceptBundle, recordInfringementEvent, VOID_REASONS, type BundleIn } from './verify';
 import { officerDigits } from '../src/lib/inNumber';
 
+import { developmentAuth, type Auth } from './auth';
+import type { PaymentProvider } from './paymentProvider';
+import type { PhotoStorage } from './photoStorage';
+import type { PatrolAreaAssignment, StreetSide } from '../src/lib/types';
+
 export interface Config {
   council: string;
-  deviceToken: string;
-  consoleToken: string;
+  deviceToken?: string;
+  consoleToken?: string;
+  auth?: Auth;
+  photos?: PhotoStorage;
+  payments?: PaymentProvider;
   /** Allowed CORS origins, or ['*']. */
   corsOrigins: string[];
   /** Built PlateWatch app (dist/) to serve at /, if present. */
@@ -40,20 +48,26 @@ export function createApp(db: Db, cfg: Config) {
   const now = () => (cfg.now ? cfg.now() : Date.now());
   const r = new Router();
 
-  const deviceAuth = (c: Ctx) => {
-    if (!secretMatches(bearer(c.req), cfg.deviceToken)) throw new HttpError(401, 'unauthorised', 'Device token missing or wrong.');
+  const auth = cfg.auth ?? developmentAuth(cfg.deviceToken ?? '', cfg.consoleToken ?? '');
+  const deviceAuth = async (c: Ctx) => {
+    const identity = await auth.authenticate(c, 'device');
     const keyId = str(c.req.headers['x-device-key'], 64) || null;
     c.device = { keyId };
+    return identity;
   };
-  const needDevice = (c: Ctx): string => {
-    deviceAuth(c);
-    if (!c.device?.keyId) throw new HttpError(400, 'device_key', 'X-Device-Key header required.');
-    return c.device.keyId;
+  const needDevice = async (c: Ctx): Promise<string> => {
+    const identity = await deviceAuth(c);
+    const keyId = c.device?.keyId;
+    if (!keyId) throw new HttpError(400, 'device_key', 'X-Device-Key header required.');
+    if (identity) {
+      const row = (await db.query('select 1 from devices where key_id = $1 and auth_subject = $2 and officer_number = $3', [keyId, identity.subject, identity.officerNumber])).rowCount;
+      if (!row) throw new HttpError(403, 'device_key', 'This device key is not registered to your account.');
+    }
+    return keyId;
   };
-  /** Console staff identity from the roster (X-Staff-Id); the console token proves the client. */
   const staffAuth = async (c: Ctx, roles: readonly StaffRole[] = CONSOLE_ROLES): Promise<NonNullable<Ctx['staff']>> => {
-    if (!secretMatches(bearer(c.req), cfg.consoleToken)) throw new HttpError(401, 'unauthorised', 'Console token missing or wrong.');
-    const id = str(c.req.headers['x-staff-id'], 64).trim();
+    const identity = await auth.authenticate(c, 'console');
+    const id = identity?.subject ?? str(c.req.headers['x-staff-id'], 64).trim();
     if (!id) throw new HttpError(400, 'staff', 'X-Staff-Id required: choose who you are from the roster.');
     const row = (await db.query<{ id: string; name: string; role: StaffRole; team: string | null; branch: string }>('select id, name, role, team, branch from staff where id = $1 and active', [id])).rows[0];
     if (!row) throw new HttpError(401, 'staff', 'Not an active staff member in the roster.');
@@ -62,13 +76,9 @@ export function createApp(db: Db, cfg: Config) {
     c.staff = row;
     return row;
   };
-  const consoleToken = (c: Ctx) => {
-    if (!secretMatches(bearer(c.req), cfg.consoleToken)) throw new HttpError(401, 'unauthorised', 'Console token missing or wrong.');
-  };
-  /** The officer using a handset: X-Officer-Number (Settings), else the number the key registered with. */
   const deviceOfficer = async (c: Ctx): Promise<string> => {
     const header = str(c.req.headers['x-officer-number'], 12).trim();
-    if (header) return header;
+    if (auth.mode === 'development' && header) return header;
     const row = (await db.query<{ officer_number: string }>('select officer_number from devices where key_id = $1', [c.device?.keyId])).rows[0];
     // Never refuse a Code 1 for want of an officer number: it is raised as "unknown" (device key kept).
     return row?.officer_number?.trim() || 'unknown';
@@ -79,6 +89,8 @@ export function createApp(db: Db, cfg: Config) {
 
   /* ─────────────────────────── Public ─────────────────────────── */
 
+  r.on('GET', '/api/auth/mode', async () => ({ mode: auth.mode }));
+
   r.on('GET', '/api/health', async () => {
     await db.query('select 1');
     return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString() };
@@ -87,7 +99,7 @@ export function createApp(db: Db, cfg: Config) {
   /* ─────────────────────────── Device API ─────────────────────────── */
 
   r.on('POST', '/api/devices/register', async (c) => {
-    deviceAuth(c);
+    const identity = await deviceAuth(c);
     const b = await c.body<{ publicJwk?: JsonWebKey; label?: string; officerNumber?: string }>();
     const jwk = b.publicJwk;
     if (!jwk || jwk.kty !== 'EC' || jwk.crv !== 'P-256' || typeof jwk.x !== 'string' || typeof jwk.y !== 'string') throw new HttpError(422, 'invalid', 'publicJwk must be an EC P-256 public key.');
@@ -95,12 +107,14 @@ export function createApp(db: Db, cfg: Config) {
     const pub = { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y };
     const row = (
       await db.query<{ status: string }>(
-        `insert into devices (key_id, public_jwk, label, officer_number, last_seen_at) values ($1,$2,$3,$4, now())
+        `insert into devices (key_id, public_jwk, label, officer_number, auth_subject, last_seen_at) values ($1,$2,$3,$4,$5, now())
          on conflict (key_id) do update set label = excluded.label, officer_number = excluded.officer_number, last_seen_at = now()
+         where devices.auth_subject is not distinct from excluded.auth_subject
          returning status`,
-        [keyId, JSON.stringify(pub), str(b.label, 120), str(b.officerNumber, 12)],
+        [keyId, JSON.stringify(pub), str(b.label, 120), identity?.officerNumber ?? str(b.officerNumber, 12), identity?.subject ?? null],
       )
-    ).rows[0]!;
+    ).rows[0];
+    if (!row) throw new HttpError(403, 'device_key', 'This key is registered to another identity.');
     return { keyId, status: row.status, council: cfg.council, hotAckSeconds: cfg.safety.hotAckSeconds };
   });
 
@@ -117,15 +131,20 @@ export function createApp(db: Db, cfg: Config) {
   };
 
   r.on('GET', '/api/devices/me', async (c) => {
-    const keyId = needDevice(c);
+    const keyId = await needDevice(c);
     const row = (await db.query<{ status: string }>('select status from devices where key_id = $1', [keyId])).rows[0];
     if (!row) throw new HttpError(404, 'unknown_device', 'Register this device first.');
     await touchDevice(keyId);
-    return { keyId, status: row.status, council: cfg.council, hotAckSeconds: cfg.safety.hotAckSeconds, pools: await poolsFor(await deviceOfficer(c)) };
+    const officer = await deviceOfficer(c);
+    const staff = (await db.query<{ patrol_area: PatrolAreaAssignment | null }>(
+      'select patrol_area from staff where officer_number = $1 and active', [officer],
+    )).rows[0];
+    return { keyId, status: row.status, council: cfg.council, hotAckSeconds: cfg.safety.hotAckSeconds, pools: await poolsFor(officer), patrolArea: staff?.patrol_area ?? null };
   });
 
   r.on('POST', '/api/sync', async (c) => {
-    const keyId = needDevice(c);
+    const keyId = await needDevice(c);
+    const officer = auth.mode === 'oidc' ? await deviceOfficer(c) : undefined;
     const b = await c.body<{ scans?: unknown[]; observations?: unknown[]; hotEvents?: unknown[] }>();
     const accepted = { scans: [] as string[], observations: [] as string[], hotEvents: [] as string[] };
     const rejected: { kind: string; id: string; error: string }[] = [];
@@ -140,19 +159,24 @@ export function createApp(db: Db, cfg: Config) {
         }
         const { thumbJpegBase64, ...data } = s;
         const loc = s.meta?.location ?? null;
-        await q.query(
-          `insert into scans (id, device_key_id, officer_number, list_id, plate, plate_key, outcome, captured_at, lat, lng, accuracy_m, sha256, observation_id, thumb_jpeg, data)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+        const thumb = thumbJpegBase64 ? Buffer.from(String(thumbJpegBase64), 'base64') : null;
+        const thumbKey = cfg.photos && thumb ? `thumb-${createHash('sha256').update(thumb).digest('hex')}` : null;
+        if (thumbKey && thumb) await cfg.photos!.put(thumbKey, thumb, 'image/jpeg');
+        const saved = await q.query(
+          `insert into scans (id, device_key_id, officer_number, list_id, plate, plate_key, outcome, captured_at, lat, lng, accuracy_m, sha256, observation_id, thumb_jpeg, data, thumb_key)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
            on conflict (id) do update set plate = excluded.plate, plate_key = excluded.plate_key, outcome = excluded.outcome, observation_id = excluded.observation_id,
-             thumb_jpeg = coalesce(excluded.thumb_jpeg, scans.thumb_jpeg), data = excluded.data, updated_at = now()
-           where scans.sha256 = excluded.sha256`,
+             thumb_jpeg = case when excluded.thumb_key is not null then null else coalesce(excluded.thumb_jpeg, scans.thumb_jpeg) end,
+             thumb_key = coalesce(excluded.thumb_key, scans.thumb_key), data = excluded.data, updated_at = now()
+           where scans.sha256 = excluded.sha256 and scans.device_key_id = excluded.device_key_id`,
           [
-            id, keyId, str(s.officerNumber, 12) || null, str(s.listId, 64), normalisePlate(str(s.plate, 16)), plateKey(str(s.plate, 16)), str(s.outcome, 40), new Date(capturedAt),
+            id, keyId, (officer ?? str(s.officerNumber, 12)) || null, str(s.listId, 64), normalisePlate(str(s.plate, 16)), plateKey(str(s.plate, 16)), str(s.outcome, 40), new Date(capturedAt),
             num(loc?.latitude), num(loc?.longitude), num(loc?.accuracy), str(s.sha256, 64), str(s.observationId, 64) || null,
-            thumbJpegBase64 ? Buffer.from(String(thumbJpegBase64), 'base64') : null, JSON.stringify(data),
+            thumbKey ? null : thumb, JSON.stringify(data), thumbKey,
           ],
         );
-        accepted.scans.push(id);
+        if (saved.rowCount) accepted.scans.push(id);
+        else rejected.push({ kind: 'scan', id, error: 'Scan ID already belongs to different evidence or another device' });
       }
       for (const raw of (b.observations ?? []).slice(0, 200)) {
         const o = raw as Record<string, unknown>;
@@ -162,12 +186,14 @@ export function createApp(db: Db, cfg: Config) {
           rejected.push({ kind: 'observation', id: id || '?', error: 'id and startedAt are required' });
           continue;
         }
-        await q.query(
+        const saved = await q.query(
           `insert into observations (id, device_key_id, list_id, plate, status, started_at, data) values ($1,$2,$3,$4,$5,$6,$7)
-           on conflict (id) do update set status = excluded.status, plate = excluded.plate, data = excluded.data, updated_at = now()`,
+           on conflict (id) do update set status = excluded.status, plate = excluded.plate, started_at = excluded.started_at, data = excluded.data, updated_at = now()
+           where observations.device_key_id = excluded.device_key_id`,
           [id, keyId, str(o.listId, 64), str(o.plate, 16), str(o.status, 20), new Date(started), JSON.stringify(o)],
         );
-        accepted.observations.push(id);
+        if (saved.rowCount) accepted.observations.push(id);
+        else rejected.push({ kind: 'observation', id, error: 'Observation ID already belongs to another device' });
       }
       for (const raw of (b.hotEvents ?? []).slice(0, 200)) {
         const e = raw as Record<string, unknown>;
@@ -198,7 +224,7 @@ export function createApp(db: Db, cfg: Config) {
   }
 
   r.on('POST', '/api/infringements/statements', async (c) => {
-    const keyId = needDevice(c);
+    const keyId = await needDevice(c);
     const b = await c.body<BundleIn>();
     if (b.keyId !== keyId) throw new HttpError(422, 'key_mismatch', 'Bundle key does not match X-Device-Key.');
     if (!str(b.scanId, 64)) throw new HttpError(422, 'invalid', 'scanId is required.');
@@ -209,7 +235,7 @@ export function createApp(db: Db, cfg: Config) {
 
   /** Void without a reissue: waits for supervisor approval (owner, 23/11/2026). */
   r.on('POST', '/api/infringements/:number/void-request', async (c) => {
-    const keyId = needDevice(c);
+    const keyId = await needDevice(c);
     const b = await c.body<{ reason?: string; note?: string; requestedAt?: number; officerNumber?: string }>();
     const reason = str(b.reason, 40);
     if (!(VOID_REASONS as readonly string[]).includes(reason)) throw new HttpError(422, 'invalid', `reason must be one of ${VOID_REASONS.join(', ')}.`);
@@ -227,20 +253,30 @@ export function createApp(db: Db, cfg: Config) {
   });
 
   r.on('PUT', '/api/evidence/:scanId', async (c) => {
-    needDevice(c);
+    const keyId = await needDevice(c);
     const want = str(c.req.headers['x-content-sha256'], 64);
     const bytes = await c.raw(15 * MB);
     const got = createHash('sha256').update(bytes).digest('hex');
     if (got !== want) throw new HttpError(422, 'sha256', 'Evidence bytes do not match X-Content-SHA256.');
-    const scan = (await db.query<{ sha256: string }>('select sha256 from scans where id = $1', [c.params.scanId])).rows[0];
+    const scan = (await db.query<{ sha256: string; device_key_id: string }>('select sha256, device_key_id from scans where id = $1', [c.params.scanId])).rows[0];
     if (scan && scan.sha256 !== got) throw new HttpError(422, 'sha256', 'Evidence does not match the SHA-256 recorded at capture.');
-    await db.query('insert into evidence (scan_id, sha256, mime, bytes) values ($1,$2,$3,$4) on conflict (scan_id) do nothing', [c.params.scanId, got, str(c.req.headers['content-type'], 60) || 'image/jpeg', bytes]);
-    return { scanId: c.params.scanId, sha256: got, verifiedAgainstCapture: !!scan };
+    if (!scan) throw new HttpError(404, 'not_found', 'Sync the scan before uploading evidence.');
+    if (scan.device_key_id !== keyId) throw new HttpError(403, 'forbidden', 'Only the capturing device can upload evidence.');
+    const mime = 'image/jpeg';
+    const storageKey = cfg.photos ? `evidence-${got}` : null;
+    if (storageKey) await cfg.photos!.put(storageKey, bytes, mime);
+    await db.query(
+      `insert into evidence (scan_id, sha256, mime, bytes, storage_key) values ($1,$2,$3,$4,$5)
+       on conflict (scan_id) do update set storage_key = excluded.storage_key, bytes = excluded.bytes
+       where evidence.sha256 = excluded.sha256 and excluded.storage_key is not null`,
+      [c.params.scanId, got, mime, storageKey ? null : bytes, storageKey],
+    );
+    return { scanId: c.params.scanId, sha256: got, verifiedAgainstCapture: true };
   });
 
   /** Changes for this device since its cursor: infringement status and alert acknowledgements. */
   r.on('GET', '/api/updates', async (c) => {
-    const keyId = needDevice(c);
+    const keyId = await needDevice(c);
     const since = Number(c.url.searchParams.get('since') ?? 0) || 0;
     const inf = await db.query<{ number: string; scan_id: string; status: string; void_request: unknown; paid_at: Date | null; change_no: string; rejection: { message?: string } | null }>(
       'select number, scan_id, status, void_request, paid_at, change_no, rejection from infringements where key_id = $1 and change_no > $2 order by change_no limit 500',
@@ -254,20 +290,15 @@ export function createApp(db: Db, cfg: Config) {
     };
   });
 
-  /** Test payment provider: the paid session covering `at` (or the latest) for a plate. */
   r.on('GET', '/api/payments/lookup', async (c) => {
-    deviceAuth(c);
+    await deviceAuth(c);
+    if (!cfg.payments) throw new HttpError(503, 'payment_offline', 'PAYMENT API OFFLINE');
     const plate = plateKey(need(c.url.searchParams.get('plate'), 'plate'));
-    const at = new Date(Number(c.url.searchParams.get('at')) || now());
+    const at = num(Number(c.url.searchParams.get('at'))) || now();
+    if (Math.abs(at) > 8.64e15) throw new HttpError(422, 'invalid', 'Invalid scan time.');
+    const sessions = await cfg.payments.history(plate, at);
     const ref = c.url.searchParams.get('ref');
-    const row = (
-      await db.query<{ source: string; source_ref: string; paid_from: Date; paid_to: Date }>(
-        `select source, source_ref, paid_from, paid_to from paid_sessions where plate_key = $1 and paid_from <= $2 ${ref ? 'and (source_ref = $3 or source_ref = \'\')' : ''}
-         order by (paid_to >= $2) desc, paid_to desc limit 1`,
-        ref ? [plate, at, ref] : [plate, at],
-      )
-    ).rows[0];
-    return { session: row ? { source: row.source, sourceRef: row.source_ref, paidFrom: ms(row.paid_from), paidTo: ms(row.paid_to) } : null };
+    return { sessions, session: sessions.find((session) => !ref || session.sourceRef === ref) ?? null };
   });
 
   /* ─────────────────────────── Console API (CommandMAPS stand-in) ─────────────────────────── */
@@ -369,7 +400,7 @@ export function createApp(db: Db, cfg: Config) {
     await staffAuth(c);
     const limit = Math.min(500, Number(c.url.searchParams.get('limit')) || 100);
     const rows = await db.query(
-      `select s.id, s.plate, s.outcome, s.captured_at, s.officer_number, s.list_id, s.lat, s.lng, s.accuracy_m, (s.thumb_jpeg is not null) as has_thumb, (e.scan_id is not null) as has_evidence, s.data->'payment' as payment
+      `select s.id, s.plate, s.outcome, s.captured_at, s.officer_number, s.list_id, s.lat, s.lng, s.accuracy_m, (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, (e.scan_id is not null) as has_evidence, s.data->'payment' as payment
        from scans s left join evidence e on e.scan_id = s.id order by s.captured_at desc limit $1`,
       [limit],
     );
@@ -378,34 +409,37 @@ export function createApp(db: Db, cfg: Config) {
 
   r.on('GET', '/api/console/scans/:id/thumb', async (c) => {
     await staffAuth(c);
-    const row = (await db.query<{ thumb_jpeg: Buffer | null }>('select thumb_jpeg from scans where id = $1', [c.params.id])).rows[0];
-    if (!row?.thumb_jpeg) throw new HttpError(404, 'not_found', 'No thumbnail.');
-    send(c.res, 200, row.thumb_jpeg, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600' });
+    const row = (await db.query<{ thumb_jpeg: Buffer | null; thumb_key: string | null }>('select thumb_jpeg, thumb_key from scans where id = $1', [c.params.id])).rows[0];
+    const bytes = row?.thumb_key && cfg.photos ? await cfg.photos.get(row.thumb_key) : row?.thumb_jpeg;
+    if (!bytes) throw new HttpError(404, 'not_found', 'No thumbnail.');
+    send(c.res, 200, bytes, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600' });
   });
 
   r.on('GET', '/api/console/evidence/:scanId', async (c) => {
     await staffAuth(c);
-    const row = (await db.query<{ bytes: Buffer; mime: string; sha256: string }>('select bytes, mime, sha256 from evidence where scan_id = $1', [c.params.scanId])).rows[0];
-    if (!row) throw new HttpError(404, 'not_found', 'Evidence not uploaded yet.');
-    send(c.res, 200, row.bytes, { 'Content-Type': row.mime, 'X-Content-SHA256': row.sha256, 'Cache-Control': 'private, max-age=3600' });
+    const row = (await db.query<{ bytes: Buffer | null; storage_key: string | null; mime: string; sha256: string }>('select bytes, storage_key, mime, sha256 from evidence where scan_id = $1', [c.params.scanId])).rows[0];
+    const bytes = row?.storage_key && cfg.photos ? await cfg.photos.get(row.storage_key) : row?.bytes;
+    if (!row || !bytes) throw new HttpError(404, 'not_found', 'Evidence not uploaded yet.');
+    send(c.res, 200, bytes, { 'Content-Type': row.mime, 'X-Content-SHA256': row.sha256, 'Cache-Control': 'private, max-age=3600' });
   });
 
   r.on('GET', '/api/console/paid-sessions', async (c) => {
     await staffAuth(c);
     const rows = await db.query('select * from paid_sessions order by created_at desc limit 200');
-    return { sessions: rows.rows.map((p) => ({ id: Number(p.id), plate: p.plate_key, source: p.source, sourceRef: p.source_ref, paidFrom: ms(p.paid_from), paidTo: ms(p.paid_to), createdBy: p.created_by, createdAt: ms(p.created_at) })) };
+    return { sessions: rows.rows.map((p) => ({ id: Number(p.id), plate: p.plate_key, source: p.source, sourceRef: p.source_ref, parkingAreaId: p.parking_area_id, segmentId: p.segment_id, side: p.side, paidFrom: ms(p.paid_from), paidTo: ms(p.paid_to), createdBy: p.created_by, createdAt: ms(p.created_at) })) };
   });
 
   r.on('POST', '/api/console/paid-sessions', async (c) => {
     const s = await staffAuth(c);
-    const b = await c.body<{ plate?: string; source?: string; sourceRef?: string; paidFrom?: number; paidTo?: number }>();
+    const b = await c.body<{ plate?: string; source?: string; sourceRef?: string; paidFrom?: number; paidTo?: number; parkingAreaId?: string; segmentId?: string; side?: StreetSide }>();
+    if (!cfg.payments) throw new HttpError(503, 'payment_offline', 'PAYMENT API OFFLINE');
     const plate = plateKey(need(str(b.plate, 16), 'plate'));
     const source = need(str(b.source, 20), 'source');
     if (!['easypark', 'paystay', 'meter', 'ticket', 'other'].includes(source)) throw new HttpError(422, 'invalid', 'Unknown payment source.');
     const from = need(num(b.paidFrom), 'paidFrom');
     const to = need(num(b.paidTo), 'paidTo');
     if (to <= from) throw new HttpError(422, 'invalid', 'Paid to must be after paid from.');
-    const row = (await db.query<{ id: string }>('insert into paid_sessions (plate_key, source, source_ref, paid_from, paid_to, created_by) values ($1,$2,$3,$4,$5,$6) returning id', [plate, source, str(b.sourceRef, 40), new Date(from), new Date(to), s.name])).rows[0]!;
+    const row = (await db.query<{ id: string }>('insert into paid_sessions (plate_key, source, source_ref, paid_from, paid_to, created_by, parking_area_id, segment_id, side) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id', [plate, source, str(b.sourceRef, 40), new Date(from), new Date(to), s.name, str(b.parkingAreaId, 64) || null, str(b.segmentId, 64) || null, str(b.side, 12) || null])).rows[0]!;
     await audit(c, 'paid_session_created', 'paid_session', row.id, { plate, source, from, to });
     return { id: Number(row.id) };
   });
@@ -437,7 +471,8 @@ export function createApp(db: Db, cfg: Config) {
 
   /** Who can sign in to the console (token only). Empty roster: bootstrap the first manager. */
   r.on('GET', '/api/console/directory', async (c) => {
-    consoleToken(c);
+    if (auth.mode === 'oidc') return { staff: [await staffAuth(c)], bootstrap: false, council: cfg.council };
+    await auth.authenticate(c, 'console');
     const rows = await db.query("select id, name, role, team, branch from staff where active and role <> 'officer' order by name");
     return { staff: rows.rows, bootstrap: rows.rows.length === 0, council: cfg.council };
   });
@@ -449,12 +484,12 @@ export function createApp(db: Db, cfg: Config) {
       `select s.*, exists (select 1 from shifts h where h.staff_id = s.id and h.day = $1) as on_shift from staff s order by s.branch, s.team nulls first, s.role, s.name`,
       [day],
     );
-    return { day, staff: rows.rows.map((x) => ({ id: x.id, name: x.name, role: x.role, officerNumber: x.officer_number, team: x.team, branch: x.branch, active: x.active, onShift: x.on_shift })) };
+    return { day, staff: rows.rows.map((x) => ({ id: x.id, name: x.name, role: x.role, officerNumber: x.officer_number, team: x.team, branch: x.branch, active: x.active, onShift: x.on_shift, patrolArea: x.patrol_area })) };
   });
 
   r.on('POST', '/api/console/staff', async (c) => {
     const bootstrap = (await consoleStaffCount()) === 0;
-    if (bootstrap) consoleToken(c);
+    if (bootstrap && auth.mode === 'development') await auth.authenticate(c, 'console');
     else await staffAuth(c, MANAGER_ROLES);
     const b = await c.body<{ id?: string; name?: string; role?: string; officerNumber?: string; team?: string; branch?: string; active?: boolean }>();
     const role = str(b.role, 30) as StaffRole;
@@ -481,6 +516,25 @@ export function createApp(db: Db, cfg: Config) {
     else await db.query('insert into shifts (staff_id, day) values ($1,$2) on conflict do nothing', [c.params.id, day]);
     await audit(c, b.on === false ? 'shift_removed' : 'shift_added', 'staff', c.params.id!, { day });
     return { day, on: b.on !== false };
+  });
+
+  r.on('POST', '/api/console/staff/:id/patrol-area', async (c) => {
+    await staffAuth(c, MANAGER_ROLES);
+    const { patrolArea } = await c.body<{ patrolArea?: { type?: string; value?: string } | null }>();
+    let assigned: PatrolAreaAssignment | null = null;
+    if (patrolArea !== null) {
+      const type = patrolArea?.type;
+      const value = typeof patrolArea?.value === 'string' ? patrolArea.value.trim() : '';
+      if ((type !== 'patrol_zone' && type !== 'rpa') || !value || value.length > 64 || (type === 'rpa' && !/^\d{1,2}[a-z]?$/i.test(value))) {
+        throw new HttpError(422, 'invalid', 'Enter a patrol zone or residential parking area.');
+      }
+      assigned = { type, value: type === 'rpa' ? value.toUpperCase() : value };
+    }
+    const saved = await db.query('update staff set patrol_area = $1, updated_at = now() where id = $2 and active and officer_number is not null',
+      [assigned, c.params.id]);
+    if (!saved.rowCount) throw new HttpError(404, 'staff', 'An active officer with a handset officer number is required.');
+    await audit(c, 'patrol_area_saved', 'staff', c.params.id!, assigned);
+    return { patrolArea: assigned };
   });
 
   registerSafety(r, db, cfg.safety, { now, needDevice, deviceOfficer, staffAuth, audit });

@@ -1,3 +1,4 @@
+import { historyView } from './ui/views/history';
 import './styles.css';
 import { Capacitor } from '@capacitor/core';
 import { registerSW } from 'virtual:pwa-register';
@@ -36,7 +37,14 @@ const app = new App(root)
   .route('/tags', tagsView)
   .route('/hotlog/:entryId', hotLogView)
   .route('/import', importView)
-  .route('/settings', settingsView);
+  .route('/settings', settingsView)
+  .route('/history', historyView('days'))
+  .route('/alerts', historyView('alerts'))
+  .route('/history/day/:day', historyView('day'))
+  .route('/history/plate/:plate', historyView('plate'))
+  .route('/history/plate/:plate/scans', historyView('scans'))
+  .route('/history/plate/:plate/lists', historyView('lists'))
+  .route('/history/plate/:plate/issues', historyView('issues'));
 
 // PlateWatch backend (docs/BACKEND.md): development host + sync, only when configured in Settings.
 installBackend(() => app.settings);

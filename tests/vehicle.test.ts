@@ -8,9 +8,9 @@ describe('vehicle details (infringement structure)', () => {
   });
 
   it('checks the second licence plate entry exactly against the first (no look-alike tolerance)', () => {
-    expect(plateReentry('DTS512', '')).toBe('pending');
-    expect(plateReentry('DTS512', 'dts 512')).toBe('match');
-    expect(plateReentry('DTS512', 'DT5512')).toBe('mismatch');
+    expect(plateReentry('QXS987', '')).toBe('pending');
+    expect(plateReentry('QXS987', 'qxs 987')).toBe('match');
+    expect(plateReentry('QXS987', 'QX5987')).toBe('mismatch');
   });
 
   it('describes and stores the details', () => {

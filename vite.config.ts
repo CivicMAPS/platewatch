@@ -1,6 +1,6 @@
 /// <reference types="vitest/config" />
 import tailwindcss from '@tailwindcss/vite';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import pkg from './package.json' with { type: 'json' };
 
@@ -45,28 +45,39 @@ const toPolicy = (d: Record<string, string>) =>
     .join('; ');
 
 function cspPlugin(): Plugin {
+  let build = false;
+  let policy: Record<string, string>;
   return {
     name: 'platewatch-csp',
-    apply: 'build',
+    config(_config, { command, mode }) {
+      build = command === 'build';
+      const configured = loadEnv(mode, process.cwd()).VITE_PLATEWATCH_MAP_TILE_ORIGIN?.trim();
+      const tiles = new URL(configured || 'https://tile.openstreetmap.org');
+      if (tiles.protocol !== 'https:' || tiles.username || tiles.password || tiles.href !== `${tiles.origin}/`) {
+        throw new Error('VITE_PLATEWATCH_MAP_TILE_ORIGIN must be an HTTPS origin without a path or credentials');
+      }
+      policy = { ...CSP_DIRECTIVES, 'img-src': `${CSP_DIRECTIVES['img-src']} ${tiles.origin}` };
+      return { define: { 'import.meta.env.VITE_PLATEWATCH_MAP_TILE_ORIGIN': JSON.stringify(tiles.origin) } };
+    },
     transformIndexHtml: {
       order: 'post',
       handler(html) {
         // Vite dev server injects <style> tags for HMR, so the meta CSP is only
         // applied to production output.
+        if (!build) return html;
         return html.replace(
           '<!--CSP-->',
-          `<meta http-equiv="Content-Security-Policy" content="${toPolicy(CSP_DIRECTIVES)}" />`,
+          `<meta http-equiv="Content-Security-Policy" content="${toPolicy(policy)}" />`,
         );
       },
     },
     generateBundle() {
-      const policy = toPolicy({ ...CSP_DIRECTIVES, ...HEADER_ONLY_DIRECTIVES });
       this.emitFile({
         type: 'asset',
         fileName: '_headers',
         source: [
           '/*',
-          `  Content-Security-Policy: ${policy}`,
+          `  Content-Security-Policy: ${toPolicy({ ...policy, ...HEADER_ONLY_DIRECTIVES })}`,
           '  X-Content-Type-Options: nosniff',
           '  Referrer-Policy: no-referrer',
           '  Permissions-Policy: camera=(self), geolocation=(self), microphone=(), payment=(), usb=()',

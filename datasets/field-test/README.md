@@ -2,9 +2,7 @@
 
 Mock data to exercise every PlateWatch feature. **Not real data:** the signs are representative,
 every restriction applies **at all times** (so you can test at any hour), and the plates are
-fictitious. To test with real cameras, either type the plate on the confirm screen (the plate field
-is always editable), or replace the plates in `02-permits.csv` / `03-hot-list.csv` with your team's
-own test vehicles before importing. Checked on every build by `tests/fieldTestPack.test.ts`.
+fictitious. To test with the camera, print a synthetic plate from this pack or type it on the confirm screen. Checked on every build by `tests/fieldTestPack.test.ts`.
 
 ## Files and how to load them
 
@@ -38,7 +36,7 @@ holding only the tags, so **Merge** keeps everything else on the device.
 ## Plates and what to expect
 
 All permits are council `copp` unless noted. Every permit shows the same details; **valid** = solid
-green border, **expired** = red blinking border.
+green border, **expired** = amber verification status.
 
 | Plate | Where held | Scan on | Expect |
 |---|---|---|---|
@@ -49,23 +47,21 @@ green border, **expired** = red blinking border.
 | `PWP808` | FS | FT Beaconsfield Pde | **Valid · No payment required here (foreshore)** → No payment, timing runs, 701 after 10 min |
 | `PWP909` | RPA/COMB/FS, RPA 7 | FT Gladstone St N; FT Beaconsfield Pde | Applies here (RPA); on the foreshore: no payment (FS) |
 | `PWP110` | council `com` RPA 7 (`919379201-com-rpa7`) | FT Gladstone St N | **Valid · For another area, street or council** (com 7 is not copp 7) |
-| `PWP303` | RPA 7, expired 2025 | FT Gladstone St N | **EXPIRED** (red blinking), no Exempt button |
+| `PWP303` | RPA 7, expired 2025 | FT Gladstone St N | **EXPIRED** (amber), no Exempt button |
 | `PWP404` | RPA 7, from 2027 | FT Gladstone St N | **EXPIRED · not yet valid**, no Exempt button |
 | `PWP2F7` (read) | look-alike of permit `PWP2E7` (F·E) | link FT RPA 7 residents to the list first (Edit list → linked allow lists) | Similar permit plate sheet → "Permit plate confirmed — edit plate" or "Not a match" |
-| `PWH801` | FT Officer safety (extreme) | any list | Hot list match → **Acknowledge** required before Next scan; entry log |
+| `PWH801` | FT Officer safety (extreme) | any list | Hot list match → **SAFE & CLEAR** or **CODE 1** before Next scan; entry log |
 | `PWHB01` (read) | look-alike of hot `PWH801` (B·8) | any timed list | Hot-list verify interrupt → Same vehicle / Not the hot-list vehicle |
 | `PWD111` | tagged: disability | any timed list (not LZ / Police) | "Previous disability permit vehicle — check vehicle…" → Confirmed = timed at 2 × |
 | `PWE222` | tagged: emergency | any timed list | "Known emergency services vehicle — check vehicle" → Confirmed = no timer |
 | any new plate, e.g. `PWT100` | — | FT Munro St | First sighting; re-scan after 10 min → **Overstay**, 701, Dismiss offence alert |
 | `PWT100` then `PWT1OO` (read) | timed on the same list (O·0) | same list, while timing | **Possible earlier sighting** → Same vehicle (linked) / Different vehicle |
 
-### Payment check walk-through (FT Buckhurst St S P5 Ticket)
+### Payment check walk-through
 
-1. Scan `PWT200` → first sighting → payment check: **Paid session found**, PayStay 338800002001,
-   paid to = now + 2 min → Save.
-2. Re-scan after 5 min → **701** (allowance exceeded, paid to may still be valid).
-3. Scan `PWT201` → **No payment found** → Save → **702** at once.
-4. Scan `PWT202` → paid to = now + 1 min; re-scan after 7 min (paid to + 5-min grace) → **702**,
-   or 701 first if the allowance ran out first (the other shown as "Also reached").
+1. With the provider off, scan synthetic plate `PWT200` on the paid segment. The payment lookup shows as offline, and **Next scan** stays available.
+2. Choose **Enter manual payment check**, select the posted provider or meter, and record what you found. A missing payment on a first scan offers **702**.
+3. Scan again after the signed allowance on the same segment and parking area. The time-first rule offers **701**. Another parking area starts a new timing and keeps the earlier scans in history.
+4. With the test provider enabled, create a synthetic session in the console and scan the plate again. To exercise approval, enter a manual result that disagrees with the automatic result.
 
-Issue infringement is hidden in this build (EnforcementMAPS only).
+With a connected development backend, use synthetic officer accounts and complete the issue wizard to exercise offline issue, sync, void approval and reissue.

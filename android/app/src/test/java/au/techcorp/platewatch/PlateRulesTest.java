@@ -46,13 +46,13 @@ public class PlateRulesTest {
     }
 
     @Test public void variants() {
-        assertTrue(PlateRules.variant("1UR6YF","1UP6YF"));
-        assertTrue(PlateRules.variant("1UR6YF","1UD6YF"));
-        assertTrue(PlateRules.variant("EDA8899","EDAB899"));
-        assertTrue(PlateRules.variant("EDA8899","DA8899"));
+        assertTrue(PlateRules.variant("1QR6QX","1QP6QX"));
+        assertTrue(PlateRules.variant("1QR6QX","1QD6QX"));
+        assertTrue(PlateRules.variant("EQF8877","EQFB877"));
+        assertTrue(PlateRules.variant("EQF8877","QF8877"));
         assertTrue(PlateRules.variant("ABO123","AB0123"));
-        assertFalse(PlateRules.variant("1UR6YF","2FE70T"));
-        assertFalse(PlateRules.variant("ZAF402","1XA5PL"));
+        assertFalse(PlateRules.variant("1QR6QX","3QF90T"));
+        assertFalse(PlateRules.variant("ZQF907","5QX5QZ"));
         assertFalse(PlateRules.variant("ABC123","ABC789"));
     }
 }

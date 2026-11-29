@@ -1,20 +1,27 @@
-import { db, uid } from './db';
+import { db, queue, queued, uid } from './db';
 import { evaluate, newObservation, resighting } from './engine';
 import { normalisePlate, isValidPlate } from './plate';
-import type { Observation, ScanRecord } from './types';
+import type { Observation, PaymentCheck, PaymentLookup, ScanRecord } from './types';
 
 /** Amend the record and repair both affected sighting histories in one transaction. */
-export async function correctRecord(id: string, input: string, expectedPlate: string) {
+export async function correctRecord(id: string, input: string, expectedPlate: string, payment?: { lookup: PaymentLookup; check?: PaymentCheck }) {
   const plate = normalisePlate(input);
   if (!isValidPlate(plate)) throw new Error('Enter a valid plate.');
-  const tx = (await db()).transaction(['scans','observations','lists'], 'readwrite');
+  const tx = (await db()).transaction(['scans','observations','lists','outbox'], 'readwrite');
   const scans = tx.objectStore('scans');
   const obs = tx.objectStore('observations');
+  const outbox = tx.objectStore('outbox');
   const s = await scans.get(id);
   if (!s || s.plate !== expectedPlate) throw new Error('Record changed. Reopen it to edit.');
   if (s.plate === plate) return;
+  if (s.infringement && s.infringement.status !== 'cancelled') throw new Error('Issued evidence is locked.');
   const lists = await tx.objectStore('lists').getAll();
-  const list = lists.find(l => l.id === s.listId);
+  const currentList = lists.find(l => l.id === s.listId);
+  const list = currentList?.type === 'timed' && s.meta.restriction !== undefined
+    ? { ...currentList, restrictions: s.meta.restriction ? [s.meta.restriction] : [], untimedControls: [],
+        segment: s.meta.segment ?? currentList.segment, payment: s.meta.payment,
+        roadSegmentId: s.meta.timingLocation?.segmentId ?? currentList.roadSegmentId }
+    : currentList;
   if (!list) throw new Error('List unavailable.');
   const at = s.meta.capturedAt;
   const histories = await obs.index('by-list').getAll(list.id);
@@ -33,8 +40,12 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
       ?? newObservation({id:uid(),list,plate,scanId:id,at,instance:decision.instance});
   }
   const previousId = s.observationId;
-  const revisions = [...(s.revisions ?? []), {at:Date.now(),plate:s.plate,outcome:s.outcome}];
-  const amended: ScanRecord = {...s, plate,key:plate,corrected:true,revisions,observationId:target?.id ?? null,
+  const amendedAt = Date.now();
+  const revisions = [...(s.revisions ?? []), {at:amendedAt,plate:s.plate,outcome:s.outcome}];
+  const amended: ScanRecord = {...s, plate,key:plate,corrected:true,revisions,
+    plateCorrections: [...(s.plateCorrections ?? []), { from: s.plate, to: plate, at: amendedAt }],
+    payment: payment?.check, paymentLookup: payment?.lookup, paymentApproval: undefined,
+    observationId:target?.id ?? null,
     outcome:target ? 'recorded' : decision.kind === 'timed_exempt' ? 'permit_valid' : decision.kind === 'hot_match' && result.hotHits.some(h => h.strength === 'exact' && h.list.id === list.id) ? 'hot_sighting' : 'reviewed',
     amendmentResult:decision.kind, amendmentMatches:result.hotHits.map(h => h.entry.plate+' · '+h.list.name+' · '+h.strength)};
   if (list.type === 'permit_zone') {
@@ -43,10 +54,15 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
     amended.outcome = 'permit_unconfirmed';
   }
   await scans.put(amended);
+  await queue(outbox, 'scan', amended.id);
   for (const group of [histories.find(o => o.id === previousId),target]) {
     if (!group) continue;
     const rows = (await scans.index('by-observation').getAll(group.id)).sort((a,b) => a.meta.capturedAt-b.meta.capturedAt || a.createdAt-b.createdAt);
-    if (!rows.length) { await obs.delete(group.id); continue; }
+    if (!rows.length) {
+      await obs.put({ ...group, status: 'reset', closedAt: at, scanCount: 0 });
+      await queue(outbox, 'observation', group.id);
+      continue;
+    }
     const first = rows[0]!;
     const startedAt = first.meta.capturedAt;
     const updated = {...group,startedAt,allowanceEndsAt:startedAt + group.allowanceEndsAt-group.startedAt,
@@ -54,9 +70,14 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
     for (const row of rows) {
       const outcome = row.id === first.id ? 'recorded' : resighting(updated,row.meta.capturedAt).overstay ? 'overstay' : 'within_allowance';
       if (outcome === 'overstay') updated.overstayFlaggedAt ??= row.meta.capturedAt;
-      if (row.outcome !== outcome) await scans.put({...row,outcome});
+      if (row.outcome !== outcome) {
+        await scans.put({...row,outcome});
+        await queue(outbox, 'scan', row.id);
+      }
     }
     await obs.put(updated);
+    await queue(outbox, 'observation', updated.id);
   }
   await tx.done;
+  queued();
 }

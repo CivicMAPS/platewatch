@@ -180,7 +180,7 @@ export const TONE_TEXT: Record<StatusTone, string> = {
 /** Compact status badge: uppercase (badges are the only caps in the system), icon + text. */
 export function statusPill(kind: StatusKind, label?: string, extraCls = ''): TemplateResult {
   const s = STATUS[kind];
-  return html`<span class="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold tracking-[0.04em] whitespace-nowrap uppercase ${TONE_PILL[s.tone]} ${extraCls}" data-status=${kind}>${icon(s.icon, 'h-3.5 w-3.5', 2.5)}${label ?? s.label}</span>`;
+  return html`<span class="inline-flex max-w-full items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold tracking-[0.04em] uppercase ${TONE_PILL[s.tone]} ${extraCls}" data-status=${kind}>${icon(s.icon, 'h-3.5 w-3.5', 2.5)}<span class="min-w-0 wrap-anywhere">${label ?? s.label}</span></span>`;
 }
 
 /**

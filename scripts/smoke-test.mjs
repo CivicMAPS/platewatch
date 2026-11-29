@@ -107,6 +107,19 @@ async function main() {
   await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await page.setGeolocation(GPS);
   await page.emulateTimezone('Australia/Melbourne');
+  // Exercise map requests and failure recovery without relying on an external tile server.
+  let mapTilesAvailable = true;
+  const cdp = await page.createCDPSession();
+  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://tile.openstreetmap.org/*' }] });
+  cdp.on('Fetch.requestPaused', ({ requestId }) => {
+    const body = mapTilesAvailable ? '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#ebeddc"/><path d="M0 128 H256 M128 0 V256" stroke="white" stroke-width="12"/></svg>' : 'Unavailable';
+    void cdp.send('Fetch.fulfillRequest', {
+      requestId,
+      responseCode: 200,
+      responseHeaders: [{ name: 'Content-Type', value: 'image/svg+xml' }, { name: 'Cache-Control', value: 'no-store' }],
+      body: Buffer.from(body).toString('base64'),
+    });
+  });
 
   const problems = [];
   page.on('console', (m) => {
@@ -187,6 +200,64 @@ async function main() {
   await waitText('Allowed plates (2)');
   log('allow list saved, including a permit typed but not yet added');
 
+  const listUrl = page.url();
+  const csv = join(dir, 'synthetic-rpp.csv');
+  const longPermit = 'TEST/0123456789012345678901234567890123456789/2026';
+  const address = '501 Synthetic Long Street, Test Suburb VIC 3000';
+  await writeFile(csv, [
+    'list_name,plate,permit_no,council,valid_from,valid_to,parking_area,street_number,street,label',
+    `Synthetic RPP Zone 24,ZXQ241,${longPermit},com,2026-01-01,2027-12-31,24,501,"Synthetic Long Street, Test Suburb VIC 3000",Resident concession`,
+    '',
+  ].join('\n'));
+  await page.goto(`${ORIGIN}/#/import`);
+  await page.waitForSelector('[data-testid=import-file]');
+  await (await page.$('[data-testid=import-file]')).uploadFile(csv);
+  await page.waitForSelector('[data-testid=import-save]:not([disabled])', { visible: true });
+  await page.click('[data-testid=import-save]');
+  await waitText('Zone 12 residents');
+  await waitText('RPA 24');
+  if (await page.$('[aria-label="Scan Synthetic RPP Zone 24"]')) throw new Error('RPA allow list visible without a filter');
+  await click('RPA 24');
+  await page.waitForSelector('[aria-label="Scan Synthetic RPP Zone 24"]', { visible: true });
+  if (await page.$('[aria-label="Scan Zone 12 residents"]')) throw new Error('RPA filter returned an unrelated allow list');
+  await click('Synthetic RPP Zone 24');
+  await page.waitForSelector('[data-testid=system-tag]', { visible: true });
+  await page.setViewport({ width: 320, height: 700, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await page.waitForFunction(() => document.documentElement.clientWidth === 320);
+  await page.locator('[data-testid=permit-preview]').click();
+  const details = '[data-testid=permit-details][open]';
+  await page.waitForSelector(details, { visible: true });
+  const permit = await page.$eval(details, (dialog) => ({
+    text: dialog.innerText,
+    scrollWidth: dialog.scrollWidth,
+    clientWidth: dialog.clientWidth,
+    insideViewport: dialog.getBoundingClientRect().bottom <= window.innerHeight + 1,
+  }));
+  for (const value of ['ZXQ241', longPermit, '24', address, 'Resident concession']) {
+    if (!permit.text.includes(value)) throw new Error(`Missing permit detail: ${value}`);
+  }
+  if (permit.scrollWidth > permit.clientWidth + 1 || !permit.insideViewport) throw new Error('Permit details overflow the handset');
+  await page.click('[aria-label="Close permit details"]');
+  await page.waitForSelector(details, { hidden: true });
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'permit-preview');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector(details, { visible: true });
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(details, { hidden: true });
+  await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  log('imported permit preview opens full details at 320 px and supports close and keyboard dismissal');
+  await click('Scan number plate');
+  await page.waitForSelector('[data-testid=shutter]:not([disabled])');
+  await page.click('[data-testid=shutter]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  await type('[data-testid=plate-input]', 'ZXQ241');
+  await page.click('[data-testid=check]');
+  const allowResult = await page.waitForSelector('[data-testid=result-allow]');
+  const allowText = await allowResult.evaluate((el) => el.innerText);
+  if (!/on allow list/i.test(allowText) || !allowText.includes(longPermit) || allowText.length > 130) throw new Error('Allow list result should show a compact status and the permit number');
+  await page.goto(listUrl);
+  log('allow-list scan shows a compact result with the permit reference');
+
   // Create and patrol a non-timed permit zone from the normal list picker.
   await page.goto(`${ORIGIN}/#/new`);
   await click('Non-timed permit zone');
@@ -208,6 +279,8 @@ async function main() {
     await page.click('[data-testid=check]');
     if (plate === 'RES001') {
       await page.waitForSelector('[data-testid=permit-hit][data-scope=applies]');
+      const scope = await page.$eval('[data-testid=permit-scope]', (el) => el.textContent.trim());
+      if (scope !== 'Applies here') throw new Error(`Expected concise permit scope, got "${scope}"`);
       await page.click('[data-testid=permit-exempt]');
       await page.waitForSelector('[data-testid=result-exempt]');
       await page.click('[data-testid=next-scan]');
@@ -272,14 +345,20 @@ async function main() {
 
   // Home: grouped by patrol zone, found by a bay kerb sign (parking area 637 + bay 58) and by PayStay number.
   await page.goto(`${ORIGIN}/#/`);
+  await click('Unassigned');
+  if (await page.$('[aria-label="Scan Smith St 2P"], [aria-label="Selected segment"]')) throw new Error('Assigned timed list visible without a filter');
+  await click('Zone 9 · South Melbourne Market');
   await waitText('Patrol zone 9 · South Melbourne Market');
+  await page.waitForSelector('[aria-label="Scan Smith St 2P"]', { visible: true });
+  await click('Unassigned');
+  await page.waitForSelector('[aria-label="Scan Zone 12 residents"]', { visible: true });
   await type('[data-testid=list-search]', '63758');
   await waitText('63758 = area 637 · bay 58');
   await page.$eval('[data-testid=list-search]', (el) => { el.value = ''; });
   await type('[data-testid=list-search]', '5120');
   await waitText('PayStay zone 338851200001');
   await shot('home-search');
-  log('home: zone grouping, bay-sign and PayStay search');
+  log('home defaults to unassigned lists; patrol zone, RPA, bay sign and PayStay filters reveal matching lists');
   await page.goto(timedUrl);
   await waitText('Tracked vehicles (0)');
 
@@ -313,23 +392,27 @@ async function main() {
   if ((await page.evaluate(() => window.__zoom)) !== 3.5) throw new Error('long-press changed the zoom');
   log('zoom button steps 1×/1.75×/3.5×/5× and wraps; long-press opens the slider; DIAG shown');
   await shot('camera');
+  await page.setGeolocation({ ...GPS, accuracy: 4.1 });
+  await page.waitForFunction(() => /GPS.*4 m|±4 m/.test(document.body.innerText), { timeout: 20000 });
   await page.click('[data-testid=shutter]');
   await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 90000 });
   const ocrValue = await page.$eval('[data-testid=plate-input]', (el) => el.value);
   if (ocrValue !== 'ABC123') throw new Error(`OCR read "${ocrValue}", expected ABC123`);
   log(`camera capture + on-device OCR read plate "${ocrValue}"`);
   const metaText = await page.evaluate(() => document.body.innerText);
-  if (!metaText.includes('-37.813628') || !metaText.includes('Australia/Melbourne')) throw new Error('capture metadata missing');
+  if (!metaText.includes('-37.813628') || !metaText.includes('Australia/Melbourne')) throw new Error(`capture metadata missing: ${metaText}`);
   log('precise location (±4 m) and device date/time captured');
   await shot('confirm');
   await page.click('[data-testid=check]');
   await page.waitForSelector('[data-testid=result-recorded]', { timeout: 20000 });
-  // WF-S30: a first sighting in a paid space needs the payment check before Next scan. The
-  // numbers offered are the restriction's own PayStay zone and its meter.
+  // WF-S30 rev B: without a provider, the capture stays usable and the officer can check manually.
+  await page.waitForSelector('[data-testid=pay-manual]', { visible: true, timeout: 20000 });
+  await page.click('[data-testid=pay-manual]');
   await page.waitForSelector('[data-testid=payment-check-form]', { visible: true });
   await waitText('PayStay 338851200001');
   await waitText('Meter GLP1');
-  if (!(await page.$eval('[data-testid=next-scan]', (b) => b.disabled))) throw new Error('Next scan enabled before the payment check');
+  if (await page.$eval('[data-testid=next-scan]', (b) => b.disabled)) throw new Error('Offline payment blocked the next scan');
+  await waitText('PAYMENT API OFFLINE · MANUAL PAYMENT CHECK REQUIRED');
   await shot('payment-check');
   await page.click('[data-testid=pay-found]');
   await click('PayStay 338851200001');
@@ -455,6 +538,8 @@ async function main() {
   await page.click('[data-testid=flag-dismiss]');
   await page.waitForSelector('[data-testid=result-recorded]', { timeout: 20000 });
   // Timed as signed in a paid space: payment check; no payment found → 702 at the first scan (WF-S30 30c).
+  await page.waitForSelector('[data-testid=pay-manual]', { visible: true, timeout: 20000 });
+  await page.click('[data-testid=pay-manual]');
   await page.waitForSelector('[data-testid=payment-check-form]', { visible: true });
   await page.click('[data-testid=pay-not-found]');
   await click('PayStay 338851200001');
@@ -473,12 +558,14 @@ async function main() {
   await shot('possible-earlier-sighting');
   await page.click('[data-testid=possible-same]');
   await page.waitForSelector('[data-testid=lookalike-link]', { visible: true });
-  await waitText('A8C123 read as ABC123');
+  await waitText('A8C123');
   // 8AD999 is a look-alike of the hot-list plate BAD999 → verify interrupt; "Not the hot-list vehicle".
   await rescan('8AD999');
   await page.waitForSelector('[data-testid=hot-lookalike]', { visible: true, timeout: 20000 });
   await shot('hot-lookalike');
   await page.click('[data-testid=hot-lookalike-not]');
+  await page.waitForSelector('[data-testid=pay-manual]', { visible: true, timeout: 20000 });
+  await page.click('[data-testid=pay-manual]');
   await page.waitForSelector('[data-testid=payment-check-form]', { visible: true, timeout: 20000 });
   await page.click('[data-testid=pay-not-found]');
   await click('PayStay 338851200001');
@@ -606,6 +693,8 @@ async function main() {
   await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
   await type('[data-testid=plate-input]', 'NOPAY1');
   await page.click('[data-testid=check]');
+  await page.waitForSelector('[data-testid=pay-manual]', { visible: true, timeout: 20000 });
+  await page.click('[data-testid=pay-manual]');
   await page.waitForSelector('[data-testid=payment-check-form]', { visible: true, timeout: 20000 });
   await page.click('[data-testid=pay-not-found]');
   await click('PayStay 338851200001');
@@ -644,6 +733,35 @@ async function main() {
   // Verify the same first sighting whose GPS fix was checked at capture.
   await page.goto(gpsRecordUrl);
   await waitText('Capture metadata');
+  const recordMap = '[data-testid=record-location-map]';
+  await page.waitForFunction((selector) => {
+    const tiles = [...document.querySelectorAll(`${selector} img`)];
+    return tiles.length > 0 && tiles.every((tile) => tile.naturalWidth === 256 && getComputedStyle(tile).visibility === 'visible');
+  }, {}, recordMap);
+  const mapCentered = await page.$eval(recordMap, (map) => {
+    const pin = map.querySelector('[data-testid=record-location-pin]').getBoundingClientRect();
+    const frame = map.querySelector('[role=img]').getBoundingClientRect();
+    const centreX = pin.left + pin.width / 2;
+    const centreY = pin.top + pin.height / 2;
+    const tileAtPin = [...map.querySelectorAll('img')].find((tile) => {
+      const box = tile.getBoundingClientRect();
+      return centreX >= box.left && centreX < box.right && centreY >= box.top && centreY < box.bottom;
+    });
+    return Math.abs(centreX - (frame.left + frame.width / 2)) < 1
+      && Math.abs(centreY - (frame.top + frame.height / 2)) < 1
+      && tileAtPin?.src.endsWith('/18/236630/160855.png')
+      && !!map.querySelector('a[href*="openstreetmap.org/copyright"]');
+  });
+  if (!mapCentered) throw new Error('Scan GPS pin is not centred over its street tile or attribution is missing');
+  mapTilesAvailable = false;
+  await page.reload();
+  await waitText('Street map unavailable');
+  await page.waitForSelector('[data-testid=record-location-pin]', { visible: true });
+  await waitText('Open in Maps');
+  mapTilesAvailable = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await waitText('OpenStreetMap contributors');
+  log('scan record street map centred on the saved GPS fix; pin and map link remain when tiles fail, with recovery on reconnect');
   // Thumbnails load after the record renders; wait so the layout is stable before clicking.
   await page.waitForFunction(() => [...document.images].every((i) => i.complete));
   // No sideways scroll on a phone (a pill row overflowing the card once did this).
@@ -674,14 +792,14 @@ async function main() {
   await waitText('Imported: 4 list(s) created');
   await type('[data-testid=list-search]', '64558');
   await waitText('64558 = area 645 · bay 58');
-  await page.$eval('[data-testid=list-search]', (el) => { el.value = ''; el.dispatchEvent(new Event('input')); });
+  await setValue('[data-testid=list-search]', 'Normanby Road');
   await waitText('Restrictions to enter');
   log('bulk import: CSV template + CivicMAPS kerbside JSON → 4 timed lists, found by bay sign');
 
   // Imported lists are system lists (OQ26-5). In the development build they stay editable and
   // deletable here, with a SYSTEM tag; import is reachable from the Home header.
   await page.waitForSelector('[data-testid=header-import]', { visible: true });
-  await type('[data-testid=list-search]', '64558');
+  await setValue('[data-testid=list-search]', '64558');
   await waitText('64558 = area 645 · bay 58');
   await page.click('[data-testid=timed-row] button');
   await page.waitForSelector('[data-testid=system-tag]', { visible: true });
@@ -710,6 +828,75 @@ async function main() {
   await waitText('Zone 10');
   log('civicmaps.kerbside_release import: Patrol Area 10 → 54 new placeholders + 1 matched by extent ID');
 
+  // The zone scroller must stay in its grid column, and the buttons must stay inside the screen.
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const open = indexedDB.open('platewatch');
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    const tx = db.transaction('lists', 'readwrite');
+    const lists = tx.objectStore('lists');
+    const rows = await new Promise((resolve, reject) => {
+      const request = lists.getAll();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const sample = rows.find((list) => list.type === 'timed');
+    for (let n = 0; n < 4; n++) {
+      lists.put({
+        ...sample, id: `layout-check-${n}`, name: `Synthetic layout check ${n}`,
+        patrolZone: String(80 + n), patrolZoneName: `Synthetic long patrol zone ${n}`,
+      });
+    }
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  });
+  for (const width of [320, 360, 412, 900]) {
+    await page.setViewport({ width, height: 915, deviceScaleFactor: 2, isMobile: width < 768, hasTouch: width < 768 });
+    await page.goto(`${ORIGIN}/#/`);
+    await page.reload();
+    await waitText('Unassigned');
+    if (await page.$('[aria-label="Scan Synthetic layout check 3"]')) throw new Error('Assigned list on the unfiltered finder');
+    await click('Zone 83 · Synthetic long patrol zone 3');
+    await page.waitForSelector('[aria-label="Scan Synthetic layout check 3"]', { visible: true });
+    const layout = await page.evaluate(() => {
+      const { clientWidth, scrollWidth } = document.documentElement;
+      const buttons = [...document.querySelectorAll('header button, [data-testid="row-scan"]')];
+      const offscreen = buttons.filter((button) => {
+        const { left, right } = button.getBoundingClientRect();
+        return left < -1 || right > clientWidth + 1;
+      });
+      return { clientWidth, scrollWidth, offscreen: offscreen.map((button) => button.getAttribute('aria-label')) };
+    });
+    if (layout.scrollWidth > layout.clientWidth + 1 || layout.offscreen.length) {
+      throw new Error(`Home overflow at ${width}px: ${JSON.stringify(layout)}`);
+    }
+  }
+  await click('Unassigned');
+  await page.waitForSelector('[aria-label="Scan Synthetic layout check 3"]', { hidden: true });
+  await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  log('patrol finder and scan buttons stay within 320, 360, 412 and 900 px viewports');
+
+  await page.evaluate(() => { window.EnforcementMAPS = { officerNumber: '9001', patrolArea: { type: 'patrol_zone', value: '83' } }; });
+  await page.goto(`${ORIGIN}/#/history`);
+  await waitText('Search plate');
+  await page.goto(`${ORIGIN}/#/`);
+  await page.waitForSelector('[aria-label="Scan Synthetic layout check 3"]', { visible: true });
+  if (await page.$('[aria-label="Scan Synthetic layout check 2"], [aria-label="Scan Zone 12 residents"]')) throw new Error('Officer area default contains unrelated lists');
+  await click('Unassigned');
+  await page.waitForSelector('[aria-label="Scan Zone 12 residents"]', { visible: true });
+  await page.goto(`${ORIGIN}/#/history`);
+  await waitText('Search plate');
+  await page.goto(`${ORIGIN}/#/`);
+  await page.waitForSelector('[aria-label="Scan Synthetic layout check 3"]', { visible: true });
+  await page.reload();
+  log('assigned officer opens to their patrol area and can filter away temporarily');
+
+
   // Text reader route renders.
   await page.goto(`${ORIGIN}/#/text`);
   await waitText('Convert image text into editable text');
@@ -736,6 +923,116 @@ async function main() {
   if (!exportButton.some(([t, disabled]) => t.includes('Export diagnostics') && !disabled)) throw new Error('diagnostics export unavailable');
   log(`field diagnostics recorded (${diag.length} events: ${[...new Set(diag)].join(', ')}) and exportable`);
   await shot('settings-diagnostics');
+
+  // S35 uses the same retained patrol records on handset and tablet, including when offline.
+  await page.goto(`${ORIGIN}/#/history`);
+  await waitText('Search plate');
+  await page.type('input[type=search]', 'ABC123');
+  await page.keyboard.press('Enter');
+  await waitText('Search results · ABC123');
+  await page.waitForSelector('a[href="#/history/plate/ABC123/scans"]', { visible: true });
+  await page.click('a[href="#/history/plate/ABC123/scans"]');
+  await waitText('First sighting');
+  const historyRecord = await page.waitForSelector(`a[href="${new URL(gpsRecordUrl).hash}"]`, { visible: true });
+  await historyRecord.click();
+  await page.setViewport({ width: 320, height: 560, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await page.waitForFunction(() => document.documentElement.clientWidth === 320);
+  const photoTrigger = page.locator('[data-testid=open-evidence-viewer]');
+  await waitText('OpenStreetMap contributors');
+  await page.waitForFunction(() => [...document.images].every((image) => image.complete));
+  const tabCount = (await browser.pages()).length;
+  await page.setOfflineMode(true);
+  await photoTrigger.click();
+  const viewer = '[data-testid=evidence-viewer][open]';
+  await page.waitForSelector(viewer, { visible: true });
+  await page.waitForFunction((selector) => document.querySelector(selector + ' img')?.naturalWidth > 0, {}, viewer);
+  const fitsViewport = await page.$eval(viewer, (dialog) => {
+    const image = dialog.querySelector('img');
+    const photo = image.getBoundingClientRect();
+    const close = dialog.querySelector('button').getBoundingClientRect();
+    return getComputedStyle(image).objectFit === 'contain' && image.naturalWidth > innerWidth
+      && photo.left >= 0 && photo.right <= innerWidth + 1 && photo.bottom <= innerHeight + 1
+      && close.top >= 0 && close.bottom <= photo.top && close.right <= innerWidth + 1;
+  });
+  if (!fitsViewport || page.url() !== gpsRecordUrl || (await browser.pages()).length !== tabCount) throw new Error('Evidence viewer did not stay within the current record and viewport');
+  await page.click('[data-testid=close-evidence-viewer]');
+  await page.waitForSelector(viewer, { hidden: true });
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'open-evidence-viewer');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector(viewer, { visible: true });
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(viewer, { hidden: true });
+  await page.setOfflineMode(false);
+  await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  log('scan history evidence fits a 320 px screen offline and closes back to the record');
+  await page.goto(`${ORIGIN}/#/alerts`);
+  await waitText('Alerts today');
+  await page.goto(`${ORIGIN}/#/`);
+  await waitText('Today on this device');
+  const dayUrl = await page.$eval('a[href^="#/history/day/"]', (a) => a.href);
+  // Exercise a dispersed patrol, in addition to the scans made at the fake camera's fix.
+  await page.evaluate(async (id) => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open('platewatch');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('scans', 'readwrite');
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+      const store = tx.objectStore('scans');
+      const req = store.get(id);
+      req.onsuccess = () => {
+        const original = req.result;
+        for (const [plate, latitude, longitude] of [['GPSMAP1', -37.76, 144.90], ['GPSMAP2', -37.89, 145.04]]) {
+          store.put({ ...original, id: plate, plate, key: plate, image: new Blob(), thumb: new Blob(),
+            meta: { ...original.meta, capturedAt: Date.now(), location: { ...original.meta.location, latitude, longitude } } });
+        }
+      };
+    });
+    db.close();
+  }, new URL(gpsRecordUrl).hash.split('/').at(-1));
+  await page.goto(dayUrl);
+  const dayMap = '[data-testid=day-location-map]';
+  const dayPin = '[aria-label^="GPSMAP2 at "]';
+  await waitText('OpenStreetMap contributors');
+  await page.waitForSelector(`${dayMap} ${dayPin}`, { visible: true });
+  const checkDayMap = () => page.$eval(dayMap, (map) => {
+    const bounds = map.querySelector('[role=group]').getBoundingClientRect();
+    const pins = [...map.querySelectorAll('button')];
+    const northWest = map.querySelector('[aria-label^="GPSMAP1 at "]').getBoundingClientRect();
+    const southEast = map.querySelector('[aria-label^="GPSMAP2 at "]').getBoundingClientRect();
+    const tiles = [...map.querySelectorAll('img')];
+    return pins.length > 1 && tiles.length > 0 && tiles.every((tile) => Number(new URL(tile.src).pathname.split('/')[1]) < 18)
+      && northWest.top < southEast.top && northWest.left < southEast.left
+      && pins.every((pin) => {
+        const { left, top, right, bottom } = pin.getBoundingClientRect();
+        return left >= bounds.left && top >= bounds.top && right <= bounds.right && bottom <= bounds.bottom;
+      });
+  });
+  if (!(await checkDayMap())) throw new Error('Day map did not fit the GPS pins over street tiles');
+  await page.click(`${dayMap} ${dayPin}`);
+  await page.waitForSelector(`${dayMap} ${dayPin}[aria-pressed=true]`);
+  if (!(await page.$eval('#history-GPSMAP2', (row) => row.classList.contains('bg-pending-bg')))) throw new Error('Selecting a day map pin did not highlight the matching scan');
+  await shot('history-handset');
+  await page.setViewport({ width: 900, height: 1100, isMobile: false });
+  await page.waitForFunction(() => document.querySelector('[data-testid=day-location-map] [role=group]')?.clientHeight > 250);
+  if (!(await checkDayMap())) throw new Error('Day map pins did not fit after switching to the tablet layout');
+  await shot('history-tablet');
+  log('day history street map fits separated GPS pins on handset and tablet; selecting a pin highlights its scan');
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  mapTilesAvailable = false;
+  await page.setOfflineMode(true);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitText('Street map unavailable');
+  await page.waitForSelector(`${dayMap} ${dayPin}`, { visible: true });
+  mapTilesAvailable = true;
+  await page.setOfflineMode(false);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitText('OpenStreetMap contributors');
+  log('S35 history and GPS pins survive an offline reload; street tiles load again when reopened online');
 
   const cspIssues = problems.filter((p) => /Content Security Policy|CSP violation|Refused to/i.test(p));
   const otherErrors = problems.filter((p) => !cspIssues.includes(p));

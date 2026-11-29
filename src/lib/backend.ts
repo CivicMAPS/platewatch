@@ -12,12 +12,13 @@
  */
 import { countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, getObservation } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
+import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
 import { applyInfringementResult, type InfringementHandoff, type InfringementResult } from './infringement';
 import { buildIssuedRecord, type WizardValues } from './issuance';
 import { allocateNumber, closeNumber, deviceKey, getBundle, holdWizard, ifAbandoned, raisePoolFloors, setSigningScope, evidenceJob, parseEvidenceJob, type StoredBundle } from './signer';
 import { toLocalIso } from './time';
-import type { HotHitPayload, InfringementRecord, ScanRecord, Settings, VoidReason } from './types';
+import type { HotHitPayload, InfringementRecord, PatrolAreaAssignment, ScanRecord, Settings, VoidReason } from './types';
 
 export interface BackendState {
   configured: boolean;
@@ -38,9 +39,11 @@ const serverKey = (name: string) => () => `${name}:${serverScope()}`;
 const DEVICE_KEY = serverKey('backendDevice');
 const CURSOR_KEY = serverKey('backendCursor');
 const LAST_KEY = serverKey('backendLast');
+const profileScope = () => JSON.stringify([serverScope(), settingsRef().officerNumber?.trim(), settingsRef().backendToken?.trim()]);
 
 let settingsRef: () => Settings = () => ({}) as Settings;
 let state: BackendState = { configured: false, pending: 0, syncing: false };
+let areaProfile: { scope: string; area: PatrolAreaAssignment | null } | undefined;
 const listeners = new Set<() => void>();
 
 export function backendState(): BackendState {
@@ -108,6 +111,35 @@ async function request<T>(method: string, path: string, opts: { json?: unknown; 
   return data as T;
 }
 
+type DeviceProfile = { pools?: { day: string; lastSequence: number }[]; patrolArea?: PatrolAreaAssignment | null };
+
+async function restoreDeviceArea() {
+  const scope = profileScope();
+  // An offline assignment belongs to this server and sign-in. Keep the bearer token out of the storage key.
+  const key = `patrolArea:${await sha256Hex(new Blob([scope]))}`;
+  if (areaProfile?.scope !== scope) {
+    const cached = await getKv<PatrolAreaAssignment | null>(key).catch(() => null);
+    if (profileScope() !== scope) return null;
+    areaProfile = { scope, area: cached ?? null };
+    setState({});
+  }
+  return { key, scope };
+}
+
+async function refreshDeviceProfile(profile: Awaited<ReturnType<typeof restoreDeviceArea>>): Promise<DeviceProfile | null> {
+  if (!profile || profile.scope !== profileScope() || areaProfile?.scope !== profile.scope) return null;
+  const { scope, key } = profile;
+  const me = await request<DeviceProfile>('GET', '/api/devices/me', { timeoutMs: 5000 }).catch(() => null);
+  if (!me || profileScope() !== scope) return null;
+  const area = me.patrolArea ?? null;
+  if (areaProfile.area?.type !== area?.type || areaProfile.area?.value !== area?.value) {
+    areaProfile = { scope, area };
+    setState({});
+    await putKv(key, area).catch(() => undefined);
+  }
+  return me;
+}
+
 /** The officer a Code 1 call is about, when known (overrides the Settings number in `request`). */
 const officerHeader = (officer?: string): Record<string, string> => (officer?.trim() ? { 'X-Officer-Number': officer.trim() } : {});
 
@@ -149,7 +181,7 @@ async function scanJson(s: ScanRecord): Promise<Record<string, unknown>> {
 
 /** Send what is queued, oldest first. Infringement statements go in chain order. */
 async function pushOutbox(): Promise<void> {
-  const items = await getOutbox();
+  const items = (await getOutbox()).filter((item) => !item.rejected);
   const batch: { scans: unknown[]; observations: unknown[]; hotEvents: unknown[] } = { scans: [], observations: [], hotEvents: [] };
   const batched: typeof items = [];
   for (const it of items) {
@@ -173,8 +205,13 @@ async function pushOutbox(): Promise<void> {
   async function flushBatch() {
     if (!batched.length) return;
     try {
-      await request('POST', '/api/sync', { json: batch });
-      for (const it of batched) await removeOutbox(it.key, it.queuedAt);
+      const response = await request<{ rejected: { kind: string; id: string; error: string }[] }>('POST', '/api/sync', { json: batch });
+      const rejected = new Map(response.rejected.map((row) => [`${row.kind}:${row.id}`, row.error]));
+      for (const it of batched) {
+        const error = rejected.get(it.key);
+        if (error) await markOutboxFailed(it.key, it.queuedAt, error, true);
+        else await removeOutbox(it.key, it.queuedAt);
+      }
     } catch (e) {
       for (const it of batched) await markOutboxFailed(it.key, it.queuedAt, (e as Error).message);
       throw e;
@@ -352,6 +389,7 @@ async function pushEvidence(jobId: string, queuedAt: number): Promise<boolean> {
   if (forScope !== undefined && forScope !== serverScope()) return false;
   const s = await getScan(scanId);
   if (!s) return Date.now() - queuedAt > EVIDENCE_WAIT_MS;
+  if (!s.image.size) return true;
   await request('PUT', `/api/evidence/${encodeURIComponent(scanId)}`, { body: s.image, headers: { 'Content-Type': s.image.type || 'image/jpeg', 'X-Content-SHA256': s.sha256 }, timeoutMs: 60_000 });
   return true;
 }
@@ -416,16 +454,15 @@ export function syncNow(): Promise<void> {
   running = (async () => {
     setState({ syncing: true });
     try {
+      const area = await restoreDeviceArea();
       await reconcileIssued();
       const dev = (await getKv<BackendState['device']>(DEVICE_KEY())) ?? undefined;
       if (!dev || dev.status !== 'approved') await registerDevice();
       // Continue the officer's daily I-N sequence from what the backend already accepted (another handset).
       const officer = settingsRef().officerNumber?.trim();
-      if (officer) {
-        const asked = serverScope(); // the backend these pools come from
-        const me = await request<{ pools?: { day: string; lastSequence: number }[] }>('GET', '/api/devices/me').catch(() => null);
-        if (me?.pools?.length) await raisePoolFloors(officer, me.pools, asked);
-      }
+      const asked = serverScope();
+      const me = await refreshDeviceProfile(area);
+      if (officer && me?.pools?.length) await raisePoolFloors(officer, me.pools, asked);
       // Updates (void decisions, payments) are pulled even when sending failed, then the error shows.
       let pushError: unknown = null;
       try {
@@ -555,9 +592,9 @@ export async function requestVoid(scan: ScanRecord, reason: VoidReason, note: st
   return next;
 }
 
-export async function paymentLookup(plate: string, at: number, ref?: string): Promise<{ source: string; sourceRef: string; paidFrom: number; paidTo: number } | null> {
-  const q = new URLSearchParams({ plate, at: String(at), ...(ref ? { ref } : {}) });
-  return (await request<{ session: { source: string; sourceRef: string; paidFrom: number; paidTo: number } | null }>('GET', `/api/payments/lookup?${q}`, { timeoutMs: 6000 })).session;
+export async function paymentLookup(plate: string, at: number): Promise<import('./types').PaymentSession[]> {
+  const q = new URLSearchParams({ plate, at: String(at) });
+  return (await request<{ sessions: import('./types').PaymentSession[] }>('GET', `/api/payments/lookup?${q}`, { timeoutMs: 2500 })).sessions;
 }
 
 /** Install the development host when a backend is configured and EnforcementMAPS is absent. */
@@ -580,6 +617,9 @@ export function installBackend(getSettings: () => Settings): void {
   const devHost: EnforcementMapsHost = {
     get officerNumber() {
       return isConfigured() ? settingsRef().officerNumber : undefined;
+    },
+    get patrolArea() {
+      return areaProfile?.scope === profileScope() ? areaProfile.area : null;
     },
     async reportHotHit(hit: HotHitPayload) {
       if (!isConfigured()) throw new Error('No backend configured.');

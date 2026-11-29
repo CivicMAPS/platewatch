@@ -21,15 +21,15 @@ describe('isAutoCapturePlate (shared vectors)', () => {
 
 describe('isPlateVariant', () => {
   it('treats one OCR slip of the same plate as the same vehicle', () => {
-    expect(isPlateVariant('1UR6YF', '1UP6YF')).toBe(true); // R read as P
-    expect(isPlateVariant('1UR6YF', '1UD6YF')).toBe(true); // R read as D
-    expect(isPlateVariant('EDA8899', 'EDAB899')).toBe(true); // 8 read as B
-    expect(isPlateVariant('EDA8899', 'DA8899')).toBe(true); // extra leading character
+    expect(isPlateVariant('1QR6QX', '1QP6QX')).toBe(true); // R read as P
+    expect(isPlateVariant('1QR6QX', '1QD6QX')).toBe(true); // R read as D
+    expect(isPlateVariant('EQF8877', 'EQFB877')).toBe(true); // 8 read as B
+    expect(isPlateVariant('EQF8877', 'QF8877')).toBe(true); // extra leading character
     expect(isPlateVariant('ABO123', 'AB0123')).toBe(true);
   });
   it('keeps different vehicles apart', () => {
-    expect(isPlateVariant('1UR6YF', '2FE70T')).toBe(false);
-    expect(isPlateVariant('ZAF402', '1XA5PL')).toBe(false);
+    expect(isPlateVariant('1QR6QX', '3QF90T')).toBe(false);
+    expect(isPlateVariant('ZQF907', '5QX5QZ')).toBe(false);
     expect(isPlateVariant('ABC123', 'ABC789')).toBe(false);
   });
 });

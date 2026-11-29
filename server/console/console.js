@@ -2,7 +2,7 @@
 // Everything that came from a device (plates, notes, names) is set with textContent, never HTML.
 
 const $app = document.getElementById('app');
-const S = { auth: null, tab: 'live', selected: null, data: {}, timer: null, tick: null };
+const S = { auth: null, mode: 'development', tab: 'live', selected: null, data: {}, timer: null, tick: null };
 const ROLE_LABEL = { officer: 'Officer', dispatch: 'Dispatch', team_supervisor: 'Team supervisor', compliance_lead: 'Compliance lead' };
 const isManager = () => S.auth && (S.auth.role === 'team_supervisor' || S.auth.role === 'compliance_lead');
 const ALERT_STATUS = { active: ['alert', 'Active'], radio_requested: ['alert', 'Radio response requested'], resolved: ['active', 'Resolved — officer OK'], escalated: ['inactive', 'Escalated to Code 1'], acknowledged: ['alert', 'Acknowledged'], cleared: ['active', 'Cleared'], cancelled: ['inactive', 'Cancelled'] };
@@ -72,13 +72,18 @@ function loginView(error) {
     S.auth = { token: token.value.trim() };
     try {
       const dir = await api('GET', '/api/console/directory');
-      render(dir.bootstrap ? bootstrapView(dir) : pickView(dir));
+      if (S.mode === 'oidc') {
+        const me = await api('GET', '/api/console/me');
+        Object.assign(S.auth, me);
+        sessionStorage.setItem('pw-console', JSON.stringify(S.auth));
+        start();
+      } else render(dir.bootstrap ? bootstrapView(dir) : pickView(dir));
     } catch (err) { S.auth = null; render(loginView(err.message)); }
   } },
     h('h2', {}, 'PlateWatch console'),
-    h('p', { class: 'muted small' }, 'CommandMAPS stand-in for development and field testing. Production sign-in is CivicMAPS identity.'),
+    h('p', { class: 'muted small' }, S.mode === 'oidc' ? 'Use a console access token issued by your identity provider.' : 'Development sign-in · CommandMAPS field-test console'),
     error ? h('div', { class: 'notice alert' }, error) : null,
-    h('div', { class: 'stack' }, h('label', { class: 'f' }, 'Console token', token), h('button', { class: 'btn primary', type: 'submit' }, 'Continue')));
+    h('div', { class: 'stack' }, h('label', { class: 'f' }, S.mode === 'oidc' ? 'OIDC access token' : 'Development console token', token), h('button', { class: 'btn primary', type: 'submit' }, 'Continue')));
 }
 
 function pickView(dir, error) {
@@ -269,9 +274,25 @@ const VIEWS = {
     } }, h('h2', {}, 'Add or update staff'), h('p', { class: 'muted small' }, 'Same staff number updates the record. Officers need their handset officer number; a team links officers to their team supervisor.'),
       h('div', { class: 'formgrid' }, Object.entries({ id: 'Staff number', name: 'Name', role: 'Role', officerNumber: 'Officer number', team: 'Team', branch: 'Branch' }).map(([k, l]) => h('label', { class: 'f' }, l, f[k]))),
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn primary', type: 'submit' }, 'Save')));
+    const patrolArea = (x) => {
+      const label = x.patrolArea ? `${x.patrolArea.type === 'rpa' ? 'RPA' : 'Zone'} ${x.patrolArea.value}` : 'Unassigned';
+      if (!mgr || !x.active || !x.officerNumber) return label;
+      const type = h('select', { 'aria-label': `Area type for ${x.name}` },
+        [['', 'Unassigned'], ['patrol_zone', 'Patrol zone'], ['rpa', 'RPA']].map(([value, text]) =>
+          h('option', { value, selected: (x.patrolArea?.type ?? '') === value }, text)));
+      const value = h('input', { 'aria-label': `Area ID for ${x.name}`, value: x.patrolArea?.value ?? '', placeholder: 'Area ID', maxlength: 64, size: 8 });
+      return h('form', { class: 'row', 'data-patrol-area': x.id, onsubmit: async (e) => {
+        e.preventDefault();
+        try {
+          await api('POST', `/api/console/staff/${encodeURIComponent(x.id)}/patrol-area`, { patrolArea: type.value ? { type: type.value, value: value.value } : null });
+          toast('Patrol area saved.');
+          refresh();
+        } catch (err) { toast(err.message); }
+      } }, type, value, h('button', { class: 'btn', type: 'submit' }, 'Save area'));
+    };
     return h('div', { class: 'stack' }, mgr ? form : h('div', { class: 'notice' }, 'Team supervisors and the compliance lead manage the roster.'),
       h('section', { class: 'card' }, h('h2', {}, `Roster · on shift ${r.day}`),
-        table(['Staff', 'Name', 'Role', 'Officer no.', 'Team', 'Branch', 'On shift today'], r.staff.map((x) => [h('span', { class: 'mono' }, x.id), x.name, ROLE_LABEL[x.role], h('span', { class: 'mono' }, x.officerNumber || '—'), x.team || '—', x.branch,
+        table(['Staff', 'Name', 'Role', 'Officer no.', 'Team', 'Branch', 'Patrol area', 'On shift today'], r.staff.map((x) => [h('span', { class: 'mono' }, x.id), x.name, ROLE_LABEL[x.role], h('span', { class: 'mono' }, x.officerNumber || '—'), x.team || '—', x.branch, patrolArea(x),
           mgr ? h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: x.onShift, 'data-shift': x.id, onchange: async (e) => { try { await api('POST', `/api/console/staff/${encodeURIComponent(x.id)}/shift`, { day: r.day, on: e.target.checked }); } catch (err) { toast(err.message); } refresh(); } }), x.onShift ? 'On shift' : 'Off')
             : x.onShift ? pill('active', 'On shift') : pill('inactive', 'Off')]))));
   },
@@ -314,8 +335,11 @@ const VIEWS = {
         h('h2', { style: 'margin-top:16px' }, '702 by payment source'), table(['Source', 'Internal', 'Count'], a.bySource.map((x) => [x.source, VARIANT_LABEL[x.variant], x.n]))));
   },
   payments() {
-    const plateIn = h('input', { required: true, placeholder: '1UR6YF', autocomplete: 'off' });
+    const plateIn = h('input', { required: true, placeholder: '1QR6QX', autocomplete: 'off' });
     const source = h('select', {}, ['easypark', 'paystay', 'meter', 'ticket', 'other'].map((v) => h('option', { value: v }, v)));
+    const area = h('input', { placeholder: 'Parking area ID' });
+    const segment = h('input', { placeholder: 'Road segment ID' });
+    const side = h('select', {}, ['', 'both', 'north', 'south', 'east', 'west', 'centre', 'odd', 'even'].map((value) => h('option', { value }, value || 'Select side')));
     const ref = h('input', { placeholder: '7514', autocomplete: 'off' });
     const now = new Date();
     const local = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -323,12 +347,12 @@ const VIEWS = {
     const to = h('input', { type: 'datetime-local', value: local(new Date(now.getTime() + 3600_000)), required: true });
     const form = h('form', { class: 'card', onsubmit: async (e) => {
       e.preventDefault();
-      try { await api('POST', '/api/console/paid-sessions', { plate: plateIn.value, source: source.value, sourceRef: ref.value, paidFrom: new Date(from.value).getTime(), paidTo: new Date(to.value).getTime() }); toast('Paid session created.'); refresh(); } catch (err) { toast(err.message); }
+      try { await api('POST', '/api/console/paid-sessions', { plate: plateIn.value, source: source.value, sourceRef: ref.value, parkingAreaId: area.value, segmentId: segment.value, side: side.value, paidFrom: new Date(from.value).getTime(), paidTo: new Date(to.value).getTime() }); toast('Paid session created.'); refresh(); } catch (err) { toast(err.message); }
     } }, h('h2', {}, 'Create a paid session (test provider)'),
-      h('p', { class: 'muted small' }, 'Stands in for EasyPark / PayStay while no payment provider is integrated. The handset’s “Look up paid session” finds these; the officer still confirms and saves the check.'),
-      h('div', { style: 'display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))' }, h('label', { class: 'f' }, 'Plate', plateIn), h('label', { class: 'f' }, 'Source', source), h('label', { class: 'f' }, 'Area / meter', ref), h('label', { class: 'f' }, 'Paid from', from), h('label', { class: 'f' }, 'Paid to', to)),
+      h('p', { class: 'muted small' }, 'Synthetic data only. Paid-space scans look up the plate automatically when the test provider is enabled.'),
+      h('div', { style: 'display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))' }, h('label', { class: 'f' }, 'Plate', plateIn), h('label', { class: 'f' }, 'Source', source), h('label', { class: 'f' }, 'Area / meter', ref), h('label', { class: 'f' }, 'Parking area ID', area), h('label', { class: 'f' }, 'Road segment ID', segment), h('label', { class: 'f' }, 'Side', side), h('label', { class: 'f' }, 'Paid from', from), h('label', { class: 'f' }, 'Paid to', to)),
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn primary', type: 'submit' }, 'Create')));
-    return h('div', { class: 'grid2' }, form, h('section', { class: 'card' }, h('h2', {}, 'Paid sessions'), table(['Plate', 'Source', 'Ref', 'From', 'To', 'By'], (S.data.paid || []).map((p) => [plate(p.plate), p.source, p.sourceRef, stamp(p.paidFrom), stamp(p.paidTo), p.createdBy]))));
+    return h('div', { class: 'grid2' }, form, h('section', { class: 'card' }, h('h2', {}, 'Paid sessions'), table(['Plate', 'Source', 'Ref', 'Location', 'From', 'To', 'By'], (S.data.paid || []).map((p) => [plate(p.plate), p.source, p.sourceRef, [p.parkingAreaId, p.segmentId, p.side].filter(Boolean).join(' · '), stamp(p.paidFrom), stamp(p.paidTo), p.createdBy]))));
   },
   devices() {
     const sup = isManager();
@@ -453,4 +477,5 @@ function start() {
 }
 
 try { S.auth = JSON.parse(sessionStorage.getItem('pw-console') || 'null'); } catch { S.auth = null; }
-if (S.auth?.staffId) start(); else render(loginView());
+if (S.auth?.role) start(); else fetch('/api/auth/mode').then((res) => res.json()).then(({ mode }) => { S.mode = mode; })
+  .catch(() => {}).finally(() => { if (!S.auth) render(loginView()); });

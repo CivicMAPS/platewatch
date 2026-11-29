@@ -244,7 +244,7 @@ export function registerSafety(
   cfg: SafetyConfig,
   h: {
     now: () => number;
-    needDevice: (c: Ctx) => string;
+    needDevice: (c: Ctx) => Promise<string>;
     deviceOfficer: (c: Ctx) => Promise<string>;
     staffAuth: (c: Ctx, roles?: readonly StaffRole[]) => Promise<NonNullable<Ctx['staff']>>;
     audit: (c: Ctx, action: string, entity: string, id: string, data?: unknown) => Promise<unknown>;
@@ -253,7 +253,7 @@ export function registerSafety(
   /* ── Device ── */
 
   r.on('POST', '/api/hot-hits', async (c) => {
-    const keyId = h.needDevice(c);
+    const keyId = await h.needDevice(c);
     const b = await c.body<{ hit?: Record<string, unknown> }>();
     const id = await tx(db, (q) => upsertHit(q, keyId, b.hit ?? {}, cfg));
     const row = (await db.query<{ ack_deadline: Date }>('select ack_deadline from hot_hits where id = $1', [id])).rows[0]!;
@@ -261,7 +261,7 @@ export function registerSafety(
   });
 
   r.on('POST', '/api/hot-hits/:id/response', async (c) => {
-    h.needDevice(c);
+    await h.needDevice(c);
     const b = await c.body<{ response?: string; note?: string; at?: number; officerNumber?: string; hit?: Record<string, unknown> }>();
     const officer = str(b.officerNumber, 12).trim() || str(b.hit?.officerNumber, 12).trim() || (await h.deviceOfficer(c));
     await tx(db, async (q) => {
@@ -274,7 +274,7 @@ export function registerSafety(
 
   /** The handset's own soft Code 1 at the acknowledgement deadline (idempotent per hit). */
   r.on('POST', '/api/alerts/soft-code1', async (c) => {
-    const keyId = h.needDevice(c);
+    const keyId = await h.needDevice(c);
     const b = await c.body<{ hit?: Record<string, unknown>; at?: number; location?: unknown }>();
     const now = h.now();
     return tx(db, async (q) => {
@@ -289,7 +289,7 @@ export function registerSafety(
 
   /** Officer duress (from the hot-list pop-up, or any Code 1 the handset raises). */
   r.on('POST', '/api/code1', async (c) => {
-    const keyId = h.needDevice(c);
+    const keyId = await h.needDevice(c);
     const b = await c.body<{ id?: string; hit?: Record<string, unknown>; cause?: string; at?: number; location?: unknown }>();
     const now = h.now();
     // No officer header (older handset, number typed on the pop-up): the hit's officer, then the device's.
@@ -304,7 +304,7 @@ export function registerSafety(
   });
 
   r.on('POST', '/api/code1/:id/location', async (c) => {
-    h.needDevice(c);
+    await h.needDevice(c);
     const l = loc(await c.body());
     if (!l) throw new HttpError(422, 'invalid', 'lat and lng are required.');
     const at = num((await c.body<{ at?: number }>()).at) ?? h.now();
@@ -316,7 +316,7 @@ export function registerSafety(
   });
 
   r.on('POST', '/api/code1/:id/cancel', async (c) => {
-    h.needDevice(c);
+    await h.needDevice(c);
     const officer = await h.deviceOfficer(c);
     const b = await c.body<{ reason?: string }>();
     return tx(db, async (q) => {
@@ -332,7 +332,7 @@ export function registerSafety(
 
   /** What the handset shows: its own open alerts and the branch's Code 1s (alarm until received). */
   r.on('GET', '/api/alerts/live', async (c) => {
-    h.needDevice(c);
+    await h.needDevice(c);
     const officer = await h.deviceOfficer(c);
     const me = await officerOf(db, officer);
     const branch = me?.branch ?? cfg.defaultBranch;
@@ -360,7 +360,7 @@ export function registerSafety(
   });
 
   r.on('POST', '/api/alerts/:id/receipt', async (c) => {
-    h.needDevice(c);
+    await h.needDevice(c);
     const officer = await h.deviceOfficer(c);
     await db.query('insert into alert_receipts (alert_id, officer_number) values ($1,$2) on conflict do nothing', [c.params.id, officer]);
     await event(db, c.params.id!, officer, 'officer', 'alarm_received');
@@ -369,7 +369,7 @@ export function registerSafety(
 
   /** Full profile for the pop-up's "More information": match history, interactions, known locations. */
   r.on('GET', '/api/hot-profile', async (c) => {
-    h.needDevice(c);
+    await h.needDevice(c);
     return profile(db, c.url.searchParams.get('plate') ?? '', c.url.searchParams.get('entryId'));
   });
 

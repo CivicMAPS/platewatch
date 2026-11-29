@@ -54,7 +54,7 @@ export interface OffenceOffer {
   variantSource?: 'derived';
 }
 
-type Timing = Pick<Observation, 'startedAt' | 'limitMinutes' | 'graceMinutes' | 'concession' | 'payment' | 'paymentWaived'>;
+type Timing = Pick<Observation, 'startedAt' | 'limitMinutes' | 'graceMinutes' | 'concession' | 'payment' | 'paymentWaived' | 'paymentOnly'>;
 
 /** Derived internal 702 classification from the payment state carried on the timing. */
 export function deriveInternalVariant(payment: Pick<NonNullable<Observation['payment']>, 'paidTo'> | undefined): Exclude<InternalVariant, 'unknown'> {
@@ -64,7 +64,7 @@ export function deriveInternalVariant(payment: Pick<NonNullable<Observation['pay
 /** The offence the scan at `at` supports for a timing, or null. Time first, then payment. */
 export function offenceFor(o: Timing, at: number): OffenceOffer | null {
   const allowanceAt = o.startedAt + (o.limitMinutes + o.graceMinutes) * 60_000;
-  if (at >= allowanceAt) return { code: '701', basis: 'allowance_exceeded', timeFrom: o.startedAt, reachedAt: allowanceAt };
+  if (!o.paymentOnly && at >= allowanceAt) return { code: '701', basis: 'allowance_exceeded', timeFrom: o.startedAt, reachedAt: allowanceAt };
   // Disability permit (2 × allowance) or FS permit in a foreshore space: no payment required.
   if (o.concession || o.paymentWaived || !o.payment) return null;
   const variant = deriveInternalVariant(o.payment);

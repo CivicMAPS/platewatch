@@ -290,6 +290,10 @@ async function shareCode1Location(): Promise<void> {
 }
 
 const OPEN = new Set(['active', 'radio_requested', 'acknowledged']);
+
+export function ringingBranchCode1(): LiveAlert | undefined {
+  return state.branch.find((alert) => OPEN.has(alert.status) && !alert.received);
+}
 let alarmTimer: ReturnType<typeof setInterval> | null = null;
 
 async function pollLive(): Promise<void> {
@@ -309,7 +313,7 @@ async function pollLive(): Promise<void> {
 
 /** Branch Code 1 not yet received: repeat the alarm until the officer presses RECEIVED. */
 function syncAlarm(): void {
-  const ringing = state.branch.some((a) => OPEN.has(a.status) && !a.received);
+  const ringing = ringingBranchCode1();
   if (ringing && !alarmTimer) {
     feedback('alarm', { vibrate: true, sound: true });
     alarmTimer = setInterval(() => feedback('alarm', { vibrate: true, sound: true }), 2500);

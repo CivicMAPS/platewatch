@@ -66,7 +66,8 @@ export function sessionApplies(s: PaymentSession, place: LookupPlace, refs = pay
   const b = sideKey(place.side);
   // A known side that differs is another side of the street, with or without a segment on the payment.
   if (a && b && a !== b) return false;
-  if (ref) return refs.includes(ref) || (!!seg && seg === place.segmentId);
+  // An explicit number decides: another number on the same segment pays for another restriction (paymentFor).
+  if (ref) return refs.includes(ref);
   // No number on the payment: only its segment can place it; with neither it is not placed at all
   // (a test session entered without a number), which the test provider treats as paying anywhere.
   return seg ? seg === place.segmentId : true;
@@ -199,4 +200,18 @@ export function timingPaymentAfter(
   if (scan.paymentConflict) return first ? undefined : prev;
   if (!scan.payment) return prev;
   return first ? effectivePayment(scan.payment, at) : mergeTimingPayment(prev, timingPayment(scan.payment));
+}
+
+/**
+ * The timing's payment rebuilt from every scan of the timing, oldest first (`timingPaymentAfter` on
+ * each). Used when a scan's result changes after it was merged (an approval or a new conflict), so a
+ * rejected result never lingers on the timing.
+ */
+export function timingPaymentFromScans(
+  scans: readonly (Pick<PaymentFields, 'payment' | 'paymentConflict'> & { id: string; meta: { capturedAt: number } })[],
+  firstScanId: string,
+): { status: 'paid' | 'not_found'; paidTo?: number } | undefined {
+  let out: { status: 'paid' | 'not_found'; paidTo?: number } | undefined;
+  for (const s of [...scans].sort((a, b) => a.meta.capturedAt - b.meta.capturedAt)) out = timingPaymentAfter(out, s, s.meta.capturedAt, s.id === firstScanId);
+  return out;
 }

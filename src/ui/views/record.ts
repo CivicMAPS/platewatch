@@ -5,7 +5,7 @@ import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { evidenceFileName } from '../../lib/capture';
 import { deleteScan, getList, getObservation, getScan, getScansForObservation, putObservation, saveScan } from '../../lib/db';
-import { approve, timingPaymentAfter } from '../../lib/paymentLookup';
+import { approve, timingPaymentFromScans } from '../../lib/paymentLookup';
 import { officerNumber } from '../../lib/host';
 import { readExifSummary } from '../../lib/exif';
 import { describeOcr, timingState } from '../../lib/recordSummary';
@@ -311,8 +311,8 @@ export function recordView(params: Record<string, string>, app: App): View {
     if (!scan) return;
     try {
       const next: ScanRecord = { ...scan, ...approve(scan, method, officerNumber(app.settings.officerNumber), Date.now()) };
-      const first = !observation || observation.firstScanId === next.id;
-      const obs = observation ? { ...observation, payment: timingPaymentAfter(observation.payment, next, next.meta.capturedAt, first) } : undefined;
+      const others = observation ? (await getScansForObservation(observation.id)).filter((x) => x.id !== next.id) : [];
+      const obs = observation ? { ...observation, payment: timingPaymentFromScans([...others, next], observation.firstScanId) } : undefined;
       await saveScan(next, obs);
       scan = next;
       if (obs) observation = obs;

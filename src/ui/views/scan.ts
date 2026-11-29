@@ -2,7 +2,7 @@ import { patrol, hasPatrol, frameUrlFor, type Sighting } from '../../lib/patrol'
 import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { isPaidBy, manualPaidWindow, paymentFor, paymentLines, topUpPaidTo } from '../../lib/payment';
-import { approve, classifySessions, paymentRefs, timingPaymentAfter, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
+import { approve, classifySessions, paymentRefs, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { CameraController, CameraError, fileToCanvas, type CameraCapabilities } from '../../lib/camera';
@@ -22,6 +22,7 @@ import {
   putHotEvent,
   getList,
   getScan,
+  getScansForObservation,
   putObservation,
   saveDismissed,
   saveScan,
@@ -1883,9 +1884,12 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
 
   /** The timing after this scan's payment result (`timingPaymentAfter`). */
-  const timingAfter = async (scan: ScanRecord, at: number, first: boolean): Promise<Observation | undefined> => {
+  const timingAfter = async (scan: ScanRecord): Promise<Observation | undefined> => {
     const obs = scan.observationId ? await getObservation(scan.observationId) : undefined;
-    return obs ? { ...obs, payment: timingPaymentAfter(obs.payment, scan, at, first) } : undefined;
+    if (!obs) return undefined;
+    // Rebuilt from every scan of the timing with this scan's new result (review: never keep a rejected one).
+    const scans = (await getScansForObservation(obs.id)).filter((x) => x.id !== scan.id);
+    return { ...obs, payment: timingPaymentFromScans([...scans, scan], obs.firstScanId) };
   };
 
   /** The result with this scan's updated record and timing. */
@@ -1896,12 +1900,12 @@ export function scanView(params: Record<string, string>, app: App): View {
   });
 
   /** Save a payment change on this scan and its timing; the result follows if it is still shown. */
-  const savePayment = async (scanId: string, key: string, at: number, first: boolean, patch: (s: ScanRecord) => Partial<ScanRecord>): Promise<boolean> => {
+  const savePayment = async (scanId: string, key: string, patch: (s: ScanRecord) => Partial<ScanRecord>): Promise<boolean> => {
     const cur = await getScan(scanId);
     // The plate was corrected meanwhile (record → Save and recheck): this result is for another plate.
     if (!cur || cur.key !== key) return false;
     const next: ScanRecord = { ...cur, ...patch(cur) };
-    const obs = await timingAfter(next, at, first);
+    const obs = await timingAfter(next);
     await saveScan(next, obs);
     if (result?.saved?.id === scanId) result = withSaved(result, next, obs);
     return true;
@@ -1919,7 +1923,6 @@ export function scanView(params: Record<string, string>, app: App): View {
     const key = r.saved!.key;
     const at = pending.meta.capturedAt;
     const place = lookupPlace();
-    const first = r.decision.kind === 'timed_new';
     lookupFor = scanId;
     app.update();
     let lookup: NonNullable<ScanRecord['paymentLookup']>;
@@ -1932,7 +1935,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       }
     }
     try {
-      await savePayment(scanId, key, at, first, (s) => withLookup(s, lookup, place, officerNumber(settings().officerNumber)));
+      await savePayment(scanId, key, (s) => withLookup(s, lookup, place, officerNumber(settings().officerNumber)));
       if (result?.saved?.id === scanId && lookup.state !== 'unchecked' && result.decision.kind === 'timed_new') {
         const o = result.observation;
         feedback(o && offenceFor(o, at) ? 'warn' : 'ok', settings());
@@ -1973,7 +1976,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     app.update();
     try {
       const place = lookupPlace();
-      if (!(await savePayment(result.saved.id, result.saved.key, scanAt, result.decision.kind === 'timed_new', (s) => withManual(s, check, place)))) throw new Error('the plate on this record was changed; open the record to check payment.');
+      if (!(await savePayment(result.saved.id, result.saved.key, (s) => withManual(s, check, place)))) throw new Error('the plate on this record was changed; open the record to check payment.');
       manualOpen = false;
       payForm = emptyPayForm();
       const o = result ? offerTiming(result) : undefined;
@@ -1991,7 +1994,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     phase = 'saving';
     app.update();
     try {
-      if (!(await savePayment(result.saved.id, result.saved.key, pending.meta.capturedAt, result.decision.kind === 'timed_new', (s) => approve(s, method, officerNumber(settings().officerNumber), Date.now())))) throw new Error('the plate on this record was changed; approve on the record instead.');
+      if (!(await savePayment(result.saved.id, result.saved.key, (s) => approve(s, method, officerNumber(settings().officerNumber), Date.now())))) throw new Error('the plate on this record was changed; approve on the record instead.');
     } catch (e) {
       app.toast(`Save failed: ${(e as Error).message}`, 'error');
     }

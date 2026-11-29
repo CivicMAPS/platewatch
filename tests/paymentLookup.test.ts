@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { approve, checksDisagree, classifySessions, lookupCheck, sessionApplies, timingPaymentAfter, withLookup, withManual, type LookupPlace, type PaymentSession } from '../src/lib/paymentLookup';
+import { approve, checksDisagree, classifySessions, lookupCheck, sessionApplies, timingPaymentAfter, timingPaymentFromScans, withLookup, withManual, type LookupPlace, type PaymentSession } from '../src/lib/paymentLookup';
 import { offenceFor } from '../src/lib/offence';
 import type { PaymentCheck } from '../src/lib/types';
 
@@ -43,6 +43,8 @@ describe('automatic payment lookup (WF-S30 rev B)', () => {
     expect(sessionApplies({ source: 'meter', sourceRef: '', segmentId: 'com-20055', paidFrom: 0, paidTo: 1 }, place)).toBe(true);
     expect(sessionApplies({ source: 'other', sourceRef: '', paidFrom: 0, paidTo: 1 }, place)).toBe(true);
     expect(sessionApplies({ source: 'easypark', sourceRef: '9999', paidFrom: 0, paidTo: 1 }, place)).toBe(false);
+    // Another payment number on the same segment pays for another restriction (review finding).
+    expect(sessionApplies({ source: 'easypark', sourceRef: '9999', segmentId: 'com-20055', paidFrom: 0, paidTo: 1 }, place)).toBe(false);
     // A side on the payment is checked even without a segment (review finding).
     expect(sessionApplies({ source: 'easypark', sourceRef: '7514', side: 'north', paidFrom: 0, paidTo: 1 }, place)).toBe(false);
     expect(sessionApplies({ source: 'easypark', sourceRef: '7514', side: 'S', paidFrom: 0, paidTo: 1 }, place)).toBe(true);
@@ -115,5 +117,19 @@ describe('automatic payment lookup (WF-S30 rev B)', () => {
       expect(checksDisagree({ status: 'paid', paidTo: t(12) }, { status: 'paid', paidTo: t(12, 5) })).toBe(true);
       expect(checksDisagree({ status: 'not_found' }, { status: 'paid', paidTo: t(12) })).toBe(true);
     });
+  });
+
+  it('an approval rebuilds the timing from every scan, dropping the rejected result (review finding)', () => {
+    const meta = (at: number) => ({ capturedAt: at });
+    const s1 = { id: 's1', meta: meta(t(8)), ...withLookup({}, classifySessions([], t(8), place), place, '4471') };
+    // Scan 2: the lookup found a session to 12:00 (merged), then the officer's check says none.
+    const lk = withLookup({}, classifySessions([here(t(9), t(12))], t(10), place), place, '4471');
+    const manual: PaymentCheck = { status: 'not_found', source: 'easypark', sourceRef: '7514', checkedAt: t(10, 5), checkedBy: '4471' };
+    const s2 = { id: 's2', meta: meta(t(10)), ...lk, ...withManual(lk, manual, place) };
+    expect(s2.paymentConflict).toBe(true);
+    const ok = { ...s2, ...approve(s2, 'manual', '4471', t(10, 6)) };
+    expect(timingPaymentFromScans([ok, s1], 's1')).toEqual({ status: 'not_found' });
+    const timing = { startedAt: t(8), limitMinutes: 240, graceMinutes: 0, payment: timingPaymentFromScans([s1, ok], 's1') };
+    expect(offenceFor(timing, t(10))?.code).toBe('702');
   });
 });

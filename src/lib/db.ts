@@ -213,6 +213,11 @@ export async function getActiveObservations(listId: string): Promise<Observation
   return (await db()).getAllFromIndex('observations', 'by-list-status', [listId, 'active']);
 }
 
+/** Every running timing on any list (WF-S27 27h: a plate seen elsewhere closes its earlier timing). */
+export async function getAllActiveObservations(): Promise<Observation[]> {
+  return (await (await db()).getAll('observations')).filter((o) => o.status === 'active');
+}
+
 export async function getObservation(id: string): Promise<Observation | undefined> {
   return (await db()).get('observations', id);
 }

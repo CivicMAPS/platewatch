@@ -12,6 +12,7 @@ import {
   dismissOverstay,
   expireObservations,
   getActiveObservations,
+  getAllActiveObservations,
   getFlags,
   getObservations,
   putFlag,
@@ -26,7 +27,7 @@ import {
   saveScan,
   uid,
 } from '../../lib/db';
-import { disabilityDoubles, evaluate, isStatutoryRestriction, newObservation, resighting, timingDecision, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
+import { disabilityDoubles, evaluate, isStatutoryRestriction, newObservation, resighting, seenElsewhere, timingDecision, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
 import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT } from '../../lib/dismissal';
 import { areaId, parseArea, PERMIT_TYPE_LABEL } from '../../lib/permit';
 import { feedback, unlockAudio } from '../../lib/feedback';
@@ -104,6 +105,8 @@ interface ResultState {
   hotAcks?: HotListEvent[];
   /** The timing after a first-scan payment check (WF-S30), for the 702 offer. */
   observation?: Observation;
+  /** Running timings of this plate on other lists, closed by this scan (WF-S27 27h). */
+  closedElsewhere?: { listName: string; startedAt: number }[];
 }
 
 
@@ -705,7 +708,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       }
       dismissOpen = false;
 
-      result = { plate, decision: d, hotHits: res.hotHits, comparison, saved, possibleFirsts, hotScanIds };
+      result = await closeElsewhere({ plate, decision: d, hotHits: res.hotHits, comparison, saved, possibleFirsts, hotScanIds });
       phase = 'result';
       manualOpen = false;
       void autoLookup();
@@ -779,6 +782,35 @@ export function scanView(params: Record<string, string>, app: App): View {
     return { saved, comparison, possibleFirsts };
   };
 
+  /**
+   * WF-S27 27h: a scan recorded on this timed or permit-zone list closes the plate's running timings
+   * on every other list (status reset, reason seen_elsewhere, at this shutter time). Once per scan.
+   */
+  const closeElsewhere = async (r: ResultState): Promise<ResultState> => {
+    const s = r.saved;
+    if (!s || !list || s.listId !== list.id || (list.type !== 'timed' && list.type !== 'permit_zone') || r.closedElsewhere) return r;
+    const at = s.meta.capturedAt;
+    const open = seenElsewhere(await getAllActiveObservations(), s.key, list.id, at);
+    if (!open.length) return r;
+    const closed: { listName: string; startedAt: number }[] = [];
+    for (const o of open) {
+      await putObservation({ ...o, status: 'reset', closedAt: at, closedReason: 'seen_elsewhere', closedByScanId: s.id });
+      closed.push({ listName: (await getList(o.listId))?.name ?? 'another list', startedAt: o.startedAt });
+    }
+    void logDiag('seen_elsewhere', { plate: s.plate, closed: open.length });
+    return { ...r, closedElsewhere: closed };
+  };
+
+  /** 27h.2: grey, a recorded fact — the earlier timing in another location was closed. */
+  const closedElsewhereBanner = (r: ResultState): TemplateResult | typeof nothing => {
+    if (!r.closedElsewhere?.length) return nothing;
+    return html`<section class="rounded-md border border-neutral-300 bg-surface p-4 shadow-sm" data-testid="closed-elsewhere">
+      ${statusPill('not_in_force', 'Earlier timing closed')}
+      <p class="mt-2 text-sm text-neutral-800">Seen in another location. ${r.closedElsewhere.map((c, i) => html`${i ? '; ' : ''}<span class="font-semibold">${c.listName}</span> (first sighting <span class="font-plate">${formatClock(c.startedAt)}</span>)`)} — that timing can no longer give an overstay or a 702; timing starts again from this scan.</p>
+      <a class="link mt-1 inline-block text-sm" href="#/plate/${encodeURIComponent(r.plate)}" data-testid="plate-history-link">Plate history — every scan is kept</a>
+    </section>`;
+  };
+
   /** Run an officer decision on the result screen, keeping the result if saving fails. */
   const saveDecision = async (fn: (r: ResultState, at: number) => Promise<ResultState>) => {
     if (!result || !pending || phase === 'saving') return;
@@ -786,7 +818,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     phase = 'saving';
     app.update();
     try {
-      result = await fn(r, pending.meta.capturedAt);
+      result = await closeElsewhere(await fn(r, pending.meta.capturedAt));
       void autoLookup();
       const d = result.decision;
       const s = settings();
@@ -1809,6 +1841,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         ${r.hotHits.length ? hotAlert(r.hotHits) : nothing}
         ${r.hotHits.some((h) => h.strength === 'exact') ? hotAckPanel(r) : nothing}
         ${r.dismissedReason ? dismissedBanner(r.dismissedReason) : nothing}
+        ${closedElsewhereBanner(r)}
         ${decisionPanel(r)}
         ${linkedNote(r)}
         ${r.saved?.infringement ? issuedCard(r.saved.infringement) : nothing}

@@ -415,3 +415,14 @@ export function timingDecision(d: Decision): Decision {
   while (x.kind === 'timed_permit' || x.kind === 'timed_flag_check') x = x.then;
   return x;
 }
+
+/**
+ * WF-S27 27h (owner 29/11/2026): an end-to-end chalking workflow needs two scans of the same plate
+ * in the same road segment and parking area. A scan on another list (another segment, side, part or
+ * parking area) closes the plate's running timings everywhere else: they can no longer produce an
+ * overstay or a 702, and a return starts a new timing. Every scan stays in the plate's history.
+ * Only timings started before this scan's shutter time are closed.
+ */
+export function seenElsewhere(observations: readonly Observation[], key: string, listId: string, at: number): Observation[] {
+  return observations.filter((o) => o.status === 'active' && o.key === key && o.listId !== listId && o.startedAt < at);
+}

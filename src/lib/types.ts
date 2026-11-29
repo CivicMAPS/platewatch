@@ -597,6 +597,10 @@ export interface Observation {
   status: ObservationStatus;
   overstayFlaggedAt: number | null;
   closedAt: number | null;
+  /** Closed automatically because the plate was scanned in another location (WF-S27 27h, owner 29/11/2026). */
+  closedReason?: 'seen_elsewhere';
+  /** The scan in the other location that closed it. */
+  closedByScanId?: string;
   scanCount: number;
   /** Set when status is `dismissed`. */
   dismissReason?: DismissReason;

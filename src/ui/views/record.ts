@@ -146,6 +146,8 @@ function timingLine(o: Observation): TemplateResult {
   }
   if (state === 'dismissed')
     return html`<p class="text-sm text-neutral-700">${statusPill('dismissed', 'Alert dismissed')} ${started}${o.dismissReason ? ` · ${DISMISS_LABEL[o.dismissReason]}` : ''}</p>`;
+  if (o.closedReason === 'seen_elsewhere')
+    return html`<p class="text-sm text-neutral-700" data-testid="timing-seen-elsewhere">${statusPill('not_in_force', 'Closed — seen elsewhere')} ${started} · closed <span class="font-plate">${o.closedAt ? formatClock(o.closedAt) : '—'}</span> when the plate was scanned in another location${o.closedByScanId ? html` (<a class="link" href="#/record/${o.closedByScanId}">that scan</a>)` : nothing}.</p>`;
   const pill = state === 'running' ? statusPill('timing', 'Active') : statusPill('not_in_force', state);
   return html`<p class="text-sm text-neutral-700">${pill} ${started} · allowance ends <span class="font-plate">${formatClock(o.allowanceEndsAt)}</span></p>`;
 }

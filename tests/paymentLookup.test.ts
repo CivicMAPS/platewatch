@@ -134,4 +134,12 @@ describe('automatic payment lookup (WF-S30 rev B)', () => {
     const timing = { startedAt: t(8), limitMinutes: 240, graceMinutes: 0, payment: timingPaymentFromScans([s1, ok], 's1') };
     expect(offenceFor(timing, t(10))?.code).toBe('702');
   });
+
+  it('a top-up saved as the later scan\'s result survives a rebuild (review finding)', () => {
+    const s1 = { id: 's1', meta: { capturedAt: t(8) }, ...withLookup({}, classifySessions([], t(8), place), place, '4471') };
+    const lk = withLookup({}, classifySessions([here(t(9), t(11))], t(10), place), place, '4471');
+    const topUp: PaymentCheck = { ...lk.payment!, method: 'manual', paidTo: t(12), history: [{ paidTo: t(11), checkedAt: t(10), checkedBy: '4471' }] };
+    const s2 = { id: 's2', meta: { capturedAt: t(10) }, ...lk, payment: topUp, paymentAlt: lk.payment, paymentConflict: false };
+    expect(timingPaymentFromScans([s1, s2], 's1')).toEqual({ status: 'paid', paidTo: t(12) });
+  });
 });

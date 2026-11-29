@@ -2,7 +2,7 @@ import { patrol, hasPatrol, frameUrlFor, type Sighting } from '../../lib/patrol'
 import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { isPaidBy, manualPaidWindow, paymentFor, paymentLines, topUpPaidTo } from '../../lib/payment';
-import { approve, classifySessions, paymentRefs, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
+import { approve, classifySessions, paymentRefs, primarySource, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { CameraController, CameraError, fileToCanvas, type CameraCapabilities } from '../../lib/camera';
@@ -948,6 +948,9 @@ export function scanView(params: Record<string, string>, app: App): View {
         result = { ...result, decision: { kind: 'timed_new', instance: d.instance, concession: d.concession }, saved };
         feedback('ok', settings());
       }
+      // Same post-record processing as check() and saveDecision(): seen elsewhere (27h), payment lookup.
+      result = await closeElsewhere(result);
+      void autoLookup();
       phase = 'result';
     } catch (e) {
       app.toast(`Save failed: ${(e as Error).message}`, 'error');
@@ -2033,21 +2036,30 @@ export function scanView(params: Record<string, string>, app: App): View {
   /** 30e.4: the driver topped up — the officer enters the new paid to; earlier values kept as history. */
   const saveTopUp = async () => {
     const obs = result?.comparison?.observation;
-    if (!result || !obs || !pending || obs.payment?.status !== 'paid') return;
+    const scan = result?.saved;
+    if (!result || !obs || !scan || !pending || obs.payment?.status !== 'paid') return;
     const scanAt = pending.meta.capturedAt;
     const t = topUpPaidTo({ scanAt, paidTo: topUp.paidTo, currentPaidTo: obs.payment.paidTo, endsTomorrow: topUp.endsTomorrow });
     if ('error' in t) return void ((topUp = { ...topUp, error: t.error }), app.update());
     const { paidTo } = t;
-    const first = await getScan(obs.firstScanId);
-    const now = Date.now();
     const by = officerNumber(settings().officerNumber);
-    const updatedObs: Observation = { ...obs, payment: { status: 'paid', paidTo } };
-    if (first?.payment) {
-      const p = first.payment;
-      await saveScan({ ...first, payment: { ...p, paidTo, history: [...(p.history ?? []), ...(p.paidTo !== undefined ? [{ paidTo: p.paidTo, checkedAt: p.checkedAt, checkedBy: p.checkedBy }] : [])], checkedAt: now, checkedBy: by } }, updatedObs);
-    } else await putObservation(updatedObs);
-    topUp = { open: false, paidTo: '', endsTomorrow: false, error: '' };
-    result = { ...result, comparison: { ...result.comparison!, observation: updatedObs } };
+    try {
+      // Saved as this scan's payment result (the timing is rebuilt from the scans), the earlier value kept as history.
+      const saved = await savePayment(scan.id, scan.key, (cur) => {
+        const prev = cur.payment;
+        const base = prev ?? { status: 'paid' as const, method: 'manual' as const, ...primarySource(pending?.meta.payment), checkedAt: Date.now(), checkedBy: by };
+        const earlier = prev?.paidTo ?? obs.payment?.paidTo;
+        return {
+          payment: { ...base, status: 'paid', method: 'manual', paidTo, checkedAt: Date.now(), checkedBy: by, history: [...(prev?.history ?? []), ...(earlier !== undefined ? [{ paidTo: earlier, checkedAt: prev?.checkedAt ?? Date.now(), checkedBy: prev?.checkedBy ?? by }] : [])] },
+          ...(prev && prev.method === 'lookup' ? { paymentAlt: prev } : {}),
+          paymentConflict: false,
+        };
+      });
+      if (!saved) throw new Error('the plate on this record was changed.');
+      topUp = { open: false, paidTo: '', endsTomorrow: false, error: '' };
+    } catch (e) {
+      topUp = { ...topUp, error: `Save failed: ${(e as Error).message}` };
+    }
     app.update();
   };
 

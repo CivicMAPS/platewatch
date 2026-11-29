@@ -485,6 +485,8 @@ async function main() {
   await page.click('[data-testid=possible-same]');
   await page.waitForSelector('[data-testid=lookalike-link]', { visible: true });
   await waitText('A8C123 read as ABC123');
+  // Resolving a look-alike runs the same post-record steps: the payment lookup card appears.
+  await page.waitForSelector('[data-testid=payment-lookup]', { visible: true, timeout: 20000 });
   // 8AD999 is a look-alike of the hot-list plate BAD999 → verify interrupt; "Not the hot-list vehicle".
   await rescan('8AD999');
   await page.waitForSelector('[data-testid=hot-lookalike]', { visible: true, timeout: 20000 });

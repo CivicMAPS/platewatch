@@ -11,6 +11,7 @@ import {
   segmentKey,
   type AllowDraft,
   type HotDraft,
+  type PermitZoneDraft,
   type TimedDraft,
 } from '../src/lib/importer';
 import type { AllowList, TimedList } from '../src/lib/types';
@@ -60,6 +61,7 @@ describe('parseSign', () => {
     expect(parseSign('No Parking')).toEqual({ note: 'No parking', control: 'no_parking' });
     expect(parseSign('loading_zone')).toEqual({ note: 'Loading zone (no time limit given)', control: 'loading_zone' });
     expect(parseSign('Permit Zone')).toEqual({ note: 'Permit zone', control: 'permit_zone' });
+    expect(parseSign('PZ')).toEqual({ note: 'Permit zone', control: 'permit_zone' });
   });
 });
 
@@ -421,3 +423,61 @@ describe('kerbside releases and area datasets through the importer', () => {
 function templateCsvText(): string {
   return [CSV_TEMPLATES.hot.header, CSV_TEMPLATES.hot.example].join('\n');
 }
+
+describe('permit zone kerbs (owner direction 30/11/2026: PZ = area permit holders only, at all times)', () => {
+  const H = CSV_TEMPLATES.timed.header;
+  const row = (part: string, side: string, status: string, control: string, sign: string, minutes = '', days = '') =>
+    `copp-rpa25-ashworth,${part},,13,,Ashworth Street,Albert Park,Bleakhouse Lane,Philipson Street,${side},No. 2,No. 18,25,,,,,${status},${control},${sign},${minutes},${days},,,,,COPP-RPA-25 | Ashworth Street | South,`;
+
+  it('a kerb signed only PZ becomes a permit zone for its council and area, every day at all times', () => {
+    const r = parseImportFile(`${H}\n${row('south-02', 'south', 'supplied', 'permit_zone', 'PZ')}\n`, 'pz.csv');
+    expect(r.issues).toEqual([]);
+    expect(r.skipped).toEqual([]);
+    expect(r.drafts).toHaveLength(1);
+    const d = r.drafts[0]!;
+    expect(d.kind).toBe('permit_zone');
+    expect((d as PermitZoneDraft).list).toMatchObject({ type: 'permit_zone', councilCode: 'copp', rpa: '25', patrolZone: '13', externalId: 'copp-rpa25-ashworth:south:south-02' });
+  });
+
+  it('a sign code of PZ alone is enough', () => {
+    const r = parseImportFile(`${H}\n${row('south-02', 'south', 'supplied', '', 'PZ')}\n`, 'pz.csv');
+    expect(r.drafts.map((d) => d.kind)).toEqual(['permit_zone']);
+  });
+
+  it('a PZ kerb still to be surveyed stays a pending kerb', () => {
+    const r = parseImportFile(`${H}\n${row('south-02', 'south', 'pending_field_capture', 'permit_zone', 'PZ')}\n`, 'pz.csv');
+    expect(r.drafts.map((d) => d.kind)).toEqual(['timed']);
+    expect((r.drafts[0] as TimedDraft).pending).toBe(true);
+  });
+
+  it('a kerb split by time (2P with PZ at other times) stays a timed list', () => {
+    const csv = `${H}\n${row('north-01', 'north', 'supplied', 'time_limit', '2P', '120', 'Mon-Fri')}\n${row('north-01', 'north', 'supplied', 'permit_zone', 'PZ', '', 'Sat-Sun')}\n`;
+    const r = parseImportFile(csv, 'split.csv');
+    expect(r.drafts.map((d) => d.kind)).toEqual(['timed']);
+    expect((r.drafts[0] as TimedDraft).list.restrictions).toHaveLength(1);
+  });
+
+  it('a permit zone without council or area is reported, not imported', () => {
+    const csv = `${H}\n${row('south-02', 'south', 'supplied', 'permit_zone', 'PZ').replace(',25,', ',,')}\n`;
+    const r = parseImportFile(csv, 'pz.csv');
+    expect(r.drafts).toEqual([]);
+    expect(r.issues[0]?.message).toMatch(/permit zone needs its council/);
+  });
+
+  it('re-importing a pending kerb as PZ replaces it, keeping its ID; and back to timed', () => {
+    const pending = parseImportFile(`${H}\n${row('south-02', 'south', 'pending_field_capture', '', '')}\n`, 'a.csv');
+    const first = planImport(pending.drafts, [], { updateExisting: true }).created;
+    expect(first.map((l) => l.type)).toEqual(['timed']);
+    const pz = parseImportFile(`${H}\n${row('south-02', 'south', 'supplied', 'permit_zone', 'PZ')}\n`, 'b.csv');
+    const second = planImport(pz.drafts, first, { updateExisting: true });
+    expect(second.created).toEqual([]);
+    expect(second.updated.map((l) => [l.type, l.id])).toEqual([['permit_zone', first[0]!.id]]);
+    const timedAgain = parseImportFile(`${H}\n${row('south-02', 'south', 'supplied', 'time_limit', '1P', '60', 'Mon-Fri')}\n`, 'c.csv');
+    const third = planImport(timedAgain.drafts, second.updated, { updateExisting: true });
+    expect(third.created).toEqual([]);
+    expect(third.updated.map((l) => [l.type, l.id])).toEqual([['timed', first[0]!.id]]);
+    // A pending kerb never replaces a permit zone that was surveyed.
+    const stillPending = planImport(pending.drafts, second.updated, { updateExisting: true });
+    expect(stillPending.updated.map((l) => l.type)).toEqual(['permit_zone']);
+  });
+});

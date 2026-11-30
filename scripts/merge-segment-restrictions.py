@@ -1,10 +1,15 @@
 """Merge COPP RPA-25 street segments with kerbside restriction observations into one
 PlateWatch timed-segments CSV (templates/platewatch-timed-segments-template.csv columns).
 
-Nothing is guessed: days, start and end stay blank and every row stays
+Nothing is guessed: days, start and end stay blank and time-limited rows stay
 restrictions_status=pending_field_capture until the signs are surveyed. Each kerb
 observation keeps its map label as sign_code and its limit in limit_minutes, so a row
 becomes enforceable by filling days/start/end and setting restrictions_status=supplied.
+
+PZ kerbs follow the owner direction of 30/11/2026: a permit zone is parking for the
+area's permit holders only, at all times unless the signs split it by time period. They
+are supplied with blank days (every day, all times) and the area's permit holders as the
+exception; the field survey still checks each sign for a time split.
 
 usage: python3 -I scripts/merge-segment-restrictions.py SEGMENTS.csv RESTRICTIONS.csv OUT.csv
 """
@@ -53,18 +58,22 @@ for seg in segments:
             r['notes'],
             'Days, hours and exceptions not yet supplied.',
         ]
+        pz = control == 'permit_zone'
+        if pz:
+            notes.insert(-1, 'PZ: permit holders only at all times (owner direction 30/11/2026); check the sign for a time split.')
+            notes[-1] = 'Days and hours: all times unless the sign splits them.'
         row = dict(seg)
         row.update({
             'part_id': f"{slug(side)}-{num}",
             'side': side,
             'part_from': r['map_start_reference'],
             'part_to': r['map_end_reference'],
-            'restrictions_status': 'pending_field_capture',
+            'restrictions_status': 'supplied' if pz else 'pending_field_capture',
             'control': control,
             'sign_code': label if control else '',
             'limit_minutes': r['map_limit_minutes'] if control == 'time_limit' else '',
             'days': r['operating_days'], 'start': r['operating_start'], 'end': r['operating_end'],
-            'exceptions': r['permit_exceptions'],
+            'exceptions': r['permit_exceptions'] or (f"RPA {seg['permit_area']} permit holders" if pz and seg['permit_area'] else ''),
             'paystay_zones': r['payment_area_or_meter'] or seg['paystay_zones'],
             'list_name': f"{seg['list_name']} | {side.capitalize()} {r['map_start_reference']} to {r['map_end_reference']}",
             'notes': ' '.join(n for n in notes if n),

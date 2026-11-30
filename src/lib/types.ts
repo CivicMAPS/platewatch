@@ -295,11 +295,19 @@ export interface HotList extends BaseList {
   entries: HotEntry[];
 }
 
+/**
+ * A kerb where only holders of the area's residential permit may park (PZ), at all times unless the
+ * signs split it by time period (owner direction 30/11/2026; a split kerb is a timed list).
+ */
 export interface PermitZoneList extends BaseList {
   type: 'permit_zone';
   segment: StreetSegment;
   councilCode: string;
   rpa: string;
+  /** Imported kerb: the dataset extent ID ("<segment_id>:<side>:<part>"), and its patrol zone. */
+  externalId?: string;
+  patrolZone?: string;
+  patrolZoneName?: string;
 }
 
 export type PlateList = AllowList | TimedList | HotList | PermitZoneList;

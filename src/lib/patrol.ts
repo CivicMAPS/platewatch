@@ -74,7 +74,8 @@ interface PatrolPlugin {
   /** ML Kit text lines in a JPEG data URL, in image pixels. */
   readText(options:{image:string}):Promise<{lines:TextLine[]; width:number; height:number; durationMs:number}>;
   deviceStatus():Promise<DeviceStatus>;
-  permissionHealth(): Promise<{ camera: boolean; location: boolean; preciseLocation: boolean }>;
+  /** WS3 3.5: notifications and "Manage app if unused" ("on" = Android may remove permissions after months unused). */
+  permissionHealth(): Promise<{ camera: boolean; location: boolean; preciseLocation: boolean; notifications?: boolean; unusedAppRestrictions?: 'on' | 'off' | 'unavailable' }>;
   openAppSettings(): Promise<void>;
   addListener(event:'sighting', handler:(s:Sighting)=>void):Promise<PluginListenerHandle>;
   addListener(event:'sos', handler:()=>void):Promise<PluginListenerHandle>;

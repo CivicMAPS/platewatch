@@ -115,6 +115,12 @@ public class PatrolCamera extends Plugin {
         result.put("camera", isPermissionGranted(android.Manifest.permission.CAMERA));
         result.put("location", precise || isPermissionGranted(android.Manifest.permission.ACCESS_COARSE_LOCATION));
         result.put("preciseLocation", precise);
+        // WS3 3.5 (OQ34-2): alerts need notifications; "Manage app if unused" (Android 11+) would
+        // remove permissions and stop the app after months unused. "off" means the app is exempt.
+        result.put("notifications", androidx.core.app.NotificationManagerCompat.from(getContext()).areNotificationsEnabled());
+        result.put("unusedAppRestrictions", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? (getContext().getPackageManager().isAutoRevokeWhitelisted() ? "off" : "on")
+                : "unavailable");
         call.resolve(result);
     }
 

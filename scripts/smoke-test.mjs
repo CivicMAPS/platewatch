@@ -914,7 +914,7 @@ async function main() {
   log('evidence JPEG: SHA-256 verified, EXIF GPS + DateTimeOriginal (+offset) embedded');
   await shot('record');
 
-  const cardIds = ['CARD01', 'CARD02', 'CARD03', 'CARD04'];
+  const cardIds = ['CARD01', 'CARD02', 'CARD03', 'CARD04', 'CARD05'];
   await page.evaluate(async (scanId, ids) => {
     const db = await new Promise((resolve) => {
       const request = indexedDB.open('platewatch');
@@ -933,6 +933,7 @@ async function main() {
       { age: 75, capturedAgo: 4, payment: 'paid', end: 60, spaceType: 'ticket' },
       { age: 150, capturedAgo: 150 },
       { age: 150, capturedAgo: 150, payment: 'paid', end: 120, spaceType: 'meter' },
+      { age: 0, capturedAgo: 0, spaceType: 'ticket', paymentOnly: true },
     ];
     cases.forEach((entry, i) => {
       const id = ids[i];
@@ -943,14 +944,16 @@ async function main() {
         status: entry.payment, source: entry.spaceType, paidTo, checkedAt: capture, checkedBy: '04471',
         ...(entry.spaceType === 'ticket' ? { ticketPhoto: { image: original.image, capturedAt: capture, sha256: original.sha256 } } : {}),
       } : undefined;
+      const limitMinutes = entry.paymentOnly ? 0 : 120;
       timings.put({ id, listId: original.listId, plate: id, key: id, firstScanId: id, lastScanId: id,
-        startedAt: start, restrictionId: original.meta.restriction?.id ?? 'fixture', restrictionCode: '2P', limitMinutes: 120,
-        graceMinutes: 0, allowanceEndsAt: start + 120 * 60_000, windowEndsAt: now + 240 * 60_000,
+        startedAt: start, restrictionId: original.meta.restriction?.id ?? 'fixture', restrictionCode: entry.paymentOnly ? 'Ticket' : '2P', limitMinutes,
+        paymentOnly: entry.paymentOnly, graceMinutes: 0, allowanceEndsAt: start + limitMinutes * 60_000, windowEndsAt: now + 240 * 60_000,
         status: 'active', overstayFlaggedAt: null, closedAt: null, scanCount: 1,
         ...(payment ? { payment: { status: payment.status, paidTo } } : {}) });
       scans.put({ ...original, id, plate: id, key: id, observationId: id, outcome: 'recorded', payment,
         paymentLookup: undefined, paymentConflict: undefined, alertDismissal: undefined,
-        meta: { ...original.meta, capturedAt: capture, restriction: { ...original.meta.restriction, spaceType: entry.spaceType ?? 'timed' } } });
+        meta: { ...original.meta, capturedAt: capture, payment: entry.paymentOnly ? undefined : original.meta.payment,
+          restriction: { ...original.meta.restriction, spaceType: entry.spaceType ?? 'timed', paymentOnly: entry.paymentOnly } } });
     });
     await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = reject; });
     db.close();
@@ -998,6 +1001,12 @@ async function main() {
   await page.click('[data-testid=record-vehicle-left]');
   await page.click('[data-testid=confirm-ok]');
   await page.waitForFunction((selector) => /Closed/i.test(document.querySelector(selector)?.textContent), {}, card);
+  await checkCard('CARD05', /Payment control/i);
+  await page.click('[data-testid=record-manual-open]');
+  await page.click('[data-testid=pay-not-found]');
+  await page.$$eval('[data-testid=pay-source]', (buttons) => buttons.find((button) => button.textContent.trim() === 'Ticket').click());
+  await page.click('[data-testid=pay-save]');
+  await page.waitForFunction((selector) => /No payment/i.test(document.querySelector(selector)?.textContent), {}, card);
   await page.evaluate(async (ids) => {
     const db = await new Promise((resolve) => {
       const request = indexedDB.open('platewatch');
@@ -1011,7 +1020,7 @@ async function main() {
     await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = reject; });
     db.close();
   }, cardIds);
-  log('record cards cover no payment, unpaid ticket, overdue and paid to limit; issue, dismiss, re-scan and vehicle left work');
+  log('record cards cover no payment, unpaid ticket, overdue, paid to limit and paid-only manual checks; the card actions work');
 
   // Bulk import: the timed-segments template and a CivicMAPS-preview kerbside file together.
   await page.goto(`${ORIGIN}/#/import`);

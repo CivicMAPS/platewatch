@@ -343,7 +343,8 @@ export function recordView(params: Record<string, string>, app: App): View {
   let manualForm: PayForm | null = null;
   let manualBusy = false;
   const canRecordManual = (s: ScanRecord): boolean =>
-    !!observation && observation.status === 'active' && !observation.paymentOnly && !(s.infringement && s.infringement.status !== 'cancelled') && paymentRefs(s.meta.payment).length > 0;
+    !!observation && observation.status === 'active' && (!s.infringement || s.infringement.status === 'cancelled')
+    && (observation.paymentOnly === true || paymentRefs(s.meta.payment).length > 0);
 
   const saveManual = async () => {
     if (!scan || !manualForm || manualBusy) return;

@@ -350,11 +350,11 @@ export function flagApplies(flag: PlateFlag, list: TimedList): boolean {
   if (flag.kind !== 'permit') return true;
   const w = flag.where;
   if (!w) return false;
-  if (w.rpa) {
-    const here = list.rpa?.trim() ? parseArea(list.rpa) : null;
-    const council = here?.council ?? listCouncil(list);
-    return !!here && here.area === parseArea(w.rpa).area && (!w.council || !council || w.council === council);
-  }
+  const here = list.rpa?.trim() ? parseArea(list.rpa) : null;
+  const council = here?.council ?? listCouncil(list);
+  // Council-scoped like the permit itself: copp Smith St is not com Smith St, copp 25 not com 25.
+  if (w.council && council && w.council !== council) return false;
+  if (w.rpa) return !!here && here.area === parseArea(w.rpa).area;
   // Street type kept: a tag for Smith Rd is not one for Smith St.
   return !!w.street && permitStreet(w.street) === permitStreet(list.segment.street);
 }

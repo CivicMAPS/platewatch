@@ -79,4 +79,9 @@ describe('review of 11b8826 (Codex)', () => {
     Object.assign(a.entries[0]!, { permitNo: 'PKRP/04701/2026', rpa: '25', council: { code: 'copp' }, validFrom: '2026-01-01', validTo: '2026-12-31' });
     expect(findPermits('RES025', kerbPermitZone(timed({ rpa: 'copp-rpa25' })), [a], at(2026, 11, 30, 20, 0))[0]).toMatchObject({ scope: 'applies', basis: 'RPA' });
   });
+  it('a street tag is council-scoped: copp Smith Street is not com Smith Street', () => {
+    const tag: PlateFlag = { key: 'ABC123', plate: 'ABC123', kind: 'permit', createdAt: 0, sourceScanId: 's', confirmedDay: '', where: { council: 'copp', street: 'Smith Street' } };
+    expect(flagApplies(tag, timed({ externalId: 'copp-seg-1' }))).toBe(true);
+    expect(flagApplies(tag, timed({ externalId: 'com-seg-1' }))).toBe(false);
+  });
 });

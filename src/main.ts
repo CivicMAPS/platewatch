@@ -2,7 +2,9 @@ import './styles.css';
 import { Capacitor } from '@capacitor/core';
 import { registerSW } from 'virtual:pwa-register';
 import { purgeScansOlderThan, setOutboxHook } from './lib/db';
-import { installBackend, requestSync, setInfringementWizard, startSyncLoop } from './lib/backend';
+import { installBackend, isConfigured as backendConfigured, paymentSessions, requestSync, setInfringementWizard, startSyncLoop } from './lib/backend';
+import { retryUncheckedLookups } from './lib/paymentRetry';
+import { officerNumber } from './lib/host';
 import { openInfringementWizard } from './ui/infringementWizard';
 import { startSafety } from './lib/safety';
 import { installHardwareSos } from './lib/hardwareSos';
@@ -54,6 +56,14 @@ setOutboxHook(() => requestSync());
 
 await app.start();
 startSyncLoop();
+// WS3 2.5 (OQ30-12): payment lookups that found the API offline are retried when the connection returns.
+const retryLookups = () => {
+  if (!backendConfigured()) return;
+  void retryUncheckedLookups({ sessions: paymentSessions, officer: () => officerNumber(app.settings.officerNumber), online: () => navigator.onLine }).catch(() => undefined);
+};
+window.addEventListener('online', retryLookups);
+setInterval(retryLookups, 60_000);
+retryLookups();
 // Officer safety (owner 25/11/2026): hot-list pop-up, Code 1, branch alarms — above every screen.
 await startSafety(() => app.settings);
 void installHardwareSos();

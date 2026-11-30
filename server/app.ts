@@ -349,7 +349,8 @@ export function createApp(db: Db, cfg: Config) {
     const have = new Set((await db.query<{ scan_id: string }>('select scan_id from evidence where scan_id = any($1)', [evidence.map((e) => e.scanId)])).rows.map((e) => e.scan_id));
     return {
       infringement: { ...infJson(x), notes: record?.notes ?? null, vehicle: record?.vehicle ?? null, evidenceOverride: record?.evidenceOverride ?? null },
-      evidence: evidence.map((e) => ({ ...e, uploaded: have.has(e.scanId) })),
+      // The scan image is uploaded per scan; a ticket photo (OQ30-3) is held on the handset and listed by hash only.
+      evidence: evidence.map((e) => ({ ...e, uploaded: e.role === 'payment_ticket' ? false : have.has(e.scanId) })),
       events: events.rows.map((e) => ({ ...e, at: iso(e.at as Date) })),
       statements: stmts.rows.map((s) => ({ type: s.type, hash: s.hash, prevHash: s.prev_hash, receivedAt: iso(s.received_at as Date), statement: s.statement })),
     };

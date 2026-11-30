@@ -463,7 +463,8 @@
             "enum": [
               "first_sighting",
               "current_scan",
-              "resighting"
+              "resighting",
+              "payment_ticket"
             ]
           },
           "capturedAt": {

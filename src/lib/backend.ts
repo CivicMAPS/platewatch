@@ -175,7 +175,10 @@ async function blobToBase64(b: Blob): Promise<string> {
 }
 
 async function scanJson(s: ScanRecord): Promise<Record<string, unknown>> {
-  const { image: _image, thumb, ...rest } = s;
+  const { image: _image, thumb, ...withPayment } = s;
+  // A ticket photo stays on the device and in the evidence package; only its hash and time sync.
+  const strip = (p: ScanRecord['payment']) => (p?.ticketPhoto ? { ...p, ticketPhoto: { sha256: p.ticketPhoto.sha256, capturedAt: p.ticketPhoto.capturedAt } } : p);
+  const rest = { ...withPayment, ...(withPayment.payment ? { payment: strip(withPayment.payment) } : {}), ...(withPayment.paymentAlt ? { paymentAlt: strip(withPayment.paymentAlt) } : {}) };
   return { ...rest, officerNumber: settingsRef().officerNumber, thumbJpegBase64: thumb && thumb.size < 200_000 ? await blobToBase64(thumb) : undefined };
 }
 

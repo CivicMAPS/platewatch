@@ -239,3 +239,11 @@ export async function lookupCapturedPayment(
   }
   return { lookup, check: lookupCheck(lookup, place, officer) ?? undefined };
 }
+
+/**
+ * OQ30-3 (owner 29/11/2026): no ticket number is needed — the officer's sighting is enough — but when
+ * a displayed ticket has expired (paid to + grace passed at the scan) a photo of it is mandatory.
+ */
+export function ticketPhotoRequired(check: Pick<PaymentCheck, 'source' | 'status' | 'paidTo'>, scanAt: number): boolean {
+  return check.source === 'ticket' && check.status === 'paid' && check.paidTo !== undefined && scanAt >= check.paidTo + GRACE_MS;
+}

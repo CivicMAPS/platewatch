@@ -473,6 +473,8 @@ export interface PaymentCheck {
   method?: 'lookup' | 'manual';
   /** Only payments for another parking area, segment or side were found: the latest of them, as evidence (30i). */
   lastValidPayment?: PaymentElsewhere;
+  /** Photo of the dashboard ticket (OQ30-3): required when a displayed ticket has expired; part of the evidence package. */
+  ticketPhoto?: { image: Blob; sha256: string; capturedAt: number };
   /** The officer chose this result when a manual check and the lookup disagreed (30j). */
   approved?: { method: 'lookup' | 'manual'; by: string; at: number };
 }

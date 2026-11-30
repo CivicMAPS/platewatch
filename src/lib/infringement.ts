@@ -115,6 +115,12 @@ export function buildHandoff(args: {
     mime: 'image/jpeg' as const,
     ...(s.meta.location ? { lat: s.meta.location.latitude, lng: s.meta.location.longitude, accuracyM: s.meta.location.accuracy } : {}),
   }));
+  // OQ30-3: a photo of an expired dashboard ticket travels as evidence with the scan that holds it.
+  const ticketOwner = [scan, first].find((x) => x && x.payment === payment);
+  const ticket = payment && 'ticketPhoto' in payment ? payment.ticketPhoto : undefined;
+  const allEvidence = ticket
+    ? [...evidence, { scanId: (ticketOwner ?? scan).id, role: 'payment_ticket' as const, capturedAt: iso(ticket.capturedAt), sha256: ticket.sha256, mime: 'image/jpeg' as const }]
+    : evidence;
   return {
     schemaVersion: '1.0',
     handoffId: args.handoffId,
@@ -191,7 +197,7 @@ export function buildHandoff(args: {
           },
         }
       : {}),
-    evidence,
+    evidence: allEvidence,
     notesTemplate: notesTemplate({ offer, observation: o, scanAt: scan.meta.capturedAt, code: o.restrictionCode, payment, lookalike }),
     sighting: {
       observationId: o.id,

@@ -3,6 +3,8 @@ import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { isPaidBy, manualPaidWindow, paymentFor, paymentLines, topUpPaidTo } from '../../lib/payment';
 import { serialPayment } from '../../lib/paymentQueue';
+import { sha256Hex } from '../../lib/hash';
+import { ticketPhotoRequired } from '../../lib/paymentLookup';
 import { approve, classifySessions, paymentRefs, primarySource, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
@@ -34,7 +36,7 @@ import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked
 import { areaId, parseArea, PERMIT_TYPE_LABEL } from '../../lib/permit';
 import { feedback, unlockAudio } from '../../lib/feedback';
 import { accuracyTone, formatLatLng, FRESH_MS, geo, type GeoState } from '../../lib/geo';
-import { cropCanvas, mapCoverRect, padRect } from '../../lib/image';
+import { cropCanvas, mapCoverRect, padRect, canvasToBlob } from '../../lib/image';
 import { onOcrStatus, recognisePlate, warmUpOcr, type OcrStatus, type PlateOcrResult } from '../../lib/ocr';
 import { comparePlates, isValidPlate, normalisePlate, plateKey } from '../../lib/plate';
 import { restrictionInForce } from '../../lib/restriction';
@@ -116,7 +118,21 @@ interface ResultState {
 
 const emptyPayForm = () => ({ status: null, source: null, paidFrom: '', paidTo: '', endsTomorrow: false, error: '' }) as {
   status: 'paid' | 'not_found' | null; source: { kind: PaymentSource; ref?: string } | null; paidFrom: string; paidTo: string; endsTomorrow: boolean; error: string;
+  /** OQ30-3: photo of an expired dashboard ticket. */
+  ticketPhoto?: { image: Blob; sha256: string; capturedAt: number; url: string };
 };
+
+/** A ticket photo as a JPEG (the evidence package carries image/jpeg only), with its SHA-256. */
+async function ticketPhotoOf(file: File): Promise<{ image: Blob; sha256: string; capturedAt: number; url: string }> {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * scale);
+  c.height = Math.round(bmp.height * scale);
+  c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
+  const image = await canvasToBlob(c, 'image/jpeg', 0.88);
+  return { image, sha256: await sha256Hex(image), capturedAt: Date.now(), url: URL.createObjectURL(image) };
+}
 const SOURCE_LABEL: Record<PaymentSource, string> = { easypark: 'EasyPark', paystay: 'PayStay', meter: 'Meter', ticket: 'Ticket', other: 'Other' };
 
 /** A capture's GPS fix as stored on hot-list events and payment checks. */
@@ -1688,6 +1704,17 @@ export function scanView(params: Record<string, string>, app: App): View {
           </div>
           <label class="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" data-testid="pay-ends-tomorrow" .checked=${f.endsTomorrow} @change=${(e: Event) => (payForm = { ...payForm, endsTomorrow: (e.target as HTMLInputElement).checked })} /> Ends tomorrow (session runs past midnight)</label>`
         : nothing}
+      ${f.status === 'paid' && f.source?.kind === 'ticket'
+        ? html`<label class="mt-3 block"><span class="field-label">Ticket photo — required if expired</span>
+            <input type="file" accept="image/*" capture="environment" class="field" data-testid="pay-ticket-photo"
+              @change=${async (e: Event) => {
+                const file = (e.target as HTMLInputElement).files?.[0];
+                if (!file) return;
+                try { payForm = { ...payForm, ticketPhoto: await ticketPhotoOf(file), error: '' }; } catch (err) { payForm = { ...payForm, error: `Photo not read: ${(err as Error).message}` }; }
+                app.update();
+              }} /></label>
+          ${f.ticketPhoto ? html`<img src=${f.ticketPhoto.url} alt="Ticket photo" class="mt-2 max-h-40 rounded-md border border-neutral-200" data-testid="pay-ticket-preview" />` : nothing}`
+        : nothing}
       ${f.error ? html`<div class="mt-3">${banner('alert', f.error)}</div>` : nothing}
       <div class="mt-3 grid grid-cols-[auto_1fr] gap-2">
         <button type="button" class="btn-ghost" @click=${() => { manualOpen = false; payForm = emptyPayForm(); app.update(); }}>Cancel</button>
@@ -2115,7 +2142,10 @@ export function scanView(params: Record<string, string>, app: App): View {
       ...(paidTo !== undefined ? { paidTo } : {}),
       checkedAt: Date.now(),
       checkedBy: officerNumber(settings().officerNumber),
+      ...(f.source.kind === 'ticket' && f.status === 'paid' && f.ticketPhoto ? { ticketPhoto: { image: f.ticketPhoto.image, sha256: f.ticketPhoto.sha256, capturedAt: f.ticketPhoto.capturedAt } } : {}),
     };
+    // OQ30-3: an expired displayed ticket needs its photo in the evidence package.
+    if (ticketPhotoRequired(check, scanAt) && !check.ticketPhoto) return void ((payForm = { ...f, error: 'Photo of the expired ticket required.' }), app.update());
     phase = 'saving';
     app.update();
     try {

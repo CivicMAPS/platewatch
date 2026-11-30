@@ -68,10 +68,10 @@ final class PlateRules {
     }
 
     /** State codes printed on plates: see PLATE_STATE_CODES in src/lib/plate.ts. */
-    static final Set<String> STATE_CODES = Set.of("NSW","VIC","QLD","SA","WA","ACT","NT");
+    static final Set<String> STATE_CODES = Set.of("NSW","VIC","QLD","SA","WA","TAS","ACT","NT");
     private static final String[][] STATE_NAMES = {
         {"NEWSOUTHWALES","NSW"},{"VICTORIA","VIC"},{"QUEENSLAND","QLD"},{"SOUTHAUSTRALIA","SA"},
-        {"WESTERNAUSTRALIA","WA"},{"AUSTRALIANCAPITALTERRITORY","ACT"},{"NORTHERNTERRITORY","NT"},
+        {"WESTERNAUSTRALIA","WA"},{"TASMANIA","TAS"},{"AUSTRALIANCAPITALTERRITORY","ACT"},{"NORTHERNTERRITORY","NT"},
     };
 
     /** See plateState in src/lib/plate.ts: the state named in a line of plate text, or "". */
@@ -91,7 +91,7 @@ final class PlateRules {
 
     /**
      * See plateTokens in src/lib/plate.ts: the plate characters of a line ("VIC 1AB 2CD" and
-     * "VIC-1AB2CD" -> "1AB2CD"; "ACT 123" -> "ACT123"; "NEW SOUTH WALES" -> "").
+     * "VIC-1AB2CD" -> "1AB2CD"; "ACT 123" -> "ACT123"; "TAS A12BC" -> "A12BC"; "NEW SOUTH WALES" -> "").
      */
     static String plateCharacters(String line) {
         if (line==null || hasStateName(line)) return "";
@@ -103,7 +103,8 @@ final class PlateRules {
             all.append(x);
             if (STATE_CODES.contains(x)) dropped = true; else kept.append(x);
         }
-        return dropped && kept.length()>0 && kept.length()<6 ? all.toString() : kept.toString();
+        // Only digits left: the code is part of the registration (ACT 123); TAS A12BC -> A12BC.
+        return dropped && kept.length()>0 && kept.toString().matches("\\d+") ? all.toString() : kept.toString();
     }
 
     /** Short makes read only as a whole word: see SHORT_MAKES in src/lib/vehicleRead.ts. */

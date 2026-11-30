@@ -1,11 +1,14 @@
 # State of registration printed on a plate, shared by tests/vehicleRead.test.ts and PlateRulesTest.java.
 # Columns (tab-separated): line of plate text, state (empty: none). Owner direction 30/11/2026:
-# NSW, VIC, QLD, SA, WA, ACT, NT are the only plate words kept.
+# NSW, VIC, QLD, SA, WA, TAS, ACT, NT are the only plate words kept (TAS added the same day).
 VIC	VIC
 NSW	NSW
 QLD	QLD
 SA	SA
 WA	WA
+TAS	TAS
+TASMANIA	TAS
+TASMANIA - EXPLORE THE POSSIBILITIES	TAS
 ACT	ACT
 NT	NT
 VICTORIA	VIC

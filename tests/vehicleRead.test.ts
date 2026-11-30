@@ -191,3 +191,21 @@ describe('review of a18eb90', () => {
     expect(makeFromText('FORDXLT')).toBe('');
   });
 });
+
+describe('Tasmania (owner direction 30/11/2026)', () => {
+  it('reads TAS and TASMANIA as the state of registration', () => {
+    expect(plateState('TAS')).toBe('TAS');
+    expect(plateState('TASMANIA - EXPLORE THE POSSIBILITIES')).toBe('TAS');
+  });
+  it('a Tasmanian plate keeps its five characters beside the code', () => {
+    const r = plateFromLines(
+      [
+        { text: 'TAS A12BC', x: 380, y: 500, width: 340, height: 90 },
+        { text: 'TASMANIA', x: 420, y: 600, width: 260, height: 40 },
+      ],
+      { width: 1100, height: 1000 },
+    );
+    expect(r.plate).toBe('A12BC');
+    expect(r.registrationState).toBe('TAS');
+  });
+});

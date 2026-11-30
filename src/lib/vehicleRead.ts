@@ -2,7 +2,7 @@
  * Vehicle details read from a capture, to pre-fill the infringement hand-off (owner direction
  * 30/11/2026): the make from badge or model text on the car body, and the colour from the paint
  * beside the plate, and the state of registration from the state printed on the plate (NSW, VIC,
- * QLD, SA, WA, ACT, NT; plateState in plate.ts). The plate itself only ever comes from plate text; a badge is never a plate
+ * QLD, SA, WA, TAS, ACT, NT; plateState in plate.ts). The plate itself only ever comes from plate text; a badge is never a plate
  * (BADGE_WORDS in plate.ts). The officer confirms both reads, chooses the vehicle type and enters
  * the plate a second time.
  */

@@ -17,7 +17,7 @@ export interface Sighting {
   height:number;
   /** Badge or model text (NISSAN, HILUX) seen on screen around the capture: the make, never the plate. */
   badge?:string;
-  /** State printed on the plate (NSW, VIC, QLD, SA, WA, ACT, NT): the state of registration. */
+  /** State printed on the plate (NSW, VIC, QLD, SA, WA, TAS, ACT, NT): the state of registration. */
   state?:string;
   /** True when the officer pressed the shutter; false for an automatic Multi capture. */
   manual?:boolean;

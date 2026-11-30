@@ -110,10 +110,10 @@ export const BADGE_WORDS = [
  * kept, to pre-fill the registration state. Short codes count only as a whole word; full names
  * also inside a slogan line (VICTORIA - THE EDUCATION STATE). Mirrored in PlateRules.java.
  */
-export const PLATE_STATE_CODES = ['NSW', 'VIC', 'QLD', 'SA', 'WA', 'ACT', 'NT'] as const;
+export const PLATE_STATE_CODES = ['NSW', 'VIC', 'QLD', 'SA', 'WA', 'TAS', 'ACT', 'NT'] as const;
 const STATE_NAMES: Record<string, (typeof PLATE_STATE_CODES)[number]> = {
   NEWSOUTHWALES: 'NSW', VICTORIA: 'VIC', QUEENSLAND: 'QLD', SOUTHAUSTRALIA: 'SA', WESTERNAUSTRALIA: 'WA',
-  AUSTRALIANCAPITALTERRITORY: 'ACT', NORTHERNTERRITORY: 'NT',
+  TASMANIA: 'TAS', AUSTRALIANCAPITALTERRITORY: 'ACT', NORTHERNTERRITORY: 'NT',
 };
 
 /** The state of registration named in a line of plate text, or ''. */
@@ -134,16 +134,16 @@ function hasStateName(line: string): boolean {
 /**
  * The plate characters of a line of plate text, as tokens: separated at spaces and hyphens, a
  * state code beside the characters dropped (VIC 1AB 2CD, VIC-1AB2CD → 1AB 2CD). A line naming a
- * state in full (NEW SOUTH WALES, a slogan) has none. When dropping the code leaves fewer than six
- * characters, the code is part of the registration (ACT 123) and is kept; a code on its own
- * is not plate characters.
+ * state in full (NEW SOUTH WALES, a slogan) has none. When dropping the code leaves only digits,
+ * the code is part of the registration (ACT 123) and is kept; a Tasmanian A12BC keeps its own five
+ * characters (TAS A12BC → A12BC). A code on its own is not plate characters.
  * Mirrored in PlateRules.plateCharacters; shared vectors in tests/fixtures/plate-lines.tsv.
  */
 export function plateTokens(line: string): string[] {
   if (hasStateName(line)) return [];
   const all = line.toUpperCase().split(/[\s\-–—]+/).map((t) => t.replace(/[^A-Z0-9]/g, '')).filter(Boolean);
   const kept = all.filter((t) => !(PLATE_STATE_CODES as readonly string[]).includes(t));
-  return kept.length && kept.length < all.length && kept.join('').length < 6 ? all : kept;
+  return kept.length && kept.length < all.length && /^\d+$/.test(kept.join('')) ? all : kept;
 }
 
 /**

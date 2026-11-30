@@ -43,7 +43,7 @@ import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRE
 import { hasNativeOcr, recognisePlateNative } from '../../lib/nativeOcr';
 import { diagnosticsEnabled, logDiag } from '../../lib/diagnostics';
 import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, VehicleDetails } from '../../lib/types';
-import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer } from '../../lib/offence';
+import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer, allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
 import { SAFE_CLEAR_LABEL } from '../../lib/hotlist';
 import { openHotAlert, raiseCode1 } from '../../lib/safety';
 import { host, officerNumber } from '../../lib/host';
@@ -1752,10 +1752,13 @@ export function scanView(params: Record<string, string>, app: App): View {
     }
     if (!l) return paymentCard(r);
     switch (l.state) {
-      case 'paid':
+      case 'paid': {
+        const o = offerTiming(r);
         body = html`${statusPill('permit_valid', 'Paid')}
-          <p class="mt-2 text-sm">${refLabel(l.session!.source, l.session!.sourceRef)} · <span class="font-plate">${hm(l.session!.paidFrom)} → ${hm(l.session!.paidTo)}</span></p>`;
+          <p class="mt-2 text-sm">${refLabel(l.session!.source, l.session!.sourceRef)} · <span class="font-plate">${hm(l.session!.paidFrom)} → ${hm(l.session!.paidTo)}</span></p>
+          ${o && paidBeyondAllowance(o, l.session!.paidTo) ? html`<p class="mt-1 text-sm font-semibold text-alert-strong" data-testid="paid-beyond-allowance">Time limit applies · 701 from <span class="font-plate">${hm(allowanceEnd(o))}</span></p>` : nothing}`;
         break;
+      }
       case 'expired':
         body = html`${statusPill('overstay', 'Paid session expired')}
           <p class="mt-2 text-sm">${refLabel(l.session!.source, l.session!.sourceRef)} · paid <span class="font-plate">${hm(l.session!.paidFrom)} → ${hm(l.session!.paidTo)}</span></p>`;
@@ -1825,6 +1828,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         ${obs.payment?.status === 'paid' && !obs.concession && !obs.paymentWaived
           ? html`<section class="card" data-testid="payment-topup">
               <p class="text-sm">Paid to <span class="font-plate">${obs.payment.paidTo !== undefined ? formatClock(obs.payment.paidTo).slice(0, 5) : '—'}</span> (on this timing)</p>
+              ${paidBeyondAllowance(obs, obs.payment.paidTo) ? html`<p class="mt-1 text-sm font-semibold text-alert-strong" data-testid="paid-beyond-allowance">Time limit applies · 701 from <span class="font-plate">${hm(allowanceEnd(obs))}</span></p>` : nothing}
               ${topUp.open
                 ? html`<div class="mt-2 grid grid-cols-[1fr_auto] items-end gap-2">
                     <label><span class="field-label">New paid to</span><input type="time" class="field font-plate" data-testid="topup-to" .value=${topUp.paidTo} @input=${(e: Event) => (topUp = { ...topUp, paidTo: (e.target as HTMLInputElement).value })} /></label>

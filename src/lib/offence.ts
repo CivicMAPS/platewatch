@@ -61,6 +61,17 @@ export function deriveInternalVariant(payment: Pick<NonNullable<Observation['pay
   return payment?.paidTo !== undefined ? 'expired_session' : 'no_payment';
 }
 
+/** When the signed time allowance (+ grace) runs out for a timing. */
+export const allowanceEnd = (o: Pick<Observation, 'startedAt' | 'limitMinutes' | 'graceMinutes'>): number => o.startedAt + (o.limitMinutes + o.graceMinutes) * 60_000;
+
+/**
+ * Owner rule OQ30-1 (29/11/2026): a newer paid to only counts within the time allowance. Paying (or
+ * feeding the meter) past it does not extend the time: once the allowance is exceeded it is 701.
+ * True when a paid to runs past the allowance end, so screens can say the time limit still applies.
+ */
+export const paidBeyondAllowance = (o: Pick<Observation, 'startedAt' | 'limitMinutes' | 'graceMinutes'>, paidTo: number | undefined): boolean =>
+  paidTo !== undefined && paidTo > allowanceEnd(o);
+
 /** The offence the scan at `at` supports for a timing, or null. Time first, then payment. */
 export function offenceFor(o: Timing, at: number): OffenceOffer | null {
   const allowanceAt = o.startedAt + (o.limitMinutes + o.graceMinutes) * 60_000;

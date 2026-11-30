@@ -5,6 +5,7 @@ import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { evidenceFileName } from '../../lib/capture';
 import { deleteScan, getList, getObservation, getScan, getScansForObservation, putObservation, saveScan } from '../../lib/db';
+import { allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
 import { approve, lookupCapturedPayment, timingPaymentFromScans } from '../../lib/paymentLookup';
 import { serialPayment } from '../../lib/paymentQueue';
 import { officerNumber } from '../../lib/host';
@@ -101,7 +102,7 @@ const hm = (ms: number) => formatClock(ms).slice(0, 5);
 const payWhere = (p: { source: NonNullable<ScanRecord['payment']>['source']; sourceRef?: string }) => html`${PAY_SOURCE[p.source]}${p.sourceRef ? html` <span class="font-plate">${p.sourceRef}</span>` : nothing}`;
 
 /** One scan's payment result (WF-S30 30h.1): result, number, paid from → to and how it was obtained. */
-function paymentRow(sc: ScanRecord, current: boolean): TemplateResult {
+function paymentRow(sc: ScanRecord, current: boolean, obs?: Observation): TemplateResult {
   const p = sc.payment;
   const l = sc.paymentLookup;
   const pill = sc.paymentConflict
@@ -122,6 +123,7 @@ function paymentRow(sc: ScanRecord, current: boolean): TemplateResult {
     ${p?.lastValidPayment
       ? html`<p class="mt-1 text-sm text-neutral-700" data-testid="record-last-valid">Last valid payment: ${payWhere(p.lastValidPayment)}${p.lastValidPayment.segmentId ? html` · segment <span class="font-plate">${p.lastValidPayment.segmentId}</span>` : nothing}${p.lastValidPayment.side ? ` · ${p.lastValidPayment.side}` : ''} · <span class="font-plate">${hm(p.lastValidPayment.paidFrom)} → ${hm(p.lastValidPayment.paidTo)}</span></p>`
       : nothing}
+    ${obs && p?.status === 'paid' && paidBeyondAllowance(obs, p.paidTo) ? html`<p class="mt-1 text-xs font-semibold text-alert-strong" data-testid="record-paid-beyond-allowance">Paid past the time limit · 701 from <span class="font-plate">${hm(allowanceEnd(obs))}</span></p>` : nothing}
     <p class="mt-1 text-xs text-neutral-600">${how}</p>
     ${p?.approved ? html`<p class="mt-1 text-xs text-neutral-600">Approved: ${p.approved.method === 'lookup' ? 'automatic lookup' : 'manual check'} · officer <span class="font-plate">${p.approved.by || '—'}</span></p>` : nothing}
     ${sc.paymentAlt && !sc.paymentConflict
@@ -132,12 +134,12 @@ function paymentRow(sc: ScanRecord, current: boolean): TemplateResult {
 }
 
 /** 30h: payment results for every scan of the timing (or this scan alone). */
-function paymentRecord(rows: ScanRecord[], currentId: string): TemplateResult | typeof nothing {
+function paymentRecord(rows: ScanRecord[], currentId: string, obs?: Observation): TemplateResult | typeof nothing {
   const withPay = rows.filter((r) => r.payment || r.paymentLookup);
   if (!withPay.length) return nothing;
   return html`<section class="card mt-3 text-sm" data-testid="record-payment">
     <h2 class="section-title">Payment</h2>
-    <ul class="mt-2 grid gap-2">${withPay.map((r) => paymentRow(r, r.id === currentId))}</ul>
+    <ul class="mt-2 grid gap-2">${withPay.map((r) => paymentRow(r, r.id === currentId, obs))}</ul>
   </section>`;
 }
 
@@ -414,7 +416,7 @@ export function recordView(params: Record<string, string>, app: App): View {
           ${isConfigured() && delivery.length ? html`<section class="card mt-3 text-sm" aria-label="Delivery status"><ul class="grid gap-1">
             ${delivery.map((item) => html`<li>${item.kind === 'scan' ? 'Scan' : 'Timing'} · ${item.rejected ? 'Rejected' : 'Pending sync'}${item.lastError ? ` · ${item.lastError}` : ''}</li>`)}
           </ul></section>` : nothing}
-          ${paymentRecord(timeline.length ? timeline : [s], s.id)}
+          ${paymentRecord(timeline.length ? timeline : [s], s.id, observation ?? undefined)}
           ${s.paymentConflict && s.payment && s.paymentAlt && !locked
             ? html`<section class="card mt-3 text-sm" data-testid="record-payment-approval">
                 ${banner('alert', 'Payment results disagree', html`Check plate <span class="font-plate">${s.plate}</span>, then choose.`)}

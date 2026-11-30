@@ -307,15 +307,8 @@ export function scanView(params: Record<string, string>, app: App): View {
   const beginPatrol = async (mode:'walking'|'vehicle') => {
     if (nativeActive || !list) return;
     nativeActive = true;
-    if (!localStorage.getItem('platewatch-patrol-explainer')) {
-      const start = await app.confirm({
-        title: 'Patrol capture modes',
-        body: 'Multi captures plates automatically and keeps them for review. Single captures one frame when you press the shutter. Use the mode button to switch during patrol.',
-        confirmLabel: 'Start patrol', cancelLabel: 'Back',
-      });
-      if (!start || disposed) { nativeActive = false; return; }
-      localStorage.setItem('platewatch-patrol-explainer', 'seen');
-    }
+    // WS3 3.4 (OQ33-1): the capture-mode explainer is a one-line card per mode on the native
+    // patrol camera, with Don't show again per mode (PatrolCamera / ModeExplainer).
     try {
       const [hot,allow,observed] = await Promise.all([getHotLists(),getAllowLists(),getActiveObservations(list.id)]);
       const selected = structuredClone(list);

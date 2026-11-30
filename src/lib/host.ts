@@ -50,6 +50,8 @@ export interface HotProfile {
 export interface EnforcementMapsHost {
   /** Officer number from the operating context. */
   officerNumber?: string;
+  /** The council's offence table (OQ30-8): code and label; PlateWatch's built-in labels are the fallback. */
+  offenceTable?(): Promise<{ code: string; label: string }[]>;
   /** Area assigned to the signed-in officer. */
   patrolArea?: PatrolAreaAssignment | null;
   /** Report a hot-list hit at once (the pop-up is open; the deadline runs). Retried until it resolves. */

@@ -35,6 +35,8 @@ export interface Config {
   /** CivicMAPS design tokens and fonts (src/styles/civicmaps), served at /console/civicmaps/. */
   tokensDir?: string;
   version: string;
+  /** The council's offence table (OQ30-8), e.g. from PLATEWATCH_OFFENCES. */
+  offences?: { code: string; label: string }[];
   now?: () => number;
   safety: SafetyConfig;
 }
@@ -90,6 +92,12 @@ export function createApp(db: Db, cfg: Config) {
   /* ─────────────────────────── Public ─────────────────────────── */
 
   r.on('GET', '/api/auth/mode', async () => ({ mode: auth.mode }));
+
+  /** OQ30-8: the council's offence labels for the handset (codes and labels only, no penalties). */
+  r.on('GET', '/api/offences', async (c) => {
+    await deviceAuth(c);
+    return { offences: cfg.offences ?? [] };
+  });
 
   r.on('GET', '/api/health', async () => {
     await db.query('select 1');

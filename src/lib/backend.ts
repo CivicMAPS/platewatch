@@ -630,6 +630,10 @@ export function installBackend(getSettings: () => Settings): void {
     get patrolArea() {
       return areaProfile?.scope === profileScope() ? areaProfile.area : null;
     },
+    async offenceTable() {
+      if (!isConfigured()) throw new Error('No backend configured.');
+      return (await request<{ offences: { code: string; label: string }[] }>('GET', '/api/offences', { timeoutMs: 6000 })).offences;
+    },
     async reportHotHit(hit: HotHitPayload) {
       if (!isConfigured()) throw new Error('No backend configured.');
       await request('POST', '/api/hot-hits', { json: { hit }, timeoutMs: 8000 });

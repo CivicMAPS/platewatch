@@ -94,3 +94,14 @@ describe('OQ30-1 (owner 29/11/2026): a paid to never extends the time allowance'
     expect(offenceFor(timing, t(10, 59))).toBeNull();
   });
 });
+
+describe('council offence labels (OQ30-8)', () => {
+  it('council label overrides the built-in one; blank or unknown codes fall back', async () => {
+    const { offenceLabel, setCouncilOffenceLabels, OFFENCE_LABEL } = await import('../src/lib/offence');
+    setCouncilOffenceLabels([{ code: '701', label: ' Overstay time limit ' }, { code: '702', label: '  ' }, { code: '999', label: 'x' }]);
+    expect(offenceLabel('701')).toBe('Overstay time limit');
+    expect(offenceLabel('702')).toBe(OFFENCE_LABEL['702']);
+    setCouncilOffenceLabels([]);
+    expect(offenceLabel('701')).toBe(OFFENCE_LABEL['701']);
+  });
+});

@@ -105,7 +105,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await db.query('drop schema public cascade; create schema public;');
     await migrate(db);
     photoDirectory = await mkdtemp(join(tmpdir(), 'platewatch-photos-test-'));
-    const handler = createApp(db, { photos: localPhotos(photoDirectory), payments: testPaymentProvider(db), council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', now: () => t(9), safety: SAFETY });
+    const handler = createApp(db, { photos: localPhotos(photoDirectory), payments: testPaymentProvider(db), council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', now: () => t(9), safety: SAFETY, offences: [{ code: '701', label: 'Overstay time limit' }] });
     server = createServer((req, res) => void handler(req, res));
     await new Promise<void>((r) => server.listen(0, r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -141,6 +141,9 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(dir.json).toMatchObject({ bootstrap: false });
     expect(dir.json.staff.map((x: { id: string }) => x.id).sort()).toEqual(['CL1', 'D1', 'S1', 'S2']);
     expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com' });
+    // OQ30-8: the council's offence labels, for devices only.
+    expect((await call('GET', '/api/offences', { token: 'wrong', device: false })).status).toBe(401);
+    expect((await call('GET', '/api/offences')).json).toEqual({ offences: [{ code: '701', label: 'Overstay time limit' }] });
   });
 
   it('a device key is pending until a supervisor approves it; numbers are refused meanwhile', async () => {

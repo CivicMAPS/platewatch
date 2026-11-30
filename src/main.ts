@@ -4,6 +4,7 @@ import { registerSW } from 'virtual:pwa-register';
 import { purgeScansOlderThan, setOutboxHook } from './lib/db';
 import { installBackend, isConfigured as backendConfigured, paymentSessions, requestSync, setInfringementWizard, startSyncLoop } from './lib/backend';
 import { retryUncheckedLookups } from './lib/paymentRetry';
+import { loadOffenceTable } from './lib/offenceTable';
 import { officerNumber } from './lib/host';
 import { openInfringementWizard } from './ui/infringementWizard';
 import { startSafety } from './lib/safety';
@@ -64,6 +65,7 @@ const retryLookups = () => {
 window.addEventListener('online', retryLookups);
 setInterval(retryLookups, 60_000);
 retryLookups();
+void loadOffenceTable();
 // Officer safety (owner 25/11/2026): hot-list pop-up, Code 1, branch alarms — above every screen.
 await startSafety(() => app.settings);
 void installHardwareSos();

@@ -16,7 +16,7 @@ interface HistoryPin {
 
 const dotClass = (alert: boolean) =>
   `block h-4 w-4 rounded-full border-2 border-white shadow ${alert ? 'bg-alert' : 'bg-pending'}`;
-const safetyInterrupt = () => safetyState().pending || ringingBranchCode1();
+const safetyInterrupt = () => safetyState().pending || safetyState().code1 || ringingBranchCode1();
 
 /** Move the same map canvas into the expanded view so its viewport is preserved. */
 export function scanLocationMap(update: () => void, options: { testId: string; pinTestId: string; withDate?: boolean; single?: boolean; select?: (id: string) => void }) {

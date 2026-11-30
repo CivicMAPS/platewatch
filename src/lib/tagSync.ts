@@ -1,5 +1,5 @@
 /**
- * Known-vehicle tags shared across handsets (WS3 4.3, owner decision OQ32-?, 29/11/2026). A tag
+ * Known-vehicle tags shared across handsets (WS3 4.3, owner decision OQ32-3, 29/11/2026). A tag
  * made on one handset syncs to the backend; CommandMAPS lists tagged vehicles, and a supervisor
  * removes a tag with a reason (audited). Removals reach every handset at its next sync.
  */

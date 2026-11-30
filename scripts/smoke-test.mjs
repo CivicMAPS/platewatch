@@ -816,6 +816,27 @@ async function main() {
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await waitText('OpenStreetMap contributors');
   log('scan record street map centred on the saved GPS fix; pin and map link remain when tiles fail, with recovery on reconnect');
+
+  // WS3 5.1: with the tile server unreachable, tiles held in the offline pack still draw the map.
+  const packed = await page.$$eval(`${recordMap} img`, (imgs) => imgs.map((i) => i.src));
+  await page.evaluate(async (urls) => {
+    const cache = await caches.open('platewatch-tiles');
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#dde3ea"/></svg>';
+    for (const u of urls) await cache.put(u, new Response(svg, { headers: { 'Content-Type': 'image/svg+xml' } }));
+  }, packed);
+  mapTilesAvailable = false;
+  await page.reload();
+  await page.waitForFunction((selector) => {
+    const tiles = [...document.querySelectorAll(`${selector} img`)];
+    return tiles.length > 0 && tiles.every((t) => t.src.startsWith('blob:') && t.naturalWidth === 256 && getComputedStyle(t).visibility === 'visible');
+  }, { timeout: 15000 }, recordMap);
+  await page.evaluate(() => caches.delete('platewatch-tiles'));
+  mapTilesAvailable = true;
+  await page.goto(`${ORIGIN}/#/settings`);
+  await page.waitForSelector('[data-testid=offline-maps-unavailable]', { visible: true });
+  await page.goto(gpsRecordUrl);
+  await waitText('OpenStreetMap contributors');
+  log('offline street map: packed tiles draw the record map with the tile server unreachable; packs need the council tile server (not OSM public)');
   // Thumbnails load after the record renders; wait so the layout is stable before clicking.
   await page.waitForFunction(() => [...document.images].every((i) => i.complete));
   // No sideways scroll on a phone (a pill row overflowing the card once did this).

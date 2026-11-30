@@ -11,6 +11,7 @@ import { warmUpOcr } from '../../lib/ocr';
 import { deviceTimeZone, formatStamp } from '../../lib/time';
 import type { App, View } from '../app';
 import { banner, header, icon, page, spinner, statusPill } from '../components';
+import { offlineMaps } from '../offlineMaps';
 import { canImportOnDevice, canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
 
 
@@ -39,6 +40,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
   let unsubBackend: (() => void) | null = null;
   let backendTest: { tone: 'active' | 'alert'; text: string } | null = null;
   let diagCount = 0;
+  const maps = offlineMaps(app);
   let dismissedCount = 0;
   /** Add the Dismissed list to the next export (off by default; it carries evidence images). */
   let includeDismissed = false;
@@ -239,6 +241,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
         app.update();
       });
       await refresh();
+      void maps.load();
     },
     unmount() {
       unsubBackend?.();
@@ -322,6 +325,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
             </label>
           </section>
 
+          ${maps.render()}
           <section class="card mt-4 grid gap-3" data-testid="diagnostics">
             <h2 class="section-title">Field diagnostics</h2>
             <label class="flex items-center justify-between gap-3">

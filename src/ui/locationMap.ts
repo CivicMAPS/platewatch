@@ -1,6 +1,7 @@
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { ref } from 'lit-html/directives/ref.js';
 import { repeat } from 'lit-html/directives/repeat.js';
+import { cachedTile } from '../lib/tilePack';
 import type { GeoFix } from '../lib/types';
 
 const TILE_SIZE = 256;
@@ -87,6 +88,15 @@ export function locationMap(update: () => void) {
   let height = 0;
   let retryCount = 0;
   const status = new Map<string, 'loaded' | 'failed'>();
+  /** WS3 5.1: tiles the network could not load, drawn from the zone's offline pack. */
+  const offline = new Map<string, string>();
+  const fallback = async (url: string) => {
+    if (offline.has(url)) return mark(url, 'failed');
+    const blob = await cachedTile(url);
+    if (!blob) return mark(url, 'failed');
+    offline.set(url, URL.createObjectURL(blob));
+    update();
+  };
   const retry = () => {
     if (![...status.values()].includes('failed')) return;
     status.clear();
@@ -117,7 +127,11 @@ export function locationMap(update: () => void) {
   };
 
   return {
-    close: () => attach(),
+    close: () => {
+      attach();
+      for (const u of offline.values()) URL.revokeObjectURL(u);
+      offline.clear();
+    },
     render({ title, testId, label, pins, interactive, summary, action }: MapOptions) {
       const { tiles, markers, tileSize } = mapLayout(pins, width, height);
       const loaded = tiles.some((tile) => status.get(tile.url) === 'loaded');
@@ -125,10 +139,10 @@ export function locationMap(update: () => void) {
       return html`<section class="card min-w-0 self-start" data-testid=${testId}>
         <h2 class="section-title">${title}</h2>
         <div ${ref(attach)} class="scan-location-plot relative h-52 overflow-hidden rounded-md border border-neutral-200 bg-surface-raised md:h-72" role=${interactive ? 'group' : 'img'} aria-label=${label}>
-          ${repeat(tiles, (tile) => `${retryCount}:${tile.key}`, (tile) => html`<img src=${tile.url} width="256" height="256" alt="" draggable="false" referrerpolicy="origin"
+          ${repeat(tiles, (tile) => `${retryCount}:${tile.key}`, (tile) => html`<img src=${offline.get(tile.url) ?? tile.url} width="256" height="256" alt="" draggable="false" referrerpolicy="origin"
             class="pointer-events-none absolute max-w-none ${status.get(tile.url) === 'loaded' ? '' : 'invisible'}"
             ${position(tile.left, tile.top, tileSize)}
-            @load=${() => mark(tile.url, 'loaded')} @error=${() => mark(tile.url, 'failed')} />`)}
+            @load=${() => mark(tile.url, 'loaded')} @error=${() => void fallback(tile.url)} />`)}
           ${repeat(markers, ({ pin }) => pin.id, ({ pin, left, top }) => html`<div
             class="absolute -translate-x-1/2 -translate-y-1/2 ${pin.selected ? 'z-10' : ''}" ${position(left, top)}>${pin.marker}</div>`)}
           <span class="pointer-events-none absolute top-1 right-1 rounded bg-surface px-1 text-xs text-neutral-700" aria-hidden="true">↑ N</span>

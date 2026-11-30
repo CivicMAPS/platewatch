@@ -355,14 +355,17 @@ export function flagApplies(flag: PlateFlag, list: TimedList): boolean {
     const council = here?.council ?? listCouncil(list);
     return !!here && here.area === parseArea(w.rpa).area && (!w.council || !council || w.council === council);
   }
-  return !!w.street && streetKey(w.street) === streetKey(list.segment.street);
+  // Street type kept: a tag for Smith Rd is not one for Smith St.
+  return !!w.street && permitStreet(w.street) === permitStreet(list.segment.street);
 }
 
 /** A timed kerb seen as the permit zone it is at other times: its council and area. */
 export function kerbPermitZone(list: TimedList): PermitZoneList {
+  // The area code alone (copp-rpa25 → 25), as zoneScope compares it with the permit's area.
+  const area = list.rpa?.trim() ? parseArea(list.rpa) : null;
   return {
     type: 'permit_zone', id: list.id, name: list.name, notes: list.notes, createdAt: list.createdAt, updatedAt: list.updatedAt,
-    segment: list.segment, councilCode: listCouncil(list) ?? '', rpa: list.rpa?.trim().toUpperCase() ?? '',
+    segment: list.segment, councilCode: listCouncil(list) ?? area?.council ?? '', rpa: area?.area ?? '',
   };
 }
 

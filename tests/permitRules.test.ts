@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluate, findPermits, flagApplies } from '../src/lib/engine';
+import { evaluate, findPermits, flagApplies, kerbPermitZone } from '../src/lib/engine';
 import { graceEnd, parsePermitNumber, permitValidity } from '../src/lib/permit';
 import type { PlateFlag } from '../src/lib/types';
 import { allow, at, timed } from './fixtures';
@@ -64,5 +64,19 @@ describe('permit tags apply only where the permit does', () => {
   it('scanned in another area: no check pop-up, timing as normal', () => {
     const d = evaluate({ list: timed({ rpa: 'copp-rpa7' }), hotLists: [], allowLists: [], observations: [], plate: 'ABC123', flags: [tag({ council: 'copp', rpa: '25' })], at: at(2026, 11, 30, 9, 0) }).decision;
     expect(d.kind).not.toBe('timed_flag_check');
+  });
+});
+
+describe('review of 11b8826 (Codex)', () => {
+  it('a street tag keeps its street type: Smith Road is not Smith Street', () => {
+    const tag: PlateFlag = { key: 'ABC123', plate: 'ABC123', kind: 'permit', createdAt: 0, sourceScanId: 's', confirmedDay: '', where: { street: 'Smith Road' } };
+    expect(flagApplies(tag, timed())).toBe(false);
+    expect(flagApplies({ ...tag, where: { street: 'Smith Rd.' } }, timed({ segment: { ...timed().segment, street: 'Smith Road' } }))).toBe(true);
+  });
+  it('a mixed timed / PZ kerb spelled copp-rpa25 accepts an area-25 permit in the PZ period', () => {
+    expect(kerbPermitZone(timed({ rpa: 'copp-rpa25' }))).toMatchObject({ rpa: '25', councilCode: 'copp' });
+    const a = allow(['RES025']);
+    Object.assign(a.entries[0]!, { permitNo: 'PKRP/04701/2026', rpa: '25', council: { code: 'copp' }, validFrom: '2026-01-01', validTo: '2026-12-31' });
+    expect(findPermits('RES025', kerbPermitZone(timed({ rpa: 'copp-rpa25' })), [a], at(2026, 11, 30, 20, 0))[0]).toMatchObject({ scope: 'applies', basis: 'RPA' });
   });
 });

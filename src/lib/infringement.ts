@@ -6,6 +6,7 @@
  * four steps and issues. PlateWatch stores the result back. Nothing is issued from an OCR read
  * alone (IR-1); the development build has no wizard and hides Issue (IR-3).
  */
+import { spaceTypeOf } from './restriction';
 import { host } from './host';
 import { sameVehicleLink } from './lookalike';
 import { OFFENCE_LABEL, PAID_TO_GRACE_MINUTES, shortfallMinutes, type InternalVariant, type OffenceOffer } from './offence';
@@ -72,10 +73,6 @@ export function notesTemplate(args: { offer: OffenceOffer; observation: Observat
   return lines.join(' ');
 }
 
-/** Release rule type kept in the restriction description ("Meter" / "Ticket", OQ30-7). */
-function spaceType(description: string): 'timed' | 'meter' | 'ticket' {
-  return /\bticket\b/i.test(description) ? 'ticket' : /\bmeter\b/i.test(description) ? 'meter' : 'timed';
-}
 
 /** Requirements §4 / §10: the pre-fill payload for the wizard. */
 export function buildHandoff(args: {
@@ -171,7 +168,7 @@ export function buildHandoff(args: {
           }
         : {}),
       restrictionCode: o.restrictionCode,
-      spaceType: o.paymentOnly ? (/ticket/i.test(r?.code ?? '') ? 'ticket_all_day' : 'meter_all_day') : spaceType(r?.description ?? ''),
+      spaceType: o.paymentOnly ? (/ticket/i.test(r?.code ?? '') ? 'ticket_all_day' : 'meter_all_day') : r ? spaceTypeOf(r) : 'timed',
       limitMinutes: o.limitMinutes,
       graceMinutes: o.graceMinutes,
       ...(o.concession ? { concession: o.concession.kind } : {}),

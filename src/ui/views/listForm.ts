@@ -4,7 +4,7 @@ import { patrolZones, zoneNames } from '../../lib/listIndex';
 import { formatBays, parseBays } from '../../lib/importer';
 import { isValidPlate, normalisePlate, plateKey } from '../../lib/plate';
 import { paymentConfigurationError, normalisePayment, paidByLabel, prunePaidBy } from '../../lib/payment';
-import { describeRestriction, minutesFromCode, validateRestriction } from '../../lib/restriction';
+import { describeRestriction, minutesFromCode, SPACE_TYPE_LABEL, spaceTypeOf, validateRestriction } from '../../lib/restriction';
 import {
   RISK_LEVEL_LABELS,
   RISK_TAG_LABELS,
@@ -17,6 +17,7 @@ import {
   type PlateList,
   type RiskLevel,
   type RiskTag,
+  type SpaceType,
   type PaidBy,
   type PaymentAreas,
   type StreetSegment,
@@ -364,6 +365,13 @@ export function listFormView(params: Record<string, string>, app: App): View {
           <label class="field-label" for="grace-${r.id}">Grace (min)</label>
           <input id="grace-${r.id}" class="field" type="number" inputmode="numeric" min="0" max="120" .value=${String(r.graceMinutes)}
             @input=${(e: Event) => update({ graceMinutes: Math.round(Number((e.target as HTMLInputElement).value)) })} />
+        </div>
+        <div>
+          <label class="field-label" for="space-${r.id}">Space type</label>
+          <select id="space-${r.id}" class="field" data-testid="space-type" .value=${spaceTypeOf(r)}
+            @change=${(e: Event) => update({ spaceType: (e.target as HTMLSelectElement).value as SpaceType })}>
+            ${(Object.keys(SPACE_TYPE_LABEL) as SpaceType[]).map((k) => html`<option value=${k} ?selected=${spaceTypeOf(r) === k}>${SPACE_TYPE_LABEL[k]}</option>`)}
+          </select>
         </div>
         <div>
           <label class="field-label" for="desc-${r.id}">Notes</label>

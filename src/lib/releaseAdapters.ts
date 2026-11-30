@@ -23,7 +23,7 @@ import {
   type Side,
 } from './kerbsideRelease';
 import { normalisePayment } from './payment';
-import { minutesFromCode } from './restriction';
+import { minutesFromCode, spaceTypeOf, spaceTypeOfRule } from './restriction';
 import type { Meter, PaidBy, PaymentAreas, StreetSide, TimedList, TimedRestriction, UntimedControl, Weekday } from './types';
 
 /* ───────────────────────────── Councils ───────────────────────────── */
@@ -121,13 +121,13 @@ export function releaseToDrafts(r: KerbsideRelease): { drafts: ReleaseDraft[]; s
     for (const a of ruleAs.get(e.extent_id) ?? []) {
       const rule = rules.get(a.rule_id)!;
       const days = rule.days.map((d) => WEEKDAY[d]).sort((x, y) => x - y);
-      const description = [rule.type === 'metered' || rule.type === 'ticket' ? RULE_LABEL[rule.type] : '', ...rule.exceptions].filter(Boolean).join(' · ');
+      const description = rule.exceptions.filter(Boolean).join(' · ');
       const minutes = rule.max_stay_minutes ?? (rule.sign_code ? minutesFromCode(rule.sign_code) : null);
       if (TIMED.has(rule.type) && minutes) {
         const code = rule.sign_code || (rule.type === 'loading_zone' ? `LZ${minutes}` : `${minutes} min`);
         const paidBy = paidOf(a.provider_area_ids);
         restrictions.push({
-          id: uid(), code, limitMinutes: minutes, graceMinutes: a.grace_minutes ?? 0, days, ...timesOf(rule), description,
+          spaceType: spaceTypeOfRule(rule.type), id: uid(), code, limitMinutes: minutes, graceMinutes: a.grace_minutes ?? 0, days, ...timesOf(rule), description,
           ...(paidBy.easyPark.length || paidBy.payStay.length ? { paidBy } : {}),
         });
       } else untimed.push({ control: rule.type, label: rule.sign_code || RULE_LABEL[rule.type], days, ...timesOf(rule), description });
@@ -261,8 +261,9 @@ export function listsToRelease(
       b.bay(extentId, { bay_number: n, lat: p?.lat ?? null, lng: p?.lng ?? null, plate_number: p?.sign ?? null });
     }
     for (const r of l.restrictions) {
-      const metered = /\bmeter\b/i.test(r.description);
-      const ticket = /\bticket\b/i.test(r.description);
+      const st = spaceTypeOf(r);
+      const metered = st === 'meter';
+      const ticket = st === 'ticket';
       const exceptions = r.description.split(' · ').map((x) => x.trim()).filter((x) => x && !/^(meter|ticket)$/i.test(x));
       b.rule(
         extentId,

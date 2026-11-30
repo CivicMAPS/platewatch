@@ -123,7 +123,12 @@ export interface StreetSegment {
 /** 0 = Sunday … 6 = Saturday (matches Date#getDay). */
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
+/** How a space is paid for (owner decision OQ30-7, 29/11/2026): time limit only, meter or ticket machine. */
+export type SpaceType = 'timed' | 'meter' | 'ticket';
+
 export interface TimedRestriction {
+  /** Explicit space type (OQ30-7). Absent on lists saved before it existed: read with spaceTypeOf(). */
+  spaceType?: SpaceType;
   /** A signed paid control with no time allowance. */
   paymentOnly?: boolean;
   id: string;

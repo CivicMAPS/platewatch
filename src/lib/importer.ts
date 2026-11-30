@@ -18,7 +18,7 @@ import { systemSource } from './listPolicy';
 import { RELEASE_SCHEMA, validateRelease, type KerbsideRelease } from './kerbsideRelease';
 import { areaDatasetToRelease, isAreaDataset, releaseToDrafts } from './releaseAdapters';
 import { normalisePlate, plateKey } from './plate';
-import { minutesFromCode } from './restriction';
+import { minutesFromCode, spaceTypeOf, spaceTypeOfRule } from './restriction';
 import {
   RISK_LEVEL_LABELS,
   RISK_TAG_LABELS,
@@ -566,10 +566,11 @@ function timedFromCsv(file: string, table: string[][], out: ImportResult): void 
       if ((parsed && 'code' in parsed && !UNTIMED_CONTROLS.has(control)) || timedByControl) {
         const code = parsed && 'code' in parsed ? parsed.code : row.sign ? row.sign.toUpperCase() : control === 'loading_zone' ? `LZ${override}` : `${override} min`;
         const minutes = Number.isFinite(override) ? override : (parsed as { minutes: number }).minutes;
-        const kind = control === 'metered' ? 'Meter' : control === 'ticket' ? 'Ticket' : '';
         const signDesc = parsed && 'code' in parsed ? parsed.description : '';
-        const description = [kind && signDesc.toLowerCase() !== kind.toLowerCase() ? kind : '', signDesc, exceptions].filter(Boolean).join(' · ');
-        restriction = newRestriction(code, minutes, days, times, grace, description);
+        const description = [signDesc, exceptions].filter(Boolean).join(' · ');
+        // Space type from the control column (OQ30-7); a sign that itself says Meter / Ticket also counts.
+        const st = control === 'metered' || control === 'ticket' ? spaceTypeOfRule(control) : spaceTypeOf({ description: signDesc });
+        restriction = { ...newRestriction(code, minutes, days, times, grace, description), spaceType: st };
       } else if (!control && Number.isFinite(override) && row.sign) {
         restriction = newRestriction(row.sign.toUpperCase(), override, days, times, grace, exceptions);
       } else {

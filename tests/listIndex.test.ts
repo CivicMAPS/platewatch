@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupByZone, patrolZones, searchTimedLists, zoneLabel, NO_ZONE } from '../src/lib/listIndex';
+import { groupByZone, patrolZones, searchTimedLists, zoneKey, zoneLabel, NO_ZONE } from '../src/lib/listIndex';
 import type { TimedList } from '../src/lib/types';
 import { timed } from './fixtures';
 
@@ -139,5 +139,14 @@ describe('display ID', () => {
   it('finds a segment by what users see (com-20567)', () => {
     const l = seg('bourke', 'Bourke Street', 'Russell Street', 'Swanston Street', { displayId: 'com-20567', roadSegmentId: '20567' });
     expect(searchTimedLists([...lists, l], 'com-20567').map((r) => r.list.id)).toEqual(['bourke']);
+  });
+});
+
+describe('imported permit zones in patrol zones (review 30/11/2026)', () => {
+  it('a permit zone carries its kerb’s patrol zone for the zone filter', () => {
+    const zone = { type: 'permit_zone' as const, patrolZone: '13', patrolZoneName: undefined };
+    expect(zoneKey(zone)).toBe('13');
+    expect(patrolZones([zone, { patrolZone: '9' }])).toEqual(['9', '13']);
+    expect(zoneKey({})).toBe(NO_ZONE);
   });
 });

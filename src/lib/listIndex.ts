@@ -187,17 +187,20 @@ export interface ZoneGroup {
 }
 
 /** Grouping key: the zone number, or the zone name when a list has only a name. */
-export function zoneKey(l: TimedList): string {
+/** A kerb list with a patrol zone: a timed list, or an imported permit zone. */
+type Zoned = Pick<TimedList, 'patrolZone' | 'patrolZoneName'>;
+
+export function zoneKey(l: Zoned): string {
   return l.patrolZone?.trim() || l.patrolZoneName?.trim() || NO_ZONE;
 }
 
 /** Patrol zones in natural order (1, 2, 10), for the zone filter. */
-export function patrolZones(lists: readonly TimedList[]): string[] {
+export function patrolZones(lists: readonly Zoned[]): string[] {
   return [...new Set(lists.map(zoneKey).filter(Boolean))].sort(compareText);
 }
 
 /** Operational name for each zone key, from the first list that has one. */
-export function zoneNames(lists: readonly TimedList[]): Map<string, string> {
+export function zoneNames(lists: readonly Zoned[]): Map<string, string> {
   const names = new Map<string, string>();
   for (const l of lists) {
     const name = l.patrolZoneName?.trim();

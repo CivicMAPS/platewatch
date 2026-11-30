@@ -546,6 +546,12 @@ export interface ScanRecord {
   infringementHistory?: InfringementRecord[];
   /** Look-alike candidates shown before this scan was recorded, with the officer's choices (WF-S28). */
   lookalikes?: LookalikeLink[];
+  /**
+   * A first sighting kept without a timing: the officer has not chosen Proceed (Single mode or the
+   * camera, no payment required). A correction never starts a timing for it; Proceed (or a ticket /
+   * disability dismissal) replaces the record with a timed one.
+   */
+  timingHeld?: true;
   /** Overstay alert dismissed by the officer after checking the vehicle. */
   alertDismissal?: { reason: DismissReason; at: number };
   /** Known-vehicle check on this scan: confirmed (tag kept) or not confirmed (tag removed). */

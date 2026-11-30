@@ -518,3 +518,19 @@ describe('a hot-list record from a permit zone capture (review 30/11/2026)', () 
     expect(await getScan('hz')).toMatchObject({ plate: 'ABQ123', amendmentResult: 'hot_match', outcome: 'hot_sighting' });
   });
 });
+
+describe('a held first sighting (Proceed never chosen; review 30/11/2026)', () => {
+  it('a plate correction does not start a timing for it', async () => {
+    const { correctRecord } = await import('../src/lib/corrections');
+    const list = timed({ id: 'held-kerb' });
+    await putList(list);
+    const t = at(2026, 11, 16, 10);
+    const held = { ...scan('held', list.id, t), outcome: 'reviewed' as const, timingHeld: true as const };
+    held.meta.restriction = r2P();
+    held.meta.segment = list.segment;
+    await saveScan(held);
+    await correctRecord('held', 'ABQ123', 'ABC123');
+    expect(await getScan('held')).toMatchObject({ plate: 'ABQ123', observationId: null, timingHeld: true });
+    expect(await getActiveObservations(list.id)).toHaveLength(0);
+  });
+});

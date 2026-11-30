@@ -68,7 +68,8 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
     decision = decision.kind === 'timed_permit' && decision.hits[0]?.validity === 'valid' && decision.hits[0].scope === 'applies' ? { kind: 'timed_exempt', hit: decision.hits[0] } : decision.then;
   let target: Observation | undefined;
   if (decision.kind === 'timed_resighting') target = eligible.find(o => o.id === decision.observation.id);
-  if ((decision.kind === 'timed_new' || decision.kind === 'timed_possible') && list.type === 'timed') {
+  // A held sighting (Proceed never chosen) does not start a timing through a correction.
+  if ((decision.kind === 'timed_new' || decision.kind === 'timed_possible') && list.type === 'timed' && !s.timingHeld) {
     target = eligible.find(o => o.windowEndsAt === decision.instance.end && o.startedAt >= at)
       ?? newObservation({id:uid(),list,plate,scanId:id,at,instance:decision.instance,timingLocation:location});
   }

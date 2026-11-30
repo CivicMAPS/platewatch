@@ -865,7 +865,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         break;
       case 'timed_proceed':
         // Not timed yet: the sighting is kept; Proceed starts the timing on this record.
-        saved = await makeRecord(plate, l.id, 'reviewed', null, extra);
+        saved = await makeRecord(plate, l.id, 'reviewed', null, { ...extra, timingHeld: true });
         await saveScan(saved);
         break;
       case 'timed_resighting':

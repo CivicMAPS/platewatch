@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { packAllowed, tilesFor, tileUrl, zoneBounds, MAX_PACK_TILES } from '../src/lib/tilePack';
+import { describe, expect, it, vi } from 'vitest';
+import { downloadPack, packAllowed, packs, tilesFor, tileUrl, zoneBounds, MAX_PACK_TILES } from '../src/lib/tilePack';
 import { timed } from './fixtures';
 
 // WS3 5.1 (OQ26-11 / OQ34-1): offline street tiles per patrol zone.
@@ -32,5 +32,30 @@ describe('offline tile packs', () => {
     expect(packAllowed('https://tile.openstreetmap.org')).toBe(false);
     expect(packAllowed(undefined)).toBe(false);
     expect(packAllowed('https://tiles.council.example.gov.au')).toBe(true);
+  });
+
+  it('rejects failed HTTP tiles and reuses completed tiles on retry', async () => {
+    const storage = new Map<string, string>();
+    const tiles = new Map<string, Response>();
+    let failing = true;
+    vi.stubGlobal('localStorage', { getItem: (k: string) => storage.get(k), setItem: (k: string, v: string) => storage.set(k, v) });
+    vi.stubGlobal('caches', { open: async () => ({ match: (url: string) => tiles.get(url), put: (url: string, response: Response) => tiles.set(url, response) }) });
+    const fetchTile = vi.fn(async (url: string) => new Response(null, { status: failing && url.includes('/14/') ? 429 : 200 }));
+    vi.stubGlobal('fetch', fetchTile);
+    try {
+      const point = { west: 144.96, east: 144.96, north: -37.81, south: -37.81 };
+      const input = { zone: '10', bounds: point, origin: 'https://tiles.example.org' };
+      await expect(downloadPack(input)).rejects.toThrow('HTTP 429');
+      expect(packs()).toEqual([]);
+      expect(tiles.size).toBeGreaterThan(0);
+      const cached = [...tiles.keys()];
+      failing = false;
+      fetchTile.mockClear();
+      await expect(downloadPack(input)).resolves.toMatchObject({ tiles: tilesFor(point).length });
+      expect(packs()).toHaveLength(1);
+      expect(fetchTile.mock.calls.every(([url]) => !cached.includes(url))).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

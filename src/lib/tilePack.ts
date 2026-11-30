@@ -91,24 +91,33 @@ export async function downloadPack(args: { zone: string; bounds: Bounds; origin:
   if (tiles.length > MAX_PACK_TILES) throw new Error(`Zone too large for one pack (${tiles.length} tiles).`);
   const cache = await caches.open(TILE_CACHE);
   let done = 0;
-  let held = 0;
+  let failed = false;
   const queue = [...tiles];
   const worker = async () => {
-    for (let t = queue.shift(); t; t = queue.shift()) {
-      if (args.signal?.aborted) throw new Error('Download stopped.');
-      const url = tileUrl(args.origin, t);
-      if (!(await cache.match(url))) {
-        const res = await fetch(url, { mode: 'cors', signal: args.signal });
-        if (res.ok) {
+    try {
+      while (!failed) {
+        const tile = queue.shift();
+        if (!tile) return;
+        if (args.signal?.aborted) throw new Error('Download stopped.');
+        const url = tileUrl(args.origin, tile);
+        if (!(await cache.match(url))) {
+          const res = await fetch(url, { mode: 'cors', signal: args.signal });
+          if (!res.ok) throw new Error(`Tile server returned HTTP ${res.status}. Retry to finish the download.`);
           await cache.put(url, res);
-          held++;
         }
-      } else held++;
-      args.onProgress?.(++done, tiles.length);
+        args.onProgress?.(++done, tiles.length);
+      }
+    } catch (error) {
+      failed = true;
+      throw error;
     }
   };
-  await Promise.all([worker(), worker(), worker(), worker()]);
-  const info: PackInfo = { zone: args.zone, tiles: held, at: Date.now(), origin: args.origin };
+  // Let in-flight workers settle before a retry. Cached tiles can be reused.
+  const results = await Promise.allSettled([worker(), worker(), worker(), worker()]);
+  const problem = results.find((result) => result.status === 'rejected');
+  if (problem) throw problem.reason;
+  if (args.signal?.aborted) throw new Error('Download stopped.');
+  const info: PackInfo = { zone: args.zone, tiles: tiles.length, at: Date.now(), origin: args.origin };
   savePacks([...packs().filter((p) => p.zone !== args.zone), info]);
   return info;
 }

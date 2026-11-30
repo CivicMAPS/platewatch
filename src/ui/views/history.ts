@@ -22,6 +22,8 @@ const ALERT_PILL: Record<AlertKind, () => TemplateResult> = {
   payment_702: () => statusPill('overstay', '702 · No valid payment'),
   hot_list: () => statusPill('hot_sighting', 'Hot list'),
   lookalike: () => statusPill('verify', 'Look-alike'),
+  expired_permit: () => statusPill('verify', 'Permit expired'),
+  payment_unchecked: () => statusPill('verify', 'Payment not checked'),
 };
 
 const issuedPill = (s: ScanRecord) => html`<span class="inline-flex items-center gap-1 rounded-full border border-issued-border bg-surface px-2.5 py-0.5 text-xs font-semibold tracking-[0.04em] text-issued-strong uppercase" data-testid="issued-pill">${icon('check', 'h-3.5 w-3.5', 2.5)}PIN issued${s.infringement ? html` · <span class="font-plate">${s.infringement.offenceCode}</span>` : nothing}</span>`;

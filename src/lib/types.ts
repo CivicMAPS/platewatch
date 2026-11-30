@@ -537,6 +537,8 @@ export interface ScanRecord {
   alertDismissal?: { reason: DismissReason; at: number };
   /** Known-vehicle check on this scan: confirmed (tag kept) or not confirmed (tag removed). */
   flagCheck?: { kind: PlateFlagKind; result: 'confirmed' | 'removed' };
+  /** WS3 4.1 (OQ35-4): an expired permit held for the plate was shown at this scan. */
+  expiredPermit?: { permitNo?: string; listName: string; validTo?: string };
   /** Why the scan started no clock: the permit the officer accepted, or an earlier dismissal. */
   exemption?: { by: 'permit'; permitNo: string; listName: string; status: string } | { by: 'dismissed_earlier'; reason: DismissReason };
   amendmentResult?: string;

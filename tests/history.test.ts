@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alertKinds, alertState, alertsFor, dayRows, pinLayout, searchPlate, todaySummary } from '../src/lib/history';
+import { alertKinds, alertState, alertsFor, dayRows, expiredPermitOf, pinLayout, searchPlate, todaySummary } from '../src/lib/history';
 import type { Observation, ScanRecord } from '../src/lib/types';
 import { allow, at, hot, timed } from './fixtures';
 
@@ -81,5 +81,23 @@ describe('WF-S35 history queries', () => {
     const late = scan('n1', 'NIGHT1', at(2026, 11, 20, 23, 50), { observationId: 'on', payment: paid });
     const after = scan('n2', 'NIGHT1', d21(0, 30), { observationId: 'on', outcome: 'within_allowance', payment: nf });
     expect(todaySummary([after, late], d21(1))).toEqual({ scans: 1, alerts: 0 });
+  });
+});
+
+describe('WS3 4.1 alerts: expired permits and payment results waiting (OQ35-4)', () => {
+  it('an expired permit shown at the scan, and a lookup that could not run, are alerts; "no provider" is not', () => {
+    expect(alertKinds(scan('p', 'EXP001', d21(12), { expiredPermit: { permitNo: '4411', listName: 'RPA 7' } }))).toEqual(['expired_permit']);
+    expect(alertKinds(scan('u', 'UNC001', d21(12), { paymentLookup: { state: 'unchecked', reason: 'offline', at: 0 } }))).toEqual(['payment_unchecked']);
+    expect(alertKinds(scan('n', 'UNC002', d21(12), { paymentLookup: { state: 'unchecked', reason: 'not_configured', at: 0 } }))).toEqual([]);
+    expect(alertKinds(scan('m', 'UNC003', d21(12), { paymentLookup: { state: 'unchecked', reason: 'offline', at: 0 }, payment: { ...nf, method: 'manual' } }))).toEqual(['payment_702']);
+  });
+
+  it('the expired permit is found behind a known-vehicle check, never one held for another area', () => {
+    const entry = { id: 'e', plate: 'EXP001', key: 'EXP001', permitNo: '4411', validTo: '2026-11-01', addedAt: 0 };
+    const list = { id: 'rpa', name: 'RPA 7' };
+    const hit = (validity: 'valid' | 'expired', scope: 'applies' | 'other_area') => ({ list, entry, validity, scope, notYetValid: false, linked: true }) as never;
+    const permit = { kind: 'timed_permit', hits: [hit('expired', 'applies')], then: { kind: 'timed_new' } } as never;
+    expect(expiredPermitOf({ kind: 'timed_flag_check', flag: {} as never, then: permit, confirmed: { kind: 'timed_new' } } as never)).toEqual({ permitNo: '4411', listName: 'RPA 7', validTo: '2026-11-01' });
+    expect(expiredPermitOf({ kind: 'zone_permits', hits: [hit('expired', 'other_area'), hit('valid', 'applies')] } as never)).toBeUndefined();
   });
 });

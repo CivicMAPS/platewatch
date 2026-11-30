@@ -3,6 +3,7 @@ import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { isPaidBy, paymentFor, paymentLines, topUpPaidTo } from '../../lib/payment';
 import { isPlaceholderList } from '../../lib/restrictionReport';
+import { expiredPermitOf } from '../../lib/history';
 import { serialPayment } from '../../lib/paymentQueue';
 import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
 import { approve, classifySessions, paymentRefs, primarySource, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
@@ -368,6 +369,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     hintSources = null;
     payForm = emptyPayForm();
     captureId = undefined;
+    seenExpiredPermit = undefined;
     captureList = undefined;
     corrections = [];
     manualOpen = false;
@@ -532,6 +534,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     return evidence;
   };
 
+  let seenExpiredPermit: ScanRecord['expiredPermit'];
   const makeRecord = async (
     plate: string,
     targetListId: string,
@@ -569,6 +572,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       createdAt: Date.now(),
       ...(lookalikes.length ? { lookalikes: [...lookalikes] } : {}),
       ...(read ? { vehicleRead: read } : {}),
+      ...(seenExpiredPermit && outcome !== 'hot_sighting' ? { expiredPermit: seenExpiredPermit } : {}),
       ...extra,
     };
   };
@@ -696,6 +700,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       // Evaluate against the shutter time, not the moment the officer pressed "Check".
       const at = pending.meta.capturedAt;
       const res = evaluate({ at, plate, list: l, hotLists, allowLists, observations, flags });
+      // WS3 4.1: an expired permit shown here makes this scan an alert (Alerts / history).
+      seenExpiredPermit = expiredPermitOf(res.decision);
       /* Look-alikes routed by source (WF-S28): hot list → permit → timed. */
       // 1. Hot list: never dropped; the officer confirms or rejects each candidate first.
       for (const h of res.hotHits) if (h.strength === 'possible' && hotConfirmed.has(h.entry.id)) h.strength = 'exact';

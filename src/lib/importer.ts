@@ -1372,7 +1372,9 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
       ...(l.bayPoints?.length ? { bayPoints: l.bayPoints } : {}),
       ...(l.externalId ? { externalId: l.externalId } : {}),
       ...(l.displayId ? { displayId: l.displayId } : {}),
-      ...(l.untimedControls?.length ? { untimedControls: structuredClone(l.untimedControls) } : {}),
+      // Signs supplied: they replace the kerb's untimed rules too, so a PZ taken off the signs is no
+      // longer enforced. A pending row leaves them as they were.
+      ...(d.pending ? {} : { untimedControls: structuredClone(l.untimedControls ?? []) }),
       ...(l.payment ? { payment: l.payment } : {}),
       segment: { ...target.segment, ...(l.segment.suburb ? { suburb: l.segment.suburb } : {}) },
       restrictions: d.pending ? target.restrictions : structuredClone(l.restrictions),

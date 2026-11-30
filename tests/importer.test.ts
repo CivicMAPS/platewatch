@@ -491,3 +491,20 @@ describe('permit zone kerbs (owner direction 30/11/2026: PZ = area permit holder
     expect(stillPending.updated.map((l) => l.type)).toEqual(['permit_zone']);
   });
 });
+
+describe('re-importing a timed kerb replaces its untimed rules (review 30/11/2026)', () => {
+  const H = CSV_TEMPLATES.timed.header;
+  const row = (status: string, control: string, sign: string, minutes: string, days: string, start = '', end = '') =>
+    `copp-mixed,north-01,,13,,Bridport Street,Albert Park,A Street,B Street,north,,,25,,,,,${status},${control},${sign},${minutes},${days},${start},${end},,,Bridport | North,`;
+  const plan = (csv: string, existing: import('../src/lib/types').PlateList[]) => planImport(parseImportFile(`${H}\n${csv}\n`, 'k.csv').drafts, existing, { updateExisting: true });
+
+  it('a PZ taken off the signs is no longer kept; a pending row leaves it', () => {
+    const mixed = plan(`${row('supplied', 'time_limit', '2P', '120', 'Mon-Fri', '08:00', '18:00')}\n${row('supplied', 'permit_zone', 'PZ', '', 'Sat-Sun')}`, []).created;
+    expect((mixed[0] as TimedList).untimedControls?.map((u) => u.control)).toEqual(['permit_zone']);
+    const pending = plan(row('pending_field_capture', '', '', '', ''), mixed).updated;
+    expect((pending[0] as TimedList).untimedControls?.map((u) => u.control)).toEqual(['permit_zone']);
+    const weekdaysOnly = plan(row('supplied', 'time_limit', '2P', '120', 'Mon-Fri', '08:00', '18:00'), mixed).updated;
+    expect((weekdaysOnly[0] as TimedList).untimedControls ?? []).toEqual([]);
+    expect((weekdaysOnly[0] as TimedList).restrictions).toHaveLength(1);
+  });
+});

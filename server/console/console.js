@@ -473,7 +473,14 @@ async function loadDetail() {
           x.reissueOf ? [h('dt', {}, 'Reissue of'), h('dd', { class: 'mono' }, fmtIN(x.reissueOf))] : null,
           x.reissuedBy ? [h('dt', {}, 'Replaced by'), h('dd', { class: 'mono' }, fmtIN(x.reissuedBy))] : null,
           x.voidRequest ? [h('dt', {}, 'Void request'), h('dd', {}, `${VOID_LABEL[x.voidRequest.reason] || x.voidRequest.reason}${x.voidRequest.note ? ` — ${x.voidRequest.note}` : ''}${x.voidRequest.decision ? ` · ${x.voidRequest.decision} by ${x.voidRequest.decidedBy}` : ''}`)] : null),
-        d.evidence.length ? h('div', { class: 'thumbs', style: 'margin-top:12px' }, d.evidence.map((e) => img(`/api/console/evidence/${encodeURIComponent(e.scanId)}`, `${e.role === 'first_sighting' ? 'First sighting' : 'This scan'} · SHA-256 ${e.sha256.slice(0, 12)}…`))) : null,
+        d.evidence.length ? h('div', { class: 'thumbs', style: 'margin-top:12px' }, d.evidence.map((e) => {
+          const hash = `SHA-256 ${e.sha256.slice(0, 12)}…`;
+          if (e.role === 'payment_ticket') return h('div', {}, h('strong', {}, 'Ticket photo · held on handset'), h('p', { class: 'mono', title: e.sha256 }, hash));
+          const label = e.role === 'first_sighting' ? 'First sighting' : 'This scan';
+          return e.uploaded
+            ? img(`/api/console/evidence/${encodeURIComponent(e.scanId)}`, `${label} · ${hash}`)
+            : h('div', {}, h('strong', {}, `${label} · photo not uploaded`), h('p', { class: 'mono', title: e.sha256 }, hash));
+        })) : null,
         x.status === 'void_requested' && sup ? h('div', { class: 'card', style: 'margin-top:12px' }, h('h2', {}, 'Void decision'), h('label', { class: 'f' }, 'Note', note),
           h('div', { class: 'row', style: 'margin-top:8px' },
             h('button', { class: 'btn primary', onclick: () => voidDecision(x.number, true, note.value) }, 'Approve void'),

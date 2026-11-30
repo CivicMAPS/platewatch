@@ -418,7 +418,9 @@ export function scanView(params: Record<string, string>, app: App): View {
       } else {
         ocr = await recognisePlate(crop, mode);
       }
-      if (!ocr.make) {
+      // Tesseract reads only the tight plate crop, so any badge in it is on this vehicle. ML Kit
+      // reads a wider area and has already tied its badge to the plate (makeNearPlate).
+      if (!ocr.make && ocr.engine === 'tesseract') {
         const make = makeFromText(ocr.rawText, ocr.plate);
         if (make) ocr.make = make;
       }

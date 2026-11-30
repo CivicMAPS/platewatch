@@ -7,7 +7,7 @@
  * Tesseract stays as the fallback for the browser build, which has no ML Kit.
  */
 import { extractPlateCandidates } from './plate';
-import { makeFromText, stateNearPlate } from './vehicleRead';
+import { makeNearPlate, stateNearPlate } from './vehicleRead';
 import { hasPatrol, patrol } from './patrol';
 import type { PlateOcrResult } from './ocr';
 
@@ -48,8 +48,9 @@ export function plateFromLines(lines: readonly TextLine[], image: { width: numbe
     });
   }
   const ranked = [...scores.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
-  const make = makeFromText(lines.map((l) => l.text).join(' | '), ranked[0]);
   const plateLine = ranked[0] ? lineOf.get(ranked[0]) : undefined;
+  // Only badges on the same vehicle as the plate: a photo can hold several vehicles.
+  const make = plateLine ? makeNearPlate(lines, plateLine, ranked[0]) : '';
   const registrationState = plateLine ? stateNearPlate(lines, plateLine) : '';
   return {
     plate: ranked[0] ?? '',

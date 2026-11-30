@@ -485,7 +485,8 @@ public class PatrolCamera extends Plugin {
         for (Text.TextBlock block:result.getTextBlocks()) for (Text.Line line:block.getLines()) {
             Rect box = line.getBoundingBox();
             if (box==null || !visible.contains(box.centerX(),box.centerY()) || !PlateRules.makeBadge(line.getText())) continue;
-            String text = PlateRules.normalise(line.getText());
+            // Keep the word gaps: short makes are read as whole words (FORD XLT, not FORDXLT).
+            String text = line.getText().toUpperCase(Locale.ROOT).trim();
             String plate = badges.seen(text,platesOnScreen(result,visible),now,badgeWindow(vehicle));
             if (plate!=null) {
                 JSObject event = new JSObject();

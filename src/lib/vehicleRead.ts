@@ -148,6 +148,23 @@ export function stateNearPlate(lines: readonly (Box & { text: string })[], plate
   return '';
 }
 
+/**
+ * The make from badge lines on the same vehicle as the plate: within two plate widths either side
+ * and from four plate heights above to three below (badges sit on the boot lid, tailgate or grille
+ * around the plate). Badges naming different makes there, or none: '' (the officer chooses).
+ */
+export function makeNearPlate(lines: readonly (Box & { text: string })[], plate: Box, plateText = ''): string {
+  const w = plate.width, h = plate.height;
+  const makes = new Set<string>();
+  for (const l of lines) {
+    const cx = l.x + l.width / 2, cy = l.y + l.height / 2;
+    if (cx < plate.x - w * 2 || cx > plate.x + w * 3 || cy < plate.y - h * 4 || cy > plate.y + h * 4) continue;
+    const make = makeFromText(l.text, plateText);
+    if (make) makes.add(make);
+  }
+  return makes.size === 1 ? [...makes][0]! : '';
+}
+
 export type VehicleRead = { make?: string; colour?: string; registrationState?: string };
 
 /** Make, colour and state read from a capture, as stored on the scan record (empty fields left out). */

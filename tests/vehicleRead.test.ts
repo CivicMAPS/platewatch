@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { BADGE_WORDS, extractPlateCandidates, plateState } from '../src/lib/plate';
 import { plateFromLines } from '../src/lib/nativeOcr';
-import { colourFromPixels, MAKE_OF_BADGE, makeFromText, paintRegions, pixelColour, SHORT_MAKES, stateNearPlate, vehicleRead } from '../src/lib/vehicleRead';
+import { colourFromPixels, MAKE_OF_BADGE, makeFromText, makeNearPlate, paintRegions, pixelColour, SHORT_MAKES, stateNearPlate, vehicleRead } from '../src/lib/vehicleRead';
 
 const fill = (rgb: [number, number, number], n = 400) => Array.from({ length: n }, () => [...rgb, 255]).flat();
 
@@ -167,5 +167,27 @@ describe('review 30/11/2026', () => {
   it('ML Kit gives the plate box, for the colour read on imported photos', () => {
     const r = plateFromLines([{ text: '1AB 2CD', x: 380, y: 500, width: 340, height: 90 }], { width: 1100, height: 1000 });
     expect(r.box).toEqual({ x: 380, y: 500, width: 340, height: 90 });
+  });
+});
+
+describe('review of a18eb90', () => {
+  const plate = { text: '1AB 2CD', x: 400, y: 500, width: 300, height: 90 };
+  it('ML Kit: the make comes from the badge on the plate’s vehicle, not a distant one', () => {
+    const r = plateFromLines(
+      [{ text: 'NISSAN', x: 20, y: 20, width: 120, height: 30 }, plate, { text: 'TOYOTA', x: 450, y: 330, width: 200, height: 60 }],
+      { width: 1100, height: 1000 },
+    );
+    expect(r.plate).toBe('1AB2CD');
+    expect(r.make).toBe('Toyota');
+  });
+  it('ML Kit: conflicting badges near the plate leave the make blank', () => {
+    expect(makeNearPlate([{ text: 'TOYOTA', x: 450, y: 330, width: 200, height: 60 }, { text: 'NISSAN', x: 450, y: 620, width: 200, height: 60 }], plate)).toBe('');
+  });
+  it('ML Kit: no badge near the plate, no make', () => {
+    expect(makeNearPlate([{ text: 'NISSAN', x: 20, y: 20, width: 120, height: 30 }], plate)).toBe('');
+  });
+  it('badge text keeps its word gaps, so short makes are found (FORD XLT)', () => {
+    expect(makeFromText('FORD XLT')).toBe('Ford');
+    expect(makeFromText('FORDXLT')).toBe('');
   });
 });

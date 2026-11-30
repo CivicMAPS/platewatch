@@ -59,11 +59,27 @@ public class PlateRulesTest {
         assertTrue("state vectors read",checked>15);
     }
 
-    @Test public void stateCodeIsNotPlateText() {
-        assertEquals("1AB2CD",PlateRules.withoutState("VIC 1AB 2CD"));
-        assertEquals("1AB2CD",PlateRules.withoutState("1AB 2CD NSW"));
-        assertEquals("1QR6QX",PlateRules.withoutState("1QR 6QX"));
-        assertEquals("",PlateRules.withoutState("VIC"));
+    /** Plate characters of a line, shared with tests/plateRules.test.ts (tests/fixtures/plate-lines.tsv). */
+    @Test public void plateLines() throws Exception {
+        File f = new File("../../tests/fixtures/plate-lines.tsv");
+        if (!f.exists()) f = new File("tests/fixtures/plate-lines.tsv");
+        int checked = 0;
+        for (String line:Files.readAllLines(f.toPath(),StandardCharsets.UTF_8)) {
+            if (line.isBlank() || line.startsWith("#")) continue;
+            String[] c = line.split("\t",-1);
+            assertEquals("plate characters "+c[0],c[1],PlateRules.plateCharacters(c[0]));
+            checked++;
+        }
+        assertTrue("line vectors read",checked>8);
+    }
+
+    @Test public void shortMakesAreBadges() {
+        assertTrue(PlateRules.makeBadge("FORD"));
+        assertTrue(PlateRules.makeBadge("BMW"));
+        assertTrue(PlateRules.makeBadge("KIA"));
+        assertTrue(PlateRules.makeBadge("NISSAN"));
+        assertFalse(PlateRules.makeBadge("KIA123"));
+        assertFalse(PlateRules.makeBadge("1QR6QX"));
     }
 
     @Test public void variants() {

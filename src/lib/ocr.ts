@@ -69,6 +69,8 @@ export interface PlateOcrResult {
   make?: string;
   /** State of registration printed on the plate (NSW, VIC, …), never part of the plate. */
   registrationState?: string;
+  /** Where the plate line is in the image that was read (ML Kit only). */
+  box?: { x: number; y: number; width: number; height: number };
   durationMs: number;
   /** Which engine read it. Only Tesseract reports a confidence. */
   engine?: 'tesseract' | 'mlkit' | 'patrol';

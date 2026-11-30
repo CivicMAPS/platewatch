@@ -83,20 +83,44 @@ final class PlateRules {
         return "";
     }
 
-    /** A plate line without a state code printed beside the characters ("VIC 1AB 2CD" -> "1AB2CD"). */
-    static String withoutState(String line) {
-        StringBuilder out = new StringBuilder();
-        for (String t:line.toUpperCase(Locale.ROOT).split("[\\s]+")) {
+    private static boolean hasStateName(String line) {
+        String joined = normalise(line);
+        for (String[] n:STATE_NAMES) if (joined.contains(n[0])) return true;
+        return false;
+    }
+
+    /**
+     * See plateTokens in src/lib/plate.ts: the plate characters of a line ("VIC 1AB 2CD" and
+     * "VIC-1AB2CD" -> "1AB2CD"; "ACT 123" -> "ACT123"; "NEW SOUTH WALES" -> "").
+     */
+    static String plateCharacters(String line) {
+        if (line==null || hasStateName(line)) return "";
+        StringBuilder all = new StringBuilder(), kept = new StringBuilder();
+        boolean dropped = false;
+        for (String t:line.toUpperCase(Locale.ROOT).split("[\\s\\-\u2013\u2014]+")) {
             String x = t.replaceAll("[^A-Z0-9]","");
-            if (!STATE_CODES.contains(x)) out.append(x);
+            if (x.isEmpty()) continue;
+            all.append(x);
+            if (STATE_CODES.contains(x)) dropped = true; else kept.append(x);
         }
-        return out.toString();
+        return dropped && kept.length()>0 && kept.length()<6 ? all.toString() : kept.toString();
+    }
+
+    /** Short makes read only as a whole word: see SHORT_MAKES in src/lib/vehicleRead.ts. */
+    static final Set<String> SHORT_MAKES = Set.of("FORD","KIA","AUDI","JEEP","MAZDA","BMW","BYD","LDV","GWM");
+
+    /** A line naming the vehicle's make or model: a badge word, or a short make as a whole word (FORD). */
+    static boolean makeBadge(String line) {
+        if (line==null) return false;
+        for (String t:line.toUpperCase(Locale.ROOT).split("[^A-Z0-9]+")) if (SHORT_MAKES.contains(t)) return true;
+        return badgeWord(line);
     }
 
     /** See isBadgeWord in src/lib/plate.ts. */
     static boolean badgeWord(String input) {
-        String p = normalise(input);
-        for (String w:BADGE_WORDS) if (p.contains(w)) return true;
+        String p = normalise(input), loose = looseKey(p);
+        // Also with OCR look-alikes (T0Y0TA): a misread badge must not become a plate either.
+        for (String w:BADGE_WORDS) if (p.contains(w) || loose.contains(looseKey(w))) return true;
         return false;
     }
 
@@ -118,7 +142,8 @@ final class PlateRules {
 
     /** 6–8 characters with at least one letter and one digit: see isAutoCapturePlate in src/lib/plate.ts. */
     static boolean autoCapture(String plate) {
-        return plate!=null && plate.matches("(?=.*\\d)(?=.*[A-Z])[A-Z0-9]{6,8}");
+        // A badge misread with digits (T0Y0TA) is still a badge.
+        return plate!=null && plate.matches("(?=.*\\d)(?=.*[A-Z])[A-Z0-9]{6,8}") && !badgeWord(plate);
     }
 
     private static String looseKey(String p) {

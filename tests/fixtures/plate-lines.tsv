@@ -1,0 +1,15 @@
+# Plate characters of a line of plate text, shared by tests/plateRules.test.ts (plateTokens) and
+# PlateRulesTest.java (plateCharacters). Columns (tab-separated): line as read, plate characters.
+# A state code beside the characters is dropped; kept when it is part of the registration.
+VIC 1AB 2CD	1AB2CD
+1AB 2CD NSW	1AB2CD
+VIC-1AB2CD	1AB2CD
+NSW - 1AB 2CD	1AB2CD
+ACT 123	ACT123
+1QR 6QX	1QR6QX
+1QR-6QX	1QR6QX
+VIC	
+# A line naming a state in full (or its slogan) holds no plate characters
+NEW SOUTH WALES	
+VICTORIA - THE EDUCATION STATE	
+QUEENSLAND	

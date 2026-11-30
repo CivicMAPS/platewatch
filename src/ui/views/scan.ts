@@ -497,6 +497,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       frameUrl = urls.get(file);
       cropUrl = '';
       await runOcr(frame, 'sparse');
+      // The whole photo was read, so the plate line's box is in frame pixels: the paint colour read.
+      if (ocr?.box && pending?.frame === frame) pending.plateBox = ocr.box;
       void logDiag('capture', {
         surface: 'photo',
         engine: ocr?.engine ?? null,

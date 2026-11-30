@@ -56,3 +56,6 @@ TDD2DS	7DD2DS	yes
 UCFS84	UCF584	yes
 EDMR422	DMR422	yes
 IIV8PD	1IV8PD	yes
+# Review 30/11/2026: a badge misread with look-alike digits is still a badge
+T0Y0TA	T0Y0TA	no
+N1SSAN	N1SSAN	no

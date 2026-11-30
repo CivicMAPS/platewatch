@@ -125,10 +125,35 @@ export function plateState(line: string): string {
   return '';
 }
 
-/** True when the reading contains a vehicle badge or dealer word (see BADGE_WORDS). */
+/** True when the line holds a full state name (a state or slogan line, never plate characters). */
+function hasStateName(line: string): boolean {
+  const joined = normalisePlate(line);
+  return Object.keys(STATE_NAMES).some((name) => joined.includes(name));
+}
+
+/**
+ * The plate characters of a line of plate text, as tokens: separated at spaces and hyphens, a
+ * state code beside the characters dropped (VIC 1AB 2CD, VIC-1AB2CD → 1AB 2CD). A line naming a
+ * state in full (NEW SOUTH WALES, a slogan) has none. When dropping the code leaves fewer than six
+ * characters, the code is part of the registration (ACT 123) and is kept; a code on its own
+ * is not plate characters.
+ * Mirrored in PlateRules.plateCharacters; shared vectors in tests/fixtures/plate-lines.tsv.
+ */
+export function plateTokens(line: string): string[] {
+  if (hasStateName(line)) return [];
+  const all = line.toUpperCase().split(/[\s\-–—]+/).map((t) => t.replace(/[^A-Z0-9]/g, '')).filter(Boolean);
+  const kept = all.filter((t) => !(PLATE_STATE_CODES as readonly string[]).includes(t));
+  return kept.length && kept.length < all.length && kept.join('').length < 6 ? all : kept;
+}
+
+/**
+ * True when the reading contains a vehicle badge or dealer word (see BADGE_WORDS), also when read
+ * with OCR look-alikes (T0Y0TA): a misread badge must not become a plate either.
+ */
 export function isBadgeWord(input: string): boolean {
   const p = normalisePlate(input);
-  return BADGE_WORDS.some((w) => p.includes(w));
+  const loose = looseKey(p);
+  return BADGE_WORDS.some((w) => p.includes(w) || loose.includes(looseKey(w)));
 }
 
 function fitFormat(p: string, maxFixes = MAX_FORMAT_FIXES): string | null {
@@ -196,7 +221,8 @@ export function fitsPlateFormat(plate: string): boolean {
  * is captured with the shutter instead.
  */
 export function isAutoCapturePlate(plate: string): boolean {
-  return /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{6,8}$/.test(plate);
+  // A badge misread with digits (T0Y0TA) is still a badge.
+  return /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{6,8}$/.test(plate) && !isBadgeWord(plate);
 }
 
 /**
@@ -234,11 +260,9 @@ function closeReadings(x: string, y: string): boolean {
 export function extractPlateCandidates(ocrText: string): string[] {
   const all: string[] = [];
   for (const line of ocrText.toUpperCase().split(/[\n\r|]+/)) {
-    // A state code beside the plate (VIC 1AB2CD) is the state of registration, never plate characters.
-    const tokens = line
-      .split(/\s+/)
-      .map((t) => t.replace(/[^A-Z0-9]/g, ''))
-      .filter((t) => t && !(PLATE_STATE_CODES as readonly string[]).includes(t));
+    // A state code beside the plate (VIC 1AB2CD) or a state name is the state of registration,
+    // never plate characters.
+    const tokens = plateTokens(line);
     // Plates are often printed with a gap ("1AB 2CD"): consider single tokens,
     // adjacent pairs, and the whole line joined.
     all.push(...tokens);

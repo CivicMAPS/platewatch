@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { BADGE_WORDS, extractPlateCandidates, plateState } from '../src/lib/plate';
 import { plateFromLines } from '../src/lib/nativeOcr';
-import { colourFromPixels, MAKE_OF_BADGE, makeFromText, paintRegions, pixelColour, stateNearPlate, vehicleRead } from '../src/lib/vehicleRead';
+import { colourFromPixels, MAKE_OF_BADGE, makeFromText, paintRegions, pixelColour, SHORT_MAKES, stateNearPlate, vehicleRead } from '../src/lib/vehicleRead';
 
 const fill = (rgb: [number, number, number], n = 400) => Array.from({ length: n }, () => [...rgb, 255]).flat();
 
@@ -146,5 +146,26 @@ describe('state of registration (shared vectors with the native reader)', () => 
   });
   it('stores the state with the other reads', () => {
     expect(vehicleRead('', '', 'NSW')).toEqual({ registrationState: 'NSW' });
+  });
+});
+
+describe('review 30/11/2026', () => {
+  it('the plate is never searched again in the joined-text fallback', () => {
+    expect(makeFromText('TESLA3', 'TESLA3')).toBe('');
+    expect(makeFromText('TESLA | TESLA3', 'TESLA3')).toBe('Tesla');
+  });
+  it('a two-way tie leaves Colour blank, in either order', () => {
+    const red = fill([200, 25, 30], 100), blue = fill([20, 60, 190], 100);
+    expect(colourFromPixels([...red, ...blue]).colour).toBe('');
+    expect(colourFromPixels([...blue, ...red]).colour).toBe('');
+  });
+  it('short makes match the native list', () => {
+    const java = readFileSync(new URL('../android/app/src/main/java/au/techcorp/platewatch/PlateRules.java', import.meta.url), 'utf8');
+    const line = java.split('\n').find((l) => l.includes('SHORT_MAKES = Set.of('))!;
+    expect([...line.matchAll(/"([A-Z]+)"/g)].map((m) => m[1]).sort()).toEqual(Object.keys(SHORT_MAKES).sort());
+  });
+  it('ML Kit gives the plate box, for the colour read on imported photos', () => {
+    const r = plateFromLines([{ text: '1AB 2CD', x: 380, y: 500, width: 340, height: 90 }], { width: 1100, height: 1000 });
+    expect(r.box).toEqual({ x: 380, y: 500, width: 340, height: 90 });
   });
 });

@@ -27,7 +27,8 @@ export const MAKE_OF_BADGE: Record<string, string | null> = {
 };
 
 /** Short makes, matched only as a whole word (too short to find inside other text). */
-const SHORT_MAKES: Record<string, string> = { FORD: 'Ford', KIA: 'Kia', AUDI: 'Audi', JEEP: 'Jeep', MAZDA: 'Mazda', BMW: 'BMW', BYD: 'BYD', LDV: 'LDV', GWM: 'GWM' };
+/** Mirrored in PlateRules.java SHORT_MAKES (the native reader forwards these lines as badges). */
+export const SHORT_MAKES: Record<string, string> = { FORD: 'Ford', KIA: 'Kia', AUDI: 'Audi', JEEP: 'Jeep', MAZDA: 'Mazda', BMW: 'BMW', BYD: 'BYD', LDV: 'LDV', GWM: 'GWM' };
 
 /**
  * The make named by badge or model text in a reading ("TOYOTA | 1AB2CD", "HILUX"), or '' when none.
@@ -36,9 +37,9 @@ const SHORT_MAKES: Record<string, string> = { FORD: 'Ford', KIA: 'Kia', AUDI: 'A
  */
 export function makeFromText(text: string, plate = ''): string {
   const own = normalisePlate(plate);
-  for (const token of text.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean)) {
-    // The plate reading itself is never a badge (a personalised plate may spell a model).
-    if (own && token === own) continue;
+  // The plate reading itself is never a badge (a personalised plate may spell a model: TESLA3).
+  const tokens = text.toUpperCase().split(/[^A-Z0-9]+/).filter((t) => t && !(own && t === own));
+  for (const token of tokens) {
     if (SHORT_MAKES[token]) return SHORT_MAKES[token]!;
     const loose = looseKey(token);
     for (const word of BADGE_WORDS) {
@@ -46,8 +47,8 @@ export function makeFromText(text: string, plate = ''): string {
       if (make && (token.includes(word) || loose.includes(looseKey(word)))) return make;
     }
   }
-  // Badge letters read with gaps (N I S S A N): try the reading joined up.
-  const joined = normalisePlate(text);
+  // Badge letters read with gaps (N I S S A N): try the other text joined up.
+  const joined = tokens.join('');
   for (const word of BADGE_WORDS) if (MAKE_OF_BADGE[word] && joined.includes(word)) return MAKE_OF_BADGE[word]!;
   return '';
 }
@@ -98,7 +99,7 @@ export function pixelColour(r: number, g: number, b: number): Colour | null {
 
 /**
  * Paint colour from RGBA pixels: the colour most pixels agree on, when at least `minShare` of the
- * pixels agree (otherwise '' and the officer chooses). Every 2nd pixel is sampled.
+ * pixels agree and no other colour has as many (otherwise '' and the officer chooses). Every 2nd pixel is sampled.
  */
 export function colourFromPixels(rgba: ArrayLike<number>, minShare = 0.45): { colour: string; share: number } {
   const votes = new Map<string, number>();
@@ -109,9 +110,10 @@ export function colourFromPixels(rgba: ArrayLike<number>, minShare = 0.45): { co
     votes.set(c, (votes.get(c) ?? 0) + 1);
     n++;
   }
-  const [colour, count] = [...votes.entries()].sort((a, b) => b[1] - a[1])[0] ?? ['', 0];
+  const [[colour, count] = ['', 0], [, second] = ['', 0]] = [...votes.entries()].sort((a, b) => b[1] - a[1]);
   const share = n ? count / n : 0;
-  return share >= minShare ? { colour, share } : { colour: '', share };
+  // A tie is no majority, whichever colour was counted first.
+  return share >= minShare && count > second ? { colour, share } : { colour: '', share };
 }
 
 /** Paint colour beside a plate in a captured frame ('' when it cannot be told). */

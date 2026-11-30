@@ -55,6 +55,7 @@ export function plateFromLines(lines: readonly TextLine[], image: { width: numbe
     plate: ranked[0] ?? '',
     ...(make ? { make } : {}),
     ...(registrationState ? { registrationState } : {}),
+    ...(plateLine ? { box: { x: plateLine.x, y: plateLine.y, width: plateLine.width, height: plateLine.height } } : {}),
     candidates: ranked.slice(0, 5),
     confidence: 0,
     rawText: lines.map((l) => l.text.trim()).filter(Boolean).join(' | '),
@@ -69,5 +70,9 @@ export const hasNativeOcr = hasPatrol;
 export async function recognisePlateNative(capture: HTMLCanvasElement): Promise<PlateOcrResult> {
   const t0 = performance.now();
   const { lines, width, height } = await patrol.readText({ image: capture.toDataURL('image/jpeg', 0.92) });
-  return { ...plateFromLines(lines, { width, height }), durationMs: Math.round(performance.now() - t0) };
+  const r = plateFromLines(lines, { width, height });
+  // Lines are in the pixels ML Kit decoded; give the plate box in the capture's own pixels.
+  const sx = width ? capture.width / width : 1, sy = height ? capture.height / height : 1;
+  const box = r.box && { x: r.box.x * sx, y: r.box.y * sy, width: r.box.width * sx, height: r.box.height * sy };
+  return { ...r, ...(box ? { box } : {}), durationMs: Math.round(performance.now() - t0) };
 }

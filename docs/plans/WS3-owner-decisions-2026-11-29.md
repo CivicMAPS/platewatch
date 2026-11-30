@@ -13,7 +13,7 @@ Order: officer safety first, then evidence and payment correctness, then workflo
 |---|---|---|---|
 | 1.1 | SOS on the camera (26c.3) | SOS button (≥ 44 px, top corner) on the web live camera calling the existing Code 1 path. | Smoke: Code 1 raised from the camera without leaving it. |
 | 1.2 | SOS on the patrol overlay (33a.6) | Native button in `PatrolCamera.java` calling the bridge → Code 1. | Native unit test + manual device check. |
-| 1.3 | Hardware shortcut | Android key sequence (to specify: e.g. volume-down ×3 within 2 s) raising Code 1, with a short confirm vibration; guard against accidental triggers. | **Owner to confirm the pattern** before build. |
+| 1.3 | Hardware shortcut | Volume-down ×3 within 2 s (owner: no preference, recommended pattern used 30/11/2026) raises Code 1 from any screen of the Android app, with a confirm vibration; key repeats ignored; an open patrol overlay is closed so the Code 1 banner shows. | JUnit `SosKeyDetectorTest`; manual device check. |
 
 ## 2. Payment and evidence correctness
 
@@ -54,6 +54,5 @@ Order: officer safety first, then evidence and payment correctness, then workflo
 
 ## Open before build
 
-- 1.3 hardware shortcut key pattern (owner).
 - 5.1 tile hosting for the offline packs (S3-compatible bucket in the field-test AWS account is the default).
 - 2.4 data-standard change needs a release-schema version bump; agree with the CivicMAPS backend owner.

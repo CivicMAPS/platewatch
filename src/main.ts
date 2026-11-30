@@ -5,6 +5,7 @@ import { purgeScansOlderThan, setOutboxHook } from './lib/db';
 import { installBackend, requestSync, setInfringementWizard, startSyncLoop } from './lib/backend';
 import { openInfringementWizard } from './ui/infringementWizard';
 import { startSafety } from './lib/safety';
+import { installHardwareSos } from './lib/hardwareSos';
 import { mountSafetyOverlay } from './ui/safetyOverlay';
 import { warmUpOcr } from './lib/ocr';
 import { App } from './ui/app';
@@ -55,6 +56,7 @@ await app.start();
 startSyncLoop();
 // Officer safety (owner 25/11/2026): hot-list pop-up, Code 1, branch alarms — above every screen.
 await startSafety(() => app.settings);
+void installHardwareSos();
 mountSafetyOverlay(app);
 
 // Ask the browser not to evict evidence under storage pressure.

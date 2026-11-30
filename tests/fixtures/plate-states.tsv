@@ -1,0 +1,23 @@
+# State of registration printed on a plate, shared by tests/vehicleRead.test.ts and PlateRulesTest.java.
+# Columns (tab-separated): line of plate text, state (empty: none). Owner direction 30/11/2026:
+# NSW, VIC, QLD, SA, WA, ACT, NT are the only plate words kept.
+VIC	VIC
+NSW	NSW
+QLD	QLD
+SA	SA
+WA	WA
+ACT	ACT
+NT	NT
+VICTORIA	VIC
+VICTORIA - THE EDUCATION STATE	VIC
+NEW SOUTH WALES	NSW
+QUEENSLAND - SUNSHINE STATE	QLD
+SOUTH AUSTRALIA	SA
+WESTERN AUSTRALIA	WA
+NORTHERN TERRITORY	NT
+VIC 1AB 2CD	VIC
+VICTIM	
+SALE	
+NOW	
+TOYOTA	
+1QR6QX	

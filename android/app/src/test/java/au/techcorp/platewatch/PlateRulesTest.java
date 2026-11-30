@@ -45,6 +45,27 @@ public class PlateRulesTest {
         assertTrue("look-alike vectors read",checked>10);
     }
 
+    /** States printed on plates, shared with tests/vehicleRead.test.ts (tests/fixtures/plate-states.tsv). */
+    @Test public void states() throws Exception {
+        File f = new File("../../tests/fixtures/plate-states.tsv");
+        if (!f.exists()) f = new File("tests/fixtures/plate-states.tsv");
+        int checked = 0;
+        for (String line:Files.readAllLines(f.toPath(),StandardCharsets.UTF_8)) {
+            if (line.isBlank() || line.startsWith("#")) continue;
+            String[] c = line.split("\t",-1);
+            assertEquals("state "+c[0],c[1],PlateRules.state(c[0]));
+            checked++;
+        }
+        assertTrue("state vectors read",checked>15);
+    }
+
+    @Test public void stateCodeIsNotPlateText() {
+        assertEquals("1AB2CD",PlateRules.withoutState("VIC 1AB 2CD"));
+        assertEquals("1AB2CD",PlateRules.withoutState("1AB 2CD NSW"));
+        assertEquals("1QR6QX",PlateRules.withoutState("1QR 6QX"));
+        assertEquals("",PlateRules.withoutState("VIC"));
+    }
+
     @Test public void variants() {
         assertTrue(PlateRules.variant("1QR6QX","1QP6QX"));
         assertTrue(PlateRules.variant("1QR6QX","1QD6QX"));

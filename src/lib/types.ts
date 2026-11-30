@@ -543,10 +543,10 @@ export interface ScanRecord {
   /** Raw OCR text before officer correction. */
   ocrText: string;
   /**
-   * Make (from badge or model text) and paint colour read from the capture, kept apart from the
-   * plate; they pre-fill the infringement hand-off for the officer to confirm (vehicleRead.ts).
+   * Make (from badge or model text), paint colour and state of registration (from the state
+   * printed on the plate) read from the capture, kept apart from the plate; they pre-fill the infringement hand-off for the officer to confirm (vehicleRead.ts).
    */
-  vehicleRead?: { make?: string; colour?: string };
+  vehicleRead?: { make?: string; colour?: string; registrationState?: string };
   /** Tesseract mean confidence 0–100 (null for ML Kit and patrol readings, and manual entry). */
   ocrConfidence: number | null;
   /** Engine that read the plate; null when typed. Absent on records saved before 21 Nov 2026. */

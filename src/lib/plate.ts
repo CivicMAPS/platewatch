@@ -105,6 +105,26 @@ export const BADGE_WORDS = [
   'TIGUAN', 'AMAROK', 'CIVIC', 'ACCORD', 'HYBRID', 'TURBO', 'DIESEL', 'SPORT', 'MOTORS', 'AUTOS',
 ];
 
+/**
+ * State of registration printed on the plate (owner direction 30/11/2026): the only plate words
+ * kept, to pre-fill the registration state. Short codes count only as a whole word; full names
+ * also inside a slogan line (VICTORIA - THE EDUCATION STATE). Mirrored in PlateRules.java.
+ */
+export const PLATE_STATE_CODES = ['NSW', 'VIC', 'QLD', 'SA', 'WA', 'ACT', 'NT'] as const;
+const STATE_NAMES: Record<string, (typeof PLATE_STATE_CODES)[number]> = {
+  NEWSOUTHWALES: 'NSW', VICTORIA: 'VIC', QUEENSLAND: 'QLD', SOUTHAUSTRALIA: 'SA', WESTERNAUSTRALIA: 'WA',
+  AUSTRALIANCAPITALTERRITORY: 'ACT', NORTHERNTERRITORY: 'NT',
+};
+
+/** The state of registration named in a line of plate text, or ''. */
+export function plateState(line: string): string {
+  const tokens = line.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+  for (const t of tokens) if ((PLATE_STATE_CODES as readonly string[]).includes(t)) return t;
+  const joined = normalisePlate(line);
+  for (const [name, code] of Object.entries(STATE_NAMES)) if (joined.includes(name)) return code;
+  return '';
+}
+
 /** True when the reading contains a vehicle badge or dealer word (see BADGE_WORDS). */
 export function isBadgeWord(input: string): boolean {
   const p = normalisePlate(input);
@@ -214,10 +234,11 @@ function closeReadings(x: string, y: string): boolean {
 export function extractPlateCandidates(ocrText: string): string[] {
   const all: string[] = [];
   for (const line of ocrText.toUpperCase().split(/[\n\r|]+/)) {
+    // A state code beside the plate (VIC 1AB2CD) is the state of registration, never plate characters.
     const tokens = line
       .split(/\s+/)
       .map((t) => t.replace(/[^A-Z0-9]/g, ''))
-      .filter(Boolean);
+      .filter((t) => t && !(PLATE_STATE_CODES as readonly string[]).includes(t));
     // Plates are often printed with a gap ("1AB 2CD"): consider single tokens,
     // adjacent pairs, and the whole line joined.
     all.push(...tokens);
@@ -228,8 +249,9 @@ export function extractPlateCandidates(ocrText: string): string[] {
   // matches a general-issue format after clean-up (1QRX6QX → 1QR6QX) ranks above one that does not.
   const score = (t: string) =>
     (/\d/.test(t) ? 10 : 0) + (/[A-Z]/.test(t) ? 5 : 0) - Math.abs(t.length - 6) + (fitsPlateFormat(t) ? 4 : 0);
-  // A badge (NISSAN, HILUX) is the vehicle's make, read separately (vehicleRead.ts): never a plate.
+  // A badge (NISSAN, HILUX) is the vehicle's make and a state word (VICTORIA) its state of
+  // registration, read separately (vehicleRead.ts): never a plate.
   return [...new Set(all.map(canonicalPlate))]
-    .filter((t) => t.length >= 2 && t.length <= 8 && !isBadgeWord(t))
+    .filter((t) => t.length >= 2 && t.length <= 8 && !isBadgeWord(t) && !plateState(t))
     .sort((a, b) => score(b) - score(a));
 }

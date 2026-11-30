@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { BADGE_WORDS, extractPlateCandidates } from '../src/lib/plate';
+import { readFileSync } from 'node:fs';
+import { BADGE_WORDS, extractPlateCandidates, plateState } from '../src/lib/plate';
 import { plateFromLines } from '../src/lib/nativeOcr';
-import { colourFromPixels, MAKE_OF_BADGE, makeFromText, paintRegions, pixelColour, vehicleRead } from '../src/lib/vehicleRead';
+import { colourFromPixels, MAKE_OF_BADGE, makeFromText, paintRegions, pixelColour, stateNearPlate, vehicleRead } from '../src/lib/vehicleRead';
 
 const fill = (rgb: [number, number, number], n = 400) => Array.from({ length: n }, () => [...rgb, 255]).flat();
 
@@ -109,5 +110,41 @@ describe('vehicleRead', () => {
     expect(vehicleRead('Nissan', 'White')).toEqual({ make: 'Nissan', colour: 'White' });
     expect(vehicleRead('', 'White')).toEqual({ colour: 'White' });
     expect(vehicleRead('', '')).toBeUndefined();
+  });
+});
+
+const stateVectors = readFileSync(new URL('./fixtures/plate-states.tsv', import.meta.url), 'utf8')
+  .split('\n')
+  .filter((l) => l.trim() && !l.startsWith('#'))
+  .map((l) => l.split('\t') as [string, string]);
+
+describe('state of registration (shared vectors with the native reader)', () => {
+  it.each(stateVectors)('%s → "%s"', (line, state) => {
+    expect(plateState(line)).toBe(state ?? '');
+  });
+  it('is read from the plate surround, not from text elsewhere', () => {
+    const plate = { x: 400, y: 500, width: 300, height: 90 };
+    expect(stateNearPlate([{ text: 'VICTORIA', x: 420, y: 600, width: 260, height: 40 }], plate)).toBe('VIC');
+    expect(stateNearPlate([{ text: 'NSW', x: 300, y: 520, width: 80, height: 40 }], plate)).toBe('NSW');
+    // A parking sign far up the frame, another car's plate across the street.
+    expect(stateNearPlate([{ text: 'SA PERMIT ZONE', x: 400, y: 0, width: 300, height: 50 }], plate)).toBe('');
+    expect(stateNearPlate([{ text: 'QLD', x: 1500, y: 510, width: 80, height: 40 }], plate)).toBe('');
+  });
+  it('ML Kit lines: plate, make and state kept apart', () => {
+    const r = plateFromLines(
+      [
+        { text: 'NISSAN', x: 400, y: 300, width: 300, height: 80 },
+        { text: 'VIC 1AB 2CD', x: 330, y: 500, width: 420, height: 90 },
+        { text: 'VICTORIA - THE EDUCATION STATE', x: 380, y: 600, width: 340, height: 30 },
+      ],
+      { width: 1100, height: 1000 },
+    );
+    expect(r.plate).toBe('1AB2CD');
+    expect(r.make).toBe('Nissan');
+    expect(r.registrationState).toBe('VIC');
+    expect(r.candidates.some((c) => c.includes('VIC'))).toBe(false);
+  });
+  it('stores the state with the other reads', () => {
+    expect(vehicleRead('', '', 'NSW')).toEqual({ registrationState: 'NSW' });
   });
 });

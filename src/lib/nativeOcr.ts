@@ -7,7 +7,7 @@
  * Tesseract stays as the fallback for the browser build, which has no ML Kit.
  */
 import { extractPlateCandidates } from './plate';
-import { makeFromText } from './vehicleRead';
+import { makeFromText, stateNearPlate } from './vehicleRead';
 import { hasPatrol, patrol } from './patrol';
 import type { PlateOcrResult } from './ocr';
 
@@ -33,20 +33,28 @@ export function plateFromLines(lines: readonly TextLine[], image: { width: numbe
   const cy = image.height / 2;
   const maxDist = Math.hypot(cx, cy) || 1;
   const scores = new Map<string, number>();
+  /** The line each candidate's best score came from (where the plate is, for the state read). */
+  const lineOf = new Map<string, TextLine>();
   for (const l of lines) {
     const dist = Math.hypot(l.x + l.width / 2 - cx, l.y + l.height / 2 - cy) / maxDist;
     const whole = l.text.toUpperCase().replace(/[\s-]/g, '');
     const lineScore = (l.height / Math.max(1, image.height)) * 100 + (1 - dist) * 20 + (/^[A-Z0-9]{2,8}$/.test(whole) ? 15 : 0);
     extractPlateCandidates(l.text).forEach((c, i) => {
       const s = lineScore + plausibility(c) - i * 3;
-      if (s > (scores.get(c) ?? Number.NEGATIVE_INFINITY)) scores.set(c, s);
+      if (s > (scores.get(c) ?? Number.NEGATIVE_INFINITY)) {
+        scores.set(c, s);
+        lineOf.set(c, l);
+      }
     });
   }
   const ranked = [...scores.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
   const make = makeFromText(lines.map((l) => l.text).join(' | '), ranked[0]);
+  const plateLine = ranked[0] ? lineOf.get(ranked[0]) : undefined;
+  const registrationState = plateLine ? stateNearPlate(lines, plateLine) : '';
   return {
     plate: ranked[0] ?? '',
     ...(make ? { make } : {}),
+    ...(registrationState ? { registrationState } : {}),
     candidates: ranked.slice(0, 5),
     confidence: 0,
     rawText: lines.map((l) => l.text.trim()).filter(Boolean).join(' | '),

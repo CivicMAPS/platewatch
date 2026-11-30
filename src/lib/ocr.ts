@@ -67,6 +67,8 @@ export interface PlateOcrResult {
   rawText: string;
   /** Make named by badge or model text in the reading (vehicleRead.ts), never part of the plate. */
   make?: string;
+  /** State of registration printed on the plate (NSW, VIC, …), never part of the plate. */
+  registrationState?: string;
   durationMs: number;
   /** Which engine read it. Only Tesseract reports a confidence. */
   engine?: 'tesseract' | 'mlkit' | 'patrol';

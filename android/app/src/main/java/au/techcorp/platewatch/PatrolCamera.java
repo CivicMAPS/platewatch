@@ -419,8 +419,27 @@ public class PatrolCamera extends Plugin {
 
     /* ───────────── Recognition ───────────── */
 
+    /** Plate characters of a line, without a state code printed beside them (VIC 1AB 2CD). */
     private static String plateText(Text.Line line) {
-        return line.getText().toUpperCase(Locale.ROOT).replaceAll("[ -]","");
+        return PlateRules.withoutState(line.getText().replace('-',' '));
+    }
+
+    /**
+     * State of registration printed on the plate: see stateNearPlate in src/lib/vehicleRead.ts
+     * (lines beside, above or below the plate within its width; the plate line itself counts).
+     */
+    private static String stateNear(Text result,Rect plate) {
+        if (result==null || plate==null) return "";
+        int w = plate.width(), h = plate.height();
+        for (Text.TextBlock block:result.getTextBlocks()) for (Text.Line line:block.getLines()) {
+            Rect b = line.getBoundingBox();
+            if (b==null) continue;
+            float cx = b.exactCenterX(), cy = b.exactCenterY();
+            if (cx<plate.left-w*0.5f || cx>plate.left+w*1.5f || cy<plate.top-h*1.5f || cy>plate.top+h*2.5f) continue;
+            String s = PlateRules.state(line.getText());
+            if (!s.isEmpty()) return s;
+        }
+        return "";
     }
 
     private static boolean plateShaped(Text.Line line) {
@@ -526,7 +545,7 @@ public class PatrolCamera extends Plugin {
                 if (emitted.contains(plate)) continue;
                 emitted.add(plate);
                 recent.put(plate,now);
-                if (!emitSighting(frame,rotation,at,plate,raw,box,visible,false,badgeFor(now,vehicle),now)) {finish();break;}
+                if (!emitSighting(frame,rotation,at,plate,raw,box,visible,false,badgeFor(now,vehicle),stateNear(result,box),now)) {finish();break;}
             }
         }).addOnFailureListener(e -> {
             if (manual && current.equals(session)) captureManual(frame,rotation,at,null,visible,"",SystemClock.elapsedRealtime());
@@ -543,7 +562,7 @@ public class PatrolCamera extends Plugin {
         Text.Line best = null;
         double bestScore = Double.MAX_VALUE;
         if (result!=null) for (Text.TextBlock block:result.getTextBlocks()) for (Text.Line line:block.getLines()) {
-            if (!plateShaped(line) || PlateRules.badgeWord(plateText(line))) continue;
+            if (!plateShaped(line) || PlateRules.badgeWord(plateText(line)) || !PlateRules.state(plateText(line)).isEmpty()) continue;
             Rect b = line.getBoundingBox();
             if (!visible.contains(b.centerX(),b.centerY())) continue;
             double dx = b.exactCenterX()-guideBox.exactCenterX(), dy = b.exactCenterY()-guideBox.exactCenterY();
@@ -553,14 +572,14 @@ public class PatrolCamera extends Plugin {
         }
         String raw = best!=null ? plateText(best) : "";
         Rect box = best!=null ? best.getBoundingBox() : guideBox;
-        if (!emitSighting(frame,rotation,at,PlateRules.canonical(raw),raw,box,visible,true,badge,now)) finish();
+        if (!emitSighting(frame,rotation,at,PlateRules.canonical(raw),raw,box,visible,true,badge,best!=null ? stateNear(result,box) : "",now)) finish();
     }
 
     /**
      * Save the frame as the officer saw it (cropped to the visible area) and report the plate box
      * relative to that saved image.
      */
-    private boolean emitSighting(ImageProxy frame,int rotation,long at,String plate,String rawText,Rect plateBox,Rect visible,boolean manual,String badge,long now) {
+    private boolean emitSighting(ImageProxy frame,int rotation,long at,String plate,String rawText,Rect plateBox,Rect visible,boolean manual,String badge,String state,long now) {
         try {
             Bitmap raw = frame.toBitmap();
             Matrix m = new Matrix(); m.postRotate(rotation);
@@ -582,6 +601,7 @@ public class PatrolCamera extends Plugin {
             event.put("manual",manual); event.put("zoom",(double)currentZoom);
             event.put("captureMode",multi ? "multi" : "single");
             if (!badge.isEmpty()) event.put("badge",badge);
+            if (!state.isEmpty()) event.put("state",state);
             notifyListeners("sighting",event);
             lastCapture = plate; lastCaptureAt = now; lastCaptureHasBadge = !badge.isEmpty();
             confirmCapture();

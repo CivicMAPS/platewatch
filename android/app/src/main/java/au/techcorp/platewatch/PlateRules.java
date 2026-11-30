@@ -67,6 +67,32 @@ final class PlateRules {
         return best;
     }
 
+    /** State codes printed on plates: see PLATE_STATE_CODES in src/lib/plate.ts. */
+    static final Set<String> STATE_CODES = Set.of("NSW","VIC","QLD","SA","WA","ACT","NT");
+    private static final String[][] STATE_NAMES = {
+        {"NEWSOUTHWALES","NSW"},{"VICTORIA","VIC"},{"QUEENSLAND","QLD"},{"SOUTHAUSTRALIA","SA"},
+        {"WESTERNAUSTRALIA","WA"},{"AUSTRALIANCAPITALTERRITORY","ACT"},{"NORTHERNTERRITORY","NT"},
+    };
+
+    /** See plateState in src/lib/plate.ts: the state named in a line of plate text, or "". */
+    static String state(String line) {
+        if (line==null) return "";
+        for (String t:line.toUpperCase(Locale.ROOT).split("[^A-Z0-9]+")) if (STATE_CODES.contains(t)) return t;
+        String joined = normalise(line);
+        for (String[] n:STATE_NAMES) if (joined.contains(n[0])) return n[1];
+        return "";
+    }
+
+    /** A plate line without a state code printed beside the characters ("VIC 1AB 2CD" -> "1AB2CD"). */
+    static String withoutState(String line) {
+        StringBuilder out = new StringBuilder();
+        for (String t:line.toUpperCase(Locale.ROOT).split("[\\s]+")) {
+            String x = t.replaceAll("[^A-Z0-9]","");
+            if (!STATE_CODES.contains(x)) out.append(x);
+        }
+        return out.toString();
+    }
+
     /** See isBadgeWord in src/lib/plate.ts. */
     static boolean badgeWord(String input) {
         String p = normalise(input);

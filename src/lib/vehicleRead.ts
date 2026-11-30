@@ -1,11 +1,12 @@
 /**
  * Vehicle details read from a capture, to pre-fill the infringement hand-off (owner direction
  * 30/11/2026): the make from badge or model text on the car body, and the colour from the paint
- * beside the plate. The plate itself only ever comes from plate text; a badge is never a plate
+ * beside the plate, and the state of registration from the state printed on the plate (NSW, VIC,
+ * QLD, SA, WA, ACT, NT; plateState in plate.ts). The plate itself only ever comes from plate text; a badge is never a plate
  * (BADGE_WORDS in plate.ts). The officer confirms both reads, chooses the vehicle type and enters
  * the plate a second time.
  */
-import { BADGE_WORDS, looseKey, normalisePlate } from './plate';
+import { BADGE_WORDS, looseKey, normalisePlate, plateState } from './plate';
 import { COLOURS } from './vehicle';
 
 /** Badge and model words → make (VEHICLE_MAKES spelling); null for words that name no make. */
@@ -125,8 +126,30 @@ export function vehicleColour(frame: HTMLCanvasElement, plate: Box): string {
   return colourFromPixels(pixels).colour;
 }
 
-/** Make and colour read from a capture, as stored on the scan record (empty fields left out). */
-export function vehicleRead(make: string, colour: string): { make?: string; colour?: string } | undefined {
-  const out = { ...(make ? { make } : {}), ...(colour ? { colour } : {}) };
+/**
+ * State of registration from the text printed on the plate: a line other than the plate line
+ * itself, beside, above or below it within the plate's width (signs and other cars' text are
+ * ignored). The plate line counts too when it carries a state code beside the characters
+ * (VIC 1AB2CD). '' when none.
+ */
+export function stateNearPlate(lines: readonly (Box & { text: string })[], plate: Box): string {
+  const w = plate.width, h = plate.height;
+  const near = (l: Box) => {
+    const cx = l.x + l.width / 2, cy = l.y + l.height / 2;
+    return cx >= plate.x - w * 0.5 && cx <= plate.x + w * 1.5 && cy >= plate.y - h * 1.5 && cy <= plate.y + h * 2.5;
+  };
+  for (const l of lines) {
+    if (!near(l)) continue;
+    const s = plateState(l.text);
+    if (s) return s;
+  }
+  return '';
+}
+
+export type VehicleRead = { make?: string; colour?: string; registrationState?: string };
+
+/** Make, colour and state read from a capture, as stored on the scan record (empty fields left out). */
+export function vehicleRead(make: string, colour: string, registrationState = ''): VehicleRead | undefined {
+  const out = { ...(make ? { make } : {}), ...(colour ? { colour } : {}), ...(registrationState ? { registrationState } : {}) };
   return Object.keys(out).length ? out : undefined;
 }

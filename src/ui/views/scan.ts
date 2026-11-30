@@ -181,7 +181,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   let handoffVehicle: VehicleDetails = { ...EMPTY_VEHICLE };
   let plateSecond = '';
   /** Hand-off fields pre-filled from the scan's own read (not a registered entry): the officer checks them. */
-  let handoffFromScan: ('make' | 'colour')[] = [];
+  let handoffFromScan: ('make' | 'colour' | 'registrationState')[] = [];
   /** Paint colour read once per capture (makeRecord can run more than once for one capture). */
   const paintColour = new WeakMap<PendingCapture, string>();
   let evidence: Evidence | null = null;
@@ -296,7 +296,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       plateInput = item.s.plate;
       const candidates = [...new Set([item.s.plate,...item.variants].filter(Boolean))];
       const make = makeFromText(item.badge ?? '');
-      ocr = {plate:plateInput,candidates,confidence:0,rawText:item.s.raw || plateInput,durationMs:0,engine:'patrol',...(make ? {make} : {})};
+      ocr = {plate:plateInput,candidates,confidence:0,rawText:item.s.raw || plateInput,durationMs:0,engine:'patrol',...(make ? {make} : {}),...(item.s.state ? {registrationState:item.s.state} : {})};
       fromPatrol = true;
       phase = 'confirm';
       queue.shift();
@@ -324,7 +324,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       listeners.push(await patrol.addListener('sighting', s => {
         // Best fix produced at or before the frame; a later fix must not displace older valid ones.
         const location = geo.latestAtCapture(s.at);
-        void logDiag('sighting', { mode, manual: !!s.manual, captureMode: s.captureMode, plate: s.plate, raw: s.raw ?? s.plate, badge: s.badge ?? '', zoom: s.zoom, fix: fixInfo(location, s.at) });
+        void logDiag('sighting', { mode, manual: !!s.manual, captureMode: s.captureMode, plate: s.plate, raw: s.raw ?? s.plate, badge: s.badge ?? '', state: s.state ?? '', zoom: s.zoom, fix: fixInfo(location, s.at) });
         queue.push({s,list:selected,variants:[],...(s.badge ? {badge:s.badge} : {}),meta:{capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
           locationAgeMs:location ? s.at-location.timestamp:null,userAgent:navigator.userAgent,
           ...captureContext(selected, s.at)}});
@@ -549,9 +549,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     // Make and paint colour, read apart from the plate, to pre-fill the infringement hand-off.
     let colour = paintColour.get(p);
     if (colour === undefined) paintColour.set(p, (colour = p.frame && p.plateBox ? vehicleColour(p.frame, p.plateBox) : ''));
-    const read = vehicleRead(ocr?.make ?? '', colour);
+    const read = vehicleRead(ocr?.make ?? '', colour, ocr?.registrationState ?? '');
     // OCR accuracy in the field: what was read against what the officer confirmed.
-    void logDiag('record', { engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '' });
+    void logDiag('record', { engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '' });
     return {
       id: extra.id ?? (captureId ??= uid()),
       listId: targetListId,
@@ -1859,8 +1859,10 @@ export function scanView(params: Record<string, string>, app: App): View {
     const obs = result ? offerTiming(result) : undefined;
     const firstScan = obs && result?.saved && obs.firstScanId !== result.saved.id ? await getScan(obs.firstScanId) : undefined;
     const read = { ...firstScan?.vehicleRead, ...result?.saved?.vehicleRead };
-    handoffFromScan = (['make', 'colour'] as const).filter((k) => !registered[k] && read[k]);
-    handoffVehicle = { ...registered, make: registered.make || read.make || '', colour: registered.colour || read.colour || '' };
+    // vehicleOf defaults the state to VIC: only an entry's own state counts as registered.
+    const entryState = ((hot ?? permit) as Partial<VehicleDetails> | undefined)?.registrationState ?? '';
+    handoffFromScan = (['make', 'colour', 'registrationState'] as const).filter((k) => !(k === 'registrationState' ? entryState : registered[k]) && read[k]);
+    handoffVehicle = { ...registered, make: registered.make || read.make || '', colour: registered.colour || read.colour || '', registrationState: entryState || read.registrationState || registered.registrationState };
     plateSecond = '';
     handoffOffer = offer;
     app.update();
@@ -1928,7 +1930,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         <h3 class="mt-3 font-semibold text-neutral-900">Vehicle details</h3>
         <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-3 text-sm"><dt class="text-neutral-600">Licence plate</dt><dd>${plateBadge(first, 'sm')}</dd></dl>
         ${handoffFromScan.length
-          ? html`<p class="mt-1 text-xs text-neutral-700" data-testid="handoff-read-from-scan">${handoffFromScan.map((k) => (k === 'make' ? 'Make' : 'Colour')).join(' and ')} read from the scan: check on the vehicle.</p>`
+          ? html`<p class="mt-1 text-xs text-neutral-700" data-testid="handoff-read-from-scan">${handoffFromScan.map((k) => ({ make: 'Make', colour: 'Colour', registrationState: 'State' })[k]).join(', ').replace(/, ([^,]*)$/, ' and $1')} read from the scan: check on the vehicle.</p>`
           : nothing}
         <div class="mt-2">${vehicleFields({ id: 'handoff', value: handoffVehicle, required: true, onChange: (patch) => { handoffVehicle = { ...handoffVehicle, ...patch }; handoffFromScan = handoffFromScan.filter((k) => !(k in patch)); app.update(); } })}</div>
         <label class="mt-3 block"><span class="field-label">Licence plate — enter again${complete ? '' : ' (after the vehicle details)'}</span>

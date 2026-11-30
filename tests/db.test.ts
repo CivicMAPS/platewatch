@@ -503,3 +503,18 @@ describe('correcting a scan taken outside a permit zone\'s signed hours (review 
     expect(await getScan('oh')).toMatchObject({ plate: 'NOPE11', outcome: 'reviewed', amendmentResult: 'timed_not_in_force' });
   });
 });
+
+describe('a hot-list record from a permit zone capture (review 30/11/2026)', () => {
+  it('is corrected as a hot-list record, not rebuilt as a permit zone', async () => {
+    const { correctRecord } = await import('../src/lib/corrections');
+    const { hot } = await import('./fixtures');
+    const list = hot(['ABQ123']);
+    await putList(list);
+    const t = at(2026, 12, 5, 10);
+    const rec = { ...scan('hz', list.id, t), outcome: 'hot_sighting' as const };
+    rec.meta.permitZone = { councilCode: 'copp', rpa: '25', segment: timed().segment };
+    await saveScan(rec);
+    await correctRecord('hz', 'ABQ123', 'ABC123');
+    expect(await getScan('hz')).toMatchObject({ plate: 'ABQ123', amendmentResult: 'hot_match', outcome: 'hot_sighting' });
+  });
+});

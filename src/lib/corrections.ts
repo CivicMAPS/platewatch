@@ -28,7 +28,8 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
     ? { type: 'timed', id: found.id, name: found.name, notes: found.notes, createdAt: found.createdAt, updatedAt: found.updatedAt,
         segment: found.segment, restrictions: [], allowListIds: [], payment: { easyPark: [], payStay: [] },
         ...(found.rpa ? { rpa: found.rpa } : {}), ...(found.externalId ? { externalId: found.externalId } : {}) }
-    : found && !capturedTimed && zoneAtCapture
+    // Kerb lists only: a hot-list record from the same capture keeps its own list type.
+    : (found?.type === 'timed' || found?.type === 'permit_zone') && !capturedTimed && zoneAtCapture
       // Taken on a permit zone: re-checked against the zone (and schedule) recorded then.
       ? { type: 'permit_zone', id: found.id, name: found.name, notes: found.notes, createdAt: found.createdAt, updatedAt: found.updatedAt,
           segment: zoneAtCapture.segment, councilCode: zoneAtCapture.councilCode, rpa: zoneAtCapture.rpa,

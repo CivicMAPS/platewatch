@@ -460,3 +460,25 @@ describe('correcting a scan after its kerb changed list type (review 30/11/2026)
     expect(await getActiveObservations(list.id)).toHaveLength(0);
   });
 });
+
+describe('correcting a scan taken while a timed kerb was a permit zone (review 30/11/2026)', () => {
+  it('clears the original permit exemption and records the corrected plate as permit-unconfirmed', async () => {
+    const { correctRecord } = await import('../src/lib/corrections');
+    const sat10 = at(2026, 12, 5, 10);
+    const kerb = timed({
+      id: 'mixed', rpa: '25', externalId: 'copp-x:north:all',
+      restrictions: [r2P({ days: [1, 2, 3, 4, 5], startTime: '08:00', endTime: '18:00' })],
+      untimedControls: [{ control: 'permit_zone', label: 'Permit zone', days: [0, 1, 2, 3, 4, 5, 6], allDay: true, startTime: '00:00', endTime: '24:00', description: '' }],
+    });
+    await putList(kerb);
+    const original = { ...scan('pzs', kerb.id, sat10), outcome: 'permit_valid' as const,
+      exemption: { by: 'permit' as const, permitNo: 'PKRP/00001/2026', listName: 'COPP-RPA-25', status: 'valid · applies · RPA' } };
+    original.meta.restriction = null;
+    original.meta.segment = kerb.segment;
+    await saveScan(original);
+    await correctRecord('pzs', 'NOPE11', 'ABC123');
+    const edited = await getScan('pzs');
+    expect(edited).toMatchObject({ plate: 'NOPE11', outcome: 'permit_unconfirmed', amendmentResult: 'permit_unconfirmed', observationId: null });
+    expect(edited?.exemption).toBeUndefined();
+  });
+});

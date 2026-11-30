@@ -7,7 +7,7 @@
  * Hot lists are always checked (officer safety), whichever list is selected.
  */
 import { comparePlates, plateKey, type MatchStrength } from './plate';
-import { restrictionInForce, nextRestrictionStart, type RestrictionInstance } from './restriction';
+import { periodInForce, permitZoneInForce, restrictionInForce, nextRestrictionStart, type RestrictionInstance } from './restriction';
 import { localDateString } from './time';
 import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateList, ScanRecord, StreetSegment, TimedList, TimingLocation } from './types';
 import { parseArea, parsePermitNumber, permitValidity, validPermitDate } from './permit';
@@ -295,7 +295,15 @@ function decideTimed(input: EngineInput, list: TimedList, expireIds: Set<string>
   const { at, plate } = input;
   const key = plateKey(plate);
   const rest = decideTiming(input, list, expireIds);
-  if (rest.kind === 'timed_not_in_force') return rest;
+  if (rest.kind === 'timed_not_in_force') {
+    // No time limit in force, but the kerb is a permit zone now ("PZ at all other times"):
+    // a permit check for the kerb's area, as on a permit zone list.
+    if (permitZoneInForce(list, at)) {
+      const hits = findPermits(plate, kerbPermitZone(list), input.allowLists, at);
+      return hits.length ? { kind: 'zone_permits', hits } : { kind: 'permit_unconfirmed' };
+    }
+    return rest;
+  }
 
   const dismissed = input.observations
     .filter((o) => timingMatches(o, list) && o.status === 'dismissed' && o.key === key && o.windowEndsAt > at && o.startedAt <= at)
@@ -318,6 +326,14 @@ function decideTimed(input: EngineInput, list: TimedList, expireIds: Set<string>
   const confirmed: Decision =
     flag.kind === 'emergency' ? { kind: 'timed_flag_exempt', flag } : permits.length ? { kind: 'timed_permit', hits: permits, then: disabled } : disabled;
   return flag.confirmedDay === localDateString(at) ? confirmed : { kind: 'timed_flag_check', flag, then: afterFlag, confirmed };
+}
+
+/** A timed kerb seen as the permit zone it is at other times: its council and area. */
+export function kerbPermitZone(list: TimedList): PermitZoneList {
+  return {
+    type: 'permit_zone', id: list.id, name: list.name, notes: list.notes, createdAt: list.createdAt, updatedAt: list.updatedAt,
+    segment: list.segment, councilCode: listCouncil(list) ?? '', rpa: list.rpa?.trim().toUpperCase() ?? '',
+  };
 }
 
 function extentId(segment: StreetSegment, externalId?: string): string | null {
@@ -393,6 +409,11 @@ export function evaluate(input: EngineInput): EngineResult {
   let decision: Decision;
   switch (list.type) {
     case 'permit_zone': {
+      // A PZ signed for some days or hours only: outside them the kerb has no restriction.
+      if (list.schedule?.length && !periodInForce(list.schedule, at)) {
+        decision = { kind: 'timed_not_in_force', next: null };
+        break;
+      }
       const hits = findPermits(input.plate, list, input.allowLists, at);
       decision = hits.length ? { kind: 'zone_permits', hits } : { kind: 'permit_unconfirmed' };
       break;

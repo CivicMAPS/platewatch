@@ -768,7 +768,9 @@ export function scanView(params: Record<string, string>, app: App): View {
       }
 
       const d = res.decision;
-      if (l.type === 'timed') {
+      // A timed kerb that is a permit zone at this time ("PZ at all other times") is checked like a
+      // permit zone: no timer.
+      if (l.type === 'timed' && d.kind !== 'zone_permits' && d.kind !== 'permit_unconfirmed') {
         const applied = await applyTimed(plate, l, at, d);
         if (applied.saved) saved = applied.saved;
         ({ comparison, possibleFirsts } = applied);
@@ -925,7 +927,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   });
 
   const finishZoneCheck = (hit?: PermitHit) => saveDecision(async (r) => {
-    if (list?.type !== 'permit_zone' || r.decision.kind !== 'zone_permits') return r;
+    if ((list?.type !== 'permit_zone' && list?.type !== 'timed') || r.decision.kind !== 'zone_permits') return r;
     if (hit && (!r.decision.hits.includes(hit) || hit.validity !== 'valid' || hit.scope !== 'applies')) return r;
     const extra = hit ? { exemption: permitExemption(hit) } : {};
     const saved = await makeRecord(r.plate, list.id, hit ? 'permit_valid' : 'permit_unconfirmed', null, extra);
@@ -2211,7 +2213,8 @@ export function scanView(params: Record<string, string>, app: App): View {
    * way for the officer to check visually — green for valid and amber for expired.
    */
   const permitSheet = (d: Extract<Decision, { kind: 'timed_permit' | 'zone_permits' }>) => {
-    const zone = list?.type === 'permit_zone' ? list : null;
+    // A permit zone list, or a timed kerb that is a permit zone at this time.
+    const zone = list?.type === 'permit_zone' || d.kind === 'zone_permits' ? list : null;
     const anyApplies = d.hits.some((h) => h.validity === 'valid' && (h.scope === 'applies' || h.scope === 'payment_only'));
     return decisionSheet({
       testid: 'permit-sheet',

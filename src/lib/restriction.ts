@@ -1,4 +1,4 @@
-import type { TimedList, TimedRestriction, Weekday } from './types';
+import type { TimedList, TimedRestriction, UntimedControl, Weekday } from './types';
 import { atMinutes, localMidnight, parseHhmm } from './time';
 
 export interface RestrictionInstance {
@@ -134,6 +134,19 @@ export function restrictionInForce(list: Pick<TimedList, 'restrictions' | 'untim
     }
   }
   return null;
+}
+
+/**
+ * True when one of the periods is in force at `at` (a permit zone's signed days and hours).
+ * Periods without days never apply.
+ */
+export function periodInForce(periods: readonly Pick<UntimedControl, 'days' | 'allDay' | 'startTime' | 'endTime'>[], at: number): boolean {
+  return periods.some((p, i) => !!instanceFor({ ...p, id: `period-${i}`, code: 'PZ', limitMinutes: 1440, graceMinutes: 0, description: '' } as TimedRestriction, at));
+}
+
+/** The PZ rules on a timed kerb in force at `at` (e.g. "PZ at all other times" beside a 2P sign). */
+export function permitZoneInForce(list: Pick<TimedList, 'untimedControls'>, at: number): boolean {
+  return periodInForce((list.untimedControls ?? []).filter((c) => c.control === 'permit_zone'), at);
 }
 
 /** Next time (within 8 days) any restriction on the segment comes into force. */

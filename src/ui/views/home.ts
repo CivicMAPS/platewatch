@@ -1,7 +1,7 @@
 import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { countDismissed, getAllObservations, getLists } from '../../lib/db';
-import { groupByZone, patrolZones, searchTimedLists, zoneKey, zoneLabel, zoneNames, type FieldMatch } from '../../lib/listIndex';
+import { groupByZone, hasLoadingZone, isAllTimesPermitZone, patrolZones, searchTimedLists, zoneKey, zoneLabel, zoneNames, type FieldMatch } from '../../lib/listIndex';
 import { describeRestriction, nextRestrictionStart, restrictionInForce } from '../../lib/restriction';
 import { formatUntil } from '../../lib/time';
 import type { ListType, Observation, PermitZoneList, PlateList, StreetSide, TimedList } from '../../lib/types';
@@ -47,6 +47,8 @@ export function homeView(_p: Record<string, string>, app: App): View {
   let previewId: string | undefined;
   let timer: number | undefined;
   let manualArea: { assignment: string; zone: string | null; rpa: string | null } | undefined;
+  /** Kind of kerb shown within the area or search: all, permit zones at all times, or loading zones. */
+  let kerbKind: 'all' | 'pz' | 'lz' = 'all';
   let unsubscribe: (() => void) | undefined;
   const policy = policyContext();
   const canImport = canImportOnDevice(policy);
@@ -175,6 +177,18 @@ export function homeView(_p: Record<string, string>, app: App): View {
     </aside>`;
   };
 
+  /** Kerb kinds within the current area or search, with counts (only offered where present). */
+  const kindFilters = (scope: PlateList[]) => {
+    const pz = scope.filter(isAllTimesPermitZone).length;
+    const lz = scope.filter(hasLoadingZone).length;
+    if (!pz && !lz && kerbKind === 'all') return nothing;
+    const chip = (kind: typeof kerbKind, label: string, n: number | null) => html`<button type="button" class="chip-button group flex-none whitespace-nowrap"
+      aria-pressed=${kerbKind === kind} data-testid="kind-chip" data-kind=${kind} @click=${() => { kerbKind = kind; app.update(); }}>${label}${n === null ? nothing : html` <span class="font-plate text-neutral-600 group-aria-pressed:text-white/80">${n}</span>`}</button>`;
+    return html`<div class="mb-3 flex max-w-full gap-2 overflow-x-auto pb-1" role="group" aria-label="Filter kerbs by kind">
+      ${chip('all', 'All kerbs', null)}${chip('pz', 'PZ all times', pz)}${chip('lz', 'Loading zones', lz)}
+    </div>`;
+  };
+
   const otherSection = (type: 'hot' | 'allow' | 'permit_zone', matches: PlateList[]): TemplateResult | typeof nothing => {
     const items = matches.filter((l) => l.type === type);
     if (!items.length) return nothing;
@@ -242,8 +256,9 @@ export function homeView(_p: Record<string, string>, app: App): View {
       const q = query.trim().toLowerCase();
       const scope = lists.filter((list) => zone ? (list.type === 'timed' || list.type === 'permit_zone') && zoneKey(list) === zone
         : rpa ? rpasByList.get(list.id)?.includes(rpa) : !!q || unassigned.has(list.id));
-      const timedMatches = searchTimedLists(scope.filter((list): list is TimedList => list.type === 'timed'), query);
-      const otherMatches = scope.filter((list) => list.type !== 'timed' && (!q || [list.name,
+      const kinded = kerbKind === 'pz' ? scope.filter(isAllTimesPermitZone) : kerbKind === 'lz' ? scope.filter(hasLoadingZone) : scope;
+      const timedMatches = searchTimedLists(kinded.filter((list): list is TimedList => list.type === 'timed'), query);
+      const otherMatches = kinded.filter((list) => list.type !== 'timed' && (!q || [list.name,
         ...(rpasByList.get(list.id) ?? []).map((area) => `RPA ${area}`),
         ...(list.type === 'permit_zone' ? [segmentLabel(list), list.segment.suburb, list.councilCode] : []),
       ].join(' ').toLowerCase().includes(q)));
@@ -268,7 +283,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
                     ${canImport ? html`<button type="button" class="btn-primary" data-testid="empty-import" @click=${() => app.navigate('/import')}>${icon('upload')} Import lists from a file</button>` : nothing}
                     ${canCreate ? html`<button type="button" class=${canImport ? 'btn-secondary' : 'btn-primary'} @click=${() => app.navigate('/new')}>${icon('plus')} Create list</button>` : nothing}</div>`,
                 )
-              : html`${todayCard()}<div class="sticky top-[calc(env(safe-area-inset-top)+4rem)] z-20 -mx-4 mb-3 border-b border-neutral-200 bg-surface-raised px-4 py-2">
+              : html`<div class="sticky top-[calc(env(safe-area-inset-top)+4rem)] z-20 -mx-4 mb-3 border-b border-neutral-200 bg-surface-raised px-4 py-2">
                     <label class="relative block">
                       <span class="sr-only">Search lists</span>
                       <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-neutral-500">${icon('search')}</span>
@@ -278,11 +293,11 @@ export function homeView(_p: Record<string, string>, app: App): View {
                     </label>
                     <p id="search-help" class="sr-only">Searches patrol zone, RPA, road segment, EasyPark area, PayStay zone and meter ID. Start with rpa, meter, zone, easypark or paystay to search only that field.</p>
                   </div>
-                  ${areaFilters(kerbs, zones, rpas, zone, rpa)}
+                  ${areaFilters(kerbs, zones, rpas, zone, rpa)}${kindFilters(scope)}
                   ${timedMatches.length || otherMatches.length ? html`
                     <div class="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">${timedSection(now, timedMatches)}${segmentPreview(now, timedMatches)}</div>
                     ${otherSection('permit_zone', otherMatches)}${otherSection('hot', otherMatches)}${otherSection('allow', otherMatches)}`
-                    : html`<p class="card text-sm text-neutral-600" data-testid="no-results">${q ? 'No lists match your search.' : zone || rpa ? 'No lists in this area.' : 'No unassigned lists. Select an area or search to find a list.'}
+                    : html`<p class="card text-sm text-neutral-600" data-testid="no-results">${kerbKind !== 'all' ? (kerbKind === 'pz' ? 'No all-times permit zones here.' : 'No loading zones here.') : q ? 'No lists match your search.' : zone || rpa ? 'No lists in this area.' : 'No unassigned lists. Select an area or search to find a list.'}
                       ${q && (zone || rpa) ? html`<button type="button" class="link" @click=${() => setArea(null, null)}>Search all areas</button>` : nothing}</p>`}`}
           ${loaded && dismissedCount
             ? html`<button type="button" class="card flex w-full items-center justify-between text-left" data-testid="dismissed-link" @click=${() => app.navigate('/dismissed')}>

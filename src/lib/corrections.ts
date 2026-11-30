@@ -33,7 +33,9 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
       : found;
   const list = currentList?.type === 'timed' && capturedTimed
     ? { ...currentList,
-        ...(s.meta.restriction !== undefined ? { restrictions: s.meta.restriction ? [s.meta.restriction] : [], untimedControls: [], payment: s.meta.payment } : {}),
+        ...(s.meta.restriction !== undefined ? { restrictions: s.meta.restriction ? [s.meta.restriction] : [],
+          // PZ at other times is a permit check, not a paid control: it stays with the kerb.
+          untimedControls: (currentList.untimedControls ?? []).filter((u) => u.control === 'permit_zone'), payment: s.meta.payment } : {}),
         segment: { ...(s.meta.segment ?? currentList.segment), ...(location ? { side: location.side } : {}) },
         ...(location ? { roadSegmentId: location.segmentId,
           payment: { easyPark: [], payStay: [], ...s.meta.payment, parkingArea: location.parkingAreaId ?? undefined } } : {}) }

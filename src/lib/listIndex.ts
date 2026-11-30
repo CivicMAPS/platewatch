@@ -3,7 +3,7 @@
  * (patrol zone number or name, RPA, road segment, parking area, bay sign, EasyPark area, PayStay
  * zone, meter ID), and grouping by patrol zone, then road segment name.
  */
-import type { TimedList } from './types';
+import type { PlateList, TimedList } from './types';
 
 /** Group key for timed lists without a patrol zone. */
 export const NO_ZONE = '';
@@ -187,6 +187,17 @@ export interface ZoneGroup {
 }
 
 /** Grouping key: the zone number, or the zone name when a list has only a name. */
+/** A permit zone in force at all times (no signed schedule): area permit holders only, always. */
+export function isAllTimesPermitZone(l: PlateList): boolean {
+  return l.type === 'permit_zone' && !l.schedule?.length;
+}
+
+/** A kerb with a loading zone: an LZ sign (LZ30, "Loading Zone 15 min") or a loading zone control. */
+export function hasLoadingZone(l: PlateList): boolean {
+  if (l.type !== 'timed') return false;
+  return l.restrictions.some((r) => /^lz\s*\d|loading/i.test(`${r.code} ${r.description}`)) || (l.untimedControls ?? []).some((c) => c.control === 'loading_zone');
+}
+
 /** A kerb list with a patrol zone: a timed list, or an imported permit zone. */
 type Zoned = Pick<TimedList, 'patrolZone' | 'patrolZoneName'>;
 

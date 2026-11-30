@@ -658,10 +658,11 @@ function timedFromCsv(file: string, table: string[][], out: ImportResult): void 
     l.notes = g.notes.join('\n');
     l.payment = cleanPayment(l.payment!);
     if (g.untimed.length) l.untimedControls = g.untimed;
-    // Signed only PZ, every day at all times: a permit zone for the kerb's area, enforced by permit,
-    // not by time. A PZ kerb signed for some days or hours only is not broadened to all times.
+    // Signed only PZ: a permit zone for the kerb's area, enforced by permit, not by time. A PZ
+    // signed for some days or hours keeps them as its schedule (outside them: no restriction).
     const allTimes = (u: UntimedControl) => u.days.length === 7 && (u.allDay || (u.startTime === '00:00' && u.endTime === '24:00'));
-    if (!g.draft.pending && !g.timed && g.untimed.length && g.untimed.every((u) => u.control === 'permit_zone' && allTimes(u))) {
+    if (!g.draft.pending && !g.timed && g.untimed.length && g.untimed.every((u) => u.control === 'permit_zone')) {
+      const schedule = g.untimed.some(allTimes) ? [] : g.untimed.map(({ days, allDay, startTime, endTime }) => ({ days, allDay, startTime, endTime }));
       const council = /^(?:\d+-)?([a-z]{2,8})-/.exec(l.externalId ?? '')?.[1];
       const rpa = l.rpa?.trim().toUpperCase();
       if (!council || !rpa || !/^\d{1,2}[A-Z]?$/.test(rpa)) {
@@ -681,6 +682,7 @@ function timedFromCsv(file: string, table: string[][], out: ImportResult): void 
           ...(l.externalId ? { externalId: l.externalId } : {}),
           ...(l.patrolZone ? { patrolZone: l.patrolZone } : {}),
           ...(l.patrolZoneName ? { patrolZoneName: l.patrolZoneName } : {}),
+          ...(schedule.length ? { schedule } : {}),
         },
       });
       continue;

@@ -308,7 +308,12 @@ export interface PermitZoneList extends BaseList {
   externalId?: string;
   patrolZone?: string;
   patrolZoneName?: string;
+  /** When the PZ is in force; absent means at all times. Outside it the kerb has no restriction. */
+  schedule?: PermitZonePeriod[];
 }
+
+/** A period a permit zone is signed for (days and hours, as on an untimed control). */
+export type PermitZonePeriod = Pick<UntimedControl, 'days' | 'allDay' | 'startTime' | 'endTime'>;
 
 export type PlateList = AllowList | TimedList | HotList | PermitZoneList;
 

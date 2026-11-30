@@ -457,14 +457,14 @@ describe('permit zone kerbs (owner direction 30/11/2026: PZ = area permit holder
     expect((r.drafts[0] as TimedDraft).list.restrictions).toHaveLength(1);
   });
 
-  it('a PZ kerb signed for some days or hours only is not broadened to all times', () => {
+  it('a PZ kerb signed for some days or hours keeps them as its schedule (not broadened to all times)', () => {
     const csv = `${H}\n${row('south-02', 'south', 'supplied', 'permit_zone', 'PZ', '', 'Mon-Fri').replace(',Mon-Fri,,,', ',Mon-Fri,09:00,18:00,')}\n`;
     const r = parseImportFile(csv, 'pz-hours.csv');
     expect(r.issues).toEqual([]);
-    expect(r.drafts).toEqual([]);
-    expect(r.skipped.join('\n')).toMatch(/no timed parking \(Permit zone\)/);
-    const weekdays = parseImportFile(`${H}\n${row('south-02', 'south', 'supplied', 'permit_zone', 'PZ', '', 'Mon-Fri')}\n`, 'pz-days.csv');
-    expect(weekdays.drafts).toEqual([]);
+    expect(r.drafts.map((d) => d.kind)).toEqual(['permit_zone']);
+    expect((r.drafts[0] as PermitZoneDraft).list.schedule).toEqual([{ days: [1, 2, 3, 4, 5], allDay: false, startTime: '09:00', endTime: '18:00' }]);
+    const allTimes = parseImportFile(`${H}\n${row('south-02', 'south', 'supplied', 'permit_zone', 'PZ')}\n`, 'pz.csv');
+    expect((allTimes.drafts[0] as PermitZoneDraft).list.schedule).toBeUndefined();
   });
 
   it('a permit zone without council or area is reported, not imported', () => {

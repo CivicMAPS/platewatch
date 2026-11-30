@@ -11,7 +11,8 @@
  *   end to end (the wizard runs on the device; the I-N is allocated and signed here, offline-safe).
  */
 import { getRestrictionReport, reportJson } from './restrictionReport';
-import { countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, getObservation } from './db';
+import { removalApplies } from './tagSync';
+import { clearFlagRemoval, dropFlagIf, getFlag, getFlagRemoval, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, getObservation } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
@@ -40,6 +41,7 @@ const serverKey = (name: string) => () => `${name}:${serverScope()}`;
 const DEVICE_KEY = serverKey('backendDevice');
 const CURSOR_KEY = serverKey('backendCursor');
 const LAST_KEY = serverKey('backendLast');
+const TAG_CURSOR_KEY = serverKey('backendTagCursor');
 const profileScope = () => JSON.stringify([serverScope(), settingsRef().officerNumber?.trim(), settingsRef().backendToken?.trim()]);
 
 let settingsRef: () => Settings = () => ({}) as Settings;
@@ -237,11 +239,12 @@ async function pushOutbox(): Promise<void> {
     chainError = e;
   }
   for (const it of items) {
-    if (it.kind !== 'voidRequest' && it.kind !== 'evidence' && it.kind !== 'restrictionReport') continue;
+    if (it.kind !== 'voidRequest' && it.kind !== 'evidence' && it.kind !== 'restrictionReport' && it.kind !== 'flag') continue;
     try {
       const done =
         it.kind === 'voidRequest' ? (await pushVoidRequest(it.id), true)
         : it.kind === 'restrictionReport' ? await pushRestrictionReport(it.id)
+        : it.kind === 'flag' ? await pushFlag(it.id)
         : await pushEvidence(it.id, it.queuedAt);
       if (done) await removeOutbox(it.key, it.queuedAt);
     } catch (e) {
@@ -249,6 +252,33 @@ async function pushOutbox(): Promise<void> {
     }
   }
   if (chainError) throw chainError;
+}
+
+/**
+ * WS3 4.3: a known-vehicle tag, or its removal on this device. A tag the backend already had removed
+ * (in CommandMAPS, after this tag was made) is dropped here too.
+ */
+async function pushFlag(key: string): Promise<boolean> {
+  const f = await getFlag(key);
+  if (f) {
+    const res = await request<{ removed?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay } });
+    if (res.removed) await dropFlagIf(key, (cur) => !!cur && cur.createdAt <= f.createdAt);
+    return true;
+  }
+  const removal = await getFlagRemoval(key);
+  if (removal) {
+    await request('POST', `/api/tags/${encodeURIComponent(key)}/remove`, { json: { reason: removal.reason, at: removal.at } });
+    await clearFlagRemoval(key);
+  }
+  return true;
+}
+
+/** WS3 4.3: tags removed elsewhere (CommandMAPS, another handset) since the last pull. */
+async function pullTagRemovals(): Promise<void> {
+  const since = (await getKv<number>(TAG_CURSOR_KEY())) ?? 0;
+  const res = await request<{ removals: { key: string; removedAt: number }[]; cursor: number }>('GET', `/api/tags/removals?since=${since}`);
+  for (const r of res.removals) await dropFlagIf(r.key, (f) => removalApplies(f, r.removedAt));
+  if (res.cursor > since) await putKv(TAG_CURSOR_KEY(), res.cursor);
 }
 
 /** WS3 3.2: a missing-restrictions report with its sign photo. Gone from the device = nothing to send. */
@@ -486,6 +516,7 @@ export function syncNow(): Promise<void> {
         pushError = e;
       }
       await pullUpdates();
+      await pullTagRemovals();
       if (pushError) throw pushError;
       const lastSyncAt = Date.now();
       await putKv(LAST_KEY(), lastSyncAt);

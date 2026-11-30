@@ -249,6 +249,7 @@ Errors: `{ error: <code>, message, details? }`.
 | POST | `/api/infringements/statements` | device | `{ keyId, scanId, allocation, closing?, record? }` → `{ number, status }` (idempotent) |
 | POST | `/api/infringements/:number/void-request` | issuing device | `{ reason, note?, requestedAt, officerNumber }` |
 | PUT | `/api/evidence/:scanId` | device | JPEG body, `X-Content-SHA256` |
+| PUT | `/api/tags/:key` · POST `/api/tags/:key/remove` · GET `/api/tags/removals?since=` | device | Known-vehicle tags: upsert (`removed: true` if CommandMAPS removed it after this tag was made), removal on the handset (`not_confirmed`), removals since the cursor (WS3 4.3) |
 | GET | `/api/plate-history?plate=` | device | Every officer's sightings of a plate, newest first, no images (`mine` = this device). 404 `shared_history_off` unless `PLATEWATCH_SHARED_HISTORY=on` (WS3 4.2) |
 | GET | `/api/offences` | device | Council offence labels `{ offences: [{ code, label }] }` from `PLATEWATCH_OFFENCES` (OQ30-8) |
 | PUT | `/api/restriction-reports/:id` | device | Missing restrictions on a placeholder segment: segment, listed and confirmed side, note, location, `photo: { sha256, jpegBase64 }` (idempotent, OQ26-14) |
@@ -264,6 +265,7 @@ Errors: `{ error: <code>, message, details? }`.
 | POST | `/api/console/infringements/:number/payment` | staff | Simulated customer payment |
 | GET/POST | `/api/console/devices` · `/:keyId/decision` | staff / supervisor | Key approval |
 | GET | `/api/console/scans` · `/scans/:id/thumb` · `/evidence/:scanId` | staff | Sightings and images |
+| GET / POST | `/api/console/tags` · `/tags/:key/remove` | staff / managers | Tagged vehicles; remove with `{ reason: permit_invalid \| vehicle_sold \| tagged_in_error \| other, note }` (note required for other; audited) |
 | GET | `/api/console/restriction-reports` · `/:id/photo` | staff | Missing-restrictions reports for CommandMAPS, with the sign photo |
 | GET/POST | `/api/console/paid-sessions` | staff | Test provider |
 | GET | `/api/console/analytics/offences` | staff | 701 / 702 with the derived split |

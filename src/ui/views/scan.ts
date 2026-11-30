@@ -985,7 +985,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     decide(async (r, l, at) => {
       if (r.decision.kind !== 'timed_flag_check') return r;
       const { flag, then } = r.decision;
-      await deleteFlag(flag.key);
+      await deleteFlag(flag.key, 'not_confirmed');
       return continueTiming(r, l, at, then, { flagCheck: { kind: flag.kind, result: 'removed' } });
     });
 

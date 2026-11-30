@@ -12,6 +12,7 @@ import { tx, txChanges, type Db } from './db';
 import { CONSOLE_ROLES, HttpError, MANAGER_ROLES, need, num, readBody, Router, send, STAFF_ROLES, str, type Ctx, type StaffRole } from './http';
 import { councilDay, recordResponse, registerSafety, upsertHit, type SafetyConfig } from './safety';
 import { acceptBundle, recordInfringementEvent, VOID_REASONS, type BundleIn } from './verify';
+import { TAG_REMOVAL_REASONS } from '../src/lib/tagSync';
 import { officerDigits } from '../src/lib/inNumber';
 
 import { developmentAuth, type Auth } from './auth';
@@ -299,6 +300,88 @@ export function createApp(db: Db, cfg: Config) {
       [c.params.scanId, got, mime, storageKey ? null : bytes, storageKey],
     );
     return { scanId: c.params.scanId, sha256: got, verifiedAgainstCapture: true };
+  });
+
+  /* ─────────── WS3 4.3: known-vehicle tags (shared; removed in CommandMAPS with a reason) ─────────── */
+
+  const TAG_KINDS = ['disability', 'emergency'];
+  const CONSOLE_REMOVAL = Object.keys(TAG_REMOVAL_REASONS);
+  const DEVICE_REMOVAL = ['not_confirmed', 'removed_on_device'];
+
+  /** A tag from a handset. A re-tag after a removal brings it back; an older one answers removed. */
+  r.on('PUT', '/api/tags/:key', async (c) => {
+    const keyId = await needDevice(c);
+    const key = plateKey(normalisePlate(str(c.params.key, 16)));
+    const b = await c.body<{ plate?: string; kind?: string; createdAt?: number; sourceScanId?: string; confirmedDay?: string }>();
+    const kind = need(str(b.kind, 16), 'kind');
+    if (!key || !TAG_KINDS.includes(kind)) throw new HttpError(400, 'tag', 'Plate and kind (disability / emergency) required.');
+    const createdAt = num(b.createdAt);
+    if (createdAt === null) throw new HttpError(400, 'createdAt', 'createdAt required.');
+    const row = (await db.query<{ removed: boolean }>(
+      `insert into plate_tags (key, plate, kind, created_at, source_scan_id, confirmed_day, officer_number, device_key_id)
+       values ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7,$8)
+       on conflict (key) do update set
+         plate = excluded.plate, kind = excluded.kind, confirmed_day = greatest(plate_tags.confirmed_day, excluded.confirmed_day),
+         created_at = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then excluded.created_at else plate_tags.created_at end,
+         source_scan_id = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then excluded.source_scan_id else plate_tags.source_scan_id end,
+         removed_at = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removed_at end,
+         removed_by = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removed_by end,
+         removal_reason = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removal_reason end,
+         removal_note = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removal_note end,
+         updated_at = now()
+       returning removed_at is not null as removed`,
+      [key, normalisePlate(str(b.plate, 16)) || key, kind, createdAt, str(b.sourceScanId, 64) || null, str(b.confirmedDay, 10) || null, c.device?.officerNumber ?? null, keyId],
+    )).rows[0];
+    return { key, removed: !!row?.removed };
+  });
+
+  /** A tag removed on a handset (not confirmed at a vehicle check). */
+  r.on('POST', '/api/tags/:key/remove', async (c) => {
+    await needDevice(c);
+    const key = plateKey(normalisePlate(str(c.params.key, 16)));
+    const b = await c.body<{ reason?: string; at?: number }>();
+    const reason = str(b.reason, 32);
+    if (!DEVICE_REMOVAL.includes(reason)) throw new HttpError(400, 'reason', 'Unknown removal reason.');
+    const at = num(b.at) ?? cfg.now?.() ?? Date.now();
+    await db.query(
+      `update plate_tags set removed_at = to_timestamp($2 / 1000.0), removed_by = $3, removal_reason = $4, updated_at = now()
+       where key = $1 and removed_at is null and created_at <= to_timestamp($2 / 1000.0)`,
+      [key, at, `officer ${c.device?.officerNumber ?? ''}`.trim(), reason],
+    );
+    return { key, removed: true };
+  });
+
+  /** Removals since the cursor (ms), for every handset to drop the tag. */
+  r.on('GET', '/api/tags/removals', async (c) => {
+    await needDevice(c);
+    const since = Number(c.url.searchParams.get('since') ?? 0) || 0;
+    const rows = await db.query<{ key: string; removed_at: Date }>("select key, date_trunc('milliseconds', removed_at) as removed_at from plate_tags where date_trunc('milliseconds', removed_at) > to_timestamp($1 / 1000.0) order by removed_at limit 500", [since]);
+    const removals = rows.rows.map((x) => ({ key: x.key, removedAt: ms(x.removed_at)! }));
+    return { removals, cursor: Math.max(since, ...removals.map((x) => x.removedAt)) };
+  });
+
+  r.on('GET', '/api/console/tags', async (c) => {
+    await staffAuth(c);
+    const rows = await db.query('select * from plate_tags order by (removed_at is null) desc, coalesce(removed_at, created_at) desc limit 500');
+    return {
+      tags: rows.rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, officerNumber: t.officer_number, sourceScanId: t.source_scan_id, removedAt: ms(t.removed_at), removedBy: t.removed_by, removalReason: t.removal_reason, removalNote: t.removal_note })),
+      reasons: TAG_REMOVAL_REASONS,
+    };
+  });
+
+  /** Supervisors and above remove a tag with a reason ("Other" needs a note); audited. */
+  r.on('POST', '/api/console/tags/:key/remove', async (c) => {
+    const s = await staffAuth(c, MANAGER_ROLES);
+    const key = plateKey(normalisePlate(str(c.params.key, 16)));
+    const b = await c.body<{ reason?: string; note?: string }>();
+    const reason = str(b.reason, 32);
+    const note = str(b.note, 500).trim();
+    if (!CONSOLE_REMOVAL.includes(reason)) throw new HttpError(400, 'reason', 'Choose a removal reason.');
+    if (reason === 'other' && !note) throw new HttpError(400, 'note', 'A note is required for Other.');
+    const row = (await db.query('update plate_tags set removed_at = now(), removed_by = $2, removal_reason = $3, removal_note = $4, updated_at = now() where key = $1 and removed_at is null returning key', [key, `${s.name} (${s.id})`, reason, note || null])).rows[0];
+    if (!row) throw new HttpError(404, 'not_found', 'No active tag for this plate.');
+    await audit(c, 'tag_removed', 'plate_tag', key, { reason, note: note || undefined });
+    return { key, removed: true };
   });
 
   /** WS3 3.2 (OQ26-14): a missing-restrictions report with its sign photo. Idempotent per report id. */

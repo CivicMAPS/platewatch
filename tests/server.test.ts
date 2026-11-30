@@ -185,6 +185,29 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(Buffer.from(await photo.arrayBuffer()).equals(jpeg)).toBe(true);
   });
 
+  it('known-vehicle tags sync; a supervisor removes one with a reason; handsets pull the removal (WS3 4.3)', async () => {
+    const tag = { plate: 'TAG001', kind: 'disability', createdAt: t(8), sourceScanId: 'st1', confirmedDay: '2026-11-21' };
+    expect((await call('PUT', '/api/tags/TAG001', { body: tag })).json).toEqual({ key: 'TAG001', removed: false });
+    const listed = await call('GET', '/api/console/tags', { staff: sup });
+    expect(listed.json.tags).toContainEqual(expect.objectContaining({ key: 'TAG001', kind: 'disability', removedAt: null }));
+    expect(listed.json.reasons).toMatchObject({ permit_invalid: 'Permit no longer valid', vehicle_sold: 'Vehicle sold / plate transferred', tagged_in_error: 'Tagged in error', other: 'Other' });
+    expect((await call('POST', '/api/console/tags/TAG001/remove', { staff: 'D1', body: { reason: 'permit_invalid' } })).status).toBe(403);
+    expect((await call('POST', '/api/console/tags/TAG001/remove', { staff: sup, body: { reason: 'other' } })).status).toBe(400);
+    expect((await call('POST', '/api/console/tags/TAG001/remove', { staff: sup, body: { reason: 'vehicle_sold' } })).json).toEqual({ key: 'TAG001', removed: true });
+    const audit = await call('GET', '/api/console/audit', { staff: sup });
+    expect(audit.json.audit[0]).toMatchObject({ action: 'tag_removed', entity_id: 'TAG001' });
+    const pulled = await call('GET', '/api/tags/removals?since=0');
+    expect(pulled.json.removals.map((x: { key: string }) => x.key)).toContain('TAG001');
+    expect((await call('GET', `/api/tags/removals?since=${pulled.json.cursor}`)).json.removals).toEqual([]);
+    // An older copy of the tag from another handset stays removed; a new tag made later brings it back.
+    expect((await call('PUT', '/api/tags/TAG001', { body: tag })).json).toEqual({ key: 'TAG001', removed: true });
+    expect((await call('PUT', '/api/tags/TAG001', { body: { ...tag, createdAt: Date.now() + 60_000 } })).json).toEqual({ key: 'TAG001', removed: false });
+    // Not confirmed at a vehicle check on a handset.
+    expect((await call('POST', '/api/tags/TAG001/remove', { body: { reason: 'bogus' } })).status).toBe(400);
+    expect((await call('POST', '/api/tags/TAG001/remove', { body: { reason: 'not_confirmed', at: Date.now() + 120_000 } })).json).toEqual({ key: 'TAG001', removed: true });
+    expect((await call('GET', '/api/console/tags', { staff: sup })).json.tags.find((x: { key: string }) => x.key === 'TAG001')).toMatchObject({ removalReason: 'not_confirmed' });
+  });
+
   it('rejects OIDC officer mismatches before writing to the signing chain', async () => {
     const { allocation, number } = await nextAllocation(t(8, 24));
     const opts = { council: 'com', now: t(9), oidcOfficer: '4471' };

@@ -7,6 +7,7 @@
  * Tesseract stays as the fallback for the browser build, which has no ML Kit.
  */
 import { extractPlateCandidates } from './plate';
+import { makeFromText } from './vehicleRead';
 import { hasPatrol, patrol } from './patrol';
 import type { PlateOcrResult } from './ocr';
 
@@ -42,8 +43,10 @@ export function plateFromLines(lines: readonly TextLine[], image: { width: numbe
     });
   }
   const ranked = [...scores.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c);
+  const make = makeFromText(lines.map((l) => l.text).join(' | '), ranked[0]);
   return {
     plate: ranked[0] ?? '',
+    ...(make ? { make } : {}),
     candidates: ranked.slice(0, 5),
     confidence: 0,
     rawText: lines.map((l) => l.text.trim()).filter(Boolean).join(' | '),

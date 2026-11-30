@@ -13,6 +13,8 @@ export interface PendingCapture {
   /** Plate region used for OCR. */
   crop: HTMLCanvasElement | null;
   meta: CaptureMeta;
+  /** Where the plate is in `frame` (the guide on the default camera), for the paint colour read. */
+  plateBox?: { x: number; y: number; width: number; height: number };
 }
 
 export interface Evidence {

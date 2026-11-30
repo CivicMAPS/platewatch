@@ -15,6 +15,8 @@ export interface Sighting {
   y:number;
   width:number;
   height:number;
+  /** Badge or model text (NISSAN, HILUX) seen on screen around the capture: the make, never the plate. */
+  badge?:string;
   /** True when the officer pressed the shutter; false for an automatic Multi capture. */
   manual?:boolean;
   zoom?:number;
@@ -76,6 +78,8 @@ interface PatrolPlugin {
   addListener(event:'sos', handler:()=>void):Promise<PluginListenerHandle>;
   addListener(event:'finished', handler:()=>void):Promise<PluginListenerHandle>;
   addListener(event:'variant', handler:(v:PlateVariant)=>void):Promise<PluginListenerHandle>;
+  /** Badge text read just after a capture that had none: the make of that vehicle. */
+  addListener(event:'badge', handler:(b:{plate:string; badge:string})=>void):Promise<PluginListenerHandle>;
   /** The officer settled on a new zoom; persisted so the next session starts there. */
   addListener(event:'zoom', handler:(z:{ratio:number})=>void):Promise<PluginListenerHandle>;
   addListener(event:'stats', handler:(s:PatrolStats)=>void):Promise<PluginListenerHandle>;

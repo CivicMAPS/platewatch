@@ -228,7 +228,8 @@ export function extractPlateCandidates(ocrText: string): string[] {
   // matches a general-issue format after clean-up (1QRX6QX → 1QR6QX) ranks above one that does not.
   const score = (t: string) =>
     (/\d/.test(t) ? 10 : 0) + (/[A-Z]/.test(t) ? 5 : 0) - Math.abs(t.length - 6) + (fitsPlateFormat(t) ? 4 : 0);
+  // A badge (NISSAN, HILUX) is the vehicle's make, read separately (vehicleRead.ts): never a plate.
   return [...new Set(all.map(canonicalPlate))]
-    .filter((t) => t.length >= 2 && t.length <= 8)
+    .filter((t) => t.length >= 2 && t.length <= 8 && !isBadgeWord(t))
     .sort((a, b) => score(b) - score(a));
 }

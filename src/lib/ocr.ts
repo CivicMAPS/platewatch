@@ -65,6 +65,8 @@ export interface PlateOcrResult {
   /** 0–100 */
   confidence: number;
   rawText: string;
+  /** Make named by badge or model text in the reading (vehicleRead.ts), never part of the plate. */
+  make?: string;
   durationMs: number;
   /** Which engine read it. Only Tesseract reports a confidence. */
   engine?: 'tesseract' | 'mlkit' | 'patrol';

@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import { BADGE_WORDS, extractPlateCandidates } from '../src/lib/plate';
+import { plateFromLines } from '../src/lib/nativeOcr';
+import { colourFromPixels, MAKE_OF_BADGE, makeFromText, paintRegions, pixelColour, vehicleRead } from '../src/lib/vehicleRead';
+
+const fill = (rgb: [number, number, number], n = 400) => Array.from({ length: n }, () => [...rgb, 255]).flat();
+
+describe('makeFromText', () => {
+  it('reads the make from a badge (field log 30/11/2026)', () => {
+    expect(makeFromText('NISSAN')).toBe('Nissan');
+    expect(makeFromText('TOYOTA | 1AB2CD')).toBe('Toyota');
+    expect(makeFromText('ENISSAN')).toBe('Nissan');
+  });
+  it('maps a model badge to its make', () => {
+    expect(makeFromText('HILUX')).toBe('Toyota');
+    expect(makeFromText('RANGER XLT')).toBe('Ford');
+  });
+  it('tolerates OCR look-alikes and spaced letters', () => {
+    expect(makeFromText('T0Y0TA')).toBe('Toyota');
+    expect(makeFromText('N I S S A N')).toBe('Nissan');
+  });
+  it('reads short makes only as a whole word', () => {
+    expect(makeFromText('KIA')).toBe('Kia');
+    expect(makeFromText('FORD')).toBe('Ford');
+    expect(makeFromText('KIA123')).toBe('');
+  });
+  it('gives no make for generic badges, plates or sign words', () => {
+    expect(makeFromText('TURBO')).toBe('');
+    expect(makeFromText('HYBRID')).toBe('');
+    expect(makeFromText('1QR6QX')).toBe('');
+    expect(makeFromText('2 HOUR PARKING')).toBe('');
+  });
+  it('never reads the plate itself as a badge', () => {
+    expect(makeFromText('C1V1C2', 'C1V1C2')).toBe('');
+  });
+  it('covers every badge word', () => {
+    expect(Object.keys(MAKE_OF_BADGE).sort()).toEqual([...BADGE_WORDS].sort());
+  });
+});
+
+describe('plate and make kept apart', () => {
+  it('a badge is never a plate candidate', () => {
+    expect(extractPlateCandidates('NISSAN\n1AB2CD')).not.toContain('NISSAN');
+    expect(extractPlateCandidates('NISSAN\n1AB2CD')[0]).toBe('1AB2CD');
+    expect(extractPlateCandidates('TOYOTA')).toEqual([]);
+  });
+  it('ML Kit lines give the plate and the make separately', () => {
+    const r = plateFromLines(
+      [
+        { text: 'NISSAN', x: 400, y: 300, width: 300, height: 80 },
+        { text: '1AB 2CD', x: 380, y: 500, width: 340, height: 90 },
+      ],
+      { width: 1100, height: 1000 },
+    );
+    expect(r.plate).toBe('1AB2CD');
+    expect(r.make).toBe('Nissan');
+    expect(r.candidates).not.toContain('NISSAN');
+  });
+  it('no badge read: no make', () => {
+    const r = plateFromLines([{ text: '1AB2CD', x: 380, y: 500, width: 340, height: 90 }], { width: 1100, height: 1000 });
+    expect(r.make).toBeUndefined();
+  });
+});
+
+describe('paint colour', () => {
+  it.each([
+    [[245, 245, 245], 'White'],
+    [[15, 15, 18], 'Black'],
+    [[180, 182, 185], 'Silver'],
+    [[100, 102, 105], 'Grey'],
+    [[200, 25, 30], 'Red'],
+    [[90, 10, 20], 'Maroon'],
+    [[20, 60, 190], 'Blue'],
+    [[30, 140, 50], 'Green'],
+    [[240, 210, 20], 'Yellow'],
+    [[240, 120, 20], 'Orange'],
+  ] as [[number, number, number], string][])('%j is %s', (rgb, name) => {
+    expect(pixelColour(...rgb)).toBe(name);
+    expect(colourFromPixels(fill(rgb)).colour).toBe(name);
+  });
+  it('a clear majority wins over shadow and reflections', () => {
+    const px = [...fill([200, 25, 30], 300), ...fill([15, 15, 18], 60), ...fill([245, 245, 245], 40)];
+    expect(colourFromPixels(px).colour).toBe('Red');
+  });
+  it('no clear majority: left for the officer', () => {
+    const px = [...fill([200, 25, 30], 100), ...fill([20, 60, 190], 100), ...fill([30, 140, 50], 100)];
+    expect(colourFromPixels(px).colour).toBe('');
+  });
+  it('samples the bumper beside the plate, not the plate', () => {
+    const plate = { x: 400, y: 500, width: 200, height: 60 };
+    const regions = paintRegions(plate, { width: 1000, height: 1000 });
+    expect(regions).toHaveLength(2);
+    for (const r of regions) expect(r.x + r.width <= plate.x || r.x >= plate.x + plate.width).toBe(true);
+  });
+  it('clips to the image and drops a side off the edge', () => {
+    const regions = paintRegions({ x: 0, y: 10, width: 200, height: 60 }, { width: 500, height: 100 });
+    expect(regions).toHaveLength(1);
+    for (const r of regions) {
+      expect(r.x).toBeGreaterThanOrEqual(0);
+      expect(r.y).toBeGreaterThanOrEqual(0);
+      expect(r.x + r.width).toBeLessThanOrEqual(500);
+      expect(r.y + r.height).toBeLessThanOrEqual(100);
+    }
+  });
+});
+
+describe('vehicleRead', () => {
+  it('keeps only what was read', () => {
+    expect(vehicleRead('Nissan', 'White')).toEqual({ make: 'Nissan', colour: 'White' });
+    expect(vehicleRead('', 'White')).toEqual({ colour: 'White' });
+    expect(vehicleRead('', '')).toBeUndefined();
+  });
+});

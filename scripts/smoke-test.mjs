@@ -850,6 +850,28 @@ async function main() {
   await waitText('Restrictions to enter');
   log('bulk import: CSV template + CivicMAPS kerbside JSON → 4 timed lists, found by bay sign');
 
+  // WS3 3.2 (OQ26-14): a placeholder segment cannot be scanned. Report the missing restrictions
+  // (sign photo mandatory, side confirmed or corrected), then create an officer list for the shift.
+  await page.click('[data-testid=timed-row] button');
+  await page.waitForSelector('[data-testid=scan-disabled][disabled]', { visible: true });
+  await page.click('[data-testid=report-missing]');
+  await page.waitForSelector('[data-testid=report-submit][disabled]', { visible: true });
+  await (await page.$('[data-testid=report-photo]')).uploadFile(join(root, 'public', 'icons', 'icon-192.png'));
+  await page.waitForSelector('[data-testid=report-photo-preview]', { visible: true, timeout: 10000 });
+  const listedSide = await page.$eval('[data-testid=report-side]', (el) => el.value);
+  await page.select('[data-testid=report-side]', listedSide === 'north' ? 'south' : 'north');
+  await shot('report-missing-restrictions');
+  await page.click('[data-testid=report-submit]');
+  await page.waitForSelector('[data-testid=reports]', { visible: true, timeout: 10000 });
+  await waitText('Waiting to send');
+  await page.click('[data-testid=create-shift-list]');
+  await page.waitForSelector('#street', { visible: true });
+  if (!(await page.$eval('#street', (el) => el.value)).includes('Normanby')) throw new Error('shift list should take the segment');
+  if (!(await page.$eval('#name', (el) => el.value)).includes('shift')) throw new Error('shift list should be named for the shift');
+  await page.goto(`${ORIGIN}/#/`);
+  await page.waitForSelector('[data-testid=list-search]', { visible: true });
+  log('placeholder segment: scan disabled → missing restrictions reported with sign photo and corrected side → officer list for the shift prefilled');
+
   // Imported lists are system lists (OQ26-5). In the development build they stay editable and
   // deletable here, with a SYSTEM tag; import is reachable from the Home header.
   await page.waitForSelector('[data-testid=header-import]', { visible: true });

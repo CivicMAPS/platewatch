@@ -2,6 +2,7 @@ import { patrol, hasPatrol, frameUrlFor, type Sighting } from '../../lib/patrol'
 import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { isPaidBy, paymentFor, paymentLines, topUpPaidTo } from '../../lib/payment';
+import { isPlaceholderList } from '../../lib/restrictionReport';
 import { serialPayment } from '../../lib/paymentQueue';
 import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
 import { approve, classifySessions, paymentRefs, primarySource, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
@@ -2275,6 +2276,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     <div class="mt-4 flex items-center justify-center gap-2">${geoBadge(false)}</div>
   </div>`;
 
+  /** Only a scan that started the GPS watch stops it (a placeholder list returns before). */
+  let geoStarted = false;
   return {
     async mount() {
       const found = await getList(listId);
@@ -2283,12 +2286,19 @@ export function scanView(params: Record<string, string>, app: App): View {
         app.navigate('/', true);
         return;
       }
+      // WS3 3.2: no scanning on a segment whose restrictions are not entered; report them instead.
+      if (isPlaceholderList(found)) {
+        app.toast('Restrictions not entered: scanning is off for this segment.', 'warn');
+        app.navigate(`/list/${found.id}`, true);
+        return;
+      }
       list = found;
       unsubGeo = geo.subscribe((s) => {
         geoState = s;
         if (phase === 'live' || phase === 'starting' || phase === 'no_camera') app.update();
       });
       geo.start();
+      geoStarted = true;
       unsubOcr = onOcrStatus((s) => {
         ocrStatus = s;
         if (phase === 'processing') app.update();
@@ -2312,7 +2322,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       clearTimeout(pressTimer);
       unsubGeo?.();
       unsubOcr?.();
-      geo.stop();
+      if (geoStarted) geo.stop();
       await camera.stop();
       urls.revokeAll();
     },

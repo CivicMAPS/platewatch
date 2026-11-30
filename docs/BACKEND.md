@@ -249,6 +249,8 @@ Errors: `{ error: <code>, message, details? }`.
 | POST | `/api/infringements/statements` | device | `{ keyId, scanId, allocation, closing?, record? }` → `{ number, status }` (idempotent) |
 | POST | `/api/infringements/:number/void-request` | issuing device | `{ reason, note?, requestedAt, officerNumber }` |
 | PUT | `/api/evidence/:scanId` | device | JPEG body, `X-Content-SHA256` |
+| GET | `/api/offences` | device | Council offence labels `{ offences: [{ code, label }] }` from `PLATEWATCH_OFFENCES` (OQ30-8) |
+| PUT | `/api/restriction-reports/:id` | device | Missing restrictions on a placeholder segment: segment, listed and confirmed side, note, location, `photo: { sha256, jpegBase64 }` (idempotent, OQ26-14) |
 | GET | `/api/updates?since=` | device | Infringement status and alert acknowledgements since the cursor |
 | GET | `/api/payments/lookup?plate=&at=&ref=` | device | Test provider: covering paid session or `null` |
 | GET | `/api/console/directory` | token | Who can sign in (bootstrap flag when the roster is empty) |
@@ -261,6 +263,7 @@ Errors: `{ error: <code>, message, details? }`.
 | POST | `/api/console/infringements/:number/payment` | staff | Simulated customer payment |
 | GET/POST | `/api/console/devices` · `/:keyId/decision` | staff / supervisor | Key approval |
 | GET | `/api/console/scans` · `/scans/:id/thumb` · `/evidence/:scanId` | staff | Sightings and images |
+| GET | `/api/console/restriction-reports` · `/:id/photo` | staff | Missing-restrictions reports for CommandMAPS, with the sign photo |
 | GET/POST | `/api/console/paid-sessions` | staff | Test provider |
 | GET | `/api/console/analytics/offences` | staff | 701 / 702 with the derived split |
 | GET | `/api/console/audit` | supervisor | Console audit log |

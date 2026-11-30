@@ -10,6 +10,7 @@
  *   `window.EnforcementMAPS` so hot-list alerts reach the console and Issue infringement works
  *   end to end (the wizard runs on the device; the I-N is allocated and signed here, offline-safe).
  */
+import { getRestrictionReport, reportJson } from './restrictionReport';
 import { countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, getObservation } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
@@ -236,15 +237,26 @@ async function pushOutbox(): Promise<void> {
     chainError = e;
   }
   for (const it of items) {
-    if (it.kind !== 'voidRequest' && it.kind !== 'evidence') continue;
+    if (it.kind !== 'voidRequest' && it.kind !== 'evidence' && it.kind !== 'restrictionReport') continue;
     try {
-      const done = it.kind === 'voidRequest' ? (await pushVoidRequest(it.id), true) : await pushEvidence(it.id, it.queuedAt);
+      const done =
+        it.kind === 'voidRequest' ? (await pushVoidRequest(it.id), true)
+        : it.kind === 'restrictionReport' ? await pushRestrictionReport(it.id)
+        : await pushEvidence(it.id, it.queuedAt);
       if (done) await removeOutbox(it.key, it.queuedAt);
     } catch (e) {
       await markOutboxFailed(it.key, it.queuedAt, (e as Error).message);
     }
   }
   if (chainError) throw chainError;
+}
+
+/** WS3 3.2: a missing-restrictions report with its sign photo. Gone from the device = nothing to send. */
+async function pushRestrictionReport(id: string): Promise<boolean> {
+  const r = await getRestrictionReport(id);
+  if (!r) return true;
+  await request('PUT', `/api/restriction-reports/${encodeURIComponent(id)}`, { json: await reportJson(r), timeoutMs: 60_000 });
+  return true;
 }
 
 interface ChainStep {

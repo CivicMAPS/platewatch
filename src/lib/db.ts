@@ -19,7 +19,7 @@ const DB_NAME = 'platewatch';
 const DB_VERSION = 7;
 
 /** What the backend sync sends (DB v7). The payload is read at send time, so one row per record. */
-export type OutboxKind = 'scan' | 'observation' | 'hotEvent' | 'infringement' | 'voidRequest' | 'evidence';
+export type OutboxKind = 'scan' | 'observation' | 'hotEvent' | 'infringement' | 'voidRequest' | 'evidence' | 'restrictionReport';
 export interface OutboxItem {
   /** `${kind}:${id}` — a newer change to the same record replaces the row. */
   key: string;

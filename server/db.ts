@@ -6,6 +6,7 @@ import migration004 from './migrations/004_hit_responder.sql?raw';
 import migration005Place from './migrations/005_paid_session_place.sql?raw';
 import migration005 from './migrations/005_portable_boundaries.sql?raw';
 import migration006 from './migrations/006_patrol_area.sql?raw';
+import migration007 from './migrations/007_restriction_reports.sql?raw';
 
 export type Db = pg.Pool;
 export type Tx = pg.PoolClient;
@@ -19,6 +20,7 @@ const MIGRATIONS: { id: string; sql: string }[] = [
   { id: '005_paid_session_place', sql: migration005Place },
   { id: '005_portable_boundaries', sql: migration005 },
   { id: '006_patrol_area', sql: migration006 },
+  { id: '007_restriction_reports', sql: migration007 },
 ];
 
 /** Connect to PostgreSQL using the configured DATABASE_URL. */

@@ -170,6 +170,21 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await call('GET', '/api/devices/me')).json).toMatchObject({ patrolArea: null });
   });
 
+  it('accepts a missing-restrictions report with its sign photo, once; staff see it and the photo (WS3 3.2)', async () => {
+    const jpeg = Buffer.from('fake-jpeg-bytes');
+    const sha = createHash('sha256').update(jpeg).digest('hex');
+    const report = { listId: 'com-20055-s', displayId: 'com-20055', street: 'Little Bourke Street', fromStreet: 'Swanston St', toStreet: 'Elizabeth St', suburb: 'Melbourne', listedSide: 'south', side: 'north', note: '2P sign', officerNumber: '4471', reportedAt: t(9), location: { lat: -37.81, lng: 144.96, accuracyM: 5 }, photo: { sha256: sha, jpegBase64: jpeg.toString('base64') } };
+    expect((await call('PUT', '/api/restriction-reports/rr1', { body: { ...report, photo: { sha256: '0'.repeat(64), jpegBase64: report.photo.jpegBase64 } } })).status).toBe(422);
+    expect((await call('PUT', '/api/restriction-reports/rr1', { body: { ...report, photo: undefined } })).status).toBe(400);
+    expect((await call('PUT', '/api/restriction-reports/rr1', { body: report })).json).toEqual({ id: 'rr1', received: true });
+    expect((await call('PUT', '/api/restriction-reports/rr1', { body: report })).json).toEqual({ id: 'rr1', received: true });
+    const list = await call('GET', '/api/console/restriction-reports', { staff: sup });
+    expect(list.json.reports).toHaveLength(1);
+    expect(list.json.reports[0]).toMatchObject({ id: 'rr1', displayId: 'com-20055', side: 'north', sideCorrected: true, note: '2P sign', photoSha256: sha, officerNumber: '4471' });
+    const photo = await fetch(`${base}/api/console/restriction-reports/rr1/photo`, { headers: { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': sup } });
+    expect(Buffer.from(await photo.arrayBuffer()).equals(jpeg)).toBe(true);
+  });
+
   it('rejects OIDC officer mismatches before writing to the signing chain', async () => {
     const { allocation, number } = await nextAllocation(t(8, 24));
     const opts = { council: 'com', now: t(9), oidcOfficer: '4471' };

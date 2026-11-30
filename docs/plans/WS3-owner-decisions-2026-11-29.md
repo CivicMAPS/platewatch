@@ -52,7 +52,32 @@ Order: officer safety first, then evidence and payment correctness, then workflo
 | 5.1 | OSM maps (OQ26-11, OQ34-1) | MapLibre/Leaflet with OSM tiles; offline tile pack per patrol zone; record map, day view. CSP + tile attribution. | Smoke (offline tiles render). |
 | 5.2 | S32 drawings (OQ32-4) | FS and permit-zone pop-up variants added to the wireframe set. | Wireframe parity check. |
 
-## Open before build
+## Status (30/11/2026)
 
-- 5.1 tile hosting for the offline packs (S3-compatible bucket in the field-test AWS account is the default).
-- 2.4 data-standard change needs a release-schema version bump; agree with the CivicMAPS backend owner.
+| # | Status | Commit / note |
+|---|---|---|
+| 1.1 | Done | `b282a11` |
+| 1.2 | Done (PR #11, native SOS on the overlay); shown always since `b282a11` | — |
+| 1.3 | Done | `ef93109` |
+| 2.1 | Done | `fa99b70` |
+| 2.2 | Done | `dfa9498` |
+| 2.3 | Done | `cb5cd43` |
+| 2.4 | Done by PR #11 (`paymentOnly` restriction) | — |
+| 2.5 | Done | `953c812` |
+| 2.6 | Done | `d832c09` |
+| 2.7 | Done | `4c3716d` |
+| 3.1 | Done | `23e7966` |
+| 3.2 | Done | `608699c` (migration 007) |
+| 3.3 | Done | `0d88670` |
+| 3.4 | Done (needs a device check) | `63905b1` |
+| 3.5 | Done (needs a device check) | `a69c31d` |
+| 4.1 | Done | `932cef5` |
+| 4.2 | Done, off by default (client setting + `PLATEWATCH_SHARED_HISTORY`) | `3420578` |
+| 4.3 | Done (migration 008; console *Tagged vehicles*) | `27acb1b` |
+| 5.1 | Done: offline packs per patrol zone in Cache Storage; online map from PR #11 | `5ed9a69` |
+| 5.2 | Drawn: S32 32j (FS) and 32k (permit zone), 32i updated as built; parity ALL OK. The wireframe pack is not in this repository: the revised files are delivered with the session for the wireframe project. | — |
+
+## Still open
+
+- 5.1 offline packs need the council's own tile server (`VITE_PLATEWATCH_MAP_TILE_ORIGIN`): OpenStreetMap's public servers forbid bulk download. Default proposal: tiles served from an S3-compatible bucket in the field-test AWS account.
+- 3.4 / 3.5 / 1.3 need a check on a field handset (no Android SDK in this environment; Java compiled and unit-tested only for the pure classes).

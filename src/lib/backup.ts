@@ -103,6 +103,17 @@ export function sanitisePaidBy(v: unknown): PaidBy {
 }
 
 /** Validate and sanitise lists from an untrusted file. Throws with a readable message. */
+/** A permit tag's place (parking area and council, or street), kept as text fields only. */
+function flagWhere(v: unknown): Pick<PlateFlag, 'where'> {
+  if (!isObj(v)) return {};
+  const where: NonNullable<PlateFlag['where']> = {};
+  for (const k of ['council', 'rpa', 'street'] as const) {
+    const x = v[k];
+    if (typeof x === 'string' && x.trim()) where[k] = x.trim().slice(0, 120);
+  }
+  return Object.keys(where).length ? { where } : {};
+}
+
 export function parseBackup(text: string): {
   lists: PlateList[];
   observations: Observation[];
@@ -239,6 +250,7 @@ export function parseBackup(text: string): {
           createdAt: typeof f.createdAt === 'number' ? f.createdAt : 0,
           sourceScanId: str(f.sourceScanId),
           confirmedDay: typeof f.confirmedDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(f.confirmedDay) ? f.confirmedDay : '',
+          ...flagWhere(f.where),
         }))
     : undefined;
   const hotEvents = Array.isArray(raw.hotEvents)

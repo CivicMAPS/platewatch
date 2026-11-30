@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { BACKUP_SCHEMA, createBackup, parseBackup, restoreBackup, sanitisePayment } from '../src/lib/backup';
 import { clearDismissed, closeDb, getDismissed, saveDismissed } from '../src/lib/db';
+import { flagApplies } from '../src/lib/engine';
 import { GeoTracker } from '../src/lib/geo';
 import type { DismissedCapture, GeoFix } from '../src/lib/types';
 import { timed } from './fixtures';
@@ -165,6 +166,18 @@ describe('plate tags in backups', () => {
       { key: 'ABC123', plate: 'abc 123', kind: 'disability', createdAt: 5, sourceScanId: 's1', confirmedDay: '2026-11-16' },
       { key: 'EMR1', plate: 'EMR1', kind: 'emergency', createdAt: 0, sourceScanId: '', confirmedDay: '' },
     ]);
+  });
+
+  it('keeps a permit tag\'s place, so it still applies in its own area after a restore (Codex review)', () => {
+    const raw = JSON.parse(file([]));
+    raw.flags = [
+      { plate: 'PMT1', kind: 'permit', where: { council: 'copp', rpa: '25', junk: 7 } },
+      { plate: 'PMT2', kind: 'permit', where: { street: 'Smith St' } },
+      { plate: 'PMT3', kind: 'permit', where: 'rpa 25' },
+    ];
+    const { flags } = parseBackup(JSON.stringify(raw));
+    expect(flags?.map((f) => f.where)).toEqual([{ council: 'copp', rpa: '25' }, { street: 'Smith St' }, undefined]);
+    expect(flagApplies(flags![0]!, timed({ rpa: 'copp-rpa25' }))).toBe(true);
   });
 
   it('leaves tags alone when the backup has none', () => {

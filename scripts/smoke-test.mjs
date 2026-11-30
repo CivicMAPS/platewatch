@@ -270,7 +270,17 @@ async function main() {
   await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   log('permit preview fits at 320 px and closes by touch, keyboard or a Code 1 interruption');
   await click('Scan number plate');
+  // WS3 3.1 (26g.4): Check is disabled while blocked, with the reason; Dismiss aborts to the next scan.
   await page.waitForSelector('[data-testid=shutter]:not([disabled])');
+  await page.click('[data-testid=shutter]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  await page.click('[data-testid=plate-input]', { count: 3 });
+  await page.keyboard.press('Backspace');
+  await page.waitForSelector('[data-testid=check][disabled]');
+  await page.waitForSelector('[data-testid=check-blocked]', { visible: true });
+  await page.click('[data-testid=dismiss]');
+  await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 15000 });
+  log('confirm screen: Check disabled with the reason while the plate is invalid; Dismiss returns to the camera');
   await page.click('[data-testid=shutter]');
   await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
   await type('[data-testid=plate-input]', 'ZXQ241');

@@ -664,18 +664,25 @@ export function scanView(params: Record<string, string>, app: App): View {
     resetToLive();
   };
 
+  /**
+   * What stops Check right now (WS3 3.1, 26g.4): Check stays disabled while one stands and the
+   * banner says why; Dismiss aborts the capture and goes to the next scan.
+   */
+  const checkBlock = (): { title: string; body: string; field?: 'plate' } | null => {
+    if (!pending) return null;
+    if (!isValidPlate(normalisePlate(plateInput))) return { title: 'Enter a valid number plate', body: 'Letters and digits only.', field: 'plate' };
+    if (settings().requireLocation && !pending.meta.location) return { title: 'GPS fix required', body: 'Retake with a GPS fix, or Dismiss.' };
+    return null;
+  };
+
   const check = async () => {
     if (!pending || !list || phase !== 'confirm') return;
     const plate = normalisePlate(plateInput);
-    if (!isValidPlate(plate)) {
-      confirmError = { title: 'Enter a valid number plate', body: 'Letters and digits only, as shown on the plate.', field: 'plate' };
+    const blockedBy = checkBlock();
+    if (blockedBy) {
+      confirmError = blockedBy;
       app.update();
-      plateInputRef.value?.focus();
-      return;
-    }
-    if (settings().requireLocation && !pending.meta.location) {
-      confirmError = { title: 'GPS fix required before checking', body: 'Move to open sky and retake. This requirement is set in Settings → Scanning.' };
-      app.update();
+      if (blockedBy.field === 'plate') plateInputRef.value?.focus();
       return;
     }
     confirmError = null;
@@ -1357,6 +1364,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   const confirmPanel = (): TemplateResult => {
     const p = pending!;
     const busy = phase === 'saving';
+    const block = checkBlock();
     return html`${header({
         title: 'Confirm plate',
         subtitle: list?.name,
@@ -1391,7 +1399,8 @@ export function scanView(params: Record<string, string>, app: App): View {
           @change=${() => logPlateCorrection(normalisePlate(plateInput))}
           @input=${(e: Event) => {
             plateInput = (e.target as HTMLInputElement).value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-            if (confirmError?.field === 'plate') { confirmError = null; app.update(); }
+            if (confirmError?.field === 'plate') confirmError = null;
+            app.update();
           }} />
         ${ocr
           ? html`<p class="mt-2 text-xs text-neutral-600">${ocr.durationMs ? 'OCR confidence ' + ocr.confidence + '% · ' + ocr.durationMs + ' ms' : 'Patrol reading'}${ocr.rawText ? html` · raw <span class="font-plate">“${ocr.rawText}”</span>` : nothing}</p>
@@ -1404,11 +1413,11 @@ export function scanView(params: Record<string, string>, app: App): View {
                 : nothing}`
           : html`<p class="mt-2 text-xs text-neutral-600">${ocrError || 'Manual entry'}</p>`}
         <div class="mt-4 border-t border-neutral-200 pt-3">${metaSummary(p)}</div>
-        <div class="mt-4 grid grid-cols-2 gap-3">
-          ${fromPatrol
-            ? html`<button type="button" class="btn-secondary" data-testid="dismiss" @click=${() => void dismiss()} ?disabled=${busy}>${icon('archive')} Dismiss</button>`
-            : html`<button type="button" class="btn-secondary" @click=${resetToLive} ?disabled=${busy}>${icon('refresh')} Retake</button>`}
-          <button type="submit" class="btn-primary" data-testid="check" ?disabled=${busy}>${busy ? spinner() : icon('check')} ${editing ? 'Save and recheck' : 'Check'}</button>
+        ${block && !confirmError ? html`<div class="mt-4">${banner('alert', block.title, block.body, 'check-blocked')}</div>` : nothing}
+        <div class="mt-4 grid ${fromPatrol ? 'grid-cols-2' : 'grid-cols-3'} gap-3">
+          ${fromPatrol ? nothing : html`<button type="button" class="btn-secondary" @click=${resetToLive} ?disabled=${busy}>${icon('refresh')} Retake</button>`}
+          <button type="button" class="btn-secondary" data-testid="dismiss" @click=${() => void dismiss()} ?disabled=${busy}>${icon('archive')} Dismiss</button>
+          <button type="submit" class="btn-primary" data-testid="check" ?disabled=${busy || !!block}>${busy ? spinner() : icon('check')} ${editing ? 'Save and recheck' : 'Check'}</button>
         </div>
       </form>
     </div>`;

@@ -88,6 +88,28 @@ const EMBLEM_GLYPHS = new Set(['X', 'V', 'Y']);
 /** Glyphs read for the plate's edge or a dealer frame beside the characters. */
 const EDGE_GLYPHS = new Set(['E', 'I', 'L', 'J', '1']);
 const MAX_FORMAT_FIXES = 2;
+/**
+ * Vehicle badge and dealer words read off the car body. Format clean-up would otherwise bend them
+ * into plates (field log 30/11/2026: NISSAN → NI55AN, TOYOTA → 7OY0TA, auto-captured and matched as
+ * re-sightings). A reading containing one is left as read, so it has no digit and is never
+ * auto-captured. Five letters or more, so a real plate is very unlikely to contain one.
+ * Mirrored in PlateRules.java BADGE_WORDS.
+ */
+export const BADGE_WORDS = [
+  'NISSAN', 'TOYOTA', 'HOLDEN', 'MAZDA', 'HONDA', 'SUBARU', 'SUZUKI', 'HYUNDAI', 'ISUZU', 'MITSUBISHI',
+  'LEXUS', 'VOLVO', 'SKODA', 'TESLA', 'HAVAL', 'PEUGEOT', 'RENAULT', 'CITROEN', 'PORSCHE', 'JAGUAR',
+  'CHERY', 'DODGE', 'INFINITI', 'GENESIS', 'CUPRA', 'POLESTAR', 'VOLKSWAGEN', 'MERCEDES', 'CHEVROLET',
+  'COROLLA', 'CAMRY', 'HILUX', 'PRADO', 'YARIS', 'KLUGER', 'LANDCRUISER', 'RANGER', 'EVEREST',
+  'NAVARA', 'XTRAIL', 'PATROL', 'QASHQAI', 'OUTLANDER', 'TRITON', 'PAJERO', 'FORESTER', 'OUTBACK',
+  'IMPREZA', 'COMMODORE', 'COLORADO', 'TUCSON', 'SPORTAGE', 'CERATO', 'SORENTO',
+  'TIGUAN', 'AMAROK', 'CIVIC', 'ACCORD', 'HYBRID', 'TURBO', 'DIESEL', 'SPORT', 'MOTORS', 'AUTOS',
+];
+
+/** True when the reading contains a vehicle badge or dealer word (see BADGE_WORDS). */
+export function isBadgeWord(input: string): boolean {
+  const p = normalisePlate(input);
+  return BADGE_WORDS.some((w) => p.includes(w));
+}
 
 function fitFormat(p: string, maxFixes = MAX_FORMAT_FIXES): string | null {
   let best: { out: string; fixes: number } | null = null;
@@ -122,7 +144,7 @@ function fitFormat(p: string, maxFixes = MAX_FORMAT_FIXES): string | null {
  */
 export function canonicalPlate(input: string): string {
   const p = normalisePlate(input);
-  if (p.length < 5 || p.length > 8) return p;
+  if (p.length < 5 || p.length > 8 || isBadgeWord(p)) return p;
   const direct = fitFormat(p);
   if (direct) return direct;
   if (p.length === 7 && EMBLEM_GLYPHS.has(p[3]!)) {
@@ -141,18 +163,20 @@ export function canonicalPlate(input: string): string {
   return trimmed.size === 1 ? [...trimmed][0]! : p;
 }
 
-/**
- * Plate-like enough to capture without the shutter: 4–8 characters with at least one letter
- * and one digit. Sign words (LAWS, CITYOFP) and street numbers are rejected; an all-letter
- * personalised plate is captured with the shutter instead.
- */
 /** True when the plate matches a general-issue format exactly, as read. */
 export function fitsPlateFormat(plate: string): boolean {
   return fitFormat(normalisePlate(plate), 0) !== null;
 }
 
+/**
+ * Plate-like enough to capture without the shutter: 6–8 characters with at least one letter
+ * and one digit. Sign words (LAWS, CITYOFP), street numbers and badge words are rejected.
+ * Shorter readings are almost always a plate cut off at the guide edge (field log 30/11/2026:
+ * 0B905 for XOB905, HM6A0 for HM6A01), so a short personalised plate, like an all-letter one,
+ * is captured with the shutter instead.
+ */
 export function isAutoCapturePlate(plate: string): boolean {
-  return /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{4,8}$/.test(plate);
+  return /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{6,8}$/.test(plate);
 }
 
 /**

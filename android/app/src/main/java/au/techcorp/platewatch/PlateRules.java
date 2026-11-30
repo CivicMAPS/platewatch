@@ -23,6 +23,16 @@ final class PlateRules {
     private static final Set<Character> EMBLEM = Set.of('X','V','Y');
     private static final Set<Character> EDGE = Set.of('E','I','L','J','1');
     private static final int MAX_FIXES = 2;
+    /** Vehicle badge and dealer words: see BADGE_WORDS in src/lib/plate.ts (keep the lists equal). */
+    static final String[] BADGE_WORDS = {
+        "NISSAN","TOYOTA","HOLDEN","MAZDA","HONDA","SUBARU","SUZUKI","HYUNDAI","ISUZU","MITSUBISHI",
+        "LEXUS","VOLVO","SKODA","TESLA","HAVAL","PEUGEOT","RENAULT","CITROEN","PORSCHE","JAGUAR",
+        "CHERY","DODGE","INFINITI","GENESIS","CUPRA","POLESTAR","VOLKSWAGEN","MERCEDES","CHEVROLET",
+        "COROLLA","CAMRY","HILUX","PRADO","YARIS","KLUGER","LANDCRUISER","RANGER","EVEREST",
+        "NAVARA","XTRAIL","PATROL","QASHQAI","OUTLANDER","TRITON","PAJERO","FORESTER","OUTBACK",
+        "IMPREZA","COMMODORE","COLORADO","TUCSON","SPORTAGE","CERATO","SORENTO",
+        "TIGUAN","AMAROK","CIVIC","ACCORD","HYBRID","TURBO","DIESEL","SPORT","MOTORS","AUTOS",
+    };
     static {
         String[][] asDigit = {{"O","0"},{"Q","0"},{"D","0"},{"I","1"},{"L","1"},{"Z","2"},{"S","5"},{"G","6"},{"B","8"},{"T","7"}};
         for (String[] p:asDigit) LETTER_AS_DIGIT.put(p[0].charAt(0),p[1].charAt(0));
@@ -57,10 +67,17 @@ final class PlateRules {
         return best;
     }
 
+    /** See isBadgeWord in src/lib/plate.ts. */
+    static boolean badgeWord(String input) {
+        String p = normalise(input);
+        for (String w:BADGE_WORDS) if (p.contains(w)) return true;
+        return false;
+    }
+
     /** See canonicalPlate in src/lib/plate.ts. */
     static String canonical(String input) {
         String p = normalise(input);
-        if (p.length()<5 || p.length()>8) return p;
+        if (p.length()<5 || p.length()>8 || badgeWord(p)) return p;
         String direct = fit(p,MAX_FIXES);
         if (direct!=null) return direct;
         if (p.length()==7 && EMBLEM.contains(p.charAt(3))) {
@@ -73,9 +90,9 @@ final class PlateRules {
         return trimmed.size()==1 ? trimmed.iterator().next() : p;
     }
 
-    /** 4–8 characters with at least one letter and one digit. */
+    /** 6–8 characters with at least one letter and one digit: see isAutoCapturePlate in src/lib/plate.ts. */
     static boolean autoCapture(String plate) {
-        return plate!=null && plate.matches("(?=.*\\d)(?=.*[A-Z])[A-Z0-9]{4,8}");
+        return plate!=null && plate.matches("(?=.*\\d)(?=.*[A-Z])[A-Z0-9]{6,8}");
     }
 
     private static String looseKey(String p) {

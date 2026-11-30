@@ -414,6 +414,20 @@ async function main() {
   await page.waitForSelector('[data-testid=zoom-slider]', { visible: true, timeout: 5000 });
   if ((await page.evaluate(() => window.__zoom)) !== 3.5) throw new Error('long-press changed the zoom');
   log('zoom button steps 1×/1.75×/3.5×/5× and wraps; long-press opens the slider; DIAG shown');
+
+  // WS3 1.1 (OQ26-4): SOS is always on the camera. With no dispatch connection (standalone build)
+  // Code 1 tells the officer to use the radio; cancel it as raised in error.
+  await page.waitForSelector('[data-testid=camera-sos]', { visible: true });
+  const sosBox = await page.$eval('[data-testid=camera-sos]', (b) => { const r = b.getBoundingClientRect(); return [r.width, r.height]; });
+  if (sosBox[0] < 44 || sosBox[1] < 44) throw new Error(`SOS target too small: ${sosBox}`);
+  await page.click('[data-testid=camera-sos]');
+  await page.waitForSelector('[data-testid=code1-own][data-status=unavailable]', { visible: true, timeout: 10000 });
+  await waitText('use the radio duress button now');
+  await shot('camera-sos');
+  page.once('dialog', (d) => void d.accept('test'));
+  await page.click('[data-testid=code1-cancel]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid=code1-own]'), { timeout: 10000 });
+  log('SOS on the camera (≥ 44 px): Code 1 raised from the camera; no dispatch connection → use the radio; cancelled');
   await shot('camera');
   await page.setGeolocation({ ...GPS, accuracy: 4.1 });
   await page.waitForFunction(() => /GPS.*4 m|±4 m/.test(document.body.innerText), { timeout: 20000 });

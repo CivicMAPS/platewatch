@@ -354,7 +354,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       }));
       await camera.stop();
       void logDiag('patrol_start', { mode, captureMode: 'multi', zoom: settings().cameraZoom });
-      await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: !!host()?.raiseCode1});
+      await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: true});
     } catch(e) {
       nativeActive=false;
       await Promise.all(listeners.splice(0).map(h => h.remove()));
@@ -1147,7 +1147,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       : nothing}
     <span class="font-plate text-sm text-white tabular-nums">${formatClock(Date.now())}</span>
     ${geoBadge()}
-    ${host()?.raiseCode1 ? html`<button type="button" class="btn min-h-11 bg-emergency px-2 text-white" aria-label="Raise Code 1" @click=${() => void raiseCode1({ cause: 'duress' })}>SOS</button>` : nothing}
+    <!-- WS3 1.1 (OQ26-4): always reachable. Without a dispatch connection Code 1 tells the officer to use the radio. -->
+    <button type="button" class="btn min-h-11 min-w-11 bg-emergency px-2 font-bold text-white" aria-label="Raise Code 1" data-testid="camera-sos" @click=${() => void raiseCode1({ cause: 'duress' })}>SOS</button>
   </div>`;
 
   /* Zoom: tap a preset to jump to it; long-press any preset to open the slider. */

@@ -29,7 +29,7 @@ import {
 } from '../src/lib/db';
 import { applyDismissal } from '../src/lib/dismissal';
 import { newObservation } from '../src/lib/engine';
-import type { DismissedCapture, PermitZoneList, ScanRecord, TimedList } from '../src/lib/types';
+import type { DismissedCapture, PermitZoneList, ScanRecord, TimedList, Weekday } from '../src/lib/types';
 import { allow, at, r2P, timed } from './fixtures';
 
 const scan = (id: string, listId: string, createdAt: number, observationId: string | null = null): ScanRecord => ({
@@ -475,10 +475,31 @@ describe('correcting a scan taken while a timed kerb was a permit zone (review 3
       exemption: { by: 'permit' as const, permitNo: 'PKRP/00001/2026', listName: 'COPP-RPA-25', status: 'valid · applies · RPA' } };
     original.meta.restriction = null;
     original.meta.segment = kerb.segment;
+    // As the scan view records it: no time limit in force, the kerb was a permit zone then.
+    original.meta.permitZone = { councilCode: 'copp', rpa: '25', segment: kerb.segment };
     await saveScan(original);
+    // The PZ is later taken off the signs: the sighting is still re-checked as the permit zone it was.
+    await putList({ ...kerb, untimedControls: [] });
     await correctRecord('pzs', 'NOPE11', 'ABC123');
     const edited = await getScan('pzs');
     expect(edited).toMatchObject({ plate: 'NOPE11', outcome: 'permit_unconfirmed', amendmentResult: 'permit_unconfirmed', observationId: null });
     expect(edited?.exemption).toBeUndefined();
+  });
+});
+
+describe('correcting a scan taken outside a permit zone\'s signed hours (review 30/11/2026)', () => {
+  it('keeps the outcome: there was no restriction then', async () => {
+    const { correctRecord } = await import('../src/lib/corrections');
+    const sat10 = at(2026, 12, 5, 10);
+    const segment = timed().segment;
+    const schedule = [{ days: [1, 2, 3, 4, 5] as Weekday[], allDay: false, startTime: '09:00', endTime: '18:00' }];
+    await putList({ type: 'permit_zone', id: 'pz-hours', name: 'Weekday PZ', notes: '', createdAt: 0, updatedAt: 0, segment, councilCode: 'copp', rpa: '25', schedule });
+    const original = { ...scan('oh', 'pz-hours', sat10), outcome: 'reviewed' as const };
+    original.meta.permitZone = { councilCode: 'copp', rpa: '25', segment, schedule };
+    await saveScan(original);
+    // Even if the zone later becomes all-times, the weekend sighting had no restriction.
+    await putList({ type: 'permit_zone', id: 'pz-hours', name: 'Weekday PZ', notes: '', createdAt: 0, updatedAt: 0, segment, councilCode: 'copp', rpa: '25' });
+    await correctRecord('oh', 'NOPE11', 'ABC123');
+    expect(await getScan('oh')).toMatchObject({ plate: 'NOPE11', outcome: 'reviewed', amendmentResult: 'timed_not_in_force' });
   });
 });

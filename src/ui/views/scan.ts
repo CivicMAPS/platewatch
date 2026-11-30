@@ -29,7 +29,7 @@ import {
   saveScan,
   uid,
 } from '../../lib/db';
-import { disabilityDoubles, evaluate, isStatutoryRestriction, newObservation, resighting, seenElsewhere, timingLocation, timingMatches, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
+import { disabilityDoubles, evaluate, isStatutoryRestriction, kerbPermitZone, newObservation, resighting, seenElsewhere, timingLocation, timingMatches, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
 import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT } from '../../lib/dismissal';
 import { areaId, parseArea, PERMIT_TYPE_LABEL } from '../../lib/permit';
 import { feedback, unlockAudio } from '../../lib/feedback';
@@ -37,7 +37,7 @@ import { accuracyTone, formatLatLng, FRESH_MS, geo, type GeoState } from '../../
 import { cropCanvas, mapCoverRect, padRect } from '../../lib/image';
 import { onOcrStatus, recognisePlate, warmUpOcr, type OcrStatus, type PlateOcrResult } from '../../lib/ocr';
 import { comparePlates, isValidPlate, normalisePlate, plateKey } from '../../lib/plate';
-import { restrictionInForce } from '../../lib/restriction';
+import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { hasNativeOcr, recognisePlateNative } from '../../lib/nativeOcr';
@@ -157,10 +157,14 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
   const captureContext = (selected: PlateList | null, at: number): Partial<PendingCapture['meta']> => {
     if (selected?.type === 'permit_zone')
-      return { permitZone: { councilCode: selected.councilCode, rpa: selected.rpa, segment: structuredClone(selected.segment) } };
+      return { permitZone: { councilCode: selected.councilCode, rpa: selected.rpa, segment: structuredClone(selected.segment),
+        ...(selected.schedule?.length ? { schedule: structuredClone(selected.schedule) } : {}) } };
     if (selected?.type !== 'timed') return {};
     const restriction = restrictionInForce(selected, at)?.restriction;
+    // No time limit in force and the kerb is a permit zone now: the scan is a permit check.
+    const zone = !restriction && permitZoneInForce(selected, at) ? kerbPermitZone(selected) : null;
     return {
+      ...(zone ? { permitZone: { councilCode: zone.councilCode, rpa: zone.rpa, segment: structuredClone(selected.segment) } } : {}),
       timingLocation: timingLocation(selected),
       segment: structuredClone(selected.segment),
       restriction: restriction ? structuredClone(restriction) : null,

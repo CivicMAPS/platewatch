@@ -352,10 +352,12 @@ export interface CaptureMeta {
   restriction?: TimedRestriction | null;
   payment?: PaymentAreas;
   /**
-   * Captured on a permit zone: its council, area and kerb. A kerb's list can change type on
-   * re-import (permit zone ↔ timed); a correction re-checks the scan under the regime it was taken in.
+   * The permit zone the scan was checked against: on a permit zone list (with its schedule, if
+   * any), or on a timed kerb that was a permit zone at that moment ("PZ at all other times"; the
+   * zone was in force, so no schedule). Signs and list types can change on re-import; a correction
+   * re-checks the scan under what applied when it was taken.
    */
-  permitZone?: { councilCode: string; rpa: string; segment: StreetSegment };
+  permitZone?: { councilCode: string; rpa: string; segment: StreetSegment; schedule?: PermitZonePeriod[] };
   /** Device clock at shutter (epoch ms). */
   capturedAt: number;
   /** Device local time with UTC offset, ISO 8601, e.g. 2026-11-20T09:14:03.120+11:00 */

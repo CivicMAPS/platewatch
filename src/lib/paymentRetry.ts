@@ -9,7 +9,7 @@
 import { getObservation, getScan, getScansForObservation, getScansSince, saveScan } from './db';
 import { capturePlace, classifySessions, timingPaymentFromScans, withLookup, type PaymentSession } from './paymentLookup';
 import { serialPayment } from './paymentQueue';
-import type { ScanRecord } from './types';
+import type { Observation, ScanRecord } from './types';
 
 /** Scans worth retrying: an unchecked lookup that was not "no provider", no infringement yet, within `sinceMs`. */
 export function needsRetry(s: ScanRecord): boolean {
@@ -26,6 +26,12 @@ export interface RetryDeps {
 }
 
 let running = false;
+const savedListeners = new Set<(scan: ScanRecord, timing?: Observation) => void>();
+
+export function onPaymentRetrySaved(listener: (scan: ScanRecord, timing?: Observation) => void): () => void {
+  savedListeners.add(listener);
+  return () => savedListeners.delete(listener);
+}
 
 /**
  * Look up again every scan of the last 24 hours that is still waiting for a payment result. Returns
@@ -54,7 +60,9 @@ export async function retryUncheckedLookups(deps: RetryDeps): Promise<number> {
         const next: ScanRecord = { ...cur, ...withLookup(cur, lookup, place, deps.officer()) };
         const obs = next.observationId ? await getObservation(next.observationId) : undefined;
         const others = obs ? (await getScansForObservation(obs.id)).filter((x) => x.id !== next.id) : [];
-        await saveScan(next, obs ? { ...obs, payment: timingPaymentFromScans([...others, next], obs.firstScanId) } : undefined);
+        const timing = obs ? { ...obs, payment: timingPaymentFromScans([...others, next], obs.firstScanId) } : undefined;
+        await saveScan(next, timing);
+        for (const listener of savedListeners) listener(next, timing);
         return true;
       });
       if (saved) answered++;

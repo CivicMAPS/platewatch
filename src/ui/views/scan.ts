@@ -5,6 +5,7 @@ import { isPaidBy, paymentFor, paymentLines, topUpPaidTo } from '../../lib/payme
 import { isPlaceholderList } from '../../lib/restrictionReport';
 import { expiredPermitOf } from '../../lib/history';
 import { serialPayment } from '../../lib/paymentQueue';
+import { onPaymentRetrySaved } from '../../lib/paymentRetry';
 import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
 import { approve, classifySessions, paymentRefs, primarySource, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
 import { html, nothing, type TemplateResult } from 'lit-html';
@@ -1786,13 +1787,15 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
 
   /** The offer the current result supports now, for the hand-off (re-checked at Start). */
-  const currentOffer = (): OffenceOffer | null => {
-    const r = result;
+  const currentOffer = (r = result): OffenceOffer | null => {
     const o = r ? offerTiming(r) : undefined;
     if (!r || !o || !pending) return null;
     if (r.dismissedReason && r.dismissedReason !== 'disability_permit') return null;
     return offerAt(r, o, pending.meta.capturedAt);
   };
+
+  const sameOffer = (a: OffenceOffer | null, b: OffenceOffer) => a?.code === b.code
+    && a.timeFrom === b.timeFrom && a.basis === b.basis && a.internalVariant === b.internalVariant;
 
   /** Payment and offences on the result (WF-S30 rev B). */
   const paymentSection = (r: ResultState): TemplateResult | typeof nothing => {
@@ -1843,15 +1846,18 @@ export function scanView(params: Record<string, string>, app: App): View {
    * plate (the officer confirms), never from a look-alike.
    */
   const openHandoff = async (offer: OffenceOffer) => {
-    const plate = result?.saved?.plate ?? '';
+    const scan = result?.saved;
+    const obs = result ? offerTiming(result) : undefined;
+    if (!scan) return;
+    const plate = scan.plate;
     const key = plateKey(plate);
     const hot = result?.hotHits.find((h) => h.strength === 'exact' && h.entry.key === key)?.entry;
     const permit = hot ? undefined : (await getAllowLists()).flatMap((a) => a.entries).find((e) => e.key === key);
-    // Registered details win; the make and colour read from this sighting's scans fill the gaps.
+    const firstScan = obs && obs.firstScanId !== scan.id ? await getScan(obs.firstScanId) : undefined;
+    if (disposed || result?.saved?.id !== scan.id || result.saved.key !== key || result.saved.paymentConflict || !sameOffer(currentOffer(), offer)) return;
+    // Registered details win; captured make, colour and state fill the gaps.
     const registered = vehicleOf(hot ?? permit ?? {});
-    const obs = result ? offerTiming(result) : undefined;
-    const firstScan = obs && result?.saved && obs.firstScanId !== result.saved.id ? await getScan(obs.firstScanId) : undefined;
-    const read = { ...firstScan?.vehicleRead, ...result?.saved?.vehicleRead };
+    const read = { ...firstScan?.vehicleRead, ...result.saved.vehicleRead };
     // vehicleOf defaults the state to VIC: only an entry's own state counts as registered.
     const entryState = ((hot ?? permit) as Partial<VehicleDetails> | undefined)?.registrationState ?? '';
     handoffFromScan = (['make', 'colour', 'registrationState'] as const).filter((k) => !(k === 'registrationState' ? entryState : registered[k]) && read[k]);
@@ -1871,32 +1877,41 @@ export function scanView(params: Record<string, string>, app: App): View {
     const r = result;
     const offer = handoffOffer;
     const obs = r ? offerTiming(r) : undefined;
-    if (!start || !r?.saved || !offer || !obs || !list || list.type !== 'timed') return;
-    if (r.saved.paymentConflict) return void app.toast('Choose a payment result first.', 'error');
-    // The payment result may have changed since the hand-off opened (late lookup): re-check the offence.
-    const now = currentOffer();
-    if (!now || now.code !== offer.code || now.timeFrom !== offer.timeFrom) {
-      handoffOffer = null;
-      app.update();
-      return void app.toast(now ? `Offence changed to ${now.code}. Open the hand-off again.` : 'No offence on the current payment result.', 'error');
-    }
+    if (!start || !r?.saved || !offer || !obs || !list || list.type !== 'timed' || phase !== 'result') return;
+    const shown = r.saved;
+    const currentList = list;
     phase = 'saving';
     handoffOffer = null;
     app.update();
     try {
-      const firstScan = obs.firstScanId !== r.saved.id ? await getScan(obs.firstScanId) : undefined;
-      const handoff = buildHandoff({
-        handoffId: crypto.randomUUID(), list, observation: obs, scan: r.saved, firstScan, offer, officerNumber: officerNumber(settings().officerNumber), device: navigator.userAgent,
-        vehicle: handoffVehicle, plateSecondEntry: { plate: plateSecond, at: Date.now() },
+      const handoff = await serialPayment(async () => {
+        const scan = await getScan(shown.id);
+        const timing = scan?.observationId === obs.id ? await getObservation(obs.id) : undefined;
+        if (!scan || scan.key !== shown.key || timing?.status !== 'active' || (scan.infringement && scan.infringement.status !== 'cancelled'))
+          throw new Error('The sighting changed. Review it again.');
+        const fresh = withSaved(r, scan, timing);
+        result = fresh;
+        if (scan.paymentConflict) throw new Error('Choose a payment result first.');
+        if (!sameOffer(currentOffer(fresh), offer)) throw new Error('The offence changed. Review the current payment result.');
+        const firstScan = timing.firstScanId !== scan.id ? await getScan(timing.firstScanId) : undefined;
+        return buildHandoff({
+          handoffId: crypto.randomUUID(), list: currentList, observation: timing, scan, firstScan, offer,
+          officerNumber: officerNumber(settings().officerNumber), device: navigator.userAgent,
+          vehicle: handoffVehicle, plateSecondEntry: { plate: plateSecond, at: Date.now() },
+        });
       });
+      if (disposed) return;
       const res = await start(handoff);
       // The payment lookup may have saved while the wizard was open: apply the result to the stored records.
-      const scanNow = (await getScan(r.saved.id)) ?? r.saved;
-      const obsNow = (await getObservation(obs.id)) ?? obs;
-      const out = applyInfringementResult({ scan: scanNow, observation: obsNow, handoff, result: res });
-      await saveScan(out.scan, out.observation);
-      const base = result && result.hotScanIds === r.hotScanIds ? result : r;
-      result = { ...base, saved: out.scan, ...(base.comparison ? { comparison: { ...base.comparison, observation: out.observation, current: out.scan } } : { observation: out.observation }) };
+      await serialPayment(async () => {
+        const scanNow = await getScan(shown.id);
+        const obsNow = await getObservation(obs.id);
+        if (!scanNow || scanNow.key !== shown.key || !obsNow) return;
+        const out = applyInfringementResult({ scan: scanNow, observation: obsNow, handoff, result: res });
+        await saveScan(out.scan, out.observation);
+        const base = result && result.hotScanIds === r.hotScanIds ? result : r;
+        result = withSaved(base, out.scan, out.observation);
+      });
     } catch (e) {
       app.toast(`Infringement not started: ${(e as Error).message}`, 'error');
     }
@@ -1993,6 +2008,16 @@ export function scanView(params: Record<string, string>, app: App): View {
     ...(r.comparison ? { comparison: { ...r.comparison, current: scan, ...(obs ? { observation: obs } : {}) } } : obs ? { observation: obs } : {}),
   });
 
+  const applyPaymentUpdate = (scan: ScanRecord, obs: Observation | undefined): boolean => {
+    if (!result) return false;
+    if (result.saved?.id === scan.id) result = withSaved(result, scan, obs);
+    else if (obs && offerTiming(result)?.id === obs.id) {
+      result = result.comparison ? { ...result, comparison: { ...result.comparison, observation: obs } } : { ...result, observation: obs };
+    } else return false;
+    if (handoffOffer && (result.saved?.paymentConflict || !sameOffer(currentOffer(), handoffOffer))) handoffOffer = null;
+    return true;
+  };
+
   /** Save a payment change on this scan and its timing; the result follows if it is still shown. */
   const savePayment = (scanId: string, key: string, patch: (s: ScanRecord) => Partial<ScanRecord>): Promise<boolean> => serialPayment(async () => {
     const cur = await getScan(scanId);
@@ -2001,17 +2026,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const next: ScanRecord = { ...cur, ...patch(cur) };
     const obs = await timingAfter(next);
     await saveScan(next, obs);
-    const shown = result ? offerTiming(result) : undefined;
-    if (result?.saved?.id === scanId) result = withSaved(result, next, obs);
-    else if (result && obs && shown?.id === obs.id) {
-      // Another scan of the timing on screen (an earlier scan's lookup finished last): refresh its timing.
-      result = result.comparison ? { ...result, comparison: { ...result.comparison, observation: obs } } : { ...result, observation: obs };
-    }
-    if (result && (result.saved?.id === scanId || (obs && shown?.id === obs.id))) {
-      // A hand-off opened before this result no longer matches it: close it (the officer reopens).
-      const now = currentOffer();
-      if (handoffOffer && (!now || now.code !== handoffOffer.code || now.timeFrom !== handoffOffer.timeFrom)) handoffOffer = null;
-    }
+    applyPaymentUpdate(next, obs);
     return true;
   });
 
@@ -2253,6 +2268,7 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /** Only a scan that started the GPS watch stops it (a placeholder list returns before). */
   let geoStarted = false;
+  let unsubscribePaymentRetry: (() => void) | undefined;
   return {
     async mount() {
       const found = await getList(listId);
@@ -2268,6 +2284,9 @@ export function scanView(params: Record<string, string>, app: App): View {
         return;
       }
       list = found;
+      unsubscribePaymentRetry = onPaymentRetrySaved((scan, timing) => {
+        if (!disposed && applyPaymentUpdate(scan, timing)) app.update();
+      });
       unsubGeo = geo.subscribe((s) => {
         geoState = s;
         if (phase === 'live' || phase === 'starting' || phase === 'no_camera') app.update();
@@ -2289,6 +2308,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     },
     async unmount() {
       disposed = true;
+      unsubscribePaymentRetry?.();
       await Promise.all(listeners.splice(0).map(h => h.remove()));
       if (nativeActive) await patrol.stop();
       await Promise.all(queue.splice(0).map(({s}) => patrol.release({path:s.path})));

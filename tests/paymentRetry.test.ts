@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getObservation, getScan, putList, saveScan } from '../src/lib/db';
-import { needsRetry, retryUncheckedLookups } from '../src/lib/paymentRetry';
+import { needsRetry, onPaymentRetrySaved, retryUncheckedLookups } from '../src/lib/paymentRetry';
 import type { Observation, ScanRecord } from '../src/lib/types';
 import { timed } from './fixtures';
 
@@ -49,5 +49,23 @@ describe('payment lookup retry (OQ30-12)', () => {
     expect((await getObservation('retry-obs'))?.payment).toEqual({ status: 'not_found' });
     // Answered once: not retried again.
     expect(await retryUncheckedLookups(deps(async () => []))).toBe(0);
+  });
+
+  it('notifies the active result of a stored conflict with a previously recorded manual check', async () => {
+    await putList(list);
+    await saveScan(scan('r1', { payment: { status: 'not_found', source: 'easypark', method: 'manual', checkedAt: now, checkedBy: '4471' } }), obs);
+    const seen: { record: ScanRecord; timing?: Observation }[] = [];
+    const unsubscribe = onPaymentRetrySaved((record, timing) => seen.push({ record, timing }));
+    try {
+      expect(await retryUncheckedLookups(deps(async () => [{
+        source: 'easypark', sourceRef: '7514', paidFrom: now - 900_000, paidTo: now + 600_000,
+      }]))).toBe(1);
+      expect((await getScan('r1'))?.paymentConflict).toBe(true);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.record).toMatchObject({ id: 'r1', paymentConflict: true });
+      expect(seen[0]?.timing?.payment).toBeUndefined();
+    } finally {
+      unsubscribe();
+    }
   });
 });

@@ -48,6 +48,7 @@ import { SAFE_CLEAR_LABEL } from '../../lib/hotlist';
 import { openHotAlert, raiseCode1 } from '../../lib/safety';
 import { host, officerNumber } from '../../lib/host';
 import { describeVehicle, EMPTY_VEHICLE, hasVehicle, plateReentry, vehicleComplete, vehicleOf } from '../../lib/vehicle';
+import { makeFromText, vehicleColour, vehicleRead } from '../../lib/vehicleRead';
 import { vehicleFields } from '../vehicleFields';
 import { applyInfringementResult, buildHandoff, canIssueInfringement, formatInfringementNumber } from '../../lib/infringement';
 import { isConfigured as backendConfigured, paymentSessions, queueEvidence } from '../../lib/backend';
@@ -179,6 +180,10 @@ export function scanView(params: Record<string, string>, app: App): View {
   let handoffOffer: OffenceOffer | null = null;
   let handoffVehicle: VehicleDetails = { ...EMPTY_VEHICLE };
   let plateSecond = '';
+  /** Hand-off fields pre-filled from the scan's own read (not a registered entry): the officer checks them. */
+  let handoffFromScan: ('make' | 'colour' | 'registrationState')[] = [];
+  /** Paint colour read once per capture (makeRecord can run more than once for one capture). */
+  const paintColour = new WeakMap<PendingCapture, string>();
   let evidence: Evidence | null = null;
   let clock: number | undefined;
   let unsubGeo: (() => void) | null = null;
@@ -272,7 +277,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   let confirmError: { title: string; body?: string; field?: 'plate' } | null = null;
   const listeners: PluginListenerHandle[] = [];
   /** Patrol captures awaiting review; `variants` are other readings of the same plate seen after it. */
-  const queue: {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]}[] = [];
+  const queue: {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; badge?:string}[] = [];
   let nativeActive = false;
   /** The capture under review came from a patrol: it can only be checked or dismissed, not retaken. */
   let fromPatrol = false;
@@ -285,12 +290,13 @@ export function scanView(params: Record<string, string>, app: App): View {
       if (!response.ok) throw new Error('Capture unavailable');
       const frame = await fileToCanvas(await response.blob());
       const crop = cropCanvas(frame,item.s);
-      pending = {frame,crop,meta:item.meta};
+      pending = {frame,crop,meta:item.meta,plateBox:{x:item.s.x,y:item.s.y,width:item.s.width,height:item.s.height}};
       captureList = item.list;
       cropUrl = crop.toDataURL('image/jpeg');
       plateInput = item.s.plate;
       const candidates = [...new Set([item.s.plate,...item.variants].filter(Boolean))];
-      ocr = {plate:plateInput,candidates,confidence:0,rawText:item.s.raw || plateInput,durationMs:0,engine:'patrol'};
+      const make = makeFromText(item.badge ?? '');
+      ocr = {plate:plateInput,candidates,confidence:0,rawText:item.s.raw || plateInput,durationMs:0,engine:'patrol',...(make ? {make} : {}),...(item.s.state ? {registrationState:item.s.state} : {})};
       fromPatrol = true;
       phase = 'confirm';
       queue.shift();
@@ -318,8 +324,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       listeners.push(await patrol.addListener('sighting', s => {
         // Best fix produced at or before the frame; a later fix must not displace older valid ones.
         const location = geo.latestAtCapture(s.at);
-        void logDiag('sighting', { mode, manual: !!s.manual, captureMode: s.captureMode, plate: s.plate, raw: s.raw ?? s.plate, zoom: s.zoom, fix: fixInfo(location, s.at) });
-        queue.push({s,list:selected,variants:[],meta:{capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
+        void logDiag('sighting', { mode, manual: !!s.manual, captureMode: s.captureMode, plate: s.plate, raw: s.raw ?? s.plate, badge: s.badge ?? '', state: s.state ?? '', zoom: s.zoom, fix: fixInfo(location, s.at) });
+        queue.push({s,list:selected,variants:[],...(s.badge ? {badge:s.badge} : {}),meta:{capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
           locationAgeMs:location ? s.at-location.timestamp:null,userAgent:navigator.userAgent,
           ...captureContext(selected, s.at)}});
         if (keys.has(s.plate) && settings().sound) void patrol.alert();
@@ -329,6 +335,12 @@ export function scanView(params: Record<string, string>, app: App): View {
         // Attach to the latest capture of that plate; offered as a candidate chip at review.
         const item = [...queue].reverse().find(q => q.s.plate === v.plate);
         if (item && !item.variants.includes(v.variant)) item.variants.push(v.variant);
+      }));
+      listeners.push(await patrol.addListener('badge', b => {
+        void logDiag('badge', { mode, plate: b.plate, badge: b.badge });
+        // Badge read just after the capture: the make of the latest capture of that plate.
+        const item = [...queue].reverse().find(q => q.s.plate === b.plate);
+        if (item && !item.badge) item.badge = b.badge;
       }));
       listeners.push(await patrol.addListener('zoom', ({ratio}) => void app.updateSettings({cameraZoom: ratio})));
       listeners.push(await patrol.addListener('stats', stats => void logDiag('patrol_stats', {...stats})));
@@ -370,6 +382,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     topUp = { open: false, paidTo: '', endsTomorrow: false, error: '' };
     handoffOffer = null;
     handoffVehicle = { ...EMPTY_VEHICLE };
+    handoffFromScan = [];
     plateSecond = '';
     editing = false;
     confirmError = null;
@@ -405,6 +418,12 @@ export function scanView(params: Record<string, string>, app: App): View {
       } else {
         ocr = await recognisePlate(crop, mode);
       }
+      // Tesseract reads only the tight plate crop, so any badge in it is on this vehicle. ML Kit
+      // reads a wider area and has already tied its badge to the plate (makeNearPlate).
+      if (!ocr.make && ocr.engine === 'tesseract') {
+        const make = makeFromText(ocr.rawText, ocr.plate);
+        if (make) ocr.make = make;
+      }
       plateInput = ocr.plate;
     } catch (e) {
       console.error(e);
@@ -439,7 +458,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       const meta = await metaPromise;
       captureList = selected ?? undefined;
       Object.assign(meta, captureContext(selected, meta.capturedAt));
-      pending = { frame, crop, meta };
+      pending = { frame, crop, meta, plateBox: guideRect };
       if (!manual) await runOcr(crop, 'line', wide);
       void logDiag('capture', {
         surface: 'default',
@@ -480,6 +499,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       frameUrl = urls.get(file);
       cropUrl = '';
       await runOcr(frame, 'sparse');
+      // The whole photo was read, so the plate line's box is in frame pixels: the paint colour read.
+      if (ocr?.box && pending?.frame === frame) pending.plateBox = ocr.box;
       void logDiag('capture', {
         surface: 'photo',
         engine: ocr?.engine ?? null,
@@ -529,8 +550,12 @@ export function scanView(params: Record<string, string>, app: App): View {
     const ev = await ensureEvidence(plate);
     const p = pending!;
     const corrected = !!ocr && normalisePlate(ocr.plate) !== plate;
+    // Make and paint colour, read apart from the plate, to pre-fill the infringement hand-off.
+    let colour = paintColour.get(p);
+    if (colour === undefined) paintColour.set(p, (colour = p.frame && p.plateBox ? vehicleColour(p.frame, p.plateBox) : ''));
+    const read = vehicleRead(ocr?.make ?? '', colour, ocr?.registrationState ?? '');
     // OCR accuracy in the field: what was read against what the officer confirmed.
-    void logDiag('record', { engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome });
+    void logDiag('record', { engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '' });
     return {
       id: extra.id ?? (captureId ??= uid()),
       listId: targetListId,
@@ -551,6 +576,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       sha256: ev.sha256,
       createdAt: Date.now(),
       ...(lookalikes.length ? { lookalikes: [...lookalikes] } : {}),
+      ...(read ? { vehicleRead: read } : {}),
       ...extra,
     };
   };
@@ -1832,7 +1858,15 @@ export function scanView(params: Record<string, string>, app: App): View {
     const key = plateKey(plate);
     const hot = result?.hotHits.find((h) => h.strength === 'exact' && h.entry.key === key)?.entry;
     const permit = hot ? undefined : (await getAllowLists()).flatMap((a) => a.entries).find((e) => e.key === key);
-    handoffVehicle = vehicleOf(hot ?? permit ?? {});
+    // Registered details win; the make and colour read from this sighting's scans fill the gaps.
+    const registered = vehicleOf(hot ?? permit ?? {});
+    const obs = result ? offerTiming(result) : undefined;
+    const firstScan = obs && result?.saved && obs.firstScanId !== result.saved.id ? await getScan(obs.firstScanId) : undefined;
+    const read = { ...firstScan?.vehicleRead, ...result?.saved?.vehicleRead };
+    // vehicleOf defaults the state to VIC: only an entry's own state counts as registered.
+    const entryState = ((hot ?? permit) as Partial<VehicleDetails> | undefined)?.registrationState ?? '';
+    handoffFromScan = (['make', 'colour', 'registrationState'] as const).filter((k) => !(k === 'registrationState' ? entryState : registered[k]) && read[k]);
+    handoffVehicle = { ...registered, make: registered.make || read.make || '', colour: registered.colour || read.colour || '', registrationState: entryState || read.registrationState || registered.registrationState };
     plateSecond = '';
     handoffOffer = offer;
     app.update();
@@ -1899,7 +1933,10 @@ export function scanView(params: Record<string, string>, app: App): View {
       body: html`<p>Offence from <span class="font-plate">${formatClock(offer.timeFrom)}</span></p>
         <h3 class="mt-3 font-semibold text-neutral-900">Vehicle details</h3>
         <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-3 text-sm"><dt class="text-neutral-600">Licence plate</dt><dd>${plateBadge(first, 'sm')}</dd></dl>
-        <div class="mt-2">${vehicleFields({ id: 'handoff', value: handoffVehicle, required: true, onChange: (patch) => { handoffVehicle = { ...handoffVehicle, ...patch }; app.update(); } })}</div>
+        ${handoffFromScan.length
+          ? html`<p class="mt-1 text-xs text-neutral-700" data-testid="handoff-read-from-scan">${handoffFromScan.map((k) => ({ make: 'Make', colour: 'Colour', registrationState: 'State' })[k]).join(', ').replace(/, ([^,]*)$/, ' and $1')} read from the scan: check on the vehicle.</p>`
+          : nothing}
+        <div class="mt-2">${vehicleFields({ id: 'handoff', value: handoffVehicle, required: true, onChange: (patch) => { handoffVehicle = { ...handoffVehicle, ...patch }; handoffFromScan = handoffFromScan.filter((k) => !(k in patch)); app.update(); } })}</div>
         <label class="mt-3 block"><span class="field-label">Licence plate — enter again${complete ? '' : ' (after the vehicle details)'}</span>
           <input class="field font-plate text-xl tracking-widest uppercase ${check === 'mismatch' ? 'field-invalid' : ''}" data-testid="handoff-plate-again" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false"
             ?disabled=${!complete} .value=${plateSecond} @input=${(e: Event) => { plateSecond = (e.target as HTMLInputElement).value.toUpperCase().replace(/[^A-Z0-9]/g, ''); app.update(); }} /></label>

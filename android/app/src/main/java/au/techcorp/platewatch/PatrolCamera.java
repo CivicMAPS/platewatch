@@ -77,6 +77,9 @@ public class PatrolCamera extends Plugin {
     /** Captured plates and when a reading of them (or of a variant) was last seen. */
     private final Map<String,Long> recent = new HashMap<>();
     private final Set<String> variantsReported = new HashSet<>();
+    /** Badge or model text (NISSAN, HILUX, FORD): the vehicle's make, tied to one vehicle. */
+    private final BadgeTracker badges = new BadgeTracker();
+    private static final long BADGE_WINDOW_WALKING_MS = 4_000, BADGE_WINDOW_VEHICLE_MS = 1_500;
     /** Plate guide as fractions of the screen: left, top, right, bottom. Set by fitGuide. */
     private final float[] guideNorm = {0.09f,0.4f,0.91f,0.6f};
     private OnBackPressedCallback backCallback;
@@ -202,6 +205,7 @@ public class PatrolCamera extends Plugin {
         if(tone!=null){tone.release();tone=null;}
         ((ViewGroup)panel.getParent()).removeView(panel);
         panel=null;lastSeen.clear();emitted.clear();recent.clear();variantsReported.clear();shutterRequested=false;
+        badges.reset();
         notifyListeners("finished",new JSObject());
     }
     @Override protected void handleOnDestroy(){finish();}
@@ -320,7 +324,7 @@ public class PatrolCamera extends Plugin {
         row.addView(shutter,sp);
 
         modeButton = button("","Capture mode. Tap to switch between Multi and Single.");
-        modeButton.setOnClickListener(v -> { multi = !multi; emitted.clear(); lastSeen.clear(); recent.clear(); variantsReported.clear(); showStatus(); });
+        modeButton.setOnClickListener(v -> { multi = !multi; emitted.clear(); lastSeen.clear(); recent.clear(); variantsReported.clear(); badges.reset(); showStatus(); });
         row.addView(modeButton,new LinearLayout.LayoutParams(0,-2,1f));
         controls.addView(row,new LinearLayout.LayoutParams(-1,-2));
         panel.addView(controls,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
@@ -407,8 +411,32 @@ public class PatrolCamera extends Plugin {
 
     /* ───────────── Recognition ───────────── */
 
+    /** Plate characters of a line, without a state code printed beside them (VIC 1AB 2CD). */
     private static String plateText(Text.Line line) {
-        return line.getText().toUpperCase(Locale.ROOT).replaceAll("[ -]","");
+        return PlateRules.plateCharacters(line.getText());
+    }
+
+    /** The line as read, for the record (the officer can audit what clean-up removed). */
+    private static String rawText(Text.Line line) {
+        return line.getText().toUpperCase(Locale.ROOT).trim();
+    }
+
+    /**
+     * State of registration printed on the plate: see stateNearPlate in src/lib/vehicleRead.ts
+     * (lines beside, above or below the plate within its width; the plate line itself counts).
+     */
+    private static String stateNear(Text result,Rect plate) {
+        if (result==null || plate==null) return "";
+        int w = plate.width(), h = plate.height();
+        for (Text.TextBlock block:result.getTextBlocks()) for (Text.Line line:block.getLines()) {
+            Rect b = line.getBoundingBox();
+            if (b==null) continue;
+            float cx = b.exactCenterX(), cy = b.exactCenterY();
+            if (cx<plate.left-w*0.5f || cx>plate.left+w*1.5f || cy<plate.top-h*1.5f || cy>plate.top+h*2.5f) continue;
+            String s = PlateRules.state(line.getText());
+            if (!s.isEmpty()) return s;
+        }
+        return "";
     }
 
     private static boolean plateShaped(Text.Line line) {
@@ -440,6 +468,39 @@ public class PatrolCamera extends Plugin {
         emitted.retainAll(lastSeen.keySet());
     }
 
+    /** Plate readings on screen in this frame (canonical, plate-like), to tell which vehicle a badge is on. */
+    private static Set<String> platesOnScreen(Text result,Rect visible) {
+        Set<String> plates = new HashSet<>();
+        for (Text.TextBlock block:result.getTextBlocks()) for (Text.Line line:block.getLines()) {
+            Rect box = line.getBoundingBox();
+            if (box==null || !visible.contains(box.centerX(),box.centerY()) || !plateShaped(line)) continue;
+            String plate = PlateRules.canonical(plateText(line));
+            if (PlateRules.autoCapture(plate)) plates.add(plate);
+        }
+        return plates;
+    }
+
+    /** Note badge text on screen; report it for the capture of the same vehicle made just before. */
+    private void noteBadges(Text result,Rect visible,long now,boolean vehicle) {
+        for (Text.TextBlock block:result.getTextBlocks()) for (Text.Line line:block.getLines()) {
+            Rect box = line.getBoundingBox();
+            if (box==null || !visible.contains(box.centerX(),box.centerY()) || !PlateRules.makeBadge(line.getText())) continue;
+            // Keep the word gaps: short makes are read as whole words (FORD XLT, not FORDXLT).
+            String text = line.getText().toUpperCase(Locale.ROOT).trim();
+            String plate = badges.seen(text,platesOnScreen(result,visible),now,badgeWindow(vehicle));
+            if (plate!=null) {
+                JSObject event = new JSObject();
+                event.put("plate",plate); event.put("badge",text);
+                notifyListeners("badge",event);
+            }
+            return;
+        }
+    }
+
+    private static long badgeWindow(boolean vehicle) { return vehicle ? BADGE_WINDOW_VEHICLE_MS : BADGE_WINDOW_WALKING_MS; }
+
+    private String badgeFor(String plate,long now,boolean vehicle) { return badges.forCapture(plate,now,badgeWindow(vehicle)); }
+
     @androidx.camera.core.ExperimentalGetImage
     private void analyze(ImageProxy frame,String current,boolean vehicle) {
         if (!current.equals(session) || frame.getImage()==null) {frame.close();return;}
@@ -467,17 +528,17 @@ public class PatrolCamera extends Plugin {
         reader.process(image).addOnSuccessListener(result -> {
             ocrMsTotal += SystemClock.elapsedRealtime()-t0;
             if (!current.equals(session)) return;
-            if (manual) { captureManual(frame,rotation,at,result,visible); return; }
-            Set<String> seen = new HashSet<>();
             long now = SystemClock.elapsedRealtime();
+            noteBadges(result,visible,now,vehicle);
+            if (manual) { captureManual(frame,rotation,at,result,visible,vehicle,now); return; }
+            Set<String> seen = new HashSet<>();
             prune(now);
             for (Text.TextBlock block:result.getTextBlocks()) for (Text.Line line:block.getLines()) {
                 linesSeen++;
                 if (!plateShaped(line)) continue;
                 Rect box = line.getBoundingBox();
                 if (!zone.contains(box.centerX(),box.centerY())) {outsideGuide++;continue;}
-                String raw = plateText(line);
-                String plate = PlateRules.canonical(raw);
+                String plate = PlateRules.canonical(plateText(line));
                 if (!PlateRules.autoCapture(plate)) {notPlate++;continue;}
                 plateLines++;
                 if (!seen.add(plate)) continue;
@@ -488,10 +549,10 @@ public class PatrolCamera extends Plugin {
                 if (emitted.contains(plate)) continue;
                 emitted.add(plate);
                 recent.put(plate,now);
-                if (!emitSighting(frame,rotation,at,plate,raw,box,visible,false)) {finish();break;}
+                if (!emitSighting(frame,rotation,at,plate,rawText(line),box,visible,false,badgeFor(plate,now,vehicle),stateNear(result,box),now)) {finish();break;}
             }
         }).addOnFailureListener(e -> {
-            if (manual && current.equals(session)) captureManual(frame,rotation,at,null,visible);
+            if (manual && current.equals(session)) captureManual(frame,rotation,at,null,visible,vehicle,SystemClock.elapsedRealtime());
         }).addOnCompleteListener(task -> frame.close());
     }
 
@@ -500,12 +561,12 @@ public class PatrolCamera extends Plugin {
      * was read on screen. Any text counts here (the officer chose the moment), including all-letter
      * personalised plates that Multi does not capture on its own.
      */
-    private void captureManual(ImageProxy frame,int rotation,long at,Text result,Rect visible) {
+    private void captureManual(ImageProxy frame,int rotation,long at,Text result,Rect visible,boolean vehicle,long now) {
         Rect guideBox = guideRect(visible,0f,0f);
         Text.Line best = null;
         double bestScore = Double.MAX_VALUE;
         if (result!=null) for (Text.TextBlock block:result.getTextBlocks()) for (Text.Line line:block.getLines()) {
-            if (!plateShaped(line)) continue;
+            if (!plateShaped(line) || PlateRules.badgeWord(plateText(line)) || !PlateRules.state(plateText(line)).isEmpty()) continue;
             Rect b = line.getBoundingBox();
             if (!visible.contains(b.centerX(),b.centerY())) continue;
             double dx = b.exactCenterX()-guideBox.exactCenterX(), dy = b.exactCenterY()-guideBox.exactCenterY();
@@ -513,16 +574,16 @@ public class PatrolCamera extends Plugin {
             double score = Math.hypot(dx,dy)-b.height()-(PlateRules.autoCapture(PlateRules.canonical(plateText(line))) ? guideBox.height() : 0);
             if (score<bestScore) {bestScore=score;best=line;}
         }
-        String raw = best!=null ? plateText(best) : "";
+        String plate = best!=null ? PlateRules.canonical(plateText(best)) : "";
         Rect box = best!=null ? best.getBoundingBox() : guideBox;
-        if (!emitSighting(frame,rotation,at,PlateRules.canonical(raw),raw,box,visible,true)) finish();
+        if (!emitSighting(frame,rotation,at,plate,best!=null ? rawText(best) : "",box,visible,true,badgeFor(plate,now,vehicle),best!=null ? stateNear(result,box) : "",now)) finish();
     }
 
     /**
      * Save the frame as the officer saw it (cropped to the visible area) and report the plate box
      * relative to that saved image.
      */
-    private boolean emitSighting(ImageProxy frame,int rotation,long at,String plate,String rawText,Rect plateBox,Rect visible,boolean manual) {
+    private boolean emitSighting(ImageProxy frame,int rotation,long at,String plate,String rawText,Rect plateBox,Rect visible,boolean manual,String badge,String state,long now) {
         try {
             Bitmap raw = frame.toBitmap();
             Matrix m = new Matrix(); m.postRotate(rotation);
@@ -543,7 +604,10 @@ public class PatrolCamera extends Plugin {
             event.put("x",box.left);event.put("y",box.top);event.put("width",box.width());event.put("height",box.height());
             event.put("manual",manual); event.put("zoom",(double)currentZoom);
             event.put("captureMode",multi ? "multi" : "single");
+            if (!badge.isEmpty()) event.put("badge",badge);
+            if (!state.isEmpty()) event.put("state",state);
             notifyListeners("sighting",event);
+            badges.captured(plate,!badge.isEmpty(),now);
             confirmCapture();
             return true;
         } catch(Exception error) { return false; }

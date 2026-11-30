@@ -38,3 +38,24 @@ CITYOFP	CITYOFP	no
 AUTHORIS	AUTHORIS	no
 KID	KID	no
 1170	1170	no
+# Field log 30/11/2026: car badges were bent into plates (NI55AN, 7OY0TA) and auto-captured
+NISSAN	NISSAN	no
+TOYOTA	TOYOTA	no
+ENISSAN	ENISSAN	no
+HOLDEN	HOLDEN	no
+# Field log 30/11/2026: plates cut off at the guide edge, read as 5 characters
+0B905	0B905	no
+HM6A0	HM6A0	no
+2300C	2300C	no
+2130C	2130C	no
+1SZ2S	1SZ2S	no
+# Field log 30/11/2026: real readings from the same patrol are still captured
+EXOB905	XOB905	yes
+HM6A01	HM6A01	yes
+TDD2DS	7DD2DS	yes
+UCFS84	UCF584	yes
+EDMR422	DMR422	yes
+IIV8PD	1IV8PD	yes
+# Review 30/11/2026: a badge misread with look-alike digits is still a badge
+T0Y0TA	T0Y0TA	no
+N1SSAN	N1SSAN	no

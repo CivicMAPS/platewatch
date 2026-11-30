@@ -1,0 +1,174 @@
+/**
+ * Vehicle details read from a capture, to pre-fill the infringement hand-off (owner direction
+ * 30/11/2026): the make from badge or model text on the car body, and the colour from the paint
+ * beside the plate, and the state of registration from the state printed on the plate (NSW, VIC,
+ * QLD, SA, WA, TAS, ACT, NT; plateState in plate.ts). The plate itself only ever comes from plate text; a badge is never a plate
+ * (BADGE_WORDS in plate.ts). The officer confirms both reads, chooses the vehicle type and enters
+ * the plate a second time.
+ */
+import { BADGE_WORDS, looseKey, normalisePlate, plateState } from './plate';
+import { COLOURS } from './vehicle';
+
+/** Badge and model words → make (VEHICLE_MAKES spelling); null for words that name no make. */
+export const MAKE_OF_BADGE: Record<string, string | null> = {
+  NISSAN: 'Nissan', TOYOTA: 'Toyota', HOLDEN: 'Holden', MAZDA: 'Mazda', HONDA: 'Honda', SUBARU: 'Subaru',
+  SUZUKI: 'Suzuki', HYUNDAI: 'Hyundai', ISUZU: 'Isuzu', MITSUBISHI: 'Mitsubishi', LEXUS: 'Lexus',
+  VOLVO: 'Volvo', SKODA: 'Skoda', TESLA: 'Tesla', HAVAL: 'GWM', PEUGEOT: 'Peugeot', RENAULT: 'Renault',
+  CITROEN: 'Citroen', PORSCHE: 'Porsche', JAGUAR: 'Jaguar', CHERY: 'Chery', DODGE: 'Dodge',
+  INFINITI: 'Infiniti', GENESIS: 'Genesis', CUPRA: 'Cupra', POLESTAR: 'Polestar', VOLKSWAGEN: 'Volkswagen',
+  MERCEDES: 'Mercedes-Benz', CHEVROLET: 'Chevrolet',
+  COROLLA: 'Toyota', CAMRY: 'Toyota', HILUX: 'Toyota', PRADO: 'Toyota', YARIS: 'Toyota', KLUGER: 'Toyota',
+  LANDCRUISER: 'Toyota', RANGER: 'Ford', EVEREST: 'Ford', NAVARA: 'Nissan', XTRAIL: 'Nissan',
+  PATROL: 'Nissan', QASHQAI: 'Nissan', OUTLANDER: 'Mitsubishi', TRITON: 'Mitsubishi', PAJERO: 'Mitsubishi',
+  FORESTER: 'Subaru', OUTBACK: 'Subaru', IMPREZA: 'Subaru', COMMODORE: 'Holden', COLORADO: 'Holden',
+  TUCSON: 'Hyundai', SPORTAGE: 'Kia', CERATO: 'Kia', SORENTO: 'Kia', TIGUAN: 'Volkswagen',
+  AMAROK: 'Volkswagen', CIVIC: 'Honda', ACCORD: 'Honda',
+  HYBRID: null, TURBO: null, DIESEL: null, SPORT: null, MOTORS: null, AUTOS: null,
+};
+
+/** Short makes, matched only as a whole word (too short to find inside other text). */
+/** Mirrored in PlateRules.java SHORT_MAKES (the native reader forwards these lines as badges). */
+export const SHORT_MAKES: Record<string, string> = { FORD: 'Ford', KIA: 'Kia', AUDI: 'Audi', JEEP: 'Jeep', MAZDA: 'Mazda', BMW: 'BMW', BYD: 'BYD', LDV: 'LDV', GWM: 'GWM' };
+
+/**
+ * The make named by badge or model text in a reading ("TOYOTA | 1AB2CD", "HILUX"), or '' when none.
+ * Long words also match with OCR look-alikes (T0Y0TA) and inside a longer line; the first make
+ * found wins, so a model word and its make agree. `plate` (the plate read) is skipped.
+ */
+export function makeFromText(text: string, plate = ''): string {
+  const own = normalisePlate(plate);
+  // The plate reading itself is never a badge (a personalised plate may spell a model: TESLA3).
+  const tokens = text.toUpperCase().split(/[^A-Z0-9]+/).filter((t) => t && !(own && t === own));
+  for (const token of tokens) {
+    if (SHORT_MAKES[token]) return SHORT_MAKES[token]!;
+    const loose = looseKey(token);
+    for (const word of BADGE_WORDS) {
+      const make = MAKE_OF_BADGE[word];
+      if (make && (token.includes(word) || loose.includes(looseKey(word)))) return make;
+    }
+  }
+  // Badge letters read with gaps (N I S S A N): try the other text joined up.
+  const joined = tokens.join('');
+  for (const word of BADGE_WORDS) if (MAKE_OF_BADGE[word] && joined.includes(word)) return MAKE_OF_BADGE[word]!;
+  return '';
+}
+
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Where to sample the paint for a plate box: the bumper either side of the plate, one plate width
+ * out and a little higher and lower than the plate. The plate (white or yellow), its shadow and
+ * the grille or rear window above are left out.
+ */
+export function paintRegions(plate: Box, image: { width: number; height: number }): Box[] {
+  const w = Math.max(1, plate.width), h = Math.max(1, plate.height);
+  const top = Math.max(0, Math.round(plate.y - h * 0.5));
+  const bottom = Math.min(image.height, Math.round(plate.y + h * 1.5));
+  const clamp = (x0: number, x1: number): Box | null => {
+    const a = Math.max(0, Math.round(x0)), b = Math.min(image.width, Math.round(x1));
+    return b - a >= 4 && bottom - top >= 4 ? { x: a, y: top, width: b - a, height: bottom - top } : null;
+  };
+  return [clamp(plate.x - w * 1.1, plate.x - w * 0.1), clamp(plate.x + w * 1.1, plate.x + w * 2.1)].filter((b): b is Box => !!b);
+}
+
+type Colour = (typeof COLOURS)[number];
+
+/** One pixel's colour name, or null for a pixel too dark or blown out to say. */
+export function pixelColour(r: number, g: number, b: number): Colour | null {
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const v = max / 255, s = max ? (max - min) / max : 0;
+  if (v < 0.18) return 'Black';
+  if (s < 0.18 || max - min < 28) return v > 0.82 ? 'White' : v > 0.55 ? 'Silver' : v > 0.3 ? 'Grey' : 'Black';
+  let hue = 0;
+  if (max === r) hue = ((g - b) / (max - min)) * 60;
+  else if (max === g) hue = (2 + (b - r) / (max - min)) * 60;
+  else hue = (4 + (r - g) / (max - min)) * 60;
+  if (hue < 0) hue += 360;
+  if (hue < 15 || hue >= 340) return v < 0.45 ? 'Maroon' : 'Red';
+  if (hue < 40) return v < 0.55 || s < 0.45 ? 'Brown' : 'Orange';
+  if (hue < 65) return s < 0.5 ? (v < 0.6 ? 'Brown' : 'Beige') : v < 0.7 ? 'Gold' : 'Yellow';
+  if (hue < 170) return 'Green';
+  if (hue < 260) return 'Blue';
+  return 'Purple';
+}
+
+/**
+ * Paint colour from RGBA pixels: the colour most pixels agree on, when at least `minShare` of the
+ * pixels agree and no other colour has as many (otherwise '' and the officer chooses). Every 2nd pixel is sampled.
+ */
+export function colourFromPixels(rgba: ArrayLike<number>, minShare = 0.45): { colour: string; share: number } {
+  const votes = new Map<string, number>();
+  let n = 0;
+  for (let i = 0; i + 3 < rgba.length; i += 8) {
+    const c = pixelColour(rgba[i]!, rgba[i + 1]!, rgba[i + 2]!);
+    if (!c) continue;
+    votes.set(c, (votes.get(c) ?? 0) + 1);
+    n++;
+  }
+  const [[colour, count] = ['', 0], [, second] = ['', 0]] = [...votes.entries()].sort((a, b) => b[1] - a[1]);
+  const share = n ? count / n : 0;
+  // A tie is no majority, whichever colour was counted first.
+  return share >= minShare && count > second ? { colour, share } : { colour: '', share };
+}
+
+/** Paint colour beside a plate in a captured frame ('' when it cannot be told). */
+export function vehicleColour(frame: HTMLCanvasElement, plate: Box): string {
+  const ctx = frame.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return '';
+  const pixels: number[] = [];
+  for (const r of paintRegions(plate, frame)) {
+    const data = ctx.getImageData(r.x, r.y, r.width, r.height).data;
+    for (let i = 0; i < data.length; i++) pixels.push(data[i]!);
+  }
+  return colourFromPixels(pixels).colour;
+}
+
+/**
+ * State of registration from the text printed on the plate: a line other than the plate line
+ * itself, beside, above or below it within the plate's width (signs and other cars' text are
+ * ignored). The plate line counts too when it carries a state code beside the characters
+ * (VIC 1AB2CD). '' when none.
+ */
+export function stateNearPlate(lines: readonly (Box & { text: string })[], plate: Box): string {
+  const w = plate.width, h = plate.height;
+  const near = (l: Box) => {
+    const cx = l.x + l.width / 2, cy = l.y + l.height / 2;
+    return cx >= plate.x - w * 0.5 && cx <= plate.x + w * 1.5 && cy >= plate.y - h * 1.5 && cy <= plate.y + h * 2.5;
+  };
+  for (const l of lines) {
+    if (!near(l)) continue;
+    const s = plateState(l.text);
+    if (s) return s;
+  }
+  return '';
+}
+
+/**
+ * The make from badge lines on the same vehicle as the plate: within two plate widths either side
+ * and from four plate heights above to three below (badges sit on the boot lid, tailgate or grille
+ * around the plate). Badges naming different makes there, or none: '' (the officer chooses).
+ */
+export function makeNearPlate(lines: readonly (Box & { text: string })[], plate: Box, plateText = ''): string {
+  const w = plate.width, h = plate.height;
+  const makes = new Set<string>();
+  for (const l of lines) {
+    const cx = l.x + l.width / 2, cy = l.y + l.height / 2;
+    if (cx < plate.x - w * 2 || cx > plate.x + w * 3 || cy < plate.y - h * 4 || cy > plate.y + h * 4) continue;
+    const make = makeFromText(l.text, plateText);
+    if (make) makes.add(make);
+  }
+  return makes.size === 1 ? [...makes][0]! : '';
+}
+
+export type VehicleRead = { make?: string; colour?: string; registrationState?: string };
+
+/** Make, colour and state read from a capture, as stored on the scan record (empty fields left out). */
+export function vehicleRead(make: string, colour: string, registrationState = ''): VehicleRead | undefined {
+  const out = { ...(make ? { make } : {}), ...(colour ? { colour } : {}), ...(registrationState ? { registrationState } : {}) };
+  return Object.keys(out).length ? out : undefined;
+}

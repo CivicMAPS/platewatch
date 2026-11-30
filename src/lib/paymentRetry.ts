@@ -6,8 +6,8 @@
  * update at a time (`serialPayment`). A result counts as delivered only when the provider answers;
  * a failed retry leaves the scan unchecked for the next attempt. "No provider set up" is not retried.
  */
-import { getList, getObservation, getScan, getScansForObservation, getScansSince, saveScan } from './db';
-import { classifySessions, timingPaymentFromScans, withLookup, type LookupPlace, type PaymentSession } from './paymentLookup';
+import { getObservation, getScan, getScansForObservation, getScansSince, saveScan } from './db';
+import { capturePlace, classifySessions, timingPaymentFromScans, withLookup, type PaymentSession } from './paymentLookup';
 import { serialPayment } from './paymentQueue';
 import type { ScanRecord } from './types';
 
@@ -39,11 +39,7 @@ export async function retryUncheckedLookups(deps: RetryDeps): Promise<number> {
     const now = deps.now?.() ?? Date.now();
     const waiting = (await getScansSince(now - 24 * 3600_000)).filter(needsRetry);
     for (const s of waiting) {
-      const list = await getList(s.listId);
-      const place: LookupPlace = {
-        payment: s.meta.payment,
-        ...(list?.type === 'timed' ? { ...(list.roadSegmentId ? { segmentId: list.roadSegmentId } : {}), side: list.segment.side } : {}),
-      };
+      const place = capturePlace(s.meta);
       let found: PaymentSession[];
       try {
         found = await deps.sessions(s.plate, s.meta.capturedAt);

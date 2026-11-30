@@ -224,13 +224,16 @@ export function timingPaymentFromScans(
   return out;
 }
 
+/** Where a capture was made, as recorded with it, for matching the provider's payments. */
+export const capturePlace = (meta: CaptureMeta): LookupPlace => ({ payment: meta.payment, segmentId: meta.timingLocation?.segmentId, side: meta.timingLocation?.side ?? meta.segment?.side });
+
 /** Recheck payment at the location and time recorded by the original capture. */
 export async function lookupCapturedPayment(
   meta: CaptureMeta, plate: string, history: (plate: string, at: number) => Promise<PaymentSession[]>,
   officer = 'Automatic lookup',
 ): Promise<{ lookup: PaymentLookup; check?: PaymentCheck } | undefined> {
   if (!paymentRefs(meta.payment).length) return undefined;
-  const place = { payment: meta.payment, segmentId: meta.timingLocation?.segmentId, side: meta.timingLocation?.side ?? meta.segment?.side };
+  const place = capturePlace(meta);
   let lookup: PaymentLookup;
   try {
     lookup = classifySessions(await history(plate, meta.capturedAt), meta.capturedAt, place, Date.now());

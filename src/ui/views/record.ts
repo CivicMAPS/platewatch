@@ -6,7 +6,8 @@ import { html, nothing, type TemplateResult } from 'lit-html';
 import { evidenceFileName } from '../../lib/capture';
 import { deleteScan, getList, getObservation, getScan, getScansForObservation, putObservation, saveScan } from '../../lib/db';
 import { allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
-import { approve, lookupCapturedPayment, timingPaymentFromScans } from '../../lib/paymentLookup';
+import { approve, capturePlace, lookupCapturedPayment, paymentRefs, timingPaymentFromScans, withManual } from '../../lib/paymentLookup';
+import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
 import { serialPayment } from '../../lib/paymentQueue';
 import { officerNumber } from '../../lib/host';
 import { readExifSummary } from '../../lib/exif';
@@ -334,6 +335,42 @@ export function recordView(params: Record<string, string>, app: App): View {
     app.navigate(`/list/${scan.listId}`, true);
   };
 
+  /** WS3 2.6 (30h.1): manual payment check from the record, for any scan of an open timing. */
+  let manualForm: PayForm | null = null;
+  let manualBusy = false;
+  const canRecordManual = (s: ScanRecord): boolean =>
+    !!observation && observation.status === 'active' && !observation.paymentOnly && !(s.infringement && s.infringement.status !== 'cancelled') && paymentRefs(s.meta.payment).length > 0;
+
+  const saveManual = async () => {
+    if (!scan || !manualForm || manualBusy) return;
+    const cur = scan;
+    const built = buildManualCheck(manualForm, cur.meta.capturedAt, officerNumber(app.settings.officerNumber));
+    if ('error' in built) { manualForm = { ...manualForm, error: built.error }; app.update(); return; }
+    manualBusy = true;
+    app.update();
+    try {
+      const out = await serialPayment(async () => {
+        const stored = (await getScan(cur.id)) ?? cur;
+        if (stored.key !== cur.key) throw new Error('the plate on this record was changed.');
+        const next: ScanRecord = { ...stored, ...withManual(stored, built, capturePlace(stored.meta)) };
+        const o = stored.observationId ? await getObservation(stored.observationId) : undefined;
+        const others = o ? (await getScansForObservation(o.id)).filter((x) => x.id !== next.id) : [];
+        const obs = o ? { ...o, payment: timingPaymentFromScans([...others, next], o.firstScanId) } : undefined;
+        await saveScan(next, obs);
+        return { next, obs };
+      });
+      scan = out.next;
+      if (out.obs) observation = out.obs;
+      timeline = timeline.map((t) => (t.id === out.next.id ? out.next : t));
+      manualForm = null;
+      app.toast(out.next.paymentConflict ? 'Saved · results disagree, choose one below.' : 'Manual check saved.', 'success');
+    } catch (e) {
+      app.toast(`Save failed: ${(e as Error).message}`, 'error');
+    }
+    manualBusy = false;
+    app.update();
+  };
+
   /** 30j.4 from the record: approve one of two disagreeing payment results. */
   const approvePayment = async (method: 'lookup' | 'manual') => {
     if (!scan) return;
@@ -425,6 +462,11 @@ export function recordView(params: Record<string, string>, app: App): View {
                   ${[s.payment, s.paymentAlt].map((p) => html`<button type="button" class="btn-secondary" data-testid="record-pay-approve" data-method=${p.method ?? 'manual'} @click=${() => void approvePayment(p.method ?? 'manual')}>Use ${p.method === 'lookup' ? 'lookup' : 'manual check'}: ${p.status === 'paid' ? `paid to ${p.paidTo !== undefined ? hm(p.paidTo) : '—'}` : 'no payment'}</button>`)}
                 </div>
               </section>`
+            : nothing}
+          ${canRecordManual(s)
+            ? manualForm
+              ? html`<div class="mt-3">${paymentCheckForm({ form: manualForm, payment: s.meta.payment, code: observation?.restrictionCode, busy: manualBusy, onChange: (f) => { manualForm = f; app.update(); }, onSave: () => void saveManual(), onCancel: () => { manualForm = null; app.update(); } })}</div>`
+              : html`<button type="button" class="btn-secondary mt-3 w-full" data-testid="record-manual-open" @click=${() => { manualForm = emptyPayForm(); app.update(); }}>${icon('edit')} Record manual check</button>`
             : nothing}
           ${lookalikeCard(s, observation?.firstScanId === s.id ? timeline.filter((t) => observation?.linkedScanIds?.includes(t.id)) : [])}
           ${s.infringement ? infringementRecord(s, lifecycleActions(s)) : nothing}

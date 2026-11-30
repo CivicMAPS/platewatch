@@ -463,6 +463,16 @@ async function main() {
   log('first sighting → recorded; payment API offline shown (Next scan enabled); manual check (paid session, PayStay zone, paid to) saved');
   const gpsRecordUrl = await page.$eval('a[href^="#/record/"]', (a) => a.href);
   await shot('recorded');
+  // WS3 2.6 (30h.1): the record of a scan on an open timing offers its own manual payment check.
+  {
+    const rec = await browser.newPage();
+    await rec.goto(gpsRecordUrl);
+    await rec.waitForSelector('[data-testid=record-manual-open]', { visible: true, timeout: 20000 });
+    await rec.click('[data-testid=record-manual-open]');
+    await rec.waitForSelector('[data-testid=payment-check-form]', { visible: true });
+    await rec.close();
+  }
+  log('record of an open timing: Record manual check opens the manual payment form');
 
   // Scan 2 (within allowance)
   await page.click('[data-testid=next-scan]');

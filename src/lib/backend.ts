@@ -42,6 +42,7 @@ const DEVICE_KEY = serverKey('backendDevice');
 const CURSOR_KEY = serverKey('backendCursor');
 const LAST_KEY = serverKey('backendLast');
 const TAG_CURSOR_KEY = serverKey('backendTagCursor');
+const TAG_RECEIPT_KEY = serverKey('backendTagReceiptCursor');
 const profileScope = () => JSON.stringify([serverScope(), settingsRef().officerNumber?.trim(), settingsRef().backendToken?.trim()]);
 
 let settingsRef: () => Settings = () => ({}) as Settings;
@@ -275,10 +276,15 @@ async function pushFlag(key: string): Promise<boolean> {
 
 /** WS3 4.3: tags removed elsewhere (CommandMAPS, another handset) since the last pull. */
 async function pullTagRemovals(): Promise<void> {
-  const since = (await getKv<number>(TAG_CURSOR_KEY())) ?? 0;
-  const res = await request<{ removals: { key: string; removedAt: number }[]; cursor: number }>('GET', `/api/tags/removals?since=${since}`);
+  const legacyKey = TAG_CURSOR_KEY();
+  const receiptKey = TAG_RECEIPT_KEY();
+  const [since = 0, after = 0] = await Promise.all([getKv<number>(legacyKey), getKv<number>(receiptKey)]);
+  const res = await request<{ removals: { key: string; removedAt: number }[]; cursor?: number; receiptCursor?: number }>(
+    'GET', `/api/tags/removals?after=${after}&since=${since}`,
+  );
   for (const r of res.removals) await dropFlagIf(r.key, (f) => removalApplies(f, r.removedAt));
-  if (res.cursor > since) await putKv(TAG_CURSOR_KEY(), res.cursor);
+  if (res.receiptCursor !== undefined && res.receiptCursor > after) await putKv(receiptKey, res.receiptCursor);
+  else if (res.cursor !== undefined && res.cursor > since) await putKv(legacyKey, res.cursor);
 }
 
 /** WS3 3.2: a missing-restrictions report with its sign photo. Gone from the device = nothing to send. */

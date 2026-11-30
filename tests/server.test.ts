@@ -208,6 +208,20 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await call('GET', '/api/console/tags', { staff: sup })).json.tags.find((x: { key: string }) => x.key === 'TAG001')).toMatchObject({ removalReason: 'not_confirmed' });
   });
 
+  it('delivers an offline tag removal even when its device time predates the previous cursor', async () => {
+    const newer = { plate: 'LATE01', kind: 'disability', createdAt: t(8) };
+    const offline = { ...newer, plate: 'LATE02' };
+    await call('PUT', '/api/tags/LATE01', { body: newer });
+    await call('PUT', '/api/tags/LATE02', { body: offline });
+    await call('POST', '/api/tags/LATE01/remove', { body: { reason: 'not_confirmed', at: t(10) } });
+    const first = await call('GET', '/api/tags/removals?after=0');
+    expect(first.json.removals).toContainEqual({ key: 'LATE01', removedAt: t(10) });
+    await call('POST', '/api/tags/LATE02/remove', { body: { reason: 'not_confirmed', at: t(9) } });
+    const second = await call('GET', `/api/tags/removals?after=${first.json.receiptCursor}`);
+    expect(second.json.removals).toEqual([{ key: 'LATE02', removedAt: t(9) }]);
+    expect(second.json.receiptCursor).toBeGreaterThan(first.json.receiptCursor);
+  });
+
   it('rejects OIDC officer mismatches before writing to the signing chain', async () => {
     const { allocation, number } = await nextAllocation(t(8, 24));
     const opts = { council: 'com', now: t(9), oidcOfficer: '4471' };

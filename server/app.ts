@@ -307,6 +307,14 @@ export function createApp(db: Db, cfg: Config) {
   const TAG_KINDS = ['disability', 'emergency'];
   const CONSOLE_REMOVAL = Object.keys(TAG_REMOVAL_REASONS);
   const DEVICE_REMOVAL = ['not_confirmed', 'removed_on_device'];
+  const recordTagRemoval = (sql: string, params: unknown[]) => tx(db, async (q) => {
+    // Serialize receipts through commit so a polling handset cannot advance past an uncommitted one.
+    await q.query('select pg_advisory_xact_lock($1)', [7_101_408]);
+    const row = (await q.query<{ key: string; removed_at: Date }>(sql, params)).rows[0];
+    if (!row) return false;
+    await q.query('insert into plate_tag_removal_receipts (key, removed_at) values ($1,$2)', [row.key, row.removed_at]);
+    return true;
+  });
 
   /** A tag from a handset. A re-tag after a removal brings it back; an older one answers removed. */
   r.on('PUT', '/api/tags/:key', async (c) => {
@@ -343,17 +351,29 @@ export function createApp(db: Db, cfg: Config) {
     const reason = str(b.reason, 32);
     if (!DEVICE_REMOVAL.includes(reason)) throw new HttpError(400, 'reason', 'Unknown removal reason.');
     const at = num(b.at) ?? cfg.now?.() ?? Date.now();
-    await db.query(
+    await recordTagRemoval(
       `update plate_tags set removed_at = to_timestamp($2 / 1000.0), removed_by = $3, removal_reason = $4, updated_at = now()
-       where key = $1 and removed_at is null and created_at <= to_timestamp($2 / 1000.0)`,
+       where key = $1 and removed_at is null and created_at <= to_timestamp($2 / 1000.0) returning key, removed_at`,
       [key, at, `officer ${c.device?.officerNumber ?? ''}`.trim(), reason],
     );
     return { key, removed: true };
   });
 
-  /** Removals since the cursor (ms), for every handset to drop the tag. */
+  /** Receipt-ordered removals, with the legacy timestamp cursor for older handsets. */
   r.on('GET', '/api/tags/removals', async (c) => {
     await needDevice(c);
+    const receipt = c.url.searchParams.get('after');
+    if (receipt !== null) {
+      const after = Number(receipt);
+      if (!Number.isSafeInteger(after) || after < 0) throw new HttpError(400, 'cursor', 'Invalid tag removal cursor.');
+      const { rows } = await db.query<{ key: string; removed_at: Date; receipt_id: string }>(
+        'select key, removed_at, receipt_id from plate_tag_removal_receipts where receipt_id > $1 order by receipt_id limit 500', [after],
+      );
+      return {
+        removals: rows.map((row) => ({ key: row.key, removedAt: ms(row.removed_at)! })),
+        receiptCursor: Number(rows.at(-1)?.receipt_id ?? after),
+      };
+    }
     const since = Number(c.url.searchParams.get('since') ?? 0) || 0;
     const rows = await db.query<{ key: string; removed_at: Date }>("select key, date_trunc('milliseconds', removed_at) as removed_at from plate_tags where date_trunc('milliseconds', removed_at) > to_timestamp($1 / 1000.0) order by removed_at limit 500", [since]);
     const removals = rows.rows.map((x) => ({ key: x.key, removedAt: ms(x.removed_at)! }));
@@ -378,8 +398,8 @@ export function createApp(db: Db, cfg: Config) {
     const note = str(b.note, 500).trim();
     if (!CONSOLE_REMOVAL.includes(reason)) throw new HttpError(400, 'reason', 'Choose a removal reason.');
     if (reason === 'other' && !note) throw new HttpError(400, 'note', 'A note is required for Other.');
-    const row = (await db.query('update plate_tags set removed_at = now(), removed_by = $2, removal_reason = $3, removal_note = $4, updated_at = now() where key = $1 and removed_at is null returning key', [key, `${s.name} (${s.id})`, reason, note || null])).rows[0];
-    if (!row) throw new HttpError(404, 'not_found', 'No active tag for this plate.');
+    const removed = await recordTagRemoval('update plate_tags set removed_at = now(), removed_by = $2, removal_reason = $3, removal_note = $4, updated_at = now() where key = $1 and removed_at is null returning key, removed_at', [key, `${s.name} (${s.id})`, reason, note || null]);
+    if (!removed) throw new HttpError(404, 'not_found', 'No active tag for this plate.');
     await audit(c, 'tag_removed', 'plate_tag', key, { reason, note: note || undefined });
     return { key, removed: true };
   });

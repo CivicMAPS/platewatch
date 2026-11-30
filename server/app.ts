@@ -329,9 +329,16 @@ export function createApp(db: Db, cfg: Config) {
       `insert into plate_tags (key, plate, kind, created_at, source_scan_id, confirmed_day, officer_number, device_key_id)
        values ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7,$8)
        on conflict (key) do update set
-         plate = excluded.plate, kind = excluded.kind, confirmed_day = greatest(plate_tags.confirmed_day, excluded.confirmed_day),
-         created_at = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then excluded.created_at else plate_tags.created_at end,
-         source_scan_id = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then excluded.source_scan_id else plate_tags.source_scan_id end,
+         plate = case when excluded.created_at > plate_tags.created_at then excluded.plate else plate_tags.plate end,
+         kind = case when excluded.created_at > plate_tags.created_at then excluded.kind else plate_tags.kind end,
+         created_at = greatest(plate_tags.created_at, excluded.created_at),
+         confirmed_day = case
+           when excluded.created_at > plate_tags.created_at then excluded.confirmed_day
+           when excluded.created_at = plate_tags.created_at then greatest(plate_tags.confirmed_day, excluded.confirmed_day)
+           else plate_tags.confirmed_day end,
+         source_scan_id = case when excluded.created_at > plate_tags.created_at then excluded.source_scan_id else plate_tags.source_scan_id end,
+         officer_number = case when excluded.created_at > plate_tags.created_at then excluded.officer_number else plate_tags.officer_number end,
+         device_key_id = case when excluded.created_at > plate_tags.created_at then excluded.device_key_id else plate_tags.device_key_id end,
          removed_at = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removed_at end,
          removed_by = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removed_by end,
          removal_reason = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removal_reason end,

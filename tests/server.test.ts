@@ -222,6 +222,18 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(second.json.receiptCursor).toBeGreaterThan(first.json.receiptCursor);
   });
 
+  it('keeps the newest active tag and its provenance when an older offline removal arrives', async () => {
+    const path = '/api/tags/FRESH01';
+    await call('PUT', path, { body: { kind: 'disability', createdAt: t(8), sourceScanId: 'old' } });
+    await call('PUT', path, { body: { kind: 'emergency', createdAt: t(10), sourceScanId: 'new' } });
+    await call('PUT', path, { body: { kind: 'disability', createdAt: t(8), sourceScanId: 'old' } });
+    await call('POST', path + '/remove', { body: { reason: 'not_confirmed', at: t(9) } });
+    const list = await call('GET', '/api/console/tags', { staff: sup });
+    expect(list.json.tags.find((row: { key: string }) => row.key === 'FRESH01')).toMatchObject({
+      kind: 'emergency', createdAt: t(10), sourceScanId: 'new', removedAt: null,
+    });
+  });
+
   it('rejects OIDC officer mismatches before writing to the signing chain', async () => {
     const { allocation, number } = await nextAllocation(t(8, 24));
     const opts = { council: 'com', now: t(9), oidcOfficer: '4471' };

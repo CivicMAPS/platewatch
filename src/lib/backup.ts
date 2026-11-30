@@ -207,6 +207,7 @@ export function parseBackup(text: string): {
     if (!isObj(s) || typeof s.id !== 'string' || typeof s.image !== 'string' || typeof s.thumb !== 'string') continue;
     if (!s.image.startsWith('data:image/') || !s.thumb.startsWith('data:image/')) continue;
     if (!isObj(s.meta) || typeof s.meta.capturedAt !== 'number') continue;
+    if (typeof s.paymentAlertDismissedAt !== 'number' || !Number.isFinite(s.paymentAlertDismissedAt)) delete s.paymentAlertDismissedAt;
     const meta = { ...s.meta, payment: sanitisePayment(s.meta.payment) };
     scans.push({ ...(s as unknown as ScanRecord), meta: meta as unknown as ScanRecord['meta'], image: dataUrlToBlob(s.image), thumb: dataUrlToBlob(s.thumb) });
   }

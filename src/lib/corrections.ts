@@ -56,7 +56,7 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
   const revisions = [...(s.revisions ?? []), {at:amendedAt,plate:s.plate,outcome:s.outcome}];
   const amended: ScanRecord = {...s, plate,key:plateKey(plate),corrected:true,revisions,
     plateCorrections: [...(s.plateCorrections ?? []), { from: s.plate, to: plate, at: amendedAt }],
-    payment: payment?.check, paymentLookup: payment?.lookup, paymentAlt: undefined, paymentConflict: undefined,
+    payment: payment?.check, paymentLookup: payment?.lookup, paymentAlt: undefined, paymentConflict: undefined, paymentAlertDismissedAt: undefined,
     observationId:target?.id ?? null,
     outcome:target ? 'recorded' : decision.kind === 'timed_exempt' ? 'permit_valid' : decision.kind === 'hot_match' && result.hotHits.some(h => h.strength === 'exact' && h.list.id === list.id) ? 'hot_sighting' : 'reviewed',
     amendmentResult:decision.kind, amendmentMatches:result.hotHits.map(h => h.entry.plate+' · '+h.list.name+' · '+h.strength)};

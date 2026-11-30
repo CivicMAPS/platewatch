@@ -37,8 +37,45 @@ async function findChrome() {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const redactMapsKey = (message) => message.replace(/([?&]key=)[^&\s'"]+/g, '$1[redacted]');
 let step = 0;
 const log = (msg) => console.log(`  ✓ ${String(++step).padStart(2, '0')} ${msg}`);
+
+// Exercise the app's Maps integration in CI without credentials or external tile services.
+function googleMapsFixture() {
+  class LatLngBounds {
+    points = [];
+    extend(point) { this.points.push(point); }
+  }
+  class Map {
+    constructor(canvas, options) {
+      this.canvas = canvas;
+      this.setOptions(options);
+    }
+    setOptions({ gestureHandling, zoomControl }) {
+      this.canvas.dataset.gestures = gestureHandling;
+      if (zoomControl !== undefined) this.canvas.dataset.zoomControl = String(zoomControl);
+    }
+    fitBounds(bounds) { this.canvas.dataset.fittedPins = String(bounds.points.length); }
+  }
+  class Marker extends HTMLElement {
+    constructor({ map, title }) {
+      super();
+      this.style.display = 'inline-block';
+      this.setAttribute('role', 'button');
+      this.setAttribute('aria-label', title);
+      this.addEventListener('click', () => this.dispatchEvent(new Event('gmp-click')));
+      this.map = map;
+    }
+    set map(map) {
+      if (map) map.canvas.append(this);
+      else this.remove();
+    }
+  }
+  customElements.define('fixture-map-marker', Marker);
+  window.google = { maps: { LatLngBounds, importLibrary: async (name) => name === 'maps' ? { Map } : { AdvancedMarkerElement: Marker } } };
+  window.plateWatchGoogleMapsReady();
+}
 
 async function makeFakeCamera(browser, dir) {
   const page = await browser.newPage();
@@ -109,24 +146,34 @@ async function main() {
   await page.emulateTimezone('Australia/Melbourne');
   // Exercise map requests and failure recovery without relying on an external tile server.
   let mapTilesAvailable = true;
+  let googleMapsAvailable = true;
+  const problems = [];
   const cdp = await page.createCDPSession();
-  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://tile.openstreetmap.org/*' }] });
-  cdp.on('Fetch.requestPaused', ({ requestId }) => {
-    const body = mapTilesAvailable ? '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#ebeddc"/><path d="M0 128 H256 M128 0 V256" stroke="white" stroke-width="12"/></svg>' : 'Unavailable';
+  await cdp.send('Fetch.enable', { patterns: [
+    { urlPattern: 'https://tile.openstreetmap.org/*' },
+    { urlPattern: 'https://maps.googleapis.com/maps/api/js?*' },
+  ] });
+  cdp.on('Fetch.requestPaused', ({ requestId, request }) => {
+    const sdk = request.url.startsWith('https://maps.googleapis.com/');
+    const body = sdk ? (googleMapsAvailable ? `(${googleMapsFixture})();` : 'window.gm_authFailure();') : mapTilesAvailable
+      ? '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#ebeddc"/><path d="M0 128 H256 M128 0 V256" stroke="white" stroke-width="12"/></svg>'
+      : 'Unavailable';
     void cdp.send('Fetch.fulfillRequest', {
       requestId,
       responseCode: 200,
-      responseHeaders: [{ name: 'Content-Type', value: 'image/svg+xml' }, { name: 'Cache-Control', value: 'no-store' }],
+      responseHeaders: [{ name: 'Content-Type', value: sdk ? 'application/javascript' : 'image/svg+xml' }, { name: 'Cache-Control', value: 'no-store' }],
       body: Buffer.from(body).toString('base64'),
+    }).catch((error) => {
+      // Navigation can cancel a paused request before Chrome accepts the response.
+      if (!error.message.includes('Invalid InterceptionId')) problems.push(redactMapsKey(error.message));
     });
   });
 
-  const problems = [];
   page.on('console', (m) => {
-    const t = m.text();
+    const t = redactMapsKey(m.text());
     if (m.type() === 'error' || /Content Security Policy|Refused to/i.test(t)) problems.push(`[console.${m.type()}] ${t}`);
   });
-  page.on('pageerror', (e) => problems.push(`[pageerror] ${e.message}`));
+  page.on('pageerror', (e) => problems.push(`[pageerror] ${redactMapsKey(e.message)}`));
   await page.evaluateOnNewDocument(() => {
     // The fake camera has no zoom. Simulate a 1×–8× lens so the zoom controls are exercised;
     // the zoom actually applied is recorded on window.__zoom.
@@ -788,6 +835,18 @@ async function main() {
   await page.goto(gpsRecordUrl);
   await waitText('Capture metadata');
   const recordMap = '[data-testid=record-location-map]';
+  await page.waitForSelector(`${recordMap} [data-testid=record-location-pin]`, { visible: true });
+  const recordUsesGoogle = Boolean(await page.$(`${recordMap} [data-testid=google-scan-map]`));
+  if (process.env.PLATEWATCH_SMOKE_GOOGLE_MAPS && !recordUsesGoogle) throw new Error('Scan record did not load Google Maps');
+  if (recordUsesGoogle) {
+    await page.click('[data-testid=expand-history-map]');
+    await page.waitForSelector('dialog[open] [data-testid=google-scan-map] [data-testid=record-location-pin]', { visible: true });
+    await page.click('[data-testid=close-history-map]');
+    await page.waitForSelector(`${recordMap} [data-testid=record-location-pin]`, { visible: true });
+    if (page.url() !== gpsRecordUrl) throw new Error('Opening the location map left the scan record');
+    googleMapsAvailable = false;
+    await page.reload();
+  }
   await page.waitForFunction((selector) => {
     const tiles = [...document.querySelectorAll(`${selector} img`)];
     return tiles.length > 0 && tiles.every((tile) => tile.naturalWidth === 256 && getComputedStyle(tile).visibility === 'visible');
@@ -811,7 +870,7 @@ async function main() {
   await page.reload();
   await waitText('Street map unavailable');
   await page.waitForSelector('[data-testid=record-location-pin]', { visible: true });
-  await waitText('Open in Maps');
+  await waitText('Open larger map');
   mapTilesAvailable = true;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await waitText('OpenStreetMap contributors');
@@ -837,6 +896,11 @@ async function main() {
   await page.goto(gpsRecordUrl);
   await waitText('OpenStreetMap contributors');
   log('offline street map: packed tiles draw the record map with the tile server unreachable; packs need the council tile server (not OSM public)');
+  googleMapsAvailable = true;
+  if (recordUsesGoogle) {
+    await page.reload();
+    await page.waitForSelector(`${recordMap} [data-testid=google-scan-map] [data-testid=record-location-pin]`, { visible: true });
+  }
   // Thumbnails load after the record renders; wait so the layout is stable before clicking.
   await page.waitForFunction(() => [...document.images].every((i) => i.complete));
   // No sideways scroll on a phone (a pill row overflowing the card once did this).
@@ -849,6 +913,105 @@ async function main() {
   if (!/DateTimeOriginal \d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2} \+1[01]:00/.test(recText)) throw new Error('EXIF DateTimeOriginal/offset missing');
   log('evidence JPEG: SHA-256 verified, EXIF GPS + DateTimeOriginal (+offset) embedded');
   await shot('record');
+
+  const cardIds = ['CARD01', 'CARD02', 'CARD03', 'CARD04'];
+  await page.evaluate(async (scanId, ids) => {
+    const db = await new Promise((resolve) => {
+      const request = indexedDB.open('platewatch');
+      request.onsuccess = () => resolve(request.result);
+    });
+    const tx = db.transaction(['scans', 'observations'], 'readwrite');
+    const scans = tx.objectStore('scans');
+    const timings = tx.objectStore('observations');
+    const original = await new Promise((resolve) => {
+      const request = scans.get(scanId);
+      request.onsuccess = () => resolve(request.result);
+    });
+    const now = Date.now();
+    const cases = [
+      { age: 0, capturedAgo: 0, payment: 'not_found', spaceType: 'meter' },
+      { age: 75, capturedAgo: 4, payment: 'paid', end: 60, spaceType: 'ticket' },
+      { age: 150, capturedAgo: 150 },
+      { age: 150, capturedAgo: 150, payment: 'paid', end: 120, spaceType: 'meter' },
+    ];
+    cases.forEach((entry, i) => {
+      const id = ids[i];
+      const start = now - entry.age * 60_000;
+      const capture = now - entry.capturedAgo * 60_000;
+      const paidTo = entry.end === undefined ? undefined : start + entry.end * 60_000;
+      const payment = entry.payment ? {
+        status: entry.payment, source: entry.spaceType, paidTo, checkedAt: capture, checkedBy: '04471',
+        ...(entry.spaceType === 'ticket' ? { ticketPhoto: { image: original.image, capturedAt: capture, sha256: original.sha256 } } : {}),
+      } : undefined;
+      timings.put({ id, listId: original.listId, plate: id, key: id, firstScanId: id, lastScanId: id,
+        startedAt: start, restrictionId: original.meta.restriction?.id ?? 'fixture', restrictionCode: '2P', limitMinutes: 120,
+        graceMinutes: 0, allowanceEndsAt: start + 120 * 60_000, windowEndsAt: now + 240 * 60_000,
+        status: 'active', overstayFlaggedAt: null, closedAt: null, scanCount: 1,
+        ...(payment ? { payment: { status: payment.status, paidTo } } : {}) });
+      scans.put({ ...original, id, plate: id, key: id, observationId: id, outcome: 'recorded', payment,
+        paymentLookup: undefined, paymentConflict: undefined, alertDismissal: undefined,
+        meta: { ...original.meta, capturedAt: capture, restriction: { ...original.meta.restriction, spaceType: entry.spaceType ?? 'timed' } } });
+    });
+    await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = reject; });
+    db.close();
+  }, new URL(gpsRecordUrl).hash.split('/').at(-1), cardIds);
+  const card = '[data-testid=record-sighting-card]';
+  const checkCard = async (id, copy) => {
+    await page.goto(`${ORIGIN}/#/record/${id}`);
+    await page.waitForSelector(card, { visible: true });
+    const body = await page.$eval(card, (el) => el.innerText);
+    if (!copy.test(body)) throw new Error(`Unexpected sighting card for ${id}: ${body}`);
+  };
+  await checkCard('CARD01', /METER[\s\S]*NO PAYMENT[\s\S]*In bay 0m/i);
+  await page.click('[data-testid=record-dismiss-payment]');
+  await page.click('[data-testid=confirm-ok]');
+  await page.waitForFunction((selector) => /Alert dismissed/i.test(document.querySelector(selector)?.textContent), {}, card);
+  await page.reload();
+  await page.waitForFunction((selector) => /Alert dismissed/i.test(document.querySelector(selector)?.textContent), {}, card);
+  await checkCard('CARD02', /TICKET[\s\S]*UNPAID \+11:00[\s\S]*Paid to[\s\S]*Limit/i);
+  await page.evaluate(() => {
+    window.EnforcementMAPS = {
+      startInfringement: async (payload) => {
+        window.__recordHandoff = payload;
+        return { status: 'issued', number: '04471261121002836393', offenceCode: '702', issuedAt: Date.now() };
+      },
+    };
+  });
+  await page.waitForSelector('[data-testid=record-issue-702]', { visible: true });
+  await page.click('[data-testid=record-issue-702]');
+  await page.waitForSelector('[data-testid=handoff-sheet]', { visible: true });
+  await page.select('#handoff-registrationType', 'private');
+  await type('#handoff-make', 'Holden');
+  await page.select('#handoff-bodyType', 'hatchback');
+  await page.select('#handoff-colour', 'White');
+  await type('[data-testid=handoff-plate-again]', 'CARD02');
+  await page.click('[data-testid=handoff-start]');
+  await page.waitForSelector('[data-testid=record-locked]', { visible: true });
+  const recordedHandoff = await page.evaluate(() => window.__recordHandoff);
+  if (recordedHandoff?.offence.suggestedCode !== '702' || recordedHandoff.offence.internalVariant !== 'expired_session'
+    || !recordedHandoff.evidence.some((item) => item.role === 'payment_ticket')) throw new Error('Record hand-off lost the 702 payment evidence');
+  await page.evaluate(() => { delete window.EnforcementMAPS; });
+  await checkCard('CARD03', /OVERDUE[\s\S]*Expired[\s\S]*Re-scan for overstay/i);
+  await page.click('[data-testid=record-rescan]');
+  await page.waitForFunction(() => location.hash.startsWith('#/scan/'));
+  await checkCard('CARD04', /METER[\s\S]*OVERDUE[\s\S]*Paid & limit[\s\S]*Vehicle left/i);
+  await page.click('[data-testid=record-vehicle-left]');
+  await page.click('[data-testid=confirm-ok]');
+  await page.waitForFunction((selector) => /Closed/i.test(document.querySelector(selector)?.textContent), {}, card);
+  await page.evaluate(async (ids) => {
+    const db = await new Promise((resolve) => {
+      const request = indexedDB.open('platewatch');
+      request.onsuccess = () => resolve(request.result);
+    });
+    const tx = db.transaction(['scans', 'observations'], 'readwrite');
+    for (const id of ids) {
+      tx.objectStore('scans').delete(id);
+      tx.objectStore('observations').delete(id);
+    }
+    await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = reject; });
+    db.close();
+  }, cardIds);
+  log('record cards cover no payment, unpaid ticket, overdue and paid to limit; issue, dismiss, re-scan and vehicle left work');
 
   // Bulk import: the timed-segments template and a CivicMAPS-preview kerbside file together.
   await page.goto(`${ORIGIN}/#/import`);
@@ -1084,7 +1247,7 @@ async function main() {
   await historyRecord.click();
   await page.setViewport({ width: 320, height: 560, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await page.waitForFunction(() => document.documentElement.clientWidth === 320);
-  await waitText('OpenStreetMap contributors');
+  await page.waitForSelector('[data-testid=record-location-map] [data-testid=record-location-pin]', { visible: true });
   await page.waitForFunction(() => [...document.images].every((image) => image.complete));
   const tabCount = (await browser.pages()).length;
   await page.setOfflineMode(true);
@@ -1131,9 +1294,11 @@ async function main() {
       const req = store.get(id);
       req.onsuccess = () => {
         const original = req.result;
-        for (const [plate, latitude, longitude] of [['GPSMAP1', -37.76, 144.90], ['GPSMAP2', -37.89, 145.04]]) {
+        for (const [plate, latitude, longitude, age] of [
+          ['GPSMAP1', -37.76, 144.90, 0], ['GPSMAP2', -37.89, 145.04, 0], ['GPSMAP3', -37.80, 144.95, 36 * 60 * 60 * 1000],
+        ]) {
           store.put({ ...original, id: plate, plate, key: plate, image: new Blob(), thumb: new Blob(),
-            meta: { ...original.meta, capturedAt: Date.now(), location: { ...original.meta.location, latitude, longitude } } });
+            meta: { ...original.meta, capturedAt: Date.now() - age, location: { ...original.meta.location, latitude, longitude } } });
         }
       };
     });
@@ -1142,8 +1307,24 @@ async function main() {
   await page.goto(dayUrl);
   const dayMap = '[data-testid=day-location-map]';
   const dayPin = '[aria-label^="GPSMAP2 at "]';
-  await waitText('OpenStreetMap contributors');
+  const googleMap = '[data-testid=google-history-map]';
+  const expandMap = '[data-testid=expand-history-map]';
+  const dialog = '[data-testid=history-map-dialog]';
+  await page.waitForSelector(`${dayMap} :is(${googleMap}, [role=group])`, { visible: true });
+  const usingGoogle = Boolean(await page.$(`${dayMap} ${googleMap}`));
+  if (process.env.PLATEWATCH_SMOKE_GOOGLE_MAPS && !usingGoogle) throw new Error('Expected a Google Maps build');
+  if (await page.$(`${dayMap} [aria-label^="GPSMAP3 at "]`)) throw new Error('Day map includes a scan from another day');
   await page.waitForSelector(`${dayMap} ${dayPin}`, { visible: true });
+  const openMap = async (scope) => {
+    const original = usingGoogle ? await page.$(`${scope} ${googleMap}`) : null;
+    if (original && !(await original.evaluate((map) => map.dataset.gestures === 'cooperative'
+      && map.dataset.zoomControl === 'true' && Number(map.dataset.fittedPins) >= 2))) throw new Error('Inline Google Maps controls or bounds are missing');
+    await page.click(expandMap);
+    await page.waitForSelector(`${dialog}[open]`, { visible: true });
+    if (original && !(await original.evaluate((map) => map.closest('dialog')?.open && map.dataset.gestures === 'greedy'))) {
+      throw new Error('Expanded Google map did not keep the same canvas and enable direct pan and zoom');
+    }
+  };
   const checkDayMap = () => page.$eval(dayMap, (map) => {
     const bounds = map.querySelector('[role=group]').getBoundingClientRect();
     const pins = [...map.querySelectorAll('button')];
@@ -1157,28 +1338,51 @@ async function main() {
         return left >= bounds.left && top >= bounds.top && right <= bounds.right && bottom <= bounds.bottom;
       });
   });
-  if (!(await checkDayMap())) throw new Error('Day map did not fit the GPS pins over street tiles');
+  if (!usingGoogle && !(await checkDayMap())) throw new Error('Day map did not fit the GPS pins over street tiles');
+  await openMap(dayMap);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(`${dialog}[open]`, { hidden: true });
+  await page.waitForSelector(`${dayMap} ${dayPin}`, { visible: true });
   await page.click(`${dayMap} ${dayPin}`);
   await page.waitForSelector(`${dayMap} ${dayPin}[aria-pressed=true]`);
   if (!(await page.$eval('#scan-GPSMAP2 a', (row) => row.classList.contains('ring-primary')))) throw new Error('Selecting a day map pin did not highlight the matching scan');
   await shot('history-handset');
   await page.setViewport({ width: 900, height: 1100, isMobile: false });
-  await page.waitForFunction(() => document.querySelector('[data-testid=day-location-map] [role=group]')?.clientHeight > 250);
-  if (!(await checkDayMap())) throw new Error('Day map pins did not fit after switching to the tablet layout');
+  await page.waitForFunction(() => document.querySelector('[data-testid=day-location-map] :is([role=group], [role=region])')?.clientHeight > 250);
+  if (!usingGoogle && !(await checkDayMap())) throw new Error('Day map pins did not fit after switching to the tablet layout');
   await shot('history-tablet');
-  log('day history street map fits separated GPS pins on handset and tablet; selecting a pin highlights its scan');
+  log('day history fits scans from that day, expands in-app and highlights the selected scan');
+  await page.goto(`${ORIGIN}/#/history`);
+  const historyMap = '[data-testid=history-location-map]';
+  const earlierPin = '[aria-label^="GPSMAP3 at "]';
+  await page.waitForSelector(`${historyMap} ${earlierPin}`, { visible: true });
+  await openMap(historyMap);
+  await page.waitForSelector(`${dialog} ${earlierPin}`, { visible: true });
+  await page.click('[data-testid=close-history-map]');
+  await page.waitForSelector(`${dialog}[open]`, { hidden: true });
+  await page.waitForSelector(`${historyMap} ${earlierPin}`, { visible: true });
+  await page.click(`${historyMap} ${earlierPin}`);
+  await page.waitForFunction(() => location.hash === '#/record/GPSMAP3');
+  log('global history maps retained scans across days and opens the selected record');
+  await page.goto(dayUrl);
+  await page.waitForSelector(`${dayMap} ${dayPin}`, { visible: true });
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   mapTilesAvailable = false;
+  // The CDP fixtures can fulfil requests even when Chrome emulates an offline connection.
+  const offline = await page.evaluateOnNewDocument(() => {
+    Object.defineProperty(navigator, 'onLine', { get: () => false, configurable: true });
+  });
   await page.setOfflineMode(true);
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await waitText('Street map unavailable');
-  await page.waitForSelector(`${dayMap} ${dayPin}`, { visible: true });
+  await page.waitForSelector(`${dayMap} [role=group] ${dayPin}`, { visible: true });
   mapTilesAvailable = true;
+  await page.removeScriptToEvaluateOnNewDocument(offline.identifier);
   await page.setOfflineMode(false);
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await waitText('OpenStreetMap contributors');
-  log('S35 history and GPS pins survive an offline reload; street tiles load again when reopened online');
+  if (usingGoogle) await page.waitForSelector(`${dayMap} ${googleMap} ${dayPin}`, { visible: true });
+  else await waitText('OpenStreetMap contributors');
+  log('S35 history and GPS pins survive an offline reload and the online map recovers');
 
   const cspIssues = problems.filter((p) => /Content Security Policy|CSP violation|Refused to/i.test(p));
   const otherErrors = problems.filter((p) => !cspIssues.includes(p));

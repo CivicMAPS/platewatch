@@ -45,6 +45,7 @@
     "@capacitor/cli": "^8.6.2",
     "@tailwindcss/vite": "^4.3.5",
     "@tesseract.js-data/eng": "^1.0.0",
+    "@types/google.maps": "^3.67.0",
     "@types/pg": "^8.23.1",
     "@types/piexifjs": "^1.0.0",
     "ajv": "^8.20.0",

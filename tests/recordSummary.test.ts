@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { describeOcr, timingState } from '../src/lib/recordSummary';
-import type { Observation } from '../src/lib/types';
+import { canActOnSighting, describeOcr, recordedPaymentOffer, timingState } from '../src/lib/recordSummary';
+import type { Observation, ScanRecord } from '../src/lib/types';
 
 describe('describeOcr', () => {
   it('names the engine for ML Kit and patrol readings instead of "Manual entry" (field test 3QF90T)', () => {
@@ -16,6 +16,38 @@ describe('describeOcr', () => {
   it('says manual entry only when nothing was read', () => {
     expect(describeOcr({ ocrEngine: null, ocrText: '', ocrConfidence: null })).toBe('Manual entry');
     expect(describeOcr({ ocrText: '', ocrConfidence: null })).toBe('Manual entry');
+  });
+});
+
+describe('recorded payment offers', () => {
+  const start = Date.parse('2026-11-30T05:00:00Z');
+  const minute = 60_000;
+  const timing = { status: 'active', startedAt: start, limitMinutes: 120, graceMinutes: 0,
+    windowEndsAt: start + 360 * minute, firstScanId: 'first', lastScanId: 'latest' } as Observation;
+  const capture = (id: string, offset: number, status: 'paid' | 'not_found', paidTo?: number): ScanRecord => ({
+    id, outcome: id === 'first' ? 'recorded' : 'within_allowance',
+    meta: { capturedAt: start + offset * minute }, payment: { status, paidTo },
+  }) as ScanRecord;
+
+  it('distinguishes no payment and an expired session while keeping both as 702', () => {
+    const first = capture('first', 0, 'not_found');
+    expect(recordedPaymentOffer(first, timing, [])).toMatchObject({ code: '702', internalVariant: 'no_payment' });
+    const paid = capture('first', 0, 'paid', start + 60 * minute);
+    const latest = capture('latest', 71, 'not_found');
+    expect(recordedPaymentOffer(latest, timing, [paid])).toMatchObject({ code: '702', internalVariant: 'expired_session' });
+    expect(recordedPaymentOffer(capture('latest', 64, 'paid', paid.payment?.paidTo), timing, [paid])).toBeNull();
+    expect(recordedPaymentOffer(capture('latest', 120, 'not_found'), timing, [paid])).toBeNull();
+  });
+
+  it('withholds an offer after a dispute or dismissal, or for an expired restriction window', () => {
+    const latest = capture('latest', 15, 'not_found');
+    expect(recordedPaymentOffer({ ...latest, paymentConflict: true }, timing, [])).toBeNull();
+    expect(recordedPaymentOffer({ ...latest, paymentAlertDismissedAt: start + 16 * minute }, timing, [])).toBeNull();
+    expect(recordedPaymentOffer(latest, { ...timing, windowEndsAt: start + 10 * minute }, [])).toBeNull();
+    expect(canActOnSighting(latest, timing, start + 20 * minute)).toBe(true);
+    expect(canActOnSighting(latest, { ...timing, status: 'issued' }, start + 20 * minute)).toBe(false);
+    expect(canActOnSighting(latest, timing, timing.windowEndsAt)).toBe(false);
+    expect(canActOnSighting({ ...latest, id: 'first' }, timing, start + 20 * minute)).toBe(false);
   });
 });
 

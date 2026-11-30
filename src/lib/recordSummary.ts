@@ -1,5 +1,7 @@
 /** Wording for the record screen, kept out of the view so it can be tested. */
 import type { Observation, ScanRecord } from './types';
+import { offenceFor, type OffenceOffer } from './offence';
+import { timingPaymentFromScans } from './paymentLookup';
 
 const ENGINE_LABEL = { tesseract: 'Tesseract', mlkit: 'ML Kit', patrol: 'ML Kit patrol' } as const;
 
@@ -24,4 +26,22 @@ export function timingState(
 ): 'running' | 'overdue' | 'expired' | 'reset' | 'dismissed' | 'issued' {
   if (o.status !== 'active') return o.status;
   return now - o.startedAt >= (o.limitMinutes + o.graceMinutes) * 60_000 ? 'overdue' : 'running';
+}
+
+/** A record's payment offer uses the evidence at its shutter time. */
+export function recordedPaymentOffer(scan: ScanRecord, timing: Observation, sightings: readonly ScanRecord[]): OffenceOffer | null {
+  if (!scan.payment || scan.paymentConflict || scan.paymentAlertDismissedAt || scan.alertDismissal
+    || (scan.outcome !== 'recorded' && scan.outcome !== 'within_allowance')) return null;
+  const at = scan.meta.capturedAt;
+  if (at < timing.startedAt || at >= timing.windowEndsAt) return null;
+  const evidence = sightings.filter((s) => s.id !== scan.id && s.meta.capturedAt <= at);
+  const payment = timingPaymentFromScans([...evidence, scan], timing.firstScanId);
+  const offer = offenceFor({ ...timing, payment }, at);
+  return offer?.code === '702' ? offer : null;
+}
+
+/** Issuance from an open record requires the latest sighting and time still within the limit. */
+export function canActOnSighting(scan: ScanRecord, timing: Observation, now: number): boolean {
+  return timing.status === 'active' && timing.lastScanId === scan.id && now < timing.windowEndsAt
+    && (!scan.infringement || scan.infringement.status === 'cancelled');
 }

@@ -50,9 +50,9 @@ import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer, 
 import { SAFE_CLEAR_LABEL } from '../../lib/hotlist';
 import { openHotAlert, raiseCode1 } from '../../lib/safety';
 import { host, officerNumber } from '../../lib/host';
-import { describeVehicle, EMPTY_VEHICLE, hasVehicle, plateReentry, vehicleComplete, vehicleOf } from '../../lib/vehicle';
+import { describeVehicle, EMPTY_VEHICLE, hasVehicle, vehicleOf } from '../../lib/vehicle';
 import { makeFromText, vehicleColour, vehicleRead } from '../../lib/vehicleRead';
-import { vehicleFields } from '../vehicleFields';
+import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { applyInfringementResult, buildHandoff, canIssueInfringement, formatInfringementNumber } from '../../lib/infringement';
 import { isConfigured as backendConfigured, paymentSessions, queueEvidence } from '../../lib/backend';
 import { firstLookalike, hotLookalikes, logChoice, permitLookalikes, sameVehicleLink, type HotLookalike, type PermitLookalike } from '../../lib/lookalike';
@@ -1904,41 +1904,17 @@ export function scanView(params: Record<string, string>, app: App): View {
     app.update();
   };
 
-  /**
-   * 31a: what the wizard will receive; nothing is issued until Issue in the wizard. Vehicle details
-   * follow the infringement structure (Licence plate, Registration type, Make, Type, Colour); once
-   * entered, the licence plate is entered a second time and checked against the first — a mismatch
-   * is flagged and blocks Start (owner direction 23/11/2026).
-   */
-  const handoffSheet = (offer: OffenceOffer) => {
-    const first = result?.saved?.plate ?? '';
-    const complete = vehicleComplete(handoffVehicle);
-    const check = plateReentry(first, plateSecond);
-    return decisionSheet({
-      testid: 'handoff-sheet',
-      pill: html`<span class="chip border-2 border-alert bg-surface font-plate text-xs font-semibold text-alert-strong">${offenceChipText(offer)}</span>`,
-      title: `Start infringement for ${first}`,
-      onClose: () => { handoffOffer = null; app.update(); },
-      body: html`<p>Offence from <span class="font-plate">${formatClock(offer.timeFrom)}</span></p>
-        <h3 class="mt-3 font-semibold text-neutral-900">Vehicle details</h3>
-        <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-3 text-sm"><dt class="text-neutral-600">Licence plate</dt><dd>${plateBadge(first, 'sm')}</dd></dl>
-        ${handoffFromScan.length
-          ? html`<p class="mt-1 text-xs text-neutral-700" data-testid="handoff-read-from-scan">${handoffFromScan.map((k) => ({ make: 'Make', colour: 'Colour', registrationState: 'State' })[k]).join(', ').replace(/, ([^,]*)$/, ' and $1')} read from the scan: check on the vehicle.</p>`
-          : nothing}
-        <div class="mt-2">${vehicleFields({ id: 'handoff', value: handoffVehicle, required: true, onChange: (patch) => { handoffVehicle = { ...handoffVehicle, ...patch }; handoffFromScan = handoffFromScan.filter((k) => !(k in patch)); app.update(); } })}</div>
-        <label class="mt-3 block"><span class="field-label">Licence plate — enter again${complete ? '' : ' (after the vehicle details)'}</span>
-          <input class="field font-plate text-xl tracking-widest uppercase ${check === 'mismatch' ? 'field-invalid' : ''}" data-testid="handoff-plate-again" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false"
-            ?disabled=${!complete} .value=${plateSecond} @input=${(e: Event) => { plateSecond = (e.target as HTMLInputElement).value.toUpperCase().replace(/[^A-Z0-9]/g, ''); app.update(); }} /></label>
-        ${check === 'mismatch'
-          ? html`<div class="mt-2">${banner('alert', 'Licence plate entries do not match', html`First entry <span class="font-plate">${first}</span>, second entry <span class="font-plate">${plateSecond}</span>. Check the plate on the vehicle and enter it again.`, 'handoff-plate-mismatch')}</div>`
-          : check === 'match'
-            ? html`<p class="mt-2 flex items-center gap-1 text-sm font-semibold text-active-strong" data-testid="handoff-plate-match">${icon('check', 'h-4 w-4')} Licence plate entries match</p>`
-            : nothing}
-        <p class="mt-3 font-semibold">Nothing is issued until you press Issue in the wizard.</p>`,
-      actions: html`<button type="button" class="btn-primary" data-testid="handoff-start" ?disabled=${!complete || check !== 'match'} @click=${() => void startInfringement()}>Start infringement</button>
-        <button type="button" class="btn-ghost" @click=${() => { handoffOffer = null; app.update(); }}>Cancel</button>`,
-    });
-  };
+  const handoffSheet = (offer: OffenceOffer) => infringementHandoffSheet({
+    first: result?.saved?.plate ?? '', offer, handoffVehicle, plateSecond, fromScan: handoffFromScan,
+    onVehicle: (patch) => {
+      handoffVehicle = { ...handoffVehicle, ...patch };
+      handoffFromScan = handoffFromScan.filter((key) => !(key in patch));
+      app.update();
+    },
+    onPlate: (plate) => { plateSecond = plate; app.update(); },
+    onStart: () => void startInfringement(),
+    onCancel: () => { handoffOffer = null; app.update(); },
+  });
 
   /** 31f: issued — persistent, purple; timing closed as issued. */
   const issuedCard = (rec: NonNullable<ScanRecord['infringement']>): TemplateResult => html`<section class="rounded-md border-2 border-issued bg-issued-bg p-4" data-testid="pin-issued">

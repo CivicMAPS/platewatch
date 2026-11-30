@@ -548,6 +548,8 @@ export interface ScanRecord {
   lookalikes?: LookalikeLink[];
   /** Overstay alert dismissed by the officer after checking the vehicle. */
   alertDismissal?: { reason: DismissReason; at: number };
+  /** A dismissed payment alert applies to this sighting. The parking timing continues. */
+  paymentAlertDismissedAt?: number;
   /** Known-vehicle check on this scan: confirmed (tag kept) or not confirmed (tag removed). */
   flagCheck?: { kind: PlateFlagKind; result: 'confirmed' | 'removed' };
   /** WS3 4.1 (OQ35-4): an expired permit held for the plate was shown at this scan. */

@@ -67,6 +67,7 @@ interface MapOptions {
   label: string;
   pins: readonly LocationPin[];
   interactive?: boolean;
+  fill?: boolean;
   summary?: TemplateResult;
   action?: TemplateResult;
 }
@@ -132,13 +133,13 @@ export function locationMap(update: () => void) {
       for (const u of offline.values()) URL.revokeObjectURL(u);
       offline.clear();
     },
-    render({ title, testId, label, pins, interactive, summary, action }: MapOptions) {
+    render({ title, testId, label, pins, interactive, fill, summary, action }: MapOptions) {
       const { tiles, markers, tileSize } = mapLayout(pins, width, height);
       const loaded = tiles.some((tile) => status.get(tile.url) === 'loaded');
       const failed = tiles.some((tile) => status.get(tile.url) === 'failed');
-      return html`<section class="card min-w-0 self-start" data-testid=${testId}>
+      return html`<section class="card min-w-0 self-start ${fill ? 'flex h-full flex-col' : ''}" data-testid=${testId}>
         <h2 class="section-title">${title}</h2>
-        <div ${ref(attach)} class="scan-location-plot relative h-52 overflow-hidden rounded-md border border-neutral-200 bg-surface-raised md:h-72" role=${interactive ? 'group' : 'img'} aria-label=${label}>
+        <div ${ref(attach)} class="scan-location-plot relative overflow-hidden rounded-md border border-neutral-200 bg-surface-raised ${fill ? 'min-h-0 flex-1' : 'h-52 md:h-72'}" role=${interactive ? 'group' : 'img'} aria-label=${label}>
           ${repeat(tiles, (tile) => `${retryCount}:${tile.key}`, (tile) => html`<img src=${offline.get(tile.url) ?? tile.url} width="256" height="256" alt="" draggable="false" referrerpolicy="origin"
             class="pointer-events-none absolute max-w-none ${status.get(tile.url) === 'loaded' ? '' : 'invisible'}"
             ${position(tile.left, tile.top, tileSize)}

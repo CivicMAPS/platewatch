@@ -1,24 +1,24 @@
-import { comparePlates, normalisePlate } from '../../lib/plate';
+import { comparePlates, normalisePlate, plateKey } from '../../lib/plate';
 import { getAllowLists,getHotLists,getObservations } from '../../lib/db';
 import { correctRecord } from '../../lib/corrections';
 import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { evidenceFileName } from '../../lib/capture';
 import { deleteScan, getList, getObservation, getScan, getScansForObservation, putObservation, saveScan } from '../../lib/db';
-import { allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
+import { allowanceEnd, paidBeyondAllowance, type OffenceOffer } from '../../lib/offence';
 import { approve, capturePlace, lookupCapturedPayment, paymentRefs, timingPaymentFromScans, withManual } from '../../lib/paymentLookup';
 import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
 import { serialPayment } from '../../lib/paymentQueue';
-import { officerNumber } from '../../lib/host';
+import { host, officerNumber } from '../../lib/host';
 import { readExifSummary } from '../../lib/exif';
-import { describeOcr, timingState } from '../../lib/recordSummary';
+import { canActOnSighting, describeOcr, recordedPaymentOffer } from '../../lib/recordSummary';
 import { shareFile } from '../../lib/files';
-import { formatLatLng, mapUrl } from '../../lib/geo';
+import { formatLatLng } from '../../lib/geo';
 import { sha256Hex } from '../../lib/hash';
-import { formatClock, formatDateTime, formatDuration, formatMinutes, formatStamp } from '../../lib/time';
+import { formatClock, formatDateTime, formatStamp } from '../../lib/time';
 import type { LookalikeLink, Observation, PlateList, ScanRecord } from '../../lib/types';
 import { sameVehicleLink } from '../../lib/lookalike';
-import { formatInfringementNumber } from '../../lib/infringement';
+import { applyInfringementResult, buildHandoff, canIssueInfringement, formatInfringementNumber } from '../../lib/infringement';
 import { VOID_REASON_LABEL } from '../../lib/issuance';
 import { isConfigured, onBackendChange, paymentSessions, reissue, requestVoid } from '../../lib/backend';
 import { getBundle } from '../../lib/signer';
@@ -26,10 +26,15 @@ import type { VoidReason } from '../../lib/types';
 import type { App, View } from '../app';
 import { banner, header, icon, nearMatchSheet, page, plateBadge, statusPill, UrlBag } from '../components';
 import { outcomeChip } from './listDetail';
-import { DISMISS_LABEL } from '../../lib/dismissal';
 import { getOutbox, type OutboxItem } from '../../lib/db';
 import { evidenceViewer } from '../evidenceViewer';
-import { locationMap } from '../locationMap';
+import { scanLocationMap } from '../scanLocationMap';
+import { recordSightingCard } from '../recordSightingCard';
+import { infringementHandoffSheet } from '../infringementHandoffSheet';
+import { plateReentry, vehicleComplete, vehicleOf } from '../../lib/vehicle';
+import { isPlaceholderList } from '../../lib/restrictionReport';
+import { spaceTypeOf } from '../../lib/restriction';
+import type { GeoFix, VehicleDetails } from '../../lib/types';
 import { openHotAlert } from '../../lib/safety';
 import { findHotHits } from '../../lib/engine';
 
@@ -103,7 +108,7 @@ const hm = (ms: number) => formatClock(ms).slice(0, 5);
 const payWhere = (p: { source: NonNullable<ScanRecord['payment']>['source']; sourceRef?: string }) => html`${PAY_SOURCE[p.source]}${p.sourceRef ? html` <span class="font-plate">${p.sourceRef}</span>` : nothing}`;
 
 /** One scan's payment result (WF-S30 30h.1): result, number, paid from → to and how it was obtained. */
-function paymentRow(sc: ScanRecord, current: boolean, obs?: Observation): TemplateResult {
+function paymentRow(sc: ScanRecord, current: boolean, urls: UrlBag, obs?: Observation): TemplateResult {
   const p = sc.payment;
   const l = sc.paymentLookup;
   const pill = sc.paymentConflict
@@ -124,7 +129,7 @@ function paymentRow(sc: ScanRecord, current: boolean, obs?: Observation): Templa
     ${p?.lastValidPayment
       ? html`<p class="mt-1 text-sm text-neutral-700" data-testid="record-last-valid">Last valid payment: ${payWhere(p.lastValidPayment)}${p.lastValidPayment.segmentId ? html` · segment <span class="font-plate">${p.lastValidPayment.segmentId}</span>` : nothing}${p.lastValidPayment.side ? ` · ${p.lastValidPayment.side}` : ''} · <span class="font-plate">${hm(p.lastValidPayment.paidFrom)} → ${hm(p.lastValidPayment.paidTo)}</span></p>`
       : nothing}
-    ${p?.ticketPhoto?.image instanceof Blob ? html`<a href=${URL.createObjectURL(p.ticketPhoto.image)} target="_blank" rel="noopener" class="mt-2 block" data-testid="record-ticket-photo"><img src=${URL.createObjectURL(p.ticketPhoto.image)} alt="Ticket photo" class="max-h-32 rounded-md border border-neutral-200" /></a><p class="text-xs text-neutral-600">Ticket photo · SHA-256 <span class="font-plate">${p.ticketPhoto.sha256.slice(0, 12)}…</span></p>` : nothing}
+    ${p?.ticketPhoto?.image instanceof Blob ? html`<a href=${urls.get(p.ticketPhoto.image)} target="_blank" rel="noopener" class="mt-2 block" data-testid="record-ticket-photo"><img src=${urls.get(p.ticketPhoto.image)} alt="Ticket photo" class="max-h-32 rounded-md border border-neutral-200" /></a><p class="text-xs text-neutral-600">Ticket photo · SHA-256 <span class="font-plate">${p.ticketPhoto.sha256.slice(0, 12)}…</span></p>` : nothing}
     ${obs && p?.status === 'paid' && paidBeyondAllowance(obs, p.paidTo) ? html`<p class="mt-1 text-xs font-semibold text-alert-strong" data-testid="record-paid-beyond-allowance">Paid past the time limit · 701 from <span class="font-plate">${hm(allowanceEnd(obs))}</span></p>` : nothing}
     <p class="mt-1 text-xs text-neutral-600">${how}</p>
     ${p?.approved ? html`<p class="mt-1 text-xs text-neutral-600">Approved: ${p.approved.method === 'lookup' ? 'automatic lookup' : 'manual check'} · officer <span class="font-plate">${p.approved.by || '—'}</span></p>` : nothing}
@@ -136,32 +141,17 @@ function paymentRow(sc: ScanRecord, current: boolean, obs?: Observation): Templa
 }
 
 /** 30h: payment results for every scan of the timing (or this scan alone). */
-function paymentRecord(rows: ScanRecord[], currentId: string, obs?: Observation): TemplateResult | typeof nothing {
+function paymentRecord(rows: ScanRecord[], currentId: string, urls: UrlBag, obs?: Observation): TemplateResult | typeof nothing {
   const withPay = rows.filter((r) => r.payment || r.paymentLookup);
   if (!withPay.length) return nothing;
-  return html`<section class="card mt-3 text-sm" data-testid="record-payment">
-    <h2 class="section-title">Payment</h2>
-    <ul class="mt-2 grid gap-2">${withPay.map((r) => paymentRow(r, r.id === currentId, obs))}</ul>
-  </section>`;
+  return html`<details class="card mt-3 text-sm" data-testid="record-payment">
+    <summary class="cursor-pointer font-semibold">Payment details</summary>
+    <ul class="mt-2 grid gap-2">${withPay.map((r) => paymentRow(r, r.id === currentId, urls, obs))}</ul>
+  </details>`;
 }
 
-/** Timing status; "overdue" matches OVERDUE on the list once allowance + grace has run out. */
-function timingLine(o: Observation): TemplateResult {
-  const now = Date.now();
-  if (o.paymentOnly) return statusPill('reviewed', 'Payment control');
-  const state = timingState(o, now);
-  const started = `started ${formatDateTime(o.startedAt)}`;
-  if (state === 'overdue') {
-    const endedAt = o.allowanceEndsAt + o.graceMinutes * 60_000;
-    return html`<p class="text-sm text-neutral-700">${statusPill('overdue')} ${started} · allowance ended <span class="font-plate">${formatClock(endedAt)}</span> (${formatDuration(now - endedAt)} ago). Re-scan the vehicle to record an overstay.</p>`;
-  }
-  if (state === 'dismissed')
-    return html`<p class="text-sm text-neutral-700">${statusPill('dismissed', 'Alert dismissed')} ${started}${o.dismissReason ? ` · ${DISMISS_LABEL[o.dismissReason]}` : ''}</p>`;
-  if (o.closedReason === 'seen_elsewhere')
-    return html`<p class="text-sm text-neutral-700" data-testid="timing-seen-elsewhere">${statusPill('not_in_force', 'Closed — seen elsewhere')} ${started} · closed <span class="font-plate">${o.closedAt ? formatClock(o.closedAt) : '—'}</span> when the plate was scanned in another location${o.closedByScanId ? html` (<a class="link" href="#/record/${o.closedByScanId}">that scan</a>)` : nothing}.</p>`;
-  const pill = state === 'running' ? statusPill('timing', 'Active') : statusPill('not_in_force', state);
-  return html`<p class="text-sm text-neutral-700">${pill} ${started} · allowance ends <span class="font-plate">${formatClock(o.allowanceEndsAt)}</span></p>`;
-}
+const googleMapUrl = (fix: GeoFix) =>
+  `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${fix.latitude},${fix.longitude}`)}`;
 
 export function recordView(params: Record<string, string>, app: App): View {
   const id = params.id ?? '';
@@ -173,7 +163,12 @@ export function recordView(params: Record<string, string>, app: App): View {
   let exif: ReturnType<typeof readExifSummary> | null = null;
   const urls = new UrlBag();
   const viewer = evidenceViewer(() => app.update());
-  const scanMap = locationMap(() => app.update());
+  const scanMap = scanLocationMap(() => app.update(), { testId: 'record-location-map', pinTestId: 'record-location-pin', single: true });
+  let handoff: { offer: OffenceOffer; plate: string; vehicle: VehicleDetails; second: string } | null = null;
+  let issuing = false;
+  let disposed = false;
+  let ticker: number | undefined;
+  let loadVersion = 0;
 
   let near: string[] = [];
   /** Void / reissue (development host with the backend; owner 23/11/2026). */
@@ -262,17 +257,26 @@ export function recordView(params: Record<string, string>, app: App): View {
   let draft: string | null = null;
   let delivery: OutboxItem[] = [];
   const load = async () => {
+    const version = ++loadVersion;
     const s = await getScan(id);
+    if (disposed || version !== loadVersion) return;
     if (!s) {
       app.toast('Record not found.', 'error');
       app.navigate('/', true);
       return;
     }
+    const [currentList, timing, sightings, outbox] = await Promise.all([
+      getList(s.listId),
+      s.observationId ? getObservation(s.observationId) : undefined,
+      s.observationId ? getScansForObservation(s.observationId) : [],
+      getOutbox(),
+    ]);
+    if (disposed || version !== loadVersion) return;
     scan = s;
-    list = await getList(s.listId);
-    observation = s.observationId ? await getObservation(s.observationId) : undefined;
-    timeline = observation ? await getScansForObservation(observation.id) : [];
-    delivery = (await getOutbox()).filter((item) => (item.kind === 'scan' && item.id === s.id) ||
+    list = currentList;
+    observation = timing;
+    timeline = sightings;
+    delivery = outbox.filter((item) => (item.kind === 'scan' && item.id === s.id) ||
       (item.kind === 'observation' && item.id === s.observationId));
     app.update();
   };
@@ -396,17 +400,108 @@ export function recordView(params: Record<string, string>, app: App): View {
   };
 
   const endTiming = async () => {
-    if (!observation || observation.status !== 'active') return;
+    const timingId = observation?.id;
+    if (!timingId || observation?.status !== 'active') return;
     const ok = await app.confirm({
       title: 'Stop timing this vehicle?',
       body: 'Use when the vehicle has left or moved. Scan records are kept.',
       confirmLabel: 'Stop timing',
     });
     if (!ok) return;
-    observation = { ...observation, status: 'reset', closedAt: Date.now() };
-    await putObservation(observation);
+    const closed = await serialPayment(async () => {
+      const timing = await getObservation(timingId);
+      if (!timing || timing.status !== 'active' || timing.lastScanId !== id) return false;
+      await putObservation({ ...timing, status: 'reset', closedAt: Date.now() });
+      return true;
+    });
+    await load();
+    if (!closed) return;
     app.toast('Timing stopped.', 'success');
+  };
+
+  const currentPaymentSighting = async () => {
+    const sighting = await getScan(id);
+    if (!sighting?.observationId) return;
+    const [timing, sightings] = await Promise.all([
+      getObservation(sighting.observationId), getScansForObservation(sighting.observationId),
+    ]);
+    const now = Date.now();
+    if (!timing || !canActOnSighting(sighting, timing, now) || (!timing.paymentOnly && now >= allowanceEnd(timing))) return;
+    const offer = recordedPaymentOffer(sighting, timing, sightings);
+    if (!offer) return;
+    return { sighting, timing, offer, first: sightings.find((row) => row.id === timing.firstScanId) };
+  };
+
+  const hasPaymentEvidence = (sighting: ScanRecord, offer: OffenceOffer, first?: ScanRecord) => {
+    if (!sighting.image.size && !first?.image.size) return false;
+    const rule = sighting.meta.restriction ?? first?.meta.restriction;
+    const ticket = (rule && spaceTypeOf(rule) === 'ticket')
+      || sighting.payment?.source === 'ticket' || first?.payment?.source === 'ticket';
+    return offer.internalVariant !== 'expired_session' || !ticket || !!sighting.payment?.ticketPhoto?.image.size;
+  };
+
+  const openHandoff = async () => {
+    if (issuing || handoff || !canIssueInfringement()) return;
+    const current = await currentPaymentSighting();
+    if (!current || !hasPaymentEvidence(current.sighting, current.offer, current.first)) { await load(); return; }
+    const key = plateKey(current.sighting.plate);
+    const [hotLists, permits] = await Promise.all([getHotLists(), getAllowLists()]);
+    if (disposed || issuing || handoff) return;
+    const exact = hotLists.flatMap((row) => row.entries).find((entry) => entry.key === key)
+      ?? permits.flatMap((row) => row.entries).find((entry) => entry.key === key);
+    handoff = { offer: current.offer, plate: current.sighting.plate, vehicle: vehicleOf(exact ?? {}), second: '' };
     app.update();
+  };
+
+  const startInfringement = async () => {
+    const entry = handoff;
+    const start = host()?.startInfringement;
+    if (issuing || !start || !entry || !vehicleComplete(entry.vehicle) || plateReentry(entry.plate, entry.second) !== 'match') return;
+    issuing = true;
+    handoff = null;
+    app.update();
+    try {
+      const current = await serialPayment(currentPaymentSighting);
+      if (!current || current.sighting.plate !== entry.plate || current.offer.timeFrom !== entry.offer.timeFrom
+        || current.offer.internalVariant !== entry.offer.internalVariant || current.offer.basis !== entry.offer.basis
+        || !hasPaymentEvidence(current.sighting, current.offer, current.first)) {
+        app.toast('Sighting changed. Review the updated card.', 'warn');
+        return;
+      }
+      const currentList = await getList(current.sighting.listId);
+      if (currentList?.type !== 'timed' || disposed) return;
+      const payload = buildHandoff({
+        handoffId: crypto.randomUUID(), list: currentList, observation: current.timing, scan: current.sighting,
+        firstScan: current.first, offer: current.offer, officerNumber: officerNumber(app.settings.officerNumber),
+        device: navigator.userAgent, vehicle: entry.vehicle, plateSecondEntry: { plate: entry.second, at: Date.now() },
+      });
+      const result = await start(payload);
+      if (!result.number) return;
+      await serialPayment(async () => {
+        const fresh = await getScan(id);
+        if (!fresh || fresh.plate !== entry.plate || (fresh.infringement && fresh.infringement.status !== 'cancelled')) return;
+        const timing = await getObservation(current.timing.id);
+        const out = applyInfringementResult({ scan: fresh, observation: timing ?? current.timing, handoff: payload, result });
+        await saveScan(out.scan, result.status === 'issued' && timing?.status === 'active' && timing.lastScanId === id ? out.observation : undefined);
+      });
+      hasBundle = !!(await getBundle(result.number))?.record;
+    } catch (error) {
+      app.toast(`Infringement not started: ${(error as Error).message}`, 'error');
+    } finally {
+      issuing = false;
+      await load();
+    }
+  };
+
+  const dismissPayment = async () => {
+    if (issuing || handoff) return;
+    const ok = await app.confirm({ title: 'Dismiss payment alert?', body: 'Parking timing will continue.', confirmLabel: 'Dismiss' });
+    if (!ok) return;
+    await serialPayment(async () => {
+      const current = await currentPaymentSighting();
+      if (current) await saveScan({ ...current.sighting, paymentAlertDismissedAt: Date.now() });
+    });
+    await load();
   };
 
   const row = (label: string, value: TemplateResult | string) => html`<dt class="text-neutral-600">${label}</dt><dd class="min-w-0 wrap-anywhere">${value}</dd>`;
@@ -414,12 +509,22 @@ export function recordView(params: Record<string, string>, app: App): View {
   return {
     async mount() {
       await load();
+      if (disposed) return;
+      if (scan) scanMap.setScans([scan]);
+      ticker = window.setInterval(() => {
+        if (observation?.status === 'active' && !document.hidden) app.update();
+      }, 1000);
       hasBundle = !!(scan?.infringement && (await getBundle(scan.infringement.number))?.record);
-      // Server decisions (void approved, payment) arrive by sync: reload the record when they do.
-      unsubBackend = onBackendChange(() => void getScan(id).then((fresh) => { if (fresh && scan && !lifecycle) { scan = fresh; app.update(); } }));
+      if (disposed) return;
+      // A late payment lookup can change the card's offer and timing.
+      unsubBackend = onBackendChange(() => {
+        if (!lifecycle && !issuing) void load();
+      });
       app.update();
     },
     unmount: () => {
+      disposed = true;
+      window.clearInterval(ticker);
       unsubBackend?.();
       viewer.close();
       scanMap.close();
@@ -429,6 +534,9 @@ export function recordView(params: Record<string, string>, app: App): View {
       if (!scan) return html`${header({ title: 'Loading…', back: () => app.back() })}`;
       const s = scan;
       const loc = s.meta.location;
+      const related = timeline.flatMap((record, index) => record.id !== s.id ? [{ record, number: index + 1 }] : []);
+      const first = timeline.find((record) => record.id === observation?.firstScanId) ?? s;
+      const paymentOffer = observation ? recordedPaymentOffer(s, observation, timeline) : null;
       /** 31h.2: a scan with an issued infringement cannot be edited or deleted (IR-23). */
       const locked = !!s.infringement && s.infringement.status !== 'cancelled';
       return html`${header({
@@ -444,17 +552,23 @@ export function recordView(params: Record<string, string>, app: App): View {
                 <img src=${urls.get(s.image)} alt="" class="w-full rounded-md border border-neutral-200 bg-black" />
               </button>`
               : html`<p class="card text-sm text-neutral-600">Typed sighting · no photo captured</p>`}
-            ${loc ? scanMap.render({
-              title: 'Scan location', testId: 'record-location-map', label: 'Recorded GPS position at the centre of the map, north up',
-              pins: [{ id: s.id, fix: loc, marker: html`<span class="block h-4 w-4 rounded-full border-2 border-white bg-pending shadow" data-testid="record-location-pin"></span>` }],
-              action: html`<a class="link ml-auto inline-flex min-h-11 items-center" href=${mapUrl(loc)} target="_blank" rel="noopener noreferrer">Open in Maps</a>`,
-            }) : nothing}
+            ${loc ? scanMap.render() : nothing}
           </div>
-          <div class="mt-3 flex flex-wrap items-center gap-2">${plateBadge(s.plate, 'lg')}${outcomeChip(s.outcome, s)}${s.corrected ? html`<span class="chip border-neutral-300 bg-surface text-xs text-neutral-700">${icon('edit', 'h-3.5 w-3.5')} OCR corrected</span>` : nothing}</div>
+          <div class="mt-3 flex flex-wrap items-center gap-2">${observation ? nothing : plateBadge(s.plate, 'lg')}${outcomeChip(s.outcome, s)}<time class="text-xs text-neutral-600">${formatStamp(s.meta.capturedAt)}</time>${s.corrected ? html`<span class="chip border-neutral-300 bg-surface text-xs text-neutral-700">${icon('edit', 'h-3.5 w-3.5')} OCR corrected</span>` : nothing}</div>
+          ${observation ? recordSightingCard({
+            scan: s, timing: observation, now: Date.now(),
+            restriction: first.meta.restriction ?? (list?.type === 'timed' ? list.restrictions.find((row) => row.id === observation?.restrictionId) : undefined),
+            photo: first.thumb.size ? urls.get(first.thumb) : undefined,
+            offer: paymentOffer,
+            canIssue: !issuing && list?.type === 'timed' && canIssueInfringement() && !!paymentOffer && hasPaymentEvidence(s, paymentOffer, first),
+            paymentNeedsEvidence: !!paymentOffer && !hasPaymentEvidence(s, paymentOffer, first),
+            rescan: list?.type === 'timed' && !isPlaceholderList(list) ? () => app.navigate(`/scan/${s.listId}`) : undefined,
+            vehicleLeft: () => void endTiming(), issue: () => void openHandoff(), dismiss: () => void dismissPayment(),
+          }) : nothing}
           ${isConfigured() && delivery.length ? html`<section class="card mt-3 text-sm" aria-label="Delivery status"><ul class="grid gap-1">
             ${delivery.map((item) => html`<li>${item.kind === 'scan' ? 'Scan' : 'Timing'} · ${item.rejected ? 'Rejected' : 'Pending sync'}${item.lastError ? ` · ${item.lastError}` : ''}</li>`)}
           </ul></section>` : nothing}
-          ${paymentRecord(timeline.length ? timeline : [s], s.id, observation ?? undefined)}
+          ${paymentRecord(timeline.length ? timeline : [s], s.id, urls, observation)}
           ${s.paymentConflict && s.payment && s.paymentAlt && !locked
             ? html`<section class="card mt-3 text-sm" data-testid="record-payment-approval">
                 ${banner('alert', 'Payment results disagree', html`Check plate <span class="font-plate">${s.plate}</span>, then choose.`)}
@@ -502,40 +616,34 @@ export function recordView(params: Record<string, string>, app: App): View {
               ?? s.revisions?.map((r) => html`<li><span class="font-plate font-semibold">${r.plate}</span> · ${r.outcome.replaceAll('_', ' ')} · ${formatDateTime(r.at)}</li>`)}</ul>
           </section>` : nothing}
 
-          ${observation
-            ? html`<section class="card mt-4">
-                <h2 class="section-title">Timing (${observation.restrictionCode}${observation.paymentOnly ? '' : ` · ${formatMinutes(observation.limitMinutes)}`}${observation.graceMinutes ? ` + ${observation.graceMinutes}m grace` : ''})</h2>
-                ${timingLine(observation)}
+          ${related.length ? html`<details class="card mt-3">
+            <summary class="cursor-pointer font-semibold">Other sightings (${related.length})</summary>
                 <ol class="mt-3 grid grid-cols-1 gap-2">
-                  ${timeline.map(
-                    (t, i) => html`<li>
-                      <a href="#/record/${t.id}" class="flex items-center gap-3 rounded-md p-2 ${t.id === s.id ? 'bg-surface-sunken' : ''}">
+                  ${related.map(
+                    ({ record: t, number }) => html`<li>
+                      <a href="#/record/${t.id}" class="flex items-center gap-3 rounded-md p-2">
                         <img src=${urls.get(t.thumb)} alt="" class="h-12 w-16 rounded-md object-cover" />
                         <div class="min-w-0 flex-1 text-sm">
-                          <p class="font-semibold">Scan ${i + 1} · <span class="font-plate">${formatClock(t.meta.capturedAt)}</span> · <span class="font-plate">${t.plate}</span></p>
-                          <p class="text-xs text-neutral-600">${i === 0 ? 'First sighting' : `+${formatDuration(t.meta.capturedAt - observation!.startedAt)} after scan 1`}</p>
+                          <p class="font-semibold">Scan ${number} · <span class="font-plate">${formatClock(t.meta.capturedAt)}</span></p>
                           <div class="mt-1 flex flex-wrap gap-1">${outcomeChip(t.outcome, t)}${sameVehicleLink(t.lookalikes) ? lookalikeChip() : nothing}</div>
                         </div>
                       </a>
                     </li>`,
                   )}
                 </ol>
-                ${observation.status === 'active'
-                  ? html`<button type="button" class="btn-secondary mt-3 w-full" @click=${endTiming}>Stop timing (vehicle left)</button>`
-                  : nothing}
-              </section>`
-            : nothing}
+          </details>` : nothing}
 
           <section class="card mt-4">
-            <h2 class="section-title">Capture metadata</h2>
-            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+            <details>
+            <summary class="cursor-pointer font-semibold">Capture metadata</summary>
+            <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
               ${paymentLines(s.meta.payment).map(line => row('Paid parking', line))}
               ${row('Device time', html`<span class="font-plate">${formatStamp(s.meta.capturedAt)}</span>`)}
               ${row('ISO 8601', html`<span class="font-plate text-xs">${s.meta.capturedAtLocal}</span>`)}
               ${row('UTC', html`<span class="font-plate">${new Date(s.meta.capturedAt).toISOString()}</span>`)}
               ${row('Time zone', s.meta.timeZone)}
               ${loc
-                ? html`${row('Lat, lng', html`<a class="link font-plate" href=${mapUrl(loc)} target="_blank" rel="noopener noreferrer">${formatLatLng(loc)}</a>`)}
+                ? html`${row('Lat, lng', html`<a class="link font-plate" href=${googleMapUrl(loc)} target="_blank" rel="noopener noreferrer">${formatLatLng(loc)}</a>`)}
                   ${row('Accuracy', `±${loc.accuracy.toFixed(1)} m`)}
                   ${loc.altitude !== null ? row('Altitude', `${loc.altitude.toFixed(1)} m${loc.altitudeAccuracy !== null ? ` ±${loc.altitudeAccuracy.toFixed(1)}` : ''}`) : nothing}
                   ${loc.heading !== null ? row('Heading', `${loc.heading.toFixed(0)}°`) : nothing}
@@ -545,6 +653,7 @@ export function recordView(params: Record<string, string>, app: App): View {
               ${row('OCR', describeOcr(s))}
               ${row('SHA-256', html`<span class="font-plate text-xs">${s.sha256}</span>`)}
             </dl>
+            </details>
             <button type="button" class="btn-secondary mt-3 w-full" @click=${verify} ?disabled=${integrity === 'checking'}>${icon('shield')} Verify image integrity & EXIF</button>
             ${integrity === 'ok'
               ? html`<div class="mt-3">${banner('active', 'Image hash matches the value recorded at capture.', undefined, 'integrity-ok')}</div>`
@@ -561,7 +670,14 @@ export function recordView(params: Record<string, string>, app: App): View {
             <button type="button" class="btn-secondary" ?disabled=${locked} @click=${remove}>${icon('trash')} Delete</button>
           </div>
         `)}
-        ${viewer.render()}`;
+        ${viewer.render()}
+        ${handoff ? infringementHandoffSheet({
+          first: handoff.plate, offer: handoff.offer, handoffVehicle: handoff.vehicle, plateSecond: handoff.second,
+          onVehicle: (patch) => { if (handoff) handoff.vehicle = { ...handoff.vehicle, ...patch }; app.update(); },
+          onPlate: (plate) => { if (handoff) handoff.second = plate; app.update(); },
+          onStart: () => void startInfringement(),
+          onCancel: () => { handoff = null; app.update(); },
+        }) : nothing}`;
     },
   };
 }

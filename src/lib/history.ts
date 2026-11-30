@@ -81,9 +81,9 @@ export function expiredPermitOf(d: Decision): ScanRecord['expiredPermit'] {
   return 'then' in d ? expiredPermitOf(d.then) : undefined;
 }
 
-export function alertState(s: ScanRecord): AlertState {
+export function alertState(s: ScanRecord, kinds: readonly AlertKind[] = alertKinds(s)): AlertState {
   if (s.infringement && (s.infringement.status === 'issued' || s.infringement.status === 'void_requested')) return 'issued';
-  if (s.alertDismissal) return 'dismissed';
+  if (s.alertDismissal || (s.paymentAlertDismissedAt && kinds.length === 1 && kinds[0] === 'payment_702')) return 'dismissed';
   return 'open';
 }
 
@@ -93,7 +93,10 @@ const newestFirst = (a: ScanRecord, b: ScanRecord) => b.meta.capturedAt - a.meta
 export function alertsFor(scans: readonly ScanRecord[], day: string): AlertRow[] {
   return scans
     .filter((s) => dayOf(s.meta.capturedAt) === day)
-    .map((scan) => ({ scan, kinds: alertKinds(scan, scans), state: alertState(scan) }))
+    .map((scan) => {
+      const kinds = alertKinds(scan, scans);
+      return { scan, kinds, state: alertState(scan, kinds) };
+    })
     .filter((r) => r.kinds.length > 0)
     .sort((a, b) => newestFirst(a.scan, b.scan));
 }

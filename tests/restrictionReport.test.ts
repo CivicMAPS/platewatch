@@ -27,6 +27,11 @@ describe('missing-restrictions report (OQ26-14)', () => {
     expect((await reportsForList('ph-1')).map((x) => x.id)).toEqual([r.id]);
     expect((await getOutbox()).some((o) => o.kind === 'restrictionReport' && o.id === r.id)).toBe(true);
     const json = await reportJson(r);
+    expect(json.location).toBeNull();
     expect(json.photo).toEqual({ sha256: photo.sha256, capturedAt: 1, jpegBase64: Buffer.from([1, 2, 3, 250]).toString('base64') });
+    expect((await reportJson({
+      ...r, location: { latitude: 0, longitude: 144.96, accuracy: 4, altitude: null,
+        altitudeAccuracy: null, heading: null, speed: null, timestamp: 1 },
+    })).location).toEqual({ lat: 0, lng: 144.96, accuracyM: 4 });
   });
 });

@@ -86,6 +86,10 @@ async function base64(b: Blob): Promise<string> {
 
 /** What the backend receives (PUT /api/restriction-reports/:id). */
 export async function reportJson(r: RestrictionReport): Promise<Record<string, unknown>> {
-  const { photo, ...rest } = r;
-  return { ...rest, photo: { sha256: photo.sha256, capturedAt: photo.capturedAt, jpegBase64: await base64(photo.image) } };
+  const { photo, location, ...rest } = r;
+  return {
+    ...rest,
+    location: location ? { lat: location.latitude, lng: location.longitude, accuracyM: location.accuracy } : null,
+    photo: { sha256: photo.sha256, capturedAt: photo.capturedAt, jpegBase64: await base64(photo.image) },
+  };
 }

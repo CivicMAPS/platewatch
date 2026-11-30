@@ -25,6 +25,7 @@ import { tagsView } from './ui/views/tags';
 import { hotLogView } from './ui/views/hotLog';
 import { alertsView, dayView, historyView, plateView } from './ui/views/history';
 import { reportRestrictionsView } from './ui/views/reportRestrictions';
+import { temporaryListsView } from './ui/views/temporaryLists';
 
 const root = document.getElementById('app');
 if (!root) throw new Error('#app root missing');
@@ -40,6 +41,7 @@ const app = new App(root)
   .route('/record/:id', recordView)
   .route('/text', textReaderView)
   .route('/dismissed', dismissedView)
+  .route('/temporary', temporaryListsView)
   .route('/tags', tagsView)
   .route('/hotlog/:entryId', hotLogView)
   .route('/alerts', alertsView)

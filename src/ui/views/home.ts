@@ -8,7 +8,7 @@ import type { ListType, Observation, PlateList, StreetSide, TimedList } from '..
 import { getScansForObservation, getScansSince } from '../../lib/db';
 import { todaySummary } from '../../lib/history';
 import type { App, View } from '../app';
-import { canImportOnDevice, creatableListTypes, isActiveList, policyContext } from '../../lib/listPolicy';
+import { canImportOnDevice, creatableListTypes, isActiveList, policyContext, temporaryLists } from '../../lib/listPolicy';
 import { onBackendChange } from '../../lib/backend';
 import { host } from '../../lib/host';
 import { emptyState, header, icon, LIST_TYPE_META, page, statusPill, typeChip } from '../components';
@@ -41,6 +41,8 @@ export function homeView(_p: Record<string, string>, app: App): View {
   const unassigned = new Set<string>();
   let active: Observation[] = [];
   let dismissedCount = 0;
+  /** WS3 3.3: officer lists from earlier days, kept for reuse. */
+  let temporaryCount = 0;
   let today = { scans: 0, alerts: 0 };
   let loaded = false;
   let query = '';
@@ -54,7 +56,9 @@ export function homeView(_p: Record<string, string>, app: App): View {
 
   const load = async () => {
     // In EnforcementMAPS an officer list lasts for its day only (OQ26-5).
-    lists = (await getLists()).filter((l) => isActiveList(l, policy));
+    const all = await getLists();
+    lists = all.filter((l) => isActiveList(l, policy));
+    temporaryCount = temporaryLists(all, policy).length;
     for (const list of lists) {
       const rpas = listRpas(list);
       rpasByList.set(list.id, rpas);
@@ -283,6 +287,12 @@ export function homeView(_p: Record<string, string>, app: App): View {
                     ${otherSection('permit_zone', otherMatches)}${otherSection('hot', otherMatches)}${otherSection('allow', otherMatches)}`
                     : html`<p class="card text-sm text-neutral-600" data-testid="no-results">${q ? 'No lists match your search.' : zone || rpa ? 'No lists in this area.' : 'No unassigned lists. Select an area or search to find a list.'}
                       ${q && (zone || rpa) ? html`<button type="button" class="link" @click=${() => setArea(null, null)}>Search all areas</button>` : nothing}</p>`}`}
+          ${loaded && temporaryCount
+            ? html`<button type="button" class="card mb-3 flex w-full items-center justify-between text-left" data-testid="temporary-link" @click=${() => app.navigate('/temporary')}>
+                <span><span class="font-semibold">Temporary lists</span><span class="block text-sm text-neutral-600">Your lists from earlier shifts, to use again</span></span>
+                <span class="flex items-center gap-2"><span class="font-plate font-semibold">${temporaryCount}</span><span class="text-neutral-500">${icon('chevron')}</span></span>
+              </button>`
+            : nothing}
           ${loaded && dismissedCount
             ? html`<button type="button" class="card flex w-full items-center justify-between text-left" data-testid="dismissed-link" @click=${() => app.navigate('/dismissed')}>
                 <span><span class="font-semibold">Dismissed captures</span><span class="block text-sm text-neutral-600">Patrol captures dismissed at review, kept apart from every list</span></span>

@@ -34,6 +34,7 @@ import { banner, header, icon, LIST_TYPE_META, page, plateBadge, riskPill, statu
 import { segmentLabel } from './home';
 import { isPlaceholderList, reportsForList, type RestrictionReport } from '../../lib/restrictionReport';
 import { getOutbox } from '../../lib/db';
+import { useListToday } from './temporaryLists';
 
 /** Scan outcome → CivicMAPS status (assessment §3): colour + icon + text, no red. */
 const OUTCOME_STATUS: Record<ScanRecord['outcome'], { kind: StatusKind; text: string }> = {
@@ -372,7 +373,8 @@ export function listDetailView(params: Record<string, string>, app: App): View {
           ${perm.locked === 'system'
             ? html`<div class="mt-3">${banner('pending', 'Read-only system list', 'This list was imported or created in CommandMAPS. Its settings cannot be changed on this device.', 'system-locked')}</div>`
             : perm.locked === 'expired'
-              ? html`<div class="mt-3">${banner('pending', 'List expired', `Officer lists last for the day they were created${l.source?.serviceDay ? ` (${formatIsoDate(l.source.serviceDay)})` : ''}.`, 'officer-expired')}</div>`
+              ? html`<div class="mt-3">${banner('pending', 'Temporary list', `From ${l.source?.serviceDay ? formatIsoDate(l.source.serviceDay) : 'an earlier shift'}.`, 'officer-expired')}
+                  <button type="button" class="btn-secondary mt-3 w-full" data-testid="use-today" @click=${() => void useListToday(app, l)}>${icon('refresh')} Use today</button></div>`
               : nothing}
           ${isPlaceholderList(l)
             ? html`<div class="mt-4" data-testid="placeholder-segment">${banner('alert', 'Restrictions not entered', 'Scanning is off for this segment.')}
@@ -382,6 +384,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
                   ? html`<ul class="mt-3 grid gap-1 text-sm" data-testid="reports">${reports.map(({ r, waiting }) => html`<li>Reported <span class="font-plate">${formatClock(r.reportedAt)}</span> · ${waiting ? 'Waiting to send' : 'Sent'}</li>`)}</ul>
                     <button type="button" class="btn-primary mt-3 w-full" data-testid="create-shift-list" @click=${() => app.navigate(`/new/timed?from=${encodeURIComponent(l.id)}&side=${encodeURIComponent(reports[0]!.r.side)}`)}>${icon('plus')} Create officer list for this shift</button>`
                   : nothing}</div>`
+            : perm.locked === 'expired' ? nothing
             : html`<button type="button" class="btn-primary mt-4 w-full py-4 text-md" @click=${() => app.navigate(`/scan/${l.id}`)}>${icon('camera', 'h-6 w-6', 1.75)} Scan number plate</button>`}
           ${l.type === 'timed' ? timedSection(l, now) : entriesSection(l)}
           ${l.type !== 'allow' ? recentSection() : nothing}

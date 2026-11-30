@@ -870,6 +870,11 @@ async function main() {
   if (!(await page.$eval('#name', (el) => el.value)).includes('shift')) throw new Error('shift list should be named for the shift');
   await page.goto(`${ORIGIN}/#/`);
   await page.waitForSelector('[data-testid=list-search]', { visible: true });
+  // WS3 3.3 (OQ34-3): Temporary lists open; the development build keeps every list active, so it is empty.
+  await page.goto(`${ORIGIN}/#/temporary`);
+  await waitText('No temporary lists');
+  await page.goto(`${ORIGIN}/#/`);
+  await page.waitForSelector('[data-testid=list-search]', { visible: true });
   log('placeholder segment: scan disabled → missing restrictions reported with sign photo and corrected side → officer list for the shift prefilled');
 
   // Imported lists are system lists (OQ26-5). In the development build they stay editable and

@@ -156,6 +156,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (from && to && from !== to) corrections.push({ from, to, at: Date.now() });
   };
   const captureContext = (selected: PlateList | null, at: number): Partial<PendingCapture['meta']> => {
+    if (selected?.type === 'permit_zone')
+      return { permitZone: { councilCode: selected.councilCode, rpa: selected.rpa, segment: structuredClone(selected.segment) } };
     if (selected?.type !== 'timed') return {};
     const restriction = restrictionInForce(selected, at)?.restriction;
     return {

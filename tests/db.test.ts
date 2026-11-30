@@ -29,7 +29,7 @@ import {
 } from '../src/lib/db';
 import { applyDismissal } from '../src/lib/dismissal';
 import { newObservation } from '../src/lib/engine';
-import type { DismissedCapture, ScanRecord } from '../src/lib/types';
+import type { DismissedCapture, PermitZoneList, ScanRecord, TimedList } from '../src/lib/types';
 import { allow, at, r2P, timed } from './fixtures';
 
 const scan = (id: string, listId: string, createdAt: number, observationId: string | null = null): ScanRecord => ({
@@ -420,5 +420,43 @@ describe('timing location and correction history', () => {
     });
     expect(await amended?.image.text()).toBe(await initial.image.text());
     expect((await getOutbox()).filter(({ kind }) => kind === 'scan')).toMatchObject([{ id: initial.id }]);
+  });
+});
+
+describe('correcting a scan after its kerb changed list type (review 30/11/2026)', () => {
+  const zoneOf = (id: string, segment: TimedList['segment']): PermitZoneList => ({
+    type: 'permit_zone', id, name: 'Ashworth St PZ', notes: '', createdAt: 0, updatedAt: 0, segment, councilCode: 'copp', rpa: '25', externalId: 'copp-x:south:all',
+  });
+
+  it('a timed scan is re-checked as timed after its kerb became a permit zone', async () => {
+    const { correctRecord } = await import('../src/lib/corrections');
+    const list = timed({ id: 'kerb' });
+    await putList(list);
+    const t = at(2026, 11, 16, 10);
+    const obs = newObservation({ id: 'o', list, plate: 'ABC123', scanId: 's', at: t, instance: { restriction: r2P(), start: t, end: t + 3600000 } });
+    const original = scan('s', list.id, t, 'o');
+    original.meta.restriction = r2P();
+    original.meta.segment = list.segment;
+    await saveScan(original, obs);
+    await putList(zoneOf(list.id, list.segment));
+    await correctRecord('s', 'ABQ123', 'ABC123');
+    const edited = await getScan('s');
+    expect(edited?.outcome).not.toBe('permit_unconfirmed');
+    expect(edited?.amendmentResult).toMatch(/^timed_/);
+  });
+
+  it('a permit zone scan is re-checked as a permit zone after its kerb became timed', async () => {
+    const { correctRecord } = await import('../src/lib/corrections');
+    const list = timed({ id: 'kerb2' });
+    const t = at(2026, 11, 16, 10);
+    const original = { ...scan('z', list.id, t), outcome: 'permit_unconfirmed' as const };
+    original.meta.permitZone = { councilCode: 'copp', rpa: '25', segment: list.segment };
+    await putList(zoneOf(list.id, list.segment));
+    await saveScan(original);
+    await putList(list);
+    await correctRecord('z', 'ABQ123', 'ABC123');
+    const edited = await getScan('z');
+    expect(edited).toMatchObject({ plate: 'ABQ123', outcome: 'permit_unconfirmed', observationId: null });
+    expect(await getActiveObservations(list.id)).toHaveLength(0);
   });
 });

@@ -2,7 +2,7 @@ import { db, queue, queued, uid } from './db';
 import { capturedTimingLocation, evaluate, newObservation, resighting, timingMatches } from './engine';
 import { timingPaymentFromScans } from './paymentLookup';
 import { normalisePlate, isValidPlate, plateKey } from './plate';
-import type { Observation, PaymentCheck, PaymentLookup, ScanRecord } from './types';
+import type { Observation, PaymentCheck, PaymentLookup, PlateList, ScanRecord } from './types';
 
 /** Amend the record and repair both affected sighting histories in one transaction. */
 export async function correctRecord(id: string, input: string, expectedPlate: string, payment?: { lookup: PaymentLookup; check?: PaymentCheck }) {
@@ -18,9 +18,20 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
   if (s.infringement && s.infringement.status !== 'cancelled') throw new Error('Issued evidence is locked.');
   const lists = await tx.objectStore('lists').getAll();
   const previous = s.observationId ? await obs.get(s.observationId) : undefined;
-  const currentList = lists.find(l => l.id === s.listId) ?? lists.find(l => l.id === previous?.listId);
+  const found = lists.find(l => l.id === s.listId) ?? lists.find(l => l.id === previous?.listId);
   const location = capturedTimingLocation(s);
-  const list = currentList?.type === 'timed' && (s.meta.restriction !== undefined || location)
+  // Re-check under the regime the scan was taken in: a kerb's list can change type on re-import
+  // (timed ↔ permit zone) keeping its ID. A timed capture always holds its restriction or location.
+  const capturedTimed = s.meta.restriction !== undefined || !!location;
+  const currentList: PlateList | undefined = found?.type === 'permit_zone' && capturedTimed
+    ? { type: 'timed', id: found.id, name: found.name, notes: found.notes, createdAt: found.createdAt, updatedAt: found.updatedAt,
+        segment: found.segment, restrictions: [], allowListIds: [], payment: { easyPark: [], payStay: [] },
+        ...(found.rpa ? { rpa: found.rpa } : {}), ...(found.externalId ? { externalId: found.externalId } : {}) }
+    : found?.type === 'timed' && s.meta.permitZone
+      ? { type: 'permit_zone', id: found.id, name: found.name, notes: found.notes, createdAt: found.createdAt, updatedAt: found.updatedAt,
+          segment: s.meta.permitZone.segment, councilCode: s.meta.permitZone.councilCode, rpa: s.meta.permitZone.rpa }
+      : found;
+  const list = currentList?.type === 'timed' && capturedTimed
     ? { ...currentList,
         ...(s.meta.restriction !== undefined ? { restrictions: s.meta.restriction ? [s.meta.restriction] : [], untimedControls: [], payment: s.meta.payment } : {}),
         segment: { ...(s.meta.segment ?? currentList.segment), ...(location ? { side: location.side } : {}) },

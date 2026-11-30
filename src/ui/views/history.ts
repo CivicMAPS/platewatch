@@ -11,7 +11,8 @@ import { permitValidity } from '../../lib/permit';
 import { normalisePlate } from '../../lib/plate';
 import { describeVehicle } from '../../lib/vehicle';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate } from '../../lib/time';
-import type { Observation, PlateList, ScanRecord } from '../../lib/types';
+import type { Observation, PlateList, ScanRecord, SharedSighting } from '../../lib/types';
+import { host } from '../../lib/host';
 import type { App, View } from '../app';
 import { emptyState, header, icon, page, plateBadge, statusPill, UrlBag } from '../components';
 import { locationMap } from '../locationMap';
@@ -232,8 +233,36 @@ export function plateView(p: Record<string, string>, app: App, tab: 'summary' | 
   let res: PlateSearch | null = null;
   let lists: PlateList[] = [];
   let observations: Observation[] = [];
+  /** WS3 4.2: the council's history from every officer, when switched on (off by default). */
+  let shared: { state: 'off' } | { state: 'loading' } | { state: 'error'; message: string } | { state: 'ok'; rows: SharedSighting[] } = { state: 'off' };
   const urls = new UrlBag();
   const base = `/plate/${encodeURIComponent(plate)}`;
+  const loadShared = async () => {
+    const h = host();
+    if (!app.settings.sharedHistory || !h?.plateHistory) return;
+    shared = { state: 'loading' };
+    app.update();
+    try {
+      shared = { state: 'ok', rows: (await h.plateHistory(plate)).filter((x) => !x.mine) };
+    } catch (e) {
+      shared = { state: 'error', message: (e as Error).message };
+    }
+    app.update();
+  };
+  const sharedSection = () =>
+    shared.state === 'off'
+      ? nothing
+      : html`<section class="mt-4" data-testid="shared-history">
+          <h2 class="section-title">Other officers</h2>
+          ${shared.state === 'loading'
+            ? html`<p class="text-sm text-neutral-600">Loading…</p>`
+            : shared.state === 'error'
+              ? html`<p class="text-sm text-neutral-600" data-testid="shared-history-error">Not available: ${shared.message}</p>`
+              : shared.rows.length
+                ? html`<ul class="card divide-y divide-neutral-200 py-1">${shared.rows.map((x) => html`<li class="flex flex-wrap items-center gap-2 py-2 text-sm" data-testid="shared-sighting">
+                    <span class="font-plate">${formatDateTime(x.capturedAt)}</span><span class="text-neutral-700">${x.outcome.replace(/_/g, ' ')}</span>${x.officerNumber ? html`<span class="text-neutral-600">Officer <span class="font-plate">${x.officerNumber}</span></span>` : nothing}</li>`)}</ul>`
+                : html`<p class="text-sm text-neutral-600">No sightings by other officers.</p>`}
+        </section>`;
   const didYouMean = () =>
     res?.lookalikes.length
       ? html`<p class="mt-2 text-sm" data-testid="plate-lookalikes">Did you mean ${res.lookalikes.map((x, i) => html`${i ? ', ' : ''}<a class="link font-plate" href="#/plate/${encodeURIComponent(x)}">${x}</a>`)}?</p>`
@@ -257,6 +286,7 @@ export function plateView(p: Record<string, string>, app: App, tab: 'summary' | 
       observations = d.observations;
       res = searchPlate(plate, { ...d, now: Date.now() });
       app.update();
+      if (tab === 'summary') void loadShared();
     },
     unmount: () => urls.revokeAll(),
     render() {
@@ -267,7 +297,7 @@ export function plateView(p: Record<string, string>, app: App, tab: 'summary' | 
           ${!res
             ? nothing
             : tab === 'summary'
-              ? summary(res)
+              ? html`${summary(res)}${sharedSection()}`
               : tab === 'scans'
                 ? res.scans.length
                   ? html`<ul class="mt-1 grid gap-2" data-testid="plate-scans">${res.scans.map((s) => scanRow(s, { lists, observations, urls, withDate: true }))}</ul>`

@@ -504,6 +504,19 @@ export interface PaymentLookup {
   lastValidPayment?: PaymentElsewhere;
 }
 
+/** A sighting of a plate from the council's plate history (any officer), without images (WS3 4.2). */
+export interface SharedSighting {
+  id: string;
+  plate: string;
+  outcome: string;
+  capturedAt: number;
+  officerNumber: string | null;
+  listId: string | null;
+  location: { lat: number; lng: number; accuracyM: number | null } | null;
+  /** Synced from this device. */
+  mine: boolean;
+}
+
 export interface PaymentSession {
   source: PaymentSource;
   sourceRef: string;
@@ -692,6 +705,11 @@ export interface Settings {
    */
   backendUrl: string;
   backendToken: string;
+  /**
+   * WS3 4.2 (OQ35-5): show the council's plate history from every officer on the plate screen.
+   * Off by default: field test history is this device only; switch on once the backend serves it.
+   */
+  sharedHistory: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -707,6 +725,7 @@ export const DEFAULT_SETTINGS: Settings = {
   officerNumber: '',
   backendUrl: '',
   backendToken: '',
+  sharedHistory: false,
 };
 
 /* ─────────────────────────── Hot-list entry log (WF-S29) ─────────────────────────── */

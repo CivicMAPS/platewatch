@@ -115,6 +115,7 @@ const handler = createApp(db, {
   tokensDir,
   version: pkg.version,
   offences: offencesEnv(env.PLATEWATCH_OFFENCES),
+  sharedHistory: env.PLATEWATCH_SHARED_HISTORY === 'on',
 });
 
 // Raise the soft Code 1 for hits the handset could not report (and auto-escalate if configured).

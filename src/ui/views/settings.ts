@@ -222,6 +222,10 @@ export function settingsView(_p: Record<string, string>, app: App): View {
         <button type="button" class="btn-secondary" data-testid="backend-test" ?disabled=${busy || !b.configured} @click=${() => void runBackendTest()}>${icon('refresh')} Test connection</button>
         <button type="button" class="btn-secondary" data-testid="backend-sync" ?disabled=${b.syncing || !b.configured} @click=${() => void syncNow()}>${icon('share')} Sync now</button>
       </div>
+      <label class="flex items-center justify-between gap-3">
+        <span><span class="block font-medium">Council plate history (all officers)</span><span class="text-sm text-neutral-600">Off for field test. Switch on once the backend serves it.</span></span>
+        <input type="checkbox" class="h-6 w-6 accent-primary" data-testid="shared-history" .checked=${s.sharedHistory} @change=${(e: Event) => void app.updateSettings({ sharedHistory: (e.target as HTMLInputElement).checked })} />
+      </label>
       <button type="button" class="btn-ghost" ?disabled=${!b.configured} @click=${async () => { const n = await enqueueAll(); app.toast(`${n} record(s) queued for the backend.`, 'info'); void syncNow(); }}>Send every record on this device</button>
       <p class="text-xs text-neutral-500">Scan records include number plates, locations and thumbnails; evidence images are sent only for issued infringements and acknowledged hot-list sightings.</p>
     </section>`;

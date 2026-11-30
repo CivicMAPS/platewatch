@@ -249,6 +249,7 @@ Errors: `{ error: <code>, message, details? }`.
 | POST | `/api/infringements/statements` | device | `{ keyId, scanId, allocation, closing?, record? }` → `{ number, status }` (idempotent) |
 | POST | `/api/infringements/:number/void-request` | issuing device | `{ reason, note?, requestedAt, officerNumber }` |
 | PUT | `/api/evidence/:scanId` | device | JPEG body, `X-Content-SHA256` |
+| GET | `/api/plate-history?plate=` | device | Every officer's sightings of a plate, newest first, no images (`mine` = this device). 404 `shared_history_off` unless `PLATEWATCH_SHARED_HISTORY=on` (WS3 4.2) |
 | GET | `/api/offences` | device | Council offence labels `{ offences: [{ code, label }] }` from `PLATEWATCH_OFFENCES` (OQ30-8) |
 | PUT | `/api/restriction-reports/:id` | device | Missing restrictions on a placeholder segment: segment, listed and confirmed side, note, location, `photo: { sha256, jpegBase64 }` (idempotent, OQ26-14) |
 | GET | `/api/updates?since=` | device | Infringement status and alert acknowledgements since the cursor |

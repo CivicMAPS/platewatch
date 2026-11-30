@@ -35,6 +35,8 @@ export interface Config {
   /** CivicMAPS design tokens and fonts (src/styles/civicmaps), served at /console/civicmaps/. */
   tokensDir?: string;
   version: string;
+  /** WS3 4.2: serve the cross-officer plate history (PLATEWATCH_SHARED_HISTORY=on). Off by default. */
+  sharedHistory?: boolean;
   /** The council's offence table (OQ30-8), e.g. from PLATEWATCH_OFFENCES. */
   offences?: { code: string; label: string }[];
   now?: () => number;
@@ -97,6 +99,21 @@ export function createApp(db: Db, cfg: Config) {
   r.on('GET', '/api/offences', async (c) => {
     await deviceAuth(c);
     return { offences: cfg.offences ?? [] };
+  });
+
+  /** WS3 4.2 (OQ35-5): every officer's sightings of a plate, newest first, without images. */
+  r.on('GET', '/api/plate-history', async (c) => {
+    const keyId = await needDevice(c);
+    if (!cfg.sharedHistory) throw new HttpError(404, 'shared_history_off', 'Council plate history is not switched on for this backend.');
+    const key = plateKey(normalisePlate(str(c.url.searchParams.get('plate'), 16)));
+    if (!key) throw new HttpError(400, 'plate', 'plate required.');
+    const rows = await db.query<{ id: string; plate: string; outcome: string; captured_at: Date; officer_number: string | null; list_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null; device_key_id: string | null }>(
+      'select id, plate, outcome, captured_at, officer_number, list_id, lat, lng, accuracy_m, device_key_id from scans where plate_key = $1 order by captured_at desc limit 200',
+      [key],
+    );
+    return {
+      sightings: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, mine: s.device_key_id === keyId })),
+    };
   });
 
   r.on('GET', '/api/health', async () => {

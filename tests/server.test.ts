@@ -105,7 +105,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await db.query('drop schema public cascade; create schema public;');
     await migrate(db);
     photoDirectory = await mkdtemp(join(tmpdir(), 'platewatch-photos-test-'));
-    const handler = createApp(db, { photos: localPhotos(photoDirectory), payments: testPaymentProvider(db), council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', now: () => t(9), safety: SAFETY, offences: [{ code: '701', label: 'Overstay time limit' }] });
+    const handler = createApp(db, { photos: localPhotos(photoDirectory), payments: testPaymentProvider(db), council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', now: () => t(9), safety: SAFETY, offences: [{ code: '701', label: 'Overstay time limit' }], sharedHistory: true });
     server = createServer((req, res) => void handler(req, res));
     await new Promise<void>((r) => server.listen(0, r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -566,6 +566,16 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const codes = a.json.byCode as { offence_code: string; variant: string; n: number }[];
     expect(codes.every((x) => x.offence_code === '701' || x.offence_code === '702')).toBe(true);
     expect(codes.find((x) => x.offence_code === '702' && x.variant === 'no_payment')?.n).toBeGreaterThan(0);
+  });
+
+  it('council plate history: every officer\'s sightings of a plate, newest first, no images (WS3 4.2)', async () => {
+    expect((await call('GET', '/api/plate-history?plate=')).status).toBe(400);
+    const h = await call('GET', '/api/plate-history?plate=zqf-907');
+    expect(h.json.sightings.length).toBeGreaterThan(0);
+    expect(h.json.sightings[0]).toMatchObject({ plate: 'ZQF907', mine: true });
+    expect(Object.keys(h.json.sightings[0]).sort()).toEqual(['capturedAt', 'id', 'listId', 'location', 'mine', 'officerNumber', 'outcome', 'plate']);
+    const at = h.json.sightings.map((x: { capturedAt: number }) => x.capturedAt);
+    expect([...at].sort((a, b) => b - a)).toEqual(at);
   });
 });
 

@@ -19,7 +19,7 @@ import { applyInfringementResult, type InfringementHandoff, type InfringementRes
 import { buildIssuedRecord, type WizardValues } from './issuance';
 import { allocateNumber, closeNumber, deviceKey, getBundle, holdWizard, ifAbandoned, raisePoolFloors, setSigningScope, evidenceJob, parseEvidenceJob, type StoredBundle } from './signer';
 import { toLocalIso } from './time';
-import type { HotHitPayload, InfringementRecord, PatrolAreaAssignment, PaymentSession, ScanRecord, Settings, VoidReason } from './types';
+import type { HotHitPayload, InfringementRecord, PatrolAreaAssignment, PaymentSession, ScanRecord, Settings, SharedSighting, VoidReason } from './types';
 
 export interface BackendState {
   configured: boolean;
@@ -641,6 +641,10 @@ export function installBackend(getSettings: () => Settings): void {
     },
     get patrolArea() {
       return areaProfile?.scope === profileScope() ? areaProfile.area : null;
+    },
+    async plateHistory(plate: string) {
+      if (!isConfigured()) throw new Error('No backend configured.');
+      return (await request<{ sightings: SharedSighting[] }>('GET', `/api/plate-history?plate=${encodeURIComponent(plate)}`, { timeoutMs: 8000 })).sightings;
     },
     async offenceTable() {
       if (!isConfigured()) throw new Error('No backend configured.');

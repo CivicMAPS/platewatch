@@ -6,7 +6,7 @@
  * provides the same contract. When it is absent the officer-safety pop-up still blocks and logs
  * on the device, and tells the officer to use the radio.
  */
-import type { HotHitPayload, PatrolAreaAssignment } from './types';
+import type { HotHitPayload, PatrolAreaAssignment, SharedSighting } from './types';
 import type { InfringementHandoff, InfringementResult } from './infringement';
 
 export interface HotHitAnswer {
@@ -50,6 +50,8 @@ export interface HotProfile {
 export interface EnforcementMapsHost {
   /** Officer number from the operating context. */
   officerNumber?: string;
+  /** WS3 4.2: the council's plate history from every officer (newest first, no images). */
+  plateHistory?(plate: string): Promise<SharedSighting[]>;
   /** The council's offence table (OQ30-8): code and label; PlateWatch's built-in labels are the fallback. */
   offenceTable?(): Promise<{ code: string; label: string }[]>;
   /** Area assigned to the signed-in officer. */

@@ -39,8 +39,9 @@ describe('non-timed residential permit zone', () => {
     expect(hit(entry)?.scope).not.toBe('applies');
   });
   it.each([
-    ['2026-01-01', '2026-11-24', 'expired'], ['2026-11-26', '2027-02-01', 'expired'],
-    ['', '2026-12-01', 'unverified'], ['2026-01-01', '2026-11-31', 'unverified'],
+    ['2026-01-01', '2026-11-20', 'expired'], ['2026-11-26', '2027-02-01', 'expired'],
+    ['2026-01-01', '2026-11-23', 'valid'], // Mon: in grace until Wed 25th
+    ['', '2026-12-01', 'valid'], ['2026-01-01', '2026-11-31', 'unverified'],
   ])('checks the validity window %s to %s', (validFrom, validTo, validity) => {
     expect(hit({ validFrom, validTo })?.validity).toBe(validity);
   });

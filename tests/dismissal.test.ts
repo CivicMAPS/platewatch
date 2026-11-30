@@ -121,8 +121,8 @@ describe('emergency vehicle and displayed permit: timing closed', () => {
 
 describe('permit displayed tag (owner direction 30/11/2026)', () => {
   it('next day: the check pop-up; Confirmed is recorded without a timer, like an emergency vehicle', () => {
-    const tag = { key: 'ABC123', plate: 'ABC123', kind: 'permit' as const, createdAt: MON_1130, sourceScanId: 's2', confirmedDay: '2026-11-16' };
-    const base2 = { list: timed(), hotLists: [], allowLists: [], observations: [], plate: 'ABC123' };
+    const tag = { key: 'ABC123', plate: 'ABC123', kind: 'permit' as const, createdAt: MON_1130, sourceScanId: 's2', confirmedDay: '2026-11-16', where: { council: 'copp', rpa: '25' } };
+    const base2 = { list: timed({ rpa: 'copp-rpa25' }), hotLists: [], allowLists: [], observations: [], plate: 'ABC123' };
     const d = evaluate({ ...base2, flags: [tag], at: at(2026, 11, 17, 9, 0) }).decision;
     expect(d).toMatchObject({ kind: 'timed_flag_check', flag: { kind: 'permit' }, confirmed: { kind: 'timed_flag_exempt' } });
     expect(FLAG_MESSAGE.permit).toMatch(/resident permit vehicle — check vehicle/);

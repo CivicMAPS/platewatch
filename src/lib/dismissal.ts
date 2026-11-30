@@ -81,7 +81,7 @@ export const DISABILITY_BLOCKED_TEXT: Record<NonNullable<ReturnType<typeof disab
  * - Emergency vehicle / permit displayed: the timing closes as dismissed, so the plate is not
  *   re-alerted this restriction period.
  */
-export function applyDismissal(args: { scan: ScanRecord; observation: Observation; reason: DismissReason; at: number }): {
+export function applyDismissal(args: { scan: ScanRecord; observation: Observation; reason: DismissReason; at: number; where?: PlateFlag['where'] }): {
   scan: ScanRecord;
   observation: Observation;
   flag?: PlateFlag;
@@ -97,7 +97,9 @@ export function applyDismissal(args: { scan: ScanRecord; observation: Observatio
           ? { ...observation, paymentWaived: 'ticket' }
           : { ...observation, status: 'dismissed', dismissReason: reason, closedAt: at },
     ...(kind
-      ? { flag: { key: plateKey(scan.plate), plate: scan.plate, kind, createdAt: at, sourceScanId: scan.id, confirmedDay: localDateString(scan.meta.capturedAt) } }
+      ? { flag: { key: plateKey(scan.plate), plate: scan.plate, kind, createdAt: at, sourceScanId: scan.id, confirmedDay: localDateString(scan.meta.capturedAt),
+          // A displayed resident permit is only checked again where it applies.
+          ...(kind === 'permit' && args.where ? { where: args.where } : {}) } }
       : {}),
   };
 }

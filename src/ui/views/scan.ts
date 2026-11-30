@@ -31,7 +31,7 @@ import {
 } from '../../lib/db';
 import { disabilityDoubles, evaluate, isDisabilityOnlyRestriction, isStatutoryRestriction, kerbPermitZone, newObservation, resighting, seenElsewhere, timingLocation, timingMatches, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
 import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, dismissReasonsFor, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT } from '../../lib/dismissal';
-import { areaId, parseArea, PERMIT_TYPE_LABEL } from '../../lib/permit';
+import { areaId, graceEnd, parseArea, PERMIT_TYPE_LABEL } from '../../lib/permit';
 import { feedback, unlockAudio } from '../../lib/feedback';
 import { accuracyTone, formatLatLng, FRESH_MS, geo, type GeoState } from '../../lib/geo';
 import { cropCanvas, mapCoverRect, padRect } from '../../lib/image';
@@ -42,7 +42,7 @@ import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinut
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { hasNativeOcr, recognisePlateNative } from '../../lib/nativeOcr';
 import { diagnosticsEnabled, logDiag } from '../../lib/diagnostics';
-import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, VehicleDetails } from '../../lib/types';
+import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, PlateFlag, VehicleDetails } from '../../lib/types';
 import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer } from '../../lib/offence';
 import { SAFE_CLEAR_LABEL } from '../../lib/hotlist';
 import { openHotAlert, raiseCode1 } from '../../lib/safety';
@@ -1013,6 +1013,12 @@ export function scanView(params: Record<string, string>, app: App): View {
       return continueTiming(r, l, at, holdFirst(then), { flagCheck: { kind: flag.kind, result: 'removed' } });
     });
 
+  /** Where a displayed resident permit applies, for its plate tag: the kerb's council and area, and street. */
+  const permitTagWhere = (l: TimedList): NonNullable<PlateFlag['where']> => {
+    const zone = kerbPermitZone(l);
+    return { ...(zone.councilCode ? { council: zone.councilCode } : {}), ...(zone.rpa ? { rpa: zone.rpa } : {}), street: l.segment.street };
+  };
+
   /**
    * Dismiss with a reason (owner direction 30/11/2026): an overstay, a no-payment result, or a first
    * sighting not timed yet. The scan keeps the reason; disability, permit and emergency tag the plate.
@@ -1034,15 +1040,16 @@ export function scanView(params: Record<string, string>, app: App): View {
         }
         // Permit displayed / police or emergency vehicle: no timer; the plate is tagged.
         const kind = DISMISS_REASONS.find((x) => x.reason === reason)?.flag;
+        const where = permitTagWhere(l);
         const saved: ScanRecord = { ...r.saved, outcome: 'permit_valid', alertDismissal: { reason, at: Date.now() } };
         await saveScan(saved);
-        if (kind) await putFlag({ key: plateKey(r.plate), plate: r.plate, kind, createdAt: Date.now(), sourceScanId: saved.id, confirmedDay: localDateString(at) });
+        if (kind) await putFlag({ key: plateKey(r.plate), plate: r.plate, kind, createdAt: Date.now(), sourceScanId: saved.id, confirmedDay: localDateString(at), ...(kind === 'permit' ? { where } : {}) });
         return { ...r, saved, dismissedReason: reason };
       }
       const obs = r.comparison?.observation ?? (d.kind === 'timed_resighting' ? d.observation : d.kind === 'timed_new' ? r.observation : undefined);
       if (!obs) return r;
       if (reason === 'disability_permit' && disabilityBlocked(obs, r.saved.meta.capturedAt, l.restrictions.find((x) => x.id === obs.restrictionId)?.description)) return r;
-      const out = applyDismissal({ scan: r.saved, observation: obs, reason, at: Date.now() });
+      const out = applyDismissal({ scan: r.saved, observation: obs, reason, at: Date.now(), where: permitTagWhere(l) });
       await dismissOverstay(out);
       // Disability: the same sighting re-timed against twice the allowance (no longer an overstay).
       const decision: Decision = d.kind === 'timed_new'
@@ -2305,7 +2312,7 @@ export function scanView(params: Record<string, string>, app: App): View {
                 ${e.permitTypes?.length ? html`<dt class="text-neutral-600">Type</dt><dd>${e.permitTypes.map((t) => `${t} · ${PERMIT_TYPE_LABEL[t]}`).join(' + ')}</dd>` : nothing}
                 ${e.rpa ? html`<dt class="text-neutral-600">Area</dt><dd class="font-plate">${e.council ? areaId(e.council, parseArea(e.rpa).area) : `RPA ${e.rpa}`}${list?.type === 'timed' && list.rpa ? html` <span class="font-sans text-neutral-600">(here: ${list.rpa})</span>` : nothing}</dd>` : nothing}
                 ${e.address ? html`<dt class="text-neutral-600">Address</dt><dd>${[e.address.streetNumber, e.address.street].filter(Boolean).join(' ')}</dd>` : e.streets?.length ? html`<dt class="text-neutral-600">Streets</dt><dd>${e.streets.join(', ')}</dd>` : nothing}
-                <dt class="text-neutral-600">Valid</dt><dd><span class="font-plate">${e.validFrom ? formatIsoDate(e.validFrom) : 'any time'}</span> to <span class="font-plate">${e.validTo ? formatIsoDate(e.validTo) : 'no end date'}</span>${h.notYetValid ? ' (not started)' : ''}</dd>
+                <dt class="text-neutral-600">Valid</dt><dd><span class="font-plate">${e.validFrom ? formatIsoDate(e.validFrom) : 'any time'}</span> to <span class="font-plate">${e.validTo ? formatIsoDate(e.validTo) : 'no end date'}</span>${h.notYetValid ? ' (not started)' : h.inGrace ? ` (ended · grace to ${formatIsoDate(graceEnd(e.validTo!))})` : ''}</dd>
                 <dt class="text-neutral-600">Vehicle</dt><dd class="font-semibold">${describeVehicle(e) || '—'}</dd>
                 ${e.council ? html`<dt class="text-neutral-600">Council</dt><dd class="font-plate">${e.council.code}</dd>` : nothing}
                 ${e.label ? html`<dt class="text-neutral-600">Holder</dt><dd>${e.label}</dd>` : nothing}

@@ -58,7 +58,8 @@ export interface VehicleDetails {
  * - FS  — foreshore: free parking in paid foreshore spaces in the council area; time limits apply.
  * A combination (prefix with COMB, e.g. RPA/COMB/FS) holds every listed type.
  */
-export type PermitType = 'RPA' | 'RSP' | 'RP' | 'FS';
+/** CS: community service worker or approved foreshore club member (City of Port Phillip PKCC). */
+export type PermitType = 'RPA' | 'RSP' | 'RP' | 'FS' | 'CS';
 
 /* ───────────────────────────── Allow list ───────────────────────────── */
 
@@ -635,6 +636,11 @@ export interface PlateFlag {
   sourceScanId: string;
   /** Local day ("YYYY-MM-DD") the vehicle was last confirmed; scans that day need no check. */
   confirmedDay: string;
+  /**
+   * Permit displayed: where that permit applies (owner direction 30/11/2026). The tag only asks for
+   * a check on a kerb in the same parking area (or, without one, on the same street).
+   */
+  where?: { council?: string; rpa?: string; street?: string };
 }
 
 /**

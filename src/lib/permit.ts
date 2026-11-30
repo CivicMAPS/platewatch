@@ -23,13 +23,13 @@ export const PERMIT_TYPE_LABEL: Record<PermitType, string> = {
 /**
  * City of Port Phillip permit numbers ("PKRP/04701/2026"), owner direction 30/11/2026:
  * PKRP resident; PKRC resident concession; PKCB combined resident + foreshore; PKCC community
- * service / club (valid in its parking area); PKFS foreshore.
+ * service / club (valid in its parking area, plus free foreshore parking, still time-limited); PKFS foreshore.
  */
 export const COPP_PERMIT_PREFIXES: Record<string, PermitType[]> = {
   PKRP: ['RPA'],
   PKRC: ['RPA'],
   PKCB: ['RPA', 'FS'],
-  PKCC: ['CS'],
+  PKCC: ['CS', 'FS'],
   PKFS: ['FS'],
 };
 const COPP_NUMBER = /^(PK[A-Z]{2})\/(\d+)\/(\d{4})$/;

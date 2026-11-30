@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { evaluate, findPermits, flagApplies, kerbPermitZone } from '../src/lib/engine';
 import { graceEnd, parsePermitNumber, permitValidity } from '../src/lib/permit';
 import type { PlateFlag } from '../src/lib/types';
-import { allow, at, timed } from './fixtures';
+import { allow, at, r2P, timed } from './fixtures';
 
 describe('COPP permit prefixes (owner direction 30/11/2026)', () => {
   it.each([
     ['PKRP/04701/2026', ['RPA'], false],
     ['PKRC/00012/2026', ['RPA'], false],
     ['PKCB/00345/2025', ['RPA', 'FS'], true],
-    ['PKCC/00077/2026', ['CS'], false],
+    ['PKCC/00077/2026', ['CS', 'FS'], true],
     ['PKFS/01200/2026', ['FS'], false],
   ] as const)('%s → %j', (no, types, combination) => {
     expect(parsePermitNumber(no)).toMatchObject({ types, combination, issueYear: Number(no.slice(-4)) });
@@ -42,6 +42,13 @@ describe('community service / club permit (PKCC)', () => {
     const list = timed({ allowListIds: [], rpa: 'copp-rpa25' });
     expect(findPermits('CLUB01', list, permit('25'), at(2026, 11, 30, 9, 0))[0]).toMatchObject({ scope: 'applies', basis: 'CS' });
     expect(findPermits('CLUB01', list, permit('7'), at(2026, 11, 30, 9, 0))[0]?.scope).toBe('other_area');
+  });
+  it('free in a foreshore space, still time-limited (owner direction 30/11/2026)', () => {
+    const fore = timed({ allowListIds: [], rpa: 'copp-rpa7', restrictions: [r2P({ description: 'Meter · Foreshore' })] });
+    const hit = findPermits('CLUB01', fore, permit('25'), at(2026, 11, 30, 9, 0), fore.restrictions[0])[0];
+    expect(hit).toMatchObject({ scope: 'payment_only', basis: 'FS' });
+    const d = evaluate({ list: fore, hotLists: [], allowLists: permit('25'), observations: [], plate: 'CLUB01', at: at(2026, 11, 30, 9, 0) }).decision;
+    expect(d).toMatchObject({ kind: 'timed_permit', then: { kind: 'timed_new' } });
   });
 });
 

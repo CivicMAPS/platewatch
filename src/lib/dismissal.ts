@@ -28,6 +28,14 @@ export const DISMISS_REASONS: readonly { reason: DismissReason; label: string; h
   { reason: 'emergency_vehicle', label: 'Police / emergency vehicle', hint: 'No timer. Plate is tagged: from tomorrow each scan asks you to check the vehicle.', flag: 'emergency' },
 ];
 
+/**
+ * The reasons offered: in a statutory restriction only an emergency vehicle; "Ticket displayed" only
+ * where payment is required and never for an overstay (a ticket does not lift the time limit).
+ */
+export function dismissReasonsFor(ctx: { paid: boolean; overstay: boolean; statutory: boolean }) {
+  return DISMISS_REASONS.filter((x) => (!ctx.statutory || x.reason === 'emergency_vehicle') && (!x.paidOnly || (ctx.paid && !ctx.overstay)));
+}
+
 export const DISMISS_LABEL: Record<DismissReason, string> = Object.fromEntries(DISMISS_REASONS.map((r) => [r.reason, r.label])) as Record<DismissReason, string>;
 
 /** The on-screen message when a tagged plate is scanned on a later day. */

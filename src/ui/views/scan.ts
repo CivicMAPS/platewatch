@@ -30,7 +30,7 @@ import {
   uid,
 } from '../../lib/db';
 import { disabilityDoubles, evaluate, isDisabilityOnlyRestriction, isStatutoryRestriction, kerbPermitZone, newObservation, resighting, seenElsewhere, timingLocation, timingMatches, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
-import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT } from '../../lib/dismissal';
+import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, dismissReasonsFor, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT } from '../../lib/dismissal';
 import { areaId, parseArea, PERMIT_TYPE_LABEL } from '../../lib/permit';
 import { feedback, unlockAudio } from '../../lib/feedback';
 import { accuracyTone, formatLatLng, FRESH_MS, geo, type GeoState } from '../../lib/geo';
@@ -1862,12 +1862,19 @@ export function scanView(params: Record<string, string>, app: App): View {
     return s?.payment && !s.paymentConflict && lookupFor !== s.id ? off : null;
   };
 
+  /**
+   * A dismissal that closes the timing (permit displayed, emergency vehicle): no further offence on
+   * this result. Disability (2 × allowance) and ticket (payment only) keep the timing, so an
+   * overstay (701) is still offered.
+   */
+  const closedByDismissal = (r: ResultState): boolean => !!r.dismissedReason && r.dismissedReason !== 'disability_permit' && r.dismissedReason !== 'ticket_displayed';
+
   /** The offer the current result supports now, for the hand-off (re-checked at Start). */
   const currentOffer = (): OffenceOffer | null => {
     const r = result;
     const o = r ? offerTiming(r) : undefined;
     if (!r || !o || !pending) return null;
-    if (r.dismissedReason && r.dismissedReason !== 'disability_permit') return null;
+    if (closedByDismissal(r)) return null;
     return offerAt(r, o, pending.meta.capturedAt);
   };
 
@@ -1883,7 +1890,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     }
     if (r.decision.kind === 'timed_resighting') {
       const obs = r.comparison?.observation ?? r.decision.observation;
-      const offer = r.dismissedReason && r.dismissedReason !== 'disability_permit' ? null : offerAt(r, obs, at);
+      const offer = closedByDismissal(r) ? null : offerAt(r, obs, at);
       const paid = !obs.concession && !obs.paymentWaived && isPaidSpace();
       return html`${offer ? offerCard(offer) : nothing}${paid ? lookupCard(r) : nothing}${paid ? manual : nothing}
         ${obs.payment?.status === 'paid' && !obs.concession && !obs.paymentWaived
@@ -2039,7 +2046,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         ${decisionPanel(r)}
         ${linkedNote(r)}
         ${r.saved?.infringement ? issuedCard(r.saved.infringement) : nothing}
-        ${r.saved?.infringement?.status === 'issued' || (r.dismissedReason && r.dismissedReason !== 'disability_permit') ? nothing : paymentSection(r)}
+        ${r.saved?.infringement?.status === 'issued' || closedByDismissal(r) ? nothing : paymentSection(r)}
         ${r.saved
           ? html`<p class="text-center text-xs text-neutral-600">Saved · SHA-256 <span class="font-plate">${r.saved.sha256.slice(0, 16)}…</span> · <a class="link" href="#/record/${r.saved.id}">view record</a></p>`
           : nothing}
@@ -2343,11 +2350,11 @@ export function scanView(params: Record<string, string>, app: App): View {
     // A disability permit or a displayed resident permit never exempts in a statutory restriction.
     const statutory = isStatutoryRestriction(code) || isStatutoryRestriction(description);
     // Ticket displayed only where payment is required.
-    const reasons = DISMISS_REASONS.filter((x) => (!statutory || x.reason === 'emergency_vehicle') && (!x.paidOnly || isPaidSpace()));
+    const overstay = d.kind === 'timed_resighting' && d.overstay;
+    const reasons = dismissReasonsFor({ paid: isPaidSpace(), overstay, statutory });
     const blocked = held
       ? (disabilityDoubles(held.code, held.description) ? null : isDisabilityOnlyRestriction(held.code, held.description) ? 'disability_only' : 'not_eligible')
       : obs && r.saved ? disabilityBlocked(obs, r.saved.meta.capturedAt, description) : null;
-    const overstay = d.kind === 'timed_resighting' && d.overstay;
     return decisionSheet({
       testid: 'dismiss-sheet',
       pill: overstay ? statusPill('overstay') : statusPill('verify', held ? 'Not timed yet' : 'No payment'),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyDismissal, confirmFlag, disabilityBlocked, DISMISS_REASONS, FLAG_MESSAGE } from '../src/lib/dismissal';
+import { applyDismissal, confirmFlag, disabilityBlocked, DISMISS_REASONS, dismissReasonsFor, FLAG_MESSAGE } from '../src/lib/dismissal';
 import { disabilityDoubles, evaluate, newObservation } from '../src/lib/engine';
 import type { Observation, ScanRecord } from '../src/lib/types';
 import { at, r2P, timed } from './fixtures';
@@ -126,5 +126,17 @@ describe('permit displayed tag (owner direction 30/11/2026)', () => {
     const d = evaluate({ ...base2, flags: [tag], at: at(2026, 11, 17, 9, 0) }).decision;
     expect(d).toMatchObject({ kind: 'timed_flag_check', flag: { kind: 'permit' }, confirmed: { kind: 'timed_flag_exempt' } });
     expect(FLAG_MESSAGE.permit).toMatch(/resident permit vehicle — check vehicle/);
+  });
+});
+
+describe('reasons offered (review 30/11/2026)', () => {
+  const r = (ctx: { paid: boolean; overstay: boolean; statutory: boolean }) => dismissReasonsFor(ctx).map((x) => x.reason);
+  it('ticket displayed: paid spaces, no-payment or first sighting only, never for an overstay', () => {
+    expect(r({ paid: true, overstay: false, statutory: false })).toContain('ticket_displayed');
+    expect(r({ paid: true, overstay: true, statutory: false })).not.toContain('ticket_displayed');
+    expect(r({ paid: false, overstay: false, statutory: false })).not.toContain('ticket_displayed');
+  });
+  it('statutory restriction: emergency vehicle only', () => {
+    expect(r({ paid: true, overstay: false, statutory: true })).toEqual(['emergency_vehicle']);
   });
 });

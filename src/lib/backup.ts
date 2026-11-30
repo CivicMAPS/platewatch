@@ -3,12 +3,17 @@ import { getAllHotEvents, getAllObservations, getAllScans, getDismissed, getFlag
 import { dataUrlToBlob } from './exif';
 import { plateKey } from './plate';
 import { normalisePayment, prunePaidBy } from './payment';
-import type { DismissedCapture, HotListEvent, Observation, PaidBy, PaymentAreas, PlateFlag, PlateList, ScanRecord } from './types';
+import type { DismissedCapture, HotListEvent, Observation, PaidBy, PaymentAreas, PaymentCheck, PlateFlag, PlateList, ScanRecord } from './types';
 
 export const BACKUP_SCHEMA = 'platewatch.backup';
 export const BACKUP_VERSION = 2;
 
-type SerialScan = Omit<ScanRecord, 'image' | 'thumb'> & { image: string | null; thumb: string | null };
+type SerialPayment = Omit<PaymentCheck, 'ticketPhoto'> & {
+  ticketPhoto?: Omit<NonNullable<PaymentCheck['ticketPhoto']>, 'image'> & { image: string };
+};
+type SerialScan = Omit<ScanRecord, 'image' | 'thumb' | 'payment' | 'paymentAlt'> & {
+  image: string | null; thumb: string | null; payment?: SerialPayment; paymentAlt?: SerialPayment;
+};
 type SerialDismissed = Omit<DismissedCapture, 'image' | 'thumb'> & { image: string; thumb: string };
 
 export interface BackupFile {
@@ -34,11 +39,20 @@ export interface BackupOptions {
   includeDismissed?: boolean;
 }
 
-async function blobToDataUrl(b: Blob): Promise<string> {
+async function blobToDataUrl(b: Blob, fallbackType = 'application/octet-stream'): Promise<string> {
   const bytes = new Uint8Array(await b.arrayBuffer());
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return `data:${b.type || 'application/octet-stream'};base64,${btoa(binary)}`;
+  return `data:${b.type || fallbackType};base64,${btoa(binary)}`;
+}
+
+async function exportPayment(check: PaymentCheck | undefined): Promise<SerialPayment | undefined> {
+  if (!check) return undefined;
+  const { ticketPhoto, ...rest } = check;
+  if (ticketPhoto?.image instanceof Blob && ticketPhoto.image.size) {
+    return { ...rest, ticketPhoto: { ...ticketPhoto, image: await blobToDataUrl(ticketPhoto.image, 'image/jpeg') } };
+  }
+  return rest;
 }
 
 export async function createBackup(includeScans: boolean, appVersion: string, options: BackupOptions = {}): Promise<Blob> {
@@ -47,7 +61,10 @@ export async function createBackup(includeScans: boolean, appVersion: string, op
   const scans: SerialScan[] = [];
   if (includeScans) {
     for (const s of await getAllScans()) {
-      scans.push({ ...s, image: await blobToDataUrl(s.image), thumb: await blobToDataUrl(s.thumb) });
+      const [image, thumb, payment, paymentAlt] = await Promise.all([
+        blobToDataUrl(s.image), blobToDataUrl(s.thumb), exportPayment(s.payment), exportPayment(s.paymentAlt),
+      ]);
+      scans.push({ ...s, image, thumb, payment, paymentAlt });
     }
   }
   const dismissed: SerialDismissed[] = [];
@@ -78,6 +95,23 @@ function isObj(v: unknown): v is Record<string, unknown> {
 }
 
 const str = (v: unknown, fallback = '') => (typeof v === 'string' ? v : fallback);
+
+/** Older backups stored a Blob as {}, so retain the check but discard that missing photo. */
+function importPayment(value: unknown): PaymentCheck | undefined {
+  if (!isObj(value)) return undefined;
+  const { ticketPhoto, ...rest } = value;
+  const check = rest as unknown as PaymentCheck;
+  if (!isObj(ticketPhoto) || typeof ticketPhoto.image !== 'string' || !/^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(ticketPhoto.image)
+    || typeof ticketPhoto.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(ticketPhoto.sha256)
+    || typeof ticketPhoto.capturedAt !== 'number' || !Number.isFinite(ticketPhoto.capturedAt)) return check;
+  try {
+    const image = dataUrlToBlob(ticketPhoto.image);
+    if (image.size) check.ticketPhoto = { image, sha256: ticketPhoto.sha256, capturedAt: ticketPhoto.capturedAt };
+  } catch {
+    // An invalid optional photo must not prevent the rest of the backup from opening.
+  }
+  return check;
+}
 
 /** Keep only well-formed paid-parking entries; anything else would crash rendering. */
 export function sanitisePayment(v: unknown): PaymentAreas | undefined {
@@ -209,7 +243,11 @@ export function parseBackup(text: string): {
     if (!isObj(s.meta) || typeof s.meta.capturedAt !== 'number') continue;
     if (typeof s.paymentAlertDismissedAt !== 'number' || !Number.isFinite(s.paymentAlertDismissedAt)) delete s.paymentAlertDismissedAt;
     const meta = { ...s.meta, payment: sanitisePayment(s.meta.payment) };
-    scans.push({ ...(s as unknown as ScanRecord), meta: meta as unknown as ScanRecord['meta'], image: dataUrlToBlob(s.image), thumb: dataUrlToBlob(s.thumb) });
+    scans.push({
+      ...(s as unknown as ScanRecord), meta: meta as unknown as ScanRecord['meta'],
+      image: dataUrlToBlob(s.image), thumb: dataUrlToBlob(s.thumb),
+      payment: importPayment(s.payment), paymentAlt: importPayment(s.paymentAlt),
+    });
   }
   let dismissed: DismissedCapture[] | undefined;
   if (raw.includesDismissed === true) {

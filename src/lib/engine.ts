@@ -72,6 +72,12 @@ export type Decision =
       overstay: boolean;
     }
   | { kind: 'timed_possible'; candidates: Observation[]; instance: RestrictionInstance; concession?: 'disability' }
+  /**
+   * A first sighting not timed yet (scan view, owner direction 30/11/2026): in Single mode or with
+   * the camera, where no payment is required, the officer chooses Proceed (timing starts) or
+   * Dismiss (a reason). Multi patrol captures start timing straight away.
+   */
+  | { kind: 'timed_proceed'; then: Extract<Decision, { kind: 'timed_new' }> }
   | { kind: 'zone_permits'; hits: PermitHit[] }
   | { kind: 'permit_unconfirmed' }
   | { kind: 'hot_match' }
@@ -324,7 +330,8 @@ function decideTimed(input: EngineInput, list: TimedList, expireIds: Set<string>
   // time in disability-only spaces); a permit pop-up still follows if the plate holds one.
   const disabled = applyDisability(rest, list, at);
   const confirmed: Decision =
-    flag.kind === 'emergency' ? { kind: 'timed_flag_exempt', flag } : permits.length ? { kind: 'timed_permit', hits: permits, then: disabled } : disabled;
+    // Emergency vehicle or displayed resident permit confirmed: recorded, no timer.
+    flag.kind !== 'disability' ? { kind: 'timed_flag_exempt', flag } : permits.length ? { kind: 'timed_permit', hits: permits, then: disabled } : disabled;
   return flag.confirmedDay === localDateString(at) ? confirmed : { kind: 'timed_flag_check', flag, then: afterFlag, confirmed };
 }
 

@@ -610,10 +610,10 @@ export interface DismissedCapture {
 export type ObservationStatus = 'active' | 'expired' | 'reset' | 'dismissed' | 'issued';
 
 /** Why an officer dismissed an overstay alert after checking the vehicle. */
-export type DismissReason = 'disability_permit' | 'emergency_vehicle' | 'permit_displayed';
+export type DismissReason = 'ticket_displayed' | 'disability_permit' | 'permit_displayed' | 'emergency_vehicle';
 
 /** A plate tagged after a disability-permit or emergency-services dismissal. */
-export type PlateFlagKind = 'disability' | 'emergency';
+export type PlateFlagKind = 'disability' | 'permit' | 'emergency';
 
 /**
  * Plate record tag: from the next day on, every scan of this plate on a timed list asks the
@@ -667,7 +667,7 @@ export interface Observation {
   /** Scans that joined this timing through a look-alike link ("Same vehicle", WF-S28). */
   linkedScanIds?: string[];
   /** A valid FS permit in a paid foreshore space: no payment required (no payment check, never 702); time limits apply. */
-  paymentWaived?: 'foreshore';
+  paymentWaived?: 'foreshore' | 'ticket';
   /** Payment check result carried forward from the first scan so a re-scan can compare (WF-S30). */
   payment?: { status: 'paid' | 'not_found'; paidTo?: number };
   /**

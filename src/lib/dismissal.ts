@@ -17,23 +17,30 @@ import { localDateString } from './time';
 import type { DismissReason, Observation, PlateFlag, PlateFlagKind, ScanRecord } from './types';
 import { plateKey } from './plate';
 
-export const DISMISS_REASONS: readonly { reason: DismissReason; label: string; hint: string; flag?: PlateFlagKind }[] = [
+/**
+ * Dismissal reasons (owner direction 30/11/2026), offered on an overstay, on a no-payment result
+ * and before a timing starts. `paidOnly`: only where payment is required.
+ */
+export const DISMISS_REASONS: readonly { reason: DismissReason; label: string; hint: string; flag?: PlateFlagKind; paidOnly?: boolean }[] = [
+  { reason: 'ticket_displayed', label: 'Ticket displayed', hint: 'A paid ticket on the vehicle: no payment offence; the timed sighting continues. No tag.', paidOnly: true },
   { reason: 'disability_permit', label: 'Disability permit displayed', hint: 'Allowance doubled; timing continues. Plate is tagged: from tomorrow each scan asks you to check for a displayed permit.', flag: 'disability' },
-  { reason: 'emergency_vehicle', label: 'Emergency services vehicle', hint: 'Plate is tagged: from tomorrow each scan asks you to check the vehicle.', flag: 'emergency' },
-  { reason: 'permit_displayed', label: 'Permit displayed', hint: 'A resident permit displayed on the vehicle (not every permit is digital yet). No tag.' },
+  { reason: 'permit_displayed', label: 'Permit displayed', hint: 'A resident permit displayed on the vehicle (not every permit is digital yet). No timer. Plate is tagged: from tomorrow each scan asks you to check for the permit.', flag: 'permit' },
+  { reason: 'emergency_vehicle', label: 'Police / emergency vehicle', hint: 'No timer. Plate is tagged: from tomorrow each scan asks you to check the vehicle.', flag: 'emergency' },
 ];
 
 export const DISMISS_LABEL: Record<DismissReason, string> = Object.fromEntries(DISMISS_REASONS.map((r) => [r.reason, r.label])) as Record<DismissReason, string>;
 
 /** The on-screen message when a tagged plate is scanned on a later day. */
 export const FLAG_MESSAGE: Record<PlateFlagKind, string> = {
-  emergency: 'Known emergency services vehicle — check vehicle',
+  emergency: 'Known police / emergency vehicle — check vehicle',
   disability: 'Previous disability permit vehicle — check vehicle for displayed permit',
+  permit: 'Previous resident permit vehicle — check vehicle for displayed permit',
 };
 
 export const FLAG_LABEL: Record<PlateFlagKind, string> = {
-  emergency: 'Emergency services vehicle',
+  emergency: 'Police / emergency vehicle',
   disability: 'Disability permit vehicle',
+  permit: 'Resident permit displayed',
 };
 
 /** Where a permit applies here, for the permit pop-up. */
@@ -59,8 +66,9 @@ export const DISABILITY_BLOCKED_TEXT: Record<NonNullable<ReturnType<typeof disab
 };
 
 /**
- * Dismiss an overstay alert. The scan keeps the reason; a disability / emergency reason tags the
- * plate, confirmed for today.
+ * Dismiss an alert (overstay or no payment). The scan keeps the reason; a disability, permit or
+ * emergency reason tags the plate, confirmed for today.
+ * - Ticket displayed: no payment offence on this timing; the timing continues.
  * - Disability permit displayed: the timing continues against twice the allowance.
  * - Emergency vehicle / permit displayed: the timing closes as dismissed, so the plate is not
  *   re-alerted this restriction period.
@@ -77,7 +85,9 @@ export function applyDismissal(args: { scan: ScanRecord; observation: Observatio
     observation:
       reason === 'disability_permit'
         ? withDisabilityConcession(observation)
-        : { ...observation, status: 'dismissed', dismissReason: reason, closedAt: at },
+        : reason === 'ticket_displayed'
+          ? { ...observation, paymentWaived: 'ticket' }
+          : { ...observation, status: 'dismissed', dismissReason: reason, closedAt: at },
     ...(kind
       ? { flag: { key: plateKey(scan.plate), plate: scan.plate, kind, createdAt: at, sourceScanId: scan.id, confirmedDay: localDateString(scan.meta.capturedAt) } }
       : {}),

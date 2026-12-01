@@ -126,7 +126,7 @@ function bootstrapView(dir, error) {
 function render(node) { $app.replaceChildren(node); }
 
 /* ───────────── Shell ───────────── */
-const TABS = [['live', 'Live'], ['infringements', 'Infringements'], ['sightings', 'Sightings'], ['analytics', '701 / 702'], ['payments', 'Paid sessions (test)'], ['roster', 'Roster'], ['devices', 'Devices'], ['audit', 'Audit']];
+const TABS = [['live', 'Live'], ['infringements', 'Infringements'], ['sightings', 'Sightings'], ['analytics', '701 / 702'], ['payments', 'Paid sessions (test)'], ['roster', 'Roster'], ['tags', 'Tagged vehicles'], ['devices', 'Devices'], ['audit', 'Audit']];
 
 async function refresh() {
   try {
@@ -136,6 +136,7 @@ async function refresh() {
     if (S.tab === 'infringements') S.data.inf = (await api('GET', '/api/console/infringements')).infringements;
     if (S.tab === 'sightings') S.data.scans = (await api('GET', '/api/console/scans?limit=200')).scans;
     if (S.tab === 'devices') S.data.devices = (await api('GET', '/api/console/devices')).devices;
+    if (S.tab === 'tags') S.data.tags = await api('GET', '/api/console/tags');
     if (S.tab === 'payments') S.data.paid = (await api('GET', '/api/console/paid-sessions')).sessions;
     if (S.tab === 'analytics') S.data.analytics = await api('GET', '/api/console/analytics/offences');
     if (S.tab === 'audit' && isManager()) S.data.audit = (await api('GET', '/api/console/audit')).audit;
@@ -367,6 +368,30 @@ const VIEWS = {
           d.status !== 'revoked' ? h('button', { class: 'btn', onclick: () => decideDevice(d.keyId, false) }, 'Revoke') : null) : '',
       ])));
   },
+  // WS3 4.3: tags made on handsets; supervisors and above remove one with a reason (audited).
+  tags() {
+    const sup = isManager();
+    const d = S.data.tags || { tags: [], reasons: {} };
+    const KIND = { disability: 'Disability permit', emergency: 'Emergency services', permit: 'Resident permit' };
+    // A permit tag applies only where its permit does: show the council and area, or the street.
+    const place = (w) => (w ? [w.council, w.rpa ? `RPA ${w.rpa}` : '', w.rpa ? '' : w.street].filter(Boolean).join(' ') : '');
+    const DEVICE_REASON = { not_confirmed: 'Not confirmed at a vehicle check', removed_on_device: 'Removed on the handset (development)' };
+    const f = S.tagForm;
+    const form = (t) => h('div', { class: 'stack', 'data-testid': 'tag-remove-form' },
+      h('select', { 'aria-label': 'Removal reason', 'data-testid': 'tag-reason', onchange: (e) => { f.reason = e.target.value; } },
+        h('option', { value: '' }, 'Choose a reason…'), Object.entries(d.reasons).map(([k, l]) => h('option', { value: k, selected: f.reason === k }, l))),
+      h('input', { type: 'text', maxlength: 500, placeholder: 'Note (required for Other)', 'data-testid': 'tag-note', value: f.note, oninput: (e) => { f.note = e.target.value; } }),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn primary', 'data-testid': 'tag-remove-confirm', onclick: () => removeTag(t.key) }, 'Remove tag'),
+        h('button', { class: 'btn', onclick: () => { S.tagForm = null; draw(); } }, 'Cancel')));
+    return h('section', { class: 'card' }, h('h2', {}, 'Tagged vehicles'),
+      h('p', { class: 'muted small' }, 'Plates tagged on handsets after a disability-permit, resident-permit or emergency-services dismissal. A removal reaches every handset at its next sync.'),
+      table(['Plate', 'Tag', 'Tagged', 'Officer', 'Status', ''], d.tags.map((t) => [
+        plate(t.plate), place(t.where) ? `${KIND[t.kind] || t.kind} · ${place(t.where)}` : KIND[t.kind] || t.kind, h('span', { class: 'mono small' }, stamp(t.createdAt)), h('span', { class: 'mono' }, t.officerNumber || '—'),
+        t.removedAt ? h('span', {}, pill('inactive', 'Removed'), ' ', h('span', { class: 'small' }, `${d.reasons[t.removalReason] || DEVICE_REASON[t.removalReason] || t.removalReason}${t.removalNote ? ` — ${t.removalNote}` : ''} · ${t.removedBy || ''} · ${stamp(t.removedAt)}`)) : pill('active', 'Active'),
+        sup && !t.removedAt ? (f && f.key === t.key ? form(t) : h('button', { class: 'btn', 'data-testid': 'tag-remove', onclick: () => { S.tagForm = { key: t.key, reason: '', note: '' }; draw(); } }, 'Remove…')) : '',
+      ])));
+  },
   audit() {
     return h('section', { class: 'card' }, h('h2', {}, 'Console audit log'), table(['When', 'Who', 'Role', 'Action', 'Record'], (S.data.audit || []).map((a) => [stamp(a.at), a.actor, ROLE_LABEL[a.role] || a.role, a.action, `${a.entity} ${a.entity_id}`])));
   },
@@ -375,6 +400,16 @@ const VIEWS = {
 function table(heads, rows) {
   if (!rows.length) return h('p', { class: 'muted' }, 'Nothing yet.');
   return h('table', {}, h('thead', {}, h('tr', {}, heads.map((x) => h('th', {}, x)))), h('tbody', {}, rows.map((r) => h('tr', {}, r.map((c) => h('td', {}, c))))));
+}
+
+async function removeTag(key) {
+  const f = S.tagForm;
+  try {
+    await api('POST', `/api/console/tags/${encodeURIComponent(key)}/remove`, { reason: f.reason, note: f.note });
+    S.tagForm = null;
+    toast('Tag removed');
+    await refresh();
+  } catch (e) { toast(e.message); }
 }
 
 async function decideDevice(keyId, approve) {
@@ -440,7 +475,14 @@ async function loadDetail() {
           x.reissueOf ? [h('dt', {}, 'Reissue of'), h('dd', { class: 'mono' }, fmtIN(x.reissueOf))] : null,
           x.reissuedBy ? [h('dt', {}, 'Replaced by'), h('dd', { class: 'mono' }, fmtIN(x.reissuedBy))] : null,
           x.voidRequest ? [h('dt', {}, 'Void request'), h('dd', {}, `${VOID_LABEL[x.voidRequest.reason] || x.voidRequest.reason}${x.voidRequest.note ? ` — ${x.voidRequest.note}` : ''}${x.voidRequest.decision ? ` · ${x.voidRequest.decision} by ${x.voidRequest.decidedBy}` : ''}`)] : null),
-        d.evidence.length ? h('div', { class: 'thumbs', style: 'margin-top:12px' }, d.evidence.map((e) => img(`/api/console/evidence/${encodeURIComponent(e.scanId)}`, `${e.role === 'first_sighting' ? 'First sighting' : 'This scan'} · SHA-256 ${e.sha256.slice(0, 12)}…`))) : null,
+        d.evidence.length ? h('div', { class: 'thumbs', style: 'margin-top:12px' }, d.evidence.map((e) => {
+          const hash = `SHA-256 ${e.sha256.slice(0, 12)}…`;
+          if (e.role === 'payment_ticket') return h('div', {}, h('strong', {}, 'Ticket photo · held on handset'), h('p', { class: 'mono', title: e.sha256 }, hash));
+          const label = e.role === 'first_sighting' ? 'First sighting' : 'This scan';
+          return e.uploaded
+            ? img(`/api/console/evidence/${encodeURIComponent(e.scanId)}`, `${label} · ${hash}`)
+            : h('div', {}, h('strong', {}, `${label} · photo not uploaded`), h('p', { class: 'mono', title: e.sha256 }, hash));
+        })) : null,
         x.status === 'void_requested' && sup ? h('div', { class: 'card', style: 'margin-top:12px' }, h('h2', {}, 'Void decision'), h('label', { class: 'f' }, 'Note', note),
           h('div', { class: 'row', style: 'margin-top:8px' },
             h('button', { class: 'btn primary', onclick: () => voidDecision(x.number, true, note.value) }, 'Approve void'),

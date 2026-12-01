@@ -26,18 +26,18 @@ form-action 'self';
 frame-ancestors 'none'   (header only)
 ```
 
-- **No `'unsafe-inline'`, no nonces.** The app emits no inline script or style: Tailwind is
-  compiled locally to a static stylesheet, lit-html binds events with `addEventListener`, and
-  runtime styling uses classes only. The app is static with no per-request server render, so
-  there is nothing to mint a nonce for; a nonce would add no protection here.
+- Inline scripts and inline style attributes are blocked. Builds configured with a Google
+  Maps key allow scripts from the Maps JavaScript API and allow the SDK's injected
+  stylesheets in `style-src-elem`. These builds also allow Maps imagery and Google fonts
+  and send only the origin on cross-origin HTTPS requests so referrer-restricted keys work.
 - **`'wasm-unsafe-eval'`** is required by the Tesseract WebAssembly core. It permits WebAssembly
   compilation only; `eval()` and `new Function()` stay blocked.
-- **No third-party origins.** OCR worker, cores and language model are copied from
-  `node_modules` into `/ocr` at build time (`scripts/copy-ocr-assets.mjs`); nothing loads from
-  a CDN.
+- OCR worker, cores and language model are copied from `node_modules` into `/ocr` at build
+  time (`scripts/copy-ocr-assets.mjs`). Maps fetch imagery from the configured map providers.
 - **`connect-src` allows any `https:` origin** (plus `http://localhost`, `127.0.0.1` and the
   Android emulator's `10.0.2.2`) because the PlateWatch backend is configured at run time
-  (docs/BACKEND.md). The app contacts only the configured backend, and only when one is set.
+  (docs/BACKEND.md). The backend client uses the configured origin. Google Maps contacts its
+  provider endpoints when the scan history map loads.
   Extra origins (e.g. a LAN `http://` address for testing) are added at build time with
   `VITE_PLATEWATCH_CONNECT_SRC`.
 - The E2E smoke test fails on any `securitypolicyviolation` event or console error.

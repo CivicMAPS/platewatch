@@ -10,7 +10,9 @@
  *   `window.EnforcementMAPS` so hot-list alerts reach the console and Issue infringement works
  *   end to end (the wizard runs on the device; the I-N is allocated and signed here, offline-safe).
  */
-import { countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, getObservation } from './db';
+import { getRestrictionReport, reportJson } from './restrictionReport';
+import { removalApplies } from './tagSync';
+import { acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, getObservation } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
@@ -18,7 +20,10 @@ import { applyInfringementResult, type InfringementHandoff, type InfringementRes
 import { buildIssuedRecord, type WizardValues } from './issuance';
 import { allocateNumber, closeNumber, deviceKey, getBundle, holdWizard, ifAbandoned, raisePoolFloors, setSigningScope, evidenceJob, parseEvidenceJob, type StoredBundle } from './signer';
 import { toLocalIso } from './time';
-import type { HotHitPayload, InfringementRecord, PatrolAreaAssignment, PaymentSession, ScanRecord, Settings, VoidReason } from './types';
+import { serialPayment } from './paymentQueue';
+import { recordedPaymentOffer } from './recordSummary';
+import { missingExpiredTicketPhoto } from './paymentLookup';
+import type { HotHitPayload, InfringementRecord, PatrolAreaAssignment, PaymentSession, ScanRecord, Settings, SharedSighting, VoidReason } from './types';
 
 export interface BackendState {
   configured: boolean;
@@ -39,6 +44,8 @@ const serverKey = (name: string) => () => `${name}:${serverScope()}`;
 const DEVICE_KEY = serverKey('backendDevice');
 const CURSOR_KEY = serverKey('backendCursor');
 const LAST_KEY = serverKey('backendLast');
+const TAG_CURSOR_KEY = serverKey('backendTagCursor');
+const TAG_RECEIPT_KEY = serverKey('backendTagReceiptCursor');
 const profileScope = () => JSON.stringify([serverScope(), settingsRef().officerNumber?.trim(), settingsRef().backendToken?.trim()]);
 
 let settingsRef: () => Settings = () => ({}) as Settings;
@@ -175,7 +182,10 @@ async function blobToBase64(b: Blob): Promise<string> {
 }
 
 async function scanJson(s: ScanRecord): Promise<Record<string, unknown>> {
-  const { image: _image, thumb, ...rest } = s;
+  const { image: _image, thumb, ...withPayment } = s;
+  // A ticket photo stays on the device and in the evidence package; only its hash and time sync.
+  const strip = (p: ScanRecord['payment']) => (p?.ticketPhoto ? { ...p, ticketPhoto: { sha256: p.ticketPhoto.sha256, capturedAt: p.ticketPhoto.capturedAt } } : p);
+  const rest = { ...withPayment, ...(withPayment.payment ? { payment: strip(withPayment.payment) } : {}), ...(withPayment.paymentAlt ? { paymentAlt: strip(withPayment.paymentAlt) } : {}) };
   return { ...rest, officerNumber: settingsRef().officerNumber, thumbJpegBase64: thumb && thumb.size < 200_000 ? await blobToBase64(thumb) : undefined };
 }
 
@@ -233,15 +243,61 @@ async function pushOutbox(): Promise<void> {
     chainError = e;
   }
   for (const it of items) {
-    if (it.kind !== 'voidRequest' && it.kind !== 'evidence') continue;
+    if (it.kind !== 'voidRequest' && it.kind !== 'evidence' && it.kind !== 'restrictionReport' && it.kind !== 'flag') continue;
     try {
-      const done = it.kind === 'voidRequest' ? (await pushVoidRequest(it.id), true) : await pushEvidence(it.id, it.queuedAt);
+      const done =
+        it.kind === 'voidRequest' ? (await pushVoidRequest(it.id), true)
+        : it.kind === 'restrictionReport' ? await pushRestrictionReport(it.id)
+        : it.kind === 'flag' ? await pushFlag(it)
+        : await pushEvidence(it.id, it.queuedAt);
       if (done) await removeOutbox(it.key, it.queuedAt);
     } catch (e) {
       await markOutboxFailed(it.key, it.queuedAt, (e as Error).message);
     }
   }
   if (chainError) throw chainError;
+}
+
+/**
+ * WS3 4.3: a known-vehicle tag, or its removal on this device. A tag the backend already had removed
+ * (in CommandMAPS, after this tag was made) is dropped here too.
+ */
+async function pushFlag(item: OutboxItem): Promise<boolean> {
+  const key = item.id;
+  const change = await getQueuedFlag(item);
+  if (!change) return false;
+  const { flag: f, removal } = change;
+  if (removal) {
+    await request('POST', `/api/tags/${encodeURIComponent(key)}/remove`, { json: { reason: removal.reason, at: removal.at } });
+    if (!(await acknowledgeFlagRemoval(item)) || !f) return false;
+  }
+  if (f) {
+    const res = await request<{ removed?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay, ...(f.where ? { where: f.where } : {}) } });
+    if (res.removed) await dropFlagIf(key, (cur) => !!cur && cur.createdAt <= f.createdAt);
+    return true;
+  }
+  return true;
+}
+
+/** WS3 4.3: tags removed elsewhere (CommandMAPS, another handset) since the last pull. */
+async function pullTagRemovals(): Promise<void> {
+  const legacyKey = TAG_CURSOR_KEY();
+  const receiptKey = TAG_RECEIPT_KEY();
+  const [since = 0, after = 0] = await Promise.all([getKv<number>(legacyKey), getKv<number>(receiptKey)]);
+  const res = await request<{ removals: { key: string; removedAt: number }[]; cursor?: number; receiptCursor?: number }>(
+    'GET', `/api/tags/removals?after=${after}&since=${since}`,
+  );
+  for (const r of res.removals) await dropFlagIf(r.key, (f) => removalApplies(f, r.removedAt));
+  if (res.receiptCursor !== undefined && res.receiptCursor > after) await putKv(receiptKey, res.receiptCursor);
+  else if (res.cursor !== undefined && res.cursor > since) await putKv(legacyKey, res.cursor);
+}
+
+/** WS3 3.2: a missing-restrictions report with its sign photo. Gone from the device = nothing to send. */
+async function pushRestrictionReport(id: string): Promise<boolean> {
+  const r = await getRestrictionReport(id);
+  if (!r) return true;
+  await request('PUT', `/api/restriction-reports/${encodeURIComponent(id)}`, { json: await reportJson(r), timeoutMs: 60_000 });
+  return true;
 }
 
 interface ChainStep {
@@ -322,35 +378,43 @@ async function pushInfringements(items: OutboxItem[]): Promise<void> {
  * anything else can be issued for that sighting. A later infringement on the scan is left alone.
  */
 export async function reconcileIssued(): Promise<number> {
-  let fixed = 0;
-  for (const b of await getKvsByPrefix<StoredBundle>('inBundle:')) {
-    const r = b.record;
-    if (!r || (b.closing?.statement as { type?: string } | undefined)?.type !== 'issue') continue;
-    const scan = await getScan(b.scanId);
-    if (!scan) continue;
-    const cur = scan.infringement;
-    if (cur?.number === b.number || scan.infringementHistory?.some((x) => x.number === b.number)) continue;
-    // A later infringement on the scan stands; an earlier cancelled attempt (the wizard was cancelled,
-    // then started again) or the infringement this one reissued is replaced and kept in the history.
-    if (cur && cur.number !== r.reissueOf && cur.status !== 'cancelled') continue;
-    const handoff = r.handoff as InfringementHandoff;
-    const obs = scan.observationId ? await getObservation(scan.observationId) : undefined;
-    const result: InfringementResult = { status: 'issued', number: b.number, offenceCode: r.offenceCode, timeFrom: Date.parse(r.timeFrom), timeTo: Date.parse(r.timeTo), issuedAt: Date.parse(r.issuedAt), sync: 'pending' };
-    const out = applyInfringementResult({ scan, observation: obs ?? ({} as never), handoff, result });
-    const reissued = !!cur && cur.number === r.reissueOf;
-    const next: ScanRecord = !cur
-      ? out.scan
-      : {
-          ...out.scan,
-          infringement: reissued ? { ...out.scan.infringement!, reissueOf: r.reissueOf } : out.scan.infringement!,
-          infringementHistory: [...(scan.infringementHistory ?? []), reissued ? { ...cur, status: 'voided' } : cur],
-        };
-    await saveScan(next, obs ? out.observation : undefined);
-    // Issues signed before evidence was queued with them: make sure their photos still go up.
-    for (const e of (handoff.evidence as { scanId?: string }[] | undefined) ?? []) if (e.scanId) await enqueue('evidence', evidenceJob(b.scope ?? serverScope(), e.scanId));
-    fixed++;
+  return serialPayment(async () => {
+    let fixed = 0;
+    for (const bundle of await getKvsByPrefix<StoredBundle>('inBundle:')) if (await storeSignedIssue(bundle)) fixed++;
+    return fixed;
+  });
+}
+
+async function storeSignedIssue(b: StoredBundle, repairEvidence = true): Promise<boolean> {
+  const r = b.record;
+  if (!r || (b.closing?.statement as { type?: string } | undefined)?.type !== 'issue') return false;
+  const scan = await getScan(b.scanId);
+  if (!scan) return false;
+  const cur = scan.infringement;
+  if (cur?.number === b.number || scan.infringementHistory?.some((x) => x.number === b.number)) return false;
+  // A later infringement on the scan stands; an earlier cancelled attempt (the wizard was cancelled,
+  // then started again) or the infringement this one reissued is replaced and kept in the history.
+  if (cur && cur.number !== r.reissueOf && cur.status !== 'cancelled') return false;
+  const handoff = r.handoff as InfringementHandoff;
+  const obs = scan.observationId ? await getObservation(scan.observationId) : undefined;
+  const result: InfringementResult = { status: 'issued', number: b.number, offenceCode: r.offenceCode, timeFrom: Date.parse(r.timeFrom), timeTo: Date.parse(r.timeTo), issuedAt: Date.parse(r.issuedAt), sync: 'pending' };
+  const out = applyInfringementResult({ scan, observation: obs ?? ({} as never), handoff, result });
+  const reissued = !!cur && cur.number === r.reissueOf;
+  const next: ScanRecord = !cur
+    ? out.scan
+    : {
+        ...out.scan,
+        infringement: reissued ? { ...out.scan.infringement!, reissueOf: r.reissueOf } : out.scan.infringement!,
+        infringementHistory: [...(scan.infringementHistory ?? []), reissued ? { ...cur, status: 'voided' } : cur],
+      };
+  await saveScan(next, obs ? out.observation : undefined);
+  // Issues signed before evidence was queued with them: make sure their photos still go up.
+  if (repairEvidence) {
+    for (const e of (handoff.evidence as { scanId?: string }[] | undefined) ?? []) {
+      if (e.scanId) await enqueue('evidence', evidenceJob(b.scope ?? serverScope(), e.scanId));
+    }
   }
-  return fixed;
+  return true;
 }
 
 /** Send one statement: the allocation alone, or the allocation with its closing (and record). */
@@ -471,6 +535,7 @@ export function syncNow(): Promise<void> {
         pushError = e;
       }
       await pullUpdates();
+      await pullTagRemovals();
       if (pushError) throw pushError;
       const lastSyncAt = Date.now();
       await putKv(LAST_KEY(), lastSyncAt);
@@ -515,6 +580,32 @@ async function council(): Promise<string> {
   return (await getKv<{ council?: string }>(DEVICE_KEY()))?.council ?? 'com';
 }
 
+async function wizardPaymentIsCurrent(handoff: InfringementHandoff, scanId: string, offenceCode: string): Promise<boolean> {
+  if (handoff.offence.suggestedCode !== '702' && offenceCode !== '702') return true;
+  const scan = await getScan(scanId);
+  if (!scan || scan.paymentConflict || (scan.infringement && scan.infringement.status !== 'cancelled')) return false;
+  if (handoff.offence.suggestedCode !== '702') return true;
+  if (!scan.observationId) return false;
+  const observed = handoff.sighting as { observationId?: string } | undefined;
+  const vehicle = handoff.vehicle as { registration?: string } | undefined;
+  if (observed?.observationId !== scan.observationId || vehicle?.registration !== scan.plate
+    || Date.parse(handoff.times.timeTo) !== scan.meta.capturedAt) return false;
+  const [timing, sightings] = await Promise.all([getObservation(scan.observationId), getScansForObservation(scan.observationId)]);
+  if (!timing || timing.status !== 'active' || timing.lastScanId !== scanId) return false;
+  const offer = recordedPaymentOffer(scan, timing, sightings);
+  if (!offer || offer.basis !== handoff.offence.basis || offer.internalVariant !== handoff.offence.internalVariant
+    || offer.timeFrom !== Date.parse(handoff.times.timeFrom)) return false;
+  const check = offer.paymentEvidence?.check ?? scan.payment;
+  const payment = handoff.payment as { status?: string; source?: string; sourceRef?: string; checkedAt?: string; paidFrom?: string; paidTo?: string } | undefined;
+  if (!check || !payment || missingExpiredTicketPhoto(offer.paymentEvidence?.check, scan.meta.capturedAt)) return false;
+  const ticket = (handoff.evidence as { role?: string; scanId?: string; sha256?: string }[] | undefined)?.find((e) => e.role === 'payment_ticket');
+  if (ticket?.sha256 !== check.ticketPhoto?.sha256 || (ticket && ticket.scanId !== (offer.paymentEvidence?.scanId ?? scan.id))) return false;
+  return payment.status === check.status && payment.source === check.source && payment.sourceRef === (check.sourceRef || undefined)
+    && payment.checkedAt === toLocalIso(check.checkedAt)
+    && payment.paidFrom === (check.paidFrom === undefined ? undefined : toLocalIso(check.paidFrom))
+    && payment.paidTo === (check.paidTo === undefined ? undefined : toLocalIso(check.paidTo));
+}
+
 async function runWizard(args: { handoff: InfringementHandoff; scanId: string; initial?: Partial<WizardValues>; reissueOf?: string; reissueReason?: VoidReason }): Promise<{ result: InfringementResult; record?: ReturnType<typeof buildIssuedRecord> }> {
   if (!wizard) throw new Error('The issue wizard is not available.');
   const officer = args.handoff.officerNumber;
@@ -527,14 +618,22 @@ async function runWizard(args: { handoff: InfringementHandoff; scanId: string; i
       requestSync(100);
       return { result: { status: 'cancelled', number: b.number } };
     }
-    const issuedAt = Date.now();
-    const record = buildIssuedRecord({ number: b.number, handoff: args.handoff, values: outcome.values, issuedAt: toLocalIso(issuedAt), toIso: toLocalIso, ...(args.reissueOf ? { reissueOf: args.reissueOf, reissueReason: args.reissueReason } : {}) });
-    await closeNumber(b.number, record, issuedAt); // queues the evidence uploads with the signed issue
-    requestSync(100);
-    return {
-      record,
-      result: { status: 'issued', number: b.number, offenceCode: record.offenceCode, timeFrom: Date.parse(record.timeFrom), timeTo: Date.parse(record.timeTo), issuedAt, sync: 'pending' },
-    };
+    return await serialPayment(async () => {
+      if (!args.reissueOf && !(await wizardPaymentIsCurrent(args.handoff, args.scanId, outcome.values.offenceCode))) {
+        await closeNumber(b.number, null);
+        requestSync(100);
+        throw new Error('Payment changed while the wizard was open. Review the current sighting before issuing.');
+      }
+      const issuedAt = Date.now();
+      const record = buildIssuedRecord({ number: b.number, handoff: args.handoff, values: outcome.values, issuedAt: toLocalIso(issuedAt), toIso: toLocalIso, ...(args.reissueOf ? { reissueOf: args.reissueOf, reissueReason: args.reissueReason } : {}) });
+      const signed = await closeNumber(b.number, record, issuedAt);
+      if (!args.reissueOf) await storeSignedIssue(signed, false);
+      requestSync(100);
+      return {
+        record,
+        result: { status: 'issued', number: b.number, offenceCode: record.offenceCode, timeFrom: Date.parse(record.timeFrom), timeTo: Date.parse(record.timeTo), issuedAt, sync: 'pending' },
+      };
+    });
   } finally {
     release();
   }
@@ -626,6 +725,14 @@ export function installBackend(getSettings: () => Settings): void {
     },
     get patrolArea() {
       return areaProfile?.scope === profileScope() ? areaProfile.area : null;
+    },
+    async plateHistory(plate: string) {
+      if (!isConfigured()) throw new Error('No backend configured.');
+      return (await request<{ sightings: SharedSighting[] }>('GET', `/api/plate-history?plate=${encodeURIComponent(plate)}`, { timeoutMs: 8000 })).sightings;
+    },
+    async offenceTable() {
+      if (!isConfigured()) throw new Error('No backend configured.');
+      return (await request<{ offences: { code: string; label: string }[] }>('GET', '/api/offences', { timeoutMs: 6000 })).offences;
     },
     async reportHotHit(hit: HotHitPayload) {
       if (!isConfigured()) throw new Error('No backend configured.');

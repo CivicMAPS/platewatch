@@ -82,6 +82,30 @@ describe('infringement hand-off payload (WF-S31, requirements §10)', () => {
     expect(h.offence).toMatchObject({ internalVariant: 'expired_session' });
   });
 
+  it('OQ30-3: the photo of an expired dashboard ticket travels as payment_ticket evidence; the payload validates', () => {
+    const o: Observation = { ...obs, limitMinutes: 240, allowanceEndsAt: t(12, 20, 5), payment: { status: 'paid', paidTo: t(10, 45) } };
+    const s3 = scan('s3', t(11, 2), { outcome: 'within_allowance', payment: { status: 'paid', method: 'manual', source: 'ticket', paidTo: t(10, 45), checkedAt: t(11, 3), checkedBy: '4471', ticketPhoto: { image: new Blob(['ticket']), sha256: 'b'.repeat(64), capturedAt: t(11, 3) } } });
+    const offer702 = offenceFor(o, s3.meta.capturedAt)!;
+    const h = buildHandoff({ handoffId: '6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d30', list, observation: o, scan: s3, firstScan: first, offer: offer702, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: s3.plate, at: t(11, 4) } });
+    expect(errors(h)).toEqual([]);
+    expect((h.evidence as { role: string; sha256: string; scanId: string }[]).find((e) => e.role === 'payment_ticket')).toMatchObject({ scanId: 's3', sha256: 'b'.repeat(64) });
+  });
+
+  it('requires a photo when an earlier sighting supplies the expired ticket', () => {
+    const o: Observation = { ...obs, limitMinutes: 240, allowanceEndsAt: t(12, 20, 5), payment: { status: 'paid', paidTo: t(10, 45) } };
+    const ticket = { status: 'paid', source: 'ticket', paidTo: t(10, 45), checkedAt: t(10, 30), checkedBy: '4471' } as const;
+    const middle = scan('s2', t(10, 30), { payment: ticket });
+    const latest = scan('s3', t(11, 2), { payment: { status: 'not_found', source: 'easypark', checkedAt: t(11, 2), checkedBy: '4471' } });
+    const args = { handoffId: '6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d30', list, observation: o, scan: latest, firstScan: first,
+      offer: offenceFor(o, latest.meta.capturedAt)!, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: latest.plate, at: t(11, 4) } };
+    expect(() => buildHandoff({ ...args, sightings: [first, middle, latest] })).toThrow('Photo of the expired ticket required');
+
+    const photographed = { ...middle, payment: { ...ticket, ticketPhoto: { image: new Blob(['ticket']), sha256: 'b'.repeat(64), capturedAt: t(10, 30) } } };
+    const handoff = buildHandoff({ ...args, sightings: [first, photographed, latest] });
+    expect(errors(handoff)).toEqual([]);
+    expect(handoff.evidence).toContainEqual(expect.objectContaining({ role: 'payment_ticket', scanId: middle.id }));
+  });
+
   it('702 paid session expired: internal expired_session (702e) derived with its basis; 701 carries no variant', () => {
     const o: Observation = { ...obs, limitMinutes: 240, allowanceEndsAt: t(12, 20, 5), payment: { status: 'paid', paidTo: t(10, 45) } };
     const s3 = scan('s3', t(11, 2), { outcome: 'within_allowance' });

@@ -1,6 +1,6 @@
 import { html, nothing } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
-import { onSafetyChange, ringingBranchCode1, safetyState } from '../lib/safety';
+import { onSafetyChange, safetyInterruptsModal } from '../lib/safety';
 import { icon } from './components';
 
 /** Keep full-resolution evidence inside the app, with the close button outside the image area. */
@@ -17,13 +17,13 @@ export function evidenceViewer(update: () => void) {
 
   return {
     open(url: string, description: string) {
-      if (safetyState().pending || ringingBranchCode1()) return;
+      if (safetyInterruptsModal()) return;
       unsubscribe?.();
       photo = { url, description };
       update();
       dialog.value?.showModal();
       unsubscribe = onSafetyChange(() => {
-        if (safetyState().pending || ringingBranchCode1()) close();
+        if (safetyInterruptsModal()) close();
       });
     },
     close,

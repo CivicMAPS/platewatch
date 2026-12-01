@@ -7,16 +7,20 @@
  *   701  overstay (allowance exceeded);
  *   702  within the allowance with no valid payment, or paid to + grace passed;
  *   hot-list sighting;
- *   look-alike decision taken at the scan (S28).
+ *   look-alike decision taken at the scan (S28);
+ *   expired permit held for the plate (owner 29/11/2026, WS3 4.1);
+ *   payment result still waiting (lookup could not run: offline / provider unavailable).
+ * The alerts view lists the history page's placement as built (OQ35-4).
  * State is the record as it now stands: dismissed (S32), issued (S31) or open.
  */
+import type { Decision } from './engine';
 import { PAID_TO_GRACE_MINUTES } from './offence';
 import { timingPaymentFromScans } from './paymentLookup';
 import { comparePlates, plateKey } from './plate';
 import { localDateString } from './time';
 import type { AllowEntry, AllowList, HotEntry, HotList, Observation, PlateList, ScanRecord, TimedList } from './types';
 
-export type AlertKind = 'overstay_701' | 'payment_702' | 'hot_list' | 'lookalike';
+export type AlertKind = 'overstay_701' | 'payment_702' | 'hot_list' | 'lookalike' | 'expired_permit' | 'payment_unchecked';
 export type AlertState = 'open' | 'dismissed' | 'issued';
 
 export interface AlertRow {
@@ -58,12 +62,28 @@ export function alertKinds(s: ScanRecord, all: readonly ScanRecord[] = [s]): Ale
   if (s.outcome === 'overstay') out.push('overstay_701');
   if (is702(s, all)) out.push('payment_702');
   if (s.lookalikes?.some((l) => l.choice === 'same' || l.choice === 'hot_confirmed' || l.choice === 'permit_plate')) out.push('lookalike');
+  if (s.expiredPermit) out.push('expired_permit');
+  if (paymentUnchecked(s)) out.push('payment_unchecked');
   return out;
 }
 
-export function alertState(s: ScanRecord): AlertState {
+/** A timed scan whose payment lookup could not run and has no result yet ("no provider" is not an alert). */
+export function paymentUnchecked(s: ScanRecord): boolean {
+  const l = s.paymentLookup;
+  return !!l && l.state === 'unchecked' && l.reason !== 'not_configured' && !s.payment && !s.infringement && (s.outcome === 'recorded' || s.outcome === 'within_allowance');
+}
+
+/** WS3 4.1: the first expired permit held for the plate behind a decision (permit pop-ups, through tag checks). */
+export function expiredPermitOf(d: Decision): ScanRecord['expiredPermit'] {
+  const hits = d.kind === 'timed_permit' || d.kind === 'zone_permits' ? d.hits : [];
+  const hit = hits.find((h) => h.validity === 'expired' && h.scope !== 'other_area');
+  if (hit) return { ...(hit.entry.permitNo ? { permitNo: hit.entry.permitNo } : {}), listName: hit.list.name, ...(hit.entry.validTo ? { validTo: hit.entry.validTo } : {}) };
+  return 'then' in d ? expiredPermitOf(d.then) : undefined;
+}
+
+export function alertState(s: ScanRecord, kinds: readonly AlertKind[] = alertKinds(s)): AlertState {
   if (s.infringement && (s.infringement.status === 'issued' || s.infringement.status === 'void_requested')) return 'issued';
-  if (s.alertDismissal) return 'dismissed';
+  if (s.alertDismissal || (s.paymentAlertDismissedAt && kinds.length === 1 && kinds[0] === 'payment_702')) return 'dismissed';
   return 'open';
 }
 
@@ -73,7 +93,10 @@ const newestFirst = (a: ScanRecord, b: ScanRecord) => b.meta.capturedAt - a.meta
 export function alertsFor(scans: readonly ScanRecord[], day: string): AlertRow[] {
   return scans
     .filter((s) => dayOf(s.meta.capturedAt) === day)
-    .map((scan) => ({ scan, kinds: alertKinds(scan, scans), state: alertState(scan) }))
+    .map((scan) => {
+      const kinds = alertKinds(scan, scans);
+      return { scan, kinds, state: alertState(scan, kinds) };
+    })
     .filter((r) => r.kinds.length > 0)
     .sort((a, b) => newestFirst(a.scan, b.scan));
 }

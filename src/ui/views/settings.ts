@@ -11,6 +11,7 @@ import { warmUpOcr } from '../../lib/ocr';
 import { deviceTimeZone, formatStamp } from '../../lib/time';
 import type { App, View } from '../app';
 import { banner, header, icon, page, spinner, statusPill } from '../components';
+import { offlineMaps } from '../offlineMaps';
 import { canImportOnDevice, canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
 
 
@@ -39,6 +40,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
   let unsubBackend: (() => void) | null = null;
   let backendTest: { tone: 'active' | 'alert'; text: string } | null = null;
   let diagCount = 0;
+  const maps = offlineMaps(app);
   let dismissedCount = 0;
   /** Add the Dismissed list to the next export (off by default; it carries evidence images). */
   let includeDismissed = false;
@@ -222,6 +224,10 @@ export function settingsView(_p: Record<string, string>, app: App): View {
         <button type="button" class="btn-secondary" data-testid="backend-test" ?disabled=${busy || !b.configured} @click=${() => void runBackendTest()}>${icon('refresh')} Test connection</button>
         <button type="button" class="btn-secondary" data-testid="backend-sync" ?disabled=${b.syncing || !b.configured} @click=${() => void syncNow()}>${icon('share')} Sync now</button>
       </div>
+      <label class="flex items-center justify-between gap-3">
+        <span><span class="block font-medium">Council plate history (all officers)</span><span class="text-sm text-neutral-600">Off for field test. Switch on once the backend serves it.</span></span>
+        <input type="checkbox" class="h-6 w-6 accent-primary" data-testid="shared-history" .checked=${s.sharedHistory} @change=${(e: Event) => void app.updateSettings({ sharedHistory: (e.target as HTMLInputElement).checked })} />
+      </label>
       <button type="button" class="btn-ghost" ?disabled=${!b.configured} @click=${async () => { const n = await enqueueAll(); app.toast(`${n} record(s) queued for the backend.`, 'info'); void syncNow(); }}>Send every record on this device</button>
       <p class="text-xs text-neutral-500">Scan records include number plates, locations and thumbnails; evidence images are sent only for issued infringements and acknowledged hot-list sightings.</p>
     </section>`;
@@ -235,6 +241,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
         app.update();
       });
       await refresh();
+      void maps.load();
     },
     unmount() {
       unsubBackend?.();
@@ -258,6 +265,12 @@ export function settingsView(_p: Record<string, string>, app: App): View {
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
               <dt class="text-neutral-600">Camera</dt><dd>${permChip(androidPermissions ? androidPermissions.camera ? 'granted' : 'denied' : cameraPerm)}</dd>
               <dt class="text-neutral-600">Location</dt><dd>${androidPermissions?.location && !androidPermissions.preciseLocation ? statusPill('verify', 'Approximate only') : permChip(androidPermissions ? androidPermissions.location ? 'granted' : 'denied' : geoPerm)}</dd>
+              ${androidPermissions?.notifications !== undefined
+                ? html`<dt class="text-neutral-600">Notifications</dt><dd data-testid="perm-notifications">${androidPermissions.notifications ? statusPill('permit_valid', 'On') : statusPill('not_valid', 'Off')}</dd>`
+                : nothing}
+              ${androidPermissions?.unusedAppRestrictions && androidPermissions.unusedAppRestrictions !== 'unavailable'
+                ? html`<dt class="text-neutral-600">Manage app if unused</dt><dd data-testid="perm-unused">${androidPermissions.unusedAppRestrictions === 'off' ? statusPill('permit_valid', 'Off') : statusPill('verify', 'On — turn off')}</dd>`
+                : nothing}
               <dt class="text-neutral-600">Device time</dt><dd class="font-plate">${formatStamp(Date.now())}</dd>
               <dt class="text-neutral-600">Time zone</dt><dd>${deviceTimeZone()}</dd>
               <dt class="text-neutral-600">Secure context</dt><dd>${window.isSecureContext ? 'Yes' : html`<span class="inline-flex items-center gap-1 font-semibold text-alert-strong">${icon('alert', 'h-4 w-4')} No — camera and GPS need HTTPS</span>`}</dd>
@@ -271,7 +284,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
                 ${ocrState === 'loading' ? spinner() : icon('text')} ${ocrState === 'ready' ? 'OCR ready' : ocrState === 'error' ? 'OCR failed — retry' : 'Load OCR'}
               </button>
             </div>
-            ${androidPermissions ? html`<button type="button" class="btn-secondary mt-3 w-full" @click=${() => void patrol.openAppSettings()}>Open Android app permissions</button>` : nothing}
+            ${androidPermissions ? html`<button type="button" class="btn-secondary mt-3 w-full" @click=${() => void patrol.openAppSettings()}>Open Android app info</button>` : nothing}
             ${geoTesting
               ? html`<p class="mt-2 text-sm text-neutral-700">
                   ${geoState.status === 'fix' ? html`<span class="font-plate">${formatLatLng(geoState.fix)}</span> · ±${geoState.fix.accuracy.toFixed(1)} m` : geoState.status === 'searching' ? 'Searching for GPS fix…' : 'message' in geoState ? geoState.message : geoState.status}
@@ -312,6 +325,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
             </label>
           </section>
 
+          ${maps.render()}
           <section class="card mt-4 grid gap-3" data-testid="diagnostics">
             <h2 class="section-title">Field diagnostics</h2>
             <label class="flex items-center justify-between gap-3">

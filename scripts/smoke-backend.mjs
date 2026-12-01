@@ -514,6 +514,21 @@ async function main() {
   await shot(cons, 'console-analytics');
   log('702 analytics split by the derived internal classification');
 
+  // WS3 4.3: a tag from a handset, removed in the console with a reason; the removal is pulled.
+  const dev = { Authorization: `Bearer ${DEVICE_TOKEN}`, 'X-Device-Key': 'smoke-tag-device', 'Content-Type': 'application/json' };
+  const put = await fetch(`${ORIGIN}/api/tags/TAG777`, { method: 'PUT', headers: dev, body: JSON.stringify({ plate: 'TAG777', kind: 'emergency', createdAt: Date.now() - 60_000, sourceScanId: 'smoke' }) });
+  if (!put.ok) throw new Error(`tag upload failed: ${put.status}`);
+  await clickText(cons, 'Tagged vehicles');
+  await cons.waitForSelector('[data-testid=tag-remove]', { visible: true, timeout: 15000 });
+  await cons.click('[data-testid=tag-remove]');
+  await cons.select('[data-testid=tag-reason]', 'tagged_in_error');
+  await cons.click('[data-testid=tag-remove-confirm]');
+  await text(cons, 'Tagged in error');
+  await shot(cons, 'console-tags');
+  const pulled = await (await fetch(`${ORIGIN}/api/tags/removals?since=0`, { headers: dev })).json();
+  if (!pulled.removals.some((x) => x.key === 'TAG777')) throw new Error('tag removal not offered to handsets');
+  log('tagged vehicle removed in the console with a reason (audited); handsets receive the removal');
+
   if (problems.length) throw new Error(`console errors / CSP violations:\n${problems.join('\n')}`);
   log('no CSP violations or console errors in the app or the console');
   await browser.close();

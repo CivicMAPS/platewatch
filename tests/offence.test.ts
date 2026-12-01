@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deriveInternalVariant, effectivePayment, offenceChipText, offenceFor, shortfallMinutes, timeOnDay } from '../src/lib/offence';
+import { allowanceEnd, deriveInternalVariant, effectivePayment, offenceChipText, offenceFor, paidBeyondAllowance, shortfallMinutes, timeOnDay } from '../src/lib/offence';
 import { at } from './fixtures';
 
 const t = (h: number, m = 0, s = 0) => at(2026, 11, 21, h, m, s);
@@ -80,5 +80,30 @@ describe('payment check as entered', () => {
     expect(timeOnDay(t(10, 41), '12:15')).toBe(t(12, 15));
     expect(timeOnDay(t(10, 41), '25:00')).toBeNull();
     expect(timeOnDay(t(10, 41), 'noon')).toBeNull();
+  });
+});
+
+describe('OQ30-1 (owner 29/11/2026): a paid to never extends the time allowance', () => {
+  const t = (h: number, m = 0) => new Date(2026, 10, 21, h, m).getTime();
+  const timing = { startedAt: t(9), limitMinutes: 120, graceMinutes: 0, payment: { status: 'paid' as const, paidTo: t(13) } };
+  it('flags a paid to past the allowance end', () => {
+    expect(allowanceEnd(timing)).toBe(t(11));
+    expect(paidBeyondAllowance(timing, t(13))).toBe(true);
+    expect(paidBeyondAllowance(timing, t(10, 30))).toBe(false);
+  });
+  it('feeding the meter past 2P is still 701 once the 2h are up; within them the newest paid to wins (no 702)', () => {
+    expect(offenceFor(timing, t(11, 1))?.code).toBe('701');
+    expect(offenceFor(timing, t(10, 59))).toBeNull();
+  });
+});
+
+describe('council offence labels (OQ30-8)', () => {
+  it('council label overrides the built-in one; blank or unknown codes fall back', async () => {
+    const { offenceLabel, setCouncilOffenceLabels, OFFENCE_LABEL } = await import('../src/lib/offence');
+    setCouncilOffenceLabels([{ code: '701', label: ' Overstay time limit ' }, { code: '702', label: '  ' }, { code: '999', label: 'x' }]);
+    expect(offenceLabel('701')).toBe('Overstay time limit');
+    expect(offenceLabel('702')).toBe(OFFENCE_LABEL['702']);
+    setCouncilOffenceLabels([]);
+    expect(offenceLabel('701')).toBe(OFFENCE_LABEL['701']);
   });
 });

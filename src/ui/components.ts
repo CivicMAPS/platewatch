@@ -2,6 +2,7 @@ import { html, nothing, svg, type TemplateResult } from 'lit-html';
 import {
   Activity,
   Archive,
+  Ban,
   ArrowLeft,
   ArrowLeftRight,
   Camera,
@@ -12,6 +13,7 @@ import {
   CircleQuestionMark,
   Clock,
   Download,
+  FileText,
   Flashlight,
   Footprints,
   Info,
@@ -23,6 +25,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  ScanLine,
   Search,
   Settings,
   Share2,
@@ -73,6 +76,9 @@ const ICONS = {
   walking: Footprints,
   vehicle: Car,
   download: Download,
+  ban: Ban,
+  file: FileText,
+  scan: ScanLine,
 } as const satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

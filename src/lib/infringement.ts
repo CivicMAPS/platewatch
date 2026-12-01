@@ -6,6 +6,7 @@
  * four steps and issues. PlateWatch stores the result back. Nothing is issued from an OCR read
  * alone (IR-1); the development build has no wizard and hides Issue (IR-3).
  */
+import { spaceTypeOf } from './restriction';
 import { host } from './host';
 import { sameVehicleLink } from './lookalike';
 import { OFFENCE_LABEL, PAID_TO_GRACE_MINUTES, shortfallMinutes, type InternalVariant, type OffenceOffer } from './offence';
@@ -14,6 +15,7 @@ import type { InfringementRecord, LookalikeLink, Observation, PaymentCheck, Scan
 import { plateReentry } from './vehicle';
 import { variantFor } from './issuance';
 import { normalisePlate } from './plate';
+import { expiredSessionEvidence, missingExpiredTicketPhoto, type PaymentEvidence } from './paymentLookup';
 
 export type InfringementHandoff = Record<string, unknown> & {
   schemaVersion: '1.0';
@@ -72,10 +74,6 @@ export function notesTemplate(args: { offer: OffenceOffer; observation: Observat
   return lines.join(' ');
 }
 
-/** Release rule type kept in the restriction description ("Meter" / "Ticket", OQ30-7). */
-function spaceType(description: string): 'timed' | 'meter' | 'ticket' {
-  return /\bticket\b/i.test(description) ? 'ticket' : /\bmeter\b/i.test(description) ? 'meter' : 'timed';
-}
 
 /** Requirements §4 / §10: the pre-fill payload for the wizard. */
 export function buildHandoff(args: {
@@ -84,7 +82,9 @@ export function buildHandoff(args: {
   observation: Observation;
   scan: ScanRecord;
   firstScan?: ScanRecord;
+  sightings?: readonly ScanRecord[];
   offer: OffenceOffer;
+  paymentEvidence?: PaymentEvidence;
   officerNumber: string;
   device: string;
   /** Vehicle details entered (or confirmed) by the officer at hand-off. */
@@ -97,16 +97,19 @@ export function buildHandoff(args: {
   const first = args.firstScan && args.firstScan.id !== scan.id ? args.firstScan : undefined;
   const r = scan.meta.restriction ?? l.restrictions.find((x) => x.id === o.restrictionId);
   const segment = scan.meta.segment ?? l.segment;
-  // Payment evidence: for "paid to passed" the check holding the session that set the offence time
-  // (the timing keeps an earlier session over a later "nothing found"); otherwise this scan's result
-  // (WF-S30 rev B: looked up on every scan), else the first scan's.
+  // The timing can keep an earlier paid session over a later "nothing found" result.
   const current = !scan.paymentConflict ? scan.payment : undefined;
-  const sessionCheck =
-    offer.basis === 'paid_to_passed'
-      ? [current, first?.payment].find((p) => p?.status === 'paid' && p.paidTo === offer.timeFrom) ??
-        (o.payment?.paidTo === offer.timeFrom ? { status: 'paid' as const, source: (current ?? first?.payment)?.source ?? 'other', paidTo: offer.timeFrom, checkedAt: (current ?? first?.payment)?.checkedAt ?? scan.meta.capturedAt, checkedBy: (current ?? first?.payment)?.checkedBy ?? '' } : undefined)
-      : undefined;
-  const payment = sessionCheck ?? current ?? first?.payment ?? scan.payment;
+  const expiredPaidTo = offer.basis === 'paid_to_passed' ? offer.timeFrom : o.payment?.paidTo;
+  const expiredEvidence = offer.internalVariant === 'expired_session'
+    ? args.paymentEvidence ?? expiredSessionEvidence(scan, args.sightings ?? (first ? [first] : []), expiredPaidTo)
+    : undefined;
+  if (missingExpiredTicketPhoto(expiredEvidence?.check, scan.meta.capturedAt)) {
+    throw new Error('Photo of the expired ticket required. Record the ticket check with a photo.');
+  }
+  const sessionCheck: PaymentCheck | undefined = offer.basis === 'paid_to_passed' && o.payment?.paidTo === offer.timeFrom
+    ? { status: 'paid', source: 'other', paidTo: offer.timeFrom, checkedAt: scan.meta.capturedAt, checkedBy: '' }
+    : undefined;
+  const payment = expiredEvidence?.check ?? sessionCheck ?? current ?? first?.payment ?? scan.payment;
   const loc = scan.meta.location;
   const pay = scan.meta.payment;
   const lookalike = actedLookalike(scan.lookalikes);
@@ -118,6 +121,12 @@ export function buildHandoff(args: {
     mime: 'image/jpeg' as const,
     ...(s.meta.location ? { lat: s.meta.location.latitude, lng: s.meta.location.longitude, accuracyM: s.meta.location.accuracy } : {}),
   }));
+  // OQ30-3: a photo of an expired dashboard ticket travels as evidence with the scan that holds it.
+  const ticketOwner = [scan, first].find((x) => x && x.payment === payment);
+  const ticket = payment?.ticketPhoto;
+  const allEvidence = ticket
+    ? [...evidence, { scanId: expiredEvidence?.scanId ?? ticketOwner?.id ?? scan.id, role: 'payment_ticket' as const, capturedAt: iso(ticket.capturedAt), sha256: ticket.sha256, mime: 'image/jpeg' as const }]
+    : evidence;
   return {
     schemaVersion: '1.0',
     handoffId: args.handoffId,
@@ -171,7 +180,7 @@ export function buildHandoff(args: {
           }
         : {}),
       restrictionCode: o.restrictionCode,
-      spaceType: o.paymentOnly ? (/ticket/i.test(r?.code ?? '') ? 'ticket_all_day' : 'meter_all_day') : spaceType(r?.description ?? ''),
+      spaceType: o.paymentOnly ? (/ticket/i.test(r?.code ?? '') ? 'ticket_all_day' : 'meter_all_day') : r ? spaceTypeOf(r) : 'timed',
       limitMinutes: o.limitMinutes,
       graceMinutes: o.graceMinutes,
       ...(o.concession ? { concession: o.concession.kind } : {}),
@@ -194,7 +203,7 @@ export function buildHandoff(args: {
           },
         }
       : {}),
-    evidence,
+    evidence: allEvidence,
     notesTemplate: notesTemplate({ offer, observation: o, scanAt: scan.meta.capturedAt, code: o.restrictionCode, payment, lookalike }),
     sighting: {
       observationId: o.id,

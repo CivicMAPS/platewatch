@@ -294,6 +294,12 @@ const OPEN = new Set(['active', 'radio_requested', 'acknowledged']);
 export function ringingBranchCode1(): LiveAlert | undefined {
   return state.branch.find((alert) => OPEN.has(alert.status) && !alert.received);
 }
+
+/** Native modal dialogs sit above the safety overlay and must yield to these alerts. */
+export function safetyInterruptsModal(): boolean {
+  return !!(state.pending || state.code1 || ringingBranchCode1() || escalatedCode1().length);
+}
+
 let alarmTimer: ReturnType<typeof setInterval> | null = null;
 
 async function pollLive(): Promise<void> {

@@ -233,9 +233,10 @@ describe('release → PlateWatch lists', () => {
       segment: { street: 'Little Bourke Street', side: 'south', subFrom: 'Bay 58', subTo: 'Bay 72' },
       payment: { parkingArea: '645', easyPark: ['7514'], payStay: [] },
     });
-    expect(l.restrictions.map((x) => [x.code, x.limitMinutes, x.description])).toEqual([
-      ['LZ 30', 30, 'Commercial vehicles only'],
-      ['2P', 120, 'Meter'],
+    // OQ30-7: the space type is an explicit field, not description wording.
+    expect(l.restrictions.map((x) => [x.code, x.limitMinutes, x.description, x.spaceType])).toEqual([
+      ['LZ 30', 30, 'Commercial vehicles only', 'timed'],
+      ['2P', 120, '', 'meter'],
     ]);
     expect(l.bayPoints![0]).toMatchObject({ bay: 58 });
   });

@@ -1,8 +1,12 @@
 import { patrol, hasPatrol, frameUrlFor, type Sighting } from '../../lib/patrol';
 import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
 import type { PluginListenerHandle } from '@capacitor/core';
-import { isPaidBy, manualPaidWindow, paymentFor, paymentLines, topUpPaidTo } from '../../lib/payment';
+import { isPaidBy, paymentFor, paymentLines, topUpPaidTo } from '../../lib/payment';
+import { isPlaceholderList } from '../../lib/restrictionReport';
+import { expiredPermitOf } from '../../lib/history';
 import { serialPayment } from '../../lib/paymentQueue';
+import { onPaymentRetrySaved } from '../../lib/paymentRetry';
+import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
 import { approve, classifySessions, paymentRefs, primarySource, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
@@ -43,13 +47,13 @@ import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRE
 import { hasNativeOcr, recognisePlateNative } from '../../lib/nativeOcr';
 import { diagnosticsEnabled, logDiag } from '../../lib/diagnostics';
 import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, PlateFlag, VehicleDetails } from '../../lib/types';
-import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer } from '../../lib/offence';
+import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer, allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
 import { SAFE_CLEAR_LABEL } from '../../lib/hotlist';
 import { openHotAlert, raiseCode1 } from '../../lib/safety';
 import { host, officerNumber } from '../../lib/host';
-import { describeVehicle, EMPTY_VEHICLE, hasVehicle, plateReentry, vehicleComplete, vehicleOf } from '../../lib/vehicle';
+import { describeVehicle, EMPTY_VEHICLE, hasVehicle, vehicleOf } from '../../lib/vehicle';
 import { makeFromText, vehicleColour, vehicleRead } from '../../lib/vehicleRead';
-import { vehicleFields } from '../vehicleFields';
+import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { applyInfringementResult, buildHandoff, canIssueInfringement, formatInfringementNumber } from '../../lib/infringement';
 import { isConfigured as backendConfigured, paymentSessions, queueEvidence } from '../../lib/backend';
 import { firstLookalike, hotLookalikes, logChoice, permitLookalikes, sameVehicleLink, type HotLookalike, type PermitLookalike } from '../../lib/lookalike';
@@ -114,9 +118,6 @@ interface ResultState {
 
 
 
-const emptyPayForm = () => ({ status: null, source: null, paidFrom: '', paidTo: '', endsTomorrow: false, error: '' }) as {
-  status: 'paid' | 'not_found' | null; source: { kind: PaymentSource; ref?: string } | null; paidFrom: string; paidTo: string; endsTomorrow: boolean; error: string;
-};
 const SOURCE_LABEL: Record<PaymentSource, string> = { easypark: 'EasyPark', paystay: 'PayStay', meter: 'Meter', ticket: 'Ticket', other: 'Other' };
 
 /** A capture's GPS fix as stored on hot-list events and payment checks. */
@@ -179,7 +180,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   /** "Dismiss offence alert" reasons sheet open. */
   let dismissOpen = false;
   /** Payment check form (WF-S30 30a) and top-up form (30e.4). */
-  let payForm: ReturnType<typeof emptyPayForm> = emptyPayForm();
+  let payForm: PayForm = emptyPayForm();
   /** WF-S30 rev B: the scan whose automatic lookup is running; manual check form opened (30g). */
   let lookupFor: string | null = null;
   let manualOpen = false;
@@ -317,15 +318,8 @@ export function scanView(params: Record<string, string>, app: App): View {
   const beginPatrol = async (mode:'walking'|'vehicle') => {
     if (nativeActive || !list) return;
     nativeActive = true;
-    if (!localStorage.getItem('platewatch-patrol-explainer')) {
-      const start = await app.confirm({
-        title: 'Patrol capture modes',
-        body: 'Multi captures plates automatically and keeps them for review. Single captures one frame when you press the shutter. Use the mode button to switch during patrol.',
-        confirmLabel: 'Start patrol', cancelLabel: 'Back',
-      });
-      if (!start || disposed) { nativeActive = false; return; }
-      localStorage.setItem('platewatch-patrol-explainer', 'seen');
-    }
+    // WS3 3.4 (OQ33-1): the capture-mode explainer is a one-line card per mode on the native
+    // patrol camera, with Don't show again per mode (PatrolCamera / ModeExplainer).
     try {
       const [hot,allow,observed] = await Promise.all([getHotLists(),getAllowLists(),getActiveObservations(list.id)]);
       const selected = structuredClone(list);
@@ -363,7 +357,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       }));
       await camera.stop();
       void logDiag('patrol_start', { mode, captureMode: 'multi', zoom: settings().cameraZoom });
-      await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: !!host()?.raiseCode1});
+      await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: true});
     } catch(e) {
       nativeActive=false;
       await Promise.all(listeners.splice(0).map(h => h.remove()));
@@ -385,6 +379,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     hintSources = null;
     payForm = emptyPayForm();
     captureId = undefined;
+    seenExpiredPermit = undefined;
     captureList = undefined;
     corrections = [];
     manualOpen = false;
@@ -550,6 +545,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     return evidence;
   };
 
+  let seenExpiredPermit: ScanRecord['expiredPermit'];
   const makeRecord = async (
     plate: string,
     targetListId: string,
@@ -587,6 +583,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       createdAt: Date.now(),
       ...(lookalikes.length ? { lookalikes: [...lookalikes] } : {}),
       ...(read ? { vehicleRead: read } : {}),
+      ...(seenExpiredPermit && outcome !== 'hot_sighting' ? { expiredPermit: seenExpiredPermit } : {}),
       ...extra,
     };
   };
@@ -676,18 +673,25 @@ export function scanView(params: Record<string, string>, app: App): View {
     resetToLive();
   };
 
+  /**
+   * What stops Check right now (WS3 3.1, 26g.4): Check stays disabled while one stands and the
+   * banner says why; Dismiss aborts the capture and goes to the next scan.
+   */
+  const checkBlock = (): { title: string; body: string; field?: 'plate' } | null => {
+    if (!pending) return null;
+    if (!isValidPlate(normalisePlate(plateInput))) return { title: 'Enter a valid number plate', body: 'Letters and digits only.', field: 'plate' };
+    if (settings().requireLocation && !pending.meta.location) return { title: 'GPS fix required', body: 'Retake with a GPS fix, or Dismiss.' };
+    return null;
+  };
+
   const check = async () => {
     if (!pending || !list || phase !== 'confirm') return;
     const plate = normalisePlate(plateInput);
-    if (!isValidPlate(plate)) {
-      confirmError = { title: 'Enter a valid number plate', body: 'Letters and digits only, as shown on the plate.', field: 'plate' };
+    const blockedBy = checkBlock();
+    if (blockedBy) {
+      confirmError = blockedBy;
       app.update();
-      plateInputRef.value?.focus();
-      return;
-    }
-    if (settings().requireLocation && !pending.meta.location) {
-      confirmError = { title: 'GPS fix required before checking', body: 'Move to open sky and retake. This requirement is set in Settings → Scanning.' };
-      app.update();
+      if (blockedBy.field === 'plate') plateInputRef.value?.focus();
       return;
     }
     confirmError = null;
@@ -707,6 +711,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       // Evaluate against the shutter time, not the moment the officer pressed "Check".
       const at = pending.meta.capturedAt;
       const res = evaluate({ at, plate, list: l, hotLists, allowLists, observations, flags });
+      // WS3 4.1: an expired permit shown here makes this scan an alert (Alerts / history).
+      seenExpiredPermit = expiredPermitOf(res.decision);
       /* Look-alikes routed by source (WF-S28): hot list → permit → timed. */
       // 1. Hot list: never dropped; the officer confirms or rejects each candidate first.
       for (const h of res.hotHits) if (h.strength === 'possible' && hotConfirmed.has(h.entry.id)) h.strength = 'exact';
@@ -1009,7 +1015,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     decide(async (r, l, at) => {
       if (r.decision.kind !== 'timed_flag_check') return r;
       const { flag, then } = r.decision;
-      await deleteFlag(flag.key);
+      await deleteFlag(flag.key, 'not_confirmed');
       return continueTiming(r, l, at, holdFirst(then), { flagCheck: { kind: flag.kind, result: 'removed' } });
     });
 
@@ -1206,7 +1212,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       : nothing}
     <span class="font-plate text-sm text-white tabular-nums">${formatClock(Date.now())}</span>
     ${geoBadge()}
-    ${host()?.raiseCode1 ? html`<button type="button" class="btn min-h-11 bg-emergency px-2 text-white" aria-label="Raise Code 1" @click=${() => void raiseCode1({ cause: 'duress' })}>SOS</button>` : nothing}
+    <!-- WS3 1.1 (OQ26-4): always reachable. Without a dispatch connection Code 1 tells the officer to use the radio. -->
+    <button type="button" class="btn min-h-11 min-w-11 bg-emergency px-2 font-bold text-white" aria-label="Raise Code 1" data-testid="camera-sos" @click=${() => void raiseCode1({ cause: 'duress' })}>SOS</button>
   </div>`;
 
   /* Zoom: tap a preset to jump to it; long-press any preset to open the slider. */
@@ -1417,6 +1424,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   const confirmPanel = (): TemplateResult => {
     const p = pending!;
     const busy = phase === 'saving';
+    const block = checkBlock();
     return html`${header({
         title: 'Confirm plate',
         subtitle: list?.name,
@@ -1451,7 +1459,8 @@ export function scanView(params: Record<string, string>, app: App): View {
           @change=${() => logPlateCorrection(normalisePlate(plateInput))}
           @input=${(e: Event) => {
             plateInput = (e.target as HTMLInputElement).value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-            if (confirmError?.field === 'plate') { confirmError = null; app.update(); }
+            if (confirmError?.field === 'plate') confirmError = null;
+            app.update();
           }} />
         ${ocr
           ? html`<p class="mt-2 text-xs text-neutral-600">${ocr.durationMs ? 'OCR confidence ' + ocr.confidence + '% · ' + ocr.durationMs + ' ms' : 'Patrol reading'}${ocr.rawText ? html` · raw <span class="font-plate">“${ocr.rawText}”</span>` : nothing}</p>
@@ -1464,11 +1473,11 @@ export function scanView(params: Record<string, string>, app: App): View {
                 : nothing}`
           : html`<p class="mt-2 text-xs text-neutral-600">${ocrError || 'Manual entry'}</p>`}
         <div class="mt-4 border-t border-neutral-200 pt-3">${metaSummary(p)}</div>
-        <div class="mt-4 grid grid-cols-2 gap-3">
-          ${fromPatrol
-            ? html`<button type="button" class="btn-secondary" data-testid="dismiss" @click=${() => void dismiss()} ?disabled=${busy}>${icon('archive')} Dismiss</button>`
-            : html`<button type="button" class="btn-secondary" @click=${resetToLive} ?disabled=${busy}>${icon('refresh')} Retake</button>`}
-          <button type="submit" class="btn-primary" data-testid="check" ?disabled=${busy}>${busy ? spinner() : icon('check')} ${editing ? 'Save and recheck' : 'Check'}</button>
+        ${block && !confirmError ? html`<div class="mt-4">${banner('alert', block.title, block.body, 'check-blocked')}</div>` : nothing}
+        <div class="mt-4 grid ${fromPatrol ? 'grid-cols-2' : 'grid-cols-3'} gap-3">
+          ${fromPatrol ? nothing : html`<button type="button" class="btn-secondary" @click=${resetToLive} ?disabled=${busy}>${icon('refresh')} Retake</button>`}
+          <button type="button" class="btn-secondary" data-testid="dismiss" @click=${() => void dismiss()} ?disabled=${busy}>${icon('archive')} Dismiss</button>
+          <button type="submit" class="btn-primary" data-testid="check" ?disabled=${busy || !!block}>${busy ? spinner() : icon('check')} ${editing ? 'Save and recheck' : 'Check'}</button>
         </div>
       </form>
     </div>`;
@@ -1732,39 +1741,16 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /** 30a: the payment check form on a first sighting in a paid space. */
   const paymentForm = (): TemplateResult => {
-    const pay = pending?.meta.payment;
-    const chips: { kind: PaymentSource; ref?: string; label: string }[] = [
-      ...(pay?.easyPark ?? []).filter(Boolean).map((ref) => ({ kind: 'easypark' as const, ref, label: `EasyPark ${ref}` })),
-      ...[...new Set((pay?.payStay ?? []).map((z) => z.zone).filter(Boolean))].map((ref) => ({ kind: 'paystay' as const, ref, label: `PayStay ${ref}` })),
-      ...(pay?.meters ?? []).filter((m) => m.id).map((m) => ({ kind: 'meter' as const, ref: m.id, label: `Meter ${m.id}` })),
-      { kind: 'meter', label: 'Meter' },
-      { kind: 'ticket', label: 'Ticket' },
-      { kind: 'other', label: 'Other' },
-    ];
-    const f = payForm;
-    const set = (patch: Partial<typeof payForm>) => { payForm = { ...payForm, ...patch, error: '' }; app.update(); };
     const r0 = result?.decision.kind === 'timed_new' ? result.decision.instance.restriction : undefined;
-    return html`<section class="rounded-md border-2 border-alert bg-surface p-4" data-testid="payment-check-form">
-      <div class="flex flex-wrap items-center gap-2"><h2 class="font-semibold text-neutral-900">Manual payment check${r0 ? html` · <span class="font-plate">${r0.code}</span>` : nothing}</h2></div>
-      <div class="mt-3 grid grid-cols-2 gap-2" role="group" aria-label="Payment found">
-        <button type="button" class="chip-button justify-center" aria-pressed=${f.status === 'paid'} data-testid="pay-found" @click=${() => set({ status: 'paid' })}>Paid session found</button>
-        <button type="button" class="chip-button justify-center" aria-pressed=${f.status === 'not_found'} data-testid="pay-not-found" @click=${() => set({ status: 'not_found' })}>No payment found</button>
-      </div>
-      <p class="mt-3 field-label">Checked in</p>
-      <div class="flex flex-wrap gap-2">${chips.map((c) => html`<button type="button" class="chip-button" aria-pressed=${f.source?.kind === c.kind && f.source?.ref === c.ref} data-testid="pay-source" @click=${() => set({ source: { kind: c.kind, ref: c.ref } })}>${c.label}</button>`)}</div>
-      ${f.status === 'paid'
-        ? html`<div class="mt-3 grid grid-cols-2 gap-3">
-            <label><span class="field-label">Paid from</span><input type="time" class="field font-plate" data-testid="pay-from" .value=${f.paidFrom} @input=${(e: Event) => (payForm = { ...payForm, paidFrom: (e.target as HTMLInputElement).value })} /></label>
-            <label><span class="field-label">Paid to</span><input type="time" class="field font-plate" data-testid="pay-to" required .value=${f.paidTo} @input=${(e: Event) => (payForm = { ...payForm, paidTo: (e.target as HTMLInputElement).value })} /></label>
-          </div>
-          <label class="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" data-testid="pay-ends-tomorrow" .checked=${f.endsTomorrow} @change=${(e: Event) => (payForm = { ...payForm, endsTomorrow: (e.target as HTMLInputElement).checked })} /> Ends tomorrow (session runs past midnight)</label>`
-        : nothing}
-      ${f.error ? html`<div class="mt-3">${banner('alert', f.error)}</div>` : nothing}
-      <div class="mt-3 grid grid-cols-[auto_1fr] gap-2">
-        <button type="button" class="btn-ghost" @click=${() => { manualOpen = false; payForm = emptyPayForm(); app.update(); }}>Cancel</button>
-        <button type="button" class="btn-primary" data-testid="pay-save" ?disabled=${phase === 'saving'} @click=${() => void savePaymentCheck()}>${icon('check')} Save manual check</button>
-      </div>
-    </section>`;
+    return paymentCheckForm({
+      form: payForm,
+      payment: pending?.meta.payment,
+      ...(r0 ? { code: r0.code } : {}),
+      busy: phase === 'saving',
+      onChange: (f) => { payForm = f; app.update(); },
+      onSave: () => void savePaymentCheck(),
+      onCancel: () => { manualOpen = false; payForm = emptyPayForm(); app.update(); },
+    });
   };
 
   const paymentCard = (r: ResultState): TemplateResult | typeof nothing => {
@@ -1823,10 +1809,13 @@ export function scanView(params: Record<string, string>, app: App): View {
     }
     if (!l) return paymentCard(r);
     switch (l.state) {
-      case 'paid':
+      case 'paid': {
+        const o = offerTiming(r);
         body = html`${statusPill('permit_valid', 'Paid')}
-          <p class="mt-2 text-sm">${refLabel(l.session!.source, l.session!.sourceRef)} · <span class="font-plate">${hm(l.session!.paidFrom)} → ${hm(l.session!.paidTo)}</span></p>`;
+          <p class="mt-2 text-sm">${refLabel(l.session!.source, l.session!.sourceRef)} · <span class="font-plate">${hm(l.session!.paidFrom)} → ${hm(l.session!.paidTo)}</span></p>
+          ${o && paidBeyondAllowance(o, l.session!.paidTo) ? html`<p class="mt-1 text-sm font-semibold text-alert-strong" data-testid="paid-beyond-allowance">Time limit applies · 701 from <span class="font-plate">${hm(allowanceEnd(o))}</span></p>` : nothing}`;
         break;
+      }
       case 'expired':
         body = html`${statusPill('overstay', 'Paid session expired')}
           <p class="mt-2 text-sm">${refLabel(l.session!.source, l.session!.sourceRef)} · paid <span class="font-plate">${hm(l.session!.paidFrom)} → ${hm(l.session!.paidTo)}</span></p>`;
@@ -1877,13 +1866,15 @@ export function scanView(params: Record<string, string>, app: App): View {
   const closedByDismissal = (r: ResultState): boolean => !!r.dismissedReason && r.dismissedReason !== 'disability_permit' && r.dismissedReason !== 'ticket_displayed';
 
   /** The offer the current result supports now, for the hand-off (re-checked at Start). */
-  const currentOffer = (): OffenceOffer | null => {
-    const r = result;
+  const currentOffer = (r = result): OffenceOffer | null => {
     const o = r ? offerTiming(r) : undefined;
     if (!r || !o || !pending) return null;
     if (closedByDismissal(r)) return null;
     return offerAt(r, o, pending.meta.capturedAt);
   };
+
+  const sameOffer = (a: OffenceOffer | null, b: OffenceOffer) => a?.code === b.code
+    && a.timeFrom === b.timeFrom && a.basis === b.basis && a.internalVariant === b.internalVariant;
 
   /** Payment and offences on the result (WF-S30 rev B). */
   const paymentSection = (r: ResultState): TemplateResult | typeof nothing => {
@@ -1903,6 +1894,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         ${obs.payment?.status === 'paid' && !obs.concession && !obs.paymentWaived
           ? html`<section class="card" data-testid="payment-topup">
               <p class="text-sm">Paid to <span class="font-plate">${obs.payment.paidTo !== undefined ? formatClock(obs.payment.paidTo).slice(0, 5) : '—'}</span> (on this timing)</p>
+              ${paidBeyondAllowance(obs, obs.payment.paidTo) ? html`<p class="mt-1 text-sm font-semibold text-alert-strong" data-testid="paid-beyond-allowance">Time limit applies · 701 from <span class="font-plate">${hm(allowanceEnd(obs))}</span></p>` : nothing}
               ${topUp.open
                 ? html`<div class="mt-2 grid grid-cols-[1fr_auto] items-end gap-2">
                     <label><span class="field-label">New paid to</span><input type="time" class="field font-plate" data-testid="topup-to" .value=${topUp.paidTo} @input=${(e: Event) => (topUp = { ...topUp, paidTo: (e.target as HTMLInputElement).value })} /></label>
@@ -1933,15 +1925,18 @@ export function scanView(params: Record<string, string>, app: App): View {
    * plate (the officer confirms), never from a look-alike.
    */
   const openHandoff = async (offer: OffenceOffer) => {
-    const plate = result?.saved?.plate ?? '';
+    const scan = result?.saved;
+    const obs = result ? offerTiming(result) : undefined;
+    if (!scan) return;
+    const plate = scan.plate;
     const key = plateKey(plate);
     const hot = result?.hotHits.find((h) => h.strength === 'exact' && h.entry.key === key)?.entry;
     const permit = hot ? undefined : (await getAllowLists()).flatMap((a) => a.entries).find((e) => e.key === key);
-    // Registered details win; the make and colour read from this sighting's scans fill the gaps.
+    const firstScan = obs && obs.firstScanId !== scan.id ? await getScan(obs.firstScanId) : undefined;
+    if (disposed || result?.saved?.id !== scan.id || result.saved.key !== key || result.saved.paymentConflict || !sameOffer(currentOffer(), offer)) return;
+    // Registered details win; captured make, colour and state fill the gaps.
     const registered = vehicleOf(hot ?? permit ?? {});
-    const obs = result ? offerTiming(result) : undefined;
-    const firstScan = obs && result?.saved && obs.firstScanId !== result.saved.id ? await getScan(obs.firstScanId) : undefined;
-    const read = { ...firstScan?.vehicleRead, ...result?.saved?.vehicleRead };
+    const read = { ...firstScan?.vehicleRead, ...result.saved.vehicleRead };
     // vehicleOf defaults the state to VIC: only an entry's own state counts as registered.
     const entryState = ((hot ?? permit) as Partial<VehicleDetails> | undefined)?.registrationState ?? '';
     handoffFromScan = (['make', 'colour', 'registrationState'] as const).filter((k) => !(k === 'registrationState' ? entryState : registered[k]) && read[k]);
@@ -1961,32 +1956,46 @@ export function scanView(params: Record<string, string>, app: App): View {
     const r = result;
     const offer = handoffOffer;
     const obs = r ? offerTiming(r) : undefined;
-    if (!start || !r?.saved || !offer || !obs || !list || list.type !== 'timed') return;
-    if (r.saved.paymentConflict) return void app.toast('Choose a payment result first.', 'error');
-    // The payment result may have changed since the hand-off opened (late lookup): re-check the offence.
-    const now = currentOffer();
-    if (!now || now.code !== offer.code || now.timeFrom !== offer.timeFrom) {
-      handoffOffer = null;
-      app.update();
-      return void app.toast(now ? `Offence changed to ${now.code}. Open the hand-off again.` : 'No offence on the current payment result.', 'error');
-    }
+    if (!start || !r?.saved || !offer || !obs || !list || list.type !== 'timed' || phase !== 'result') return;
+    const shown = r.saved;
+    const currentList = list;
     phase = 'saving';
     handoffOffer = null;
     app.update();
     try {
-      const firstScan = obs.firstScanId !== r.saved.id ? await getScan(obs.firstScanId) : undefined;
-      const handoff = buildHandoff({
-        handoffId: crypto.randomUUID(), list, observation: obs, scan: r.saved, firstScan, offer, officerNumber: officerNumber(settings().officerNumber), device: navigator.userAgent,
-        vehicle: handoffVehicle, plateSecondEntry: { plate: plateSecond, at: Date.now() },
+      const handoff = await serialPayment(async () => {
+        const scan = await getScan(shown.id);
+        const timing = scan?.observationId === obs.id ? await getObservation(obs.id) : undefined;
+        if (!scan || scan.key !== shown.key || timing?.status !== 'active' || (scan.infringement && scan.infringement.status !== 'cancelled'))
+          throw new Error('The sighting changed. Review it again.');
+        const fresh = withSaved(r, scan, timing);
+        result = fresh;
+        if (scan.paymentConflict) throw new Error('Choose a payment result first.');
+        if (!sameOffer(currentOffer(fresh), offer)) throw new Error('The offence changed. Review the current payment result.');
+        const firstScan = timing.firstScanId !== scan.id ? await getScan(timing.firstScanId) : undefined;
+        const sightings = offer.internalVariant === 'expired_session' ? await getScansForObservation(timing.id) : undefined;
+        return buildHandoff({
+          handoffId: crypto.randomUUID(), list: currentList, observation: timing, scan, firstScan, sightings, offer,
+          officerNumber: officerNumber(settings().officerNumber), device: navigator.userAgent,
+          vehicle: handoffVehicle, plateSecondEntry: { plate: plateSecond, at: Date.now() },
+        });
       });
+      if (disposed) return;
       const res = await start(handoff);
       // The payment lookup may have saved while the wizard was open: apply the result to the stored records.
-      const scanNow = (await getScan(r.saved.id)) ?? r.saved;
-      const obsNow = (await getObservation(obs.id)) ?? obs;
-      const out = applyInfringementResult({ scan: scanNow, observation: obsNow, handoff, result: res });
-      await saveScan(out.scan, out.observation);
-      const base = result && result.hotScanIds === r.hotScanIds ? result : r;
-      result = { ...base, saved: out.scan, ...(base.comparison ? { comparison: { ...base.comparison, observation: out.observation, current: out.scan } } : { observation: out.observation }) };
+      await serialPayment(async () => {
+        const scanNow = await getScan(shown.id);
+        const obsNow = await getObservation(obs.id);
+        if (!scanNow || scanNow.key !== shown.key || !obsNow) return;
+        const base = result && result.hotScanIds === r.hotScanIds ? result : r;
+        if (scanNow.infringement?.number && scanNow.infringement.number === res.number) {
+          result = withSaved(base, scanNow, obsNow);
+        } else {
+          const out = applyInfringementResult({ scan: scanNow, observation: obsNow, handoff, result: res });
+          await saveScan(out.scan, out.observation);
+          result = withSaved(base, out.scan, out.observation);
+        }
+      });
     } catch (e) {
       app.toast(`Infringement not started: ${(e as Error).message}`, 'error');
     }
@@ -1994,41 +2003,17 @@ export function scanView(params: Record<string, string>, app: App): View {
     app.update();
   };
 
-  /**
-   * 31a: what the wizard will receive; nothing is issued until Issue in the wizard. Vehicle details
-   * follow the infringement structure (Licence plate, Registration type, Make, Type, Colour); once
-   * entered, the licence plate is entered a second time and checked against the first — a mismatch
-   * is flagged and blocks Start (owner direction 23/11/2026).
-   */
-  const handoffSheet = (offer: OffenceOffer) => {
-    const first = result?.saved?.plate ?? '';
-    const complete = vehicleComplete(handoffVehicle);
-    const check = plateReentry(first, plateSecond);
-    return decisionSheet({
-      testid: 'handoff-sheet',
-      pill: html`<span class="chip border-2 border-alert bg-surface font-plate text-xs font-semibold text-alert-strong">${offenceChipText(offer)}</span>`,
-      title: `Start infringement for ${first}`,
-      onClose: () => { handoffOffer = null; app.update(); },
-      body: html`<p>Offence from <span class="font-plate">${formatClock(offer.timeFrom)}</span></p>
-        <h3 class="mt-3 font-semibold text-neutral-900">Vehicle details</h3>
-        <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-3 text-sm"><dt class="text-neutral-600">Licence plate</dt><dd>${plateBadge(first, 'sm')}</dd></dl>
-        ${handoffFromScan.length
-          ? html`<p class="mt-1 text-xs text-neutral-700" data-testid="handoff-read-from-scan">${handoffFromScan.map((k) => ({ make: 'Make', colour: 'Colour', registrationState: 'State' })[k]).join(', ').replace(/, ([^,]*)$/, ' and $1')} read from the scan: check on the vehicle.</p>`
-          : nothing}
-        <div class="mt-2">${vehicleFields({ id: 'handoff', value: handoffVehicle, required: true, onChange: (patch) => { handoffVehicle = { ...handoffVehicle, ...patch }; handoffFromScan = handoffFromScan.filter((k) => !(k in patch)); app.update(); } })}</div>
-        <label class="mt-3 block"><span class="field-label">Licence plate — enter again${complete ? '' : ' (after the vehicle details)'}</span>
-          <input class="field font-plate text-xl tracking-widest uppercase ${check === 'mismatch' ? 'field-invalid' : ''}" data-testid="handoff-plate-again" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false"
-            ?disabled=${!complete} .value=${plateSecond} @input=${(e: Event) => { plateSecond = (e.target as HTMLInputElement).value.toUpperCase().replace(/[^A-Z0-9]/g, ''); app.update(); }} /></label>
-        ${check === 'mismatch'
-          ? html`<div class="mt-2">${banner('alert', 'Licence plate entries do not match', html`First entry <span class="font-plate">${first}</span>, second entry <span class="font-plate">${plateSecond}</span>. Check the plate on the vehicle and enter it again.`, 'handoff-plate-mismatch')}</div>`
-          : check === 'match'
-            ? html`<p class="mt-2 flex items-center gap-1 text-sm font-semibold text-active-strong" data-testid="handoff-plate-match">${icon('check', 'h-4 w-4')} Licence plate entries match</p>`
-            : nothing}
-        <p class="mt-3 font-semibold">Nothing is issued until you press Issue in the wizard.</p>`,
-      actions: html`<button type="button" class="btn-primary" data-testid="handoff-start" ?disabled=${!complete || check !== 'match'} @click=${() => void startInfringement()}>Start infringement</button>
-        <button type="button" class="btn-ghost" @click=${() => { handoffOffer = null; app.update(); }}>Cancel</button>`,
-    });
-  };
+  const handoffSheet = (offer: OffenceOffer) => infringementHandoffSheet({
+    first: result?.saved?.plate ?? '', offer, handoffVehicle, plateSecond, fromScan: handoffFromScan,
+    onVehicle: (patch) => {
+      handoffVehicle = { ...handoffVehicle, ...patch };
+      handoffFromScan = handoffFromScan.filter((key) => !(key in patch));
+      app.update();
+    },
+    onPlate: (plate) => { plateSecond = plate; app.update(); },
+    onStart: () => void startInfringement(),
+    onCancel: () => { handoffOffer = null; app.update(); },
+  });
 
   /** 31f: issued — persistent, purple; timing closed as issued. */
   const issuedCard = (rec: NonNullable<ScanRecord['infringement']>): TemplateResult => html`<section class="rounded-md border-2 border-issued bg-issued-bg p-4" data-testid="pin-issued">
@@ -2108,6 +2093,16 @@ export function scanView(params: Record<string, string>, app: App): View {
     ...(r.comparison ? { comparison: { ...r.comparison, current: scan, ...(obs ? { observation: obs } : {}) } } : obs ? { observation: obs } : {}),
   });
 
+  const applyPaymentUpdate = (scan: ScanRecord, obs: Observation | undefined): boolean => {
+    if (!result) return false;
+    if (result.saved?.id === scan.id) result = withSaved(result, scan, obs);
+    else if (obs && offerTiming(result)?.id === obs.id) {
+      result = result.comparison ? { ...result, comparison: { ...result.comparison, observation: obs } } : { ...result, observation: obs };
+    } else return false;
+    if (handoffOffer && (result.saved?.paymentConflict || !sameOffer(currentOffer(), handoffOffer))) handoffOffer = null;
+    return true;
+  };
+
   /** Save a payment change on this scan and its timing; the result follows if it is still shown. */
   const savePayment = (scanId: string, key: string, patch: (s: ScanRecord) => Partial<ScanRecord>): Promise<boolean> => serialPayment(async () => {
     const cur = await getScan(scanId);
@@ -2116,17 +2111,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const next: ScanRecord = { ...cur, ...patch(cur) };
     const obs = await timingAfter(next);
     await saveScan(next, obs);
-    const shown = result ? offerTiming(result) : undefined;
-    if (result?.saved?.id === scanId) result = withSaved(result, next, obs);
-    else if (result && obs && shown?.id === obs.id) {
-      // Another scan of the timing on screen (an earlier scan's lookup finished last): refresh its timing.
-      result = result.comparison ? { ...result, comparison: { ...result.comparison, observation: obs } } : { ...result, observation: obs };
-    }
-    if (result && (result.saved?.id === scanId || (obs && shown?.id === obs.id))) {
-      // A hand-off opened before this result no longer matches it: close it (the officer reopens).
-      const now = currentOffer();
-      if (handoffOffer && (!now || now.code !== handoffOffer.code || now.timeFrom !== handoffOffer.timeFrom)) handoffOffer = null;
-    }
+    applyPaymentUpdate(next, obs);
     return true;
   });
 
@@ -2170,27 +2155,9 @@ export function scanView(params: Record<string, string>, app: App): View {
   const savePaymentCheck = async () => {
     if (!result?.saved || !pending || phase === 'saving') return;
     const scanAt = pending.meta.capturedAt;
-    const f = payForm;
-    if (!f.status) return void ((payForm = { ...f, error: 'Choose Paid session found or No payment found.' }), app.update());
-    if (!f.source) return void ((payForm = { ...f, error: 'Choose where you checked.' }), app.update());
-    let paidFrom: number | undefined;
-    let paidTo: number | undefined;
-    if (f.status === 'paid') {
-      // Typed times: paid to moves to tomorrow only when the officer ticks it (never inferred).
-      const w = manualPaidWindow({ scanAt, paidFrom: f.paidFrom || hm(scanAt), paidTo: f.paidTo, endsTomorrow: f.endsTomorrow, fromIsDefault: !f.paidFrom || f.paidFrom === hm(scanAt) });
-      if ('error' in w) return void ((payForm = { ...f, error: w.error }), app.update());
-      ({ paidFrom, paidTo } = w);
-    }
-    const check: PaymentCheck = {
-      status: f.status,
-      method: 'manual',
-      source: f.source.kind,
-      ...(f.source.ref ? { sourceRef: f.source.ref } : {}),
-      ...(paidFrom !== undefined ? { paidFrom } : {}),
-      ...(paidTo !== undefined ? { paidTo } : {}),
-      checkedAt: Date.now(),
-      checkedBy: officerNumber(settings().officerNumber),
-    };
+    const built = buildManualCheck(payForm, scanAt, officerNumber(settings().officerNumber));
+    if ('error' in built) return void ((payForm = { ...payForm, error: built.error }), app.update());
+    const check = built;
     phase = 'saving';
     app.update();
     try {
@@ -2391,6 +2358,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     <div class="mt-4 flex items-center justify-center gap-2">${geoBadge(false)}</div>
   </div>`;
 
+  /** Only a scan that started the GPS watch stops it (a placeholder list returns before). */
+  let geoStarted = false;
+  let unsubscribePaymentRetry: (() => void) | undefined;
   return {
     async mount() {
       const found = await getList(listId);
@@ -2399,12 +2369,22 @@ export function scanView(params: Record<string, string>, app: App): View {
         app.navigate('/', true);
         return;
       }
+      // WS3 3.2: no scanning on a segment whose restrictions are not entered; report them instead.
+      if (isPlaceholderList(found)) {
+        app.toast('Restrictions not entered: scanning is off for this segment.', 'warn');
+        app.navigate(`/list/${found.id}`, true);
+        return;
+      }
       list = found;
+      unsubscribePaymentRetry = onPaymentRetrySaved((scan, timing) => {
+        if (!disposed && applyPaymentUpdate(scan, timing)) app.update();
+      });
       unsubGeo = geo.subscribe((s) => {
         geoState = s;
         if (phase === 'live' || phase === 'starting' || phase === 'no_camera') app.update();
       });
       geo.start();
+      geoStarted = true;
       unsubOcr = onOcrStatus((s) => {
         ocrStatus = s;
         if (phase === 'processing') app.update();
@@ -2420,6 +2400,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     },
     async unmount() {
       disposed = true;
+      unsubscribePaymentRetry?.();
       await Promise.all(listeners.splice(0).map(h => h.remove()));
       if (nativeActive) await patrol.stop();
       await Promise.all(queue.splice(0).map(({s}) => patrol.release({path:s.path})));
@@ -2428,7 +2409,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       clearTimeout(pressTimer);
       unsubGeo?.();
       unsubOcr?.();
-      geo.stop();
+      if (geoStarted) geo.stop();
       await camera.stop();
       urls.revokeAll();
     },

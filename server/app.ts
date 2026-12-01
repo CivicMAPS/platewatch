@@ -8,10 +8,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { keyIdOf } from '../src/lib/inNumber';
 import { normalisePlate, plateKey } from '../src/lib/plate';
-import { tx, txChanges, type Db } from './db';
+import { tx, txChanges, type Db, type Tx } from './db';
 import { CONSOLE_ROLES, HttpError, MANAGER_ROLES, need, num, readBody, Router, send, STAFF_ROLES, str, type Ctx, type StaffRole } from './http';
 import { councilDay, recordResponse, registerSafety, upsertHit, type SafetyConfig } from './safety';
 import { acceptBundle, recordInfringementEvent, VOID_REASONS, type BundleIn } from './verify';
+import { TAG_REMOVAL_REASONS } from '../src/lib/tagSync';
 import { officerDigits } from '../src/lib/inNumber';
 
 import { developmentAuth, type Auth } from './auth';
@@ -35,6 +36,10 @@ export interface Config {
   /** CivicMAPS design tokens and fonts (src/styles/civicmaps), served at /console/civicmaps/. */
   tokensDir?: string;
   version: string;
+  /** WS3 4.2: serve the cross-officer plate history (PLATEWATCH_SHARED_HISTORY=on). Off by default. */
+  sharedHistory?: boolean;
+  /** The council's offence table (OQ30-8), e.g. from PLATEWATCH_OFFENCES. */
+  offences?: { code: string; label: string }[];
   now?: () => number;
   safety: SafetyConfig;
 }
@@ -90,6 +95,27 @@ export function createApp(db: Db, cfg: Config) {
   /* ─────────────────────────── Public ─────────────────────────── */
 
   r.on('GET', '/api/auth/mode', async () => ({ mode: auth.mode }));
+
+  /** OQ30-8: the council's offence labels for the handset (codes and labels only, no penalties). */
+  r.on('GET', '/api/offences', async (c) => {
+    await deviceAuth(c);
+    return { offences: cfg.offences ?? [] };
+  });
+
+  /** WS3 4.2 (OQ35-5): every officer's sightings of a plate, newest first, without images. */
+  r.on('GET', '/api/plate-history', async (c) => {
+    const keyId = await needDevice(c);
+    if (!cfg.sharedHistory) throw new HttpError(404, 'shared_history_off', 'Council plate history is not switched on for this backend.');
+    const key = plateKey(normalisePlate(str(c.url.searchParams.get('plate'), 16)));
+    if (!key) throw new HttpError(400, 'plate', 'plate required.');
+    const rows = await db.query<{ id: string; plate: string; outcome: string; captured_at: Date; officer_number: string | null; list_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null; device_key_id: string | null }>(
+      'select id, plate, outcome, captured_at, officer_number, list_id, lat, lng, accuracy_m, device_key_id from scans where plate_key = $1 order by captured_at desc limit 200',
+      [key],
+    );
+    return {
+      sightings: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, mine: s.device_key_id === keyId })),
+    };
+  });
 
   r.on('GET', '/api/health', async () => {
     await db.query('select 1');
@@ -276,6 +302,182 @@ export function createApp(db: Db, cfg: Config) {
     return { scanId: c.params.scanId, sha256: got, verifiedAgainstCapture: true };
   });
 
+  /* ─────────── WS3 4.3: known-vehicle tags (shared; removed in CommandMAPS with a reason) ─────────── */
+
+  const TAG_KINDS = ['disability', 'emergency', 'permit'];
+  /** A permit tag's place (council, parking area, street), text fields only; null for other kinds. */
+  const tagWhere = (v: unknown): string | null => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    const src = v as Record<string, unknown>;
+    const out: Record<string, string> = {};
+    for (const k of ['council', 'rpa', 'street']) { const x = str(src[k], 120).trim(); if (x) out[k] = x; }
+    return Object.keys(out).length ? JSON.stringify(out) : null;
+  };
+  const CONSOLE_REMOVAL = Object.keys(TAG_REMOVAL_REASONS);
+  const DEVICE_REMOVAL = ['not_confirmed', 'removed_on_device'];
+  const changeTags = <T>(fn: (q: Tx) => Promise<T>) => tx(db, async (q) => {
+    // Tag uploads and removals are ordered through commit, including removals received before a tag.
+    await q.query('select pg_advisory_xact_lock($1)', [7_101_408]);
+    return fn(q);
+  });
+  const recordTagRemoval = (sql: string, params: unknown[]) => changeTags(async (q) => {
+    const row = (await q.query<{ key: string; removed_at: Date }>(sql, params)).rows[0];
+    if (!row) return false;
+    await q.query('insert into plate_tag_removal_receipts (key, removed_at) values ($1,$2)', [row.key, row.removed_at]);
+    return true;
+  });
+
+  /** A tag from a handset. A re-tag after a removal brings it back; an older one answers removed. */
+  r.on('PUT', '/api/tags/:key', async (c) => {
+    const keyId = await needDevice(c);
+    const key = plateKey(normalisePlate(str(c.params.key, 16)));
+    const b = await c.body<{ plate?: string; kind?: string; createdAt?: number; sourceScanId?: string; confirmedDay?: string; where?: unknown }>();
+    const kind = need(str(b.kind, 16), 'kind');
+    if (!key || !TAG_KINDS.includes(kind)) throw new HttpError(400, 'tag', 'Plate and kind (disability / emergency / permit) required.');
+    const createdAt = num(b.createdAt);
+    if (createdAt === null) throw new HttpError(400, 'createdAt', 'createdAt required.');
+    const removed = await changeTags(async (q) => {
+      const tombstone = await q.query(
+        'select 1 from plate_tag_removal_receipts where key = $1 and removed_at >= to_timestamp($2 / 1000.0) limit 1',
+        [key, createdAt],
+      );
+      if (tombstone.rowCount) return true;
+      const row = (await q.query<{ removed: boolean }>(
+      `insert into plate_tags (key, plate, kind, created_at, source_scan_id, confirmed_day, officer_number, device_key_id, tag_where)
+       values ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7,$8,$9)
+       on conflict (key) do update set
+         plate = case when excluded.created_at > plate_tags.created_at then excluded.plate else plate_tags.plate end,
+         kind = case when excluded.created_at > plate_tags.created_at then excluded.kind else plate_tags.kind end,
+         tag_where = case when excluded.created_at > plate_tags.created_at then excluded.tag_where else plate_tags.tag_where end,
+         created_at = greatest(plate_tags.created_at, excluded.created_at),
+         confirmed_day = case
+           when excluded.created_at > plate_tags.created_at then excluded.confirmed_day
+           when excluded.created_at = plate_tags.created_at then greatest(plate_tags.confirmed_day, excluded.confirmed_day)
+           else plate_tags.confirmed_day end,
+         source_scan_id = case when excluded.created_at > plate_tags.created_at then excluded.source_scan_id else plate_tags.source_scan_id end,
+         officer_number = case when excluded.created_at > plate_tags.created_at then excluded.officer_number else plate_tags.officer_number end,
+         device_key_id = case when excluded.created_at > plate_tags.created_at then excluded.device_key_id else plate_tags.device_key_id end,
+         removed_at = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removed_at end,
+         removed_by = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removed_by end,
+         removal_reason = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removal_reason end,
+         removal_note = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removal_note end,
+         updated_at = now()
+       returning removed_at is not null as removed`,
+      [key, normalisePlate(str(b.plate, 16)) || key, kind, createdAt, str(b.sourceScanId, 64) || null, str(b.confirmedDay, 10) || null, c.device?.officerNumber ?? null, keyId, kind === 'permit' ? tagWhere(b.where) : null],
+      )).rows[0];
+      return !!row?.removed;
+    });
+    return { key, removed };
+  });
+
+  /** A tag removed on a handset (not confirmed at a vehicle check). */
+  r.on('POST', '/api/tags/:key/remove', async (c) => {
+    await needDevice(c);
+    const key = plateKey(normalisePlate(str(c.params.key, 16)));
+    if (!key) throw new HttpError(400, 'tag', 'Plate required.');
+    const b = await c.body<{ reason?: string; at?: number }>();
+    const reason = str(b.reason, 32);
+    if (!DEVICE_REMOVAL.includes(reason)) throw new HttpError(400, 'reason', 'Unknown removal reason.');
+    const at = num(b.at) ?? cfg.now?.() ?? Date.now();
+    await changeTags(async (q) => {
+      await q.query(
+        `update plate_tags set removed_at = to_timestamp($2 / 1000.0), removed_by = $3, removal_reason = $4, updated_at = now()
+         where key = $1 and removed_at is null and created_at <= to_timestamp($2 / 1000.0)`,
+        [key, at, `officer ${c.device?.officerNumber ?? ''}`.trim(), reason],
+      );
+      await q.query(
+        `insert into plate_tag_removal_receipts (key, removed_at)
+         select $1, to_timestamp($2 / 1000.0)
+         where not exists (
+           select 1 from plate_tag_removal_receipts where key = $1 and removed_at >= to_timestamp($2 / 1000.0)
+         )`,
+        [key, at],
+      );
+    });
+    return { key, removed: true };
+  });
+
+  /** Receipt-ordered removals, with the legacy timestamp cursor for older handsets. */
+  r.on('GET', '/api/tags/removals', async (c) => {
+    await needDevice(c);
+    const receipt = c.url.searchParams.get('after');
+    if (receipt !== null) {
+      const after = Number(receipt);
+      if (!Number.isSafeInteger(after) || after < 0) throw new HttpError(400, 'cursor', 'Invalid tag removal cursor.');
+      const { rows } = await db.query<{ key: string; removed_at: Date; receipt_id: string }>(
+        'select key, removed_at, receipt_id from plate_tag_removal_receipts where receipt_id > $1 order by receipt_id limit 500', [after],
+      );
+      return {
+        removals: rows.map((row) => ({ key: row.key, removedAt: ms(row.removed_at)! })),
+        receiptCursor: Number(rows.at(-1)?.receipt_id ?? after),
+      };
+    }
+    const since = Number(c.url.searchParams.get('since') ?? 0) || 0;
+    const rows = await db.query<{ key: string; removed_at: Date }>("select key, date_trunc('milliseconds', removed_at) as removed_at from plate_tags where date_trunc('milliseconds', removed_at) > to_timestamp($1 / 1000.0) order by removed_at limit 500", [since]);
+    const removals = rows.rows.map((x) => ({ key: x.key, removedAt: ms(x.removed_at)! }));
+    return { removals, cursor: Math.max(since, ...removals.map((x) => x.removedAt)) };
+  });
+
+  r.on('GET', '/api/console/tags', async (c) => {
+    await staffAuth(c);
+    const rows = await db.query('select * from plate_tags order by (removed_at is null) desc, coalesce(removed_at, created_at) desc limit 500');
+    return {
+      tags: rows.rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, where: t.tag_where ?? null, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, officerNumber: t.officer_number, sourceScanId: t.source_scan_id, removedAt: ms(t.removed_at), removedBy: t.removed_by, removalReason: t.removal_reason, removalNote: t.removal_note })),
+      reasons: TAG_REMOVAL_REASONS,
+    };
+  });
+
+  /** Supervisors and above remove a tag with a reason ("Other" needs a note); audited. */
+  r.on('POST', '/api/console/tags/:key/remove', async (c) => {
+    const s = await staffAuth(c, MANAGER_ROLES);
+    const key = plateKey(normalisePlate(str(c.params.key, 16)));
+    const b = await c.body<{ reason?: string; note?: string }>();
+    const reason = str(b.reason, 32);
+    const note = str(b.note, 500).trim();
+    if (!CONSOLE_REMOVAL.includes(reason)) throw new HttpError(400, 'reason', 'Choose a removal reason.');
+    if (reason === 'other' && !note) throw new HttpError(400, 'note', 'A note is required for Other.');
+    const removed = await recordTagRemoval('update plate_tags set removed_at = now(), removed_by = $2, removal_reason = $3, removal_note = $4, updated_at = now() where key = $1 and removed_at is null returning key, removed_at', [key, `${s.name} (${s.id})`, reason, note || null]);
+    if (!removed) throw new HttpError(404, 'not_found', 'No active tag for this plate.');
+    await audit(c, 'tag_removed', 'plate_tag', key, { reason, note: note || undefined });
+    return { key, removed: true };
+  });
+
+  /** WS3 3.2 (OQ26-14): a missing-restrictions report with its sign photo. Idempotent per report id. */
+  r.on('PUT', '/api/restriction-reports/:id', async (c) => {
+    const keyId = await needDevice(c);
+    const id = str(c.params.id, 64);
+    if (!id) throw new HttpError(400, 'id', 'Report id required.');
+    const b = await c.body<{
+      listId?: string; displayId?: string; roadSegmentId?: string; street?: string; fromStreet?: string; toStreet?: string; suburb?: string;
+      listedSide?: string; side?: string; note?: string; officerNumber?: string; reportedAt?: number;
+      location?: { lat?: number; lng?: number; accuracyM?: number } | null;
+      photo?: { sha256?: string; jpegBase64?: string };
+    }>();
+    const sides = ['both', 'north', 'south', 'east', 'west', 'centre', 'odd', 'even'];
+    const side = need(str(b.side, 8), 'side');
+    const listedSide = need(str(b.listedSide, 8), 'listedSide');
+    if (!sides.includes(side) || !sides.includes(listedSide)) throw new HttpError(400, 'side', 'Unknown side of street.');
+    const bytes = Buffer.from(String(b.photo?.jpegBase64 ?? ''), 'base64');
+    if (!bytes.length) throw new HttpError(400, 'photo', 'Sign photo required.');
+    if (bytes.length > 12 * MB) throw new HttpError(413, 'photo', 'Photo too large.');
+    const sha = createHash('sha256').update(bytes).digest('hex');
+    if (sha !== b.photo?.sha256) throw new HttpError(422, 'sha256', 'Photo does not match its SHA-256.');
+    const reportedAt = num(b.reportedAt);
+    if (reportedAt === null) throw new HttpError(400, 'reportedAt', 'reportedAt required.');
+    const photoKey = cfg.photos ? `restriction-report-${sha}` : null;
+    if (photoKey) await cfg.photos!.put(photoKey, bytes, 'image/jpeg');
+    const loc = b.location ?? null;
+    await db.query(
+      `insert into restriction_reports (id, device_key_id, officer_number, list_id, display_id, road_segment_id, street, from_street, to_street, suburb, listed_side, side, note, lat, lng, accuracy_m, photo_sha256, photo_bytes, photo_key, reported_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,to_timestamp($20 / 1000.0))
+       on conflict (id) do nothing`,
+      [id, keyId, str(c.device?.officerNumber ?? b.officerNumber, 16) || null, need(str(b.listId, 64), 'listId'), str(b.displayId, 64) || null, str(b.roadSegmentId, 64) || null,
+        need(str(b.street, 200), 'street'), need(str(b.fromStreet, 200), 'fromStreet'), need(str(b.toStreet, 200), 'toStreet'), str(b.suburb, 120) || null,
+        listedSide, side, str(b.note, 500) || null, num(loc?.lat) ?? null, num(loc?.lng) ?? null, num(loc?.accuracyM) ?? null, sha, photoKey ? null : bytes, photoKey, reportedAt],
+    );
+    return { id, received: true };
+  });
+
   /** Changes for this device since its cursor: infringement status and alert acknowledgements. */
   r.on('GET', '/api/updates', async (c) => {
     const keyId = await needDevice(c);
@@ -349,7 +551,8 @@ export function createApp(db: Db, cfg: Config) {
     const have = new Set((await db.query<{ scan_id: string }>('select scan_id from evidence where scan_id = any($1)', [evidence.map((e) => e.scanId)])).rows.map((e) => e.scan_id));
     return {
       infringement: { ...infJson(x), notes: record?.notes ?? null, vehicle: record?.vehicle ?? null, evidenceOverride: record?.evidenceOverride ?? null },
-      evidence: evidence.map((e) => ({ ...e, uploaded: have.has(e.scanId) })),
+      // The scan image is uploaded per scan; a ticket photo (OQ30-3) is held on the handset and listed by hash only.
+      evidence: evidence.map((e) => ({ ...e, uploaded: e.role === 'payment_ticket' ? false : have.has(e.scanId) })),
       events: events.rows.map((e) => ({ ...e, at: iso(e.at as Date) })),
       statements: stmts.rows.map((s) => ({ type: s.type, hash: s.hash, prevHash: s.prev_hash, receivedAt: iso(s.received_at as Date), statement: s.statement })),
     };
@@ -429,6 +632,27 @@ export function createApp(db: Db, cfg: Config) {
     const bytes = row?.storage_key && cfg.photos ? await cfg.photos.get(row.storage_key) : row?.bytes;
     if (!row || !bytes) throw new HttpError(404, 'not_found', 'Evidence not uploaded yet.');
     send(c.res, 200, bytes, { 'Content-Type': row.mime, 'X-Content-SHA256': row.sha256, 'Cache-Control': 'private, max-age=3600' });
+  });
+
+  /** WS3 3.2: missing-restrictions reports for CommandMAPS (newest first). */
+  r.on('GET', '/api/console/restriction-reports', async (c) => {
+    await staffAuth(c);
+    const rows = await db.query('select id, officer_number, list_id, display_id, road_segment_id, street, from_street, to_street, suburb, listed_side, side, note, lat, lng, accuracy_m, photo_sha256, reported_at, received_at, status from restriction_reports order by received_at desc limit 300');
+    return {
+      reports: rows.rows.map((x) => ({
+        id: x.id, officerNumber: x.officer_number, listId: x.list_id, displayId: x.display_id, roadSegmentId: x.road_segment_id, street: x.street, fromStreet: x.from_street, toStreet: x.to_street, suburb: x.suburb,
+        listedSide: x.listed_side, side: x.side, sideCorrected: x.side !== x.listed_side, note: x.note, location: x.lat === null ? null : { lat: x.lat, lng: x.lng, accuracyM: x.accuracy_m },
+        photoSha256: x.photo_sha256, reportedAt: ms(x.reported_at), receivedAt: ms(x.received_at), status: x.status,
+      })),
+    };
+  });
+
+  r.on('GET', '/api/console/restriction-reports/:id/photo', async (c) => {
+    await staffAuth(c);
+    const row = (await db.query<{ photo_bytes: Buffer | null; photo_key: string | null; photo_sha256: string }>('select photo_bytes, photo_key, photo_sha256 from restriction_reports where id = $1', [c.params.id])).rows[0];
+    const bytes = row?.photo_key && cfg.photos ? await cfg.photos.get(row.photo_key) : row?.photo_bytes;
+    if (!row || !bytes) throw new HttpError(404, 'not_found', 'No such report.');
+    send(c.res, 200, bytes, { 'Content-Type': 'image/jpeg', 'X-Content-SHA256': row.photo_sha256, 'Cache-Control': 'private, max-age=3600' });
   });
 
   r.on('GET', '/api/console/paid-sessions', async (c) => {

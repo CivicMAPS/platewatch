@@ -14,7 +14,7 @@
  *   one result before a 702 or an infringement (30j, OQ30-13 / OQ30-15).
  */
 import { effectivePayment, PAID_TO_GRACE_MINUTES } from './offence';
-import type { PaymentAreas, PaymentCheck, PaymentElsewhere, PaymentLookup, PaymentSource, PaymentSession, CaptureMeta } from './types';
+import type { Observation, PaymentAreas, PaymentCheck, PaymentElsewhere, PaymentLookup, PaymentSource, PaymentSession, CaptureMeta } from './types';
 
 export type { PaymentSession } from './types';
 
@@ -210,19 +210,36 @@ export function timingPaymentAfter(
   return first ? effectivePayment(scan.payment, at) : mergeTimingPayment(prev, timingPayment(scan.payment));
 }
 
+type PaymentSighting = Pick<PaymentFields, 'payment' | 'paymentConflict'> & { id: string; meta: { capturedAt: number } };
+
 /**
  * The timing's payment rebuilt from every scan of the timing, oldest first (`timingPaymentAfter` on
  * each). Used when a scan's result changes after it was merged (an approval or a new conflict), so a
  * rejected result never lingers on the timing.
  */
-export function timingPaymentFromScans(
-  scans: readonly (Pick<PaymentFields, 'payment' | 'paymentConflict'> & { id: string; meta: { capturedAt: number } })[],
-  firstScanId: string,
-): { status: 'paid' | 'not_found'; paidTo?: number } | undefined {
-  let out: { status: 'paid' | 'not_found'; paidTo?: number } | undefined;
-  for (const s of [...scans].sort((a, b) => a.meta.capturedAt - b.meta.capturedAt)) out = timingPaymentAfter(out, s, s.meta.capturedAt, s.id === firstScanId);
-  return out;
+export function timingPaymentFromScans(scans: readonly PaymentSighting[], firstScanId: string): Observation['payment'] {
+  let payment: Observation['payment'];
+  for (const scan of [...scans].sort((a, b) => a.meta.capturedAt - b.meta.capturedAt)) {
+    payment = timingPaymentAfter(payment, scan, scan.meta.capturedAt, scan.id === firstScanId);
+  }
+  return payment;
 }
+
+export type PaymentEvidence = { scanId: string; check: PaymentCheck };
+
+/** Find the check that documents the paid-to time, preferring the current sighting. */
+export function expiredSessionEvidence(scan: PaymentSighting, sightings: readonly PaymentSighting[], paidTo: number | undefined): PaymentEvidence | undefined {
+  if (paidTo === undefined) return;
+  const earlier = sightings.filter((s) => s.id !== scan.id && s.meta.capturedAt <= scan.meta.capturedAt)
+    .sort((a, b) => b.meta.capturedAt - a.meta.capturedAt);
+  for (const sighting of [scan, ...earlier]) {
+    const check = sighting.payment;
+    if (!sighting.paymentConflict && check?.status === 'paid' && check.paidTo === paidTo) return { scanId: sighting.id, check };
+  }
+}
+
+/** Where a capture was made, as recorded with it, for matching the provider's payments. */
+export const capturePlace = (meta: CaptureMeta): LookupPlace => ({ payment: meta.payment, segmentId: meta.timingLocation?.segmentId, side: meta.timingLocation?.side ?? meta.segment?.side });
 
 /** Recheck payment at the location and time recorded by the original capture. */
 export async function lookupCapturedPayment(
@@ -230,7 +247,7 @@ export async function lookupCapturedPayment(
   officer = 'Automatic lookup',
 ): Promise<{ lookup: PaymentLookup; check?: PaymentCheck } | undefined> {
   if (!paymentRefs(meta.payment).length) return undefined;
-  const place = { payment: meta.payment, segmentId: meta.timingLocation?.segmentId, side: meta.timingLocation?.side ?? meta.segment?.side };
+  const place = capturePlace(meta);
   let lookup: PaymentLookup;
   try {
     lookup = classifySessions(await history(plate, meta.capturedAt), meta.capturedAt, place, Date.now());
@@ -238,4 +255,16 @@ export async function lookupCapturedPayment(
     lookup = { state: 'unchecked', reason: 'provider_unavailable', at: Date.now() };
   }
   return { lookup, check: lookupCheck(lookup, place, officer) ?? undefined };
+}
+
+/**
+ * OQ30-3 (owner 29/11/2026): no ticket number is needed — the officer's sighting is enough — but when
+ * a displayed ticket has expired (paid to + grace passed at the scan) a photo of it is mandatory.
+ */
+export function ticketPhotoRequired(check: Pick<PaymentCheck, 'source' | 'status' | 'paidTo'>, scanAt: number): boolean {
+  return check.source === 'ticket' && check.status === 'paid' && check.paidTo !== undefined && scanAt >= check.paidTo + GRACE_MS;
+}
+
+export function missingExpiredTicketPhoto(check: PaymentCheck | undefined, scanAt: number): boolean {
+  return !!check && ticketPhotoRequired(check, scanAt) && !check.ticketPhoto?.image?.size;
 }

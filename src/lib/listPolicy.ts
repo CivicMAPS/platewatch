@@ -151,3 +151,19 @@ export function canRemoveTagsOnDevice(ctx: PolicyContext): boolean {
 export function canRemoveTagsInCommandMaps(role: ListRole | undefined, hasParkingServicesAuthority: boolean): boolean {
   return hasParkingServicesAuthority && (role === 'supervisor' || role === 'team_leader' || role === 'parking_services_manager');
 }
+
+/* ───────────────────────────── Temporary lists (OQ34-3) ───────────────────────────── */
+
+/**
+ * Owner decision 29/11/2026 (WS3 3.3): at the end of its day an officer list moves to the
+ * *Temporary lists* tab on the device, for the officer to use again on a later shift. Its scans and
+ * timings stay in the council's plate history (they sync as usual).
+ */
+export function temporaryLists<T extends Pick<PlateList, 'source'>>(lists: readonly T[], ctx: PolicyContext, now = Date.now()): T[] {
+  return lists.filter((l) => isExpired(l, ctx, now));
+}
+
+/** A new officer list for today from a temporary one: same segment and settings, no history. */
+export function reuseOfficerList<T extends PlateList>(list: T, id: string, now = Date.now()): T {
+  return { ...structuredClone(list), id, createdAt: now, updatedAt: now, source: officerSource(now) };
+}

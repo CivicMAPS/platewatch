@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { BACKUP_SCHEMA, createBackup, parseBackup, restoreBackup, sanitisePayment } from '../src/lib/backup';
-import { clearDismissed, closeDb, getDismissed, saveDismissed } from '../src/lib/db';
+import { clearDismissed, closeDb, getDismissed, getOutbox, getScan, removeOutbox, saveDismissed, saveScan } from '../src/lib/db';
 import { findPermits, flagApplies } from '../src/lib/engine';
 import { GeoTracker } from '../src/lib/geo';
-import type { AllowList, DismissedCapture, GeoFix } from '../src/lib/types';
+import { buildReport, getRestrictionReport, reportJson, saveRestrictionReport } from '../src/lib/restrictionReport';
+import type { AllowList, DismissedCapture, GeoFix, PaymentCheck, ScanRecord } from '../src/lib/types';
 import { timed } from './fixtures';
 
 const file = (lists: unknown[]) => JSON.stringify({ schema: BACKUP_SCHEMA, version: 1, lists, observations: [], scans: [] });
@@ -126,6 +127,62 @@ describe('backup: patrol zone, RPA and dismissed captures', () => {
     const [back] = await getDismissed();
     expect(back?.plate).toBe('LAWS');
     expect(new Uint8Array(await back!.image.arrayBuffer())).toEqual(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]));
+  });
+
+  it('round-trips both ticket photos and drops legacy missing bytes without losing the checks', async () => {
+    const evidence = dismissed('ticket');
+    const makePayment = (byte: number): PaymentCheck => ({
+      status: 'paid', source: 'ticket', paidTo: 19, checkedAt: 42, checkedBy: '04471',
+      ticketPhoto: { image: new Blob([new Uint8Array([byte])], { type: 'image/jpeg' }), sha256: String(byte).repeat(64), capturedAt: 42 },
+    });
+    const scan: ScanRecord = {
+      id: evidence.id, listId: 'L1', observationId: null, plate: evidence.plate, key: evidence.plate,
+      ocrText: evidence.ocrText, ocrConfidence: null, corrected: false, outcome: 'recorded', meta: evidence.meta,
+      image: evidence.image, thumb: evidence.thumb, sha256: evidence.sha256, createdAt: evidence.createdAt,
+      payment: makePayment(1), paymentAlt: makePayment(2),
+    };
+    await saveScan(scan);
+    const text = await (await createBackup(true, 'test')).text();
+    await restoreBackup(text, false);
+    const restored = await getScan(scan.id);
+    const checks = [restored?.payment, restored?.paymentAlt];
+    for (const [i, p] of checks.entries()) {
+      expect(p?.ticketPhoto).toMatchObject({ capturedAt: 42, sha256: String(i + 1).repeat(64) });
+      expect([...new Uint8Array(await p!.ticketPhoto!.image.arrayBuffer())]).toEqual([i + 1]);
+    }
+    const legacy = JSON.parse(text);
+    legacy.scans[0].payment.ticketPhoto.image = {};
+    legacy.scans[0].paymentAlt.ticketPhoto.image = 'data:image/jpeg;base64,bad!';
+    const imported = parseBackup(JSON.stringify(legacy)).scans[0];
+    expect(imported?.payment?.status).toBe('paid');
+    expect(imported?.payment?.ticketPhoto).toBeUndefined();
+    expect(imported?.paymentAlt?.ticketPhoto).toBeUndefined();
+  });
+
+  it('restores a restriction report and its photo without requeueing reports already delivered', async () => {
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+    const pending = buildReport({ list: timed(), side: 'south', note: 'Sign photo', officerNumber: '4471',
+      photo: { image: new Blob([bytes], { type: 'image/jpeg' }), sha256: 'a'.repeat(64), capturedAt: 123 }, location: null });
+    if ('error' in pending) throw new Error(pending.error);
+    const delivered = { ...pending, id: 'already-sent' };
+    await saveRestrictionReport(pending);
+    await saveRestrictionReport(delivered);
+    const sent = (await getOutbox()).find((row) => row.id === delivered.id)!;
+    await removeOutbox(sent.key, sent.queuedAt);
+
+    const listsOnly = await (await createBackup(false, 'test')).text();
+    expect(parseBackup(listsOnly).restrictionReports).toBeUndefined();
+    await restoreBackup(listsOnly, false);
+    expect(await getRestrictionReport(pending.id)).toBeDefined();
+
+    const full = await (await createBackup(true, 'test')).text();
+    await closeDb();
+    await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
+    await restoreBackup(full, false);
+    const restored = (await getRestrictionReport(pending.id))!;
+    expect(await reportJson(restored)).toEqual(await reportJson(pending));
+    expect(await getRestrictionReport(delivered.id)).toBeDefined();
+    expect(await getOutbox()).toEqual([expect.objectContaining({ kind: 'restrictionReport', id: pending.id })]);
   });
 
   it('drops malformed dismissed entries', () => {

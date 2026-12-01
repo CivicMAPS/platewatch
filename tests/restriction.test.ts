@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { minutesFromCode, nextRestrictionStart, restrictionInForce, summariseDays, validateRestriction } from '../src/lib/restriction';
+import { minutesFromCode, nextRestrictionStart, restrictionInForce, spaceTypeOf, spaceTypeOfRule, summariseDays, validateRestriction } from '../src/lib/restriction';
 import { at, r2P } from './fixtures';
 
 // 2026-11-16 is a Monday; 2026-11-21 Saturday.
@@ -62,5 +62,15 @@ describe('helpers', () => {
     expect(validateRestriction(r2P())).toEqual([]);
     expect(validateRestriction(r2P({ code: '', days: [], limitMinutes: 0 })).length).toBe(3);
     expect(validateRestriction(r2P({ startTime: '09:00', endTime: '09:00' })).length).toBe(1);
+  });
+});
+
+describe('space type (OQ30-7, owner 29/11/2026)', () => {
+  it('uses the explicit field; older lists fall back to the Meter / Ticket wording', () => {
+    expect(spaceTypeOf({ spaceType: 'ticket', description: 'Meter' })).toBe('ticket');
+    expect(spaceTypeOf({ description: 'Meter · Permit Zone 7 excepted' })).toBe('meter');
+    expect(spaceTypeOf({ description: '' })).toBe('timed');
+    expect(spaceTypeOfRule('metered')).toBe('meter');
+    expect(spaceTypeOfRule('time_limit')).toBe('timed');
   });
 });

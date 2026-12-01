@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { capturedTimingLocation, timingLocationsMatch } from './engine';
 import { registrationTypeCode, vehicleTypeCode } from './vehicle';
+import type { RestrictionReport } from './restrictionReport';
 import {
   DEFAULT_SETTINGS,
   type AllowList,
@@ -17,9 +18,10 @@ import {
 
 const DB_NAME = 'platewatch';
 const DB_VERSION = 7;
+export const RESTRICTION_REPORT_PREFIX = 'restrictionReport:';
 
 /** What the backend sync sends (DB v7). The payload is read at send time, so one row per record. */
-export type OutboxKind = 'scan' | 'observation' | 'hotEvent' | 'infringement' | 'voidRequest' | 'evidence';
+export type OutboxKind = 'scan' | 'observation' | 'hotEvent' | 'infringement' | 'voidRequest' | 'evidence' | 'restrictionReport' | 'flag';
 export interface OutboxItem {
   /** `${kind}:${id}` — a newer change to the same record replaces the row. */
   key: string;
@@ -417,12 +419,82 @@ export async function getFlag(key: string): Promise<PlateFlag | undefined> {
   return (await db()).get('flags', key);
 }
 
-export async function putFlag(f: PlateFlag): Promise<void> {
-  await (await db()).put('flags', f);
+/** A tag removal made on this device, kept until the backend has it (WS3 4.3). */
+export interface FlagRemoval {
+  key: string;
+  plate: string;
+  reason: 'not_confirmed' | 'removed_on_device';
+  at: number;
+}
+const FLAG_REMOVAL = 'flagRemoval:';
+
+function tagAfterRemoval(flag: PlateFlag, removal: FlagRemoval | undefined): PlateFlag {
+  return removal && flag.createdAt <= removal.at ? { ...flag, createdAt: removal.at + 1 } : flag;
 }
 
-export async function deleteFlag(key: string): Promise<void> {
-  await (await db()).delete('flags', key);
+/** Save a tag and queue it for the backend (WS3 4.3). */
+export async function putFlag(f: PlateFlag): Promise<void> {
+  const tx = (await db()).transaction(['flags', 'kv', 'outbox'], 'readwrite');
+  const removal = await tx.objectStore('kv').get(FLAG_REMOVAL + f.key) as FlagRemoval | undefined;
+  await tx.objectStore('flags').put(tagAfterRemoval(f, removal));
+  await queue(tx.objectStore('outbox'), 'flag', f.key);
+  await tx.done;
+  queued();
+}
+
+/** Remove a tag on this device, with the reason, and queue the removal for the backend. */
+export async function deleteFlag(key: string, reason: FlagRemoval['reason'] = 'removed_on_device'): Promise<void> {
+  const tx = (await db()).transaction(['flags', 'kv', 'outbox'], 'readwrite');
+  const f = await tx.objectStore('flags').get(key);
+  await tx.objectStore('flags').delete(key);
+  if (f) {
+    const at = Math.max(Date.now(), f.createdAt);
+    await tx.objectStore('kv').put({ key, plate: f.plate, reason, at } satisfies FlagRemoval, FLAG_REMOVAL + key);
+    await queue(tx.objectStore('outbox'), 'flag', key);
+  }
+  await tx.done;
+  queued();
+}
+
+export async function getFlagRemoval(key: string): Promise<FlagRemoval | undefined> {
+  return (await (await db()).get('kv', FLAG_REMOVAL + key)) as FlagRemoval | undefined;
+}
+
+/** Read the matching tag and removal together before sending the queued change. */
+export async function getQueuedFlag(item: OutboxItem): Promise<{ flag?: PlateFlag; removal?: FlagRemoval } | undefined> {
+  const tx = (await db()).transaction(['flags', 'kv', 'outbox']);
+  const current = await tx.objectStore('outbox').get(item.key);
+  if (current?.queuedAt !== item.queuedAt) return undefined;
+  const [flag, removal] = await Promise.all([
+    tx.objectStore('flags').get(item.id),
+    tx.objectStore('kv').get(FLAG_REMOVAL + item.id) as Promise<FlagRemoval | undefined>,
+  ]);
+  await tx.done;
+  return { flag, removal };
+}
+
+/** Acknowledge a sent removal, keeping the queue entry if a replacement tag must still be sent. */
+export async function acknowledgeFlagRemoval(item: OutboxItem): Promise<boolean> {
+  const tx = (await db()).transaction(['flags', 'kv', 'outbox'], 'readwrite');
+  const outbox = tx.objectStore('outbox');
+  const current = await outbox.get(item.key);
+  const matches = current?.queuedAt === item.queuedAt;
+  if (matches) {
+    await tx.objectStore('kv').delete(FLAG_REMOVAL + item.id);
+    if (!(await tx.objectStore('flags').get(item.id))) await outbox.delete(item.key);
+  }
+  await tx.done;
+  return matches;
+}
+
+/** A removal made in CommandMAPS: the tag goes from this device without being sent back. */
+export async function dropFlagIf(key: string, applies: (f: PlateFlag | undefined) => boolean): Promise<boolean> {
+  const tx = (await db()).transaction('flags', 'readwrite');
+  const f = await tx.store.get(key);
+  const drop = applies(f);
+  if (drop) await tx.store.delete(key);
+  await tx.done;
+  return drop;
 }
 
 /**
@@ -430,12 +502,16 @@ export async function deleteFlag(key: string): Promise<void> {
  * dismissed, and a disability / emergency dismissal tags the plate — all in one transaction.
  */
 export async function dismissOverstay(args: { scan: ScanRecord; observation: Observation; flag?: PlateFlag }): Promise<void> {
-  const tx = (await db()).transaction(['scans', 'observations', 'flags', 'outbox'], 'readwrite');
+  const tx = (await db()).transaction(['scans', 'observations', 'flags', 'kv', 'outbox'], 'readwrite');
   await tx.objectStore('scans').put(args.scan);
   await tx.objectStore('observations').put(args.observation);
   await queue(tx.objectStore('outbox'), 'scan', args.scan.id);
   await queue(tx.objectStore('outbox'), 'observation', args.observation.id);
-  if (args.flag) await tx.objectStore('flags').put(args.flag);
+  if (args.flag) {
+    const removal = await tx.objectStore('kv').get(FLAG_REMOVAL + args.flag.key) as FlagRemoval | undefined;
+    await tx.objectStore('flags').put(tagAfterRemoval(args.flag, removal));
+    await queue(tx.objectStore('outbox'), 'flag', args.flag.key);
+  }
   await tx.done;
   queued();
 }
@@ -483,6 +559,25 @@ export async function getOutbox(): Promise<OutboxItem[]> {
   return (await db()).getAllFromIndex('outbox', 'by-queued');
 }
 
+export interface RestrictionReportBackup {
+  report: RestrictionReport;
+  pending: boolean;
+}
+
+const reportKeys = () => IDBKeyRange.bound(RESTRICTION_REPORT_PREFIX, `${RESTRICTION_REPORT_PREFIX}\uffff`);
+
+/** Read reports and their delivery state from the same snapshot. */
+export async function getRestrictionReportBackup(): Promise<RestrictionReportBackup[]> {
+  const tx = (await db()).transaction(['kv', 'outbox']);
+  const [reports, pending] = await Promise.all([
+    tx.objectStore('kv').getAll(reportKeys()) as Promise<RestrictionReport[]>,
+    tx.objectStore('outbox').getAllKeys(reportKeys()),
+  ]);
+  await tx.done;
+  const pendingKeys = new Set(pending);
+  return reports.map((report) => ({ report, pending: pendingKeys.has(RESTRICTION_REPORT_PREFIX + report.id) }));
+}
+
 export async function countOutbox(): Promise<number> {
   return (await db()).count('outbox');
 }
@@ -505,13 +600,14 @@ export async function markOutboxFailed(key: string, queuedAt: number, error: str
 /** Queue every scan, timing and hot-list event on the device (Settings → Send everything). */
 export async function enqueueAll(): Promise<number> {
   const d = await db();
-  const [scans, obs, events] = await Promise.all([d.getAllKeys('scans'), d.getAllKeys('observations'), d.getAllKeys('hotEvents')]);
+  const [scans, obs, events, flags] = await Promise.all([d.getAllKeys('scans'), d.getAllKeys('observations'), d.getAllKeys('hotEvents'), d.getAllKeys('flags')]);
   const tx = d.transaction('outbox', 'readwrite');
   for (const id of scans) await queue(tx.store, 'scan', id);
   for (const id of obs) await queue(tx.store, 'observation', id);
   for (const id of events) await queue(tx.store, 'hotEvent', id);
+  for (const id of flags) await queue(tx.store, 'flag', id);
   await tx.done;
-  return scans.length + obs.length + events.length;
+  return scans.length + obs.length + events.length + flags.length;
 }
 
 /**
@@ -560,10 +656,28 @@ export async function replaceAll(data: {
   flags?: PlateFlag[];
   /** Only when the backup includes hot-list events; otherwise the device's log is untouched. */
   hotEvents?: HotListEvent[];
+  restrictionReports?: RestrictionReportBackup[];
   merge: boolean;
 }): Promise<void> {
   const d = await db();
-  const tx = d.transaction(['lists', 'scans', 'observations', 'dismissed', 'flags', 'hotEvents'], 'readwrite');
+  const tx = d.transaction(['lists', 'scans', 'observations', 'dismissed', 'flags', 'hotEvents', 'kv', 'outbox'], 'readwrite');
+  if (data.restrictionReports) {
+    const reports = tx.objectStore('kv');
+    const outbox = tx.objectStore('outbox');
+    if (!data.merge) {
+      const stillPending = new Set(data.restrictionReports.filter((row) => row.pending).map(({ report }) => RESTRICTION_REPORT_PREFIX + report.id));
+      for (const key of await outbox.getAllKeys(reportKeys())) {
+        if (!stillPending.has(key)) await outbox.delete(key);
+      }
+      for (const key of await reports.getAllKeys(reportKeys())) await reports.delete(key);
+    }
+    for (const { report, pending } of data.restrictionReports) {
+      const key = RESTRICTION_REPORT_PREFIX + report.id;
+      if (data.merge && await reports.getKey(key)) continue;
+      await reports.put(report, key);
+      if (pending) await queue(outbox, 'restrictionReport', report.id);
+    }
+  }
   if (data.hotEvents) {
     if (!data.merge) await tx.objectStore('hotEvents').clear();
     for (const e of data.hotEvents) await tx.objectStore('hotEvents').put(e);
@@ -583,4 +697,5 @@ export async function replaceAll(data: {
   for (const o of data.observations) await tx.objectStore('observations').put(o);
   for (const s of data.scans) await tx.objectStore('scans').put(s);
   await tx.done;
+  if (data.restrictionReports?.some((row) => row.pending)) queued();
 }

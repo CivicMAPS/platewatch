@@ -90,6 +90,19 @@ const safety: SafetyConfig = {
   radioEscalateSeconds: intEnv('PLATEWATCH_RADIO_ESCALATE_SECONDS', 0),
 };
 
+/** PLATEWATCH_OFFENCES: JSON array of { code, label } (OQ30-8); invalid or absent = built-in labels. */
+function offencesEnv(raw: string | undefined): { code: string; label: string }[] | undefined {
+  if (!raw?.trim()) return undefined;
+  try {
+    const rows = JSON.parse(raw) as unknown;
+    if (!Array.isArray(rows)) throw new Error('not an array');
+    return rows.filter((r): r is { code: string; label: string } => !!r && typeof r.code === 'string' && typeof r.label === 'string');
+  } catch (e) {
+    console.error('[platewatch-server] PLATEWATCH_OFFENCES ignored:', (e as Error).message);
+    return undefined;
+  }
+}
+
 const handler = createApp(db, {
   safety,
   council: (env.PLATEWATCH_COUNCIL ?? 'com').trim(),
@@ -101,6 +114,8 @@ const handler = createApp(db, {
   consoleDir,
   tokensDir,
   version: pkg.version,
+  offences: offencesEnv(env.PLATEWATCH_OFFENCES),
+  sharedHistory: env.PLATEWATCH_SHARED_HISTORY === 'on',
 });
 
 // Raise the soft Code 1 for hits the handset could not report (and auto-escalate if configured).

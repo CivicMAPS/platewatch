@@ -1,16 +1,23 @@
 /** JSON backup / restore. Images are embedded as base64 data URLs when included. */
-import { getAllHotEvents, getAllObservations, getAllScans, getDismissed, getFlags, getLists, migrateVehicleDetails, replaceAll } from './db';
+import { getAllHotEvents, getAllObservations, getAllScans, getDismissed, getFlags, getLists, getRestrictionReportBackup, migrateVehicleDetails, replaceAll, type RestrictionReportBackup } from './db';
 import { dataUrlToBlob } from './exif';
 import { plateKey } from './plate';
 import { normalisePayment, prunePaidBy } from './payment';
-import type { DismissedCapture, HotListEvent, Observation, PaidBy, PaymentAreas, PlateFlag, PlateList, ScanRecord } from './types';
+import { SIDES } from './kerbsideRelease';
 import { PERMIT_TYPE_LABEL } from './permit';
+import type { RestrictionReport } from './restrictionReport';
+import type { DismissedCapture, HotListEvent, Observation, PaidBy, PaymentAreas, PaymentCheck, PlateFlag, PlateList, ScanRecord, StreetSide } from './types';
 
 export const BACKUP_SCHEMA = 'platewatch.backup';
 export const BACKUP_VERSION = 2;
 
-type SerialScan = Omit<ScanRecord, 'image' | 'thumb'> & { image: string | null; thumb: string | null };
+type SerialJpeg = Omit<RestrictionReport['photo'], 'image'> & { image: string };
+type SerialPayment = Omit<PaymentCheck, 'ticketPhoto'> & { ticketPhoto?: SerialJpeg };
+type SerialScan = Omit<ScanRecord, 'image' | 'thumb' | 'payment' | 'paymentAlt'> & {
+  image: string | null; thumb: string | null; payment?: SerialPayment; paymentAlt?: SerialPayment;
+};
 type SerialDismissed = Omit<DismissedCapture, 'image' | 'thumb'> & { image: string; thumb: string };
+type SerialReport = Omit<RestrictionReport, 'photo'> & { photo: SerialJpeg };
 
 export interface BackupFile {
   schema: typeof BACKUP_SCHEMA;
@@ -28,6 +35,8 @@ export interface BackupFile {
   flags?: PlateFlag[];
   /** Hot-list entry log events (acknowledgements, look-alike decisions); exported with scan records. */
   hotEvents?: HotListEvent[];
+  /** Sign reports with the evidence and delivery state saved on this handset. */
+  restrictionReports?: { report: SerialReport; pending: boolean }[];
 }
 
 export interface BackupOptions {
@@ -35,11 +44,20 @@ export interface BackupOptions {
   includeDismissed?: boolean;
 }
 
-async function blobToDataUrl(b: Blob): Promise<string> {
+async function blobToDataUrl(b: Blob, fallbackType = 'application/octet-stream'): Promise<string> {
   const bytes = new Uint8Array(await b.arrayBuffer());
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return `data:${b.type || 'application/octet-stream'};base64,${btoa(binary)}`;
+  return `data:${b.type || fallbackType};base64,${btoa(binary)}`;
+}
+
+async function exportPayment(check: PaymentCheck | undefined): Promise<SerialPayment | undefined> {
+  if (!check) return undefined;
+  const { ticketPhoto, ...rest } = check;
+  if (ticketPhoto?.image instanceof Blob && ticketPhoto.image.size) {
+    return { ...rest, ticketPhoto: { ...ticketPhoto, image: await blobToDataUrl(ticketPhoto.image, 'image/jpeg') } };
+  }
+  return rest;
 }
 
 export async function createBackup(includeScans: boolean, appVersion: string, options: BackupOptions = {}): Promise<Blob> {
@@ -48,13 +66,23 @@ export async function createBackup(includeScans: boolean, appVersion: string, op
   const scans: SerialScan[] = [];
   if (includeScans) {
     for (const s of await getAllScans()) {
-      scans.push({ ...s, image: await blobToDataUrl(s.image), thumb: await blobToDataUrl(s.thumb) });
+      const [image, thumb, payment, paymentAlt] = await Promise.all([
+        blobToDataUrl(s.image), blobToDataUrl(s.thumb), exportPayment(s.payment), exportPayment(s.paymentAlt),
+      ]);
+      scans.push({ ...s, image, thumb, payment, paymentAlt });
     }
   }
   const dismissed: SerialDismissed[] = [];
   if (options.includeDismissed) {
     for (const d of await getDismissed()) {
       dismissed.push({ ...d, image: await blobToDataUrl(d.image), thumb: await blobToDataUrl(d.thumb) });
+    }
+  }
+  const restrictionReports: BackupFile['restrictionReports'] = [];
+  if (includeScans) {
+    for (const { report, pending } of await getRestrictionReportBackup()) {
+      const photo = { ...report.photo, image: await blobToDataUrl(report.photo.image, 'image/jpeg') };
+      restrictionReports.push({ report: { ...report, photo }, pending });
     }
   }
   const file: BackupFile = {
@@ -69,7 +97,7 @@ export async function createBackup(includeScans: boolean, appVersion: string, op
     scans,
     includesDismissed: !!options.includeDismissed,
     dismissed,
-    ...(includeScans ? { flags: await getFlags(), hotEvents: await getAllHotEvents() } : {}),
+    ...(includeScans ? { flags: await getFlags(), hotEvents: await getAllHotEvents(), restrictionReports } : {}),
   };
   return new Blob([JSON.stringify(file)], { type: 'application/json' });
 }
@@ -79,6 +107,50 @@ function isObj(v: unknown): v is Record<string, unknown> {
 }
 
 const str = (v: unknown, fallback = '') => (typeof v === 'string' ? v : fallback);
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const isSide = (value: unknown): value is StreetSide => typeof value === 'string' && SIDES.some((side) => side === value);
+
+function importJpeg(value: unknown): RestrictionReport['photo'] | undefined {
+  if (!isObj(value) || typeof value.image !== 'string' || !/^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(value.image)
+    || typeof value.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(value.sha256) || !finite(value.capturedAt)) return undefined;
+  try {
+    const image = dataUrlToBlob(value.image);
+    if (image.size) return { image, sha256: value.sha256, capturedAt: value.capturedAt };
+  } catch {
+    // Retain the other records when one photo is corrupt.
+  }
+}
+
+/** Older backups stored a Blob as {}, so retain the check but discard that missing photo. */
+function importPayment(value: unknown): PaymentCheck | undefined {
+  if (!isObj(value)) return undefined;
+  const { ticketPhoto, ...rest } = value;
+  const photo = importJpeg(ticketPhoto);
+  return { ...rest, ...(photo ? { ticketPhoto: photo } : {}) } as PaymentCheck;
+}
+
+function importReport(value: unknown): RestrictionReportBackup | undefined {
+  if (!isObj(value) || !isObj(value.report)) return undefined;
+  const r = value.report;
+  if (typeof r.id !== 'string' || !/^[a-z0-9-]{1,64}$/i.test(r.id) || typeof r.listId !== 'string' || !r.listId
+    || typeof r.street !== 'string' || typeof r.fromStreet !== 'string' || typeof r.toStreet !== 'string'
+    || !isSide(r.listedSide) || !isSide(r.side) || !finite(r.reportedAt)) return undefined;
+  const photo = importJpeg(r.photo);
+  if (!photo || photo.image.size > 12 * 1024 ** 2) return undefined;
+  const loc = r.location;
+  const location = isObj(loc) && finite(loc.latitude) && Math.abs(loc.latitude) <= 90
+    && finite(loc.longitude) && Math.abs(loc.longitude) <= 180 && finite(loc.accuracy) && finite(loc.timestamp)
+    ? { latitude: loc.latitude, longitude: loc.longitude, accuracy: loc.accuracy, timestamp: loc.timestamp,
+        altitude: finite(loc.altitude) ? loc.altitude : null, altitudeAccuracy: finite(loc.altitudeAccuracy) ? loc.altitudeAccuracy : null,
+        heading: finite(loc.heading) ? loc.heading : null, speed: finite(loc.speed) ? loc.speed : null }
+    : null;
+  return { pending: value.pending === true, report: {
+    id: r.id, listId: r.listId, listName: str(r.listName), street: r.street, fromStreet: r.fromStreet, toStreet: r.toStreet,
+    suburb: str(r.suburb), listedSide: r.listedSide, side: r.side, officerNumber: str(r.officerNumber), reportedAt: r.reportedAt,
+    ...(typeof r.displayId === 'string' ? { displayId: r.displayId } : {}), ...(typeof r.roadSegmentId === 'string' ? { roadSegmentId: r.roadSegmentId } : {}),
+    ...(typeof r.note === 'string' ? { note: r.note } : {}), location, photo,
+  } };
+}
 
 /** Keep only well-formed paid-parking entries; anything else would crash rendering. */
 export function sanitisePayment(v: unknown): PaymentAreas | undefined {
@@ -123,6 +195,7 @@ export function parseBackup(text: string): {
   dismissed?: DismissedCapture[];
   flags?: PlateFlag[];
   hotEvents?: HotListEvent[];
+  restrictionReports?: RestrictionReportBackup[];
 } {
   let raw: unknown;
   try {
@@ -219,8 +292,13 @@ export function parseBackup(text: string): {
     if (!isObj(s) || typeof s.id !== 'string' || typeof s.image !== 'string' || typeof s.thumb !== 'string') continue;
     if (!s.image.startsWith('data:image/') || !s.thumb.startsWith('data:image/')) continue;
     if (!isObj(s.meta) || typeof s.meta.capturedAt !== 'number') continue;
+    if (typeof s.paymentAlertDismissedAt !== 'number' || !Number.isFinite(s.paymentAlertDismissedAt)) delete s.paymentAlertDismissedAt;
     const meta = { ...s.meta, payment: sanitisePayment(s.meta.payment) };
-    scans.push({ ...(s as unknown as ScanRecord), meta: meta as unknown as ScanRecord['meta'], image: dataUrlToBlob(s.image), thumb: dataUrlToBlob(s.thumb) });
+    scans.push({
+      ...(s as unknown as ScanRecord), meta: meta as unknown as ScanRecord['meta'],
+      image: dataUrlToBlob(s.image), thumb: dataUrlToBlob(s.thumb),
+      payment: importPayment(s.payment), paymentAlt: importPayment(s.paymentAlt),
+    });
   }
   let dismissed: DismissedCapture[] | undefined;
   if (raw.includesDismissed === true) {
@@ -260,7 +338,9 @@ export function parseBackup(text: string): {
           isObj(e) && typeof e.id === 'string' && (e.kind === 'acknowledged' || e.kind === 'lookalike_not_matched') && typeof e.hotListEntryId === 'string' && typeof e.at === 'number',
       )
     : undefined;
-  return { lists, observations, scans, dismissed, ...(flags ? { flags } : {}), ...(hotEvents ? { hotEvents } : {}) };
+  const restrictionReports = Array.isArray(raw.restrictionReports)
+    ? raw.restrictionReports.map(importReport).filter((r) => r !== undefined) : undefined;
+  return { lists, observations, scans, dismissed, ...(flags ? { flags } : {}), ...(hotEvents ? { hotEvents } : {}), ...(restrictionReports ? { restrictionReports } : {}) };
 }
 
 export async function restoreBackup(text: string, merge: boolean): Promise<{ lists: number; scans: number; dismissed: number }> {

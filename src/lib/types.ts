@@ -124,7 +124,12 @@ export interface StreetSegment {
 /** 0 = Sunday … 6 = Saturday (matches Date#getDay). */
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
+/** How a space is paid for (owner decision OQ30-7, 29/11/2026): time limit only, meter or ticket machine. */
+export type SpaceType = 'timed' | 'meter' | 'ticket';
+
 export interface TimedRestriction {
+  /** Explicit space type (OQ30-7). Absent on lists saved before it existed: read with spaceTypeOf(). */
+  spaceType?: SpaceType;
   /** A signed paid control with no time allowance. */
   paymentOnly?: boolean;
   id: string;
@@ -489,6 +494,8 @@ export interface PaymentCheck {
   method?: 'lookup' | 'manual';
   /** Only payments for another parking area, segment or side were found: the latest of them, as evidence (30i). */
   lastValidPayment?: PaymentElsewhere;
+  /** Photo of the dashboard ticket (OQ30-3): required when a displayed ticket has expired; part of the evidence package. */
+  ticketPhoto?: { image: Blob; sha256: string; capturedAt: number };
   /** The officer chose this result when a manual check and the lookup disagreed (30j). */
   approved?: { method: 'lookup' | 'manual'; by: string; at: number };
 }
@@ -516,6 +523,19 @@ export interface PaymentLookup {
   /** The session for this parking area (paid / expired). */
   session?: { source: PaymentSource; sourceRef: string; paidFrom: number; paidTo: number };
   lastValidPayment?: PaymentElsewhere;
+}
+
+/** A sighting of a plate from the council's plate history (any officer), without images (WS3 4.2). */
+export interface SharedSighting {
+  id: string;
+  plate: string;
+  outcome: string;
+  capturedAt: number;
+  officerNumber: string | null;
+  listId: string | null;
+  location: { lat: number; lng: number; accuracyM: number | null } | null;
+  /** Synced from this device. */
+  mine: boolean;
 }
 
 export interface PaymentSession {
@@ -555,8 +575,12 @@ export interface ScanRecord {
   timingHeld?: true;
   /** Overstay alert dismissed by the officer after checking the vehicle. */
   alertDismissal?: { reason: DismissReason; at: number };
+  /** A dismissed payment alert applies to this sighting. The parking timing continues. */
+  paymentAlertDismissedAt?: number;
   /** Known-vehicle check on this scan: confirmed (tag kept) or not confirmed (tag removed). */
   flagCheck?: { kind: PlateFlagKind; result: 'confirmed' | 'removed' };
+  /** WS3 4.1 (OQ35-4): an expired permit held for the plate was shown at this scan. */
+  expiredPermit?: { permitNo?: string; listName: string; validTo?: string };
   /** Why the scan started no clock: the permit the officer accepted, or an earlier dismissal. */
   exemption?: { by: 'permit'; permitNo: string; listName: string; status: string } | { by: 'dismissed_earlier'; reason: DismissReason };
   amendmentResult?: string;
@@ -715,6 +739,11 @@ export interface Settings {
    */
   backendUrl: string;
   backendToken: string;
+  /**
+   * WS3 4.2 (OQ35-5): show the council's plate history from every officer on the plate screen.
+   * Off by default: field test history is this device only; switch on once the backend serves it.
+   */
+  sharedHistory: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -730,6 +759,7 @@ export const DEFAULT_SETTINGS: Settings = {
   officerNumber: '',
   backendUrl: '',
   backendToken: '',
+  sharedHistory: false,
 };
 
 /* ─────────────────────────── Hot-list entry log (WF-S29) ─────────────────────────── */

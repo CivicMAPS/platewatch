@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { BACKUP_SCHEMA, createBackup, parseBackup, restoreBackup, sanitisePayment } from '../src/lib/backup';
 import { clearDismissed, closeDb, getDismissed, saveDismissed } from '../src/lib/db';
-import { flagApplies } from '../src/lib/engine';
+import { findPermits, flagApplies } from '../src/lib/engine';
 import { GeoTracker } from '../src/lib/geo';
-import type { DismissedCapture, GeoFix } from '../src/lib/types';
+import type { AllowList, DismissedCapture, GeoFix } from '../src/lib/types';
 import { timed } from './fixtures';
 
 const file = (lists: unknown[]) => JSON.stringify({ schema: BACKUP_SCHEMA, version: 1, lists, observations: [], scans: [] });
@@ -195,5 +195,13 @@ describe('plate tags in backups', () => {
     expect(b).not.toHaveProperty('make');
     expect(b).not.toHaveProperty('rpa');
     expect(b).not.toHaveProperty('streets');
+  });
+
+  it('a PKCC permit keeps its community service type after a restore, so it still applies in its area (Codex review)', () => {
+    const entries = [{ id: 'e1', plate: 'CLUB01', permitNo: 'PKCC/00077/2026', permitTypes: ['CS', 'FS', 'toString'], rpa: '25', council: { code: 'copp' } }];
+    const [l] = parseBackup(file([{ id: 'a', type: 'allow', name: 'P', notes: '', createdAt: 0, updatedAt: 0, entries }])).lists;
+    const allowList = l as AllowList;
+    expect(allowList.entries[0]!.permitTypes).toEqual(['CS', 'FS']);
+    expect(findPermits('CLUB01', timed({ allowListIds: [], rpa: 'copp-rpa25' }), [allowList], Date.UTC(2026, 11, 1))[0]).toMatchObject({ scope: 'applies', basis: 'CS' });
   });
 });

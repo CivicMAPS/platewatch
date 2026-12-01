@@ -19,6 +19,9 @@ import {
   getFlag,
   getFlags,
   deleteFlag,
+  putFlag,
+  getFlagRemoval,
+  acknowledgeFlagRemoval,
   getObservations,
   getAllObservations,
   getScan,
@@ -289,6 +292,27 @@ describe('backend outbox (DB v7)', () => {
     expect((await getOutbox()).map((o) => o.key)).toEqual(['scan:s1']);
     const [newer] = await getOutbox();
     await removeOutbox(newer!.key, newer!.queuedAt);
+    expect(await getOutbox()).toEqual([]);
+  });
+
+  it('preserves a newer tag removal when an earlier removal is acknowledged', async () => {
+    const tag = { key: 'ABC123', plate: 'ABC123', kind: 'disability' as const, createdAt: 100, sourceScanId: 's1', confirmedDay: '2026-11-16' };
+    await putFlag(tag);
+    await deleteFlag(tag.key);
+    const [sent] = await getOutbox();
+
+    await putFlag({ ...tag, createdAt: 200, sourceScanId: 's2' });
+    await deleteFlag(tag.key, 'not_confirmed');
+    const newerRemoval = await getFlagRemoval(tag.key);
+    const [newer] = await getOutbox();
+
+    await acknowledgeFlagRemoval(sent!);
+    expect(newerRemoval?.reason).toBe('not_confirmed');
+    expect(await getFlagRemoval(tag.key)).toEqual(newerRemoval);
+    expect(await getOutbox()).toEqual([newer]);
+
+    await acknowledgeFlagRemoval(newer!);
+    expect(await getFlagRemoval(tag.key)).toBeUndefined();
     expect(await getOutbox()).toEqual([]);
   });
 

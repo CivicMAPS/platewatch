@@ -12,7 +12,7 @@
  */
 import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
-import { clearFlagRemoval, dropFlagIf, getFlag, getFlagRemoval, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, getObservation } from './db';
+import { acknowledgeFlagRemoval, dropFlagIf, getFlag, getFlagRemoval, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, getObservation } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
@@ -245,7 +245,7 @@ async function pushOutbox(): Promise<void> {
       const done =
         it.kind === 'voidRequest' ? (await pushVoidRequest(it.id), true)
         : it.kind === 'restrictionReport' ? await pushRestrictionReport(it.id)
-        : it.kind === 'flag' ? await pushFlag(it.id)
+        : it.kind === 'flag' ? await pushFlag(it)
         : await pushEvidence(it.id, it.queuedAt);
       if (done) await removeOutbox(it.key, it.queuedAt);
     } catch (e) {
@@ -259,7 +259,8 @@ async function pushOutbox(): Promise<void> {
  * WS3 4.3: a known-vehicle tag, or its removal on this device. A tag the backend already had removed
  * (in CommandMAPS, after this tag was made) is dropped here too.
  */
-async function pushFlag(key: string): Promise<boolean> {
+async function pushFlag(item: OutboxItem): Promise<boolean> {
+  const key = item.id;
   const f = await getFlag(key);
   if (f) {
     const res = await request<{ removed?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay } });
@@ -269,7 +270,8 @@ async function pushFlag(key: string): Promise<boolean> {
   const removal = await getFlagRemoval(key);
   if (removal) {
     await request('POST', `/api/tags/${encodeURIComponent(key)}/remove`, { json: { reason: removal.reason, at: removal.at } });
-    await clearFlagRemoval(key);
+    await acknowledgeFlagRemoval(item);
+    return false;
   }
   return true;
 }

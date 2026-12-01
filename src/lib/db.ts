@@ -453,8 +453,16 @@ export async function getFlagRemoval(key: string): Promise<FlagRemoval | undefin
   return (await (await db()).get('kv', FLAG_REMOVAL + key)) as FlagRemoval | undefined;
 }
 
-export async function clearFlagRemoval(key: string): Promise<void> {
-  await (await db()).delete('kv', FLAG_REMOVAL + key);
+/** Acknowledge the removal and its queue entry only if neither has been superseded. */
+export async function acknowledgeFlagRemoval(item: OutboxItem): Promise<void> {
+  const tx = (await db()).transaction(['kv', 'outbox'], 'readwrite');
+  const outbox = tx.objectStore('outbox');
+  const current = await outbox.get(item.key);
+  if (current?.queuedAt === item.queuedAt) {
+    await tx.objectStore('kv').delete(FLAG_REMOVAL + item.id);
+    await outbox.delete(item.key);
+  }
+  await tx.done;
 }
 
 /** A removal made in CommandMAPS: the tag goes from this device without being sent back. */

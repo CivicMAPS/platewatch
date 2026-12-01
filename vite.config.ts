@@ -7,9 +7,8 @@ import pkg from './package.json' with { type: 'json' };
 /**
  * Content Security Policy applied to the production build.
  *
- * - No inline script or style is emitted anywhere in the app, so neither
- *   'unsafe-inline' nor nonces are required (the app is static; there is no
- *   server render in which a per-request nonce could be minted).
+ * - Inline scripts are blocked. Google Maps builds allow the SDK's injected
+ *   stylesheets via style-src-elem and keep inline style attributes blocked.
  * - 'wasm-unsafe-eval' is the narrowest grant that permits the Tesseract OCR
  *   WebAssembly core to compile. It does NOT permit eval()/new Function().
  * - blob:/mediastream: cover captured evidence images and the live camera.
@@ -46,22 +45,33 @@ const toPolicy = (d: Record<string, string>) =>
 
 function cspPlugin(): Plugin {
   let build = false;
+  let googleMaps = false;
   let policy: Record<string, string>;
   return {
     name: 'platewatch-csp',
     config(_config, { command, mode }) {
       build = command === 'build';
-      const configured = loadEnv(mode, process.cwd()).VITE_PLATEWATCH_MAP_TILE_ORIGIN?.trim();
+      const env = loadEnv(mode, process.cwd());
+      const configured = env.VITE_PLATEWATCH_MAP_TILE_ORIGIN?.trim();
       const tiles = new URL(configured || 'https://tile.openstreetmap.org');
       if (tiles.protocol !== 'https:' || tiles.username || tiles.password || tiles.href !== `${tiles.origin}/`) {
         throw new Error('VITE_PLATEWATCH_MAP_TILE_ORIGIN must be an HTTPS origin without a path or credentials');
       }
       policy = { ...CSP_DIRECTIVES, 'img-src': `${CSP_DIRECTIVES['img-src']} ${tiles.origin}` };
+      googleMaps = !!env.VITE_GOOGLE_MAPS_API_KEY?.trim();
+      if (googleMaps) {
+        policy['script-src'] += ' https://maps.googleapis.com https://maps.gstatic.com';
+        policy['img-src'] += ' https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.googleusercontent.com https://*.ggpht.com';
+        policy['style-src-elem'] = "'self' 'unsafe-inline' https://fonts.googleapis.com";
+        policy['font-src'] += ' https://fonts.gstatic.com';
+        policy['frame-src'] = 'https://www.google.com';
+      }
       return { define: { 'import.meta.env.VITE_PLATEWATCH_MAP_TILE_ORIGIN': JSON.stringify(tiles.origin) } };
     },
     transformIndexHtml: {
       order: 'post',
       handler(html) {
+        if (googleMaps) html = html.replace('name="referrer" content="no-referrer"', 'name="referrer" content="strict-origin-when-cross-origin"');
         // Vite dev server injects <style> tags for HMR, so the meta CSP is only
         // applied to production output.
         if (!build) return html;
@@ -79,7 +89,7 @@ function cspPlugin(): Plugin {
           '/*',
           `  Content-Security-Policy: ${toPolicy({ ...policy, ...HEADER_ONLY_DIRECTIVES })}`,
           '  X-Content-Type-Options: nosniff',
-          '  Referrer-Policy: no-referrer',
+          `  Referrer-Policy: ${googleMaps ? 'strict-origin-when-cross-origin' : 'no-referrer'}`,
           '  Permissions-Policy: camera=(self), geolocation=(self), microphone=(), payment=(), usb=()',
           '  Cross-Origin-Opener-Policy: same-origin',
           '',

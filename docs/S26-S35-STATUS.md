@@ -29,17 +29,30 @@ needed, and what was built.
 S26 26a–26g, S27 27a–27g, S28, S29, S31 (see S28-S31-STATUS.md), S32 32a–32h, S33 33a/33c/33d/33f,
 S34 34a–34c, 34e–34h. 31i–31l void / reissue run against the development backend.
 
-## Not built — decision, another codebase, or native work
+## Owner decisions 29/11/2026 — to build in workstream WS3
 
-| Item | Why |
+All items that were open here were decided by the owner on 29/11/2026 and are recorded as decisions in
+Empirical (CivicMAPS-rebuild). The build plan, order and acceptance checks are in
+[plans/WS3-owner-decisions-2026-11-29.md](plans/WS3-owner-decisions-2026-11-29.md).
+
+| Item | Decision (29/11/2026) |
 |---|---|
-| 30b.3 automatic retry of an offline lookup | OQ30-12 owner validation required. Today the lookup runs again at the next scan of the vehicle. |
-| Record → *Record manual check* for any scan of an open timing (30h.1) | Manual check is on the result screen only; follow-up. |
-| 30f all-day paid parking | OQ30-10 model change still open. |
-| 32i CommandMAPS tagged vehicles, tag sync | Other codebase; OQ32-3 decision required (tags are device-only). |
-| 33a.6 / 26c.3 SOS on the camera and patrol overlay | OQ33-2 / OQ26-4 decision required; native overlay change. |
-| 33b capture-mode explainer | OQ33-1 decision required; native (`PatrolCamera.java`). |
-| 34a.2 location map, 35d map tiles | OQ34-1 / OQ26-11 map source not chosen. |
-| 34f.2 Android permission health | OQ34-2 decision required. |
-| 26a.8 placeholder scan disabled + *Report missing restrictions*, 26g.4 Check disabled | Proposed; OQ26-14 path to the data owner not decided. |
-| 35 history from other handsets | OQ35-5: device-only until a synced history exists. |
+| 33a.6 / 26c.3 SOS during capture (OQ26-4, OQ33-2) | SOS button on the web camera and the native patrol overlay, plus a hardware-button shortcut (pattern to be specified). |
+| 34a.2 / 35d maps (OQ26-11, OQ34-1) | OpenStreetMap tiles (MapLibre / Leaflet) with an offline tile pack per patrol zone. |
+| 30f all-day paid parking (OQ30-10) | Paid-only restriction type: no allowance clock, 702 only, never 701. Data-standard change. |
+| 32i tagged vehicles (OQ32-3) | Tags synced; CommandMAPS screen for supervisors+ to remove with a reason (permit no longer valid, vehicle sold / plate transferred, tagged in error, other with note); audit; propagates to handsets. |
+| 30b.3 offline lookup retry (OQ30-12) | Queue with the shutter time, re-send on reconnect, write the late result to the record. |
+| 30h.1 manual check from the record | Add *Record manual check* on the record for any scan of an open timing; locked once issued. |
+| 33b capture-mode explainer (OQ33-1) | One-time card per mode, one line, *Don't show again*. |
+| 34f.2 Android permission health (OQ34-2) | Settings shows notifications and *Manage app if unused* (amber when wrong) with a link to app info. |
+| 26a.8 placeholder segments (OQ26-14) | Scan disabled → *Report missing restrictions* (mandatory sign photo + side-of-street confirmation) → create an officer list for the shift and continue. |
+| 26g.4 confirm screen | Check disabled while a blocking condition stands; new *Dismiss* button to abort and go to the next scan. |
+| 35b alerts (OQ35-4) | Add expired-permit sightings and scans waiting for a payment result. History placement and separate plate search as built (OQ35-1, OQ35-3). |
+| 35 history scope (OQ35-2, OQ35-5) | Device-only for the field test; build cross-officer history sync behind a switch, off by default. |
+| Officer lists (OQ34-3) | At day end move to a *temporary lists* tab on the device for reuse; records sync to the council's plate history. |
+| Top-up (OQ30-1) | Newer paid to wins only within the allowance; past the allowance it is 701 (meter feeding does not extend time). |
+| Space type (OQ30-7) | Explicit space type on each restriction (meter / ticket / time limit only / free); no more parsing the description. |
+| Ticket (OQ30-3) | No ticket number; a photo of an expired dashboard ticket is mandatory evidence. |
+| Offence labels (OQ30-8) | From the council's offence table in EnforcementMAPS; built-in labels as fallback. |
+| S32 drawings (OQ32-4) | Draw the foreshore (FS) and non-timed permit-zone pop-up variants. |
+| Copy sign-off | OQ32-2, OQ33-3, OQ34-4 approved as built. |

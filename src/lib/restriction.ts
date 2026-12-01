@@ -1,4 +1,4 @@
-import type { TimedList, TimedRestriction, Weekday } from './types';
+import type { SpaceType, TimedList, TimedRestriction, Weekday } from './types';
 import { atMinutes, localMidnight, parseHhmm } from './time';
 
 export interface RestrictionInstance {
@@ -155,3 +155,18 @@ export function nextRestrictionStart(list: Pick<TimedList, 'restrictions'>, from
   }
   return best;
 }
+
+/** Labels for the space type (OQ30-7). */
+export const SPACE_TYPE_LABEL: Record<SpaceType, string> = { timed: 'Time limit only', meter: 'Meter', ticket: 'Ticket' };
+
+/**
+ * A restriction's space type (OQ30-7): the explicit field; for lists saved before it existed, read
+ * from the old "Meter" / "Ticket" wording in the description.
+ */
+export function spaceTypeOf(r: Pick<TimedRestriction, 'spaceType' | 'description'>): SpaceType {
+  if (r.spaceType) return r.spaceType;
+  return /\bticket\b/i.test(r.description) ? 'ticket' : /\bmeter\b/i.test(r.description) ? 'meter' : 'timed';
+}
+
+/** A release / CSV rule type as a space type. */
+export const spaceTypeOfRule = (type: string | undefined | null): SpaceType => (type === 'metered' ? 'meter' : type === 'ticket' ? 'ticket' : 'timed');

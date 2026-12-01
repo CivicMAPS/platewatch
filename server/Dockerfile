@@ -2,6 +2,8 @@
 # Build from the repository root: docker build -f server/Dockerfile -t platewatch-server .
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
+ARG VITE_GOOGLE_MAPS_API_KEY
+ARG VITE_GOOGLE_MAPS_MAP_ID
 COPY . .
 # Keep development dependencies in the build step and copy only the assembled runtime tree.
 RUN --mount=type=secret,id=ca,required=false \

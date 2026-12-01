@@ -8,6 +8,8 @@ import {
   isActiveList,
   listPermissions,
   officerSource,
+  reuseOfficerList,
+  temporaryLists,
   systemSource,
   type PolicyContext,
 } from '../src/lib/listPolicy';
@@ -112,5 +114,19 @@ describe('removing known-vehicle tags', () => {
     }
     expect(canRemoveTagsInCommandMaps('officer', true)).toBe(false);
     expect(canRemoveTagsInCommandMaps(undefined, true)).toBe(false);
+  });
+});
+
+describe('temporary lists (OQ34-3, WS3 3.3)', () => {
+  it('officer lists from earlier days move to Temporary lists in EnforcementMAPS; system lists never do', () => {
+    expect(temporaryLists([system, officerToday, officerYesterday, legacy], EMAPS, NOW)).toEqual([officerYesterday]);
+    expect(temporaryLists([officerYesterday], DEV, NOW)).toEqual([]);
+  });
+
+  it('use today: a fresh officer list for today, same settings, new id', () => {
+    const old = { id: 'old', name: 'Smith St', type: 'allow' as const, entries: [], notes: '', createdAt: YESTERDAY, updatedAt: YESTERDAY, source: officerSource(YESTERDAY) };
+    const copy = reuseOfficerList(old, 'new', NOW);
+    expect(copy).toEqual({ ...old, id: 'new', createdAt: NOW, updatedAt: NOW, source: officerSource(NOW) });
+    expect(isActiveList(copy, EMAPS, NOW)).toBe(true);
   });
 });

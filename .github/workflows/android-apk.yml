@@ -44,7 +44,11 @@ jobs:
       - run: node --check server/console/console.js
       - run: npm test
       - run: npm run build
+        env:
+          VITE_GOOGLE_MAPS_API_KEY: platewatch-smoke-fixture
       - name: End-to-end smoke test (headless Chrome, fake camera + GPS, production CSP)
+        env:
+          PLATEWATCH_SMOKE_GOOGLE_MAPS: '1'
         run: |
           CHROME_PATH=$(which google-chrome || which chromium) npm run smoke
       - uses: actions/upload-artifact@v6
@@ -75,6 +79,9 @@ jobs:
           packages: 'platforms;android-36 build-tools;35.0.0 build-tools;36.0.0 platform-tools'
       - run: npm ci
       - run: npm run build
+        env:
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+          VITE_GOOGLE_MAPS_MAP_ID: ${{ vars.GOOGLE_MAPS_MAP_ID }}
       - run: npx cap sync android
       - name: Native unit tests (plate rules share tests/fixtures/plate-readings.tsv with vitest)
         working-directory: android

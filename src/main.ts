@@ -2,9 +2,13 @@ import './styles.css';
 import { Capacitor } from '@capacitor/core';
 import { registerSW } from 'virtual:pwa-register';
 import { purgeScansOlderThan, setOutboxHook } from './lib/db';
-import { installBackend, requestSync, setInfringementWizard, startSyncLoop } from './lib/backend';
+import { installBackend, isConfigured as backendConfigured, paymentSessions, requestSync, setInfringementWizard, startSyncLoop } from './lib/backend';
+import { retryUncheckedLookups } from './lib/paymentRetry';
+import { loadOffenceTable } from './lib/offenceTable';
+import { officerNumber } from './lib/host';
 import { openInfringementWizard } from './ui/infringementWizard';
 import { startSafety } from './lib/safety';
+import { installHardwareSos } from './lib/hardwareSos';
 import { mountSafetyOverlay } from './ui/safetyOverlay';
 import { warmUpOcr } from './lib/ocr';
 import { App } from './ui/app';
@@ -20,6 +24,8 @@ import { textReaderView } from './ui/views/textReader';
 import { tagsView } from './ui/views/tags';
 import { hotLogView } from './ui/views/hotLog';
 import { alertsView, dayView, historyView, plateView } from './ui/views/history';
+import { reportRestrictionsView } from './ui/views/reportRestrictions';
+import { temporaryListsView } from './ui/views/temporaryLists';
 
 const root = document.getElementById('app');
 if (!root) throw new Error('#app root missing');
@@ -30,10 +36,12 @@ const app = new App(root)
   .route('/new/:type', listFormView)
   .route('/list/:id', listDetailView)
   .route('/list/:id/edit', listFormView)
+  .route('/list/:id/report', reportRestrictionsView)
   .route('/scan/:id', scanView)
   .route('/record/:id', recordView)
   .route('/text', textReaderView)
   .route('/dismissed', dismissedView)
+  .route('/temporary', temporaryListsView)
   .route('/tags', tagsView)
   .route('/hotlog/:entryId', hotLogView)
   .route('/alerts', alertsView)
@@ -53,8 +61,18 @@ setOutboxHook(() => requestSync());
 
 await app.start();
 startSyncLoop();
+// WS3 2.5 (OQ30-12): payment lookups that found the API offline are retried when the connection returns.
+const retryLookups = () => {
+  if (!backendConfigured()) return;
+  void retryUncheckedLookups({ sessions: paymentSessions, officer: () => officerNumber(app.settings.officerNumber), online: () => navigator.onLine }).catch(() => undefined);
+};
+window.addEventListener('online', retryLookups);
+setInterval(retryLookups, 60_000);
+retryLookups();
+void loadOffenceTable();
 // Officer safety (owner 25/11/2026): hot-list pop-up, Code 1, branch alarms — above every screen.
 await startSafety(() => app.settings);
+void installHardwareSos();
 mountSafetyOverlay(app);
 
 // Ask the browser not to evict evidence under storage pressure.

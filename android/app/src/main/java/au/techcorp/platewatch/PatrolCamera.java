@@ -68,6 +68,10 @@ public class PatrolCamera extends Plugin {
     private static final long STATS_INTERVAL_MS = 30_000;
 
     private FrameLayout panel;
+    /** WS3 3.4: one-line capture-mode card; closed for this patrol per mode, or hidden for good. */
+    private LinearLayout explainer;
+    private TextView explainerText;
+    private final Set<Boolean> explainerClosed = new HashSet<>();
     private ProcessCameraProvider provider;
     private TextRecognizer reader;
     private ToneGenerator tone;
@@ -111,6 +115,12 @@ public class PatrolCamera extends Plugin {
         result.put("camera", isPermissionGranted(android.Manifest.permission.CAMERA));
         result.put("location", precise || isPermissionGranted(android.Manifest.permission.ACCESS_COARSE_LOCATION));
         result.put("preciseLocation", precise);
+        // WS3 3.5 (OQ34-2): alerts need notifications; "Manage app if unused" (Android 11+) would
+        // remove permissions and stop the app after months unused. "off" means the app is exempt.
+        result.put("notifications", androidx.core.app.NotificationManagerCompat.from(getContext()).areNotificationsEnabled());
+        result.put("unusedAppRestrictions", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? (getContext().getPackageManager().isAutoRevokeWhitelisted() ? "off" : "on")
+                : "unavailable");
         call.resolve(result);
     }
 
@@ -149,6 +159,7 @@ public class PatrolCamera extends Plugin {
             if (presets.isEmpty()) presets.addAll(Arrays.asList(1f,1.75f,3.5f,5f));
             Collections.sort(presets);
             captures = 0;
+            explainerClosed.clear();
             resetStats();
             session = UUID.randomUUID().toString();
             String current = session;
@@ -200,7 +211,7 @@ public class PatrolCamera extends Plugin {
         if(camera!=null)camera.getCameraInfo().getZoomState().removeObservers(getActivity());
         if(provider!=null)provider.unbindAll();
         camera=null;guide=null;flash=null;topBar=null;controls=null;sliderRow=null;slider=null;
-        zoomLabel=null;status=null;zoomButton=null;modeButton=null;
+        zoomLabel=null;status=null;zoomButton=null;modeButton=null;explainer=null;explainerText=null;
         if(reader!=null)reader.close();
         if(tone!=null){tone.release();tone=null;}
         ((ViewGroup)panel.getParent()).removeView(panel);
@@ -283,6 +294,25 @@ public class PatrolCamera extends Plugin {
         controls.setOrientation(LinearLayout.VERTICAL);
         controls.setBackgroundColor(0x99000000);
 
+        explainer = new LinearLayout(ctx);
+        explainer.setGravity(Gravity.CENTER_VERTICAL);
+        explainer.setBackgroundColor(0xFF1F2937);
+        explainer.setPadding((int)dp(12),(int)dp(4),(int)dp(4),(int)dp(4));
+        explainerText = new TextView(ctx);
+        explainerText.setTextColor(Color.WHITE);
+        explainerText.setTextSize(14);
+        explainer.addView(explainerText,new LinearLayout.LayoutParams(0,-2,1f));
+        Button never = button("Don't show again","Do not show this capture-mode explanation again");
+        never.setOnClickListener(v -> {
+            getContext().getSharedPreferences(ModeExplainer.PREFS,Context.MODE_PRIVATE).edit().putBoolean(ModeExplainer.prefKey(multi),true).apply();
+            showExplainer();
+        });
+        explainer.addView(never,new LinearLayout.LayoutParams(-2,-2));
+        Button ok = button("OK","Close the capture-mode explanation");
+        ok.setOnClickListener(v -> { explainerClosed.add(multi); showExplainer(); });
+        explainer.addView(ok,new LinearLayout.LayoutParams(-2,-2));
+        controls.addView(explainer,new LinearLayout.LayoutParams(-1,-2));
+
         sliderRow = new LinearLayout(ctx);
         sliderRow.setGravity(Gravity.CENTER_VERTICAL);
         sliderRow.setVisibility(View.GONE);
@@ -345,8 +375,18 @@ public class PatrolCamera extends Plugin {
         showStatus();
     }
 
+    /** The card for the current mode, unless closed this patrol or hidden for good. */
+    private void showExplainer() {
+        if (explainer==null) return;
+        boolean hidden = explainerClosed.contains(multi)
+            || getContext().getSharedPreferences(ModeExplainer.PREFS,Context.MODE_PRIVATE).getBoolean(ModeExplainer.prefKey(multi),false);
+        explainerText.setText(ModeExplainer.text(multi));
+        explainer.setVisibility(hidden ? View.GONE : View.VISIBLE);
+    }
+
     private void showStatus() {
         if (status==null) return;
+        showExplainer();
         String title = "vehicle".equals(patrolMode) ? "Vehicle patrol" : "Walking patrol";
         status.setText(title+" · "+(multi ? "Multi" : "Single")+"\nCaptured "+captures+(diagnostics ? "   ● DIAG" : ""));
         modeButton.setText(multi ? "Multi" : "Single");

@@ -10,5 +10,7 @@ smoke-screenshots
 coverage
 .git
 .env
+.env.local
+.env.*.local
 *.log
 platewatch-photos

@@ -11,10 +11,11 @@ import { permitValidity } from '../../lib/permit';
 import { normalisePlate } from '../../lib/plate';
 import { describeVehicle } from '../../lib/vehicle';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate } from '../../lib/time';
-import type { Observation, PlateList, ScanRecord } from '../../lib/types';
+import type { Observation, PlateList, ScanRecord, SharedSighting } from '../../lib/types';
+import { host } from '../../lib/host';
 import type { App, View } from '../app';
 import { emptyState, header, icon, page, plateBadge, statusPill, UrlBag } from '../components';
-import { locationMap } from '../locationMap';
+import { scanLocationMap } from '../scanLocationMap';
 import { outcomeChip } from './listDetail';
 
 const ALERT_PILL: Record<AlertKind, () => TemplateResult> = {
@@ -22,6 +23,8 @@ const ALERT_PILL: Record<AlertKind, () => TemplateResult> = {
   payment_702: () => statusPill('overstay', '702 · No valid payment'),
   hot_list: () => statusPill('hot_sighting', 'Hot list'),
   lookalike: () => statusPill('verify', 'Look-alike'),
+  expired_permit: () => statusPill('verify', 'Permit expired'),
+  payment_unchecked: () => statusPill('verify', 'Payment not checked'),
 };
 
 const issuedPill = (s: ScanRecord) => html`<span class="inline-flex items-center gap-1 rounded-full border border-issued-border bg-surface px-2.5 py-0.5 text-xs font-semibold tracking-[0.04em] text-issued-strong uppercase" data-testid="issued-pill">${icon('check', 'h-3.5 w-3.5', 2.5)}PIN issued${s.infringement ? html` · <span class="font-plate">${s.infringement.offenceCode}</span>` : nothing}</span>`;
@@ -97,16 +100,23 @@ export function historyView(_p: Record<string, string>, app: App): View {
   let days: ReturnType<typeof dayRows> = [];
   let loaded = false;
   let plate = '';
+  const map = scanLocationMap(() => app.update(), {
+    testId: 'history-location-map', pinTestId: 'history-pin', withDate: true,
+    select: (id) => app.navigate(`/record/${id}`),
+  });
   const go = () => {
     const p = normalisePlate(plate);
     if (p) app.navigate(`/plate/${encodeURIComponent(p)}`);
   };
   return {
     async mount() {
-      days = dayRows((await loadAll()).scans);
+      const scans = await getAllScans();
+      days = dayRows(scans);
       loaded = true;
+      map.setScans(scans);
       app.update();
     },
+    unmount: () => map.close(),
     render() {
       const retention = app.settings.retentionDays;
       return html`${header({ title: 'Scan history', subtitle: 'This device', back: () => app.back('/') })}
@@ -119,6 +129,7 @@ export function historyView(_p: Record<string, string>, app: App): View {
               <button type="submit" class="btn-primary">${icon('search')} Search</button>
             </div>
           </form>
+          ${loaded ? html`<div class="mt-4 empty:hidden">${map.render()}</div>` : nothing}
           <h2 class="section-title mt-4">Days</h2>
           ${!loaded
             ? nothing
@@ -145,36 +156,20 @@ export function dayView(p: Record<string, string>, app: App): View {
   let loaded = false;
   let selected: string | null = null;
   const urls = new UrlBag();
-  const dayMap = locationMap(() => app.update());
-  let alertIds = new Set<string>();
   const select = (id: string) => {
     selected = id;
     app.update();
     document.getElementById(`scan-${id}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
-  const plot = (): TemplateResult | typeof nothing => {
-    const pins = scans.flatMap((scan) => scan.meta.location ? [{
-      id: scan.id, fix: scan.meta.location, selected: scan.id === selected,
-      marker: html`<button type="button" class="flex h-11 w-11 items-center justify-center rounded-full focus-visible:ring-2 aria-pressed:ring-2 aria-pressed:ring-primary"
-        data-testid="day-pin" aria-label=${`${scan.plate} at ${formatClock(scan.meta.capturedAt)}`} aria-pressed=${scan.id === selected}
-        @click=${() => select(scan.id)}>
-        <span class="h-4 w-4 rounded-full border-2 border-white shadow ${alertIds.has(scan.id) ? 'bg-alert' : 'bg-pending'}"></span>
-      </button>`,
-    }] : []);
-    if (!pins.length) return scans.length ? html`<p class="card text-sm">No recorded GPS locations.</p>` : nothing;
-    return dayMap.render({
-      title: 'Scan locations', testId: 'day-location-map', label: 'Recorded GPS locations, north up', interactive: true, pins,
-      summary: html`<p>${pins.length} of ${scans.length} scans with GPS</p>`,
-    });
-  };
+  const dayMap = scanLocationMap(() => app.update(), { testId: 'day-location-map', pinTestId: 'day-pin', select });
   return {
     async mount() {
       const d = await loadAll();
       lists = d.lists;
       observations = d.observations;
       scans = scansOn(d.scans, day);
-      alertIds = new Set(alertsFor(d.scans, day).map(({ scan }) => scan.id));
       loaded = true;
+      dayMap.setScans(scans, new Set(alertsFor(d.scans, day).map(({ scan }) => scan.id)));
       app.update();
     },
     unmount() { dayMap.close(); urls.revokeAll(); },
@@ -182,7 +177,7 @@ export function dayView(p: Record<string, string>, app: App): View {
       return html`${header({ title: formatIsoDate(day), subtitle: loaded ? `${scans.length} scan${scans.length === 1 ? '' : 's'}` : undefined, back: () => app.back('/history') })}
         ${page(html`
           <div class="grid items-start gap-3 md:grid-cols-2">
-          ${plot()}
+          ${dayMap.render()}
           ${!loaded
             ? nothing
             : scans.length
@@ -230,8 +225,36 @@ export function plateView(p: Record<string, string>, app: App, tab: 'summary' | 
   let res: PlateSearch | null = null;
   let lists: PlateList[] = [];
   let observations: Observation[] = [];
+  /** WS3 4.2: the council's history from every officer, when switched on (off by default). */
+  let shared: { state: 'off' } | { state: 'loading' } | { state: 'error'; message: string } | { state: 'ok'; rows: SharedSighting[] } = { state: 'off' };
   const urls = new UrlBag();
   const base = `/plate/${encodeURIComponent(plate)}`;
+  const loadShared = async () => {
+    const h = host();
+    if (!app.settings.sharedHistory || !h?.plateHistory) return;
+    shared = { state: 'loading' };
+    app.update();
+    try {
+      shared = { state: 'ok', rows: (await h.plateHistory(plate)).filter((x) => !x.mine) };
+    } catch (e) {
+      shared = { state: 'error', message: (e as Error).message };
+    }
+    app.update();
+  };
+  const sharedSection = () =>
+    shared.state === 'off'
+      ? nothing
+      : html`<section class="mt-4" data-testid="shared-history">
+          <h2 class="section-title">Other officers</h2>
+          ${shared.state === 'loading'
+            ? html`<p class="text-sm text-neutral-600">Loading…</p>`
+            : shared.state === 'error'
+              ? html`<p class="text-sm text-neutral-600" data-testid="shared-history-error">Not available: ${shared.message}</p>`
+              : shared.rows.length
+                ? html`<ul class="card divide-y divide-neutral-200 py-1">${shared.rows.map((x) => html`<li class="flex flex-wrap items-center gap-2 py-2 text-sm" data-testid="shared-sighting">
+                    <span class="font-plate">${formatDateTime(x.capturedAt)}</span><span class="text-neutral-700">${x.outcome.replace(/_/g, ' ')}</span>${x.officerNumber ? html`<span class="text-neutral-600">Officer <span class="font-plate">${x.officerNumber}</span></span>` : nothing}</li>`)}</ul>`
+                : html`<p class="text-sm text-neutral-600">No sightings by other officers.</p>`}
+        </section>`;
   const didYouMean = () =>
     res?.lookalikes.length
       ? html`<p class="mt-2 text-sm" data-testid="plate-lookalikes">Did you mean ${res.lookalikes.map((x, i) => html`${i ? ', ' : ''}<a class="link font-plate" href="#/plate/${encodeURIComponent(x)}">${x}</a>`)}?</p>`
@@ -255,6 +278,7 @@ export function plateView(p: Record<string, string>, app: App, tab: 'summary' | 
       observations = d.observations;
       res = searchPlate(plate, { ...d, now: Date.now() });
       app.update();
+      if (tab === 'summary') void loadShared();
     },
     unmount: () => urls.revokeAll(),
     render() {
@@ -265,7 +289,7 @@ export function plateView(p: Record<string, string>, app: App, tab: 'summary' | 
           ${!res
             ? nothing
             : tab === 'summary'
-              ? summary(res)
+              ? html`${summary(res)}${sharedSection()}`
               : tab === 'scans'
                 ? res.scans.length
                   ? html`<ul class="mt-1 grid gap-2" data-testid="plate-scans">${res.scans.map((s) => scanRow(s, { lists, observations, urls, withDate: true }))}</ul>`

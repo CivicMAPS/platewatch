@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { approve, checksDisagree, classifySessions, lookupCheck, sessionApplies, timingPaymentAfter, timingPaymentFromScans, withLookup, withManual, type LookupPlace, type PaymentSession } from '../src/lib/paymentLookup';
+import { approve, checksDisagree, classifySessions, lookupCheck, sessionApplies, ticketPhotoRequired, timingPaymentAfter, timingPaymentFromScans, withLookup, withManual, type LookupPlace, type PaymentSession } from '../src/lib/paymentLookup';
 import { offenceFor } from '../src/lib/offence';
 import type { PaymentCheck } from '../src/lib/types';
 
@@ -141,5 +141,15 @@ describe('automatic payment lookup (WF-S30 rev B)', () => {
     const topUp: PaymentCheck = { ...lk.payment!, method: 'manual', paidTo: t(12), history: [{ paidTo: t(11), checkedAt: t(10), checkedBy: '4471' }] };
     const s2 = { id: 's2', meta: { capturedAt: t(10) }, ...lk, payment: topUp, paymentAlt: lk.payment, paymentConflict: false };
     expect(timingPaymentFromScans([s1, s2], 's1')).toEqual({ status: 'paid', paidTo: t(12) });
+  });
+});
+
+describe('OQ30-3 (owner 29/11/2026): expired dashboard ticket needs a photo', () => {
+  it('only a paid ticket past paid to + grace requires the photo', () => {
+    const base = { source: 'ticket' as const, status: 'paid' as const, paidTo: t(10) };
+    expect(ticketPhotoRequired(base, t(10, 6))).toBe(true);
+    expect(ticketPhotoRequired(base, t(10, 4))).toBe(false);
+    expect(ticketPhotoRequired({ ...base, source: 'meter' }, t(11))).toBe(false);
+    expect(ticketPhotoRequired({ ...base, status: 'not_found', paidTo: undefined }, t(11))).toBe(false);
   });
 });

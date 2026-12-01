@@ -4,7 +4,7 @@ import { patrolZones, zoneNames } from '../../lib/listIndex';
 import { formatBays, parseBays } from '../../lib/importer';
 import { isValidPlate, normalisePlate, plateKey } from '../../lib/plate';
 import { paymentConfigurationError, normalisePayment, paidByLabel, prunePaidBy } from '../../lib/payment';
-import { describeRestriction, minutesFromCode, validateRestriction } from '../../lib/restriction';
+import { describeRestriction, minutesFromCode, SPACE_TYPE_LABEL, spaceTypeOf, validateRestriction } from '../../lib/restriction';
 import {
   RISK_LEVEL_LABELS,
   RISK_TAG_LABELS,
@@ -17,6 +17,7 @@ import {
   type PlateList,
   type RiskLevel,
   type RiskTag,
+  type SpaceType,
   type PaidBy,
   type PaymentAreas,
   type StreetSegment,
@@ -25,7 +26,7 @@ import {
   type TimedRestriction,
   type Weekday,
 } from '../../lib/types';
-import { formatIsoDate } from '../../lib/time';
+import { formatIsoDate, localDateString } from '../../lib/time';
 import type { App, View } from '../app';
 import { banner, header, icon, LIST_TYPE_META, page, plateBadge, riskPill, typeChip } from '../components';
 import { allowsPaidParking, creatableListTypes, listPermissions, officerSource, policyContext } from '../../lib/listPolicy';
@@ -33,7 +34,7 @@ import { compactVehicle, describeVehicle, EMPTY_VEHICLE, hasVehicle, vehicleComp
 import { parsePermitNumber } from '../../lib/permit';
 import { vehicleFields } from '../vehicleFields';
 
-const SIDES: { value: StreetSide; label: string }[] = [
+export const SIDES: { value: StreetSide; label: string }[] = [
   { value: 'both', label: 'Both sides' },
   { value: 'north', label: 'North side' },
   { value: 'south', label: 'South side' },
@@ -123,7 +124,11 @@ const emptyHotDraft = (): HotDraft => ({
 export function listFormView(params: Record<string, string>, app: App): View {
   const editingId = params.id ?? null;
   const policy = policyContext();
-  const prefillPlate = new URLSearchParams(location.hash.split('?')[1] ?? '').get('plate') ?? '';
+  const query = new URLSearchParams(location.hash.split('?')[1] ?? '');
+  const prefillPlate = query.get('plate') ?? '';
+  /** WS3 3.2: an officer list for the shift, from a placeholder segment (its segment and reported side). */
+  const fromListId = query.get('from') ?? '';
+  const fromSide = query.get('side') ?? '';
   let list: PlateList | null = null;
   let allowLists: AllowList[] = [];
   /** Patrol zones and RPAs already used, offered as suggestions so the same zone is typed one way. */
@@ -364,6 +369,13 @@ export function listFormView(params: Record<string, string>, app: App): View {
           <label class="field-label" for="grace-${r.id}">Grace (min)</label>
           <input id="grace-${r.id}" class="field" type="number" inputmode="numeric" min="0" max="120" .value=${String(r.graceMinutes)}
             @input=${(e: Event) => update({ graceMinutes: Math.round(Number((e.target as HTMLInputElement).value)) })} />
+        </div>
+        <div>
+          <label class="field-label" for="space-${r.id}">Space type</label>
+          <select id="space-${r.id}" class="field" data-testid="space-type" .value=${spaceTypeOf(r)}
+            @change=${(e: Event) => update({ spaceType: (e.target as HTMLSelectElement).value as SpaceType })}>
+            ${(Object.keys(SPACE_TYPE_LABEL) as SpaceType[]).map((k) => html`<option value=${k} ?selected=${spaceTypeOf(r) === k}>${SPACE_TYPE_LABEL[k]}</option>`)}
+          </select>
         </div>
         <div>
           <label class="field-label" for="desc-${r.id}">Notes</label>
@@ -867,6 +879,15 @@ ${allowsPaidParking(l, policy) ? paymentFields(l) : nothing}
           return;
         }
         list = emptyList(type);
+        const from = fromListId && list.type === 'timed' ? await getList(fromListId) : undefined;
+        if (from?.type === 'timed' && list.type === 'timed') {
+          const side = SIDES.some((x) => x.value === fromSide) ? (fromSide as StreetSide) : from.segment.side;
+          list.segment = { ...structuredClone(from.segment), side };
+          list.name = `${from.segment.street} ${side === 'both' ? '' : `(${side}) `}· shift ${localDateString(Date.now())}`.replace(/\s+/g, ' ');
+          if (from.roadSegmentId) list.roadSegmentId = from.roadSegmentId;
+          if (from.displayId) list.displayId = from.displayId;
+          if (from.patrolZone) list.patrolZone = from.patrolZone;
+        }
       }
       if (prefillPlate) {
         if (list.type === 'allow') allowDraft.plate = normalisePlate(prefillPlate);

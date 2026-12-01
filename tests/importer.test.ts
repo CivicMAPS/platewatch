@@ -135,7 +135,7 @@ describe('timed CSV with civicmaps.parking_dataset columns', () => {
     ].join('\n');
     const [d] = timedDrafts(csv, 'x.csv');
     expect(d!.list).toMatchObject({ externalId: 'copp-coventry-street-from-montague-to-ferrars:north:all', patrolZone: '10', rpa: '7', payment: { payStay: [{ zone: '338851200001' }] } });
-    expect(d!.list.restrictions[0]).toMatchObject({ code: '2P', limitMinutes: 120, graceMinutes: 5, description: 'Ticket · Permit Zone 7 excepted' });
+    expect(d!.list.restrictions[0]).toMatchObject({ code: '2P', limitMinutes: 120, graceMinutes: 5, description: 'Permit Zone 7 excepted', spaceType: 'ticket' });
     expect(d!.list.untimedControls).toEqual([{ control: 'no_stopping', label: 'No stopping', days: [1, 2, 3, 4, 5], allDay: false, startTime: '07:00', endTime: '09:00', description: '' }]);
   });
 

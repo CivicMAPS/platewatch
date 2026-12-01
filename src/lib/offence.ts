@@ -36,9 +36,21 @@ export const OFFENCE_LABEL: Record<OffenceCode, string> = {
   '702': 'Failed to pay / obey payment instructions',
 };
 
+/**
+ * OQ30-8 (owner 29/11/2026): offence labels come from the council's offence table in EnforcementMAPS
+ * (or the field-test backend); the built-in labels above are the fallback. No dollar figure is shown.
+ */
+let councilLabels: Partial<Record<OffenceCode, string>> = {};
+export function setCouncilOffenceLabels(rows: readonly { code: string; label: string }[]): void {
+  const next: Partial<Record<OffenceCode, string>> = {};
+  for (const r of rows) if ((r.code === '701' || r.code === '702') && typeof r.label === 'string' && r.label.trim()) next[r.code] = r.label.trim().slice(0, 120);
+  councilLabels = next;
+}
+export const offenceLabel = (code: OffenceCode): string => councilLabels[code] ?? OFFENCE_LABEL[code];
+
 /** What the officer sees on the offence chip: the code and a plain description, never "702e". */
 export function offenceChipText(o: Pick<OffenceOffer, 'code' | 'internalVariant'>): string {
-  if (o.code === '701') return `701 · ${OFFENCE_LABEL['701']}`;
+  if (o.code === '701') return `701 · ${offenceLabel('701')}`;
   return o.internalVariant === 'expired_session' ? '702 · Paid session expired' : '702 · No valid payment';
 }
 
@@ -60,6 +72,17 @@ type Timing = Pick<Observation, 'startedAt' | 'limitMinutes' | 'graceMinutes' | 
 export function deriveInternalVariant(payment: Pick<NonNullable<Observation['payment']>, 'paidTo'> | undefined): Exclude<InternalVariant, 'unknown'> {
   return payment?.paidTo !== undefined ? 'expired_session' : 'no_payment';
 }
+
+/** When the signed time allowance (+ grace) runs out for a timing. */
+export const allowanceEnd = (o: Pick<Observation, 'startedAt' | 'limitMinutes' | 'graceMinutes'>): number => o.startedAt + (o.limitMinutes + o.graceMinutes) * 60_000;
+
+/**
+ * Owner rule OQ30-1 (29/11/2026): a newer paid to only counts within the time allowance. Paying (or
+ * feeding the meter) past it does not extend the time: once the allowance is exceeded it is 701.
+ * True when a paid to runs past the allowance end, so screens can say the time limit still applies.
+ */
+export const paidBeyondAllowance = (o: Pick<Observation, 'startedAt' | 'limitMinutes' | 'graceMinutes'>, paidTo: number | undefined): boolean =>
+  paidTo !== undefined && paidTo > allowanceEnd(o);
 
 /** The offence the scan at `at` supports for a timing, or null. Time first, then payment. */
 export function offenceFor(o: Timing, at: number): OffenceOffer | null {

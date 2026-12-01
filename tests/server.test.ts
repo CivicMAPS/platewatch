@@ -12,7 +12,7 @@ import { localPhotos } from '../server/photoStorage';
 import { testPaymentProvider } from '../server/paymentProvider';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../server/app';
 import { raiseOverdueSoftCode1, runWatchdog, type SafetyConfig } from '../server/safety';
 import { createPool, migrate, txChanges, type Db } from '../server/db';
@@ -105,7 +105,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await db.query('drop schema public cascade; create schema public;');
     await migrate(db);
     photoDirectory = await mkdtemp(join(tmpdir(), 'platewatch-photos-test-'));
-    const handler = createApp(db, { photos: localPhotos(photoDirectory), payments: testPaymentProvider(db), council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', now: () => t(9), safety: SAFETY });
+    const handler = createApp(db, { photos: localPhotos(photoDirectory), payments: testPaymentProvider(db), council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', now: () => t(9), safety: SAFETY, offences: [{ code: '701', label: 'Overstay time limit' }], sharedHistory: true });
     server = createServer((req, res) => void handler(req, res));
     await new Promise<void>((r) => server.listen(0, r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -141,6 +141,9 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(dir.json).toMatchObject({ bootstrap: false });
     expect(dir.json.staff.map((x: { id: string }) => x.id).sort()).toEqual(['CL1', 'D1', 'S1', 'S2']);
     expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com' });
+    // OQ30-8: the council's offence labels, for devices only.
+    expect((await call('GET', '/api/offences', { token: 'wrong', device: false })).status).toBe(401);
+    expect((await call('GET', '/api/offences')).json).toEqual({ offences: [{ code: '701', label: 'Overstay time limit' }] });
   });
 
   it('a device key is pending until a supervisor approves it; numbers are refused meanwhile', async () => {
@@ -165,6 +168,89 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(roster.json.staff).toContainEqual(expect.objectContaining({ id: 'O4471', patrolArea }));
     expect((await call('POST', path, { staff: sup, body: { patrolArea: null } })).json).toEqual({ patrolArea: null });
     expect((await call('GET', '/api/devices/me')).json).toMatchObject({ patrolArea: null });
+  });
+
+  it('accepts a missing-restrictions report with its sign photo, once; staff see it and the photo (WS3 3.2)', async () => {
+    const jpeg = Buffer.from('fake-jpeg-bytes');
+    const sha = createHash('sha256').update(jpeg).digest('hex');
+    const report = { listId: 'com-20055-s', displayId: 'com-20055', street: 'Little Bourke Street', fromStreet: 'Swanston St', toStreet: 'Elizabeth St', suburb: 'Melbourne', listedSide: 'south', side: 'north', note: '2P sign', officerNumber: '4471', reportedAt: t(9), location: { lat: -37.81, lng: 144.96, accuracyM: 5 }, photo: { sha256: sha, jpegBase64: jpeg.toString('base64') } };
+    expect((await call('PUT', '/api/restriction-reports/rr1', { body: { ...report, photo: { sha256: '0'.repeat(64), jpegBase64: report.photo.jpegBase64 } } })).status).toBe(422);
+    expect((await call('PUT', '/api/restriction-reports/rr1', { body: { ...report, photo: undefined } })).status).toBe(400);
+    expect((await call('PUT', '/api/restriction-reports/rr1', { body: report })).json).toEqual({ id: 'rr1', received: true });
+    expect((await call('PUT', '/api/restriction-reports/rr1', { body: report })).json).toEqual({ id: 'rr1', received: true });
+    const list = await call('GET', '/api/console/restriction-reports', { staff: sup });
+    expect(list.json.reports).toHaveLength(1);
+    expect(list.json.reports[0]).toMatchObject({ id: 'rr1', displayId: 'com-20055', side: 'north', sideCorrected: true, note: '2P sign', photoSha256: sha, officerNumber: '4471' });
+    const photo = await fetch(`${base}/api/console/restriction-reports/rr1/photo`, { headers: { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': sup } });
+    expect(Buffer.from(await photo.arrayBuffer()).equals(jpeg)).toBe(true);
+  });
+
+  it('known-vehicle tags sync; a supervisor removes one with a reason; handsets pull the removal (WS3 4.3)', async () => {
+    const tag = { plate: 'TAG001', kind: 'disability', createdAt: t(8), sourceScanId: 'st1', confirmedDay: '2026-11-21' };
+    expect((await call('PUT', '/api/tags/TAG001', { body: tag })).json).toEqual({ key: 'TAG001', removed: false });
+    const listed = await call('GET', '/api/console/tags', { staff: sup });
+    expect(listed.json.tags).toContainEqual(expect.objectContaining({ key: 'TAG001', kind: 'disability', removedAt: null }));
+    expect(listed.json.reasons).toMatchObject({ permit_invalid: 'Permit no longer valid', vehicle_sold: 'Vehicle sold / plate transferred', tagged_in_error: 'Tagged in error', other: 'Other' });
+    expect((await call('POST', '/api/console/tags/TAG001/remove', { staff: 'D1', body: { reason: 'permit_invalid' } })).status).toBe(403);
+    expect((await call('POST', '/api/console/tags/TAG001/remove', { staff: sup, body: { reason: 'other' } })).status).toBe(400);
+    expect((await call('POST', '/api/console/tags/TAG001/remove', { staff: sup, body: { reason: 'vehicle_sold' } })).json).toEqual({ key: 'TAG001', removed: true });
+    const audit = await call('GET', '/api/console/audit', { staff: sup });
+    expect(audit.json.audit[0]).toMatchObject({ action: 'tag_removed', entity_id: 'TAG001' });
+    const pulled = await call('GET', '/api/tags/removals?since=0');
+    expect(pulled.json.removals.map((x: { key: string }) => x.key)).toContain('TAG001');
+    expect((await call('GET', `/api/tags/removals?since=${pulled.json.cursor}`)).json.removals).toEqual([]);
+    // An older copy of the tag from another handset stays removed; a new tag made later brings it back.
+    expect((await call('PUT', '/api/tags/TAG001', { body: tag })).json).toEqual({ key: 'TAG001', removed: true });
+    expect((await call('PUT', '/api/tags/TAG001', { body: { ...tag, createdAt: Date.now() + 60_000 } })).json).toEqual({ key: 'TAG001', removed: false });
+    // Not confirmed at a vehicle check on a handset.
+    expect((await call('POST', '/api/tags/TAG001/remove', { body: { reason: 'bogus' } })).status).toBe(400);
+    expect((await call('POST', '/api/tags/TAG001/remove', { body: { reason: 'not_confirmed', at: Date.now() + 120_000 } })).json).toEqual({ key: 'TAG001', removed: true });
+    expect((await call('GET', '/api/console/tags', { staff: sup })).json.tags.find((x: { key: string }) => x.key === 'TAG001')).toMatchObject({ removalReason: 'not_confirmed' });
+  });
+
+  it('delivers an offline tag removal even when its device time predates the previous cursor', async () => {
+    const newer = { plate: 'LATE01', kind: 'disability', createdAt: t(8) };
+    const offline = { ...newer, plate: 'LATE02' };
+    await call('PUT', '/api/tags/LATE01', { body: newer });
+    await call('PUT', '/api/tags/LATE02', { body: offline });
+    await call('POST', '/api/tags/LATE01/remove', { body: { reason: 'not_confirmed', at: t(10) } });
+    const first = await call('GET', '/api/tags/removals?after=0');
+    expect(first.json.removals).toContainEqual({ key: 'LATE01', removedAt: t(10) });
+    await call('POST', '/api/tags/LATE02/remove', { body: { reason: 'not_confirmed', at: t(9) } });
+    const second = await call('GET', `/api/tags/removals?after=${first.json.receiptCursor}`);
+    expect(second.json.removals).toEqual([{ key: 'LATE02', removedAt: t(9) }]);
+    expect(second.json.receiptCursor).toBeGreaterThan(first.json.receiptCursor);
+  });
+
+  it('keeps the newest active tag and its provenance when an older offline removal arrives', async () => {
+    const path = '/api/tags/FRESH01';
+    await call('PUT', path, { body: { kind: 'disability', createdAt: t(8), sourceScanId: 'old' } });
+    await call('PUT', path, { body: { kind: 'emergency', createdAt: t(10), sourceScanId: 'new' } });
+    await call('PUT', path, { body: { kind: 'disability', createdAt: t(8), sourceScanId: 'old' } });
+    await call('POST', path + '/remove', { body: { reason: 'not_confirmed', at: t(9) } });
+    const list = await call('GET', '/api/console/tags', { staff: sup });
+    expect(list.json.tags.find((row: { key: string }) => row.key === 'FRESH01')).toMatchObject({
+      kind: 'emergency', createdAt: t(10), sourceScanId: 'new', removedAt: null,
+    });
+  });
+
+  it('retains a removal received before the tag and rejects older uploads', async () => {
+    const path = '/api/tags/OFFTAG';
+    const before = await call('GET', '/api/tags/removals?after=0');
+    const removal = { reason: 'not_confirmed', at: t(9) };
+    expect((await call('POST', path + '/remove', { body: removal })).json).toEqual({ key: 'OFFTAG', removed: true });
+    await call('POST', path + '/remove', { body: removal });
+    const after = await call('GET', `/api/tags/removals?after=${before.json.receiptCursor}`);
+    expect(after.json.removals).toEqual([{ key: 'OFFTAG', removedAt: t(9) }]);
+    const tag = { kind: 'disability', createdAt: t(8), sourceScanId: 'offline-old' };
+    expect((await call('PUT', path, { body: tag })).json).toEqual({ key: 'OFFTAG', removed: true });
+    expect((await call('PUT', path, { body: { ...tag, createdAt: t(10), sourceScanId: 'on-site-new' } })).json)
+      .toEqual({ key: 'OFFTAG', removed: false });
+    expect((await call('PUT', path, { body: tag })).json).toEqual({ key: 'OFFTAG', removed: true });
+    const consoleTags = await call('GET', '/api/console/tags', { staff: sup });
+    expect(consoleTags.json.tags.find((row: { key: string }) => row.key === 'OFFTAG')).toMatchObject({
+      sourceScanId: 'on-site-new', removedAt: null,
+    });
   });
 
   it('rejects OIDC officer mismatches before writing to the signing chain', async () => {
@@ -549,6 +635,16 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(codes.every((x) => x.offence_code === '701' || x.offence_code === '702')).toBe(true);
     expect(codes.find((x) => x.offence_code === '702' && x.variant === 'no_payment')?.n).toBeGreaterThan(0);
   });
+
+  it('council plate history: every officer\'s sightings of a plate, newest first, no images (WS3 4.2)', async () => {
+    expect((await call('GET', '/api/plate-history?plate=')).status).toBe(400);
+    const h = await call('GET', '/api/plate-history?plate=zqf-907');
+    expect(h.json.sightings.length).toBeGreaterThan(0);
+    expect(h.json.sightings[0]).toMatchObject({ plate: 'ZQF907', mine: true });
+    expect(Object.keys(h.json.sightings[0]).sort()).toEqual(['capturedAt', 'id', 'listId', 'location', 'mine', 'officerNumber', 'outcome', 'plate']);
+    const at = h.json.sightings.map((x: { capturedAt: number }) => x.capturedAt);
+    expect([...at].sort((a, b) => b - a)).toEqual(at);
+  });
 });
 
 /**
@@ -571,6 +667,35 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
   afterAll(async () => {
     await new Promise((r) => server?.close(r));
     await db?.end();
+  });
+
+  it('sends an offline removal before its replacement tag and keeps the new tag after pulling the receipt', async () => {
+    const { closeDb, deleteFlag, getFlag, getFlagRemoval, getOutbox, putFlag } = await import('../src/lib/db');
+    await closeDb();
+    await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
+    const backend = await import('../src/lib/backend');
+    backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '5123' }) as never);
+    const dev = await backend.registerDevice();
+    const staff = { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1', 'Content-Type': 'application/json' };
+    await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
+
+    const tag = { key: 'RETAG1', plate: 'RETAG1', kind: 'emergency' as const, createdAt: Date.now() - 60_000, sourceScanId: 'old-scan', confirmedDay: '2026-11-21' };
+    await putFlag(tag);
+    await backend.syncNow();
+    expect(await getOutbox()).toEqual([]);
+
+    await deleteFlag(tag.key, 'not_confirmed');
+    const removal = (await getFlagRemoval(tag.key))!;
+    await putFlag({ ...tag, kind: 'disability', createdAt: removal.at, sourceScanId: 'new-scan' });
+    await backend.syncNow();
+
+    const row = (await db.query('select kind, source_scan_id, removed_at from plate_tags where key = $1', [tag.key])).rows[0];
+    expect(row).toEqual({ kind: 'disability', source_scan_id: 'new-scan', removed_at: null });
+    const receipts = (await db.query('select removed_at from plate_tag_removal_receipts where key = $1', [tag.key])).rows;
+    expect(receipts).toEqual([{ removed_at: new Date(removal.at) }]);
+    expect(await getFlag(tag.key)).toMatchObject({ kind: 'disability', createdAt: removal.at + 1 });
+    expect(await getFlagRemoval(tag.key)).toBeUndefined();
+    expect(await getOutbox()).toEqual([]);
   });
 
   it('an allocation left open is sent first, then cancelled in chain order after later numbers', async () => {
@@ -842,6 +967,53 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     expect((await signer.deviceKey()).keyId).toBe(keyA);
     expect(await getKv<number>(`backendCursor:${base}`)).toBeGreaterThan(0);
     await expect(signer.closeNumber(n.number, null)).rejects.toThrow(/another backend/);
+  });
+
+  it('cancels an open 702 wizard if a late lookup finds valid payment before signing', async () => {
+    const { getScan, saveScan } = await import('../src/lib/db');
+    const backend = await import('../src/lib/backend');
+    const { host } = await import('../src/lib/host');
+    const { getBundle } = await import('../src/lib/signer');
+    const { retryUncheckedLookups } = await import('../src/lib/paymentRetry');
+    const capturedAt = Date.now() - 60_000;
+    const saveManualCheck = async (id: string) => {
+      const timing = { ...newObservation({ id: `timing-${id}`, list, plate: 'QXS987', scanId: id, at: capturedAt,
+        instance: { restriction: list.restrictions[0]!, start: capturedAt - 60_000, end: capturedAt + 24 * 3600_000 } }),
+      payment: { status: 'not_found' as const } };
+      const sighting = scan(id, capturedAt, { observationId: timing.id,
+        payment: { status: 'not_found', source: 'easypark', sourceRef: '7514', method: 'manual', checkedAt: capturedAt, checkedBy: '5123' },
+        paymentLookup: { state: 'unchecked', reason: 'offline', at: capturedAt } });
+      await saveScan(sighting, timing);
+      return buildHandoff({ handoffId: crypto.randomUUID(), list, observation: timing, scan: sighting, offer: offenceFor(timing, capturedAt)!, officerNumber: '5123', device: 'test', vehicle: VEH, plateSecondEntry: { plate: sighting.plate, at: capturedAt } });
+    };
+    const retry = () => retryUncheckedLookups({ officer: () => '5123', online: () => true, sessions: async () => [
+      { source: 'easypark', sourceRef: '7514', paidFrom: capturedAt - 60_000, paidTo: capturedAt + 60_000 },
+    ] });
+    const outcome = { action: 'issue' as const, values: { offenceCode: '702' as const, timeTo: capturedAt, notes: 'Test', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'test' } };
+    vi.stubGlobal('window', {});
+    try {
+      backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '5123' }) as never);
+      const start = host()!.startInfringement!;
+      let allocated = '';
+      backend.setInfringementWizard(async ({ number }) => {
+        allocated = number;
+        expect(await retry()).toBe(1);
+        return outcome;
+      });
+      await expect(start(await saveManualCheck('conflicted-wizard'))).rejects.toThrow('Payment changed while the wizard was open');
+      expect((await getBundle(allocated))?.closing?.statement).toMatchObject({ type: 'cancel' });
+      expect(await getScan('conflicted-wizard')).toMatchObject({ paymentConflict: true });
+      expect((await getScan('conflicted-wizard'))?.infringement).toBeUndefined();
+
+      backend.setInfringementWizard(async () => outcome);
+      const issued = await start(await saveManualCheck('unchanged-wizard'));
+      expect(issued.status).toBe('issued');
+      expect((await getBundle(issued.number!))?.closing?.statement).toMatchObject({ type: 'issue' });
+      expect(await retry()).toBe(0);
+      expect(await getScan('unchanged-wizard')).toMatchObject({ infringement: { status: 'issued' }, paymentLookup: { state: 'unchecked' } });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

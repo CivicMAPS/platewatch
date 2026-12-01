@@ -140,6 +140,20 @@ PLATEWATCH_TEST_DATABASE_URL=postgres://… npm run test:server    # API tests a
 PLATEWATCH_TEST_DATABASE_URL=postgres://… npm run smoke:backend  # browser E2E: handset + console
 ```
 
+### Scan maps
+
+Set `VITE_GOOGLE_MAPS_API_KEY` in the ignored `.env.local` for web and local Android builds,
+or set the repository's `GOOGLE_MAPS_API_KEY` Actions secret for hosted APK builds.
+Enable Maps JavaScript API and allow the web app origin or the Android WebView origin
+(`https://localhost`) as appropriate for that build. The browser key is included in the
+client bundle. Set `VITE_GOOGLE_MAPS_MAP_ID` (Actions variable `GOOGLE_MAPS_MAP_ID`) to use
+your own Google map ID. Docker builds take both Vite settings as build arguments.
+
+Scan history maps cover the retained scans on the handset, or the selected day. The scan
+record map shows the GPS fix for that sighting. Each map opens in a larger in-app view.
+If Google Maps is unavailable, the app shows GPS pins using the street map and any
+downloaded tiles. Council tile hosts used for offline packs need to serve zooms 0–18.
+
 Scan records and daily history load OpenStreetMap street tiles for the visible area. The tile host receives tile indices and the app origin. The request includes no plate, photo, or scan ID. If tiles are unavailable, saved GPS pins remain visible. Set `VITE_PLATEWATCH_MAP_TILE_ORIGIN` before building to use a council-hosted HTTPS OpenStreetMap raster XYZ service. For use of the public tile service, see the [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/).
 
 ### Android APK

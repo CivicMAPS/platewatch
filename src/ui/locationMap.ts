@@ -1,11 +1,10 @@
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { ref } from 'lit-html/directives/ref.js';
 import { repeat } from 'lit-html/directives/repeat.js';
-import { cachedTile } from '../lib/tilePack';
+import { cachedTile, MAX_STREET_MAP_ZOOM } from '../lib/tilePack';
 import type { GeoFix } from '../lib/types';
 
 const TILE_SIZE = 256;
-const MAX_ZOOM = 18;
 const PIN_MARGIN = 24;
 const TILE_ORIGIN = import.meta.env.VITE_PLATEWATCH_MAP_TILE_ORIGIN;
 
@@ -45,7 +44,7 @@ function mapLayout(pins: readonly LocationPin[], width: number, height: number) 
     south = Math.max(south, point.y);
   }
   const fit = Math.min(Math.max(1, width - 2 * PIN_MARGIN) / (east - west), Math.max(1, height - 2 * PIN_MARGIN) / (south - north));
-  const zoom = Math.max(0, Math.min(MAX_ZOOM, Math.floor(Math.log2(fit / TILE_SIZE))));
+  const zoom = Math.max(0, Math.min(MAX_STREET_MAP_ZOOM, Math.floor(Math.log2(fit / TILE_SIZE))));
   const worldTiles = 2 ** zoom;
   const worldSize = Math.min(fit, TILE_SIZE * worldTiles);
   const tileSize = worldSize / worldTiles;

@@ -13,14 +13,15 @@ import { zoneKey } from './listIndex';
 import type { ScanRecord, TimedList } from './types';
 
 export const TILE_CACHE = 'platewatch-tiles';
-export const PACK_ZOOMS = [14, 15, 16, 17, 18] as const;
+export const MAX_STREET_MAP_ZOOM = 18;
+export const PACK_ZOOMS = Array.from({ length: MAX_STREET_MAP_ZOOM + 1 }, (_, zoom) => zoom);
 /** Upper bound for one zone, so a mistaken zone never pulls a whole city. */
 export const MAX_PACK_TILES = 4000;
 const PAD_DEG = 0.0015;
 
 export interface Bounds { west: number; south: number; east: number; north: number }
 export interface Tile { z: number; x: number; y: number }
-export interface PackInfo { zone: string; tiles: number; at: number; origin: string }
+export interface PackInfo { zone: string; tiles: number; at: number; origin: string; minZoom?: number }
 
 const PACKS_KEY = 'platewatch-tile-packs';
 
@@ -117,7 +118,7 @@ export async function downloadPack(args: { zone: string; bounds: Bounds; origin:
   const problem = results.find((result) => result.status === 'rejected');
   if (problem) throw problem.reason;
   if (args.signal?.aborted) throw new Error('Download stopped.');
-  const info: PackInfo = { zone: args.zone, tiles: tiles.length, at: Date.now(), origin: args.origin };
+  const info: PackInfo = { zone: args.zone, tiles: tiles.length, at: Date.now(), origin: args.origin, minZoom: 0 };
   savePacks([...packs().filter((p) => p.zone !== args.zone), info]);
   return info;
 }

@@ -18,14 +18,23 @@ describe('offline tile packs', () => {
     expect(zoneBounds([timed({ id: 'c', patrolZone: '12' })], [scan], '12')).not.toBeNull();
   });
 
-  it("tiles cover the bounds at zooms 14–18 and stay within one pack's limit for a few streets", () => {
+  it("tiles cover every rendered zoom and stay within one pack's limit for a few streets", () => {
     const tiles = tilesFor(zoneBounds([a], [], '10')!);
-    expect(new Set(tiles.map((t) => t.z))).toEqual(new Set([14, 15, 16, 17, 18]));
+    expect(new Set(tiles.map((t) => t.z))).toEqual(new Set(Array.from({ length: 19 }, (_, zoom) => zoom)));
     expect(tiles.length).toBeLessThan(MAX_PACK_TILES);
     // Melbourne CBD at z18: x ≈ 236,477, y ≈ 160,960.
     const z18 = tiles.filter((t) => t.z === 18);
     expect(Math.min(...z18.map((t) => t.x))).toBeGreaterThan(236_000);
     expect(tileUrl('https://tiles.example.org', z18[0]!)).toMatch(/^https:\/\/tiles\.example\.org\/18\/\d+\/\d+\.png$/);
+  });
+
+  it('includes zoom 13 for sightings about 3.5 km apart in a patrol zone', () => {
+    const wider = { ...a, bayPoints: [{ bay: 1, lat: -37.81, lng: 144.90 }, { bay: 2, lat: -37.81, lng: 144.94 }] };
+    const bounds = zoneBounds([wider], [], '10')!;
+    const pack = tilesFor(bounds);
+    expect(pack.filter((tile) => tile.z === 13)).toEqual(tilesFor(bounds, [13]));
+    expect(pack.some((tile) => tile.z === 13)).toBe(true);
+    expect(pack.length).toBeLessThan(MAX_PACK_TILES);
   });
 
   it("never bulk-downloads from OpenStreetMap's public servers", () => {
@@ -40,7 +49,7 @@ describe('offline tile packs', () => {
     let failing = true;
     vi.stubGlobal('localStorage', { getItem: (k: string) => storage.get(k), setItem: (k: string, v: string) => storage.set(k, v) });
     vi.stubGlobal('caches', { open: async () => ({ match: (url: string) => tiles.get(url), put: (url: string, response: Response) => tiles.set(url, response) }) });
-    const fetchTile = vi.fn(async (url: string) => new Response(null, { status: failing && url.includes('/14/') ? 429 : 200 }));
+    const fetchTile = vi.fn(async (url: string) => new Response(null, { status: failing && url.endsWith('/0/0/0.png') ? 429 : 200 }));
     vi.stubGlobal('fetch', fetchTile);
     try {
       const point = { west: 144.96, east: 144.96, north: -37.81, south: -37.81 };

@@ -63,7 +63,7 @@ export function offlineMaps(app: App) {
             ? html`<p class="text-sm text-neutral-600">No patrol zones on this device.</p>`
             : html`<ul class="divide-y divide-neutral-200" data-testid="offline-zones">${rows.map((r) => html`<li class="flex flex-wrap items-center gap-2 py-2" data-testid="offline-zone">
                 <div class="min-w-0 flex-1"><p class="font-semibold">${r.label}</p>
-                  <p class="text-xs text-neutral-600">${r.pack ? `${r.pack.tiles} tiles · saved ${formatStamp(r.pack.at)}` : r.bounds ? `${r.tiles} tiles` : 'No positions yet: import bay positions or scan here with GPS.'}</p>
+                  <p class="text-xs text-neutral-600">${r.pack ? `${r.pack.tiles} tiles · saved ${formatStamp(r.pack.at)}${r.pack.minZoom !== 0 ? ' · update for overview maps' : ''}` : r.bounds ? `${r.tiles} tiles` : 'No positions yet: import bay positions or scan here with GPS.'}</p>
                   ${progress?.zone === r.zone ? html`<progress class="mt-1 w-full" max=${progress.total} .value=${progress.done}></progress>` : nothing}</div>
                 ${r.pack ? html`<button type="button" class="btn-ghost" data-testid="offline-remove" ?disabled=${!!progress} @click=${() => void remove(r)}>${icon('trash')} Remove</button>` : nothing}
                 <button type="button" class="btn-secondary" data-testid="offline-download" ?disabled=${!r.bounds || !!progress || r.tiles > MAX_PACK_TILES} @click=${() => void download(r)}>${icon('upload')} ${r.pack ? 'Update' : 'Download'}</button>

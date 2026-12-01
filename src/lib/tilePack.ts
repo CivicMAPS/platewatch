@@ -41,18 +41,37 @@ export function zoneBounds(lists: readonly TimedList[], scans: readonly ScanReco
   };
 }
 
-const tileX = (lng: number, z: number) => Math.floor(((lng + 180) / 360) * 2 ** z);
+const tileIndex = (fraction: number, z: number) => Math.max(0, Math.min(2 ** z - 1, Math.floor(fraction * 2 ** z)));
+const tileX = (lng: number, z: number) => tileIndex((lng + 180) / 360, z);
 const tileY = (lat: number, z: number) => {
   const r = (Math.max(-85.05112878, Math.min(85.05112878, lat)) * Math.PI) / 180;
-  return Math.floor(((1 - Math.asinh(Math.tan(r)) / Math.PI) / 2) * 2 ** z);
+  return tileIndex((1 - Math.asinh(Math.tan(r)) / Math.PI) / 2, z);
 };
 
-/** Every tile covering the bounds at the pack's zoom levels (slippy-map numbering, as the map uses). */
+const tileRanges = (b: Bounds, zooms: readonly number[]) => zooms.map((z) => ({
+  z, minX: tileX(b.west, z), maxX: tileX(b.east, z), minY: tileY(b.north, z), maxY: tileY(b.south, z),
+}));
+type TileRange = ReturnType<typeof tileRanges>[number];
+
+function countTiles(ranges: readonly TileRange[]): number {
+  return ranges.reduce((total, { minX, maxX, minY, maxY }) => total
+    + Math.max(0, maxX - minX + 1) * Math.max(0, maxY - minY + 1), 0);
+}
+
+/** Count tiles without enumerating them, including a zone too large to download. */
+export function packTileCount(bounds: Bounds): number {
+  return countTiles(tileRanges(bounds, PACK_ZOOMS));
+}
+
+/** Cover the bounds at the pack's zoom levels, up to the download limit. */
 export function tilesFor(b: Bounds, zooms: readonly number[] = PACK_ZOOMS): Tile[] {
+  const ranges = tileRanges(b, zooms);
+  const count = countTiles(ranges);
+  if (count > MAX_PACK_TILES) throw new Error(`Zone too large for one pack (${count} tiles).`);
   const out: Tile[] = [];
-  for (const z of zooms) {
-    for (let x = tileX(b.west, z); x <= tileX(b.east, z); x++) {
-      for (let y = tileY(b.north, z); y <= tileY(b.south, z); y++) out.push({ z, x, y });
+  for (const { z, minX, maxX, minY, maxY } of ranges) {
+    for (let x = minX; x <= maxX; x++) {
+      for (let y = minY; y <= maxY; y++) out.push({ z, x, y });
     }
   }
   return out;
@@ -89,7 +108,6 @@ function savePacks(p: PackInfo[]): void {
 /** Download a zone's tiles into the cache, a few at a time. Returns how many are now held. */
 export async function downloadPack(args: { zone: string; bounds: Bounds; origin: string; onProgress?: (done: number, total: number) => void; signal?: AbortSignal }): Promise<PackInfo> {
   const tiles = tilesFor(args.bounds);
-  if (tiles.length > MAX_PACK_TILES) throw new Error(`Zone too large for one pack (${tiles.length} tiles).`);
   const cache = await caches.open(TILE_CACHE);
   let done = 0;
   let failed = false;
@@ -128,7 +146,18 @@ export async function removePack(zone: string, bounds: Bounds | null): Promise<v
   const info = packs().find((p) => p.zone === zone);
   if (info && bounds) {
     const cache = await caches.open(TILE_CACHE);
-    await Promise.all(tilesFor(bounds).map((t) => cache.delete(tileUrl(info.origin, t))));
+    // The zone may now be larger than it was when the pack was saved. Visit only cached tiles.
+    const ranges = tileRanges(bounds, PACK_ZOOMS);
+    const prefix = `${info.origin}/`;
+    for (const request of await cache.keys()) {
+      if (!request.url.startsWith(prefix)) continue;
+      const match = /^(\d+)\/(-?\d+)\/(-?\d+)\.png$/.exec(request.url.slice(prefix.length));
+      if (!match) continue;
+      const range = ranges[Number(match[1])];
+      const x = Number(match[2]);
+      const y = Number(match[3]);
+      if (range && x >= range.minX && x <= range.maxX && y >= range.minY && y <= range.maxY) await cache.delete(request);
+    }
   }
   savePacks(packs().filter((p) => p.zone !== zone));
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { downloadPack, packAllowed, packs, tilesFor, tileUrl, zoneBounds, MAX_PACK_TILES } from '../src/lib/tilePack';
+import { downloadPack, packAllowed, packs, packTileCount, removePack, tilesFor, tileUrl, zoneBounds, MAX_PACK_TILES } from '../src/lib/tilePack';
 import { timed } from './fixtures';
 
 // WS3 5.1 (OQ26-11 / OQ34-1): offline street tiles per patrol zone.
@@ -35,6 +35,31 @@ describe('offline tile packs', () => {
     expect(pack.filter((tile) => tile.z === 13)).toEqual(tilesFor(bounds, [13]));
     expect(pack.some((tile) => tile.z === 13)).toBe(true);
     expect(pack.length).toBeLessThan(MAX_PACK_TILES);
+    expect(packTileCount(bounds)).toBe(pack.length);
+  });
+
+  it('rejects a distant location before opening the cache and can still remove the original tiles', async () => {
+    const bounds = { west: 144.96, east: 151.21, north: -33.86, south: -37.81 };
+    const count = packTileCount(bounds);
+    expect(count).toBeGreaterThan(1_000_000);
+    const origin = 'https://tiles.example.org';
+    const included = new Request(`${origin}/0/0/0.png`);
+    const outside = new Request(`${origin}/18/0/0.png`);
+    const otherOrigin = new Request('https://other.example.org/0/0/0.png');
+    const remove = vi.fn();
+    const open = vi.fn(async () => ({ keys: async () => [included, outside, otherOrigin], delete: remove }));
+    const setItem = vi.fn();
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify([{ zone: '10', tiles: 19, at: 0, origin }]), setItem });
+    vi.stubGlobal('caches', { open });
+    try {
+      await expect(downloadPack({ zone: '10', bounds, origin })).rejects.toThrow(`Zone too large for one pack (${count} tiles).`);
+      expect(open).not.toHaveBeenCalled();
+      await removePack('10', bounds);
+      expect(remove.mock.calls).toEqual([[included]]);
+      expect(setItem).toHaveBeenCalledWith('platewatch-tile-packs', '[]');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("never bulk-downloads from OpenStreetMap's public servers", () => {

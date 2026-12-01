@@ -5,7 +5,7 @@
 import { html, nothing } from 'lit-html';
 import { getAllScans, getTimedLists } from '../lib/db';
 import { patrolZones, zoneLabel, zoneNames } from '../lib/listIndex';
-import { downloadPack, MAX_PACK_TILES, packAllowed, packs, removePack, tilesFor, zoneBounds, type Bounds, type PackInfo } from '../lib/tilePack';
+import { downloadPack, MAX_PACK_TILES, packAllowed, packs, packTileCount, removePack, zoneBounds, type Bounds, type PackInfo } from '../lib/tilePack';
 import { formatStamp } from '../lib/time';
 import type { App } from './app';
 import { banner, icon } from './components';
@@ -21,12 +21,13 @@ export function offlineMaps(app: App) {
   const allowed = packAllowed(ORIGIN);
 
   const load = async () => {
+    if (!allowed) return;
     const [lists, scans] = await Promise.all([getTimedLists(), getAllScans()]);
     const names = zoneNames(lists);
     const held = packs();
     rows = patrolZones(lists).map((zone) => {
       const bounds = zoneBounds(lists, scans, zone);
-      return { zone, label: zoneLabel(zone, names.get(zone)), bounds, tiles: bounds ? tilesFor(bounds).length : 0, pack: held.find((p) => p.zone === zone) };
+      return { zone, label: zoneLabel(zone, names.get(zone)), bounds, tiles: bounds ? packTileCount(bounds) : 0, pack: held.find((p) => p.zone === zone) };
     });
     app.update();
   };

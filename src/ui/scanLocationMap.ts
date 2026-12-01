@@ -1,7 +1,7 @@
 import { html, nothing } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { googleMapsConfigured, historyMapId, loadGoogleMaps, onMapsAuthFailure } from '../lib/googleMaps';
-import { onSafetyChange, ringingBranchCode1, safetyState } from '../lib/safety';
+import { onSafetyChange, safetyInterruptsModal } from '../lib/safety';
 import { formatClock, formatDateTime } from '../lib/time';
 import type { GeoFix, ScanRecord } from '../lib/types';
 import { icon } from './components';
@@ -16,7 +16,6 @@ interface HistoryPin {
 
 const dotClass = (alert: boolean) =>
   `block h-4 w-4 rounded-full border-2 border-white shadow ${alert ? 'bg-alert' : 'bg-pending'}`;
-const safetyInterrupt = () => safetyState().pending || safetyState().code1 || ringingBranchCode1();
 
 /** Move the same map canvas into the expanded view so its viewport is preserved. */
 export function scanLocationMap(update: () => void, options: { testId: string; pinTestId: string; withDate?: boolean; single?: boolean; select?: (id: string) => void }) {
@@ -62,13 +61,13 @@ export function scanLocationMap(update: () => void, options: { testId: string; p
   }
 
   function openExpanded() {
-    if (safetyInterrupt() || dialog.value?.open) return;
+    if (safetyInterruptsModal() || dialog.value?.open) return;
     dialog.value?.showModal();
     if (!dialog.value?.open) return;
     expanded = true;
     placeCanvas();
     update();
-    unsubscribeSafety = onSafetyChange(() => { if (safetyInterrupt()) closeExpanded(); });
+    unsubscribeSafety = onSafetyChange(() => { if (safetyInterruptsModal()) closeExpanded(); });
   }
 
   function select(id: string) {

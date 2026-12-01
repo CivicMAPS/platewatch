@@ -4,7 +4,7 @@ import { formatBays } from '../../lib/importer';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { PERMIT_TYPE_LABEL, permitValidity } from '../../lib/permit';
-import { onSafetyChange, ringingBranchCode1, safetyState } from '../../lib/safety';
+import { onSafetyChange, safetyInterruptsModal } from '../../lib/safety';
 import {
   deleteList,
   expireObservations,
@@ -228,20 +228,19 @@ export function listDetailView(params: Record<string, string>, app: App): View {
       : html`<p class="text-sm text-neutral-600">No scan records yet.</p>`}
   </section>`;
 
-  const safetyInterrupt = () => safetyState().pending || ringingBranchCode1();
   const closePermit = () => {
     unsubscribeSafety?.();
     unsubscribeSafety = undefined;
     permitDialog.value?.close();
   };
   const openPermit = (entry: AllowEntry) => {
-    if (safetyInterrupt()) return;
+    if (safetyInterruptsModal()) return;
     unsubscribeSafety?.();
     selectedPermit = entry;
     app.update();
     permitDialog.value?.showModal();
     unsubscribeSafety = onSafetyChange(() => {
-      if (safetyInterrupt()) closePermit();
+      if (safetyInterruptsModal()) closePermit();
     });
   };
 

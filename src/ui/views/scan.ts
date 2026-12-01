@@ -1894,8 +1894,9 @@ export function scanView(params: Record<string, string>, app: App): View {
         if (scan.paymentConflict) throw new Error('Choose a payment result first.');
         if (!sameOffer(currentOffer(fresh), offer)) throw new Error('The offence changed. Review the current payment result.');
         const firstScan = timing.firstScanId !== scan.id ? await getScan(timing.firstScanId) : undefined;
+        const sightings = offer.internalVariant === 'expired_session' ? await getScansForObservation(timing.id) : undefined;
         return buildHandoff({
-          handoffId: crypto.randomUUID(), list: currentList, observation: timing, scan, firstScan, offer,
+          handoffId: crypto.randomUUID(), list: currentList, observation: timing, scan, firstScan, sightings, offer,
           officerNumber: officerNumber(settings().officerNumber), device: navigator.userAgent,
           vehicle: handoffVehicle, plateSecondEntry: { plate: plateSecond, at: Date.now() },
         });

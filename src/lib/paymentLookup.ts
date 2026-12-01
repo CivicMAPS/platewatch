@@ -218,21 +218,24 @@ type PaymentSighting = Pick<PaymentFields, 'payment' | 'paymentConflict'> & { id
  * rejected result never lingers on the timing.
  */
 export function timingPaymentFromScans(scans: readonly PaymentSighting[], firstScanId: string): Observation['payment'] {
-  return timingPaymentEvidence(scans, firstScanId).payment;
+  let payment: Observation['payment'];
+  for (const scan of [...scans].sort((a, b) => a.meta.capturedAt - b.meta.capturedAt)) {
+    payment = timingPaymentAfter(payment, scan, scan.meta.capturedAt, scan.id === firstScanId);
+  }
+  return payment;
 }
 
-/** Keep the originating check when the timing carries a payment forward to another sighting. */
-export function timingPaymentEvidence(scans: readonly PaymentSighting[], firstScanId: string): {
-  payment: Observation['payment']; evidence?: { scanId: string; check: PaymentCheck };
-} {
-  let payment: Observation['payment'];
-  let evidence: { scanId: string; check: PaymentCheck } | undefined;
-  for (const scan of [...scans].sort((a, b) => a.meta.capturedAt - b.meta.capturedAt)) {
-    const next = timingPaymentAfter(payment, scan, scan.meta.capturedAt, scan.id === firstScanId);
-    if (next !== payment) evidence = next && scan.payment ? { scanId: scan.id, check: scan.payment } : undefined;
-    payment = next;
+export type PaymentEvidence = { scanId: string; check: PaymentCheck };
+
+/** Find the check that documents the paid-to time, preferring the current sighting. */
+export function expiredSessionEvidence(scan: PaymentSighting, sightings: readonly PaymentSighting[], paidTo: number | undefined): PaymentEvidence | undefined {
+  if (paidTo === undefined) return;
+  const earlier = sightings.filter((s) => s.id !== scan.id && s.meta.capturedAt <= scan.meta.capturedAt)
+    .sort((a, b) => b.meta.capturedAt - a.meta.capturedAt);
+  for (const sighting of [scan, ...earlier]) {
+    const check = sighting.payment;
+    if (!sighting.paymentConflict && check?.status === 'paid' && check.paidTo === paidTo) return { scanId: sighting.id, check };
   }
-  return { payment, evidence };
 }
 
 /** Where a capture was made, as recorded with it, for matching the provider's payments. */
@@ -260,4 +263,8 @@ export async function lookupCapturedPayment(
  */
 export function ticketPhotoRequired(check: Pick<PaymentCheck, 'source' | 'status' | 'paidTo'>, scanAt: number): boolean {
   return check.source === 'ticket' && check.status === 'paid' && check.paidTo !== undefined && scanAt >= check.paidTo + GRACE_MS;
+}
+
+export function missingExpiredTicketPhoto(check: PaymentCheck | undefined, scanAt: number): boolean {
+  return !!check && ticketPhotoRequired(check, scanAt) && !check.ticketPhoto?.image?.size;
 }

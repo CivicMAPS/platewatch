@@ -11,10 +11,11 @@ import { capturePlace, classifySessions, timingPaymentFromScans, withLookup, typ
 import { serialPayment } from './paymentQueue';
 import type { Observation, ScanRecord } from './types';
 
-/** Scans worth retrying: an unchecked lookup that was not "no provider", no infringement yet, within `sinceMs`. */
+/** Retry unchecked lookups until a provider answers or an infringement locks the evidence. */
 export function needsRetry(s: ScanRecord): boolean {
   const l = s.paymentLookup;
-  return !!l && l.state === 'unchecked' && l.reason !== 'not_configured' && !s.infringement && !s.payment?.approved;
+  return !!l && l.state === 'unchecked' && l.reason !== 'not_configured' && !s.payment?.approved
+    && (!s.infringement || s.infringement.status === 'cancelled');
 }
 
 export interface RetryDeps {

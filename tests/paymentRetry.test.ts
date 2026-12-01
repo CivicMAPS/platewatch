@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getObservation, getScan, putList, saveScan } from '../src/lib/db';
 import { needsRetry, onPaymentRetrySaved, retryUncheckedLookups } from '../src/lib/paymentRetry';
-import type { Observation, ScanRecord } from '../src/lib/types';
+import type { InfringementRecord, Observation, ScanRecord } from '../src/lib/types';
 import { timed } from './fixtures';
 
 // WS3 2.5 (OQ30-12): a lookup that found the payment API offline is retried when online again.
@@ -35,6 +35,23 @@ describe('payment lookup retry (OQ30-12)', () => {
     expect(await retryUncheckedLookups(deps(async () => [], false))).toBe(0);
     expect(await retryUncheckedLookups(deps(async () => { throw new Error('down'); }))).toBe(0);
     expect((await getScan('r1'))?.paymentLookup?.state).toBe('unchecked');
+  });
+
+  it('accepts a late provider answer after a cancelled wizard and leaves issued evidence locked', async () => {
+    const infringement = { status: 'cancelled', sync: 'pending', pinSource: 'device', handoffId: 'cancelled',
+      number: '04471261121001836393', offenceCode: '702', offenceOverridden: false,
+      timeFrom: now - 600_000, timeTo: now - 600_000, officerNumber: '4471' } satisfies InfringementRecord;
+    const cancelled = scan('cancelled', { createdAt: now, infringement, payment: { status: 'not_found', source: 'easypark', method: 'manual', checkedAt: now, checkedBy: '4471' } });
+    const issued = scan('issued', { createdAt: now, infringement: { ...infringement, status: 'issued' } });
+    await putList(list);
+    await saveScan(cancelled, obs);
+    await saveScan(issued);
+    const online = deps(async () => [{
+      source: 'easypark', sourceRef: '7514', paidFrom: now - 900_000, paidTo: now + 600_000,
+    }]);
+    expect(await retryUncheckedLookups({ ...online, now: () => now + 24 * 3600_000 - 1 })).toBe(1);
+    expect(await getScan(cancelled.id)).toMatchObject({ infringement, paymentConflict: true, paymentLookup: { state: 'paid' } });
+    expect(await getScan(issued.id)).toMatchObject({ infringement: { status: 'issued' }, paymentLookup: { state: 'unchecked' } });
   });
 
   it('a late answer is written to the scan with its shutter time and rebuilds the timing (no payment → 702 basis)', async () => {

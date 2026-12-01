@@ -2,6 +2,7 @@ import { db, queue, queued, uid } from './db';
 import { capturedTimingLocation, evaluate, newObservation, resighting, timingMatches } from './engine';
 import { timingPaymentFromScans } from './paymentLookup';
 import { normalisePlate, isValidPlate, plateKey } from './plate';
+import { expiredPermitOf } from './history';
 import type { Observation, PaymentCheck, PaymentLookup, ScanRecord } from './types';
 
 /** Amend the record and repair both affected sighting histories in one transaction. */
@@ -65,6 +66,7 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
     delete amended.exemption;
     amended.outcome = 'permit_unconfirmed';
   }
+  amended.expiredPermit = amended.outcome === 'hot_sighting' ? undefined : expiredPermitOf(result.decision);
   await scans.put(amended);
   await queue(outbox, 'scan', amended.id);
   for (const group of [previous,target]) {

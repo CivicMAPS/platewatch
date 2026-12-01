@@ -158,6 +158,21 @@ it('rechecks a corrected first sighting and preserves capture time, original ima
   expect(await getActiveObservations(list.id)).toHaveLength(0);
 });
 
+it('replaces expired-permit metadata using the corrected plate', async () => {
+  const { correctRecord } = await import('../src/lib/corrections');
+  const list = timed();
+  const permits = allow(['ABQ123']);
+  const validTo = '2026-11-01';
+  await putList(list);
+  await putList({ ...permits, entries: permits.entries.map((entry) => ({ ...entry, validTo })) });
+  const t = at(2026, 11, 16, 10);
+  await saveScan({ ...scan('s', list.id, t), expiredPermit: { permitNo: 'OLD', listName: 'Earlier list' } });
+  await correctRecord('s', 'ZZZ321', 'ABC123');
+  expect((await getScan('s'))?.expiredPermit).toBeUndefined();
+  await correctRecord('s', 'ABQ123', 'ZZZ321');
+  expect((await getScan('s'))?.expiredPermit).toEqual({ permitNo: 'P0', listName: permits.name, validTo });
+});
+
 describe('void request with its local status (one transaction)', () => {
   it('saveScan queues extra jobs with the scan, and requestVoid leaves both the status and the request queued', async () => {
     const list = timed();

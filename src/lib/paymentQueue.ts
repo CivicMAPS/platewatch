@@ -6,7 +6,10 @@
 let chain: Promise<unknown> = Promise.resolve();
 
 export function serialPayment<T>(fn: () => Promise<T>): Promise<T> {
-  const run = chain.then(fn);
+  const run = chain.then(() => {
+    const locks = globalThis.navigator?.locks;
+    return locks ? locks.request('platewatch-payment', { mode: 'exclusive' }, fn) : fn();
+  });
   chain = run.catch(() => undefined);
   return run;
 }

@@ -1908,10 +1908,14 @@ export function scanView(params: Record<string, string>, app: App): View {
         const scanNow = await getScan(shown.id);
         const obsNow = await getObservation(obs.id);
         if (!scanNow || scanNow.key !== shown.key || !obsNow) return;
-        const out = applyInfringementResult({ scan: scanNow, observation: obsNow, handoff, result: res });
-        await saveScan(out.scan, out.observation);
         const base = result && result.hotScanIds === r.hotScanIds ? result : r;
-        result = withSaved(base, out.scan, out.observation);
+        if (scanNow.infringement?.number && scanNow.infringement.number === res.number) {
+          result = withSaved(base, scanNow, obsNow);
+        } else {
+          const out = applyInfringementResult({ scan: scanNow, observation: obsNow, handoff, result: res });
+          await saveScan(out.scan, out.observation);
+          result = withSaved(base, out.scan, out.observation);
+        }
       });
     } catch (e) {
       app.toast(`Infringement not started: ${(e as Error).message}`, 'error');

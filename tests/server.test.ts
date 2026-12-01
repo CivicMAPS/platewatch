@@ -12,7 +12,7 @@ import { localPhotos } from '../server/photoStorage';
 import { testPaymentProvider } from '../server/paymentProvider';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../server/app';
 import { raiseOverdueSoftCode1, runWatchdog, type SafetyConfig } from '../server/safety';
 import { createPool, migrate, txChanges, type Db } from '../server/db';
@@ -967,6 +967,53 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     expect((await signer.deviceKey()).keyId).toBe(keyA);
     expect(await getKv<number>(`backendCursor:${base}`)).toBeGreaterThan(0);
     await expect(signer.closeNumber(n.number, null)).rejects.toThrow(/another backend/);
+  });
+
+  it('cancels an open 702 wizard if a late lookup finds valid payment before signing', async () => {
+    const { getScan, saveScan } = await import('../src/lib/db');
+    const backend = await import('../src/lib/backend');
+    const { host } = await import('../src/lib/host');
+    const { getBundle } = await import('../src/lib/signer');
+    const { retryUncheckedLookups } = await import('../src/lib/paymentRetry');
+    const capturedAt = Date.now() - 60_000;
+    const saveManualCheck = async (id: string) => {
+      const timing = { ...newObservation({ id: `timing-${id}`, list, plate: 'QXS987', scanId: id, at: capturedAt,
+        instance: { restriction: list.restrictions[0]!, start: capturedAt - 60_000, end: capturedAt + 24 * 3600_000 } }),
+      payment: { status: 'not_found' as const } };
+      const sighting = scan(id, capturedAt, { observationId: timing.id,
+        payment: { status: 'not_found', source: 'easypark', sourceRef: '7514', method: 'manual', checkedAt: capturedAt, checkedBy: '5123' },
+        paymentLookup: { state: 'unchecked', reason: 'offline', at: capturedAt } });
+      await saveScan(sighting, timing);
+      return buildHandoff({ handoffId: crypto.randomUUID(), list, observation: timing, scan: sighting, offer: offenceFor(timing, capturedAt)!, officerNumber: '5123', device: 'test', vehicle: VEH, plateSecondEntry: { plate: sighting.plate, at: capturedAt } });
+    };
+    const retry = () => retryUncheckedLookups({ officer: () => '5123', online: () => true, sessions: async () => [
+      { source: 'easypark', sourceRef: '7514', paidFrom: capturedAt - 60_000, paidTo: capturedAt + 60_000 },
+    ] });
+    const outcome = { action: 'issue' as const, values: { offenceCode: '702' as const, timeTo: capturedAt, notes: 'Test', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'test' } };
+    vi.stubGlobal('window', {});
+    try {
+      backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '5123' }) as never);
+      const start = host()!.startInfringement!;
+      let allocated = '';
+      backend.setInfringementWizard(async ({ number }) => {
+        allocated = number;
+        expect(await retry()).toBe(1);
+        return outcome;
+      });
+      await expect(start(await saveManualCheck('conflicted-wizard'))).rejects.toThrow('Payment changed while the wizard was open');
+      expect((await getBundle(allocated))?.closing?.statement).toMatchObject({ type: 'cancel' });
+      expect(await getScan('conflicted-wizard')).toMatchObject({ paymentConflict: true });
+      expect((await getScan('conflicted-wizard'))?.infringement).toBeUndefined();
+
+      backend.setInfringementWizard(async () => outcome);
+      const issued = await start(await saveManualCheck('unchanged-wizard'));
+      expect(issued.status).toBe('issued');
+      expect((await getBundle(issued.number!))?.closing?.statement).toMatchObject({ type: 'issue' });
+      expect(await retry()).toBe(0);
+      expect(await getScan('unchanged-wizard')).toMatchObject({ infringement: { status: 'issued' }, paymentLookup: { state: 'unchecked' } });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

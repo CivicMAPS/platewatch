@@ -426,11 +426,15 @@ export interface FlagRemoval {
 }
 const FLAG_REMOVAL = 'flagRemoval:';
 
+function tagAfterRemoval(flag: PlateFlag, removal: FlagRemoval | undefined): PlateFlag {
+  return removal && flag.createdAt <= removal.at ? { ...flag, createdAt: removal.at + 1 } : flag;
+}
+
 /** Save a tag and queue it for the backend (WS3 4.3). */
 export async function putFlag(f: PlateFlag): Promise<void> {
   const tx = (await db()).transaction(['flags', 'kv', 'outbox'], 'readwrite');
-  await tx.objectStore('flags').put(f);
-  await tx.objectStore('kv').delete(FLAG_REMOVAL + f.key);
+  const removal = await tx.objectStore('kv').get(FLAG_REMOVAL + f.key) as FlagRemoval | undefined;
+  await tx.objectStore('flags').put(tagAfterRemoval(f, removal));
   await queue(tx.objectStore('outbox'), 'flag', f.key);
   await tx.done;
   queued();
@@ -442,7 +446,8 @@ export async function deleteFlag(key: string, reason: FlagRemoval['reason'] = 'r
   const f = await tx.objectStore('flags').get(key);
   await tx.objectStore('flags').delete(key);
   if (f) {
-    await tx.objectStore('kv').put({ key, plate: f.plate, reason, at: Date.now() } satisfies FlagRemoval, FLAG_REMOVAL + key);
+    const at = Math.max(Date.now(), f.createdAt);
+    await tx.objectStore('kv').put({ key, plate: f.plate, reason, at } satisfies FlagRemoval, FLAG_REMOVAL + key);
     await queue(tx.objectStore('outbox'), 'flag', key);
   }
   await tx.done;
@@ -453,16 +458,31 @@ export async function getFlagRemoval(key: string): Promise<FlagRemoval | undefin
   return (await (await db()).get('kv', FLAG_REMOVAL + key)) as FlagRemoval | undefined;
 }
 
-/** Acknowledge the removal and its queue entry only if neither has been superseded. */
-export async function acknowledgeFlagRemoval(item: OutboxItem): Promise<void> {
-  const tx = (await db()).transaction(['kv', 'outbox'], 'readwrite');
+/** Read the matching tag and removal together before sending the queued change. */
+export async function getQueuedFlag(item: OutboxItem): Promise<{ flag?: PlateFlag; removal?: FlagRemoval } | undefined> {
+  const tx = (await db()).transaction(['flags', 'kv', 'outbox']);
+  const current = await tx.objectStore('outbox').get(item.key);
+  if (current?.queuedAt !== item.queuedAt) return undefined;
+  const [flag, removal] = await Promise.all([
+    tx.objectStore('flags').get(item.id),
+    tx.objectStore('kv').get(FLAG_REMOVAL + item.id) as Promise<FlagRemoval | undefined>,
+  ]);
+  await tx.done;
+  return { flag, removal };
+}
+
+/** Acknowledge a sent removal, keeping the queue entry if a replacement tag must still be sent. */
+export async function acknowledgeFlagRemoval(item: OutboxItem): Promise<boolean> {
+  const tx = (await db()).transaction(['flags', 'kv', 'outbox'], 'readwrite');
   const outbox = tx.objectStore('outbox');
   const current = await outbox.get(item.key);
-  if (current?.queuedAt === item.queuedAt) {
+  const matches = current?.queuedAt === item.queuedAt;
+  if (matches) {
     await tx.objectStore('kv').delete(FLAG_REMOVAL + item.id);
-    await outbox.delete(item.key);
+    if (!(await tx.objectStore('flags').get(item.id))) await outbox.delete(item.key);
   }
   await tx.done;
+  return matches;
 }
 
 /** A removal made in CommandMAPS: the tag goes from this device without being sent back. */
@@ -486,9 +506,9 @@ export async function dismissOverstay(args: { scan: ScanRecord; observation: Obs
   await queue(tx.objectStore('outbox'), 'scan', args.scan.id);
   await queue(tx.objectStore('outbox'), 'observation', args.observation.id);
   if (args.flag) {
-    await tx.objectStore('flags').put(args.flag);
+    const removal = await tx.objectStore('kv').get(FLAG_REMOVAL + args.flag.key) as FlagRemoval | undefined;
+    await tx.objectStore('flags').put(tagAfterRemoval(args.flag, removal));
     await queue(tx.objectStore('outbox'), 'flag', args.flag.key);
-    await tx.objectStore('kv').delete(FLAG_REMOVAL + args.flag.key);
   }
   await tx.done;
   queued();

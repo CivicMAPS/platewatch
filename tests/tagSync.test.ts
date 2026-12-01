@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deleteFlag, dropFlagIf, getFlag, getFlagRemoval, getOutbox, putFlag } from '../src/lib/db';
+import { acknowledgeFlagRemoval, deleteFlag, dropFlagIf, getFlag, getFlagRemoval, getOutbox, getQueuedFlag, putFlag } from '../src/lib/db';
 import { removalApplies, TAG_REMOVAL_REASONS } from '../src/lib/tagSync';
 import type { PlateFlag } from '../src/lib/types';
 
@@ -17,16 +17,22 @@ describe('known-vehicle tag sync (WS3 4.3)', () => {
     await deleteFlag('TAG9', 'not_confirmed');
     expect(await getFlag('TAG9')).toBeUndefined();
     expect(await getFlagRemoval('TAG9')).toMatchObject({ reason: 'not_confirmed', plate: 'TAG9' });
-    await putFlag(flag(200));
+    const removal = (await getFlagRemoval('TAG9'))!;
+    await putFlag(flag(removal.at));
+    const queued = (await getOutbox()).find((o) => o.kind === 'flag' && o.id === 'TAG9')!;
+    expect(await getQueuedFlag(queued)).toEqual({ flag: flag(removal.at + 1), removal });
+    expect(await acknowledgeFlagRemoval(queued)).toBe(true);
     expect(await getFlagRemoval('TAG9')).toBeUndefined();
+    expect(await getQueuedFlag(queued)).toEqual({ flag: flag(removal.at + 1), removal: undefined });
   });
 
   it('a pulled removal drops only a tag made before it', async () => {
-    await putFlag(flag(200));
+    const f = { ...flag(200), key: 'TAG10', plate: 'TAG10' };
+    await putFlag(f);
     expect(removalApplies(undefined, 300)).toBe(false);
-    expect(await dropFlagIf('TAG9', (f) => removalApplies(f, 150))).toBe(false);
-    expect(await getFlag('TAG9')).toBeDefined();
-    expect(await dropFlagIf('TAG9', (f) => removalApplies(f, 250))).toBe(true);
-    expect(await getFlag('TAG9')).toBeUndefined();
+    expect(await dropFlagIf(f.key, (current) => removalApplies(current, 150))).toBe(false);
+    expect(await getFlag(f.key)).toBeDefined();
+    expect(await dropFlagIf(f.key, (current) => removalApplies(current, 250))).toBe(true);
+    expect(await getFlag(f.key)).toBeUndefined();
   });
 });

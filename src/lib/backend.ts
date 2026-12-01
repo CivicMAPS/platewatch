@@ -12,7 +12,7 @@
  */
 import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
-import { acknowledgeFlagRemoval, dropFlagIf, getFlag, getFlagRemoval, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, getObservation } from './db';
+import { acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, getObservation } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
@@ -261,17 +261,17 @@ async function pushOutbox(): Promise<void> {
  */
 async function pushFlag(item: OutboxItem): Promise<boolean> {
   const key = item.id;
-  const f = await getFlag(key);
+  const change = await getQueuedFlag(item);
+  if (!change) return false;
+  const { flag: f, removal } = change;
+  if (removal) {
+    await request('POST', `/api/tags/${encodeURIComponent(key)}/remove`, { json: { reason: removal.reason, at: removal.at } });
+    if (!(await acknowledgeFlagRemoval(item)) || !f) return false;
+  }
   if (f) {
     const res = await request<{ removed?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay } });
     if (res.removed) await dropFlagIf(key, (cur) => !!cur && cur.createdAt <= f.createdAt);
     return true;
-  }
-  const removal = await getFlagRemoval(key);
-  if (removal) {
-    await request('POST', `/api/tags/${encodeURIComponent(key)}/remove`, { json: { reason: removal.reason, at: removal.at } });
-    await acknowledgeFlagRemoval(item);
-    return false;
   }
   return true;
 }

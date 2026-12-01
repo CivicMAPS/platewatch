@@ -669,6 +669,35 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     await db?.end();
   });
 
+  it('sends an offline removal before its replacement tag and keeps the new tag after pulling the receipt', async () => {
+    const { closeDb, deleteFlag, getFlag, getFlagRemoval, getOutbox, putFlag } = await import('../src/lib/db');
+    await closeDb();
+    await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
+    const backend = await import('../src/lib/backend');
+    backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '5123' }) as never);
+    const dev = await backend.registerDevice();
+    const staff = { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1', 'Content-Type': 'application/json' };
+    await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
+
+    const tag = { key: 'RETAG1', plate: 'RETAG1', kind: 'emergency' as const, createdAt: Date.now() - 60_000, sourceScanId: 'old-scan', confirmedDay: '2026-11-21' };
+    await putFlag(tag);
+    await backend.syncNow();
+    expect(await getOutbox()).toEqual([]);
+
+    await deleteFlag(tag.key, 'not_confirmed');
+    const removal = (await getFlagRemoval(tag.key))!;
+    await putFlag({ ...tag, kind: 'disability', createdAt: removal.at, sourceScanId: 'new-scan' });
+    await backend.syncNow();
+
+    const row = (await db.query('select kind, source_scan_id, removed_at from plate_tags where key = $1', [tag.key])).rows[0];
+    expect(row).toEqual({ kind: 'disability', source_scan_id: 'new-scan', removed_at: null });
+    const receipts = (await db.query('select removed_at from plate_tag_removal_receipts where key = $1', [tag.key])).rows;
+    expect(receipts).toEqual([{ removed_at: new Date(removal.at) }]);
+    expect(await getFlag(tag.key)).toMatchObject({ kind: 'disability', createdAt: removal.at + 1 });
+    expect(await getFlagRemoval(tag.key)).toBeUndefined();
+    expect(await getOutbox()).toEqual([]);
+  });
+
   it('an allocation left open is sent first, then cancelled in chain order after later numbers', async () => {
     const { closeDb } = await import('../src/lib/db');
     await closeDb();

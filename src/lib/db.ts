@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { capturedTimingLocation, timingLocationsMatch } from './engine';
 import { registrationTypeCode, vehicleTypeCode } from './vehicle';
+import type { RestrictionReport } from './restrictionReport';
 import {
   DEFAULT_SETTINGS,
   type AllowList,
@@ -17,6 +18,7 @@ import {
 
 const DB_NAME = 'platewatch';
 const DB_VERSION = 7;
+export const RESTRICTION_REPORT_PREFIX = 'restrictionReport:';
 
 /** What the backend sync sends (DB v7). The payload is read at send time, so one row per record. */
 export type OutboxKind = 'scan' | 'observation' | 'hotEvent' | 'infringement' | 'voidRequest' | 'evidence' | 'restrictionReport' | 'flag';
@@ -557,6 +559,25 @@ export async function getOutbox(): Promise<OutboxItem[]> {
   return (await db()).getAllFromIndex('outbox', 'by-queued');
 }
 
+export interface RestrictionReportBackup {
+  report: RestrictionReport;
+  pending: boolean;
+}
+
+const reportKeys = () => IDBKeyRange.bound(RESTRICTION_REPORT_PREFIX, `${RESTRICTION_REPORT_PREFIX}\uffff`);
+
+/** Read reports and their delivery state from the same snapshot. */
+export async function getRestrictionReportBackup(): Promise<RestrictionReportBackup[]> {
+  const tx = (await db()).transaction(['kv', 'outbox']);
+  const [reports, pending] = await Promise.all([
+    tx.objectStore('kv').getAll(reportKeys()) as Promise<RestrictionReport[]>,
+    tx.objectStore('outbox').getAllKeys(reportKeys()),
+  ]);
+  await tx.done;
+  const pendingKeys = new Set(pending);
+  return reports.map((report) => ({ report, pending: pendingKeys.has(RESTRICTION_REPORT_PREFIX + report.id) }));
+}
+
 export async function countOutbox(): Promise<number> {
   return (await db()).count('outbox');
 }
@@ -635,10 +656,28 @@ export async function replaceAll(data: {
   flags?: PlateFlag[];
   /** Only when the backup includes hot-list events; otherwise the device's log is untouched. */
   hotEvents?: HotListEvent[];
+  restrictionReports?: RestrictionReportBackup[];
   merge: boolean;
 }): Promise<void> {
   const d = await db();
-  const tx = d.transaction(['lists', 'scans', 'observations', 'dismissed', 'flags', 'hotEvents'], 'readwrite');
+  const tx = d.transaction(['lists', 'scans', 'observations', 'dismissed', 'flags', 'hotEvents', 'kv', 'outbox'], 'readwrite');
+  if (data.restrictionReports) {
+    const reports = tx.objectStore('kv');
+    const outbox = tx.objectStore('outbox');
+    if (!data.merge) {
+      const stillPending = new Set(data.restrictionReports.filter((row) => row.pending).map(({ report }) => RESTRICTION_REPORT_PREFIX + report.id));
+      for (const key of await outbox.getAllKeys(reportKeys())) {
+        if (!stillPending.has(key)) await outbox.delete(key);
+      }
+      for (const key of await reports.getAllKeys(reportKeys())) await reports.delete(key);
+    }
+    for (const { report, pending } of data.restrictionReports) {
+      const key = RESTRICTION_REPORT_PREFIX + report.id;
+      if (data.merge && await reports.getKey(key)) continue;
+      await reports.put(report, key);
+      if (pending) await queue(outbox, 'restrictionReport', report.id);
+    }
+  }
   if (data.hotEvents) {
     if (!data.merge) await tx.objectStore('hotEvents').clear();
     for (const e of data.hotEvents) await tx.objectStore('hotEvents').put(e);
@@ -658,4 +697,5 @@ export async function replaceAll(data: {
   for (const o of data.observations) await tx.objectStore('observations').put(o);
   for (const s of data.scans) await tx.objectStore('scans').put(s);
   await tx.done;
+  if (data.restrictionReports?.some((row) => row.pending)) queued();
 }

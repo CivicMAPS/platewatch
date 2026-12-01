@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { BACKUP_SCHEMA, createBackup, parseBackup, restoreBackup, sanitisePayment } from '../src/lib/backup';
-import { clearDismissed, closeDb, getDismissed, getScan, saveDismissed, saveScan } from '../src/lib/db';
+import { clearDismissed, closeDb, getDismissed, getOutbox, getScan, removeOutbox, saveDismissed, saveScan } from '../src/lib/db';
 import { GeoTracker } from '../src/lib/geo';
+import { buildReport, getRestrictionReport, reportJson, saveRestrictionReport } from '../src/lib/restrictionReport';
 import type { DismissedCapture, GeoFix, PaymentCheck, ScanRecord } from '../src/lib/types';
 import { timed } from './fixtures';
 
@@ -155,6 +156,32 @@ describe('backup: patrol zone, RPA and dismissed captures', () => {
     expect(imported?.payment?.status).toBe('paid');
     expect(imported?.payment?.ticketPhoto).toBeUndefined();
     expect(imported?.paymentAlt?.ticketPhoto).toBeUndefined();
+  });
+
+  it('restores a restriction report and its photo without requeueing reports already delivered', async () => {
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+    const pending = buildReport({ list: timed(), side: 'south', note: 'Sign photo', officerNumber: '4471',
+      photo: { image: new Blob([bytes], { type: 'image/jpeg' }), sha256: 'a'.repeat(64), capturedAt: 123 }, location: null });
+    if ('error' in pending) throw new Error(pending.error);
+    const delivered = { ...pending, id: 'already-sent' };
+    await saveRestrictionReport(pending);
+    await saveRestrictionReport(delivered);
+    const sent = (await getOutbox()).find((row) => row.id === delivered.id)!;
+    await removeOutbox(sent.key, sent.queuedAt);
+
+    const listsOnly = await (await createBackup(false, 'test')).text();
+    expect(parseBackup(listsOnly).restrictionReports).toBeUndefined();
+    await restoreBackup(listsOnly, false);
+    expect(await getRestrictionReport(pending.id)).toBeDefined();
+
+    const full = await (await createBackup(true, 'test')).text();
+    await closeDb();
+    await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
+    await restoreBackup(full, false);
+    const restored = (await getRestrictionReport(pending.id))!;
+    expect(await reportJson(restored)).toEqual(await reportJson(pending));
+    expect(await getRestrictionReport(delivered.id)).toBeDefined();
+    expect(await getOutbox()).toEqual([expect.objectContaining({ kind: 'restrictionReport', id: pending.id })]);
   });
 
   it('drops malformed dismissed entries', () => {

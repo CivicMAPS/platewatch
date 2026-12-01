@@ -5,7 +5,7 @@
  * report goes to the backend (and on to CommandMAPS) through the outbox; the officer can then
  * create their own list for the shift from the same segment.
  */
-import { getKv, getKvsByPrefix, putKvsAndQueue, uid } from './db';
+import { getKv, getKvsByPrefix, putKvsAndQueue, RESTRICTION_REPORT_PREFIX, uid } from './db';
 import type { CaptureMeta, PlateList, StreetSide, TimedList } from './types';
 
 export interface RestrictionReport {
@@ -27,8 +27,6 @@ export interface RestrictionReport {
   officerNumber: string;
   reportedAt: number;
 }
-
-const KEY = 'restrictionReport:';
 
 /** A timed segment with no restrictions or untimed controls entered yet (WF-S26 26a.8). */
 export function isPlaceholderList(l: PlateList | null | undefined): l is TimedList {
@@ -68,13 +66,13 @@ export function buildReport(args: {
 
 /** Saved on the device and queued for the backend together. */
 export async function saveRestrictionReport(r: RestrictionReport): Promise<void> {
-  await putKvsAndQueue([[KEY + r.id, r]], { kind: 'restrictionReport', id: r.id });
+  await putKvsAndQueue([[RESTRICTION_REPORT_PREFIX + r.id, r]], { kind: 'restrictionReport', id: r.id });
 }
 
-export const getRestrictionReport = (id: string) => getKv<RestrictionReport>(KEY + id);
+export const getRestrictionReport = (id: string) => getKv<RestrictionReport>(RESTRICTION_REPORT_PREFIX + id);
 
 export async function reportsForList(listId: string): Promise<RestrictionReport[]> {
-  return (await getKvsByPrefix<RestrictionReport>(KEY)).filter((r) => r.listId === listId).sort((a, b) => b.reportedAt - a.reportedAt);
+  return (await getKvsByPrefix<RestrictionReport>(RESTRICTION_REPORT_PREFIX)).filter((r) => r.listId === listId).sort((a, b) => b.reportedAt - a.reportedAt);
 }
 
 async function base64(b: Blob): Promise<string> {

@@ -11,7 +11,7 @@ import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '
 import { serialPayment } from '../../lib/paymentQueue';
 import { host, officerNumber } from '../../lib/host';
 import { readExifSummary } from '../../lib/exif';
-import { canActOnSighting, describeOcr, recordedPaymentOffer } from '../../lib/recordSummary';
+import { canActOnSighting, describeOcr, hasRecordedPaymentEvidence, recordedPaymentOffer } from '../../lib/recordSummary';
 import { shareFile } from '../../lib/files';
 import { formatLatLng } from '../../lib/geo';
 import { sha256Hex } from '../../lib/hash';
@@ -33,7 +33,6 @@ import { recordSightingCard } from '../recordSightingCard';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { plateReentry, vehicleComplete, vehicleOf } from '../../lib/vehicle';
 import { isPlaceholderList } from '../../lib/restrictionReport';
-import { spaceTypeOf } from '../../lib/restriction';
 import type { GeoFix, VehicleDetails } from '../../lib/types';
 import { openHotAlert } from '../../lib/safety';
 import { findHotHits } from '../../lib/engine';
@@ -433,18 +432,10 @@ export function recordView(params: Record<string, string>, app: App): View {
     return { sighting, timing, offer, first: sightings.find((row) => row.id === timing.firstScanId) };
   };
 
-  const hasPaymentEvidence = (sighting: ScanRecord, offer: OffenceOffer, first?: ScanRecord) => {
-    if (!sighting.image.size && !first?.image.size) return false;
-    const rule = sighting.meta.restriction ?? first?.meta.restriction;
-    const ticket = (rule && spaceTypeOf(rule) === 'ticket')
-      || sighting.payment?.source === 'ticket' || first?.payment?.source === 'ticket';
-    return offer.internalVariant !== 'expired_session' || !ticket || !!sighting.payment?.ticketPhoto?.image.size;
-  };
-
   const openHandoff = async () => {
     if (issuing || handoff || !canIssueInfringement()) return;
     const current = await currentPaymentSighting();
-    if (!current || !hasPaymentEvidence(current.sighting, current.offer, current.first)) { await load(); return; }
+    if (!current || !hasRecordedPaymentEvidence(current.sighting, current.offer, current.first)) { await load(); return; }
     const key = plateKey(current.sighting.plate);
     const [hotLists, permits] = await Promise.all([getHotLists(), getAllowLists()]);
     if (disposed || issuing || handoff) return;
@@ -465,7 +456,7 @@ export function recordView(params: Record<string, string>, app: App): View {
       const current = await serialPayment(currentPaymentSighting);
       if (!current || current.sighting.plate !== entry.plate || current.offer.timeFrom !== entry.offer.timeFrom
         || current.offer.internalVariant !== entry.offer.internalVariant || current.offer.basis !== entry.offer.basis
-        || !hasPaymentEvidence(current.sighting, current.offer, current.first)) {
+        || !hasRecordedPaymentEvidence(current.sighting, current.offer, current.first)) {
         app.toast('Sighting changed. Review the updated card.', 'warn');
         return;
       }
@@ -473,7 +464,7 @@ export function recordView(params: Record<string, string>, app: App): View {
       if (currentList?.type !== 'timed' || disposed) return;
       const payload = buildHandoff({
         handoffId: crypto.randomUUID(), list: currentList, observation: current.timing, scan: current.sighting,
-        firstScan: current.first, offer: current.offer, officerNumber: officerNumber(app.settings.officerNumber),
+        firstScan: current.first, offer: current.offer, paymentEvidence: current.offer.paymentEvidence, officerNumber: officerNumber(app.settings.officerNumber),
         device: navigator.userAgent, vehicle: entry.vehicle, plateSecondEntry: { plate: entry.second, at: Date.now() },
       });
       const result = await start(payload);
@@ -561,8 +552,8 @@ export function recordView(params: Record<string, string>, app: App): View {
             restriction: first.meta.restriction ?? (list?.type === 'timed' ? list.restrictions.find((row) => row.id === observation?.restrictionId) : undefined),
             photo: first.thumb.size ? urls.get(first.thumb) : undefined,
             offer: paymentOffer,
-            canIssue: !issuing && list?.type === 'timed' && canIssueInfringement() && !!paymentOffer && hasPaymentEvidence(s, paymentOffer, first),
-            paymentNeedsEvidence: !!paymentOffer && !hasPaymentEvidence(s, paymentOffer, first),
+            canIssue: !issuing && list?.type === 'timed' && canIssueInfringement() && !!paymentOffer && hasRecordedPaymentEvidence(s, paymentOffer, first),
+            paymentNeedsEvidence: !!paymentOffer && !hasRecordedPaymentEvidence(s, paymentOffer, first),
             rescan: list?.type === 'timed' && !isPlaceholderList(list) ? () => app.navigate(`/scan/${s.listId}`) : undefined,
             vehicleLeft: () => void endTiming(), issue: () => void openHandoff(), dismiss: () => void dismissPayment(),
           }) : nothing}

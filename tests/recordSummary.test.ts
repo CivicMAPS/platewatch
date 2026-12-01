@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { canActOnSighting, describeOcr, recordedPaymentOffer, timingState } from '../src/lib/recordSummary';
-import type { Observation, ScanRecord } from '../src/lib/types';
+import { canActOnSighting, describeOcr, hasRecordedPaymentEvidence, recordedPaymentOffer, timingState } from '../src/lib/recordSummary';
+import type { Observation, PaymentCheck, ScanRecord } from '../src/lib/types';
 
 describe('describeOcr', () => {
   it('names the engine for ML Kit and patrol readings instead of "Manual entry" (field test 3QF90T)', () => {
@@ -37,6 +37,24 @@ describe('recorded payment offers', () => {
     expect(recordedPaymentOffer(latest, timing, [paid])).toMatchObject({ code: '702', internalVariant: 'expired_session' });
     expect(recordedPaymentOffer(capture('latest', 64, 'paid', paid.payment?.paidTo), timing, [paid])).toBeNull();
     expect(recordedPaymentOffer(capture('latest', 120, 'not_found'), timing, [paid])).toBeNull();
+  });
+
+  it('requires a photo for the expired physical ticket that supports the offer', () => {
+    const ticket = { source: 'ticket', status: 'paid', paidTo: start + 60 * minute, checkedAt: start, checkedBy: '4471' } satisfies PaymentCheck;
+    const first = { ...capture('first', 0, 'paid'), payment: ticket };
+    const latest = { ...capture('latest', 71, 'not_found'), image: new Blob(['sighting']) };
+    const expiredTicket = recordedPaymentOffer(latest, timing, [first]);
+    expect(expiredTicket?.paymentEvidence).toEqual({ scanId: 'first', check: ticket });
+    expect(hasRecordedPaymentEvidence(latest, expiredTicket!)).toBe(false);
+
+    const ticketPhoto = { image: new Blob(['ticket']), sha256: 'abc', capturedAt: start };
+    const photographed = recordedPaymentOffer(latest, timing, [{ ...first, payment: { ...ticket, ticketPhoto } }]);
+    expect(hasRecordedPaymentEvidence(latest, photographed!)).toBe(true);
+
+    const electronic = { ...latest, payment: { ...ticket, source: 'easypark' as const } };
+    const expiredElectronic = recordedPaymentOffer(electronic, timing, [first]);
+    expect(expiredElectronic?.paymentEvidence).toEqual({ scanId: 'latest', check: electronic.payment });
+    expect(hasRecordedPaymentEvidence(electronic, expiredElectronic!)).toBe(true);
   });
 
   it('withholds an offer after a dispute or dismissal, or for an expired restriction window', () => {

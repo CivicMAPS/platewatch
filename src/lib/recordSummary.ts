@@ -1,7 +1,7 @@
 /** Wording for the record screen, kept out of the view so it can be tested. */
-import type { Observation, ScanRecord } from './types';
+import type { Observation, PaymentCheck, ScanRecord } from './types';
 import { offenceFor, type OffenceOffer } from './offence';
-import { timingPaymentFromScans } from './paymentLookup';
+import { ticketPhotoRequired, timingPaymentEvidence } from './paymentLookup';
 
 const ENGINE_LABEL = { tesseract: 'Tesseract', mlkit: 'ML Kit', patrol: 'ML Kit patrol' } as const;
 
@@ -28,16 +28,27 @@ export function timingState(
   return now - o.startedAt >= (o.limitMinutes + o.graceMinutes) * 60_000 ? 'overdue' : 'running';
 }
 
+export type RecordedPaymentOffer = OffenceOffer & { paymentEvidence?: { scanId: string; check: PaymentCheck } };
+
 /** A record's payment offer uses the evidence at its shutter time. */
-export function recordedPaymentOffer(scan: ScanRecord, timing: Observation, sightings: readonly ScanRecord[]): OffenceOffer | null {
+export function recordedPaymentOffer(scan: ScanRecord, timing: Observation, sightings: readonly ScanRecord[]): RecordedPaymentOffer | null {
   if (!scan.payment || scan.paymentConflict || scan.paymentAlertDismissedAt || scan.alertDismissal
     || (scan.outcome !== 'recorded' && scan.outcome !== 'within_allowance')) return null;
   const at = scan.meta.capturedAt;
   if (at < timing.startedAt || at >= timing.windowEndsAt) return null;
-  const evidence = sightings.filter((s) => s.id !== scan.id && s.meta.capturedAt <= at);
-  const payment = timingPaymentFromScans([...evidence, scan], timing.firstScanId);
+  const earlier = sightings.filter((s) => s.id !== scan.id && s.meta.capturedAt <= at);
+  const { payment, evidence } = timingPaymentEvidence([...earlier, scan], timing.firstScanId);
   const offer = offenceFor({ ...timing, payment }, at);
-  return offer?.code === '702' ? offer : null;
+  if (offer?.code !== '702') return null;
+  if (offer.internalVariant !== 'expired_session') return offer;
+  const currentSupportsExpiry = scan.payment.status === 'paid' && scan.payment.paidTo === payment?.paidTo;
+  return { ...offer, paymentEvidence: currentSupportsExpiry ? { scanId: scan.id, check: scan.payment } : evidence };
+}
+
+export function hasRecordedPaymentEvidence(scan: ScanRecord, offer: RecordedPaymentOffer, first?: ScanRecord): boolean {
+  if (!scan.image.size && !first?.image.size) return false;
+  const check = offer.paymentEvidence?.check;
+  return !check || !ticketPhotoRequired(check, scan.meta.capturedAt) || !!check.ticketPhoto?.image?.size;
 }
 
 /** Issuance from an open record requires the latest sighting and time still within the limit. */

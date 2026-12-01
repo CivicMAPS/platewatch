@@ -14,7 +14,7 @@
  *   one result before a 702 or an infringement (30j, OQ30-13 / OQ30-15).
  */
 import { effectivePayment, PAID_TO_GRACE_MINUTES } from './offence';
-import type { PaymentAreas, PaymentCheck, PaymentElsewhere, PaymentLookup, PaymentSource, PaymentSession, CaptureMeta } from './types';
+import type { Observation, PaymentAreas, PaymentCheck, PaymentElsewhere, PaymentLookup, PaymentSource, PaymentSession, CaptureMeta } from './types';
 
 export type { PaymentSession } from './types';
 
@@ -210,18 +210,29 @@ export function timingPaymentAfter(
   return first ? effectivePayment(scan.payment, at) : mergeTimingPayment(prev, timingPayment(scan.payment));
 }
 
+type PaymentSighting = Pick<PaymentFields, 'payment' | 'paymentConflict'> & { id: string; meta: { capturedAt: number } };
+
 /**
  * The timing's payment rebuilt from every scan of the timing, oldest first (`timingPaymentAfter` on
  * each). Used when a scan's result changes after it was merged (an approval or a new conflict), so a
  * rejected result never lingers on the timing.
  */
-export function timingPaymentFromScans(
-  scans: readonly (Pick<PaymentFields, 'payment' | 'paymentConflict'> & { id: string; meta: { capturedAt: number } })[],
-  firstScanId: string,
-): { status: 'paid' | 'not_found'; paidTo?: number } | undefined {
-  let out: { status: 'paid' | 'not_found'; paidTo?: number } | undefined;
-  for (const s of [...scans].sort((a, b) => a.meta.capturedAt - b.meta.capturedAt)) out = timingPaymentAfter(out, s, s.meta.capturedAt, s.id === firstScanId);
-  return out;
+export function timingPaymentFromScans(scans: readonly PaymentSighting[], firstScanId: string): Observation['payment'] {
+  return timingPaymentEvidence(scans, firstScanId).payment;
+}
+
+/** Keep the originating check when the timing carries a payment forward to another sighting. */
+export function timingPaymentEvidence(scans: readonly PaymentSighting[], firstScanId: string): {
+  payment: Observation['payment']; evidence?: { scanId: string; check: PaymentCheck };
+} {
+  let payment: Observation['payment'];
+  let evidence: { scanId: string; check: PaymentCheck } | undefined;
+  for (const scan of [...scans].sort((a, b) => a.meta.capturedAt - b.meta.capturedAt)) {
+    const next = timingPaymentAfter(payment, scan, scan.meta.capturedAt, scan.id === firstScanId);
+    if (next !== payment) evidence = next && scan.payment ? { scanId: scan.id, check: scan.payment } : undefined;
+    payment = next;
+  }
+  return { payment, evidence };
 }
 
 /** Where a capture was made, as recorded with it, for matching the provider's payments. */

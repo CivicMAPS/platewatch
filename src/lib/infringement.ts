@@ -82,6 +82,7 @@ export function buildHandoff(args: {
   scan: ScanRecord;
   firstScan?: ScanRecord;
   offer: OffenceOffer;
+  paymentEvidence?: { scanId: string; check: PaymentCheck };
   officerNumber: string;
   device: string;
   /** Vehicle details entered (or confirmed) by the officer at hand-off. */
@@ -103,7 +104,7 @@ export function buildHandoff(args: {
       ? [current, first?.payment].find((p) => p?.status === 'paid' && p.paidTo === offer.timeFrom) ??
         (o.payment?.paidTo === offer.timeFrom ? { status: 'paid' as const, source: (current ?? first?.payment)?.source ?? 'other', paidTo: offer.timeFrom, checkedAt: (current ?? first?.payment)?.checkedAt ?? scan.meta.capturedAt, checkedBy: (current ?? first?.payment)?.checkedBy ?? '' } : undefined)
       : undefined;
-  const payment = sessionCheck ?? current ?? first?.payment ?? scan.payment;
+  const payment = args.paymentEvidence?.check ?? sessionCheck ?? current ?? first?.payment ?? scan.payment;
   const loc = scan.meta.location;
   const pay = scan.meta.payment;
   const lookalike = actedLookalike(scan.lookalikes);
@@ -119,7 +120,7 @@ export function buildHandoff(args: {
   const ticketOwner = [scan, first].find((x) => x && x.payment === payment);
   const ticket = payment && 'ticketPhoto' in payment ? payment.ticketPhoto : undefined;
   const allEvidence = ticket
-    ? [...evidence, { scanId: (ticketOwner ?? scan).id, role: 'payment_ticket' as const, capturedAt: iso(ticket.capturedAt), sha256: ticket.sha256, mime: 'image/jpeg' as const }]
+    ? [...evidence, { scanId: args.paymentEvidence?.scanId ?? ticketOwner?.id ?? scan.id, role: 'payment_ticket' as const, capturedAt: iso(ticket.capturedAt), sha256: ticket.sha256, mime: 'image/jpeg' as const }]
     : evidence;
   return {
     schemaVersion: '1.0',

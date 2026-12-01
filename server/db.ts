@@ -9,6 +9,7 @@ import migration006 from './migrations/006_patrol_area.sql?raw';
 import migration007 from './migrations/007_restriction_reports.sql?raw';
 import migration008 from './migrations/008_plate_tags.sql?raw';
 import migration009 from './migrations/009_tag_removal_receipts.sql?raw';
+import migration010 from './migrations/010_tag_removal_lookup.sql?raw';
 
 export type Db = pg.Pool;
 export type Tx = pg.PoolClient;
@@ -25,6 +26,7 @@ const MIGRATIONS: { id: string; sql: string }[] = [
   { id: '007_restriction_reports', sql: migration007 },
   { id: '008_plate_tags', sql: migration008 },
   { id: '009_tag_removal_receipts', sql: migration009 },
+  { id: '010_tag_removal_lookup', sql: migration010 },
 ];
 
 /** Connect to PostgreSQL using the configured DATABASE_URL. */

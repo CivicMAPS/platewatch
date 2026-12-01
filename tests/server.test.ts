@@ -234,6 +234,25 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     });
   });
 
+  it('retains a removal received before the tag and rejects older uploads', async () => {
+    const path = '/api/tags/OFFTAG';
+    const before = await call('GET', '/api/tags/removals?after=0');
+    const removal = { reason: 'not_confirmed', at: t(9) };
+    expect((await call('POST', path + '/remove', { body: removal })).json).toEqual({ key: 'OFFTAG', removed: true });
+    await call('POST', path + '/remove', { body: removal });
+    const after = await call('GET', `/api/tags/removals?after=${before.json.receiptCursor}`);
+    expect(after.json.removals).toEqual([{ key: 'OFFTAG', removedAt: t(9) }]);
+    const tag = { kind: 'disability', createdAt: t(8), sourceScanId: 'offline-old' };
+    expect((await call('PUT', path, { body: tag })).json).toEqual({ key: 'OFFTAG', removed: true });
+    expect((await call('PUT', path, { body: { ...tag, createdAt: t(10), sourceScanId: 'on-site-new' } })).json)
+      .toEqual({ key: 'OFFTAG', removed: false });
+    expect((await call('PUT', path, { body: tag })).json).toEqual({ key: 'OFFTAG', removed: true });
+    const consoleTags = await call('GET', '/api/console/tags', { staff: sup });
+    expect(consoleTags.json.tags.find((row: { key: string }) => row.key === 'OFFTAG')).toMatchObject({
+      sourceScanId: 'on-site-new', removedAt: null,
+    });
+  });
+
   it('rejects OIDC officer mismatches before writing to the signing chain', async () => {
     const { allocation, number } = await nextAllocation(t(8, 24));
     const opts = { council: 'com', now: t(9), oidcOfficer: '4471' };

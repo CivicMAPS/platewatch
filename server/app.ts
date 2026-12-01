@@ -8,7 +8,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { keyIdOf } from '../src/lib/inNumber';
 import { normalisePlate, plateKey } from '../src/lib/plate';
-import { tx, txChanges, type Db } from './db';
+import { tx, txChanges, type Db, type Tx } from './db';
 import { CONSOLE_ROLES, HttpError, MANAGER_ROLES, need, num, readBody, Router, send, STAFF_ROLES, str, type Ctx, type StaffRole } from './http';
 import { councilDay, recordResponse, registerSafety, upsertHit, type SafetyConfig } from './safety';
 import { acceptBundle, recordInfringementEvent, VOID_REASONS, type BundleIn } from './verify';
@@ -307,9 +307,12 @@ export function createApp(db: Db, cfg: Config) {
   const TAG_KINDS = ['disability', 'emergency'];
   const CONSOLE_REMOVAL = Object.keys(TAG_REMOVAL_REASONS);
   const DEVICE_REMOVAL = ['not_confirmed', 'removed_on_device'];
-  const recordTagRemoval = (sql: string, params: unknown[]) => tx(db, async (q) => {
-    // Serialize receipts through commit so a polling handset cannot advance past an uncommitted one.
+  const changeTags = <T>(fn: (q: Tx) => Promise<T>) => tx(db, async (q) => {
+    // Tag uploads and removals are ordered through commit, including removals received before a tag.
     await q.query('select pg_advisory_xact_lock($1)', [7_101_408]);
+    return fn(q);
+  });
+  const recordTagRemoval = (sql: string, params: unknown[]) => changeTags(async (q) => {
     const row = (await q.query<{ key: string; removed_at: Date }>(sql, params)).rows[0];
     if (!row) return false;
     await q.query('insert into plate_tag_removal_receipts (key, removed_at) values ($1,$2)', [row.key, row.removed_at]);
@@ -325,7 +328,13 @@ export function createApp(db: Db, cfg: Config) {
     if (!key || !TAG_KINDS.includes(kind)) throw new HttpError(400, 'tag', 'Plate and kind (disability / emergency) required.');
     const createdAt = num(b.createdAt);
     if (createdAt === null) throw new HttpError(400, 'createdAt', 'createdAt required.');
-    const row = (await db.query<{ removed: boolean }>(
+    const removed = await changeTags(async (q) => {
+      const tombstone = await q.query(
+        'select 1 from plate_tag_removal_receipts where key = $1 and removed_at >= to_timestamp($2 / 1000.0) limit 1',
+        [key, createdAt],
+      );
+      if (tombstone.rowCount) return true;
+      const row = (await q.query<{ removed: boolean }>(
       `insert into plate_tags (key, plate, kind, created_at, source_scan_id, confirmed_day, officer_number, device_key_id)
        values ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7,$8)
        on conflict (key) do update set
@@ -346,23 +355,36 @@ export function createApp(db: Db, cfg: Config) {
          updated_at = now()
        returning removed_at is not null as removed`,
       [key, normalisePlate(str(b.plate, 16)) || key, kind, createdAt, str(b.sourceScanId, 64) || null, str(b.confirmedDay, 10) || null, c.device?.officerNumber ?? null, keyId],
-    )).rows[0];
-    return { key, removed: !!row?.removed };
+      )).rows[0];
+      return !!row?.removed;
+    });
+    return { key, removed };
   });
 
   /** A tag removed on a handset (not confirmed at a vehicle check). */
   r.on('POST', '/api/tags/:key/remove', async (c) => {
     await needDevice(c);
     const key = plateKey(normalisePlate(str(c.params.key, 16)));
+    if (!key) throw new HttpError(400, 'tag', 'Plate required.');
     const b = await c.body<{ reason?: string; at?: number }>();
     const reason = str(b.reason, 32);
     if (!DEVICE_REMOVAL.includes(reason)) throw new HttpError(400, 'reason', 'Unknown removal reason.');
     const at = num(b.at) ?? cfg.now?.() ?? Date.now();
-    await recordTagRemoval(
-      `update plate_tags set removed_at = to_timestamp($2 / 1000.0), removed_by = $3, removal_reason = $4, updated_at = now()
-       where key = $1 and removed_at is null and created_at <= to_timestamp($2 / 1000.0) returning key, removed_at`,
-      [key, at, `officer ${c.device?.officerNumber ?? ''}`.trim(), reason],
-    );
+    await changeTags(async (q) => {
+      await q.query(
+        `update plate_tags set removed_at = to_timestamp($2 / 1000.0), removed_by = $3, removal_reason = $4, updated_at = now()
+         where key = $1 and removed_at is null and created_at <= to_timestamp($2 / 1000.0)`,
+        [key, at, `officer ${c.device?.officerNumber ?? ''}`.trim(), reason],
+      );
+      await q.query(
+        `insert into plate_tag_removal_receipts (key, removed_at)
+         select $1, to_timestamp($2 / 1000.0)
+         where not exists (
+           select 1 from plate_tag_removal_receipts where key = $1 and removed_at >= to_timestamp($2 / 1000.0)
+         )`,
+        [key, at],
+      );
+    });
     return { key, removed: true };
   });
 

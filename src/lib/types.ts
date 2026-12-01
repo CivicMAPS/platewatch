@@ -58,7 +58,8 @@ export interface VehicleDetails {
  * - FS  — foreshore: free parking in paid foreshore spaces in the council area; time limits apply.
  * A combination (prefix with COMB, e.g. RPA/COMB/FS) holds every listed type.
  */
-export type PermitType = 'RPA' | 'RSP' | 'RP' | 'FS';
+/** CS: community service worker or approved foreshore club member (City of Port Phillip PKCC). */
+export type PermitType = 'RPA' | 'RSP' | 'RP' | 'FS' | 'CS';
 
 /* ───────────────────────────── Allow list ───────────────────────────── */
 
@@ -300,12 +301,25 @@ export interface HotList extends BaseList {
   entries: HotEntry[];
 }
 
+/**
+ * A kerb where only holders of the area's residential permit may park (PZ), at all times unless the
+ * signs split it by time period (owner direction 30/11/2026; a split kerb is a timed list).
+ */
 export interface PermitZoneList extends BaseList {
   type: 'permit_zone';
   segment: StreetSegment;
   councilCode: string;
   rpa: string;
+  /** Imported kerb: the dataset extent ID ("<segment_id>:<side>:<part>"), and its patrol zone. */
+  externalId?: string;
+  patrolZone?: string;
+  patrolZoneName?: string;
+  /** When the PZ is in force; absent means at all times. Outside it the kerb has no restriction. */
+  schedule?: PermitZonePeriod[];
 }
+
+/** A period a permit zone is signed for (days and hours, as on an untimed control). */
+export type PermitZonePeriod = Pick<UntimedControl, 'days' | 'allDay' | 'startTime' | 'endTime'>;
 
 export type PlateList = AllowList | TimedList | HotList | PermitZoneList;
 
@@ -343,6 +357,13 @@ export interface CaptureMeta {
   segment?: StreetSegment;
   restriction?: TimedRestriction | null;
   payment?: PaymentAreas;
+  /**
+   * The permit zone the scan was checked against: on a permit zone list (with its schedule, if
+   * any), or on a timed kerb that was a permit zone at that moment ("PZ at all other times"; the
+   * zone was in force, so no schedule). Signs and list types can change on re-import; a correction
+   * re-checks the scan under what applied when it was taken.
+   */
+  permitZone?: { councilCode: string; rpa: string; segment: StreetSegment; schedule?: PermitZonePeriod[] };
   /** Device clock at shutter (epoch ms). */
   capturedAt: number;
   /** Device local time with UTC offset, ISO 8601, e.g. 2026-11-20T09:14:03.120+11:00 */
@@ -546,6 +567,12 @@ export interface ScanRecord {
   infringementHistory?: InfringementRecord[];
   /** Look-alike candidates shown before this scan was recorded, with the officer's choices (WF-S28). */
   lookalikes?: LookalikeLink[];
+  /**
+   * A first sighting kept without a timing: the officer has not chosen Proceed (Single mode or the
+   * camera, no payment required). A correction never starts a timing for it; Proceed (or a ticket /
+   * disability dismissal) replaces the record with a timed one.
+   */
+  timingHeld?: true;
   /** Overstay alert dismissed by the officer after checking the vehicle. */
   alertDismissal?: { reason: DismissReason; at: number };
   /** A dismissed payment alert applies to this sighting. The parking timing continues. */
@@ -614,10 +641,10 @@ export interface DismissedCapture {
 export type ObservationStatus = 'active' | 'expired' | 'reset' | 'dismissed' | 'issued';
 
 /** Why an officer dismissed an overstay alert after checking the vehicle. */
-export type DismissReason = 'disability_permit' | 'emergency_vehicle' | 'permit_displayed';
+export type DismissReason = 'ticket_displayed' | 'disability_permit' | 'permit_displayed' | 'emergency_vehicle';
 
 /** A plate tagged after a disability-permit or emergency-services dismissal. */
-export type PlateFlagKind = 'disability' | 'emergency';
+export type PlateFlagKind = 'disability' | 'permit' | 'emergency';
 
 /**
  * Plate record tag: from the next day on, every scan of this plate on a timed list asks the
@@ -633,6 +660,11 @@ export interface PlateFlag {
   sourceScanId: string;
   /** Local day ("YYYY-MM-DD") the vehicle was last confirmed; scans that day need no check. */
   confirmedDay: string;
+  /**
+   * Permit displayed: where that permit applies (owner direction 30/11/2026). The tag only asks for
+   * a check on a kerb in the same parking area (or, without one, on the same street).
+   */
+  where?: { council?: string; rpa?: string; street?: string };
 }
 
 /**
@@ -671,7 +703,7 @@ export interface Observation {
   /** Scans that joined this timing through a look-alike link ("Same vehicle", WF-S28). */
   linkedScanIds?: string[];
   /** A valid FS permit in a paid foreshore space: no payment required (no payment check, never 702); time limits apply. */
-  paymentWaived?: 'foreshore';
+  paymentWaived?: 'foreshore' | 'ticket';
   /** Payment check result carried forward from the first scan so a re-scan can compare (WF-S30). */
   payment?: { status: 'paid' | 'not_found'; paidTo?: number };
   /**

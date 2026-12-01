@@ -28,6 +28,7 @@ import {
   type HotEntry,
   type HotList,
   type PaymentAreas,
+  type PermitZoneList,
   type PlateList,
   type RiskLevel,
   type RiskTag,
@@ -72,7 +73,13 @@ export interface BaysDraft {
   points: { bay: number; lat: number; lng: number; sign?: string }[];
   source: string;
 }
-export type ImportDraft = TimedDraft | AllowDraft | HotDraft | BaysDraft;
+/** A kerb signed only PZ (permit holders of its area, at all times), from a timed-segments CSV. */
+export interface PermitZoneDraft {
+  kind: 'permit_zone';
+  list: Draftable<PermitZoneList>;
+  source: string;
+}
+export type ImportDraft = TimedDraft | AllowDraft | HotDraft | BaysDraft | PermitZoneDraft;
 
 export interface ImportIssue {
   file: string;
@@ -227,6 +234,8 @@ const NOTE_LABELS: Record<string, [string, UntimedControl['control']]> = {
   bus_zone: ['Bus zone', 'bus_zone'],
   taxi_zone: ['Taxi zone', 'taxi_zone'],
   permit_zone: ['Permit zone', 'permit_zone'],
+  // "PZ", as council maps and kerb plates label it.
+  pz: ['Permit zone', 'permit_zone'],
   disabled: ['Disabled parking', 'accessible'],
   accessible: ['Accessible parking', 'accessible'],
   works_zone: ['Works zone', 'works_zone'],
@@ -545,7 +554,10 @@ function timedFromCsv(file: string, table: string[][], out: ImportResult): void 
         issue(`limit_minutes "${row.minutes}" must be a whole number between 1 and 1440.`);
         continue;
       }
-      const days = parseDays(row.days ?? '');
+      // PZ: permit holders only at all times unless the signs split it by time (owner direction
+      // 30/11/2026), so a PZ row without days applies every day.
+      const permitZoneRow = control === 'permit_zone' || (!control && !!row.sign && (parseSign(row.sign) as { control?: string }).control === 'permit_zone');
+      const days = permitZoneRow && !row.days?.trim() ? ([0, 1, 2, 3, 4, 5, 6] as Weekday[]) : parseDays(row.days ?? '');
       if (!days) {
         issue(`days "${row.days}" not understood (use Mon-Fri, Sat-Sun, Mon,Wed or Every day).`);
         continue;
@@ -647,6 +659,35 @@ function timedFromCsv(file: string, table: string[][], out: ImportResult): void 
     l.notes = g.notes.join('\n');
     l.payment = cleanPayment(l.payment!);
     if (g.untimed.length) l.untimedControls = g.untimed;
+    // Signed only PZ: a permit zone for the kerb's area, enforced by permit, not by time. A PZ
+    // signed for some days or hours keeps them as its schedule (outside them: no restriction).
+    const allTimes = (u: UntimedControl) => u.days.length === 7 && (u.allDay || (u.startTime === '00:00' && u.endTime === '24:00'));
+    if (!g.draft.pending && !g.timed && g.untimed.length && g.untimed.every((u) => u.control === 'permit_zone')) {
+      const schedule = g.untimed.some(allTimes) ? [] : g.untimed.map(({ days, allDay, startTime, endTime }) => ({ days, allDay, startTime, endTime }));
+      const council = /^(?:\d+-)?([a-z]{2,8})-/.exec(l.externalId ?? '')?.[1];
+      const rpa = l.rpa?.trim().toUpperCase();
+      if (!council || !rpa || !/^\d{1,2}[A-Z]?$/.test(rpa)) {
+        out.issues.push({ file, row: g.lines[0], message: `${describeSegment(l.segment)}: a permit zone needs its council (a segment_id such as copp-…) and permit_area (such as 25 or 4B).` });
+        continue;
+      }
+      out.drafts.push({
+        kind: 'permit_zone',
+        source: g.draft.source,
+        list: {
+          type: 'permit_zone',
+          name: l.name,
+          notes: l.notes,
+          segment: l.segment,
+          councilCode: council,
+          rpa,
+          ...(l.externalId ? { externalId: l.externalId } : {}),
+          ...(l.patrolZone ? { patrolZone: l.patrolZone } : {}),
+          ...(l.patrolZoneName ? { patrolZoneName: l.patrolZoneName } : {}),
+          ...(schedule.length ? { schedule } : {}),
+        },
+      });
+      continue;
+    }
     // Signs given but none of them timed (e.g. No Stopping only): nothing to time.
     if (!g.draft.pending && !g.timed) {
       out.skipped.push(`${describeSegment(l.segment)}: no timed parking (${[...new Set(g.untimed.map((u) => u.label))].join('; ')}) — rows ${g.lines.join(', ')}`);
@@ -1230,8 +1271,12 @@ export interface ImportPlan {
  */
 export function planImport(drafts: readonly ImportDraft[], existing: readonly PlateList[], opts: { updateExisting: boolean }, now = Date.now()): ImportPlan {
   // A timed list is found by its dataset external ID first, then by its segment.
+  // Permit zones are kerbs too: found the same way, so a pending kerb imported earlier becomes the
+  // permit zone (or a permit zone a timed list) instead of a second list for the same kerb.
   const keysOf = (l: { type: PlateList['type']; name: string; segment?: StreetSegment; externalId?: string }): string[] =>
-    l.type === 'timed' ? [...(l.externalId ? [`ext:${l.externalId}`] : []), `timed:${segmentKey(l.segment!)}`] : [`${l.type}:${l.name.trim().toLowerCase()}`];
+    l.type === 'timed' || (l.type === 'permit_zone' && l.externalId)
+      ? [...(l.externalId ? [`ext:${l.externalId}`] : []), `timed:${segmentKey(l.segment!)}`]
+      : [`${l.type}:${l.name.trim().toLowerCase()}`];
   const index = new Map<string, PlateList>();
   for (const l of existing) for (const k of keysOf(l)) if (!index.has(k)) index.set(k, l);
   const changed = new Map<string, { list: PlateList; isNew: boolean }>();
@@ -1306,6 +1351,16 @@ export function planImport(drafts: readonly ImportDraft[], existing: readonly Pl
 }
 
 function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
+  // The kerb's signs changed type (pending or timed → PZ only, or PZ → timed): the new list takes
+  // the kerb's place, keeping its ID so earlier scans stay linked to it.
+  const kept = { id: target.id, createdAt: target.createdAt, updatedAt: now, ...(target.source ? { source: target.source } : {}) };
+  if (d.kind === 'permit_zone' && (target.type === 'permit_zone' || target.type === 'timed')) {
+    return { ...structuredClone(d.list), ...kept, notes: d.list.notes || target.notes } as PlateList;
+  }
+  if (d.kind === 'timed' && target.type === 'permit_zone') {
+    if (d.pending) return target;
+    return { ...structuredClone(d.list), ...kept, notes: d.list.notes || target.notes } as PlateList;
+  }
   if (d.kind === 'timed' && target.type === 'timed') {
     const l = d.list;
     return {
@@ -1318,7 +1373,9 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
       ...(l.bayPoints?.length ? { bayPoints: l.bayPoints } : {}),
       ...(l.externalId ? { externalId: l.externalId } : {}),
       ...(l.displayId ? { displayId: l.displayId } : {}),
-      ...(l.untimedControls?.length ? { untimedControls: structuredClone(l.untimedControls) } : {}),
+      // Signs supplied: they replace the kerb's untimed rules too, so a PZ taken off the signs is no
+      // longer enforced. A pending row leaves them as they were.
+      ...(d.pending ? {} : { untimedControls: structuredClone(l.untimedControls ?? []) }),
       ...(l.payment ? { payment: l.payment } : {}),
       segment: { ...target.segment, ...(l.segment.suburb ? { suburb: l.segment.suburb } : {}) },
       restrictions: d.pending ? target.restrictions : structuredClone(l.restrictions),

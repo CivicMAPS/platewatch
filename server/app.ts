@@ -304,7 +304,15 @@ export function createApp(db: Db, cfg: Config) {
 
   /* ─────────── WS3 4.3: known-vehicle tags (shared; removed in CommandMAPS with a reason) ─────────── */
 
-  const TAG_KINDS = ['disability', 'emergency'];
+  const TAG_KINDS = ['disability', 'emergency', 'permit'];
+  /** A permit tag's place (council, parking area, street), text fields only; null for other kinds. */
+  const tagWhere = (v: unknown): string | null => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    const src = v as Record<string, unknown>;
+    const out: Record<string, string> = {};
+    for (const k of ['council', 'rpa', 'street']) { const x = str(src[k], 120).trim(); if (x) out[k] = x; }
+    return Object.keys(out).length ? JSON.stringify(out) : null;
+  };
   const CONSOLE_REMOVAL = Object.keys(TAG_REMOVAL_REASONS);
   const DEVICE_REMOVAL = ['not_confirmed', 'removed_on_device'];
   const changeTags = <T>(fn: (q: Tx) => Promise<T>) => tx(db, async (q) => {
@@ -323,9 +331,9 @@ export function createApp(db: Db, cfg: Config) {
   r.on('PUT', '/api/tags/:key', async (c) => {
     const keyId = await needDevice(c);
     const key = plateKey(normalisePlate(str(c.params.key, 16)));
-    const b = await c.body<{ plate?: string; kind?: string; createdAt?: number; sourceScanId?: string; confirmedDay?: string }>();
+    const b = await c.body<{ plate?: string; kind?: string; createdAt?: number; sourceScanId?: string; confirmedDay?: string; where?: unknown }>();
     const kind = need(str(b.kind, 16), 'kind');
-    if (!key || !TAG_KINDS.includes(kind)) throw new HttpError(400, 'tag', 'Plate and kind (disability / emergency) required.');
+    if (!key || !TAG_KINDS.includes(kind)) throw new HttpError(400, 'tag', 'Plate and kind (disability / emergency / permit) required.');
     const createdAt = num(b.createdAt);
     if (createdAt === null) throw new HttpError(400, 'createdAt', 'createdAt required.');
     const removed = await changeTags(async (q) => {
@@ -335,11 +343,12 @@ export function createApp(db: Db, cfg: Config) {
       );
       if (tombstone.rowCount) return true;
       const row = (await q.query<{ removed: boolean }>(
-      `insert into plate_tags (key, plate, kind, created_at, source_scan_id, confirmed_day, officer_number, device_key_id)
-       values ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7,$8)
+      `insert into plate_tags (key, plate, kind, created_at, source_scan_id, confirmed_day, officer_number, device_key_id, tag_where)
+       values ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7,$8,$9)
        on conflict (key) do update set
          plate = case when excluded.created_at > plate_tags.created_at then excluded.plate else plate_tags.plate end,
          kind = case when excluded.created_at > plate_tags.created_at then excluded.kind else plate_tags.kind end,
+         tag_where = case when excluded.created_at > plate_tags.created_at then excluded.tag_where else plate_tags.tag_where end,
          created_at = greatest(plate_tags.created_at, excluded.created_at),
          confirmed_day = case
            when excluded.created_at > plate_tags.created_at then excluded.confirmed_day
@@ -354,7 +363,7 @@ export function createApp(db: Db, cfg: Config) {
          removal_note = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removal_note end,
          updated_at = now()
        returning removed_at is not null as removed`,
-      [key, normalisePlate(str(b.plate, 16)) || key, kind, createdAt, str(b.sourceScanId, 64) || null, str(b.confirmedDay, 10) || null, c.device?.officerNumber ?? null, keyId],
+      [key, normalisePlate(str(b.plate, 16)) || key, kind, createdAt, str(b.sourceScanId, 64) || null, str(b.confirmedDay, 10) || null, c.device?.officerNumber ?? null, keyId, kind === 'permit' ? tagWhere(b.where) : null],
       )).rows[0];
       return !!row?.removed;
     });
@@ -413,7 +422,7 @@ export function createApp(db: Db, cfg: Config) {
     await staffAuth(c);
     const rows = await db.query('select * from plate_tags order by (removed_at is null) desc, coalesce(removed_at, created_at) desc limit 500');
     return {
-      tags: rows.rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, officerNumber: t.officer_number, sourceScanId: t.source_scan_id, removedAt: ms(t.removed_at), removedBy: t.removed_by, removalReason: t.removal_reason, removalNote: t.removal_note })),
+      tags: rows.rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, where: t.tag_where ?? null, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, officerNumber: t.officer_number, sourceScanId: t.source_scan_id, removedAt: ms(t.removed_at), removedBy: t.removed_by, removalReason: t.removal_reason, removalNote: t.removal_note })),
       reasons: TAG_REMOVAL_REASONS,
     };
   });

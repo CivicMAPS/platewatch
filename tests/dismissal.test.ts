@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyDismissal, confirmFlag, disabilityBlocked, DISMISS_REASONS, FLAG_MESSAGE } from '../src/lib/dismissal';
+import { applyDismissal, confirmFlag, disabilityBlocked, DISMISS_REASONS, dismissReasonsFor, FLAG_MESSAGE } from '../src/lib/dismissal';
 import { disabilityDoubles, evaluate, newObservation } from '../src/lib/engine';
 import type { Observation, ScanRecord } from '../src/lib/types';
 import { at, r2P, timed } from './fixtures';
@@ -12,19 +12,28 @@ const scan = { id: 's2', plate: 'ABC123', outcome: 'overstay', meta: { capturedA
 const base = { list, hotLists: [], allowLists: [] };
 
 describe('dismissing an overstay alert', () => {
-  it('offers the three reasons; only disability and emergency tag the plate', () => {
-    expect(DISMISS_REASONS.map((r) => [r.reason, r.flag ?? null])).toEqual([
-      ['disability_permit', 'disability'],
-      ['emergency_vehicle', 'emergency'],
-      ['permit_displayed', null],
+  it('offers the four reasons (owner direction 30/11/2026); all but a ticket tag the plate', () => {
+    expect(DISMISS_REASONS.map((r) => [r.reason, r.flag ?? null, !!r.paidOnly])).toEqual([
+      ['ticket_displayed', null, true],
+      ['disability_permit', 'disability', false],
+      ['permit_displayed', 'permit', false],
+      ['emergency_vehicle', 'emergency', false],
     ]);
+  });
+
+  it('ticket displayed: no payment offence on this timing, which continues; no tag', () => {
+    const out = applyDismissal({ scan, observation: obs, reason: 'ticket_displayed', at: MON_1130 });
+    expect(out.observation).toMatchObject({ status: obs.status, paymentWaived: 'ticket' });
+    expect(out.observation.closedAt).toBe(obs.closedAt);
+    expect(out.flag).toBeUndefined();
   });
 
   it('keeps the scan with the reason and closes the timing as dismissed', () => {
     const out = applyDismissal({ scan, observation: obs, reason: 'permit_displayed', at: MON_1130 + 5000 });
     expect(out.scan).toMatchObject({ outcome: 'overstay', alertDismissal: { reason: 'permit_displayed', at: MON_1130 + 5000 } });
     expect(out.observation).toMatchObject({ status: 'dismissed', dismissReason: 'permit_displayed', closedAt: MON_1130 + 5000 });
-    expect(out.flag).toBeUndefined();
+    // A displayed resident permit tags the plate: later sightings ask to check for it.
+    expect(out.flag).toMatchObject({ kind: 'permit', plate: 'ABC123' });
   });
 
   it('tags the plate on a disability or emergency dismissal, confirmed for the day of the scan', () => {
@@ -99,7 +108,7 @@ describe('emergency vehicle and displayed permit: timing closed', () => {
   it('next day: the check pop-up; Confirmed is recorded without a timer', () => {
     const d = evaluate({ ...base, observations: [dismissed.observation], flags: [flag], at: at(2026, 11, 17, 9, 0), plate: 'ABC123' }).decision;
     expect(d).toMatchObject({ kind: 'timed_flag_check', flag: { kind: 'emergency' }, then: { kind: 'timed_new' }, confirmed: { kind: 'timed_flag_exempt' } });
-    expect(FLAG_MESSAGE.emergency).toMatch(/emergency services vehicle — check vehicle/);
+    expect(FLAG_MESSAGE.emergency).toMatch(/police \/ emergency vehicle — check vehicle/);
     const kept = confirmFlag(flag, at(2026, 11, 17, 9, 0));
     expect(evaluate({ ...base, observations: [], flags: [kept], at: at(2026, 11, 17, 15, 0), plate: 'ABC123' }).decision.kind).toBe('timed_flag_exempt');
     expect(evaluate({ ...base, observations: [], flags: [kept], at: at(2026, 11, 18, 9, 0), plate: 'ABC123' }).decision.kind).toBe('timed_flag_check');
@@ -107,5 +116,27 @@ describe('emergency vehicle and displayed permit: timing closed', () => {
 
   it('dismissed (tag removed): timed as usual', () => {
     expect(evaluate({ ...base, observations: [], flags: [], at: at(2026, 11, 17, 9, 0), plate: 'ABC123' }).decision.kind).toBe('timed_new');
+  });
+});
+
+describe('permit displayed tag (owner direction 30/11/2026)', () => {
+  it('next day: the check pop-up; Confirmed is recorded without a timer, like an emergency vehicle', () => {
+    const tag = { key: 'ABC123', plate: 'ABC123', kind: 'permit' as const, createdAt: MON_1130, sourceScanId: 's2', confirmedDay: '2026-11-16', where: { council: 'copp', rpa: '25' } };
+    const base2 = { list: timed({ rpa: 'copp-rpa25' }), hotLists: [], allowLists: [], observations: [], plate: 'ABC123' };
+    const d = evaluate({ ...base2, flags: [tag], at: at(2026, 11, 17, 9, 0) }).decision;
+    expect(d).toMatchObject({ kind: 'timed_flag_check', flag: { kind: 'permit' }, confirmed: { kind: 'timed_flag_exempt' } });
+    expect(FLAG_MESSAGE.permit).toMatch(/resident permit vehicle — check vehicle/);
+  });
+});
+
+describe('reasons offered (review 30/11/2026)', () => {
+  const r = (ctx: { paid: boolean; overstay: boolean; statutory: boolean }) => dismissReasonsFor(ctx).map((x) => x.reason);
+  it('ticket displayed: paid spaces, no-payment or first sighting only, never for an overstay', () => {
+    expect(r({ paid: true, overstay: false, statutory: false })).toContain('ticket_displayed');
+    expect(r({ paid: true, overstay: true, statutory: false })).not.toContain('ticket_displayed');
+    expect(r({ paid: false, overstay: false, statutory: false })).not.toContain('ticket_displayed');
+  });
+  it('statutory restriction: emergency vehicle only', () => {
+    expect(r({ paid: true, overstay: false, statutory: true })).toEqual(['emergency_vehicle']);
   });
 });

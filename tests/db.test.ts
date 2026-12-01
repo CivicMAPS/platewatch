@@ -32,7 +32,7 @@ import {
 } from '../src/lib/db';
 import { applyDismissal } from '../src/lib/dismissal';
 import { newObservation } from '../src/lib/engine';
-import type { DismissedCapture, ScanRecord } from '../src/lib/types';
+import type { DismissedCapture, PermitZoneList, ScanRecord, TimedList, Weekday } from '../src/lib/types';
 import { allow, at, r2P, timed } from './fixtures';
 
 const scan = (id: string, listId: string, createdAt: number, observationId: string | null = null): ScanRecord => ({
@@ -459,5 +459,117 @@ describe('timing location and correction history', () => {
     });
     expect(await amended?.image.text()).toBe(await initial.image.text());
     expect((await getOutbox()).filter(({ kind }) => kind === 'scan')).toMatchObject([{ id: initial.id }]);
+  });
+});
+
+describe('correcting a scan after its kerb changed list type (review 30/11/2026)', () => {
+  const zoneOf = (id: string, segment: TimedList['segment']): PermitZoneList => ({
+    type: 'permit_zone', id, name: 'Ashworth St PZ', notes: '', createdAt: 0, updatedAt: 0, segment, councilCode: 'copp', rpa: '25', externalId: 'copp-x:south:all',
+  });
+
+  it('a timed scan is re-checked as timed after its kerb became a permit zone', async () => {
+    const { correctRecord } = await import('../src/lib/corrections');
+    const list = timed({ id: 'kerb' });
+    await putList(list);
+    const t = at(2026, 11, 16, 10);
+    const obs = newObservation({ id: 'o', list, plate: 'ABC123', scanId: 's', at: t, instance: { restriction: r2P(), start: t, end: t + 3600000 } });
+    const original = scan('s', list.id, t, 'o');
+    original.meta.restriction = r2P();
+    original.meta.segment = list.segment;
+    await saveScan(original, obs);
+    await putList(zoneOf(list.id, list.segment));
+    await correctRecord('s', 'ABQ123', 'ABC123');
+    const edited = await getScan('s');
+    expect(edited?.outcome).not.toBe('permit_unconfirmed');
+    expect(edited?.amendmentResult).toMatch(/^timed_/);
+  });
+
+  it('a permit zone scan is re-checked as a permit zone after its kerb became timed', async () => {
+    const { correctRecord } = await import('../src/lib/corrections');
+    const list = timed({ id: 'kerb2' });
+    const t = at(2026, 11, 16, 10);
+    const original = { ...scan('z', list.id, t), outcome: 'permit_unconfirmed' as const };
+    original.meta.permitZone = { councilCode: 'copp', rpa: '25', segment: list.segment };
+    await putList(zoneOf(list.id, list.segment));
+    await saveScan(original);
+    await putList(list);
+    await correctRecord('z', 'ABQ123', 'ABC123');
+    const edited = await getScan('z');
+    expect(edited).toMatchObject({ plate: 'ABQ123', outcome: 'permit_unconfirmed', observationId: null });
+    expect(await getActiveObservations(list.id)).toHaveLength(0);
+  });
+});
+
+describe('correcting a scan taken while a timed kerb was a permit zone (review 30/11/2026)', () => {
+  it('clears the original permit exemption and records the corrected plate as permit-unconfirmed', async () => {
+    const { correctRecord } = await import('../src/lib/corrections');
+    const sat10 = at(2026, 12, 5, 10);
+    const kerb = timed({
+      id: 'mixed', rpa: '25', externalId: 'copp-x:north:all',
+      restrictions: [r2P({ days: [1, 2, 3, 4, 5], startTime: '08:00', endTime: '18:00' })],
+      untimedControls: [{ control: 'permit_zone', label: 'Permit zone', days: [0, 1, 2, 3, 4, 5, 6], allDay: true, startTime: '00:00', endTime: '24:00', description: '' }],
+    });
+    await putList(kerb);
+    const original = { ...scan('pzs', kerb.id, sat10), outcome: 'permit_valid' as const,
+      exemption: { by: 'permit' as const, permitNo: 'PKRP/00001/2026', listName: 'COPP-RPA-25', status: 'valid · applies · RPA' } };
+    original.meta.restriction = null;
+    original.meta.segment = kerb.segment;
+    // As the scan view records it: no time limit in force, the kerb was a permit zone then.
+    original.meta.permitZone = { councilCode: 'copp', rpa: '25', segment: kerb.segment };
+    await saveScan(original);
+    // The PZ is later taken off the signs: the sighting is still re-checked as the permit zone it was.
+    await putList({ ...kerb, untimedControls: [] });
+    await correctRecord('pzs', 'NOPE11', 'ABC123');
+    const edited = await getScan('pzs');
+    expect(edited).toMatchObject({ plate: 'NOPE11', outcome: 'permit_unconfirmed', amendmentResult: 'permit_unconfirmed', observationId: null });
+    expect(edited?.exemption).toBeUndefined();
+  });
+});
+
+describe('correcting a scan taken outside a permit zone\'s signed hours (review 30/11/2026)', () => {
+  it('keeps the outcome: there was no restriction then', async () => {
+    const { correctRecord } = await import('../src/lib/corrections');
+    const sat10 = at(2026, 12, 5, 10);
+    const segment = timed().segment;
+    const schedule = [{ days: [1, 2, 3, 4, 5] as Weekday[], allDay: false, startTime: '09:00', endTime: '18:00' }];
+    await putList({ type: 'permit_zone', id: 'pz-hours', name: 'Weekday PZ', notes: '', createdAt: 0, updatedAt: 0, segment, councilCode: 'copp', rpa: '25', schedule });
+    const original = { ...scan('oh', 'pz-hours', sat10), outcome: 'reviewed' as const };
+    original.meta.permitZone = { councilCode: 'copp', rpa: '25', segment, schedule };
+    await saveScan(original);
+    // Even if the zone later becomes all-times, the weekend sighting had no restriction.
+    await putList({ type: 'permit_zone', id: 'pz-hours', name: 'Weekday PZ', notes: '', createdAt: 0, updatedAt: 0, segment, councilCode: 'copp', rpa: '25' });
+    await correctRecord('oh', 'NOPE11', 'ABC123');
+    expect(await getScan('oh')).toMatchObject({ plate: 'NOPE11', outcome: 'reviewed', amendmentResult: 'timed_not_in_force' });
+  });
+});
+
+describe('a hot-list record from a permit zone capture (review 30/11/2026)', () => {
+  it('is corrected as a hot-list record, not rebuilt as a permit zone', async () => {
+    const { correctRecord } = await import('../src/lib/corrections');
+    const { hot } = await import('./fixtures');
+    const list = hot(['ABQ123']);
+    await putList(list);
+    const t = at(2026, 12, 5, 10);
+    const rec = { ...scan('hz', list.id, t), outcome: 'hot_sighting' as const };
+    rec.meta.permitZone = { councilCode: 'copp', rpa: '25', segment: timed().segment };
+    await saveScan(rec);
+    await correctRecord('hz', 'ABQ123', 'ABC123');
+    expect(await getScan('hz')).toMatchObject({ plate: 'ABQ123', amendmentResult: 'hot_match', outcome: 'hot_sighting' });
+  });
+});
+
+describe('a held first sighting (Proceed never chosen; review 30/11/2026)', () => {
+  it('a plate correction does not start a timing for it', async () => {
+    const { correctRecord } = await import('../src/lib/corrections');
+    const list = timed({ id: 'held-kerb' });
+    await putList(list);
+    const t = at(2026, 11, 16, 10);
+    const held = { ...scan('held', list.id, t), outcome: 'reviewed' as const, timingHeld: true as const };
+    held.meta.restriction = r2P();
+    held.meta.segment = list.segment;
+    await saveScan(held);
+    await correctRecord('held', 'ABQ123', 'ABC123');
+    expect(await getScan('held')).toMatchObject({ plate: 'ABQ123', observationId: null, timingHeld: true });
+    expect(await getActiveObservations(list.id)).toHaveLength(0);
   });
 });

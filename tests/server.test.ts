@@ -208,6 +208,16 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await call('GET', '/api/console/tags', { staff: sup })).json.tags.find((x: { key: string }) => x.key === 'TAG001')).toMatchObject({ removalReason: 'not_confirmed' });
   });
 
+  it('resident-permit tags sync with their place; other kinds keep none (owner direction 30/11/2026)', async () => {
+    const tag = { plate: 'PMT001', kind: 'permit', createdAt: t(9), sourceScanId: 'sp1', confirmedDay: '2026-11-30', where: { council: 'copp', rpa: '25', junk: 1 } };
+    expect((await call('PUT', '/api/tags/PMT001', { body: tag })).json).toEqual({ key: 'PMT001', removed: false });
+    expect((await call('PUT', '/api/tags/DIS001', { body: { ...tag, plate: 'DIS001', kind: 'disability' } })).json).toEqual({ key: 'DIS001', removed: false });
+    expect((await call('PUT', '/api/tags/VIP001', { body: { ...tag, plate: 'VIP001', kind: 'vip' } })).status).toBe(400);
+    const tags = (await call('GET', '/api/console/tags', { staff: sup })).json.tags as { key: string; where: unknown }[];
+    expect(tags.find((x) => x.key === 'PMT001')).toMatchObject({ kind: 'permit', where: { council: 'copp', rpa: '25' } });
+    expect(tags.find((x) => x.key === 'DIS001')?.where).toBeNull();
+  });
+
   it('delivers an offline tag removal even when its device time predates the previous cursor', async () => {
     const newer = { plate: 'LATE01', kind: 'disability', createdAt: t(8) };
     const offline = { ...newer, plate: 'LATE02' };

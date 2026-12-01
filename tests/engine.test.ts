@@ -42,7 +42,9 @@ describe('timed list workflow', () => {
     a.entries[0]!.validFrom = '2026-11-16';
     a.entries[0]!.validTo = '2026-11-16';
     for (const t of [at(2026, 11, 16, 0, 0), MON_0900, at(2026, 11, 16, 23, 59, 59)]) expect(findPermits('RES001', list, [a], t)[0]!.validity).toBe('valid');
-    expect(findPermits('RES001', list, [a], at(2026, 11, 17, 0, 0))[0]).toMatchObject({ validity: 'expired', notYetValid: false });
+    // Past valid-to: two business days' grace (owner direction 30/11/2026), Mon → Wed.
+    expect(findPermits('RES001', list, [a], at(2026, 11, 18, 23, 59))[0]).toMatchObject({ validity: 'valid', inGrace: true });
+    expect(findPermits('RES001', list, [a], at(2026, 11, 19, 0, 0))[0]).toMatchObject({ validity: 'expired', notYetValid: false });
     expect(findPermits('RES001', list, [a], at(2026, 11, 15, 23, 59))[0]).toMatchObject({ validity: 'expired', notYetValid: true });
   });
 
@@ -53,7 +55,7 @@ describe('timed list workflow', () => {
 
   it('only two statuses: expired and not yet valid are both "expired", never exempt by themselves', () => {
     const a = allow(['RES001', 'RES002']);
-    a.entries[0]!.validTo = '2026-11-15';
+    a.entries[0]!.validTo = '2026-11-11'; // Wed: grace ends Fri 13th
     a.entries[1]!.validFrom = '2026-11-17';
     expect(evaluate({ ...base, allowLists: [a], at: MON_0900, plate: 'RES001' }).decision).toMatchObject({ kind: 'timed_permit', hits: [{ validity: 'expired' }], then: { kind: 'timed_new' } });
     expect(evaluate({ ...base, allowLists: [a], at: MON_0900, plate: 'RES002' }).decision).toMatchObject({ kind: 'timed_permit', hits: [{ validity: 'expired', notYetValid: true }] });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupByZone, patrolZones, searchTimedLists, zoneLabel, NO_ZONE } from '../src/lib/listIndex';
+import { groupByZone, hasLoadingZone, isAllTimesPermitZone, patrolZones, searchTimedLists, zoneKey, zoneLabel, NO_ZONE } from '../src/lib/listIndex';
 import type { TimedList } from '../src/lib/types';
 import { timed } from './fixtures';
 
@@ -139,5 +139,31 @@ describe('display ID', () => {
   it('finds a segment by what users see (com-20567)', () => {
     const l = seg('bourke', 'Bourke Street', 'Russell Street', 'Swanston Street', { displayId: 'com-20567', roadSegmentId: '20567' });
     expect(searchTimedLists([...lists, l], 'com-20567').map((r) => r.list.id)).toEqual(['bourke']);
+  });
+});
+
+describe('imported permit zones in patrol zones (review 30/11/2026)', () => {
+  it('a permit zone carries its kerb’s patrol zone for the zone filter', () => {
+    const zone = { type: 'permit_zone' as const, patrolZone: '13', patrolZoneName: undefined };
+    expect(zoneKey(zone)).toBe('13');
+    expect(patrolZones([zone, { patrolZone: '9' }])).toEqual(['9', '13']);
+    expect(zoneKey({})).toBe(NO_ZONE);
+  });
+});
+
+describe('kerb kind filters (owner direction 30/11/2026)', () => {
+  const pz = { type: 'permit_zone' as const, id: 'z', name: 'PZ', notes: '', createdAt: 0, updatedAt: 0, segment: timed().segment, councilCode: 'copp', rpa: '25' };
+  it('PZ all times: permit zones without a schedule only', () => {
+    expect(isAllTimesPermitZone(pz)).toBe(true);
+    expect(isAllTimesPermitZone({ ...pz, schedule: [{ days: [1, 2, 3, 4, 5], allDay: false, startTime: '09:00', endTime: '18:00' }] })).toBe(false);
+    expect(isAllTimesPermitZone(timed())).toBe(false);
+  });
+  it('loading zones: an LZ sign or a loading zone control on a timed kerb', () => {
+    const lz = timed();
+    lz.restrictions = [{ ...lz.restrictions[0]!, code: 'LZ30', limitMinutes: 30 }];
+    expect(hasLoadingZone(lz)).toBe(true);
+    expect(hasLoadingZone({ ...timed(), untimedControls: [{ control: 'loading_zone', label: 'Loading zone', days: [1], allDay: true, startTime: '00:00', endTime: '24:00', description: '' }] })).toBe(true);
+    expect(hasLoadingZone(timed())).toBe(false);
+    expect(hasLoadingZone(pz)).toBe(false);
   });
 });

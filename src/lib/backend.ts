@@ -272,7 +272,7 @@ async function pushFlag(item: OutboxItem): Promise<boolean> {
     if (!(await acknowledgeFlagRemoval(item)) || !f) return false;
   }
   if (f) {
-    const res = await request<{ removed?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay } });
+    const res = await request<{ removed?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay, ...(f.where ? { where: f.where } : {}) } });
     if (res.removed) await dropFlagIf(key, (cur) => !!cur && cur.createdAt <= f.createdAt);
     return true;
   }

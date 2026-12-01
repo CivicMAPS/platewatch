@@ -4,6 +4,7 @@ import { dataUrlToBlob } from './exif';
 import { plateKey } from './plate';
 import { normalisePayment, prunePaidBy } from './payment';
 import { SIDES } from './kerbsideRelease';
+import { PERMIT_TYPE_LABEL } from './permit';
 import type { RestrictionReport } from './restrictionReport';
 import type { DismissedCapture, HotListEvent, Observation, PaidBy, PaymentAreas, PaymentCheck, PlateFlag, PlateList, ScanRecord, StreetSide } from './types';
 
@@ -175,6 +176,17 @@ export function sanitisePaidBy(v: unknown): PaidBy {
 }
 
 /** Validate and sanitise lists from an untrusted file. Throws with a readable message. */
+/** A permit tag's place (parking area and council, or street), kept as text fields only. */
+function flagWhere(v: unknown): Pick<PlateFlag, 'where'> {
+  if (!isObj(v)) return {};
+  const where: NonNullable<PlateFlag['where']> = {};
+  for (const k of ['council', 'rpa', 'street'] as const) {
+    const x = v[k];
+    if (typeof x === 'string' && x.trim()) where[k] = x.trim().slice(0, 120);
+  }
+  return Object.keys(where).length ? { where } : {};
+}
+
 export function parseBackup(text: string): {
   lists: PlateList[];
   observations: Observation[];
@@ -216,7 +228,7 @@ export function parseBackup(text: string): {
           // Permit details: strings only; streets a list of strings.
           for (const k of ['vehicle', 'rpa', 'registrationType', 'make', 'bodyType', 'colour', 'registrationState'] as const) if (typeof out[k] !== 'string' || !out[k]) delete out[k];
           // Permit details (schemas/civicmaps-parking-permit.v1.schema.json).
-          if (Array.isArray(out.permitTypes)) out.permitTypes = (out.permitTypes as unknown[]).filter((t) => t === 'RPA' || t === 'RSP' || t === 'RP' || t === 'FS');
+          if (Array.isArray(out.permitTypes)) out.permitTypes = (out.permitTypes as unknown[]).filter((t) => typeof t === 'string' && Object.hasOwn(PERMIT_TYPE_LABEL, t));
           if (!Array.isArray(out.permitTypes) || !(out.permitTypes as unknown[]).length) delete out.permitTypes;
           const c = out.council as Record<string, unknown> | undefined;
           if (isObj(c) && typeof c.code === 'string' && c.code) out.council = { code: c.code, ...(typeof c.linkingId === 'string' && c.linkingId ? { linkingId: c.linkingId } : {}) };
@@ -309,7 +321,7 @@ export function parseBackup(text: string): {
   }
   const flags = Array.isArray(raw.flags)
     ? (raw.flags as unknown[])
-        .filter((f): f is Record<string, unknown> => isObj(f) && typeof f.plate === 'string' && (f.kind === 'disability' || f.kind === 'emergency'))
+        .filter((f): f is Record<string, unknown> => isObj(f) && typeof f.plate === 'string' && (f.kind === 'disability' || f.kind === 'permit' || f.kind === 'emergency'))
         .map((f): PlateFlag => ({
           key: plateKey(str(f.plate)),
           plate: str(f.plate),
@@ -317,6 +329,7 @@ export function parseBackup(text: string): {
           createdAt: typeof f.createdAt === 'number' ? f.createdAt : 0,
           sourceScanId: str(f.sourceScanId),
           confirmedDay: typeof f.confirmedDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(f.confirmedDay) ? f.confirmedDay : '',
+          ...flagWhere(f.where),
         }))
     : undefined;
   const hotEvents = Array.isArray(raw.hotEvents)

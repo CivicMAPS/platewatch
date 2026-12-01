@@ -50,6 +50,8 @@ describe('701 / 702 decision table (WF-S30, owner 25/11/2026: time first, then p
 
   it('foreshore permit (payment waived): never 702', () => {
     expect(offenceFor({ ...base, paymentWaived: 'foreshore', payment: { status: 'not_found' } }, t(9, 0))).toBeNull();
+    // Ticket displayed (dismissal reason, owner direction 30/11/2026): no 702 on this timing; 701 still applies.
+    expect(offenceFor({ ...base, paymentWaived: 'ticket', payment: { status: 'not_found' } }, t(9, 0))).toBeNull();
   });
 
   it('the officer is only ever shown 702 — never 702e', () => {

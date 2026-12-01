@@ -7,7 +7,7 @@
  * Hot lists are always checked (officer safety), whichever list is selected.
  */
 import { comparePlates, plateKey, type MatchStrength } from './plate';
-import { restrictionInForce, nextRestrictionStart, type RestrictionInstance } from './restriction';
+import { periodInForce, permitZoneInForce, restrictionInForce, nextRestrictionStart, type RestrictionInstance } from './restriction';
 import { localDateString } from './time';
 import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateList, ScanRecord, StreetSegment, TimedList, TimingLocation } from './types';
 import { parseArea, parsePermitNumber, permitValidity, validPermitDate } from './permit';
@@ -41,6 +41,8 @@ export interface PermitHit extends AllowHit {
   validity: 'valid' | 'expired' | 'unverified';
   /** Expired because valid-from is still to come. */
   notYetValid: boolean;
+  /** Past valid-to but within the two-business-day grace period: still valid. */
+  inGrace?: true;
   scope: PermitScope;
   /** The permit type the scope came from (absent for permits held without types). */
   basis?: PermitType;
@@ -72,6 +74,12 @@ export type Decision =
       overstay: boolean;
     }
   | { kind: 'timed_possible'; candidates: Observation[]; instance: RestrictionInstance; concession?: 'disability' }
+  /**
+   * A first sighting not timed yet (scan view, owner direction 30/11/2026): in Single mode or with
+   * the camera, where no payment is required, the officer chooses Proceed (timing starts) or
+   * Dismiss (a reason). Multi patrol captures start timing straight away.
+   */
+  | { kind: 'timed_proceed'; then: Extract<Decision, { kind: 'timed_new' }> }
   | { kind: 'zone_permits'; hits: PermitHit[] }
   | { kind: 'permit_unconfirmed' }
   | { kind: 'hot_match' }
@@ -99,11 +107,9 @@ export interface EngineResult {
   expireObservationIds: string[];
 }
 
+/** Valid at `at`, including the grace period after the end date (see permitValidity). */
 export function isAllowEntryValid(entry: AllowEntry, at: number): boolean {
-  const today = localDateString(at);
-  if (entry.validFrom && today < entry.validFrom) return false;
-  if (entry.validTo && today > entry.validTo) return false;
-  return true;
+  return permitValidity(entry, at).status === 'valid';
 }
 
 export function findHotHits(plate: string, hotLists: readonly HotList[]): HotHit[] {
@@ -187,8 +193,10 @@ function zoneScope(entry: AllowEntry, zone: PermitZoneList): Pick<PermitHit, 'sc
   if (!types || !council) return { scope: 'unknown' };
   if (council !== zone.councilCode) return { scope: 'other_area' };
   const area = parseArea(entry.rpa ?? '');
-  if (types.includes('RPA') && area.area === zone.rpa && (!area.council || area.council === council))
-    return { scope: 'applies', basis: 'RPA' };
+  // An area permit, or a community service / club permit, applies in its own parking area.
+  const areaType = types.includes('RPA') ? 'RPA' : types.includes('CS') ? 'CS' : null;
+  if (areaType && area.area === zone.rpa && (!area.council || area.council === council))
+    return { scope: 'applies', basis: areaType };
   const streets = entry.address?.street ? [entry.address.street] : entry.streets ?? [];
   if (types.includes('RSP') && streets.some((street) => permitStreet(street) === permitStreet(zone.segment.street)))
     return { scope: 'applies', basis: 'RSP' };
@@ -209,10 +217,12 @@ export function findPermits(plate: string, list: TimedList | PermitZoneList, all
     const linked = list.type === 'timed' && list.allowListIds.includes(a.id);
     for (const entry of a.entries) {
       if (plateKey(entry.plate) !== key) continue;
-      const { status: validity, notYetValid } = permitValidity(entry, at);
+      const { status: validity, notYetValid, inGrace } = permitValidity(entry, at);
+      const grace = inGrace ? { inGrace: true as const } : {};
       if (list.type === 'permit_zone') {
-        const dated = validPermitDate(entry.validFrom) && validPermitDate(entry.validTo);
-        hits.push({ list: a, entry, validity: dated ? validity : 'unverified', notYetValid, linked, ...zoneScope(entry, list) });
+        // The end date decides (expired after it and the grace period); a start date is optional.
+        const dated = validPermitDate(entry.validTo) && (!entry.validFrom || validPermitDate(entry.validFrom));
+        hits.push({ list: a, entry, validity: dated ? validity : 'unverified', notYetValid, ...(dated ? grace : {}), linked, ...zoneScope(entry, list) });
         continue;
       }
       // Areas and foreshore rights are council-scoped: com 7 is not copp 7 (§13).
@@ -221,11 +231,13 @@ export function findPermits(plate: string, list: TimedList | PermitZoneList, all
       const inArea = !!permitArea && !!listArea && permitArea.area === listArea.area && sameCouncil && (!listArea.council || !entry.council || listArea.council === entry.council.code);
       const streets = [...(entry.streets ?? []), ...(entry.address ? [entry.address.street] : [])].map(streetKey).filter(Boolean);
       const onStreet = streets.includes(segStreet) && sameCouncil;
-      const types = entry.permitTypes ?? [];
+      // Types held on the entry, or read from its number (permits imported before a prefix was known).
+      const types = entry.permitTypes ?? parsePermitNumber(entry.permitNo ?? '')?.types ?? [];
       let scope: PermitScope;
       let basis: PermitType | undefined;
       if (types.length) {
         if (types.includes('RPA') && inArea) [scope, basis] = ['applies', 'RPA'];
+        else if (types.includes('CS') && inArea) [scope, basis] = ['applies', 'CS'];
         else if (types.includes('RSP') && onStreet) [scope, basis] = ['applies', 'RSP'];
         else if (types.includes('RP') && onStreet) [scope, basis] = ['applies', 'RP'];
         else if (types.includes('FS') && sameCouncil && restriction && isForeshoreRestriction(restriction.code, restriction.description)) [scope, basis] = ['payment_only', 'FS'];
@@ -235,7 +247,7 @@ export function findPermits(plate: string, list: TimedList | PermitZoneList, all
         const hasScope = !!permitArea || streets.length > 0;
         scope = inArea || onStreet ? 'applies' : hasScope ? 'other_area' : linked ? 'applies' : 'unknown';
       }
-      hits.push({ list: a, entry, validity, notYetValid, scope, ...(basis ? { basis } : {}), linked });
+      hits.push({ list: a, entry, validity, notYetValid, ...grace, scope, ...(basis ? { basis } : {}), linked });
     }
   }
   const rank: Record<PermitScope, number> = { applies: 0, payment_only: 1, unknown: 2, other_area: 3 };
@@ -295,7 +307,15 @@ function decideTimed(input: EngineInput, list: TimedList, expireIds: Set<string>
   const { at, plate } = input;
   const key = plateKey(plate);
   const rest = decideTiming(input, list, expireIds);
-  if (rest.kind === 'timed_not_in_force') return rest;
+  if (rest.kind === 'timed_not_in_force') {
+    // No time limit in force, but the kerb is a permit zone now ("PZ at all other times"):
+    // a permit check for the kerb's area, as on a permit zone list.
+    if (permitZoneInForce(list, at)) {
+      const hits = findPermits(plate, kerbPermitZone(list), input.allowLists, at);
+      return hits.length ? { kind: 'zone_permits', hits } : { kind: 'permit_unconfirmed' };
+    }
+    return rest;
+  }
 
   const dismissed = input.observations
     .filter((o) => timingMatches(o, list) && o.status === 'dismissed' && o.key === key && o.windowEndsAt > at && o.startedAt <= at)
@@ -310,14 +330,43 @@ function decideTimed(input: EngineInput, list: TimedList, expireIds: Set<string>
   const permits = statutory ? [] : findPermits(plate, list, input.allowLists, at, { code, description });
   const afterFlag: Decision = permits.length ? { kind: 'timed_permit', hits: permits, then: rest } : rest;
 
-  const flag = statutory ? undefined : input.flags?.find((f) => f.key === key);
+  const flag = statutory ? undefined : input.flags?.find((f) => f.key === key && flagApplies(f, list));
   if (!flag) return afterFlag;
   // Emergency: recorded without a timer. Disability: timed against twice the allowance (prescribed
   // time in disability-only spaces); a permit pop-up still follows if the plate holds one.
   const disabled = applyDisability(rest, list, at);
   const confirmed: Decision =
-    flag.kind === 'emergency' ? { kind: 'timed_flag_exempt', flag } : permits.length ? { kind: 'timed_permit', hits: permits, then: disabled } : disabled;
+    // Emergency vehicle or displayed resident permit confirmed: recorded, no timer.
+    flag.kind !== 'disability' ? { kind: 'timed_flag_exempt', flag } : permits.length ? { kind: 'timed_permit', hits: permits, then: disabled } : disabled;
   return flag.confirmedDay === localDateString(at) ? confirmed : { kind: 'timed_flag_check', flag, then: afterFlag, confirmed };
+}
+
+/**
+ * A plate tag applies on this kerb: disability and emergency tags everywhere; a permit-displayed tag
+ * only where that permit applies (owner direction 30/11/2026) — the same parking area (and council),
+ * or, for a tag recorded without an area, the same street.
+ */
+export function flagApplies(flag: PlateFlag, list: TimedList): boolean {
+  if (flag.kind !== 'permit') return true;
+  const w = flag.where;
+  if (!w) return false;
+  const here = list.rpa?.trim() ? parseArea(list.rpa) : null;
+  const council = here?.council ?? listCouncil(list);
+  // Council-scoped like the permit itself: copp Smith St is not com Smith St, copp 25 not com 25.
+  if (w.council && council && w.council !== council) return false;
+  if (w.rpa) return !!here && here.area === parseArea(w.rpa).area;
+  // Street type kept: a tag for Smith Rd is not one for Smith St.
+  return !!w.street && permitStreet(w.street) === permitStreet(list.segment.street);
+}
+
+/** A timed kerb seen as the permit zone it is at other times: its council and area. */
+export function kerbPermitZone(list: TimedList): PermitZoneList {
+  // The area code alone (copp-rpa25 → 25), as zoneScope compares it with the permit's area.
+  const area = list.rpa?.trim() ? parseArea(list.rpa) : null;
+  return {
+    type: 'permit_zone', id: list.id, name: list.name, notes: list.notes, createdAt: list.createdAt, updatedAt: list.updatedAt,
+    segment: list.segment, councilCode: listCouncil(list) ?? area?.council ?? '', rpa: area?.area ?? '',
+  };
 }
 
 function extentId(segment: StreetSegment, externalId?: string): string | null {
@@ -393,6 +442,11 @@ export function evaluate(input: EngineInput): EngineResult {
   let decision: Decision;
   switch (list.type) {
     case 'permit_zone': {
+      // A PZ signed for some days or hours only: outside them the kerb has no restriction.
+      if (list.schedule?.length && !periodInForce(list.schedule, at)) {
+        decision = { kind: 'timed_not_in_force', next: null };
+        break;
+      }
       const hits = findPermits(input.plate, list, input.allowLists, at);
       decision = hits.length ? { kind: 'zone_permits', hits } : { kind: 'permit_unconfirmed' };
       break;

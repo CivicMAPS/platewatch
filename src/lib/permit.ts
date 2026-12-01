@@ -17,7 +17,37 @@ export const PERMIT_TYPE_LABEL: Record<PermitType, string> = {
   RSP: 'Residential street permit',
   RP: 'Resident permit',
   FS: 'Foreshore',
+  CS: 'Community service / club',
 };
+
+/**
+ * City of Port Phillip permit numbers ("PKRP/04701/2026"), owner direction 30/11/2026:
+ * PKRP resident; PKRC resident concession; PKCB combined resident + foreshore; PKCC community
+ * service / club (valid in its parking area, plus free foreshore parking, still time-limited); PKFS foreshore.
+ */
+export const COPP_PERMIT_PREFIXES: Record<string, PermitType[]> = {
+  PKRP: ['RPA'],
+  PKRC: ['RPA'],
+  PKCB: ['RPA', 'FS'],
+  PKCC: ['CS', 'FS'],
+  PKFS: ['FS'],
+};
+const COPP_NUMBER = /^(PK[A-Z]{2})\/(\d+)\/(\d{4})$/;
+
+/** Grace after a permit's end date: two business days (owner direction 30/11/2026: 48 h or 2 business days). */
+export const PERMIT_GRACE_BUSINESS_DAYS = 2;
+
+/** The last day (YYYY-MM-DD) a permit ending on `validTo` is still accepted, after the grace period. */
+export function graceEnd(validTo: string): string {
+  const d = new Date(`${validTo}T00:00:00Z`);
+  let left = PERMIT_GRACE_BUSINESS_DAYS;
+  while (left > 0) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    const day = d.getUTCDay();
+    if (day !== 0 && day !== 6) left--;
+  }
+  return d.toISOString().slice(0, 10);
+}
 
 const NUMBER = /^((?:RPA|RSP|RP|FS|COMB)(?:\/(?:RPA|RSP|RP|FS|COMB))*)-(\d{4})-(\d{4})(?:\/(\d+))?$/;
 
@@ -32,6 +62,13 @@ export interface PermitNumberParts {
 
 /** Parse a permit number, or null when it does not follow the format. */
 export function parsePermitNumber(n: string): PermitNumberParts | null {
+  const copp = COPP_NUMBER.exec(n.trim().toUpperCase());
+  if (copp) {
+    const types = COPP_PERMIT_PREFIXES[copp[1]!];
+    const year = Number(copp[3]);
+    if (!types || year < 2000 || year > 2099) return null;
+    return { prefix: copp[1]!, types: [...types], combination: types.length > 1, issueYear: year, sequentialId: copp[2]!, amendmentVersion: null };
+  }
   const m = NUMBER.exec(n.trim().toUpperCase());
   if (!m) return null;
   const tokens = m[1]!.split('/');
@@ -44,11 +81,18 @@ export function parsePermitNumber(n: string): PermitNumberParts | null {
   return { prefix: m[1]!, types, combination, issueYear: year, sequentialId: m[3]!, amendmentVersion: m[4] ? Number(m[4]) : null };
 }
 
-/** valid / expired at `at`: expiry is midnight at the end of valid-to; before valid-from is not valid either. */
-export function permitValidity(e: Pick<AllowEntry, 'validFrom' | 'validTo'>, at: number): { status: 'valid' | 'expired'; notYetValid: boolean } {
+/**
+ * valid / expired at `at`: before valid-from is not valid; after valid-to the permit stays valid for
+ * the grace period (two business days), then it has expired. `inGrace`: past valid-to, in grace.
+ */
+export function permitValidity(e: Pick<AllowEntry, 'validFrom' | 'validTo'>, at: number): { status: 'valid' | 'expired'; notYetValid: boolean; inGrace?: boolean } {
   const today = localDateString(at);
   if (e.validFrom && today < e.validFrom) return { status: 'expired', notYetValid: true };
-  if (e.validTo && today > e.validTo) return { status: 'expired', notYetValid: false };
+  if (e.validTo && today > e.validTo) {
+    return validPermitDate(e.validTo) && today <= graceEnd(e.validTo)
+      ? { status: 'valid', notYetValid: false, inGrace: true }
+      : { status: 'expired', notYetValid: false };
+  }
   return { status: 'valid', notYetValid: false };
 }
 
@@ -89,13 +133,13 @@ export function validatePermitRecord(r: unknown, path = ''): string[] {
   if (!isObj(a) || typeof a.councilCode !== 'string' || !/^[a-z]{2,8}$/.test(a.councilCode)) errs.push(`${p('authority.councilCode')} must be a council code (e.g. com)`);
   else if (a.linkingId != null && (typeof a.linkingId !== 'string' || !/^\d+$/.test(a.linkingId))) errs.push(`${p('authority.linkingId')} must be digits`);
   const parts = typeof r.permitNumber === 'string' ? parsePermitNumber(r.permitNumber) : null;
-  if (!parts) errs.push(`${p('permitNumber')} must be like RPA-2026-0789, RSP-2026-0790/1 or RPA/COMB/FS-2026-0791`);
+  if (!parts) errs.push(`${p('permitNumber')} must be like RPA-2026-0789, RSP-2026-0790/1, RPA/COMB/FS-2026-0791 or PKRP/04701/2026`);
   else {
     if (r.prefix !== undefined && r.prefix !== parts.prefix) errs.push(`${p('prefix')} does not match the permit number (${parts.prefix})`);
     if (r.issueYear !== undefined && r.issueYear !== parts.issueYear) errs.push(`${p('issueYear')} does not match the permit number (${parts.issueYear})`);
     if (r.sequentialId !== undefined && r.sequentialId !== parts.sequentialId) errs.push(`${p('sequentialId')} does not match the permit number (${parts.sequentialId})`);
     if (r.amendmentVersion !== undefined && (r.amendmentVersion ?? null) !== parts.amendmentVersion) errs.push(`${p('amendmentVersion')} does not match the permit number (${parts.amendmentVersion ?? 'none'})`);
-    if (parts.types.includes('RPA') && (typeof r.parkingAreaCode !== 'string' || !r.parkingAreaCode)) errs.push(`${p('parkingAreaCode')} is required for an RPA permit`);
+    if ((parts.types.includes('RPA') || parts.types.includes('CS')) && (typeof r.parkingAreaCode !== 'string' || !r.parkingAreaCode)) errs.push(`${p('parkingAreaCode')} is required for an area permit`);
   }
   if (r.parkingAreaCode !== undefined && (typeof r.parkingAreaCode !== 'string' || !/^\d{1,2}[A-Z]?$/.test(r.parkingAreaCode))) errs.push(`${p('parkingAreaCode')} must be like 7, 4B or 15A`);
   for (const k of ['validFrom', 'validTo'] as const) if (typeof r[k] !== 'string' || !DATE.test(r[k] as string)) errs.push(`${p(k)} must be YYYY-MM-DD`);

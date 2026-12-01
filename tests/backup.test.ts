@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { BACKUP_SCHEMA, createBackup, parseBackup, restoreBackup, sanitisePayment } from '../src/lib/backup';
 import { clearDismissed, closeDb, getDismissed, getOutbox, getScan, removeOutbox, saveDismissed, saveScan } from '../src/lib/db';
+import { findPermits, flagApplies } from '../src/lib/engine';
 import { GeoTracker } from '../src/lib/geo';
 import { buildReport, getRestrictionReport, reportJson, saveRestrictionReport } from '../src/lib/restrictionReport';
-import type { DismissedCapture, GeoFix, PaymentCheck, ScanRecord } from '../src/lib/types';
+import type { AllowList, DismissedCapture, GeoFix, PaymentCheck, ScanRecord } from '../src/lib/types';
 import { timed } from './fixtures';
 
 const file = (lists: unknown[]) => JSON.stringify({ schema: BACKUP_SCHEMA, version: 1, lists, observations: [], scans: [] });
@@ -224,6 +225,18 @@ describe('plate tags in backups', () => {
     ]);
   });
 
+  it('keeps a permit tag\'s place, so it still applies in its own area after a restore (Codex review)', () => {
+    const raw = JSON.parse(file([]));
+    raw.flags = [
+      { plate: 'PMT1', kind: 'permit', where: { council: 'copp', rpa: '25', junk: 7 } },
+      { plate: 'PMT2', kind: 'permit', where: { street: 'Smith St' } },
+      { plate: 'PMT3', kind: 'permit', where: 'rpa 25' },
+    ];
+    const { flags } = parseBackup(JSON.stringify(raw));
+    expect(flags?.map((f) => f.where)).toEqual([{ council: 'copp', rpa: '25' }, { street: 'Smith St' }, undefined]);
+    expect(flagApplies(flags![0]!, timed({ rpa: 'copp-rpa25' }))).toBe(true);
+  });
+
   it('leaves tags alone when the backup has none', () => {
     expect(parseBackup(file([])).flags).toBeUndefined();
   });
@@ -239,5 +252,13 @@ describe('plate tags in backups', () => {
     expect(b).not.toHaveProperty('make');
     expect(b).not.toHaveProperty('rpa');
     expect(b).not.toHaveProperty('streets');
+  });
+
+  it('a PKCC permit keeps its community service type after a restore, so it still applies in its area (Codex review)', () => {
+    const entries = [{ id: 'e1', plate: 'CLUB01', permitNo: 'PKCC/00077/2026', permitTypes: ['CS', 'FS', 'toString'], rpa: '25', council: { code: 'copp' } }];
+    const [l] = parseBackup(file([{ id: 'a', type: 'allow', name: 'P', notes: '', createdAt: 0, updatedAt: 0, entries }])).lists;
+    const allowList = l as AllowList;
+    expect(allowList.entries[0]!.permitTypes).toEqual(['CS', 'FS']);
+    expect(findPermits('CLUB01', timed({ allowListIds: [], rpa: 'copp-rpa25' }), [allowList], Date.UTC(2026, 11, 1))[0]).toMatchObject({ scope: 'applies', basis: 'CS' });
   });
 });

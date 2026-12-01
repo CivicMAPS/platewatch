@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { BACKUP_SCHEMA, BACKUP_VERSION, parseBackup } from '../src/lib/backup';
 import { evaluate } from '../src/lib/engine';
-import type { AllowEntry, PermitZoneList } from '../src/lib/types';
-import { allow, at, hot, timed } from './fixtures';
+import type { AllowEntry, PermitZoneList, PlateList } from '../src/lib/types';
+import { allow, at, hot, r2P, timed } from './fixtures';
 
 const zone: PermitZoneList = {
   type: 'permit_zone', id: 'zone-1', name: 'Smith Street residents', notes: '', createdAt: 0, updatedAt: 0,
@@ -39,8 +39,9 @@ describe('non-timed residential permit zone', () => {
     expect(hit(entry)?.scope).not.toBe('applies');
   });
   it.each([
-    ['2026-01-01', '2026-11-24', 'expired'], ['2026-11-26', '2027-02-01', 'expired'],
-    ['', '2026-12-01', 'unverified'], ['2026-01-01', '2026-11-31', 'unverified'],
+    ['2026-01-01', '2026-11-20', 'expired'], ['2026-11-26', '2027-02-01', 'expired'],
+    ['2026-01-01', '2026-11-23', 'valid'], // Mon: in grace until Wed 25th
+    ['', '2026-12-01', 'valid'], ['2026-01-01', '2026-11-31', 'unverified'],
   ])('checks the validity window %s to %s', (validFrom, validTo, validity) => {
     expect(hit({ validFrom, validTo })?.validity).toBe(validity);
   });
@@ -51,5 +52,34 @@ describe('non-timed residential permit zone', () => {
   it('restores the segment and authority from backup and rejects a zone missing its authority', () => {
     const backup = JSON.stringify({ schema: BACKUP_SCHEMA, version: BACKUP_VERSION, lists: [zone, { ...zone, councilCode: '' }] });
     expect(parseBackup(backup).lists).toEqual([zone]);
+  });
+});
+
+describe('time-limited permit zones (owner direction 30/11/2026)', () => {
+  const mon10 = at(2026, 11, 30, 10); // Monday
+  const sat10 = at(2026, 12, 5, 10); // Saturday
+  const evaluateAt = (list: PlateList, when: number, plate = 'RES001') =>
+    evaluate({ plate, list, allowLists: [{ ...base, entries: [{ ...permit, validTo: '2027-11-25' }] }], at: when, hotLists: [], observations: [] }).decision;
+
+  it('a PZ signed Mon–Fri 9–6 checks permits then, and has no restriction outside it', () => {
+    const weekdays: PermitZoneList = { ...zone, schedule: [{ days: [1, 2, 3, 4, 5], allDay: false, startTime: '09:00', endTime: '18:00' }] };
+    expect(evaluateAt(weekdays, mon10).kind).toBe('zone_permits');
+    expect(evaluateAt(weekdays, mon10, 'NOPE11').kind).toBe('permit_unconfirmed');
+    expect(evaluateAt(weekdays, sat10).kind).toBe('timed_not_in_force');
+  });
+
+  it('a timed kerb with "PZ at all other times" checks permits when no time limit is in force', () => {
+    const kerb = timed({
+      rpa: '4B', externalId: 'copp-x:north:all',
+      restrictions: [r2P({ days: [1, 2, 3, 4, 5], startTime: '08:00', endTime: '18:00' })],
+      untimedControls: [{ control: 'permit_zone', label: 'Permit zone', days: [0, 1, 2, 3, 4, 5, 6], allDay: true, startTime: '00:00', endTime: '24:00', description: '' }],
+    });
+    expect(evaluateAt(kerb, mon10, 'NOPE11').kind).toBe('timed_new');
+    expect(evaluateAt(kerb, sat10, 'NOPE11').kind).toBe('permit_unconfirmed');
+    const d = evaluateAt(kerb, sat10);
+    expect(d.kind).toBe('zone_permits');
+    if (d.kind === 'zone_permits') expect(d.hits[0]).toMatchObject({ scope: 'applies', basis: 'RPA' });
+    // Without PZ rules the kerb is simply not restricted at the weekend.
+    expect(evaluateAt({ ...kerb, untimedControls: [] }, sat10, 'NOPE11').kind).toBe('timed_not_in_force');
   });
 });

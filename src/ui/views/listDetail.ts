@@ -246,7 +246,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
 
   const permitDetails = (entry: AllowEntry, listName: string, now: number): TemplateResult => {
     const address = entry.address ? [entry.address.streetNumber, entry.address.street].filter(Boolean).join(' ') : '';
-    const { status, notYetValid } = permitValidity(entry, now);
+    const { status, notYetValid, inGrace } = permitValidity(entry, now);
     const hasDates = !!(entry.validFrom || entry.validTo);
     const fields = [
       ['Permit type', entry.permitTypes?.map((type) => PERMIT_TYPE_LABEL[type]).join(' + ')],
@@ -281,7 +281,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
         <div class="flex flex-wrap items-center gap-2">
           <span class="text-sm font-semibold">Registration</span>
           ${plateBadge(entry.plate, 'md')}
-          ${hasDates ? statusPill(status === 'valid' ? 'permit_valid' : 'not_valid', notYetValid ? 'Not yet valid' : status === 'valid' ? 'Valid' : 'Expired') : nothing}
+          ${hasDates ? statusPill(status === 'valid' ? 'permit_valid' : 'not_valid', notYetValid ? 'Not yet valid' : inGrace ? 'In grace' : status === 'valid' ? 'Valid' : 'Expired') : nothing}
         </div>
         <dl class="mt-3 grid grid-cols-[minmax(0,35%)_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
           ${fields.filter(([, value]) => value).map(([label, value]) => html`

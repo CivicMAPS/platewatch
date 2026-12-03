@@ -1,6 +1,7 @@
 import { html, nothing } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { googleMapsConfigured, historyMapId, loadGoogleMaps, onMapsAuthFailure } from '../lib/googleMaps';
+import { nearestPin } from '../lib/mapHit';
 import { onSafetyChange, safetyInterruptsModal } from '../lib/safety';
 import { formatClock, formatDateTime } from '../lib/time';
 import type { GeoFix, ScanRecord } from '../lib/types';
@@ -12,6 +13,17 @@ interface HistoryPin {
   fix: GeoFix;
   label: string;
   alert: boolean;
+}
+
+/** A pointer tap opens the pin whose dot is nearest; keyboard activation (no pointer) keeps its own pin. */
+function tappedPin(e: MouseEvent): string | undefined {
+  const target = e.currentTarget as HTMLElement | null;
+  const layer = target?.parentElement?.closest('[role=group]') ?? target?.parentElement;
+  if (!e.detail || !layer) return undefined;
+  return nearestPin([...layer.querySelectorAll<HTMLElement>('[data-pin-id]')].map((el) => {
+    const r = el.getBoundingClientRect();
+    return { id: el.dataset.pinId!, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }), e.clientX, e.clientY);
 }
 
 const dotClass = (alert: boolean) =>
@@ -150,7 +162,7 @@ export function scanLocationMap(update: () => void, options: { testId: string; p
       pins: pins.map((pin) => ({
         ...pin, selected: pin.id === selected,
         marker: options.select ? html`<button type="button" class="flex h-11 w-11 items-center justify-center rounded-full focus-visible:ring-2 aria-pressed:ring-2 aria-pressed:ring-primary"
-          data-testid=${options.pinTestId} aria-label=${pin.label} aria-pressed=${pin.id === selected} @click=${() => select(pin.id)}>
+          data-testid=${options.pinTestId} data-pin-id=${pin.id} aria-label=${pin.label} aria-pressed=${pin.id === selected} @click=${(e: MouseEvent) => select(tappedPin(e) ?? pin.id)}>
           <span class=${dotClass(pin.alert)}></span>
         </button>` : html`<span class=${dotClass(pin.alert)} data-testid=${options.pinTestId}></span>`,
       })),

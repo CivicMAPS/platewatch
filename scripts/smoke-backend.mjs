@@ -122,7 +122,18 @@ async function main() {
   });
   await browser.defaultBrowserContext().overridePermissions(ORIGIN, ['geolocation', 'camera']);
   const problems = [];
-  const watch = (p, name) => {
+  // Map tiles come from a local fixture, as in smoke-test.mjs: no dependency on a public tile server.
+  const tile = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#ebeddc"/></svg>').toString('base64');
+  const watch = async (p, name) => {
+    const cdp = await p.createCDPSession();
+    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://tile.openstreetmap.org/*' }] });
+    cdp.on('Fetch.requestPaused', ({ requestId }) => void cdp.send('Fetch.fulfillRequest', {
+      requestId, responseCode: 200, body: tile,
+      responseHeaders: [{ name: 'Content-Type', value: 'image/svg+xml' }, { name: 'Cache-Control', value: 'no-store' }],
+    }).catch((error) => {
+      // Navigation can cancel a paused request before Chrome accepts the response.
+      if (!error.message.includes('Invalid InterceptionId')) problems.push(`[${name} tiles] ${error.message}`);
+    }));
     p.on('console', (m) => {
       const t = m.text();
       if (m.type() === 'error' || /Content Security Policy|Refused to/i.test(t)) problems.push(`[${name} console.${m.type()}] ${t}`);
@@ -133,11 +144,11 @@ async function main() {
   await app.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await app.setGeolocation(GPS);
   await app.emulateTimezone('Australia/Melbourne');
-  watch(app, 'app');
+  await watch(app, 'app');
   const cons = await browser.newPage();
   await cons.setViewport({ width: 1366, height: 900, deviceScaleFactor: 1 });
   await cons.emulateTimezone('Australia/Melbourne');
-  watch(cons, 'console');
+  await watch(cons, 'console');
   for (const p of [app, cons]) await p.evaluateOnNewDocument(() => document.addEventListener('securitypolicyviolation', (e) => console.error(`CSP violation: ${e.violatedDirective} ${e.blockedURI}`)));
   // The wizard asks before consuming a number on Cancel.
   app.on('dialog', (d) => void d.accept());
@@ -402,7 +413,7 @@ async function main() {
   const field2 = await ctx2.newPage();
   await field2.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await field2.setGeolocation({ latitude: -37.8330, longitude: 144.9540, accuracy: 6 });
-  watch(field2, 'officer-5123');
+  await watch(field2, 'officer-5123');
   await field2.goto(`${ORIGIN}/#/settings`, { waitUntil: 'networkidle0' });
   await type(field2, '[data-testid=officer-number]', '5123');
   await field2.$eval('[data-testid=officer-number]', (el) => el.dispatchEvent(new Event('change')));
@@ -412,7 +423,7 @@ async function main() {
   // Dispatch is typing in a console form when the alert comes in: it must still see the banner.
   const disp = await browser.newPage();
   await disp.setViewport({ width: 1366, height: 900 });
-  watch(disp, 'dispatch');
+  await watch(disp, 'dispatch');
   await consoleLogin(disp, 'D1');
   await clickText(disp, 'Paid sessions (test)');
   await disp.waitForSelector('main input', { visible: true });

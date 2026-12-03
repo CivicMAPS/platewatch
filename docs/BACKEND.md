@@ -280,6 +280,11 @@ npm run build && npm run server:build
 PLATEWATCH_TEST_DATABASE_URL=postgres://… npm run smoke:backend   # browser E2E: handset + console
 ```
 
+`smoke:backend` bootstraps the first supervisor with the console token, which only works on an empty
+roster: give it a freshly created database, not the one `test:server` just used (that run wipes the
+database before its tests and leaves its rows behind). Both smoke tests serve OpenStreetMap tiles from
+a local fixture, so they need no access to a tile server.
+
 `smoke:backend` drives the whole life cycle in headless Chrome against the real server: key
 approval, a 702 issued through the wizard, server verification, evidence upload, void request and
 approval, void + reissue, the hot-list pop-up (SAFE & CLEAR with a note), a missed deadline →

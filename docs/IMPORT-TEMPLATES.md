@@ -17,6 +17,7 @@ enter segments, one row per sign, using the release's identifiers. The Import sc
 | `platewatch-bays-template.csv` | Numbered bays with positions, for segments in the same import or already on the device. |
 | `platewatch-allow-list-template.csv`, `platewatch-hot-list-template.csv` | Permits and hot-list plates. |
 | CivicMAPS-preview kerbside, road-segment, field-survey and parking-area-zone JSON | See [KERBSIDE-RELEASE.md](KERBSIDE-RELEASE.md#civicmaps-preview-data). |
+| Field captures: a mapping app's CSV, KML or KMZ export (Avenza PDF Maps) | See [Field captures](#field-captures-csv-kml-kmz). |
 
 To import:
 
@@ -137,3 +138,27 @@ Link an allow list to timed lists from each timed list's *Edit* screen.
 
 The example rows in each template are illustrations to overwrite. Restrictions marked
 *Example – replace* are not surveyed signs.
+
+## Field captures (CSV, KML, KMZ)
+
+Placemarks recorded on site with a mapping app (Avenza PDF Maps' *Title, Date Created, Latitude, Longitude,
+Description* CSV, or its KML / KMZ export) import directly. Each placemark's description is read for:
+
+| Text | Becomes |
+|---|---|
+| `RD SEGMENT ID 229426` | `road_segment_id` |
+| `RPA-8` | `permit_area` |
+| `PEA-4` | `patrol_zone` |
+| `LORNE STREET from ST Kilda Rd to Queens Ln` | road and cross streets (`Lorne Street`, `St Kilda Road`, `Queens Lane`). Without it, a title such as `odessa-st_from_argyle-st_to_alma-rd` is used. |
+| `MELBOURNE 3004` | locality |
+| `South side` | side. When it is not recorded the side is *both*, and a note says so. |
+| `PayStay 33882220`, `Meter ID LNP2` | `paystay_zones` `33882220:LNP2`. When no PayStay zone is typed, an 8–12 digit number in the title is used, and a note says so. |
+| `2P TICKET / Mon-Fri / 0800-1800`, `4P`, `1/2P METER`, `PERMIT ZONE` | the sign, days and hours |
+
+Captures of the same sign on the same kerb (both ends of a zone) give one restriction, and every capture is noted
+on the list with its time, position and photos. A placemark with no street is listed as an issue. A placemark
+with no sign is imported as a placeholder. A permit zone also needs its council, which a raw capture does not
+carry, so it is listed as an issue: enter it in the timed-segments template with a `segment_id`.
+
+The KMZ's photos are not imported. Check the captures against them and keep a checked timed-segments CSV with the
+data, as in [datasets/copp-field-capture-2026-12](../datasets/copp-field-capture-2026-12/README.md).

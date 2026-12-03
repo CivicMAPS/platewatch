@@ -7,7 +7,7 @@ import { createRef, ref } from 'lit-html/directives/ref.js';
 import { getLists, getTimedLists, putLists } from '../../lib/db';
 import { releaseToCsv } from '../../lib/kerbsideRelease';
 import { councilCode, listsToRelease } from '../../lib/releaseAdapters';
-import { zipStore } from '../../lib/zip';
+import { unzipEntry, zipStore } from '../../lib/zip';
 import { deviceTimeZone } from '../../lib/time';
 import { saveFile } from '../../lib/files';
 import { CSV_TEMPLATES, parseImportFile, planImport, templateCsv, type ImportPlan, type ImportResult } from '../../lib/importer';
@@ -29,10 +29,19 @@ const KIND_LABEL: Record<ImportResult['kind'], string> = {
   'civicmaps-release': 'civicmaps.kerbside_release',
   'area-dataset': 'Area dataset (street segments)',
   'permits-json': 'Residential parking permits (JSON)',
+  'field-capture': 'Field captures (CSV / KML / KMZ)',
   unknown: 'Not recognised',
 };
 
 const ISSUES_SHOWN = 50;
+
+/** A file's text; for a KMZ, its KML document (the photos stay in the archive). */
+async function importText(f: File): Promise<string> {
+  if (!/\.kmz$/i.test(f.name)) return f.text();
+  const kml = await unzipEntry(await f.arrayBuffer(), (n) => /\.kml$/i.test(n));
+  if (!kml) throw new Error(`${f.name} holds no KML document.`);
+  return new TextDecoder().decode(kml.data);
+}
 
 export function importView(_p: Record<string, string>, app: App): View {
   const fileRef = createRef<HTMLInputElement>();
@@ -56,7 +65,7 @@ export function importView(_p: Record<string, string>, app: App): View {
     app.update();
     try {
       existing = await getLists();
-      const read = await Promise.all([...files].map(async (f) => parseImportFile(await f.text(), f.name)));
+      const read = await Promise.all([...files].map(async (f) => parseImportFile(await importText(f), f.name)));
       // Picking more files adds to the selection; the same file name replaces its earlier reading.
       const names = new Set(read.map((r) => r.file));
       results = [...results.filter((r) => !names.has(r.file)), ...read];
@@ -188,7 +197,7 @@ export function importView(_p: Record<string, string>, app: App): View {
           <section class="card">
             <h2 class="section-title">Choose files</h2>
             <p class="text-sm text-neutral-700">Select one or more files: civicmaps.kerbside_release JSON (the CivicMAPS release format), area datasets (street_segments), CSV files made from the templates below, or CivicMAPS-preview data files. Nothing is saved until you press Import.</p>
-            <input ${ref(fileRef)} type="file" accept=".csv,.json,text/csv,application/json" multiple class="hidden" data-testid="import-file"
+            <input ${ref(fileRef)} type="file" accept=".csv,.json,.kml,.kmz,text/csv,application/json,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz" multiple class="hidden" data-testid="import-file"
               @change=${(e: Event) => void read((e.target as HTMLInputElement).files)} />
             <button type="button" class="btn-primary mt-3 w-full" ?disabled=${busy} @click=${() => fileRef.value?.click()}>
               ${busy ? spinner() : icon('upload')} ${results.length ? 'Add more files' : 'Choose files'}

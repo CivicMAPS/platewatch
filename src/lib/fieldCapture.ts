@@ -55,9 +55,36 @@ export function streetName(input: string): string {
 const SIGN = /\b(\d+\/\d+P|\d+(?:\.\d+)?P|P\d+)\b(?:\s+(TICKET|METER))?/i;
 const PERMIT_ZONE = /\bPERMIT\s+ZONE\b/i;
 const DAY = '(?:MON|TUE|WED|THU|FRI|SAT|SUN)[A-Z]*';
-const DAYS = new RegExp(`\\b(${DAY}\\s*(?:-|–|to)\\s*${DAY}|${DAY}(?:\\s*,\\s*${DAY})*)\\b`, 'i');
+const DAY_ITEM = `${DAY}(?:\\s*(?:-|–|to)\\s*${DAY})?`;
+/** The whole day expression: "Mon-Fri", "Mon-Fri,Sat", "Mon, Wed & Fri". */
+const DAYS = new RegExp(`\\b(${DAY_ITEM}(?:\\s*(?:,|&|\\band\\b)\\s*${DAY_ITEM})*)\\b`, 'i');
 const TIMES = /\b(\d{1,2}):?(\d{2})\s*(?:-|–|to)\s*(\d{1,2}):?(\d{2})\b/;
-const LOCALITY = /\b([A-Z]{3,}(?:\s+[A-Z]{3,})*)\s+(3\d{3})\b/;
+/** Full street types too, to find where an all-caps cross street ends and its suburb begins. */
+const STREET_TYPE_WORDS = new Set([...Object.keys(STREET_TYPES), ...Object.values(STREET_TYPES).map((t) => t.toLowerCase())]);
+
+/**
+ * "QUEENS LANE MELBOURNE 3004" → to "QUEENS LANE", locality "MELBOURNE". The cross street ends at
+ * its last street-type word; without one, the locality is the trailing all-caps words, leaving
+ * the cross street at least one word.
+ */
+function splitLocality(to: string): { to: string; locality: string } {
+  const m = /^(.*?)\s+(3\d{3})$/.exec(to.trim());
+  if (!m) return { to: to.trim(), locality: '' };
+  const words = m[1]!.split(/\s+/);
+  let end = -1;
+  // Not the first word: "ST KILDA" is Saint.
+  for (let i = words.length - 2; i > 0; i--) {
+    if (STREET_TYPE_WORDS.has(words[i]!.toLowerCase())) {
+      end = i;
+      break;
+    }
+  }
+  if (end < 0) {
+    end = words.length - 1;
+    while (end > 0 && /^[A-Z]{3,}$/.test(words[end]!)) end--;
+  }
+  return { to: words.slice(0, end + 1).join(' '), locality: words.slice(end + 1).join(' ') };
+}
 const SIDE = /\b(north|south|east|west)(?:ern)?\s+side\b/i;
 
 const pad = (h: string, m: string) => `${h.padStart(2, '0')}:${m}`;
@@ -79,18 +106,18 @@ export function captureToRow(c: FieldCapture): CaptureParse {
   const payStay = payStayTyped || payStayTitle;
   const meter = take(/\bMeter\s+ID\s*[:=-]?\s*([A-Z0-9]+)\b/i)?.[1]?.toUpperCase() ?? '';
   const side = take(SIDE)?.[1]?.toLowerCase() ?? '';
-  const locality = take(LOCALITY);
 
   // The sign: the rest of the text from the first sign code (or PERMIT ZONE).
   const signAt = [SIGN.exec(text)?.index, PERMIT_ZONE.exec(text)?.index].filter((i): i is number => i !== undefined);
   const cut = signAt.length ? Math.min(...signAt) : text.length;
-  const address = text.slice(0, cut).trim();
+  const address = text.slice(0, cut).replace(/\s+/g, ' ').trim();
   const signText = text.slice(cut).trim();
 
   // "LORNE STREET from ST Kilda Rd to Queens Ln", else the title ("odessa-st_from_argyle-st_to_alma-rd").
   const where = /^(.+?)\s+from\s+(.+?)\s+to\s+(.+)$/i.exec(address) ?? /^(.+?)[\s_]+from[\s_]+(.+?)[\s_]+to[\s_]+(.+)$/i.exec(c.title.trim());
   if (!where) return { row: null, problem: `${c.title}: street and cross streets not recorded ("<street> from <street> to <street>").` };
 
+  const place = splitLocality(where[3]!);
   const source = `Field capture "${c.title}"${c.date ? ` ${c.date}` : ''}${c.lat !== null && c.lng !== null ? ` at ${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}` : ''}${c.photos.length ? `; photos ${c.photos.join(', ')}` : ''}.`;
   const notes = [source];
   if (payStayTitle) notes.push(`PayStay zone ${payStayTitle} from the capture's name.`);
@@ -100,8 +127,8 @@ export function captureToRow(c: FieldCapture): CaptureParse {
     patrol_zone: pea,
     street: streetName(where[1]!),
     from_street: streetName(where[2]!),
-    to_street: streetName(where[3]!),
-    suburb: locality ? streetName(locality[1]!) : '',
+    to_street: streetName(place.to),
+    suburb: place.locality ? streetName(place.locality) : '',
     side: side || 'both',
     rpa,
     paystay_zones: payStay ? (meter ? `${payStay}:${meter}` : payStay) : '',
@@ -119,7 +146,7 @@ export function captureToRow(c: FieldCapture): CaptureParse {
       restrictions_status: 'supplied',
       control: kind === 'ticket' ? 'ticket' : kind === 'meter' ? 'metered' : 'time_limit',
       sign: sign[1]!.toUpperCase(),
-      days: days.replace(/\s+/g, ''),
+      days: days.replace(/\s+/g, ' ').trim(),
       start: t ? pad(t[1]!, t[2]!) : '',
       end: t ? pad(t[3]!, t[4]!) : '',
     });

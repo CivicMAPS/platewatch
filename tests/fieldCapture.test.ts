@@ -32,6 +32,18 @@ describe('field-capture descriptions', () => {
     expect(captureToRow(capture('', 'odessa-st_from_argyle-st_to_alma-rd')).row).toMatchObject({ street: 'Odessa Street', from_street: 'Argyle Street', to_street: 'Alma Road', restrictions_status: 'pending_field_capture' });
   });
 
+  it('stops an all-caps cross street at its street type, before the suburb (review)', () => {
+    expect(captureToRow(capture('LORNE STREET FROM ST KILDA ROAD TO QUEENS LANE MELBOURNE 3004 South side 2P TICKET / Mon-Fri / 0800-1800')).row).toMatchObject({
+      street: 'Lorne Street', from_street: 'St Kilda Road', to_street: 'Queens Lane', suburb: 'Melbourne', side: 'south',
+    });
+    expect(captureToRow(capture('ROY ST from Queens Rd to Queens Ln SOUTH MELBOURNE 3205 2P')).row).toMatchObject({ to_street: 'Queens Lane', suburb: 'South Melbourne' });
+  });
+
+  it('keeps the whole day expression (review)', () => {
+    expect(captureToRow(capture('LORNE ST from St Kilda Rd to Queens Ln 2P TICKET / Mon-Fri,Sat / 0800-1800')).row).toMatchObject({ days: 'Mon-Fri,Sat' });
+    expect(captureToRow(capture('LORNE ST from St Kilda Rd to Queens Ln 2P / Mon, Wed & Fri / 0800-1800')).row).toMatchObject({ days: 'Mon, Wed & Fri' });
+  });
+
   it('reports a capture without a street instead of guessing it', () => {
     const r = captureToRow(capture('2P TICKET  MON-FRI  0800-1600', '33882242-SKP7'));
     expect(r.row).toBeNull();

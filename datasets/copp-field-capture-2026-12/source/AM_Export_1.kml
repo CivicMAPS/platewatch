@@ -1,0 +1,572 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+  <Document>
+    <Schema id="schema0" name="schema0">
+      <SimpleField name="Description" type="string"/>
+      <SimpleField name="pdfmaps_photos" type="string">
+        <displayName>Photos</displayName>
+      </SimpleField>
+      <SimpleField name="Photo Name" type="string"/>
+      <SimpleField name="Photo Date" type="string"/>
+      <SimpleField name="Photo Timestamp" type="string"/>
+      <SimpleField name="Photo Location" type="string"/>
+      <SimpleField name="Photo Altitude" type="string"/>
+      <SimpleField name="Photo Orientation" type="string"/>
+      <SimpleField name="Device Type" type="string"/>
+    </Schema>
+    <Folder>
+      <styleUrl>#style0</styleUrl>
+      <name>street-segmont-parking-restrictions</name>
+      <ExtendedData>
+        <SchemaData schemaUrl="#schema0"/>
+      </ExtendedData>
+      <Placemark>
+        <name>33882220_LORNE-ST</name>
+        <TimeStamp>
+          <when>2026-12-01T09:23:37+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229426
+RPA-8
+PEA-4
+LORNE STREET
+from ST Kilda Rd to Queens Ln
+MELBOURNE 3004
+South side 
+PayStay 33882220
+Meter ID LNP2
+2P TICKET / Mon-Fri / 0800-1800 
+
+</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882220_LORNE-ST.jpg" /><br /><img src="images/33882220_LORNE-ST (1).jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882220_LORNE-ST;33882220_LORNE-ST (1)</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01;2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">09:25:00;09:25:15</SimpleData>
+            <SimpleData name="Photo Location">-37.850528, -144.979620;-37.850528, -144.979620</SimpleData>
+            <SimpleData name="Photo Altitude">10.74 m;10.74 m</SimpleData>
+            <SimpleData name="Photo Orientation">99</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra;samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.979583740234,-37.850528717041,24.5522785186768
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882220_LORNE-ST</name>
+        <TimeStamp>
+          <when>2026-12-01T09:28:52+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229426
+RPA-8
+PEA-4
+LORNE STREET 
+        from ST Kilda Rd to Queens Ln
+MELBOURNE 3004
+South side 
+PayStay 33882220
+Meter ID LNP2
+2P TICKET / Mon-Fri / 0800-1800 
+
+</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/1_33882220_LORNE-ST.jpg" /><br /><img src="images/1_33882220_LORNE-ST (1).jpg" /><br /><img src="images/33882220_LORNE-ST (2).jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882220_LORNE-ST;33882220_LORNE-ST (1);33882220_LORNE-ST (2)</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01;2026:12:01;2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">09:27:17;09:25:15;09:25:00</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra;samsung Galaxy S26 Ultra;samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.980206384937,-37.8504129023716,23.145637512207
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882232-METER_iD=BTP1</name>
+        <TimeStamp>
+          <when>2026-12-01T11:29:08+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229358
+RPA-8
+PEA-4
+BEATRICE ST 
+ from Queens Ln to Queens Rd 
+MELBOURNE 3004
+North side 
+PayStay 33882232
+Meter ID BTP1
+2P TICKET / Mon-Fri / 0800-1800</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882232-METER_iD=BTP1.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882232-METER_iD=BTP1</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:29:44</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97801454,-37.84800173,17.5527038574219
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882236-METER_ID-BTP2</name>
+        <TimeStamp>
+          <when>2026-12-01T11:25:18+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229358
+RPA-8
+PEA-4
+BEATRICE ST 
+        from St Kilda Rd to Queens Ln
+MELBOURNE 3004
+North side 
+PayStay 33882236
+Meter ID BTP2
+2P TICKET / Mon-Fri / 0800-1800
+</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882236-METER_ID-BTP2.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882236-METER_ID-BTP2</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:26:18</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97873062,-37.8478067,28.9854717254639
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882242-SKP7</name>
+        <TimeStamp>
+          <when>2026-12-01T10:42:20+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">2P TICKET 
+MON-FRI 
+0800-1600</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882242.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882242</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">10:42:36</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97905565,-37.84654285,20.0426139831543
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882242-SKP7</name>
+        <TimeStamp>
+          <when>2026-12-01T10:51:10+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">1P TICKET 
+MON-FRI 
+0800-1800 </SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882242.jpg.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882242.jpg</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">10:51:23</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97886424,-37.84619405,17.9689521789551
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882246-METER_ID-RYP1</name>
+        <TimeStamp>
+          <when>2026-12-01T11:15:05+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">ROY ST
+      from Queens Rd to Queens Ln
+PayStay 33882246
+Meter ID RYP1
+2P TICKET 
+MON-FRI 
+0800-1800 
+
+RPA-8</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882246-METER_ID-RYP1.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882246-METER_ID-RYP1</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:15:54</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97746936,-37.84644694,11.296236038208
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882250</name>
+        <TimeStamp>
+          <when>2026-12-01T10:59:26+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">ROY ST
+   From St Kilda Rd to Queens Ln 
+4P TICKET 
+MON-FRI 
+0800-1800 </SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882250.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882250</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">10:59:43</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97858614,-37.84605275,16.878490447998
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882250-W</name>
+        <TimeStamp>
+          <when>2026-12-01T11:08:39+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">ROY ST
+      from Queens Ln to St Kilda Rd 
+4P TICKET 
+MON-FRI 
+0800-1800 </SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882250-W.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882250-W</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:09:08</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.977387753284,-37.8463028095041,11.5293092727661
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>E-33882236-BTP2</name>
+        <TimeStamp>
+          <when>2026-12-01T11:23:33+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229358
+RPA-8
+PEA-4
+BEATRICE ST 
+     from St Kilda Rd to Queens Ln
+MELBOURNE 3004
+North side 
+PayStay 33882236
+Meter ID BTP2
+2P TICKET / Mon-Fri / 0800-1800
+
+</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/E-33882236-.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">E-33882236-</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:23:50</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97906505,-37.84781605,27.2352409362793
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>E-33882246-RYP1</name>
+        <TimeStamp>
+          <when>2026-12-01T11:17:18+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">ROY ST
+      from Queens Rd to Queens Ln
+PayStay 33882246
+Meter ID RYP1
+2P TICKET 
+MON-FRI 
+0800-1800 
+
+RPA-8</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/E-33882246-RYP1.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">E-33882246-RYP1</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:17:56</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97771037,-37.84643127,13.7712106704712
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>odessa-st_from_argyle-st_to_alma-rd</name>
+        <TimeStamp>
+          <when>2026-11-30T09:51:10+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/odessa-st_from_argyle-st_to_alma-rd.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">odessa-st_from_argyle-st_to_alma-rd</SimpleData>
+            <SimpleData name="Photo Date">2026:11:30</SimpleData>
+            <SimpleData name="Photo Timestamp">09:54:17</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.98844657,-37.8628239,18.2416114807129
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>RPA-9-WELLINGTON-S</name>
+        <TimeStamp>
+          <when>2026-12-01T12:13:08+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RPA-9
+WELLINGTON 
+     from ROBERTSON AV to St KILDA Rf
+PERMIT ZONE </SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/RPA-9-WELLINGTON-S.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">RPA-9-WELLINGTON-S</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">12:13:49</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.98602466,-37.856786,29.8662986755371
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>W-33882232-BTP1</name>
+        <TimeStamp>
+          <when>2026-12-01T11:31:43+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229358
+RPA-8
+PEA-4
+BEATRICE ST 
+ from Queens Rd to Queens Ln
+MELBOURNE 3004
+North side 
+PayStay 33882232
+Meter ID BTP1
+2P TICKET / Mon-Fri / 0800-1800</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/W-33882232-BTP1.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">W-33882232-BTP1</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:32:28</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97769802,-37.84811921,16.483715057373
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>W-33882236-BTP2</name>
+        <TimeStamp>
+          <when>2026-12-01T11:26:47+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229358
+RPA-8
+PEA-4
+BEATRICE ST
+       from Queens Ln to St Kilda Rd 
+MELBOURNE 3004
+North side 
+PayStay 33882236
+Meter ID BTP2
+2P TICKET / Mon-Fri / 0800-1800</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/W-33882236-BTP2.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">W-33882236-BTP2</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:27:10</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97862209,-37.8478847,28.6455078125
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>W-33882246-RYP1</name>
+        <TimeStamp>
+          <when>2026-12-01T11:11:00+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">ROY ST
+      from Queens Rd to Queens Ln
+PayStay 33882246
+Meter ID RYP1
+2P TICKET 
+MON-FRI 
+0800-1800 
+
+RPA-8</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882246-W.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882246-W</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:12:03</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97707444,-37.84646075,12.394383430481
+          </coordinates>
+        </Point>
+      </Placemark>
+    </Folder>
+    <Folder>
+      <styleUrl>#style0</styleUrl>
+      <name>PayStay</name>
+      <ExtendedData>
+        <SchemaData schemaUrl="#schema0"/>
+      </ExtendedData>
+    </Folder>
+    <Style id="style0">
+      <IconStyle>
+        <color>802f80ff</color>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/red_pin.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+      <LineStyle>
+        <color>ff2f80ff</color>
+        <width>4</width>
+      </LineStyle>
+      <PolyStyle>
+        <color>802f80ff</color>
+      </PolyStyle>
+    </Style>
+    <Style id="style1">
+      <IconStyle>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/yellow_pin.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+    </Style>
+    <Style id="style2">
+      <IconStyle>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/red_pin.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+    </Style>
+  </Document>
+</kml>

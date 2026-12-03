@@ -40,6 +40,7 @@ import {
   type VehicleDetails,
   type Weekday,
 } from './types';
+import { captureKey, captureToRow, capturesFromCsvRows, capturesFromKml, isCaptureHeader, isKml, type FieldCapture } from './fieldCapture';
 import { compactVehicle, REGISTRATION_STATES, registrationTypeCode, vehicleOf, vehicleTypeCode } from './vehicle';
 import { parsePermitNumber, permitRecords, permitToEntry, validatePermitRecord } from './permit';
 
@@ -101,6 +102,7 @@ export type ImportKind =
   | 'civicmaps-release'
   | 'area-dataset'
   | 'permits-json'
+  | 'field-capture'
   | 'unknown';
 
 export interface ImportResult {
@@ -499,8 +501,35 @@ function csvExternalId(row: Row, side: StreetSide): string | undefined {
 }
 
 function timedFromCsv(file: string, table: string[][], out: ImportResult): void {
+  timedFromRows(file, rowsWithHeader(table).rows, out);
+}
+
+/** Field captures (CSV or KML from a mapping app): one template row per sign, repeats merged. */
+function fieldCaptures(file: string, captures: FieldCapture[], out: ImportResult): void {
+  const rows: { line: number; row: Row }[] = [];
+  const seen = new Map<string, Row>();
+  for (const c of captures) {
+    const { row, problem, source } = captureToRow(c);
+    if (!row) {
+      out.issues.push({ file, row: c.line, message: problem! });
+      continue;
+    }
+    const key = captureKey(row);
+    const earlier = seen.get(key);
+    if (earlier) {
+      // The same sign again (the other end of the zone): keep one row, with both captures noted.
+      earlier.notes = `${earlier.notes} ${source}`;
+      continue;
+    }
+    seen.set(key, row);
+    rows.push({ line: c.line, row });
+  }
+  timedFromRows(file, rows, out);
+}
+
+function timedFromRows(file: string, rows: readonly { line: number; row: Row }[], out: ImportResult): void {
   const groups = new Map<string, { draft: TimedDraft; notes: string[]; untimed: UntimedControl[]; timed: number; lines: number[] }>();
-  for (const { line, row } of rowsWithHeader(table).rows) {
+  for (const { line, row } of rows) {
     const issue = (message: string) => out.issues.push({ file, row: line, message });
     if (!row.street || !row.from_street || !row.to_street) {
       issue('road, between_from and between_to are required.');
@@ -1228,9 +1257,19 @@ export function parseImportFile(text: string, file: string): ImportResult {
     }
     return out;
   }
+  if (isKml(trimmed)) {
+    out.kind = 'field-capture';
+    const captures = capturesFromKml(trimmed);
+    if (!captures.length) out.issues.push({ file, message: 'KML file has no placemarks.' });
+    fieldCaptures(file, captures, out);
+    return out;
+  }
   const table = parseCsv(trimmed);
-  const { header } = rowsWithHeader(table);
-  if (header.includes('bay') && header.includes('street')) {
+  const { header, rows } = rowsWithHeader(table);
+  if (isCaptureHeader(header)) {
+    out.kind = 'field-capture';
+    fieldCaptures(file, capturesFromCsvRows(rows), out);
+  } else if (header.includes('bay') && header.includes('street')) {
     out.kind = 'bays-csv';
     baysFromCsv(file, table, out);
   } else if (header.includes('street') && header.includes('from_street')) {

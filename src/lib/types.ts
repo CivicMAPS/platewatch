@@ -212,6 +212,8 @@ export interface UntimedControl {
 export interface TimedList extends BaseList {
   payment?: PaymentAreas;
   type: 'timed';
+  /** State the kerb is in (an imported release's `state`): the inferred state of registration when OCR reads none. */
+  areaState?: string;
   /** Internal patrol zone / enforcement area number, e.g. "9". Home groups and filters lists by it. */
   patrolZone?: string;
   /** Operational name of the patrol zone used day to day, e.g. "Flagstaff". */
@@ -597,7 +599,9 @@ export interface ScanRecord {
    * Make (from badge or model text), paint colour and state of registration (from the state
    * printed on the plate) read from the capture, kept apart from the plate; they pre-fill the infringement hand-off for the officer to confirm (vehicleRead.ts).
    */
-  vehicleRead?: { make?: string; colour?: string; registrationState?: string };
+  vehicleRead?: { make?: string; colour?: string; registrationState?: string; stateSource?: 'ocr' | 'inferred' | 'officer' };
+  /** Patrol capture with other readings: the readings offered and the one the officer kept (field test item 8). */
+  variantCheck?: { shown: string[]; kept: string; choice: 'primary' | 'variant' | 'typed' };
   /** Tesseract mean confidence 0–100 (null for ML Kit and patrol readings, and manual entry). */
   ocrConfidence: number | null;
   /** Engine that read the plate; null when typed. Absent on records saved before 21 Nov 2026. */
@@ -744,6 +748,8 @@ export interface Settings {
    * Off by default: field test history is this device only; switch on once the backend serves it.
    */
   sharedHistory: boolean;
+  /** State of registration assumed when OCR reads none and the list has no release state (field test item 3). */
+  defaultState: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -760,6 +766,7 @@ export const DEFAULT_SETTINGS: Settings = {
   backendUrl: '',
   backendToken: '',
   sharedHistory: false,
+  defaultState: 'VIC',
 };
 
 /* ─────────────────────────── Hot-list entry log (WF-S29) ─────────────────────────── */

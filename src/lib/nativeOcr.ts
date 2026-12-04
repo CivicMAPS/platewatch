@@ -67,6 +67,28 @@ export function plateFromLines(lines: readonly TextLine[], image: { width: numbe
 
 export const hasNativeOcr = hasPatrol;
 
+/**
+ * Field test item 7: the make from badge words anywhere on a saved frame (not only the OCR guide),
+ * tied to this vehicle by makeNearPlate. `plateBox` is in the frame's pixels; `image` is the size
+ * ML Kit decoded, which the lines are in.
+ */
+export function makeFromFrameLines(
+  lines: readonly TextLine[],
+  image: { width: number; height: number },
+  frame: { width: number; height: number },
+  plateBox: { x: number; y: number; width: number; height: number },
+  plate: string,
+): string {
+  const sx = frame.width ? image.width / frame.width : 1, sy = frame.height ? image.height / frame.height : 1;
+  return makeNearPlate(lines, { x: plateBox.x * sx, y: plateBox.y * sy, width: plateBox.width * sx, height: plateBox.height * sy }, plate);
+}
+
+/** Read the make from a whole saved frame with ML Kit. Throws when ML Kit is unavailable or fails. */
+export async function readMakeNative(frame: HTMLCanvasElement, plateBox: { x: number; y: number; width: number; height: number }, plate: string): Promise<string> {
+  const { lines, width, height } = await patrol.readText({ image: frame.toDataURL('image/jpeg', 0.92) });
+  return makeFromFrameLines(lines, { width, height }, frame, plateBox, plate);
+}
+
 /** Read a plate from a capture with ML Kit. Throws when ML Kit is unavailable or fails. */
 export async function recognisePlateNative(capture: HTMLCanvasElement): Promise<PlateOcrResult> {
   const t0 = performance.now();

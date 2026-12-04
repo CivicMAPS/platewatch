@@ -12,6 +12,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.params.MeteringRectangle;
+import android.media.Image;
 import android.media.AudioManager;
 import android.media.ToneGenerator;
 import android.os.BatteryManager;
@@ -34,6 +35,9 @@ import androidx.camera.camera2.interop.Camera2CameraInfo;
 import androidx.camera.camera2.interop.CaptureRequestOptions;
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop;
 import androidx.camera.core.*;
+import androidx.camera.core.resolutionselector.AspectRatioStrategy;
+import androidx.camera.core.resolutionselector.ResolutionSelector;
+import androidx.camera.core.resolutionselector.ResolutionStrategy;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.view.PreviewView;
 import androidx.core.content.ContextCompat;
@@ -47,6 +51,7 @@ import com.google.mlkit.vision.text.*;
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.nio.ByteBuffer;
 import java.util.*;
 
 /**
@@ -54,8 +59,9 @@ import java.util.*;
  *
  * Capture modes:
  *  - Multi: every frame is read; a plate seen in consecutive frames is captured automatically.
- *    Only text the officer can see counts (preview and analysis share one ViewPort); in walking
- *    patrol it must also sit in the plate guide. Readings are cleaned up and filtered by
+ *    OCR runs on a full-width band around the plate guide (three guide heights), cut from the
+ *    native frame at its own resolution (field test 2026-12-04, item 2 and owner follow-up), in
+ *    walking and vehicle patrol alike. Readings are cleaned up and filtered by
  *    PlateRules, and a near-duplicate of a recent capture (1QR6QX / 1QP6QX) is not captured
  *    again: it is reported to the web layer as an alternative reading ("variant" event).
  *  - Single: frames are only read when the officer presses the shutter (saves battery).
@@ -66,6 +72,12 @@ public class PatrolCamera extends Plugin {
     private static final float MAX_ZOOM = 10f;
     private static final int SLIDER_STEPS = 1000;
     private static final long STATS_INTERVAL_MS = 30_000;
+    /**
+     * OCR band (owner, after field test 2026-12-04): the full screen width and three guide heights,
+     * centred on the guide, so plates read at an angle off-centre are captured. About 1.1 MP from a
+     * 2560x1440 frame on a 1440x3120 screen, against 7.5 MP read per frame in the field test.
+     */
+    private static final float OCR_BAND_GROW_X = 1f, OCR_BAND_GROW_Y = 1f;
 
     private FrameLayout panel;
     /** WS3 3.4: one-line capture-mode card; closed for this patrol per mode, or hidden for good. */
@@ -81,6 +93,8 @@ public class PatrolCamera extends Plugin {
     /** Captured plates and when a reading of them (or of a variant) was last seen. */
     private final Map<String,Long> recent = new HashMap<>();
     private final Set<String> variantsReported = new HashSet<>();
+    /** Variants found while confirming a capture: reported just after its sighting, so the web layer can attach them. */
+    private final List<JSObject> pendingVariants = new ArrayList<>();
     /** Badge or model text (NISSAN, HILUX, FORD): the vehicle's make, tied to one vehicle. */
     private final BadgeTracker badges = new BadgeTracker();
     private static final long BADGE_WINDOW_WALKING_MS = 4_000, BADGE_WINDOW_VEHICLE_MS = 1_500;
@@ -89,11 +103,15 @@ public class PatrolCamera extends Plugin {
     private OnBackPressedCallback backCallback;
 
     private Camera camera;
+    private Preview feed;
+    private ImageAnalysis analysis;
     private View guide, flash;
     private LinearLayout topBar, controls, sliderRow;
     private SeekBar slider;
     private TextView zoomLabel, status;
-    private Button zoomButton, modeButton;
+    private Button zoomButton, modeButton, torchButton;
+    /** Field test item 4: torch off unless the officer turns it on; the web layer keeps the choice per session. */
+    private boolean torchOn;
     private final List<Float> presets = new ArrayList<>();
     private float zoomMin = 1f, zoomMax = 1f, initialZoom = 1f, currentZoom = 1f;
     private boolean zoomReady, multi = true, diagnostics, shutterRequested;
@@ -101,8 +119,9 @@ public class PatrolCamera extends Plugin {
     private int captures;
 
     // Diagnostics counters, reported every STATS_INTERVAL_MS while diagnostics are on.
-    private long statsSince, ocrMsTotal;
-    private int framesSeen, framesRead, linesSeen, plateLines, frameWidth, frameHeight, cropWidth, cropHeight;
+    /** Frames, reads and OCR time in one shared window (field test item 5). */
+    private final StatsWindow stats = new StatsWindow(SystemClock.elapsedRealtime());
+    private int linesSeen, plateLines, frameWidth, frameHeight, cropWidth, cropHeight, ocrWidth, ocrHeight;
     private int outsideGuide, notPlate, variants;
     /** A reading similar to a capture within this time (since it was last seen) is the same vehicle. */
     private static final long VARIANT_WINDOW_WALKING_MS = 8_000, VARIANT_WINDOW_VEHICLE_MS = 4_000;
@@ -152,6 +171,7 @@ public class PatrolCamera extends Plugin {
             boolean vehicle = "vehicle".equals(patrolMode);
             multi = !"single".equals(call.getString("captureMode","multi"));
             diagnostics = Boolean.TRUE.equals(call.getBoolean("diagnostics",false));
+            torchOn = Boolean.TRUE.equals(call.getBoolean("torch",false));
             initialZoom = call.getDouble("zoom",1.0).floatValue();
             presets.clear();
             JSArray requested = call.getArray("presets");
@@ -180,9 +200,16 @@ public class PatrolCamera extends Plugin {
                     if (!current.equals(session)) {call.reject("Patrol ended");return;}
                     try {
                         provider = future.get();
-                        Preview feed = new Preview.Builder().build();
+                        feed = new Preview.Builder().build();
                         feed.setSurfaceProvider(((PreviewView)panel.getChildAt(0)).getSurfaceProvider());
-                        ImageAnalysis analysis = new ImageAnalysis.Builder().setTargetResolution(new Size(1920,1080))
+                        // Field test item 2: the legacy target resolution let CameraX pick a square
+                        // 2736x2736 buffer. Ask for the camera's own 16:9 stream (2560x1440, as the
+                        // scan camera uses) and never a padded or upscaled size.
+                        ResolutionSelector native169 = new ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+                            .setResolutionStrategy(new ResolutionStrategy(new Size(2560,1440),ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+                            .build();
+                        analysis = new ImageAnalysis.Builder().setResolutionSelector(native169)
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build();
                         analysis.setAnalyzer(main,frame -> analyze(frame,current,vehicle));
                         // One ViewPort for both use cases: each analysis frame then carries a crop
@@ -192,6 +219,11 @@ public class PatrolCamera extends Plugin {
                             .addUseCase(feed).addUseCase(analysis).build();
                         camera = provider.bindToLifecycle(getActivity(),CameraSelector.DEFAULT_BACK_CAMERA,group);
                         zoomReady = false;
+                        boolean flash = camera.getCameraInfo().hasFlashUnit();
+                        if (!flash) torchOn = false;
+                        if (torchButton!=null) torchButton.setVisibility(flash ? View.VISIBLE : View.GONE);
+                        if (flash) camera.getCameraControl().enableTorch(torchOn);
+                        showTorch();
                         camera.getCameraInfo().getZoomState().observe(getActivity(),this::onZoomState);
                         applyPlateFocus();
                         call.resolve();
@@ -210,12 +242,12 @@ public class PatrolCamera extends Plugin {
         if(backCallback!=null){backCallback.remove();backCallback=null;}
         if(camera!=null)camera.getCameraInfo().getZoomState().removeObservers(getActivity());
         if(provider!=null)provider.unbindAll();
-        camera=null;guide=null;flash=null;topBar=null;controls=null;sliderRow=null;slider=null;
-        zoomLabel=null;status=null;zoomButton=null;modeButton=null;explainer=null;explainerText=null;
+        camera=null;feed=null;analysis=null;guide=null;flash=null;topBar=null;controls=null;sliderRow=null;slider=null;
+        zoomLabel=null;status=null;zoomButton=null;modeButton=null;torchButton=null;explainer=null;explainerText=null;
         if(reader!=null)reader.close();
         if(tone!=null){tone.release();tone=null;}
         ((ViewGroup)panel.getParent()).removeView(panel);
-        panel=null;lastSeen.clear();emitted.clear();recent.clear();variantsReported.clear();shutterRequested=false;
+        panel=null;lastSeen.clear();emitted.clear();recent.clear();variantsReported.clear();pendingVariants.clear();shutterRequested=false;
         badges.reset();
         notifyListeners("finished",new JSObject());
     }
@@ -278,6 +310,13 @@ public class PatrolCamera extends Plugin {
         status.setTextSize(15);
         status.setPadding((int)dp(12),0,0,0);
         topBar.addView(status,new LinearLayout.LayoutParams(0,-2,1f));
+        // Shown once the bound camera reports a flash unit.
+        torchButton = button("Torch","Torch. Tap to turn the torch on or off.");
+        torchButton.setVisibility(View.GONE);
+        torchButton.setOnClickListener(v -> toggleTorch());
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2,-2);
+        tp.setMargins(0,0,(int)dp(8),0);
+        topBar.addView(torchButton,tp);
         if (showSos) {
             Button sos = button("SOS", "Raise Code 1");
             sos.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFDC2626));
@@ -375,6 +414,30 @@ public class PatrolCamera extends Plugin {
         showStatus();
     }
 
+    /** The officer's torch button: switch, then report what the camera says it is now. */
+    private void toggleTorch() {
+        if (camera==null) return;
+        boolean requested = !torchOn;
+        Camera bound = camera;
+        var future = bound.getCameraControl().enableTorch(requested);
+        future.addListener(() -> {
+            boolean ok;
+            try { future.get(); ok = true; } catch (Exception e) { ok = false; }
+            Integer state = bound.getCameraInfo().getTorchState().getValue();
+            torchOn = ok ? requested : state!=null && state==TorchState.ON;
+            showTorch();
+            JSObject e = new JSObject();
+            e.put("requested",requested); e.put("on",torchOn);
+            notifyListeners("torch",e);
+        },ContextCompat.getMainExecutor(getContext()));
+    }
+
+    private void showTorch() {
+        if (torchButton==null) return;
+        torchButton.setText(torchOn ? "Torch on" : "Torch");
+        torchButton.setTextColor(torchOn ? Color.parseColor("#4FD1C5") : Color.WHITE);
+    }
+
     /** The card for the current mode, unless closed this patrol or hidden for good. */
     private void showExplainer() {
         if (explainer==null) return;
@@ -438,6 +501,48 @@ public class PatrolCamera extends Plugin {
             visible.top+Math.round(Math.min(1f,b+gy)*visible.height()));
     }
 
+    private static Rect shifted(Rect r,int dx,int dy) { Rect s = new Rect(r); s.offset(dx,dy); return s; }
+
+    /**
+     * The guide box `upright` (upright frame pixels) cut from the camera buffer at its native
+     * resolution, as an NV21 image for ML Kit (no RGB conversion of the whole frame, no scaling).
+     * Sets `read` to the part actually cut, in upright frame pixels. Null when it cannot be cut.
+     */
+    @androidx.camera.core.ExperimentalGetImage
+    private static InputImage guideImage(ImageProxy frame,int rotation,Rect upright,Rect read) {
+        Image img = frame.getImage();
+        if (img==null || frame.getFormat()!=android.graphics.ImageFormat.YUV_420_888) return null;
+        int w = frame.getWidth(), h = frame.getHeight();
+        int[] b = FrameGeometry.clip(FrameGeometry.toBuffer(new int[]{upright.left,upright.top,upright.right,upright.bottom},w,h,rotation),w,h);
+        if (b==null) return null;
+        // Even edges: chroma is subsampled 2x2.
+        int left = b[0]&~1, top = b[1]&~1, cw = (b[2]-left)&~1, ch = (b[3]-top)&~1;
+        if (cw<16 || ch<16) return null;
+        try {
+            Image.Plane[] p = img.getPlanes();
+            byte[] out = new byte[cw*ch*3/2];
+            ByteBuffer y = p[0].getBuffer();
+            int yRow = p[0].getRowStride(), yPix = p[0].getPixelStride(), o = 0;
+            for (int r=0;r<ch;r++) {
+                int base = (top+r)*yRow+left*yPix;
+                if (yPix==1) { ByteBuffer d = y.duplicate(); d.position(base); d.get(out,o,cw); o += cw; }
+                else for (int c=0;c<cw;c++) out[o++] = y.get(base+c*yPix);
+            }
+            ByteBuffer u = p[1].getBuffer(), v = p[2].getBuffer();
+            int uRow = p[1].getRowStride(), uPix = p[1].getPixelStride(), vRow = p[2].getRowStride(), vPix = p[2].getPixelStride();
+            for (int r=0;r<ch/2;r++) for (int c=0;c<cw/2;c++) {
+                int row = top/2+r, col = left/2+c;
+                out[o++] = v.get(row*vRow+col*vPix);
+                out[o++] = u.get(row*uRow+col*uPix);
+            }
+            int[] cut = FrameGeometry.toUpright(new int[]{left,top,left+cw,top+ch},w,h,rotation);
+            read.set(cut[0],cut[1],cut[2],cut[3]);
+            return InputImage.fromByteArray(out,cw,ch,rotation,InputImage.IMAGE_FORMAT_NV21);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     private void confirmCapture() {
         captures++;
         showStatus();
@@ -481,10 +586,23 @@ public class PatrolCamera extends Plugin {
 
     private static boolean plateShaped(Text.Line line) {
         Rect box = line.getBoundingBox();
-        return box!=null && plateText(line).matches("[A-Z0-9]{2,8}") && box.width()>=1.4*box.height();
+        if (box==null || !plateText(line).matches("[A-Z0-9]{2,8}")) return false;
+        // Measured along the text, so a plate seen at an angle (tilted, or foreshortened when the
+        // officer passes it) still counts; the axis-aligned box only when there are no corners.
+        android.graphics.Point[] c = line.getCornerPoints();
+        if (c!=null && c.length==4) {
+            int[] xs = {c[0].x,c[1].x,c[2].x,c[3].x}, ys = {c[0].y,c[1].y,c[2].y,c[3].y};
+            double a = FrameGeometry.orientedAspect(xs,ys);
+            if (a>0) return a>=FrameGeometry.MIN_PLATE_ASPECT;
+        }
+        return box.width()>=FrameGeometry.MIN_PLATE_ASPECT*box.height();
     }
 
-    private boolean recentlyCaptured(String plate,long now,boolean vehicle) {
+    /**
+     * `frame`, `rotation`, `visible` and `box` (frame coordinates) save the variant's own frame, so
+     * the review can show both readings side by side (field test item 8). Null frame: text only.
+     */
+    private boolean recentlyCaptured(String plate,long now,boolean vehicle,ImageProxy frame,int rotation,Rect visible,Rect box) {
         long window = vehicle ? VARIANT_WINDOW_VEHICLE_MS : VARIANT_WINDOW_WALKING_MS;
         for (Map.Entry<String,Long> e:recent.entrySet()) {
             if (now-e.getValue()>window || !PlateRules.variant(e.getKey(),plate)) continue;
@@ -493,6 +611,12 @@ public class PatrolCamera extends Plugin {
                 variants++;
                 JSObject event = new JSObject();
                 event.put("plate",e.getKey()); event.put("variant",plate);
+                JSObject saved = frame!=null ? saveFrame(frame,rotation,visible,box) : null;
+                if (saved!=null) {
+                    event.put("path",saved.getString("path"));
+                    event.put("x",saved.getInteger("x")); event.put("y",saved.getInteger("y"));
+                    event.put("width",saved.getInteger("width")); event.put("height",saved.getInteger("height"));
+                }
                 notifyListeners("variant",event);
             }
             return true;
@@ -544,33 +668,44 @@ public class PatrolCamera extends Plugin {
     @androidx.camera.core.ExperimentalGetImage
     private void analyze(ImageProxy frame,String current,boolean vehicle) {
         if (!current.equals(session) || frame.getImage()==null) {frame.close();return;}
-        framesSeen++;
+        // Close the window before counting this frame, so its frame and its read land in the same one.
+        if (diagnostics && SystemClock.elapsedRealtime()-stats.since>=STATS_INTERVAL_MS) emitStats();
+        boolean manual = shutterRequested;
+        // Single mode reads nothing until the shutter is pressed: no continuous OCR load.
+        boolean ocrThisFrame = multi || manual;
+        stats.frame(ocrThisFrame);
         if (frameWidth==0) {
             boolean upright = frame.getImageInfo().getRotationDegrees()%180==0;
             frameWidth = upright ? frame.getWidth() : frame.getHeight();
             frameHeight = upright ? frame.getHeight() : frame.getWidth();
         }
-        if (diagnostics && SystemClock.elapsedRealtime()-statsSince>=STATS_INTERVAL_MS) emitStats();
-        boolean manual = shutterRequested;
-        // Single mode reads nothing until the shutter is pressed: no continuous OCR load.
-        if (!multi && !manual) {frame.close();return;}
+        if (!ocrThisFrame) {frame.close();return;}
         shutterRequested = false;
-        framesRead++;
         int rotation = frame.getImageInfo().getRotationDegrees();
         long at = System.currentTimeMillis();
         long t0 = SystemClock.elapsedRealtime();
         Rect visible = visibleRect(frame,rotation);
         if (cropWidth==0) { cropWidth = visible.width(); cropHeight = visible.height(); }
-        // Walking: the officer aims the plate into the guide; allow some slack around it.
-        // Vehicle: plates pass anywhere across the screen, so the whole visible area counts.
-        Rect zone = vehicle ? visible : guideRect(visible,0.05f,0.5f);
-        InputImage image = InputImage.fromMediaImage(frame.getImage(),rotation);
+        // Field test item 2: OCR reads only the guide band, cut from the native frame at its own
+        // resolution. ML Kit reports boxes relative to that cut (`read`); `onScreen` is the visible
+        // area in the same coordinates. Without a usable cut, the whole frame is read as before.
+        Rect read = new Rect();
+        InputImage image = guideImage(frame,rotation,guideRect(visible,OCR_BAND_GROW_X,OCR_BAND_GROW_Y),read);
+        if (image==null) {
+            image = InputImage.fromMediaImage(frame.getImage(),rotation);
+            boolean upright = rotation%180==0;
+            read.set(0,0,upright ? frame.getWidth() : frame.getHeight(),upright ? frame.getHeight() : frame.getWidth());
+        }
+        if (ocrWidth==0) { ocrWidth = read.width(); ocrHeight = read.height(); }
+        Rect onScreen = shifted(visible,-read.left,-read.top);
+        // Every plate in the OCR band counts, in both modes: plates at an angle pass off-centre.
+        Rect zone = onScreen;
         reader.process(image).addOnSuccessListener(result -> {
-            ocrMsTotal += SystemClock.elapsedRealtime()-t0;
+            stats.ocr(SystemClock.elapsedRealtime()-t0);
             if (!current.equals(session)) return;
             long now = SystemClock.elapsedRealtime();
-            noteBadges(result,visible,now,vehicle);
-            if (manual) { captureManual(frame,rotation,at,result,visible,vehicle,now); return; }
+            noteBadges(result,onScreen,now,vehicle);
+            if (manual) { captureManual(frame,rotation,at,result,visible,read,vehicle,now); return; }
             Set<String> seen = new HashSet<>();
             prune(now);
             for (Text.TextBlock block:result.getTextBlocks()) for (Text.Line line:block.getLines()) {
@@ -582,17 +717,33 @@ public class PatrolCamera extends Plugin {
                 if (!PlateRules.autoCapture(plate)) {notPlate++;continue;}
                 plateLines++;
                 if (!seen.add(plate)) continue;
-                if (recentlyCaptured(plate,now,vehicle)) continue;
+                if (recentlyCaptured(plate,now,vehicle,frame,rotation,visible,shifted(box,read.left,read.top))) continue;
                 Long previous = lastSeen.put(plate,now);
-                // A plate must be read in two frames close together before it is captured.
-                if (previous==null || now-previous>(vehicle?900:1500)) {emitted.remove(plate);continue;}
-                if (emitted.contains(plate)) continue;
-                emitted.add(plate);
+                // A plate must be read in two frames close together before it is captured. At an
+                // angle consecutive reads often differ by one character (8/0, V/Y): an earlier
+                // frame's variant of this reading agrees too, and is offered at review.
+                long gap = vehicle ? 900 : 1500;
+                String agreeing = previous!=null && now-previous<=gap ? plate : null;
+                if (agreeing==null) for (Map.Entry<String,Long> seenBefore:lastSeen.entrySet()) {
+                    String other = seenBefore.getKey();
+                    if (!other.equals(plate) && seenBefore.getValue()<now && now-seenBefore.getValue()<=gap && PlateRules.variant(other,plate)) { agreeing = other; break; }
+                }
+                if (agreeing==null) {emitted.remove(plate);continue;}
+                if (emitted.contains(plate) || emitted.contains(agreeing)) continue;
+                emitted.add(plate); emitted.add(agreeing);
                 recent.put(plate,now);
-                if (!emitSighting(frame,rotation,at,plate,rawText(line),box,visible,false,badgeFor(plate,now,vehicle),stateNear(result,box),now)) {finish();break;}
+                if (!agreeing.equals(plate) && variantsReported.add(plate+"|"+agreeing)) {
+                    variants++;
+                    JSObject v = new JSObject();
+                    v.put("plate",plate); v.put("variant",agreeing);
+                    pendingVariants.add(v);
+                }
+                if (!emitSighting(frame,rotation,at,plate,rawText(line),shifted(box,read.left,read.top),visible,false,badgeFor(plate,now,vehicle),stateNear(result,box),now)) {finish();break;}
+                for (JSObject v:pendingVariants) notifyListeners("variant",v);
+                pendingVariants.clear();
             }
         }).addOnFailureListener(e -> {
-            if (manual && current.equals(session)) captureManual(frame,rotation,at,null,visible,vehicle,SystemClock.elapsedRealtime());
+            if (manual && current.equals(session)) captureManual(frame,rotation,at,null,visible,read,vehicle,SystemClock.elapsedRealtime());
         }).addOnCompleteListener(task -> frame.close());
     }
 
@@ -601,22 +752,24 @@ public class PatrolCamera extends Plugin {
      * was read on screen. Any text counts here (the officer chose the moment), including all-letter
      * personalised plates that Multi does not capture on its own.
      */
-    private void captureManual(ImageProxy frame,int rotation,long at,Text result,Rect visible,boolean vehicle,long now) {
-        Rect guideBox = guideRect(visible,0f,0f);
+    private void captureManual(ImageProxy frame,int rotation,long at,Text result,Rect visible,Rect read,boolean vehicle,long now) {
+        // Line boxes are relative to the OCR cut `read`; the sighting is reported in frame coordinates.
+        Rect seen = shifted(visible,-read.left,-read.top);
+        Rect guideBox = guideRect(seen,0f,0f);
         Text.Line best = null;
         double bestScore = Double.MAX_VALUE;
         if (result!=null) for (Text.TextBlock block:result.getTextBlocks()) for (Text.Line line:block.getLines()) {
             if (!plateShaped(line) || PlateRules.badgeWord(plateText(line)) || !PlateRules.state(plateText(line)).isEmpty()) continue;
             Rect b = line.getBoundingBox();
-            if (!visible.contains(b.centerX(),b.centerY())) continue;
+            if (!seen.contains(b.centerX(),b.centerY())) continue;
             double dx = b.exactCenterX()-guideBox.exactCenterX(), dy = b.exactCenterY()-guideBox.exactCenterY();
             // Prefer the line nearest the guide; larger text breaks near-ties; plate formats win.
             double score = Math.hypot(dx,dy)-b.height()-(PlateRules.autoCapture(PlateRules.canonical(plateText(line))) ? guideBox.height() : 0);
             if (score<bestScore) {bestScore=score;best=line;}
         }
         String plate = best!=null ? PlateRules.canonical(plateText(best)) : "";
-        Rect box = best!=null ? best.getBoundingBox() : guideBox;
-        if (!emitSighting(frame,rotation,at,plate,best!=null ? rawText(best) : "",box,visible,true,badgeFor(plate,now,vehicle),best!=null ? stateNear(result,box) : "",now)) finish();
+        Rect box = best!=null ? shifted(best.getBoundingBox(),read.left,read.top) : guideRect(visible,0f,0f);
+        if (!emitSighting(frame,rotation,at,plate,best!=null ? rawText(best) : "",box,visible,true,badgeFor(plate,now,vehicle),best!=null ? stateNear(result,best.getBoundingBox()) : "",now)) finish();
     }
 
     /**
@@ -624,6 +777,21 @@ public class PatrolCamera extends Plugin {
      * relative to that saved image.
      */
     private boolean emitSighting(ImageProxy frame,int rotation,long at,String plate,String rawText,Rect plateBox,Rect visible,boolean manual,String badge,String state,long now) {
+        JSObject event = saveFrame(frame,rotation,visible,plateBox);
+        if (event==null) return false;
+        event.put("plate",plate); event.put("raw",rawText); event.put("at",at);
+        event.put("manual",manual); event.put("zoom",(double)currentZoom);
+        event.put("captureMode",multi ? "multi" : "single");
+        if (!badge.isEmpty()) event.put("badge",badge);
+        if (!state.isEmpty()) event.put("state",state);
+        notifyListeners("sighting",event);
+        badges.captured(plate,!badge.isEmpty(),now);
+        confirmCapture();
+        return true;
+    }
+
+    /** The visible frame saved as a JPEG: its path and the plate box within it, or null on failure. */
+    private JSObject saveFrame(ImageProxy frame,int rotation,Rect visible,Rect plateBox) {
         try {
             Bitmap raw = frame.toBitmap();
             Matrix m = new Matrix(); m.postRotate(rotation);
@@ -639,18 +807,11 @@ public class PatrolCamera extends Plugin {
             if (!box.intersect(0,0,upright.getWidth(),upright.getHeight())) box.set(0,0,upright.getWidth(),upright.getHeight());
             File path = File.createTempFile("patrol-", ".jpg",getContext().getCacheDir());
             try(FileOutputStream out = new FileOutputStream(path)) {upright.compress(Bitmap.CompressFormat.JPEG,88,out);}
-            JSObject event = new JSObject();
-            event.put("plate",plate); event.put("raw",rawText); event.put("at",at); event.put("path",path.getAbsolutePath());
-            event.put("x",box.left);event.put("y",box.top);event.put("width",box.width());event.put("height",box.height());
-            event.put("manual",manual); event.put("zoom",(double)currentZoom);
-            event.put("captureMode",multi ? "multi" : "single");
-            if (!badge.isEmpty()) event.put("badge",badge);
-            if (!state.isEmpty()) event.put("state",state);
-            notifyListeners("sighting",event);
-            badges.captured(plate,!badge.isEmpty(),now);
-            confirmCapture();
-            return true;
-        } catch(Exception error) { return false; }
+            JSObject saved = new JSObject();
+            saved.put("path",path.getAbsolutePath());
+            saved.put("x",box.left);saved.put("y",box.top);saved.put("width",box.width());saved.put("height",box.height());
+            return saved;
+        } catch(Exception error) { return null; }
     }
 
     /**
@@ -733,12 +894,45 @@ public class PatrolCamera extends Plugin {
             if (diagnostics) {
                 JSObject e = new JSObject();
                 e.put("zoomMin",(double)zoomMin); e.put("zoomMax",(double)state.getMaxZoomRatio());
+                e.put("torch",torchOn); e.put("torchAvailable",camera!=null && camera.getCameraInfo().hasFlashUnit());
+                putStreamSettings(e);
                 notifyListeners("camera",e);
             }
             setZoom(initialZoom,false);
             return;
         }
         showZoom(state.getZoomRatio());
+    }
+
+    /**
+     * Field test item 2: the streams actually bound (the native equivalent of getSettings()).
+     * Analysis and preview sizes are upright (as patrol_stats frameWidth / frameHeight).
+     */
+    @OptIn(markerClass=ExperimentalCamera2Interop.class)
+    private void putStreamSettings(JSObject e) {
+        try {
+            if (camera!=null) e.put("cameraId",Camera2CameraInfo.from(camera.getCameraInfo()).getCameraId());
+            ResolutionInfo a = analysis!=null ? analysis.getResolutionInfo() : null;
+            if (a!=null) {
+                boolean upright = a.getRotationDegrees()%180==0;
+                Size r = a.getResolution();
+                e.put("analysisWidth",upright ? r.getWidth() : r.getHeight());
+                e.put("analysisHeight",upright ? r.getHeight() : r.getWidth());
+                e.put("analysisRotation",a.getRotationDegrees());
+                Rect c = a.getCropRect();
+                e.put("analysisCropWidth",upright ? c.width() : c.height());
+                e.put("analysisCropHeight",upright ? c.height() : c.width());
+            }
+            ResolutionInfo p = feed!=null ? feed.getResolutionInfo() : null;
+            if (p!=null) {
+                boolean upright = p.getRotationDegrees()%180==0;
+                Size r = p.getResolution();
+                e.put("previewWidth",upright ? r.getWidth() : r.getHeight());
+                e.put("previewHeight",upright ? r.getHeight() : r.getWidth());
+            }
+        } catch (Exception ignored) {
+            // Diagnostics only.
+        }
     }
 
     /** Next preset above the current zoom, wrapping to the lowest reachable preset (mirrors src/lib/zoom.ts). */
@@ -782,11 +976,10 @@ public class PatrolCamera extends Plugin {
     /* ───────────── Device status and diagnostics ───────────── */
 
     private void resetStats() {
-        statsSince = SystemClock.elapsedRealtime();
-        framesSeen = framesRead = linesSeen = plateLines = 0;
+        stats.reset(SystemClock.elapsedRealtime());
+        linesSeen = plateLines = 0;
         outsideGuide = notPlate = variants = 0;
-        ocrMsTotal = 0;
-        frameWidth = frameHeight = cropWidth = cropHeight = 0;
+        frameWidth = frameHeight = cropWidth = cropHeight = ocrWidth = ocrHeight = 0;
     }
 
     private JSObject deviceStatusObject() {
@@ -807,26 +1000,32 @@ public class PatrolCamera extends Plugin {
         return s;
     }
 
+    private static Object orNull(Double v) { return v!=null ? (Object)v : org.json.JSONObject.NULL; }
+
     /** Battery level, charging state, battery temperature and thermal status. */
     @PluginMethod public void deviceStatus(PluginCall call) { call.resolve(deviceStatusObject()); }
 
     private void emitStats() {
         long now = SystemClock.elapsedRealtime();
-        double minutes = Math.max(1,now-statsSince)/60000.0;
         JSObject e = deviceStatusObject();
         e.put("patrolMode",patrolMode); e.put("captureMode",multi ? "multi" : "single");
-        e.put("seconds",(now-statsSince)/1000.0);
-        e.put("framesPerMinute",framesSeen/minutes); e.put("readsPerMinute",framesRead/minutes);
-        e.put("ocrMsAvg",framesRead>0 ? ocrMsTotal/(double)framesRead : 0);
+        e.put("seconds",stats.elapsedMs(now)/1000.0);
+        // Raw counts always; rates only over windows of 5 s or more (null otherwise).
+        e.put("frames",stats.frames); e.put("reads",stats.reads);
+        e.put("framesPerMinute",orNull(stats.perMinute(stats.frames,now)));
+        e.put("readsPerMinute",orNull(stats.perMinute(stats.reads,now)));
+        Double ocrAvg = stats.ocrMsAvg();
+        e.put("ocrMsAvg",ocrAvg!=null ? ocrAvg : 0);
         e.put("lines",linesSeen); e.put("plateLines",plateLines); e.put("captures",captures);
         e.put("zoom",(double)currentZoom); e.put("zoomMin",(double)zoomMin); e.put("zoomMax",(double)zoomMax);
         e.put("frameWidth",frameWidth); e.put("frameHeight",frameHeight);
         e.put("cropWidth",cropWidth); e.put("cropHeight",cropHeight);
+        e.put("ocrWidth",ocrWidth); e.put("ocrHeight",ocrHeight);
         e.put("outsideGuide",outsideGuide); e.put("notPlate",notPlate); e.put("variants",variants);
         notifyListeners("stats",e);
-        int w = frameWidth, h = frameHeight, cw = cropWidth, ch = cropHeight;
+        int w = frameWidth, h = frameHeight, cw = cropWidth, ch = cropHeight, ow = ocrWidth, oh = ocrHeight;
         resetStats();
-        frameWidth = w; frameHeight = h; cropWidth = cw; cropHeight = ch;
+        frameWidth = w; frameHeight = h; cropWidth = cw; cropHeight = ch; ocrWidth = ow; ocrHeight = oh;
     }
 
     /* ───────────── Misc ───────────── */

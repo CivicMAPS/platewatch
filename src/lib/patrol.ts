@@ -19,6 +19,8 @@ export interface Sighting {
   badge?:string;
   /** State printed on the plate (NSW, VIC, QLD, SA, WA, TAS, ACT, NT): the state of registration. */
   state?:string;
+  /** Set at ingest: 'ocr' when `state` was read on the plate, else 'inferred' (the patrol area's state). */
+  stateSource?:'ocr'|'inferred'|'officer';
   /** True when the officer pressed the shutter; false for an automatic Multi capture. */
   manual?:boolean;
   zoom?:number;
@@ -38,8 +40,13 @@ export interface PatrolStats extends DeviceStatus {
   patrolMode:PatrolMode;
   captureMode:CaptureMode;
   seconds:number;
-  framesPerMinute:number;
-  readsPerMinute:number;
+  /** Camera frames and frames sent to OCR in this window (field test item 5): reads ≤ frames. */
+  frames?:number;
+  reads?:number;
+  /** Null for windows under 5 s (the end of a patrol), where only the raw counts mean anything. */
+  framesPerMinute:number|null;
+  readsPerMinute:number|null;
+  /** Mean time of the OCR passes that finished in this window. */
   ocrMsAvg:number;
   lines:number;
   plateLines:number;
@@ -52,6 +59,9 @@ export interface PatrolStats extends DeviceStatus {
   /** The part of the frame shown on screen (the analysis crop shared with the preview). */
   cropWidth?:number;
   cropHeight?:number;
+  /** Size of the image OCR reads: the guide box cut from the native frame (field test item 2). */
+  ocrWidth?:number;
+  ocrHeight?:number;
   /** Plate-shaped lines ignored: outside the guide (walking) or the screen, or not plate-like (sign words). */
   outsideGuide?:number;
   notPlate?:number;
@@ -59,15 +69,53 @@ export interface PatrolStats extends DeviceStatus {
   variants?:number;
 }
 
+/** Lens zoom range and the streams actually bound (sizes upright, as PatrolStats frameWidth / frameHeight). */
+export interface PatrolCameraInfo {
+  zoomMin:number;
+  zoomMax:number;
+  /** Torch state when the camera started, and whether the camera has one. */
+  torch?:boolean;
+  torchAvailable?:boolean;
+  cameraId?:string;
+  analysisWidth?:number;
+  analysisHeight?:number;
+  analysisRotation?:number;
+  analysisCropWidth?:number;
+  analysisCropHeight?:number;
+  previewWidth?:number;
+  previewHeight?:number;
+}
+
 /** Another reading of a captured plate (1QP6QX for 1QR6QX), offered at review instead of a second capture. */
 export interface PlateVariant {
   plate:string;
   variant:string;
+  /** The frame the variant was read in, saved like a sighting's, when it could be saved (field test item 8). */
+  path?:string;
+  x?:number;
+  y?:number;
+  width?:number;
+  height?:number;
+}
+
+/** What the officer kept at review when a capture had other readings (field test item 8). */
+export interface VariantCheck {
+  /** Readings offered: the capture's own first, then its variants. */
+  shown:string[];
+  kept:string;
+  choice:'primary'|'variant'|'typed';
+}
+
+/** The variant check for a reviewed capture, or undefined when it had no other reading. */
+export function variantCheck(candidates:readonly string[], plate:string):VariantCheck|undefined {
+  if (candidates.length < 2) return undefined;
+  return { shown:[...candidates], kept:plate, choice: plate === candidates[0] ? 'primary' : candidates.includes(plate) ? 'variant' : 'typed' };
 }
 
 interface PatrolPlugin {
   /** `zoom` is the starting zoom ratio; `presets` are the steps of the zoom button. */
-  start(options:{mode:PatrolMode; captureMode:CaptureMode; zoom:number; presets:number[]; diagnostics:boolean; sos?:boolean}):Promise<void>;
+  /** `torch`: the officer's torch choice this session (field test item 4); off unless they turned it on. */
+  start(options:{mode:PatrolMode; captureMode:CaptureMode; zoom:number; presets:number[]; diagnostics:boolean; sos?:boolean; torch?:boolean}):Promise<void>;
   stop():Promise<void>;
   alert():Promise<void>;
   release(options:{path:string}):Promise<void>;
@@ -79,6 +127,8 @@ interface PatrolPlugin {
   openAppSettings(): Promise<void>;
   addListener(event:'sighting', handler:(s:Sighting)=>void):Promise<PluginListenerHandle>;
   addListener(event:'sos', handler:()=>void):Promise<PluginListenerHandle>;
+  /** The officer pressed the torch button: what was asked for and what the camera reports. */
+  addListener(event:'torch', handler:(t:{requested:boolean; on:boolean})=>void):Promise<PluginListenerHandle>;
   addListener(event:'finished', handler:()=>void):Promise<PluginListenerHandle>;
   addListener(event:'variant', handler:(v:PlateVariant)=>void):Promise<PluginListenerHandle>;
   /** Badge text read just after a capture that had none: the make of that vehicle. */
@@ -87,8 +137,8 @@ interface PatrolPlugin {
   addListener(event:'zoom', handler:(z:{ratio:number})=>void):Promise<PluginListenerHandle>;
   addListener(event:'stats', handler:(s:PatrolStats)=>void):Promise<PluginListenerHandle>;
   /** Lens zoom range, reported once per patrol while diagnostics are on. */
-  addListener(event:'camera', handler:(c:{zoomMin:number; zoomMax:number})=>void):Promise<PluginListenerHandle>;
+  addListener(event:'camera', handler:(c:PatrolCameraInfo)=>void):Promise<PluginListenerHandle>;
 }
 export const patrol = registerPlugin<PatrolPlugin>('PatrolCamera');
 export const hasPatrol = () => Capacitor.isPluginAvailable('PatrolCamera');
-export const frameUrlFor = (s:Sighting) => Capacitor.convertFileSrc(s.path);
+export const frameUrlFor = (s:{path:string}) => Capacitor.convertFileSrc(s.path);

@@ -223,6 +223,18 @@ describe('Area 10 → candidate release', () => {
 describe('release → PlateWatch lists', () => {
   const { drafts, skipped } = releaseToDrafts(example);
   const byExtent = (id: string) => drafts.find((d) => d.list.externalId === id)!.list;
+  it("keeps the release's state on every list (field test item 3: inferred state of registration)", () => {
+    expect(drafts.length).toBeGreaterThan(0);
+    expect(drafts.every((d) => d.list.areaState === 'VIC')).toBe(true);
+    const noState = { ...example, release: [{ ...example.release[0]!, state: null }] };
+    expect(releaseToDrafts(noState).drafts.some((d) => 'areaState' in d.list)).toBe(false);
+  });
+  it('a re-import gives lists imported before the state was kept their release state', () => {
+    const before = toLists(example).map(({ areaState: _drop, ...l }) => l as TimedList);
+    const plan = planImport(drafts.map((d) => ({ kind: 'timed' as const, list: d.list, pending: d.pending, source: 'com.json' })), before, { updateExisting: true });
+    expect(plan.updated.length).toBe(before.length);
+    expect(plan.updated.every((l) => l.type === 'timed' && l.areaState === 'VIC')).toBe(true);
+  });
   it('one list per extent with zones, payment, bays and positions; display ID for screens', () => {
     const l = byExtent('com-20055:south:bay-58-bay-72');
     expect(l).toMatchObject({

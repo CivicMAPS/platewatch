@@ -165,10 +165,42 @@ export function makeNearPlate(lines: readonly (Box & { text: string })[], plate:
   return makes.size === 1 ? [...makes][0]! : '';
 }
 
-export type VehicleRead = { make?: string; colour?: string; registrationState?: string };
+/**
+ * Where a state of registration came from: read on the plate, the patrol area's state (field test
+ * item 3), or set by the officer at review (interstate vehicles are common: an inferred state is
+ * shown for checking, never treated as read).
+ */
+export type StateSource = 'ocr' | 'inferred' | 'officer';
+
+export type VehicleRead = { make?: string; colour?: string; registrationState?: string; stateSource?: StateSource };
 
 /** Make, colour and state read from a capture, as stored on the scan record (empty fields left out). */
-export function vehicleRead(make: string, colour: string, registrationState = ''): VehicleRead | undefined {
-  const out = { ...(make ? { make } : {}), ...(colour ? { colour } : {}), ...(registrationState ? { registrationState } : {}) };
+export function vehicleRead(make: string, colour: string, registrationState = '', stateSource?: StateSource): VehicleRead | undefined {
+  const out = { ...(make ? { make } : {}), ...(colour ? { colour } : {}), ...(registrationState ? { registrationState, ...(stateSource ? { stateSource } : {}) } : {}) };
   return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * The state of registration for a capture: the state OCR read on the plate, else the patrol area's
+ * state flagged as inferred (owner decision 2026-12-04). '' with no source when neither is known.
+ */
+export function resolveState(ocrState: string, areaState: string): { state: string; stateSource?: StateSource } {
+  if (ocrState) return { state: ocrState, stateSource: 'ocr' };
+  return areaState ? { state: areaState, stateSource: 'inferred' } : { state: '' };
+}
+
+/** The patrol area's state: an imported list's release state, else the device's default state. */
+export function areaStateOf(list: { type: string; areaState?: string } | null | undefined, defaultState: string): string {
+  return (list?.type === 'timed' && list.areaState) || defaultState || '';
+}
+
+/** Two reads of one vehicle merged (later wins), except that a state read on the plate beats an inferred one. */
+export function mergeReads(earlier: VehicleRead | undefined, later: VehicleRead | undefined): VehicleRead {
+  const out: VehicleRead = { ...earlier, ...later };
+  if (later?.stateSource === 'inferred' && earlier?.stateSource !== 'inferred' && earlier?.registrationState) {
+    out.registrationState = earlier.registrationState;
+    if (earlier.stateSource) out.stateSource = earlier.stateSource;
+    else delete out.stateSource;
+  }
+  return out;
 }

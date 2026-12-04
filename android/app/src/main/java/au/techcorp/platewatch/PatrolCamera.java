@@ -110,8 +110,9 @@ public class PatrolCamera extends Plugin {
     private int captures;
 
     // Diagnostics counters, reported every STATS_INTERVAL_MS while diagnostics are on.
-    private long statsSince, ocrMsTotal;
-    private int framesSeen, framesRead, linesSeen, plateLines, frameWidth, frameHeight, cropWidth, cropHeight, ocrWidth, ocrHeight;
+    /** Frames, reads and OCR time in one shared window (field test item 5). */
+    private final StatsWindow stats = new StatsWindow(SystemClock.elapsedRealtime());
+    private int linesSeen, plateLines, frameWidth, frameHeight, cropWidth, cropHeight, ocrWidth, ocrHeight;
     private int outsideGuide, notPlate, variants;
     /** A reading similar to a capture within this time (since it was last seen) is the same vehicle. */
     private static final long VARIANT_WINDOW_WALKING_MS = 8_000, VARIANT_WINDOW_VEHICLE_MS = 4_000;
@@ -639,18 +640,19 @@ public class PatrolCamera extends Plugin {
     @androidx.camera.core.ExperimentalGetImage
     private void analyze(ImageProxy frame,String current,boolean vehicle) {
         if (!current.equals(session) || frame.getImage()==null) {frame.close();return;}
-        framesSeen++;
+        // Close the window before counting this frame, so its frame and its read land in the same one.
+        if (diagnostics && SystemClock.elapsedRealtime()-stats.since>=STATS_INTERVAL_MS) emitStats();
+        boolean manual = shutterRequested;
+        // Single mode reads nothing until the shutter is pressed: no continuous OCR load.
+        boolean ocrThisFrame = multi || manual;
+        stats.frame(ocrThisFrame);
         if (frameWidth==0) {
             boolean upright = frame.getImageInfo().getRotationDegrees()%180==0;
             frameWidth = upright ? frame.getWidth() : frame.getHeight();
             frameHeight = upright ? frame.getHeight() : frame.getWidth();
         }
-        if (diagnostics && SystemClock.elapsedRealtime()-statsSince>=STATS_INTERVAL_MS) emitStats();
-        boolean manual = shutterRequested;
-        // Single mode reads nothing until the shutter is pressed: no continuous OCR load.
-        if (!multi && !manual) {frame.close();return;}
+        if (!ocrThisFrame) {frame.close();return;}
         shutterRequested = false;
-        framesRead++;
         int rotation = frame.getImageInfo().getRotationDegrees();
         long at = System.currentTimeMillis();
         long t0 = SystemClock.elapsedRealtime();
@@ -672,7 +674,7 @@ public class PatrolCamera extends Plugin {
         // Vehicle: plates pass anywhere across the screen, so the whole visible area counts.
         Rect zone = vehicle ? seen : guideRect(seen,0.05f,0.5f);
         reader.process(image).addOnSuccessListener(result -> {
-            ocrMsTotal += SystemClock.elapsedRealtime()-t0;
+            stats.ocr(SystemClock.elapsedRealtime()-t0);
             if (!current.equals(session)) return;
             long now = SystemClock.elapsedRealtime();
             noteBadges(result,seen,now,vehicle);
@@ -923,10 +925,9 @@ public class PatrolCamera extends Plugin {
     /* ───────────── Device status and diagnostics ───────────── */
 
     private void resetStats() {
-        statsSince = SystemClock.elapsedRealtime();
-        framesSeen = framesRead = linesSeen = plateLines = 0;
+        stats.reset(SystemClock.elapsedRealtime());
+        linesSeen = plateLines = 0;
         outsideGuide = notPlate = variants = 0;
-        ocrMsTotal = 0;
         frameWidth = frameHeight = cropWidth = cropHeight = ocrWidth = ocrHeight = 0;
     }
 
@@ -948,17 +949,22 @@ public class PatrolCamera extends Plugin {
         return s;
     }
 
+    private static Object orNull(Double v) { return v!=null ? (Object)v : org.json.JSONObject.NULL; }
+
     /** Battery level, charging state, battery temperature and thermal status. */
     @PluginMethod public void deviceStatus(PluginCall call) { call.resolve(deviceStatusObject()); }
 
     private void emitStats() {
         long now = SystemClock.elapsedRealtime();
-        double minutes = Math.max(1,now-statsSince)/60000.0;
         JSObject e = deviceStatusObject();
         e.put("patrolMode",patrolMode); e.put("captureMode",multi ? "multi" : "single");
-        e.put("seconds",(now-statsSince)/1000.0);
-        e.put("framesPerMinute",framesSeen/minutes); e.put("readsPerMinute",framesRead/minutes);
-        e.put("ocrMsAvg",framesRead>0 ? ocrMsTotal/(double)framesRead : 0);
+        e.put("seconds",stats.elapsedMs(now)/1000.0);
+        // Raw counts always; rates only over windows of 5 s or more (null otherwise).
+        e.put("frames",stats.frames); e.put("reads",stats.reads);
+        e.put("framesPerMinute",orNull(stats.perMinute(stats.frames,now)));
+        e.put("readsPerMinute",orNull(stats.perMinute(stats.reads,now)));
+        Double ocrAvg = stats.ocrMsAvg();
+        e.put("ocrMsAvg",ocrAvg!=null ? ocrAvg : 0);
         e.put("lines",linesSeen); e.put("plateLines",plateLines); e.put("captures",captures);
         e.put("zoom",(double)currentZoom); e.put("zoomMin",(double)zoomMin); e.put("zoomMax",(double)zoomMax);
         e.put("frameWidth",frameWidth); e.put("frameHeight",frameHeight);

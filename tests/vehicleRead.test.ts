@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { BADGE_WORDS, extractPlateCandidates, plateState } from '../src/lib/plate';
 import { plateFromLines } from '../src/lib/nativeOcr';
-import { colourFromPixels, MAKE_OF_BADGE, makeFromText, makeNearPlate, paintRegions, pixelColour, SHORT_MAKES, stateNearPlate, vehicleRead } from '../src/lib/vehicleRead';
+import { areaStateOf, colourFromPixels, MAKE_OF_BADGE, makeFromText, makeNearPlate, mergeReads, paintRegions, pixelColour, resolveState, SHORT_MAKES, stateNearPlate, vehicleRead } from '../src/lib/vehicleRead';
 
 const fill = (rgb: [number, number, number], n = 400) => Array.from({ length: n }, () => [...rgb, 255]).flat();
 
@@ -207,5 +207,31 @@ describe('Tasmania (owner direction 30/11/2026)', () => {
     );
     expect(r.plate).toBe('A12BC');
     expect(r.registrationState).toBe('TAS');
+  });
+});
+
+describe('state source (field test item 3)', () => {
+  const timed = { type: 'timed', areaState: 'NSW' };
+  it('a vehicle-mode sighting whose OCR includes the state: stateSource ocr', () => {
+    // As PatrolCamera reports it: the state read beside the plate (VIC 1AB 2CD).
+    const ocrState = stateNearPlate([{ text: 'VIC', x: 10, y: 0, width: 30, height: 8 }], { x: 0, y: 10, width: 120, height: 40 });
+    expect(resolveState(ocrState, areaStateOf(timed, 'VIC'))).toEqual({ state: 'VIC', stateSource: 'ocr' });
+    expect(vehicleRead('', '', 'VIC', 'ocr')).toEqual({ registrationState: 'VIC', stateSource: 'ocr' });
+  });
+
+  it("without it: the area's state, stateSource inferred", () => {
+    expect(resolveState('', areaStateOf(timed, 'VIC'))).toEqual({ state: 'NSW', stateSource: 'inferred' });
+    // A list without a release state falls back to the device default.
+    expect(resolveState('', areaStateOf({ type: 'timed' }, 'VIC'))).toEqual({ state: 'VIC', stateSource: 'inferred' });
+    expect(resolveState('', areaStateOf(null, 'QLD'))).toEqual({ state: 'QLD', stateSource: 'inferred' });
+    expect(resolveState('', '')).toEqual({ state: '' });
+    expect(vehicleRead('', '', '', undefined)).toBeUndefined();
+  });
+
+  it('a state read on the plate at an earlier scan beats a later inferred one', () => {
+    expect(mergeReads({ registrationState: 'NSW', stateSource: 'ocr' }, { make: 'Toyota', registrationState: 'VIC', stateSource: 'inferred' }))
+      .toEqual({ make: 'Toyota', registrationState: 'NSW', stateSource: 'ocr' });
+    expect(mergeReads({ registrationState: 'VIC', stateSource: 'inferred' }, { registrationState: 'NSW', stateSource: 'ocr' }))
+      .toEqual({ registrationState: 'NSW', stateSource: 'ocr' });
   });
 });

@@ -1,4 +1,5 @@
 import { html, nothing } from 'lit-html';
+import { PLATE_STATE_CODES } from '../../lib/plate';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { createBackup, restoreBackup } from '../../lib/backup';
 import { countDismissed, enqueueAll, purgeScansOlderThan } from '../../lib/db';
@@ -314,6 +315,14 @@ export function settingsView(_p: Record<string, string>, app: App): View {
               <span class="field-label">Warn when GPS accuracy is worse than (metres)</span>
               <input type="number" class="field" min="3" max="500" inputmode="numeric" .value=${String(s.accuracyWarnMetres)}
                 @change=${(e: Event) => void app.updateSettings({ accuracyWarnMetres: Math.max(3, Math.min(500, Math.round(Number((e.target as HTMLInputElement).value) || 25))) })} />
+            </label>
+            <label class="block">
+              <span class="field-label">Default state of registration</span>
+              <select class="field" data-testid="default-state" .value=${s.defaultState}
+                @change=${(e: Event) => void app.updateSettings({ defaultState: (e.target as HTMLSelectElement).value })}>
+                ${PLATE_STATE_CODES.map((c) => html`<option value=${c} ?selected=${c === s.defaultState}>${c}</option>`)}
+              </select>
+              <span class="text-sm text-neutral-600">Used, and marked inferred, when the state is not read on the plate and the list has no state from its data release.</span>
             </label>
             <label class="flex items-center justify-between gap-3">
               <span class="font-medium">Vibration alerts</span>

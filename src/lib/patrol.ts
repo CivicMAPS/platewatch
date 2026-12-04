@@ -19,6 +19,8 @@ export interface Sighting {
   badge?:string;
   /** State printed on the plate (NSW, VIC, QLD, SA, WA, TAS, ACT, NT): the state of registration. */
   state?:string;
+  /** Set at ingest: 'ocr' when `state` was read on the plate, else 'inferred' (the patrol area's state). */
+  stateSource?:'ocr'|'inferred';
   /** True when the officer pressed the shutter; false for an automatic Multi capture. */
   manual?:boolean;
   zoom?:number;

@@ -107,6 +107,7 @@ export function releaseToDrafts(r: KerbsideRelease): { drafts: ReleaseDraft[]; s
   };
   const drafts: ReleaseDraft[] = [];
   const skipped: string[] = [];
+  const areaState = r.release[0]?.state ?? null;
 
   for (const e of r.extents) {
     const s = segments.get(e.segment_id)!;
@@ -182,6 +183,7 @@ export function releaseToDrafts(r: KerbsideRelease): { drafts: ReleaseDraft[]; s
         allowListIds: [],
         externalId: e.extent_id,
         displayId: s.display_id,
+        ...(areaState ? { areaState } : {}),
         ...(patrolZone ? { patrolZone } : {}),
         ...(patrolZoneName ? { patrolZoneName } : {}),
         ...(rpa ? { rpa } : {}),

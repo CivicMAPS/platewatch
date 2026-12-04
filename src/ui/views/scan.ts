@@ -53,7 +53,7 @@ import { SAFE_CLEAR_LABEL } from '../../lib/hotlist';
 import { openHotAlert, raiseCode1 } from '../../lib/safety';
 import { host, officerNumber } from '../../lib/host';
 import { describeVehicle, EMPTY_VEHICLE, hasVehicle, vehicleOf } from '../../lib/vehicle';
-import { makeFromText, vehicleColour, vehicleRead } from '../../lib/vehicleRead';
+import { areaStateOf, makeFromText, mergeReads, resolveState, vehicleColour, vehicleRead } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { applyInfringementResult, buildHandoff, canIssueInfringement, formatInfringementNumber } from '../../lib/infringement';
 import { isConfigured as backendConfigured, paymentSessions, queueEvidence } from '../../lib/backend';
@@ -306,7 +306,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       plateInput = item.s.plate;
       const candidates = [...new Set([item.s.plate,...item.variants].filter(Boolean))];
       const make = makeFromText(item.badge ?? '');
-      ocr = {plate:plateInput,candidates,confidence:0,rawText:item.s.raw || plateInput,durationMs:0,engine:'patrol',...(make ? {make} : {}),...(item.s.state ? {registrationState:item.s.state} : {})};
+      ocr = {plate:plateInput,candidates,confidence:0,rawText:item.s.raw || plateInput,durationMs:0,engine:'patrol',...(make ? {make} : {}),...(item.s.state && item.s.stateSource !== 'inferred' ? {registrationState:item.s.state} : {})};
       fromPatrol = true;
       autoTiming = item.s.captureMode === 'multi';
       phase = 'confirm';
@@ -328,7 +328,11 @@ export function scanView(params: Record<string, string>, app: App): View {
       listeners.push(await patrol.addListener('sighting', s => {
         // Best fix produced at or before the frame; a later fix must not displace older valid ones.
         const location = geo.latestAtCapture(s.at);
-        void logDiag('sighting', { mode, manual: !!s.manual, captureMode: s.captureMode, plate: s.plate, raw: s.raw ?? s.plate, badge: s.badge ?? '', state: s.state ?? '', zoom: s.zoom, fix: fixInfo(location, s.at) });
+        // Field test item 3: no state read on the plate → the patrol area's state, flagged inferred.
+        const st = resolveState(s.state ?? '', areaStateOf(selected, settings().defaultState));
+        s.state = st.state || undefined;
+        s.stateSource = st.stateSource;
+        void logDiag('sighting', { mode, manual: !!s.manual, captureMode: s.captureMode, plate: s.plate, raw: s.raw ?? s.plate, badge: s.badge ?? '', state: s.state ?? '', stateSource: s.stateSource ?? null, zoom: s.zoom, fix: fixInfo(location, s.at) });
         const item = {s,list:selected,variants:[] as string[],...(s.badge ? {badge:s.badge} : {}),meta:{capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
           locationAgeMs:location ? s.at-location.timestamp:null,userAgent:navigator.userAgent,
           ...captureContext(selected, s.at)}};
@@ -575,9 +579,10 @@ export function scanView(params: Record<string, string>, app: App): View {
     // Make and paint colour, read apart from the plate, to pre-fill the infringement hand-off.
     let colour = paintColour.get(p);
     if (colour === undefined) paintColour.set(p, (colour = p.frame && p.plateBox ? vehicleColour(p.frame, p.plateBox) : ''));
-    const read = vehicleRead(ocr?.make ?? '', colour, ocr?.registrationState ?? '');
+    const st = resolveState(ocr?.registrationState ?? '', areaStateOf(captureList ?? list, settings().defaultState));
+    const read = vehicleRead(ocr?.make ?? '', colour, st.state, st.stateSource);
     // OCR accuracy in the field: what was read against what the officer confirmed.
-    void logDiag('record', { engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '' });
+    void logDiag('record', { engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '', stateSource: read?.stateSource ?? null });
     return {
       id: extra.id ?? (captureId ??= uid()),
       listId: targetListId,
@@ -1952,7 +1957,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (disposed || result?.saved?.id !== scan.id || result.saved.key !== key || result.saved.paymentConflict || !sameOffer(currentOffer(), offer)) return;
     // Registered details win; captured make, colour and state fill the gaps.
     const registered = vehicleOf(hot ?? permit ?? {});
-    const read = { ...firstScan?.vehicleRead, ...result.saved.vehicleRead };
+    const read = mergeReads(firstScan?.vehicleRead, result.saved.vehicleRead);
     // vehicleOf defaults the state to VIC: only an entry's own state counts as registered.
     const entryState = ((hot ?? permit) as Partial<VehicleDetails> | undefined)?.registrationState ?? '';
     handoffFromScan = (['make', 'colour', 'registrationState'] as const).filter((k) => !(k === 'registrationState' ? entryState : registered[k]) && read[k]);

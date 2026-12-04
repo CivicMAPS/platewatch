@@ -45,7 +45,9 @@ describe('patrol sighting dedup (field test item 1)', () => {
 
   it('keeps separate entries outside the window, outside the radius, for another plate, or without a fix', () => {
     const a: DedupCandidate = { plate: '2CT6LM', at: 0, manual: true, location: here };
-    expect(isDuplicate(a, { ...a, manual: false, at: 61_000 })).toBe(false);
+    expect(isDuplicate(a, { ...a, manual: false, at: 10_000 })).toBe(true);
+    expect(isDuplicate(a, { ...a, manual: false, at: 10_001 })).toBe(false);
+    expect(isDuplicate(a, { ...a, manual: false, location: fix(-37.81351, 144.9631) })).toBe(false); // ~10.0+ m
     expect(isDuplicate(a, { ...a, manual: false, location: far })).toBe(false);
     expect(isDuplicate(a, { ...a, manual: false, plate: '2CT6LN' })).toBe(false);
     expect(isDuplicate(a, { ...a, manual: false, location: null })).toBe(false);

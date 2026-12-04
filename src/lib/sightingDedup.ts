@@ -16,11 +16,8 @@ export interface DedupConfig {
   radiusM: number;
 }
 
-/**
- * Pending owner decision (handoff item 6): time window and GPS radius. Placeholder values until
- * the owner confirms them; both are configurable per call.
- */
-export const DEFAULT_DEDUP: DedupConfig = { windowMs: 60_000, radiusM: 25 };
+/** Owner decision 2026-12-04 (handoff item 6): 10 s / 10 m. Both are configurable per call. */
+export const DEFAULT_DEDUP: DedupConfig = { windowMs: 10_000, radiusM: 10 };
 
 export interface DedupCandidate {
   plate: string;

@@ -90,6 +90,26 @@ export interface PatrolCameraInfo {
 export interface PlateVariant {
   plate:string;
   variant:string;
+  /** The frame the variant was read in, saved like a sighting's, when it could be saved (field test item 8). */
+  path?:string;
+  x?:number;
+  y?:number;
+  width?:number;
+  height?:number;
+}
+
+/** What the officer kept at review when a capture had other readings (field test item 8). */
+export interface VariantCheck {
+  /** Readings offered: the capture's own first, then its variants. */
+  shown:string[];
+  kept:string;
+  choice:'primary'|'variant'|'typed';
+}
+
+/** The variant check for a reviewed capture, or undefined when it had no other reading. */
+export function variantCheck(candidates:readonly string[], plate:string):VariantCheck|undefined {
+  if (candidates.length < 2) return undefined;
+  return { shown:[...candidates], kept:plate, choice: plate === candidates[0] ? 'primary' : candidates.includes(plate) ? 'variant' : 'typed' };
 }
 
 interface PatrolPlugin {
@@ -121,4 +141,4 @@ interface PatrolPlugin {
 }
 export const patrol = registerPlugin<PatrolPlugin>('PatrolCamera');
 export const hasPatrol = () => Capacitor.isPluginAvailable('PatrolCamera');
-export const frameUrlFor = (s:Sighting) => Capacitor.convertFileSrc(s.path);
+export const frameUrlFor = (s:{path:string}) => Capacitor.convertFileSrc(s.path);

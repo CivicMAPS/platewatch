@@ -580,7 +580,11 @@ public class PatrolCamera extends Plugin {
         return box!=null && plateText(line).matches("[A-Z0-9]{2,8}") && box.width()>=1.4*box.height();
     }
 
-    private boolean recentlyCaptured(String plate,long now,boolean vehicle) {
+    /**
+     * `frame`, `rotation`, `visible` and `box` (frame coordinates) save the variant's own frame, so
+     * the review can show both readings side by side (field test item 8). Null frame: text only.
+     */
+    private boolean recentlyCaptured(String plate,long now,boolean vehicle,ImageProxy frame,int rotation,Rect visible,Rect box) {
         long window = vehicle ? VARIANT_WINDOW_VEHICLE_MS : VARIANT_WINDOW_WALKING_MS;
         for (Map.Entry<String,Long> e:recent.entrySet()) {
             if (now-e.getValue()>window || !PlateRules.variant(e.getKey(),plate)) continue;
@@ -589,6 +593,12 @@ public class PatrolCamera extends Plugin {
                 variants++;
                 JSObject event = new JSObject();
                 event.put("plate",e.getKey()); event.put("variant",plate);
+                JSObject saved = frame!=null ? saveFrame(frame,rotation,visible,box) : null;
+                if (saved!=null) {
+                    event.put("path",saved.getString("path"));
+                    event.put("x",saved.getInteger("x")); event.put("y",saved.getInteger("y"));
+                    event.put("width",saved.getInteger("width")); event.put("height",saved.getInteger("height"));
+                }
                 notifyListeners("variant",event);
             }
             return true;
@@ -690,7 +700,7 @@ public class PatrolCamera extends Plugin {
                 if (!PlateRules.autoCapture(plate)) {notPlate++;continue;}
                 plateLines++;
                 if (!seen.add(plate)) continue;
-                if (recentlyCaptured(plate,now,vehicle)) continue;
+                if (recentlyCaptured(plate,now,vehicle,frame,rotation,visible,shifted(box,read.left,read.top))) continue;
                 Long previous = lastSeen.put(plate,now);
                 // A plate must be read in two frames close together before it is captured.
                 if (previous==null || now-previous>(vehicle?900:1500)) {emitted.remove(plate);continue;}
@@ -734,6 +744,21 @@ public class PatrolCamera extends Plugin {
      * relative to that saved image.
      */
     private boolean emitSighting(ImageProxy frame,int rotation,long at,String plate,String rawText,Rect plateBox,Rect visible,boolean manual,String badge,String state,long now) {
+        JSObject event = saveFrame(frame,rotation,visible,plateBox);
+        if (event==null) return false;
+        event.put("plate",plate); event.put("raw",rawText); event.put("at",at);
+        event.put("manual",manual); event.put("zoom",(double)currentZoom);
+        event.put("captureMode",multi ? "multi" : "single");
+        if (!badge.isEmpty()) event.put("badge",badge);
+        if (!state.isEmpty()) event.put("state",state);
+        notifyListeners("sighting",event);
+        badges.captured(plate,!badge.isEmpty(),now);
+        confirmCapture();
+        return true;
+    }
+
+    /** The visible frame saved as a JPEG: its path and the plate box within it, or null on failure. */
+    private JSObject saveFrame(ImageProxy frame,int rotation,Rect visible,Rect plateBox) {
         try {
             Bitmap raw = frame.toBitmap();
             Matrix m = new Matrix(); m.postRotate(rotation);
@@ -749,18 +774,11 @@ public class PatrolCamera extends Plugin {
             if (!box.intersect(0,0,upright.getWidth(),upright.getHeight())) box.set(0,0,upright.getWidth(),upright.getHeight());
             File path = File.createTempFile("patrol-", ".jpg",getContext().getCacheDir());
             try(FileOutputStream out = new FileOutputStream(path)) {upright.compress(Bitmap.CompressFormat.JPEG,88,out);}
-            JSObject event = new JSObject();
-            event.put("plate",plate); event.put("raw",rawText); event.put("at",at); event.put("path",path.getAbsolutePath());
-            event.put("x",box.left);event.put("y",box.top);event.put("width",box.width());event.put("height",box.height());
-            event.put("manual",manual); event.put("zoom",(double)currentZoom);
-            event.put("captureMode",multi ? "multi" : "single");
-            if (!badge.isEmpty()) event.put("badge",badge);
-            if (!state.isEmpty()) event.put("state",state);
-            notifyListeners("sighting",event);
-            badges.captured(plate,!badge.isEmpty(),now);
-            confirmCapture();
-            return true;
-        } catch(Exception error) { return false; }
+            JSObject saved = new JSObject();
+            saved.put("path",path.getAbsolutePath());
+            saved.put("x",box.left);saved.put("y",box.top);saved.put("width",box.width());saved.put("height",box.height());
+            return saved;
+        } catch(Exception error) { return null; }
     }
 
     /**

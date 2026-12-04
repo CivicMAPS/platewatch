@@ -1,4 +1,4 @@
-import { patrol, hasPatrol, frameUrlFor, type Sighting } from '../../lib/patrol';
+import { patrol, hasPatrol, frameUrlFor, variantCheck, type PlateVariant, type Sighting } from '../../lib/patrol';
 import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { isPaidBy, paymentFor, paymentLines, topUpPaidTo } from '../../lib/payment';
@@ -38,7 +38,7 @@ import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked
 import { areaId, graceEnd, parseArea, PERMIT_TYPE_LABEL } from '../../lib/permit';
 import { feedback, unlockAudio } from '../../lib/feedback';
 import { accuracyTone, formatLatLng, FRESH_MS, geo, type GeoState } from '../../lib/geo';
-import { cropCanvas, mapCoverRect, padRect } from '../../lib/image';
+import { cropCanvas, mapCoverRect, padRect, reviewRect } from '../../lib/image';
 import { onOcrStatus, recognisePlate, warmUpOcr, type OcrStatus, type PlateOcrResult } from '../../lib/ocr';
 import { comparePlates, isValidPlate, normalisePlate, plateKey } from '../../lib/plate';
 import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
@@ -302,7 +302,9 @@ export function scanView(params: Record<string, string>, app: App): View {
   let confirmError: { title: string; body?: string; field?: 'plate' } | null = null;
   const listeners: PluginListenerHandle[] = [];
   /** Patrol captures awaiting review; `variants` are other readings of the same plate seen after it. */
-  const queue: {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; badge?:string}[] = [];
+  const queue: {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; variantFrames:Required<PlateVariant>[]; badge?:string}[] = [];
+  /** Field test item 8: each variant's own frame at review, shown beside the capture's. */
+  let variantCrops: {plate:string; url:string}[] = [];
   let nativeActive = false;
   /** The capture under review came from a patrol: it can only be checked or dismissed, not retaken. */
   let fromPatrol = false;
@@ -314,7 +316,18 @@ export function scanView(params: Record<string, string>, app: App): View {
       const response = await fetch(frameUrlFor(item.s));
       if (!response.ok) throw new Error('Capture unavailable');
       const frame = await fileToCanvas(await response.blob());
-      const crop = cropCanvas(frame,item.s);
+      const crop = cropCanvas(frame,reviewRect(item.s,frame));
+      variantCrops = [];
+      for (const v of item.variantFrames) {
+        try {
+          const r = await fetch(frameUrlFor(v));
+          if (r.ok) {
+            const vf = await fileToCanvas(await r.blob());
+            variantCrops.push({plate:v.variant, url:cropCanvas(vf,reviewRect(v,vf)).toDataURL('image/jpeg')});
+          }
+        } catch { /* the variant stays offered as text */ }
+        void patrol.release({path:v.path});
+      }
       pending = {frame,crop,meta:item.meta,plateBox:{x:item.s.x,y:item.s.y,width:item.s.width,height:item.s.height}};
       captureList = item.list;
       cropUrl = crop.toDataURL('image/jpeg');
@@ -358,7 +371,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         s.state = st.state || undefined;
         s.stateSource = st.stateSource;
         void logDiag('sighting', { mode, manual: !!s.manual, captureMode: s.captureMode, plate: s.plate, raw: s.raw ?? s.plate, badge: s.badge ?? '', state: s.state ?? '', stateSource: s.stateSource ?? null, zoom: s.zoom, fix: fixInfo(location, s.at) });
-        const item = {s,list:selected,variants:[] as string[],...(s.badge ? {badge:s.badge} : {}),meta:{capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
+        const item = {s,list:selected,variants:[] as string[],variantFrames:[] as Required<PlateVariant>[],...(s.badge ? {badge:s.badge} : {}),meta:{capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
           locationAgeMs:location ? s.at-location.timestamp:null,userAgent:navigator.userAgent,
           ...captureContext(selected, s.at)}};
         // One vehicle, one queue entry (field test item 1): same plate, time window and GPS radius; manual wins.
@@ -369,6 +382,7 @@ export function scanView(params: Record<string, string>, app: App): View {
           const kept = dedup.action === 'replace' ? item : queue[dedup.index]!;
           const dropped = dedup.action === 'replace' ? queue[dedup.index]! : item;
           for (const v of dropped.variants) if (!kept.variants.includes(v)) kept.variants.push(v);
+          kept.variantFrames.push(...dropped.variantFrames.filter(f => !kept.variantFrames.some(k => k.variant === f.variant)));
           if (!kept.badge && dropped.badge) kept.badge = dropped.badge;
           if (dedup.action === 'replace') queue[dedup.index] = item;
           void patrol.release({path:dropped.s.path});
@@ -383,6 +397,11 @@ export function scanView(params: Record<string, string>, app: App): View {
         // Attach to the latest capture of that plate; offered as a candidate chip at review.
         const item = [...queue].reverse().find(q => q.s.plate === v.plate);
         if (item && !item.variants.includes(v.variant)) item.variants.push(v.variant);
+        if (v.path) {
+          if (item && !item.variantFrames.some(f => f.variant === v.variant))
+            item.variantFrames.push({plate:v.plate, variant:v.variant, path:v.path, x:v.x ?? 0, y:v.y ?? 0, width:v.width ?? 0, height:v.height ?? 0});
+          else void patrol.release({path:v.path});
+        }
       }));
       listeners.push(await patrol.addListener('badge', b => {
         void logDiag('badge', { mode, plate: b.plate, badge: b.badge });
@@ -447,6 +466,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     result = null;
     evidence = null;
     cropUrl = '';
+    variantCrops = [];
     frameUrl = '';
     urls.revokeAll();
     if (!camera.active && hasPatrol()) { void reviewNext(); return; }
@@ -611,7 +631,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     const st = resolveState(ocr?.registrationState ?? '', areaStateOf(captureList ?? list, settings().defaultState));
     const read = vehicleRead(ocr?.make ?? '', colour, st.state, st.stateSource);
     // OCR accuracy in the field: what was read against what the officer confirmed.
-    void logDiag('record', { engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '', stateSource: read?.stateSource ?? null });
+    const vc = fromPatrol && ocr ? variantCheck(ocr.candidates, plate) : undefined;
+    void logDiag('record', { engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '', stateSource: read?.stateSource ?? null,
+      ...(vc ? { variantsShown: vc.shown, variantChoice: vc.choice } : {}) });
     return {
       id: extra.id ?? (captureId ??= uid()),
       listId: targetListId,
@@ -633,6 +655,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       createdAt: Date.now(),
       ...(lookalikes.length ? { lookalikes: [...lookalikes] } : {}),
       ...(read ? { vehicleRead: read } : {}),
+      ...(vc ? { variantCheck: vc } : {}),
       ...(seenExpiredPermit && outcome !== 'hot_sighting' ? { expiredPermit: seenExpiredPermit } : {}),
       ...extra,
     };
@@ -1484,7 +1507,13 @@ export function scanView(params: Record<string, string>, app: App): View {
           : nothing,
       })}
       <div class="mx-auto max-w-xl px-4 pt-4 pb-28">
-      ${cropUrl || frameUrl
+      ${variantCrops.length && cropUrl
+        ? html`<div class="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="Readings and their frames" data-testid="variant-frames">
+            ${[{plate: ocr?.candidates[0] ?? plateInput, url: cropUrl}, ...variantCrops].map((v) => html`<figure>
+              <img src=${v.url} alt=${`Frame read as ${v.plate}`} class="w-full rounded-md border border-neutral-200 bg-black object-contain max-h-40" />
+              <figcaption class="mt-1 text-center font-plate text-sm font-bold">${v.plate}</figcaption></figure>`)}
+          </div>`
+        : cropUrl || frameUrl
         ? html`<img src=${cropUrl || frameUrl} alt="Captured plate" class="w-full rounded-md border border-neutral-200 bg-black object-contain ${frameUrl ? 'max-h-64' : 'max-h-40'}" />`
         : nothing}
       ${suggestions.length

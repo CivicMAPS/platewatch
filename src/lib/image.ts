@@ -45,6 +45,21 @@ export function padRect(r: Rect, fraction: number, bounds: { width: number; heig
   return clampRect({ x: r.x - dx, y: r.y - dy, width: r.width + 2 * dx, height: r.height + 2 * dy }, bounds);
 }
 
+/** `r` grown by `fx` of its width on each side and `fy` of its height above and below, clamped to `bounds`. */
+export function padRectXY(r: Rect, fx: number, fy: number, bounds: { width: number; height: number }): Rect {
+  const dx = r.width * fx;
+  const dy = r.height * fy;
+  return clampRect({ x: r.x - dx, y: r.y - dy, width: r.width + 2 * dx, height: r.height + 2 * dy }, bounds);
+}
+
+/**
+ * Field test item 8: the patrol review image. ML Kit's line box hugs the characters, so the crop
+ * shows the whole plate around it (edges, state band) for the officer to check every character.
+ */
+export function reviewRect(plateBox: Rect, bounds: { width: number; height: number }): Rect {
+  return padRectXY(plateBox, 0.2, 0.8, bounds);
+}
+
 export function cropCanvas(src: HTMLCanvasElement, r: Rect, targetHeight?: number): HTMLCanvasElement {
   const scale = targetHeight ? targetHeight / r.height : 1;
   const out = document.createElement('canvas');

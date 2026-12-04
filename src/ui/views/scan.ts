@@ -46,6 +46,7 @@ import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinut
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { hasNativeOcr, recognisePlateNative } from '../../lib/nativeOcr';
 import { diagnosticsEnabled, logDiag } from '../../lib/diagnostics';
+import { dedupSighting, distanceM } from '../../lib/sightingDedup';
 import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, PlateFlag, VehicleDetails } from '../../lib/types';
 import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer, allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
 import { SAFE_CLEAR_LABEL } from '../../lib/hotlist';
@@ -328,9 +329,24 @@ export function scanView(params: Record<string, string>, app: App): View {
         // Best fix produced at or before the frame; a later fix must not displace older valid ones.
         const location = geo.latestAtCapture(s.at);
         void logDiag('sighting', { mode, manual: !!s.manual, captureMode: s.captureMode, plate: s.plate, raw: s.raw ?? s.plate, badge: s.badge ?? '', state: s.state ?? '', zoom: s.zoom, fix: fixInfo(location, s.at) });
-        queue.push({s,list:selected,variants:[],...(s.badge ? {badge:s.badge} : {}),meta:{capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
+        const item = {s,list:selected,variants:[] as string[],...(s.badge ? {badge:s.badge} : {}),meta:{capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
           locationAgeMs:location ? s.at-location.timestamp:null,userAgent:navigator.userAgent,
-          ...captureContext(selected, s.at)}});
+          ...captureContext(selected, s.at)}};
+        // One vehicle, one queue entry (field test item 1): same plate, time window and GPS radius; manual wins.
+        const asCandidate = (q:typeof item) => ({plate:q.s.plate, at:q.s.at, manual:!!q.s.manual, location:q.meta.location ?? null});
+        const dedup = dedupSighting(queue.map(asCandidate), asCandidate(item));
+        if (dedup.action === 'add') queue.push(item);
+        else {
+          const kept = dedup.action === 'replace' ? item : queue[dedup.index]!;
+          const dropped = dedup.action === 'replace' ? queue[dedup.index]! : item;
+          for (const v of dropped.variants) if (!kept.variants.includes(v)) kept.variants.push(v);
+          if (!kept.badge && dropped.badge) kept.badge = dropped.badge;
+          if (dedup.action === 'replace') queue[dedup.index] = item;
+          void patrol.release({path:dropped.s.path});
+          void logDiag('dedup', { mode, plate: plateKey(item.s.plate), action: dedup.action, keptAt: kept.s.at, keptManual: !!kept.s.manual,
+            droppedAt: dropped.s.at, droppedManual: !!dropped.s.manual, dtMs: Math.abs(kept.s.at - dropped.s.at),
+            distanceM: kept.meta.location && dropped.meta.location ? Math.round(distanceM(kept.meta.location, dropped.meta.location) * 10) / 10 : null });
+        }
         if (keys.has(s.plate) && settings().sound) void patrol.alert();
       }));
       listeners.push(await patrol.addListener('variant', v => {

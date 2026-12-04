@@ -59,8 +59,9 @@ import java.util.*;
  *
  * Capture modes:
  *  - Multi: every frame is read; a plate seen in consecutive frames is captured automatically.
- *    Only the plate guide is read: OCR runs on the guide box cut from the native frame (field
- *    test 2026-12-04, item 2), in walking and vehicle patrol alike. Readings are cleaned up and filtered by
+ *    OCR runs on a full-width band around the plate guide (three guide heights), cut from the
+ *    native frame at its own resolution (field test 2026-12-04, item 2 and owner follow-up), in
+ *    walking and vehicle patrol alike. Readings are cleaned up and filtered by
  *    PlateRules, and a near-duplicate of a recent capture (1QR6QX / 1QP6QX) is not captured
  *    again: it is reported to the web layer as an alternative reading ("variant" event).
  *  - Single: frames are only read when the officer presses the shutter (saves battery).
@@ -71,6 +72,12 @@ public class PatrolCamera extends Plugin {
     private static final float MAX_ZOOM = 10f;
     private static final int SLIDER_STEPS = 1000;
     private static final long STATS_INTERVAL_MS = 30_000;
+    /**
+     * OCR band (owner, after field test 2026-12-04): the full screen width and three guide heights,
+     * centred on the guide, so plates read at an angle off-centre are captured. About 1.1 MP from a
+     * 2560x1440 frame on a 1440x3120 screen, against 7.5 MP read per frame in the field test.
+     */
+    private static final float OCR_BAND_GROW_X = 1f, OCR_BAND_GROW_Y = 1f;
 
     private FrameLayout panel;
     /** WS3 3.4: one-line capture-mode card; closed for this patrol per mode, or hidden for good. */
@@ -679,11 +686,11 @@ public class PatrolCamera extends Plugin {
         long t0 = SystemClock.elapsedRealtime();
         Rect visible = visibleRect(frame,rotation);
         if (cropWidth==0) { cropWidth = visible.width(); cropHeight = visible.height(); }
-        // Field test item 2: OCR reads only the guide box, cut from the native frame at its own
+        // Field test item 2: OCR reads only the guide band, cut from the native frame at its own
         // resolution. ML Kit reports boxes relative to that cut (`read`); `seen` is the visible
         // area in the same coordinates. Without a usable cut, the whole frame is read as before.
         Rect read = new Rect();
-        InputImage image = guideImage(frame,rotation,guideRect(visible,0f,0f),read);
+        InputImage image = guideImage(frame,rotation,guideRect(visible,OCR_BAND_GROW_X,OCR_BAND_GROW_Y),read);
         if (image==null) {
             image = InputImage.fromMediaImage(frame.getImage(),rotation);
             boolean upright = rotation%180==0;
@@ -691,9 +698,8 @@ public class PatrolCamera extends Plugin {
         }
         if (ocrWidth==0) { ocrWidth = read.width(); ocrHeight = read.height(); }
         Rect seen = shifted(visible,-read.left,-read.top);
-        // Walking: the officer aims the plate into the guide; allow some slack around it.
-        // Vehicle: plates pass anywhere across the screen, so the whole visible area counts.
-        Rect zone = vehicle ? seen : guideRect(seen,0.05f,0.5f);
+        // Every plate in the OCR band counts, in both modes: plates at an angle pass off-centre.
+        Rect zone = seen;
         reader.process(image).addOnSuccessListener(result -> {
             stats.ocr(SystemClock.elapsedRealtime()-t0);
             if (!current.equals(session)) return;

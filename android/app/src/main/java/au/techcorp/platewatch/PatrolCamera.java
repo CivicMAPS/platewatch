@@ -86,6 +86,8 @@ public class PatrolCamera extends Plugin {
     /** Captured plates and when a reading of them (or of a variant) was last seen. */
     private final Map<String,Long> recent = new HashMap<>();
     private final Set<String> variantsReported = new HashSet<>();
+    /** Variants found while confirming a capture: reported just after its sighting, so the web layer can attach them. */
+    private final List<JSObject> pendingVariants = new ArrayList<>();
     /** Badge or model text (NISSAN, HILUX, FORD): the vehicle's make, tied to one vehicle. */
     private final BadgeTracker badges = new BadgeTracker();
     private static final long BADGE_WINDOW_WALKING_MS = 4_000, BADGE_WINDOW_VEHICLE_MS = 1_500;
@@ -238,7 +240,7 @@ public class PatrolCamera extends Plugin {
         if(reader!=null)reader.close();
         if(tone!=null){tone.release();tone=null;}
         ((ViewGroup)panel.getParent()).removeView(panel);
-        panel=null;lastSeen.clear();emitted.clear();recent.clear();variantsReported.clear();shutterRequested=false;
+        panel=null;lastSeen.clear();emitted.clear();recent.clear();variantsReported.clear();pendingVariants.clear();shutterRequested=false;
         badges.reset();
         notifyListeners("finished",new JSObject());
     }
@@ -577,7 +579,16 @@ public class PatrolCamera extends Plugin {
 
     private static boolean plateShaped(Text.Line line) {
         Rect box = line.getBoundingBox();
-        return box!=null && plateText(line).matches("[A-Z0-9]{2,8}") && box.width()>=1.4*box.height();
+        if (box==null || !plateText(line).matches("[A-Z0-9]{2,8}")) return false;
+        // Measured along the text, so a plate seen at an angle (tilted, or foreshortened when the
+        // officer passes it) still counts; the axis-aligned box only when there are no corners.
+        android.graphics.Point[] c = line.getCornerPoints();
+        if (c!=null && c.length==4) {
+            int[] xs = {c[0].x,c[1].x,c[2].x,c[3].x}, ys = {c[0].y,c[1].y,c[2].y,c[3].y};
+            double a = FrameGeometry.orientedAspect(xs,ys);
+            if (a>0) return a>=FrameGeometry.MIN_PLATE_ASPECT;
+        }
+        return box.width()>=FrameGeometry.MIN_PLATE_ASPECT*box.height();
     }
 
     /**
@@ -702,12 +713,28 @@ public class PatrolCamera extends Plugin {
                 if (!seen.add(plate)) continue;
                 if (recentlyCaptured(plate,now,vehicle,frame,rotation,visible,shifted(box,read.left,read.top))) continue;
                 Long previous = lastSeen.put(plate,now);
-                // A plate must be read in two frames close together before it is captured.
-                if (previous==null || now-previous>(vehicle?900:1500)) {emitted.remove(plate);continue;}
-                if (emitted.contains(plate)) continue;
-                emitted.add(plate);
+                // A plate must be read in two frames close together before it is captured. At an
+                // angle consecutive reads often differ by one character (8/0, V/Y): an earlier
+                // frame's variant of this reading agrees too, and is offered at review.
+                long gap = vehicle ? 900 : 1500;
+                String agreeing = previous!=null && now-previous<=gap ? plate : null;
+                if (agreeing==null) for (Map.Entry<String,Long> seenBefore:lastSeen.entrySet()) {
+                    String other = seenBefore.getKey();
+                    if (!other.equals(plate) && seenBefore.getValue()<now && now-seenBefore.getValue()<=gap && PlateRules.variant(other,plate)) { agreeing = other; break; }
+                }
+                if (agreeing==null) {emitted.remove(plate);continue;}
+                if (emitted.contains(plate) || emitted.contains(agreeing)) continue;
+                emitted.add(plate); emitted.add(agreeing);
                 recent.put(plate,now);
+                if (!agreeing.equals(plate) && variantsReported.add(plate+"|"+agreeing)) {
+                    variants++;
+                    JSObject v = new JSObject();
+                    v.put("plate",plate); v.put("variant",agreeing);
+                    pendingVariants.add(v);
+                }
                 if (!emitSighting(frame,rotation,at,plate,rawText(line),shifted(box,read.left,read.top),visible,false,badgeFor(plate,now,vehicle),stateNear(result,box),now)) {finish();break;}
+                for (JSObject v:pendingVariants) notifyListeners("variant",v);
+                pendingVariants.clear();
             }
         }).addOnFailureListener(e -> {
             if (manual && current.equals(session)) captureManual(frame,rotation,at,null,visible,read,vehicle,SystemClock.elapsedRealtime());

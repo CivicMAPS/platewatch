@@ -47,5 +47,20 @@ final class FrameGeometry {
         return c[2]>c[0] && c[3]>c[1] ? c : null;
     }
 
+    /** Minimum width:height of a plate line, measured along the text (field test: angled plates). */
+    static final double MIN_PLATE_ASPECT = 1.2;
+
+    /**
+     * Width:height of a text line from its four corner points (clockwise from top-left), measured
+     * along the text: a tilted plate's axis-aligned box is taller than the plate, so the box ratio
+     * rejects plates read at an angle. 0 when the points are unusable.
+     */
+    static double orientedAspect(int[] x,int[] y) {
+        if (x==null || y==null || x.length<4 || y.length<4) return 0;
+        double w = (Math.hypot(x[1]-x[0],y[1]-y[0])+Math.hypot(x[2]-x[3],y[2]-y[3]))/2;
+        double h = (Math.hypot(x[3]-x[0],y[3]-y[0])+Math.hypot(x[2]-x[1],y[2]-y[1]))/2;
+        return h>0 ? w/h : 0;
+    }
+
     private static float clamp(float f) { return Math.max(0f,Math.min(1f,f)); }
 }

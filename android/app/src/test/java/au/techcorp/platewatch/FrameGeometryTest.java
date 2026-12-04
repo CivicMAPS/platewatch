@@ -43,4 +43,24 @@ public class FrameGeometryTest {
         assertArrayEquals(new int[]{0,0,10,5},FrameGeometry.clip(new int[]{-3,-1,12,5},10,5));
         assertNull(FrameGeometry.clip(new int[]{20,0,30,5},10,5));
     }
+
+    @Test public void aPlateTiltedThirtyDegreesStillMeasuresAsAPlate() {
+        // A 300x60 plate line (5:1) rotated 30 degrees about its top-left corner.
+        double c = Math.cos(Math.PI/6), s = Math.sin(Math.PI/6);
+        int[] x = {0,(int)Math.round(300*c),(int)Math.round(300*c-60*s),(int)Math.round(-60*s)};
+        int[] y = {0,(int)Math.round(300*s),(int)Math.round(300*s+60*c),(int)Math.round(60*c)};
+        assertEquals(5.0,FrameGeometry.orientedAspect(x,y),0.05);
+        // Its axis-aligned box: 290 wide, 202 high (1.43:1, borderline before).
+        int bw = Math.max(Math.max(x[0],x[1]),Math.max(x[2],x[3]))-Math.min(Math.min(x[0],x[1]),Math.min(x[2],x[3]));
+        int bh = Math.max(Math.max(y[0],y[1]),Math.max(y[2],y[3]))-Math.min(Math.min(y[0],y[1]),Math.min(y[2],y[3]));
+        assertTrue(bw<1.5*bh);
+    }
+
+    @Test public void aPlateForeshortenedByASharpViewingAngleStillCounts() {
+        // 6-character plate line, 5:1 face on, seen at about 74 degrees: width x 0.27.
+        assertTrue(FrameGeometry.orientedAspect(new int[]{0,82,82,0},new int[]{0,0,60,60})>=FrameGeometry.MIN_PLATE_ASPECT);
+        // A square sign glyph block does not.
+        assertFalse(FrameGeometry.orientedAspect(new int[]{0,60,60,0},new int[]{0,0,60,60})>=FrameGeometry.MIN_PLATE_ASPECT);
+        assertEquals(0,FrameGeometry.orientedAspect(null,null),0);
+    }
 }

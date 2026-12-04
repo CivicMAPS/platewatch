@@ -165,8 +165,12 @@ export function makeNearPlate(lines: readonly (Box & { text: string })[], plate:
   return makes.size === 1 ? [...makes][0]! : '';
 }
 
-/** Where a state of registration came from: read on the plate, or the patrol area's state (field test item 3). */
-export type StateSource = 'ocr' | 'inferred';
+/**
+ * Where a state of registration came from: read on the plate, the patrol area's state (field test
+ * item 3), or set by the officer at review (interstate vehicles are common: an inferred state is
+ * shown for checking, never treated as read).
+ */
+export type StateSource = 'ocr' | 'inferred' | 'officer';
 
 export type VehicleRead = { make?: string; colour?: string; registrationState?: string; stateSource?: StateSource };
 

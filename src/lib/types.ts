@@ -599,7 +599,7 @@ export interface ScanRecord {
    * Make (from badge or model text), paint colour and state of registration (from the state
    * printed on the plate) read from the capture, kept apart from the plate; they pre-fill the infringement hand-off for the officer to confirm (vehicleRead.ts).
    */
-  vehicleRead?: { make?: string; colour?: string; registrationState?: string; stateSource?: 'ocr' | 'inferred' };
+  vehicleRead?: { make?: string; colour?: string; registrationState?: string; stateSource?: 'ocr' | 'inferred' | 'officer' };
   /** Patrol capture with other readings: the readings offered and the one the officer kept (field test item 8). */
   variantCheck?: { shown: string[]; kept: string; choice: 'primary' | 'variant' | 'typed' };
   /** Tesseract mean confidence 0–100 (null for ML Kit and patrol readings, and manual entry). */

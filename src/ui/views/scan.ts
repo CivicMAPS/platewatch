@@ -40,7 +40,7 @@ import { feedback, unlockAudio } from '../../lib/feedback';
 import { accuracyTone, formatLatLng, FRESH_MS, geo, type GeoState } from '../../lib/geo';
 import { cropCanvas, mapCoverRect, padRect, reviewRect } from '../../lib/image';
 import { onOcrStatus, recognisePlate, warmUpOcr, type OcrStatus, type PlateOcrResult } from '../../lib/ocr';
-import { comparePlates, isValidPlate, normalisePlate, plateKey } from '../../lib/plate';
+import { comparePlates, isValidPlate, normalisePlate, plateKey, PLATE_STATE_CODES } from '../../lib/plate';
 import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
@@ -53,7 +53,7 @@ import { SAFE_CLEAR_LABEL } from '../../lib/hotlist';
 import { openHotAlert, raiseCode1 } from '../../lib/safety';
 import { host, officerNumber } from '../../lib/host';
 import { describeVehicle, EMPTY_VEHICLE, hasVehicle, vehicleOf } from '../../lib/vehicle';
-import { areaStateOf, makeFromText, mergeReads, resolveState, vehicleColour, vehicleRead } from '../../lib/vehicleRead';
+import { areaStateOf, makeFromText, mergeReads, resolveState, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { applyInfringementResult, buildHandoff, canIssueInfringement, formatInfringementNumber } from '../../lib/infringement';
 import { isConfigured as backendConfigured, paymentSessions, queueEvidence } from '../../lib/backend';
@@ -303,6 +303,11 @@ export function scanView(params: Record<string, string>, app: App): View {
   const listeners: PluginListenerHandle[] = [];
   /** Patrol captures awaiting review; `variants` are other readings of the same plate seen after it. */
   const queue: {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; variantFrames:Required<PlateVariant>[]; badge?:string}[] = [];
+  /** State the officer set at review (interstate vehicles); null = as read or inferred. */
+  let stateChoice: string | null = null;
+  /** The state this capture will be recorded with, and where it came from. */
+  const reviewState = (): { state: string; stateSource?: StateSource } =>
+    stateChoice ? { state: stateChoice, stateSource: 'officer' } : resolveState(ocr?.registrationState ?? '', areaStateOf(captureList ?? list, settings().defaultState));
   /** Field test item 8: each variant's own frame at review, shown beside the capture's. */
   let variantCrops: {plate:string; url:string}[] = [];
   let nativeActive = false;
@@ -467,6 +472,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     evidence = null;
     cropUrl = '';
     variantCrops = [];
+    stateChoice = null;
     frameUrl = '';
     urls.revokeAll();
     if (!camera.active && hasPatrol()) { void reviewNext(); return; }
@@ -628,7 +634,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     // Make and paint colour, read apart from the plate, to pre-fill the infringement hand-off.
     let colour = paintColour.get(p);
     if (colour === undefined) paintColour.set(p, (colour = p.frame && p.plateBox ? vehicleColour(p.frame, p.plateBox) : ''));
-    const st = resolveState(ocr?.registrationState ?? '', areaStateOf(captureList ?? list, settings().defaultState));
+    const st = reviewState();
     const read = vehicleRead(ocr?.make ?? '', colour, st.state, st.stateSource);
     // OCR accuracy in the field: what was read against what the officer confirmed.
     const vc = fromPatrol && ocr ? variantCheck(ocr.candidates, plate) : undefined;
@@ -1250,6 +1256,25 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /* ────────────────────────────── Render ────────────────────────────── */
 
+  /** State of registration at review: read on the plate, assumed from the area (to check), or set by the officer. */
+  const stateField = (): TemplateResult => {
+    const st = reviewState();
+    const hint = st.stateSource === 'officer' ? 'Set by you' : st.stateSource === 'ocr' ? 'Read on the plate' : st.state ? 'Assumed from the patrol area: check the plate (interstate vehicles)' : 'Not read: choose the state on the plate';
+    return html`<label class="mt-4 block">
+      <span class="field-label">State of registration</span>
+      <select class="field ${st.stateSource === 'inferred' ? 'border-amber-500' : ''}" data-testid="review-state" .value=${st.state}
+        @change=${(e: Event) => {
+          stateChoice = (e.target as HTMLSelectElement).value || null;
+          void logDiag('state_set', { plate: normalisePlate(plateInput), from: st.state, fromSource: st.stateSource ?? null, to: stateChoice });
+          app.update();
+        }}>
+        ${st.state ? nothing : html`<option value="" selected>—</option>`}
+        ${PLATE_STATE_CODES.map((c) => html`<option value=${c} ?selected=${c === st.state}>${c}</option>`)}
+      </select>
+      <span class="text-sm ${st.stateSource === 'inferred' || !st.state ? 'text-amber-700' : 'text-neutral-600'}" data-testid="review-state-source">${hint}</span>
+    </label>`;
+  };
+
   /** GPS accuracy: colour + icon + text. Poor or missing GPS is amber (act: move to open sky), never red. */
   const geoBadge = (onCamera = true): TemplateResult => {
     const warn = settings().accuracyWarnMetres;
@@ -1551,6 +1576,7 @@ export function scanView(params: Record<string, string>, app: App): View {
                   </div>`
                 : nothing}`
           : html`<p class="mt-2 text-xs text-neutral-600">${ocrError || 'Manual entry'}</p>`}
+        ${stateField()}
         <div class="mt-4 border-t border-neutral-200 pt-3">${metaSummary(p)}</div>
         ${block && !confirmError ? html`<div class="mt-4">${banner('alert', block.title, block.body, 'check-blocked')}</div>` : nothing}
         <div class="mt-4 grid ${fromPatrol ? 'grid-cols-2' : 'grid-cols-3'} gap-3">

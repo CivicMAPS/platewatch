@@ -68,6 +68,9 @@ export interface PatrolStats extends DeviceStatus {
 export interface PatrolCameraInfo {
   zoomMin:number;
   zoomMax:number;
+  /** Torch state when the camera started, and whether the camera has one. */
+  torch?:boolean;
+  torchAvailable?:boolean;
   cameraId?:string;
   analysisWidth?:number;
   analysisHeight?:number;
@@ -86,7 +89,8 @@ export interface PlateVariant {
 
 interface PatrolPlugin {
   /** `zoom` is the starting zoom ratio; `presets` are the steps of the zoom button. */
-  start(options:{mode:PatrolMode; captureMode:CaptureMode; zoom:number; presets:number[]; diagnostics:boolean; sos?:boolean}):Promise<void>;
+  /** `torch`: the officer's torch choice this session (field test item 4); off unless they turned it on. */
+  start(options:{mode:PatrolMode; captureMode:CaptureMode; zoom:number; presets:number[]; diagnostics:boolean; sos?:boolean; torch?:boolean}):Promise<void>;
   stop():Promise<void>;
   alert():Promise<void>;
   release(options:{path:string}):Promise<void>;
@@ -98,6 +102,8 @@ interface PatrolPlugin {
   openAppSettings(): Promise<void>;
   addListener(event:'sighting', handler:(s:Sighting)=>void):Promise<PluginListenerHandle>;
   addListener(event:'sos', handler:()=>void):Promise<PluginListenerHandle>;
+  /** The officer pressed the torch button: what was asked for and what the camera reports. */
+  addListener(event:'torch', handler:(t:{requested:boolean; on:boolean})=>void):Promise<PluginListenerHandle>;
   addListener(event:'finished', handler:()=>void):Promise<PluginListenerHandle>;
   addListener(event:'variant', handler:(v:PlateVariant)=>void):Promise<PluginListenerHandle>;
   /** Badge text read just after a capture that had none: the make of that vehicle. */

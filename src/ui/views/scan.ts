@@ -139,6 +139,18 @@ export function scanView(params: Record<string, string>, app: App): View {
   let phase: Phase = 'starting';
   let cameraMessage = '';
   let caps: CameraCapabilities = { torch: false, zoom: null };
+  /**
+   * Field test item 4: the officer's torch choice for this scan session. Off when the session
+   * starts, re-applied when the camera restarts (after a review, after patrol), never automatic.
+   */
+  let torchWanted = false;
+  const toggleTorch = async () => {
+    const requested = !camera.torchOn;
+    const on = await camera.setTorch(requested);
+    torchWanted = on;
+    void logDiag('torch', { surface: 'default', requested, on });
+    app.update();
+  };
   let zoomSliderOpen = false;
   let pressTimer: number | undefined;
   let longPressed = false;
@@ -246,6 +258,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         return;
       }
       if (caps.zoom) await camera.setZoom(clampZoom(settings().cameraZoom, caps.zoom));
+      if (torchWanted && caps.torch) await camera.setTorch(true);
       phase = 'live';
       void logDiag('camera_start', {
         surface: 'default',
@@ -253,7 +266,9 @@ export function scanView(params: Record<string, string>, app: App): View {
         videoHeight: video.videoHeight,
         zoomRange: caps.zoom,
         zoom: camera.zoom,
-        torch: caps.torch,
+        // State, not capability: the capability was logged here as `torch` before field test item 4.
+        torch: camera.torchOn,
+        torchAvailable: caps.torch,
       });
     } catch (e) {
       phase = 'no_camera';
@@ -369,6 +384,10 @@ export function scanView(params: Record<string, string>, app: App): View {
       listeners.push(await patrol.addListener('stats', stats => void logDiag('patrol_stats', {...stats})));
       listeners.push(await patrol.addListener('camera', info => void logDiag('patrol_camera', {mode, ...info})));
       listeners.push(await patrol.addListener('sos', () => void raiseCode1({ cause: 'duress' })));
+      listeners.push(await patrol.addListener('torch', t => {
+        torchWanted = t.on;
+        void logDiag('torch', { surface: 'patrol', mode, requested: t.requested, on: t.on });
+      }));
       listeners.push(await patrol.addListener('finished',async () => {
         nativeActive=false;
         void logDiag('patrol_end', { mode, queued: queue.length });
@@ -376,8 +395,8 @@ export function scanView(params: Record<string, string>, app: App): View {
         if (!disposed) await reviewNext();
       }));
       await camera.stop();
-      void logDiag('patrol_start', { mode, captureMode: 'multi', zoom: settings().cameraZoom });
-      await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: true});
+      void logDiag('patrol_start', { mode, captureMode: 'multi', zoom: settings().cameraZoom, torch: torchWanted });
+      await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: true, torch: torchWanted});
     } catch(e) {
       nativeActive=false;
       await Promise.all(listeners.splice(0).map(h => h.remove()));
@@ -1302,7 +1321,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       </button>
       ${caps.torch
         ? html`<button type="button" class="${cameraButton} ${camera.torchOn ? 'text-accent' : ''}" aria-pressed=${camera.torchOn}
-            @click=${async () => { await camera.setTorch(!camera.torchOn); app.update(); }}>${icon('torch', 'h-6 w-6', 1.75)} ${camera.torchOn ? 'Torch on' : 'Torch'}</button>`
+            @click=${toggleTorch}>${icon('torch', 'h-6 w-6', 1.75)} ${camera.torchOn ? 'Torch on' : 'Torch'}</button>`
         : html`<button type="button" class=${cameraButton} @click=${() => fileRef.value?.click()}>
             ${icon('upload', 'h-6 w-6', 1.75)} Photo
           </button>`}

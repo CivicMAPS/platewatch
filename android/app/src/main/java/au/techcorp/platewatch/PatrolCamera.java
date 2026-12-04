@@ -100,7 +100,9 @@ public class PatrolCamera extends Plugin {
     private LinearLayout topBar, controls, sliderRow;
     private SeekBar slider;
     private TextView zoomLabel, status;
-    private Button zoomButton, modeButton;
+    private Button zoomButton, modeButton, torchButton;
+    /** Field test item 4: torch off unless the officer turns it on; the web layer keeps the choice per session. */
+    private boolean torchOn;
     private final List<Float> presets = new ArrayList<>();
     private float zoomMin = 1f, zoomMax = 1f, initialZoom = 1f, currentZoom = 1f;
     private boolean zoomReady, multi = true, diagnostics, shutterRequested;
@@ -159,6 +161,7 @@ public class PatrolCamera extends Plugin {
             boolean vehicle = "vehicle".equals(patrolMode);
             multi = !"single".equals(call.getString("captureMode","multi"));
             diagnostics = Boolean.TRUE.equals(call.getBoolean("diagnostics",false));
+            torchOn = Boolean.TRUE.equals(call.getBoolean("torch",false));
             initialZoom = call.getDouble("zoom",1.0).floatValue();
             presets.clear();
             JSArray requested = call.getArray("presets");
@@ -206,6 +209,11 @@ public class PatrolCamera extends Plugin {
                             .addUseCase(feed).addUseCase(analysis).build();
                         camera = provider.bindToLifecycle(getActivity(),CameraSelector.DEFAULT_BACK_CAMERA,group);
                         zoomReady = false;
+                        boolean flash = camera.getCameraInfo().hasFlashUnit();
+                        if (!flash) torchOn = false;
+                        if (torchButton!=null) torchButton.setVisibility(flash ? View.VISIBLE : View.GONE);
+                        if (flash) camera.getCameraControl().enableTorch(torchOn);
+                        showTorch();
                         camera.getCameraInfo().getZoomState().observe(getActivity(),this::onZoomState);
                         applyPlateFocus();
                         call.resolve();
@@ -225,7 +233,7 @@ public class PatrolCamera extends Plugin {
         if(camera!=null)camera.getCameraInfo().getZoomState().removeObservers(getActivity());
         if(provider!=null)provider.unbindAll();
         camera=null;feed=null;analysis=null;guide=null;flash=null;topBar=null;controls=null;sliderRow=null;slider=null;
-        zoomLabel=null;status=null;zoomButton=null;modeButton=null;explainer=null;explainerText=null;
+        zoomLabel=null;status=null;zoomButton=null;modeButton=null;torchButton=null;explainer=null;explainerText=null;
         if(reader!=null)reader.close();
         if(tone!=null){tone.release();tone=null;}
         ((ViewGroup)panel.getParent()).removeView(panel);
@@ -292,6 +300,13 @@ public class PatrolCamera extends Plugin {
         status.setTextSize(15);
         status.setPadding((int)dp(12),0,0,0);
         topBar.addView(status,new LinearLayout.LayoutParams(0,-2,1f));
+        // Shown once the bound camera reports a flash unit.
+        torchButton = button("Torch","Torch. Tap to turn the torch on or off.");
+        torchButton.setVisibility(View.GONE);
+        torchButton.setOnClickListener(v -> toggleTorch());
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2,-2);
+        tp.setMargins(0,0,(int)dp(8),0);
+        topBar.addView(torchButton,tp);
         if (showSos) {
             Button sos = button("SOS", "Raise Code 1");
             sos.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFDC2626));
@@ -387,6 +402,30 @@ public class PatrolCamera extends Plugin {
             if (r-l!=or-ol || b-t!=ob-ot) { fitGuide(r-l,b-t); applyPlateFocus(); }
         });
         showStatus();
+    }
+
+    /** The officer's torch button: switch, then report what the camera says it is now. */
+    private void toggleTorch() {
+        if (camera==null) return;
+        boolean requested = !torchOn;
+        Camera bound = camera;
+        var future = bound.getCameraControl().enableTorch(requested);
+        future.addListener(() -> {
+            boolean ok;
+            try { future.get(); ok = true; } catch (Exception e) { ok = false; }
+            Integer state = bound.getCameraInfo().getTorchState().getValue();
+            torchOn = ok ? requested : state!=null && state==TorchState.ON;
+            showTorch();
+            JSObject e = new JSObject();
+            e.put("requested",requested); e.put("on",torchOn);
+            notifyListeners("torch",e);
+        },ContextCompat.getMainExecutor(getContext()));
+    }
+
+    private void showTorch() {
+        if (torchButton==null) return;
+        torchButton.setText(torchOn ? "Torch on" : "Torch");
+        torchButton.setTextColor(torchOn ? Color.parseColor("#4FD1C5") : Color.WHITE);
     }
 
     /** The card for the current mode, unless closed this patrol or hidden for good. */
@@ -802,6 +841,7 @@ public class PatrolCamera extends Plugin {
             if (diagnostics) {
                 JSObject e = new JSObject();
                 e.put("zoomMin",(double)zoomMin); e.put("zoomMax",(double)state.getMaxZoomRatio());
+                e.put("torch",torchOn); e.put("torchAvailable",camera!=null && camera.getCameraInfo().hasFlashUnit());
                 putStreamSettings(e);
                 notifyListeners("camera",e);
             }

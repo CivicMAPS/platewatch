@@ -51,3 +51,23 @@ describe('field diagnostics', () => {
     expect(await countDiagnostics()).toBe(0);
   });
 });
+
+describe('sample heartbeat (field test item 9)', () => {
+  it('samples every 30 s, however often it is ticked', async () => {
+    const { heartbeat, SAMPLE_INTERVAL_MS } = await import('../src/lib/diagnostics');
+    expect(SAMPLE_INTERVAL_MS).toBe(30_000);
+    const runs: number[] = [];
+    const beat = heartbeat(() => runs.push(1));
+    // Timer ticks every 5 s plus native stats events in between, over 505 s (the field-test gap).
+    for (let t = 0; t <= 505_000; t += 5_000) { beat.tick(t); beat.tick(t + 1_200); }
+    expect(runs.length).toBe(17); // t = 0, 30 s, ... 480 s
+  });
+
+  it('still samples when only native stats events arrive (WebView timers throttled)', async () => {
+    const { heartbeat } = await import('../src/lib/diagnostics');
+    let n = 0;
+    const beat = heartbeat(() => n++);
+    for (let t = 0; t <= 120_000; t += 2_000) beat.tick(t);
+    expect(n).toBe(5);
+  });
+});

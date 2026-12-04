@@ -85,3 +85,24 @@ export async function diagnosticsExport(appVersion: string): Promise<Blob> {
   };
   return new Blob([JSON.stringify(body, null, 1)], { type: 'application/json' });
 }
+
+/** Field test 2026-12-04, item 9 (owner decision): a `sample` every 30 s while the camera is live. */
+export const SAMPLE_INTERVAL_MS = 30_000;
+
+/**
+ * Rate gate for the periodic `sample`: `tick(now)` runs `fn` when at least `intervalMs` has passed
+ * since the last run. The scan view ticks it from a timer and from every native patrol stats event,
+ * so a sample is still written when the WebView's timers are throttled behind the native patrol
+ * screen (the field log had a 505 s gap with a 60 s timer running).
+ */
+export function heartbeat(fn: () => unknown, intervalMs = SAMPLE_INTERVAL_MS) {
+  let last = -Infinity;
+  return {
+    tick(now: number): boolean {
+      if (now - last < intervalMs) return false;
+      last = now;
+      void fn();
+      return true;
+    },
+  };
+}

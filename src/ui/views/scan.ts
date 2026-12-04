@@ -45,7 +45,7 @@ import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { hasNativeOcr, readMakeNative, recognisePlateNative } from '../../lib/nativeOcr';
-import { diagnosticsEnabled, logDiag } from '../../lib/diagnostics';
+import { diagnosticsEnabled, heartbeat, logDiag } from '../../lib/diagnostics';
 import { dedupSighting, distanceM } from '../../lib/sightingDedup';
 import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, PlateFlag, VehicleDetails } from '../../lib/types';
 import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer, allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
@@ -230,7 +230,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     }
   };
 
-  /** Every minute while scanning: battery, heat and the current GPS fix. */
+  /** Every 30 s while the camera is live (item 9): battery, heat and the current GPS fix. */
   let sampler: number | undefined;
   const sample = async () => {
     if (!diagnosticsEnabled()) return;
@@ -243,6 +243,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       ...(await deviceStatus()),
     });
   };
+  const sampleBeat = heartbeat(sample);
 
   /* ───────────────────────────── Camera ───────────────────────────── */
 
@@ -415,7 +416,10 @@ export function scanView(params: Record<string, string>, app: App): View {
         if (item && !item.badge) item.badge = b.badge;
       }));
       listeners.push(await patrol.addListener('zoom', ({ratio}) => void app.updateSettings({cameraZoom: ratio})));
-      listeners.push(await patrol.addListener('stats', stats => void logDiag('patrol_stats', {...stats})));
+      listeners.push(await patrol.addListener('stats', stats => {
+        void logDiag('patrol_stats', {...stats});
+        sampleBeat.tick(Date.now());
+      }));
       listeners.push(await patrol.addListener('camera', info => void logDiag('patrol_camera', {mode, ...info})));
       listeners.push(await patrol.addListener('sos', () => void raiseCode1({ cause: 'duress' })));
       listeners.push(await patrol.addListener('torch', t => {
@@ -2496,12 +2500,13 @@ export function scanView(params: Record<string, string>, app: App): View {
       });
       void warmUpOcr().catch((e: unknown) => console.warn('[ocr] warm-up failed', e));
       app.update();
+      // Started before the camera so a slow or failed camera start cannot skip it.
+      sampler = window.setInterval(() => sampleBeat.tick(Date.now()), 5_000);
+      sampleBeat.tick(Date.now());
       await startCamera();
       clock = window.setInterval(() => {
         if (phase === 'live') app.update();
       }, 1000);
-      sampler = window.setInterval(() => void sample(), 60_000);
-      void sample();
     },
     async unmount() {
       disposed = true;

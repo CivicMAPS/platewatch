@@ -39,3 +39,19 @@ describe('plate from ML Kit lines', () => {
     expect(plateFromLines([line('A', 600, 200, 20, 20)], image).plate).toBe('');
   });
 });
+
+describe('make from the whole saved frame (field test item 7)', () => {
+  it('reads a badge above the plate, outside the guide, and scales the plate box to the decoded image', async () => {
+    const { makeFromFrameLines } = await import('../src/lib/nativeOcr');
+    // Frame 1000x2000 decoded at half size; plate box given in frame pixels.
+    const lines = [line('TOYOTA', 180, 300, 80, 20), line('1AB2CD', 150, 400, 150, 50)];
+    const make = makeFromFrameLines(lines, { width: 500, height: 1000 }, { width: 1000, height: 2000 }, { x: 300, y: 800, width: 300, height: 100 }, '1AB2CD');
+    expect(make).toBe('Toyota');
+  });
+
+  it("ignores another vehicle's badge far from the plate", async () => {
+    const { makeFromFrameLines } = await import('../src/lib/nativeOcr');
+    const lines = [line('MAZDA', 10, 10, 60, 20)];
+    expect(makeFromFrameLines(lines, image, image, { x: 600, y: 300, width: 150, height: 50 }, '1AB2CD')).toBe('');
+  });
+});

@@ -44,7 +44,7 @@ import { comparePlates, isValidPlate, normalisePlate, plateKey } from '../../lib
 import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
-import { hasNativeOcr, recognisePlateNative } from '../../lib/nativeOcr';
+import { hasNativeOcr, readMakeNative, recognisePlateNative } from '../../lib/nativeOcr';
 import { diagnosticsEnabled, logDiag } from '../../lib/diagnostics';
 import { dedupSighting, distanceM } from '../../lib/sightingDedup';
 import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, PlateFlag, VehicleDetails } from '../../lib/types';
@@ -320,7 +320,17 @@ export function scanView(params: Record<string, string>, app: App): View {
       cropUrl = crop.toDataURL('image/jpeg');
       plateInput = item.s.plate;
       const candidates = [...new Set([item.s.plate,...item.variants].filter(Boolean))];
-      const make = makeFromText(item.badge ?? '');
+      let make = makeFromText(item.badge ?? '');
+      // Field test item 7: no badge read during patrol (OCR reads the guide only), so read badge words
+      // over the whole saved frame, around this plate.
+      if (!make && hasNativeOcr()) {
+        try {
+          make = await readMakeNative(frame, item.s, item.s.plate);
+        } catch {
+          make = '';
+        }
+        void logDiag('badge_frame', { plate: item.s.plate, make });
+      }
       ocr = {plate:plateInput,candidates,confidence:0,rawText:item.s.raw || plateInput,durationMs:0,engine:'patrol',...(make ? {make} : {}),...(item.s.state && item.s.stateSource !== 'inferred' ? {registrationState:item.s.state} : {})};
       fromPatrol = true;
       autoTiming = item.s.captureMode === 'multi';

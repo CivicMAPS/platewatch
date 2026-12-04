@@ -687,7 +687,7 @@ public class PatrolCamera extends Plugin {
         Rect visible = visibleRect(frame,rotation);
         if (cropWidth==0) { cropWidth = visible.width(); cropHeight = visible.height(); }
         // Field test item 2: OCR reads only the guide band, cut from the native frame at its own
-        // resolution. ML Kit reports boxes relative to that cut (`read`); `seen` is the visible
+        // resolution. ML Kit reports boxes relative to that cut (`read`); `onScreen` is the visible
         // area in the same coordinates. Without a usable cut, the whole frame is read as before.
         Rect read = new Rect();
         InputImage image = guideImage(frame,rotation,guideRect(visible,OCR_BAND_GROW_X,OCR_BAND_GROW_Y),read);
@@ -697,14 +697,14 @@ public class PatrolCamera extends Plugin {
             read.set(0,0,upright ? frame.getWidth() : frame.getHeight(),upright ? frame.getHeight() : frame.getWidth());
         }
         if (ocrWidth==0) { ocrWidth = read.width(); ocrHeight = read.height(); }
-        Rect seen = shifted(visible,-read.left,-read.top);
+        Rect onScreen = shifted(visible,-read.left,-read.top);
         // Every plate in the OCR band counts, in both modes: plates at an angle pass off-centre.
-        Rect zone = seen;
+        Rect zone = onScreen;
         reader.process(image).addOnSuccessListener(result -> {
             stats.ocr(SystemClock.elapsedRealtime()-t0);
             if (!current.equals(session)) return;
             long now = SystemClock.elapsedRealtime();
-            noteBadges(result,seen,now,vehicle);
+            noteBadges(result,onScreen,now,vehicle);
             if (manual) { captureManual(frame,rotation,at,result,visible,read,vehicle,now); return; }
             Set<String> seen = new HashSet<>();
             prune(now);

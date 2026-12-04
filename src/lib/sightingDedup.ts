@@ -57,3 +57,19 @@ export function dedupSighting(queued: readonly DedupCandidate[], incoming: Dedup
   if (index < 0) return { action: 'add' };
   return incoming.manual && !queued[index]!.manual ? { action: 'replace', index } : { action: 'drop', index };
 }
+
+interface StateFields {
+  state?: string;
+  stateSource?: 'ocr' | 'inferred' | 'officer';
+}
+
+/**
+ * When duplicates merge, a state read from the plate in the dropped sighting replaces an inferred or
+ * missing state in the kept one (a manual capture can win the dedup with only the area's state).
+ */
+export function mergeReadState(kept: StateFields, dropped: StateFields): void {
+  if (kept.stateSource === 'ocr' || kept.stateSource === 'officer') return;
+  if (dropped.stateSource !== 'ocr' || !dropped.state) return;
+  kept.state = dropped.state;
+  kept.stateSource = 'ocr';
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dedupSighting, distanceM, isDuplicate, type DedupCandidate } from '../src/lib/sightingDedup';
+import { dedupSighting, distanceM, isDuplicate, mergeReadState, type DedupCandidate } from '../src/lib/sightingDedup';
 import type { GeoFix } from '../src/lib/types';
 
 const fix = (latitude: number, longitude: number): GeoFix => ({ latitude, longitude, accuracy: 5, altitude: null, altitudeAccuracy: null, heading: null, speed: null, timestamp: 0 });
@@ -60,5 +60,28 @@ describe('patrol sighting dedup (field test item 1)', () => {
     expect(isDuplicate(a, b, { windowMs: 5_000, radiusM: 25 })).toBe(false);
     expect(isDuplicate(a, b, { windowMs: 60_000, radiusM: 2 })).toBe(false);
     expect(isDuplicate(a, b, { windowMs: 60_000, radiusM: 25 })).toBe(true);
+  });
+});
+
+describe('mergeReadState (PR #18 review)', () => {
+  it('keeps a plate-read state from the dropped duplicate over an inferred one', () => {
+    const kept = { state: 'VIC', stateSource: 'inferred' as const };
+    mergeReadState(kept, { state: 'NSW', stateSource: 'ocr' });
+    expect(kept).toEqual({ state: 'NSW', stateSource: 'ocr' });
+  });
+
+  it('fills a missing state from the dropped duplicate', () => {
+    const kept: { state?: string; stateSource?: 'ocr' | 'inferred' | 'officer' } = {};
+    mergeReadState(kept, { state: 'QLD', stateSource: 'ocr' });
+    expect(kept).toEqual({ state: 'QLD', stateSource: 'ocr' });
+  });
+
+  it('never replaces a read or officer state, or takes an inferred one', () => {
+    const read = { state: 'VIC', stateSource: 'ocr' as const };
+    mergeReadState(read, { state: 'NSW', stateSource: 'ocr' });
+    expect(read.state).toBe('VIC');
+    const inferred = { state: 'VIC', stateSource: 'inferred' as const };
+    mergeReadState(inferred, { state: 'NSW', stateSource: 'inferred' });
+    expect(inferred.state).toBe('VIC');
   });
 });

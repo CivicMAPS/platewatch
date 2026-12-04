@@ -46,7 +46,7 @@ import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinut
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { hasNativeOcr, readMakeNative, recognisePlateNative } from '../../lib/nativeOcr';
 import { diagnosticsEnabled, heartbeat, logDiag } from '../../lib/diagnostics';
-import { dedupSighting, distanceM } from '../../lib/sightingDedup';
+import { dedupSighting, mergeReadState, distanceM } from '../../lib/sightingDedup';
 import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, PlateFlag, VehicleDetails } from '../../lib/types';
 import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer, allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
 import { SAFE_CLEAR_LABEL } from '../../lib/hotlist';
@@ -390,6 +390,7 @@ export function scanView(params: Record<string, string>, app: App): View {
           for (const v of dropped.variants) if (!kept.variants.includes(v)) kept.variants.push(v);
           kept.variantFrames.push(...dropped.variantFrames.filter(f => !kept.variantFrames.some(k => k.variant === f.variant)));
           if (!kept.badge && dropped.badge) kept.badge = dropped.badge;
+          mergeReadState(kept.s, dropped.s);
           if (dedup.action === 'replace') queue[dedup.index] = item;
           void patrol.release({path:dropped.s.path});
           void logDiag('dedup', { mode, plate: plateKey(item.s.plate), action: dedup.action, keptAt: kept.s.at, keptManual: !!kept.s.manual,

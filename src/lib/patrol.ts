@@ -52,11 +52,28 @@ export interface PatrolStats extends DeviceStatus {
   /** The part of the frame shown on screen (the analysis crop shared with the preview). */
   cropWidth?:number;
   cropHeight?:number;
+  /** Size of the image OCR reads: the guide box cut from the native frame (field test item 2). */
+  ocrWidth?:number;
+  ocrHeight?:number;
   /** Plate-shaped lines ignored: outside the guide (walking) or the screen, or not plate-like (sign words). */
   outsideGuide?:number;
   notPlate?:number;
   /** Readings merged into an earlier capture instead of captured again. */
   variants?:number;
+}
+
+/** Lens zoom range and the streams actually bound (sizes upright, as PatrolStats frameWidth / frameHeight). */
+export interface PatrolCameraInfo {
+  zoomMin:number;
+  zoomMax:number;
+  cameraId?:string;
+  analysisWidth?:number;
+  analysisHeight?:number;
+  analysisRotation?:number;
+  analysisCropWidth?:number;
+  analysisCropHeight?:number;
+  previewWidth?:number;
+  previewHeight?:number;
 }
 
 /** Another reading of a captured plate (1QP6QX for 1QR6QX), offered at review instead of a second capture. */
@@ -87,7 +104,7 @@ interface PatrolPlugin {
   addListener(event:'zoom', handler:(z:{ratio:number})=>void):Promise<PluginListenerHandle>;
   addListener(event:'stats', handler:(s:PatrolStats)=>void):Promise<PluginListenerHandle>;
   /** Lens zoom range, reported once per patrol while diagnostics are on. */
-  addListener(event:'camera', handler:(c:{zoomMin:number; zoomMax:number})=>void):Promise<PluginListenerHandle>;
+  addListener(event:'camera', handler:(c:PatrolCameraInfo)=>void):Promise<PluginListenerHandle>;
 }
 export const patrol = registerPlugin<PatrolPlugin>('PatrolCamera');
 export const hasPatrol = () => Capacitor.isPluginAvailable('PatrolCamera');

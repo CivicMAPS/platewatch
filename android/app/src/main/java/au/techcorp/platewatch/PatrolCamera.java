@@ -136,6 +136,9 @@ public class PatrolCamera extends Plugin {
     private static final long CAMERA_RETRY_MS = 2_000;
     private int framesSinceBind;
     private boolean cameraRetried;
+    /** Each bind's own no-frames timer (PR #19 review): a rebind cancels the previous one. */
+    private final android.os.Handler later = new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable frameCheck;
 
     /* ───────────── Lifecycle ───────────── */
 
@@ -224,7 +227,6 @@ public class PatrolCamera extends Plugin {
     /** Bind preview and analysis to the back camera, then watch for frames (camera retry). */
     private void bindCamera(String current,boolean vehicle) {
         var main = ContextCompat.getMainExecutor(getContext());
-        var later = new android.os.Handler(android.os.Looper.getMainLooper());
         provider.unbindAll();
         framesSinceBind = 0;
         feed = new Preview.Builder().build();
@@ -257,9 +259,11 @@ public class PatrolCamera extends Plugin {
         camera.getCameraInfo().getCameraState().observe(getActivity(),state -> {
             if (state.getError()!=null && current.equals(session)) retryCamera(current,vehicle,"error "+state.getError().getCode());
         });
-        later.postDelayed(() -> {
+        if (frameCheck!=null) later.removeCallbacks(frameCheck);
+        frameCheck = () -> {
             if (current.equals(session) && framesSinceBind==0) retryCamera(current,vehicle,"no frames");
-        },CAMERA_RETRY_MS);
+        };
+        later.postDelayed(frameCheck,CAMERA_RETRY_MS);
     }
 
     /** One retry per patrol; a second failure ends the patrol so the officer is not left on a dead screen. */
@@ -315,6 +319,7 @@ public class PatrolCamera extends Plugin {
         if(diagnostics) emitStats();
         if(backCallback!=null){backCallback.remove();backCallback=null;}
         unwatchThermal();
+        if(frameCheck!=null){later.removeCallbacks(frameCheck);frameCheck=null;}
         if(camera!=null){camera.getCameraInfo().getZoomState().removeObservers(getActivity());camera.getCameraInfo().getCameraState().removeObservers(getActivity());}
         if(provider!=null)provider.unbindAll();
         camera=null;feed=null;analysis=null;guide=null;flash=null;topBar=null;controls=null;sliderRow=null;slider=null;

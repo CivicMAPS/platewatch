@@ -5,8 +5,13 @@
  * window and lie within a GPS radius, whatever their capture source. When one of the pair is a
  * manual (shutter) capture, the manual capture is kept. Sightings without a GPS fix are never
  * merged: the radius cannot be checked, so the officer reviews both.
+ *
+ * Owner decisions 2026-12-06 (field test 5 Dec: a parked phantom read queued 4 times):
+ *  - the window rolls: each merged repeat restarts it (`lastAt`, `lastLocation` on the queued entry);
+ *  - linked variants (isPlateVariant: 8OL1EO / 8AL1EO) count as the same plate;
+ *  - a plate dismissed at review is suppressed within the radius for the rest of the app session.
  */
-import { plateKey } from './plate';
+import { isPlateVariant, plateKey } from './plate';
 import type { GeoFix } from './types';
 
 export interface DedupConfig {
@@ -24,6 +29,16 @@ export interface DedupCandidate {
   at: number;
   manual: boolean;
   location: GeoFix | null;
+  /** Queued entries: time and fix of the latest repeat merged into it (rolling window). */
+  lastAt?: number;
+  lastLocation?: GeoFix | null;
+}
+
+/** Same plate, or a linked variant of it (one-character misread, look-alike glyphs). */
+export function samePlate(a: string, b: string): boolean {
+  const x = plateKey(a), y = plateKey(b);
+  if (!x || !y) return false;
+  return x === y || isPlateVariant(x, y);
 }
 
 /** Great-circle distance in metres. */
@@ -35,13 +50,33 @@ export function distanceM(a: Pick<GeoFix, 'latitude' | 'longitude'>, b: Pick<Geo
   return 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+/** `a` is the queued entry (its latest repeat counts), `b` the incoming sighting. */
 export function isDuplicate(a: DedupCandidate, b: DedupCandidate, config: DedupConfig = DEFAULT_DEDUP): boolean {
-  const key = plateKey(a.plate);
-  if (!key || key !== plateKey(b.plate)) return false;
-  if (Math.abs(a.at - b.at) > config.windowMs) return false;
-  if (!a.location || !b.location) return false;
-  return distanceM(a.location, b.location) <= config.radiusM;
+  if (!samePlate(a.plate, b.plate)) return false;
+  if (Math.abs((a.lastAt ?? a.at) - b.at) > config.windowMs) return false;
+  const near = a.lastLocation ?? a.location;
+  if (!near || !b.location) return false;
+  return distanceM(near, b.location) <= config.radiusM;
 }
+
+/** Plates dismissed at review this app session, and where (owner decision 2026-12-06). */
+export class DismissedNearby {
+  private readonly entries: { plate: string; location: GeoFix }[] = [];
+  constructor(private readonly radiusM: number = DEFAULT_DEDUP.radiusM) {}
+  /** Without a GPS fix the radius cannot be checked, so nothing is suppressed. */
+  add(plate: string, location: GeoFix | null | undefined): void {
+    if (!plateKey(plate) || !location) return;
+    this.entries.push({ plate, location });
+  }
+  suppresses(plate: string, location: GeoFix | null | undefined): boolean {
+    if (!location) return false;
+    return this.entries.some((e) => samePlate(e.plate, plate) && distanceM(e.location, location) <= this.radiusM);
+  }
+  clear(): void { this.entries.length = 0; }
+}
+
+/** One per app session: survives leaving and reopening the scan screen. */
+export const sessionDismissed = new DismissedNearby();
 
 export type DedupResult =
   /** No duplicate in the queue: add the sighting. */

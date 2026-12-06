@@ -129,6 +129,8 @@ final class PlateRules {
     static String canonical(String input) {
         String p = normalise(input);
         if (p.length()<5 || p.length()>8 || badgeWord(p)) return p;
+        // Owner decision 2026-12-06: an all-letter reading is a custom plate as read, never turned into digits.
+        if (!p.matches(".*\\d.*")) return p;
         String direct = fit(p,MAX_FIXES);
         if (direct!=null) return direct;
         if (p.length()==7 && EMBLEM.contains(p.charAt(3))) {

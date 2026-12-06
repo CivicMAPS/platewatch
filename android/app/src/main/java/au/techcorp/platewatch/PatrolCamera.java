@@ -124,7 +124,18 @@ public class PatrolCamera extends Plugin {
     private int linesSeen, plateLines, frameWidth, frameHeight, cropWidth, cropHeight, ocrWidth, ocrHeight;
     private int outsideGuide, notPlate, variants;
     /** A reading similar to a capture within this time (since it was last seen) is the same vehicle. */
-    private static final long VARIANT_WINDOW_WALKING_MS = 8_000, VARIANT_WINDOW_VEHICLE_MS = 4_000;
+    /** Owner decision 2026-12-06: 10 s in both modes, restarted by each reading (as the web-layer dedup). */
+    private static final long VARIANT_WINDOW_WALKING_MS = 10_000, VARIANT_WINDOW_VEHICLE_MS = 10_000;
+    /** Owner decision 2026-12-06: OCR rate steps down as the phone heats up. */
+    private final ThermalPacer pacer = new ThermalPacer();
+    private Object thermalListener;
+    /**
+     * Owner decision 2026-12-06 (5 Dec field test: a walking patrol got 0 frames): if no frame
+     * arrives within CAMERA_RETRY_MS of binding, or the camera closes with an error, bind once more.
+     */
+    private static final long CAMERA_RETRY_MS = 2_000;
+    private int framesSinceBind;
+    private boolean cameraRetried;
 
     /* ───────────── Lifecycle ───────────── */
 
@@ -194,43 +205,106 @@ public class PatrolCamera extends Plugin {
                     @Override public void handleOnBackPressed() { finish(); }
                 };
                 getActivity().getOnBackPressedDispatcher().addCallback(getActivity(),backCallback);
+                watchThermal();
+                cameraRetried = false;
                 var future = ProcessCameraProvider.getInstance(getContext());
                 var main = ContextCompat.getMainExecutor(getContext());
                 future.addListener(() -> {
                     if (!current.equals(session)) {call.reject("Patrol ended");return;}
                     try {
                         provider = future.get();
-                        feed = new Preview.Builder().build();
-                        feed.setSurfaceProvider(((PreviewView)panel.getChildAt(0)).getSurfaceProvider());
-                        // Field test item 2: the legacy target resolution let CameraX pick a square
-                        // 2736x2736 buffer. Ask for the camera's own 16:9 stream (2560x1440, as the
-                        // scan camera uses) and never a padded or upscaled size.
-                        ResolutionSelector native169 = new ResolutionSelector.Builder()
-                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
-                            .setResolutionStrategy(new ResolutionStrategy(new Size(2560,1440),ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
-                            .build();
-                        analysis = new ImageAnalysis.Builder().setResolutionSelector(native169)
-                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build();
-                        analysis.setAnalyzer(main,frame -> analyze(frame,current,vehicle));
-                        // One ViewPort for both use cases: each analysis frame then carries a crop
-                        // rect matching what the preview shows. Without it the square analysis frame
-                        // saw well beyond the screen edges and read sign text the officer never saw.
-                        UseCaseGroup group = new UseCaseGroup.Builder().setViewPort(viewPort())
-                            .addUseCase(feed).addUseCase(analysis).build();
-                        camera = provider.bindToLifecycle(getActivity(),CameraSelector.DEFAULT_BACK_CAMERA,group);
-                        zoomReady = false;
-                        boolean flash = camera.getCameraInfo().hasFlashUnit();
-                        if (!flash) torchOn = false;
-                        if (torchButton!=null) torchButton.setVisibility(flash ? View.VISIBLE : View.GONE);
-                        if (flash) camera.getCameraControl().enableTorch(torchOn);
-                        showTorch();
-                        camera.getCameraInfo().getZoomState().observe(getActivity(),this::onZoomState);
-                        applyPlateFocus();
+                        bindCamera(current,vehicle);
                         call.resolve();
                     } catch(Exception e) {finish();call.reject("Camera unavailable",e);}
                 },main);
             } catch(Exception e) {finish();call.reject("Patrol failed",e);}
         });
+    }
+
+    /** Bind preview and analysis to the back camera, then watch for frames (camera retry). */
+    private void bindCamera(String current,boolean vehicle) {
+        var main = ContextCompat.getMainExecutor(getContext());
+        var later = new android.os.Handler(android.os.Looper.getMainLooper());
+        provider.unbindAll();
+        framesSinceBind = 0;
+        feed = new Preview.Builder().build();
+        feed.setSurfaceProvider(((PreviewView)panel.getChildAt(0)).getSurfaceProvider());
+        // Field test item 2: the legacy target resolution let CameraX pick a square
+        // 2736x2736 buffer. Ask for the camera's own 16:9 stream (2560x1440, as the
+        // scan camera uses) and never a padded or upscaled size.
+        ResolutionSelector native169 = new ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+            .setResolutionStrategy(new ResolutionStrategy(new Size(2560,1440),ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+            .build();
+        analysis = new ImageAnalysis.Builder().setResolutionSelector(native169)
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build();
+        analysis.setAnalyzer(main,frame -> analyze(frame,current,vehicle));
+        // One ViewPort for both use cases: each analysis frame then carries a crop
+        // rect matching what the preview shows. Without it the square analysis frame
+        // saw well beyond the screen edges and read sign text the officer never saw.
+        UseCaseGroup group = new UseCaseGroup.Builder().setViewPort(viewPort())
+            .addUseCase(feed).addUseCase(analysis).build();
+        camera = provider.bindToLifecycle(getActivity(),CameraSelector.DEFAULT_BACK_CAMERA,group);
+        zoomReady = false;
+        boolean flash = camera.getCameraInfo().hasFlashUnit();
+        if (!flash) torchOn = false;
+        if (torchButton!=null) torchButton.setVisibility(flash ? View.VISIBLE : View.GONE);
+        if (flash) camera.getCameraControl().enableTorch(torchOn);
+        showTorch();
+        camera.getCameraInfo().getZoomState().observe(getActivity(),this::onZoomState);
+        applyPlateFocus();
+        // Closed with an error (another camera user took it): retry once.
+        camera.getCameraInfo().getCameraState().observe(getActivity(),state -> {
+            if (state.getError()!=null && current.equals(session)) retryCamera(current,vehicle,"error "+state.getError().getCode());
+        });
+        later.postDelayed(() -> {
+            if (current.equals(session) && framesSinceBind==0) retryCamera(current,vehicle,"no frames");
+        },CAMERA_RETRY_MS);
+    }
+
+    /** One retry per patrol; a second failure ends the patrol so the officer is not left on a dead screen. */
+    private void retryCamera(String current,boolean vehicle,String reason) {
+        if (!current.equals(session) || provider==null) return;
+        if (cameraRetried) {
+            // After the retry only the frame check decides: CameraX may still recover from an error.
+            if ("no frames".equals(reason) && framesSinceBind==0) { toast("Camera unavailable. Patrol ended."); finish(); }
+            return;
+        }
+        cameraRetried = true;
+        if (camera!=null) {
+            camera.getCameraInfo().getZoomState().removeObservers(getActivity());
+            camera.getCameraInfo().getCameraState().removeObservers(getActivity());
+        }
+        JSObject e = new JSObject();
+        e.put("retry",true); e.put("reason",reason);
+        notifyListeners("camera",e);
+        try { bindCamera(current,vehicle); }
+        catch(Exception ex) { toast("Camera unavailable. Patrol ended."); finish(); }
+    }
+
+    private void toast(String text) {
+        android.widget.Toast.makeText(getContext(),text,android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    /** Thermal status drives the OCR pace and the heat indicator (API 29+; older phones: no cap). */
+    private void watchThermal() {
+        if (Build.VERSION.SDK_INT<29) return;
+        PowerManager pm = (PowerManager)getContext().getSystemService(Context.POWER_SERVICE);
+        pacer.thermal(pm.getCurrentThermalStatus());
+        PowerManager.OnThermalStatusChangedListener l = status -> {
+            boolean wasHot = pacer.hot();
+            pacer.thermal(status);
+            if (wasHot!=pacer.hot()) getActivity().runOnUiThread(this::showStatus);
+        };
+        pm.addThermalStatusListener(ContextCompat.getMainExecutor(getContext()),l);
+        thermalListener = l;
+    }
+
+    private void unwatchThermal() {
+        if (Build.VERSION.SDK_INT<29 || thermalListener==null) return;
+        PowerManager pm = (PowerManager)getContext().getSystemService(Context.POWER_SERVICE);
+        pm.removeThermalStatusListener((PowerManager.OnThermalStatusChangedListener)thermalListener);
+        thermalListener = null;
     }
 
     @PluginMethod public void stop(PluginCall call) {getActivity().runOnUiThread(() -> {finish();call.resolve();});}
@@ -240,7 +314,8 @@ public class PatrolCamera extends Plugin {
         session=null;
         if(diagnostics) emitStats();
         if(backCallback!=null){backCallback.remove();backCallback=null;}
-        if(camera!=null)camera.getCameraInfo().getZoomState().removeObservers(getActivity());
+        unwatchThermal();
+        if(camera!=null){camera.getCameraInfo().getZoomState().removeObservers(getActivity());camera.getCameraInfo().getCameraState().removeObservers(getActivity());}
         if(provider!=null)provider.unbindAll();
         camera=null;feed=null;analysis=null;guide=null;flash=null;topBar=null;controls=null;sliderRow=null;slider=null;
         zoomLabel=null;status=null;zoomButton=null;modeButton=null;torchButton=null;explainer=null;explainerText=null;
@@ -451,7 +526,8 @@ public class PatrolCamera extends Plugin {
         if (status==null) return;
         showExplainer();
         String title = "vehicle".equals(patrolMode) ? "Vehicle patrol" : "Walking patrol";
-        status.setText(title+" · "+(multi ? "Multi" : "Single")+"\nCaptured "+captures+(diagnostics ? "   ● DIAG" : ""));
+        // Owner decision 2026-12-06: the officer sees when heat has slowed reading.
+        status.setText(title+" · "+(multi ? "Multi" : "Single")+"\nCaptured "+captures+(pacer.hot() ? "   \uD83C\uDF21 Hot · reading slower" : "")+(diagnostics ? "   ● DIAG" : ""));
         modeButton.setText(multi ? "Multi" : "Single");
     }
 
@@ -670,9 +746,11 @@ public class PatrolCamera extends Plugin {
         if (!current.equals(session) || frame.getImage()==null) {frame.close();return;}
         // Close the window before counting this frame, so its frame and its read land in the same one.
         if (diagnostics && SystemClock.elapsedRealtime()-stats.since>=STATS_INTERVAL_MS) emitStats();
+        framesSinceBind++;
         boolean manual = shutterRequested;
-        // Single mode reads nothing until the shutter is pressed: no continuous OCR load.
-        boolean ocrThisFrame = multi || manual;
+        // Single mode reads nothing until the shutter is pressed: no continuous OCR load. Multi reads
+        // are paced as the phone heats up (owner decision 2026-12-06); the shutter is never paced.
+        boolean ocrThisFrame = manual || (multi && pacer.allow(SystemClock.elapsedRealtime()));
         stats.frame(ocrThisFrame);
         if (frameWidth==0) {
             boolean upright = frame.getImageInfo().getRotationDegrees()%180==0;

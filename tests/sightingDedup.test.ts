@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dedupSighting, distanceM, isDuplicate, mergeReadState, type DedupCandidate } from '../src/lib/sightingDedup';
+import { dedupSighting, DismissedNearby, distanceM, isDuplicate, mergeReadState, type DedupCandidate } from '../src/lib/sightingDedup';
 import type { GeoFix } from '../src/lib/types';
 
 const fix = (latitude: number, longitude: number): GeoFix => ({ latitude, longitude, accuracy: 5, altitude: null, altitudeAccuracy: null, heading: null, speed: null, timestamp: 0 });
@@ -49,7 +49,7 @@ describe('patrol sighting dedup (field test item 1)', () => {
     expect(isDuplicate(a, { ...a, manual: false, at: 10_001 })).toBe(false);
     expect(isDuplicate(a, { ...a, manual: false, location: fix(-37.81351, 144.9631) })).toBe(false); // ~10.0+ m
     expect(isDuplicate(a, { ...a, manual: false, location: far })).toBe(false);
-    expect(isDuplicate(a, { ...a, manual: false, plate: '2CT6LN' })).toBe(false);
+    expect(isDuplicate(a, { ...a, manual: false, plate: 'XYZ987' })).toBe(false);
     expect(isDuplicate(a, { ...a, manual: false, location: null })).toBe(false);
     expect(isDuplicate({ ...a, plate: '' }, { ...a, plate: '' })).toBe(false);
   });
@@ -60,6 +60,53 @@ describe('patrol sighting dedup (field test item 1)', () => {
     expect(isDuplicate(a, b, { windowMs: 5_000, radiusM: 25 })).toBe(false);
     expect(isDuplicate(a, b, { windowMs: 60_000, radiusM: 2 })).toBe(false);
     expect(isDuplicate(a, b, { windowMs: 60_000, radiusM: 25 })).toBe(true);
+  });
+});
+
+describe('dedup follow-up (owner decisions 2026-12-06)', () => {
+  /** Mirrors scan.ts: a dropped repeat restarts the kept entry's window. */
+  function ingestRolling(queue: DedupCandidate[], s: DedupCandidate): string {
+    const r = dedupSighting(queue, s);
+    if (r.action === 'add') queue.push(s);
+    else {
+      const kept = r.action === 'replace' ? { ...s } : queue[r.index]!;
+      kept.lastAt = s.at;
+      kept.lastLocation = s.location;
+      if (r.action === 'replace') queue[r.index] = kept;
+    }
+    return r.action;
+  }
+
+  it('rolls the window: repeats 7 s apart merge for as long as they keep coming', () => {
+    const queue: DedupCandidate[] = [];
+    const reads = [0, 7_000, 14_000, 21_000, 28_000].map((at) => ingestRolling(queue, { plate: 'VIC70R', at, manual: false, location: here }));
+    expect(reads).toEqual(['add', 'drop', 'drop', 'drop', 'drop']);
+    expect(queue).toHaveLength(1);
+  });
+
+  it('a gap over the window after the last repeat starts a new entry', () => {
+    const queue: DedupCandidate[] = [];
+    ingestRolling(queue, { plate: 'VIC70R', at: 0, manual: false, location: here });
+    ingestRolling(queue, { plate: 'VIC70R', at: 9_000, manual: false, location: here });
+    expect(ingestRolling(queue, { plate: 'VIC70R', at: 19_500, manual: false, location: here })).toBe('add');
+  });
+
+  it('linked variants count as the same plate (8OL1EO / 8AL1EO, 2CT6LM / 2CT6LN)', () => {
+    const a: DedupCandidate = { plate: '8OL1EO', at: 0, manual: false, location: here };
+    expect(isDuplicate(a, { ...a, plate: '8AL1EO', at: 5_000 })).toBe(true);
+    expect(isDuplicate({ ...a, plate: '2CT6LM' }, { ...a, plate: '2CT6LN' })).toBe(true);
+  });
+
+  it('a dismissed plate is suppressed within the radius, with its variants, and only there', () => {
+    const d = new DismissedNearby();
+    d.add('8OL1EO', here);
+    expect(d.suppresses('8OL1EO', near)).toBe(true);
+    expect(d.suppresses('8AL1EO', here)).toBe(true);
+    expect(d.suppresses('8OL1EO', far)).toBe(false);
+    expect(d.suppresses('8OL1EO', null)).toBe(false);
+    expect(d.suppresses('XYZ987', here)).toBe(false);
+    d.add('ABC123', null);
+    expect(d.suppresses('ABC123', here)).toBe(false);
   });
 });
 

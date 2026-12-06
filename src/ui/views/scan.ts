@@ -317,7 +317,10 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   const reviewNext = async () => {
     // Owner decision 2026-12-06: a plate dismissed this session is not offered again near where it was dismissed.
-    while (queue[0] && sessionDismissed.suppresses(queue[0].s.plate, queue[0].meta.location)) {
+    // Officer safety (PR #19 review): a hot-list plate is never suppressed, including one listed
+    // since the patrol started or one that only looks like a dismissed plate.
+    const hotNow = new Set((await getHotLists().catch(() => [] as HotList[])).flatMap(h => h.entries.map(e => plateKey(e.plate))));
+    while (queue[0] && !hotNow.has(plateKey(queue[0].s.plate)) && sessionDismissed.suppresses(queue[0].s.plate, queue[0].meta.location)) {
       const skipped = queue.shift()!;
       void logDiag('suppressed', { stage: 'review', plate: skipped.s.plate });
       void patrol.release({path:skipped.s.path});
@@ -375,6 +378,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     try {
       const [hot,allow,observed] = await Promise.all([getHotLists(),getAllowLists(),getActiveObservations(list.id)]);
       const selected = structuredClone(list);
+      const hotKeys = new Set(hot.flatMap(l => l.entries).map(e => plateKey(e.plate)));
       const keys = new Set([...hot.flatMap(l => l.entries),...allow.filter(l => selected.type === 'allow' ? l.id === selected.id : selected.type === 'permit_zone' || selected.type === 'timed' && selected.allowListIds.includes(l.id)).flatMap(l => l.entries),...observed].map(e => plateKey(e.plate)));
       listeners.push(await patrol.addListener('sighting', s => {
         // Best fix produced at or before the frame; a later fix must not displace older valid ones.
@@ -388,7 +392,8 @@ export function scanView(params: Record<string, string>, app: App): View {
           locationAgeMs:location ? s.at-location.timestamp:null,userAgent:navigator.userAgent,
           ...captureContext(selected, s.at)}};
         // Owner decision 2026-12-06: dismissed earlier this session near here → not queued again.
-        if (sessionDismissed.suppresses(s.plate, location)) {
+        // Officer safety (PR #19 review): hot-list plates are never suppressed, even as a variant of a dismissed plate.
+        if (!hotKeys.has(plateKey(s.plate)) && sessionDismissed.suppresses(s.plate, location)) {
           void logDiag('suppressed', { stage: 'patrol', mode, plate: s.plate });
           void patrol.release({path:s.path});
           return;

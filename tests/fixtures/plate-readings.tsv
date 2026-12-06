@@ -8,7 +8,6 @@
 IQR6QX	1QR6QX	yes
 IQP6QX	1QP6QX	yes
 1QP6QX	1QP6QX	yes
-IQDGQX	1QD6QX	yes
 1QR6QX	1QR6QX	yes
 # Plate frame read as a leading E (synthetic correction EQXS987 to QXS987)
 EQXS987	QXS987	yes
@@ -59,3 +58,11 @@ IIV8PD	1IV8PD	yes
 # Review 30/11/2026: a badge misread with look-alike digits is still a badge
 T0Y0TA	T0Y0TA	no
 N1SSAN	N1SSAN	no
+# Owner decision 2026-12-06: all-letter readings stay as read (custom plates), never letter→digit,
+# so sign and shop text is no longer auto-captured as a plate (5 Dec field test phantoms).
+VICTOR	VICTOR	no
+VICTOR!	VICTOR	no
+BOLLEO	BOLLEO	no
+BALLEO	BALLEO	no
+EGLEYE	EGLEYE	no
+IQDGQX	IQDGQX	no

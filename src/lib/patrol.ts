@@ -84,6 +84,9 @@ export interface PatrolCameraInfo {
   analysisCropHeight?:number;
   previewWidth?:number;
   previewHeight?:number;
+  /** Owner decision 2026-12-06: the camera was bound again (no frames within 2 s, or a camera error). */
+  retry?:boolean;
+  reason?:string;
 }
 
 /** Another reading of a captured plate (1QP6QX for 1QR6QX), offered at review instead of a second capture. */

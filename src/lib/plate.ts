@@ -190,6 +190,9 @@ function fitFormat(p: string, maxFixes = MAX_FORMAT_FIXES): string | null {
 export function canonicalPlate(input: string): string {
   const p = normalisePlate(input);
   if (p.length < 5 || p.length > 8 || isBadgeWord(p)) return p;
+  // Owner decision 2026-12-06: an all-letter reading is a custom plate as read (EGLEYE), never
+  // turned into digits (VICTOR became VIC70R, BOLLEO became 8OL1EO in the 5 Dec field test).
+  if (!/\d/.test(p)) return p;
   const direct = fitFormat(p);
   if (direct) return direct;
   if (p.length === 7 && EMBLEM_GLYPHS.has(p[3]!)) {

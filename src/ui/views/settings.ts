@@ -88,7 +88,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     app.update();
     try {
       const name = `${new Date().toISOString().replace(/[:.]/g, '-')}_platewatch-diagnostics.json`;
-      await saveFile(await diagnosticsExport(__APP_VERSION__), name, 'PlateWatch diagnostics');
+      await saveFile(await diagnosticsExport(__APP_VERSION__, __APP_BUILD__), name, 'PlateWatch diagnostics');
     } catch (e) {
       app.toast(`Export failed: ${(e as Error).message}`, 'error');
     } finally {

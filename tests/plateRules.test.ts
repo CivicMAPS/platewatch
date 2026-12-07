@@ -1,21 +1,56 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { BADGE_WORDS, canonicalPlate, extractPlateCandidates, isAutoCapturePlate, isBadgeWord, isPlateVariant, plateTokens } from '../src/lib/plate';
+import { BADGE_WORDS, canonicalPlate, extractPlateCandidates, isAutoCapturePlate, isBadgeWord, isPlateVariant, leadingGlyphVariant, plateTokens, reviewReadings, stateFormatFix } from '../src/lib/plate';
 
 const vectors = readFileSync(new URL('./fixtures/plate-readings.tsv', import.meta.url), 'utf8')
   .split('\n')
   .filter((l) => l.trim() && !l.startsWith('#'))
-  .map((l) => l.split('\t') as [string, string, string]);
+  .map((l) => l.split('\t') as [string, string, string, string?]);
+/** A row with a state (fourth column) is the single-capture review with that detected state (3.2). */
+const reviewed = (raw: string, state?: string) => {
+  if (!state) return canonicalPlate(raw);
+  const read = extractPlateCandidates(raw);
+  return reviewReadings(read[0] ?? '', read, state, raw).plate;
+};
 
 describe('canonicalPlate (shared vectors with the native patrol reader)', () => {
-  it.each(vectors)('%s → %s', (raw, canonical) => {
-    expect(canonicalPlate(raw)).toBe(canonical);
+  it.each(vectors)('%s → %s', (raw, canonical, _a, state) => {
+    expect(reviewed(raw, state)).toBe(canonical);
   });
 });
 
 describe('isAutoCapturePlate (shared vectors)', () => {
-  it.each(vectors)('%s auto-capture: %s', (raw, _c, auto) => {
-    expect(isAutoCapturePlate(canonicalPlate(raw))).toBe(auto === 'yes');
+  it.each(vectors)('%s auto-capture: %s', (raw, _c, auto, state) => {
+    expect(isAutoCapturePlate(reviewed(raw, state))).toBe(auto === 'yes');
+  });
+});
+
+describe('field test 2026-12-07 item 3: OCR parser accuracy', () => {
+  it('3.1 folds accents before tokenising, so an accent never splits the plate', () => {
+    expect(extractPlateCandidates('UVR7Ö5')[0]).toBe('UVR705');
+    expect(extractPlateCandidates('1ŽZ3ČL')[0]).toBe('1ZZ3CL');
+    expect(extractPlateCandidates('İEAQ718')[0]).toBe('1EAQ718');
+    expect(plateTokens('VIC UVR7Ö5')).toEqual(['UVR7O5']);
+  });
+
+  it('3.2 the state format fix becomes primary and the reading as read stays a variant', () => {
+    expect(reviewReadings('10Y3HW', ['10Y3HW', '10Y3'], 'VIC', '10Y3 HW')).toEqual({ plate: '1OY3HW', candidates: ['1OY3HW', '10Y3HW', '10Y3'] });
+    expect(reviewReadings('S986ADJU', ['S986ADJU'], 'SA', 'S986aDJU')).toEqual({ plate: 'S986DJU', candidates: ['S986DJU', 'S986ADJU'] });
+    // Only the detected state's formats.
+    expect(stateFormatFix('10Y3HW', 'NSW')).toBeNull();
+    expect(stateFormatFix('S986aDJU', 'VIC')).toBeNull();
+    // Without the lower-case glyph there are four ways to drop one letter: none is chosen.
+    expect(stateFormatFix('S986ADJU', 'SA')).toBeNull();
+    // Never an all-letter custom plate, never a reading that fits as read.
+    expect(stateFormatFix('ALLPACE', 'VIC')).toBeNull();
+    expect(stateFormatFix('1OY3HW', 'VIC')).toBeNull();
+  });
+
+  it('3.3 a 7-character reading with a leading I, İ, 1, Y or L shows its 6-character variant', () => {
+    expect(reviewReadings('1EAQ718', ['1EAQ718'], 'VIC', 'IEAQ:718').candidates).toEqual(['1EAQ718', 'EAQ718']);
+    for (const r of ['IEAQ718', 'İEAQ718', '1EAQ718', 'YEAQ718', 'LEAQ718']) expect(leadingGlyphVariant(r)).toBe('EAQ718');
+    expect(leadingGlyphVariant('EAQ718')).toBeNull();
+    expect(leadingGlyphVariant('XEAQ718')).toBeNull();
   });
 });
 

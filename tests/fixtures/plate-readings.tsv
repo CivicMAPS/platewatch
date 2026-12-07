@@ -66,3 +66,25 @@ BOLLEO	BOLLEO	no
 BALLEO	BALLEO	no
 EGLEYE	EGLEYE	no
 IQDGQX	IQDGQX	no
+# Field test 2026-12-07 item 3.1: accented glyphs are the plain letter (folded before tokenising)
+UVR7Ö5	UVR705	yes
+1ŽZ3ČL	1ZZ3CL	yes
+# Item 3.3: a leading I read for the 1 (EAQ718 is also shown at single-capture review)
+IEAQ:718	1EAQ718	yes
+# Item 3.2: the state format fix (fourth column: the detected state). Web review only; the native
+# reader skips these rows. The reading as read stays a shown variant.
+10Y3 HW	1OY3HW	yes	VIC
+S986aDJU	S986DJU	yes	SA
+# Regression: field reads accepted as read stay as read in a Victorian area; custom plates stay letters
+839QI6	839QI6	yes	VIC
+XZP829	XZP829	yes	VIC
+1XR8UF	1XR8UF	yes	VIC
+ZPN069	ZPN069	yes	VIC
+DFA852	DFA852	yes	VIC
+1UA55E	1UA55E	yes	VIC
+DTR012	DTR012	yes	VIC
+FLORZ3	FLORZ3	yes	VIC
+UFH308	UFH308	yes	VIC
+1RZ4JO	1RZ4JO	yes	VIC
+1TK3WY	1TK3WY	yes	VIC
+ALLPACE	ALLPACE	no	VIC

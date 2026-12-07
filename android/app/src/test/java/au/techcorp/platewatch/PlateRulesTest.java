@@ -23,12 +23,25 @@ public class PlateRulesTest {
         for (String line:vectors()) {
             if (line.isBlank() || line.startsWith("#")) continue;
             String[] c = line.split("\t");
+            // A fourth column (a state) is the single-capture state format fix (3.2), web review only.
+            if (c.length>3) continue;
             String canonical = PlateRules.canonical(c[0]);
             assertEquals("canonical "+c[0],c[1],canonical);
             assertEquals("auto-capture "+c[0],"yes".equals(c[2]),PlateRules.autoCapture(canonical));
             checked++;
         }
         assertTrue("vectors read",checked>20);
+    }
+
+    /** Field test 2026-12-07 item 3.1: accents folded before characters are dropped. */
+    @Test public void accentsFolded() {
+        assertEquals("UVR705",PlateRules.canonical("UVR7\u00D65"));
+        assertEquals("1ZZ3CL",PlateRules.canonical("1\u017DZ3\u010CL"));
+        assertEquals("1EAQ718",PlateRules.canonical("\u0130EAQ718"));
+        assertEquals("UVR7O5",PlateRules.plateCharacters("VIC UVR7\u00D65"));
+        assertEquals("1ZZ3CL",PlateRules.plateCharacters("1\u017DZ 3\u010CL"));
+        assertEquals("1IEAQ718",PlateRules.normalise("1\u0130EAQ718"));
+        assertTrue(PlateRules.variant("UVR7\u00D65","UVR705"));
     }
 
     /** Look-alike classes shared with tests/plate.test.ts (tests/fixtures/plate-lookalikes.tsv). */

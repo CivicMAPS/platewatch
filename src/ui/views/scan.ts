@@ -42,7 +42,7 @@ import { feedback, unlockAudio } from '../../lib/feedback';
 import { accuracyTone, formatLatLng, FRESH_MS, geo, type GeoState } from '../../lib/geo';
 import { cropCanvas, mapCoverRect, padRect, reviewRect } from '../../lib/image';
 import { onOcrStatus, recognisePlate, warmUpOcr, type OcrStatus, type PlateOcrResult } from '../../lib/ocr';
-import { comparePlates, isValidPlate, normalisePlate, plateKey, PLATE_STATE_CODES } from '../../lib/plate';
+import { comparePlates, isValidPlate, normalisePlate, plateKey, PLATE_STATE_CODES, reviewReadings } from '../../lib/plate';
 import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
@@ -577,6 +577,12 @@ export function scanView(params: Record<string, string>, app: App): View {
         const make = makeFromText(ocr.rawText, ocr.plate);
         if (make) ocr.make = make;
       }
+      // Field test 2026-12-07 3.2, 3.3: the state format fix becomes primary (the reading as read
+      // stays a variant), and a 7-character reading with a leading edge glyph offers its 6 characters.
+      const st = resolveState(ocr.registrationState ?? '', areaStateOf(captureList ?? list, settings().defaultState)).state;
+      const shown = reviewReadings(ocr.plate, ocr.candidates, st, ocr.rawText);
+      if (shown.plate !== ocr.plate) void logDiag('state_format', { state: st, read: ocr.plate, plate: shown.plate });
+      ocr = { ...ocr, ...shown };
       plateInput = ocr.plate;
     } catch (e) {
       console.error(e);

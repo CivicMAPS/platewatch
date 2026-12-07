@@ -4,6 +4,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.text.Normalizer;
 import java.util.Map;
 import java.util.Set;
 
@@ -43,7 +44,15 @@ final class PlateRules {
     }
 
     static String normalise(String input) {
-        return input==null ? "" : input.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]","");
+        return input==null ? "" : fold(input).toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]","");
+    }
+
+    /**
+     * See foldAccents in src/lib/plate.ts (field test 2026-12-07 item 3.1): İ to I, then NFKD with
+     * the combining marks stripped (UVR7Ö5 -> UVR7O5), before anything else drops characters.
+     */
+    static String fold(String input) {
+        return input==null ? "" : Normalizer.normalize(input.replace("\u0130","I"),Normalizer.Form.NFKD).replaceAll("\\p{M}","");
     }
 
     private static boolean isDigit(char c) { return c>='0' && c<='9'; }
@@ -94,7 +103,9 @@ final class PlateRules {
      * "VIC-1AB2CD" -> "1AB2CD"; "ACT 123" -> "ACT123"; "TAS A12BC" -> "A12BC"; "NEW SOUTH WALES" -> "").
      */
     static String plateCharacters(String line) {
-        if (line==null || hasStateName(line)) return "";
+        if (line==null) return "";
+        line = fold(line);
+        if (hasStateName(line)) return "";
         StringBuilder all = new StringBuilder(), kept = new StringBuilder();
         boolean dropped = false;
         for (String t:line.toUpperCase(Locale.ROOT).split("[\\s\\-\u2013\u2014]+")) {

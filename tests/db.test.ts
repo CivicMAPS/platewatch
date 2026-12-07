@@ -346,11 +346,12 @@ describe('timing location and correction history', () => {
     expect(await getObservations(list.id)).toMatchObject([{ id: original.id, status: 'active' }]);
   });
 
-  it('closes an older timing when the next scan is on another extent of the same road side and area', async () => {
+  it('continues a timing on another part of the same council road segment and side (field test 2026-12-07 1.1)', async () => {
     const { timingLocation, evaluate } = await import('../src/lib/engine');
     const base = timed({ id: 'extent-a', roadSegmentId: '20055', payment: { parkingArea: '645', easyPark: [], payStay: [] } });
     const firstList = { ...base, segment: { ...base.segment, subFrom: 'Bay 58', subTo: 'Bay 70' } };
     const nextList = { ...base, id: 'extent-b', segment: { ...base.segment, subFrom: 'Bay 72', subTo: 'Bay 80' } };
+    const otherSegment = { ...nextList, id: 'segment-b', roadSegmentId: '20056' };
     const start = at(2026, 11, 23, 9);
     const first = scan('extent-first', firstList.id, start, 'extent-timing');
     const legacyLocation = { ...timingLocation(firstList), extentId: undefined };
@@ -360,11 +361,12 @@ describe('timing location and correction history', () => {
     await saveScan(first, observation);
     const decide = async (list: typeof firstList) => evaluate({ at: start + 3 * 3600_000, plate: first.plate, list, observations: await getAllObservations(), hotLists: [], allowLists: [] }).decision;
     expect(await decide(firstList)).toMatchObject({ kind: 'timed_resighting', overstay: true });
-    expect(await decide(nextList)).toMatchObject({ kind: 'timed_new' });
-    const second = scan('extent-second', nextList.id, start + 3 * 3600_000, 'next-timing');
+    expect(await decide(nextList)).toMatchObject({ kind: 'timed_resighting', overstay: true });
+    expect(await decide(otherSegment)).toMatchObject({ kind: 'timed_new' });
+    const second = scan('extent-second', nextList.id, start + 3 * 3600_000, 'extent-timing');
     second.meta.timingLocation = timingLocation(nextList);
-    await saveScan(second, newObservation({ id: 'next-timing', list: nextList, plate: second.plate, scanId: second.id, at: second.createdAt, instance }));
-    expect(await getObservations(firstList.id)).toMatchObject([{ id: observation.id, status: 'reset', closedByScanId: second.id }]);
+    await saveScan(second, { ...observation, lastScanId: second.id, scanCount: 2 });
+    expect(await getObservations(firstList.id)).toMatchObject([{ id: observation.id, status: 'active', scanCount: 2 }]);
     expect(await getScan(first.id)).toBeDefined();
   });
 
@@ -416,7 +418,7 @@ describe('timing location and correction history', () => {
     ]));
   });
 
-  it('keeps every scan, closes the earlier parking area and keeps stable retry identities', async () => {
+  it('keeps every scan, closes the timing on the earlier segment and keeps stable retry identities', async () => {
     const { timingLocation, evaluate } = await import('../src/lib/engine');
     const start = at(2026, 11, 23, 9);
     const a = timed({ id: 'area-a', roadSegmentId: 'synthetic-segment', payment: { parkingArea: 'A', easyPark: [], payStay: [] } });
@@ -430,15 +432,16 @@ describe('timing location and correction history', () => {
     await saveScan(first, oa);
     const check = (list: typeof a) => evaluate({ list, plate: first.plate, at: start + 60_000, observations: [oa], hotLists: [], allowLists: [] }).decision.kind;
     expect(check(same)).toBe('timed_resighting');
-    expect(check(b)).toBe('timed_new');
+    // Field test 2026-12-07 1.1: the same council segment and side, whatever the parking area.
+    expect(check(b)).toBe('timed_resighting');
     expect(check(other)).toBe('timed_new');
-    const second = scan('b1', b.id, start + 60_000, 'timing-b');
-    second.meta.timingLocation = timingLocation(b);
-    const ob = newObservation({ id: 'timing-b', list: b, plate: second.plate, scanId: second.id, at: second.createdAt, instance });
+    const second = scan('b1', other.id, start + 60_000, 'timing-b');
+    second.meta.timingLocation = timingLocation(other);
+    const ob = newObservation({ id: 'timing-b', list: other, plate: second.plate, scanId: second.id, at: second.createdAt, instance });
     await saveScan(second, ob);
     await saveScan(second, ob);
     expect(await getObservations(a.id)).toMatchObject([{ id: 'timing-a', status: 'reset', closedAt: second.createdAt }]);
-    expect(await getObservations(b.id)).toMatchObject([{ id: 'timing-b', status: 'active', scanCount: 1 }]);
+    expect(await getObservations(other.id)).toMatchObject([{ id: 'timing-b', status: 'active', scanCount: 1 }]);
     expect(await getScan('a1')).toMatchObject({ plate: first.plate, observationId: 'timing-a' });
     expect((await getOutbox()).map(({ key }) => key).sort()).toEqual(['observation:timing-a', 'observation:timing-b', 'scan:a1', 'scan:b1']);
   });

@@ -232,6 +232,6 @@ describe('WF-S27 27h: plate seen in another location', () => {
 
   it('closes the running timings of the plate on other lists only, started before this scan', () => {
     const all = [o('a', 'little-bourke', at - 900_000), o('b', 'cardigan', at - 600_000), o('c', 'other', at + 60_000), o('d', 'other', at - 60_000, { status: 'expired' }), o('e', 'other', at - 60_000, { key: 'DTS512', plate: 'DTS512' })];
-    expect(seenElsewhere(all, '1UR6YF', 'cardigan', at).map((x) => x.id)).toEqual(['a']);
+    expect(seenElsewhere(all, '1UR6YF', { listId: 'cardigan' }, at).map((x) => x.id)).toEqual(['a']);
   });
 });

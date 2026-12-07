@@ -572,6 +572,9 @@ async function main() {
   await page.waitForSelector('[data-testid=comparison]', { timeout: 20000 });
   const over = await page.$eval('[data-testid=comparison]', (el) => el.innerText);
   if (!/overstay/i.test(over)) throw new Error('expected overstay');
+  // Field test 2026-12-07 1.1: a rescan on the same segment says "Seen here", never "Seen elsewhere".
+  if (!/Seen here \d/.test(over)) throw new Error('expected "Seen here <time>" on the re-sighting');
+  if (await page.$('[data-testid=closed-elsewhere]')) throw new Error('same-segment rescan shown as seen elsewhere');
   const elapsed = await page.$eval('[data-testid=elapsed]', (el) => el.textContent);
   // Paid to 23:59 still valid, allowance exceeded → 701 (WF-S30 30d).
   await page.waitForSelector('[data-testid=offence-offer][data-code="701"]', { visible: true });

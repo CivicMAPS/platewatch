@@ -351,6 +351,11 @@ export interface TimingLocation {
   parkingAreaId: string | null;
   /** Distinguishes parts of the same road side. Null means the whole side. */
   extentId?: string | null;
+  /**
+   * The described segment (street and cross streets, see describedSegmentKey): the segment's
+   * identity on lists without a council road segment ID. Absent on timings saved before 1.2.0.
+   */
+  segmentKey?: string;
 }
 
 export interface CaptureMeta {

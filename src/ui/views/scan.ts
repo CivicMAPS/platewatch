@@ -1,5 +1,6 @@
 import { patrol, hasPatrol, frameUrlFor, variantCheck, type PlateVariant, type Sighting } from '../../lib/patrol';
 import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
+import { defaultListName } from '../../lib/importer';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { isPaidBy, paymentFor, paymentLines, topUpPaidTo } from '../../lib/payment';
 import { isPlaceholderList } from '../../lib/restrictionReport';
@@ -33,7 +34,7 @@ import {
   saveScan,
   uid,
 } from '../../lib/db';
-import { disabilityDoubles, evaluate, isDisabilityOnlyRestriction, isStatutoryRestriction, kerbPermitZone, newObservation, resighting, seenElsewhere, timingLocation, timingMatches, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
+import { disabilityDoubles, evaluate, isDisabilityOnlyRestriction, isStatutoryRestriction, kerbPermitZone, newObservation, resighting, seenElsewhere, timingLocation, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
 import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, dismissReasonsFor, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT } from '../../lib/dismissal';
 import { areaId, graceEnd, parseArea, PERMIT_TYPE_LABEL } from '../../lib/permit';
 import { feedback, unlockAudio } from '../../lib/feedback';
@@ -114,7 +115,8 @@ interface ResultState {
   /** The timing after a first-scan payment check (WF-S30), for the 702 offer. */
   observation?: Observation;
   /** Running timings of this plate on other lists, closed by this scan (WF-S27 27h). */
-  closedElsewhere?: { listName: string; startedAt: number }[];
+  /** Timings on another segment shown as "Seen elsewhere" (field test 2026-12-07 1.1). */
+  closedElsewhere?: { listName: string; segment: string; startedAt: number }[];
 }
 
 
@@ -1010,14 +1012,19 @@ export function scanView(params: Record<string, string>, app: App): View {
     const s = r.saved;
     if (!s || !list || s.listId !== list.id || (list.type !== 'timed' && list.type !== 'permit_zone') || r.closedElsewhere) return r;
     const at = s.meta.capturedAt;
-    const open = seenElsewhere(await getAllActiveObservations(), s.key, list.id, at)
-      .filter((o) => o.id !== s.observationId && (list?.type !== 'timed' || !timingMatches(o, list, s.meta.timingLocation)));
+    const open = seenElsewhere(await getAllActiveObservations(), s.key, { listId: list.id, location: s.meta.timingLocation }, at)
+      .filter((o) => o.id !== s.observationId);
     const atomicallyClosed = (await getAllObservations()).filter((o) => o.closedByScanId === s.id);
     if (!open.length && !atomicallyClosed.length) return r;
-    const closed = await Promise.all(atomicallyClosed.map(async (o) => ({ listName: (await getList(o.listId))?.name ?? 'another list', startedAt: o.startedAt })));
+    const where = async (o: Observation) => {
+      const l = await getList(o.listId);
+      const segment = (await getScan(o.firstScanId))?.meta.segment ?? (l?.type === 'timed' ? l.segment : undefined);
+      return { listName: l?.name ?? 'another list', segment: segment ? defaultListName(segment) : l?.name ?? 'another segment', startedAt: o.startedAt };
+    };
+    const closed = await Promise.all(atomicallyClosed.map(where));
     for (const o of open) {
       await putObservation({ ...o, status: 'reset', closedAt: at, closedReason: 'seen_elsewhere', closedByScanId: s.id });
-      closed.push({ listName: (await getList(o.listId))?.name ?? 'another list', startedAt: o.startedAt });
+      closed.push(await where(o));
     }
     void logDiag('seen_elsewhere', { plate: s.plate, closed: open.length });
     return { ...r, closedElsewhere: closed };
@@ -1028,7 +1035,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (!r.closedElsewhere?.length) return nothing;
     return html`<section class="rounded-md border border-neutral-300 bg-surface p-4 shadow-sm" data-testid="closed-elsewhere">
       ${statusPill('not_in_force', 'Earlier timing closed')}
-      <p class="mt-2 text-sm text-neutral-800">Seen elsewhere: ${r.closedElsewhere.map((c, i) => html`${i ? '; ' : ''}<span class="font-semibold">${c.listName}</span> <span class="font-plate">${formatClock(c.startedAt)}</span>`)}</p>
+      <p class="mt-2 text-sm text-neutral-800 wrap-anywhere">Seen elsewhere: ${r.closedElsewhere.map((c, i) => html`${i ? '; ' : ''}<span class="font-semibold">${c.segment}</span> <span class="font-plate">${formatClock(c.startedAt)}</span>`)}</p>
       <a class="link mt-1 inline-block text-sm" href="#/plate/${encodeURIComponent(r.plate)}" data-testid="plate-history-link">Plate history</a>
     </section>`;
   };
@@ -1704,6 +1711,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         <span class="font-plate">${o.restrictionCode}</span> allowance ${formatMinutes(o.limitMinutes)}${o.concession ? html` <span data-testid="disability-doubled">(2 × ${formatMinutes(o.concession.baseLimitMinutes)}, disability permit)</span>` : nothing}${o.graceMinutes ? ` + ${formatMinutes(o.graceMinutes)} grace` : ''} ·
         ${c.remainingMs > 0 ? html`<strong>${formatDuration(c.remainingMs)} remaining</strong>` : html`<strong class="text-alert-strong">exceeded by ${formatDuration(-c.remainingMs)}</strong>`}
       </p>
+      <p class="mt-1 text-sm text-neutral-800" data-testid="seen-here">Seen here <span class="font-plate">${formatClock(o.startedAt)}</span></p>
       <div class="mt-4 grid grid-cols-2 gap-3">${evidenceTile('Scan 1', c.first)}${evidenceTile(`Scan ${o.scanCount}`, c.current)}</div>
       ${c.overstay && !result?.dismissedReason
         ? html`<button type="button" class="btn-secondary mt-4 w-full" data-testid="dismiss-alert" @click=${() => { dismissOpen = true; app.update(); }}>${icon('x')} Dismiss offence alert</button>`

@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { capturedTimingLocation, timingLocationsMatch } from './engine';
+import { capturedTimingLocation, sameSegment } from './engine';
 import { registrationTypeCode, vehicleTypeCode } from './vehicle';
 import type { RestrictionReport } from './restrictionReport';
 import {
@@ -288,9 +288,9 @@ export async function saveScan(scan: ScanRecord, observation?: Observation, also
   if (location && scan.outcome !== 'hot_sighting' && !await scans.getKey(scan.id)) {
     for (const open of await timings.getAll()) {
       if (open.key !== scan.key || open.status !== 'active' || open.startedAt > scan.meta.capturedAt || open.id === observation?.id) continue;
-      const previous = open.timingLocation?.extentId !== undefined ? open.timingLocation
+      const previous = open.timingLocation?.extentId !== undefined && open.timingLocation.segmentKey !== undefined ? open.timingLocation
         : capturedTimingLocation(await scans.get(open.firstScanId), open.timingLocation);
-      if (!timingLocationsMatch(previous, location, open.listId === scan.listId)) {
+      if (!sameSegment({ listId: open.listId, location: previous }, { listId: scan.listId, location })) {
         await timings.put({ ...open, status: 'reset', closedAt: scan.meta.capturedAt, closedReason: 'seen_elsewhere', closedByScanId: scan.id });
         await queue(outbox, 'observation', open.id);
       }
@@ -335,7 +335,7 @@ export async function getAllObservations(): Promise<Observation[]> {
   const observations = await tx.objectStore('observations').getAll();
   const scans = tx.objectStore('scans');
   return Promise.all(observations.map(async (o) => {
-    if (o.status !== 'active' || o.timingLocation?.extentId !== undefined) return o;
+    if (o.status !== 'active' || (o.timingLocation?.extentId !== undefined && o.timingLocation.segmentKey !== undefined)) return o;
     const location = capturedTimingLocation(await scans.get(o.firstScanId), o.timingLocation);
     return location ? { ...o, timingLocation: location } : o;
   }));

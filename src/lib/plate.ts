@@ -241,6 +241,40 @@ export function isPlateVariant(a: string, b: string): boolean {
   return false;
 }
 
+/**
+ * Field test 2026-12-07 item 2.1(b) (owner): two readings of one car within the patrol dedup window
+ * can be up to 2 edits apart, and the fixes compose: a leading-glyph fix plus one substitution
+ * (YWD000 / 1YND000, read as LYND-000). Each reading is compared as read and cleaned up; the
+ * shorter must have at least 5 characters. Used to link patrol sightings only (window + radius).
+ */
+export function isSameCarPlate(a: string, b: string): boolean {
+  if (isPlateVariant(a, b)) return true;
+  const xs = new Set([normalisePlate(a), canonicalPlate(a)]);
+  const ys = new Set([normalisePlate(b), canonicalPlate(b)]);
+  for (const x of xs) for (const y of ys) {
+    if (Math.min(x.length, y.length) < 5) continue;
+    if (editDistance(x, y, 2) <= 2) return true;
+  }
+  return false;
+}
+
+/** Levenshtein distance, stopping early once it exceeds `max` (returns max + 1 then). */
+export function editDistance(x: string, y: string, max = Infinity): number {
+  if (Math.abs(x.length - y.length) > max) return max + 1;
+  let prev = Array.from({ length: y.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= x.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= y.length; j++) {
+      cur[j] = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + (x[i - 1] === y[j - 1] ? 0 : 1));
+      best = Math.min(best, cur[j]!);
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[y.length]!;
+}
+
 function closeReadings(x: string, y: string): boolean {
   if (x === y || looseKey(x) === looseKey(y)) return true;
   if (Math.min(x.length, y.length) < 5) return false;

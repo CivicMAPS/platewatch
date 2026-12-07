@@ -10,8 +10,15 @@
  *  - the window rolls: each merged repeat restarts it (`lastAt`, `lastLocation` on the queued entry);
  *  - linked variants (isPlateVariant: 8OL1EO / 8AL1EO) count as the same plate;
  *  - a plate dismissed at review is suppressed within the radius for the rest of the app session.
+ *
+ * Owner decisions, field test 2026-12-07 item 2 (patrol at 11:29: 2 cars, 3 records):
+ *  - 2.1 two sightings within the window and radius are the same car when (a) they carry the same
+ *    badge text, or (b) their plates are within 2 edits, the fixes composing (isSameCarPlate);
+ *  - 2.2 a plate typed at review that matches another queued sighting merges it into the one
+ *    record (`typedMerge`), and a record is never within_allowance against one from the same merge.
+ * The suppression of dismissed plates keeps the earlier rule (samePlate), unchanged.
  */
-import { isPlateVariant, plateKey } from './plate';
+import { isPlateVariant, isSameCarPlate, plateKey } from './plate';
 import type { GeoFix } from './types';
 
 export interface DedupConfig {
@@ -32,6 +39,38 @@ export interface DedupCandidate {
   /** Queued entries: time and fix of the latest repeat merged into it (rolling window). */
   lastAt?: number;
   lastLocation?: GeoFix | null;
+  /** Badge text read with the plate (CHADSTONE FORD), if any. */
+  badge?: string;
+}
+
+/** Badge text as compared: letters and digits, single spaces. */
+export function badgeKey(badge: string | undefined): string {
+  return (badge ?? '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+}
+
+/** 2.1(a): the same badge text on both sightings. */
+export function sameBadge(a: string | undefined, b: string | undefined): boolean {
+  const x = badgeKey(a);
+  return !!x && x === badgeKey(b);
+}
+
+/** How two sightings are linked as one car, if they are: by plate (earlier rule), by plate within 2 edits, or by badge. */
+export type CarLink = 'plate' | 'plate2' | 'badge';
+
+export function carLink(a: Pick<DedupCandidate, 'plate' | 'badge'>, b: Pick<DedupCandidate, 'plate' | 'badge'>): CarLink | null {
+  if (samePlate(a.plate, b.plate)) return 'plate';
+  const x = plateKey(a.plate), y = plateKey(b.plate);
+  if (x && y && isSameCarPlate(x, y)) return 'plate2';
+  return sameBadge(a.badge, b.badge) ? 'badge' : null;
+}
+
+/** Within the window (from either's latest repeat) and the radius. Without both GPS fixes, never. */
+export function nearInTimeAndPlace(a: DedupCandidate, b: DedupCandidate, config: DedupConfig = DEFAULT_DEDUP): boolean {
+  const dt = Math.min(Math.abs((a.lastAt ?? a.at) - b.at), Math.abs((b.lastAt ?? b.at) - a.at));
+  if (dt > config.windowMs) return false;
+  const p = a.lastLocation ?? a.location, q = b.lastLocation ?? b.location;
+  if (!p || !q) return false;
+  return distanceM(p, q) <= config.radiusM;
 }
 
 /** Same plate, or a linked variant of it (one-character misread, look-alike glyphs). */
@@ -50,9 +89,17 @@ export function distanceM(a: Pick<GeoFix, 'latitude' | 'longitude'>, b: Pick<Geo
   return 2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+/**
+ * Plates that are never merged into another car by the 2.1 links (badge, 2 edits): hot-list plates
+ * (officer safety, PR #19 review). The earlier same-plate rule is unchanged.
+ */
+export type Protected = (plate: string) => boolean;
+
 /** `a` is the queued entry (its latest repeat counts), `b` the incoming sighting. */
-export function isDuplicate(a: DedupCandidate, b: DedupCandidate, config: DedupConfig = DEFAULT_DEDUP): boolean {
-  if (!samePlate(a.plate, b.plate)) return false;
+export function isDuplicate(a: DedupCandidate, b: DedupCandidate, config: DedupConfig = DEFAULT_DEDUP, isProtected?: Protected): boolean {
+  const link = carLink(a, b);
+  if (!link) return false;
+  if (link !== 'plate' && isProtected && (isProtected(a.plate) || isProtected(b.plate))) return false;
   if (Math.abs((a.lastAt ?? a.at) - b.at) > config.windowMs) return false;
   const near = a.lastLocation ?? a.location;
   if (!near || !b.location) return false;
@@ -87,10 +134,44 @@ export type DedupResult =
   | { action: 'replace'; index: number };
 
 /** What to do with `incoming` given the sightings already queued. */
-export function dedupSighting(queued: readonly DedupCandidate[], incoming: DedupCandidate, config: DedupConfig = DEFAULT_DEDUP): DedupResult {
-  const index = queued.findIndex((q) => isDuplicate(q, incoming, config));
+export function dedupSighting(queued: readonly DedupCandidate[], incoming: DedupCandidate, config: DedupConfig = DEFAULT_DEDUP, isProtected?: Protected): DedupResult {
+  const index = queued.findIndex((q) => isDuplicate(q, incoming, config, isProtected));
   if (index < 0) return { action: 'add' };
   return incoming.manual && !queued[index]!.manual ? { action: 'replace', index } : { action: 'drop', index };
+}
+
+/**
+ * 2.2: the officer typed `typed` for the sighting under review (`reviewed`). Queued sightings of that
+ * plate (or within 2 edits of it) within the window and radius of the reviewed one are the same car:
+ * their indexes, to merge into the one record and drop from the queue. Hot-list plates other than
+ * the typed one are never merged away.
+ */
+export function typedMerge(queued: readonly DedupCandidate[], reviewed: DedupCandidate, typed: string, config: DedupConfig = DEFAULT_DEDUP, isProtected?: Protected): number[] {
+  const key = plateKey(typed);
+  if (!key) return [];
+  const out: number[] = [];
+  queued.forEach((q, i) => {
+    const k = plateKey(q.plate);
+    if (!k || !(k === key || isSameCarPlate(k, key))) return;
+    if (k !== key && isProtected?.(q.plate)) return;
+    if (nearInTimeAndPlace(reviewed, q, config)) out.push(i);
+  });
+  return out;
+}
+
+/** A record made from a patrol capture, and that capture (with the plate recorded). */
+export interface PatrolRecord {
+  scanId: string;
+  candidate: DedupCandidate;
+}
+
+/**
+ * 2.2 backstop: the record among `records` that is one of `scanIds` (the timing a re-sighting matched)
+ * and was made from a capture of the same car as `here` (window and radius). A re-sighting against
+ * it is the same car, never within_allowance.
+ */
+export function sameCarRecord(records: readonly PatrolRecord[], here: DedupCandidate, scanIds: readonly string[], config: DedupConfig = DEFAULT_DEDUP): PatrolRecord | undefined {
+  return records.find((r) => scanIds.includes(r.scanId) && nearInTimeAndPlace(r.candidate, here, config));
 }
 
 interface StateFields {

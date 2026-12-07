@@ -48,7 +48,7 @@ import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinut
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { hasNativeOcr, readMakeNative, recognisePlateNative } from '../../lib/nativeOcr';
 import { diagnosticsEnabled, heartbeat, logDiag } from '../../lib/diagnostics';
-import { dedupSighting, mergeReadState, distanceM, sessionDismissed } from '../../lib/sightingDedup';
+import { carLink, dedupSighting, mergeReadState, distanceM, nearInTimeAndPlace, sameCarRecord, sessionDismissed, typedMerge, type DedupCandidate, type PatrolRecord } from '../../lib/sightingDedup';
 import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, PlateFlag, VehicleDetails } from '../../lib/types';
 import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer, allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
 import { SAFE_CLEAR_LABEL } from '../../lib/hotlist';
@@ -313,7 +313,33 @@ export function scanView(params: Record<string, string>, app: App): View {
   let confirmError: { title: string; body?: string; field?: 'plate' } | null = null;
   const listeners: PluginListenerHandle[] = [];
   /** Patrol captures awaiting review; `variants` are other readings of the same plate seen after it. */
-  const queue: {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; variantFrames:Required<PlateVariant>[]; badge?:string; lastAt?:number; lastLocation?:GeoFix|null}[] = [];
+  type Queued = {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; variantFrames:Required<PlateVariant>[]; badge?:string; lastAt?:number; lastLocation?:GeoFix|null};
+  const queue: Queued[] = [];
+  const asCandidate = (q: Queued): DedupCandidate => ({plate:q.s.plate, at:q.s.at, manual:!!q.s.manual, location:q.meta.location ?? null, lastAt:q.lastAt, lastLocation:q.lastLocation, ...(q.badge ? {badge:q.badge} : {})});
+  /** Hot-list plates while patrolling: never merged into another car by the 2.1 links (badge, 2 edits). */
+  let patrolHot = new Set<string>();
+  const isHot = (plate: string) => patrolHot.has(plateKey(plate));
+  /** The patrol capture under review (2.2), and the records made from this patrol's captures. */
+  let reviewing: Queued | null = null;
+  const patrolRecords: PatrolRecord[] = [];
+  /**
+   * One car, one queue entry: fold `dropped` into `kept` (its readings become variants, its badge and
+   * state fill gaps) and release its frame. The window rolls from the latest repeat.
+   */
+  const mergeQueued = (kept: Queued, dropped: Queued, how: Record<string, unknown>) => {
+    for (const v of dropped.variants) if (!kept.variants.includes(v)) kept.variants.push(v);
+    kept.variantFrames.push(...dropped.variantFrames.filter(f => !kept.variantFrames.some(k => k.variant === f.variant)));
+    if (!kept.badge && dropped.badge) kept.badge = dropped.badge;
+    mergeReadState(kept.s, dropped.s);
+    const latest = (dropped.lastAt ?? dropped.s.at) >= (kept.lastAt ?? kept.s.at);
+    kept.lastAt = Math.max(kept.lastAt ?? kept.s.at, dropped.lastAt ?? dropped.s.at);
+    if (latest) kept.lastLocation = dropped.lastLocation ?? dropped.meta.location ?? null;
+    if (!kept.variants.includes(dropped.s.plate) && dropped.s.plate !== kept.s.plate) kept.variants.push(dropped.s.plate);
+    void patrol.release({path:dropped.s.path});
+    void logDiag('dedup', { ...how, plate: plateKey(kept.s.plate), droppedPlate: plateKey(dropped.s.plate), link: carLink(asCandidate(kept), asCandidate(dropped)),
+      keptAt: kept.s.at, keptManual: !!kept.s.manual, droppedAt: dropped.s.at, droppedManual: !!dropped.s.manual, dtMs: Math.abs(kept.s.at - dropped.s.at),
+      distanceM: kept.meta.location && dropped.meta.location ? Math.round(distanceM(kept.meta.location, dropped.meta.location) * 10) / 10 : null });
+  };
   /** State the officer set at review (interstate vehicles); null = as read or inferred. */
   let stateChoice: string | null = null;
   /** The state this capture will be recorded with, and where it came from. */
@@ -372,6 +398,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       }
       ocr = {plate:plateInput,candidates,confidence:0,rawText:item.s.raw || plateInput,durationMs:0,engine:'patrol',...(make ? {make} : {}),...(item.s.state && item.s.stateSource !== 'inferred' ? {registrationState:item.s.state} : {})};
       fromPatrol = true;
+      reviewing = item;
       autoTiming = item.s.captureMode === 'multi';
       phase = 'confirm';
       queue.shift();
@@ -389,6 +416,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       const [hot,allow,observed] = await Promise.all([getHotLists(),getAllowLists(),getActiveObservations(list.id)]);
       const selected = structuredClone(list);
       const hotKeys = new Set(hot.flatMap(l => l.entries).map(e => plateKey(e.plate)));
+      patrolHot = hotKeys;
       const keys = new Set([...hot.flatMap(l => l.entries),...allow.filter(l => selected.type === 'allow' ? l.id === selected.id : selected.type === 'permit_zone' || selected.type === 'timed' && selected.allowListIds.includes(l.id)).flatMap(l => l.entries),...observed].map(e => plateKey(e.plate)));
       listeners.push(await patrol.addListener('sighting', s => {
         // Best fix produced at or before the frame; a later fix must not displace older valid ones.
@@ -409,26 +437,18 @@ export function scanView(params: Record<string, string>, app: App): View {
           return;
         }
         // One vehicle, one queue entry (field test item 1): same plate or linked variant, rolling time
-        // window and GPS radius (owner decision 2026-12-06); manual wins.
-        const asCandidate = (q:typeof item) => ({plate:q.s.plate, at:q.s.at, manual:!!q.s.manual, location:q.meta.location ?? null, lastAt:q.lastAt, lastLocation:q.lastLocation});
-        const dedup = dedupSighting(queue.map(asCandidate), asCandidate(item));
+        // window and GPS radius (owner decision 2026-12-06); manual wins. Field test 2026-12-07 2.1:
+        // also the same badge text, or plates within 2 edits.
+        const dedup = dedupSighting(queue.map(asCandidate), asCandidate(item), undefined, isHot);
         if (dedup.action === 'add') queue.push(item);
         else {
           const kept = dedup.action === 'replace' ? item : queue[dedup.index]!;
           const dropped = dedup.action === 'replace' ? queue[dedup.index]! : item;
-          for (const v of dropped.variants) if (!kept.variants.includes(v)) kept.variants.push(v);
-          kept.variantFrames.push(...dropped.variantFrames.filter(f => !kept.variantFrames.some(k => k.variant === f.variant)));
-          if (!kept.badge && dropped.badge) kept.badge = dropped.badge;
-          mergeReadState(kept.s, dropped.s);
+          mergeQueued(kept, dropped, { mode, action: dedup.action });
           // The window rolls: this repeat restarts it, from where it was seen.
-          kept.lastAt = Math.max(kept.lastAt ?? kept.s.at, dropped.lastAt ?? dropped.s.at, item.s.at);
+          kept.lastAt = Math.max(kept.lastAt ?? kept.s.at, item.s.at);
           kept.lastLocation = location;
-          if (!kept.variants.includes(dropped.s.plate) && dropped.s.plate !== kept.s.plate) kept.variants.push(dropped.s.plate);
           if (dedup.action === 'replace') queue[dedup.index] = item;
-          void patrol.release({path:dropped.s.path});
-          void logDiag('dedup', { mode, plate: plateKey(item.s.plate), action: dedup.action, keptAt: kept.s.at, keptManual: !!kept.s.manual,
-            droppedAt: dropped.s.at, droppedManual: !!dropped.s.manual, dtMs: Math.abs(kept.s.at - dropped.s.at),
-            distanceM: kept.meta.location && dropped.meta.location ? Math.round(distanceM(kept.meta.location, dropped.meta.location) * 10) / 10 : null });
         }
         if (keys.has(s.plate) && settings().sound) void patrol.alert();
       }));
@@ -447,7 +467,21 @@ export function scanView(params: Record<string, string>, app: App): View {
         void logDiag('badge', { mode, plate: b.plate, badge: b.badge });
         // Badge read just after the capture: the make of the latest capture of that plate.
         const item = [...queue].reverse().find(q => q.s.plate === b.plate);
-        if (item && !item.badge) item.badge = b.badge;
+        if (item && !item.badge) {
+          item.badge = b.badge;
+          // 2.1(a): a late badge can link this capture to another queued capture of the same car.
+          const i = queue.indexOf(item);
+          const j = queue.findIndex((q, k) => k !== i && carLink(asCandidate(q), asCandidate(item)) === 'badge'
+            && !isHot(q.s.plate) && !isHot(item.s.plate) && nearInTimeAndPlace(asCandidate(q), asCandidate(item)));
+          if (j >= 0) {
+            // The earlier capture is kept, unless only the later one was taken with the shutter.
+            let [keep, drop] = j < i ? [j, i] : [i, j];
+            if (queue[drop]!.s.manual && !queue[keep]!.s.manual) [keep, drop] = [drop, keep];
+            const kept = queue[keep]!, dropped = queue[drop]!;
+            mergeQueued(kept, dropped, { mode, action: 'badge' });
+            queue.splice(drop, 1);
+          }
+        }
       }));
       listeners.push(await patrol.addListener('zoom', ({ratio}) => void app.updateSettings({cameraZoom: ratio})));
       listeners.push(await patrol.addListener('stats', stats => {
@@ -479,6 +513,7 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   const resetToLive = () => {
     fromPatrol = false;
+    reviewing = null;
     suggestions = [];
     dismissed = '';
     lookalikes = [];
@@ -823,6 +858,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     try {
       const l = captureList ?? list;
       logPlateCorrection(plate);
+      mergeTyped(plate);
       list = l;
       const [hotLists, allowLists, observations, flags] = await Promise.all([
         getHotLists(),
@@ -906,6 +942,14 @@ export function scanView(params: Record<string, string>, app: App): View {
 
       await lookElsewhere(l, plate, at);
       const d = holdElsewhere(holdFirst(res.decision));
+      // 2.2: never within_allowance against a record made from a capture of this same car.
+      const sameCar = recordOfSameCar(d);
+      if (sameCar) {
+        void logDiag('dedup', { action: 'typed_merge', plate: plateKey(plate), keptScanId: sameCar.scanId, droppedAt: at, link: 'typed' });
+        app.toast(`Same car as the ${plate} just recorded: merged into that record.`, 'info');
+        resetToLive();
+        return;
+      }
       // A timed kerb that is a permit zone at this time ("PZ at all other times") is checked like a
       // permit zone: no timer.
       if (l.type === 'timed' && d.kind !== 'zone_permits' && d.kind !== 'permit_unconfirmed') {
@@ -920,6 +964,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         await saveScan(saved);
       }
       dismissOpen = false;
+      if (fromPatrol && reviewing && saved) patrolRecords.push({ scanId: saved.id, candidate: { ...asCandidate(reviewing), plate } });
 
       const observation = saved?.observationId && d.kind === 'timed_new' ? await getObservation(saved.observationId) : undefined;
       result = await elsewhereOf({ plate, observation, decision: d, hotHits: res.hotHits, comparison, saved, possibleFirsts, hotScanIds });
@@ -949,6 +994,31 @@ export function scanView(params: Record<string, string>, app: App): View {
     app.update();
     window.scrollTo(0, 0);
   };
+
+  /**
+   * Field test 2026-12-07 item 2.2 (owner): a plate typed for a patrol capture that matches another
+   * queued capture of the same car (window and radius) merges that capture into this one record and
+   * drops it from the queue.
+   */
+  const mergeTyped = (plate: string) => {
+    const item = reviewing;
+    if (!fromPatrol || !item || plateKey(plate) === plateKey(item.s.plate)) return;
+    const hits = typedMerge(queue.map(asCandidate), asCandidate(item), plate, undefined, isHot);
+    for (const i of [...hits].reverse()) {
+      const dropped = queue.splice(i, 1)[0]!;
+      for (const v of dropped.variantFrames) void patrol.release({path:v.path});
+      mergeQueued(item, { ...dropped, variantFrames: [] }, { action: 'typed_merge', typed: plateKey(plate) });
+    }
+  };
+
+  /**
+   * 2.2 backstop: the typed plate's car was already recorded from another capture of this patrol
+   * (reviewed first): a re-sighting within the allowance against that record is the same car.
+   */
+  const recordOfSameCar = (d: Decision) =>
+    fromPatrol && reviewing && d.kind === 'timed_resighting' && !d.overstay
+      ? sameCarRecord(patrolRecords, asCandidate(reviewing), [d.observation.firstScanId, d.observation.lastScanId])
+      : undefined;
 
   /**
    * Record a timed-list decision. Pop-up decisions (permit held, known vehicle) record nothing

@@ -48,6 +48,7 @@ import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinut
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { hasNativeOcr, readMakeNative, recognisePlateNative } from '../../lib/nativeOcr';
 import { diagnosticsEnabled, heartbeat, logDiag, statsProblems } from '../../lib/diagnostics';
+import { timingsAtShutter } from '../../lib/timingLife';
 import { carLink, dedupSighting, mergeReadState, distanceM, nearInTimeAndPlace, sameCarRecord, sessionDismissed, typedMerge, type DedupCandidate, type PatrolRecord } from '../../lib/sightingDedup';
 import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, PlateFlag, VehicleDetails } from '../../lib/types';
 import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer, allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
@@ -750,6 +751,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     };
   };
 
+  /** Timings found at the shutter time that the sweep has closed since (see timingsAtShutter). */
+  let closedSinceShutter = new Map<string, Pick<Observation, 'status' | 'closedAt'>>();
+
   const recordResighting = async (
     plate: string,
     d: Extract<Decision, { kind: 'timed_resighting' }>,
@@ -759,6 +763,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     const saved = await makeRecord(plate, list!.id, d.overstay ? 'overstay' : 'within_allowance', obs.id, extra);
     const updated: Observation = {
       ...obs,
+      // A timing closed after the shutter stays closed: the re-sighting is added to it.
+      ...(closedSinceShutter.get(obs.id) ?? {}),
       ...(lookalikes.some((link) => link.source === 'timed' && link.choice === 'same' && link.candidateId === obs.id) ? { linkedScanIds: [...(obs.linkedScanIds ?? []).filter((id) => id !== saved.id), saved.id] } : {}),
       lastScanId: saved.id,
       scanCount: obs.scanCount + (obs.lastScanId === saved.id ? 0 : 1),
@@ -873,15 +879,18 @@ export function scanView(params: Record<string, string>, app: App): View {
       logPlateCorrection(plate);
       mergeTyped(plate);
       list = l;
-      const [hotLists, allowLists, observations, flags] = await Promise.all([
-        getHotLists(),
-        getAllowLists(),
-        // Running timings, and dismissed ones (an alert dismissed earlier this period exempts).
-        l.type === 'timed' ? getAllObservations().then((os) => os.filter((o) => o.status === 'active' || o.status === 'dismissed')) : Promise.resolve([] as Observation[]),
-        l.type === 'timed' ? getFlags() : Promise.resolve([]),
-      ]);
       // Evaluate against the shutter time, not the moment the officer pressed "Check".
       const at = pending.meta.capturedAt;
+      const [hotLists, allowLists, shutter, flags] = await Promise.all([
+        getHotLists(),
+        getAllowLists(),
+        // Running timings, dismissed ones (an alert dismissed earlier this period exempts), and
+        // timings the sweep closed after the shutter (still running when this was captured).
+        l.type === 'timed' ? getAllObservations().then((os) => timingsAtShutter(os, at)) : Promise.resolve({ observations: [] as Observation[], stored: new Map() }),
+        l.type === 'timed' ? getFlags() : Promise.resolve([]),
+      ]);
+      const observations = shutter.observations;
+      closedSinceShutter = shutter.stored;
       const res = evaluate({ at, plate, list: l, hotLists, allowLists, observations, flags });
       // WS3 4.1: an expired permit shown here makes this scan an alert (Alerts / history).
       seenExpiredPermit = expiredPermitOf(res.decision);

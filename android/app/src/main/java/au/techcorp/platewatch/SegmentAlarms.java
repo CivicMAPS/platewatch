@@ -97,7 +97,9 @@ final class SegmentAlarms {
             if (x==null) continue;
             long expiresAt = x.optLong("expiresAt");
             if (expiresAt<=now) { missed(c,id); continue; }
-            if (!x.optBoolean("ringing")) set(c,ACTION_FIRE,id,Math.max(now+1000,x.optLong("at")));
+            // A ringing alarm's stored `at` is its next repeat (fire()), so it keeps repeating too.
+            long ring = AlarmQueue.restoredRing(x.optLong("at"),expiresAt,now);
+            if (ring>0) set(c,ACTION_FIRE,id,ring);
             set(c,ACTION_MISSED,id,expiresAt);
         }
         showHead(c,false);

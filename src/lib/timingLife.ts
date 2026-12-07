@@ -52,6 +52,26 @@ export async function sweepTimings(now = Date.now()): Promise<Observation[]> {
   return ended;
 }
 
+/**
+ * The timings to judge a capture against, as they stood at its shutter time (PR #21 review): a
+ * patrol capture reviewed after the sweep closed a timing at `windowEndsAt` was still taken while
+ * it ran, so it must still find it (an overstay, not a new first sighting). Such a timing is given
+ * back as running for the decision only; `stored` holds its closed state, to keep when it is saved.
+ * Dismissed timings are included as before (a dismissed alert exempts for the rest of its period).
+ */
+export function timingsAtShutter(all: readonly Observation[], at: number): { observations: Observation[]; stored: Map<string, Pick<Observation, 'status' | 'closedAt'>> } {
+  const stored = new Map<string, Pick<Observation, 'status' | 'closedAt'>>();
+  const observations: Observation[] = [];
+  for (const o of all) {
+    if (o.status === 'active' || o.status === 'dismissed') observations.push(o);
+    else if (o.status === 'expired' && o.closedAt !== null && o.closedAt > at && o.startedAt <= at) {
+      stored.set(o.id, { status: o.status, closedAt: o.closedAt });
+      observations.push({ ...o, status: 'active', closedAt: null });
+    }
+  }
+  return { observations, stored };
+}
+
 let installed = false;
 
 /** Sweep now, when the app comes back to the foreground, and every minute. */

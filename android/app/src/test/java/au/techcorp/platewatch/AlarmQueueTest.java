@@ -36,4 +36,16 @@ public class AlarmQueueTest {
         ringing.put("albert",70*MIN);
         assertEquals("albert",AlarmQueue.head(ringing));
     }
+
+    @Test public void aRebootSetsTheNextRingAgainEvenWhileRinging() {
+        long fired = 1_000_000, expires = fired+12*60_000;
+        // fire() stored the 5-minute repeat as the next ring.
+        long next = AlarmQueue.nextRing(fired,expires);
+        assertEquals(next,AlarmQueue.restoredRing(next,expires,fired+2*60_000));
+        // Rebooted after the repeat was due: it rings a second after the restore.
+        assertEquals(fired+6*60_000+1000,AlarmQueue.restoredRing(next,expires,fired+6*60_000));
+        // No ring left before expiry (stored at == expiry): only the missed mark.
+        assertEquals(-1,AlarmQueue.restoredRing(expires,expires,fired+9*60_000));
+        assertEquals(-1,AlarmQueue.restoredRing(next,expires,expires-500));
+    }
 }

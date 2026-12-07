@@ -2,8 +2,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { closeDb, getObservations, saveScan } from '../src/lib/db';
 import { clearDiagnostics, configureDiagnostics, diagnosticsExport } from '../src/lib/diagnostics';
-import { newObservation, timingLocation } from '../src/lib/engine';
-import { resetTimingSweepForTests, sightingExpired, sweepTimings, timingDisplay } from '../src/lib/timingLife';
+import { evaluate, newObservation, timingLocation } from '../src/lib/engine';
+import { resetTimingSweepForTests, sightingExpired, sweepTimings, timingDisplay, timingsAtShutter } from '../src/lib/timingLife';
 import type { ScanRecord } from '../src/lib/types';
 import { at, r2P, timed } from './fixtures';
 
@@ -55,5 +55,41 @@ describe('field test 2026-12-07 1.3: timing lifetime', () => {
   it('a payment-only timing is not EXPIRED by an allowance; a closed timing is closed', () => {
     expect(timingDisplay({ ...timing, paymentOnly: true }, at(2026, 12, 7, 12))).toBe('running');
     expect(timingDisplay({ ...timing, status: 'reset' }, at(2026, 12, 7, 12))).toBe('closed');
+  });
+});
+
+describe('PR #21 review: a capture reviewed after the sweep is judged at its shutter time', () => {
+  it('a 17:55 rescan reviewed at 18:05, after the sweep closed the timing at 18:00, is still an overstay', async () => {
+    await saveScan(scan, timing);
+    await sweepTimings(instance.end + 5 * 60_000);
+    const all = await getObservations(list.id);
+    expect(all).toMatchObject([{ id: 't1', status: 'expired', closedAt: instance.end }]);
+    const shutter = at(2026, 12, 7, 17, 55);
+    const input = { at: shutter, plate: '839QI6', list, hotLists: [], allowLists: [] };
+    // Only running timings (as before the fix): the rescan would start a new timing.
+    expect(evaluate({ ...input, observations: all.filter((o) => o.status === 'active') }).decision.kind).toBe('timed_new');
+    const { observations, stored } = timingsAtShutter(all, shutter);
+    expect(evaluate({ ...input, observations }).decision).toMatchObject({ kind: 'timed_resighting', overstay: true });
+    // Saved back, the timing keeps its closed state.
+    expect(stored.get('t1')).toEqual({ status: 'expired', closedAt: instance.end });
+  });
+
+  it('a capture after the period ended does not find the closed timing', async () => {
+    await saveScan(scan, timing);
+    await sweepTimings(instance.end + 5 * 60_000);
+    const { observations, stored } = timingsAtShutter(await getObservations(list.id), instance.end + 60_000);
+    expect(observations).toEqual([]);
+    expect(stored.size).toBe(0);
+  });
+
+  it('timings closed for other reasons, or before the shutter, are not given back', () => {
+    const shutter = at(2026, 12, 7, 12);
+    const { observations } = timingsAtShutter([
+      { ...timing, id: 'reset', status: 'reset', closedAt: shutter + 1 },
+      { ...timing, id: 'early', status: 'expired', closedAt: shutter - 1 },
+      { ...timing, id: 'dismissed', status: 'dismissed', closedAt: shutter - 1 },
+      { ...timing, id: 'running' },
+    ], shutter);
+    expect(observations.map((o) => o.id).sort()).toEqual(['dismissed', 'running']);
   });
 });

@@ -27,6 +27,17 @@ final class AlarmQueue {
         return next<expiresAt ? next : -1;
     }
 
+    /**
+     * The ring to set again after a reboot or an app update (PR #21 review): the stored next ring
+     * `at` (the first ring, or the 5-minute repeat of one already ringing), not before `now` + 1 s;
+     * -1 when no ring is left before expiry (then only the missed mark).
+     */
+    static long restoredRing(long at,long expiresAt,long now) {
+        if (at>=expiresAt) return -1;
+        long ring = Math.max(now+1000,at);
+        return ring<expiresAt ? ring : -1;
+    }
+
     /** The alarm to show now among those ringing (id to expiry): soonest expiry, then id. Null when none. */
     static String head(Map<String,Long> ringing) {
         String best = null;

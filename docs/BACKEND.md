@@ -23,6 +23,8 @@ the whole workflow and life cycle with a real, persistent database:
 
 | Life cycle | Device (PlateWatch) | Backend (PostgreSQL) | Console (CommandMAPS stand-in) |
 |---|---|---|---|
+| Lists (WS5, owner 07/12) | Every list made, edited, imported, restored or deleted is queued with the change and synced; lists changed elsewhere are pulled at each sync (Home reloads) | `lists` (whole list, last edit wins by its `updatedAt`, deletions kept) | **Lists**: every shared list; managers publish lists from a PlateWatch backup file and delete them |
+| Tags across handsets (WS5) | Tags made on another handset arrive at the next sync | `plate_tags.change_no` | **Tagged vehicles** |
 | Sightings | Every scan, timing and hot-list event is queued in an outbox in the same transaction as the change, then synced | `scans`, `observations`, `hot_events` | **Sightings** feed with thumbnails and payment checks |
 | Hot-list hit (owner 25/11) | Blocking pop-up: plate, make, type, colour, alert message, More information (history, interactions, known locations, owner description); **CODE 1** or **SAFE & CLEAR** + optional note; no answer by the deadline → handset raises a **soft Code 1** | `hot_hits`, `alerts`, `alert_events` | Amber soft Code 1 banner for dispatch and the officer's team supervisor (or the fallback); acknowledge = radio requested → **radio OK** or **no response → Code 1** |
 | Code 1 | Officer: red banner, location every 10 s, cancel if raised in error. Every other handset in the branch: **red alarm with sound** and the location pin until RECEIVED, then a banner until cleared | `alerts`, `alert_locations`, `alert_receipts` | Red banner (always above), siren until acknowledged, location trail, **clear with an outcome** |
@@ -89,6 +91,7 @@ PostgreSQL. For a LAN `http://` address, build the app with
 | `PLATEWATCH_HOT_ACK_SECONDS` | no | `60` | Time to answer the hot-list pop-up before the soft Code 1 (min 10) |
 | `PLATEWATCH_WATCHDOG_GRACE_SECONDS` | no | `20` | Extra wait before the server raises a soft Code 1 the handset did not |
 | `PLATEWATCH_RADIO_ESCALATE_SECONDS` | no | `0` | Auto-escalate a soft Code 1 with no radio response (0 = manual) |
+| `PLATEWATCH_LIST_MODE` | no | `development` | How lists sync (WS5). `development`: every list both ways between all handsets. `enforcementmaps`: system lists only from the console (handsets read-only); each officer's own lists kept for that officer |
 | `PORT` | no | `8787` | Listen port |
 
 ### Authentication and storage
@@ -220,6 +223,7 @@ scan. The officer is never offered or shown "702e"; the wizard's offence chips r
 | `alerts` | `id` | Soft Code 1 and Code 1: recipients, status life cycle, who acknowledged / closed, outcome, escalation links |
 | `alert_locations` / `alert_receipts` / `alert_events` | — | Location trail; handsets that silenced a branch alarm; the alert's audit trail |
 | `paid_sessions` | `id` | Test payment provider |
+| `lists` | `id` | WS5: every shared list (`body` jsonb), `source` system / officer, `owner_officer`, `updated_at` (the list's own), `deleted_at`, `change_no` (`012_lists.sql`) |
 | `audit_log` | `id` | Console actions |
 
 Infringement status: `allocated → issued → (paid | void_requested → voided | issued) | voided (by reissue)`,
@@ -250,6 +254,9 @@ Errors: `{ error: <code>, message, details? }`.
 | POST | `/api/infringements/:number/void-request` | issuing device | `{ reason, note?, requestedAt, officerNumber }` |
 | PUT | `/api/evidence/:scanId` | device | JPEG body, `X-Content-SHA256` |
 | PUT | `/api/tags/:key` · POST `/api/tags/:key/remove` · GET `/api/tags/removals?since=` | device | Known-vehicle tags: upsert (`removed: true` if CommandMAPS removed it after this tag was made), removal on the handset (`not_confirmed`), removals since the cursor (WS3 4.3) |
+| PUT | `/api/lists/:id` | device | WS5: `{ list }` or `{ deleted: { at } }` → `{ status: applied }`, or `{ status: stale, current }` when the backend has a later edit. EnforcementMAPS mode: 403 `system_list` for a system list, `not_yours` for another officer's |
+| GET | `/api/lists?after=` | device | Lists changed since the cursor `{ lists: [{ id, deleted, updatedAt, list? }], cursor, more }`: all lists in development; system lists and the officer's own in EnforcementMAPS mode |
+| GET | `/api/tags?after=` | device | Every tag change since the cursor (new, re-confirmed, removed) `{ tags, cursor, more }` |
 | GET | `/api/plate-history?plate=` | device | Every officer's sightings of a plate, newest first, no images (`mine` = this device). 404 `shared_history_off` unless `PLATEWATCH_SHARED_HISTORY=on` (WS3 4.2) |
 | GET | `/api/offences` | device | Council offence labels `{ offences: [{ code, label }] }` from `PLATEWATCH_OFFENCES` (OQ30-8) |
 | PUT | `/api/restriction-reports/:id` | device | Missing restrictions on a placeholder segment: segment, listed and confirmed side, note, location, `photo: { sha256, jpegBase64 }` (idempotent, OQ26-14) |
@@ -268,6 +275,8 @@ Errors: `{ error: <code>, message, details? }`.
 | GET / POST | `/api/console/tags` · `/tags/:key/remove` | staff / managers | Tagged vehicles; remove with `{ reason: permit_invalid \| vehicle_sold \| tagged_in_error \| other, note }` (note required for other; audited) |
 | GET | `/api/console/restriction-reports` · `/:id/photo` | staff | Missing-restrictions reports for CommandMAPS, with the sign photo |
 | GET/POST | `/api/console/paid-sessions` | staff | Test provider |
+| GET | `/api/console/lists` | staff | WS5: shared lists (name, type, source, owner, entries, updated) |
+| POST | `/api/console/lists/publish` · `/lists/:id/delete` | managers | Publish `{ lists, from }` as system lists to every handset (the console's version wins); delete one everywhere. Audited |
 | GET | `/api/console/analytics/offences` | staff | 701 / 702 with the derived split |
 | GET | `/api/console/audit` | supervisor | Console audit log |
 
@@ -322,4 +331,7 @@ the analytics (14 checks, two officer handsets, production CSP, no console error
 | BE-11 | Radio response wait | Manual by default; optional auto-escalation (`PLATEWATCH_RADIO_ESCALATE_SECONDS`) — **DECISION REQUIRED** |
 | BE-12 | Officer cancels own Code 1 | Allowed from the handset as "raised in error" (logged); **OWNER VALIDATION REQUIRED** |
 | BE-13 | Hot-list hit retention (personal data) | No retention job yet (OQ29-5) |
+| BE-15 | Same lists imported on two handsets (WS5) | An import gives each new list its own id, so the same CSV imported on two handsets makes two copies of each kerb on the backend. Import once (on one handset, or publish from the console) and let the others pull. **DECISION REQUIRED**: derive the id from the kerb's extent ID so copies merge |
+| BE-16 | A list deleted elsewhere (WS5) | Applied on each handset as if deleted there (its sightings on that list go too, as on a local delete), but only once those sightings have been sent; a later local edit keeps the list |
+| BE-17 | Publishing system lists in EnforcementMAPS mode (WS5) | Console **Lists** publishes the lists in a PlateWatch backup file. A CSV / CivicMAPS import in the console itself is not built yet |
 | BE-14 | Handset swapped mid-shift | The new handset continues the officer's daily I-N sequence from the backend on its first sync; one that issues **before** that sync (offline) can collide with the old handset's numbers and is refused (`sequence`) |

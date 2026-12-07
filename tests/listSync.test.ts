@@ -1,0 +1,104 @@
+/**
+ * WS5 (owner, 2026-12-07): lists shared through the backend. The device-side rules: every change is
+ * queued with the change; a change from elsewhere is applied without being sent back; this device's
+ * later unsent edit wins; a deletion from elsewhere waits until this device's sightings are sent.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+  applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, closeDb, deleteFlag, deleteList, enqueueLists, getFlag, getList,
+  getOutbox, getQueuedList, putFlag, putList, putLists, removeOutbox, saveScan,
+} from '../src/lib/db';
+import { listGoesUp } from '../src/lib/backend';
+import type { HotList, ScanRecord } from '../src/lib/types';
+import { timed } from './fixtures';
+
+const hot = (patch: Partial<HotList> = {}): HotList => ({ id: 'h1', type: 'hot', name: 'Wanted', notes: '', createdAt: 1, updatedAt: 1, entries: [], ...patch });
+const sighting = (id: string, listId: string): ScanRecord => ({
+  id, listId, observationId: null, plate: 'ABC123', key: 'ABC123', ocrText: 'ABC123', ocrConfidence: 90, corrected: false, outcome: 'recorded',
+  meta: { capturedAt: 1, capturedAtLocal: '', timeZone: 'Australia/Melbourne', location: null, locationAgeMs: null, userAgent: 'test' },
+  image: new Blob(['x']), thumb: new Blob(['x']), sha256: 'x', createdAt: 1,
+});
+const keys = async () => (await getOutbox()).map((o) => o.key).sort();
+const clearOutbox = async () => { for (const o of await getOutbox()) await removeOutbox(o.key, o.queuedAt); };
+
+beforeEach(async () => {
+  await closeDb();
+  await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); });
+});
+
+describe('WS5: lists on the backend, device side', () => {
+  it('saving, importing and deleting a list queues it; a deletion is stamped after the version it removes', async () => {
+    await putList(hot());
+    await putLists([timed({ id: 't1' }), timed({ id: 't2' })]);
+    expect(await keys()).toEqual(['list:h1', 'list:t1', 'list:t2']);
+    await clearOutbox();
+    // Another handset's clock ran ahead: the version here is stamped in the future.
+    await applyRemoteList(hot({ updatedAt: Date.now() + 60_000 }));
+    await deleteList('h1');
+    const [item] = await getOutbox();
+    const change = await getQueuedList(item!);
+    expect(change?.list).toBeUndefined();
+    expect(change?.deletedAt).toBeGreaterThan(Date.now() + 59_000);
+  });
+
+  it('an edit here is stamped after the version it replaces, even from a handset whose clock is ahead', async () => {
+    const ahead = Date.now() + 60_000;
+    await applyRemoteList(hot({ updatedAt: ahead }));
+    await putList({ ...(await getList('h1'))!, name: 'Wanted (edited)' });
+    expect((await getList('h1'))!.updatedAt).toBeGreaterThan(ahead);
+  });
+
+  it('a list from elsewhere is applied and not sent back; an unsent later edit here is kept', async () => {
+    expect(await applyRemoteList(hot({ name: 'From console', updatedAt: 5 }))).toBe(true);
+    expect(await getOutbox()).toEqual([]);
+    await putList({ ...(await getList('h1'))!, name: 'Mine' });
+    expect(await applyRemoteList(hot({ name: 'Older elsewhere', updatedAt: 6 }))).toBe(false);
+    expect((await getList('h1'))!.name).toBe('Mine');
+    expect(await keys()).toEqual(['list:h1']);
+    // A newer version elsewhere wins over the unsent edit, and the queued edit is dropped.
+    expect(await applyRemoteList(hot({ name: 'Newer elsewhere', updatedAt: Date.now() + 10_000 }))).toBe(true);
+    expect((await getList('h1'))!.name).toBe('Newer elsewhere');
+    expect(await getOutbox()).toEqual([]);
+  });
+
+  it('a deletion from elsewhere waits for unsent sightings, then applies; a later edit here keeps the list', async () => {
+    await applyRemoteList(hot({ updatedAt: 5 }));
+    await saveScan(sighting('s1', 'h1'));
+    expect(await applyRemoteListDeletion('h1', 10)).toBe('waiting');
+    expect(await getList('h1')).toBeDefined();
+    await clearOutbox();
+    expect(await applyRemoteListDeletion('h1', 10)).toBe('applied');
+    expect(await getList('h1')).toBeUndefined();
+    expect(await getOutbox()).toEqual([]);
+    // Edited here after the deletion elsewhere: kept (the edit goes up and restores it).
+    await putList(hot({ id: 'h2' }));
+    expect(await applyRemoteListDeletion('h2', 10)).toBe('kept');
+    expect(await getList('h2')).toBeDefined();
+    expect(await applyRemoteListDeletion('missing', 10)).toBe('kept');
+  });
+
+  it('first sync queues every list once; in EnforcementMAPS mode only officer lists go up', async () => {
+    await applyRemoteList(hot({ id: 'sys', source: { origin: 'system', importedFrom: 'x.csv', importedAt: 1 } }));
+    await applyRemoteList(hot({ id: 'mine', source: { origin: 'officer', serviceDay: '2026-12-07' } }));
+    await applyRemoteList(hot({ id: 'old' }));
+    const sys = (await getList('sys'))!;
+    expect(listGoesUp(sys, 'development')).toBe(true);
+    expect(listGoesUp(sys, 'enforcementmaps')).toBe(false);
+    expect(listGoesUp((await getList('old'))!, 'enforcementmaps')).toBe(true);
+    expect(await enqueueLists((l) => listGoesUp(l, 'enforcementmaps'))).toBe(2);
+    expect(await keys()).toEqual(['list:mine', 'list:old']);
+    expect(await enqueueLists()).toBe(1);
+  });
+
+  it('a tag from another handset is applied unless this device has a newer tag or removal', async () => {
+    const tag = { key: 'TAG1', plate: 'TAG1', kind: 'disability' as const, createdAt: 100, sourceScanId: 's', confirmedDay: '2026-12-07' };
+    expect(await applyRemoteFlag(tag)).toBe(true);
+    expect(await getFlag('TAG1')).toMatchObject({ kind: 'disability' });
+    expect(await getOutbox()).toEqual([]);
+    expect(await applyRemoteFlag({ ...tag, kind: 'emergency', createdAt: 50 })).toBe(false);
+    await putFlag({ ...tag, createdAt: 200 });
+    await deleteFlag('TAG1', 'not_confirmed');
+    expect(await applyRemoteFlag({ ...tag, createdAt: 150 })).toBe(false);
+    expect(await getFlag('TAG1')).toBeUndefined();
+  });
+});

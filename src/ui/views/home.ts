@@ -16,7 +16,7 @@ import { getScansForObservation, getScansSince } from '../../lib/db';
 import { todaySummary } from '../../lib/history';
 import type { App, View } from '../app';
 import { canImportOnDevice, creatableListTypes, isActiveList, policyContext, temporaryLists } from '../../lib/listPolicy';
-import { onBackendChange } from '../../lib/backend';
+import { backendState, onBackendChange } from '../../lib/backend';
 import { host } from '../../lib/host';
 import { emptyState, header, icon, LIST_TYPE_META, page, statusPill, typeChip } from '../components';
 
@@ -71,6 +71,9 @@ export function homeView(_p: Record<string, string>, app: App): View {
     const all = await getLists();
     lists = all.filter((l) => isActiveList(l, policy));
     temporaryCount = temporaryLists(all, policy).length;
+    rpasByList.clear();
+    rpaCounts.clear();
+    unassigned.clear();
     for (const list of lists) {
       const rpas = listRpas(list);
       rpasByList.set(list.id, rpas);
@@ -291,7 +294,14 @@ export function homeView(_p: Record<string, string>, app: App): View {
   return {
     async mount() {
       let lastAssignment = assignmentKey();
+      let lastRemote = backendState().remoteChanges;
       unsubscribe = onBackendChange(() => {
+        // WS5: lists or tags changed on another handset or in CommandMAPS: reload them.
+        const remote = backendState().remoteChanges;
+        if (remote !== lastRemote) {
+          lastRemote = remote;
+          void load();
+        }
         const next = assignmentKey();
         if (next === lastAssignment) return;
         lastAssignment = next;

@@ -12,7 +12,7 @@
  */
 import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
-import { acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, getObservation } from './db';
+import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, getObservation } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
@@ -23,7 +23,7 @@ import { toLocalIso } from './time';
 import { serialPayment } from './paymentQueue';
 import { recordedPaymentOffer } from './recordSummary';
 import { missingExpiredTicketPhoto } from './paymentLookup';
-import type { HotHitPayload, InfringementRecord, PatrolAreaAssignment, PaymentSession, ScanRecord, Settings, SharedSighting, VoidReason } from './types';
+import type { HotHitPayload, InfringementRecord, PatrolAreaAssignment, PaymentSession, PlateFlag, PlateList, ScanRecord, Settings, SharedSighting, VoidReason } from './types';
 
 export interface BackendState {
   configured: boolean;
@@ -32,7 +32,16 @@ export interface BackendState {
   lastError?: string;
   pending: number;
   syncing: boolean;
+  /** WS5: bumped when lists or tags arrive from the backend, so open screens reload them. */
+  remoteChanges?: number;
 }
+
+/**
+ * WS5 (owner, 2026-12-07): how the backend shares lists. development: every list both ways between
+ * all handsets. enforcementmaps: system lists come from CommandMAPS only; this officer's own lists
+ * are kept for them on the backend.
+ */
+export type ListSyncMode = 'development' | 'enforcementmaps';
 
 /**
  * Registration, update cursor and last-sync time belong to one server: keyed by the backend URL, so
@@ -46,6 +55,10 @@ const CURSOR_KEY = serverKey('backendCursor');
 const LAST_KEY = serverKey('backendLast');
 const TAG_CURSOR_KEY = serverKey('backendTagCursor');
 const TAG_RECEIPT_KEY = serverKey('backendTagReceiptCursor');
+const TAG_CHANGE_KEY = serverKey('backendTagChangeCursor');
+const LIST_CURSOR_KEY = serverKey('backendListCursor');
+const LIST_MODE_KEY = serverKey('backendListMode');
+const LISTS_SEEDED_KEY = serverKey('backendListsSeeded');
 const profileScope = () => JSON.stringify([serverScope(), settingsRef().officerNumber?.trim(), settingsRef().backendToken?.trim()]);
 
 let settingsRef: () => Settings = () => ({}) as Settings;
@@ -118,7 +131,7 @@ async function request<T>(method: string, path: string, opts: { json?: unknown; 
   return data as T;
 }
 
-type DeviceProfile = { pools?: { day: string; lastSequence: number }[]; patrolArea?: PatrolAreaAssignment | null };
+type DeviceProfile = { pools?: { day: string; lastSequence: number }[]; patrolArea?: PatrolAreaAssignment | null; listMode?: ListSyncMode };
 
 async function restoreDeviceArea() {
   const scope = profileScope();
@@ -192,6 +205,17 @@ async function scanJson(s: ScanRecord): Promise<Record<string, unknown>> {
 /** Send what is queued, oldest first. Infringement statements go in chain order. */
 async function pushOutbox(): Promise<void> {
   const items = (await getOutbox()).filter((item) => !item.rejected);
+  // WS5: lists first, so the kerbs the sightings refer to are on the backend before them.
+  const mode = await listSyncMode();
+  for (const it of items) {
+    if (it.kind !== 'list') continue;
+    try {
+      if (await pushList(it, mode)) await removeOutbox(it.key, it.queuedAt);
+    } catch (e) {
+      const err = e as BackendError;
+      await markOutboxFailed(it.key, it.queuedAt, err.message, err.code === 'system_list' || err.code === 'not_yours' || err.status === 400);
+    }
+  }
   const batch: { scans: unknown[]; observations: unknown[]; hotEvents: unknown[] } = { scans: [], observations: [], hotEvents: [] };
   const batched: typeof items = [];
   for (const it of items) {
@@ -277,6 +301,120 @@ async function pushFlag(item: OutboxItem): Promise<boolean> {
     return true;
   }
   return true;
+}
+
+/* ─────────────────────────── WS5: lists and tags shared through the backend ─────────────────────────── */
+
+/** The backend's list mode, as last reported (development until it says otherwise). */
+export async function listSyncMode(): Promise<ListSyncMode> {
+  return (await getKv<ListSyncMode>(LIST_MODE_KEY())) === 'enforcementmaps' ? 'enforcementmaps' : 'development';
+}
+
+/** In EnforcementMAPS only the officer's own lists go up; system lists come from CommandMAPS. */
+export const listGoesUp = (l: PlateList, mode: ListSyncMode): boolean => mode === 'development' || l.source?.origin !== 'system';
+
+type WireList = { id: string; deleted: boolean; updatedAt: number; list?: PlateList };
+
+const LIST_DELETES_WAITING_KEY = serverKey('backendListDeletesWaiting');
+
+/**
+ * Apply a list (or its deletion) from the backend. True when this device changed. A deletion that
+ * must wait for this device's sightings on the list to be sent is kept and tried after each send.
+ */
+async function applyWireList(w: WireList): Promise<boolean> {
+  const key = LIST_DELETES_WAITING_KEY();
+  const waiting = (await getKv<Record<string, number>>(key)) ?? {};
+  if (!w.deleted && w.list) {
+    // Restored after a deletion (a later edit elsewhere): the deletion no longer applies.
+    if ((waiting[w.id] ?? Infinity) <= w.updatedAt) {
+      delete waiting[w.id];
+      await putKv(key, waiting);
+    }
+    return applyRemoteList(w.list);
+  }
+  const outcome = await applyRemoteListDeletion(w.id, w.updatedAt);
+  if (outcome === 'waiting') waiting[w.id] = w.updatedAt;
+  else delete waiting[w.id];
+  await putKv(key, waiting);
+  return outcome === 'applied';
+}
+
+async function retryWaitingDeletions(): Promise<boolean> {
+  const waiting = (await getKv<Record<string, number>>(LIST_DELETES_WAITING_KEY())) ?? {};
+  let changed = false;
+  for (const [id, at] of Object.entries(waiting)) if (await applyWireList({ id, deleted: true, updatedAt: at })) changed = true;
+  return changed;
+}
+
+/** Send one list change. True when the row is done (sent, superseded, or nothing to send). */
+async function pushList(item: OutboxItem, mode: ListSyncMode): Promise<boolean> {
+  const change = await getQueuedList(item);
+  if (!change) return false;
+  const { list, deletedAt } = change;
+  if (list && !listGoesUp(list, mode)) return true;
+  if (!list && deletedAt === undefined) return true;
+  const res = await request<{ status: 'applied' | 'stale'; current?: WireList }>('PUT', `/api/lists/${encodeURIComponent(item.id)}`, {
+    json: list ? { list } : { deleted: { at: deletedAt } },
+    timeoutMs: 60_000,
+  });
+  // Changed on another handset or in CommandMAPS after this edit: the newer version is kept everywhere.
+  if (res.status === 'stale' && res.current) {
+    await removeOutbox(item.key, item.queuedAt);
+    if (await applyWireList(res.current)) bumpRemote();
+    return false;
+  }
+  return true;
+}
+
+let remoteChanges = 0;
+const bumpRemote = () => setState({ remoteChanges: ++remoteChanges });
+
+/** Lists changed on other handsets or in CommandMAPS since the last pull. */
+async function pullLists(): Promise<void> {
+  const key = LIST_CURSOR_KEY();
+  let after = (await getKv<number>(key)) ?? 0;
+  let changed = false;
+  for (let page = 0; page < 100; page++) {
+    const res = await request<{ lists: WireList[]; cursor: number; more: boolean; mode?: ListSyncMode }>('GET', `/api/lists?after=${after}`, { timeoutMs: 60_000 });
+    if (LIST_CURSOR_KEY() !== key) return;
+    for (const w of res.lists) if (await applyWireList(w)) changed = true;
+    if (res.cursor > after) {
+      after = res.cursor;
+      await putKv(key, after);
+    }
+    if (!res.more) break;
+  }
+  if (changed) bumpRemote();
+}
+
+/** Tags made or re-confirmed on other handsets since the last pull (removals: `pullTagRemovals`). */
+async function pullTags(): Promise<void> {
+  const key = TAG_CHANGE_KEY();
+  let after = (await getKv<number>(key)) ?? 0;
+  let changed = false;
+  for (let page = 0; page < 100; page++) {
+    const res = await request<{ tags: (PlateFlag & { removedAt: number | null })[]; cursor: number; more: boolean }>('GET', `/api/tags?after=${after}`);
+    if (TAG_CHANGE_KEY() !== key) return;
+    for (const { removedAt, ...t } of res.tags) {
+      if (removedAt) continue;
+      const flag: PlateFlag = { key: t.key, plate: t.plate, kind: t.kind, createdAt: t.createdAt, sourceScanId: t.sourceScanId ?? '', confirmedDay: t.confirmedDay ?? '', ...(t.where ? { where: t.where } : {}) };
+      if (await applyRemoteFlag(flag)) changed = true;
+    }
+    if (res.cursor > after) {
+      after = res.cursor;
+      await putKv(key, after);
+    }
+    if (!res.more) break;
+  }
+  if (changed) bumpRemote();
+}
+
+/** First sync with a backend: this device's lists go up once (then every change is queued as made). */
+async function seedLists(mode: ListSyncMode): Promise<void> {
+  const key = LISTS_SEEDED_KEY();
+  if (await getKv<boolean>(key)) return;
+  await enqueueLists((l) => listGoesUp(l, mode));
+  await putKv(key, true);
 }
 
 /** WS3 4.3: tags removed elsewhere (CommandMAPS, another handset) since the last pull. */
@@ -527,6 +665,9 @@ export function syncNow(): Promise<void> {
       const asked = serverScope();
       const me = await refreshDeviceProfile(area);
       if (officer && me?.pools?.length) await raisePoolFloors(officer, me.pools, asked);
+      // WS5: the backend's list mode, then (first time with this backend) this device's lists go up.
+      if (me && serverScope() === asked) await putKv(LIST_MODE_KEY(), me.listMode === 'enforcementmaps' ? 'enforcementmaps' : 'development');
+      await seedLists(await listSyncMode());
       // Updates (void decisions, payments) are pulled even when sending failed, then the error shows.
       let pushError: unknown = null;
       try {
@@ -536,6 +677,11 @@ export function syncNow(): Promise<void> {
       }
       await pullUpdates();
       await pullTagRemovals();
+      // A backend from before WS5 has neither endpoint: nothing to pull from it.
+      const notThere = (e: unknown) => { if ((e as BackendError).status !== 404) throw e; };
+      await pullTags().catch(notThere);
+      await pullLists().catch(notThere);
+      if (await retryWaitingDeletions()) bumpRemote();
       if (pushError) throw pushError;
       const lastSyncAt = Date.now();
       await putKv(LAST_KEY(), lastSyncAt);

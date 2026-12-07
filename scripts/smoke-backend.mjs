@@ -140,7 +140,14 @@ async function main() {
     });
     p.on('pageerror', (e) => problems.push(`[${name} pageerror] ${e.message}`));
   };
+  // WS4 item 4: a short timing (the pack's P5 kerbs) is already inside the pre-expiry alarm's lead, so
+  // its full-screen alarm can open at any moment over the flow under test. The officer confirms it and
+  // carries on; the alarm itself is checked in smoke-test.mjs.
+  const confirmAlarms = (p) => p.evaluateOnNewDocument(() => {
+    setInterval(() => document.querySelector('[data-testid=alarm-confirm]')?.click(), 150);
+  });
   const app = await browser.newPage();
+  await confirmAlarms(app);
   await app.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await app.setGeolocation(GPS);
   await app.emulateTimezone('Australia/Melbourne');
@@ -411,6 +418,7 @@ async function main() {
   const ctx2 = await browser.createBrowserContext();
   await ctx2.overridePermissions(ORIGIN, ['geolocation', 'camera']);
   const field2 = await ctx2.newPage();
+  await confirmAlarms(field2);
   await field2.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await field2.setGeolocation({ latitude: -37.8330, longitude: 144.9540, accuracy: 6 });
   await watch(field2, 'officer-5123');
@@ -419,6 +427,17 @@ async function main() {
   await field2.$eval('[data-testid=officer-number]', (el) => el.dispatchEvent(new Event('change')));
   await change(field2, '[data-testid=backend-url]', ORIGIN);
   await change(field2, '[data-testid=backend-token]', DEVICE_TOKEN);
+
+  // WS5 (owner, 2026-12-07): the lists imported on officer 4471's handset reach officer 5123's handset
+  // through PostgreSQL, and the console lists them.
+  await field2.goto(`${ORIGIN}/#/`);
+  await type(field2, '[data-testid=list-search]', 'Buckhurst');
+  await field2.waitForSelector('[aria-label^="Scan FT Buckhurst St S P5"]', { visible: true, timeout: 45000 });
+  await shot(field2, 'second-handset-lists');
+  await clickText(cons, 'Lists');
+  await until('the imported pack in the console Lists', () => cons.evaluate(() => document.querySelector('main')?.innerText.includes('FT Buckhurst St S P5')));
+  await shot(cons, 'console-lists');
+  log('lists imported on one handset reach the second handset through the backend; the console lists them');
 
   // Dispatch is typing in a console form when the alert comes in: it must still see the banner.
   const disp = await browser.newPage();

@@ -16,6 +16,7 @@ import { TAG_REMOVAL_REASONS } from '../src/lib/tagSync';
 import { officerDigits } from '../src/lib/inNumber';
 
 import { developmentAuth, type Auth } from './auth';
+import { registerLists, type ListMode } from './lists';
 import type { PaymentProvider } from './paymentProvider';
 import type { PhotoStorage } from './photoStorage';
 import type { PatrolAreaAssignment, StreetSide } from '../src/lib/types';
@@ -42,6 +43,8 @@ export interface Config {
   offences?: { code: string; label: string }[];
   now?: () => number;
   safety: SafetyConfig;
+  /** WS5: how lists sync (PLATEWATCH_LIST_MODE). Development unless set to enforcementmaps. */
+  listMode?: ListMode;
 }
 
 const MB = 1024 * 1024;
@@ -165,7 +168,7 @@ export function createApp(db: Db, cfg: Config) {
     const staff = (await db.query<{ patrol_area: PatrolAreaAssignment | null }>(
       'select patrol_area from staff where officer_number = $1 and active', [officer],
     )).rows[0];
-    return { keyId, status: row.status, council: cfg.council, hotAckSeconds: cfg.safety.hotAckSeconds, pools: await poolsFor(officer), patrolArea: staff?.patrol_area ?? null };
+    return { keyId, status: row.status, council: cfg.council, hotAckSeconds: cfg.safety.hotAckSeconds, pools: await poolsFor(officer), patrolArea: staff?.patrol_area ?? null, listMode: cfg.listMode ?? 'development' };
   });
 
   r.on('POST', '/api/sync', async (c) => {
@@ -416,6 +419,19 @@ export function createApp(db: Db, cfg: Config) {
     const rows = await db.query<{ key: string; removed_at: Date }>("select key, date_trunc('milliseconds', removed_at) as removed_at from plate_tags where date_trunc('milliseconds', removed_at) > to_timestamp($1 / 1000.0) order by removed_at limit 500", [since]);
     const removals = rows.rows.map((x) => ({ key: x.key, removedAt: ms(x.removed_at)! }));
     return { removals, cursor: Math.max(since, ...removals.map((x) => x.removedAt)) };
+  });
+
+  /** WS5: every tag change since the cursor (new, re-confirmed or removed), so tags reach every handset. */
+  r.on('GET', '/api/tags', async (c) => {
+    await needDevice(c);
+    const after = Number(c.url.searchParams.get('after') ?? 0);
+    if (!Number.isSafeInteger(after) || after < 0) throw new HttpError(400, 'cursor', 'Invalid tag cursor.');
+    const { rows } = await db.query('select * from plate_tags where change_no > $1 order by change_no limit 500', [after]);
+    return {
+      tags: rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, sourceScanId: t.source_scan_id, where: t.tag_where ?? undefined, removedAt: ms(t.removed_at) })),
+      cursor: rows.length ? Number(rows.at(-1).change_no) : after,
+      more: rows.length === 500,
+    };
   });
 
   r.on('GET', '/api/console/tags', async (c) => {
@@ -770,6 +786,7 @@ export function createApp(db: Db, cfg: Config) {
   });
 
   registerSafety(r, db, cfg.safety, { now, needDevice, deviceOfficer, staffAuth, audit });
+  registerLists(r, db, cfg.listMode ?? 'development', { needDevice, deviceOfficer, staffAuth, audit });
 
   /* ─────────────────────────── Static ─────────────────────────── */
 

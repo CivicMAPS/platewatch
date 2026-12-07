@@ -21,6 +21,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
 import { createApp } from './app';
+import { listMode } from './lists';
 import { createPool, migrate } from './db';
 import { S3Client } from '@aws-sdk/client-s3';
 import { developmentAuth, oidcAuth } from './auth';
@@ -116,6 +117,7 @@ const handler = createApp(db, {
   version: pkg.version,
   offences: offencesEnv(env.PLATEWATCH_OFFENCES),
   sharedHistory: env.PLATEWATCH_SHARED_HISTORY === 'on',
+  listMode: listMode(env.PLATEWATCH_LIST_MODE),
 });
 
 // Raise the soft Code 1 for hits the handset could not report (and auto-escalate if configured).

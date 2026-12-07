@@ -21,7 +21,7 @@ const DB_VERSION = 7;
 export const RESTRICTION_REPORT_PREFIX = 'restrictionReport:';
 
 /** What the backend sync sends (DB v7). The payload is read at send time, so one row per record. */
-export type OutboxKind = 'scan' | 'observation' | 'hotEvent' | 'infringement' | 'voidRequest' | 'evidence' | 'restrictionReport' | 'flag';
+export type OutboxKind = 'scan' | 'observation' | 'hotEvent' | 'infringement' | 'voidRequest' | 'evidence' | 'restrictionReport' | 'flag' | 'list';
 export interface OutboxItem {
   /** `${kind}:${id}` — a newer change to the same record replaces the row. */
   key: string;
@@ -173,33 +173,101 @@ export const getHotLists = () => getListsByType('hot') as Promise<HotList[]>;
 export const getAllowLists = () => getListsByType('allow') as Promise<AllowList[]>;
 export const getTimedLists = () => getListsByType('timed') as Promise<TimedList[]>;
 
+/** WS5: when a list was deleted on this device, kept until the backend has the deletion. */
+export const LIST_DELETED = 'listDeleted:';
+
+/**
+ * WS5: the time an edit or deletion is stamped with. Always after the version it replaces, so a
+ * change made here wins over that version even when another handset's clock runs ahead.
+ */
+const nextStamp = (prev: number | undefined) => Math.max(Date.now(), (prev ?? 0) + 1);
+
+/** Save a list and queue it for the backend (WS5: lists sync between handsets). */
 export async function putList(list: PlateList): Promise<void> {
-  await (await db()).put('lists', { ...list, updatedAt: Date.now() });
+  const tx = (await db()).transaction(['lists', 'kv', 'outbox'], 'readwrite');
+  const prev = await tx.objectStore('lists').get(list.id);
+  await tx.objectStore('lists').put({ ...list, updatedAt: nextStamp(Math.max(prev?.updatedAt ?? 0, list.updatedAt ?? 0)) });
+  await tx.objectStore('kv').delete(LIST_DELETED + list.id);
+  await queue(tx.objectStore('outbox'), 'list', list.id);
+  await tx.done;
+  queued();
 }
 
 /** Save many lists in one transaction (bulk import); keeps each list's own updatedAt. */
 export async function putLists(lists: readonly PlateList[]): Promise<void> {
-  const tx = (await db()).transaction('lists', 'readwrite');
-  for (const l of lists) await tx.store.put(l);
+  const tx = (await db()).transaction(['lists', 'kv', 'outbox'], 'readwrite');
+  for (const l of lists) {
+    await tx.objectStore('lists').put(l);
+    await tx.objectStore('kv').delete(LIST_DELETED + l.id);
+    await queue(tx.objectStore('outbox'), 'list', l.id);
+  }
   await tx.done;
+  if (lists.length) queued();
+}
+
+/**
+ * WS5: a list from the backend (another handset or the console). Not queued back. A list this
+ * device changed more recently and has not sent yet is kept (it goes up at the next send).
+ */
+export async function applyRemoteList(list: PlateList): Promise<boolean> {
+  const tx = (await db()).transaction(['lists', 'kv', 'outbox'], 'readwrite');
+  const mine = await tx.objectStore('lists').get(list.id);
+  const pending = await tx.objectStore('outbox').get(`list:${list.id}`);
+  const deletedAt = await tx.objectStore('kv').get(LIST_DELETED + list.id) as number | undefined;
+  const keepMine = !!pending && !pending.rejected && ((mine?.updatedAt ?? deletedAt ?? 0) > list.updatedAt);
+  if (!keepMine) {
+    await tx.objectStore('lists').put(list);
+    await tx.objectStore('kv').delete(LIST_DELETED + list.id);
+    if (pending) await tx.objectStore('outbox').delete(pending.key);
+  }
+  await tx.done;
+  return !keepMine;
 }
 
 /** Delete a list and unshared records. Shared timings retain their original scan evidence. */
 export async function deleteList(id: string): Promise<void> {
+  await removeList(id, 'local');
+}
+
+/**
+ * WS5: a list deleted on another handset or in the console. Applied as if deleted here (not sent
+ * back), unless this device edited it later, or its sightings and timings are still to be sent
+ * (then 'waiting': try again after the next send, so no unsent evidence is lost).
+ */
+export async function applyRemoteListDeletion(id: string, deletedAt: number): Promise<'applied' | 'kept' | 'waiting'> {
+  return removeList(id, { remoteAt: deletedAt });
+}
+
+async function removeList(id: string, how: 'local' | { remoteAt: number }): Promise<'applied' | 'kept' | 'waiting'> {
   const d = await db();
-  const tx = d.transaction(['lists', 'scans', 'observations', 'outbox'], 'readwrite');
+  const tx = d.transaction(['lists', 'scans', 'observations', 'outbox', 'kv'], 'readwrite');
   const lists = tx.objectStore('lists');
   const target = await lists.get(id);
+  const scans = tx.objectStore('scans');
+  const observations = tx.objectStore('observations');
+  const outbox = tx.objectStore('outbox');
+  if (how !== 'local') {
+    const pending = await outbox.get(`list:${id}`);
+    const unsent = async () => {
+      for (const s of await scans.index('by-list').getAll(id)) if (await outbox.getKey(`scan:${s.id}`)) return true;
+      for (const o of await observations.index('by-list').getAll(id)) if (await outbox.getKey(`observation:${o.id}`)) return true;
+      return false;
+    };
+    const outcome = !target || (pending && !pending.rejected && target.updatedAt > how.remoteAt) ? 'kept' : await unsent() ? 'waiting' : null;
+    if (outcome) {
+      await tx.done;
+      return outcome;
+    }
+    if (pending) await outbox.delete(pending.key);
+  }
   if (target?.type === 'allow') {
     for (const l of await lists.getAll()) {
       if (l.type === 'timed' && l.allowListIds.includes(id)) {
         await lists.put({ ...l, allowListIds: l.allowListIds.filter((x) => x !== id), updatedAt: Date.now() });
+        if (how === 'local') await queue(outbox, 'list', l.id);
       }
     }
   }
-  const scans = tx.objectStore('scans');
-  const observations = tx.objectStore('observations');
-  const outbox = tx.objectStore('outbox');
   const ownScans = await scans.index('by-list').getAll(id);
   for (const timing of await observations.index('by-list').getAll(id)) {
     const evidence = await scans.index('by-observation').getAll(timing.id);
@@ -228,8 +296,52 @@ export async function deleteList(id: string): Promise<void> {
     await outbox.delete(`scan:${scan.id}`);
   }
   await lists.delete(id);
+  if (how === 'local' && target) {
+    await tx.objectStore('kv').put(nextStamp(target.updatedAt), LIST_DELETED + id);
+    await queue(outbox, 'list', id);
+  }
   await tx.done;
   queued();
+  return 'applied';
+}
+
+/** WS5: a queued list change as it stands now: the list, or when it was deleted here. */
+export async function getQueuedList(item: OutboxItem): Promise<{ list?: PlateList; deletedAt?: number } | undefined> {
+  const tx = (await db()).transaction(['lists', 'kv', 'outbox']);
+  const current = await tx.objectStore('outbox').get(item.key);
+  if (current?.queuedAt !== item.queuedAt) return undefined;
+  const [list, deletedAt] = await Promise.all([
+    tx.objectStore('lists').get(item.id),
+    tx.objectStore('kv').get(LIST_DELETED + item.id) as Promise<number | undefined>,
+  ]);
+  await tx.done;
+  return { list, deletedAt };
+}
+
+/** WS5: queue every list on the device (first sync with a backend, or Send everything). */
+export async function enqueueLists(filter: (l: PlateList) => boolean = () => true): Promise<number> {
+  const d = await db();
+  const tx = d.transaction(['lists', 'outbox'], 'readwrite');
+  let n = 0;
+  for (const l of await tx.objectStore('lists').getAll()) {
+    if (!filter(l) || await tx.objectStore('outbox').getKey(`list:${l.id}`)) continue;
+    await queue(tx.objectStore('outbox'), 'list', l.id);
+    n++;
+  }
+  await tx.done;
+  if (n) queued();
+  return n;
+}
+
+/** WS5: a tag from the backend (another handset). Not queued back; a newer tag or removal here wins. */
+export async function applyRemoteFlag(f: PlateFlag): Promise<boolean> {
+  const tx = (await db()).transaction(['flags', 'kv'], 'readwrite');
+  const mine = await tx.objectStore('flags').get(f.key);
+  const removal = await tx.objectStore('kv').get(FLAG_REMOVAL + f.key) as FlagRemoval | undefined;
+  const apply = (!mine || mine.createdAt < f.createdAt || (mine.createdAt === f.createdAt && (f.confirmedDay ?? '') > (mine.confirmedDay ?? ''))) && !(removal && removal.at >= f.createdAt);
+  if (apply) await tx.objectStore('flags').put(mine ? { ...mine, ...f } : f);
+  await tx.done;
+  return apply;
 }
 
 /* ─────────────────────────── Observations ─────────────────────────── */
@@ -618,14 +730,15 @@ export async function markOutboxFailed(key: string, queuedAt: number, error: str
 /** Queue every scan, timing and hot-list event on the device (Settings → Send everything). */
 export async function enqueueAll(): Promise<number> {
   const d = await db();
-  const [scans, obs, events, flags] = await Promise.all([d.getAllKeys('scans'), d.getAllKeys('observations'), d.getAllKeys('hotEvents'), d.getAllKeys('flags')]);
+  const [scans, obs, events, flags, lists] = await Promise.all([d.getAllKeys('scans'), d.getAllKeys('observations'), d.getAllKeys('hotEvents'), d.getAllKeys('flags'), d.getAllKeys('lists')]);
   const tx = d.transaction('outbox', 'readwrite');
+  for (const id of lists) await queue(tx.store, 'list', id);
   for (const id of scans) await queue(tx.store, 'scan', id);
   for (const id of obs) await queue(tx.store, 'observation', id);
   for (const id of events) await queue(tx.store, 'hotEvent', id);
   for (const id of flags) await queue(tx.store, 'flag', id);
   await tx.done;
-  return scans.length + obs.length + events.length + flags.length;
+  return scans.length + obs.length + events.length + flags.length + lists.length;
 }
 
 /**
@@ -711,9 +824,13 @@ export async function replaceAll(data: {
     if (data.dismissed) await tx.objectStore('dismissed').clear();
   }
   for (const x of data.dismissed ?? []) await tx.objectStore('dismissed').put(x);
-  for (const l of data.lists) await tx.objectStore('lists').put(l);
+  for (const l of data.lists) {
+    await tx.objectStore('lists').put(l);
+    // WS5: restored lists go to the backend too (last edit wins there, by each list's updatedAt).
+    await queue(tx.objectStore('outbox'), 'list', l.id);
+  }
   for (const o of data.observations) await tx.objectStore('observations').put(o);
   for (const s of data.scans) await tx.objectStore('scans').put(s);
   await tx.done;
-  if (data.restrictionReports?.some((row) => row.pending)) queued();
+  if (data.lists.length || data.restrictionReports?.some((row) => row.pending)) queued();
 }

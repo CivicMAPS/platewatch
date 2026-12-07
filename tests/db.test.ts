@@ -29,6 +29,7 @@ import {
   removeOutbox,
   setOutboxHook,
   enqueueAll,
+  confirmSeenElsewhere,
 } from '../src/lib/db';
 import { applyDismissal } from '../src/lib/dismissal';
 import { newObservation } from '../src/lib/engine';
@@ -418,8 +419,8 @@ describe('timing location and correction history', () => {
     ]));
   });
 
-  it('keeps every scan, closes the timing on the earlier segment and keeps stable retry identities', async () => {
-    const { timingLocation, evaluate } = await import('../src/lib/engine');
+  it('a scan on another segment leaves the earlier timing open until the officer confirms (field test 2026-12-07 1.2)', async () => {
+    const { timingLocation, evaluate, seenElsewhere } = await import('../src/lib/engine');
     const start = at(2026, 11, 23, 9);
     const a = timed({ id: 'area-a', roadSegmentId: 'synthetic-segment', payment: { parkingArea: 'A', easyPark: [], payStay: [] } });
     const same = { ...a, id: 'same-location-list' };
@@ -435,13 +436,23 @@ describe('timing location and correction history', () => {
     // Field test 2026-12-07 1.1: the same council segment and side, whatever the parking area.
     expect(check(b)).toBe('timed_resighting');
     expect(check(other)).toBe('timed_new');
-    const second = scan('b1', other.id, start + 60_000, 'timing-b');
+    // Scanned on the other segment: held, not timed; the timing in A stays active.
+    const second = { ...scan('b1', other.id, start + 60_000), outcome: 'reviewed' as const, timingHeld: true as const };
     second.meta.timingLocation = timingLocation(other);
+    await saveScan(second);
+    await saveScan(second);
+    expect(await getObservations(a.id)).toMatchObject([{ id: 'timing-a', status: 'active' }]);
+    const open = seenElsewhere(await getAllObservations(), first.key, { listId: other.id, location: second.meta.timingLocation }, second.createdAt);
+    expect(open.map((o) => o.id)).toEqual(['timing-a']);
+    expect(seenElsewhere(await getAllObservations(), first.key, { listId: b.id, location: timingLocation(b) }, second.createdAt)).toEqual([]);
+    // Confirm: A closes and B starts, in one transaction.
     const ob = newObservation({ id: 'timing-b', list: other, plate: second.plate, scanId: second.id, at: second.createdAt, instance });
-    await saveScan(second, ob);
-    await saveScan(second, ob);
-    expect(await getObservations(a.id)).toMatchObject([{ id: 'timing-a', status: 'reset', closedAt: second.createdAt }]);
+    const recorded = { ...second, outcome: 'recorded' as const, observationId: ob.id, timingHeld: undefined };
+    await confirmSeenElsewhere({ closeIds: open.map((o) => o.id), at: second.createdAt, scanId: second.id, start: { scan: recorded, observation: ob } });
+    await confirmSeenElsewhere({ closeIds: open.map((o) => o.id), at: second.createdAt + 5, scanId: second.id });
+    expect(await getObservations(a.id)).toMatchObject([{ id: 'timing-a', status: 'reset', closedAt: second.createdAt, closedReason: 'seen_elsewhere', closedByScanId: 'b1' }]);
     expect(await getObservations(other.id)).toMatchObject([{ id: 'timing-b', status: 'active', scanCount: 1 }]);
+    expect(await getScan('b1')).toMatchObject({ outcome: 'recorded', observationId: 'timing-b' });
     expect(await getScan('a1')).toMatchObject({ plate: first.plate, observationId: 'timing-a' });
     expect((await getOutbox()).map(({ key }) => key).sort()).toEqual(['observation:timing-a', 'observation:timing-b', 'scan:a1', 'scan:b1']);
   });

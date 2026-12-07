@@ -16,6 +16,7 @@ import { buildEvidence, cameraFileMeta, captureMeta, type Evidence, type Pending
 import {
   deleteFlag,
   dismissOverstay,
+  confirmSeenElsewhere,
   expireObservations,
   getActiveObservations,
   getAllActiveObservations,
@@ -115,8 +116,13 @@ interface ResultState {
   /** The timing after a first-scan payment check (WF-S30), for the 702 offer. */
   observation?: Observation;
   /** Running timings of this plate on other lists, closed by this scan (WF-S27 27h). */
-  /** Timings on another segment shown as "Seen elsewhere" (field test 2026-12-07 1.1). */
-  closedElsewhere?: { listName: string; segment: string; startedAt: number }[];
+  /**
+   * The plate's running timings on another segment, shown as "Seen elsewhere" (field test
+   * 2026-12-07 1.1); they stay open until the officer confirms (1.2).
+   */
+  elsewhere?: { id: string; listName: string; segment: string; startedAt: number }[];
+  /** The officer confirmed: the timings above are closed (and a held timing here started). */
+  elsewhereConfirmed?: boolean;
 }
 
 
@@ -896,7 +902,8 @@ export function scanView(params: Record<string, string>, app: App): View {
         }
       }
 
-      const d = holdFirst(res.decision);
+      await lookElsewhere(l, plate, at);
+      const d = holdElsewhere(holdFirst(res.decision));
       // A timed kerb that is a permit zone at this time ("PZ at all other times") is checked like a
       // permit zone: no timer.
       if (l.type === 'timed' && d.kind !== 'zone_permits' && d.kind !== 'permit_unconfirmed') {
@@ -913,7 +920,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       dismissOpen = false;
 
       const observation = saved?.observationId && d.kind === 'timed_new' ? await getObservation(saved.observationId) : undefined;
-      result = await closeElsewhere({ plate, observation, decision: d, hotHits: res.hotHits, comparison, saved, possibleFirsts, hotScanIds });
+      result = await elsewhereOf({ plate, observation, decision: d, hotHits: res.hotHits, comparison, saved, possibleFirsts, hotScanIds });
       phase = 'result';
       manualOpen = false;
       void autoLookup();
@@ -1005,38 +1012,74 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
 
   /**
-   * WF-S27 27h: a scan recorded on this timed or permit-zone list closes the plate's running timings
-   * on every other list (status reset, reason seen_elsewhere, at this shutter time). Once per scan.
+   * WF-S27 27h as amended by the field test of 2026-12-07 (1.1, 1.2): the plate's running timings on
+   * another segment are shown as "Seen elsewhere". They stay open; only the officer's Confirm closes
+   * them. Looked up once per scan.
    */
-  const closeElsewhere = async (r: ResultState): Promise<ResultState> => {
+  const elsewhereOf = async (r: ResultState): Promise<ResultState> => {
     const s = r.saved;
-    if (!s || !list || s.listId !== list.id || (list.type !== 'timed' && list.type !== 'permit_zone') || r.closedElsewhere) return r;
-    const at = s.meta.capturedAt;
-    const open = seenElsewhere(await getAllActiveObservations(), s.key, { listId: list.id, location: s.meta.timingLocation }, at)
+    if (!s || !list || s.listId !== list.id || (list.type !== 'timed' && list.type !== 'permit_zone') || r.elsewhere) return r;
+    const open = seenElsewhere(await getAllActiveObservations(), s.key, { listId: list.id, location: s.meta.timingLocation }, s.meta.capturedAt)
       .filter((o) => o.id !== s.observationId);
-    const atomicallyClosed = (await getAllObservations()).filter((o) => o.closedByScanId === s.id);
-    if (!open.length && !atomicallyClosed.length) return r;
-    const where = async (o: Observation) => {
+    if (!open.length) return r;
+    const elsewhere = await Promise.all(open.map(async (o) => {
       const l = await getList(o.listId);
       const segment = (await getScan(o.firstScanId))?.meta.segment ?? (l?.type === 'timed' ? l.segment : undefined);
-      return { listName: l?.name ?? 'another list', segment: segment ? defaultListName(segment) : l?.name ?? 'another segment', startedAt: o.startedAt };
-    };
-    const closed = await Promise.all(atomicallyClosed.map(where));
-    for (const o of open) {
-      await putObservation({ ...o, status: 'reset', closedAt: at, closedReason: 'seen_elsewhere', closedByScanId: s.id });
-      closed.push(await where(o));
-    }
-    void logDiag('seen_elsewhere', { plate: s.plate, closed: open.length });
-    return { ...r, closedElsewhere: closed };
+      return { id: o.id, listName: l?.name ?? 'another list', segment: segment ? defaultListName(segment) : l?.name ?? 'another segment', startedAt: o.startedAt };
+    }));
+    void logDiag('seen_elsewhere', { plate: s.plate, listId: list.id, open: open.length });
+    return { ...r, elsewhere };
   };
 
-  /** 27h.2: grey, a recorded fact — the earlier timing in another location was closed. */
-  const closedElsewhereBanner = (r: ResultState): TemplateResult | typeof nothing => {
-    if (!r.closedElsewhere?.length) return nothing;
-    return html`<section class="rounded-md border border-neutral-300 bg-surface p-4 shadow-sm" data-testid="closed-elsewhere">
-      ${statusPill('not_in_force', 'Earlier timing closed')}
-      <p class="mt-2 text-sm text-neutral-800 wrap-anywhere">Seen elsewhere: ${r.closedElsewhere.map((c, i) => html`${i ? '; ' : ''}<span class="font-semibold">${c.segment}</span> <span class="font-plate">${formatClock(c.startedAt)}</span>`)}</p>
-      <a class="link mt-1 inline-block text-sm" href="#/plate/${encodeURIComponent(r.plate)}" data-testid="plate-history-link">Plate history</a>
+  /**
+   * Before a timing starts here: the plate's running timings on another segment (1.2). While any
+   * stands, a new timing waits for the officer's Confirm (patrol captures too).
+   */
+  let elsewhereOpen = false;
+  const lookElsewhere = async (l: PlateList, plate: string, at: number) => {
+    elsewhereOpen = (l.type === 'timed' || l.type === 'permit_zone')
+      && seenElsewhere(await getAllActiveObservations(), plateKey(plate), { listId: l.id, location: pending?.meta.timingLocation }, at).length > 0;
+  };
+  const holdElsewhere = (d: Decision): Decision =>
+    d.kind === 'timed_new' && elsewhereOpen ? { kind: 'timed_proceed', then: d } : d;
+
+  /** Confirm "Seen elsewhere": close the earlier timings and, if one was held, start the timing here. */
+  const confirmElsewhere = () => saveDecision(async (r, at) => {
+    if (!r.elsewhere?.length || r.elsewhereConfirmed || !r.saved) return r;
+    let next: ResultState = r;
+    let start: { scan: ScanRecord; observation: Observation } | undefined;
+    const d = r.decision;
+    if (d.kind === 'timed_proceed' && !r.dismissedReason && list?.type === 'timed') {
+      const obsId = uid();
+      const scan = await makeRecord(r.plate, list.id, 'recorded', obsId, { timingHeld: undefined });
+      const observation = newObservation({ id: obsId, list, plate: r.plate, scanId: scan.id, at, instance: d.then.instance, concession: d.then.concession });
+      start = { scan, observation };
+      next = { ...r, decision: d.then, saved: scan, observation };
+    }
+    const closed = await confirmSeenElsewhere({ closeIds: r.elsewhere.map((e) => e.id), at, scanId: next.saved!.id, ...(start ? { start } : {}) });
+    elsewhereOpen = false;
+    void logDiag('timing_close', { reason: 'seen_elsewhere_confirmed', plate: r.plate, listId: r.saved.listId, closed: closed.map((o) => ({ id: o.id, listId: o.listId })) });
+    if (start) void logDiag('timing_open', { plate: r.plate, listId: start.scan.listId, observationId: start.observation.id, scanId: start.scan.id });
+    return { ...next, elsewhereConfirmed: true };
+  });
+
+  /** "Seen elsewhere" (amber, the officer confirms) or, once confirmed, "Earlier timing closed" (grey). */
+  const elsewhereBanner = (r: ResultState): TemplateResult | typeof nothing => {
+    if (!r.elsewhere?.length) return nothing;
+    const where = html`Seen elsewhere: ${r.elsewhere.map((c, i) => html`${i ? '; ' : ''}<span class="font-semibold">${c.segment}</span> <span class="font-plate">${formatClock(c.startedAt)}</span>`)}`;
+    if (r.elsewhereConfirmed)
+      return html`<section class="rounded-md border border-neutral-300 bg-surface p-4 shadow-sm" data-testid="closed-elsewhere">
+        ${statusPill('not_in_force', 'Earlier timing closed')}
+        <p class="mt-2 text-sm text-neutral-800 wrap-anywhere">${where}</p>
+        <a class="link mt-1 inline-block text-sm" href="#/plate/${encodeURIComponent(r.plate)}" data-testid="plate-history-link">Plate history</a>
+      </section>`;
+    const held = r.decision.kind === 'timed_proceed' && !r.dismissedReason;
+    return html`<section class="rounded-md border-2 ${TONE_PANEL.pending} p-4" data-testid="seen-elsewhere">
+      ${statusPill('verify', 'Seen elsewhere')}
+      <p class="mt-2 text-sm text-neutral-800 wrap-anywhere">${where}</p>
+      <p class="mt-1 text-sm text-neutral-700">The earlier timing stays open until you confirm this is the same vehicle${held ? ' and it has moved here' : ''}.</p>
+      <button type="button" class="btn-primary mt-3 w-full" data-testid="confirm-elsewhere" ?disabled=${phase === 'saving'} @click=${() => void confirmElsewhere()}>${icon('check')} ${held ? 'Confirm: close earlier timing, start here' : 'Confirm: close earlier timing'}</button>
+      <a class="link mt-2 inline-block text-sm" href="#/plate/${encodeURIComponent(r.plate)}" data-testid="plate-history-link">Plate history</a>
     </section>`;
   };
 
@@ -1047,7 +1090,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     phase = 'saving';
     app.update();
     try {
-      result = await closeElsewhere(await fn(r, pending.meta.capturedAt));
+      result = await elsewhereOf(await fn(r, pending.meta.capturedAt));
       void autoLookup();
       const d = result.decision;
       const s = settings();
@@ -1083,7 +1126,9 @@ export function scanView(params: Record<string, string>, app: App): View {
   });
 
   /** Continue with the timing behind a pop-up (permit not exempting here / known vehicle not confirmed). */
-  const continueTiming = async (r: ResultState, l: TimedList, at: number, next: Decision, extra: Partial<ScanRecord> = {}) => {
+  const continueTiming = async (r: ResultState, l: TimedList, at: number, then: Decision, extra: Partial<ScanRecord> = {}) => {
+    // 1.2: a timing elsewhere still open holds a new timing here for the officer's Confirm.
+    const next = holdElsewhere(then);
     const applied = await applyTimed(r.plate, l, at, next, extra);
     const id = applied.saved?.observationId;
     return { ...r, decision: next, ...applied, saved: applied.saved ?? r.saved, observation: id ? await getObservation(id) : undefined };
@@ -1118,7 +1163,7 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /** First sighting held for the officer: Proceed starts the timing on the saved sighting. */
   const proceedTiming = () =>
-    decide((r, l, at) => (r.decision.kind === 'timed_proceed' && !r.dismissedReason ? continueTiming(r, l, at, r.decision.then) : Promise.resolve(r)));
+    decide((r, l, at) => (r.decision.kind === 'timed_proceed' && !r.dismissedReason && !(r.elsewhere?.length && !r.elsewhereConfirmed) ? continueTiming(r, l, at, r.decision.then) : Promise.resolve(r)));
 
   /** Known vehicle confirmed at the vehicle check: tag stays, recorded, no timer. */
   const confirmKnownVehicle = () =>
@@ -1207,6 +1252,13 @@ export function scanView(params: Record<string, string>, app: App): View {
         logPlateCorrection(obs.plate);
         phase = 'confirm';
         await check();
+      } else if (elsewhereOpen) {
+        // 1.2: the timing here waits for the officer to confirm "Seen elsewhere".
+        const then: Extract<Decision, { kind: 'timed_new' }> = { kind: 'timed_new', instance: d.instance, ...(d.concession ? { concession: d.concession } : {}) };
+        const saved = await makeRecord(result.plate, l.id, 'reviewed', null, { timingHeld: true });
+        await saveScan(saved);
+        result = { ...result, decision: { kind: 'timed_proceed', then }, saved };
+        feedback('warn', settings());
       } else {
         const saved = await recordNew(result.plate, l, at, d.instance, {}, d.concession);
         const observation = saved.observationId ? await getObservation(saved.observationId) : undefined;
@@ -1214,7 +1266,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         feedback('ok', settings());
       }
       // Same post-record processing as check() and saveDecision(): seen elsewhere (27h), payment lookup.
-      result = await closeElsewhere(result);
+      result = await elsewhereOf(result);
       void autoLookup();
       phase = 'result';
     } catch (e) {
@@ -1798,9 +1850,11 @@ export function scanView(params: Record<string, string>, app: App): View {
         const r0 = d.then.instance.restriction;
         if (r.dismissedReason)
           return statusCard('permit_valid', 'Sighting dismissed', html`${DISMISS_LABEL[r.dismissedReason]} · no timer`, 'result-dismissed', 'Dismissed');
-        return html`${statusCard('verify', 'Not timed yet', html`<span class="font-plate">${r0.code}</span> · ${formatMinutes(r0.limitMinutes)} · Proceed starts the timing.`, 'result-proceed', 'Proceed or dismiss')}
-          <div class="mt-3 grid grid-cols-2 gap-3">
-            <button type="button" class="btn-primary" data-testid="proceed-timing" ?disabled=${phase === 'saving'} @click=${() => void proceedTiming()}>${icon('check')} Proceed</button>
+        // 1.2: a timing still open elsewhere — Confirm on "Seen elsewhere" starts this one.
+        const waiting = !!r.elsewhere?.length && !r.elsewhereConfirmed;
+        return html`${statusCard('verify', 'Not timed yet', html`<span class="font-plate">${r0.code}</span> · ${formatMinutes(r0.limitMinutes)} · ${waiting ? 'Confirm “Seen elsewhere” to start the timing here.' : 'Proceed starts the timing.'}`, 'result-proceed', waiting ? 'Confirm or dismiss' : 'Proceed or dismiss')}
+          <div class="mt-3 grid ${waiting ? 'grid-cols-1' : 'grid-cols-2'} gap-3">
+            ${waiting ? nothing : html`<button type="button" class="btn-primary" data-testid="proceed-timing" ?disabled=${phase === 'saving'} @click=${() => void proceedTiming()}>${icon('check')} Proceed</button>`}
             <button type="button" class="btn-secondary" data-testid="dismiss-sighting" ?disabled=${phase === 'saving'} @click=${() => { dismissOpen = true; app.update(); }}>${icon('x')} Dismiss</button>
           </div>`;
       }
@@ -2181,7 +2235,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         ${r.hotHits.length ? hotAlert(r.hotHits) : nothing}
         ${r.hotHits.some((h) => h.strength === 'exact') ? hotAckPanel(r) : nothing}
         ${r.dismissedReason ? dismissedBanner(r.dismissedReason) : nothing}
-        ${closedElsewhereBanner(r)}
+        ${elsewhereBanner(r)}
         ${decisionPanel(r)}
         ${linkedNote(r)}
         ${r.saved?.infringement ? issuedCard(r.saved.infringement) : nothing}

@@ -786,6 +786,49 @@ async function main() {
   await waitText('No tagged vehicles');
   log('tagged vehicles: listed and removed in the development build');
 
+  // Field test 2026-12-07 1.2: a plate timed on Smith St and scanned on another segment is "Seen
+  // elsewhere"; the earlier timing stays open until the officer confirms, which closes it and starts
+  // the timing here.
+  const timedId = decodeURIComponent(timedUrl.split('#/list/')[1]);
+  const elsewhereTimings = () => page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) =>
+        res(ev.target.result.filter((o) => o.plate === 'ELS001').map((o) => `${o.listId}:${o.status}:${o.closedReason ?? ''}`).sort());
+    };
+  }));
+  await page.goto(timedUrl.replace('#/list/', '#/scan/'));
+  await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 20000 });
+  await page.click('[data-testid=shutter]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  await type('[data-testid=plate-input]', 'ELS001');
+  await page.click('[data-testid=check]');
+  await page.waitForSelector('[data-testid=result-recorded]', { timeout: 20000 });
+  await page.evaluate((id) => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction('lists', 'readwrite');
+      const store = tx.objectStore('lists');
+      store.get(id).onsuccess = (ev) => { const l = ev.target.result; store.put({ ...l, id: 'smoke-elsewhere', name: 'Brunswick St 2P', segment: { ...l.segment, street: 'Brunswick Street' } }); };
+      tx.oncomplete = () => res(undefined);
+    };
+  }), timedId);
+  await page.goto(`${ORIGIN}/#/scan/smoke-elsewhere`);
+  await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 20000 });
+  await page.click('[data-testid=shutter]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  await type('[data-testid=plate-input]', 'ELS001');
+  await page.click('[data-testid=check]');
+  await page.waitForSelector('[data-testid=seen-elsewhere] [data-testid=confirm-elsewhere]', { visible: true, timeout: 20000 });
+  const seen = await page.$eval('[data-testid=seen-elsewhere]', (el) => el.innerText);
+  if (!/Seen elsewhere: Smith/.test(seen)) throw new Error(`seen elsewhere names the segment: "${seen}"`);
+  if (await page.$('[data-testid=proceed-timing]')) throw new Error('Proceed offered while a timing elsewhere is open');
+  if (JSON.stringify(await elsewhereTimings()) !== JSON.stringify([`${timedId}:active:`])) throw new Error(`earlier timing must stay open: ${await elsewhereTimings()}`);
+  await shot('seen-elsewhere');
+  await page.click('[data-testid=confirm-elsewhere]');
+  await page.waitForSelector('[data-testid=closed-elsewhere]', { visible: true, timeout: 20000 });
+  const after = await elsewhereTimings();
+  if (JSON.stringify(after) !== JSON.stringify([`${timedId}:reset:seen_elsewhere`, 'smoke-elsewhere:active:'].sort())) throw new Error(`confirm closes the earlier timing and starts this one: ${after}`);
+  log('seen elsewhere: earlier timing stays open until Confirm; Confirm closes it and starts the timing here');
+
   // WF-S31 with a mock EnforcementMAPS host: no payment found → 702 → Issue infringement → hand-off
   // sheet → the wizard (mocked) issues → PIN shown, timing closed, record locked.
   await page.goto(timedUrl.replace('#/list/', '#/scan/'));

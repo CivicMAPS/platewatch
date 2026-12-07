@@ -1137,15 +1137,30 @@ export function scanView(params: Record<string, string>, app: App): View {
   const holdElsewhere = (d: Decision): Decision =>
     d.kind === 'timed_new' && elsewhereOpen ? { kind: 'timed_proceed', then: d } : d;
 
+  /**
+   * A dismissal that closes the timing (permit displayed, emergency vehicle): no further offence on
+   * this result. Disability (2 × allowance) and ticket (payment only) keep the timing, so an
+   * overstay (701) is still offered.
+   */
+  const closedByDismissal = (r: ResultState): boolean => !!r.dismissedReason && r.dismissedReason !== 'disability_permit' && r.dismissedReason !== 'ticket_displayed';
+
+  /** A first sighting whose timing waits for the officer (Proceed, or Confirm on "Seen elsewhere"). */
+  const timingHeld = (r: ResultState): boolean => r.decision.kind === 'timed_proceed' && !closedByDismissal(r);
+
   /** Confirm "Seen elsewhere": close the earlier timings and, if one was held, start the timing here. */
   const confirmElsewhere = () => saveDecision(async (r, at) => {
     if (!r.elsewhere?.length || r.elsewhereConfirmed || !r.saved) return r;
     let next: ResultState = r;
     let start: { scan: ScanRecord; observation: Observation } | undefined;
     const d = r.decision;
-    if (d.kind === 'timed_proceed' && !r.dismissedReason && list?.type === 'timed') {
+    // A ticket or disability dismissal keeps the held timing (disability: 2 × allowance); it starts here.
+    if (d.kind === 'timed_proceed' && timingHeld(r) && list?.type === 'timed') {
       const obsId = uid();
-      const scan = await makeRecord(r.plate, list.id, 'recorded', obsId, { timingHeld: undefined });
+      const { alertDismissal, exemption, flagCheck } = r.saved;
+      const scan = await makeRecord(r.plate, list.id, 'recorded', obsId, {
+        timingHeld: undefined,
+        ...(alertDismissal ? { alertDismissal } : {}), ...(exemption ? { exemption } : {}), ...(flagCheck ? { flagCheck } : {}),
+      });
       const observation = newObservation({ id: obsId, list, plate: r.plate, scanId: scan.id, at, instance: d.then.instance, concession: d.then.concession });
       start = { scan, observation };
       next = { ...r, decision: d.then, saved: scan, observation };
@@ -1167,7 +1182,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         <p class="mt-2 text-sm text-neutral-800 wrap-anywhere">${where}</p>
         <a class="link mt-1 inline-block text-sm" href="#/plate/${encodeURIComponent(r.plate)}" data-testid="plate-history-link">Plate history</a>
       </section>`;
-    const held = r.decision.kind === 'timed_proceed' && !r.dismissedReason;
+    const held = timingHeld(r);
     return html`<section class="rounded-md border-2 ${TONE_PANEL.pending} p-4" data-testid="seen-elsewhere">
       ${statusPill('verify', 'Seen elsewhere')}
       <p class="mt-2 text-sm text-neutral-800 wrap-anywhere">${where}</p>
@@ -1257,7 +1272,7 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /** First sighting held for the officer: Proceed starts the timing on the saved sighting. */
   const proceedTiming = () =>
-    decide((r, l, at) => (r.decision.kind === 'timed_proceed' && !r.dismissedReason && !(r.elsewhere?.length && !r.elsewhereConfirmed) ? continueTiming(r, l, at, r.decision.then) : Promise.resolve(r)));
+    decide((r, l, at) => (timingHeld(r) && r.decision.kind === 'timed_proceed' && !(r.elsewhere?.length && !r.elsewhereConfirmed) ? continueTiming(r, l, at, r.decision.then) : Promise.resolve(r)));
 
   /** Known vehicle confirmed at the vehicle check: tag stays, recorded, no timer. */
   const confirmKnownVehicle = () =>
@@ -1942,15 +1957,18 @@ export function scanView(params: Record<string, string>, app: App): View {
       }
       case 'timed_proceed': {
         const r0 = d.then.instance.restriction;
-        if (r.dismissedReason)
+        if (r.dismissedReason && closedByDismissal(r))
           return statusCard('permit_valid', 'Sighting dismissed', html`${DISMISS_LABEL[r.dismissedReason]} · no timer`, 'result-dismissed', 'Dismissed');
-        // 1.2: a timing still open elsewhere — Confirm on "Seen elsewhere" starts this one.
+        // 1.2: a timing still open elsewhere — Confirm on "Seen elsewhere" starts this one. A ticket
+        // or disability dismissal keeps it waiting for that Confirm (disability: 2 × allowance).
         const waiting = !!r.elsewhere?.length && !r.elsewhereConfirmed;
-        return html`${statusCard('verify', 'Not timed yet', html`<span class="font-plate">${r0.code}</span> · ${formatMinutes(r0.limitMinutes)} · ${waiting ? 'Confirm “Seen elsewhere” to start the timing here.' : 'Proceed starts the timing.'}`, 'result-proceed', waiting ? 'Confirm or dismiss' : 'Proceed or dismiss')}
-          <div class="mt-3 grid ${waiting ? 'grid-cols-1' : 'grid-cols-2'} gap-3">
+        const limit = d.then.concession === 'disability' ? r0.limitMinutes * 2 : r0.limitMinutes;
+        const kept = r.dismissedReason ? html` · ${DISMISS_LABEL[r.dismissedReason]}` : nothing;
+        return html`${statusCard('verify', 'Not timed yet', html`<span class="font-plate">${r0.code}</span> · ${formatMinutes(limit)}${kept} · ${waiting ? 'Confirm “Seen elsewhere” to start the timing here.' : 'Proceed starts the timing.'}`, 'result-proceed', r.dismissedReason ? 'Confirm' : waiting ? 'Confirm or dismiss' : 'Proceed or dismiss')}
+          ${r.dismissedReason && waiting ? nothing : html`<div class="mt-3 grid ${waiting || r.dismissedReason ? 'grid-cols-1' : 'grid-cols-2'} gap-3">
             ${waiting ? nothing : html`<button type="button" class="btn-primary" data-testid="proceed-timing" ?disabled=${phase === 'saving'} @click=${() => void proceedTiming()}>${icon('check')} Proceed</button>`}
-            <button type="button" class="btn-secondary" data-testid="dismiss-sighting" ?disabled=${phase === 'saving'} @click=${() => { dismissOpen = true; app.update(); }}>${icon('x')} Dismiss</button>
-          </div>`;
+            ${r.dismissedReason ? nothing : html`<button type="button" class="btn-secondary" data-testid="dismiss-sighting" ?disabled=${phase === 'saving'} @click=${() => { dismissOpen = true; app.update(); }}>${icon('x')} Dismiss</button>`}
+          </div>`}`;
       }
       case 'timed_resighting':
         if (d.observation.paymentOnly) return statusCard('reviewed', 'Paid parking re-sighting', 'This space requires payment and has no signed time limit.', 'result-resighting');
@@ -2152,13 +2170,6 @@ export function scanView(params: Record<string, string>, app: App): View {
     const s = r.saved;
     return s?.payment && !s.paymentConflict && lookupFor !== s.id ? off : null;
   };
-
-  /**
-   * A dismissal that closes the timing (permit displayed, emergency vehicle): no further offence on
-   * this result. Disability (2 × allowance) and ticket (payment only) keep the timing, so an
-   * overstay (701) is still offered.
-   */
-  const closedByDismissal = (r: ResultState): boolean => !!r.dismissedReason && r.dismissedReason !== 'disability_permit' && r.dismissedReason !== 'ticket_displayed';
 
   /** The offer the current result supports now, for the hand-off (re-checked at Start). */
   const currentOffer = (r = result): OffenceOffer | null => {
@@ -2391,7 +2402,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   /** A decision the officer must make before moving on (WF-S28 28b.6, 28g.4). */
   const openDecision = (r: ResultState): boolean =>
     r.decision.kind === 'timed_possible' || r.decision.kind === 'timed_permit' || r.decision.kind === 'zone_permits' || r.decision.kind === 'timed_flag_check' ||
-    (r.decision.kind === 'timed_proceed' && !r.dismissedReason) || mustAcknowledge(r);
+    timingHeld(r) || mustAcknowledge(r);
 
   /** Paid space: the numbers to check at this scan. */
   const isPaidSpace = (): boolean => paymentLines(pending?.meta.payment).length > 0;

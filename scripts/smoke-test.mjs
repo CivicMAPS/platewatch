@@ -855,6 +855,46 @@ async function main() {
   if (JSON.stringify(after) !== JSON.stringify([`${timedId}:reset:seen_elsewhere`, 'smoke-elsewhere:active:'].sort())) throw new Error(`confirm closes the earlier timing and starts this one: ${after}`);
   log('seen elsewhere: earlier timing stays open until Confirm; Confirm closes it and starts the timing here');
 
+  // Review of the same: a disability permit chosen while the timing waits for that Confirm keeps
+  // the timing (2 × allowance); Confirm closes the earlier one and starts it here.
+  const timingsOf = (plate) => page.evaluate((plate) => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) =>
+        res(ev.target.result.filter((o) => o.plate === plate).map((o) => `${o.listId}:${o.status}:${o.closedReason ?? ''}:${o.concession?.kind ?? ''}`).sort());
+    };
+  }), plate);
+  for (const [id, plate] of [[timedId, 'ELS002'], ['smoke-elsewhere', 'ELS002']]) {
+    await page.goto(`${ORIGIN}/#/`);
+    await page.goto(`${ORIGIN}/#/scan/${encodeURIComponent(id)}`);
+    await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 20000 });
+    await page.click('[data-testid=shutter]');
+    await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+    await type('[data-testid=plate-input]', plate);
+    await page.click('[data-testid=check]');
+  }
+  await page.waitForSelector('[data-testid=seen-elsewhere] [data-testid=confirm-elsewhere]', { visible: true, timeout: 20000 });
+  await page.click('[data-testid=dismiss-sighting]');
+  await page.waitForSelector('[data-testid=dismiss-disability_permit]:not([disabled])', { visible: true, timeout: 20000 });
+  await page.click('[data-testid=dismiss-disability_permit]');
+  await page.waitForFunction(() => /Disability permit displayed/.test(document.querySelector('[data-testid=result-proceed]')?.innerText ?? ''), { timeout: 20000 });
+  const heldLabel = await page.$eval('[data-testid=confirm-elsewhere]', (el) => el.innerText);
+  if (!/start here/.test(heldLabel)) throw new Error(`after a disability dismissal Confirm still starts the timing here: "${heldLabel}"`);
+  if (await page.$('[data-testid=dismiss-sighting]')) throw new Error('Dismiss offered again after a dismissal');
+  await page.click('[data-testid=confirm-elsewhere]');
+  await page.waitForSelector('[data-testid=closed-elsewhere]', { visible: true, timeout: 20000 });
+  await page.waitForSelector('[data-testid=disability-doubled]', { visible: true, timeout: 20000 });
+  const held = await timingsOf('ELS002');
+  if (JSON.stringify(held) !== JSON.stringify([`${timedId}:reset:seen_elsewhere:`, 'smoke-elsewhere:active::disability'].sort())) throw new Error(`disability dismissal then Confirm starts the timing here, doubled: ${held}`);
+  const heldScan = await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) =>
+        res(ev.target.result.filter((x) => x.plate === 'ELS002' && x.listId === 'smoke-elsewhere').map((x) => `${x.outcome}:${x.alertDismissal?.reason ?? ''}:${x.timingHeld ?? ''}`));
+    };
+  }));
+  if (JSON.stringify(heldScan) !== JSON.stringify(['recorded:disability_permit:'])) throw new Error(`the started scan keeps the dismissal: ${heldScan}`);
+  await shot('seen-elsewhere-disability');
+  log('seen elsewhere after a disability dismissal: Confirm closes the earlier timing and starts this one at 2 × allowance, dismissal kept');
+
   // Field test 2026-12-07 6.1: Scans · <plate> cards with a long list name and the FIRST SIGHTING
   // pill stay within a 412 px screen; the name ends with an ellipsis.
   const renameList = (id, name) => page.evaluate((id, name) => new Promise((res) => {

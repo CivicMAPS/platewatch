@@ -42,8 +42,20 @@ export function deploymentMode(env: Record<string, unknown> = import.meta.env ??
   return env.VITE_PLATEWATCH_MODE === 'enforcementmaps' ? 'enforcementmaps' : 'development';
 }
 
+/** WS5: the list mode the connected backend reports (`PLATEWATCH_LIST_MODE`); unset with no backend. */
+let backendMode: DeploymentMode | undefined;
+
+export function setBackendListMode(mode: DeploymentMode | undefined): void {
+  backendMode = mode;
+}
+
+/**
+ * EnforcementMAPS rules apply when the build says so or the connected backend has been switched to
+ * EnforcementMAPS mode, so lists the server manages cannot be changed on the handset.
+ */
 export function policyContext(): PolicyContext {
-  return { mode: deploymentMode(), role: deploymentMode() === 'enforcementmaps' ? 'officer' : undefined };
+  const mode: DeploymentMode = deploymentMode() === 'enforcementmaps' || backendMode === 'enforcementmaps' ? 'enforcementmaps' : 'development';
+  return { mode, role: mode === 'enforcementmaps' ? 'officer' : undefined };
 }
 
 export const isDevelopment = (ctx: PolicyContext): boolean => ctx.mode === 'development';

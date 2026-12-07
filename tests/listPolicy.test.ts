@@ -8,7 +8,9 @@ import {
   isActiveList,
   listPermissions,
   officerSource,
+  policyContext,
   reuseOfficerList,
+  setBackendListMode,
   temporaryLists,
   systemSource,
   type PolicyContext,
@@ -25,6 +27,24 @@ const system = { source: systemSource('zone-3.csv', NOW) };
 const officerToday = { source: officerSource(NOW) };
 const officerYesterday = { source: officerSource(YESTERDAY) };
 const legacy = { source: undefined as ListSource | undefined };
+
+describe('WS5: the backend list mode applies to the handset', () => {
+  it('a backend switched to EnforcementMAPS mode locks system lists on a development build', () => {
+    expect(policyContext().mode).toBe('development');
+    expect(listPermissions(system, policyContext(), NOW)).toMatchObject({ edit: true, delete: true });
+    setBackendListMode('enforcementmaps');
+    try {
+      expect(policyContext()).toEqual({ mode: 'enforcementmaps', role: 'officer' });
+      expect(listPermissions(system, policyContext(), NOW)).toMatchObject({ edit: false, delete: false, locked: 'system' });
+      expect(listPermissions(officerToday, policyContext(), NOW)).toMatchObject({ edit: true, delete: true });
+      expect(canImportOnDevice(policyContext())).toBe(false);
+      setBackendListMode('development');
+      expect(policyContext().mode).toBe('development');
+    } finally {
+      setBackendListMode(undefined);
+    }
+  });
+});
 
 describe('deploymentMode', () => {
   it('is development unless the build asks for EnforcementMAPS exactly', () => {

@@ -1110,11 +1110,12 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
 
   it('WS5: the handset sends its lists and takes newer ones, published lists, tags and deletions from elsewhere', async () => {
     const { closeDb, getFlag, getList, getLists, getOutbox, putList, deleteList } = await import('../src/lib/db');
+    await settleSync();
     await closeDb();
     await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
     const backend = await import('../src/lib/backend');
     // Wait for any sync already running (another test's), then one of our own.
-    const sync = async () => { await backend.syncNow(); await backend.syncNow(); };
+    const sync = async () => { await backend.syncNow(); await backend.syncNow(); await settleSync(); };
     // A list made before the handset was connected goes up on the first sync.
     await putList({ ...list, id: 'ws5-kerb', name: 'Little Bourke 2P' });
     backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '5123' }) as never);
@@ -1157,6 +1158,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
 
   it('WS5 enforcementmaps: an officer who signs in on a handset another officer used receives all of their own lists', async () => {
     const { closeDb, getList } = await import('../src/lib/db');
+    await settleSync();
     await closeDb();
     await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
     const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
@@ -1177,11 +1179,15 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
       backend.installBackend(() => settings as never);
       const dev = await backend.registerDevice();
       await fetch(`${url}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staffHeaders, body: JSON.stringify({ approve: true }) });
-      const sync = async () => { await backend.syncNow(); await backend.syncNow(); };
+      const sync = async () => { await backend.syncNow(); await backend.syncNow(); await settleSync(); };
       await sync();
       expect(backend.backendState().lastError).toBeUndefined();
       expect(await getList('ws5-sys-later')).toBeDefined();
       expect(await getList(mine.id)).toBeUndefined();
+      // The backend's mode now governs the handset: published lists are read-only here.
+      const { listPermissions, policyContext } = await import('../src/lib/listPolicy');
+      expect(policyContext().mode).toBe('enforcementmaps');
+      expect(listPermissions((await getList('ws5-sys-later'))!, policyContext())).toMatchObject({ edit: false, delete: false, locked: 'system' });
 
       // Officer 4471 signs in on this handset: their list, older than 5123's cursor, still arrives.
       settings.officerNumber = '4471';
@@ -1189,10 +1195,17 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
       expect(backend.backendState().lastError).toBeUndefined();
       expect(await getList(mine.id)).toMatchObject({ name: 'Officer 4471 watch' });
     } finally {
+      (await import('../src/lib/listPolicy')).setBackendListMode(undefined);
       await new Promise<void>((r) => enforce.close(() => r()));
     }
   });
 });
+
+/** Wait until no handset sync is running (a sync can queue one more run after it finishes). */
+async function settleSync(): Promise<void> {
+  const { backendState } = await import('../src/lib/backend');
+  for (let i = 0; i < 500 && backendState().syncing; i++) await new Promise((r) => setTimeout(r, 10));
+}
 
 function handoff(): InfringementHandoff {
   const list2 = list;

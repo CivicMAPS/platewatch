@@ -19,6 +19,7 @@ import { setAckSeconds } from './safety';
 import { applyInfringementResult, type InfringementHandoff, type InfringementResult } from './infringement';
 import { buildIssuedRecord, type WizardValues } from './issuance';
 import { allocateNumber, closeNumber, deviceKey, getBundle, holdWizard, ifAbandoned, raisePoolFloors, setSigningScope, evidenceJob, parseEvidenceJob, type StoredBundle } from './signer';
+import { policyContext, setBackendListMode } from './listPolicy';
 import { toLocalIso } from './time';
 import { serialPayment } from './paymentQueue';
 import { recordedPaymentOffer } from './recordSummary';
@@ -310,6 +311,31 @@ async function pushFlag(item: OutboxItem): Promise<boolean> {
 /** The backend's list mode, as last reported (development until it says otherwise). */
 export async function listSyncMode(): Promise<ListSyncMode> {
   return (await getKv<ListSyncMode>(LIST_MODE_KEY())) === 'enforcementmaps' ? 'enforcementmaps' : 'development';
+}
+
+const LIST_MODE_CACHE = 'platewatch.backendListMode.v1';
+
+/**
+ * Apply the backend's list mode to the handset's list permissions. Also kept in device storage so
+ * it holds from the first screen after a restart. True when the mode in force changed.
+ */
+function applyListMode(mode: ListSyncMode | undefined): boolean {
+  const before = policyContext().mode;
+  setBackendListMode(mode);
+  try {
+    if (mode) localStorage.setItem(LIST_MODE_CACHE, JSON.stringify({ scope: serverScope(), mode }));
+    else localStorage.removeItem(LIST_MODE_CACHE);
+  } catch { /* storage unavailable: the mode is applied again at the next sync */ }
+  return policyContext().mode !== before;
+}
+
+function cachedListMode(): ListSyncMode | undefined {
+  try {
+    const c = JSON.parse(localStorage.getItem(LIST_MODE_CACHE) ?? 'null') as { scope?: string; mode?: ListSyncMode } | null;
+    return c?.scope === serverScope() && (c.mode === 'enforcementmaps' || c.mode === 'development') ? c.mode : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** In EnforcementMAPS only the officer's own lists go up; system lists come from CommandMAPS. */
@@ -650,7 +676,10 @@ let again = false;
 
 /** Send the outbox and pull updates. Concurrent calls coalesce. */
 export function syncNow(): Promise<void> {
-  if (!isConfigured()) return Promise.resolve();
+  if (!isConfigured()) {
+    if (applyListMode(undefined)) bumpRemote();
+    return Promise.resolve();
+  }
   if (running) {
     again = true;
     return running;
@@ -669,6 +698,7 @@ export function syncNow(): Promise<void> {
       if (officer && me?.pools?.length) await raisePoolFloors(officer, me.pools, asked);
       // WS5: the backend's list mode, then (first time with this backend) this device's lists go up.
       if (me && serverScope() === asked) await putKv(LIST_MODE_KEY(), me.listMode === 'enforcementmaps' ? 'enforcementmaps' : 'development');
+      if (applyListMode(await listSyncMode())) bumpRemote();
       await seedLists(await listSyncMode());
       // Updates (void decisions, payments) are pulled even when sending failed, then the error shows.
       let pushError: unknown = null;
@@ -858,6 +888,11 @@ export function installBackend(getSettings: () => Settings): void {
   if (typeof window === 'undefined') return;
   const configured = isConfigured();
   setState({ configured });
+  // WS5: the list permissions the backend last set, before the first sync.
+  if (configured) {
+    applyListMode(cachedListMode());
+    void listSyncMode().then((m) => applyListMode(m) && bumpRemote());
+  }
   void getKv<number>(LAST_KEY()).then((lastSyncAt) => lastSyncAt && setState({ lastSyncAt }));
   void getKv<BackendState['device']>(DEVICE_KEY()).then((device) => {
     if (!device) return;

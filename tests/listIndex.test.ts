@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import {
+import { SEARCH_CATEGORIES,
   categoryKinds, councilInUse, councilProvider, groupByZone, hasLoadingZone, isAllTimesPermitZone, isMeterQuery, patrolZones, searchHome, searchTimedLists,
   zoneKey, zoneLabel, NO_ZONE, type SearchCategory,
 } from '../src/lib/listIndex';
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../src/lib/recentSearches';
+import { markListUsed, recentListIds, recentLists } from '../src/lib/recentLists';
 import type { TimedList } from '../src/lib/types';
 import { timed } from './fixtures';
 
@@ -221,7 +222,7 @@ describe('home search (field test 2026-12-07 item 5)', () => {
     expect(kinds('BTP3', ['zone'])[0]).toBe('match:far');
     expect(kinds('Marl', ['zone'])).toEqual([]);
   });
-  it('PARKING AREA follows the council in use: EasyPark areas and parking areas, or PayStay zones', () => {
+  it('PA (parking area) follows the council in use: EasyPark areas and parking areas, or PayStay zones', () => {
     expect([...categoryKinds(new Set(['parking_area']), 'easypark')].sort()).toEqual(['easypark', 'parkingarea']);
     expect([...categoryKinds(new Set(['parking_area']), 'paystay')]).toEqual(['paystay']);
     expect(kinds('4410', ['parking_area'], 'easypark')).toEqual([]);
@@ -259,6 +260,35 @@ describe('recent searches (field test 2026-12-07 item 5)', () => {
     addRecentSearch('Marl');
     clearRecentSearches();
     expect(recentSearches()).toEqual([]);
+  });
+});
+
+describe('Home tick boxes and recent lists (owner, 2026-12-07)', () => {
+  const store = new Map<string, string>();
+  beforeEach(() => {
+    store.clear();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) });
+  });
+  it('the tick boxes read St, PA, PEA, MID, each with a full name read aloud', () => {
+    expect(SEARCH_CATEGORIES.map((c) => c.label)).toEqual(['St', 'PA', 'PEA', 'MID']);
+    expect(SEARCH_CATEGORIES.map((c) => c.id)).toEqual(['street', 'parking_area', 'zone', 'meter']);
+    for (const c of SEARCH_CATEGORIES) expect(c.name.length).toBeGreaterThan(c.label.length);
+  });
+  it('keeps the lists last used on this phone, newest first, without repeats, across restarts', () => {
+    for (const id of ['a', 'b', 'c', 'd', 'e', 'b']) markListUsed(id);
+    expect(recentListIds().slice(0, 4)).toEqual(['b', 'e', 'd', 'c']);
+    expect(JSON.parse(store.get('platewatch.recentLists.v1')!).slice(0, 4)).toEqual(['b', 'e', 'd', 'c']);
+  });
+  it('shows at most 4, skipping lists that are gone, and fills from older ones', () => {
+    for (const id of ['a', 'b', 'c', 'd', 'e']) markListUsed(id);
+    const lists = ['a', 'b', 'c', 'e'].map((id) => ({ id }));
+    expect(recentLists(lists).map((l) => l.id)).toEqual(['e', 'c', 'b', 'a']);
+    expect(recentLists([])).toEqual([]);
+  });
+  it('storage that fails leaves no recent lists, and no error', () => {
+    vi.stubGlobal('localStorage', { getItem: () => { throw new Error('x'); }, setItem: () => { throw new Error('x'); } });
+    expect(() => markListUsed('a')).not.toThrow();
+    expect(recentListIds()).toEqual([]);
   });
 });
 

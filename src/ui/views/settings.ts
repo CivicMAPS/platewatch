@@ -340,7 +340,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
                 <option value="" ?selected=${!s.council}>Automatic: the loaded lists, then GPS</option>
                 ${['com', 'copp'].map((c) => html`<option value=${c} ?selected=${c === s.council}>${councilName(c)}</option>`)}
               </select>
-              <span class="text-sm text-neutral-600">Home search uses its payment areas (EasyPark or PayStay) for PARKING AREA.</span>
+              <span class="text-sm text-neutral-600">Home search uses its payment areas (EasyPark or PayStay) for PA (parking area).</span>
             </label>
             <label class="block">
               <span class="field-label">Segment alarm: minutes before the timings expire</span>

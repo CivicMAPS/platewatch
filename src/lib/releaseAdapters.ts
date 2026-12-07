@@ -72,7 +72,8 @@ const RULE_LABEL: Record<RuleType, string> = {
   other: 'Other',
 };
 const SHORT: Record<string, string> = { Street: 'St', Road: 'Rd', Avenue: 'Ave', Parade: 'Pde', Place: 'Pl', Highway: 'Hwy', Crescent: 'Cres', Court: 'Ct', Drive: 'Dr', Terrace: 'Tce', Boulevard: 'Bvd' };
-const short = (n: string) => n.replace(/\b(Street|Road|Avenue|Parade|Place|Highway|Crescent|Court|Drive|Terrace|Boulevard)$/, (w) => SHORT[w] ?? w);
+/** "Smith Street" → "Smith St". */
+export const shortStreet = (n: string) => n.replace(/\b(Street|Road|Avenue|Parade|Place|Highway|Crescent|Court|Drive|Terrace|Boulevard)$/, (w) => SHORT[w] ?? w);
 const SIDE_LETTER: Record<Side, string> = { north: 'N', south: 'S', east: 'E', west: 'W', centre: 'C', both: '', odd: 'odd', even: 'even' };
 
 const timesOf = (r: RuleRow) => (r.all_day || (r.start === '00:00' && r.end === '24:00') ? { allDay: true, startTime: '00:00', endTime: '24:00' } : { allDay: false, startTime: r.start!, endTime: r.end! });
@@ -163,12 +164,12 @@ export function releaseToDrafts(r: KerbsideRelease): { drafts: ReleaseDraft[]; s
     const extentBays = (bays.get(e.extent_id) ?? []).filter((b) => b.status === 'active');
     const located = extentBays.filter((b) => b.lat !== null && b.lng !== null);
     const sideLetter = SIDE_LETTER[e.side] ? ` (${SIDE_LETTER[e.side]})` : '';
-    const sub = e.from_label || e.to_label ? ` · ${short(e.from_label ?? '…')} – ${short(e.to_label ?? '…')}` : '';
+    const sub = e.from_label || e.to_label ? ` · ${shortStreet(e.from_label ?? '…')} – ${shortStreet(e.to_label ?? '…')}` : '';
     drafts.push({
       pending: !restrictions.length,
       list: {
         type: 'timed',
-        name: `${short(s.road_name)}, ${short(s.from_label)} – ${short(s.to_label)}${sideLetter}${sub}`,
+        name: `${shortStreet(s.road_name)}, ${shortStreet(s.from_label)} – ${shortStreet(s.to_label)}${sideLetter}${sub}`,
         notes: [e.notes, s.notes].filter(Boolean).join('\n'),
         segment: {
           street: s.road_name,

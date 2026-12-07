@@ -1,5 +1,6 @@
 import { paymentLines, restrictionPaymentLabel } from '../../lib/payment';
 import { zoneLabel } from '../../lib/listIndex';
+import { markListUsed } from '../../lib/recentLists';
 import { formatBays } from '../../lib/importer';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
@@ -109,6 +110,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
       return;
     }
     list = found;
+    markListUsed(found.id);
     if (isPlaceholderList(found)) {
       const waiting = new Set((await getOutbox()).filter((o) => o.kind === 'restrictionReport').map((o) => o.id));
       reports = (await reportsForList(found.id)).map((r) => ({ r, waiting: waiting.has(r.id) }));

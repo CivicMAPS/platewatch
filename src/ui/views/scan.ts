@@ -1,4 +1,5 @@
 import { patrol, hasPatrol, frameUrlFor, variantCheck, type PlateVariant, type Sighting } from '../../lib/patrol';
+import { markListUsed } from '../../lib/recentLists';
 import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
 import { defaultListName } from '../../lib/importer';
 import type { PluginListenerHandle } from '@capacitor/core';
@@ -2728,6 +2729,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         return;
       }
       list = found;
+      markListUsed(found.id);
       unsubscribePaymentRetry = onPaymentRetrySaved((scan, timing) => {
         if (!disposed && applyPaymentUpdate(scan, timing)) app.update();
       });

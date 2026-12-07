@@ -268,11 +268,11 @@ async function main() {
   await page.waitForSelector('[data-testid=import-save]:not([disabled])', { visible: true });
   await page.click('[data-testid=import-save]');
   await waitText('Zone 12 residents');
-  await waitText('RPA 24');
   if (await page.$('[aria-label="Scan Synthetic RPP Zone 24"]')) throw new Error('RPA allow list visible without a filter');
-  await click('RPA 24');
+  // Owner, 2026-12-07: no RPA pills on Home; an RPA is found by search.
+  await type('[data-testid=list-search]', 'RPA 24');
   await page.waitForSelector('[aria-label="Scan Synthetic RPP Zone 24"]', { visible: true });
-  if (await page.$('[aria-label="Scan Zone 12 residents"]')) throw new Error('RPA filter returned an unrelated allow list');
+  if (await page.$('[aria-label="Scan Zone 12 residents"]')) throw new Error('RPA search returned an unrelated allow list');
   await click('Synthetic RPP Zone 24');
   await page.waitForSelector('[data-testid=system-tag]', { visible: true });
   await page.setViewport({ width: 320, height: 700, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
@@ -427,9 +427,17 @@ async function main() {
   await page.goto(`${ORIGIN}/#/`);
   await click('Unassigned');
   if (await page.$('[aria-label="Scan Smith St 2P"], [aria-label="Selected segment"]')) throw new Error('Assigned timed list visible without a filter');
-  await click('Zone 9 · South Melbourne Market');
-  await waitText('Patrol zone 9 · South Melbourne Market');
+  // Owner, 2026-12-07: the pills are Unassigned and the 4 lists last used on this phone (tap opens);
+  // a patrol zone is found by search.
+  const timedId = decodeURIComponent(timedUrl.split('#/list/')[1]);
+  const pills = await page.$$eval('[data-testid=recent-list]', (b) => b.map((x) => x.dataset.listId));
+  if (pills.length > 4 || pills[0] !== timedId) throw new Error(`recent lists: ${pills.join()}`);
+  if (await page.$('[data-testid=zone-chip]:not(:first-child)')) throw new Error('area pills beside Unassigned without a host assignment');
+  await type('[data-testid=list-search]', 'South Melbourne Market');
   await page.waitForSelector('[aria-label="Scan Smith St 2P"]', { visible: true });
+  await page.click(`[data-testid=recent-list][data-list-id="${timedId}"]`);
+  await page.waitForFunction((u) => location.href === u, {}, timedUrl);
+  await page.goto(`${ORIGIN}/#/`);
   await click('Unassigned');
   await page.waitForSelector('[aria-label="Scan Zone 12 residents"]', { visible: true });
   await type('[data-testid=list-search]', '63758');
@@ -441,6 +449,15 @@ async function main() {
   log('home defaults to unassigned lists; patrol zone, RPA, bay sign and PayStay filters reveal matching lists');
   // Field test 2026-12-07 item 5: tick boxes (not chips), meter IDs, recent searches, council in use.
   if ((await page.$$('[data-testid=search-category] input[type=checkbox]')).length !== 4) throw new Error('four search tick boxes expected');
+  // Owner, 2026-12-07: St, PA, PEA, MID on one line on a 412 px phone, also at Android's larger fonts.
+  await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  for (const scale of ['100%', '130%']) {
+    await page.evaluate((scale) => { document.documentElement.style.fontSize = scale; }, scale);
+    const boxes = await page.$$eval('[data-testid=search-category]', (els) => els.map((e) => ({ text: e.textContent.trim(), top: Math.round(e.getBoundingClientRect().top) })));
+    if (boxes.map((x) => x.text).join() !== 'St,PA,PEA,MID' || new Set(boxes.map((x) => x.top)).size !== 1) throw new Error(`tick boxes at ${scale}: ${JSON.stringify(boxes)}`);
+  }
+  await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+  await shot('home-tick-boxes');
   await page.$eval('[data-testid=list-search]', (el) => { el.value = ''; });
   await type('[data-testid=list-search]', 'GLP1');
   await page.waitForSelector('[data-testid=search-results] [data-testid=timed-row]');
@@ -815,7 +832,6 @@ async function main() {
   // Field test 2026-12-07 1.2: a plate timed on Smith St and scanned on another segment is "Seen
   // elsewhere"; the earlier timing stays open until the officer confirms, which closes it and starts
   // the timing here.
-  const timedId = decodeURIComponent(timedUrl.split('#/list/')[1]);
   const elsewhereTimings = () => page.evaluate(() => new Promise((res) => {
     indexedDB.open('platewatch').onsuccess = (e) => {
       e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) =>
@@ -1300,7 +1316,11 @@ async function main() {
   await waitText('1 timed list updated');
   await page.click('[data-testid=import-save]');
   await waitText('Imported: 54 list(s) created, 1 updated');
-  await waitText('Zone 10');
+  // Owner, 2026-12-07: zones are found by search (PEA), not by a pill.
+  await page.goto(`${ORIGIN}/#/`);
+  await type('[data-testid=list-search]', 'Patrol zone 10');
+  await waitText('Patrol zone 10');
+  await click('Unassigned');
   log('civicmaps.kerbside_release import: Patrol Area 10 → 54 new placeholders + 1 matched by extent ID');
 
   // The zone scroller must stay in its grid column, and the buttons must stay inside the screen.
@@ -1336,7 +1356,7 @@ async function main() {
     await page.reload();
     await waitText('Unassigned');
     if (await page.$('[aria-label="Scan Synthetic layout check 3"]')) throw new Error('Assigned list on the unfiltered finder');
-    await click('Zone 83 · Synthetic long patrol zone 3');
+    await type('[data-testid=list-search]', 'Synthetic long patrol zone 3');
     await page.waitForSelector('[aria-label="Scan Synthetic layout check 3"]', { visible: true });
     const layout = await page.evaluate(() => {
       const { clientWidth, scrollWidth } = document.documentElement;

@@ -302,3 +302,54 @@ describe('full export without one huge string (WebView crash on export with scan
     expect(parsed).toMatchObject({ schema: BACKUP_SCHEMA, includesScans: false, scans: [], dismissed: [] });
   });
 });
+
+describe('restore read a piece at a time (large backup restore)', () => {
+  /** A file whose text cannot be read whole: restore must stream it. */
+  class StreamOnly extends Blob {
+    override text(): Promise<string> { throw new Error('read whole'); }
+    override arrayBuffer(): Promise<ArrayBuffer> { throw new Error('read whole'); }
+  }
+  const capture = (id: string): DismissedCapture => ({
+    id, plate: 'STRM01', ocrText: 'STRM01', ocrEngine: 'patrol', intendedListId: 'L1', intendedListName: 'york_784',
+    meta: { capturedAt: 1_795_211_529_148, capturedAtLocal: '2026-11-21T08:52:09.148+11:00', timeZone: 'Australia/Melbourne', location: null, locationAgeMs: null, userAgent: 'test' },
+    image: new Blob([new Uint8Array([0xff, 0xd8, 1, 0xff, 0xd9])], { type: 'image/jpeg' }),
+    thumb: new Blob([new Uint8Array([0xff, 0xd8, 2, 0xff, 0xd9])], { type: 'image/jpeg' }),
+    sha256: 'abc', createdAt: 1_795_211_600_000,
+  });
+
+  it('restores scans, their images and dismissed captures from a file streamed in pieces', async () => {
+    const c = capture('stream-1');
+    await saveScan({
+      id: 'stream-scan', listId: 'L1', observationId: null, plate: c.plate, key: c.plate, ocrText: '', ocrConfidence: null, corrected: false,
+      outcome: 'recorded', meta: c.meta, image: c.image, thumb: c.thumb, sha256: c.sha256, createdAt: c.createdAt,
+    });
+    await saveDismissed(c);
+    const file = await createBackup(true, 'test', { includeDismissed: true });
+    await clearDismissed();
+    const r = await restoreBackup(new StreamOnly([file]), false);
+    expect(r.scans).toBeGreaterThanOrEqual(1);
+    expect(r.dismissed).toBeGreaterThanOrEqual(1);
+    const scan = await getScan('stream-scan');
+    expect([...new Uint8Array(await scan!.image.arrayBuffer())]).toEqual([0xff, 0xd8, 1, 0xff, 0xd9]);
+    expect([...new Uint8Array(await scan!.thumb.arrayBuffer())]).toEqual([0xff, 0xd8, 2, 0xff, 0xd9]);
+    expect((await getDismissed()).map((d) => d.id)).toContain('stream-1');
+  });
+
+  it('reads backups made before this build (scans before dismissed, tags after)', async () => {
+    const old = JSON.stringify({
+      schema: BACKUP_SCHEMA, version: 1, exportedAt: '2026-11-30T00:00:00Z', appVersion: '1.1.0', includesScans: true,
+      lists: [timed({ id: 'old-list' })], observations: [],
+      scans: [{ id: 'old-scan', listId: 'old-list', observationId: null, plate: 'OLD001', key: 'OLD001', meta: { capturedAt: 1 }, image: 'data:image/jpeg;base64,/9j/2Q==', thumb: 'data:image/jpeg;base64,/9j/2Q==' }],
+      includesDismissed: false, dismissed: [],
+      flags: [{ plate: 'OLD001', kind: 'disability', createdAt: 1, sourceScanId: 'old-scan', confirmedDay: '2026-11-30' }],
+    });
+    const r = await restoreBackup(new StreamOnly([old]), false);
+    expect(r).toEqual({ lists: 1, scans: 1, dismissed: 0 });
+    expect((await getScan('old-scan'))?.plate).toBe('OLD001');
+  });
+
+  it('stops on a file that is not a backup, and reports a broken one as not valid JSON', async () => {
+    await expect(restoreBackup(new StreamOnly([JSON.stringify({ schema: 'other', scans: [] })]), true)).rejects.toThrow('Not a PlateWatch backup file.');
+    await expect(restoreBackup(new StreamOnly(['{"schema":"platewatch.backup","scans":[{"id":']), true)).rejects.toThrow('File is not valid JSON.');
+  });
+});

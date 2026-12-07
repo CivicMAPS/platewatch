@@ -133,7 +133,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     busy = true;
     app.update();
     try {
-      const r = await restoreBackup(await file.text(), merge);
+      const r = await restoreBackup(file, merge);
       app.toast(`Imported ${r.lists} list(s), ${r.scans} scan record(s)${r.dismissed ? ` and ${r.dismissed} dismissed capture(s)` : ''}.`, 'success');
     } catch (e) {
       app.toast(`Import failed: ${(e as Error).message}`, 'error');

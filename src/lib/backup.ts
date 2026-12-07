@@ -1,6 +1,7 @@
 /** JSON backup / restore. Images are embedded as base64 data URLs when included. */
 import { getAllHotEvents, getAllObservations, getAllScans, getDismissed, getFlags, getLists, getRestrictionReportBackup, migrateVehicleDetails, replaceAll, type RestrictionReportBackup } from './db';
 import { dataUrlToBlob } from './exif';
+import { blobText, JsonSyntaxError, streamJsonObject } from './jsonStream';
 import { plateKey } from './plate';
 import { normalisePayment, prunePaidBy } from './payment';
 import { SIDES } from './kerbsideRelease';
@@ -214,6 +215,47 @@ export function parseBackup(text: string): {
   } catch {
     throw new Error('File is not valid JSON.');
   }
+  return backupFromObject(raw);
+}
+
+type ParsedBackup = ReturnType<typeof parseBackup>;
+
+/** One scan from a backup, its images back as Blobs; undefined when malformed. */
+function importScan(s: unknown): ScanRecord | undefined {
+  if (!isObj(s) || typeof s.id !== 'string' || typeof s.image !== 'string' || typeof s.thumb !== 'string') return undefined;
+  if (!s.image.startsWith('data:image/') || !s.thumb.startsWith('data:image/')) return undefined;
+  if (!isObj(s.meta) || typeof s.meta.capturedAt !== 'number') return undefined;
+  if (typeof s.paymentAlertDismissedAt !== 'number' || !Number.isFinite(s.paymentAlertDismissedAt)) delete s.paymentAlertDismissedAt;
+  const meta = { ...s.meta, payment: sanitisePayment(s.meta.payment) };
+  return {
+    ...(s as unknown as ScanRecord), meta: meta as unknown as ScanRecord['meta'],
+    image: dataUrlToBlob(s.image), thumb: dataUrlToBlob(s.thumb),
+    payment: importPayment(s.payment), paymentAlt: importPayment(s.paymentAlt),
+  };
+}
+
+/** One dismissed capture from a backup; undefined when malformed. */
+function importDismissed(d: unknown): DismissedCapture | undefined {
+  if (!isObj(d) || typeof d.id !== 'string' || typeof d.image !== 'string' || typeof d.thumb !== 'string') return undefined;
+  if (!d.image.startsWith('data:image/') || !d.thumb.startsWith('data:image/')) return undefined;
+  if (!isObj(d.meta) || typeof d.meta.capturedAt !== 'number') return undefined;
+  return {
+    ...(d as unknown as DismissedCapture),
+    plate: str(d.plate),
+    ocrText: str(d.ocrText),
+    intendedListId: str(d.intendedListId),
+    intendedListName: str(d.intendedListName),
+    createdAt: typeof d.createdAt === 'number' ? d.createdAt : d.meta.capturedAt,
+    image: dataUrlToBlob(d.image),
+    thumb: dataUrlToBlob(d.thumb),
+  };
+}
+
+/**
+ * A parsed backup object. `scans` and `dismissed` may be given already imported (the streamed
+ * restore imports them one at a time as they are read).
+ */
+function backupFromObject(raw: unknown, streamed?: { scans: ScanRecord[]; dismissed: DismissedCapture[] }): ParsedBackup {
   if (!isObj(raw) || raw.schema !== BACKUP_SCHEMA) throw new Error('Not a PlateWatch backup file.');
   if (typeof raw.version !== 'number' || raw.version > BACKUP_VERSION)
     throw new Error('Backup was created by a newer version of PlateWatch.');
@@ -298,38 +340,10 @@ export function parseBackup(text: string): {
     (o): o is Observation => isObj(o) && typeof o.id === 'string' && typeof o.listId === 'string',
   );
 
-  const scans: ScanRecord[] = [];
-  for (const s of Array.isArray(raw.scans) ? raw.scans : []) {
-    if (!isObj(s) || typeof s.id !== 'string' || typeof s.image !== 'string' || typeof s.thumb !== 'string') continue;
-    if (!s.image.startsWith('data:image/') || !s.thumb.startsWith('data:image/')) continue;
-    if (!isObj(s.meta) || typeof s.meta.capturedAt !== 'number') continue;
-    if (typeof s.paymentAlertDismissedAt !== 'number' || !Number.isFinite(s.paymentAlertDismissedAt)) delete s.paymentAlertDismissedAt;
-    const meta = { ...s.meta, payment: sanitisePayment(s.meta.payment) };
-    scans.push({
-      ...(s as unknown as ScanRecord), meta: meta as unknown as ScanRecord['meta'],
-      image: dataUrlToBlob(s.image), thumb: dataUrlToBlob(s.thumb),
-      payment: importPayment(s.payment), paymentAlt: importPayment(s.paymentAlt),
-    });
-  }
-  let dismissed: DismissedCapture[] | undefined;
-  if (raw.includesDismissed === true) {
-    dismissed = [];
-    for (const d of Array.isArray(raw.dismissed) ? raw.dismissed : []) {
-      if (!isObj(d) || typeof d.id !== 'string' || typeof d.image !== 'string' || typeof d.thumb !== 'string') continue;
-      if (!d.image.startsWith('data:image/') || !d.thumb.startsWith('data:image/')) continue;
-      if (!isObj(d.meta) || typeof d.meta.capturedAt !== 'number') continue;
-      dismissed.push({
-        ...(d as unknown as DismissedCapture),
-        plate: str(d.plate),
-        ocrText: str(d.ocrText),
-        intendedListId: str(d.intendedListId),
-        intendedListName: str(d.intendedListName),
-        createdAt: typeof d.createdAt === 'number' ? d.createdAt : d.meta.capturedAt,
-        image: dataUrlToBlob(d.image),
-        thumb: dataUrlToBlob(d.thumb),
-      });
-    }
-  }
+  const scans: ScanRecord[] = streamed?.scans
+    ?? (Array.isArray(raw.scans) ? raw.scans : []).map(importScan).filter((x): x is ScanRecord => !!x);
+  const dismissed: DismissedCapture[] | undefined = raw.includesDismissed !== true ? undefined
+    : streamed?.dismissed ?? (Array.isArray(raw.dismissed) ? raw.dismissed : []).map(importDismissed).filter((x): x is DismissedCapture => !!x);
   const flags = Array.isArray(raw.flags)
     ? (raw.flags as unknown[])
         .filter((f): f is Record<string, unknown> => isObj(f) && typeof f.plate === 'string' && (f.kind === 'disability' || f.kind === 'permit' || f.kind === 'emergency'))
@@ -354,8 +368,34 @@ export function parseBackup(text: string): {
   return { lists, observations, scans, dismissed, ...(flags ? { flags } : {}), ...(hotEvents ? { hotEvents } : {}), ...(restrictionReports ? { restrictionReports } : {}) };
 }
 
-export async function restoreBackup(text: string, merge: boolean): Promise<{ lists: number; scans: number; dismissed: number }> {
-  const data = parseBackup(text);
+/**
+ * Read a backup file a piece at a time: everything but the scans and dismissed captures is
+ * parsed as before; those are read one at a time, their images turned into Blobs as they come,
+ * so neither the file nor its images exist as one string (a large full backup crashed the
+ * WebView when read whole). Restored in one transaction, as before.
+ */
+export async function readBackup(file: Blob): Promise<ParsedBackup> {
+  const head: Record<string, unknown> = {};
+  const scans: ScanRecord[] = [];
+  const dismissed: DismissedCapture[] = [];
+  try {
+    await streamJsonObject(blobText(file), new Set(['scans', 'dismissed']), (key, value) => {
+      // Stop at once on a file that is not a backup, before reading the rest of it.
+      if (key === 'schema' && value !== BACKUP_SCHEMA) throw new Error('Not a PlateWatch backup file.');
+      head[key] = value;
+    }, (key, element) => {
+      const item = key === 'scans' ? importScan(element) : importDismissed(element);
+      if (item) (key === 'scans' ? scans : dismissed).push(item as ScanRecord & DismissedCapture);
+    });
+  } catch (e) {
+    if (e instanceof JsonSyntaxError) throw new Error('File is not valid JSON.');
+    throw e;
+  }
+  return backupFromObject(head, { scans, dismissed });
+}
+
+export async function restoreBackup(file: Blob | string, merge: boolean): Promise<{ lists: number; scans: number; dismissed: number }> {
+  const data = await readBackup(typeof file === 'string' ? new Blob([file]) : file);
   await replaceAll({ ...data, merge });
   return { lists: data.lists.length, scans: data.scans.length, dismissed: data.dismissed?.length ?? 0 };
 }

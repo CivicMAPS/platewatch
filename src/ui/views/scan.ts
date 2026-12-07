@@ -1314,7 +1314,12 @@ export function scanView(params: Record<string, string>, app: App): View {
       if (d.kind === 'timed_proceed') {
         const r0 = d.then.instance.restriction;
         // Ticket or disability permit: the timing starts (disability: twice the allowance).
-        if (reason === 'ticket_displayed') return { ...(await continueTiming(r, l, at, d.then, { alertDismissal: { reason, at: Date.now() } })), dismissedReason: reason };
+        if (reason === 'ticket_displayed') {
+          const next = await continueTiming(r, l, at, d.then, { alertDismissal: { reason, at: Date.now() } });
+          // Held for "Seen elsewhere": the ticket waives payment on the timing Confirm starts, as
+          // applyDismissal does for a running timing.
+          return { ...next, dismissedReason: reason, ...(next.decision.kind === 'timed_proceed' ? { heldWaiver: 'ticket' as const } : {}) };
+        }
         if (reason === 'disability_permit') {
           if (!disabilityDoubles(r0.code, r0.description)) return r;
           const next = await continueTiming(r, l, at, { ...d.then, concession: 'disability' }, { alertDismissal: { reason, at: Date.now() } });

@@ -109,14 +109,14 @@ describe('council offence labels (OQ30-8)', () => {
   });
 });
 
-describe('review of 2026-12-07: a foreshore waiver accepted while the timing is held', () => {
-  it('the timing started on Confirm carries the waiver, so no 702 is offered for missing payment', () => {
+describe('review of 2026-12-07: a foreshore or ticket waiver accepted while the timing is held', () => {
+  it.each(['foreshore', 'ticket'] as const)('%s: the timing started on Confirm carries the waiver, so no 702 is offered for missing payment', (waiver) => {
     const l = timed({ restrictions: [r2P()] });
     const t0 = at(2026, 12, 7, 10, 0);
     const instance = { restriction: l.restrictions[0]!, start: at(2026, 12, 7, 8, 0), end: at(2026, 12, 7, 18, 0) };
     const notFound = { status: 'not_found' as const, checkedAt: t0, source: 'easypark' as const };
-    const started = newObservation({ id: 'h', list: l, plate: 'FS1', scanId: 's', at: t0, instance, paymentWaived: 'foreshore' });
-    expect(started.paymentWaived).toBe('foreshore');
+    const started = newObservation({ id: 'h', list: l, plate: 'FS1', scanId: 's', at: t0, instance, paymentWaived: waiver });
+    expect(started.paymentWaived).toBe(waiver);
     expect(offenceFor({ ...started, payment: notFound } as never, t0 + 60_000)).toBeNull();
     // Without the waiver the same timing is a 702.
     const plain = newObservation({ id: 'p', list: l, plate: 'FS1', scanId: 's', at: t0, instance });

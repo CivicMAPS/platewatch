@@ -52,7 +52,7 @@ final class SegmentAlarms {
 
     /* ───────────── Stored alarms: id → {at, expiresAt, title, body, ringing, firedAt} ───────────── */
 
-    private static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS,Context.MODE_PRIVATE); }
+    static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS,Context.MODE_PRIVATE); }
 
     static synchronized JSONObject alarms(Context c) {
         try { return new JSONObject(prefs(c).getString("alarms","{}")); } catch (JSONException e) { return new JSONObject(); }

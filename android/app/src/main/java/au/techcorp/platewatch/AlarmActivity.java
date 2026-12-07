@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Build;
@@ -25,6 +26,14 @@ import org.json.JSONObject;
 public class AlarmActivity extends Activity {
     private TextView title, body;
     private String id;
+    /**
+     * Any change to the stored alarms (expiry, an answer from the notification, a new plan from the
+     * app) refreshes the screen: the next ringing alarm, or close when none rings, so an expired
+     * alarm does not stay on with the screen kept on. Held here: the preferences keep it weakly.
+     */
+    private final SharedPreferences.OnSharedPreferenceChangeListener changed = (p,key) -> {
+        if ("alarms".equals(key)) runOnUiThread(() -> { if (!isFinishing()) show(null); });
+    };
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -60,7 +69,13 @@ public class AlarmActivity extends Activity {
         buttons.addView(confirm,gap);
         root.addView(buttons,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT));
         setContentView(root);
+        SegmentAlarms.prefs(this).registerOnSharedPreferenceChangeListener(changed);
         show(getIntent().getStringExtra(SegmentAlarms.EXTRA_ID));
+    }
+
+    @Override protected void onDestroy() {
+        SegmentAlarms.prefs(this).unregisterOnSharedPreferenceChangeListener(changed);
+        super.onDestroy();
     }
 
     @Override protected void onNewIntent(Intent intent) {

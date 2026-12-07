@@ -835,10 +835,10 @@ public class PatrolCamera extends Plugin {
         // Every plate in the OCR band counts, in both modes: plates at an angle pass off-centre.
         Rect zone = onScreen;
         int window = stats.started();
-        com.google.android.gms.tasks.Task<Text> task;
-        try { task = reader.process(image); }
+        com.google.android.gms.tasks.Task<Text> ocrTask;
+        try { ocrTask = reader.process(image); }
         catch(RuntimeException ex) { stats.notStarted(window); frame.close(); return; }
-        task.addOnSuccessListener(result -> {
+        ocrTask.addOnSuccessListener(result -> {
             if (!current.equals(session)) return;
             long now = SystemClock.elapsedRealtime();
             noteBadges(result,onScreen,now,vehicle);

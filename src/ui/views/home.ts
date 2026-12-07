@@ -8,6 +8,7 @@ import {
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../../lib/recentSearches';
 import { recentLists } from '../../lib/recentLists';
 import { shortStreet } from '../../lib/releaseAdapters';
+import { shortName } from '../../lib/importer';
 import { geo } from '../../lib/geo';
 import { describeRestriction, nextRestrictionStart, restrictionInForce } from '../../lib/restriction';
 import { formatUntil } from '../../lib/time';
@@ -25,6 +26,37 @@ export function segmentLabel(l: Pick<TimedList, 'segment'>): string {
 }
 
 const SIDE_SHORT: Record<StreetSide, string> = { both: 'both sides', north: 'N side', south: 'S side', east: 'E side', west: 'W side', centre: 'centre', odd: 'odd nos', even: 'even nos' };
+
+/** Compass letter that leads a one-side kerb's title; both sides, centre, odd and even have none. */
+const SIDE_LETTER: Partial<Record<StreetSide, string>> = { north: 'N', south: 'S', east: 'E', west: 'W' };
+const SIDE_FULL: Record<StreetSide, string> = {
+  both: 'both sides', north: 'north side', south: 'south side', east: 'east side', west: 'west side',
+  centre: 'centre', odd: 'odd-numbered side', even: 'even-numbered side',
+};
+
+/**
+ * Owner, 2026-12-07: a Home kerb reads as three lines, led by its kerb side's compass letter:
+ * "W Rosamond St" / "From Chapel St → Woodstock St" / "west side". Street and cross streets use
+ * the short names (full or already abbreviated in the data); from/to keep their stored order.
+ * Home only: the scan and list screens keep `segmentLabel`.
+ */
+export function kerbTitle(seg: Pick<TimedList['segment'], 'street' | 'fromStreet' | 'toStreet' | 'side'>): { title: string; between: string; side: string } {
+  const letter = SIDE_LETTER[seg.side];
+  return {
+    title: `${letter ? `${letter} ` : ''}${shortName(seg.street)}`,
+    between: `From ${shortName(seg.fromStreet)} → ${shortName(seg.toStreet)}`,
+    side: SIDE_FULL[seg.side] ?? seg.side,
+  };
+}
+
+/** The three lines, then any bay or address sub-range. */
+function kerbLines(seg: TimedList['segment'], size: 'row' | 'preview' = 'row'): TemplateResult {
+  const k = kerbTitle(seg);
+  return html`<p class="wrap-anywhere ${size === 'preview' ? 'text-lg font-bold' : 'text-sm font-semibold'}" data-testid="kerb-title">${k.title}</p>
+    <p class="wrap-anywhere text-sm text-neutral-800" data-testid="kerb-between">${k.between}</p>
+    <p class="text-xs text-neutral-600" data-testid="kerb-side">${k.side}</p>
+    ${seg.subFrom ? html`<p class="wrap-anywhere text-xs text-neutral-700" data-testid="kerb-sub">${seg.subFrom}${seg.subTo ? ` → ${seg.subTo}` : ''}</p>` : nothing}`;
+}
 
 function listRpas(list: PlateList): string[] {
   if (list.type === 'hot') return [];
@@ -151,14 +183,12 @@ export function homeView(_p: Record<string, string>, app: App): View {
   const timedRow = (l: TimedList, now: number, matches: FieldMatch[], flat = false): TemplateResult => {
     const c = counts(l, now);
     const ids = [l.displayId ?? '', l.rpa ? `RPA ${l.rpa}` : '', ...paymentLines(l.payment).map((p) => p.replace('Parking area', 'Area').replace('AreaNumber ', '').replace('ParkingZone ', ''))].filter(Boolean);
-    return html`<li class="flex items-center gap-2 py-2" data-testid="timed-row">
+    return html`<li class="flex items-center gap-2 py-2" data-testid="timed-row" data-list-id=${l.id}>
       <button type="button" class="min-w-0 flex-1 text-left" @click=${() => {
         if (flat || !matchMedia('(min-width: 768px)').matches) openResult(l);
         else { previewId = l.id; app.update(); }
       }}>
-        ${flat ? html`<p class="text-xs font-semibold text-neutral-600">${l.segment.street}</p>` : nothing}
-        <p class="wrap-anywhere text-sm font-semibold">${l.segment.fromStreet} – ${l.segment.toStreet} <span class="font-normal text-neutral-600">· ${SIDE_SHORT[l.segment.side] ?? l.segment.side}</span></p>
-        ${l.segment.subFrom ? html`<p class="wrap-anywhere text-xs text-neutral-700">${l.segment.subFrom}${l.segment.subTo ? ` → ${l.segment.subTo}` : ''}</p>` : nothing}
+        ${kerbLines(l.segment)}
         <div class="mt-1 flex flex-wrap items-center gap-1.5">
           ${(l.restrictions.length || l.untimedControls?.length) ? statusChip(l, now) : statusPill('restrictions_to_enter')}
           ${c.tracked ? html`<span class="text-xs text-neutral-700">${c.tracked} tracked</span>` : nothing}
@@ -234,8 +264,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
     if (!selected) return nothing;
     const tracking = counts(selected, now);
     return html`<aside class="card hidden self-start md:sticky md:top-32 md:block" aria-label="Selected segment">
-      <h2 class="text-lg font-bold">${selected.segment.street}</h2>
-      <p class="mt-1 text-sm text-neutral-600">${selected.segment.fromStreet} – ${selected.segment.toStreet} · ${SIDE_SHORT[selected.segment.side]}</p>
+      ${kerbLines(selected.segment, 'preview')}
       <div class="mt-3">${statusChip(selected, now)}</div>
       <ul class="mt-3 grid gap-1 text-sm">${selected.restrictions.map((restriction) => html`<li>${describeRestriction(restriction)}</li>`)}
         ${paymentLines(selected.payment).map((line) => html`<li>${line}</li>`)}
@@ -267,10 +296,12 @@ export function homeView(_p: Record<string, string>, app: App): View {
       <h2 class="section-title">${LIST_TYPE_META[type].label}s</h2>
       <ul class="card divide-y divide-neutral-200 py-1">
         ${items.map(
-          (l) => html`<li class="flex items-center gap-2 py-2">
+          (l) => html`<li class="flex items-center gap-2 py-2" data-testid=${l.type === 'permit_zone' ? 'permit-zone-row' : nothing} data-list-id=${l.id}>
             <button type="button" class="min-w-0 flex-1 text-left" @click=${() => app.navigate(`/list/${l.id}`)}>
-              <p class="truncate text-sm font-semibold">${l.name}</p>
-              <p class="text-xs text-neutral-600">${l.type === 'permit_zone' ? `${segmentLabel(l)} · ${l.councilCode} RPA ${l.rpa}` : l.type !== 'timed' ? `${l.entries.length} plate${l.entries.length === 1 ? '' : 's'}` : ''}</p>
+              ${l.type === 'permit_zone'
+                ? html`${kerbLines(l.segment)}<p class="mt-0.5 font-plate text-xs text-neutral-600">${l.councilCode} RPA ${l.rpa}</p>`
+                : html`<p class="truncate text-sm font-semibold">${l.name}</p>
+                  <p class="text-xs text-neutral-600">${l.type !== 'timed' ? `${l.entries.length} plate${l.entries.length === 1 ? '' : 's'}` : ''}</p>`}
             </button>
             ${scanButton(l)}
           </li>`,

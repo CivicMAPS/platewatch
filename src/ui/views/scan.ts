@@ -57,7 +57,7 @@ import { host, officerNumber } from '../../lib/host';
 import { describeVehicle, EMPTY_VEHICLE, hasVehicle, vehicleOf } from '../../lib/vehicle';
 import { areaStateOf, makeFromText, mergeReads, resolveState, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
-import { applyInfringementResult, buildHandoff, canIssueInfringement, formatInfringementNumber } from '../../lib/infringement';
+import { applyInfringementResult, buildHandoff, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
 import { isConfigured as backendConfigured, paymentSessions, queueEvidence } from '../../lib/backend';
 import { firstLookalike, hotLookalikes, logChoice, permitLookalikes, sameVehicleLink, type HotLookalike, type PermitLookalike } from '../../lib/lookalike';
 import {
@@ -208,6 +208,8 @@ export function scanView(params: Record<string, string>, app: App): View {
   let topUp: { open: boolean; paidTo: string; endsTomorrow: boolean; error: string } = { open: false, paidTo: '', endsTomorrow: false, error: '' };
   /** Issue infringement hand-off sheet (WF-S31 31a), with the vehicle details and second plate entry. */
   let handoffOffer: OffenceOffer | null = null;
+  /** 1.4: "Same position? (tyre/valve)" asked for this offer before the hand-off. */
+  let positionAsk: OffenceOffer | null = null;
   let handoffVehicle: VehicleDetails = { ...EMPTY_VEHICLE };
   let plateSecond = '';
   /** Hand-off fields pre-filled from the scan's own read (not a registered entry): the officer checks them. */
@@ -2129,6 +2131,12 @@ export function scanView(params: Record<string, string>, app: App): View {
     const scan = result?.saved;
     const obs = result ? offerTiming(result) : undefined;
     if (!scan) return;
+    // Field test 2026-12-07 1.4: an overstay goes on to the wizard only after "Same position?" → Yes.
+    if (needsPositionCheck(scan)) {
+      positionAsk = offer;
+      app.update();
+      return;
+    }
     const plate = scan.plate;
     const key = plateKey(plate);
     const hot = result?.hotHits.find((h) => h.strength === 'exact' && h.entry.key === key)?.entry;
@@ -2146,6 +2154,37 @@ export function scanView(params: Record<string, string>, app: App): View {
     handoffOffer = offer;
     app.update();
   };
+
+  /** 1.4: the officer's answer is kept on the overstay record (evidence and hand-off). */
+  const answerPosition = async (same: boolean) => {
+    const offer = positionAsk;
+    const r = result;
+    positionAsk = null;
+    if (!offer || !r?.saved) return app.update();
+    try {
+      const fresh = await getScan(r.saved.id);
+      if (!fresh) throw new Error('Record not found.');
+      const saved: ScanRecord = { ...fresh, positionCheck: { answer: same ? 'same' : 'moved', at: Date.now() } };
+      await saveScan(saved);
+      result = { ...r, saved, ...(r.comparison ? { comparison: { ...r.comparison, current: saved } } : {}) };
+      void logDiag('position_check', { plate: saved.plate, listId: saved.listId, scanId: saved.id, samePosition: same, offence: offer.code });
+      if (same) await openHandoff(offer);
+      else app.toast('Not in the same position: no infringement from this overstay.', 'info');
+    } catch (e) {
+      app.toast(`Not saved: ${(e as Error).message}`, 'error');
+    }
+    app.update();
+  };
+
+  const positionSheet = (offer: OffenceOffer): TemplateResult => decisionSheet({
+    testid: 'position-check',
+    pill: statusPill('overstay', `${offer.code} · Overstay`),
+    title: 'Same position? (tyre/valve)',
+    onClose: () => { positionAsk = null; app.update(); },
+    body: html`<p>Check the tyre valve (or chalk) against the first sighting photo. Only a vehicle in the same position goes on to the infringement.</p>`,
+    actions: html`<button type="button" class="btn-primary" data-testid="position-same" @click=${() => void answerPosition(true)}>${icon('check')} Yes — same position</button>
+      <button type="button" class="btn-secondary" data-testid="position-moved" @click=${() => void answerPosition(false)}>${icon('x')} No — it has moved</button>`,
+  });
 
   /** The timing an offer is about (resighting or a first sighting with its payment check). */
   const offerTiming = (r: ResultState): Observation | undefined =>
@@ -2253,6 +2292,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       ${r.decision.kind === 'timed_permit' || r.decision.kind === 'zone_permits' ? permitSheet(r.decision) : nothing}
       ${dismissOpen ? dismissSheet(r) : nothing}
       ${handoffOffer ? handoffSheet(handoffOffer) : nothing}
+      ${positionAsk ? positionSheet(positionAsk) : nothing}
     </div>`;
   };
 

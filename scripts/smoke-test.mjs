@@ -849,6 +849,39 @@ async function main() {
   await shot('expired-first-sighting');
   log('first sighting past its allowance shows EXPIRED in history and on the list; the timing stays open');
 
+  // Field test 2026-12-07 1.4: on the overstay, Issue asks "Same position? (tyre/valve)" first; No
+  // stops there, Yes goes on to the hand-off. The answer is kept on the record.
+  await page.goto(`${ORIGIN}/#/scan/smoke-elsewhere`);
+  await page.evaluate(() => { window.EnforcementMAPS = { startInfringement: async () => ({ status: 'cancelled' }) }; });
+  await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 20000 });
+  await page.click('[data-testid=shutter]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  await type('[data-testid=plate-input]', 'ELS001');
+  await page.click('[data-testid=check]');
+  await page.waitForSelector('[data-testid=comparison][data-tone=alert]', { timeout: 20000 });
+  await page.waitForSelector('[data-testid=issue-infringement]', { visible: true, timeout: 20000 });
+  await page.click('[data-testid=issue-infringement]');
+  await page.waitForSelector('[data-testid=position-check]', { visible: true });
+  await shot('position-check');
+  await page.click('[data-testid=position-moved]');
+  await page.waitForSelector('[data-testid=position-check]', { hidden: true });
+  if (await page.$('[data-testid=handoff-sheet]')) throw new Error('hand-off opened after "No — it has moved"');
+  await page.click('[data-testid=issue-infringement]');
+  await page.waitForSelector('[data-testid=position-check]', { visible: true });
+  await page.click('[data-testid=position-same]');
+  await page.waitForSelector('[data-testid=handoff-sheet]', { visible: true, timeout: 20000 });
+  await page.$eval('[data-testid=handoff-sheet] .btn-ghost:last-child', (b) => b.click());
+  await page.waitForSelector('[data-testid=handoff-sheet]', { hidden: true });
+  const answers = await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) =>
+        res(ev.target.result.filter((x) => x.plate === 'ELS001' && x.outcome === 'overstay').map((x) => x.positionCheck?.answer ?? 'none'));
+    };
+  }));
+  if (JSON.stringify(answers) !== '["same"]') throw new Error(`position answer on the overstay record: ${answers}`);
+  await page.evaluate(() => { delete window.EnforcementMAPS; });
+  log('overstay → Issue asks "Same position? (tyre/valve)": No stops; Yes opens the hand-off; the answer is on the record');
+
   // WF-S31 with a mock EnforcementMAPS host: no payment found → 702 → Issue infringement → hand-off
   // sheet → the wizard (mocked) issues → PIN shown, timing closed, record locked.
   await page.goto(timedUrl.replace('#/list/', '#/scan/'));

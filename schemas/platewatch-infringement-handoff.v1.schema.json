@@ -513,6 +513,16 @@
         "alertDismissal": {
           "type": "object",
           "description": "Present if an overstay alert was dismissed and later re-raised (S32)"
+        },
+        "positionCheck": {
+          "type": "object",
+          "description": "Field test 2026-12-07 1.4: the officer's answer to \"Same position? (tyre/valve)\" on the overstay. Required for an overstay; only true reaches the wizard.",
+          "required": ["samePosition", "at"],
+          "additionalProperties": false,
+          "properties": {
+            "samePosition": { "type": "boolean" },
+            "at": { "type": "string", "format": "date-time" }
+          }
         }
       }
     }

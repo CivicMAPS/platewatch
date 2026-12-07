@@ -582,6 +582,11 @@ export interface ScanRecord {
   timingHeld?: true;
   /** Overstay alert dismissed by the officer after checking the vehicle. */
   alertDismissal?: { reason: DismissReason; at: number };
+  /**
+   * Field test 2026-12-07 1.4: on an overstay, "Same position? (tyre/valve)" answered before the
+   * infringement wizard. Only `same` continues to it.
+   */
+  positionCheck?: { answer: 'same' | 'moved'; at: number };
   /** A dismissed payment alert applies to this sighting. The parking timing continues. */
   paymentAlertDismissedAt?: number;
   /** Known-vehicle check on this scan: confirmed (tag kept) or not confirmed (tag removed). */

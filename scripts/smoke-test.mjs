@@ -855,6 +855,42 @@ async function main() {
   if (JSON.stringify(after) !== JSON.stringify([`${timedId}:reset:seen_elsewhere`, 'smoke-elsewhere:active:'].sort())) throw new Error(`confirm closes the earlier timing and starts this one: ${after}`);
   log('seen elsewhere: earlier timing stays open until Confirm; Confirm closes it and starts the timing here');
 
+  // Field test 2026-12-07 6.1: Scans · <plate> cards with a long list name and the FIRST SIGHTING
+  // pill stay within a 412 px screen; the name ends with an ellipsis.
+  const renameList = (id, name) => page.evaluate((id, name) => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction('lists', 'readwrite');
+      const store = tx.objectStore('lists');
+      let old = '';
+      store.get(id).onsuccess = (ev) => { old = ev.target.result.name; store.put({ ...ev.target.result, name }); };
+      tx.oncomplete = () => res(old);
+    };
+  }), id, name);
+  const elsewhereName = await renameList('smoke-elsewhere', 'w-MARLBOROUGH-woodstock-dead_end');
+  await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await page.goto(`${ORIGIN}/#/plate/ELS001/scans`);
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=history-scan]')].some((c) => /first sighting/i.test(c.innerText) && c.innerText.includes('w-MARLBOROUGH')), { timeout: 20000 });
+  // Also with Android's larger font sizes (the text, not the screen, grows).
+  for (const scale of ['100%', '115%', '130%']) {
+  await page.evaluate((scale) => { document.documentElement.style.fontSize = scale; }, scale);
+  const fit = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll('[data-testid=history-scan]')];
+    const name = cards.map((c) => c.querySelector('[data-testid=history-list-name]')).find((n) => n?.textContent.includes('w-MARLBOROUGH'));
+    return {
+      scroll: document.documentElement.scrollWidth, width: 412,
+      right: Math.max(...cards.map((c) => c.getBoundingClientRect().right)),
+      ellipsis: name ? getComputedStyle(name).textOverflow : 'missing',
+    };
+  });
+  if (fit.scroll > fit.width || fit.right > fit.width) throw new Error(`Scans cards overflow 412 px at font ${scale}: ${JSON.stringify(fit)}`);
+  if (fit.ellipsis !== 'ellipsis') throw new Error(`long list names must end with an ellipsis: ${JSON.stringify(fit)}`);
+  }
+  await shot('plate-scans-412');
+  await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+  await page.goto(`${ORIGIN}/#/`);
+  await renameList('smoke-elsewhere', elsewhereName);
+  log('Scans · plate at 412 px: long list name and FIRST SIGHTING pill, no horizontal scroll, name ends with …');
+
   // Field test 2026-12-07 1.3: past its allowance the first sighting shows EXPIRED in history and
   // on the list, while the timing stays open (a rescan here would be an overstay).
   await page.evaluate(() => new Promise((res) => {

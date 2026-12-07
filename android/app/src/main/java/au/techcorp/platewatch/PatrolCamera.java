@@ -216,12 +216,58 @@ public class PatrolCamera extends Plugin {
                     if (!current.equals(session)) {call.reject("Patrol ended");return;}
                     try {
                         provider = future.get();
-                        bindCamera(current,vehicle);
-                        call.resolve();
-                    } catch(Exception e) {finish();call.reject("Camera unavailable",e);}
+                    } catch(Exception e) {finish();call.reject("Camera unavailable",e);return;}
+                    // Field test 2026-12-07 6.2: bind only once the WebView has released the back
+                    // camera (the system reports it available), or after CAMERA_RELEASE_WAIT_MS;
+                    // the retry below stays as the backstop.
+                    whenCameraReleased(current,() -> {
+                        if (!current.equals(session)) {call.reject("Patrol ended");return;}
+                        try {
+                            bindCamera(current,vehicle);
+                            call.resolve();
+                        } catch(Exception e) {finish();call.reject("Camera unavailable",e);}
+                    });
                 },main);
             } catch(Exception e) {finish();call.reject("Patrol failed",e);}
         });
+    }
+
+    /** The longest the bind waits for the WebView to release the camera. */
+    private static final long CAMERA_RELEASE_WAIT_MS = 1_500;
+
+    /**
+     * Run `then` once the back camera is free: the camera service calls onCameraAvailable at once
+     * for a free camera, and again when its last user (the WebView) closes it. Gives up waiting
+     * after CAMERA_RELEASE_WAIT_MS and binds anyway; reports the wait as a `camera` event.
+     */
+    private void whenCameraReleased(String current,Runnable then) {
+        android.hardware.camera2.CameraManager manager = (android.hardware.camera2.CameraManager) getContext().getSystemService(Context.CAMERA_SERVICE);
+        String back = null;
+        try {
+            for (String id:manager.getCameraIdList()) {
+                Integer facing = manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
+                if (facing!=null && facing==CameraCharacteristics.LENS_FACING_BACK) { back = id; break; }
+            }
+        } catch(Exception ignored) {}
+        if (back==null) { then.run(); return; }
+        final String backId = back;
+        final long t0 = SystemClock.elapsedRealtime();
+        final boolean[] done = {false};
+        final android.hardware.camera2.CameraManager.AvailabilityCallback[] cb = {null};
+        java.util.function.Consumer<Boolean> finishWait = released -> {
+            if (done[0]) return;
+            done[0] = true;
+            try { manager.unregisterAvailabilityCallback(cb[0]); } catch(Exception ignored) {}
+            JSObject e = new JSObject();
+            e.put("released",released); e.put("waitMs",SystemClock.elapsedRealtime()-t0);
+            notifyListeners("camera",e);
+            if (current.equals(session)) then.run();
+        };
+        cb[0] = new android.hardware.camera2.CameraManager.AvailabilityCallback() {
+            @Override public void onCameraAvailable(String id) { if (backId.equals(id)) finishWait.accept(true); }
+        };
+        manager.registerAvailabilityCallback(cb[0],later);
+        later.postDelayed(() -> finishWait.accept(false),CAMERA_RELEASE_WAIT_MS);
     }
 
     /** Bind preview and analysis to the back camera, then watch for frames (camera retry). */

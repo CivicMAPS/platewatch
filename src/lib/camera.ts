@@ -19,10 +19,14 @@ export class CameraError extends Error {
   }
 }
 
+/** The longest stop() waits for the tracks to report ended. */
+const STOP_WAIT_MS = 1_000;
+
 export class CameraController {
   private stream: MediaStream | null = null;
   private video: HTMLVideoElement | null = null;
   private wakeLock: WakeLockSentinel | null = null;
+  private opening: Promise<void> | null = null;
   torchOn = false;
   zoom = 1;
 
@@ -44,7 +48,7 @@ export class CameraController {
     }
     this.video = video;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
+      const request = navigator.mediaDevices.getUserMedia({
         audio: false,
         video: {
           facingMode: { ideal: 'environment' },
@@ -55,6 +59,9 @@ export class CameraController {
           zoom: true,
         } as MediaTrackConstraints,
       });
+      // A stop() while the camera is opening waits for it, then closes it (6.2).
+      this.opening = request.then(() => undefined, () => undefined);
+      this.stream = await request;
     } catch (e) {
       const name = (e as DOMException).name;
       if (name === 'NotAllowedError' || name === 'SecurityError')
@@ -129,10 +136,20 @@ export class CameraController {
     }
   }
 
-  async stop(): Promise<void> {
-    for (const t of this.stream?.getTracks() ?? []) t.stop();
+  /**
+   * Stop the camera. Resolves once every track has ended and the video no longer holds the stream,
+   * so the native patrol camera can bind (field test 2026-12-07 6.2: the handoff raced the WebView
+   * still holding the camera). A camera still opening is waited for and closed too.
+   */
+  async stop(): Promise<{ tracks: number; ms: number; ended: boolean }> {
+    const t0 = Date.now();
+    if (this.opening) await this.opening;
+    this.opening = null;
+    const tracks = this.stream?.getTracks() ?? [];
+    for (const t of tracks) t.stop();
     this.stream = null;
     if (this.video) this.video.srcObject = null;
+    while (tracks.some((t) => t.readyState !== 'ended') && Date.now() - t0 < STOP_WAIT_MS) await new Promise((r) => setTimeout(r, 20));
     this.torchOn = false;
     try {
       await this.wakeLock?.release();
@@ -140,6 +157,7 @@ export class CameraController {
       /* already released */
     }
     this.wakeLock = null;
+    return { tracks: tracks.length, ms: Date.now() - t0, ended: tracks.every((t) => t.readyState === 'ended') };
   }
 }
 

@@ -500,7 +500,8 @@ export function scanView(params: Record<string, string>, app: App): View {
         await Promise.all(listeners.splice(0).map(h => h.remove()));
         if (!disposed) await reviewNext();
       }));
-      await camera.stop();
+      // 6.2: the WebView camera has stopped and released its tracks before the native bind.
+      void logDiag('camera_released', { mode, ...(await camera.stop()) });
       void logDiag('patrol_start', { mode, captureMode: 'multi', zoom: settings().cameraZoom, torch: torchWanted });
       await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: true, torch: torchWanted});
     } catch(e) {

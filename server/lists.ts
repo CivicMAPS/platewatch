@@ -152,8 +152,11 @@ export function registerLists(
     const lists = b.lists.map((l) => validList(l, (l as { id?: unknown })?.id as string));
     await change(async (q) => {
       for (const l of lists) {
-        const body = { ...l, updatedAt: at, source: { origin: 'system', importedFrom: from, importedAt: at } };
-        await write(q, { id: l.id, type: l.type, source: 'system', owner: null, body, at, deleted: false, by: `${s.name} (${s.id})` });
+        // After the version it replaces, even one stamped by a handset whose clock runs ahead.
+        const row = await current(q, l.id);
+        const stamp = Math.max(at, (row?.updated_at.getTime() ?? 0) + 1);
+        const body = { ...l, updatedAt: stamp, source: { origin: 'system', importedFrom: from, importedAt: at } };
+        await write(q, { id: l.id, type: l.type, source: 'system', owner: null, body, at: stamp, deleted: false, by: `${s.name} (${s.id})` });
       }
     });
     await deps.audit(c, 'lists_published', 'list', lists.map((l) => l.id).join(',').slice(0, 200), { count: lists.length, from });

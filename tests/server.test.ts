@@ -685,6 +685,16 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       expect((await call('GET', '/api/lists?after=-1', A)).status).toBe(400);
     });
 
+    it('a console publication is stamped after the version it replaces, even from a handset clock that runs ahead', async () => {
+      const ahead = Date.now() + 60_000;
+      expect((await call('PUT', '/api/lists/hot-fast', { ...A, body: { list: hot('hot-fast', ahead, 'From a fast handset') } })).json.status).toBe('applied');
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [hot('hot-fast', t(8), 'Published')] } })).json).toEqual({ published: 1 });
+      // B still holds the fast handset's version: sending it again does not undo the publication.
+      const again = await call('PUT', '/api/lists/hot-fast', { ...B, body: { list: hot('hot-fast', ahead, 'From a fast handset') } });
+      expect(again.json).toMatchObject({ status: 'stale', current: { list: { name: 'Published', source: { origin: 'system' } } } });
+      expect(again.json.current.updatedAt).toBeGreaterThan(ahead);
+    });
+
     it('enforcementmaps: system lists come from the console only; officer lists stay with their officer', async () => {
       const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
       const enforce = createServer((req, res) => void handler(req, res));

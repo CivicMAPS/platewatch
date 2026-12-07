@@ -17,6 +17,7 @@ import type { App, View } from '../app';
 import { emptyState, header, icon, page, plateBadge, statusPill, UrlBag } from '../components';
 import { scanLocationMap } from '../scanLocationMap';
 import { outcomeChip } from './listDetail';
+import { sightingExpired } from '../../lib/timingLife';
 
 const ALERT_PILL: Record<AlertKind, () => TemplateResult> = {
   overstay_701: () => statusPill('overstay', 'Overstay · 701'),
@@ -46,7 +47,7 @@ function scanRow(s: ScanRecord, ctx: { lists: readonly PlateList[]; observations
     <a href="#/record/${s.id}" class="card flex gap-3 ${ctx.highlight ? 'ring-2 ring-primary' : ''}" data-testid="history-scan">
       <img src=${ctx.urls.get(s.thumb)} alt="" class="h-14 w-20 flex-none rounded-md object-cover" loading="lazy" />
       <div class="min-w-0 flex-1 text-sm">
-        <div class="flex flex-wrap items-center gap-2">${plateBadge(s.plate, 'sm')}${issued ? issuedPill(s) : outcomeChip(s.outcome, s)}</div>
+        <div class="flex flex-wrap items-center gap-2">${plateBadge(s.plate, 'sm')}${issued ? issuedPill(s) : outcomeChip(s.outcome, s, sightingExpired(s, ctx.observations, Date.now()))}</div>
         <p class="mt-1 truncate text-neutral-700">${listName(ctx.lists, s.listId)}</p>
         <p class="text-xs text-neutral-600"><span class="font-plate">${ctx.withDate ? formatDateTime(s.meta.capturedAt) : formatClock(s.meta.capturedAt)}</span>${elapsed > 0 ? html` · ${statusPill('timing', `${formatDuration(elapsed)} since scan 1`)}` : nothing}</p>
       </div>

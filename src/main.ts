@@ -11,6 +11,7 @@ import { startSafety } from './lib/safety';
 import { installHardwareSos } from './lib/hardwareSos';
 import { mountSafetyOverlay } from './ui/safetyOverlay';
 import { warmUpOcr } from './lib/ocr';
+import { installTimingSweep } from './lib/timingLife';
 import { App } from './ui/app';
 import { homeView, newListTypeView } from './ui/views/home';
 import { dismissedView } from './ui/views/dismissed';
@@ -61,6 +62,8 @@ setOutboxHook(() => requestSync());
 
 await app.start();
 startSyncLoop();
+// Field test 2026-12-07 1.3: timings close at the end of their restriction period whichever view is open.
+installTimingSweep(() => app.update());
 // WS3 2.5 (OQ30-12): payment lookups that found the API offline are retried when the connection returns.
 const retryLookups = () => {
   if (!backendConfigured()) return;

@@ -829,6 +829,26 @@ async function main() {
   if (JSON.stringify(after) !== JSON.stringify([`${timedId}:reset:seen_elsewhere`, 'smoke-elsewhere:active:'].sort())) throw new Error(`confirm closes the earlier timing and starts this one: ${after}`);
   log('seen elsewhere: earlier timing stays open until Confirm; Confirm closes it and starts the timing here');
 
+  // Field test 2026-12-07 1.3: past its allowance the first sighting shows EXPIRED in history and
+  // on the list, while the timing stays open (a rescan here would be an overstay).
+  await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction('observations', 'readwrite');
+      const store = tx.objectStore('observations');
+      store.getAll().onsuccess = (ev) => {
+        for (const o of ev.target.result) if (o.plate === 'ELS001' && o.status === 'active') store.put({ ...o, startedAt: o.startedAt - 3 * 3600_000, allowanceEndsAt: Date.now() - 60_000 });
+      };
+      tx.oncomplete = () => res(undefined);
+    };
+  }));
+  await page.goto(`${ORIGIN}/#/plate/ELS001/scans`);
+  await page.waitForSelector('[data-testid=history-scan] [data-testid=expired-chip]', { visible: true, timeout: 20000 });
+  await page.goto(`${ORIGIN}/#/list/smoke-elsewhere`);
+  await page.waitForSelector('[data-testid=expired-chip]', { visible: true, timeout: 20000 });
+  if (!(await elsewhereTimings()).includes('smoke-elsewhere:active:')) throw new Error('an EXPIRED timing stays open');
+  await shot('expired-first-sighting');
+  log('first sighting past its allowance shows EXPIRED in history and on the list; the timing stays open');
+
   // WF-S31 with a mock EnforcementMAPS host: no payment found → 702 → Issue infringement → hand-off
   // sheet → the wizard (mocked) issues → PIN shown, timing closed, record locked.
   await page.goto(timedUrl.replace('#/list/', '#/scan/'));

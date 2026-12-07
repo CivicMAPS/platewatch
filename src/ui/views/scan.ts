@@ -60,7 +60,7 @@ import { describeVehicle, EMPTY_VEHICLE, hasVehicle, vehicleOf } from '../../lib
 import { areaStateOf, makeFromText, mergeReads, resolveState, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { applyInfringementResult, buildHandoff, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
-import { isConfigured as backendConfigured, paymentSessions, queueEvidence } from '../../lib/backend';
+import { backendState, isConfigured as backendConfigured, onBackendChange, paymentSessions, queueEvidence } from '../../lib/backend';
 import { firstLookalike, hotLookalikes, logChoice, permitLookalikes, sameVehicleLink, type HotLookalike, type PermitLookalike } from '../../lib/lookalike';
 import {
   RISK_LEVEL_LABELS,
@@ -2714,6 +2714,25 @@ export function scanView(params: Record<string, string>, app: App): View {
   /** Only a scan that started the GPS watch stops it (a placeholder list returns before). */
   let geoStarted = false;
   let unsubscribePaymentRetry: (() => void) | undefined;
+  let unsubscribeBackend: (() => void) | undefined;
+  /**
+   * WS5: the list was changed on another handset or in CommandMAPS while this scanner is open. Later
+   * captures use the new version; a capture already taken keeps the list it was taken against
+   * (captureList). A list deleted elsewhere closes the scanner unless a capture is in progress.
+   */
+  const refreshList = async () => {
+    const fresh = await getList(listId);
+    if (disposed) return;
+    if (fresh) {
+      list = fresh;
+      app.update();
+      return;
+    }
+    if (phase === 'live' || phase === 'starting' || phase === 'no_camera') {
+      app.toast('This list was removed on another device.', 'warn');
+      app.navigate('/', true);
+    }
+  };
   return {
     async mount() {
       const found = await getList(listId);
@@ -2730,6 +2749,13 @@ export function scanView(params: Record<string, string>, app: App): View {
       }
       list = found;
       markListUsed(found.id);
+      let lastRemote = backendState().remoteChanges;
+      unsubscribeBackend = onBackendChange(() => {
+        const remote = backendState().remoteChanges;
+        if (remote === lastRemote) return;
+        lastRemote = remote;
+        void refreshList();
+      });
       unsubscribePaymentRetry = onPaymentRetrySaved((scan, timing) => {
         if (!disposed && applyPaymentUpdate(scan, timing)) app.update();
       });
@@ -2756,6 +2782,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     async unmount() {
       disposed = true;
       unsubscribePaymentRetry?.();
+      unsubscribeBackend?.();
       await Promise.all(listeners.splice(0).map(h => h.remove()));
       if (nativeActive) await patrol.stop();
       await Promise.all(queue.splice(0).map(({s}) => patrol.release({path:s.path})));

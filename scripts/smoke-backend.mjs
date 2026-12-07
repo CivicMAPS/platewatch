@@ -439,6 +439,27 @@ async function main() {
   await shot(cons, 'console-lists');
   log('lists imported on one handset reach the second handset through the backend; the console lists them');
 
+  // WS5: a list changed in the console while a scanner is open on it: the open scanner takes the new
+  // version on its next sync, without leaving the camera.
+  await tap(field2, '[aria-label^="Scan FT Buckhurst St S P5"]');
+  await field2.waitForSelector('[data-testid=shutter]', { timeout: 30000 });
+  const buckhurst = await field2.evaluate(() => new Promise((res, rej) => {
+    const open = indexedDB.open('platewatch');
+    open.onerror = () => rej(open.error);
+    open.onsuccess = () => {
+      const all = open.result.transaction('lists').objectStore('lists').getAll();
+      all.onsuccess = () => { res(all.result.find((l) => l.name.startsWith('FT Buckhurst St S P5'))); open.result.close(); };
+    };
+  }));
+  if (!buckhurst) throw new Error('Buckhurst list not found on the second handset');
+  const renamed = `${buckhurst.name} (console)`;
+  await consoleApi('POST', '/api/console/lists/publish', 'S1', { lists: [{ ...buckhurst, name: renamed }] });
+  await field2.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await field2.waitForFunction((n) => [...document.querySelectorAll('p')].some((p) => p.textContent === n), { timeout: 45000 }, renamed);
+  if (!field2.url().includes(`#/scan/${buckhurst.id}`)) throw new Error(`Scanner left after a remote change: ${field2.url()}`);
+  log('a list changed in the console reaches the scanner that is open on it, without leaving the camera');
+  await field2.goto(`${ORIGIN}/#/`);
+
   // Dispatch is typing in a console form when the alert comes in: it must still see the banner.
   const disp = await browser.newPage();
   await disp.setViewport({ width: 1366, height: 900 });

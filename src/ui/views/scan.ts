@@ -554,6 +554,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     stateChoice = null;
     frameUrl = '';
     urls.revokeAll();
+    const next = remoteList;
+    remoteList = undefined;
+    if (next !== undefined && !takeRemoteList(next)) return;
     if (!camera.active && hasPatrol()) { void reviewNext(); return; }
     phase = camera.active ? 'live' : 'no_camera';
     app.update();
@@ -2717,21 +2720,30 @@ export function scanView(params: Record<string, string>, app: App): View {
   let unsubscribeBackend: (() => void) | undefined;
   /**
    * WS5: the list was changed on another handset or in CommandMAPS while this scanner is open. Later
-   * captures use the new version; a capture already taken keeps the list it was taken against
-   * (captureList). A list deleted elsewhere closes the scanner unless a capture is in progress.
+   * captures use the new version. A capture already taken is decided and recorded against the list
+   * it was taken against: while one is open the new version waits (remoteList) until the scanner is
+   * back to live. A list deleted elsewhere closes the scanner at that point. null: deleted.
    */
+  let remoteList: PlateList | null | undefined;
+  const captureOpen = () => !!pending || !(phase === 'live' || phase === 'starting' || phase === 'no_camera');
+  /** False when the scanner closed because the list was deleted elsewhere. */
+  const takeRemoteList = (next: PlateList | null): boolean => {
+    if (next) {
+      list = next;
+      return true;
+    }
+    app.toast('This list was removed on another device.', 'warn');
+    app.navigate('/', true);
+    return false;
+  };
   const refreshList = async () => {
     const fresh = await getList(listId);
     if (disposed) return;
-    if (fresh) {
-      list = fresh;
-      app.update();
+    if (captureOpen()) {
+      remoteList = fresh ?? null;
       return;
     }
-    if (phase === 'live' || phase === 'starting' || phase === 'no_camera') {
-      app.toast('This list was removed on another device.', 'warn');
-      app.navigate('/', true);
-    }
+    if (takeRemoteList(fresh ?? null)) app.update();
   };
   return {
     async mount() {

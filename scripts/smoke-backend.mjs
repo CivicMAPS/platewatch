@@ -457,7 +457,28 @@ async function main() {
   await field2.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await field2.waitForFunction((n) => [...document.querySelectorAll('p')].some((p) => p.textContent === n), { timeout: 45000 }, renamed);
   if (!field2.url().includes(`#/scan/${buckhurst.id}`)) throw new Error(`Scanner left after a remote change: ${field2.url()}`);
-  log('a list changed in the console reaches the scanner that is open on it, without leaving the camera');
+  // A change that arrives while a capture is being confirmed waits: that capture is decided against
+  // the list it was taken against. The scanner takes the change once it is back to live.
+  await field2.setGeolocation({ latitude: -37.8330, longitude: 144.9540, accuracy: 6 });
+  await field2.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 30000 });
+  await field2.click('[data-testid=shutter]');
+  await field2.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  const renamedAgain = `${buckhurst.name} (console 2)`;
+  await consoleApi('POST', '/api/console/lists/publish', 'S1', { lists: [{ ...buckhurst, name: renamedAgain }] });
+  await field2.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await until('the change on the second handset', () => field2.evaluate((id) => new Promise((res) => {
+    const open = indexedDB.open('platewatch');
+    open.onsuccess = () => {
+      const got = open.result.transaction('lists').objectStore('lists').get(id);
+      got.onsuccess = () => { res(got.result?.name); open.result.close(); };
+    };
+  }), buckhurst.id).then((n) => n === renamedAgain), 45000);
+  await sleep(1000);
+  const shown = await field2.evaluate(() => document.body.innerText);
+  if (shown.includes(renamedAgain) || !shown.includes(renamed)) throw new Error('A remote change replaced the list of a capture being confirmed');
+  await field2.click('[aria-label=Back]');
+  await field2.waitForFunction((n) => [...document.querySelectorAll('p')].some((p) => p.textContent === n), { timeout: 45000 }, renamedAgain);
+  log('a list changed in the console reaches the scanner that is open on it, without leaving the camera; a capture being confirmed keeps its list');
   await field2.goto(`${ORIGIN}/#/`);
 
   // Dispatch is typing in a console form when the alert comes in: it must still see the banner.

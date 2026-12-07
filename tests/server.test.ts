@@ -655,6 +655,88 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const at = h.json.sightings.map((x: { capturedAt: number }) => x.capturedAt);
     expect([...at].sort((a, b) => b - a)).toEqual(at);
   });
+
+  describe('WS5: lists and tags shared through PostgreSQL (owner, 2026-12-07)', () => {
+    const handset = (keyId: string, officer: string) => ({ device: false as const, headers: { 'X-Device-Key': keyId, 'X-Officer-Number': officer } });
+    const A = handset('handset-a', '4471');
+    const B = handset('handset-b', '5123');
+    const hot = (id: string, updatedAt: number, name = 'Stolen vehicles', origin: 'system' | 'officer' = 'system') =>
+      ({ id, type: 'hot', name, notes: '', createdAt: t(7), updatedAt, entries: [], source: origin === 'system' ? { origin, importedFrom: 'hot.csv', importedAt: t(7) } : { origin, serviceDay: '2026-11-21' } });
+    const pull = async (opts: object, after = 0) => (await call('GET', `/api/lists?after=${after}`, opts)).json;
+
+    it('development: a list made on one handset reaches the other; the later edit wins; deletions follow', async () => {
+      expect((await call('GET', '/api/devices/me')).json).toMatchObject({ listMode: 'development' });
+      expect((await call('PUT', '/api/lists/hot-1', { ...A, body: { list: hot('hot-1', t(8)) } })).json).toMatchObject({ id: 'hot-1', status: 'applied' });
+      const first = await pull(B);
+      expect(first.lists).toEqual([expect.objectContaining({ id: 'hot-1', deleted: false, list: expect.objectContaining({ name: 'Stolen vehicles' }) })]);
+      // B edits later; A's older edit (made offline) is answered with B's version.
+      expect((await call('PUT', '/api/lists/hot-1', { ...B, body: { list: hot('hot-1', t(9), 'Stolen vehicles (Dec)') } })).json.status).toBe('applied');
+      const stale = await call('PUT', '/api/lists/hot-1', { ...A, body: { list: hot('hot-1', t(8, 30), 'Older') } });
+      expect(stale.json).toMatchObject({ status: 'stale', current: { id: 'hot-1', list: { name: 'Stolen vehicles (Dec)' } } });
+      const next = await pull(A, first.cursor);
+      expect(next.lists.map((l: { list: { name: string } }) => l.list.name)).toEqual(['Stolen vehicles (Dec)']);
+      // Deleted on A: B pulls the deletion; an edit made before it does not bring the list back.
+      expect((await call('PUT', '/api/lists/hot-1', { ...A, body: { deleted: { at: t(10) } } })).json.status).toBe('applied');
+      expect((await pull(B, next.cursor)).lists).toEqual([expect.objectContaining({ id: 'hot-1', deleted: true })]);
+      expect((await call('PUT', '/api/lists/hot-1', { ...B, body: { list: hot('hot-1', t(9, 30)) } })).json).toMatchObject({ status: 'stale', current: { deleted: true } });
+      // Bad input.
+      expect((await call('PUT', '/api/lists/hot-2', { ...A, body: { list: { ...hot('hot-3', t(8)) } } })).status).toBe(400);
+      expect((await call('PUT', '/api/lists/hot-2', { ...A, body: { list: { ...hot('hot-2', t(8)), type: 'bogus' } } })).status).toBe(400);
+      expect((await call('GET', '/api/lists?after=-1', A)).status).toBe(400);
+    });
+
+    it('a console publication is stamped after the version it replaces, even from a handset clock that runs ahead', async () => {
+      const ahead = Date.now() + 60_000;
+      expect((await call('PUT', '/api/lists/hot-fast', { ...A, body: { list: hot('hot-fast', ahead, 'From a fast handset') } })).json.status).toBe('applied');
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [hot('hot-fast', t(8), 'Published')] } })).json).toEqual({ published: 1 });
+      // B still holds the fast handset's version: sending it again does not undo the publication.
+      const again = await call('PUT', '/api/lists/hot-fast', { ...B, body: { list: hot('hot-fast', ahead, 'From a fast handset') } });
+      expect(again.json).toMatchObject({ status: 'stale', current: { list: { name: 'Published', source: { origin: 'system' } } } });
+      expect(again.json.current.updatedAt).toBeGreaterThan(ahead);
+    });
+
+    it('enforcementmaps: system lists come from the console only; officer lists stay with their officer', async () => {
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
+      const enforce = createServer((req, res) => void handler(req, res));
+      await new Promise<void>((r) => enforce.listen(0, r));
+      const root = base;
+      base = `http://127.0.0.1:${(enforce.address() as AddressInfo).port}`;
+      try {
+        const start = (await pull(A)).cursor;
+        expect((await call('PUT', '/api/lists/hot-sys', { ...A, body: { list: hot('hot-sys', t(11)) } })).json).toMatchObject({ error: 'system_list' });
+        expect((await call('POST', '/api/console/lists/publish', { staff: 'D1', body: { lists: [hot('hot-sys', t(11))] } })).status).toBe(403);
+        expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [hot('hot-sys', t(11))], from: 'hot-dec.json' } })).json).toEqual({ published: 1 });
+        // A handset cannot change a published list.
+        expect((await call('PUT', '/api/lists/hot-sys', { ...A, body: { list: hot('hot-sys', t(12), 'Mine', 'officer') } })).json).toMatchObject({ error: 'system_list' });
+        expect((await call('PUT', '/api/lists/off-a', { ...A, body: { list: hot('off-a', t(11), 'A chalking', 'officer') } })).json.status).toBe('applied');
+        expect((await call('PUT', '/api/lists/off-a', { ...B, body: { list: hot('off-a', t(12), 'B took it', 'officer') } })).json).toMatchObject({ error: 'not_yours' });
+        // B sees the published list, not A's own; A (on any handset) sees both.
+        expect((await pull(B, start)).lists.map((l: { id: string }) => l.id)).toEqual(['hot-sys']);
+        const newHandsetA = handset('handset-a2', '4471');
+        expect((await pull(newHandsetA, start)).lists.map((l: { id: string }) => l.id)).toEqual(['hot-sys', 'off-a']);
+        const consoleLists = await call('GET', '/api/console/lists', { staff: 'D1' });
+        expect(consoleLists.json.lists).toContainEqual(expect.objectContaining({ id: 'hot-sys', source: 'system', name: 'Stolen vehicles', entries: 0, updatedBy: 'Sgt Lee (S1)' }));
+        expect(consoleLists.json.lists).toContainEqual(expect.objectContaining({ id: 'off-a', source: 'officer', ownerOfficer: '4471' }));
+        expect((await call('POST', '/api/console/lists/hot-sys/delete', { staff: sup })).json).toEqual({ id: 'hot-sys', deleted: true });
+        expect((await call('POST', '/api/console/lists/hot-sys/delete', { staff: sup })).status).toBe(404);
+        expect((await pull(B, start)).lists).toContainEqual(expect.objectContaining({ id: 'hot-sys', deleted: true }));
+      } finally {
+        base = root;
+        await new Promise((r) => enforce.close(r));
+      }
+    });
+
+    it('tags reach every handset: new, re-confirmed and removed, in change order', async () => {
+      const before = (await call('GET', '/api/tags?after=0')).json.cursor;
+      await call('PUT', '/api/tags/SHR001', { body: { plate: 'SHR001', kind: 'emergency', createdAt: t(8), confirmedDay: '2026-11-21' } });
+      const got = await call('GET', `/api/tags?after=${before}`);
+      expect(got.json.tags).toEqual([expect.objectContaining({ key: 'SHR001', kind: 'emergency', createdAt: t(8), removedAt: null })]);
+      await call('POST', '/api/console/tags/SHR001/remove', { staff: sup, body: { reason: 'vehicle_sold' } });
+      const removed = await call('GET', `/api/tags?after=${got.json.cursor}`);
+      expect(removed.json.tags).toEqual([expect.objectContaining({ key: 'SHR001', removedAt: expect.any(Number) })]);
+      expect((await call('GET', `/api/tags?after=${removed.json.cursor}`)).json.tags).toEqual([]);
+    });
+  });
 });
 
 /**
@@ -1025,7 +1107,132 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('WS5: the handset sends its lists and takes newer ones, published lists, tags and deletions from elsewhere', async () => {
+    const { closeDb, getFlag, getList, getLists, getOutbox, putList, deleteList } = await import('../src/lib/db');
+    await settleSync();
+    await closeDb();
+    await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
+    const backend = await import('../src/lib/backend');
+    // Wait for any sync already running (another test's), then one of our own.
+    const sync = async () => { await backend.syncNow(); await backend.syncNow(); await settleSync(); };
+    // A list made before the handset was connected goes up on the first sync.
+    await putList({ ...list, id: 'ws5-kerb', name: 'Little Bourke 2P' });
+    backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '5123' }) as never);
+    const dev = await backend.registerDevice();
+    const staffHeaders = { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1', 'Content-Type': 'application/json' };
+    await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staffHeaders, body: JSON.stringify({ approve: true }) });
+    await sync();
+    expect(backend.backendState().lastError).toBeUndefined();
+    expect((await db.query("select source, owner_officer, body->>'name' as name from lists where id = $1", ['ws5-kerb'])).rows[0]).toEqual({ source: 'officer', owner_officer: '5123', name: 'Little Bourke 2P' });
+    expect(await getOutbox()).toEqual([]);
+
+    // Another handset renames it later, the console publishes a hot list, and a tag is made elsewhere.
+    const other = { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': 'other-handset', 'X-Officer-Number': '4471', 'Content-Type': 'application/json' };
+    const renamed = { ...(await getList('ws5-kerb'))!, name: 'Little Bourke 2P (east)', updatedAt: Date.now() + 1000 };
+    expect((await fetch(`${base}/api/lists/ws5-kerb`, { method: 'PUT', headers: other, body: JSON.stringify({ list: renamed }) })).status).toBe(200);
+    const hotList = { id: 'ws5-hot', type: 'hot', name: 'Wanted', notes: '', createdAt: Date.now(), updatedAt: Date.now(), entries: [] };
+    expect((await fetch(`${base}/api/console/lists/publish`, { method: 'POST', headers: staffHeaders, body: JSON.stringify({ lists: [hotList] }) })).status).toBe(200);
+    expect((await fetch(`${base}/api/tags/WS5TAG`, { method: 'PUT', headers: other, body: JSON.stringify({ plate: 'WS5TAG', kind: 'disability', createdAt: Date.now() }) })).status).toBe(200);
+    const changes = backend.backendState().remoteChanges ?? 0;
+    await sync();
+    expect(backend.backendState().lastError).toBeUndefined();
+    expect((await getList('ws5-kerb'))?.name).toBe('Little Bourke 2P (east)');
+    expect(await getList('ws5-hot')).toMatchObject({ name: 'Wanted', source: { origin: 'system' } });
+    expect(await getFlag('WS5TAG')).toMatchObject({ kind: 'disability' });
+    expect(backend.backendState().remoteChanges).toBeGreaterThan(changes);
+    expect(await getOutbox()).toEqual([]);
+
+    // A backup made before that tag is restored, holding a tag the console removes afterwards: the next
+    // sync brings the downloaded tag back and applies the removal.
+    const { replaceAll } = await import('../src/lib/db');
+    expect((await fetch(`${base}/api/tags/WS5OLD`, { method: 'PUT', headers: other, body: JSON.stringify({ plate: 'WS5OLD', kind: 'emergency', createdAt: Date.now() - 60_000 }) })).status).toBe(200);
+    await sync();
+    const oldTag = (await getFlag('WS5OLD'))!;
+    expect((await fetch(`${base}/api/console/tags/WS5OLD/remove`, { method: 'POST', headers: staffHeaders, body: JSON.stringify({ reason: 'tagged_in_error' }) })).status).toBe(200);
+    await sync();
+    expect(await getFlag('WS5OLD')).toBeUndefined();
+    await replaceAll({ lists: [], observations: [], scans: [], flags: [oldTag], merge: true });
+    await replaceAll({ lists: [], observations: [], scans: [], flags: [oldTag], merge: false });
+    expect(await getFlag('WS5TAG')).toBeUndefined();
+    await sync();
+    expect(backend.backendState().lastError).toBeUndefined();
+    expect(await getFlag('WS5TAG')).toMatchObject({ kind: 'disability' });
+    expect(await getFlag('WS5OLD')).toBeUndefined();
+
+    // Deleted on the other handset: gone here after the next sync.
+    expect((await fetch(`${base}/api/lists/ws5-hot`, { method: 'PUT', headers: other, body: JSON.stringify({ deleted: { at: Date.now() + 5000 } }) })).status).toBe(200);
+    await sync();
+    expect(await getList('ws5-hot')).toBeUndefined();
+
+    // Deleted here: the deletion goes up for other handsets.
+    await deleteList('ws5-kerb');
+    await sync();
+    expect((await db.query('select deleted_at is not null as deleted from lists where id = $1', ['ws5-kerb'])).rows[0]).toEqual({ deleted: true });
+    expect((await getLists()).map((l) => l.id)).not.toContain('ws5-kerb');
+    expect(await getOutbox()).toEqual([]);
+  });
+
+  it('WS5 enforcementmaps: an officer who signs in on a handset another officer used receives all of their own lists', async () => {
+    const { closeDb, getList } = await import('../src/lib/db');
+    await settleSync();
+    await closeDb();
+    await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
+    const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
+    const enforce = createServer((req, res) => void handler(req, res));
+    await new Promise<void>((r) => enforce.listen(0, r));
+    const url = `http://127.0.0.1:${(enforce.address() as AddressInfo).port}`;
+    try {
+      // Officer 4471's own list, made on another handset, then a newer system list.
+      const elsewhere = { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': 'elsewhere', 'X-Officer-Number': '4471', 'Content-Type': 'application/json' };
+      const mine = { id: 'ws5-own-4471', type: 'hot', name: 'Officer 4471 watch', notes: '', createdAt: Date.now(), updatedAt: Date.now(), entries: [], source: { origin: 'officer', serviceDay: '2026-12-07' } };
+      expect((await fetch(`${url}/api/lists/${mine.id}`, { method: 'PUT', headers: elsewhere, body: JSON.stringify({ list: mine }) })).status).toBe(200);
+      const staffHeaders = { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1', 'Content-Type': 'application/json' };
+      const sys = { id: 'ws5-sys-later', type: 'hot', name: 'Published later', notes: '', createdAt: Date.now(), updatedAt: Date.now(), entries: [] };
+      expect((await fetch(`${url}/api/console/lists/publish`, { method: 'POST', headers: staffHeaders, body: JSON.stringify({ lists: [sys] }) })).status).toBe(200);
+
+      const settings = { backendUrl: url, backendToken: DEVICE, officerNumber: '5123' };
+      const backend = await import('../src/lib/backend');
+      backend.installBackend(() => settings as never);
+      const dev = await backend.registerDevice();
+      await fetch(`${url}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staffHeaders, body: JSON.stringify({ approve: true }) });
+      const sync = async () => { await backend.syncNow(); await backend.syncNow(); await settleSync(); };
+      await sync();
+      expect(backend.backendState().lastError).toBeUndefined();
+      expect(await getList('ws5-sys-later')).toBeDefined();
+      expect(await getList(mine.id)).toBeUndefined();
+      // The backend's mode now governs the handset: published lists are read-only here.
+      const { listPermissions, policyContext } = await import('../src/lib/listPolicy');
+      expect(policyContext().mode).toBe('enforcementmaps');
+      expect(listPermissions((await getList('ws5-sys-later'))!, policyContext())).toMatchObject({ edit: false, delete: false, locked: 'system' });
+
+      // Officer 4471 signs in on this handset: their list, older than 5123's cursor, still arrives.
+      settings.officerNumber = '4471';
+      await sync();
+      expect(backend.backendState().lastError).toBeUndefined();
+      expect(await getList(mine.id)).toMatchObject({ name: 'Officer 4471 watch' });
+
+      // A backup restored here holds an older version of the published list (system lists do not
+      // go up in this mode) and lacks the officer's own list: the next sync brings both back.
+      const { replaceAll } = await import('../src/lib/db');
+      await replaceAll({ lists: [{ ...(await getList('ws5-sys-later'))!, name: 'Old version from a backup', updatedAt: 1 }], observations: [], scans: [], merge: false });
+      expect(await getList(mine.id)).toBeUndefined();
+      await sync();
+      expect(backend.backendState().lastError).toBeUndefined();
+      expect(await getList('ws5-sys-later')).toMatchObject({ name: 'Published later' });
+      expect(await getList(mine.id)).toMatchObject({ name: 'Officer 4471 watch' });
+    } finally {
+      (await import('../src/lib/listPolicy')).setBackendListMode(undefined);
+      await new Promise<void>((r) => enforce.close(() => r()));
+    }
+  });
 });
+
+/** Wait until no handset sync is running (a sync can queue one more run after it finishes). */
+async function settleSync(): Promise<void> {
+  const { backendState } = await import('../src/lib/backend');
+  for (let i = 0; i < 500 && backendState().syncing; i++) await new Promise((r) => setTimeout(r, 10));
+}
 
 function handoff(): InfringementHandoff {
   const list2 = list;

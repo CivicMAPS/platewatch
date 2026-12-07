@@ -11,6 +11,7 @@ import migration008 from './migrations/008_plate_tags.sql?raw';
 import migration009 from './migrations/009_tag_removal_receipts.sql?raw';
 import migration010 from './migrations/010_tag_removal_lookup.sql?raw';
 import migration011 from './migrations/011_tag_where.sql?raw';
+import migration012 from './migrations/012_lists.sql?raw';
 
 export type Db = pg.Pool;
 export type Tx = pg.PoolClient;
@@ -29,11 +30,16 @@ const MIGRATIONS: { id: string; sql: string }[] = [
   { id: '009_tag_removal_receipts', sql: migration009 },
   { id: '010_tag_removal_lookup', sql: migration010 },
   { id: '011_tag_where', sql: migration011 },
+  { id: '012_lists', sql: migration012 },
 ];
 
-/** Connect to PostgreSQL using the configured DATABASE_URL. */
-export function createPool(url: string, opts: { ca?: string } = {}): Db {
-  return new pg.Pool({ connectionString: url, max: 10, ...(opts.ca ? { ssl: { ca: opts.ca, rejectUnauthorized: true } } : {}) });
+/**
+ * DATABASE_URL, or the standard PGHOST / PGPORT / PGUSER / PGPASSWORD / PGDATABASE variables (how
+ * the AWS deployment injects the RDS secret). With `ca` the connection uses TLS and verifies the
+ * server against that CA bundle (Amazon RDS: rds-ca.pem in the image).
+ */
+export function createPool(url: string | undefined, opts: { ca?: string } = {}): Db {
+  return new pg.Pool({ ...(url ? { connectionString: url } : {}), max: 10, ...(opts.ca ? { ssl: { ca: opts.ca, rejectUnauthorized: true } } : {}) });
 }
 
 export async function migrate(db: Db): Promise<string[]> {

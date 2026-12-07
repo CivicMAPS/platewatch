@@ -6,6 +6,8 @@
     "council": "com",
     "timeZone": "Australia/Melbourne",
     "hotAckSeconds": 60,
-    "radioEscalateSeconds": 0
+    "radioEscalateSeconds": 0,
+    "listMode": "development",
+    "sharedHistory": "off"
   }
 }

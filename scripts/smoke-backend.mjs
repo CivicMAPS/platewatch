@@ -140,7 +140,14 @@ async function main() {
     });
     p.on('pageerror', (e) => problems.push(`[${name} pageerror] ${e.message}`));
   };
+  // WS4 item 4: a short timing (the pack's P5 kerbs) is already inside the pre-expiry alarm's lead, so
+  // its full-screen alarm can open at any moment over the flow under test. The officer confirms it and
+  // carries on; the alarm itself is checked in smoke-test.mjs.
+  const confirmAlarms = (p) => p.evaluateOnNewDocument(() => {
+    setInterval(() => document.querySelector('[data-testid=alarm-confirm]')?.click(), 150);
+  });
   const app = await browser.newPage();
+  await confirmAlarms(app);
   await app.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await app.setGeolocation(GPS);
   await app.emulateTimezone('Australia/Melbourne');
@@ -288,7 +295,12 @@ async function main() {
     await type(app, '[data-testid=handoff-plate-again]', plate);
     await app.waitForSelector('[data-testid=handoff-plate-match]', { visible: true });
     await tap(app, '[data-testid=handoff-start]');
-    await app.waitForSelector('[data-testid=infringement-wizard]', { visible: true });
+    // The WS4 segment alarm can come up over the hand-off sheet as Start is tapped, and take the tap
+    // (confirmAlarms clears it within 150 ms). The officer taps Start again once it is cleared.
+    if (!(await app.waitForSelector('[data-testid=infringement-wizard]', { visible: true, timeout: 5000 }).catch(() => null))) {
+      if (await app.$('[data-testid=handoff-start]')) await tap(app, '[data-testid=handoff-start]');
+      await app.waitForSelector('[data-testid=infringement-wizard]', { visible: true });
+    }
   };
   const wizardIssue = async (name) => {
     await shot(app, `${name}-step1`);
@@ -411,6 +423,7 @@ async function main() {
   const ctx2 = await browser.createBrowserContext();
   await ctx2.overridePermissions(ORIGIN, ['geolocation', 'camera']);
   const field2 = await ctx2.newPage();
+  await confirmAlarms(field2);
   await field2.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await field2.setGeolocation({ latitude: -37.8330, longitude: 144.9540, accuracy: 6 });
   await watch(field2, 'officer-5123');
@@ -419,6 +432,59 @@ async function main() {
   await field2.$eval('[data-testid=officer-number]', (el) => el.dispatchEvent(new Event('change')));
   await change(field2, '[data-testid=backend-url]', ORIGIN);
   await change(field2, '[data-testid=backend-token]', DEVICE_TOKEN);
+
+  // WS5 (owner, 2026-12-07): the lists imported on officer 4471's handset reach officer 5123's handset
+  // through PostgreSQL, and the console lists them.
+  await field2.goto(`${ORIGIN}/#/`);
+  await type(field2, '[data-testid=list-search]', 'Buckhurst');
+  await field2.waitForSelector('[aria-label^="Scan FT Buckhurst St S P5"]', { visible: true, timeout: 45000 });
+  await shot(field2, 'second-handset-lists');
+  await clickText(cons, 'Lists');
+  await until('the imported pack in the console Lists', () => cons.evaluate(() => document.querySelector('main')?.innerText.includes('FT Buckhurst St S P5')));
+  await shot(cons, 'console-lists');
+  log('lists imported on one handset reach the second handset through the backend; the console lists them');
+
+  // WS5: a list changed in the console while a scanner is open on it: the open scanner takes the new
+  // version on its next sync, without leaving the camera.
+  await tap(field2, '[aria-label^="Scan FT Buckhurst St S P5"]');
+  await field2.waitForSelector('[data-testid=shutter]', { timeout: 30000 });
+  const buckhurst = await field2.evaluate(() => new Promise((res, rej) => {
+    const open = indexedDB.open('platewatch');
+    open.onerror = () => rej(open.error);
+    open.onsuccess = () => {
+      const all = open.result.transaction('lists').objectStore('lists').getAll();
+      all.onsuccess = () => { res(all.result.find((l) => l.name.startsWith('FT Buckhurst St S P5'))); open.result.close(); };
+    };
+  }));
+  if (!buckhurst) throw new Error('Buckhurst list not found on the second handset');
+  const renamed = `${buckhurst.name} (console)`;
+  await consoleApi('POST', '/api/console/lists/publish', 'S1', { lists: [{ ...buckhurst, name: renamed }] });
+  await field2.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await field2.waitForFunction((n) => [...document.querySelectorAll('p')].some((p) => p.textContent === n), { timeout: 45000 }, renamed);
+  if (!field2.url().includes(`#/scan/${buckhurst.id}`)) throw new Error(`Scanner left after a remote change: ${field2.url()}`);
+  // A change that arrives while a capture is being confirmed waits: that capture is decided against
+  // the list it was taken against. The scanner takes the change once it is back to live.
+  await field2.setGeolocation({ latitude: -37.8330, longitude: 144.9540, accuracy: 6 });
+  await field2.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 30000 });
+  await field2.click('[data-testid=shutter]');
+  await field2.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  const renamedAgain = `${buckhurst.name} (console 2)`;
+  await consoleApi('POST', '/api/console/lists/publish', 'S1', { lists: [{ ...buckhurst, name: renamedAgain }] });
+  await field2.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await until('the change on the second handset', () => field2.evaluate((id) => new Promise((res) => {
+    const open = indexedDB.open('platewatch');
+    open.onsuccess = () => {
+      const got = open.result.transaction('lists').objectStore('lists').get(id);
+      got.onsuccess = () => { res(got.result?.name); open.result.close(); };
+    };
+  }), buckhurst.id).then((n) => n === renamedAgain), 45000);
+  await sleep(1000);
+  const shown = await field2.evaluate(() => document.body.innerText);
+  if (shown.includes(renamedAgain) || !shown.includes(renamed)) throw new Error('A remote change replaced the list of a capture being confirmed');
+  await field2.click('[aria-label=Back]');
+  await field2.waitForFunction((n) => [...document.querySelectorAll('p')].some((p) => p.textContent === n), { timeout: 45000 }, renamedAgain);
+  log('a list changed in the console reaches the scanner that is open on it, without leaving the camera; a capture being confirmed keeps its list');
+  await field2.goto(`${ORIGIN}/#/`);
 
   // Dispatch is typing in a console form when the alert comes in: it must still see the banner.
   const disp = await browser.newPage();

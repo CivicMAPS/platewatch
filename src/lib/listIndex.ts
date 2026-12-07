@@ -269,11 +269,12 @@ export function groupByZone(lists: readonly TimedList[]): ZoneGroup[] {
 
 /** Tick boxes under the home search; none ticked = a global search across all four. */
 export type SearchCategory = 'street' | 'zone' | 'meter' | 'parking_area';
-export const SEARCH_CATEGORIES: readonly { id: SearchCategory; label: string }[] = [
-  { id: 'street', label: 'STREET' },
-  { id: 'zone', label: 'ZONE' },
-  { id: 'meter', label: 'METER' },
-  { id: 'parking_area', label: 'PARKING AREA' },
+/** Short labels so the four boxes fit one line on a phone (owner, 2026-12-07); `name` is read aloud. */
+export const SEARCH_CATEGORIES: readonly { id: SearchCategory; label: string; name: string }[] = [
+  { id: 'street', label: 'St', name: 'Street' },
+  { id: 'parking_area', label: 'PA', name: 'Parking area' },
+  { id: 'zone', label: 'PEA', name: 'Patrol zone (PEA)' },
+  { id: 'meter', label: 'MID', name: 'Meter ID' },
 ];
 
 /** How the council in use takes payment: EasyPark areas (and parking areas) or PayStay zones. */
@@ -288,7 +289,7 @@ export function isMeterQuery(query: string): boolean {
   return /^[a-z0-9]{4}$/i.test(q) && /p/i.test(q);
 }
 
-/** The fields each tick box searches. PARKING AREA follows the council in use's provider. */
+/** The fields each tick box searches. PA (parking area) follows the council in use's provider. */
 export function categoryKinds(categories: ReadonlySet<SearchCategory>, provider: PaymentProvider | null): Set<FieldKind> {
   const kinds = new Set<FieldKind>();
   for (const c of categories) {

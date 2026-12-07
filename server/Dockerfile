@@ -24,6 +24,8 @@ RUN --mount=type=secret,id=ca,required=false \
     npm install --omit=dev --no-audit --no-fund && npm cache clean --force && \
     chmod -R a+rX /app/dist-server && \
     mkdir /app/platewatch-photos && chown node:node /app/platewatch-photos
+# Amazon RDS certificate authorities (used when PLATEWATCH_DB_CA_FILE points here: deploy/aws).
+ADD --chmod=644 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /app/rds-ca.pem
 USER node
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8787)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

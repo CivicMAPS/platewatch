@@ -7,7 +7,9 @@
  * PlateWatchApp  VPC with public and isolated subnets (no NAT gateway); PostgreSQL 16 on RDS in the
  *                isolated subnets (encrypted, 7-day backups, deletion protection, TLS verified by the
  *                server); the server container on ECS Fargate behind an HTTPS load balancer (ACM
- *                certificate, HTTP → HTTPS); device and console tokens generated in Secrets Manager.
+ *                certificate, HTTP → HTTPS); device and console tokens generated in Secrets Manager;
+ *                evidence photos in a private S3 bucket (encrypted, versioned, kept if the stack goes).
+ *                Lists and tags live in PostgreSQL and are shared by every handset (WS5).
  */
 import * as cdk from 'aws-cdk-lib';
 import * as acm from 'aws-cdk-lib/aws-certificatemanager';
@@ -19,6 +21,7 @@ import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as rds from 'aws-cdk-lib/aws-rds';
 import * as route53 from 'aws-cdk-lib/aws-route53';
+import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as secrets from 'aws-cdk-lib/aws-secretsmanager';
 import type { Construct } from 'constructs';
 
@@ -51,6 +54,10 @@ export interface AppStackProps extends cdk.StackProps {
   timeZone: string;
   hotAckSeconds: number;
   radioEscalateSeconds: number;
+  /** PLATEWATCH_LIST_MODE: development (every list syncs both ways) or enforcementmaps (WS5). */
+  listMode: 'development' | 'enforcementmaps';
+  /** PLATEWATCH_SHARED_HISTORY: every officer's sightings of a plate (WS3 4.2); off by default. */
+  sharedHistory: boolean;
 }
 
 export class AppStack extends cdk.Stack {
@@ -66,6 +73,19 @@ export class AppStack extends cdk.Stack {
         { name: 'public', subnetType: ec2.SubnetType.PUBLIC, cidrMask: 24 },
         { name: 'database', subnetType: ec2.SubnetType.PRIVATE_ISOLATED, cidrMask: 24 },
       ],
+    });
+
+    // S3 traffic stays on the AWS network (gateway endpoint: no charge).
+    vpc.addGatewayEndpoint('S3', { service: ec2.GatewayVpcEndpointAwsService.S3, subnets: [{ subnetType: ec2.SubnetType.PUBLIC }] });
+
+    // Evidence photos. The server only puts and reads objects; nothing it does can delete one.
+    const photos = new s3.Bucket(this, 'Photos', {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      versioned: true,
+      objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
 
     const db = new rds.DatabaseInstance(this, 'Database', {
@@ -130,6 +150,14 @@ export class AppStack extends cdk.Stack {
           PLATEWATCH_HOT_ACK_SECONDS: String(props.hotAckSeconds),
           PLATEWATCH_RADIO_ESCALATE_SECONDS: String(props.radioEscalateSeconds),
           PLATEWATCH_CORS_ORIGINS: '*',
+          // Development sign-in: the device and console tokens below (OIDC once CivicMAPS sign-in exists).
+          PLATEWATCH_AUTH_MODE: 'development',
+          PLATEWATCH_LIST_MODE: props.listMode,
+          PLATEWATCH_SHARED_HISTORY: props.sharedHistory ? 'on' : 'off',
+          // Photos in S3 with the task role's credentials (no keys in the environment).
+          PLATEWATCH_PHOTO_STORAGE: 's3',
+          S3_REGION: this.region,
+          S3_BUCKET: photos.bucketName,
           // Verify the RDS certificate (CA bundle baked into the image).
           PLATEWATCH_DB_CA_FILE: '/app/rds-ca.pem',
         },
@@ -148,12 +176,16 @@ export class AppStack extends cdk.Stack {
     service.targetGroup.configureHealthCheck({ path: '/api/health', healthyHttpCodes: '200', interval: cdk.Duration.seconds(30) });
     service.targetGroup.setAttribute('deregistration_delay.timeout_seconds', '15');
     db.connections.allowDefaultPortFrom(service.service, 'PlateWatch server');
+    photos.grantPut(service.taskDefinition.taskRole);
+    photos.grantRead(service.taskDefinition.taskRole);
 
     const url = `https://${props.domainName}`;
     new cdk.CfnOutput(this, 'Url', { value: url, description: 'App (handsets), API and console at /console/' });
     new cdk.CfnOutput(this, 'ConsoleUrl', { value: `${url}/console/` });
     new cdk.CfnOutput(this, 'DeviceTokenCommand', { value: `aws secretsmanager get-secret-value --region ${this.region} --secret-id ${deviceToken.secretName} --query SecretString --output text` });
     new cdk.CfnOutput(this, 'ConsoleTokenCommand', { value: `aws secretsmanager get-secret-value --region ${this.region} --secret-id ${consoleToken.secretName} --query SecretString --output text` });
+    new cdk.CfnOutput(this, 'PhotoBucket', { value: photos.bucketName, description: 'Evidence photos (kept if the stack is destroyed)' });
+    new cdk.CfnOutput(this, 'ListMode', { value: props.listMode, description: 'PLATEWATCH_LIST_MODE: change with -c listMode=enforcementmaps' });
     new cdk.CfnOutput(this, 'LogGroupHint', { value: 'CloudWatch Logs → log groups containing "PlateWatchApp-Server"' });
   }
 }

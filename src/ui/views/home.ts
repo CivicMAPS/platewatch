@@ -6,6 +6,9 @@ import {
   type FieldMatch, type HomeResult, type SearchCategory, type SearchResult,
 } from '../../lib/listIndex';
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../../lib/recentSearches';
+import { recentLists } from '../../lib/recentLists';
+import { shortStreet } from '../../lib/releaseAdapters';
+import { shortName } from '../../lib/importer';
 import { geo } from '../../lib/geo';
 import { describeRestriction, nextRestrictionStart, restrictionInForce } from '../../lib/restriction';
 import { formatUntil } from '../../lib/time';
@@ -14,7 +17,7 @@ import { getScansForObservation, getScansSince } from '../../lib/db';
 import { todaySummary } from '../../lib/history';
 import type { App, View } from '../app';
 import { canImportOnDevice, creatableListTypes, isActiveList, policyContext, temporaryLists } from '../../lib/listPolicy';
-import { onBackendChange } from '../../lib/backend';
+import { backendState, onBackendChange } from '../../lib/backend';
 import { host } from '../../lib/host';
 import { emptyState, header, icon, LIST_TYPE_META, page, statusPill, typeChip } from '../components';
 
@@ -23,6 +26,37 @@ export function segmentLabel(l: Pick<TimedList, 'segment'>): string {
 }
 
 const SIDE_SHORT: Record<StreetSide, string> = { both: 'both sides', north: 'N side', south: 'S side', east: 'E side', west: 'W side', centre: 'centre', odd: 'odd nos', even: 'even nos' };
+
+/** Compass letter that leads a one-side kerb's title; both sides, centre, odd and even have none. */
+const SIDE_LETTER: Partial<Record<StreetSide, string>> = { north: 'N', south: 'S', east: 'E', west: 'W' };
+const SIDE_FULL: Record<StreetSide, string> = {
+  both: 'both sides', north: 'north side', south: 'south side', east: 'east side', west: 'west side',
+  centre: 'centre', odd: 'odd-numbered side', even: 'even-numbered side',
+};
+
+/**
+ * Owner, 2026-12-07: a Home kerb reads as three lines, led by its kerb side's compass letter:
+ * "W Rosamond St" / "From Chapel St → Woodstock St" / "west side". Street and cross streets use
+ * the short names (full or already abbreviated in the data); from/to keep their stored order.
+ * Home only: the scan and list screens keep `segmentLabel`.
+ */
+export function kerbTitle(seg: Pick<TimedList['segment'], 'street' | 'fromStreet' | 'toStreet' | 'side'>): { title: string; between: string; side: string } {
+  const letter = SIDE_LETTER[seg.side];
+  return {
+    title: `${letter ? `${letter} ` : ''}${shortName(seg.street)}`,
+    between: `From ${shortName(seg.fromStreet)} → ${shortName(seg.toStreet)}`,
+    side: SIDE_FULL[seg.side] ?? seg.side,
+  };
+}
+
+/** The three lines, then any bay or address sub-range. */
+function kerbLines(seg: TimedList['segment'], size: 'row' | 'preview' = 'row'): TemplateResult {
+  const k = kerbTitle(seg);
+  return html`<p class="wrap-anywhere ${size === 'preview' ? 'text-lg font-bold' : 'text-sm font-semibold'}" data-testid="kerb-title">${k.title}</p>
+    <p class="wrap-anywhere text-sm text-neutral-800" data-testid="kerb-between">${k.between}</p>
+    <p class="text-xs text-neutral-600" data-testid="kerb-side">${k.side}</p>
+    ${seg.subFrom ? html`<p class="wrap-anywhere text-xs text-neutral-700" data-testid="kerb-sub">${seg.subFrom}${seg.subTo ? ` → ${seg.subTo}` : ''}</p>` : nothing}`;
+}
 
 function listRpas(list: PlateList): string[] {
   if (list.type === 'hot') return [];
@@ -69,6 +103,9 @@ export function homeView(_p: Record<string, string>, app: App): View {
     const all = await getLists();
     lists = all.filter((l) => isActiveList(l, policy));
     temporaryCount = temporaryLists(all, policy).length;
+    rpasByList.clear();
+    rpaCounts.clear();
+    unassigned.clear();
     for (const list of lists) {
       const rpas = listRpas(list);
       rpasByList.set(list.id, rpas);
@@ -97,15 +134,29 @@ export function homeView(_p: Record<string, string>, app: App): View {
     app.update();
   };
 
-  const areaFilters = (kerbs: (TimedList | PermitZoneList)[], zones: string[], rpas: string[], zone: string | null, rpa: string | null) => {
-    if (!zones.length && !rpas.length) return nothing;
+  /** A recent list's pill: the kerb (street, between, side), short, or the list's name; the full kerb is read aloud. */
+  const recentLabel = (l: PlateList) => l.type === 'timed' || l.type === 'permit_zone'
+    ? `${shortStreet(l.segment.street)} ${shortStreet(l.segment.fromStreet)}–${shortStreet(l.segment.toStreet)} · ${SIDE_SHORT[l.segment.side] ?? l.segment.side}`
+    : l.name;
+  const recentName = (l: PlateList) => l.type === 'timed' || l.type === 'permit_zone' ? `${segmentLabel(l)}, ${SIDE_SHORT[l.segment.side] ?? l.segment.side}` : l.name;
+
+  /**
+   * Owner, 2026-12-07: below the tick boxes, Unassigned and the 4 lists last used on this phone
+   * (tap opens the list). Other zones and RPAs are found through search. The area the host assigns,
+   * if any, keeps its pill so the officer can return to it.
+   */
+  const areaFilters = (kerbs: (TimedList | PermitZoneList)[], assignedZone: string | null, assignedRpa: string | null, zone: string | null, rpa: string | null) => {
+    const recent = recentLists(lists);
     const names = zoneNames(kerbs);
     const chip = (label: string, n: number, pressed: boolean, pick: () => void) => html`<button type="button" class="chip-button group flex-none whitespace-nowrap"
       aria-pressed=${pressed} data-testid="zone-chip" @click=${pick}>${label} <span class="font-plate text-neutral-600 group-aria-pressed:text-white/80">${n}</span></button>`;
-    return html`<div class="mb-3 flex max-w-full gap-2 overflow-x-auto pb-1" role="group" aria-label="Filter lists by area">
+    if (!recent.length && !assignedZone && !assignedRpa && !unassigned.size) return nothing;
+    return html`<div class="mb-3 flex max-w-full gap-2 overflow-x-auto pb-1" role="group" aria-label="Unassigned and recent lists">
       ${chip('Unassigned', unassigned.size, !zone && !rpa && !query.trim(), () => { query = ''; setArea(null, null); })}
-      ${zones.map((value) => chip(zoneLabel(value, names.get(value)).replace(/^Patrol zone/, 'Zone'), kerbs.filter((l) => zoneKey(l) === value).length, zone === value, () => setArea(value, null)))}
-      ${rpas.map((value) => chip(`RPA ${value}`, rpaCounts.get(value) ?? 0, rpa === value, () => setArea(null, value)))}
+      ${assignedZone ? chip(zoneLabel(assignedZone, names.get(assignedZone)).replace(/^Patrol zone/, 'Zone'), kerbs.filter((l) => zoneKey(l) === assignedZone).length, zone === assignedZone, () => setArea(assignedZone, null)) : nothing}
+      ${assignedRpa ? chip(`RPA ${assignedRpa}`, rpaCounts.get(assignedRpa) ?? 0, rpa === assignedRpa, () => setArea(null, assignedRpa)) : nothing}
+      ${recent.map((l) => html`<button type="button" class="chip-button max-w-[13rem] flex-none" data-testid="recent-list" data-list-id=${l.id}
+        title=${recentName(l)} aria-label=${`Open ${recentName(l)}`} @click=${() => app.navigate(`/list/${l.id}`)}><span class="truncate">${recentLabel(l)}</span></button>`)}
     </div>`;
   };
 
@@ -132,14 +183,12 @@ export function homeView(_p: Record<string, string>, app: App): View {
   const timedRow = (l: TimedList, now: number, matches: FieldMatch[], flat = false): TemplateResult => {
     const c = counts(l, now);
     const ids = [l.displayId ?? '', l.rpa ? `RPA ${l.rpa}` : '', ...paymentLines(l.payment).map((p) => p.replace('Parking area', 'Area').replace('AreaNumber ', '').replace('ParkingZone ', ''))].filter(Boolean);
-    return html`<li class="flex items-center gap-2 py-2" data-testid="timed-row">
+    return html`<li class="flex items-center gap-2 py-2" data-testid="timed-row" data-list-id=${l.id}>
       <button type="button" class="min-w-0 flex-1 text-left" @click=${() => {
         if (flat || !matchMedia('(min-width: 768px)').matches) openResult(l);
         else { previewId = l.id; app.update(); }
       }}>
-        ${flat ? html`<p class="text-xs font-semibold text-neutral-600">${l.segment.street}</p>` : nothing}
-        <p class="wrap-anywhere text-sm font-semibold">${l.segment.fromStreet} – ${l.segment.toStreet} <span class="font-normal text-neutral-600">· ${SIDE_SHORT[l.segment.side] ?? l.segment.side}</span></p>
-        ${l.segment.subFrom ? html`<p class="wrap-anywhere text-xs text-neutral-700">${l.segment.subFrom}${l.segment.subTo ? ` → ${l.segment.subTo}` : ''}</p>` : nothing}
+        ${kerbLines(l.segment)}
         <div class="mt-1 flex flex-wrap items-center gap-1.5">
           ${(l.restrictions.length || l.untimedControls?.length) ? statusChip(l, now) : statusPill('restrictions_to_enter')}
           ${c.tracked ? html`<span class="text-xs text-neutral-700">${c.tracked} tracked</span>` : nothing}
@@ -190,12 +239,12 @@ export function homeView(_p: Record<string, string>, app: App): View {
     </section>`;
   };
 
-  /** Tick boxes (not the zone chips): a square box with a tick, uppercase labels. */
-  const categoryBoxes = () => html`<div class="mt-2 flex flex-wrap gap-x-4 gap-y-1" role="group" aria-label="Search in">
-    ${SEARCH_CATEGORIES.map(({ id, label }) => {
+  /** Tick boxes (not the pills): a square box with a tick, short labels on one line. */
+  const categoryBoxes = () => html`<div class="mt-2 flex flex-wrap gap-x-4 gap-y-1" role="group" aria-label="Search in" data-testid="search-categories">
+    ${SEARCH_CATEGORIES.map(({ id, label, name }) => {
       const on = categories.has(id);
       return html`<label class="inline-flex min-h-9 cursor-pointer items-center gap-1.5 text-xs font-bold tracking-[0.06em] text-neutral-800" data-testid="search-category" data-category=${id}>
-        <input type="checkbox" class="peer sr-only" .checked=${on} @change=${(e: Event) => { if ((e.target as HTMLInputElement).checked) categories.add(id); else categories.delete(id); app.update(); }} />
+        <input type="checkbox" class="peer sr-only" aria-label=${name} .checked=${on} @change=${(e: Event) => { if ((e.target as HTMLInputElement).checked) categories.add(id); else categories.delete(id); app.update(); }} />
         <span class="grid h-5 w-5 place-items-center rounded-sm border-2 ${on ? 'border-primary bg-primary text-white' : 'border-neutral-400 bg-surface'} peer-focus-visible:outline-2 peer-focus-visible:outline-primary" aria-hidden="true">${on ? icon('check', 'h-3.5 w-3.5', 3) : nothing}</span>
         ${label}
       </label>`;
@@ -215,8 +264,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
     if (!selected) return nothing;
     const tracking = counts(selected, now);
     return html`<aside class="card hidden self-start md:sticky md:top-32 md:block" aria-label="Selected segment">
-      <h2 class="text-lg font-bold">${selected.segment.street}</h2>
-      <p class="mt-1 text-sm text-neutral-600">${selected.segment.fromStreet} – ${selected.segment.toStreet} · ${SIDE_SHORT[selected.segment.side]}</p>
+      ${kerbLines(selected.segment, 'preview')}
       <div class="mt-3">${statusChip(selected, now)}</div>
       <ul class="mt-3 grid gap-1 text-sm">${selected.restrictions.map((restriction) => html`<li>${describeRestriction(restriction)}</li>`)}
         ${paymentLines(selected.payment).map((line) => html`<li>${line}</li>`)}
@@ -248,10 +296,12 @@ export function homeView(_p: Record<string, string>, app: App): View {
       <h2 class="section-title">${LIST_TYPE_META[type].label}s</h2>
       <ul class="card divide-y divide-neutral-200 py-1">
         ${items.map(
-          (l) => html`<li class="flex items-center gap-2 py-2">
+          (l) => html`<li class="flex items-center gap-2 py-2" data-testid=${l.type === 'permit_zone' ? 'permit-zone-row' : nothing} data-list-id=${l.id}>
             <button type="button" class="min-w-0 flex-1 text-left" @click=${() => app.navigate(`/list/${l.id}`)}>
-              <p class="truncate text-sm font-semibold">${l.name}</p>
-              <p class="text-xs text-neutral-600">${l.type === 'permit_zone' ? `${segmentLabel(l)} · ${l.councilCode} RPA ${l.rpa}` : l.type !== 'timed' ? `${l.entries.length} plate${l.entries.length === 1 ? '' : 's'}` : ''}</p>
+              ${l.type === 'permit_zone'
+                ? html`${kerbLines(l.segment)}<p class="mt-0.5 font-plate text-xs text-neutral-600">${l.councilCode} RPA ${l.rpa}</p>`
+                : html`<p class="truncate text-sm font-semibold">${l.name}</p>
+                  <p class="text-xs text-neutral-600">${l.type !== 'timed' ? `${l.entries.length} plate${l.entries.length === 1 ? '' : 's'}` : ''}</p>`}
             </button>
             ${scanButton(l)}
           </li>`,
@@ -275,7 +325,14 @@ export function homeView(_p: Record<string, string>, app: App): View {
   return {
     async mount() {
       let lastAssignment = assignmentKey();
+      let lastRemote = backendState().remoteChanges;
       unsubscribe = onBackendChange(() => {
+        // WS5: lists or tags changed on another handset or in CommandMAPS: reload them.
+        const remote = backendState().remoteChanges;
+        if (remote !== lastRemote) {
+          lastRemote = remote;
+          void load();
+        }
         const next = assignmentKey();
         if (next === lastAssignment) return;
         lastAssignment = next;
@@ -293,15 +350,12 @@ export function homeView(_p: Record<string, string>, app: App): View {
       // Imported permit zones carry their kerb's patrol zone too (an RPA's PZ kerbs).
       const kerbs = lists.filter((list): list is TimedList | PermitZoneList => list.type === 'timed' || list.type === 'permit_zone');
       const zones = patrolZones(kerbs);
-      const rpas = [...rpaCounts.keys()].sort((a, b) => a.localeCompare(b, 'en-AU', { numeric: true }));
       const assignment = host()?.patrolArea;
       const assignedZone = assignment?.type === 'patrol_zone' ? assignment.value.trim() : null;
       const assignedRpa = assignment?.type === 'rpa' ? assignment.value.trim().toUpperCase() : null;
       const names = zoneNames(kerbs);
       const defaultZone = assignedZone && (zones.find((value) => value === assignedZone) ?? zones.find((value) =>
         [value, names.get(value)].some((label) => label?.toLowerCase() === assignedZone.toLowerCase())) ?? assignedZone);
-      if (defaultZone && !zones.includes(defaultZone)) zones.push(defaultZone);
-      if (assignedRpa && !rpas.includes(assignedRpa)) rpas.push(assignedRpa);
       const manual = manualArea?.assignment === assignmentKey() ? manualArea : undefined;
       const zone = manual ? manual.zone : defaultZone;
       const rpa = manual ? manual.rpa : assignedRpa;
@@ -349,11 +403,11 @@ export function homeView(_p: Record<string, string>, app: App): View {
                     ${categoryBoxes()}${recentRow()}
                     <p id="search-help" class="sr-only">Searches patrol zone, RPA, road segment, EasyPark area, PayStay zone and meter ID. Start with rpa, meter, zone, easypark or paystay to search only that field.</p>
                   </div>
-                  ${areaFilters(kerbs, zones, rpas, zone, rpa)}${kindFilters(scope)}
+                  ${areaFilters(kerbs, defaultZone, assignedRpa, zone, rpa)}${kindFilters(scope)}
                   ${timedMatches.length || otherMatches.length ? html`
                     <div class="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">${q ? rankedSection(now, timedMatches) : timedSection(now, timedMatches)}${segmentPreview(now, timedMatches)}</div>
                     ${otherSection('permit_zone', otherMatches)}${otherSection('hot', otherMatches)}${otherSection('allow', otherMatches)}`
-                    : html`<p class="card text-sm text-neutral-600" data-testid="no-results">${kerbKind !== 'all' ? (kerbKind === 'pz' ? 'No all-times permit zones here.' : 'No loading zones here.') : q ? 'No lists match your search.' : zone || rpa ? 'No lists in this area.' : 'No unassigned lists. Select an area or search to find a list.'}
+                    : html`<p class="card text-sm text-neutral-600" data-testid="no-results">${kerbKind !== 'all' ? (kerbKind === 'pz' ? 'No all-times permit zones here.' : 'No loading zones here.') : q ? 'No lists match your search.' : zone || rpa ? 'No lists in this area.' : 'No unassigned lists. Search to find a list.'}
                       ${q && (zone || rpa) ? html`<button type="button" class="link" @click=${() => setArea(null, null)}>Search all areas</button>` : nothing}</p>`}`}
           ${loaded && temporaryCount
             ? html`<button type="button" class="card mb-3 flex w-full items-center justify-between text-left" data-testid="temporary-link" @click=${() => app.navigate('/temporary')}>

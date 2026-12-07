@@ -126,7 +126,7 @@ function bootstrapView(dir, error) {
 function render(node) { $app.replaceChildren(node); }
 
 /* ───────────── Shell ───────────── */
-const TABS = [['live', 'Live'], ['infringements', 'Infringements'], ['sightings', 'Sightings'], ['analytics', '701 / 702'], ['payments', 'Paid sessions (test)'], ['roster', 'Roster'], ['tags', 'Tagged vehicles'], ['devices', 'Devices'], ['audit', 'Audit']];
+const TABS = [['live', 'Live'], ['infringements', 'Infringements'], ['sightings', 'Sightings'], ['analytics', '701 / 702'], ['payments', 'Paid sessions (test)'], ['roster', 'Roster'], ['lists', 'Lists'], ['tags', 'Tagged vehicles'], ['devices', 'Devices'], ['audit', 'Audit']];
 
 async function refresh() {
   try {
@@ -137,6 +137,7 @@ async function refresh() {
     if (S.tab === 'sightings') S.data.scans = (await api('GET', '/api/console/scans?limit=200')).scans;
     if (S.tab === 'devices') S.data.devices = (await api('GET', '/api/console/devices')).devices;
     if (S.tab === 'tags') S.data.tags = await api('GET', '/api/console/tags');
+    if (S.tab === 'lists') S.data.lists = await api('GET', '/api/console/lists');
     if (S.tab === 'payments') S.data.paid = (await api('GET', '/api/console/paid-sessions')).sessions;
     if (S.tab === 'analytics') S.data.analytics = await api('GET', '/api/console/analytics/offences');
     if (S.tab === 'audit' && isManager()) S.data.audit = (await api('GET', '/api/console/audit')).audit;
@@ -392,6 +393,26 @@ const VIEWS = {
         sup && !t.removedAt ? (f && f.key === t.key ? form(t) : h('button', { class: 'btn', 'data-testid': 'tag-remove', onclick: () => { S.tagForm = { key: t.key, reason: '', note: '' }; draw(); } }, 'Remove…')) : '',
       ])));
   },
+  // WS5 (owner, 2026-12-07): the lists every handset shares, kept in PostgreSQL.
+  lists() {
+    const sup = isManager();
+    const d = S.data.lists || { mode: 'development', lists: [] };
+    const TYPE = { timed: 'Timed kerb', permit_zone: 'Permit zone', allow: 'Allow (permits)', hot: 'Hot list' };
+    const file = h('input', { type: 'file', accept: '.json,application/json', 'aria-label': 'PlateWatch backup or lists file', 'data-testid': 'lists-file' });
+    return h('section', { class: 'card' }, h('h2', {}, 'Lists'),
+      h('p', { class: 'muted small' }, d.mode === 'enforcementmaps'
+        ? 'EnforcementMAPS mode: the lists published here reach every handset, read-only. Officers\' own lists are kept for each officer.'
+        : 'Development mode: every list syncs both ways between all handsets; the latest edit wins. Lists published here reach every handset too.'),
+      sup ? h('div', { class: 'row' }, file,
+        h('button', { class: 'btn primary', 'data-testid': 'lists-publish', onclick: () => publishLists(file) }, 'Publish to all handsets')) : null,
+      table(['List', 'Type', 'Source', 'Entries', 'Updated', 'By', ''], d.lists.map((l) => [
+        l.name || l.id, TYPE[l.type] || l.type,
+        l.source === 'system' ? pill('active', 'System') : h('span', {}, pill('pending', 'Officer'), ' ', h('span', { class: 'mono small' }, l.ownerOfficer || '')),
+        l.type === 'hot' || l.type === 'allow' ? String(l.entries ?? 0) : '—',
+        h('span', { class: 'mono small' }, stamp(l.updatedAt)), l.updatedBy || '—',
+        sup ? h('button', { class: 'btn', 'data-testid': 'list-delete', onclick: () => deleteServerList(l) }, 'Delete') : '',
+      ])));
+  },
   audit() {
     return h('section', { class: 'card' }, h('h2', {}, 'Console audit log'), table(['When', 'Who', 'Role', 'Action', 'Record'], (S.data.audit || []).map((a) => [stamp(a.at), a.actor, ROLE_LABEL[a.role] || a.role, a.action, `${a.entity} ${a.entity_id}`])));
   },
@@ -410,6 +431,27 @@ async function removeTag(key) {
     toast('Tag removed');
     await refresh();
   } catch (e) { toast(e.message); }
+}
+
+/** WS5: publish the lists in a PlateWatch backup (Settings → Export backup) or a JSON array of lists. */
+async function publishLists(input) {
+  const f = input.files && input.files[0];
+  if (!f) { toast('Choose a PlateWatch backup file first.'); return; }
+  try {
+    const data = JSON.parse(await f.text());
+    const lists = Array.isArray(data) ? data : Array.isArray(data.lists) ? data.lists : [];
+    if (!lists.length) throw new Error('No lists in this file.');
+    let published = 0;
+    for (let i = 0; i < lists.length; i += 200) published += (await api('POST', '/api/console/lists/publish', { lists: lists.slice(i, i + 200), from: f.name })).published;
+    toast(`${published} list${published === 1 ? '' : 's'} published to every handset.`);
+    await refresh();
+  } catch (e) { toast(e.message); }
+}
+
+async function deleteServerList(l) {
+  if (!confirm(`Delete "${l.name || l.id}" from every handset?`)) return;
+  try { await api('POST', `/api/console/lists/${encodeURIComponent(l.id)}/delete`); toast('List deleted.'); } catch (e) { toast(e.message); }
+  await refresh();
 }
 
 async function decideDevice(keyId, approve) {

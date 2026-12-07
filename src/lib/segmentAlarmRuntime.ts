@@ -95,25 +95,62 @@ export async function currentPlans(lead: number, now = Date.now()): Promise<Segm
 }
 
 let running: Promise<void> | null = null;
+let again = false;
 
-/** Plan, ring what is due (browser) or hand the rings to the native alarm, and log what happened. */
-export function runAlarms(lead: number, now = Date.now()): Promise<void> {
-  running ??= (async () => {
+async function pass(lead: number, now: number): Promise<void> {
+  const native = hasNativeAlarm();
+  const events: AlarmEvent[] = [];
+  if (native) events.push(...applyNative((await plugin.takeEvents()).events ?? []));
+  events.push(...apply(reconcile(entries, await currentPlans(lead, now))));
+  if (!native) events.push(...apply(tick(entries, now)));
+  save();
+  emit(events);
+  if (native) await plugin.schedule({ alarms: nativeSchedule(entries) });
+  for (const fn of subscribers) fn();
+}
+
+/**
+ * Plan, ring what is due (browser) or hand the rings to the native alarm, and log what happened.
+ * A call while a pass runs gets one more pass after it (that pass may have read the database before
+ * the change that prompted the call); both resolve when the last pass is done.
+ */
+export function runAlarms(lead: number, now?: number): Promise<void> {
+  if (running) {
+    again = true;
+    return running;
+  }
+  running = (async () => {
     try {
-      const native = hasNativeAlarm();
-      const events: AlarmEvent[] = [];
-      if (native) events.push(...applyNative((await plugin.takeEvents()).events ?? []));
-      events.push(...apply(reconcile(entries, await currentPlans(lead, now))));
-      if (!native) events.push(...apply(tick(entries, now)));
-      save();
-      emit(events);
-      if (native) await plugin.schedule({ alarms: nativeSchedule(entries) });
-      for (const fn of subscribers) fn();
+      do {
+        again = false;
+        await pass(lead, now ?? Date.now());
+      } while (again);
     } finally {
       running = null;
     }
   })();
   return running;
+}
+
+let leadOf: (() => number) | null = null;
+let soon: ReturnType<typeof setTimeout> | undefined;
+let waiting: (() => void)[] = [];
+
+/**
+ * A timing or sighting was saved (review of 2026-12-07): plan again and hand the native alarm the
+ * new rings now, so a first sighting saved just before the app is closed still rings, and a
+ * re-sighting moves the ring. Saves in quick succession share one pass.
+ */
+export function alarmsChanged(): Promise<void> {
+  const lead = leadOf;
+  if (!lead) return Promise.resolve();
+  clearTimeout(soon);
+  soon = setTimeout(() => {
+    const done = waiting;
+    waiting = [];
+    void runAlarms(lead()).catch(() => undefined).finally(() => { for (const res of done) res(); });
+  }, 200);
+  return new Promise<void>((res) => { waiting.push(res); });
 }
 
 /** Confirm, or snooze for 5 minutes (the in-app alert). */
@@ -146,8 +183,10 @@ let installed = false;
 export function installSegmentAlarms(lead: () => number): void {
   if (installed) return;
   installed = true;
+  leadOf = lead;
   const run = () => void runAlarms(lead()).catch(() => undefined);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) run(); });
+  // Leaving the app too: the native alarm then holds the latest rings even if the process is killed.
+  document.addEventListener('visibilitychange', run);
   window.addEventListener('focus', run);
   setInterval(run, 15_000);
   if (hasNativeAlarm()) void plugin.addListener('changed', run).catch(() => undefined);
@@ -157,5 +196,9 @@ export function installSegmentAlarms(lead: () => number): void {
 /** Tests only. */
 export function resetSegmentAlarmsForTests(): void {
   entries = {};
+  installed = false;
+  leadOf = null;
+  clearTimeout(soon);
+  waiting = [];
   try { localStorage.removeItem(KEY); } catch { /* none */ }
 }

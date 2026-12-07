@@ -124,6 +124,8 @@ interface ResultState {
   elsewhere?: { id: string; listName: string; segment: string; startedAt: number }[];
   /** The officer confirmed: the timings above are closed (and a held timing here started). */
   elsewhereConfirmed?: boolean;
+  /** A payment waiver accepted while the timing here is held; applied when it starts. */
+  heldWaiver?: Observation['paymentWaived'];
 }
 
 
@@ -1161,7 +1163,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         timingHeld: undefined,
         ...(alertDismissal ? { alertDismissal } : {}), ...(exemption ? { exemption } : {}), ...(flagCheck ? { flagCheck } : {}),
       });
-      const observation = newObservation({ id: obsId, list, plate: r.plate, scanId: scan.id, at, instance: d.then.instance, concession: d.then.concession });
+      const observation = newObservation({ id: obsId, list, plate: r.plate, scanId: scan.id, at, instance: d.then.instance, concession: d.then.concession, paymentWaived: r.heldWaiver });
       start = { scan, observation };
       next = { ...r, decision: d.then, saved: scan, observation };
     }
@@ -1260,7 +1262,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       const next = await continueTiming(r, l, at, r.decision.then, { exemption: { by: 'permit', permitNo: hit.entry.permitNo, listName: hit.list.name, status: 'valid · payment_only · FS' } });
       const obsId = next.saved?.observationId;
       const obs = obsId ? await getObservation(obsId) : undefined;
-      if (!obs) return next;
+      // Held for "Seen elsewhere": the waiver goes on the timing when Confirm starts it.
+      if (!obs) return next.decision.kind === 'timed_proceed' ? { ...next, heldWaiver: 'foreshore' } : next;
       const waived: Observation = { ...obs, paymentWaived: 'foreshore' };
       await putObservation(waived);
       return next.comparison ? { ...next, comparison: { ...next.comparison, observation: waived } } : { ...next, observation: waived };

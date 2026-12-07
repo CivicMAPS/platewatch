@@ -512,6 +512,8 @@ export function newObservation(args: {
   timingLocation?: TimingLocation;
   /** Disability permit confirmed: allowance twice the signed time. */
   concession?: 'disability';
+  /** No payment required (FS permit in a foreshore space): time limits still apply. */
+  paymentWaived?: Observation['paymentWaived'];
 }): Observation {
   const r = args.instance.restriction;
   const base: Observation = {
@@ -534,6 +536,7 @@ export function newObservation(args: {
     overstayFlaggedAt: null,
     closedAt: null,
     scanCount: 1,
+    ...(args.paymentWaived ? { paymentWaived: args.paymentWaived } : {}),
   };
   return args.concession === 'disability' && disabilityDoubles(r.code, r.description) ? withDisabilityConcession(base) : base;
 }

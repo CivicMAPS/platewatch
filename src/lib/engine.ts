@@ -376,36 +376,65 @@ function extentId(segment: StreetSegment, externalId?: string): string | null {
   return part && !part.endsWith(':all') ? part : null;
 }
 
+/**
+ * The described segment without its side: street and the unordered pair of cross streets, street
+ * types and punctuation ignored ("Marlborough St, Woodstock St – dead end"). Identifies a segment
+ * on lists that carry no council road segment ID (officer lists, placeholders).
+ */
+export function describedSegmentKey(segment: Pick<StreetSegment, 'street' | 'fromStreet' | 'toStreet'>): string {
+  const a = streetKey(segment.fromStreet ?? '');
+  const b = streetKey(segment.toStreet ?? '');
+  const street = streetKey(segment.street ?? '');
+  return street ? [street, a < b ? `${a}|${b}` : `${b}|${a}`].join('::') : '';
+}
+
 export function timingLocation(list: TimedList): TimingLocation {
   // Without a council segment ID, the officer's own list is the only reliable segment identity.
   return { segmentId: list.roadSegmentId?.trim() || list.id, side: list.segment.side,
-    parkingAreaId: list.payment?.parkingArea?.trim() || null, extentId: extentId(list.segment, list.externalId) };
+    parkingAreaId: list.payment?.parkingArea?.trim() || null, extentId: extentId(list.segment, list.externalId),
+    segmentKey: describedSegmentKey(list.segment) };
 }
 
-/** Older captures can recover a part from the saved bounds without consulting the editable list. */
+/** Older captures can recover a part, and the described segment, from the saved segment. */
 export function capturedTimingLocation(scan: ScanRecord | undefined, saved = scan?.meta.timingLocation): TimingLocation | undefined {
-  if (saved && saved.extentId === undefined && scan?.meta.segment) {
+  let out = saved;
+  if (out && out.extentId === undefined && scan?.meta.segment) {
     const extent = extentId(scan.meta.segment);
     // Old captures without bounds could still belong to an imported part.
-    if (extent !== null) return { ...saved, extentId: extent };
+    if (extent !== null) out = { ...out, extentId: extent };
   }
-  return saved;
+  if (out && out.segmentKey === undefined && scan?.meta.segment) out = { ...out, segmentKey: describedSegmentKey(scan.meta.segment) };
+  return out;
 }
 
-export function sameTimingLocation(a: TimingLocation, b: TimingLocation): boolean {
-  return a.segmentId === b.segmentId && a.side === b.side && a.parkingAreaId === b.parkingAreaId
-    && (a.extentId ?? null) === (b.extentId ?? null);
+/** Where a timing or a scan was taken: its list and the location captured then. */
+export interface Placed {
+  listId: string;
+  location?: TimingLocation;
 }
 
-/** A legacy timing with no saved extent can only continue on its original list. */
-export function timingLocationsMatch(previous: TimingLocation | undefined, current: TimingLocation, sameList: boolean): boolean {
-  if (!previous) return sameList;
-  if (!sameList && (previous.extentId === undefined || current.parkingAreaId === null)) return false;
-  return sameTimingLocation(previous.extentId === undefined ? { ...previous, extentId: current.extentId } : previous, current);
+/**
+ * Field test 2026-12-07 item 1.1 (owner): the same segment is the same list, or any list with the
+ * same council road segment and side. Lists without a council segment ID (officer lists) are the
+ * same segment when the street, the cross streets and the side are the same. Editing a list, a
+ * second list under the same name, a parking area or part recorded on one copy and not the other
+ * never makes a rescan "elsewhere".
+ */
+export function sameSegment(a: Placed, b: Placed): boolean {
+  if (a.listId === b.listId) return true;
+  const la = a.location;
+  const lb = b.location;
+  // A timing saved before locations were recorded continues on its own list only.
+  if (!la || !lb || la.side !== lb.side) return false;
+  const councilA = !!la.segmentId && la.segmentId !== a.listId;
+  const councilB = !!lb.segmentId && lb.segmentId !== b.listId;
+  if (councilA && councilB) return la.segmentId === lb.segmentId;
+  return !!la.segmentKey && la.segmentKey === lb.segmentKey;
 }
 
+/** The timing continues on this list: it was started on the same segment (see sameSegment). */
 export function timingMatches(observation: Observation, list: TimedList, current = timingLocation(list)): boolean {
-  return timingLocationsMatch(observation.timingLocation, current, observation.listId === list.id);
+  return sameSegment({ listId: observation.listId, location: observation.timingLocation }, { listId: list.id, location: current });
 }
 
 function decideTiming(input: EngineInput, list: TimedList, expireIds: Set<string>): Decision {
@@ -483,6 +512,8 @@ export function newObservation(args: {
   timingLocation?: TimingLocation;
   /** Disability permit confirmed: allowance twice the signed time. */
   concession?: 'disability';
+  /** No payment required (FS permit in a foreshore space): time limits still apply. */
+  paymentWaived?: Observation['paymentWaived'];
 }): Observation {
   const r = args.instance.restriction;
   const base: Observation = {
@@ -505,6 +536,7 @@ export function newObservation(args: {
     overstayFlaggedAt: null,
     closedAt: null,
     scanCount: 1,
+    ...(args.paymentWaived ? { paymentWaived: args.paymentWaived } : {}),
   };
   return args.concession === 'disability' && disabilityDoubles(r.code, r.description) ? withDisabilityConcession(base) : base;
 }
@@ -517,12 +549,12 @@ export function timingDecision(d: Decision): Decision {
 }
 
 /**
- * WF-S27 27h (owner 29/11/2026): an end-to-end chalking workflow needs two scans of the same plate
- * in the same road segment and parking area. A scan on another list (another segment, side, part or
- * parking area) closes the plate's running timings everywhere else: they can no longer produce an
- * overstay or a 702, and a return starts a new timing. Every scan stays in the plate's history.
- * Only timings started before this scan's shutter time are closed.
+ * WF-S27 27h (owner 29/11/2026), as amended by the field test of 2026-12-07 (items 1.1 and 1.2):
+ * the plate's running timings on another segment (see sameSegment). They are shown as "Seen
+ * elsewhere"; only the officer's confirmation closes them. A timing on the same segment, on any
+ * list, is never one of them. Only timings started before this scan's shutter time count.
  */
-export function seenElsewhere(observations: readonly Observation[], key: string, listId: string, at: number): Observation[] {
-  return observations.filter((o) => o.status === 'active' && o.key === key && o.listId !== listId && o.startedAt < at);
+export function seenElsewhere(observations: readonly Observation[], key: string, here: Placed, at: number): Observation[] {
+  return observations.filter((o) => o.status === 'active' && o.key === key && o.startedAt < at
+    && !sameSegment({ listId: o.listId, location: o.timingLocation }, here));
 }

@@ -230,8 +230,15 @@ describe('WF-S27 27h: plate seen in another location', () => {
   const o = (id: string, listId: string, startedAt: number, extra: Partial<Observation> = {}): Observation =>
     ({ id, listId, plate: '1UR6YF', key: '1UR6YF', firstScanId: `s-${id}`, lastScanId: `s-${id}`, startedAt, restrictionId: 'r', restrictionCode: '2P', limitMinutes: 120, graceMinutes: 0, allowanceEndsAt: startedAt + 7_200_000, windowEndsAt: startedAt + 36_000_000, status: 'active', overstayFlaggedAt: null, closedAt: null, scanCount: 1, ...extra }) as Observation;
 
-  it('closes the running timings of the plate on other lists only, started before this scan', () => {
+  it('lists the running timings of the plate on other segments only, started before this scan', () => {
     const all = [o('a', 'little-bourke', at - 900_000), o('b', 'cardigan', at - 600_000), o('c', 'other', at + 60_000), o('d', 'other', at - 60_000, { status: 'expired' }), o('e', 'other', at - 60_000, { key: 'DTS512', plate: 'DTS512' })];
-    expect(seenElsewhere(all, '1UR6YF', 'cardigan', at).map((x) => x.id)).toEqual(['a']);
+    expect(seenElsewhere(all, '1UR6YF', { listId: 'cardigan' }, at).map((x) => x.id)).toEqual(['a']);
+  });
+
+  it('a timing on the same segment under another list is never elsewhere (1.1)', () => {
+    const loc = { segmentId: '229426', side: 'south' as const, parkingAreaId: null, extentId: null, segmentKey: 'lorne::kilda|queens' };
+    const all = [o('a', 'lorne-1', at - 900_000, { timingLocation: loc }), o('b', 'lorne-2', at - 600_000, { timingLocation: { ...loc, segmentId: '229427' } })];
+    expect(seenElsewhere(all, '1UR6YF', { listId: 'lorne-3', location: { ...loc, parkingAreaId: '645' } }, at).map((x) => x.id)).toEqual(['b']);
+    expect(seenElsewhere(all, '1UR6YF', { listId: 'lorne-3', location: { ...loc, side: 'north' } }, at).map((x) => x.id)).toEqual(['a', 'b']);
   });
 });

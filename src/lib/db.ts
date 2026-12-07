@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { capturedTimingLocation, timingLocationsMatch } from './engine';
+import { capturedTimingLocation } from './engine';
 import { registrationTypeCode, vehicleTypeCode } from './vehicle';
 import type { RestrictionReport } from './restrictionReport';
 import {
@@ -276,27 +276,15 @@ export async function expireObservations(ids: readonly string[], at: number): Pr
 
 /* ────────────────────────────── Scans ────────────────────────────── */
 
-/** Atomically persist a scan and (optionally) the observation it creates/updates. */
-/** Save a scan (and its timing), plus any extra outbox jobs that must not exist without it, atomically. */
+/**
+ * Save a scan (and its timing), plus any extra outbox jobs that must not exist without it, atomically.
+ * Field test 2026-12-07 1.2: a scan no longer closes the plate's timings elsewhere on its own; the
+ * officer confirms (confirmSeenElsewhere).
+ */
 export async function saveScan(scan: ScanRecord, observation?: Observation, alsoQueue: readonly { kind: OutboxKind; id: string }[] = []): Promise<void> {
   const d = await db();
   const tx = d.transaction(['scans', 'observations', 'outbox'], 'readwrite');
-  const scans = tx.objectStore('scans');
-  const timings = tx.objectStore('observations');
-  const outbox = tx.objectStore('outbox');
-  const location = capturedTimingLocation(scan);
-  if (location && scan.outcome !== 'hot_sighting' && !await scans.getKey(scan.id)) {
-    for (const open of await timings.getAll()) {
-      if (open.key !== scan.key || open.status !== 'active' || open.startedAt > scan.meta.capturedAt || open.id === observation?.id) continue;
-      const previous = open.timingLocation?.extentId !== undefined ? open.timingLocation
-        : capturedTimingLocation(await scans.get(open.firstScanId), open.timingLocation);
-      if (!timingLocationsMatch(previous, location, open.listId === scan.listId)) {
-        await timings.put({ ...open, status: 'reset', closedAt: scan.meta.capturedAt, closedReason: 'seen_elsewhere', closedByScanId: scan.id });
-        await queue(outbox, 'observation', open.id);
-      }
-    }
-  }
-  await scans.put(scan);
+  await tx.objectStore('scans').put(scan);
   await queue(tx.objectStore('outbox'), 'scan', scan.id);
   if (observation) {
     await tx.objectStore('observations').put(observation);
@@ -305,6 +293,36 @@ export async function saveScan(scan: ScanRecord, observation?: Observation, also
   for (const it of alsoQueue) await queue(tx.objectStore('outbox'), it.kind, it.id);
   await tx.done;
   queued();
+}
+
+/**
+ * Field test 2026-12-07 1.2 (owner, supersedes the automatic close of 29/11/2026): the officer
+ * confirmed that the plate seen here is the vehicle timed elsewhere. In one transaction: the earlier
+ * timings close (seen_elsewhere, at this shutter time, by this scan) and, where the new timing was
+ * held for the confirmation, it starts with its record. Timings no longer active are left alone.
+ */
+export async function confirmSeenElsewhere(args: { closeIds: readonly string[]; at: number; scanId: string; start?: { scan: ScanRecord; observation: Observation } }): Promise<Observation[]> {
+  const tx = (await db()).transaction(['scans', 'observations', 'outbox'], 'readwrite');
+  const timings = tx.objectStore('observations');
+  const outbox = tx.objectStore('outbox');
+  const closed: Observation[] = [];
+  for (const id of args.closeIds) {
+    const open = await timings.get(id);
+    if (!open || open.status !== 'active') continue;
+    const done: Observation = { ...open, status: 'reset', closedAt: args.at, closedReason: 'seen_elsewhere', closedByScanId: args.scanId };
+    await timings.put(done);
+    await queue(outbox, 'observation', id);
+    closed.push(done);
+  }
+  if (args.start) {
+    await tx.objectStore('scans').put(args.start.scan);
+    await queue(outbox, 'scan', args.start.scan.id);
+    await timings.put(args.start.observation);
+    await queue(outbox, 'observation', args.start.observation.id);
+  }
+  await tx.done;
+  queued();
+  return closed;
 }
 
 export async function getScan(id: string): Promise<ScanRecord | undefined> {
@@ -335,7 +353,7 @@ export async function getAllObservations(): Promise<Observation[]> {
   const observations = await tx.objectStore('observations').getAll();
   const scans = tx.objectStore('scans');
   return Promise.all(observations.map(async (o) => {
-    if (o.status !== 'active' || o.timingLocation?.extentId !== undefined) return o;
+    if (o.status !== 'active' || (o.timingLocation?.extentId !== undefined && o.timingLocation.segmentKey !== undefined)) return o;
     const location = capturedTimingLocation(await scans.get(o.firstScanId), o.timingLocation);
     return location ? { ...o, timingLocation: location } : o;
   }));

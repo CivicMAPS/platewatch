@@ -439,6 +439,32 @@ async function main() {
   await waitText('PayStay zone 338851200001');
   await shot('home-search');
   log('home defaults to unassigned lists; patrol zone, RPA, bay sign and PayStay filters reveal matching lists');
+  // Field test 2026-12-07 item 5: tick boxes (not chips), meter IDs, recent searches, council in use.
+  if ((await page.$$('[data-testid=search-category] input[type=checkbox]')).length !== 4) throw new Error('four search tick boxes expected');
+  await page.$eval('[data-testid=list-search]', (el) => { el.value = ''; });
+  await type('[data-testid=list-search]', 'GLP1');
+  await page.waitForSelector('[data-testid=search-results] [data-testid=timed-row]');
+  await waitText('Meter ID GLP1');
+  await page.click('[data-testid=search-category][data-category=street]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid=search-results]'));
+  await page.click('[data-testid=search-category][data-category=meter]');
+  await page.waitForSelector('[data-testid=search-results] [data-testid=timed-row]');
+  await page.click('[data-testid=search-results] [data-testid=timed-row] button');
+  await page.waitForFunction(() => location.hash.startsWith('#/list/'));
+  await page.goto(`${ORIGIN}/#/`);
+  await page.reload();
+  await page.waitForSelector('[data-testid=recent-search]');
+  const recents = await page.$$eval('[data-testid=recent-search]', (b) => b.map((x) => x.textContent.trim()));
+  if (recents.join() !== 'GLP1') throw new Error(`recent searches after a restart: ${recents.join()}`);
+  await page.goto(`${ORIGIN}/#/settings`);
+  await page.select('[data-testid=council]', 'copp');
+  await page.goto(`${ORIGIN}/#/`);
+  await waitText('City of Port Phillip');
+  await page.click('[data-testid=recent-clear]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid=recent-searches]'));
+  await page.goto(`${ORIGIN}/#/settings`);
+  await page.select('[data-testid=council]', '');
+  log('home search: tick boxes narrow the fields, meter ID found, recent search kept across a reload, council setting shown in the header');
   await page.goto(timedUrl);
   await waitText('Tracked vehicles (0)');
 
@@ -572,6 +598,9 @@ async function main() {
   await page.waitForSelector('[data-testid=comparison]', { timeout: 20000 });
   const over = await page.$eval('[data-testid=comparison]', (el) => el.innerText);
   if (!/overstay/i.test(over)) throw new Error('expected overstay');
+  // Field test 2026-12-07 1.1: a rescan on the same segment says "Seen here", never "Seen elsewhere".
+  if (!/Seen here \d/.test(over)) throw new Error('expected "Seen here <time>" on the re-sighting');
+  if (await page.$('[data-testid=closed-elsewhere]')) throw new Error('same-segment rescan shown as seen elsewhere');
   const elapsed = await page.$eval('[data-testid=elapsed]', (el) => el.textContent);
   // Paid to 23:59 still valid, allowance exceeded → 701 (WF-S30 30d).
   await page.waitForSelector('[data-testid=offence-offer][data-code="701"]', { visible: true });
@@ -782,6 +811,178 @@ async function main() {
   await page.click('[data-testid=confirm-ok]');
   await waitText('No tagged vehicles');
   log('tagged vehicles: listed and removed in the development build');
+
+  // Field test 2026-12-07 1.2: a plate timed on Smith St and scanned on another segment is "Seen
+  // elsewhere"; the earlier timing stays open until the officer confirms, which closes it and starts
+  // the timing here.
+  const timedId = decodeURIComponent(timedUrl.split('#/list/')[1]);
+  const elsewhereTimings = () => page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) =>
+        res(ev.target.result.filter((o) => o.plate === 'ELS001').map((o) => `${o.listId}:${o.status}:${o.closedReason ?? ''}`).sort());
+    };
+  }));
+  await page.goto(timedUrl.replace('#/list/', '#/scan/'));
+  await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 20000 });
+  await page.click('[data-testid=shutter]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  await type('[data-testid=plate-input]', 'ELS001');
+  await page.click('[data-testid=check]');
+  await page.waitForSelector('[data-testid=result-recorded]', { timeout: 20000 });
+  await page.evaluate((id) => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction('lists', 'readwrite');
+      const store = tx.objectStore('lists');
+      store.get(id).onsuccess = (ev) => { const l = ev.target.result; store.put({ ...l, id: 'smoke-elsewhere', name: 'Brunswick St 2P', segment: { ...l.segment, street: 'Brunswick Street' } }); };
+      tx.oncomplete = () => res(undefined);
+    };
+  }), timedId);
+  await page.goto(`${ORIGIN}/#/scan/smoke-elsewhere`);
+  await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 20000 });
+  await page.click('[data-testid=shutter]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  await type('[data-testid=plate-input]', 'ELS001');
+  await page.click('[data-testid=check]');
+  await page.waitForSelector('[data-testid=seen-elsewhere] [data-testid=confirm-elsewhere]', { visible: true, timeout: 20000 });
+  const seen = await page.$eval('[data-testid=seen-elsewhere]', (el) => el.innerText);
+  if (!/Seen elsewhere: Smith/.test(seen)) throw new Error(`seen elsewhere names the segment: "${seen}"`);
+  if (await page.$('[data-testid=proceed-timing]')) throw new Error('Proceed offered while a timing elsewhere is open');
+  if (JSON.stringify(await elsewhereTimings()) !== JSON.stringify([`${timedId}:active:`])) throw new Error(`earlier timing must stay open: ${await elsewhereTimings()}`);
+  await shot('seen-elsewhere');
+  await page.click('[data-testid=confirm-elsewhere]');
+  await page.waitForSelector('[data-testid=closed-elsewhere]', { visible: true, timeout: 20000 });
+  const after = await elsewhereTimings();
+  if (JSON.stringify(after) !== JSON.stringify([`${timedId}:reset:seen_elsewhere`, 'smoke-elsewhere:active:'].sort())) throw new Error(`confirm closes the earlier timing and starts this one: ${after}`);
+  log('seen elsewhere: earlier timing stays open until Confirm; Confirm closes it and starts the timing here');
+
+  // Review of the same: a disability permit chosen while the timing waits for that Confirm keeps
+  // the timing (2 × allowance); Confirm closes the earlier one and starts it here.
+  const timingsOf = (plate) => page.evaluate((plate) => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) =>
+        res(ev.target.result.filter((o) => o.plate === plate).map((o) => `${o.listId}:${o.status}:${o.closedReason ?? ''}:${o.concession?.kind ?? ''}`).sort());
+    };
+  }), plate);
+  for (const [id, plate] of [[timedId, 'ELS002'], ['smoke-elsewhere', 'ELS002']]) {
+    await page.goto(`${ORIGIN}/#/`);
+    await page.goto(`${ORIGIN}/#/scan/${encodeURIComponent(id)}`);
+    await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 20000 });
+    await page.click('[data-testid=shutter]');
+    await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+    await type('[data-testid=plate-input]', plate);
+    await page.click('[data-testid=check]');
+  }
+  await page.waitForSelector('[data-testid=seen-elsewhere] [data-testid=confirm-elsewhere]', { visible: true, timeout: 20000 });
+  await page.click('[data-testid=dismiss-sighting]');
+  await page.waitForSelector('[data-testid=dismiss-disability_permit]:not([disabled])', { visible: true, timeout: 20000 });
+  await page.click('[data-testid=dismiss-disability_permit]');
+  await page.waitForFunction(() => /Disability permit displayed/.test(document.querySelector('[data-testid=result-proceed]')?.innerText ?? ''), { timeout: 20000 });
+  const heldLabel = await page.$eval('[data-testid=confirm-elsewhere]', (el) => el.innerText);
+  if (!/start here/.test(heldLabel)) throw new Error(`after a disability dismissal Confirm still starts the timing here: "${heldLabel}"`);
+  if (await page.$('[data-testid=dismiss-sighting]')) throw new Error('Dismiss offered again after a dismissal');
+  await page.click('[data-testid=confirm-elsewhere]');
+  await page.waitForSelector('[data-testid=closed-elsewhere]', { visible: true, timeout: 20000 });
+  await page.waitForSelector('[data-testid=disability-doubled]', { visible: true, timeout: 20000 });
+  const held = await timingsOf('ELS002');
+  if (JSON.stringify(held) !== JSON.stringify([`${timedId}:reset:seen_elsewhere:`, 'smoke-elsewhere:active::disability'].sort())) throw new Error(`disability dismissal then Confirm starts the timing here, doubled: ${held}`);
+  const heldScan = await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) =>
+        res(ev.target.result.filter((x) => x.plate === 'ELS002' && x.listId === 'smoke-elsewhere').map((x) => `${x.outcome}:${x.alertDismissal?.reason ?? ''}:${x.timingHeld ?? ''}`));
+    };
+  }));
+  if (JSON.stringify(heldScan) !== JSON.stringify(['recorded:disability_permit:'])) throw new Error(`the started scan keeps the dismissal: ${heldScan}`);
+  await shot('seen-elsewhere-disability');
+  log('seen elsewhere after a disability dismissal: Confirm closes the earlier timing and starts this one at 2 × allowance, dismissal kept');
+
+  // Field test 2026-12-07 6.1: Scans · <plate> cards with a long list name and the FIRST SIGHTING
+  // pill stay within a 412 px screen; the name ends with an ellipsis.
+  const renameList = (id, name) => page.evaluate((id, name) => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction('lists', 'readwrite');
+      const store = tx.objectStore('lists');
+      let old = '';
+      store.get(id).onsuccess = (ev) => { old = ev.target.result.name; store.put({ ...ev.target.result, name }); };
+      tx.oncomplete = () => res(old);
+    };
+  }), id, name);
+  const elsewhereName = await renameList('smoke-elsewhere', 'w-MARLBOROUGH-woodstock-dead_end');
+  await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await page.goto(`${ORIGIN}/#/plate/ELS001/scans`);
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=history-scan]')].some((c) => /first sighting/i.test(c.innerText) && c.innerText.includes('w-MARLBOROUGH')), { timeout: 20000 });
+  // Also with Android's larger font sizes (the text, not the screen, grows).
+  for (const scale of ['100%', '115%', '130%']) {
+  await page.evaluate((scale) => { document.documentElement.style.fontSize = scale; }, scale);
+  const fit = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll('[data-testid=history-scan]')];
+    const name = cards.map((c) => c.querySelector('[data-testid=history-list-name]')).find((n) => n?.textContent.includes('w-MARLBOROUGH'));
+    return {
+      scroll: document.documentElement.scrollWidth, width: 412,
+      right: Math.max(...cards.map((c) => c.getBoundingClientRect().right)),
+      ellipsis: name ? getComputedStyle(name).textOverflow : 'missing',
+    };
+  });
+  if (fit.scroll > fit.width || fit.right > fit.width) throw new Error(`Scans cards overflow 412 px at font ${scale}: ${JSON.stringify(fit)}`);
+  if (fit.ellipsis !== 'ellipsis') throw new Error(`long list names must end with an ellipsis: ${JSON.stringify(fit)}`);
+  }
+  await shot('plate-scans-412');
+  await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+  await page.goto(`${ORIGIN}/#/`);
+  await renameList('smoke-elsewhere', elsewhereName);
+  log('Scans · plate at 412 px: long list name and FIRST SIGHTING pill, no horizontal scroll, name ends with …');
+
+  // Field test 2026-12-07 1.3: past its allowance the first sighting shows EXPIRED in history and
+  // on the list, while the timing stays open (a rescan here would be an overstay).
+  await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction('observations', 'readwrite');
+      const store = tx.objectStore('observations');
+      store.getAll().onsuccess = (ev) => {
+        for (const o of ev.target.result) if (o.plate === 'ELS001' && o.status === 'active') store.put({ ...o, startedAt: o.startedAt - 3 * 3600_000, allowanceEndsAt: Date.now() - 60_000 });
+      };
+      tx.oncomplete = () => res(undefined);
+    };
+  }));
+  await page.goto(`${ORIGIN}/#/plate/ELS001/scans`);
+  await page.waitForSelector('[data-testid=history-scan] [data-testid=expired-chip]', { visible: true, timeout: 20000 });
+  await page.goto(`${ORIGIN}/#/list/smoke-elsewhere`);
+  await page.waitForSelector('[data-testid=expired-chip]', { visible: true, timeout: 20000 });
+  if (!(await elsewhereTimings()).includes('smoke-elsewhere:active:')) throw new Error('an EXPIRED timing stays open');
+  await shot('expired-first-sighting');
+  log('first sighting past its allowance shows EXPIRED in history and on the list; the timing stays open');
+
+  // Field test 2026-12-07 1.4: on the overstay, Issue asks "Same position? (tyre/valve)" first; No
+  // stops there, Yes goes on to the hand-off. The answer is kept on the record.
+  await page.goto(`${ORIGIN}/#/scan/smoke-elsewhere`);
+  await page.evaluate(() => { window.EnforcementMAPS = { startInfringement: async () => ({ status: 'cancelled' }) }; });
+  await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 20000 });
+  await page.click('[data-testid=shutter]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  await type('[data-testid=plate-input]', 'ELS001');
+  await page.click('[data-testid=check]');
+  await page.waitForSelector('[data-testid=comparison][data-tone=alert]', { timeout: 20000 });
+  await page.waitForSelector('[data-testid=issue-infringement]', { visible: true, timeout: 20000 });
+  await page.click('[data-testid=issue-infringement]');
+  await page.waitForSelector('[data-testid=position-check]', { visible: true });
+  await shot('position-check');
+  await page.click('[data-testid=position-moved]');
+  await page.waitForSelector('[data-testid=position-check]', { hidden: true });
+  if (await page.$('[data-testid=handoff-sheet]')) throw new Error('hand-off opened after "No — it has moved"');
+  await page.click('[data-testid=issue-infringement]');
+  await page.waitForSelector('[data-testid=position-check]', { visible: true });
+  await page.click('[data-testid=position-same]');
+  await page.waitForSelector('[data-testid=handoff-sheet]', { visible: true, timeout: 20000 });
+  await page.$eval('[data-testid=handoff-sheet] .btn-ghost:last-child', (b) => b.click());
+  await page.waitForSelector('[data-testid=handoff-sheet]', { hidden: true });
+  const answers = await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) =>
+        res(ev.target.result.filter((x) => x.plate === 'ELS001' && x.outcome === 'overstay').map((x) => x.positionCheck?.answer ?? 'none'));
+    };
+  }));
+  if (JSON.stringify(answers) !== '["same"]') throw new Error(`position answer on the overstay record: ${answers}`);
+  await page.evaluate(() => { delete window.EnforcementMAPS; });
+  log('overstay → Issue asks "Same position? (tyre/valve)": No stops; Yes opens the hand-off; the answer is on the record');
 
   // WF-S31 with a mock EnforcementMAPS host: no payment found → 702 → Issue infringement → hand-off
   // sheet → the wizard (mocked) issues → PIN shown, timing closed, record locked.
@@ -1226,20 +1427,27 @@ async function main() {
   // Field diagnostics recorded the camera, captures and confirmed records, and can be exported.
   await page.goto(`${ORIGIN}/#/settings`);
   await waitText('Field diagnostics');
-  const diag = await page.evaluate(
+  let diag = await page.evaluate(
     () =>
       new Promise((resolve, reject) => {
         const open = indexedDB.open('platewatch-diagnostics');
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
           const all = open.result.transaction('events').objectStore('events').getAll();
-          all.onsuccess = () => resolve(all.result.map((e) => e.kind));
+          all.onsuccess = () => resolve(all.result.map((e) => ({ kind: e.kind, listId: e.listId, reason: e.reason })));
           all.onerror = () => reject(all.error);
         };
       }),
   );
-  for (const kind of ['camera_start', 'capture', 'record', 'sample'])
+  const diagEvents = diag;
+  diag = diagEvents.map((e) => e.kind);
+  // Field test 2026-12-07 6.4: the timing life cycle and the overstay position check are logged,
+  // and every capture, sighting and record carries its list id.
+  for (const kind of ['camera_start', 'capture', 'record', 'sample', 'timing_open', 'timing_expired', 'timing_close', 'overstay', 'position_check', 'alarm_scheduled'])
     if (!diag.includes(kind)) throw new Error(`diagnostics missing "${kind}" (have ${[...new Set(diag)].join(', ')})`);
+  const noList = diagEvents.filter((e) => ['capture', 'sighting', 'record'].includes(e.kind) && typeof e.listId !== 'string');
+  if (noList.length) throw new Error(`capture / sighting / record without a list id: ${JSON.stringify(noList.slice(0, 3))}`);
+  if (!diagEvents.some((e) => e.kind === 'timing_close' && e.reason === 'seen_elsewhere_confirmed')) throw new Error('timing_close seen_elsewhere_confirmed not logged');
   const exportButton = await page.$$eval('[data-testid=diagnostics] button', (bs) => bs.map((b) => [b.textContent.trim(), b.disabled]));
   if (!exportButton.some(([t, disabled]) => t.includes('Export diagnostics') && !disabled)) throw new Error('diagnostics export unavailable');
   log(`field diagnostics recorded (${diag.length} events: ${[...new Set(diag)].join(', ')}) and exportable`);
@@ -1392,6 +1600,116 @@ async function main() {
   if (usingGoogle) await page.waitForSelector(`${dayMap} ${googleMap} ${dayPin}`, { visible: true });
   else await waitText('OpenStreetMap contributors');
   log('S35 history and GPS pins survive an offline reload and the online map recovers');
+
+  // Field test 2026-12-07 item 4: the pre-expiry segment alarm rings in the browser build (the
+  // Android app rings natively). One segment due now; one whose timings expire after the
+  // restriction ends gets the silent notice instead.
+  await page.evaluate(() => new Promise((res, rej) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction(['lists', 'observations'], 'readwrite');
+      const lists = tx.objectStore('lists'), obs = tx.objectStore('observations');
+      lists.get('smoke-elsewhere').onsuccess = (lv) => {
+        const base = lv.target.result;
+        obs.getAll().onsuccess = (ov) => {
+          const tpl = ov.target.result.find((o) => o.listId === 'smoke-elsewhere');
+          const now = Date.now(), limit = tpl.limitMinutes * 60_000;
+          const add = (id, street, startedAt, windowEndsAt) => {
+            lists.put({ ...base, id, name: `${street} smoke`, segment: { ...base.segment, street, fromStreet: 'First St', toStreet: 'Second St' } });
+            obs.put({ ...tpl, id: `obs-${id}`, listId: id, plate: 'ALM001', key: 'ALM001', status: 'active', closedAt: null, closedReason: undefined,
+              startedAt, allowanceEndsAt: startedAt + limit, windowEndsAt, paymentOnly: false, scanCount: 1 });
+          };
+          add('smoke-alarm', 'Alarm Street', now - limit + 10 * 60_000, now + 3 * 3600_000);
+          add('smoke-alarm-late', 'Late Street', now - limit + 5 * 60_000, now + 60_000);
+        };
+      };
+      tx.oncomplete = () => res(undefined);
+      tx.onerror = () => rej(tx.error);
+    };
+  }));
+  await page.goto(`${ORIGIN}/#/`);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('[data-testid=segment-alarm][data-list=smoke-alarm]', { visible: true, timeout: 30000 });
+  const alarmText = await page.$eval('[data-testid=segment-alarm]', (el) => el.textContent.replace(/\s+/g, ' '));
+  for (const want of ['Alarm Street', 'between First St and Second St', '1 scan', 'Confirm', 'Snooze 5 min'])
+    if (!alarmText.includes(want)) throw new Error(`segment alarm missing "${want}": ${alarmText}`);
+  await page.waitForSelector('[data-testid=alarm-notice][data-list=smoke-alarm-late]', { visible: true, timeout: 20000 });
+  await shot('segment-alarm');
+  await page.click('[data-testid=alarm-confirm]');
+  await page.waitForSelector('[data-testid=segment-alarm]', { hidden: true, timeout: 10000 });
+  await page.click('[data-testid=alarm-notice-ok]');
+  await page.waitForSelector('[data-testid=alarm-notice]', { hidden: true, timeout: 10000 });
+  await sleep(300);
+  const alarmDiag = await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch-diagnostics').onsuccess = (e) => {
+      e.target.result.transaction('events').objectStore('events').getAll().onsuccess = (ev) =>
+        res(ev.target.result.filter((x) => String(x.kind).startsWith('alarm_')).map((x) => `${x.kind}:${x.listId}${x.action ? `:${x.action}` : ''}`));
+    };
+  }));
+  for (const want of ['alarm_scheduled:smoke-alarm', 'alarm_fired:smoke-alarm', 'alarm_ack:smoke-alarm:confirm', 'alarm_deferred_notice:smoke-alarm-late'])
+    if (!alarmDiag.includes(want)) throw new Error(`alarm diagnostics missing ${want}: ${alarmDiag.join(', ')}`);
+  log('segment alarm: full-screen alert with street, cross streets, scans and Confirm/Snooze; silent notice when expiry is after the restriction; alarm diagnostics');
+
+  // Every screen fits a 412 px phone, also with Android's larger font sizes (field test
+  // 2026-12-07 6.1 found one that did not): no horizontal scroll, nothing past the right edge.
+  {
+    const longName = 'w-MARLBOROUGH-woodstock-dead_end-between-carlisle-and-inkerman';
+    const oldName = await page.evaluate((name) => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => {
+        const tx = e.target.result.transaction('lists', 'readwrite');
+        let old = '';
+        tx.objectStore('lists').get('smoke-elsewhere').onsuccess = (ev) => { old = ev.target.result.name; tx.objectStore('lists').put({ ...ev.target.result, name }); };
+        tx.oncomplete = () => res(old);
+      };
+    }), longName);
+    const scanId = await page.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => {
+        e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.find((x) => x.plate === 'ELS001')?.id ?? '');
+      };
+    }));
+    const d = new Date();
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const routes = ['/', '/new', '/new/timed', '/list/smoke-elsewhere', '/list/smoke-elsewhere/edit', '/list/smoke-elsewhere/report',
+      `/record/${scanId}`, '/text', '/dismissed', '/temporary', '/tags', '/alerts', '/history', `/history/day/${today}`,
+      '/plate/ELS001', '/plate/ELS001/scans', '/plate/ELS001/lists', '/import', '/settings'];
+    await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    const overflow = [];
+    for (const route of routes) {
+      for (const scale of ['100%', '130%']) {
+        await page.goto(`${ORIGIN}/#/`);
+        await page.goto(`${ORIGIN}/#${route}`);
+        await page.waitForSelector('main', { timeout: 15000 });
+        await sleep(400);
+        const r = await page.evaluate((scale) => {
+          document.documentElement.style.fontSize = scale;
+          const width = 412;
+          const wide = [...document.querySelectorAll('main *')]
+            .filter((el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.right > width + 0.5 && getComputedStyle(el).position !== 'fixed'; })
+            // Content cut off inside a box that fits (a map's tiles, a zoomed photo) is not overflow.
+            .filter((el) => {
+              for (let p = el.parentElement; p && p.tagName !== 'MAIN'; p = p.parentElement) {
+                if (getComputedStyle(p).overflowX !== 'visible' && p.getBoundingClientRect().right <= width + 0.5) return false;
+              }
+              return true;
+            })
+            .slice(0, 3).map((el) => `${el.tagName.toLowerCase()}${el.dataset.testid ? `[${el.dataset.testid}]` : ''} right=${Math.round(el.getBoundingClientRect().right)}`);
+          const scroll = document.documentElement.scrollWidth;
+          document.documentElement.style.fontSize = '';
+          return { scroll, wide };
+        }, scale);
+        if (r.scroll > 412 || r.wide.length) overflow.push(`${route} @${scale}: scrollWidth ${r.scroll}; ${r.wide.join(', ')}`);
+      }
+    }
+    await page.goto(`${ORIGIN}/#/`);
+    await page.evaluate((name) => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => {
+        const tx = e.target.result.transaction('lists', 'readwrite');
+        tx.objectStore('lists').get('smoke-elsewhere').onsuccess = (ev) => tx.objectStore('lists').put({ ...ev.target.result, name });
+        tx.oncomplete = () => res(undefined);
+      };
+    }), oldName);
+    if (overflow.length) throw new Error(`screens wider than 412 px:\n${overflow.join('\n')}`);
+    log(`every screen fits 412 px at 100% and 130% font (${routes.length} screens, long list name)`);
+  }
 
   const cspIssues = problems.filter((p) => /Content Security Policy|CSP violation|Refused to/i.test(p));
   const otherErrors = problems.filter((p) => !cspIssues.includes(p));

@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
     @Override public void onCreate(android.os.Bundle state) {
         registerPlugin(PatrolCamera.class);
         registerPlugin(HardwareSos.class);
+        registerPlugin(SegmentAlarm.class);
         super.onCreate(state);
     }
 

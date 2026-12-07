@@ -26,6 +26,7 @@ import type { VoidReason } from '../../lib/types';
 import type { App, View } from '../app';
 import { banner, header, icon, nearMatchSheet, page, plateBadge, statusPill, UrlBag } from '../components';
 import { outcomeChip } from './listDetail';
+import { sightingExpired } from '../../lib/timingLife';
 import { getOutbox, type OutboxItem } from '../../lib/db';
 import { evidenceViewer } from '../evidenceViewer';
 import { scanLocationMap } from '../scanLocationMap';
@@ -546,7 +547,7 @@ export function recordView(params: Record<string, string>, app: App): View {
               : html`<p class="card text-sm text-neutral-600">Typed sighting · no photo captured</p>`}
             ${loc ? scanMap.render() : nothing}
           </div>
-          <div class="mt-3 flex flex-wrap items-center gap-2">${observation ? nothing : plateBadge(s.plate, 'lg')}${outcomeChip(s.outcome, s)}<time class="text-xs text-neutral-600">${formatStamp(s.meta.capturedAt)}</time>${s.corrected ? html`<span class="chip border-neutral-300 bg-surface text-xs text-neutral-700">${icon('edit', 'h-3.5 w-3.5')} OCR corrected</span>` : nothing}</div>
+          <div class="mt-3 flex flex-wrap items-center gap-2">${observation ? nothing : plateBadge(s.plate, 'lg')}${outcomeChip(s.outcome, s, sightingExpired(s, observation, Date.now()))}<time class="text-xs text-neutral-600">${formatStamp(s.meta.capturedAt)}</time>${s.corrected ? html`<span class="chip border-neutral-300 bg-surface text-xs text-neutral-700">${icon('edit', 'h-3.5 w-3.5')} OCR corrected</span>` : nothing}</div>
           ${observation ? recordSightingCard({
             scan: s, timing: observation, now: Date.now(),
             restriction: first.meta.restriction ?? (list?.type === 'timed' ? list.restrictions.find((row) => row.id === observation?.restrictionId) : undefined),
@@ -617,7 +618,7 @@ export function recordView(params: Record<string, string>, app: App): View {
                         <img src=${urls.get(t.thumb)} alt="" class="h-12 w-16 rounded-md object-cover" />
                         <div class="min-w-0 flex-1 text-sm">
                           <p class="font-semibold">Scan ${number} · <span class="font-plate">${formatClock(t.meta.capturedAt)}</span></p>
-                          <div class="mt-1 flex flex-wrap gap-1">${outcomeChip(t.outcome, t)}${sameVehicleLink(t.lookalikes) ? lookalikeChip() : nothing}</div>
+                          <div class="mt-1 flex flex-wrap gap-1">${outcomeChip(t.outcome, t, sightingExpired(t, observation, Date.now()))}${sameVehicleLink(t.lookalikes) ? lookalikeChip() : nothing}</div>
                         </div>
                       </a>
                     </li>`,

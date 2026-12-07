@@ -17,6 +17,7 @@ import type { App, View } from '../app';
 import { emptyState, header, icon, page, plateBadge, statusPill, UrlBag } from '../components';
 import { scanLocationMap } from '../scanLocationMap';
 import { outcomeChip } from './listDetail';
+import { sightingExpired } from '../../lib/timingLife';
 
 const ALERT_PILL: Record<AlertKind, () => TemplateResult> = {
   overstay_701: () => statusPill('overstay', 'Overstay · 701'),
@@ -42,12 +43,14 @@ function scanRow(s: ScanRecord, ctx: { lists: readonly PlateList[]; observations
   const obs = s.observationId ? ctx.observations.find((o) => o.id === s.observationId) : undefined;
   const elapsed = obs && obs.firstScanId !== s.id ? s.meta.capturedAt - obs.startedAt : 0;
   const issued = s.infringement && s.infringement.status !== 'cancelled';
-  return html`<li id=${`scan-${s.id}`}>
-    <a href="#/record/${s.id}" class="card flex gap-3 ${ctx.highlight ? 'ring-2 ring-primary' : ''}" data-testid="history-scan">
+  // Field test 2026-12-07 6.1: min-w-0 down the chain (grid item, card) so a long list name is cut
+  // with an ellipsis instead of widening the card past the screen.
+  return html`<li id=${`scan-${s.id}`} class="min-w-0">
+    <a href="#/record/${s.id}" class="card flex w-full min-w-0 gap-3 ${ctx.highlight ? 'ring-2 ring-primary' : ''}" data-testid="history-scan">
       <img src=${ctx.urls.get(s.thumb)} alt="" class="h-14 w-20 flex-none rounded-md object-cover" loading="lazy" />
       <div class="min-w-0 flex-1 text-sm">
-        <div class="flex flex-wrap items-center gap-2">${plateBadge(s.plate, 'sm')}${issued ? issuedPill(s) : outcomeChip(s.outcome, s)}</div>
-        <p class="mt-1 truncate text-neutral-700">${listName(ctx.lists, s.listId)}</p>
+        <div class="flex flex-wrap items-center gap-2">${plateBadge(s.plate, 'sm')}${issued ? issuedPill(s) : outcomeChip(s.outcome, s, sightingExpired(s, ctx.observations, Date.now()))}</div>
+        <p class="mt-1 truncate text-neutral-700" data-testid="history-list-name">${listName(ctx.lists, s.listId)}</p>
         <p class="text-xs text-neutral-600"><span class="font-plate">${ctx.withDate ? formatDateTime(s.meta.capturedAt) : formatClock(s.meta.capturedAt)}</span>${elapsed > 0 ? html` · ${statusPill('timing', `${formatDuration(elapsed)} since scan 1`)}` : nothing}</p>
       </div>
     </a>
@@ -80,7 +83,8 @@ export function alertsView(_p: Record<string, string>, app: App): View {
             ? nothing
             : rows.length
               ? html`<ul class="mt-3 grid gap-2" data-testid="alerts-list">${rows.map(
-                  (r) => html`<li><a href="#/record/${r.scan.id}" class="card flex gap-3" data-testid="alert-row" data-kinds=${r.kinds.join(' ')} data-state=${r.state}>
+                  // min-w-0 down the chain, as the scan row (6.1): a long list name ends with … .
+                  (r) => html`<li class="min-w-0"><a href="#/record/${r.scan.id}" class="card flex w-full min-w-0 gap-3" data-testid="alert-row" data-kinds=${r.kinds.join(' ')} data-state=${r.state}>
                     <img src=${urls.get(r.scan.thumb)} alt="" class="h-14 w-20 flex-none rounded-md object-cover" loading="lazy" />
                     <div class="min-w-0 flex-1 text-sm">
                       <div class="flex flex-wrap items-center gap-2">${plateBadge(r.scan.plate, 'sm')}${r.kinds.map((k) => ALERT_PILL[k]())}${stateNote(r)}</div>

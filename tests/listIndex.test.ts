@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { groupByZone, hasLoadingZone, isAllTimesPermitZone, patrolZones, searchTimedLists, zoneKey, zoneLabel, NO_ZONE } from '../src/lib/listIndex';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  categoryKinds, councilInUse, councilProvider, groupByZone, hasLoadingZone, isAllTimesPermitZone, isMeterQuery, patrolZones, searchHome, searchTimedLists,
+  zoneKey, zoneLabel, NO_ZONE, type SearchCategory,
+} from '../src/lib/listIndex';
+import { addRecentSearch, clearRecentSearches, recentSearches } from '../src/lib/recentSearches';
 import type { TimedList } from '../src/lib/types';
 import { timed } from './fixtures';
 
@@ -38,7 +42,9 @@ describe('searchTimedLists', () => {
     expect(ids('  ')).toHaveLength(lists.length);
   });
   it('finds a segment by meter ID, EasyPark area or PayStay zone and says which field matched', () => {
-    const [hit] = searchTimedLists(lists, '4521');
+    // Field test 2026-12-07 item 5: a bare number is not a meter ID (meters are 4 characters with a
+    // P), so the meter field is searched when the query names it or METER is ticked.
+    const [hit] = searchTimedLists(lists, 'meter 4521');
     expect(hit?.list.id).toBe('york');
     expect(hit?.matches[0]).toEqual({ label: 'Meter ID', value: '4521' });
     expect(ids('3051')).toEqual(['york']);
@@ -165,5 +171,114 @@ describe('kerb kind filters (owner direction 30/11/2026)', () => {
     expect(hasLoadingZone({ ...timed(), untimedControls: [{ control: 'loading_zone', label: 'Loading zone', days: [1], allDay: true, startTime: '00:00', endTime: '24:00', description: '' }] })).toBe(true);
     expect(hasLoadingZone(timed())).toBe(false);
     expect(hasLoadingZone(pz)).toBe(false);
+  });
+});
+
+/* ───────────── Field test 2026-12-07 item 5: home search (owner) ───────────── */
+
+const meter = (id: string) => ({ id, easyPark: [], payStay: [] });
+const home = [
+  seg('marl-n', 'Marlborough Street', 'Woodstock Street', 'Dead End', { displayId: 'copp-1', patrolZone: '3', payment: { easyPark: [], payStay: [{ zone: '338800110001' }], meters: [meter('BTP3')] } }),
+  seg('marl-s', 'Marlborough Street', 'Dead End', 'Woodstock Street', { displayId: 'copp-2', patrolZone: '3', payment: { easyPark: [], payStay: [], meters: [meter('BTP4')] } }),
+  seg('marl-e', 'Marlborough Street', 'Woodstock Street', 'Carlisle Street', { displayId: 'copp-3', patrolZone: '3' }),
+  seg('wood', 'Woodstock Street', 'Marlborough Street', 'Inkerman Street', { displayId: 'copp-4', patrolZone: '3' }),
+  seg('other-block', 'Pakington Street', 'Woodstock Street', 'Dead End', { displayId: 'copp-5', patrolZone: '4' }),
+  seg('far', 'Grey Street', 'Acland Street', 'Fitzroy Street', { displayId: 'copp-6', patrolZone: '4', rpa: 'BTP3' }),
+  seg('bt-street', 'Btp3 Lane', 'Acland Street', 'Fitzroy Street', { displayId: 'copp-7' }),
+  seg('area', 'Queen Street', 'Lonsdale Street', 'La Trobe Street', { displayId: 'com-1', payment: { parkingArea: '637', easyPark: ['6370'], payStay: [{ zone: '4410' }] } }),
+];
+const kinds = (q: string, categories: SearchCategory[] = [], provider: 'easypark' | 'paystay' | null = null) =>
+  searchHome(home, q, { categories: new Set(categories), provider }).map((r) => `${r.kind}:${r.list.id}`);
+
+describe('home search (field test 2026-12-07 item 5)', () => {
+  it('reads a query as a meter only in the meter format: 4 letters or digits with a P', () => {
+    expect(isMeterQuery('BTP3')).toBe(true);
+    expect(isMeterQuery('glp1')).toBe(true);
+    expect(isMeterQuery('4521')).toBe(false);
+    expect(isMeterQuery('BT33')).toBe(false);
+    expect(isMeterQuery('BTP33')).toBe(false);
+  });
+  it('BTP3 with nothing ticked: the meter result before anything else matching the text', () => {
+    const r = searchHome(home.filter((l) => l.id !== 'bt-street'), 'BTP3');
+    expect(r[0]?.list.id).toBe('marl-n');
+    expect(r[0]?.matches[0]).toEqual({ label: 'Meter ID', value: 'BTP3' });
+  });
+  it('an ambiguous meter-format query lists the street results first', () => {
+    const r = kinds('BTP3').filter((k) => k.startsWith('match:'));
+    expect(r.indexOf('match:bt-street')).toBeLessThan(r.indexOf('match:marl-n'));
+  });
+  it('Marl with nothing ticked: street results', () => {
+    const r = searchHome(home, 'Marl').filter((h) => h.kind === 'match');
+    // Marlborough Street, and Woodstock Street whose segment starts at Marlborough Street.
+    expect(r.map((h) => h.list.id).sort()).toEqual(['marl-e', 'marl-n', 'marl-s', 'wood']);
+    expect(r.every((h) => ['Road segment', 'Between', 'And'].includes(h.matches[0]!.label))).toBe(true);
+  });
+  it('a number is not a meter in a global search; ticking METER searches meter IDs', () => {
+    expect(kinds('BTP4', ['street'])).toEqual([]);
+    expect(kinds('BTP4', ['meter'])[0]).toBe('match:marl-s');
+  });
+  it('tick boxes narrow the fields: ZONE takes the patrol zone and permit zone (RPA)', () => {
+    expect(kinds('BTP3', ['zone'])[0]).toBe('match:far');
+    expect(kinds('Marl', ['zone'])).toEqual([]);
+  });
+  it('PARKING AREA follows the council in use: EasyPark areas and parking areas, or PayStay zones', () => {
+    expect([...categoryKinds(new Set(['parking_area']), 'easypark')].sort()).toEqual(['easypark', 'parkingarea']);
+    expect([...categoryKinds(new Set(['parking_area']), 'paystay')]).toEqual(['paystay']);
+    expect(kinds('4410', ['parking_area'], 'easypark')).toEqual([]);
+    expect(kinds('4410', ['parking_area'], 'paystay')[0]).toBe('match:area');
+    expect(kinds('6370', ['parking_area'], 'easypark')[0]).toBe('match:area');
+  });
+  it('orders similar results: same street and cross streets (both sides), then the block ring, with the segment meters', () => {
+    const r = searchHome(home, 'BTP3', { categories: new Set(['meter']) });
+    expect(r.map((h) => `${h.kind}:${h.list.id}`)).toEqual([
+      'match:marl-n',
+      // The other side of the same segment (from and to swapped), with its meter.
+      'similar:marl-s',
+      // The block: another street between the same cross streets, and the cross street's segment
+      // that meets this one. Not the next segment of the same street, nor other blocks.
+      'similar:other-block',
+      'similar:wood',
+    ]);
+    expect(r[1]?.matches).toEqual([{ label: 'Similar', value: 'same segment' }, { label: 'Meters', value: 'BTP4' }]);
+  });
+});
+
+describe('recent searches (field test 2026-12-07 item 5)', () => {
+  const store = new Map<string, string>();
+  beforeEach(() => {
+    store.clear();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) });
+  });
+  it('keeps the 5 most recent, newest first, without repeats, in device storage', () => {
+    for (const q of ['a1', 'b2', 'c3', 'd4', 'e5', 'f6', 'C3']) addRecentSearch(q);
+    expect(recentSearches()).toEqual(['C3', 'f6', 'e5', 'd4', 'b2']);
+    // A restart reads them back from storage.
+    expect(JSON.parse(store.get('platewatch.recentSearches.v1')!)).toEqual(['C3', 'f6', 'e5', 'd4', 'b2']);
+  });
+  it('Clear empties the list', () => {
+    addRecentSearch('Marl');
+    clearRecentSearches();
+    expect(recentSearches()).toEqual([]);
+  });
+});
+
+describe('council in use (field test 2026-12-07 item 5)', () => {
+  const near = { latitude: -37.86, longitude: 144.98 };
+  const withBays = home.map((l) => (l.id === 'area' ? { ...l, bayPoints: [{ bay: 1, lat: -37.8601, lng: 144.9801 }] } : l));
+  it('the settings choice wins over the loaded lists and GPS', () => {
+    expect(councilInUse('com', home, near)).toEqual({ code: 'com', source: 'settings' });
+  });
+  it('then the loaded lists\' council', () => {
+    expect(councilInUse('', home, near)).toEqual({ code: 'copp', source: 'list' });
+  });
+  it('then GPS, when the lists do not settle it', () => {
+    const tie = withBays.filter((l) => ['area', 'marl-n'].includes(l.id));
+    expect(councilInUse(undefined, tie, near)).toEqual({ code: 'com', source: 'gps' });
+    expect(councilInUse(undefined, tie, null)).toBeNull();
+  });
+  it('the council chooses the parking area provider', () => {
+    expect(councilProvider('copp', home)).toBe('paystay');
+    expect(councilProvider('com', home)).toBe('easypark');
+    expect(councilProvider('copp', [])).toBe('paystay');
   });
 });

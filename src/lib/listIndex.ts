@@ -3,7 +3,7 @@
  * (patrol zone number or name, RPA, road segment, parking area, bay sign, EasyPark area, PayStay
  * zone, meter ID), and grouping by patrol zone, then road segment name.
  */
-import type { PlateList, TimedList } from './types';
+import type { GeoFix, PlateList, TimedList } from './types';
 
 /** Group key for timed lists without a patrol zone. */
 export const NO_ZONE = '';
@@ -21,7 +21,7 @@ export interface SearchResult {
 }
 
 type Field = FieldMatch & { kind: FieldKind };
-type FieldKind = 'zone' | 'rpa' | 'street' | 'cross' | 'suburb' | 'name' | 'segmentid' | 'parkingarea' | 'easypark' | 'paystay' | 'meter';
+export type FieldKind = 'zone' | 'rpa' | 'street' | 'cross' | 'suburb' | 'name' | 'segmentid' | 'parkingarea' | 'easypark' | 'paystay' | 'meter';
 
 /** Fields whose numbers start a bay's kerb sign: parking area 637 + bay 58 = sign 63758. */
 const BAY_SIGN_KINDS = new Set<FieldKind>(['parkingarea', 'easypark']);
@@ -148,7 +148,7 @@ function matchList(list: TimedList, tokens: readonly string[], allowed: Set<Fiel
  * again with every word against every field, so "Bay Street South Melbourne" still finds Bay
  * Street. Narrowed matches rank first.
  */
-export function searchTimedLists(lists: readonly TimedList[], query: string): SearchResult[] {
+export function searchTimedLists(lists: readonly TimedList[], query: string, within: ReadonlySet<FieldKind> | null = null): SearchResult[] {
   const raw = query.trim().split(/\s+/).map(norm).filter(Boolean);
   if (!raw.length) return lists.map((list) => ({ list, score: 0, matches: [] }));
   let lead = 0;
@@ -156,14 +156,16 @@ export function searchTimedLists(lists: readonly TimedList[], query: string): Se
   const hinted = raw.slice(0, lead);
   const terms = raw.slice(lead);
   // Only field words ("zone"), or none: no narrowing.
-  const allowed = terms.length && hinted.length ? new Set(hinted.flatMap((t) => FIELD_WORDS[t]!)) : null;
+  const hintedKinds = terms.length && hinted.length ? new Set(hinted.flatMap((t) => FIELD_WORDS[t]!)) : null;
+  // Field words narrow within the ticked categories (home search, field test 2026-12-07 item 5).
+  const allowed = hintedKinds && within ? new Set([...hintedKinds].filter((k) => within.has(k))) : hintedKinds;
   // "area 637" means the parking area itself; a plain number or "bay …" may be a kerb sign.
   const bayLookup = !allowed || hinted.includes('bay');
 
   const out: (SearchResult & { narrowed: boolean })[] = [];
   for (const list of lists) {
     const narrowed = allowed ? matchList(list, terms, allowed, bayLookup) : null;
-    const plain = narrowed ? null : matchList(list, raw, null, true);
+    const plain = narrowed ? null : matchList(list, raw, within ? new Set(within) : null, !within || within.has('parkingarea') || within.has('easypark'));
     const m = narrowed ?? plain;
     if (m) out.push({ list, ...m, narrowed: !!narrowed });
   }
@@ -261,4 +263,150 @@ export function groupByZone(lists: readonly TimedList[]): ZoneGroup[] {
           ),
         })),
     }));
+}
+
+/* ───────────── Home search (field test 2026-12-07 item 5, owner) ───────────── */
+
+/** Tick boxes under the home search; none ticked = a global search across all four. */
+export type SearchCategory = 'street' | 'zone' | 'meter' | 'parking_area';
+export const SEARCH_CATEGORIES: readonly { id: SearchCategory; label: string }[] = [
+  { id: 'street', label: 'STREET' },
+  { id: 'zone', label: 'ZONE' },
+  { id: 'meter', label: 'METER' },
+  { id: 'parking_area', label: 'PARKING AREA' },
+];
+
+/** How the council in use takes payment: EasyPark areas (and parking areas) or PayStay zones. */
+export type PaymentProvider = 'easypark' | 'paystay';
+
+/**
+ * Meter ID format (owner): 4 letters or digits including a P (BTP3, GLP1). Only such a query is
+ * read as a meter in a global search; ticket machine IDs, whose format is unknown, would be plain text.
+ */
+export function isMeterQuery(query: string): boolean {
+  const q = query.trim();
+  return /^[a-z0-9]{4}$/i.test(q) && /p/i.test(q);
+}
+
+/** The fields each tick box searches. PARKING AREA follows the council in use's provider. */
+export function categoryKinds(categories: ReadonlySet<SearchCategory>, provider: PaymentProvider | null): Set<FieldKind> {
+  const kinds = new Set<FieldKind>();
+  for (const c of categories) {
+    if (c === 'street') ['street', 'cross', 'suburb', 'name', 'segmentid'].forEach((k) => kinds.add(k as FieldKind));
+    if (c === 'zone') ['zone', 'rpa'].forEach((k) => kinds.add(k as FieldKind));
+    if (c === 'meter') kinds.add('meter');
+    if (c === 'parking_area') {
+      if (provider !== 'paystay') ['parkingarea', 'easypark'].forEach((k) => kinds.add(k as FieldKind));
+      if (provider !== 'easypark') kinds.add('paystay');
+    }
+  }
+  return kinds;
+}
+
+const ALL_KINDS: readonly FieldKind[] = ['zone', 'rpa', 'street', 'cross', 'suburb', 'name', 'segmentid', 'parkingarea', 'easypark', 'paystay', 'meter'];
+const STREET_LABELS = new Set(['Road segment', 'Between', 'And', 'Part from', 'Part to', 'Suburb', 'List', 'Segment ID', 'Segment']);
+
+export interface HomeResult extends SearchResult {
+  /** A direct match, or a segment near one (same street and cross streets, then the block's ring). */
+  kind: 'match' | 'similar';
+}
+
+const same = (a: string | undefined, b: string | undefined) => !!a?.trim() && !!b?.trim() && compareText(a.trim(), b.trim()) === 0;
+
+/**
+ * Similar results for the top match: lists with the same street, from street and to street (either
+ * side), then the rest of the block's ring (the cross streets' segments that meet this one, and
+ * segments of other streets that run between the same cross streets), with the meters on the
+ * same segment.
+ */
+export function similarLists(all: readonly TimedList[], top: TimedList, exclude: ReadonlySet<string>): HomeResult[] {
+  const s = top.segment;
+  const meters = (l: TimedList) => [...(l.payment?.meters ?? []).map((m) => m.id), ...(l.payment?.payStay ?? []).map((p) => p.meter ?? '')].filter(Boolean);
+  const sameSegment = all.filter((l) => !exclude.has(l.id) && l.id !== top.id && same(l.segment.street, s.street)
+    && ((same(l.segment.fromStreet, s.fromStreet) && same(l.segment.toStreet, s.toStreet)) || (same(l.segment.fromStreet, s.toStreet) && same(l.segment.toStreet, s.fromStreet))));
+  const taken = new Set([...exclude, top.id, ...sameSegment.map((l) => l.id)]);
+  const ring = all.filter((l) => !taken.has(l.id) && (
+    ((same(l.segment.street, s.fromStreet) || same(l.segment.street, s.toStreet)) && (same(l.segment.fromStreet, s.street) || same(l.segment.toStreet, s.street)))
+    || (!same(l.segment.street, s.street) && ((same(l.segment.fromStreet, s.fromStreet) && same(l.segment.toStreet, s.toStreet)) || (same(l.segment.fromStreet, s.toStreet) && same(l.segment.toStreet, s.fromStreet))))));
+  const entry = (l: TimedList, why: string): HomeResult => {
+    const m = meters(l);
+    return { list: l, score: 0, kind: 'similar', matches: [{ label: 'Similar', value: why }, ...(m.length ? [{ label: 'Meters', value: m.join(', ') }] : [])] };
+  };
+  return [...sameSegment.map((l) => entry(l, 'same segment')), ...ring.sort((a, b) => compareText(a.segment.street, b.segment.street)).map((l) => entry(l, 'same block'))];
+}
+
+/**
+ * The home search: tick boxes choose the fields (none = all four). In a global search a query is
+ * read as a meter only when it fits the meter ID format; when such a query also matches streets
+ * it is ambiguous, and street results come first. Direct matches, then similar results.
+ */
+export function searchHome(lists: readonly TimedList[], query: string, opts: { categories?: ReadonlySet<SearchCategory>; provider?: PaymentProvider | null } = {}): HomeResult[] {
+  const categories = opts.categories ?? new Set<SearchCategory>();
+  const meterQuery = isMeterQuery(query);
+  const within = categories.size
+    ? categoryKinds(categories, opts.provider ?? null)
+    : new Set(ALL_KINDS.filter((k) => k !== 'meter' || meterQuery || /^\s*(meter|paystay)\b/i.test(query)));
+  const hits = searchTimedLists(lists, query, within);
+  if (!query.trim()) return hits.map((h) => ({ ...h, kind: 'match' }));
+  const isMeter = (h: SearchResult) => h.matches.some((m) => m.label === 'Meter ID');
+  const isStreet = (h: SearchResult) => !isMeter(h) && STREET_LABELS.has(h.matches[0]?.label ?? '');
+  const group = (h: SearchResult) => (!meterQuery ? 0 : isStreet(h) ? 0 : isMeter(h) ? 1 : 2);
+  const ordered = hits.map((h, i) => ({ h, i })).sort((a, b) => group(a.h) - group(b.h) || a.i - b.i).map(({ h }) => ({ ...h, kind: 'match' as const }));
+  const top = ordered[0]?.list;
+  return top ? [...ordered, ...similarLists(lists, top, new Set(ordered.map((r) => r.list.id)))] : ordered;
+}
+
+/* ───────────── Council in use ───────────── */
+
+const COUNCIL_NAMES: Record<string, string> = { com: 'City of Melbourne', copp: 'City of Port Phillip' };
+
+export function councilName(code: string): string {
+  return COUNCIL_NAMES[code.toLowerCase()] ?? code.toUpperCase();
+}
+
+/** The council a list belongs to: the code its display ID starts with (com-20567 → com). */
+export function councilOf(l: Pick<TimedList, 'displayId'>): string | undefined {
+  const m = /^([a-z]+)-/i.exec(l.displayId ?? '');
+  return m ? m[1]!.toLowerCase() : undefined;
+}
+
+export interface CouncilInUse {
+  code: string;
+  source: 'settings' | 'list' | 'gps';
+}
+
+/**
+ * The council in use (owner): the settings choice wins, then the loaded lists' council, then GPS
+ * (the council of the nearest list with bay positions, within 2 km).
+ */
+export function councilInUse(setting: string | undefined, lists: readonly TimedList[], fix: Pick<GeoFix, 'latitude' | 'longitude'> | null): CouncilInUse | null {
+  if (setting?.trim()) return { code: setting.trim().toLowerCase(), source: 'settings' };
+  const counts = new Map<string, number>();
+  for (const l of lists) { const c = councilOf(l); if (c) counts.set(c, (counts.get(c) ?? 0) + 1); }
+  const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  if (ranked.length && (ranked.length === 1 || ranked[0]![1] > ranked[1]![1])) return { code: ranked[0]![0], source: 'list' };
+  if (!fix) return null;
+  let best: { code: string; d: number } | null = null;
+  for (const l of lists) {
+    const c = councilOf(l);
+    if (!c) continue;
+    for (const p of l.bayPoints ?? []) {
+      const d = Math.hypot((p.lat - fix.latitude) * 111_320, (p.lng - fix.longitude) * 111_320 * Math.cos((fix.latitude * Math.PI) / 180));
+      if (d <= 2_000 && (!best || d < best.d)) best = { code: c, d };
+    }
+  }
+  return best ? { code: best.code, source: 'gps' } : null;
+}
+
+/** How the council takes payment, from its lists: PayStay zones, or EasyPark / parking areas. */
+export function councilProvider(code: string | undefined, lists: readonly TimedList[]): PaymentProvider | null {
+  if (!code) return null;
+  let paystay = 0, easypark = 0;
+  for (const l of lists) {
+    if (councilOf(l) !== code) continue;
+    if (l.payment?.payStay?.length) paystay++;
+    if (l.payment?.easyPark?.length || l.payment?.parkingArea) easypark++;
+  }
+  if (!paystay && !easypark) return code === 'copp' ? 'paystay' : code === 'com' ? 'easypark' : null;
+  return paystay > easypark ? 'paystay' : 'easypark';
 }

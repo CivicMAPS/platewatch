@@ -26,6 +26,29 @@
 
         </activity>
 
+        <!-- Field test 2026-12-07 item 4: pre-expiry segment alarm, full screen over the lock screen. -->
+        <activity
+            android:name=".AlarmActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+
+        <!-- Segment alarm: exact alarms, Confirm / Snooze, and set again after a reboot or an app update. -->
+        <receiver
+            android:name=".AlarmReceiver"
+            android:directBootAware="false"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -51,6 +74,14 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- WS3 3.5: officer alerts; shown in Settings → Device & permissions. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Field test 2026-12-07 item 4: the pre-expiry segment alarm. Exact alarms (Android 12+ asks:
+         Alarms & reminders), the full-screen alert over the lock screen (Android 14+ may ask),
+         setting the alarms again after a reboot, and waking the screen. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />

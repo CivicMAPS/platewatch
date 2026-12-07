@@ -351,6 +351,11 @@ export interface TimingLocation {
   parkingAreaId: string | null;
   /** Distinguishes parts of the same road side. Null means the whole side. */
   extentId?: string | null;
+  /**
+   * The described segment (street and cross streets, see describedSegmentKey): the segment's
+   * identity on lists without a council road segment ID. Absent on timings saved before 1.2.0.
+   */
+  segmentKey?: string;
 }
 
 export interface CaptureMeta {
@@ -577,6 +582,11 @@ export interface ScanRecord {
   timingHeld?: true;
   /** Overstay alert dismissed by the officer after checking the vehicle. */
   alertDismissal?: { reason: DismissReason; at: number };
+  /**
+   * Field test 2026-12-07 1.4: on an overstay, "Same position? (tyre/valve)" answered before the
+   * infringement wizard. Only `same` continues to it.
+   */
+  positionCheck?: { answer: 'same' | 'moved'; at: number };
   /** A dismissed payment alert applies to this sighting. The parking timing continues. */
   paymentAlertDismissedAt?: number;
   /** Known-vehicle check on this scan: confirmed (tag kept) or not confirmed (tag removed). */
@@ -750,6 +760,10 @@ export interface Settings {
   sharedHistory: boolean;
   /** State of registration assumed when OCR reads none and the list has no release state (field test item 3). */
   defaultState: string;
+  /** Field test 2026-12-07 item 4: minutes before a segment's timings expire that its alarm rings (5–30). */
+  alarmLeadMinutes: number;
+  /** Field test 2026-12-07 item 5: council in use for home search ('' = from the loaded lists, then GPS). */
+  council: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -767,6 +781,8 @@ export const DEFAULT_SETTINGS: Settings = {
   backendToken: '',
   sharedHistory: false,
   defaultState: 'VIC',
+  alarmLeadMinutes: 15,
+  council: '',
 };
 
 /* ─────────────────────────── Hot-list entry log (WF-S29) ─────────────────────────── */

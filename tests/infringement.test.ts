@@ -26,7 +26,7 @@ const scan = (id: string, capturedAt: number, patch: Partial<ScanRecord> = {}): 
   }) as ScanRecord;
 const VEH = { registrationType: 'Standard', make: 'Holden', bodyType: 'Hatchback', colour: 'White' };
 const first = scan('s1', t(8, 20, 5), { payment: { status: 'paid', source: 'easypark', sourceRef: '7514', paidFrom: t(8, 18), paidTo: t(10, 45), checkedAt: t(8, 21, 2), checkedBy: '4471' } });
-const current = scan('s2', t(10, 41, 7), { outcome: 'overstay' });
+const current = scan('s2', t(10, 41, 7), { outcome: 'overstay', positionCheck: { answer: 'same', at: t(10, 42) } });
 const obs: Observation = {
   ...newObservation({ id: 'o1', list, plate: 'QXS987', scanId: 's1', at: t(8, 20, 5), instance: { restriction: list.restrictions[0]!, start: t(7), end: t(22) } }),
   scanCount: 2, payment: { status: 'paid', paidTo: t(10, 45) },
@@ -42,6 +42,17 @@ describe('infringement hand-off payload (WF-S31, requirements §10)', () => {
 
   it('carries the vehicle details in the infringement structure and the matched second plate entry', () => {
     expect(handoff.vehicle).toMatchObject({ registration: 'QXS987', registrationType: 'Standard', make: 'Holden', type: 'Hatchback', colour: 'White', plateReentry: { second: 'QXS987', matched: true } });
+  });
+
+  it('field test 2026-12-07 1.4: an overstay needs Yes to "Same position?"; the answer travels in the hand-off', () => {
+    const args = { handoffId: 'x', list, observation: obs, firstScan: first, offer, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'QXS987', at: 1 } };
+    const { positionCheck: _answered, ...unanswered } = current;
+    expect(() => buildHandoff({ ...args, scan: unanswered })).toThrow(/same position/);
+    expect(() => buildHandoff({ ...args, scan: { ...current, positionCheck: { answer: 'moved', at: t(10, 42) } } })).toThrow(/same position/);
+    expect(handoff.sighting).toMatchObject({ positionCheck: { samePosition: true } });
+    expect((handoff.sighting as { positionCheck: { at: string } }).positionCheck.at).toMatch(/T10:42:00\.000/);
+    expect(errors(handoff)).toEqual([]);
+    expect(errors({ ...handoff, sighting: { ...(handoff.sighting as object), positionCheck: { samePosition: 'yes', at: 'x' } } }).length).toBeGreaterThan(0);
   });
 
   it('refuses a hand-off whose second plate entry does not match the first', () => {

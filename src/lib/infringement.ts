@@ -76,6 +76,14 @@ export function notesTemplate(args: { offer: OffenceOffer; observation: Observat
 
 
 /** Requirements §4 / §10: the pre-fill payload for the wizard. */
+/**
+ * Field test 2026-12-07 1.4 (owner): an infringement from an overstay needs the officer's Yes to
+ * "Same position? (tyre/valve)" on the overstay record first.
+ */
+export function needsPositionCheck(scan: Pick<ScanRecord, 'outcome' | 'positionCheck'>): boolean {
+  return scan.outcome === 'overstay' && scan.positionCheck?.answer !== 'same';
+}
+
 export function buildHandoff(args: {
   handoffId: string;
   list: TimedList;
@@ -93,6 +101,7 @@ export function buildHandoff(args: {
   plateSecondEntry: { plate: string; at: number };
 }): InfringementHandoff {
   if (plateReentry(args.scan.plate, args.plateSecondEntry.plate) !== 'match') throw new Error('The licence plate entries do not match.');
+  if (needsPositionCheck(args.scan)) throw new Error('Check the vehicle is in the same position (tyre/valve) first.');
   const { list: l, observation: o, scan, offer } = args;
   const first = args.firstScan && args.firstScan.id !== scan.id ? args.firstScan : undefined;
   const r = scan.meta.restriction ?? l.restrictions.find((x) => x.id === o.restrictionId);
@@ -210,6 +219,7 @@ export function buildHandoff(args: {
       scanId: scan.id,
       scanCount: o.scanCount,
       ...(scan.alertDismissal ? { alertDismissal: { reason: scan.alertDismissal.reason, at: iso(scan.alertDismissal.at) } } : {}),
+      ...(scan.positionCheck ? { positionCheck: { samePosition: scan.positionCheck.answer === 'same', at: iso(scan.positionCheck.at) } } : {}),
     },
   };
 }

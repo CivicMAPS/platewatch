@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { allowanceEnd, deriveInternalVariant, effectivePayment, offenceChipText, offenceFor, paidBeyondAllowance, shortfallMinutes, timeOnDay } from '../src/lib/offence';
-import { at } from './fixtures';
+import { at, r2P, timed } from './fixtures';
+import { newObservation } from '../src/lib/engine';
 
 const t = (h: number, m = 0, s = 0) => at(2026, 11, 21, h, m, s);
 // 2P from 08:20:05, no grace.
@@ -105,5 +106,20 @@ describe('council offence labels (OQ30-8)', () => {
     expect(offenceLabel('702')).toBe(OFFENCE_LABEL['702']);
     setCouncilOffenceLabels([]);
     expect(offenceLabel('701')).toBe(OFFENCE_LABEL['701']);
+  });
+});
+
+describe('review of 2026-12-07: a foreshore or ticket waiver accepted while the timing is held', () => {
+  it.each(['foreshore', 'ticket'] as const)('%s: the timing started on Confirm carries the waiver, so no 702 is offered for missing payment', (waiver) => {
+    const l = timed({ restrictions: [r2P()] });
+    const t0 = at(2026, 12, 7, 10, 0);
+    const instance = { restriction: l.restrictions[0]!, start: at(2026, 12, 7, 8, 0), end: at(2026, 12, 7, 18, 0) };
+    const notFound = { status: 'not_found' as const, checkedAt: t0, source: 'easypark' as const };
+    const started = newObservation({ id: 'h', list: l, plate: 'FS1', scanId: 's', at: t0, instance, paymentWaived: waiver });
+    expect(started.paymentWaived).toBe(waiver);
+    expect(offenceFor({ ...started, payment: notFound } as never, t0 + 60_000)).toBeNull();
+    // Without the waiver the same timing is a 702.
+    const plain = newObservation({ id: 'p', list: l, plate: 'FS1', scanId: 's', at: t0, instance });
+    expect(offenceFor({ ...plain, payment: notFound } as never, t0 + 60_000)?.code).toBe('702');
   });
 });

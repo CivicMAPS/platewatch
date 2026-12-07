@@ -7,6 +7,7 @@ import {
   logDiag,
   MAX_EVENTS,
   pruneDiagnostics,
+  statsProblems,
 } from '../src/lib/diagnostics';
 
 beforeEach(async () => {
@@ -69,5 +70,23 @@ describe('sample heartbeat (field test item 9)', () => {
     const beat = heartbeat(() => n++);
     for (let t = 0; t <= 120_000; t += 2_000) beat.tick(t);
     expect(n).toBe(5);
+  });
+});
+
+describe('patrol stats windows (field test 2026-12-07 6.3)', () => {
+  const window = { seconds: 30, frames: 900, reads: 120, dropped: 30, paced: 750, ocrDone: 120, framesPerMinute: 1800, readsPerMinute: 240 };
+  it('accepts frames == reads + dropped + paced with completions of the window\'s own reads', () => {
+    expect(statsProblems(window)).toEqual([]);
+  });
+  it('flags frames that are neither read, dropped nor paced', () => {
+    expect(statsProblems({ ...window, paced: 740 })).toEqual(['frames 900 != reads 120 + dropped 30 + paced 740']);
+  });
+  it('flags more completions than runs started in the window', () => {
+    expect(statsProblems({ ...window, ocrDone: 121 })).toEqual(['ocrDone 121 > reads 120']);
+  });
+  it('keeps the rule of no rates for windows under 5 s', () => {
+    const short = { seconds: 2.4, frames: 70, reads: 9, dropped: 1, paced: 60, ocrDone: 9, framesPerMinute: null, readsPerMinute: null };
+    expect(statsProblems(short)).toEqual([]);
+    expect(statsProblems({ ...short, readsPerMinute: 225 })).toEqual(['rate under 5 s']);
   });
 });

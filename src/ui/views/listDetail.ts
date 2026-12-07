@@ -34,6 +34,7 @@ import { banner, header, icon, LIST_TYPE_META, page, plateBadge, riskPill, statu
 import { segmentLabel } from './home';
 import { isPlaceholderList, reportsForList, type RestrictionReport } from '../../lib/restrictionReport';
 import { getOutbox } from '../../lib/db';
+import { sightingExpired, timingDisplay } from '../../lib/timingLife';
 import { useListToday } from './temporaryLists';
 
 /** Scan outcome → CivicMAPS status (assessment §3): colour + icon + text, no red. */
@@ -49,10 +50,12 @@ const OUTCOME_STATUS: Record<ScanRecord['outcome'], { kind: StatusKind; text: st
 };
 
 /** Outcome pill; a dismissed overstay alert adds a grey "Dismissed · reason" pill (history keeps both). */
-export function outcomeChip(o: ScanRecord['outcome'], scan?: Pick<ScanRecord, 'alertDismissal' | 'flagCheck' | 'exemption'>): TemplateResult {
+export function outcomeChip(o: ScanRecord['outcome'], scan?: Pick<ScanRecord, 'alertDismissal' | 'flagCheck' | 'exemption'>, expired = false): TemplateResult {
   const ex = scan?.exemption;
   const main =
-    ex?.by === 'dismissed_earlier'
+    // Field test 2026-12-07 1.3: the sighting's timing is past its allowance (or period): EXPIRED.
+    expired ? html`<span data-testid="expired-chip">${statusPill('overdue', 'Expired')}</span>`
+    : ex?.by === 'dismissed_earlier'
       ? statusPill('permit_valid', `Exempt · ${DISMISS_LABEL[ex.reason]}`)
       : statusPill(OUTCOME_STATUS[o].kind, OUTCOME_STATUS[o].text);
   const dismissal = scan?.alertDismissal;
@@ -88,6 +91,8 @@ export function listDetailView(params: Record<string, string>, app: App): View {
   let reports: { r: RestrictionReport; waiting: boolean }[] = [];
   let allowLists: AllowList[] = [];
   let observations: Observation[] = [];
+  /** Every timing of the list (any status), for the EXPIRED state of recent records. */
+  let listTimings: Observation[] = [];
   let firstScans = new Map<string, ScanRecord>();
   let recent: ScanRecord[] = [];
   let tick: number | undefined;
@@ -114,6 +119,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
       const all = await getObservations(id);
       const stale = all.filter((o) => o.status === 'active' && o.windowEndsAt <= now).map((o) => o.id);
       await expireObservations(stale, now);
+      listTimings = all;
       observations = all
         .filter((o) => o.status === 'active' && !stale.includes(o.id))
         .sort((a, b) => a.startedAt - b.startedAt);
@@ -147,6 +153,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
   const observationRow = (o: Observation, now: number): TemplateResult => {
     const elapsed = now - o.startedAt;
     const over = elapsed >= (o.limitMinutes + o.graceMinutes) * 60_000;
+    const expired = timingDisplay(o, now) === 'expired';
     const first = firstScans.get(o.id);
     return html`<li>
       <button type="button" class="flex w-full items-center gap-3 py-3 text-left" @click=${() => app.navigate(`/record/${o.lastScanId}`)}>
@@ -159,7 +166,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
         </div>
         <div class="flex flex-col items-end gap-1 text-right">
           <p class="font-plate text-base font-bold ${over ? 'text-alert-strong' : 'text-neutral-900'}">${formatDuration(elapsed)}</p>
-          ${over ? statusPill('overdue') : html`<p class="text-xs text-neutral-600">ends <span class="font-plate">${formatClock(o.allowanceEndsAt).slice(0, 5)}</span></p>`}
+          ${expired ? html`<span data-testid="expired-chip">${statusPill('overdue', over ? 'Expired · overdue' : 'Expired')}</span>` : html`<p class="text-xs text-neutral-600">ends <span class="font-plate">${formatClock(o.allowanceEndsAt).slice(0, 5)}</span></p>`}
         </div>
       </button>
     </li>`;
@@ -218,7 +225,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
               <button type="button" class="flex w-full items-center gap-3 py-2 text-left" @click=${() => app.navigate(`/record/${s.id}`)}>
                 <img src=${urls.get(s.thumb)} alt="" class="h-12 w-16 flex-none rounded-md object-cover" loading="lazy" />
                 <div class="min-w-0 flex-1">
-                  <div class="flex flex-wrap items-center gap-2">${plateBadge(s.plate, 'sm')}${outcomeChip(s.outcome, s)}</div>
+                  <div class="flex flex-wrap items-center gap-2">${plateBadge(s.plate, 'sm')}${outcomeChip(s.outcome, s, sightingExpired(s, listTimings, Date.now()))}</div>
                   <p class="mt-1 text-xs text-neutral-600">${formatDateTime(s.meta.capturedAt)}${s.meta.location ? ` · ±${Math.round(s.meta.location.accuracy)} m` : ' · no GPS'}</p>
                 </div>
               </button>

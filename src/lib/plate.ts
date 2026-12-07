@@ -33,10 +33,19 @@ export const PLATE_MIN = 1;
 export const PLATE_MAX = 10;
 
 export function normalisePlate(input: string): string {
-  return input
+  return foldAccents(input)
     .toUpperCase()
-    .normalize('NFKD')
     .replace(/[^A-Z0-9]/g, '');
+}
+
+/**
+ * Field test 2026-12-07 item 3.1 (owner): accented glyphs ML Kit returns for plate characters
+ * (UVR7Ö5, 1ŽZ3ČL) are the plain letter: İ→I, then NFKD and combining marks stripped. Applied
+ * before a line is split into tokens, so an accent never splits a plate. Mirrored in
+ * PlateRules.fold.
+ */
+export function foldAccents(input: string): string {
+  return input.replace(/İ/g, 'I').normalize('NFKD').replace(/\p{M}/gu, '');
 }
 
 function mapChars(plate: string, map: Record<string, string>): string {
@@ -140,6 +149,7 @@ function hasStateName(line: string): boolean {
  * Mirrored in PlateRules.plateCharacters; shared vectors in tests/fixtures/plate-lines.tsv.
  */
 export function plateTokens(line: string): string[] {
+  line = foldAccents(line);
   if (hasStateName(line)) return [];
   const all = line.toUpperCase().split(/[\s\-–—]+/).map((t) => t.replace(/[^A-Z0-9]/g, '')).filter(Boolean);
   const kept = all.filter((t) => !(PLATE_STATE_CODES as readonly string[]).includes(t));
@@ -211,6 +221,82 @@ export function canonicalPlate(input: string): string {
   return trimmed.size === 1 ? [...trimmed][0]! : p;
 }
 
+/**
+ * Field test 2026-12-07 item 3.2 (owner): the general-issue formats of a state, for the state
+ * format fix: VIC 1AB2CD and SA S123ABC.
+ */
+const STATE_FORMATS: Record<string, readonly string[]> = { VIC: ['DLLDLL'], SA: ['LDDDLLL'] };
+/** Digits read for a letter at a letter position: 0 for O, 1 for I (the look-alike glyphs). */
+const DIGIT_AS_LETTER: Record<string, string> = { '0': 'O', '1': 'I' };
+
+function fitStateFormat(p: string, format: string): { out: string; fixes: number } | null {
+  if (p.length !== format.length) return null;
+  let out = '';
+  let fixes = 0;
+  for (let i = 0; i < p.length; i++) {
+    const c = p[i]!;
+    const digit = c >= '0' && c <= '9';
+    if (format[i] === 'L') {
+      if (!digit) out += c;
+      else if (DIGIT_AS_LETTER[c]) { out += DIGIT_AS_LETTER[c]; fixes++; }
+      else return null;
+    } else if (digit) out += c;
+    else if (LETTER_AS_DIGIT[c]) { out += LETTER_AS_DIGIT[c]; fixes++; }
+    else return null;
+  }
+  return fixes <= MAX_FORMAT_FIXES ? { out, fixes } : null;
+}
+
+/**
+ * 3.2: the reading corrected to the format of the detected state, when exactly one correction fits
+ * it: look-alike glyphs at the wrong kind of position (10Y3 HW → 1OY3HW), or a stray lower-case
+ * glyph among capitals dropped (S986aDJU → S986DJU). Null when the reading already fits, when no
+ * or several corrections fit, or for an all-letter reading (a custom plate, never converted).
+ */
+export function stateFormatFix(reading: string, state: string | undefined): string | null {
+  const formats = STATE_FORMATS[(state ?? '').toUpperCase()];
+  if (!formats) return null;
+  const folded = foldAccents(reading).replace(/[^A-Za-z0-9]/g, '');
+  const p = folded.toUpperCase();
+  if (!/\d/.test(p) || !/[A-Z]/.test(p) || isBadgeWord(p)) return null;
+  if (formats.some((f) => fitStateFormat(p, f)?.fixes === 0)) return null;
+  const tries = [p];
+  if (/[A-Z]/.test(folded)) for (let i = 0; i < folded.length; i++) if (/[a-z]/.test(folded[i]!)) tries.push(p.slice(0, i) + p.slice(i + 1));
+  const outs = new Set<string>();
+  for (const t of tries) for (const f of formats) { const fit = fitStateFormat(t, f); if (fit) outs.add(fit.out); }
+  return outs.size === 1 ? [...outs][0]! : null;
+}
+
+/** Glyphs read for the plate's edge before a 6-character plate (3.3). */
+const LEADING_EDGE = new Set(['I', '1', 'Y', 'L']);
+
+/**
+ * 3.3: for a 7-character reading with a leading I, İ, 1, Y or L, the 6-character reading without
+ * it, offered at single-capture review as patrol does (IEAQ:718 → 1EAQ718, also EAQ718).
+ */
+export function leadingGlyphVariant(reading: string): string | null {
+  const p = normalisePlate(reading);
+  if (p.length !== 7 || !LEADING_EDGE.has(p[0]!)) return null;
+  return canonicalPlate(p.slice(1));
+}
+
+/**
+ * Single-capture review (3.2, 3.3): the primary reading and the readings shown beside it. A state
+ * format fix becomes primary, with the reading as read kept as a variant; a 6-character variant of
+ * a 7-character reading with a leading edge glyph is shown too. `raw` holds the OCR text, so a
+ * lower-case glyph read in the plate is still seen.
+ */
+export function reviewReadings(plate: string, candidates: readonly string[], state: string | undefined, raw = ''): { plate: string; candidates: string[] } {
+  if (!plate) return { plate, candidates: [...candidates] };
+  // The plate as read, case kept: the OCR token whose characters are the plate's.
+  const asRead = raw.split(/[\s|]+/).concat(raw.split('|').map((l) => l.trim())).find((t) => t && normalisePlate(t) === plate) ?? plate;
+  const fixed = stateFormatFix(asRead, state);
+  const primary = fixed ?? plate;
+  const shown = [primary, plate, ...candidates];
+  for (const c of [primary, plate]) { const v = leadingGlyphVariant(c); if (v) shown.splice(shown.indexOf(c) + 1, 0, v); }
+  return { plate: primary, candidates: [...new Set(shown.filter(Boolean))].slice(0, 6) };
+}
+
 /** True when the plate matches a general-issue format exactly, as read. */
 export function fitsPlateFormat(plate: string): boolean {
   return fitFormat(normalisePlate(plate), 0) !== null;
@@ -241,6 +327,40 @@ export function isPlateVariant(a: string, b: string): boolean {
   return false;
 }
 
+/**
+ * Field test 2026-12-07 item 2.1(b) (owner): two readings of one car within the patrol dedup window
+ * can be up to 2 edits apart, and the fixes compose: a leading-glyph fix plus one substitution
+ * (YWD000 / 1YND000, read as LYND-000). Each reading is compared as read and cleaned up; the
+ * shorter must have at least 5 characters. Used to link patrol sightings only (window + radius).
+ */
+export function isSameCarPlate(a: string, b: string): boolean {
+  if (isPlateVariant(a, b)) return true;
+  const xs = new Set([normalisePlate(a), canonicalPlate(a)]);
+  const ys = new Set([normalisePlate(b), canonicalPlate(b)]);
+  for (const x of xs) for (const y of ys) {
+    if (Math.min(x.length, y.length) < 5) continue;
+    if (editDistance(x, y, 2) <= 2) return true;
+  }
+  return false;
+}
+
+/** Levenshtein distance, stopping early once it exceeds `max` (returns max + 1 then). */
+export function editDistance(x: string, y: string, max = Infinity): number {
+  if (Math.abs(x.length - y.length) > max) return max + 1;
+  let prev = Array.from({ length: y.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= x.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= y.length; j++) {
+      cur[j] = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + (x[i - 1] === y[j - 1] ? 0 : 1));
+      best = Math.min(best, cur[j]!);
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[y.length]!;
+}
+
 function closeReadings(x: string, y: string): boolean {
   if (x === y || looseKey(x) === looseKey(y)) return true;
   if (Math.min(x.length, y.length) < 5) return false;
@@ -262,7 +382,7 @@ function closeReadings(x: string, y: string): boolean {
  */
 export function extractPlateCandidates(ocrText: string): string[] {
   const all: string[] = [];
-  for (const line of ocrText.toUpperCase().split(/[\n\r|]+/)) {
+  for (const line of foldAccents(ocrText).toUpperCase().split(/[\n\r|]+/)) {
     // A state code beside the plate (VIC 1AB2CD) or a state name is the state of registration,
     // never plate characters.
     const tokens = plateTokens(line);

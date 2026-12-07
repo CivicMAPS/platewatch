@@ -1,5 +1,6 @@
 import { patrol, hasPatrol, frameUrlFor, variantCheck, type PlateVariant, type Sighting } from '../../lib/patrol';
 import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
+import { defaultListName } from '../../lib/importer';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { isPaidBy, paymentFor, paymentLines, topUpPaidTo } from '../../lib/payment';
 import { isPlaceholderList } from '../../lib/restrictionReport';
@@ -15,6 +16,7 @@ import { buildEvidence, cameraFileMeta, captureMeta, type Evidence, type Pending
 import {
   deleteFlag,
   dismissOverstay,
+  confirmSeenElsewhere,
   expireObservations,
   getActiveObservations,
   getAllActiveObservations,
@@ -33,20 +35,21 @@ import {
   saveScan,
   uid,
 } from '../../lib/db';
-import { disabilityDoubles, evaluate, isDisabilityOnlyRestriction, isStatutoryRestriction, kerbPermitZone, newObservation, resighting, seenElsewhere, timingLocation, timingMatches, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
+import { disabilityDoubles, evaluate, isDisabilityOnlyRestriction, isStatutoryRestriction, kerbPermitZone, newObservation, resighting, seenElsewhere, timingLocation, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
 import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, dismissReasonsFor, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT } from '../../lib/dismissal';
 import { areaId, graceEnd, parseArea, PERMIT_TYPE_LABEL } from '../../lib/permit';
 import { feedback, unlockAudio } from '../../lib/feedback';
 import { accuracyTone, formatLatLng, FRESH_MS, geo, type GeoState } from '../../lib/geo';
 import { cropCanvas, mapCoverRect, padRect, reviewRect } from '../../lib/image';
 import { onOcrStatus, recognisePlate, warmUpOcr, type OcrStatus, type PlateOcrResult } from '../../lib/ocr';
-import { comparePlates, isValidPlate, normalisePlate, plateKey, PLATE_STATE_CODES } from '../../lib/plate';
+import { comparePlates, isValidPlate, normalisePlate, plateKey, PLATE_STATE_CODES, reviewReadings } from '../../lib/plate';
 import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { hasNativeOcr, readMakeNative, recognisePlateNative } from '../../lib/nativeOcr';
-import { diagnosticsEnabled, heartbeat, logDiag } from '../../lib/diagnostics';
-import { dedupSighting, mergeReadState, distanceM, sessionDismissed } from '../../lib/sightingDedup';
+import { diagnosticsEnabled, heartbeat, logDiag, statsProblems } from '../../lib/diagnostics';
+import { timingsAtShutter } from '../../lib/timingLife';
+import { carLink, dedupSighting, mergeReadState, distanceM, nearInTimeAndPlace, sameCarRecord, sessionDismissed, typedMerge, type DedupCandidate, type PatrolRecord } from '../../lib/sightingDedup';
 import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, PlateFlag, VehicleDetails } from '../../lib/types';
 import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer, allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
 import { SAFE_CLEAR_LABEL } from '../../lib/hotlist';
@@ -55,7 +58,7 @@ import { host, officerNumber } from '../../lib/host';
 import { describeVehicle, EMPTY_VEHICLE, hasVehicle, vehicleOf } from '../../lib/vehicle';
 import { areaStateOf, makeFromText, mergeReads, resolveState, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
-import { applyInfringementResult, buildHandoff, canIssueInfringement, formatInfringementNumber } from '../../lib/infringement';
+import { applyInfringementResult, buildHandoff, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
 import { isConfigured as backendConfigured, paymentSessions, queueEvidence } from '../../lib/backend';
 import { firstLookalike, hotLookalikes, logChoice, permitLookalikes, sameVehicleLink, type HotLookalike, type PermitLookalike } from '../../lib/lookalike';
 import {
@@ -114,7 +117,15 @@ interface ResultState {
   /** The timing after a first-scan payment check (WF-S30), for the 702 offer. */
   observation?: Observation;
   /** Running timings of this plate on other lists, closed by this scan (WF-S27 27h). */
-  closedElsewhere?: { listName: string; startedAt: number }[];
+  /**
+   * The plate's running timings on another segment, shown as "Seen elsewhere" (field test
+   * 2026-12-07 1.1); they stay open until the officer confirms (1.2).
+   */
+  elsewhere?: { id: string; listName: string; segment: string; startedAt: number }[];
+  /** The officer confirmed: the timings above are closed (and a held timing here started). */
+  elsewhereConfirmed?: boolean;
+  /** A payment waiver accepted while the timing here is held; applied when it starts. */
+  heldWaiver?: Observation['paymentWaived'];
 }
 
 
@@ -200,6 +211,8 @@ export function scanView(params: Record<string, string>, app: App): View {
   let topUp: { open: boolean; paidTo: string; endsTomorrow: boolean; error: string } = { open: false, paidTo: '', endsTomorrow: false, error: '' };
   /** Issue infringement hand-off sheet (WF-S31 31a), with the vehicle details and second plate entry. */
   let handoffOffer: OffenceOffer | null = null;
+  /** 1.4: "Same position? (tyre/valve)" asked for this offer before the hand-off. */
+  let positionAsk: OffenceOffer | null = null;
   let handoffVehicle: VehicleDetails = { ...EMPTY_VEHICLE };
   let plateSecond = '';
   /** Hand-off fields pre-filled from the scan's own read (not a registered entry): the officer checks them. */
@@ -303,7 +316,33 @@ export function scanView(params: Record<string, string>, app: App): View {
   let confirmError: { title: string; body?: string; field?: 'plate' } | null = null;
   const listeners: PluginListenerHandle[] = [];
   /** Patrol captures awaiting review; `variants` are other readings of the same plate seen after it. */
-  const queue: {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; variantFrames:Required<PlateVariant>[]; badge?:string; lastAt?:number; lastLocation?:GeoFix|null}[] = [];
+  type Queued = {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; variantFrames:Required<PlateVariant>[]; badge?:string; lastAt?:number; lastLocation?:GeoFix|null};
+  const queue: Queued[] = [];
+  const asCandidate = (q: Queued): DedupCandidate => ({plate:q.s.plate, at:q.s.at, manual:!!q.s.manual, location:q.meta.location ?? null, lastAt:q.lastAt, lastLocation:q.lastLocation, ...(q.badge ? {badge:q.badge} : {})});
+  /** Hot-list plates while patrolling: never merged into another car by the 2.1 links (badge, 2 edits). */
+  let patrolHot = new Set<string>();
+  const isHot = (plate: string) => patrolHot.has(plateKey(plate));
+  /** The patrol capture under review (2.2), and the records made from this patrol's captures. */
+  let reviewing: Queued | null = null;
+  const patrolRecords: PatrolRecord[] = [];
+  /**
+   * One car, one queue entry: fold `dropped` into `kept` (its readings become variants, its badge and
+   * state fill gaps) and release its frame. The window rolls from the latest repeat.
+   */
+  const mergeQueued = (kept: Queued, dropped: Queued, how: Record<string, unknown>) => {
+    for (const v of dropped.variants) if (!kept.variants.includes(v)) kept.variants.push(v);
+    kept.variantFrames.push(...dropped.variantFrames.filter(f => !kept.variantFrames.some(k => k.variant === f.variant)));
+    if (!kept.badge && dropped.badge) kept.badge = dropped.badge;
+    mergeReadState(kept.s, dropped.s);
+    const latest = (dropped.lastAt ?? dropped.s.at) >= (kept.lastAt ?? kept.s.at);
+    kept.lastAt = Math.max(kept.lastAt ?? kept.s.at, dropped.lastAt ?? dropped.s.at);
+    if (latest) kept.lastLocation = dropped.lastLocation ?? dropped.meta.location ?? null;
+    if (!kept.variants.includes(dropped.s.plate) && dropped.s.plate !== kept.s.plate) kept.variants.push(dropped.s.plate);
+    void patrol.release({path:dropped.s.path});
+    void logDiag('dedup', { ...how, plate: plateKey(kept.s.plate), droppedPlate: plateKey(dropped.s.plate), link: carLink(asCandidate(kept), asCandidate(dropped)),
+      keptAt: kept.s.at, keptManual: !!kept.s.manual, droppedAt: dropped.s.at, droppedManual: !!dropped.s.manual, dtMs: Math.abs(kept.s.at - dropped.s.at),
+      distanceM: kept.meta.location && dropped.meta.location ? Math.round(distanceM(kept.meta.location, dropped.meta.location) * 10) / 10 : null });
+  };
   /** State the officer set at review (interstate vehicles); null = as read or inferred. */
   let stateChoice: string | null = null;
   /** The state this capture will be recorded with, and where it came from. */
@@ -362,6 +401,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       }
       ocr = {plate:plateInput,candidates,confidence:0,rawText:item.s.raw || plateInput,durationMs:0,engine:'patrol',...(make ? {make} : {}),...(item.s.state && item.s.stateSource !== 'inferred' ? {registrationState:item.s.state} : {})};
       fromPatrol = true;
+      reviewing = item;
       autoTiming = item.s.captureMode === 'multi';
       phase = 'confirm';
       queue.shift();
@@ -379,6 +419,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       const [hot,allow,observed] = await Promise.all([getHotLists(),getAllowLists(),getActiveObservations(list.id)]);
       const selected = structuredClone(list);
       const hotKeys = new Set(hot.flatMap(l => l.entries).map(e => plateKey(e.plate)));
+      patrolHot = hotKeys;
       const keys = new Set([...hot.flatMap(l => l.entries),...allow.filter(l => selected.type === 'allow' ? l.id === selected.id : selected.type === 'permit_zone' || selected.type === 'timed' && selected.allowListIds.includes(l.id)).flatMap(l => l.entries),...observed].map(e => plateKey(e.plate)));
       listeners.push(await patrol.addListener('sighting', s => {
         // Best fix produced at or before the frame; a later fix must not displace older valid ones.
@@ -387,7 +428,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         const st = resolveState(s.state ?? '', areaStateOf(selected, settings().defaultState));
         s.state = st.state || undefined;
         s.stateSource = st.stateSource;
-        void logDiag('sighting', { mode, manual: !!s.manual, captureMode: s.captureMode, plate: s.plate, raw: s.raw ?? s.plate, badge: s.badge ?? '', state: s.state ?? '', stateSource: s.stateSource ?? null, zoom: s.zoom, fix: fixInfo(location, s.at) });
+        void logDiag('sighting', { mode, listId: selected?.id ?? null, manual: !!s.manual, captureMode: s.captureMode, plate: s.plate, raw: s.raw ?? s.plate, badge: s.badge ?? '', state: s.state ?? '', stateSource: s.stateSource ?? null, zoom: s.zoom, fix: fixInfo(location, s.at) });
         const item: (typeof queue)[number] = {s,list:selected,variants:[] as string[],variantFrames:[] as Required<PlateVariant>[],...(s.badge ? {badge:s.badge} : {}),meta:{capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
           locationAgeMs:location ? s.at-location.timestamp:null,userAgent:navigator.userAgent,
           ...captureContext(selected, s.at)}};
@@ -399,26 +440,18 @@ export function scanView(params: Record<string, string>, app: App): View {
           return;
         }
         // One vehicle, one queue entry (field test item 1): same plate or linked variant, rolling time
-        // window and GPS radius (owner decision 2026-12-06); manual wins.
-        const asCandidate = (q:typeof item) => ({plate:q.s.plate, at:q.s.at, manual:!!q.s.manual, location:q.meta.location ?? null, lastAt:q.lastAt, lastLocation:q.lastLocation});
-        const dedup = dedupSighting(queue.map(asCandidate), asCandidate(item));
+        // window and GPS radius (owner decision 2026-12-06); manual wins. Field test 2026-12-07 2.1:
+        // also the same badge text, or plates within 2 edits.
+        const dedup = dedupSighting(queue.map(asCandidate), asCandidate(item), undefined, isHot);
         if (dedup.action === 'add') queue.push(item);
         else {
           const kept = dedup.action === 'replace' ? item : queue[dedup.index]!;
           const dropped = dedup.action === 'replace' ? queue[dedup.index]! : item;
-          for (const v of dropped.variants) if (!kept.variants.includes(v)) kept.variants.push(v);
-          kept.variantFrames.push(...dropped.variantFrames.filter(f => !kept.variantFrames.some(k => k.variant === f.variant)));
-          if (!kept.badge && dropped.badge) kept.badge = dropped.badge;
-          mergeReadState(kept.s, dropped.s);
+          mergeQueued(kept, dropped, { mode, action: dedup.action });
           // The window rolls: this repeat restarts it, from where it was seen.
-          kept.lastAt = Math.max(kept.lastAt ?? kept.s.at, dropped.lastAt ?? dropped.s.at, item.s.at);
+          kept.lastAt = Math.max(kept.lastAt ?? kept.s.at, item.s.at);
           kept.lastLocation = location;
-          if (!kept.variants.includes(dropped.s.plate) && dropped.s.plate !== kept.s.plate) kept.variants.push(dropped.s.plate);
           if (dedup.action === 'replace') queue[dedup.index] = item;
-          void patrol.release({path:dropped.s.path});
-          void logDiag('dedup', { mode, plate: plateKey(item.s.plate), action: dedup.action, keptAt: kept.s.at, keptManual: !!kept.s.manual,
-            droppedAt: dropped.s.at, droppedManual: !!dropped.s.manual, dtMs: Math.abs(kept.s.at - dropped.s.at),
-            distanceM: kept.meta.location && dropped.meta.location ? Math.round(distanceM(kept.meta.location, dropped.meta.location) * 10) / 10 : null });
         }
         if (keys.has(s.plate) && settings().sound) void patrol.alert();
       }));
@@ -437,11 +470,26 @@ export function scanView(params: Record<string, string>, app: App): View {
         void logDiag('badge', { mode, plate: b.plate, badge: b.badge });
         // Badge read just after the capture: the make of the latest capture of that plate.
         const item = [...queue].reverse().find(q => q.s.plate === b.plate);
-        if (item && !item.badge) item.badge = b.badge;
+        if (item && !item.badge) {
+          item.badge = b.badge;
+          // 2.1(a): a late badge can link this capture to another queued capture of the same car.
+          const i = queue.indexOf(item);
+          const j = queue.findIndex((q, k) => k !== i && carLink(asCandidate(q), asCandidate(item)) === 'badge'
+            && !isHot(q.s.plate) && !isHot(item.s.plate) && nearInTimeAndPlace(asCandidate(q), asCandidate(item)));
+          if (j >= 0) {
+            // The earlier capture is kept, unless only the later one was taken with the shutter.
+            let [keep, drop] = j < i ? [j, i] : [i, j];
+            if (queue[drop]!.s.manual && !queue[keep]!.s.manual) [keep, drop] = [drop, keep];
+            const kept = queue[keep]!, dropped = queue[drop]!;
+            mergeQueued(kept, dropped, { mode, action: 'badge' });
+            queue.splice(drop, 1);
+          }
+        }
       }));
       listeners.push(await patrol.addListener('zoom', ({ratio}) => void app.updateSettings({cameraZoom: ratio})));
       listeners.push(await patrol.addListener('stats', stats => {
-        void logDiag('patrol_stats', {...stats});
+        const problems = statsProblems(stats);
+        void logDiag('patrol_stats', {...stats, ...(problems.length ? { problems } : {})});
         sampleBeat.tick(Date.now());
       }));
       listeners.push(await patrol.addListener('camera', info => void logDiag('patrol_camera', {mode, ...info})));
@@ -456,7 +504,8 @@ export function scanView(params: Record<string, string>, app: App): View {
         await Promise.all(listeners.splice(0).map(h => h.remove()));
         if (!disposed) await reviewNext();
       }));
-      await camera.stop();
+      // 6.2: the WebView camera has stopped and released its tracks before the native bind.
+      void logDiag('camera_released', { mode, ...(await camera.stop()) });
       void logDiag('patrol_start', { mode, captureMode: 'multi', zoom: settings().cameraZoom, torch: torchWanted });
       await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: true, torch: torchWanted});
     } catch(e) {
@@ -469,6 +518,7 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   const resetToLive = () => {
     fromPatrol = false;
+    reviewing = null;
     suggestions = [];
     dismissed = '';
     lookalikes = [];
@@ -532,6 +582,12 @@ export function scanView(params: Record<string, string>, app: App): View {
         const make = makeFromText(ocr.rawText, ocr.plate);
         if (make) ocr.make = make;
       }
+      // Field test 2026-12-07 3.2, 3.3: the state format fix becomes primary (the reading as read
+      // stays a variant), and a 7-character reading with a leading edge glyph offers its 6 characters.
+      const st = resolveState(ocr.registrationState ?? '', areaStateOf(captureList ?? list, settings().defaultState)).state;
+      const shown = reviewReadings(ocr.plate, ocr.candidates, st, ocr.rawText);
+      if (shown.plate !== ocr.plate) void logDiag('state_format', { state: st, read: ocr.plate, plate: shown.plate });
+      ocr = { ...ocr, ...shown };
       plateInput = ocr.plate;
     } catch (e) {
       console.error(e);
@@ -570,6 +626,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       if (!manual) await runOcr(crop, 'line', wide);
       void logDiag('capture', {
         surface: 'default',
+        listId: selected?.id ?? null,
         manual,
         engine: manual ? null : (ocr?.engine ?? null),
         ocrMs: ocr?.durationMs ?? null,
@@ -611,6 +668,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       if (ocr?.box && pending?.frame === frame) pending.plateBox = ocr.box;
       void logDiag('capture', {
         surface: 'photo',
+        listId: selected?.id ?? null,
         engine: ocr?.engine ?? null,
         ocrMs: ocr?.durationMs ?? null,
         plate: ocr?.plate ?? '',
@@ -666,7 +724,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const read = vehicleRead(ocr?.make ?? '', colour, st.state, st.stateSource);
     // OCR accuracy in the field: what was read against what the officer confirmed.
     const vc = fromPatrol && ocr ? variantCheck(ocr.candidates, plate) : undefined;
-    void logDiag('record', { engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '', stateSource: read?.stateSource ?? null,
+    void logDiag('record', { listId: targetListId, observationId, engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '', stateSource: read?.stateSource ?? null,
       ...(vc ? { variantsShown: vc.shown, variantChoice: vc.choice } : {}) });
     return {
       id: extra.id ?? (captureId ??= uid()),
@@ -695,6 +753,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     };
   };
 
+  /** Timings found at the shutter time that the sweep has closed since (see timingsAtShutter). */
+  let closedSinceShutter = new Map<string, Pick<Observation, 'status' | 'closedAt'>>();
+
   const recordResighting = async (
     plate: string,
     d: Extract<Decision, { kind: 'timed_resighting' }>,
@@ -704,12 +765,16 @@ export function scanView(params: Record<string, string>, app: App): View {
     const saved = await makeRecord(plate, list!.id, d.overstay ? 'overstay' : 'within_allowance', obs.id, extra);
     const updated: Observation = {
       ...obs,
+      // A timing closed after the shutter stays closed: the re-sighting is added to it.
+      ...(closedSinceShutter.get(obs.id) ?? {}),
       ...(lookalikes.some((link) => link.source === 'timed' && link.choice === 'same' && link.candidateId === obs.id) ? { linkedScanIds: [...(obs.linkedScanIds ?? []).filter((id) => id !== saved.id), saved.id] } : {}),
       lastScanId: saved.id,
       scanCount: obs.scanCount + (obs.lastScanId === saved.id ? 0 : 1),
       overstayFlaggedAt: d.overstay ? (obs.overstayFlaggedAt ?? saved.meta.capturedAt) : obs.overstayFlaggedAt,
     };
     await saveScan(saved, updated);
+    // Field test 2026-12-07 6.4.
+    if (d.overstay) void logDiag('overstay', { plate, listId: obs.listId, observationId: obs.id, scanId: saved.id, elapsedMs: d.elapsedMs, limitMinutes: obs.limitMinutes, restriction: obs.restrictionCode });
     const first = await getScan(obs.firstScanId);
     return {
       saved,
@@ -731,6 +796,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const saved = await makeRecord(plate, l.id, 'recorded', obsId, extra);
     const obs = newObservation({ id: obsId, list: l, plate, scanId: saved.id, at, instance, concession });
     await saveScan(saved, obs);
+    void logDiag('timing_open', { plate, listId: l.id, observationId: obs.id, scanId: saved.id, restriction: obs.restrictionCode, limitMinutes: obs.limitMinutes, allowanceEndsAt: obs.allowanceEndsAt ?? null, windowEndsAt: obs.windowEndsAt });
     return saved;
   };
 
@@ -813,16 +879,20 @@ export function scanView(params: Record<string, string>, app: App): View {
     try {
       const l = captureList ?? list;
       logPlateCorrection(plate);
+      mergeTyped(plate);
       list = l;
-      const [hotLists, allowLists, observations, flags] = await Promise.all([
-        getHotLists(),
-        getAllowLists(),
-        // Running timings, and dismissed ones (an alert dismissed earlier this period exempts).
-        l.type === 'timed' ? getAllObservations().then((os) => os.filter((o) => o.status === 'active' || o.status === 'dismissed')) : Promise.resolve([] as Observation[]),
-        l.type === 'timed' ? getFlags() : Promise.resolve([]),
-      ]);
       // Evaluate against the shutter time, not the moment the officer pressed "Check".
       const at = pending.meta.capturedAt;
+      const [hotLists, allowLists, shutter, flags] = await Promise.all([
+        getHotLists(),
+        getAllowLists(),
+        // Running timings, dismissed ones (an alert dismissed earlier this period exempts), and
+        // timings the sweep closed after the shutter (still running when this was captured).
+        l.type === 'timed' ? getAllObservations().then((os) => timingsAtShutter(os, at)) : Promise.resolve({ observations: [] as Observation[], stored: new Map() }),
+        l.type === 'timed' ? getFlags() : Promise.resolve([]),
+      ]);
+      const observations = shutter.observations;
+      closedSinceShutter = shutter.stored;
       const res = evaluate({ at, plate, list: l, hotLists, allowLists, observations, flags });
       // WS3 4.1: an expired permit shown here makes this scan an alert (Alerts / history).
       seenExpiredPermit = expiredPermitOf(res.decision);
@@ -894,7 +964,16 @@ export function scanView(params: Record<string, string>, app: App): View {
         }
       }
 
-      const d = holdFirst(res.decision);
+      await lookElsewhere(l, plate, at);
+      const d = holdElsewhere(holdFirst(res.decision));
+      // 2.2: never within_allowance against a record made from a capture of this same car.
+      const sameCar = recordOfSameCar(d);
+      if (sameCar) {
+        void logDiag('dedup', { action: 'typed_merge', plate: plateKey(plate), keptScanId: sameCar.scanId, droppedAt: at, link: 'typed' });
+        app.toast(`Same car as the ${plate} just recorded: merged into that record.`, 'info');
+        resetToLive();
+        return;
+      }
       // A timed kerb that is a permit zone at this time ("PZ at all other times") is checked like a
       // permit zone: no timer.
       if (l.type === 'timed' && d.kind !== 'zone_permits' && d.kind !== 'permit_unconfirmed') {
@@ -909,9 +988,10 @@ export function scanView(params: Record<string, string>, app: App): View {
         await saveScan(saved);
       }
       dismissOpen = false;
+      if (fromPatrol && reviewing && saved) patrolRecords.push({ scanId: saved.id, candidate: { ...asCandidate(reviewing), plate } });
 
       const observation = saved?.observationId && d.kind === 'timed_new' ? await getObservation(saved.observationId) : undefined;
-      result = await closeElsewhere({ plate, observation, decision: d, hotHits: res.hotHits, comparison, saved, possibleFirsts, hotScanIds });
+      result = await elsewhereOf({ plate, observation, decision: d, hotHits: res.hotHits, comparison, saved, possibleFirsts, hotScanIds });
       phase = 'result';
       manualOpen = false;
       void autoLookup();
@@ -938,6 +1018,31 @@ export function scanView(params: Record<string, string>, app: App): View {
     app.update();
     window.scrollTo(0, 0);
   };
+
+  /**
+   * Field test 2026-12-07 item 2.2 (owner): a plate typed for a patrol capture that matches another
+   * queued capture of the same car (window and radius) merges that capture into this one record and
+   * drops it from the queue.
+   */
+  const mergeTyped = (plate: string) => {
+    const item = reviewing;
+    if (!fromPatrol || !item || plateKey(plate) === plateKey(item.s.plate)) return;
+    const hits = typedMerge(queue.map(asCandidate), asCandidate(item), plate, undefined, isHot);
+    for (const i of [...hits].reverse()) {
+      const dropped = queue.splice(i, 1)[0]!;
+      for (const v of dropped.variantFrames) void patrol.release({path:v.path});
+      mergeQueued(item, { ...dropped, variantFrames: [] }, { action: 'typed_merge', typed: plateKey(plate) });
+    }
+  };
+
+  /**
+   * 2.2 backstop: the typed plate's car was already recorded from another capture of this patrol
+   * (reviewed first): a re-sighting within the allowance against that record is the same car.
+   */
+  const recordOfSameCar = (d: Decision) =>
+    fromPatrol && reviewing && d.kind === 'timed_resighting' && !d.overstay
+      ? sameCarRecord(patrolRecords, asCandidate(reviewing), [d.observation.firstScanId, d.observation.lastScanId])
+      : undefined;
 
   /**
    * Record a timed-list decision. Pop-up decisions (permit held, known vehicle) record nothing
@@ -1003,33 +1108,89 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
 
   /**
-   * WF-S27 27h: a scan recorded on this timed or permit-zone list closes the plate's running timings
-   * on every other list (status reset, reason seen_elsewhere, at this shutter time). Once per scan.
+   * WF-S27 27h as amended by the field test of 2026-12-07 (1.1, 1.2): the plate's running timings on
+   * another segment are shown as "Seen elsewhere". They stay open; only the officer's Confirm closes
+   * them. Looked up once per scan.
    */
-  const closeElsewhere = async (r: ResultState): Promise<ResultState> => {
+  const elsewhereOf = async (r: ResultState): Promise<ResultState> => {
     const s = r.saved;
-    if (!s || !list || s.listId !== list.id || (list.type !== 'timed' && list.type !== 'permit_zone') || r.closedElsewhere) return r;
-    const at = s.meta.capturedAt;
-    const open = seenElsewhere(await getAllActiveObservations(), s.key, list.id, at)
-      .filter((o) => o.id !== s.observationId && (list?.type !== 'timed' || !timingMatches(o, list, s.meta.timingLocation)));
-    const atomicallyClosed = (await getAllObservations()).filter((o) => o.closedByScanId === s.id);
-    if (!open.length && !atomicallyClosed.length) return r;
-    const closed = await Promise.all(atomicallyClosed.map(async (o) => ({ listName: (await getList(o.listId))?.name ?? 'another list', startedAt: o.startedAt })));
-    for (const o of open) {
-      await putObservation({ ...o, status: 'reset', closedAt: at, closedReason: 'seen_elsewhere', closedByScanId: s.id });
-      closed.push({ listName: (await getList(o.listId))?.name ?? 'another list', startedAt: o.startedAt });
-    }
-    void logDiag('seen_elsewhere', { plate: s.plate, closed: open.length });
-    return { ...r, closedElsewhere: closed };
+    if (!s || !list || s.listId !== list.id || (list.type !== 'timed' && list.type !== 'permit_zone') || r.elsewhere) return r;
+    const open = seenElsewhere(await getAllActiveObservations(), s.key, { listId: list.id, location: s.meta.timingLocation }, s.meta.capturedAt)
+      .filter((o) => o.id !== s.observationId);
+    if (!open.length) return r;
+    const elsewhere = await Promise.all(open.map(async (o) => {
+      const l = await getList(o.listId);
+      const segment = (await getScan(o.firstScanId))?.meta.segment ?? (l?.type === 'timed' ? l.segment : undefined);
+      return { id: o.id, listName: l?.name ?? 'another list', segment: segment ? defaultListName(segment) : l?.name ?? 'another segment', startedAt: o.startedAt };
+    }));
+    void logDiag('seen_elsewhere', { plate: s.plate, listId: list.id, open: open.length });
+    return { ...r, elsewhere };
   };
 
-  /** 27h.2: grey, a recorded fact — the earlier timing in another location was closed. */
-  const closedElsewhereBanner = (r: ResultState): TemplateResult | typeof nothing => {
-    if (!r.closedElsewhere?.length) return nothing;
-    return html`<section class="rounded-md border border-neutral-300 bg-surface p-4 shadow-sm" data-testid="closed-elsewhere">
-      ${statusPill('not_in_force', 'Earlier timing closed')}
-      <p class="mt-2 text-sm text-neutral-800">Seen elsewhere: ${r.closedElsewhere.map((c, i) => html`${i ? '; ' : ''}<span class="font-semibold">${c.listName}</span> <span class="font-plate">${formatClock(c.startedAt)}</span>`)}</p>
-      <a class="link mt-1 inline-block text-sm" href="#/plate/${encodeURIComponent(r.plate)}" data-testid="plate-history-link">Plate history</a>
+  /**
+   * Before a timing starts here: the plate's running timings on another segment (1.2). While any
+   * stands, a new timing waits for the officer's Confirm (patrol captures too).
+   */
+  let elsewhereOpen = false;
+  const lookElsewhere = async (l: PlateList, plate: string, at: number) => {
+    elsewhereOpen = (l.type === 'timed' || l.type === 'permit_zone')
+      && seenElsewhere(await getAllActiveObservations(), plateKey(plate), { listId: l.id, location: pending?.meta.timingLocation }, at).length > 0;
+  };
+  const holdElsewhere = (d: Decision): Decision =>
+    d.kind === 'timed_new' && elsewhereOpen ? { kind: 'timed_proceed', then: d } : d;
+
+  /**
+   * A dismissal that closes the timing (permit displayed, emergency vehicle): no further offence on
+   * this result. Disability (2 × allowance) and ticket (payment only) keep the timing, so an
+   * overstay (701) is still offered.
+   */
+  const closedByDismissal = (r: ResultState): boolean => !!r.dismissedReason && r.dismissedReason !== 'disability_permit' && r.dismissedReason !== 'ticket_displayed';
+
+  /** A first sighting whose timing waits for the officer (Proceed, or Confirm on "Seen elsewhere"). */
+  const timingHeld = (r: ResultState): boolean => r.decision.kind === 'timed_proceed' && !closedByDismissal(r);
+
+  /** Confirm "Seen elsewhere": close the earlier timings and, if one was held, start the timing here. */
+  const confirmElsewhere = () => saveDecision(async (r, at) => {
+    if (!r.elsewhere?.length || r.elsewhereConfirmed || !r.saved) return r;
+    let next: ResultState = r;
+    let start: { scan: ScanRecord; observation: Observation } | undefined;
+    const d = r.decision;
+    // A ticket or disability dismissal keeps the held timing (disability: 2 × allowance); it starts here.
+    if (d.kind === 'timed_proceed' && timingHeld(r) && list?.type === 'timed') {
+      const obsId = uid();
+      const { alertDismissal, exemption, flagCheck } = r.saved;
+      const scan = await makeRecord(r.plate, list.id, 'recorded', obsId, {
+        timingHeld: undefined,
+        ...(alertDismissal ? { alertDismissal } : {}), ...(exemption ? { exemption } : {}), ...(flagCheck ? { flagCheck } : {}),
+      });
+      const observation = newObservation({ id: obsId, list, plate: r.plate, scanId: scan.id, at, instance: d.then.instance, concession: d.then.concession, paymentWaived: r.heldWaiver });
+      start = { scan, observation };
+      next = { ...r, decision: d.then, saved: scan, observation };
+    }
+    const closed = await confirmSeenElsewhere({ closeIds: r.elsewhere.map((e) => e.id), at, scanId: next.saved!.id, ...(start ? { start } : {}) });
+    elsewhereOpen = false;
+    void logDiag('timing_close', { reason: 'seen_elsewhere_confirmed', plate: r.plate, listId: r.saved.listId, closed: closed.map((o) => ({ id: o.id, listId: o.listId })) });
+    if (start) void logDiag('timing_open', { plate: r.plate, listId: start.scan.listId, observationId: start.observation.id, scanId: start.scan.id });
+    return { ...next, elsewhereConfirmed: true };
+  });
+
+  /** "Seen elsewhere" (amber, the officer confirms) or, once confirmed, "Earlier timing closed" (grey). */
+  const elsewhereBanner = (r: ResultState): TemplateResult | typeof nothing => {
+    if (!r.elsewhere?.length) return nothing;
+    const where = html`Seen elsewhere: ${r.elsewhere.map((c, i) => html`${i ? '; ' : ''}<span class="font-semibold">${c.segment}</span> <span class="font-plate">${formatClock(c.startedAt)}</span>`)}`;
+    if (r.elsewhereConfirmed)
+      return html`<section class="rounded-md border border-neutral-300 bg-surface p-4 shadow-sm" data-testid="closed-elsewhere">
+        ${statusPill('not_in_force', 'Earlier timing closed')}
+        <p class="mt-2 text-sm text-neutral-800 wrap-anywhere">${where}</p>
+        <a class="link mt-1 inline-block text-sm" href="#/plate/${encodeURIComponent(r.plate)}" data-testid="plate-history-link">Plate history</a>
+      </section>`;
+    const held = timingHeld(r);
+    return html`<section class="rounded-md border-2 ${TONE_PANEL.pending} p-4" data-testid="seen-elsewhere">
+      ${statusPill('verify', 'Seen elsewhere')}
+      <p class="mt-2 text-sm text-neutral-800 wrap-anywhere">${where}</p>
+      <p class="mt-1 text-sm text-neutral-700">The earlier timing stays open until you confirm this is the same vehicle${held ? ' and it has moved here' : ''}.</p>
+      <button type="button" class="btn-primary mt-3 w-full" data-testid="confirm-elsewhere" ?disabled=${phase === 'saving'} @click=${() => void confirmElsewhere()}>${icon('check')} ${held ? 'Confirm: close earlier timing, start here' : 'Confirm: close earlier timing'}</button>
+      <a class="link mt-2 inline-block text-sm" href="#/plate/${encodeURIComponent(r.plate)}" data-testid="plate-history-link">Plate history</a>
     </section>`;
   };
 
@@ -1040,7 +1201,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     phase = 'saving';
     app.update();
     try {
-      result = await closeElsewhere(await fn(r, pending.meta.capturedAt));
+      result = await elsewhereOf(await fn(r, pending.meta.capturedAt));
       void autoLookup();
       const d = result.decision;
       const s = settings();
@@ -1076,7 +1237,9 @@ export function scanView(params: Record<string, string>, app: App): View {
   });
 
   /** Continue with the timing behind a pop-up (permit not exempting here / known vehicle not confirmed). */
-  const continueTiming = async (r: ResultState, l: TimedList, at: number, next: Decision, extra: Partial<ScanRecord> = {}) => {
+  const continueTiming = async (r: ResultState, l: TimedList, at: number, then: Decision, extra: Partial<ScanRecord> = {}) => {
+    // 1.2: a timing elsewhere still open holds a new timing here for the officer's Confirm.
+    const next = holdElsewhere(then);
     const applied = await applyTimed(r.plate, l, at, next, extra);
     const id = applied.saved?.observationId;
     return { ...r, decision: next, ...applied, saved: applied.saved ?? r.saved, observation: id ? await getObservation(id) : undefined };
@@ -1099,7 +1262,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       const next = await continueTiming(r, l, at, r.decision.then, { exemption: { by: 'permit', permitNo: hit.entry.permitNo, listName: hit.list.name, status: 'valid · payment_only · FS' } });
       const obsId = next.saved?.observationId;
       const obs = obsId ? await getObservation(obsId) : undefined;
-      if (!obs) return next;
+      // Held for "Seen elsewhere": the waiver goes on the timing when Confirm starts it.
+      if (!obs) return next.decision.kind === 'timed_proceed' ? { ...next, heldWaiver: 'foreshore' } : next;
       const waived: Observation = { ...obs, paymentWaived: 'foreshore' };
       await putObservation(waived);
       return next.comparison ? { ...next, comparison: { ...next.comparison, observation: waived } } : { ...next, observation: waived };
@@ -1111,7 +1275,7 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /** First sighting held for the officer: Proceed starts the timing on the saved sighting. */
   const proceedTiming = () =>
-    decide((r, l, at) => (r.decision.kind === 'timed_proceed' && !r.dismissedReason ? continueTiming(r, l, at, r.decision.then) : Promise.resolve(r)));
+    decide((r, l, at) => (timingHeld(r) && r.decision.kind === 'timed_proceed' && !(r.elsewhere?.length && !r.elsewhereConfirmed) ? continueTiming(r, l, at, r.decision.then) : Promise.resolve(r)));
 
   /** Known vehicle confirmed at the vehicle check: tag stays, recorded, no timer. */
   const confirmKnownVehicle = () =>
@@ -1150,7 +1314,12 @@ export function scanView(params: Record<string, string>, app: App): View {
       if (d.kind === 'timed_proceed') {
         const r0 = d.then.instance.restriction;
         // Ticket or disability permit: the timing starts (disability: twice the allowance).
-        if (reason === 'ticket_displayed') return { ...(await continueTiming(r, l, at, d.then, { alertDismissal: { reason, at: Date.now() } })), dismissedReason: reason };
+        if (reason === 'ticket_displayed') {
+          const next = await continueTiming(r, l, at, d.then, { alertDismissal: { reason, at: Date.now() } });
+          // Held for "Seen elsewhere": the ticket waives payment on the timing Confirm starts, as
+          // applyDismissal does for a running timing.
+          return { ...next, dismissedReason: reason, ...(next.decision.kind === 'timed_proceed' ? { heldWaiver: 'ticket' as const } : {}) };
+        }
         if (reason === 'disability_permit') {
           if (!disabilityDoubles(r0.code, r0.description)) return r;
           const next = await continueTiming(r, l, at, { ...d.then, concession: 'disability' }, { alertDismissal: { reason, at: Date.now() } });
@@ -1200,6 +1369,13 @@ export function scanView(params: Record<string, string>, app: App): View {
         logPlateCorrection(obs.plate);
         phase = 'confirm';
         await check();
+      } else if (elsewhereOpen) {
+        // 1.2: the timing here waits for the officer to confirm "Seen elsewhere".
+        const then: Extract<Decision, { kind: 'timed_new' }> = { kind: 'timed_new', instance: d.instance, ...(d.concession ? { concession: d.concession } : {}) };
+        const saved = await makeRecord(result.plate, l.id, 'reviewed', null, { timingHeld: true });
+        await saveScan(saved);
+        result = { ...result, decision: { kind: 'timed_proceed', then }, saved };
+        feedback('warn', settings());
       } else {
         const saved = await recordNew(result.plate, l, at, d.instance, {}, d.concession);
         const observation = saved.observationId ? await getObservation(saved.observationId) : undefined;
@@ -1207,7 +1383,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         feedback('ok', settings());
       }
       // Same post-record processing as check() and saveDecision(): seen elsewhere (27h), payment lookup.
-      result = await closeElsewhere(result);
+      result = await elsewhereOf(result);
       void autoLookup();
       phase = 'result';
     } catch (e) {
@@ -1704,6 +1880,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         <span class="font-plate">${o.restrictionCode}</span> allowance ${formatMinutes(o.limitMinutes)}${o.concession ? html` <span data-testid="disability-doubled">(2 × ${formatMinutes(o.concession.baseLimitMinutes)}, disability permit)</span>` : nothing}${o.graceMinutes ? ` + ${formatMinutes(o.graceMinutes)} grace` : ''} ·
         ${c.remainingMs > 0 ? html`<strong>${formatDuration(c.remainingMs)} remaining</strong>` : html`<strong class="text-alert-strong">exceeded by ${formatDuration(-c.remainingMs)}</strong>`}
       </p>
+      <p class="mt-1 text-sm text-neutral-800" data-testid="seen-here">Seen here <span class="font-plate">${formatClock(o.startedAt)}</span></p>
       <div class="mt-4 grid grid-cols-2 gap-3">${evidenceTile('Scan 1', c.first)}${evidenceTile(`Scan ${o.scanCount}`, c.current)}</div>
       ${c.overstay && !result?.dismissedReason
         ? html`<button type="button" class="btn-secondary mt-4 w-full" data-testid="dismiss-alert" @click=${() => { dismissOpen = true; app.update(); }}>${icon('x')} Dismiss offence alert</button>`
@@ -1788,13 +1965,18 @@ export function scanView(params: Record<string, string>, app: App): View {
       }
       case 'timed_proceed': {
         const r0 = d.then.instance.restriction;
-        if (r.dismissedReason)
+        if (r.dismissedReason && closedByDismissal(r))
           return statusCard('permit_valid', 'Sighting dismissed', html`${DISMISS_LABEL[r.dismissedReason]} · no timer`, 'result-dismissed', 'Dismissed');
-        return html`${statusCard('verify', 'Not timed yet', html`<span class="font-plate">${r0.code}</span> · ${formatMinutes(r0.limitMinutes)} · Proceed starts the timing.`, 'result-proceed', 'Proceed or dismiss')}
-          <div class="mt-3 grid grid-cols-2 gap-3">
-            <button type="button" class="btn-primary" data-testid="proceed-timing" ?disabled=${phase === 'saving'} @click=${() => void proceedTiming()}>${icon('check')} Proceed</button>
-            <button type="button" class="btn-secondary" data-testid="dismiss-sighting" ?disabled=${phase === 'saving'} @click=${() => { dismissOpen = true; app.update(); }}>${icon('x')} Dismiss</button>
-          </div>`;
+        // 1.2: a timing still open elsewhere — Confirm on "Seen elsewhere" starts this one. A ticket
+        // or disability dismissal keeps it waiting for that Confirm (disability: 2 × allowance).
+        const waiting = !!r.elsewhere?.length && !r.elsewhereConfirmed;
+        const limit = d.then.concession === 'disability' ? r0.limitMinutes * 2 : r0.limitMinutes;
+        const kept = r.dismissedReason ? html` · ${DISMISS_LABEL[r.dismissedReason]}` : nothing;
+        return html`${statusCard('verify', 'Not timed yet', html`<span class="font-plate">${r0.code}</span> · ${formatMinutes(limit)}${kept} · ${waiting ? 'Confirm “Seen elsewhere” to start the timing here.' : 'Proceed starts the timing.'}`, 'result-proceed', r.dismissedReason ? 'Confirm' : waiting ? 'Confirm or dismiss' : 'Proceed or dismiss')}
+          ${r.dismissedReason && waiting ? nothing : html`<div class="mt-3 grid ${waiting || r.dismissedReason ? 'grid-cols-1' : 'grid-cols-2'} gap-3">
+            ${waiting ? nothing : html`<button type="button" class="btn-primary" data-testid="proceed-timing" ?disabled=${phase === 'saving'} @click=${() => void proceedTiming()}>${icon('check')} Proceed</button>`}
+            ${r.dismissedReason ? nothing : html`<button type="button" class="btn-secondary" data-testid="dismiss-sighting" ?disabled=${phase === 'saving'} @click=${() => { dismissOpen = true; app.update(); }}>${icon('x')} Dismiss</button>`}
+          </div>`}`;
       }
       case 'timed_resighting':
         if (d.observation.paymentOnly) return statusCard('reviewed', 'Paid parking re-sighting', 'This space requires payment and has no signed time limit.', 'result-resighting');
@@ -1997,13 +2179,6 @@ export function scanView(params: Record<string, string>, app: App): View {
     return s?.payment && !s.paymentConflict && lookupFor !== s.id ? off : null;
   };
 
-  /**
-   * A dismissal that closes the timing (permit displayed, emergency vehicle): no further offence on
-   * this result. Disability (2 × allowance) and ticket (payment only) keep the timing, so an
-   * overstay (701) is still offered.
-   */
-  const closedByDismissal = (r: ResultState): boolean => !!r.dismissedReason && r.dismissedReason !== 'disability_permit' && r.dismissedReason !== 'ticket_displayed';
-
   /** The offer the current result supports now, for the hand-off (re-checked at Start). */
   const currentOffer = (r = result): OffenceOffer | null => {
     const o = r ? offerTiming(r) : undefined;
@@ -2067,6 +2242,12 @@ export function scanView(params: Record<string, string>, app: App): View {
     const scan = result?.saved;
     const obs = result ? offerTiming(result) : undefined;
     if (!scan) return;
+    // Field test 2026-12-07 1.4: an overstay goes on to the wizard only after "Same position?" → Yes.
+    if (needsPositionCheck(scan)) {
+      positionAsk = offer;
+      app.update();
+      return;
+    }
     const plate = scan.plate;
     const key = plateKey(plate);
     const hot = result?.hotHits.find((h) => h.strength === 'exact' && h.entry.key === key)?.entry;
@@ -2084,6 +2265,37 @@ export function scanView(params: Record<string, string>, app: App): View {
     handoffOffer = offer;
     app.update();
   };
+
+  /** 1.4: the officer's answer is kept on the overstay record (evidence and hand-off). */
+  const answerPosition = async (same: boolean) => {
+    const offer = positionAsk;
+    const r = result;
+    positionAsk = null;
+    if (!offer || !r?.saved) return app.update();
+    try {
+      const fresh = await getScan(r.saved.id);
+      if (!fresh) throw new Error('Record not found.');
+      const saved: ScanRecord = { ...fresh, positionCheck: { answer: same ? 'same' : 'moved', at: Date.now() } };
+      await saveScan(saved);
+      result = { ...r, saved, ...(r.comparison ? { comparison: { ...r.comparison, current: saved } } : {}) };
+      void logDiag('position_check', { plate: saved.plate, listId: saved.listId, scanId: saved.id, samePosition: same, offence: offer.code });
+      if (same) await openHandoff(offer);
+      else app.toast('Not in the same position: no infringement from this overstay.', 'info');
+    } catch (e) {
+      app.toast(`Not saved: ${(e as Error).message}`, 'error');
+    }
+    app.update();
+  };
+
+  const positionSheet = (offer: OffenceOffer): TemplateResult => decisionSheet({
+    testid: 'position-check',
+    pill: statusPill('overstay', `${offer.code} · Overstay`),
+    title: 'Same position? (tyre/valve)',
+    onClose: () => { positionAsk = null; app.update(); },
+    body: html`<p>Check the tyre valve (or chalk) against the first sighting photo. Only a vehicle in the same position goes on to the infringement.</p>`,
+    actions: html`<button type="button" class="btn-primary" data-testid="position-same" @click=${() => void answerPosition(true)}>${icon('check')} Yes — same position</button>
+      <button type="button" class="btn-secondary" data-testid="position-moved" @click=${() => void answerPosition(false)}>${icon('x')} No — it has moved</button>`,
+  });
 
   /** The timing an offer is about (resighting or a first sighting with its payment check). */
   const offerTiming = (r: ResultState): Observation | undefined =>
@@ -2173,7 +2385,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         ${r.hotHits.length ? hotAlert(r.hotHits) : nothing}
         ${r.hotHits.some((h) => h.strength === 'exact') ? hotAckPanel(r) : nothing}
         ${r.dismissedReason ? dismissedBanner(r.dismissedReason) : nothing}
-        ${closedElsewhereBanner(r)}
+        ${elsewhereBanner(r)}
         ${decisionPanel(r)}
         ${linkedNote(r)}
         ${r.saved?.infringement ? issuedCard(r.saved.infringement) : nothing}
@@ -2191,13 +2403,14 @@ export function scanView(params: Record<string, string>, app: App): View {
       ${r.decision.kind === 'timed_permit' || r.decision.kind === 'zone_permits' ? permitSheet(r.decision) : nothing}
       ${dismissOpen ? dismissSheet(r) : nothing}
       ${handoffOffer ? handoffSheet(handoffOffer) : nothing}
+      ${positionAsk ? positionSheet(positionAsk) : nothing}
     </div>`;
   };
 
   /** A decision the officer must make before moving on (WF-S28 28b.6, 28g.4). */
   const openDecision = (r: ResultState): boolean =>
     r.decision.kind === 'timed_possible' || r.decision.kind === 'timed_permit' || r.decision.kind === 'zone_permits' || r.decision.kind === 'timed_flag_check' ||
-    (r.decision.kind === 'timed_proceed' && !r.dismissedReason) || mustAcknowledge(r);
+    timingHeld(r) || mustAcknowledge(r);
 
   /** Paid space: the numbers to check at this scan. */
   const isPaidSpace = (): boolean => paymentLines(pending?.meta.payment).length > 0;

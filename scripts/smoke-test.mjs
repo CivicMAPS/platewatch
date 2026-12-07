@@ -1492,6 +1492,54 @@ async function main() {
   else await waitText('OpenStreetMap contributors');
   log('S35 history and GPS pins survive an offline reload and the online map recovers');
 
+  // Field test 2026-12-07 item 4: the pre-expiry segment alarm rings in the browser build (the
+  // Android app rings natively). One segment due now; one whose timings expire after the
+  // restriction ends gets the silent notice instead.
+  await page.evaluate(() => new Promise((res, rej) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction(['lists', 'observations'], 'readwrite');
+      const lists = tx.objectStore('lists'), obs = tx.objectStore('observations');
+      lists.get('smoke-elsewhere').onsuccess = (lv) => {
+        const base = lv.target.result;
+        obs.getAll().onsuccess = (ov) => {
+          const tpl = ov.target.result.find((o) => o.listId === 'smoke-elsewhere');
+          const now = Date.now(), limit = tpl.limitMinutes * 60_000;
+          const add = (id, street, startedAt, windowEndsAt) => {
+            lists.put({ ...base, id, name: `${street} smoke`, segment: { ...base.segment, street, fromStreet: 'First St', toStreet: 'Second St' } });
+            obs.put({ ...tpl, id: `obs-${id}`, listId: id, plate: 'ALM001', key: 'ALM001', status: 'active', closedAt: null, closedReason: undefined,
+              startedAt, allowanceEndsAt: startedAt + limit, windowEndsAt, paymentOnly: false, scanCount: 1 });
+          };
+          add('smoke-alarm', 'Alarm Street', now - limit + 10 * 60_000, now + 3 * 3600_000);
+          add('smoke-alarm-late', 'Late Street', now - limit + 5 * 60_000, now + 60_000);
+        };
+      };
+      tx.oncomplete = () => res(undefined);
+      tx.onerror = () => rej(tx.error);
+    };
+  }));
+  await page.goto(`${ORIGIN}/#/`);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('[data-testid=segment-alarm][data-list=smoke-alarm]', { visible: true, timeout: 30000 });
+  const alarmText = await page.$eval('[data-testid=segment-alarm]', (el) => el.textContent.replace(/\s+/g, ' '));
+  for (const want of ['Alarm Street', 'between First St and Second St', '1 scan', 'Confirm', 'Snooze 5 min'])
+    if (!alarmText.includes(want)) throw new Error(`segment alarm missing "${want}": ${alarmText}`);
+  await page.waitForSelector('[data-testid=alarm-notice][data-list=smoke-alarm-late]', { visible: true, timeout: 20000 });
+  await shot('segment-alarm');
+  await page.click('[data-testid=alarm-confirm]');
+  await page.waitForSelector('[data-testid=segment-alarm]', { hidden: true, timeout: 10000 });
+  await page.click('[data-testid=alarm-notice-ok]');
+  await page.waitForSelector('[data-testid=alarm-notice]', { hidden: true, timeout: 10000 });
+  await sleep(300);
+  const alarmDiag = await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch-diagnostics').onsuccess = (e) => {
+      e.target.result.transaction('events').objectStore('events').getAll().onsuccess = (ev) =>
+        res(ev.target.result.filter((x) => String(x.kind).startsWith('alarm_')).map((x) => `${x.kind}:${x.listId}${x.action ? `:${x.action}` : ''}`));
+    };
+  }));
+  for (const want of ['alarm_scheduled:smoke-alarm', 'alarm_fired:smoke-alarm', 'alarm_ack:smoke-alarm:confirm', 'alarm_deferred_notice:smoke-alarm-late'])
+    if (!alarmDiag.includes(want)) throw new Error(`alarm diagnostics missing ${want}: ${alarmDiag.join(', ')}`);
+  log('segment alarm: full-screen alert with street, cross streets, scans and Confirm/Snooze; silent notice when expiry is after the restriction; alarm diagnostics');
+
   const cspIssues = problems.filter((p) => /Content Security Policy|CSP violation|Refused to/i.test(p));
   const otherErrors = problems.filter((p) => !cspIssues.includes(p));
   if (cspIssues.length) throw new Error(`CSP violations:\n${cspIssues.join('\n')}`);

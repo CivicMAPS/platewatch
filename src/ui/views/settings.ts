@@ -13,6 +13,8 @@ import { deviceTimeZone, formatStamp } from '../../lib/time';
 import type { App, View } from '../app';
 import { banner, header, icon, page, spinner, statusPill } from '../components';
 import { offlineMaps } from '../offlineMaps';
+import { LEAD_MAX_MIN, LEAD_MIN_MIN, leadMinutes } from '../../lib/segmentAlarm';
+import { alarmPermissions, openAlarmSettings } from '../../lib/segmentAlarmRuntime';
 import { canImportOnDevice, canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
 
 
@@ -32,6 +34,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
   let cameraPerm: PermState = 'unknown';
   let geoPerm: PermState = 'unknown';
   let androidPermissions: Awaited<ReturnType<typeof patrol.permissionHealth>> | null = null;
+  let alarmPerms: Awaited<ReturnType<typeof alarmPermissions>> = null;
   let storage: { usage: number; quota: number; persisted: boolean } | null = null;
   let ocrState: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
   let geoState: GeoState = { status: 'idle' };
@@ -51,6 +54,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       permission('camera'), permission('geolocation'),
       hasPatrol() ? patrol.permissionHealth().catch(() => null) : Promise.resolve(null),
     ]);
+    alarmPerms = await alarmPermissions();
     diagCount = await countDiagnostics().catch(() => 0);
     dismissedCount = await countDismissed().catch(() => 0);
     if (navigator.storage?.estimate) {
@@ -272,6 +276,10 @@ export function settingsView(_p: Record<string, string>, app: App): View {
               ${androidPermissions?.unusedAppRestrictions && androidPermissions.unusedAppRestrictions !== 'unavailable'
                 ? html`<dt class="text-neutral-600">Manage app if unused</dt><dd data-testid="perm-unused">${androidPermissions.unusedAppRestrictions === 'off' ? statusPill('permit_valid', 'Off') : statusPill('verify', 'On — turn off')}</dd>`
                 : nothing}
+              ${alarmPerms
+                ? html`<dt class="text-neutral-600">Exact alarms</dt><dd data-testid="perm-exact-alarm">${alarmPerms.exact ? statusPill('permit_valid', 'On') : html`<button type="button" class="underline" @click=${() => void openAlarmSettings('exact')}>${statusPill('verify', 'Off — turn on')}</button>`}</dd>
+                  <dt class="text-neutral-600">Full-screen alarm</dt><dd data-testid="perm-full-screen">${alarmPerms.fullScreen ? statusPill('permit_valid', 'On') : html`<button type="button" class="underline" @click=${() => void openAlarmSettings('fullScreen')}>${statusPill('verify', 'Off — turn on')}</button>`}</dd>`
+                : nothing}
               <dt class="text-neutral-600">Device time</dt><dd class="font-plate">${formatStamp(Date.now())}</dd>
               <dt class="text-neutral-600">Time zone</dt><dd>${deviceTimeZone()}</dd>
               <dt class="text-neutral-600">Secure context</dt><dd>${window.isSecureContext ? 'Yes' : html`<span class="inline-flex items-center gap-1 font-semibold text-alert-strong">${icon('alert', 'h-4 w-4')} No — camera and GPS need HTTPS</span>`}</dd>
@@ -323,6 +331,14 @@ export function settingsView(_p: Record<string, string>, app: App): View {
                 ${PLATE_STATE_CODES.map((c) => html`<option value=${c} ?selected=${c === s.defaultState}>${c}</option>`)}
               </select>
               <span class="text-sm text-neutral-600">Used, and marked inferred, when the state is not read on the plate and the list has no state from its data release.</span>
+            </label>
+            <label class="block">
+              <span class="field-label">Segment alarm: minutes before the timings expire</span>
+              <select class="field" data-testid="alarm-lead" .value=${String(leadMinutes(s.alarmLeadMinutes))}
+                @change=${(e: Event) => void app.updateSettings({ alarmLeadMinutes: leadMinutes(Number((e.target as HTMLSelectElement).value)) })}>
+                ${Array.from({ length: (LEAD_MAX_MIN - LEAD_MIN_MIN) / 5 + 1 }, (_, i) => LEAD_MIN_MIN + i * 5).map((m) => html`<option value=${String(m)} ?selected=${m === leadMinutes(s.alarmLeadMinutes)}>${m} min</option>`)}
+              </select>
+              <span class="text-sm text-neutral-600">Rings that long before the last scan in a segment reaches its allowed time, over the lock screen. No sound when the timings expire after the restriction ends.</span>
             </label>
             <label class="flex items-center justify-between gap-3">
               <span class="font-medium">Vibration alerts</span>

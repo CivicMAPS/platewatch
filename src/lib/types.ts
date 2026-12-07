@@ -760,6 +760,8 @@ export interface Settings {
   sharedHistory: boolean;
   /** State of registration assumed when OCR reads none and the list has no release state (field test item 3). */
   defaultState: string;
+  /** Field test 2026-12-07 item 4: minutes before a segment's timings expire that its alarm rings (5–30). */
+  alarmLeadMinutes: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -777,6 +779,7 @@ export const DEFAULT_SETTINGS: Settings = {
   backendToken: '',
   sharedHistory: false,
   defaultState: 'VIC',
+  alarmLeadMinutes: 15,
 };
 
 /* ─────────────────────────── Hot-list entry log (WF-S29) ─────────────────────────── */

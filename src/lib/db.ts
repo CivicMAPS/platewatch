@@ -21,6 +21,8 @@ const DB_VERSION = 7;
 export const RESTRICTION_REPORT_PREFIX = 'restrictionReport:';
 /** WS5: the backend's list pull cursor, one per server and officer (`backendListCursor:<server>:<officer>`). */
 export const LIST_CURSOR_PREFIX = 'backendListCursor:';
+/** WS3 4.3 / WS5: the backend's tag cursors, one each per server (`<name>:<server>`): removals by time and by receipt, and tag changes. */
+export const TAG_CURSOR_NAMES = ['backendTagCursor', 'backendTagReceiptCursor', 'backendTagChangeCursor'] as const;
 
 /** What the backend sync sends (DB v7). The payload is read at send time, so one row per record. */
 export type OutboxKind = 'scan' | 'observation' | 'hotEvent' | 'infringement' | 'voidRequest' | 'evidence' | 'restrictionReport' | 'flag' | 'list';
@@ -835,11 +837,16 @@ export async function replaceAll(data: {
     if (data.dismissed) await tx.objectStore('dismissed').clear();
   }
   for (const x of data.dismissed ?? []) await tx.objectStore('dismissed').put(x);
-  if (!data.merge || data.lists.length) {
-    // WS5: the restore may drop or roll back lists the backend holds, and lists that do not go up
-    // (system lists in EnforcementMAPS mode) would stay that way: the next sync fetches every list again.
+  // WS5: the restore may drop or roll back lists and tags the backend holds, and lists that do not go
+  // up (system lists in EnforcementMAPS mode) would stay that way: the next sync fetches every list,
+  // and every tag and tag removal, again.
+  const prefixes = [
+    ...(!data.merge || data.lists.length ? [LIST_CURSOR_PREFIX] : []),
+    ...(data.flags ? TAG_CURSOR_NAMES.map((name) => `${name}:`) : []),
+  ];
+  for (const prefix of prefixes) {
     const kv = tx.objectStore('kv');
-    for (const key of await kv.getAllKeys(IDBKeyRange.bound(LIST_CURSOR_PREFIX, `${LIST_CURSOR_PREFIX}\uffff`))) await kv.delete(key);
+    for (const key of await kv.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`))) await kv.delete(key);
   }
   for (const l of data.lists) {
     await tx.objectStore('lists').put(l);

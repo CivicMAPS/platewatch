@@ -103,6 +103,17 @@ describe('WS5: lists on the backend, device side', () => {
     }
   });
 
+  it('restoring a backup with tags makes the next sync fetch every tag and tag removal again', async () => {
+    for (const merge of [false, true]) {
+      for (const name of ['backendTagCursor', 'backendTagReceiptCursor', 'backendTagChangeCursor']) await putKv(`${name}:https://backend.example`, 9);
+      await putKv('backendListCursor:https://backend.example:4471', 42);
+      await replaceAll({ lists: [], observations: [], scans: [], flags: [], merge });
+      for (const name of ['backendTagCursor', 'backendTagReceiptCursor', 'backendTagChangeCursor']) expect(await getKv(`${name}:https://backend.example`)).toBeUndefined();
+      // A merge without lists leaves the lists as they are, so their cursor stays.
+      expect(await getKv('backendListCursor:https://backend.example:4471')).toBe(merge ? 42 : undefined);
+    }
+  });
+
   it('first sync queues every list once; in EnforcementMAPS mode only officer lists go up', async () => {
     await applyRemoteList(hot({ id: 'sys', source: { origin: 'system', importedFrom: 'x.csv', importedAt: 1 } }));
     await applyRemoteList(hot({ id: 'mine', source: { origin: 'officer', serviceDay: '2026-12-07' } }));

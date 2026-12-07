@@ -12,7 +12,7 @@
  */
 import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
-import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, getObservation, LIST_CURSOR_PREFIX } from './db';
+import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
@@ -54,9 +54,9 @@ const serverKey = (name: string) => () => `${name}:${serverScope()}`;
 const DEVICE_KEY = serverKey('backendDevice');
 const CURSOR_KEY = serverKey('backendCursor');
 const LAST_KEY = serverKey('backendLast');
-const TAG_CURSOR_KEY = serverKey('backendTagCursor');
-const TAG_RECEIPT_KEY = serverKey('backendTagReceiptCursor');
-const TAG_CHANGE_KEY = serverKey('backendTagChangeCursor');
+const TAG_CURSOR_KEY = serverKey(TAG_CURSOR_NAMES[0]);
+const TAG_RECEIPT_KEY = serverKey(TAG_CURSOR_NAMES[1]);
+const TAG_CHANGE_KEY = serverKey(TAG_CURSOR_NAMES[2]);
 // Per officer as well: in EnforcementMAPS mode each officer is sent a different set of lists, so one
 // officer's cursor would skip another's older lists on a shared handset.
 const LIST_CURSOR_KEY = () => `${LIST_CURSOR_PREFIX}${serverScope()}:${settingsRef().officerNumber?.trim() ?? ''}`;

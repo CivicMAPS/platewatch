@@ -1143,6 +1143,23 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     expect(backend.backendState().remoteChanges).toBeGreaterThan(changes);
     expect(await getOutbox()).toEqual([]);
 
+    // A backup made before that tag is restored, holding a tag the console removes afterwards: the next
+    // sync brings the downloaded tag back and applies the removal.
+    const { replaceAll } = await import('../src/lib/db');
+    expect((await fetch(`${base}/api/tags/WS5OLD`, { method: 'PUT', headers: other, body: JSON.stringify({ plate: 'WS5OLD', kind: 'emergency', createdAt: Date.now() - 60_000 }) })).status).toBe(200);
+    await sync();
+    const oldTag = (await getFlag('WS5OLD'))!;
+    expect((await fetch(`${base}/api/console/tags/WS5OLD/remove`, { method: 'POST', headers: staffHeaders, body: JSON.stringify({ reason: 'tagged_in_error' }) })).status).toBe(200);
+    await sync();
+    expect(await getFlag('WS5OLD')).toBeUndefined();
+    await replaceAll({ lists: [], observations: [], scans: [], flags: [oldTag], merge: true });
+    await replaceAll({ lists: [], observations: [], scans: [], flags: [oldTag], merge: false });
+    expect(await getFlag('WS5TAG')).toBeUndefined();
+    await sync();
+    expect(backend.backendState().lastError).toBeUndefined();
+    expect(await getFlag('WS5TAG')).toMatchObject({ kind: 'disability' });
+    expect(await getFlag('WS5OLD')).toBeUndefined();
+
     // Deleted on the other handset: gone here after the next sync.
     expect((await fetch(`${base}/api/lists/ws5-hot`, { method: 'PUT', headers: other, body: JSON.stringify({ deleted: { at: Date.now() + 5000 } }) })).status).toBe(200);
     await sync();

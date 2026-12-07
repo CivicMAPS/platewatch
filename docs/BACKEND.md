@@ -64,7 +64,7 @@ docker compose up --build               # PostgreSQL 16 + the server on :8787
 
 Build the same image with `docker build -f server/Dockerfile -t platewatch .`. Supply a PostgreSQL connection string via `DATABASE_URL`, set the auth mode explicitly, and configure storage. For the local adapter, mount a writable persistent volume at `/app/platewatch-photos`. For an S3-compatible endpoint, choose `s3` and set the region, bucket, endpoint and credentials. Use a private bucket. The API checks the capture SHA-256 when accepting a full image. PostgreSQL stores the object reference and SHA-256, and can still read older database-stored images. Deploy behind HTTPS for connected handset testing.
 
-The historical CDK recipe under `deploy/aws` uses the previous environment contract. That recipe needs a `DATABASE_URL` secret, auth mode and persistent photo storage before it can deploy this server revision.
+The CDK recipe under `deploy/aws` deploys this server revision to AWS (README there): RDS PostgreSQL passed as `PGHOST`/`PGUSER`/`PGPASSWORD`/`PGDATABASE` secrets (accepted in place of `DATABASE_URL`) with the RDS CA bundle baked into the image, development auth with generated tokens, photos in a private S3 bucket through the task role, and `PLATEWATCH_LIST_MODE` from the `listMode` context.
 
 ### Field testing on phones
 
@@ -78,7 +78,7 @@ PostgreSQL. For a LAN `http://` address, build the app with
 
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
-| `DATABASE_URL` | yes | — | Standard PostgreSQL connection string, e.g. `postgres://user:pass@host:5432/db` |
+| `DATABASE_URL` | yes, unless `PGHOST`, `PGUSER`, `PGDATABASE` (and `PGPASSWORD`, `PGPORT`) are set | — | Standard PostgreSQL connection string, e.g. `postgres://user:pass@host:5432/db` |
 | `PLATEWATCH_DB_CA_FILE` | no | — | Verify the database's TLS certificate against this mounted CA bundle |
 | `PLATEWATCH_AUTH_MODE` | yes | — | `development` or `oidc` |
 | `PLATEWATCH_DEVICE_TOKEN` | development only (≥ 24 chars) | — | Bearer token handsets present |

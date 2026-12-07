@@ -1,6 +1,6 @@
 ---
 title: PlateWatch backend on AWS (field testing)
-status: Ready to deploy — synthesised and tested here; not yet deployed
+status: Ready to deploy — synthesised and tested here (07/12/2026, WS5); not yet deployed
 region: ap-southeast-2 (Sydney)
 domain: platewatch.civicmaps.com.au (delegated subdomain)
 stacks: [PlateWatchDns, PlateWatchApp]
@@ -14,10 +14,16 @@ One origin serves everything: `https://platewatch.civicmaps.com.au/` (the PlateW
 | Stack | Creates |
 |---|---|
 | `PlateWatchDns` | Route 53 public hosted zone `platewatch.civicmaps.com.au` |
-| `PlateWatchApp` | VPC (2 AZs, public + isolated subnets, **no NAT gateway**); RDS PostgreSQL 16 `db.t4g.micro` (isolated subnets, encrypted, 7-day backups, deletion protection, snapshot on delete); ECS Fargate service (0.5 vCPU, 1 GB, 1 task) behind an HTTPS Application Load Balancer (ACM certificate, HTTP → HTTPS); device and console tokens generated in Secrets Manager; logs in CloudWatch (30 days) |
+| `PlateWatchApp` | VPC (2 AZs, public + isolated subnets, **no NAT gateway**, S3 gateway endpoint); RDS PostgreSQL 16 `db.t4g.micro` (isolated subnets, encrypted, 7-day backups, deletion protection, snapshot on delete); ECS Fargate service (0.5 vCPU, 1 GB, 1 task) behind an HTTPS Application Load Balancer (ACM certificate, HTTP → HTTPS); device and console tokens generated in Secrets Manager; evidence photos in a private S3 bucket (encrypted, versioned, TLS only, kept if the stack is destroyed; the server can put and read, not delete); logs in CloudWatch (30 days) |
 
 The server verifies the database's TLS certificate against the Amazon RDS CA bundle baked into
-the image. Database credentials and tokens reach the container only as ECS secrets.
+the image. Database credentials and tokens reach the container only as ECS secrets; S3 access
+comes from the task role, with no keys in the environment.
+
+**What lives in PostgreSQL** (shared by every handset, survives a lost or reset phone): scans
+and sightings, infringements and their signed statements, hot-list hits and Code 1s, the roster,
+device keys, tagged vehicles, and — from WS5 — **every scan list** (allow, timed, hot, permit
+zone). The handset still keeps its own copy, so it works offline and catches up on the next sync.
 
 ## What you need
 
@@ -60,6 +66,19 @@ The outputs give the URL and the two commands that print the **device token** an
    device token → **Test connection**.
 4. Console → **Devices** → **Approve** each handset key (team supervisor or compliance lead).
 
+## List sharing (WS5)
+
+`listMode` sets `PLATEWATCH_LIST_MODE`:
+
+| Value | Behaviour |
+|---|---|
+| `development` (default) | Every list syncs both ways between all handsets; the latest edit wins. A list deleted on one handset is deleted on the others once their sightings for it are sent. |
+| `enforcementmaps` | **System lists** (hot lists, tagged-vehicle and zone lists) are published from the console (**Lists → Publish to all handsets**, managers only) and are read-only on handsets. **Officer lists** are kept per officer number and follow the officer to any handset. |
+
+Switch without touching anything else: `npx cdk deploy PlateWatchApp -c listMode=enforcementmaps`
+(the service rolls; handsets pick the mode up on their next sync). Lists already on the server
+stay; in `enforcementmaps` an officer sees the system lists and their own.
+
 ## Settings
 
 `cdk.json` context (or `-c key=value` on deploy):
@@ -72,6 +91,8 @@ The outputs give the URL and the two commands that print the **device token** an
 | `timeZone` | `Australia/Melbourne` | Council day for shifts |
 | `hotAckSeconds` | `60` | Seconds to answer the hot-list pop-up before the soft Code 1 (BE-4) |
 | `radioEscalateSeconds` | `0` | Auto-escalate to Code 1 with no radio response (0 = manual) |
+| `listMode` | `development` | List sharing, above |
+| `sharedHistory` | `off` | `on`: officers see every officer's sightings of a plate (WS3 4.2) |
 
 ## Update, inspect, remove
 
@@ -87,8 +108,8 @@ kept). Rotate a token in Secrets Manager, then force a new deployment of the ECS
 
 ## Cost (rough guide, check the AWS Pricing Calculator)
 
-Load balancer, one small Fargate task, `db.t4g.micro` with 20 GB, a Route 53 zone, three secrets
-and logs: in the order of **US$50–70 a month** in Sydney with light field-test traffic. There is
+Load balancer, one small Fargate task, `db.t4g.micro` with 20 GB, a Route 53 zone, three secrets,
+S3 for photos (cents per GB) and logs: in the order of **US$50–70 a month** in Sydney with light field-test traffic. There is
 deliberately no NAT gateway (the largest avoidable cost).
 
 ## Not covered
@@ -97,3 +118,4 @@ deliberately no NAT gateway (the largest avoidable cost).
 - Console staff identity is chosen from the roster after the console token (development
   stand-in for CivicMAPS sign-in).
 - Single task and single-AZ database: fine for field testing, not for production.
+- Removing the stack keeps the photo bucket; empty and delete it in S3 if it is no longer needed.

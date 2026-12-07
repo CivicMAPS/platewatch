@@ -33,9 +33,13 @@ const MIGRATIONS: { id: string; sql: string }[] = [
   { id: '012_lists', sql: migration012 },
 ];
 
-/** Connect to PostgreSQL using the configured DATABASE_URL. */
-export function createPool(url: string, opts: { ca?: string } = {}): Db {
-  return new pg.Pool({ connectionString: url, max: 10, ...(opts.ca ? { ssl: { ca: opts.ca, rejectUnauthorized: true } } : {}) });
+/**
+ * DATABASE_URL, or the standard PGHOST / PGPORT / PGUSER / PGPASSWORD / PGDATABASE variables (how
+ * the AWS deployment injects the RDS secret). With `ca` the connection uses TLS and verifies the
+ * server against that CA bundle (Amazon RDS: rds-ca.pem in the image).
+ */
+export function createPool(url: string | undefined, opts: { ca?: string } = {}): Db {
+  return new pg.Pool({ ...(url ? { connectionString: url } : {}), max: 10, ...(opts.ca ? { ssl: { ca: opts.ca, rejectUnauthorized: true } } : {}) });
 }
 
 export async function migrate(db: Db): Promise<string[]> {

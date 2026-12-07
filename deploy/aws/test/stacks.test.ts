@@ -10,7 +10,7 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const app = new cdk.App();
 const env = { region: 'ap-southeast-2' };
 const dns = new DnsStack(app, 'Dns', { env, zoneName: 'platewatch.civicmaps.com.au' });
-const stack = new AppStack(app, 'App', { env, zone: dns.zone, domainName: 'platewatch.civicmaps.com.au', repoRoot, council: 'com', timeZone: 'Australia/Melbourne', hotAckSeconds: 60, radioEscalateSeconds: 0 });
+const stack = new AppStack(app, 'App', { env, zone: dns.zone, domainName: 'platewatch.civicmaps.com.au', repoRoot, council: 'com', timeZone: 'Australia/Melbourne', hotAckSeconds: 60, radioEscalateSeconds: 0, listMode: 'development', sharedHistory: false });
 const t = Template.fromStack(stack);
 
 test('database: private, encrypted, backed up, protected', () => {
@@ -31,6 +31,31 @@ test('server gets the database and tokens as secrets, never as plain environment
   const plain = c.Environment.map((e) => e.Name);
   for (const s of ['PGPASSWORD', 'PLATEWATCH_DEVICE_TOKEN', 'PLATEWATCH_CONSOLE_TOKEN', 'DATABASE_URL']) assert.ok(!plain.includes(s), `${s} must not be plain`);
   assert.ok(plain.includes('PLATEWATCH_DB_CA_FILE'));
+});
+
+test('server environment matches server/main.ts: auth mode, list mode, S3 photos', () => {
+  const task = Object.values(t.findResources('AWS::ECS::TaskDefinition'))[0] as { Properties: { ContainerDefinitions: { Environment: { Name: string; Value: unknown }[] }[] } };
+  const env = Object.fromEntries(task.Properties.ContainerDefinitions[0]!.Environment.map((e) => [e.Name, e.Value]));
+  assert.equal(env.PLATEWATCH_AUTH_MODE, 'development');
+  assert.equal(env.PLATEWATCH_LIST_MODE, 'development');
+  assert.equal(env.PLATEWATCH_SHARED_HISTORY, 'off');
+  assert.equal(env.PLATEWATCH_PHOTO_STORAGE, 's3');
+  assert.ok(env.S3_BUCKET && env.S3_REGION);
+  for (const k of Object.keys(env)) assert.ok(!k.startsWith('S3_ACCESS') && !k.startsWith('S3_SECRET'), `${k}: the task role supplies S3 credentials`);
+});
+
+test('photo bucket: private, encrypted, versioned, TLS only, kept; the server cannot delete', () => {
+  t.hasResourceProperties('AWS::S3::Bucket', {
+    PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true },
+    VersioningConfiguration: { Status: 'Enabled' },
+    BucketEncryption: Match.objectLike({ ServerSideEncryptionConfiguration: [Match.objectLike({ ServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } })] }),
+  });
+  t.hasResource('AWS::S3::Bucket', { DeletionPolicy: 'Retain' });
+  t.hasResourceProperties('AWS::S3::BucketPolicy', { PolicyDocument: { Statement: Match.arrayWith([Match.objectLike({ Effect: 'Deny', Condition: { Bool: { 'aws:SecureTransport': 'false' } } })]) } });
+  const actions = JSON.stringify(Object.values(t.findResources('AWS::IAM::Policy')).map((p) => (p as { Properties: unknown }).Properties));
+  assert.ok(actions.includes('s3:PutObject') && actions.includes('s3:GetObject'));
+  assert.ok(!actions.includes('s3:DeleteObject'), 'the server must not be able to delete evidence');
+  t.hasResourceProperties('AWS::EC2::VPCEndpoint', { VpcEndpointType: 'Gateway' });
 });
 
 test('health check on /api/health; database reachable only from the service', () => {

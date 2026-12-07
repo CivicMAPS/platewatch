@@ -439,6 +439,32 @@ async function main() {
   await waitText('PayStay zone 338851200001');
   await shot('home-search');
   log('home defaults to unassigned lists; patrol zone, RPA, bay sign and PayStay filters reveal matching lists');
+  // Field test 2026-12-07 item 5: tick boxes (not chips), meter IDs, recent searches, council in use.
+  if ((await page.$$('[data-testid=search-category] input[type=checkbox]')).length !== 4) throw new Error('four search tick boxes expected');
+  await page.$eval('[data-testid=list-search]', (el) => { el.value = ''; });
+  await type('[data-testid=list-search]', 'GLP1');
+  await page.waitForSelector('[data-testid=search-results] [data-testid=timed-row]');
+  await waitText('Meter ID GLP1');
+  await page.click('[data-testid=search-category][data-category=street]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid=search-results]'));
+  await page.click('[data-testid=search-category][data-category=meter]');
+  await page.waitForSelector('[data-testid=search-results] [data-testid=timed-row]');
+  await page.click('[data-testid=search-results] [data-testid=timed-row] button');
+  await page.waitForFunction(() => location.hash.startsWith('#/list/'));
+  await page.goto(`${ORIGIN}/#/`);
+  await page.reload();
+  await page.waitForSelector('[data-testid=recent-search]');
+  const recents = await page.$$eval('[data-testid=recent-search]', (b) => b.map((x) => x.textContent.trim()));
+  if (recents.join() !== 'GLP1') throw new Error(`recent searches after a restart: ${recents.join()}`);
+  await page.goto(`${ORIGIN}/#/settings`);
+  await page.select('[data-testid=council]', 'copp');
+  await page.goto(`${ORIGIN}/#/`);
+  await waitText('City of Port Phillip');
+  await page.click('[data-testid=recent-clear]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid=recent-searches]'));
+  await page.goto(`${ORIGIN}/#/settings`);
+  await page.select('[data-testid=council]', '');
+  log('home search: tick boxes narrow the fields, meter ID found, recent search kept across a reload, council setting shown in the header');
   await page.goto(timedUrl);
   await waitText('Tracked vehicles (0)');
 

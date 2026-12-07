@@ -1,7 +1,12 @@
 import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { countDismissed, getAllObservations, getLists } from '../../lib/db';
-import { groupByZone, hasLoadingZone, isAllTimesPermitZone, patrolZones, searchTimedLists, zoneKey, zoneLabel, zoneNames, type FieldMatch } from '../../lib/listIndex';
+import {
+  councilInUse, councilName, councilProvider, groupByZone, hasLoadingZone, isAllTimesPermitZone, patrolZones, SEARCH_CATEGORIES, searchHome, zoneKey, zoneLabel, zoneNames,
+  type FieldMatch, type HomeResult, type SearchCategory, type SearchResult,
+} from '../../lib/listIndex';
+import { addRecentSearch, clearRecentSearches, recentSearches } from '../../lib/recentSearches';
+import { geo } from '../../lib/geo';
 import { describeRestriction, nextRestrictionStart, restrictionInForce } from '../../lib/restriction';
 import { formatUntil } from '../../lib/time';
 import type { ListType, Observation, PermitZoneList, PlateList, StreetSide, TimedList } from '../../lib/types';
@@ -46,6 +51,9 @@ export function homeView(_p: Record<string, string>, app: App): View {
   let today = { scans: 0, alerts: 0 };
   let loaded = false;
   let query = '';
+  /** Field test 2026-12-07 item 5: tick boxes under the search (none = all four) and recent searches. */
+  const categories = new Set<SearchCategory>();
+  let recent = recentSearches();
   let previewId: string | undefined;
   let timer: number | undefined;
   let manualArea: { assignment: string; zone: string | null; rpa: string | null } | undefined;
@@ -115,14 +123,21 @@ export function homeView(_p: Record<string, string>, app: App): View {
 
   const scanButton = (l: PlateList) => html`<button type="button" class="btn-primary min-h-11 flex-none px-3" aria-label=${`Scan ${l.name}`} data-testid="row-scan" @click=${() => app.navigate(`/scan/${l.id}`)}>${icon('camera')}</button>`;
 
-  const timedRow = (l: TimedList, now: number, matches: FieldMatch[]): TemplateResult => {
+  /** Tapping a result opens the segment's list detail; the search is kept as a recent one. */
+  const openResult = (l: TimedList) => {
+    if (query.trim()) recent = addRecentSearch(query);
+    app.navigate(`/list/${l.id}`);
+  };
+
+  const timedRow = (l: TimedList, now: number, matches: FieldMatch[], flat = false): TemplateResult => {
     const c = counts(l, now);
     const ids = [l.displayId ?? '', l.rpa ? `RPA ${l.rpa}` : '', ...paymentLines(l.payment).map((p) => p.replace('Parking area', 'Area').replace('AreaNumber ', '').replace('ParkingZone ', ''))].filter(Boolean);
     return html`<li class="flex items-center gap-2 py-2" data-testid="timed-row">
       <button type="button" class="min-w-0 flex-1 text-left" @click=${() => {
-        if (!matchMedia('(min-width: 768px)').matches) app.navigate(`/list/${l.id}`);
+        if (flat || !matchMedia('(min-width: 768px)').matches) openResult(l);
         else { previewId = l.id; app.update(); }
       }}>
+        ${flat ? html`<p class="text-xs font-semibold text-neutral-600">${l.segment.street}</p>` : nothing}
         <p class="wrap-anywhere text-sm font-semibold">${l.segment.fromStreet} – ${l.segment.toStreet} <span class="font-normal text-neutral-600">· ${SIDE_SHORT[l.segment.side] ?? l.segment.side}</span></p>
         ${l.segment.subFrom ? html`<p class="wrap-anywhere text-xs text-neutral-700">${l.segment.subFrom}${l.segment.subTo ? ` → ${l.segment.subTo}` : ''}</p>` : nothing}
         <div class="mt-1 flex flex-wrap items-center gap-1.5">
@@ -137,7 +152,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
     </li>`;
   };
 
-  const timedSection = (now: number, results: ReturnType<typeof searchTimedLists>): TemplateResult | typeof nothing => {
+  const timedSection = (now: number, results: readonly SearchResult[]): TemplateResult | typeof nothing => {
     if (!results.length) return nothing;
     const matchesById = new Map(results.map((r) => [r.list.id, r.matches]));
     const groups = groupByZone(results.map((r) => r.list));
@@ -162,7 +177,40 @@ export function homeView(_p: Record<string, string>, app: App): View {
     </section>`;
   };
 
-  const segmentPreview = (now: number, candidates: ReturnType<typeof searchTimedLists>) => {
+  /** With a query: results in the search's order (matches, then similar segments), not regrouped. */
+  const rankedSection = (now: number, results: HomeResult[]): TemplateResult | typeof nothing => {
+    if (!results.length) return nothing;
+    const matches = results.filter((r) => r.kind === 'match');
+    const similar = results.filter((r) => r.kind === 'similar');
+    return html`<section class="mb-6 min-w-0" data-testid="timed-section">
+      <h2 class="section-title">Timed lists</h2>
+      ${matches.length ? html`<ul class="card divide-y divide-neutral-200 py-1" data-testid="search-results">${matches.map((r) => timedRow(r.list, now, r.matches, true))}</ul>` : nothing}
+      ${similar.length ? html`<h3 class="section-title mt-4">Similar</h3>
+        <ul class="card divide-y divide-neutral-200 py-1" data-testid="similar-results">${similar.map((r) => timedRow(r.list, now, r.matches, true))}</ul>` : nothing}
+    </section>`;
+  };
+
+  /** Tick boxes (not the zone chips): a square box with a tick, uppercase labels. */
+  const categoryBoxes = () => html`<div class="mt-2 flex flex-wrap gap-x-4 gap-y-1" role="group" aria-label="Search in">
+    ${SEARCH_CATEGORIES.map(({ id, label }) => {
+      const on = categories.has(id);
+      return html`<label class="inline-flex min-h-9 cursor-pointer items-center gap-1.5 text-xs font-bold tracking-[0.06em] text-neutral-800" data-testid="search-category" data-category=${id}>
+        <input type="checkbox" class="peer sr-only" .checked=${on} @change=${(e: Event) => { if ((e.target as HTMLInputElement).checked) categories.add(id); else categories.delete(id); app.update(); }} />
+        <span class="grid h-5 w-5 place-items-center rounded-sm border-2 ${on ? 'border-primary bg-primary text-white' : 'border-neutral-400 bg-surface'} peer-focus-visible:outline-2 peer-focus-visible:outline-primary" aria-hidden="true">${on ? icon('check', 'h-3.5 w-3.5', 3) : nothing}</span>
+        ${label}
+      </label>`;
+    })}
+  </div>`;
+
+  const recentRow = () => recent.length
+    ? html`<div class="mt-2 flex flex-wrap items-center gap-2 text-sm" data-testid="recent-searches">
+        <span class="text-xs font-semibold text-neutral-600">Recent</span>
+        ${recent.map((r) => html`<button type="button" class="chip-button flex-none whitespace-nowrap" data-testid="recent-search" @click=${() => { query = r; app.update(); }}>${icon('clock', 'h-4 w-4')} ${r}</button>`)}
+        <button type="button" class="link text-xs" data-testid="recent-clear" @click=${() => { clearRecentSearches(); recent = []; app.update(); }}>Clear</button>
+      </div>`
+    : nothing;
+
+  const segmentPreview = (now: number, candidates: readonly SearchResult[]) => {
     const selected = candidates.find(({ list }) => list.id === previewId)?.list ?? candidates[0]?.list;
     if (!selected) return nothing;
     const tracking = counts(selected, now);
@@ -261,14 +309,17 @@ export function homeView(_p: Record<string, string>, app: App): View {
       const scope = lists.filter((list) => zone ? (list.type === 'timed' || list.type === 'permit_zone') && zoneKey(list) === zone
         : rpa ? rpasByList.get(list.id)?.includes(rpa) : !!q || unassigned.has(list.id));
       const kinded = kerbKind === 'pz' ? scope.filter(isAllTimesPermitZone) : kerbKind === 'lz' ? scope.filter(hasLoadingZone) : scope;
-      const timedMatches = searchTimedLists(kinded.filter((list): list is TimedList => list.type === 'timed'), query);
+      const timedAll = lists.filter((list): list is TimedList => list.type === 'timed');
+      // Council in use (owner): Settings, then the loaded lists' council, then GPS.
+      const council = councilInUse(app.settings.council, timedAll, geo.bestRecent());
+      const timedMatches = searchHome(kinded.filter((list): list is TimedList => list.type === 'timed'), query, { categories, provider: councilProvider(council?.code, timedAll) });
       const otherMatches = kinded.filter((list) => list.type !== 'timed' && (!q || [list.name,
         ...(rpasByList.get(list.id) ?? []).map((area) => `RPA ${area}`),
         ...(list.type === 'permit_zone' ? [segmentLabel(list), list.segment.suburb, list.councilCode] : []),
       ].join(' ').toLowerCase().includes(q)));
       return html`${header({
           title: 'PlateWatch',
-          subtitle: 'Number plate scanning',
+          subtitle: council ? `Number plate scanning · ${councilName(council.code)}` : 'Number plate scanning',
           actions: html`
             ${canImport ? html`<button type="button" class="btn-chrome" aria-label="Import lists" data-testid="header-import" @click=${() => app.navigate('/import')}>${icon('upload')}</button>` : nothing}
             <button type="button" class="btn-chrome" aria-label="Text reader" @click=${() => app.navigate('/text')}>${icon('text')}</button>
@@ -295,11 +346,12 @@ export function homeView(_p: Record<string, string>, app: App): View {
                         autocomplete="off" spellcheck="false" .value=${query}
                         @input=${(e: Event) => { query = (e.target as HTMLInputElement).value; app.update(); }} />
                     </label>
+                    ${categoryBoxes()}${recentRow()}
                     <p id="search-help" class="sr-only">Searches patrol zone, RPA, road segment, EasyPark area, PayStay zone and meter ID. Start with rpa, meter, zone, easypark or paystay to search only that field.</p>
                   </div>
                   ${areaFilters(kerbs, zones, rpas, zone, rpa)}${kindFilters(scope)}
                   ${timedMatches.length || otherMatches.length ? html`
-                    <div class="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">${timedSection(now, timedMatches)}${segmentPreview(now, timedMatches)}</div>
+                    <div class="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">${q ? rankedSection(now, timedMatches) : timedSection(now, timedMatches)}${segmentPreview(now, timedMatches)}</div>
                     ${otherSection('permit_zone', otherMatches)}${otherSection('hot', otherMatches)}${otherSection('allow', otherMatches)}`
                     : html`<p class="card text-sm text-neutral-600" data-testid="no-results">${kerbKind !== 'all' ? (kerbKind === 'pz' ? 'No all-times permit zones here.' : 'No loading zones here.') : q ? 'No lists match your search.' : zone || rpa ? 'No lists in this area.' : 'No unassigned lists. Select an area or search to find a list.'}
                       ${q && (zone || rpa) ? html`<button type="button" class="link" @click=${() => setArea(null, null)}>Search all areas</button>` : nothing}</p>`}`}

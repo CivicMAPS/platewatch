@@ -762,6 +762,8 @@ export interface Settings {
   defaultState: string;
   /** Field test 2026-12-07 item 4: minutes before a segment's timings expire that its alarm rings (5–30). */
   alarmLeadMinutes: number;
+  /** Field test 2026-12-07 item 5: council in use for home search ('' = from the loaded lists, then GPS). */
+  council: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -780,6 +782,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sharedHistory: false,
   defaultState: 'VIC',
   alarmLeadMinutes: 15,
+  council: '',
 };
 
 /* ─────────────────────────── Hot-list entry log (WF-S29) ─────────────────────────── */

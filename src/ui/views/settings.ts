@@ -14,6 +14,7 @@ import type { App, View } from '../app';
 import { banner, header, icon, page, spinner, statusPill } from '../components';
 import { offlineMaps } from '../offlineMaps';
 import { LEAD_MAX_MIN, LEAD_MIN_MIN, leadMinutes } from '../../lib/segmentAlarm';
+import { councilName } from '../../lib/listIndex';
 import { alarmPermissions, openAlarmSettings } from '../../lib/segmentAlarmRuntime';
 import { canImportOnDevice, canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
 
@@ -331,6 +332,15 @@ export function settingsView(_p: Record<string, string>, app: App): View {
                 ${PLATE_STATE_CODES.map((c) => html`<option value=${c} ?selected=${c === s.defaultState}>${c}</option>`)}
               </select>
               <span class="text-sm text-neutral-600">Used, and marked inferred, when the state is not read on the plate and the list has no state from its data release.</span>
+            </label>
+            <label class="block">
+              <span class="field-label">Council in use</span>
+              <select class="field" data-testid="council" .value=${s.council}
+                @change=${(e: Event) => void app.updateSettings({ council: (e.target as HTMLSelectElement).value })}>
+                <option value="" ?selected=${!s.council}>Automatic: the loaded lists, then GPS</option>
+                ${['com', 'copp'].map((c) => html`<option value=${c} ?selected=${c === s.council}>${councilName(c)}</option>`)}
+              </select>
+              <span class="text-sm text-neutral-600">Home search uses its payment areas (EasyPark or PayStay) for PARKING AREA.</span>
             </label>
             <label class="block">
               <span class="field-label">Segment alarm: minutes before the timings expire</span>

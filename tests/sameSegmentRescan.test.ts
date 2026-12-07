@@ -14,7 +14,8 @@
  * A fits the banner (it named the same list) and "what looks like the same list" best.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { closeDb, getObservations, saveScan } from '../src/lib/db';
+import { closeDb, getObservations, getScansSince, saveScan } from '../src/lib/db';
+import { todaySummary } from '../src/lib/history';
 import { evaluate, newObservation, timingLocation } from '../src/lib/engine';
 import type { Observation, ScanRecord, TimedList } from '../src/lib/types';
 import { at, r2P, timed } from './fixtures';
@@ -116,5 +117,19 @@ describe('field test 2026-12-07 1.1: a rescan on the same segment continues the 
     await closeDb();
     await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); });
     expect((await rescan(a, officerList({ id: 'next', roadSegmentId: '231002' }))).decision.kind).toBe('timed_new');
+  });
+});
+
+describe('field test 2026-12-07 1.5: the overstay counts in today\'s alerts', () => {
+  it('home at 12:34 counts the 12:24:42 overstay recorded on a second list for the same segment', async () => {
+    const a = officerList();
+    const b = officerList({ id: 'marlborough-2' });
+    const { decision, timing } = await rescan(a, b);
+    expect(decision.kind === 'timed_resighting' && decision.overstay).toBe(true);
+    // What the scan view records for an overstay re-sighting (recordResighting).
+    await saveScan(record('rescan', b, RESCAN, timing.id, 'overstay'), { ...timing, lastScanId: 'rescan', scanCount: 2, overstayFlaggedAt: RESCAN });
+    // As the home screen loads it: today's scans by creation time, counted by capture day.
+    const todays = await getScansSince(at(2026, 12, 7));
+    expect(todaySummary(todays, at(2026, 12, 7, 12, 34))).toEqual({ scans: 2, alerts: 1 });
   });
 });

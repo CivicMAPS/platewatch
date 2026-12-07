@@ -425,7 +425,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         const st = resolveState(s.state ?? '', areaStateOf(selected, settings().defaultState));
         s.state = st.state || undefined;
         s.stateSource = st.stateSource;
-        void logDiag('sighting', { mode, manual: !!s.manual, captureMode: s.captureMode, plate: s.plate, raw: s.raw ?? s.plate, badge: s.badge ?? '', state: s.state ?? '', stateSource: s.stateSource ?? null, zoom: s.zoom, fix: fixInfo(location, s.at) });
+        void logDiag('sighting', { mode, listId: selected?.id ?? null, manual: !!s.manual, captureMode: s.captureMode, plate: s.plate, raw: s.raw ?? s.plate, badge: s.badge ?? '', state: s.state ?? '', stateSource: s.stateSource ?? null, zoom: s.zoom, fix: fixInfo(location, s.at) });
         const item: (typeof queue)[number] = {s,list:selected,variants:[] as string[],variantFrames:[] as Required<PlateVariant>[],...(s.badge ? {badge:s.badge} : {}),meta:{capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
           locationAgeMs:location ? s.at-location.timestamp:null,userAgent:navigator.userAgent,
           ...captureContext(selected, s.at)}};
@@ -623,6 +623,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       if (!manual) await runOcr(crop, 'line', wide);
       void logDiag('capture', {
         surface: 'default',
+        listId: selected?.id ?? null,
         manual,
         engine: manual ? null : (ocr?.engine ?? null),
         ocrMs: ocr?.durationMs ?? null,
@@ -664,6 +665,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       if (ocr?.box && pending?.frame === frame) pending.plateBox = ocr.box;
       void logDiag('capture', {
         surface: 'photo',
+        listId: selected?.id ?? null,
         engine: ocr?.engine ?? null,
         ocrMs: ocr?.durationMs ?? null,
         plate: ocr?.plate ?? '',
@@ -719,7 +721,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const read = vehicleRead(ocr?.make ?? '', colour, st.state, st.stateSource);
     // OCR accuracy in the field: what was read against what the officer confirmed.
     const vc = fromPatrol && ocr ? variantCheck(ocr.candidates, plate) : undefined;
-    void logDiag('record', { engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '', stateSource: read?.stateSource ?? null,
+    void logDiag('record', { listId: targetListId, observationId, engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '', stateSource: read?.stateSource ?? null,
       ...(vc ? { variantsShown: vc.shown, variantChoice: vc.choice } : {}) });
     return {
       id: extra.id ?? (captureId ??= uid()),
@@ -763,6 +765,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       overstayFlaggedAt: d.overstay ? (obs.overstayFlaggedAt ?? saved.meta.capturedAt) : obs.overstayFlaggedAt,
     };
     await saveScan(saved, updated);
+    // Field test 2026-12-07 6.4.
+    if (d.overstay) void logDiag('overstay', { plate, listId: obs.listId, observationId: obs.id, scanId: saved.id, elapsedMs: d.elapsedMs, limitMinutes: obs.limitMinutes, restriction: obs.restrictionCode });
     const first = await getScan(obs.firstScanId);
     return {
       saved,
@@ -784,6 +788,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const saved = await makeRecord(plate, l.id, 'recorded', obsId, extra);
     const obs = newObservation({ id: obsId, list: l, plate, scanId: saved.id, at, instance, concession });
     await saveScan(saved, obs);
+    void logDiag('timing_open', { plate, listId: l.id, observationId: obs.id, scanId: saved.id, restriction: obs.restrictionCode, limitMinutes: obs.limitMinutes, allowanceEndsAt: obs.allowanceEndsAt ?? null, windowEndsAt: obs.windowEndsAt });
     return saved;
   };
 

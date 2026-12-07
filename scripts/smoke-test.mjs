@@ -1387,20 +1387,27 @@ async function main() {
   // Field diagnostics recorded the camera, captures and confirmed records, and can be exported.
   await page.goto(`${ORIGIN}/#/settings`);
   await waitText('Field diagnostics');
-  const diag = await page.evaluate(
+  let diag = await page.evaluate(
     () =>
       new Promise((resolve, reject) => {
         const open = indexedDB.open('platewatch-diagnostics');
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
           const all = open.result.transaction('events').objectStore('events').getAll();
-          all.onsuccess = () => resolve(all.result.map((e) => e.kind));
+          all.onsuccess = () => resolve(all.result.map((e) => ({ kind: e.kind, listId: e.listId, reason: e.reason })));
           all.onerror = () => reject(all.error);
         };
       }),
   );
-  for (const kind of ['camera_start', 'capture', 'record', 'sample'])
+  const diagEvents = diag;
+  diag = diagEvents.map((e) => e.kind);
+  // Field test 2026-12-07 6.4: the timing life cycle and the overstay position check are logged,
+  // and every capture, sighting and record carries its list id.
+  for (const kind of ['camera_start', 'capture', 'record', 'sample', 'timing_open', 'timing_expired', 'timing_close', 'overstay', 'position_check', 'alarm_scheduled'])
     if (!diag.includes(kind)) throw new Error(`diagnostics missing "${kind}" (have ${[...new Set(diag)].join(', ')})`);
+  const noList = diagEvents.filter((e) => ['capture', 'sighting', 'record'].includes(e.kind) && typeof e.listId !== 'string');
+  if (noList.length) throw new Error(`capture / sighting / record without a list id: ${JSON.stringify(noList.slice(0, 3))}`);
+  if (!diagEvents.some((e) => e.kind === 'timing_close' && e.reason === 'seen_elsewhere_confirmed')) throw new Error('timing_close seen_elsewhere_confirmed not logged');
   const exportButton = await page.$$eval('[data-testid=diagnostics] button', (bs) => bs.map((b) => [b.textContent.trim(), b.disabled]));
   if (!exportButton.some(([t, disabled]) => t.includes('Export diagnostics') && !disabled)) throw new Error('diagnostics export unavailable');
   log(`field diagnostics recorded (${diag.length} events: ${[...new Set(diag)].join(', ')}) and exportable`);

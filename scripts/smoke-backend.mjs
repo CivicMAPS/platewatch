@@ -295,7 +295,12 @@ async function main() {
     await type(app, '[data-testid=handoff-plate-again]', plate);
     await app.waitForSelector('[data-testid=handoff-plate-match]', { visible: true });
     await tap(app, '[data-testid=handoff-start]');
-    await app.waitForSelector('[data-testid=infringement-wizard]', { visible: true });
+    // The WS4 segment alarm can come up over the hand-off sheet as Start is tapped, and take the tap
+    // (confirmAlarms clears it within 150 ms). The officer taps Start again once it is cleared.
+    if (!(await app.waitForSelector('[data-testid=infringement-wizard]', { visible: true, timeout: 5000 }).catch(() => null))) {
+      if (await app.$('[data-testid=handoff-start]')) await tap(app, '[data-testid=handoff-start]');
+      await app.waitForSelector('[data-testid=infringement-wizard]', { visible: true });
+    }
   };
   const wizardIssue = async (name) => {
     await shot(app, `${name}-step1`);

@@ -5,8 +5,8 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, closeDb, deleteFlag, deleteList, enqueueLists, getFlag, getList,
-  getOutbox, getQueuedList, putFlag, putList, putLists, removeOutbox, saveScan,
+  applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, closeDb, deleteFlag, deleteList, enqueue, enqueueLists, getFlag, getList,
+  getOutbox, getQueuedList, getScan, putFlag, putList, putLists, removeOutbox, saveScan,
 } from '../src/lib/db';
 import { listGoesUp } from '../src/lib/backend';
 import type { HotList, ScanRecord } from '../src/lib/types';
@@ -75,6 +75,19 @@ describe('WS5: lists on the backend, device side', () => {
     expect(await applyRemoteListDeletion('h2', 10)).toBe('kept');
     expect(await getList('h2')).toBeDefined();
     expect(await applyRemoteListDeletion('missing', 10)).toBe('kept');
+  });
+
+  it('a deletion from elsewhere waits while a sent sighting still has its photo to upload', async () => {
+    await applyRemoteList(hot({ updatedAt: 5 }));
+    await saveScan(sighting('s1', 'h1'));
+    await clearOutbox();
+    await enqueue('evidence', 'https://backend.example|s1');
+    expect(await applyRemoteListDeletion('h1', 10)).toBe('waiting');
+    expect(await getList('h1')).toBeDefined();
+    expect(await getScan('s1')).toBeDefined();
+    await clearOutbox();
+    expect(await applyRemoteListDeletion('h1', 10)).toBe('applied');
+    expect(await getScan('s1')).toBeUndefined();
   });
 
   it('first sync queues every list once; in EnforcementMAPS mode only officer lists go up', async () => {

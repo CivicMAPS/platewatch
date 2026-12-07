@@ -249,8 +249,17 @@ async function removeList(id: string, how: 'local' | { remoteAt: number }): Prom
   if (how !== 'local') {
     const pending = await outbox.get(`list:${id}`);
     const unsent = async () => {
-      for (const s of await scans.index('by-list').getAll(id)) if (await outbox.getKey(`scan:${s.id}`)) return true;
-      for (const o of await observations.index('by-list').getAll(id)) if (await outbox.getKey(`observation:${o.id}`)) return true;
+      // Every scan this deletion can remove: the list's own and the evidence of its timings.
+      const ids = new Set((await scans.index('by-list').getAll(id)).map((s) => s.id));
+      for (const o of await observations.index('by-list').getAll(id)) {
+        if (await outbox.getKey(`observation:${o.id}`)) return true;
+        for (const s of await scans.index('by-observation').getAll(o.id)) ids.add(s.id);
+      }
+      for (const s of ids) if (await outbox.getKey(`scan:${s}`)) return true;
+      // A scan already sent may still have its photo to upload (evidence job "<scope>|<scanId>").
+      for (const item of await outbox.getAll()) {
+        if (item.kind === 'evidence' && ids.has(item.id.slice(item.id.lastIndexOf('|') + 1))) return true;
+      }
       return false;
     };
     const outcome = !target || (pending && !pending.rejected && target.updatedAt > how.remoteAt) ? 'kept' : await unsent() ? 'waiting' : null;

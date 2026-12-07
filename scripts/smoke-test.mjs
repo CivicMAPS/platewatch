@@ -1609,6 +1609,68 @@ async function main() {
     if (!alarmDiag.includes(want)) throw new Error(`alarm diagnostics missing ${want}: ${alarmDiag.join(', ')}`);
   log('segment alarm: full-screen alert with street, cross streets, scans and Confirm/Snooze; silent notice when expiry is after the restriction; alarm diagnostics');
 
+  // Every screen fits a 412 px phone, also with Android's larger font sizes (field test
+  // 2026-12-07 6.1 found one that did not): no horizontal scroll, nothing past the right edge.
+  {
+    const longName = 'w-MARLBOROUGH-woodstock-dead_end-between-carlisle-and-inkerman';
+    const oldName = await page.evaluate((name) => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => {
+        const tx = e.target.result.transaction('lists', 'readwrite');
+        let old = '';
+        tx.objectStore('lists').get('smoke-elsewhere').onsuccess = (ev) => { old = ev.target.result.name; tx.objectStore('lists').put({ ...ev.target.result, name }); };
+        tx.oncomplete = () => res(old);
+      };
+    }), longName);
+    const scanId = await page.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => {
+        e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.find((x) => x.plate === 'ELS001')?.id ?? '');
+      };
+    }));
+    const d = new Date();
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const routes = ['/', '/new', '/new/timed', '/list/smoke-elsewhere', '/list/smoke-elsewhere/edit', '/list/smoke-elsewhere/report',
+      `/record/${scanId}`, '/text', '/dismissed', '/temporary', '/tags', '/alerts', '/history', `/history/day/${today}`,
+      '/plate/ELS001', '/plate/ELS001/scans', '/plate/ELS001/lists', '/import', '/settings'];
+    await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    const overflow = [];
+    for (const route of routes) {
+      for (const scale of ['100%', '130%']) {
+        await page.goto(`${ORIGIN}/#/`);
+        await page.goto(`${ORIGIN}/#${route}`);
+        await page.waitForSelector('main', { timeout: 15000 });
+        await sleep(400);
+        const r = await page.evaluate((scale) => {
+          document.documentElement.style.fontSize = scale;
+          const width = 412;
+          const wide = [...document.querySelectorAll('main *')]
+            .filter((el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.right > width + 0.5 && getComputedStyle(el).position !== 'fixed'; })
+            // Content cut off inside a box that fits (a map's tiles, a zoomed photo) is not overflow.
+            .filter((el) => {
+              for (let p = el.parentElement; p && p.tagName !== 'MAIN'; p = p.parentElement) {
+                if (getComputedStyle(p).overflowX !== 'visible' && p.getBoundingClientRect().right <= width + 0.5) return false;
+              }
+              return true;
+            })
+            .slice(0, 3).map((el) => `${el.tagName.toLowerCase()}${el.dataset.testid ? `[${el.dataset.testid}]` : ''} right=${Math.round(el.getBoundingClientRect().right)}`);
+          const scroll = document.documentElement.scrollWidth;
+          document.documentElement.style.fontSize = '';
+          return { scroll, wide };
+        }, scale);
+        if (r.scroll > 412 || r.wide.length) overflow.push(`${route} @${scale}: scrollWidth ${r.scroll}; ${r.wide.join(', ')}`);
+      }
+    }
+    await page.goto(`${ORIGIN}/#/`);
+    await page.evaluate((name) => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => {
+        const tx = e.target.result.transaction('lists', 'readwrite');
+        tx.objectStore('lists').get('smoke-elsewhere').onsuccess = (ev) => tx.objectStore('lists').put({ ...ev.target.result, name });
+        tx.oncomplete = () => res(undefined);
+      };
+    }), oldName);
+    if (overflow.length) throw new Error(`screens wider than 412 px:\n${overflow.join('\n')}`);
+    log(`every screen fits 412 px at 100% and 130% font (${routes.length} screens, long list name)`);
+  }
+
   const cspIssues = problems.filter((p) => /Content Security Policy|CSP violation|Refused to/i.test(p));
   const otherErrors = problems.filter((p) => !cspIssues.includes(p));
   if (cspIssues.length) throw new Error(`CSP violations:\n${cspIssues.join('\n')}`);

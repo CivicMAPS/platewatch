@@ -83,7 +83,8 @@ export function alertsView(_p: Record<string, string>, app: App): View {
             ? nothing
             : rows.length
               ? html`<ul class="mt-3 grid gap-2" data-testid="alerts-list">${rows.map(
-                  (r) => html`<li><a href="#/record/${r.scan.id}" class="card flex gap-3" data-testid="alert-row" data-kinds=${r.kinds.join(' ')} data-state=${r.state}>
+                  // min-w-0 down the chain, as the scan row (6.1): a long list name ends with … .
+                  (r) => html`<li class="min-w-0"><a href="#/record/${r.scan.id}" class="card flex w-full min-w-0 gap-3" data-testid="alert-row" data-kinds=${r.kinds.join(' ')} data-state=${r.state}>
                     <img src=${urls.get(r.scan.thumb)} alt="" class="h-14 w-20 flex-none rounded-md object-cover" loading="lazy" />
                     <div class="min-w-0 flex-1 text-sm">
                       <div class="flex flex-wrap items-center gap-2">${plateBadge(r.scan.plate, 'sm')}${r.kinds.map((k) => ALERT_PILL[k]())}${stateNote(r)}</div>

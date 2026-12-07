@@ -796,13 +796,18 @@ public class PatrolCamera extends Plugin {
     private void analyze(ImageProxy frame,String current,boolean vehicle) {
         if (!current.equals(session) || frame.getImage()==null) {frame.close();return;}
         // Close the window before counting this frame, so its frame and its read land in the same one.
-        if (diagnostics && SystemClock.elapsedRealtime()-stats.since>=STATS_INTERVAL_MS) emitStats();
+        // 6.3: and not while an OCR run is in flight, so its completion lands in the window it started in.
+        if (diagnostics && stats.canClose(SystemClock.elapsedRealtime(),STATS_INTERVAL_MS)) emitStats();
         framesSinceBind++;
         boolean manual = shutterRequested;
         // Single mode reads nothing until the shutter is pressed: no continuous OCR load. Multi reads
         // are paced as the phone heats up (owner decision 2026-12-06); the shutter is never paced.
-        boolean ocrThisFrame = manual || (multi && pacer.allow(SystemClock.elapsedRealtime()));
-        stats.frame(ocrThisFrame);
+        boolean allowed = manual || (multi && pacer.allow(SystemClock.elapsedRealtime()));
+        // 6.3: a frame is paced (no read allowed), dropped (allowed, OCR still busy; the shutter
+        // stays pending for the next frame) or read (counted below where the run starts).
+        boolean ocrThisFrame = allowed && !stats.busy();
+        if (!allowed) stats.paced();
+        else if (!ocrThisFrame) stats.dropped();
         if (frameWidth==0) {
             boolean upright = frame.getImageInfo().getRotationDegrees()%180==0;
             frameWidth = upright ? frame.getWidth() : frame.getHeight();
@@ -829,8 +834,11 @@ public class PatrolCamera extends Plugin {
         Rect onScreen = shifted(visible,-read.left,-read.top);
         // Every plate in the OCR band counts, in both modes: plates at an angle pass off-centre.
         Rect zone = onScreen;
-        reader.process(image).addOnSuccessListener(result -> {
-            stats.ocr(SystemClock.elapsedRealtime()-t0);
+        int window = stats.started();
+        com.google.android.gms.tasks.Task<Text> task;
+        try { task = reader.process(image); }
+        catch(RuntimeException ex) { stats.notStarted(window); frame.close(); return; }
+        task.addOnSuccessListener(result -> {
             if (!current.equals(session)) return;
             long now = SystemClock.elapsedRealtime();
             noteBadges(result,onScreen,now,vehicle);
@@ -873,7 +881,7 @@ public class PatrolCamera extends Plugin {
             }
         }).addOnFailureListener(e -> {
             if (manual && current.equals(session)) captureManual(frame,rotation,at,null,visible,read,vehicle,SystemClock.elapsedRealtime());
-        }).addOnCompleteListener(task -> frame.close());
+        }).addOnCompleteListener(task -> { stats.finished(window,SystemClock.elapsedRealtime()-t0); frame.close(); });
     }
 
     /**
@@ -1140,7 +1148,9 @@ public class PatrolCamera extends Plugin {
         e.put("patrolMode",patrolMode); e.put("captureMode",multi ? "multi" : "single");
         e.put("seconds",stats.elapsedMs(now)/1000.0);
         // Raw counts always; rates only over windows of 5 s or more (null otherwise).
+        // frames == reads + dropped + paced (6.3); ocrDone: runs started and finished in this window.
         e.put("frames",stats.frames); e.put("reads",stats.reads);
+        e.put("dropped",stats.dropped); e.put("paced",stats.paced); e.put("ocrDone",stats.ocrDone);
         e.put("framesPerMinute",orNull(stats.perMinute(stats.frames,now)));
         e.put("readsPerMinute",orNull(stats.perMinute(stats.reads,now)));
         Double ocrAvg = stats.ocrMsAvg();

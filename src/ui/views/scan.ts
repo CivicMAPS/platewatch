@@ -47,7 +47,7 @@ import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { hasNativeOcr, readMakeNative, recognisePlateNative } from '../../lib/nativeOcr';
-import { diagnosticsEnabled, heartbeat, logDiag } from '../../lib/diagnostics';
+import { diagnosticsEnabled, heartbeat, logDiag, statsProblems } from '../../lib/diagnostics';
 import { carLink, dedupSighting, mergeReadState, distanceM, nearInTimeAndPlace, sameCarRecord, sessionDismissed, typedMerge, type DedupCandidate, type PatrolRecord } from '../../lib/sightingDedup';
 import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, PlateFlag, VehicleDetails } from '../../lib/types';
 import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer, allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
@@ -485,7 +485,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       }));
       listeners.push(await patrol.addListener('zoom', ({ratio}) => void app.updateSettings({cameraZoom: ratio})));
       listeners.push(await patrol.addListener('stats', stats => {
-        void logDiag('patrol_stats', {...stats});
+        const problems = statsProblems(stats);
+        void logDiag('patrol_stats', {...stats, ...(problems.length ? { problems } : {})});
         sampleBeat.tick(Date.now());
       }));
       listeners.push(await patrol.addListener('camera', info => void logDiag('patrol_camera', {mode, ...info})));

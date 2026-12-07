@@ -108,3 +108,29 @@ export function heartbeat(fn: () => unknown, intervalMs = SAMPLE_INTERVAL_MS) {
     },
   };
 }
+
+/** The counts of a patrol_stats window (PatrolStats in patrol.ts). */
+export interface StatsCounts {
+  seconds: number;
+  frames?: number;
+  reads?: number;
+  dropped?: number;
+  paced?: number;
+  ocrDone?: number;
+  framesPerMinute: number | null;
+  readsPerMinute: number | null;
+}
+
+/**
+ * Field test 2026-12-07 6.3: what is wrong with a patrol_stats window, if anything. Every frame is
+ * a read, a drop or paced; completions are of reads started in the window; no rates under 5 s.
+ * Logged with the window, so an export shows a native counting fault without a device.
+ */
+export function statsProblems(s: StatsCounts): string[] {
+  const out: string[] = [];
+  const { frames = 0, reads = 0, dropped = 0, paced = 0, ocrDone } = s;
+  if (frames !== reads + dropped + paced) out.push(`frames ${frames} != reads ${reads} + dropped ${dropped} + paced ${paced}`);
+  if (ocrDone !== undefined && ocrDone > reads) out.push(`ocrDone ${ocrDone} > reads ${reads}`);
+  if (s.seconds < 5 && (s.framesPerMinute !== null || s.readsPerMinute !== null)) out.push('rate under 5 s');
+  return out;
+}

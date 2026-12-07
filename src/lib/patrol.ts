@@ -40,13 +40,21 @@ export interface PatrolStats extends DeviceStatus {
   patrolMode:PatrolMode;
   captureMode:CaptureMode;
   seconds:number;
-  /** Camera frames and frames sent to OCR in this window (field test item 5): reads ≤ frames. */
+  /**
+   * Camera frames in this window, each counted once (field test 2026-12-07 6.3): `reads` OCR runs
+   * started, `dropped` allowed reads skipped while OCR was busy, `paced` frames with no read
+   * allowed. frames == reads + dropped + paced.
+   */
   frames?:number;
   reads?:number;
+  dropped?:number;
+  paced?:number;
+  /** OCR runs started and finished in this window (a window stays open while a run is in flight). */
+  ocrDone?:number;
   /** Null for windows under 5 s (the end of a patrol), where only the raw counts mean anything. */
   framesPerMinute:number|null;
   readsPerMinute:number|null;
-  /** Mean time of the OCR passes that finished in this window. */
+  /** Mean time of the OCR runs this window started and finished. */
   ocrMsAvg:number;
   lines:number;
   plateLines:number;

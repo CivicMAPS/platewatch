@@ -19,6 +19,8 @@ import {
 const DB_NAME = 'platewatch';
 const DB_VERSION = 7;
 export const RESTRICTION_REPORT_PREFIX = 'restrictionReport:';
+/** WS5: the backend's list pull cursor, one per server and officer (`backendListCursor:<server>:<officer>`). */
+export const LIST_CURSOR_PREFIX = 'backendListCursor:';
 
 /** What the backend sync sends (DB v7). The payload is read at send time, so one row per record. */
 export type OutboxKind = 'scan' | 'observation' | 'hotEvent' | 'infringement' | 'voidRequest' | 'evidence' | 'restrictionReport' | 'flag' | 'list';
@@ -833,6 +835,12 @@ export async function replaceAll(data: {
     if (data.dismissed) await tx.objectStore('dismissed').clear();
   }
   for (const x of data.dismissed ?? []) await tx.objectStore('dismissed').put(x);
+  if (!data.merge || data.lists.length) {
+    // WS5: the restore may drop or roll back lists the backend holds, and lists that do not go up
+    // (system lists in EnforcementMAPS mode) would stay that way: the next sync fetches every list again.
+    const kv = tx.objectStore('kv');
+    for (const key of await kv.getAllKeys(IDBKeyRange.bound(LIST_CURSOR_PREFIX, `${LIST_CURSOR_PREFIX}\uffff`))) await kv.delete(key);
+  }
   for (const l of data.lists) {
     await tx.objectStore('lists').put(l);
     // WS5: restored lists go to the backend too (last edit wins there, by each list's updatedAt).

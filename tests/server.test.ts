@@ -1194,6 +1194,16 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
       await sync();
       expect(backend.backendState().lastError).toBeUndefined();
       expect(await getList(mine.id)).toMatchObject({ name: 'Officer 4471 watch' });
+
+      // A backup restored here holds an older version of the published list (system lists do not
+      // go up in this mode) and lacks the officer's own list: the next sync brings both back.
+      const { replaceAll } = await import('../src/lib/db');
+      await replaceAll({ lists: [{ ...(await getList('ws5-sys-later'))!, name: 'Old version from a backup', updatedAt: 1 }], observations: [], scans: [], merge: false });
+      expect(await getList(mine.id)).toBeUndefined();
+      await sync();
+      expect(backend.backendState().lastError).toBeUndefined();
+      expect(await getList('ws5-sys-later')).toMatchObject({ name: 'Published later' });
+      expect(await getList(mine.id)).toMatchObject({ name: 'Officer 4471 watch' });
     } finally {
       (await import('../src/lib/listPolicy')).setBackendListMode(undefined);
       await new Promise<void>((r) => enforce.close(() => r()));

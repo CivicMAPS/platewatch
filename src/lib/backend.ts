@@ -12,7 +12,7 @@
  */
 import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
-import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, getObservation } from './db';
+import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, getObservation, LIST_CURSOR_PREFIX } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
@@ -59,7 +59,7 @@ const TAG_RECEIPT_KEY = serverKey('backendTagReceiptCursor');
 const TAG_CHANGE_KEY = serverKey('backendTagChangeCursor');
 // Per officer as well: in EnforcementMAPS mode each officer is sent a different set of lists, so one
 // officer's cursor would skip another's older lists on a shared handset.
-const LIST_CURSOR_KEY = () => `backendListCursor:${serverScope()}:${settingsRef().officerNumber?.trim() ?? ''}`;
+const LIST_CURSOR_KEY = () => `${LIST_CURSOR_PREFIX}${serverScope()}:${settingsRef().officerNumber?.trim() ?? ''}`;
 const LIST_MODE_KEY = serverKey('backendListMode');
 const LISTS_SEEDED_KEY = serverKey('backendListsSeeded');
 const profileScope = () => JSON.stringify([serverScope(), settingsRef().officerNumber?.trim(), settingsRef().backendToken?.trim()]);

@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, closeDb, deleteFlag, deleteList, enqueue, enqueueLists, getFlag, getList,
-  getOutbox, getQueuedList, getScan, putFlag, putList, putLists, removeOutbox, saveScan,
+  getKv, getOutbox, getQueuedList, getScan, putFlag, putKv, putList, putLists, removeOutbox, replaceAll, saveScan,
 } from '../src/lib/db';
 import { listGoesUp } from '../src/lib/backend';
 import type { HotList, ScanRecord } from '../src/lib/types';
@@ -88,6 +88,19 @@ describe('WS5: lists on the backend, device side', () => {
     await clearOutbox();
     expect(await applyRemoteListDeletion('h1', 10)).toBe('applied');
     expect(await getScan('s1')).toBeUndefined();
+  });
+
+  it('restoring a backup makes the next sync fetch every list again, so server-managed lists are refreshed', async () => {
+    const sys = hot({ id: 'sys', name: 'Old version from the backup', source: { origin: 'system', importedFrom: 'x.csv', importedAt: 1 } });
+    for (const merge of [false, true]) {
+      await putKv('backendListCursor:https://backend.example:4471', 42);
+      await putKv('backendListCursor:https://backend.example:5123', 42);
+      await putKv('backendTagCursor:https://backend.example', 7);
+      await replaceAll({ lists: [sys], observations: [], scans: [], merge });
+      expect(await getKv('backendListCursor:https://backend.example:4471')).toBeUndefined();
+      expect(await getKv('backendListCursor:https://backend.example:5123')).toBeUndefined();
+      expect(await getKv('backendTagCursor:https://backend.example')).toBe(7);
+    }
   });
 
   it('first sync queues every list once; in EnforcementMAPS mode only officer lists go up', async () => {

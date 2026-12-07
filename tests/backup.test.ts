@@ -262,3 +262,43 @@ describe('plate tags in backups', () => {
     expect(findPermits('CLUB01', timed({ allowListIds: [], rpa: 'copp-rpa25' }), [allowList], Date.UTC(2026, 11, 1))[0]).toMatchObject({ scope: 'applies', basis: 'CS' });
   });
 });
+
+describe('full export without one huge string (WebView crash on export with scans)', () => {
+  const dismissed = (id: string): DismissedCapture => ({
+    id,
+    plate: 'LAWS',
+    ocrText: 'LAWS',
+    ocrEngine: 'patrol',
+    intendedListId: 'L1',
+    intendedListName: 'york_784',
+    meta: { capturedAt: 1_795_211_529_148, capturedAtLocal: '2026-11-21T08:52:09.148+11:00', timeZone: 'Australia/Melbourne', location: null, locationAgeMs: null, userAgent: 'test' },
+    image: new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' }),
+    thumb: new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' }),
+    sha256: 'abc',
+    createdAt: 1_795_211_600_000,
+  });
+  it('writes scans and dismissed captures as separate parts that still make one valid backup', async () => {
+    const base = dismissed('s0');
+    for (let i = 0; i < 3; i++) {
+      await saveScan({
+        id: `export-${i}`, listId: 'L1', observationId: null, plate: `EXP00${i}`, key: `EXP00${i}`,
+        ocrText: '', ocrConfidence: null, corrected: false, outcome: 'recorded', meta: base.meta,
+        image: base.image, thumb: base.thumb, sha256: base.sha256, createdAt: base.createdAt,
+      });
+    }
+    await saveDismissed(dismissed('d-export-1'));
+    await saveDismissed(dismissed('d-export-2'));
+    const text = await (await createBackup(true, 'test', { includeDismissed: true })).text();
+    const parsed = JSON.parse(text);
+    expect(parsed.scans.filter((s: { id: string }) => s.id.startsWith('export-')).map((s: { id: string }) => s.id).sort()).toEqual(['export-0', 'export-1', 'export-2']);
+    expect(parsed.scans.every((s: { image: string }) => s.image.startsWith('data:image/jpeg;base64,'))).toBe(true);
+    expect(parsed.dismissed.length).toBeGreaterThanOrEqual(2);
+    expect(parsed).toMatchObject({ schema: BACKUP_SCHEMA, includesScans: true, includesDismissed: true });
+    expect(parseBackup(text).scans.length).toBe(parsed.scans.length);
+  });
+
+  it('an empty export is still a valid backup', async () => {
+    const parsed = JSON.parse(await (await createBackup(false, 'test')).text());
+    expect(parsed).toMatchObject({ schema: BACKUP_SCHEMA, includesScans: false, scans: [], dismissed: [] });
+  });
+});

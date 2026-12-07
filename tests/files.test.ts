@@ -1,0 +1,48 @@
+import { describe, expect, it, vi } from 'vitest';
+
+// Native file writes go across the Capacitor bridge a chunk at a time (WebView crash on a full
+// export with scans: one base64 string of the whole backup ran the WebView out of memory).
+const calls: { op: 'write' | 'append'; data: string }[] = [];
+vi.mock('@capacitor/filesystem', () => ({
+  Directory: { Cache: 'CACHE' },
+  Filesystem: {
+    writeFile: async (o: { data: string }) => { calls.push({ op: 'write', data: o.data }); return { uri: 'file:///cache/out.json' }; },
+    appendFile: async (o: { data: string }) => { calls.push({ op: 'append', data: o.data }); },
+  },
+}));
+vi.mock('@capacitor/share', () => ({ Share: { share: async () => undefined } }));
+
+const { WRITE_CHUNK_BYTES, writeCacheFile } = await import('../src/lib/files');
+
+class Reader {
+  result: string | null = null;
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  error = null;
+  readAsDataURL(b: Blob) {
+    void b.arrayBuffer().then((buf) => { this.result = `data:${b.type};base64,${Buffer.from(buf).toString('base64')}`; this.onload?.(); });
+  }
+}
+
+describe('writing a large file natively', () => {
+  it('sends it in chunks of whole base64 that reassemble to the original bytes', async () => {
+    vi.stubGlobal('FileReader', Reader);
+    calls.length = 0;
+    const bytes = new Uint8Array(WRITE_CHUNK_BYTES * 2 + 1234).map((_, i) => (i * 31) % 256);
+    const uri = await writeCacheFile(new Blob([bytes]), 'out.json');
+    expect(uri).toBe('file:///cache/out.json');
+    expect(calls.map((c) => c.op)).toEqual(['write', 'append', 'append']);
+    expect(calls.every((c) => c.data.length <= (WRITE_CHUNK_BYTES / 3) * 4)).toBe(true);
+    const back = Buffer.concat(calls.map((c) => Buffer.from(c.data, 'base64')));
+    expect(back.equals(Buffer.from(bytes))).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it('an empty file is still written once', async () => {
+    vi.stubGlobal('FileReader', Reader);
+    calls.length = 0;
+    await writeCacheFile(new Blob([]), 'empty.json');
+    expect(calls).toEqual([{ op: 'write', data: '' }]);
+    vi.unstubAllGlobals();
+  });
+});

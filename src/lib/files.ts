@@ -21,15 +21,28 @@ function blobToBase64(blob: Blob): Promise<string> {
 
 export const isNative = () => Capacitor.isNativePlatform();
 
+/**
+ * Bytes per bridge call when writing a file natively: a multiple of 3, so each chunk is complete
+ * base64 on its own. A full backup with scan images can be hundreds of MB; sent as one base64
+ * string it crashed the WebView (out of memory), so it goes across in pieces.
+ */
+export const WRITE_CHUNK_BYTES = 3 * 1024 * 1024;
+
+/** Write a Blob to the app cache a chunk at a time; returns the file's URI. */
+export async function writeCacheFile(blob: Blob, filename: string): Promise<string> {
+  let uri = '';
+  for (let at = 0; at === 0 || at < blob.size; at += WRITE_CHUNK_BYTES) {
+    const data = await blobToBase64(blob.slice(at, at + WRITE_CHUNK_BYTES));
+    if (at === 0) uri = (await Filesystem.writeFile({ path: filename, data, directory: Directory.Cache, recursive: true })).uri;
+    else await Filesystem.appendFile({ path: filename, data, directory: Directory.Cache });
+  }
+  return uri;
+}
+
 export async function saveFile(blob: Blob, filename: string, title = 'Save file'): Promise<'shared' | 'downloaded'> {
   if (isNative()) {
-    const written = await Filesystem.writeFile({
-      path: filename,
-      data: await blobToBase64(blob),
-      directory: Directory.Cache,
-      recursive: true,
-    });
-    await Share.share({ title, files: [written.uri], dialogTitle: title });
+    const uri = await writeCacheFile(blob, filename);
+    await Share.share({ title, files: [uri], dialogTitle: title });
     return 'shared';
   }
   downloadBlob(blob, filename);

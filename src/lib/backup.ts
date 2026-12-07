@@ -60,24 +60,15 @@ async function exportPayment(check: PaymentCheck | undefined): Promise<SerialPay
   return rest;
 }
 
+/**
+ * The backup file, built a record at a time: each scan (with its images as data URLs) becomes
+ * its own Blob part as soon as it is serialised, so the whole file never exists as one string.
+ * A full export of a large scan history used to build one huge JSON string, and the Android
+ * WebView ran out of memory and crashed (lists-only exports were small enough).
+ */
 export async function createBackup(includeScans: boolean, appVersion: string, options: BackupOptions = {}): Promise<Blob> {
   const lists = await getLists();
   const observations = includeScans ? await getAllObservations() : [];
-  const scans: SerialScan[] = [];
-  if (includeScans) {
-    for (const s of await getAllScans()) {
-      const [image, thumb, payment, paymentAlt] = await Promise.all([
-        blobToDataUrl(s.image), blobToDataUrl(s.thumb), exportPayment(s.payment), exportPayment(s.paymentAlt),
-      ]);
-      scans.push({ ...s, image, thumb, payment, paymentAlt });
-    }
-  }
-  const dismissed: SerialDismissed[] = [];
-  if (options.includeDismissed) {
-    for (const d of await getDismissed()) {
-      dismissed.push({ ...d, image: await blobToDataUrl(d.image), thumb: await blobToDataUrl(d.thumb) });
-    }
-  }
   const restrictionReports: BackupFile['restrictionReports'] = [];
   if (includeScans) {
     for (const { report, pending } of await getRestrictionReportBackup()) {
@@ -85,7 +76,7 @@ export async function createBackup(includeScans: boolean, appVersion: string, op
       restrictionReports.push({ report: { ...report, photo }, pending });
     }
   }
-  const file: BackupFile = {
+  const head: Omit<BackupFile, 'scans' | 'dismissed'> = {
     schema: BACKUP_SCHEMA,
     // Older builds silently discard unknown list types. Keep v1 compatibility for other backups.
     version: lists.some(l => l.type === 'permit_zone') ? BACKUP_VERSION : 1,
@@ -94,12 +85,32 @@ export async function createBackup(includeScans: boolean, appVersion: string, op
     includesScans: includeScans,
     lists,
     observations,
-    scans,
     includesDismissed: !!options.includeDismissed,
-    dismissed,
     ...(includeScans ? { flags: await getFlags(), hotEvents: await getAllHotEvents(), restrictionReports } : {}),
   };
-  return new Blob([JSON.stringify(file)], { type: 'application/json' });
+  const parts: BlobPart[] = [JSON.stringify(head).slice(0, -1), ',"scans":['];
+  if (includeScans) {
+    let first = true;
+    for (const s of await getAllScans()) {
+      const [image, thumb, payment, paymentAlt] = await Promise.all([
+        blobToDataUrl(s.image), blobToDataUrl(s.thumb), exportPayment(s.payment), exportPayment(s.paymentAlt),
+      ]);
+      const scan: SerialScan = { ...s, image, thumb, payment, paymentAlt };
+      parts.push(new Blob([first ? '' : ',', JSON.stringify(scan)]));
+      first = false;
+    }
+  }
+  parts.push('],"dismissed":[');
+  if (options.includeDismissed) {
+    let first = true;
+    for (const d of await getDismissed()) {
+      const item: SerialDismissed = { ...d, image: await blobToDataUrl(d.image), thumb: await blobToDataUrl(d.thumb) };
+      parts.push(new Blob([first ? '' : ',', JSON.stringify(item)]));
+      first = false;
+    }
+  }
+  parts.push(']}');
+  return new Blob(parts, { type: 'application/json' });
 }
 
 function isObj(v: unknown): v is Record<string, unknown> {

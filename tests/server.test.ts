@@ -1154,6 +1154,44 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     expect((await getLists()).map((l) => l.id)).not.toContain('ws5-kerb');
     expect(await getOutbox()).toEqual([]);
   });
+
+  it('WS5 enforcementmaps: an officer who signs in on a handset another officer used receives all of their own lists', async () => {
+    const { closeDb, getList } = await import('../src/lib/db');
+    await closeDb();
+    await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
+    const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
+    const enforce = createServer((req, res) => void handler(req, res));
+    await new Promise<void>((r) => enforce.listen(0, r));
+    const url = `http://127.0.0.1:${(enforce.address() as AddressInfo).port}`;
+    try {
+      // Officer 4471's own list, made on another handset, then a newer system list.
+      const elsewhere = { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': 'elsewhere', 'X-Officer-Number': '4471', 'Content-Type': 'application/json' };
+      const mine = { id: 'ws5-own-4471', type: 'hot', name: 'Officer 4471 watch', notes: '', createdAt: Date.now(), updatedAt: Date.now(), entries: [], source: { origin: 'officer', serviceDay: '2026-12-07' } };
+      expect((await fetch(`${url}/api/lists/${mine.id}`, { method: 'PUT', headers: elsewhere, body: JSON.stringify({ list: mine }) })).status).toBe(200);
+      const staffHeaders = { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1', 'Content-Type': 'application/json' };
+      const sys = { id: 'ws5-sys-later', type: 'hot', name: 'Published later', notes: '', createdAt: Date.now(), updatedAt: Date.now(), entries: [] };
+      expect((await fetch(`${url}/api/console/lists/publish`, { method: 'POST', headers: staffHeaders, body: JSON.stringify({ lists: [sys] }) })).status).toBe(200);
+
+      const settings = { backendUrl: url, backendToken: DEVICE, officerNumber: '5123' };
+      const backend = await import('../src/lib/backend');
+      backend.installBackend(() => settings as never);
+      const dev = await backend.registerDevice();
+      await fetch(`${url}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staffHeaders, body: JSON.stringify({ approve: true }) });
+      const sync = async () => { await backend.syncNow(); await backend.syncNow(); };
+      await sync();
+      expect(backend.backendState().lastError).toBeUndefined();
+      expect(await getList('ws5-sys-later')).toBeDefined();
+      expect(await getList(mine.id)).toBeUndefined();
+
+      // Officer 4471 signs in on this handset: their list, older than 5123's cursor, still arrives.
+      settings.officerNumber = '4471';
+      await sync();
+      expect(backend.backendState().lastError).toBeUndefined();
+      expect(await getList(mine.id)).toMatchObject({ name: 'Officer 4471 watch' });
+    } finally {
+      await new Promise<void>((r) => enforce.close(() => r()));
+    }
+  });
 });
 
 function handoff(): InfringementHandoff {

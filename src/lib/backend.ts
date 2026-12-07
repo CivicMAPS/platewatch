@@ -56,7 +56,9 @@ const LAST_KEY = serverKey('backendLast');
 const TAG_CURSOR_KEY = serverKey('backendTagCursor');
 const TAG_RECEIPT_KEY = serverKey('backendTagReceiptCursor');
 const TAG_CHANGE_KEY = serverKey('backendTagChangeCursor');
-const LIST_CURSOR_KEY = serverKey('backendListCursor');
+// Per officer as well: in EnforcementMAPS mode each officer is sent a different set of lists, so one
+// officer's cursor would skip another's older lists on a shared handset.
+const LIST_CURSOR_KEY = () => `backendListCursor:${serverScope()}:${settingsRef().officerNumber?.trim() ?? ''}`;
 const LIST_MODE_KEY = serverKey('backendListMode');
 const LISTS_SEEDED_KEY = serverKey('backendListsSeeded');
 const profileScope = () => JSON.stringify([serverScope(), settingsRef().officerNumber?.trim(), settingsRef().backendToken?.trim()]);

@@ -37,6 +37,7 @@ public class AlarmActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        BackgroundSamples.alarmScreen = true;
         if (Build.VERSION.SDK_INT>=27) {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
@@ -74,6 +75,7 @@ public class AlarmActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        BackgroundSamples.alarmScreen = false;
         SegmentAlarms.prefs(this).unregisterOnSharedPreferenceChangeListener(changed);
         super.onDestroy();
     }

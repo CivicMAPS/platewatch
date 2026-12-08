@@ -1,0 +1,13 @@
+{
+  "note": "Field test 2026-12-08 item 4: where VIN opens after a manual patrol capture with no plate read, by the patrol area's state. androidPackage: an app opened instead when installed (also listed under <queries> in AndroidManifest.xml). null: not configured yet (ACT and TAS to confirm with the owner).",
+  "states": {
+    "VIC": { "url": "https://www.vicroads.vic.gov.au/registration/buy-sell-or-transfer-a-vehicle/check-vehicle-registration/vehicle-registration-enquiry" },
+    "QLD": { "url": "https://play.google.com/store/apps/details?id=com.tmr.checkrego", "androidPackage": "com.tmr.checkrego" },
+    "NSW": { "url": "https://www.service.nsw.gov.au/transaction/check-vehicle-registration" },
+    "SA": { "url": "https://www.sa.gov.au/topics/driving-and-transport/registration/vehicle-registration/transfers/check-registration-expiry" },
+    "WA": { "url": "https://www.wa.gov.au/service/transport/road-transport/check-your-vehicle-licence-rego-expiry-date" },
+    "NT": { "url": "https://nt.gov.au/driving/registration/rego-check" },
+    "ACT": null,
+    "TAS": null
+  }
+}

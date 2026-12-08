@@ -44,7 +44,8 @@ export async function sweepTimings(now = Date.now()): Promise<Observation[]> {
   for (const o of active) {
     if (loggedExpired.has(o.id) || o.paymentOnly || now < o.allowanceEndsAt) continue;
     loggedExpired.add(o.id);
-    void logDiag('timing_expired', { observationId: o.id, plate: o.plate, listId: o.listId, allowanceEndsAt: o.allowanceEndsAt, windowEndsAt: o.windowEndsAt });
+    // 8 Dec item 5: at the true expiry time, however late the sweep noticed it (`loggedAt`).
+    void logDiag('timing_expired', { observationId: o.id, plate: o.plate, listId: o.listId, allowanceEndsAt: o.allowanceEndsAt, windowEndsAt: o.windowEndsAt }, o.allowanceEndsAt);
   }
   // Each closes at the end of its own period, not at the moment the sweep ran.
   for (const o of ended) await expireObservations([o.id], o.windowEndsAt);

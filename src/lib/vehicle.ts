@@ -3,6 +3,7 @@
  * Licence plate, Registration type, Make, Type, Colour — and the second entry of the licence
  * plate, made after the other details and checked against the first.
  */
+import makesData from '../data/vehicle-makes.json';
 import { normalisePlate } from './plate';
 import type { VehicleDetails } from './types';
 
@@ -50,11 +51,11 @@ export const vehicleTypeCode = (v: string | undefined) => codeOf(VEHICLE_TYPES, 
 export const registrationTypeLabel = (c: string) => REGISTRATION_TYPES.find(([k]) => k === c)?.[1] ?? c;
 export const vehicleTypeLabel = (c: string) => VEHICLE_TYPES.find(([k]) => k === c)?.[1] ?? c;
 
-export const VEHICLE_MAKES = [
-  'Toyota', 'Mazda', 'Ford', 'Hyundai', 'Kia', 'Mitsubishi', 'Nissan', 'Holden', 'Volkswagen', 'Subaru',
-  'Honda', 'Tesla', 'BYD', 'MG', 'GWM', 'Isuzu', 'Suzuki', 'BMW', 'Mercedes-Benz', 'Audi', 'Lexus', 'Jeep',
-  'Land Rover', 'Volvo', 'Peugeot', 'Renault', 'Skoda', 'LDV', 'Chery', 'Porsche', 'Ram', 'Chevrolet',
-];
+/**
+ * Vehicle makes, best-selling first (field test 2026-12-08 item 3): the order of the latest annual
+ * Australian new-vehicle sales, kept as data in src/data/vehicle-makes.json.
+ */
+export const VEHICLE_MAKES: readonly string[] = [...makesData.makes, ...makesData.notSoldIn2025];
 export const COLOURS = [
   'White', 'Black', 'Silver', 'Grey', 'Blue', 'Red', 'Green', 'Yellow', 'Orange', 'Brown', 'Gold', 'Beige',
   'Purple', 'Maroon', 'Other',
@@ -100,4 +101,23 @@ export function plateReentry(first: string, second: string): 'pending' | 'match'
   const b = normalisePlate(second);
   if (!b) return 'pending';
   return normalisePlate(first) === b ? 'match' : 'mismatch';
+}
+
+/**
+ * Type-to-complete (8 Dec item 3): the options matching what was typed, prefix matches first, each
+ * group in list order (makes: best-selling first), at most `max`. Case and spaces/hyphens ignored.
+ */
+export function complete(options: readonly string[], typed: string, max = 6): string[] {
+  const norm = (x: string) => x.toLowerCase().replace(/[\s-]+/g, '');
+  const t = norm(typed);
+  if (!t) return options.slice(0, max);
+  const prefix = options.filter((o) => norm(o).startsWith(t));
+  const inside = options.filter((o) => !norm(o).startsWith(t) && norm(o).includes(t));
+  return [...prefix, ...inside].slice(0, max);
+}
+
+/** The option spelled as on the list when one matches what was typed (case-insensitive), else the text as typed. */
+export function canonicalOption(options: readonly string[], typed: string): string {
+  const t = typed.trim();
+  return options.find((o) => o.toLowerCase() === t.toLowerCase()) ?? t;
 }

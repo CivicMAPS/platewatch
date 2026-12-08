@@ -38,6 +38,11 @@ describe('field diagnostics', () => {
     expect(out.events[1].plate).toBe('XYZ789');
   });
 
+  it('exports the build commit and branch (WS6 build traceability)', async () => {
+    const out = JSON.parse(await (await diagnosticsExport('1.3.0', { commit: 'abc1234', branch: 'main', number: 205 })).text());
+    expect(out.build).toEqual({ commit: 'abc1234', branch: 'main', number: 205 });
+  });
+
   it('keeps only the newest events once the cap is passed', async () => {
     for (let i = 0; i < 5; i++) await logDiag('sample', { i });
     await pruneDiagnostics(3);

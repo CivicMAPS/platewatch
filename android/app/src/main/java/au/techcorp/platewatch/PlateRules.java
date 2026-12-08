@@ -154,6 +154,65 @@ final class PlateRules {
         return trimmed.size()==1 ? trimmed.iterator().next() : p;
     }
 
+    /* ───────────── State format fix (field test 2026-12-08 item 2) ───────────── */
+
+    /** See STATE_FORMATS in src/lib/plate.ts: VIC 1AB2CD and ABC123, SA S123ABC. */
+    static final Map<String,String[]> STATE_FORMATS = Map.of("VIC",new String[] {"DLLDLL","LLLDDD"},"SA",new String[] {"LDDDLLL"});
+    /** See DIGIT_AS_LETTER and STATE_LETTER_AS_DIGIT in src/lib/plate.ts (D is a plate letter here). */
+    private static final Map<Character,Character> DIGIT_AS_LETTER = Map.of('0','O','1','I','2','Z');
+    private static final Map<Character,Character> STATE_LETTER_AS_DIGIT = Map.of('O','0','Q','0','I','1','L','1','Z','2','S','5','G','6','B','8','T','7');
+    static final int MAX_STATE_SWAPS = 2;
+
+    /** Swaps needed for `p` to fit `format`, or -1 when it cannot within MAX_STATE_SWAPS; `out` gets the fit. */
+    private static int fitState(String p,String format,StringBuilder out) {
+        if (p.length()!=format.length()) return -1;
+        int fixes = 0;
+        for (int i=0;i<p.length();i++) {
+            char c = p.charAt(i);
+            boolean digit = isDigit(c);
+            if (format.charAt(i)=='L') {
+                if (!digit) out.append(c);
+                else if (DIGIT_AS_LETTER.containsKey(c)) { out.append(DIGIT_AS_LETTER.get(c)); fixes++; }
+                else return -1;
+            } else if (digit) out.append(c);
+            else if (STATE_LETTER_AS_DIGIT.containsKey(c)) { out.append(STATE_LETTER_AS_DIGIT.get(c)); fixes++; }
+            else return -1;
+        }
+        return fixes<=MAX_STATE_SWAPS ? fixes : -1;
+    }
+
+    /**
+     * See stateFormatFix in src/lib/plate.ts: the reading (as read, before canonical) in the format of
+     * the state, when exactly one state format fits within up to 2 look-alike swaps (IPJ50D -> 1PJ5OD,
+     * 2EN393 -> ZEN393, 10Y3HW -> 1OY3HW). Null when it already fits, when none or several fit, or for an
+     * all-letter custom plate. (The web's lower-case glyph rule needs the case, which patrol lines lose.)
+     */
+    static String stateFix(String reading,String state) {
+        String[] formats = state==null ? null : STATE_FORMATS.get(state.toUpperCase(Locale.ROOT));
+        if (formats==null) return null;
+        String p = normalise(reading);
+        if (!p.matches(".*\\d.*") || !p.matches(".*[A-Z].*") || badgeWord(p)) return null;
+        for (String f:formats) if (fitState(p,f,new StringBuilder())==0) return null;
+        Set<String> outs = new HashSet<>();
+        for (String f:formats) { StringBuilder out = new StringBuilder(); if (fitState(p,f,out)>=0) outs.add(out.toString()); }
+        return outs.size()==1 ? outs.iterator().next() : null;
+    }
+
+    /**
+     * The state whose format fix applies: the one printed on the plate when read, else the patrol
+     * area's (as resolveState does for the record; PR #23 review: an interstate plate keeps its
+     * own format).
+     */
+    static String registrationState(String detected,String area) {
+        return detected!=null && !detected.isEmpty() ? detected : (area!=null ? area : "");
+    }
+
+    /** See stateReading in src/lib/plate.ts: the state fix when it applies, else canonical. */
+    static String reading(String state,String input) {
+        String fixed = stateFix(input,state);
+        return fixed!=null ? fixed : canonical(input);
+    }
+
     /** 6–8 characters with at least one letter and one digit: see isAutoCapturePlate in src/lib/plate.ts. */
     static boolean autoCapture(String plate) {
         // A badge misread with digits (T0Y0TA) is still a badge.

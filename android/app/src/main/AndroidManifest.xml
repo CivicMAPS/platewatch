@@ -86,4 +86,8 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <!-- Field test 2026-12-08 item 4: VIN opens QLD's Check Rego app when installed (src/data/registration-checks.json). -->
+    <queries>
+        <package android:name="com.tmr.checkrego" />
+    </queries>
 </manifest>

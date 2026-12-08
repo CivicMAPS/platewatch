@@ -23,6 +23,8 @@ const PORT = 4179;
 const ORIGIN = `http://localhost:${PORT}`;
 const GPS = { latitude: -37.8136276, longitude: 144.9630576, accuracy: 4 };
 const shots = process.env.SMOKE_SCREENSHOTS ?? join(root, 'smoke-screenshots');
+/** Saves the screen when a check fails (uploaded with the CI screenshots). */
+let failureShot = null;
 
 async function findChrome() {
   for (const c of [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].filter(Boolean)) {
@@ -202,6 +204,7 @@ async function main() {
     await import('node:fs').then((fs) => fs.mkdirSync(shots, { recursive: true }));
     await page.screenshot({ path: join(shots, `${String(step).padStart(2, '0')}-${name}.png`) });
   };
+  failureShot = () => shot('failure');
   const click = async (text) => {
     const el = await page.waitForSelector(`::-p-text(${text})`, { visible: true, timeout: 15000 });
     await el.click();
@@ -243,7 +246,7 @@ async function main() {
     await page.select('#allow-registrationType', 'private');
     await type('#allow-make', 'Toyota');
     await page.select('#allow-bodyType', 'sedan');
-    await page.select('#allow-colour', 'White');
+    await type('#allow-colour', 'White');
   };
   await fillPermit('RES001', 'RSP-2026-0001', '12');
   await click('Add to list');
@@ -386,7 +389,7 @@ async function main() {
   await page.select('#hot-registrationType', 'private');
   await type('#hot-make', 'Toyota');
   await page.select('#hot-bodyType', 'wagon');
-  await page.select('#hot-colour', 'Blue');
+  await type('#hot-colour', 'Blue');
   await type('#hot-alert', 'Do not approach — prior aggressive male driver interaction');
   await type('#hot-owner', 'Male, 40s, heavy build');
   await click('Add vehicle');
@@ -574,15 +577,38 @@ async function main() {
   }
   log('record of an open timing: Record manual check opens the manual payment form');
 
-  // Scan 2 (within allowance)
+  // Scan 2 (within allowance). Field test 2026-12-08 1.2: a rescan before the allowance ends asks
+  // "Expires in N min — wait?" first; Wait records nothing, Record anyway records as before.
+  const scanCount = () => page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').count().onsuccess = (c) => res(c.target.result); };
+  }));
+  const scansBefore = await scanCount();
   await page.click('[data-testid=next-scan]');
   await page.waitForSelector('[data-testid=shutter]:not([disabled])');
   await page.click('[data-testid=shutter]');
   await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
   await page.click('[data-testid=check]');
+  await page.waitForSelector('[data-testid=too-early]', { visible: true, timeout: 20000 });
+  const earlyText = await page.$eval('[data-testid=too-early]', (el) => el.textContent.replace(/\s+/g, ' '));
+  if (!/Expires in \d+ min — wait\?/.test(earlyText)) throw new Error(`too-early prompt text: ${earlyText}`);
+  await shot('too-early');
+  await page.click('[data-testid=too-early-wait]');
+  await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 20000 });
+  if ((await scanCount()) !== scansBefore) throw new Error('Wait on the too-early prompt recorded a scan');
+  await page.click('[data-testid=shutter]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  await page.click('[data-testid=check]');
+  await page.waitForSelector('[data-testid=too-early]', { visible: true, timeout: 20000 });
+  await page.click('[data-testid=too-early-record]');
   await page.waitForSelector('[data-testid=comparison]', { timeout: 20000 });
+  log('re-scan before expiry → "Expires in N min — wait?": Wait records nothing; Record anyway records');
   const within = await page.$eval('[data-testid=comparison]', (el) => el.innerText);
   if (!/within allowance/i.test(within)) throw new Error('expected within-allowance comparison');
+  // Field test 2026-12-08 3: the re-sighting shows make and colour pickers, from the first sighting.
+  await page.waitForSelector('[data-testid=resight-vehicle] #resight-make', { visible: true });
+  await type('#resight-colour', 'Silver');
+  await page.click('[data-testid=resight-vehicle-confirm]');
+  await page.waitForSelector('[data-testid=resight-vehicle-confirm]', { hidden: true, timeout: 10000 });
   log('re-scan → scan 1 vs scan 2 with elapsed time (within allowance)');
   await shot('within');
 
@@ -607,12 +633,28 @@ async function main() {
       }),
   );
 
+  // Field test 2026-12-08 1.1: the timing is now past its allowance, so Stage 2 ("Rescan now")
+  // rings over every screen. Confirm segment alarms as they come until the alarm's own check below.
+  const autoConfirm = () => { setInterval(() => document.querySelector('[data-testid=alarm-confirm]')?.click(), 150); };
+  const alarmAnswerer = await page.evaluateOnNewDocument(autoConfirm);
+  await page.evaluate(autoConfirm);
   await page.click('[data-testid=next-scan]');
   await page.waitForSelector('[data-testid=shutter]:not([disabled])');
   await page.click('[data-testid=shutter]');
   await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
-  await page.click('[data-testid=check]');
-  await page.waitForSelector('[data-testid=comparison]', { timeout: 20000 });
+  // A ring can come up between the overlay closing and the click (CI run 47975954384): the click
+  // then lands on the overlay, so press Check again once the ring is answered. The assertions
+  // below are unchanged.
+  for (let tries = 0; ; tries++) {
+    await page.waitForSelector('[data-testid=segment-alarm]', { hidden: true, timeout: 20000 });
+    await page.click('[data-testid=check]').catch(() => undefined);
+    try {
+      await page.waitForSelector('[data-testid=comparison]', { timeout: 5000 });
+      break;
+    } catch (e) {
+      if (tries >= 3) throw e;
+    }
+  }
   const over = await page.$eval('[data-testid=comparison]', (el) => el.innerText);
   if (!/overstay/i.test(over)) throw new Error('expected overstay');
   // Field test 2026-12-07 1.1: a rescan on the same segment says "Seen here", never "Seen elsewhere".
@@ -662,8 +704,10 @@ async function main() {
       tx.onerror = () => rej(tx.error);
     };
   }));
-  // Same day: re-sighting timed against 4P, still within allowance.
+  // Same day: re-sighting timed against 4P, still within allowance (too early: Record anyway).
   await rescan();
+  await page.waitForSelector('[data-testid=too-early]', { visible: true, timeout: 20000 });
+  await page.click('[data-testid=too-early-record]');
   await page.waitForSelector('[data-testid=comparison][data-tone=pending]', { timeout: 20000 });
   await page.waitForSelector('[data-testid=disability-doubled]');
   log('overstay dismissed for a disability permit: scan kept with reason; re-timed against 2 × allowance (within 4P)');
@@ -708,6 +752,9 @@ async function main() {
   if (!(await page.$eval('[data-testid=next-scan]', (b) => b.disabled))) throw new Error('Next scan enabled during a look-alike decision');
   await shot('possible-earlier-sighting');
   await page.click('[data-testid=possible-same]');
+  // Same vehicle → a rescan of ABC123 within its allowance: too early (8 Dec 1.2), Record anyway.
+  await page.waitForSelector('[data-testid=too-early]', { visible: true, timeout: 20000 });
+  await page.click('[data-testid=too-early-record]');
   await page.waitForSelector('[data-testid=lookalike-link]', { visible: true });
   await waitText('A8C123');
   // 8AD999 is a look-alike of the hot-list plate BAD999 → verify interrupt; "Not the hot-list vehicle".
@@ -1023,9 +1070,14 @@ async function main() {
   // Vehicle details in the infringement structure, then the licence plate a second time.
   if (!(await page.$eval('[data-testid=handoff-start]', (b) => b.disabled))) throw new Error('Start enabled before vehicle details');
   await page.select('#handoff-registrationType', 'private');
-  await type('#handoff-make', 'Holden');
+  // Field test 2026-12-08 3: type-to-complete make (best-selling first): "Ho" → Honda, then Holden.
+  await type('#handoff-make', 'Ho');
+  const makeOptions = await page.$$eval('[data-testid=handoff-make-options] button', (bs) => bs.map((b) => b.dataset.value));
+  if (makeOptions.join(',') !== 'Honda,Holden') throw new Error(`make picker options: ${makeOptions.join(',')}`);
+  await page.click('[data-testid=handoff-make-options] button[data-value=Holden]');
+  if ((await page.$eval('#handoff-make', (el) => el.value)) !== 'Holden') throw new Error('make picker did not set Holden');
   await page.select('#handoff-bodyType', 'hatchback');
-  await page.select('#handoff-colour', 'White');
+  await type('#handoff-colour', 'White');
   await type('[data-testid=handoff-plate-again]', 'N0PAY1');
   await page.waitForSelector('[data-testid=handoff-plate-mismatch]', { visible: true });
   if (!(await page.$eval('[data-testid=handoff-start]', (b) => b.disabled))) throw new Error('Start enabled with mismatched plate entries');
@@ -1203,7 +1255,7 @@ async function main() {
   await page.select('#handoff-registrationType', 'private');
   await type('#handoff-make', 'Holden');
   await page.select('#handoff-bodyType', 'hatchback');
-  await page.select('#handoff-colour', 'White');
+  await type('#handoff-colour', 'White');
   await type('[data-testid=handoff-plate-again]', 'CARD02');
   await page.click('[data-testid=handoff-start]');
   await page.waitForSelector('[data-testid=record-locked]', { visible: true });
@@ -1621,6 +1673,7 @@ async function main() {
   else await waitText('OpenStreetMap contributors');
   log('S35 history and GPS pins survive an offline reload and the online map recovers');
 
+  await page.removeScriptToEvaluateOnNewDocument(alarmAnswerer.identifier);
   // Field test 2026-12-07 item 4: the pre-expiry segment alarm rings in the browser build (the
   // Android app rings natively). One segment due now; one whose timings expire after the
   // restriction ends gets the silent notice instead.
@@ -1650,7 +1703,7 @@ async function main() {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-testid=segment-alarm][data-list=smoke-alarm]', { visible: true, timeout: 30000 });
   const alarmText = await page.$eval('[data-testid=segment-alarm]', (el) => el.textContent.replace(/\s+/g, ' '));
-  for (const want of ['Alarm Street', 'between First St and Second St', '1 scan', 'Confirm', 'Snooze 5 min'])
+  for (const want of ['Expires ', 'Alarm Street', 'between First St and Second St', '1 scan', 'Confirm', 'Snooze 5 min'])
     if (!alarmText.includes(want)) throw new Error(`segment alarm missing "${want}": ${alarmText}`);
   await page.waitForSelector('[data-testid=alarm-notice][data-list=smoke-alarm-late]', { visible: true, timeout: 20000 });
   await shot('segment-alarm');
@@ -1742,7 +1795,8 @@ async function main() {
   console.log(`\nAll ${step} checks passed. Screenshots: ${shots}`);
 }
 
-main().catch((e) => {
+main().catch(async (e) => {
   console.error('\n✗ Smoke test failed:', e.message);
+  await failureShot?.().catch(() => undefined);
   process.exit(1);
 });

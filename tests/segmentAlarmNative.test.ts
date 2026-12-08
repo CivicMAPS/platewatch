@@ -65,15 +65,21 @@ describe('field test 2026-12-07 4: the native alarm learns of a save at once', (
     vi.unstubAllGlobals();
   });
 
-  it('a first sighting saved, then a re-sighting, each reschedule the native ring before the next poll', async () => {
+  it('a first sighting saved reaches the native ring before the next poll; a re-sighting leaves it (8 Dec)', async () => {
     expect(marlRing()).toBeUndefined();
     await putList(marl);
     const a = timing(marl, 'a', DAY(10));
     // The save alone (through the outbox hook, as main.ts wires it) hands the ring over.
     await saveScan(scanOf(marl, a, DAY(10)), a);
     expect(await ringBecomes(DAY(10, 45))).toBe(DAY(10, 45));
-    // A re-sighting at 10:20 moves the ring (each scan in the segment pushes it later).
+    expect(native.schedules.at(-1)?.find((x) => x.id === 'marl#2')?.at).toBe(DAY(11));
+    // A re-sighting at 10:20 does not move the ring; a second first sighting at 10:20 does.
+    const n = native.schedules.length;
     await saveScan(scanOf(marl, a, DAY(10, 20), 'resight'), { ...a, lastScanId: 'resight', scanCount: 2 });
+    for (let i = 0; i < 100 && native.schedules.length === n; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(marlRing()).toBe(DAY(10, 45));
+    const b = { ...timing(marl, 'b', DAY(10, 20)), plate: 'XYZ789' };
+    await saveScan({ ...scanOf(marl, b, DAY(10, 20)), plate: 'XYZ789' }, b);
     expect(await ringBecomes(DAY(11, 5))).toBe(DAY(11, 5));
   });
 

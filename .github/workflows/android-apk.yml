@@ -63,8 +63,28 @@ jobs:
     runs-on: ubuntu-latest
     env:
       HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+      # WS6 build traceability (8 Dec 2026): a pull_request run checks out GitHub's synthetic merge
+      # commit (refs/pull/N/merge), which is on no branch, so the field APK reported 018d404.
+      # Build the pushed head commit instead and stamp it, with its branch, into the diagnostics.
+      PLATEWATCH_BUILD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PLATEWATCH_BUILD_BRANCH: ${{ github.head_ref || github.ref_name }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.PLATEWATCH_BUILD_SHA }}
+          fetch-depth: 0
+      - name: Refuse to build a commit that is not on a pushed branch or tag
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$PLATEWATCH_BUILD_SHA" ]; then
+            echo "::error::checked out $(git rev-parse HEAD), expected $PLATEWATCH_BUILD_SHA"; exit 1
+          fi
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            git rev-parse -q --verify "refs/tags/$PLATEWATCH_BUILD_BRANCH^{commit}" >/dev/null || { echo "::error::tag $PLATEWATCH_BUILD_BRANCH not found"; exit 1; }
+          else
+            git fetch --no-tags origin "+refs/heads/$PLATEWATCH_BUILD_BRANCH:refs/remotes/origin/$PLATEWATCH_BUILD_BRANCH"
+            git merge-base --is-ancestor HEAD "origin/$PLATEWATCH_BUILD_BRANCH" || { echo "::error::$PLATEWATCH_BUILD_SHA is not on origin/$PLATEWATCH_BUILD_BRANCH"; exit 1; }
+          fi
+          echo "Building $(git rev-parse --short=7 HEAD) from $PLATEWATCH_BUILD_BRANCH"
       - uses: actions/setup-node@v6
         with:
           node-version: 22
@@ -103,10 +123,11 @@ jobs:
       - name: Name artifacts
         run: |
           STAMP=$(date -u +%Y-%m-%dT%H-%M-%SZ)
+          TAG="${STAMP}_${PLATEWATCH_BUILD_SHA:0:7}"
           mkdir -p out
-          cp android/app/build/outputs/apk/debug/app-debug.apk "out/${STAMP}_platewatch-debug.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "out/${TAG}_platewatch-debug.apk"
           if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
-            cp android/app/build/outputs/apk/release/app-release.apk "out/${STAMP}_platewatch-release.apk"
+            cp android/app/build/outputs/apk/release/app-release.apk "out/${TAG}_platewatch-release.apk"
           fi
       - uses: actions/upload-artifact@v6
         with:

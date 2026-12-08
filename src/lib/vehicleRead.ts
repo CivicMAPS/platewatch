@@ -204,3 +204,30 @@ export function mergeReads(earlier: VehicleRead | undefined, later: VehicleRead 
   }
   return out;
 }
+
+/**
+ * Field test 2026-12-08 item 3 (owner): a re-sighting takes make and colour from the first
+ * sighting (5 of 9 automatic colours changed between passes; make was blank on 6 of 9). The
+ * automatic read of the re-sighting never overwrites them, and only ever pre-fills a first
+ * sighting. The state is merged as before (a state read on the plate beats an inferred one).
+ */
+export function inheritVehicle(first: VehicleRead | undefined, auto: VehicleRead | undefined): VehicleRead | undefined {
+  const merged = mergeReads(first, auto);
+  delete merged.make;
+  delete merged.colour;
+  return vehicleRead(first?.make ?? '', first?.colour ?? '', merged.registrationState ?? '', merged.stateSource);
+}
+
+/**
+ * Make and colour to show for a sighting (pickers, hand-off): its own when inherited or set by the
+ * officer, a first sighting's automatic read, else (a re-sighting saved before 1.3.0) the first
+ * sighting's. The state as mergeReads.
+ */
+export function sightingVehicle(
+  scan: { vehicleRead?: VehicleRead; vehicleSource?: 'inherited' | 'officer' },
+  first?: { vehicleRead?: VehicleRead; vehicleSource?: 'inherited' | 'officer' },
+): VehicleRead {
+  const state = mergeReads(first?.vehicleRead, scan.vehicleRead);
+  const own = scan.vehicleSource || !first ? scan.vehicleRead : first.vehicleRead;
+  return { ...state, make: own?.make ?? '', colour: own?.colour ?? '' };
+}

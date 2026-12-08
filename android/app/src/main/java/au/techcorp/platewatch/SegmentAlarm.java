@@ -46,6 +46,23 @@ public class SegmentAlarm extends Plugin {
         call.resolve(r);
     }
 
+    /** 8 Dec item 5: sample every 5 min until `until` (0: no timing open), with what the WebView is using. */
+    @PluginMethod public void sampling(PluginCall call) {
+        BackgroundSamples.webGps = Boolean.TRUE.equals(call.getBoolean("gps",false));
+        BackgroundSamples.webCamera = Boolean.TRUE.equals(call.getBoolean("camera",false));
+        BackgroundSamples.webScreenWakeLock = Boolean.TRUE.equals(call.getBoolean("screenWakeLock",false));
+        Double until = call.getDouble("until",0.0);
+        BackgroundSamples.setUntil(getContext(),until!=null ? until.longValue() : 0L);
+        call.resolve();
+    }
+
+    @PluginMethod public void takeSamples(PluginCall call) {
+        JSONArray samples = BackgroundSamples.take(getContext());
+        JSObject r = new JSObject();
+        try { r.put("samples",new JSArray(samples.toString())); } catch (JSONException e) { r.put("samples",new JSArray()); }
+        call.resolve(r);
+    }
+
     @PluginMethod public void status(PluginCall call) {
         JSObject r = new JSObject();
         r.put("exact",SegmentAlarms.canExact(getContext()));

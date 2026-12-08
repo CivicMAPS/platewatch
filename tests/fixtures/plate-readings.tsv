@@ -71,10 +71,27 @@ UVR7Ö5	UVR705	yes
 1ŽZ3ČL	1ZZ3CL	yes
 # Item 3.3: a leading I read for the 1 (EAQ718 is also shown at single-capture review)
 IEAQ:718	1EAQ718	yes
-# Item 3.2: the state format fix (fourth column: the detected state). Web review only; the native
-# reader skips these rows. The reading as read stays a shown variant.
+# Item 3.2: the state format fix (fourth column: the detected state). Since field test 2026-12-08
+# item 2 the native patrol reader applies it too (up to 2 swaps), except rows marked web in a fifth
+# column (the lower-case glyph rule needs the case, which patrol lines lose). The reading as read
+# stays a shown variant.
 10Y3 HW	1OY3HW	yes	VIC
-S986aDJU	S986DJU	yes	SA
+S986aDJU	S986DJU	yes	SA	web
+# Field test 2026-12-08 item 2: 2 swaps (I→1, 0→O); 1 swap 2→Z into the older VIC ABC123 format
+IPJ50D	1PJ5OD	yes	VIC
+2EN393	ZEN393	yes	VIC
+# PR #23 review: the same reading on a plate printed QLD stays as read (the detected state wins)
+IPJ50D	IPJ50D	yes	QLD
+# Regression: the 9 true plates of the 8 Dec test stay as read in a Victorian area
+1DU7LX	1DU7LX	yes	VIC
+AQZ122	AQZ122	yes	VIC
+1WU6DL	1WU6DL	yes	VIC
+TUH241	TUH241	yes	VIC
+XZF157	XZF157	yes	VIC
+BJA378	BJA378	yes	VIC
+1IY2VY	1IY2VY	yes	VIC
+1PJ5OD	1PJ5OD	yes	VIC
+ZEN393	ZEN393	yes	VIC
 # Regression: field reads accepted as read stay as read in a Victorian area; custom plates stay letters
 839QI6	839QI6	yes	VIC
 XZP829	XZP829	yes	VIC

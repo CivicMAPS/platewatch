@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { BADGE_WORDS, canonicalPlate, extractPlateCandidates, isAutoCapturePlate, isBadgeWord, isPlateVariant, leadingGlyphVariant, plateTokens, reviewReadings, stateFormatFix } from '../src/lib/plate';
+import { BADGE_WORDS, canonicalPlate, extractPlateCandidates, isAutoCapturePlate, isBadgeWord, isPlateVariant, leadingGlyphVariant, plateTokens, reviewReadings, stateFormatFix, stateReading } from '../src/lib/plate';
 
 const vectors = readFileSync(new URL('./fixtures/plate-readings.tsv', import.meta.url), 'utf8')
   .split('\n')
@@ -44,6 +44,25 @@ describe('field test 2026-12-07 item 3: OCR parser accuracy', () => {
     // Never an all-letter custom plate, never a reading that fits as read.
     expect(stateFormatFix('ALLPACE', 'VIC')).toBeNull();
     expect(stateFormatFix('1OY3HW', 'VIC')).toBeNull();
+  });
+
+  it('8 Dec item 2: up to 2 swaps; the fix is primary and the raw read a variant (IPJ50D, 2EN393, 10Y3HW)', () => {
+    expect(stateFormatFix('IPJ50D', 'VIC')).toBe('1PJ5OD');
+    expect(stateFormatFix('2EN393', 'VIC')).toBe('ZEN393');
+    expect(stateFormatFix('10Y3HW', 'VIC')).toBe('1OY3HW');
+    expect(stateReading('IPJ50D', 'VIC')).toBe('1PJ5OD');
+    // Without a state it fits the QLD ABC12D format as read.
+    expect(stateReading('IPJ50D', undefined)).toBe('IPJ50D');
+    expect(reviewReadings('IPJ50D', ['IPJ50D'], 'VIC', 'IPJ50D')).toEqual({ plate: '1PJ5OD', candidates: ['1PJ5OD', 'IPJ50D'] });
+    // A reading that clean-up changed before the state was known is found again in the raw text.
+    expect(reviewReadings('1OY3HW', ['1OY3HW'], 'VIC', '1OY3HW')).toEqual({ plate: '1OY3HW', candidates: ['1OY3HW'] });
+    expect(reviewReadings('7DD2DS', ['7DD2DS'], 'VIC', 'TDD2DS').plate).toBe('7DD2DS');
+    // Patrol: the native reading is already fixed; the raw read stays a variant.
+    expect(reviewReadings('ZEN393', ['ZEN393', '2EN393'], 'VIC', 'VIC 2EN393')).toEqual({ plate: 'ZEN393', candidates: ['ZEN393', '2EN393'] });
+    expect(reviewReadings('2EN393', ['2EN393'], 'VIC', 'VIC 2EN393').plate).toBe('ZEN393');
+    // Three swaps: left for the officer. Custom all-letter plates are untouched.
+    expect(stateFormatFix('I0J50D', 'VIC')).toBeNull();
+    expect(stateFormatFix('ALLPACE', 'VIC')).toBeNull();
   });
 
   it('3.3 a 7-character reading with a leading I, İ, 1, Y or L shows its 6-character variant', () => {

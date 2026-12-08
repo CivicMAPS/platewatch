@@ -12,6 +12,7 @@ import { installHardwareSos } from './lib/hardwareSos';
 import { mountSafetyOverlay } from './ui/safetyOverlay';
 import { warmUpOcr } from './lib/ocr';
 import { installTimingSweep } from './lib/timingLife';
+import { installBackgroundSamples } from './lib/backgroundSample';
 import { alarmsChanged, installSegmentAlarms } from './lib/segmentAlarmRuntime';
 import { mountSegmentAlarmOverlay } from './ui/segmentAlarmOverlay';
 import { App } from './ui/app';
@@ -70,6 +71,8 @@ installTimingSweep(() => app.update());
 // Field test 2026-12-07 item 4: the pre-expiry segment alarm (native on Android, in the app otherwise).
 installSegmentAlarms(() => app.settings.alarmLeadMinutes);
 mountSegmentAlarmOverlay(app);
+// Field test 2026-12-08 item 5: a background sample every 5 min while any timing is open.
+installBackgroundSamples();
 // WS3 2.5 (OQ30-12): payment lookups that found the API offline are retried when the connection returns.
 const retryLookups = () => {
   if (!backendConfigured()) return;

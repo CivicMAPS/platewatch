@@ -52,6 +52,18 @@ describe('field test 2026-12-07 1.3: timing lifetime', () => {
     expect(events.filter((e) => e.kind === 'timing_close')).toMatchObject([{ reason: 'window_ended', listId: list.id }]);
   });
 
+  it('8 Dec item 5: an expiry noticed late is logged at the true expiry time, with when it was logged', async () => {
+    await saveScan(scan, timing);
+    const late = timing.allowanceEndsAt + 47 * 60_000; // the app was away: the sweep runs 47 min late
+    await sweepTimings(late);
+    await new Promise((r) => setTimeout(r, 10));
+    const events = JSON.parse(await (await diagnosticsExport('test')).text()).events as { kind: string; t: number; loggedAt?: number }[];
+    const expired = events.filter((e) => e.kind === 'timing_expired');
+    expect(expired).toHaveLength(1);
+    expect(expired[0]!.t).toBe(timing.allowanceEndsAt);
+    expect(expired[0]!.loggedAt).toBeGreaterThan(timing.allowanceEndsAt);
+  });
+
   it('a payment-only timing is not EXPIRED by an allowance; a closed timing is closed', () => {
     expect(timingDisplay({ ...timing, paymentOnly: true }, at(2026, 12, 7, 12))).toBe('running');
     expect(timingDisplay({ ...timing, status: 'reset' }, at(2026, 12, 7, 12))).toBe('closed');

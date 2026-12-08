@@ -43,12 +43,13 @@ import { feedback, unlockAudio } from '../../lib/feedback';
 import { accuracyTone, formatLatLng, FRESH_MS, geo, type GeoState } from '../../lib/geo';
 import { cropCanvas, mapCoverRect, padRect, reviewRect } from '../../lib/image';
 import { onOcrStatus, recognisePlate, warmUpOcr, type OcrStatus, type PlateOcrResult } from '../../lib/ocr';
-import { comparePlates, isValidPlate, normalisePlate, plateKey, PLATE_STATE_CODES, reviewReadings } from '../../lib/plate';
+import { comparePlates, isValidPlate, normalisePlate, plateKey, PLATE_STATE_CODES, plateTokens, reviewReadings } from '../../lib/plate';
 import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { hasNativeOcr, readMakeNative, recognisePlateNative } from '../../lib/nativeOcr';
 import { diagnosticsEnabled, heartbeat, logDiag, statsProblems } from '../../lib/diagnostics';
+import { tooEarlyEvent, tooEarlyRemainingMs, tooEarlyTitle } from '../../lib/tooEarly';
 import { timingsAtShutter } from '../../lib/timingLife';
 import { carLink, dedupSighting, mergeReadState, distanceM, nearInTimeAndPlace, sameCarRecord, sessionDismissed, typedMerge, type DedupCandidate, type PatrolRecord } from '../../lib/sightingDedup';
 import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, PlateFlag, VehicleDetails } from '../../lib/types';
@@ -56,8 +57,9 @@ import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer, 
 import { SAFE_CLEAR_LABEL } from '../../lib/hotlist';
 import { openHotAlert, raiseCode1 } from '../../lib/safety';
 import { host, officerNumber } from '../../lib/host';
-import { describeVehicle, EMPTY_VEHICLE, hasVehicle, vehicleOf } from '../../lib/vehicle';
-import { areaStateOf, makeFromText, mergeReads, resolveState, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
+import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, hasVehicle, VEHICLE_MAKES, vehicleOf } from '../../lib/vehicle';
+import { comboField } from '../comboField';
+import { areaStateOf, inheritVehicle, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { applyInfringementResult, buildHandoff, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
 import { backendState, isConfigured as backendConfigured, onBackendChange, paymentSessions, queueEvidence } from '../../lib/backend';
@@ -90,6 +92,7 @@ import {
   type StatusKind,
 } from '../components';
 import { segmentLabel } from './home';
+import { isEmptyManualCapture, noReadEvent, regoCheckFor } from '../../lib/regoCheck';
 
 type Phase = 'starting' | 'live' | 'processing' | 'confirm' | 'saving' | 'result' | 'no_camera';
 
@@ -215,6 +218,8 @@ export function scanView(params: Record<string, string>, app: App): View {
   /** 1.4: "Same position? (tyre/valve)" asked for this offer before the hand-off. */
   let positionAsk: OffenceOffer | null = null;
   let handoffVehicle: VehicleDetails = { ...EMPTY_VEHICLE };
+  /** 8 Dec item 3: the re-sighting's make and colour as edited, not yet confirmed. */
+  let vehicleDraft: { scanId: string; make: string; colour: string } | null = null;
   let plateSecond = '';
   /** Hand-off fields pre-filled from the scan's own read (not a registered entry): the officer checks them. */
   let handoffFromScan: ('make' | 'colour' | 'registrationState')[] = [];
@@ -307,6 +312,9 @@ export function scanView(params: Record<string, string>, app: App): View {
   const hotAlerted = new Map<string, { answered: Promise<HotListEvent[]>; scanId: string }>();
   /** Permit look-alike decided for this capture (plate confirmed or not a match). */
   let permitDecided = false;
+  /** Field test 2026-12-08 1.2: the too-early prompt open (time left), and Record anyway chosen. */
+  let tooEarlyPrompt: { plate: string; remainingMs: number } | null = null;
+  let tooEarlyRecord = false;
   /** Open look-alike prompt before anything is recorded: hot list first, then permit. */
   let lookalikePrompt: { kind: 'hot'; items: HotLookalike[] } | { kind: 'permit'; items: PermitLookalike[] } | null = null;
   /** Plates held, for the confirm-screen hint (28a); loaded once per capture. */
@@ -401,6 +409,15 @@ export function scanView(params: Record<string, string>, app: App): View {
         void logDiag('badge_frame', { plate: item.s.plate, make });
       }
       ocr = {plate:plateInput,candidates,confidence:0,rawText:item.s.raw || plateInput,durationMs:0,engine:'patrol',...(make ? {make} : {}),...(item.s.state && item.s.stateSource !== 'inferred' ? {registrationState:item.s.state} : {})};
+      // Field test 2026-12-08 item 2: the state format fix in patrol too (the native reader applies
+      // it per frame; this covers a reading it left). The fix is primary, the raw read a variant.
+      if (item.s.plate) {
+        const asRead = plateTokens(item.s.raw ?? '').join('');
+        const shown = reviewReadings(item.s.plate, asRead && asRead !== item.s.plate && isValidPlate(asRead) ? [...candidates, asRead] : candidates, item.s.state, item.s.raw ?? '');
+        if (shown.plate !== item.s.plate) void logDiag('state_format', { state: item.s.state ?? '', read: item.s.plate, plate: shown.plate, patrol: true });
+        ocr = { ...ocr, ...shown };
+        plateInput = ocr.plate;
+      }
       fromPatrol = true;
       reviewing = item;
       autoTiming = item.s.captureMode === 'multi';
@@ -429,6 +446,9 @@ export function scanView(params: Record<string, string>, app: App): View {
         const st = resolveState(s.state ?? '', areaStateOf(selected, settings().defaultState));
         s.state = st.state || undefined;
         s.stateSource = st.stateSource;
+        // 8 Dec item 4: an empty shutter capture is answered on the native "No plate read" alert, never
+        // queued (older native builds still send it: drop it here too).
+        if (isEmptyManualCapture(s)) { void patrol.release({path:s.path}); return; }
         void logDiag('sighting', { mode, listId: selected?.id ?? null, manual: !!s.manual, captureMode: s.captureMode, plate: s.plate, raw: s.raw ?? s.plate, badge: s.badge ?? '', state: s.state ?? '', stateSource: s.stateSource ?? null, zoom: s.zoom, fix: fixInfo(location, s.at) });
         const item: (typeof queue)[number] = {s,list:selected,variants:[] as string[],variantFrames:[] as Required<PlateVariant>[],...(s.badge ? {badge:s.badge} : {}),meta:{capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
           locationAgeMs:location ? s.at-location.timestamp:null,userAgent:navigator.userAgent,
@@ -456,6 +476,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         }
         if (keys.has(s.plate) && settings().sound) void patrol.alert();
       }));
+      listeners.push(await patrol.addListener('noRead', n => { void logDiag('no_read', noReadEvent(n.choice, n.state)); }));
       listeners.push(await patrol.addListener('variant', v => {
         void logDiag('variant', { mode, plate: v.plate, variant: v.variant });
         // Attach to the latest capture of that plate; offered as a candidate chip at review.
@@ -508,7 +529,9 @@ export function scanView(params: Record<string, string>, app: App): View {
       // 6.2: the WebView camera has stopped and released its tracks before the native bind.
       void logDiag('camera_released', { mode, ...(await camera.stop()) });
       void logDiag('patrol_start', { mode, captureMode: 'multi', zoom: settings().cameraZoom, torch: torchWanted });
-      await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: true, torch: torchWanted});
+      const areaState = areaStateOf(list, settings().defaultState);
+      const regoCheck = regoCheckFor(areaState);
+      await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: true, torch: torchWanted, state: areaState, ...(regoCheck ? {regoCheck} : {})});
     } catch(e) {
       nativeActive=false;
       await Promise.all(listeners.splice(0).map(h => h.remove()));
@@ -528,6 +551,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     hotAlerted.clear();
     permitDecided = false;
     lookalikePrompt = null;
+    tooEarlyPrompt = null;
+    tooEarlyRecord = false;
     hintSources = null;
     payForm = emptyPayForm();
     captureId = undefined;
@@ -540,6 +565,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     autoTiming = false;
     handoffVehicle = { ...EMPTY_VEHICLE };
     handoffFromScan = [];
+    vehicleDraft = null;
     plateSecond = '';
     editing = false;
     confirmError = null;
@@ -717,6 +743,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     outcome: ScanOutcome,
     observationId: string | null,
     extra: Partial<ScanRecord> = {},
+    /** A re-sighting: make and colour are inherited from this first sighting (8 Dec item 3). */
+    inherit?: { first: ScanRecord | undefined },
   ): Promise<ScanRecord> => {
     const ev = await ensureEvidence(plate);
     const p = pending!;
@@ -725,7 +753,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     let colour = paintColour.get(p);
     if (colour === undefined) paintColour.set(p, (colour = p.frame && p.plateBox ? vehicleColour(p.frame, p.plateBox) : ''));
     const st = reviewState();
-    const read = vehicleRead(ocr?.make ?? '', colour, st.state, st.stateSource);
+    const auto = vehicleRead(ocr?.make ?? '', colour, st.state, st.stateSource);
+    const read = inherit ? inheritVehicle(inherit.first?.vehicleRead, auto) : auto;
+    const autoMakeColour = { ...(auto?.make ? { make: auto.make } : {}), ...(auto?.colour ? { colour: auto.colour } : {}) };
     // OCR accuracy in the field: what was read against what the officer confirmed.
     const vc = fromPatrol && ocr ? variantCheck(ocr.candidates, plate) : undefined;
     void logDiag('record', { listId: targetListId, observationId, engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '', stateSource: read?.stateSource ?? null,
@@ -751,6 +781,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       createdAt: Date.now(),
       ...(lookalikes.length ? { lookalikes: [...lookalikes] } : {}),
       ...(read ? { vehicleRead: read } : {}),
+      ...(inherit ? { vehicleSource: 'inherited' as const, ...(Object.keys(autoMakeColour).length ? { autoVehicleRead: autoMakeColour } : {}) } : {}),
       ...(vc ? { variantCheck: vc } : {}),
       ...(seenExpiredPermit && outcome !== 'hot_sighting' ? { expiredPermit: seenExpiredPermit } : {}),
       ...extra,
@@ -766,7 +797,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     extra: Partial<ScanRecord> = {},
   ): Promise<{ saved: ScanRecord; comparison: Comparison | null }> => {
     const obs = d.observation;
-    const saved = await makeRecord(plate, list!.id, d.overstay ? 'overstay' : 'within_allowance', obs.id, extra);
+    const first = await getScan(obs.firstScanId);
+    const saved = await makeRecord(plate, list!.id, d.overstay ? 'overstay' : 'within_allowance', obs.id, extra, { first });
     const updated: Observation = {
       ...obs,
       // A timing closed after the shutter stays closed: the re-sighting is added to it.
@@ -779,7 +811,6 @@ export function scanView(params: Record<string, string>, app: App): View {
     await saveScan(saved, updated);
     // Field test 2026-12-07 6.4.
     if (d.overstay) void logDiag('overstay', { plate, listId: obs.listId, observationId: obs.id, scanId: saved.id, elapsedMs: d.elapsedMs, limitMinutes: obs.limitMinutes, restriction: obs.restrictionCode });
-    const first = await getScan(obs.firstScanId);
     return {
       saved,
       comparison: first
@@ -976,6 +1007,16 @@ export function scanView(params: Record<string, string>, app: App): View {
         void logDiag('dedup', { action: 'typed_merge', plate: plateKey(plate), keptScanId: sameCar.scanId, droppedAt: at, link: 'typed' });
         app.toast(`Same car as the ${plate} just recorded: merged into that record.`, 'info');
         resetToLive();
+        return;
+      }
+      // Field test 2026-12-08 1.2: a rescan before the allowance ends asks first (Wait records nothing).
+      // Not for a hot-list vehicle: its officer-safety result is never held back.
+      const early = l.type === 'timed' && !tooEarlyRecord && !exactHot.length ? tooEarlyRemainingMs(d) : null;
+      if (early !== null) {
+        tooEarlyPrompt = { plate, remainingMs: early };
+        phase = 'confirm';
+        feedback('warn', settings());
+        app.update();
         return;
       }
       // A timed kerb that is a permit zone at this time ("PZ at all other times") is checked like a
@@ -1373,6 +1414,8 @@ export function scanView(params: Record<string, string>, app: App): View {
         logPlateCorrection(obs.plate);
         phase = 'confirm';
         await check();
+        // A prompt opened by Check (too early, 8 Dec 1.2) waits on the confirm screen.
+        if ((phase as Phase) === 'confirm') { app.update(); return; }
       } else if (elsewhereOpen) {
         // 1.2: the timing here waits for the officer to confirm "Seen elsewhere".
         const then: Extract<Decision, { kind: 'timed_new' }> = { kind: 'timed_new', instance: d.instance, ...(d.concession ? { concession: d.concession } : {}) };
@@ -1441,6 +1484,38 @@ export function scanView(params: Record<string, string>, app: App): View {
     lookalikePrompt = null;
     void check();
   };
+
+  /** Too early (8 Dec 1.2) → Wait: discard this read; nothing is recorded. */
+  const tooEarlyWait = () => {
+    if (!tooEarlyPrompt) return;
+    void logDiag('too_early', tooEarlyEvent(tooEarlyPrompt.plate, tooEarlyPrompt.remainingMs, 'wait'));
+    app.toast(`${tooEarlyPrompt.plate}: not recorded. Rescan after the allowance ends.`, 'info');
+    resetToLive();
+    app.update();
+  };
+
+  /** Too early (8 Dec 1.2) → Record anyway: within allowance, as before. */
+  const tooEarlyRecordAnyway = () => {
+    if (!tooEarlyPrompt) return;
+    void logDiag('too_early', tooEarlyEvent(tooEarlyPrompt.plate, tooEarlyPrompt.remainingMs, 'record'));
+    tooEarlyPrompt = null;
+    tooEarlyRecord = true;
+    void check();
+  };
+
+  const tooEarlySheet = (x: { plate: string; remainingMs: number }): TemplateResult => html`<section class="card mt-4 border-2 border-alert" role="alertdialog" aria-labelledby="too-early-title" data-testid="too-early">
+    <div class="flex items-start gap-3">
+      <span class="text-alert-strong">${icon('clock', 'h-7 w-7')}</span>
+      <div class="min-w-0 flex-1">
+        <h2 id="too-early-title" class="text-lg font-bold text-neutral-900">${tooEarlyTitle(x.remainingMs)}</h2>
+        <p class="mt-1 text-sm text-neutral-700"><span class="font-plate font-bold">${x.plate}</span> is still within its allowance. Wait discards this read; Record anyway records it within allowance.</p>
+      </div>
+    </div>
+    <div class="mt-3 grid grid-cols-2 gap-3">
+      <button type="button" class="btn-primary min-h-12" data-testid="too-early-wait" @click=${tooEarlyWait}>Wait</button>
+      <button type="button" class="btn-secondary min-h-12" data-testid="too-early-record" @click=${tooEarlyRecordAnyway}>Record anyway</button>
+    </div>
+  </section>`;
 
   /** Vehicle has moved since the first sighting: close the old chalk and restart from this scan. */
   const resetObservation = async () => {
@@ -1766,6 +1841,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         : nothing}
       ${lookalikePrompt?.kind === 'hot' ? hotLookalikeSheet(lookalikePrompt.items) : nothing}
       ${lookalikePrompt?.kind === 'permit' ? permitLookalikeSheet(lookalikePrompt.items) : nothing}
+      ${tooEarlyPrompt ? tooEarlySheet(tooEarlyPrompt) : nothing}
       ${confirmError ? html`<div class="mt-4">${banner('alert', confirmError.title, confirmError.body, 'confirm-error')}</div>` : nothing}
       ${fromPatrol ? nothing : lookalikeHint()}
       <form class="card mt-4" @submit=${(e: Event) => { e.preventDefault(); void check(); }}>
@@ -1890,6 +1966,58 @@ export function scanView(params: Record<string, string>, app: App): View {
         ? html`<button type="button" class="btn-secondary mt-4 w-full" data-testid="dismiss-alert" @click=${() => { dismissOpen = true; app.update(); }}>${icon('x')} Dismiss offence alert</button>`
         : nothing}
       ${result?.dismissedReason ? nothing : html`<button type="button" class="btn-secondary mt-3 w-full" @click=${resetObservation}>${icon('refresh')} Vehicle moved — restart timing</button>`}
+    </section>
+    ${resightVehicleCard(c)}`;
+  };
+
+  /* Field test 2026-12-08 item 3: make and colour on a re-sighting, inherited from the first sighting. */
+  const vehicleShown = (c: Comparison) => {
+    const v = sightingVehicle(c.current, c.first);
+    return vehicleDraft?.scanId === c.current.id ? vehicleDraft : { scanId: c.current.id, make: v.make ?? '', colour: v.colour ?? '' };
+  };
+
+  /** Confirm: the re-sighting, and its first sighting, keep the officer's make and colour. */
+  const confirmVehicle = async (c: Comparison) => {
+    const v = vehicleShown(c);
+    const make = canonicalOption(VEHICLE_MAKES, v.make), colour = canonicalOption(COLOURS, v.colour);
+    try {
+      const saved = await serialPayment(async () => {
+        const out: ScanRecord[] = [];
+        for (const id of [...new Set([c.current.id, c.first.id])]) {
+          const fresh = await getScan(id);
+          if (!fresh) continue;
+          const rec: ScanRecord = { ...fresh, vehicleRead: { ...fresh.vehicleRead, make, colour }, vehicleSource: 'officer' };
+          if (!make) delete rec.vehicleRead!.make;
+          if (!colour) delete rec.vehicleRead!.colour;
+          await saveScan(rec);
+          out.push(rec);
+        }
+        return out;
+      });
+      void logDiag('vehicle_confirm', { plate: c.current.plate, scanId: c.current.id, make, colour, changed: make !== (sightingVehicle(c.current, c.first).make ?? '') || colour !== (sightingVehicle(c.current, c.first).colour ?? '') });
+      const cur = saved.find((x) => x.id === c.current.id);
+      const first = saved.find((x) => x.id === c.first.id);
+      if (result?.comparison && result.saved?.id === c.current.id && cur) result = { ...withSaved(result, cur, undefined), comparison: { ...result.comparison, current: cur, ...(first ? { first } : {}) } };
+      vehicleDraft = null;
+      app.toast('Make and colour confirmed.', 'info');
+    } catch (e) {
+      app.toast(`Not saved: ${(e as Error).message}`, 'error');
+    }
+    app.update();
+  };
+
+  const resightVehicleCard = (c: Comparison): TemplateResult => {
+    const v = vehicleShown(c);
+    const confirmed = c.current.vehicleSource === 'officer' && vehicleDraft?.scanId !== c.current.id;
+    const edit = (patch: Partial<{ make: string; colour: string }>) => { vehicleDraft = { ...v, ...patch }; app.update(); };
+    return html`<section class="card mt-3" data-testid="resight-vehicle">
+      <h3 class="text-sm font-semibold text-neutral-900">Vehicle</h3>
+      <p class="mt-1 text-xs text-neutral-600">${confirmed ? 'Confirmed by you.' : 'From the first sighting: edit or confirm.'}</p>
+      <div class="mt-2 grid grid-cols-2 gap-3">
+        ${comboField({ id: 'resight-make', label: 'Make', value: v.make, options: VEHICLE_MAKES, placeholder: 'e.g. Toyota', onChange: (make) => edit({ make }) })}
+        ${comboField({ id: 'resight-colour', label: 'Colour', value: v.colour, options: COLOURS, placeholder: 'e.g. White', onChange: (colour) => edit({ colour }) })}
+      </div>
+      ${confirmed ? nothing : html`<button type="button" class="btn-secondary mt-3 w-full" data-testid="resight-vehicle-confirm" @click=${() => void confirmVehicle(c)}>${icon('check')} Confirm make and colour</button>`}
     </section>`;
   };
 
@@ -2260,7 +2388,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (disposed || result?.saved?.id !== scan.id || result.saved.key !== key || result.saved.paymentConflict || !sameOffer(currentOffer(), offer)) return;
     // Registered details win; captured make, colour and state fill the gaps.
     const registered = vehicleOf(hot ?? permit ?? {});
-    const read = mergeReads(firstScan?.vehicleRead, result.saved.vehicleRead);
+    // 8 Dec item 3: a re-sighting's make and colour are the first sighting's (or the officer's).
+    const read = sightingVehicle(result.saved, firstScan);
+    if (vehicleDraft?.scanId === scan.id) Object.assign(read, { make: canonicalOption(VEHICLE_MAKES, vehicleDraft.make), colour: canonicalOption(COLOURS, vehicleDraft.colour) });
     // vehicleOf defaults the state to VIC: only an entry's own state counts as registered.
     const entryState = ((hot ?? permit) as Partial<VehicleDetails> | undefined)?.registrationState ?? '';
     handoffFromScan = (['make', 'colour', 'registrationState'] as const).filter((k) => !(k === 'registrationState' ? entryState : registered[k]) && read[k]);

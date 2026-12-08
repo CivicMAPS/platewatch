@@ -22,6 +22,14 @@ export class CameraError extends Error {
 /** The longest stop() waits for the tracks to report ended. */
 const STOP_WAIT_MS = 1_000;
 
+/** Cameras open now (8 Dec item 5: the background sample says whether one is, and holds a wake lock). */
+const open = new Set<CameraController>();
+
+export function cameraUse(): { active: boolean; screenWakeLock: boolean } {
+  const cams = [...open];
+  return { active: cams.some((c) => c.active), screenWakeLock: cams.some((c) => c.holdsWakeLock) };
+}
+
 export class CameraController {
   private stream: MediaStream | null = null;
   private video: HTMLVideoElement | null = null;
@@ -32,6 +40,10 @@ export class CameraController {
 
   static get supported(): boolean {
     return typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
+  }
+
+  get holdsWakeLock(): boolean {
+    return !!this.wakeLock && !this.wakeLock.released;
   }
 
   get active(): boolean {
@@ -62,6 +74,7 @@ export class CameraController {
       // A stop() while the camera is opening waits for it, then closes it (6.2).
       this.opening = request.then(() => undefined, () => undefined);
       this.stream = await request;
+      open.add(this);
     } catch (e) {
       const name = (e as DOMException).name;
       if (name === 'NotAllowedError' || name === 'SecurityError')
@@ -148,6 +161,7 @@ export class CameraController {
     const tracks = this.stream?.getTracks() ?? [];
     for (const t of tracks) t.stop();
     this.stream = null;
+    open.delete(this);
     if (this.video) this.video.srcObject = null;
     while (tracks.some((t) => t.readyState !== 'ended') && Date.now() - t0 < STOP_WAIT_MS) await new Promise((r) => setTimeout(r, 20));
     this.torchOn = false;

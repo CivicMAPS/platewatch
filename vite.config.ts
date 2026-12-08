@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import pkg from './package.json' with { type: 'json' };
+import { appBuild } from './scripts/build-info.mjs';
 
 /**
  * Content Security Policy applied to the production build.
@@ -103,26 +104,15 @@ function cspPlugin(): Plugin {
   };
 }
 
-/** Commit and CI run number of this build, for the diagnostics export; "local" outside CI. */
-function appBuild(): { commit: string; number: number | null } {
-  let commit = (process.env.GITHUB_SHA ?? '').slice(0, 7);
-  if (!commit) {
-    try {
-      commit = execSync('git rev-parse --short=7 HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
-    } catch {
-      commit = 'local';
-    }
-  }
-  const run = Number(process.env.GITHUB_RUN_NUMBER);
-  return { commit, number: Number.isFinite(run) && run > 0 ? run : null };
-}
-
 export default defineConfig({
   base: './',
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
-    // Which build is on the phone (6 Dec 2026: a stale APK could not be told from a new one).
-    __APP_BUILD__: JSON.stringify(appBuild()),
+    // Which build is on the phone (6 Dec 2026: a stale APK could not be told from a new one;
+    // 8 Dec 2026: the branch too, as the commit alone did not say where it came from).
+    __APP_BUILD__: JSON.stringify(
+      appBuild(process.env, (args) => execSync(`git ${args}`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()),
+    ),
   },
   plugins: [
     tailwindcss(),

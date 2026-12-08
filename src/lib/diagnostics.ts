@@ -73,13 +73,13 @@ export async function clearDiagnostics(): Promise<void> {
   await (await db()).clear('events');
 }
 
-export async function diagnosticsExport(appVersion: string, build?: { commit: string; number: number | null }): Promise<Blob> {
+export async function diagnosticsExport(appVersion: string, build?: { commit: string; branch: string; number: number | null }): Promise<Blob> {
   const events = (await (await db()).getAll('events')) as DiagEvent[];
   const body = {
     schema: 'platewatch-diagnostics',
     version: 1,
     appVersion,
-    // Commit and CI run of the build that wrote this export (versionCode on Android).
+    // Commit, branch and CI run of the build that wrote this export (versionCode on Android).
     ...(build ? { build } : {}),
     exportedAt: new Date().toISOString(),
     userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',

@@ -862,7 +862,10 @@ public class PatrolCamera extends Plugin {
                 if (!plateShaped(line)) continue;
                 Rect box = line.getBoundingBox();
                 if (!zone.contains(box.centerX(),box.centerY())) {outsideGuide++;continue;}
-                String plate = PlateRules.reading(areaState,plateText(line));
+                // The state printed on the plate wins over the patrol area's (PR #23 review: an
+                // interstate plate is not given the area's format fix).
+                String regState = stateNear(result,box);
+                String plate = PlateRules.reading(PlateRules.registrationState(regState,areaState),plateText(line));
                 if (!PlateRules.autoCapture(plate)) {notPlate++;continue;}
                 plateLines++;
                 if (!seen.add(plate)) continue;
@@ -887,7 +890,7 @@ public class PatrolCamera extends Plugin {
                     v.put("plate",plate); v.put("variant",agreeing);
                     pendingVariants.add(v);
                 }
-                if (!emitSighting(frame,rotation,at,plate,rawText(line),shifted(box,read.left,read.top),visible,false,badgeFor(plate,now,vehicle),stateNear(result,box),now)) {finish();break;}
+                if (!emitSighting(frame,rotation,at,plate,rawText(line),shifted(box,read.left,read.top),visible,false,badgeFor(plate,now,vehicle),regState,now)) {finish();break;}
                 for (JSObject v:pendingVariants) notifyListeners("variant",v);
                 pendingVariants.clear();
             }
@@ -913,14 +916,15 @@ public class PatrolCamera extends Plugin {
             if (!seen.contains(b.centerX(),b.centerY())) continue;
             double dx = b.exactCenterX()-guideBox.exactCenterX(), dy = b.exactCenterY()-guideBox.exactCenterY();
             // Prefer the line nearest the guide; larger text breaks near-ties; plate formats win.
-            double score = Math.hypot(dx,dy)-b.height()-(PlateRules.autoCapture(PlateRules.reading(areaState,plateText(line))) ? guideBox.height() : 0);
+            double score = Math.hypot(dx,dy)-b.height()-(PlateRules.autoCapture(PlateRules.reading(PlateRules.registrationState(stateNear(result,b),areaState),plateText(line))) ? guideBox.height() : 0);
             if (score<bestScore) {bestScore=score;best=line;}
         }
-        String plate = best!=null ? PlateRules.reading(areaState,plateText(best)) : "";
+        String regState = best!=null ? stateNear(result,best.getBoundingBox()) : "";
+        String plate = best!=null ? PlateRules.reading(PlateRules.registrationState(regState,areaState),plateText(best)) : "";
         // 8 Dec item 4: nothing read → no sighting (the frame is never saved); ask the officer instead.
         if (plate.isEmpty()) { getActivity().runOnUiThread(this::noPlateRead); return; }
         Rect box = best!=null ? shifted(best.getBoundingBox(),read.left,read.top) : guideRect(visible,0f,0f);
-        if (!emitSighting(frame,rotation,at,plate,best!=null ? rawText(best) : "",box,visible,true,badgeFor(plate,now,vehicle),best!=null ? stateNear(result,best.getBoundingBox()) : "",now)) finish();
+        if (!emitSighting(frame,rotation,at,plate,best!=null ? rawText(best) : "",box,visible,true,badgeFor(plate,now,vehicle),regState,now)) finish();
     }
 
     /**

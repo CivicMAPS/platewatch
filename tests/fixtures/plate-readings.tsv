@@ -80,6 +80,8 @@ S986aDJU	S986DJU	yes	SA	web
 # Field test 2026-12-08 item 2: 2 swaps (I→1, 0→O); 1 swap 2→Z into the older VIC ABC123 format
 IPJ50D	1PJ5OD	yes	VIC
 2EN393	ZEN393	yes	VIC
+# PR #23 review: the same reading on a plate printed QLD stays as read (the detected state wins)
+IPJ50D	IPJ50D	yes	QLD
 # Regression: the 9 true plates of the 8 Dec test stay as read in a Victorian area
 1DU7LX	1DU7LX	yes	VIC
 AQZ122	AQZ122	yes	VIC

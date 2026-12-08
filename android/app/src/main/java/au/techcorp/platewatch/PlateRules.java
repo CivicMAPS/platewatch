@@ -198,6 +198,15 @@ final class PlateRules {
         return outs.size()==1 ? outs.iterator().next() : null;
     }
 
+    /**
+     * The state whose format fix applies: the one printed on the plate when read, else the patrol
+     * area's (as resolveState does for the record; PR #23 review: an interstate plate keeps its
+     * own format).
+     */
+    static String registrationState(String detected,String area) {
+        return detected!=null && !detected.isEmpty() ? detected : (area!=null ? area : "");
+    }
+
     /** See stateReading in src/lib/plate.ts: the state fix when it applies, else canonical. */
     static String reading(String state,String input) {
         String fixed = stateFix(input,state);

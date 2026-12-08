@@ -35,6 +35,15 @@ public class PlateRulesTest {
     }
 
     /** Field test 2026-12-08 item 2: up to 2 swaps, in patrol too (shared with tests/plateRules.test.ts). */
+    @Test public void detectedStateWinsOverTheArea() {
+        // A QLD plate read in a VIC patrol area keeps its QLD format (IPJ50D, not 1PJ5OD).
+        assertEquals("QLD",PlateRules.registrationState("QLD","VIC"));
+        assertEquals("IPJ50D",PlateRules.reading(PlateRules.registrationState("QLD","VIC"),"IPJ50D"));
+        // No state read on the plate: the area's.
+        assertEquals("VIC",PlateRules.registrationState("","VIC"));
+        assertEquals("1PJ5OD",PlateRules.reading(PlateRules.registrationState("","VIC"),"IPJ50D"));
+    }
+
     @Test public void stateFormatFix() {
         assertEquals("1PJ5OD",PlateRules.reading("VIC","IPJ50D"));
         assertEquals("ZEN393",PlateRules.reading("VIC","2EN393"));

@@ -1,0 +1,13 @@
+{
+  "description": "Vehicle makes for the make picker, best-selling first. Ordered by Australian new-vehicle deliveries for calendar 2025 (VFACTS full year, as published by CarExpert on 6 Jan 2026). Makes with no 2025 sales that are still common on the road follow, alphabetically. Update `source` and the order when the next annual figures are out (field test 2026-12-08 item 3: keep the list as data, not code).",
+  "source": "VFACTS 2025 full year (https://www.carexpert.com.au/car-news/vfacts-2025-another-record-year-for-new-vehicle-sales-in-australia-but-growth-modest-overall)",
+  "makes": [
+    "Toyota", "Ford", "Mazda", "Kia", "Hyundai", "Mitsubishi", "GWM", "BYD", "Isuzu", "MG",
+    "Subaru", "Nissan", "Chery", "Volkswagen", "Tesla", "Mercedes-Benz", "BMW", "Audi", "Honda", "Suzuki",
+    "Lexus", "LDV", "Land Rover", "Volvo", "Mini", "Porsche", "Geely", "Skoda", "Renault", "KGM",
+    "Chevrolet", "Omoda", "Jaecoo", "Ram", "Cupra", "Polestar", "Zeekr", "Fiat", "Jeep", "Genesis",
+    "JAC", "Peugeot", "Leapmotor", "Alfa Romeo", "Jaguar", "Deepal", "GMC", "Lamborghini", "Maserati", "Ferrari",
+    "Aston Martin", "Foton", "Bentley", "Lotus", "McLaren", "Rolls-Royce", "Denza"
+  ],
+  "notSoldIn2025": ["Citroen", "Daewoo", "Daihatsu", "Dodge", "Holden", "Hino", "Infiniti", "Proton", "Saab", "SsangYong"]
+}

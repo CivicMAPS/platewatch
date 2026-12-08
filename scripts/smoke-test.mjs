@@ -243,7 +243,7 @@ async function main() {
     await page.select('#allow-registrationType', 'private');
     await type('#allow-make', 'Toyota');
     await page.select('#allow-bodyType', 'sedan');
-    await page.select('#allow-colour', 'White');
+    await type('#allow-colour', 'White');
   };
   await fillPermit('RES001', 'RSP-2026-0001', '12');
   await click('Add to list');
@@ -386,7 +386,7 @@ async function main() {
   await page.select('#hot-registrationType', 'private');
   await type('#hot-make', 'Toyota');
   await page.select('#hot-bodyType', 'wagon');
-  await page.select('#hot-colour', 'Blue');
+  await type('#hot-colour', 'Blue');
   await type('#hot-alert', 'Do not approach — prior aggressive male driver interaction');
   await type('#hot-owner', 'Male, 40s, heavy build');
   await click('Add vehicle');
@@ -601,6 +601,11 @@ async function main() {
   log('re-scan before expiry → "Expires in N min — wait?": Wait records nothing; Record anyway records');
   const within = await page.$eval('[data-testid=comparison]', (el) => el.innerText);
   if (!/within allowance/i.test(within)) throw new Error('expected within-allowance comparison');
+  // Field test 2026-12-08 3: the re-sighting shows make and colour pickers, from the first sighting.
+  await page.waitForSelector('[data-testid=resight-vehicle] #resight-make', { visible: true });
+  await type('#resight-colour', 'Silver');
+  await page.click('[data-testid=resight-vehicle-confirm]');
+  await page.waitForSelector('[data-testid=resight-vehicle-confirm]', { hidden: true, timeout: 10000 });
   log('re-scan → scan 1 vs scan 2 with elapsed time (within allowance)');
   await shot('within');
 
@@ -1052,9 +1057,14 @@ async function main() {
   // Vehicle details in the infringement structure, then the licence plate a second time.
   if (!(await page.$eval('[data-testid=handoff-start]', (b) => b.disabled))) throw new Error('Start enabled before vehicle details');
   await page.select('#handoff-registrationType', 'private');
-  await type('#handoff-make', 'Holden');
+  // Field test 2026-12-08 3: type-to-complete make (best-selling first): "Ho" → Honda, then Holden.
+  await type('#handoff-make', 'Ho');
+  const makeOptions = await page.$$eval('[data-testid=handoff-make-options] button', (bs) => bs.map((b) => b.dataset.value));
+  if (makeOptions.join(',') !== 'Honda,Holden') throw new Error(`make picker options: ${makeOptions.join(',')}`);
+  await page.click('[data-testid=handoff-make-options] button[data-value=Holden]');
+  if ((await page.$eval('#handoff-make', (el) => el.value)) !== 'Holden') throw new Error('make picker did not set Holden');
   await page.select('#handoff-bodyType', 'hatchback');
-  await page.select('#handoff-colour', 'White');
+  await type('#handoff-colour', 'White');
   await type('[data-testid=handoff-plate-again]', 'N0PAY1');
   await page.waitForSelector('[data-testid=handoff-plate-mismatch]', { visible: true });
   if (!(await page.$eval('[data-testid=handoff-start]', (b) => b.disabled))) throw new Error('Start enabled with mismatched plate entries');
@@ -1232,7 +1242,7 @@ async function main() {
   await page.select('#handoff-registrationType', 'private');
   await type('#handoff-make', 'Holden');
   await page.select('#handoff-bodyType', 'hatchback');
-  await page.select('#handoff-colour', 'White');
+  await type('#handoff-colour', 'White');
   await type('[data-testid=handoff-plate-again]', 'CARD02');
   await page.click('[data-testid=handoff-start]');
   await page.waitForSelector('[data-testid=record-locked]', { visible: true });

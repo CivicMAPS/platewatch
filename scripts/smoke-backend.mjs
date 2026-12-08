@@ -291,7 +291,7 @@ async function main() {
     await app.select('#handoff-registrationType', 'private');
     await type(app, '#handoff-make', 'Holden');
     await app.select('#handoff-bodyType', 'hatchback');
-    await app.select('#handoff-colour', 'White');
+    await type(app, '#handoff-colour', 'White');
     await type(app, '[data-testid=handoff-plate-again]', plate);
     await app.waitForSelector('[data-testid=handoff-plate-match]', { visible: true });
     await tap(app, '[data-testid=handoff-start]');

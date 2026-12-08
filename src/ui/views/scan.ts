@@ -57,8 +57,9 @@ import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer, 
 import { SAFE_CLEAR_LABEL } from '../../lib/hotlist';
 import { openHotAlert, raiseCode1 } from '../../lib/safety';
 import { host, officerNumber } from '../../lib/host';
-import { describeVehicle, EMPTY_VEHICLE, hasVehicle, vehicleOf } from '../../lib/vehicle';
-import { areaStateOf, makeFromText, mergeReads, resolveState, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
+import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, hasVehicle, VEHICLE_MAKES, vehicleOf } from '../../lib/vehicle';
+import { comboField } from '../comboField';
+import { areaStateOf, inheritVehicle, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { applyInfringementResult, buildHandoff, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
 import { backendState, isConfigured as backendConfigured, onBackendChange, paymentSessions, queueEvidence } from '../../lib/backend';
@@ -216,6 +217,8 @@ export function scanView(params: Record<string, string>, app: App): View {
   /** 1.4: "Same position? (tyre/valve)" asked for this offer before the hand-off. */
   let positionAsk: OffenceOffer | null = null;
   let handoffVehicle: VehicleDetails = { ...EMPTY_VEHICLE };
+  /** 8 Dec item 3: the re-sighting's make and colour as edited, not yet confirmed. */
+  let vehicleDraft: { scanId: string; make: string; colour: string } | null = null;
   let plateSecond = '';
   /** Hand-off fields pre-filled from the scan's own read (not a registered entry): the officer checks them. */
   let handoffFromScan: ('make' | 'colour' | 'registrationState')[] = [];
@@ -555,6 +558,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     autoTiming = false;
     handoffVehicle = { ...EMPTY_VEHICLE };
     handoffFromScan = [];
+    vehicleDraft = null;
     plateSecond = '';
     editing = false;
     confirmError = null;
@@ -732,6 +736,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     outcome: ScanOutcome,
     observationId: string | null,
     extra: Partial<ScanRecord> = {},
+    /** A re-sighting: make and colour are inherited from this first sighting (8 Dec item 3). */
+    inherit?: { first: ScanRecord | undefined },
   ): Promise<ScanRecord> => {
     const ev = await ensureEvidence(plate);
     const p = pending!;
@@ -740,7 +746,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     let colour = paintColour.get(p);
     if (colour === undefined) paintColour.set(p, (colour = p.frame && p.plateBox ? vehicleColour(p.frame, p.plateBox) : ''));
     const st = reviewState();
-    const read = vehicleRead(ocr?.make ?? '', colour, st.state, st.stateSource);
+    const auto = vehicleRead(ocr?.make ?? '', colour, st.state, st.stateSource);
+    const read = inherit ? inheritVehicle(inherit.first?.vehicleRead, auto) : auto;
+    const autoMakeColour = { ...(auto?.make ? { make: auto.make } : {}), ...(auto?.colour ? { colour: auto.colour } : {}) };
     // OCR accuracy in the field: what was read against what the officer confirmed.
     const vc = fromPatrol && ocr ? variantCheck(ocr.candidates, plate) : undefined;
     void logDiag('record', { listId: targetListId, observationId, engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '', stateSource: read?.stateSource ?? null,
@@ -766,6 +774,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       createdAt: Date.now(),
       ...(lookalikes.length ? { lookalikes: [...lookalikes] } : {}),
       ...(read ? { vehicleRead: read } : {}),
+      ...(inherit ? { vehicleSource: 'inherited' as const, ...(Object.keys(autoMakeColour).length ? { autoVehicleRead: autoMakeColour } : {}) } : {}),
       ...(vc ? { variantCheck: vc } : {}),
       ...(seenExpiredPermit && outcome !== 'hot_sighting' ? { expiredPermit: seenExpiredPermit } : {}),
       ...extra,
@@ -781,7 +790,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     extra: Partial<ScanRecord> = {},
   ): Promise<{ saved: ScanRecord; comparison: Comparison | null }> => {
     const obs = d.observation;
-    const saved = await makeRecord(plate, list!.id, d.overstay ? 'overstay' : 'within_allowance', obs.id, extra);
+    const first = await getScan(obs.firstScanId);
+    const saved = await makeRecord(plate, list!.id, d.overstay ? 'overstay' : 'within_allowance', obs.id, extra, { first });
     const updated: Observation = {
       ...obs,
       // A timing closed after the shutter stays closed: the re-sighting is added to it.
@@ -794,7 +804,6 @@ export function scanView(params: Record<string, string>, app: App): View {
     await saveScan(saved, updated);
     // Field test 2026-12-07 6.4.
     if (d.overstay) void logDiag('overstay', { plate, listId: obs.listId, observationId: obs.id, scanId: saved.id, elapsedMs: d.elapsedMs, limitMinutes: obs.limitMinutes, restriction: obs.restrictionCode });
-    const first = await getScan(obs.firstScanId);
     return {
       saved,
       comparison: first
@@ -1950,6 +1959,58 @@ export function scanView(params: Record<string, string>, app: App): View {
         ? html`<button type="button" class="btn-secondary mt-4 w-full" data-testid="dismiss-alert" @click=${() => { dismissOpen = true; app.update(); }}>${icon('x')} Dismiss offence alert</button>`
         : nothing}
       ${result?.dismissedReason ? nothing : html`<button type="button" class="btn-secondary mt-3 w-full" @click=${resetObservation}>${icon('refresh')} Vehicle moved — restart timing</button>`}
+    </section>
+    ${resightVehicleCard(c)}`;
+  };
+
+  /* Field test 2026-12-08 item 3: make and colour on a re-sighting, inherited from the first sighting. */
+  const vehicleShown = (c: Comparison) => {
+    const v = sightingVehicle(c.current, c.first);
+    return vehicleDraft?.scanId === c.current.id ? vehicleDraft : { scanId: c.current.id, make: v.make ?? '', colour: v.colour ?? '' };
+  };
+
+  /** Confirm: the re-sighting, and its first sighting, keep the officer's make and colour. */
+  const confirmVehicle = async (c: Comparison) => {
+    const v = vehicleShown(c);
+    const make = canonicalOption(VEHICLE_MAKES, v.make), colour = canonicalOption(COLOURS, v.colour);
+    try {
+      const saved = await serialPayment(async () => {
+        const out: ScanRecord[] = [];
+        for (const id of [...new Set([c.current.id, c.first.id])]) {
+          const fresh = await getScan(id);
+          if (!fresh) continue;
+          const rec: ScanRecord = { ...fresh, vehicleRead: { ...fresh.vehicleRead, make, colour }, vehicleSource: 'officer' };
+          if (!make) delete rec.vehicleRead!.make;
+          if (!colour) delete rec.vehicleRead!.colour;
+          await saveScan(rec);
+          out.push(rec);
+        }
+        return out;
+      });
+      void logDiag('vehicle_confirm', { plate: c.current.plate, scanId: c.current.id, make, colour, changed: make !== (sightingVehicle(c.current, c.first).make ?? '') || colour !== (sightingVehicle(c.current, c.first).colour ?? '') });
+      const cur = saved.find((x) => x.id === c.current.id);
+      const first = saved.find((x) => x.id === c.first.id);
+      if (result?.comparison && result.saved?.id === c.current.id && cur) result = { ...withSaved(result, cur, undefined), comparison: { ...result.comparison, current: cur, ...(first ? { first } : {}) } };
+      vehicleDraft = null;
+      app.toast('Make and colour confirmed.', 'info');
+    } catch (e) {
+      app.toast(`Not saved: ${(e as Error).message}`, 'error');
+    }
+    app.update();
+  };
+
+  const resightVehicleCard = (c: Comparison): TemplateResult => {
+    const v = vehicleShown(c);
+    const confirmed = c.current.vehicleSource === 'officer' && vehicleDraft?.scanId !== c.current.id;
+    const edit = (patch: Partial<{ make: string; colour: string }>) => { vehicleDraft = { ...v, ...patch }; app.update(); };
+    return html`<section class="card mt-3" data-testid="resight-vehicle">
+      <h3 class="text-sm font-semibold text-neutral-900">Vehicle</h3>
+      <p class="mt-1 text-xs text-neutral-600">${confirmed ? 'Confirmed by you.' : 'From the first sighting: edit or confirm.'}</p>
+      <div class="mt-2 grid grid-cols-2 gap-3">
+        ${comboField({ id: 'resight-make', label: 'Make', value: v.make, options: VEHICLE_MAKES, placeholder: 'e.g. Toyota', onChange: (make) => edit({ make }) })}
+        ${comboField({ id: 'resight-colour', label: 'Colour', value: v.colour, options: COLOURS, placeholder: 'e.g. White', onChange: (colour) => edit({ colour }) })}
+      </div>
+      ${confirmed ? nothing : html`<button type="button" class="btn-secondary mt-3 w-full" data-testid="resight-vehicle-confirm" @click=${() => void confirmVehicle(c)}>${icon('check')} Confirm make and colour</button>`}
     </section>`;
   };
 
@@ -2320,7 +2381,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (disposed || result?.saved?.id !== scan.id || result.saved.key !== key || result.saved.paymentConflict || !sameOffer(currentOffer(), offer)) return;
     // Registered details win; captured make, colour and state fill the gaps.
     const registered = vehicleOf(hot ?? permit ?? {});
-    const read = mergeReads(firstScan?.vehicleRead, result.saved.vehicleRead);
+    // 8 Dec item 3: a re-sighting's make and colour are the first sighting's (or the officer's).
+    const read = sightingVehicle(result.saved, firstScan);
+    if (vehicleDraft?.scanId === scan.id) Object.assign(read, { make: canonicalOption(VEHICLE_MAKES, vehicleDraft.make), colour: canonicalOption(COLOURS, vehicleDraft.colour) });
     // vehicleOf defaults the state to VIC: only an entry's own state counts as registered.
     const entryState = ((hot ?? permit) as Partial<VehicleDetails> | undefined)?.registrationState ?? '';
     handoffFromScan = (['make', 'colour', 'registrationState'] as const).filter((k) => !(k === 'registrationState' ? entryState : registered[k]) && read[k]);

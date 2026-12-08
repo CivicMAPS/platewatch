@@ -23,6 +23,8 @@ const PORT = 4179;
 const ORIGIN = `http://localhost:${PORT}`;
 const GPS = { latitude: -37.8136276, longitude: 144.9630576, accuracy: 4 };
 const shots = process.env.SMOKE_SCREENSHOTS ?? join(root, 'smoke-screenshots');
+/** Saves the screen when a check fails (uploaded with the CI screenshots). */
+let failureShot = null;
 
 async function findChrome() {
   for (const c of [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].filter(Boolean)) {
@@ -202,6 +204,7 @@ async function main() {
     await import('node:fs').then((fs) => fs.mkdirSync(shots, { recursive: true }));
     await page.screenshot({ path: join(shots, `${String(step).padStart(2, '0')}-${name}.png`) });
   };
+  failureShot = () => shot('failure');
   const click = async (text) => {
     const el = await page.waitForSelector(`::-p-text(${text})`, { visible: true, timeout: 15000 });
     await el.click();
@@ -639,9 +642,19 @@ async function main() {
   await page.waitForSelector('[data-testid=shutter]:not([disabled])');
   await page.click('[data-testid=shutter]');
   await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
-  await page.waitForSelector('[data-testid=segment-alarm]', { hidden: true, timeout: 20000 });
-  await page.click('[data-testid=check]');
-  await page.waitForSelector('[data-testid=comparison]', { timeout: 20000 });
+  // A ring can come up between the overlay closing and the click (CI run 47975954384): the click
+  // then lands on the overlay, so press Check again once the ring is answered. The assertions
+  // below are unchanged.
+  for (let tries = 0; ; tries++) {
+    await page.waitForSelector('[data-testid=segment-alarm]', { hidden: true, timeout: 20000 });
+    await page.click('[data-testid=check]').catch(() => undefined);
+    try {
+      await page.waitForSelector('[data-testid=comparison]', { timeout: 5000 });
+      break;
+    } catch (e) {
+      if (tries >= 3) throw e;
+    }
+  }
   const over = await page.$eval('[data-testid=comparison]', (el) => el.innerText);
   if (!/overstay/i.test(over)) throw new Error('expected overstay');
   // Field test 2026-12-07 1.1: a rescan on the same segment says "Seen here", never "Seen elsewhere".
@@ -1782,7 +1795,8 @@ async function main() {
   console.log(`\nAll ${step} checks passed. Screenshots: ${shots}`);
 }
 
-main().catch((e) => {
+main().catch(async (e) => {
   console.error('\n✗ Smoke test failed:', e.message);
+  await failureShot?.().catch(() => undefined);
   process.exit(1);
 });

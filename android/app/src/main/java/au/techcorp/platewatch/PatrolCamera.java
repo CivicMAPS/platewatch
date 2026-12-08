@@ -371,6 +371,7 @@ public class PatrolCamera extends Plugin {
     private void finish() {
         if(panel==null)return;
         session=null;
+        BackgroundSamples.patrolCamera=false;
         if(noReadDialog!=null){noReadDialog.dismiss();noReadDialog=null;}
         if(diagnostics) emitStats();
         if(backCallback!=null){backCallback.remove();backCallback=null;}
@@ -413,6 +414,7 @@ public class PatrolCamera extends Plugin {
     private void buildScreen(boolean showSos) {
         Context ctx = getContext();
         panel = new FrameLayout(ctx);
+        BackgroundSamples.patrolCamera=true;
         panel.setBackgroundColor(Color.BLACK);
         panel.addView(new PreviewView(ctx)); // child 0: camera feed
 

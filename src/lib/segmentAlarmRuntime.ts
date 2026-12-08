@@ -14,11 +14,26 @@ import {
 } from './segmentAlarm';
 
 interface NativeEvent { id: string; kind: 'fired' | 'confirm' | 'snooze' | 'missed'; at: number }
+/** A background sample taken by the native alarm (BackgroundSamples.java). */
+export interface NativeSample {
+  at: number;
+  battery?: number;
+  charging?: boolean;
+  screenOn?: boolean;
+  idle?: boolean;
+  gps: boolean;
+  gpsProvider?: boolean;
+  camera: boolean;
+  wakeLocks: string[];
+}
 interface SegmentAlarmPlugin {
   schedule(o: { alarms: ReturnType<typeof nativeSchedule> }): Promise<void>;
   takeEvents(): Promise<{ events: NativeEvent[] }>;
   status(): Promise<{ exact: boolean; fullScreen: boolean }>;
   openSettings(o: { kind: 'exact' | 'fullScreen' }): Promise<void>;
+  /** 8 Dec item 5 (backgroundSample.ts): sample every 5 min until `until`; what the WebView uses. */
+  sampling(o: { until: number; gps: boolean; camera: boolean; screenWakeLock: boolean }): Promise<void>;
+  takeSamples(): Promise<{ samples: NativeSample[] }>;
   addListener(event: 'changed', fn: () => void): Promise<PluginListenerHandle>;
 }
 
@@ -177,6 +192,12 @@ export async function alarmPermissions(): Promise<{ exact: boolean; fullScreen: 
 export async function openAlarmSettings(kind: 'exact' | 'fullScreen'): Promise<void> {
   if (hasNativeAlarm()) await plugin.openSettings({ kind });
 }
+
+/** The background sampler's native side (the SegmentAlarm plugin carries it). */
+export const nativeSamples = {
+  sampling: (o: Parameters<SegmentAlarmPlugin['sampling']>[0]): Promise<void> => plugin.sampling(o),
+  take: async (): Promise<NativeSample[]> => (await plugin.takeSamples()).samples ?? [],
+};
 
 let installed = false;
 

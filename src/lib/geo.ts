@@ -36,6 +36,11 @@ export class GeoTracker {
   private listeners = new Set<(s: GeoState) => void>();
   state: GeoState = { status: 'idle' };
 
+  /** The GNSS watch is running (8 Dec item 5: reported in background samples). */
+  get watching(): boolean {
+    return this.watchId !== null;
+  }
+
   get supported(): boolean {
     return typeof navigator !== 'undefined' && 'geolocation' in navigator;
   }

@@ -41,10 +41,15 @@ export function diagnosticsEnabled(): boolean {
 }
 
 /** Record an event. Never throws: diagnostics must not break a capture. */
-export async function logDiag(kind: string, data: Record<string, unknown> = {}): Promise<void> {
+/**
+ * Log an event at now, or at `at` when it happened earlier (8 Dec item 5: an expiry noticed late,
+ * a background sample taken while the app was away); `loggedAt` then says when it was written.
+ */
+export async function logDiag(kind: string, data: Record<string, unknown> = {}, at?: number): Promise<void> {
   if (!enabled) return;
   try {
-    await (await db()).add('events', { ...data, t: Date.now(), kind });
+    const now = Date.now();
+    await (await db()).add('events', at === undefined ? { ...data, t: now, kind } : { ...data, t: at, loggedAt: now, kind });
     if (++writes % PRUNE_EVERY === 0) await pruneDiagnostics();
   } catch (e) {
     console.warn('[diagnostics]', e);

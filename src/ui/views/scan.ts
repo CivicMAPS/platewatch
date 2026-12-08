@@ -92,6 +92,7 @@ import {
   type StatusKind,
 } from '../components';
 import { segmentLabel } from './home';
+import { isEmptyManualCapture, noReadEvent, regoCheckFor } from '../../lib/regoCheck';
 
 type Phase = 'starting' | 'live' | 'processing' | 'confirm' | 'saving' | 'result' | 'no_camera';
 
@@ -445,6 +446,9 @@ export function scanView(params: Record<string, string>, app: App): View {
         const st = resolveState(s.state ?? '', areaStateOf(selected, settings().defaultState));
         s.state = st.state || undefined;
         s.stateSource = st.stateSource;
+        // 8 Dec item 4: an empty shutter capture is answered on the native "No plate read" alert, never
+        // queued (older native builds still send it: drop it here too).
+        if (isEmptyManualCapture(s)) { void patrol.release({path:s.path}); return; }
         void logDiag('sighting', { mode, listId: selected?.id ?? null, manual: !!s.manual, captureMode: s.captureMode, plate: s.plate, raw: s.raw ?? s.plate, badge: s.badge ?? '', state: s.state ?? '', stateSource: s.stateSource ?? null, zoom: s.zoom, fix: fixInfo(location, s.at) });
         const item: (typeof queue)[number] = {s,list:selected,variants:[] as string[],variantFrames:[] as Required<PlateVariant>[],...(s.badge ? {badge:s.badge} : {}),meta:{capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
           locationAgeMs:location ? s.at-location.timestamp:null,userAgent:navigator.userAgent,
@@ -472,6 +476,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         }
         if (keys.has(s.plate) && settings().sound) void patrol.alert();
       }));
+      listeners.push(await patrol.addListener('noRead', n => { void logDiag('no_read', noReadEvent(n.choice, n.state)); }));
       listeners.push(await patrol.addListener('variant', v => {
         void logDiag('variant', { mode, plate: v.plate, variant: v.variant });
         // Attach to the latest capture of that plate; offered as a candidate chip at review.
@@ -524,7 +529,9 @@ export function scanView(params: Record<string, string>, app: App): View {
       // 6.2: the WebView camera has stopped and released its tracks before the native bind.
       void logDiag('camera_released', { mode, ...(await camera.stop()) });
       void logDiag('patrol_start', { mode, captureMode: 'multi', zoom: settings().cameraZoom, torch: torchWanted });
-      await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: true, torch: torchWanted, state: areaStateOf(list, settings().defaultState)});
+      const areaState = areaStateOf(list, settings().defaultState);
+      const regoCheck = regoCheckFor(areaState);
+      await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: true, torch: torchWanted, state: areaState, ...(regoCheck ? {regoCheck} : {})});
     } catch(e) {
       nativeActive=false;
       await Promise.all(listeners.splice(0).map(h => h.remove()));

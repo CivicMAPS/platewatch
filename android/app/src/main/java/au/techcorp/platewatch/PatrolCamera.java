@@ -118,6 +118,9 @@ public class PatrolCamera extends Plugin {
     private String patrolMode = "walking";
     /** State of the patrol area (field test 2026-12-08 item 2): the state format fix applies to every reading. */
     private volatile String areaState = "";
+    /** 8 Dec item 4: what VIN opens on the "No plate read" alert (empty: no VIN button). */
+    private String regoUrl = "", regoPackage = "";
+    private android.app.AlertDialog noReadDialog;
     private int captures;
 
     // Diagnostics counters, reported every STATS_INTERVAL_MS while diagnostics are on.
@@ -188,6 +191,9 @@ public class PatrolCamera extends Plugin {
             multi = !"single".equals(call.getString("captureMode","multi"));
             diagnostics = Boolean.TRUE.equals(call.getBoolean("diagnostics",false));
             areaState = call.getString("state","");
+            JSObject rego = call.getObject("regoCheck");
+            regoUrl = rego!=null ? rego.getString("url","") : "";
+            regoPackage = rego!=null ? rego.getString("androidPackage","") : "";
             torchOn = Boolean.TRUE.equals(call.getBoolean("torch",false));
             initialZoom = call.getDouble("zoom",1.0).floatValue();
             presets.clear();
@@ -365,6 +371,7 @@ public class PatrolCamera extends Plugin {
     private void finish() {
         if(panel==null)return;
         session=null;
+        if(noReadDialog!=null){noReadDialog.dismiss();noReadDialog=null;}
         if(diagnostics) emitStats();
         if(backCallback!=null){backCallback.remove();backCallback=null;}
         unwatchThermal();
@@ -908,6 +915,8 @@ public class PatrolCamera extends Plugin {
             if (score<bestScore) {bestScore=score;best=line;}
         }
         String plate = best!=null ? PlateRules.reading(areaState,plateText(best)) : "";
+        // 8 Dec item 4: nothing read → no sighting (the frame is never saved); ask the officer instead.
+        if (plate.isEmpty()) { getActivity().runOnUiThread(this::noPlateRead); return; }
         Rect box = best!=null ? shifted(best.getBoundingBox(),read.left,read.top) : guideRect(visible,0f,0f);
         if (!emitSighting(frame,rotation,at,plate,best!=null ? rawText(best) : "",box,visible,true,badgeFor(plate,now,vehicle),best!=null ? stateNear(result,best.getBoundingBox()) : "",now)) finish();
     }
@@ -1168,6 +1177,41 @@ public class PatrolCamera extends Plugin {
         int w = frameWidth, h = frameHeight, cw = cropWidth, ch = cropHeight, ow = ocrWidth, oh = ocrHeight;
         resetStats();
         frameWidth = w; frameHeight = h; cropWidth = cw; cropHeight = ch; ocrWidth = ow; ocrHeight = oh;
+    }
+
+    /* ───────────── No plate read (8 Dec item 4) ───────────── */
+
+    /** Buzz, then Dismiss (the capture is discarded) or VIN (also opens the area's registration check). */
+    private void noPlateRead() {
+        if (panel==null || (noReadDialog!=null && noReadDialog.isShowing())) return;
+        android.os.Vibrator v = (android.os.Vibrator) getContext().getSystemService(Context.VIBRATOR_SERVICE);
+        if (v!=null && v.hasVibrator()) {
+            long[] buzz = {0,250,120,250};
+            if (Build.VERSION.SDK_INT>=26) v.vibrate(android.os.VibrationEffect.createWaveform(buzz,-1));
+            else v.vibrate(buzz,-1);
+        }
+        boolean vin = !regoUrl.isEmpty();
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(getActivity())
+            .setTitle("No plate read")
+            .setMessage(vin ? "Nothing was saved. VIN opens the registration check." : "Nothing was saved.")
+            .setCancelable(false)
+            .setNegativeButton("Dismiss",(d,w) -> noReadAnswered("dismiss"));
+        if (vin) b.setPositiveButton("VIN",(d,w) -> { noReadAnswered("vin"); openRegoCheck(); });
+        noReadDialog = b.show();
+    }
+
+    private void noReadAnswered(String choice) {
+        JSObject e = new JSObject();
+        e.put("choice",choice); e.put("state",areaState); e.put("at",System.currentTimeMillis());
+        notifyListeners("noRead",e);
+    }
+
+    /** The state's app when installed (QLD), else its page in the external browser (or Play). */
+    private void openRegoCheck() {
+        Intent intent = regoPackage.isEmpty() ? null : getContext().getPackageManager().getLaunchIntentForPackage(regoPackage);
+        if (intent==null) intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(regoUrl));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { getContext().startActivity(intent); } catch (android.content.ActivityNotFoundException ignored) { /* no browser */ }
     }
 
     /* ───────────── Misc ───────────── */

@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import type { NoReadChoice, RegoCheck } from './regoCheck';
 import type { TextLine } from './nativeOcr';
 
 export type PatrolMode = 'walking' | 'vehicle';
@@ -127,7 +128,8 @@ interface PatrolPlugin {
   /** `zoom` is the starting zoom ratio; `presets` are the steps of the zoom button. */
   /** `torch`: the officer's torch choice this session (field test item 4); off unless they turned it on. */
   /** `state`: the patrol area's state, for the state format fix on every reading (8 Dec item 2). */
-  start(options:{mode:PatrolMode; captureMode:CaptureMode; zoom:number; presets:number[]; diagnostics:boolean; sos?:boolean; torch?:boolean; state?:string}):Promise<void>;
+  /** `regoCheck`: what VIN opens on the "No plate read" alert (8 Dec item 4); no VIN button without it. */
+  start(options:{mode:PatrolMode; captureMode:CaptureMode; zoom:number; presets:number[]; diagnostics:boolean; sos?:boolean; torch?:boolean; state?:string; regoCheck?:RegoCheck}):Promise<void>;
   stop():Promise<void>;
   alert():Promise<void>;
   release(options:{path:string}):Promise<void>;
@@ -142,6 +144,8 @@ interface PatrolPlugin {
   /** The officer pressed the torch button: what was asked for and what the camera reports. */
   addListener(event:'torch', handler:(t:{requested:boolean; on:boolean})=>void):Promise<PluginListenerHandle>;
   addListener(event:'finished', handler:()=>void):Promise<PluginListenerHandle>;
+  /** A shutter capture with no plate read was answered on the "No plate read" alert; nothing was queued. */
+  addListener(event:'noRead', handler:(n:{choice:NoReadChoice; state:string; at:number})=>void):Promise<PluginListenerHandle>;
   addListener(event:'variant', handler:(v:PlateVariant)=>void):Promise<PluginListenerHandle>;
   /** Badge text read just after a capture that had none: the make of that vehicle. */
   addListener(event:'badge', handler:(b:{plate:string; badge:string})=>void):Promise<PluginListenerHandle>;

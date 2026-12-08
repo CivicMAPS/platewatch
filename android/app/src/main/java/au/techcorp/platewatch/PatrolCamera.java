@@ -116,6 +116,8 @@ public class PatrolCamera extends Plugin {
     private float zoomMin = 1f, zoomMax = 1f, initialZoom = 1f, currentZoom = 1f;
     private boolean zoomReady, multi = true, diagnostics, shutterRequested;
     private String patrolMode = "walking";
+    /** State of the patrol area (field test 2026-12-08 item 2): the state format fix applies to every reading. */
+    private volatile String areaState = "";
     private int captures;
 
     // Diagnostics counters, reported every STATS_INTERVAL_MS while diagnostics are on.
@@ -185,6 +187,7 @@ public class PatrolCamera extends Plugin {
             boolean vehicle = "vehicle".equals(patrolMode);
             multi = !"single".equals(call.getString("captureMode","multi"));
             diagnostics = Boolean.TRUE.equals(call.getBoolean("diagnostics",false));
+            areaState = call.getString("state","");
             torchOn = Boolean.TRUE.equals(call.getBoolean("torch",false));
             initialZoom = call.getDouble("zoom",1.0).floatValue();
             presets.clear();
@@ -760,12 +763,12 @@ public class PatrolCamera extends Plugin {
     }
 
     /** Plate readings on screen in this frame (canonical, plate-like), to tell which vehicle a badge is on. */
-    private static Set<String> platesOnScreen(Text result,Rect visible) {
+    private static Set<String> platesOnScreen(Text result,Rect visible,String areaState) {
         Set<String> plates = new HashSet<>();
         for (Text.TextBlock block:result.getTextBlocks()) for (Text.Line line:block.getLines()) {
             Rect box = line.getBoundingBox();
             if (box==null || !visible.contains(box.centerX(),box.centerY()) || !plateShaped(line)) continue;
-            String plate = PlateRules.canonical(plateText(line));
+            String plate = PlateRules.reading(areaState,plateText(line));
             if (PlateRules.autoCapture(plate)) plates.add(plate);
         }
         return plates;
@@ -778,7 +781,7 @@ public class PatrolCamera extends Plugin {
             if (box==null || !visible.contains(box.centerX(),box.centerY()) || !PlateRules.makeBadge(line.getText())) continue;
             // Keep the word gaps: short makes are read as whole words (FORD XLT, not FORDXLT).
             String text = line.getText().toUpperCase(Locale.ROOT).trim();
-            String plate = badges.seen(text,platesOnScreen(result,visible),now,badgeWindow(vehicle));
+            String plate = badges.seen(text,platesOnScreen(result,visible,areaState),now,badgeWindow(vehicle));
             if (plate!=null) {
                 JSObject event = new JSObject();
                 event.put("plate",plate); event.put("badge",text);
@@ -850,7 +853,7 @@ public class PatrolCamera extends Plugin {
                 if (!plateShaped(line)) continue;
                 Rect box = line.getBoundingBox();
                 if (!zone.contains(box.centerX(),box.centerY())) {outsideGuide++;continue;}
-                String plate = PlateRules.canonical(plateText(line));
+                String plate = PlateRules.reading(areaState,plateText(line));
                 if (!PlateRules.autoCapture(plate)) {notPlate++;continue;}
                 plateLines++;
                 if (!seen.add(plate)) continue;
@@ -901,10 +904,10 @@ public class PatrolCamera extends Plugin {
             if (!seen.contains(b.centerX(),b.centerY())) continue;
             double dx = b.exactCenterX()-guideBox.exactCenterX(), dy = b.exactCenterY()-guideBox.exactCenterY();
             // Prefer the line nearest the guide; larger text breaks near-ties; plate formats win.
-            double score = Math.hypot(dx,dy)-b.height()-(PlateRules.autoCapture(PlateRules.canonical(plateText(line))) ? guideBox.height() : 0);
+            double score = Math.hypot(dx,dy)-b.height()-(PlateRules.autoCapture(PlateRules.reading(areaState,plateText(line))) ? guideBox.height() : 0);
             if (score<bestScore) {bestScore=score;best=line;}
         }
-        String plate = best!=null ? PlateRules.canonical(plateText(best)) : "";
+        String plate = best!=null ? PlateRules.reading(areaState,plateText(best)) : "";
         Rect box = best!=null ? shifted(best.getBoundingBox(),read.left,read.top) : guideRect(visible,0f,0f);
         if (!emitSighting(frame,rotation,at,plate,best!=null ? rawText(best) : "",box,visible,true,badgeFor(plate,now,vehicle),best!=null ? stateNear(result,best.getBoundingBox()) : "",now)) finish();
     }

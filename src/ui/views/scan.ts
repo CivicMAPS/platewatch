@@ -43,7 +43,7 @@ import { feedback, unlockAudio } from '../../lib/feedback';
 import { accuracyTone, formatLatLng, FRESH_MS, geo, type GeoState } from '../../lib/geo';
 import { cropCanvas, mapCoverRect, padRect, reviewRect } from '../../lib/image';
 import { onOcrStatus, recognisePlate, warmUpOcr, type OcrStatus, type PlateOcrResult } from '../../lib/ocr';
-import { comparePlates, isValidPlate, normalisePlate, plateKey, PLATE_STATE_CODES, reviewReadings } from '../../lib/plate';
+import { comparePlates, isValidPlate, normalisePlate, plateKey, PLATE_STATE_CODES, plateTokens, reviewReadings } from '../../lib/plate';
 import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
@@ -405,6 +405,15 @@ export function scanView(params: Record<string, string>, app: App): View {
         void logDiag('badge_frame', { plate: item.s.plate, make });
       }
       ocr = {plate:plateInput,candidates,confidence:0,rawText:item.s.raw || plateInput,durationMs:0,engine:'patrol',...(make ? {make} : {}),...(item.s.state && item.s.stateSource !== 'inferred' ? {registrationState:item.s.state} : {})};
+      // Field test 2026-12-08 item 2: the state format fix in patrol too (the native reader applies
+      // it per frame; this covers a reading it left). The fix is primary, the raw read a variant.
+      if (item.s.plate) {
+        const asRead = plateTokens(item.s.raw ?? '').join('');
+        const shown = reviewReadings(item.s.plate, asRead && asRead !== item.s.plate && isValidPlate(asRead) ? [...candidates, asRead] : candidates, item.s.state, item.s.raw ?? '');
+        if (shown.plate !== item.s.plate) void logDiag('state_format', { state: item.s.state ?? '', read: item.s.plate, plate: shown.plate, patrol: true });
+        ocr = { ...ocr, ...shown };
+        plateInput = ocr.plate;
+      }
       fromPatrol = true;
       reviewing = item;
       autoTiming = item.s.captureMode === 'multi';
@@ -512,7 +521,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       // 6.2: the WebView camera has stopped and released its tracks before the native bind.
       void logDiag('camera_released', { mode, ...(await camera.stop()) });
       void logDiag('patrol_start', { mode, captureMode: 'multi', zoom: settings().cameraZoom, torch: torchWanted });
-      await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: true, torch: torchWanted});
+      await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: true, torch: torchWanted, state: areaStateOf(list, settings().defaultState)});
     } catch(e) {
       nativeActive=false;
       await Promise.all(listeners.splice(0).map(h => h.remove()));

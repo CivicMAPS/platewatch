@@ -223,11 +223,19 @@ export function canonicalPlate(input: string): string {
 
 /**
  * Field test 2026-12-07 item 3.2 (owner): the general-issue formats of a state, for the state
- * format fix: VIC 1AB2CD and SA S123ABC.
+ * format fix: VIC 1AB2CD and SA S123ABC. Field test 2026-12-08 item 2 adds the older VIC ABC123
+ * (ZEN393 read as 2EN393). Mirrored in PlateRules.STATE_FORMATS.
  */
-const STATE_FORMATS: Record<string, readonly string[]> = { VIC: ['DLLDLL'], SA: ['LDDDLLL'] };
-/** Digits read for a letter at a letter position: 0 for O, 1 for I (the look-alike glyphs). */
-const DIGIT_AS_LETTER: Record<string, string> = { '0': 'O', '1': 'I' };
+const STATE_FORMATS: Record<string, readonly string[]> = { VIC: ['DLLDLL', 'LLLDDD'], SA: ['LDDDLLL'] };
+/**
+ * Look-alike swaps of the state format fix (8 Dec, up to 2): a digit read at a letter position
+ * (0→O, 1→I, 2→Z) and a letter read at a digit position (as LETTER_AS_DIGIT, but D is a plate
+ * letter here: IPJ50D must not fit ABC123 as IPJ500 beside 1PJ5OD). 5→S, 8→B, 6→G are not swapped
+ * at letter positions: 1UA55E is a real plate. Mirrored in PlateRules.java.
+ */
+const DIGIT_AS_LETTER: Record<string, string> = { '0': 'O', '1': 'I', '2': 'Z' };
+const STATE_LETTER_AS_DIGIT: Record<string, string> = { O: '0', Q: '0', I: '1', L: '1', Z: '2', S: '5', G: '6', B: '8', T: '7' };
+export const MAX_STATE_SWAPS = 2;
 
 function fitStateFormat(p: string, format: string): { out: string; fixes: number } | null {
   if (p.length !== format.length) return null;
@@ -241,17 +249,18 @@ function fitStateFormat(p: string, format: string): { out: string; fixes: number
       else if (DIGIT_AS_LETTER[c]) { out += DIGIT_AS_LETTER[c]; fixes++; }
       else return null;
     } else if (digit) out += c;
-    else if (LETTER_AS_DIGIT[c]) { out += LETTER_AS_DIGIT[c]; fixes++; }
+    else if (STATE_LETTER_AS_DIGIT[c]) { out += STATE_LETTER_AS_DIGIT[c]; fixes++; }
     else return null;
   }
-  return fixes <= MAX_FORMAT_FIXES ? { out, fixes } : null;
+  return fixes <= MAX_STATE_SWAPS ? { out, fixes } : null;
 }
 
 /**
- * 3.2: the reading corrected to the format of the detected state, when exactly one correction fits
- * it: look-alike glyphs at the wrong kind of position (10Y3 HW → 1OY3HW), or a stray lower-case
- * glyph among capitals dropped (S986aDJU → S986DJU). Null when the reading already fits, when no
- * or several corrections fit, or for an all-letter reading (a custom plate, never converted).
+ * 3.2 / 8 Dec item 2: the reading (as read, before canonicalPlate) corrected to the format of the
+ * detected state, when exactly one state format fits within up to 2 look-alike swaps (IPJ50D →
+ * 1PJ5OD, 2EN393 → ZEN393, 10Y3 HW → 1OY3HW), or a stray lower-case glyph among capitals dropped
+ * (S986aDJU → S986DJU). Null when the reading already fits, when no or several corrections fit, or
+ * for an all-letter reading (a custom plate, never converted). Mirrored in PlateRules.stateFix.
  */
 export function stateFormatFix(reading: string, state: string | undefined): string | null {
   const formats = STATE_FORMATS[(state ?? '').toUpperCase()];
@@ -265,6 +274,14 @@ export function stateFormatFix(reading: string, state: string | undefined): stri
   const outs = new Set<string>();
   for (const t of tries) for (const f of formats) { const fit = fitStateFormat(t, f); if (fit) outs.add(fit.out); }
   return outs.size === 1 ? [...outs][0]! : null;
+}
+
+/**
+ * The reading in the state's format when the state fix applies, else canonicalPlate (8 Dec item 2:
+ * the patrol reader applies the fix to every frame, so its duplicate and variant checks agree).
+ */
+export function stateReading(reading: string, state: string | undefined): string {
+  return stateFormatFix(reading, state) ?? canonicalPlate(reading);
 }
 
 /** Glyphs read for the plate's edge before a 6-character plate (3.3). */
@@ -288,11 +305,15 @@ export function leadingGlyphVariant(reading: string): string | null {
  */
 export function reviewReadings(plate: string, candidates: readonly string[], state: string | undefined, raw = ''): { plate: string; candidates: string[] } {
   if (!plate) return { plate, candidates: [...candidates] };
-  // The plate as read, case kept: the OCR token whose characters are the plate's.
-  const asRead = raw.split(/[\s|]+/).concat(raw.split('|').map((l) => l.trim())).find((t) => t && normalisePlate(t) === plate) ?? plate;
+  // The plate as read, case kept: the OCR token whose characters are the plate's, or (8 Dec) whose
+  // clean-up is the plate (IPJ50D, cleaned up to IPJ500 before the state is known).
+  const lines = raw.split('|').map((l) => l.trim());
+  const tokens = raw.split(/[\s|]+/).concat(lines, lines.map((l) => plateTokens(l).join('')));
+  const asRead = tokens.find((t) => t && normalisePlate(t) === plate) ?? tokens.find((t) => t && canonicalPlate(t) === plate) ?? plate;
   const fixed = stateFormatFix(asRead, state);
   const primary = fixed ?? plate;
-  const shown = [primary, plate, ...candidates];
+  // The raw read stays a variant (8 Dec).
+  const shown = [primary, ...(fixed ? [normalisePlate(asRead)] : []), plate, ...candidates];
   for (const c of [primary, plate]) { const v = leadingGlyphVariant(c); if (v) shown.splice(shown.indexOf(c) + 1, 0, v); }
   return { plate: primary, candidates: [...new Set(shown.filter(Boolean))].slice(0, 6) };
 }

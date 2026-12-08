@@ -126,7 +126,8 @@ export function variantCheck(candidates:readonly string[], plate:string):Variant
 interface PatrolPlugin {
   /** `zoom` is the starting zoom ratio; `presets` are the steps of the zoom button. */
   /** `torch`: the officer's torch choice this session (field test item 4); off unless they turned it on. */
-  start(options:{mode:PatrolMode; captureMode:CaptureMode; zoom:number; presets:number[]; diagnostics:boolean; sos?:boolean; torch?:boolean}):Promise<void>;
+  /** `state`: the patrol area's state, for the state format fix on every reading (8 Dec item 2). */
+  start(options:{mode:PatrolMode; captureMode:CaptureMode; zoom:number; presets:number[]; diagnostics:boolean; sos?:boolean; torch?:boolean; state?:string}):Promise<void>;
   stop():Promise<void>;
   alert():Promise<void>;
   release(options:{path:string}):Promise<void>;

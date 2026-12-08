@@ -23,14 +23,30 @@ public class PlateRulesTest {
         for (String line:vectors()) {
             if (line.isBlank() || line.startsWith("#")) continue;
             String[] c = line.split("\t");
-            // A fourth column (a state) is the single-capture state format fix (3.2), web review only.
-            if (c.length>3) continue;
-            String canonical = PlateRules.canonical(c[0]);
+            // A fourth column (a state): the state format fix, which the patrol reader applies too
+            // (8 Dec item 2), except the web-only lower-case glyph rule (a fifth column: web).
+            if (c.length>4 && "web".equals(c[4])) continue;
+            String canonical = c.length>3 ? PlateRules.reading(c[3],PlateRules.plateCharacters(c[0])) : PlateRules.canonical(c[0]);
             assertEquals("canonical "+c[0],c[1],canonical);
             assertEquals("auto-capture "+c[0],"yes".equals(c[2]),PlateRules.autoCapture(canonical));
             checked++;
         }
         assertTrue("vectors read",checked>20);
+    }
+
+    /** Field test 2026-12-08 item 2: up to 2 swaps, in patrol too (shared with tests/plateRules.test.ts). */
+    @Test public void stateFormatFix() {
+        assertEquals("1PJ5OD",PlateRules.reading("VIC","IPJ50D"));
+        assertEquals("ZEN393",PlateRules.reading("VIC","2EN393"));
+        assertEquals("1OY3HW",PlateRules.reading("VIC","10Y3HW"));
+        // Without the state, as before (canonical).
+        assertEquals("IPJ50D",PlateRules.reading("","IPJ50D"));
+        assertNull(PlateRules.stateFix("10Y3HW","NSW"));
+        assertNull(PlateRules.stateFix("1OY3HW","VIC"));
+        assertNull(PlateRules.stateFix("ALLPACE","VIC"));
+        // The 9 true plates of the 8 Dec test stay as read.
+        for (String p:new String[] {"1DU7LX","AQZ122","1WU6DL","TUH241","XZF157","BJA378","1IY2VY","1PJ5OD","ZEN393"})
+            assertEquals(p,PlateRules.reading("VIC",p));
     }
 
     /** Field test 2026-12-07 item 3.1: accents folded before characters are dropped. */

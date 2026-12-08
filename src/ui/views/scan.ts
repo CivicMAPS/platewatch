@@ -49,6 +49,7 @@ import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinut
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { hasNativeOcr, readMakeNative, recognisePlateNative } from '../../lib/nativeOcr';
 import { diagnosticsEnabled, heartbeat, logDiag, statsProblems } from '../../lib/diagnostics';
+import { tooEarlyEvent, tooEarlyRemainingMs, tooEarlyTitle } from '../../lib/tooEarly';
 import { timingsAtShutter } from '../../lib/timingLife';
 import { carLink, dedupSighting, mergeReadState, distanceM, nearInTimeAndPlace, sameCarRecord, sessionDismissed, typedMerge, type DedupCandidate, type PatrolRecord } from '../../lib/sightingDedup';
 import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, PlateFlag, VehicleDetails } from '../../lib/types';
@@ -307,6 +308,9 @@ export function scanView(params: Record<string, string>, app: App): View {
   const hotAlerted = new Map<string, { answered: Promise<HotListEvent[]>; scanId: string }>();
   /** Permit look-alike decided for this capture (plate confirmed or not a match). */
   let permitDecided = false;
+  /** Field test 2026-12-08 1.2: the too-early prompt open (time left), and Record anyway chosen. */
+  let tooEarlyPrompt: { plate: string; remainingMs: number } | null = null;
+  let tooEarlyRecord = false;
   /** Open look-alike prompt before anything is recorded: hot list first, then permit. */
   let lookalikePrompt: { kind: 'hot'; items: HotLookalike[] } | { kind: 'permit'; items: PermitLookalike[] } | null = null;
   /** Plates held, for the confirm-screen hint (28a); loaded once per capture. */
@@ -528,6 +532,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     hotAlerted.clear();
     permitDecided = false;
     lookalikePrompt = null;
+    tooEarlyPrompt = null;
+    tooEarlyRecord = false;
     hintSources = null;
     payForm = emptyPayForm();
     captureId = undefined;
@@ -978,6 +984,16 @@ export function scanView(params: Record<string, string>, app: App): View {
         resetToLive();
         return;
       }
+      // Field test 2026-12-08 1.2: a rescan before the allowance ends asks first (Wait records nothing).
+      // Not for a hot-list vehicle: its officer-safety result is never held back.
+      const early = l.type === 'timed' && !tooEarlyRecord && !exactHot.length ? tooEarlyRemainingMs(d) : null;
+      if (early !== null) {
+        tooEarlyPrompt = { plate, remainingMs: early };
+        phase = 'confirm';
+        feedback('warn', settings());
+        app.update();
+        return;
+      }
       // A timed kerb that is a permit zone at this time ("PZ at all other times") is checked like a
       // permit zone: no timer.
       if (l.type === 'timed' && d.kind !== 'zone_permits' && d.kind !== 'permit_unconfirmed') {
@@ -1373,6 +1389,8 @@ export function scanView(params: Record<string, string>, app: App): View {
         logPlateCorrection(obs.plate);
         phase = 'confirm';
         await check();
+        // A prompt opened by Check (too early, 8 Dec 1.2) waits on the confirm screen.
+        if ((phase as Phase) === 'confirm') { app.update(); return; }
       } else if (elsewhereOpen) {
         // 1.2: the timing here waits for the officer to confirm "Seen elsewhere".
         const then: Extract<Decision, { kind: 'timed_new' }> = { kind: 'timed_new', instance: d.instance, ...(d.concession ? { concession: d.concession } : {}) };
@@ -1441,6 +1459,38 @@ export function scanView(params: Record<string, string>, app: App): View {
     lookalikePrompt = null;
     void check();
   };
+
+  /** Too early (8 Dec 1.2) → Wait: discard this read; nothing is recorded. */
+  const tooEarlyWait = () => {
+    if (!tooEarlyPrompt) return;
+    void logDiag('too_early', tooEarlyEvent(tooEarlyPrompt.plate, tooEarlyPrompt.remainingMs, 'wait'));
+    app.toast(`${tooEarlyPrompt.plate}: not recorded. Rescan after the allowance ends.`, 'info');
+    resetToLive();
+    app.update();
+  };
+
+  /** Too early (8 Dec 1.2) → Record anyway: within allowance, as before. */
+  const tooEarlyRecordAnyway = () => {
+    if (!tooEarlyPrompt) return;
+    void logDiag('too_early', tooEarlyEvent(tooEarlyPrompt.plate, tooEarlyPrompt.remainingMs, 'record'));
+    tooEarlyPrompt = null;
+    tooEarlyRecord = true;
+    void check();
+  };
+
+  const tooEarlySheet = (x: { plate: string; remainingMs: number }): TemplateResult => html`<section class="card mt-4 border-2 border-alert" role="alertdialog" aria-labelledby="too-early-title" data-testid="too-early">
+    <div class="flex items-start gap-3">
+      <span class="text-alert-strong">${icon('clock', 'h-7 w-7')}</span>
+      <div class="min-w-0 flex-1">
+        <h2 id="too-early-title" class="text-lg font-bold text-neutral-900">${tooEarlyTitle(x.remainingMs)}</h2>
+        <p class="mt-1 text-sm text-neutral-700"><span class="font-plate font-bold">${x.plate}</span> is still within its allowance. Wait discards this read; Record anyway records it within allowance.</p>
+      </div>
+    </div>
+    <div class="mt-3 grid grid-cols-2 gap-3">
+      <button type="button" class="btn-primary min-h-12" data-testid="too-early-wait" @click=${tooEarlyWait}>Wait</button>
+      <button type="button" class="btn-secondary min-h-12" data-testid="too-early-record" @click=${tooEarlyRecordAnyway}>Record anyway</button>
+    </div>
+  </section>`;
 
   /** Vehicle has moved since the first sighting: close the old chalk and restart from this scan. */
   const resetObservation = async () => {
@@ -1766,6 +1816,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         : nothing}
       ${lookalikePrompt?.kind === 'hot' ? hotLookalikeSheet(lookalikePrompt.items) : nothing}
       ${lookalikePrompt?.kind === 'permit' ? permitLookalikeSheet(lookalikePrompt.items) : nothing}
+      ${tooEarlyPrompt ? tooEarlySheet(tooEarlyPrompt) : nothing}
       ${confirmError ? html`<div class="mt-4">${banner('alert', confirmError.title, confirmError.body, 'confirm-error')}</div>` : nothing}
       ${fromPatrol ? nothing : lookalikeHint()}
       <form class="card mt-4" @submit=${(e: Event) => { e.preventDefault(); void check(); }}>

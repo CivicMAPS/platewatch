@@ -6,7 +6,7 @@
  * The state lives in this device's storage, so a deferred notice survives a restart.
  */
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
-import { getAllActiveObservations, getScansSince, getTimedLists } from './db';
+import { getAllActiveObservations, getTimedLists } from './db';
 import { logDiag } from './diagnostics';
 import {
   acknowledge, alarmQueue, deferredNotices, nativeSchedule, noticeShown, planSegment, reconcile, REPEAT_MS, tick,
@@ -25,7 +25,8 @@ interface SegmentAlarmPlugin {
 const plugin = registerPlugin<SegmentAlarmPlugin>('SegmentAlarm');
 export const hasNativeAlarm = (): boolean => Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('SegmentAlarm');
 
-const KEY = 'platewatch.segmentAlarms.v1';
+// v2 (8 Dec 2026): one entry per stage; v1 entries are planned again.
+const KEY = 'platewatch.segmentAlarms.v2';
 let entries: AlarmEntries = load();
 const subscribers = new Set<() => void>();
 
@@ -68,7 +69,7 @@ function apply(r: { entries: AlarmEntries; events: AlarmEvent[] }): AlarmEvent[]
   return r.events;
 }
 
-/** What the native alarm did while the app was away. */
+/** What the native alarm did while the app was away (ids are the stage keys, `listId` / `listId#2`). */
 function applyNative(events: readonly NativeEvent[]): AlarmEvent[] {
   const out: AlarmEvent[] = [];
   for (const n of events) {
@@ -76,10 +77,10 @@ function applyNative(events: readonly NativeEvent[]): AlarmEvent[] {
     if (!e) continue;
     if (n.kind === 'fired') {
       entries = { ...entries, [n.id]: { ...e, status: 'ringing', ringingSince: n.at, nextRingAt: n.at + REPEAT_MS } };
-      out.push({ kind: 'alarm_fired', listId: n.id, at: n.at, expiresAt: e.expiresAt });
+      out.push({ kind: 'alarm_fired', listId: e.listId, stage: e.stage, at: n.at, expiresAt: e.expiresAt });
     } else if (n.kind === 'missed') {
       entries = { ...entries, [n.id]: { ...e, status: 'missed', nextRingAt: null, ringingSince: undefined } };
-      out.push({ kind: 'alarm_missed', listId: n.id, at: n.at, expiresAt: e.expiresAt });
+      out.push({ kind: 'alarm_missed', listId: e.listId, stage: e.stage, at: n.at, expiresAt: e.expiresAt });
     } else {
       out.push(...apply(acknowledge(entries, n.id, n.kind, n.at)));
     }
@@ -88,10 +89,9 @@ function applyNative(events: readonly NativeEvent[]): AlarmEvent[] {
 }
 
 /** Plans for every timed segment with timings running. */
-export async function currentPlans(lead: number, now = Date.now()): Promise<SegmentAlarmPlan[]> {
-  const [lists, active, scans] = await Promise.all([getTimedLists(), getAllActiveObservations(), getScansSince(now - 26 * 3_600_000)]);
-  const sightings = scans.map((s) => ({ observationId: s.observationId, capturedAt: s.meta.capturedAt }));
-  return lists.map((l) => planSegment(l, active, sightings, lead)).filter((p): p is SegmentAlarmPlan => !!p);
+export async function currentPlans(lead: number): Promise<SegmentAlarmPlan[]> {
+  const [lists, active] = await Promise.all([getTimedLists(), getAllActiveObservations()]);
+  return lists.map((l) => planSegment(l, active, lead)).filter((p): p is SegmentAlarmPlan => !!p);
 }
 
 let running: Promise<void> | null = null;
@@ -101,7 +101,7 @@ async function pass(lead: number, now: number): Promise<void> {
   const native = hasNativeAlarm();
   const events: AlarmEvent[] = [];
   if (native) events.push(...applyNative((await plugin.takeEvents()).events ?? []));
-  events.push(...apply(reconcile(entries, await currentPlans(lead, now))));
+  events.push(...apply(reconcile(entries, await currentPlans(lead))));
   if (!native) events.push(...apply(tick(entries, now)));
   save();
   emit(events);
@@ -138,8 +138,9 @@ let waiting: (() => void)[] = [];
 
 /**
  * A timing or sighting was saved (review of 2026-12-07): plan again and hand the native alarm the
- * new rings now, so a first sighting saved just before the app is closed still rings, and a
- * re-sighting moves the ring. Saves in quick succession share one pass.
+ * new rings now, so a first sighting saved just before the app is closed still rings. (A
+ * re-sighting no longer moves the ring, 8 Dec, but a save is a cheap moment to re-plan.) Saves in
+ * quick succession share one pass.
  */
 export function alarmsChanged(): Promise<void> {
   const lead = leadOf;
@@ -153,17 +154,17 @@ export function alarmsChanged(): Promise<void> {
   return new Promise<void>((res) => { waiting.push(res); });
 }
 
-/** Confirm, or snooze for 5 minutes (the in-app alert). */
-export async function answerAlarm(listId: string, action: 'confirm' | 'snooze', now = Date.now()): Promise<void> {
-  emit(apply(acknowledge(entries, listId, action, now)));
+/** Confirm, or snooze for 5 minutes (the in-app alert); `key` is the stage's (`listId` / `listId#2`). */
+export async function answerAlarm(key: string, action: 'confirm' | 'snooze', now = Date.now()): Promise<void> {
+  emit(apply(acknowledge(entries, key, action, now)));
   save();
   if (hasNativeAlarm()) await plugin.schedule({ alarms: nativeSchedule(entries) }).catch(() => undefined);
   for (const fn of subscribers) fn();
 }
 
 /** The officer has seen a deferred notice (no sound: the restriction ended before the expiry). */
-export function dismissNotice(listId: string, now = Date.now()): void {
-  emit(apply(noticeShown(entries, listId, now)));
+export function dismissNotice(key: string, now = Date.now()): void {
+  emit(apply(noticeShown(entries, key, now)));
   save();
   for (const fn of subscribers) fn();
 }

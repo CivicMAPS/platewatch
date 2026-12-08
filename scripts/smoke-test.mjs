@@ -574,13 +574,31 @@ async function main() {
   }
   log('record of an open timing: Record manual check opens the manual payment form');
 
-  // Scan 2 (within allowance)
+  // Scan 2 (within allowance). Field test 2026-12-08 1.2: a rescan before the allowance ends asks
+  // "Expires in N min — wait?" first; Wait records nothing, Record anyway records as before.
+  const scanCount = () => page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').count().onsuccess = (c) => res(c.target.result); };
+  }));
+  const scansBefore = await scanCount();
   await page.click('[data-testid=next-scan]');
   await page.waitForSelector('[data-testid=shutter]:not([disabled])');
   await page.click('[data-testid=shutter]');
   await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
   await page.click('[data-testid=check]');
+  await page.waitForSelector('[data-testid=too-early]', { visible: true, timeout: 20000 });
+  const earlyText = await page.$eval('[data-testid=too-early]', (el) => el.textContent.replace(/\s+/g, ' '));
+  if (!/Expires in \d+ min — wait\?/.test(earlyText)) throw new Error(`too-early prompt text: ${earlyText}`);
+  await shot('too-early');
+  await page.click('[data-testid=too-early-wait]');
+  await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 20000 });
+  if ((await scanCount()) !== scansBefore) throw new Error('Wait on the too-early prompt recorded a scan');
+  await page.click('[data-testid=shutter]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  await page.click('[data-testid=check]');
+  await page.waitForSelector('[data-testid=too-early]', { visible: true, timeout: 20000 });
+  await page.click('[data-testid=too-early-record]');
   await page.waitForSelector('[data-testid=comparison]', { timeout: 20000 });
+  log('re-scan before expiry → "Expires in N min — wait?": Wait records nothing; Record anyway records');
   const within = await page.$eval('[data-testid=comparison]', (el) => el.innerText);
   if (!/within allowance/i.test(within)) throw new Error('expected within-allowance comparison');
   log('re-scan → scan 1 vs scan 2 with elapsed time (within allowance)');
@@ -607,10 +625,16 @@ async function main() {
       }),
   );
 
+  // Field test 2026-12-08 1.1: the timing is now past its allowance, so Stage 2 ("Rescan now")
+  // rings over every screen. Confirm segment alarms as they come until the alarm's own check below.
+  const autoConfirm = () => { setInterval(() => document.querySelector('[data-testid=alarm-confirm]')?.click(), 150); };
+  const alarmAnswerer = await page.evaluateOnNewDocument(autoConfirm);
+  await page.evaluate(autoConfirm);
   await page.click('[data-testid=next-scan]');
   await page.waitForSelector('[data-testid=shutter]:not([disabled])');
   await page.click('[data-testid=shutter]');
   await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  await page.waitForSelector('[data-testid=segment-alarm]', { hidden: true, timeout: 20000 });
   await page.click('[data-testid=check]');
   await page.waitForSelector('[data-testid=comparison]', { timeout: 20000 });
   const over = await page.$eval('[data-testid=comparison]', (el) => el.innerText);
@@ -662,8 +686,10 @@ async function main() {
       tx.onerror = () => rej(tx.error);
     };
   }));
-  // Same day: re-sighting timed against 4P, still within allowance.
+  // Same day: re-sighting timed against 4P, still within allowance (too early: Record anyway).
   await rescan();
+  await page.waitForSelector('[data-testid=too-early]', { visible: true, timeout: 20000 });
+  await page.click('[data-testid=too-early-record]');
   await page.waitForSelector('[data-testid=comparison][data-tone=pending]', { timeout: 20000 });
   await page.waitForSelector('[data-testid=disability-doubled]');
   log('overstay dismissed for a disability permit: scan kept with reason; re-timed against 2 × allowance (within 4P)');
@@ -708,6 +734,9 @@ async function main() {
   if (!(await page.$eval('[data-testid=next-scan]', (b) => b.disabled))) throw new Error('Next scan enabled during a look-alike decision');
   await shot('possible-earlier-sighting');
   await page.click('[data-testid=possible-same]');
+  // Same vehicle → a rescan of ABC123 within its allowance: too early (8 Dec 1.2), Record anyway.
+  await page.waitForSelector('[data-testid=too-early]', { visible: true, timeout: 20000 });
+  await page.click('[data-testid=too-early-record]');
   await page.waitForSelector('[data-testid=lookalike-link]', { visible: true });
   await waitText('A8C123');
   // 8AD999 is a look-alike of the hot-list plate BAD999 → verify interrupt; "Not the hot-list vehicle".
@@ -1621,6 +1650,7 @@ async function main() {
   else await waitText('OpenStreetMap contributors');
   log('S35 history and GPS pins survive an offline reload and the online map recovers');
 
+  await page.removeScriptToEvaluateOnNewDocument(alarmAnswerer.identifier);
   // Field test 2026-12-07 item 4: the pre-expiry segment alarm rings in the browser build (the
   // Android app rings natively). One segment due now; one whose timings expire after the
   // restriction ends gets the silent notice instead.
@@ -1650,7 +1680,7 @@ async function main() {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-testid=segment-alarm][data-list=smoke-alarm]', { visible: true, timeout: 30000 });
   const alarmText = await page.$eval('[data-testid=segment-alarm]', (el) => el.textContent.replace(/\s+/g, ' '));
-  for (const want of ['Alarm Street', 'between First St and Second St', '1 scan', 'Confirm', 'Snooze 5 min'])
+  for (const want of ['Expires ', 'Alarm Street', 'between First St and Second St', '1 scan', 'Confirm', 'Snooze 5 min'])
     if (!alarmText.includes(want)) throw new Error(`segment alarm missing "${want}": ${alarmText}`);
   await page.waitForSelector('[data-testid=alarm-notice][data-list=smoke-alarm-late]', { visible: true, timeout: 20000 });
   await shot('segment-alarm');

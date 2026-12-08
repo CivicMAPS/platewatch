@@ -28,6 +28,9 @@ import org.json.JSONObject;
  *   minute, then it stays on screen silently;
  * - no answer: it rings again 5 minutes after it started until expiry, then it is missed;
  * - several due: one at a time, soonest expiry first.
+ * Field test 2026-12-08 item 1: each stage of a segment's alarm (Stage 1 heads-up "Expires HH:MM",
+ * Stage 2 "Rescan now" at expiry) is handed over as its own alarm (ids `listId` and `listId#2`);
+ * `expiresAt` is that stage's end, when it is missed.
  * What happened (fired, confirm, snooze, missed) is kept for the web layer's diagnostics and state
  * ({@link #takeEvents}). Alarms are set again after a reboot or an app update (AlarmReceiver).
  */

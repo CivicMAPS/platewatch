@@ -502,6 +502,8 @@ async function loadDetail() {
           d.receipts.length ? [h('dt', {}, 'Alarm received'), h('dd', {}, d.receipts.map((r) => `${r.officerNumber} ${clock(r.at)}`).join(' · '))] : null),
         d.scanId ? h('div', { class: 'thumbs', style: 'margin-top:12px' }, img(`/api/console/evidence/${encodeURIComponent(d.scanId)}`, 'Evidence at the hit')) : null,
         d.trail.length > 1 ? [h('h2', { style: 'margin-top:14px' }, 'Location trail'), h('ul', { class: 'timeline small' }, d.trail.slice(0, 12).map((t) => h('li', {}, h('span', { class: 'mono' }, clock(t.at)), ' · ', where(t), ' ', mapLink(t))))] : null,
+        x.issuedAt ? h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn primary', 'data-testid': 'evidence-package', onclick: () => downloadPackage(x.number) }, 'Evidence package (A4 PDF)'),
+          h('span', { class: 'muted small' }, ' Built now from everything the backend holds, for a review or a court hearing.')) : null,
         h('h2', { style: 'margin-top:14px' }, 'Life cycle'),
         h('ul', { class: 'timeline' }, d.events.map((x) => h('li', {}, h('strong', {}, x.action.replace(/_/g, ' ')), ` · ${stamp(x.at)} · ${x.actor} (${x.role})${x.note ? ` — ${x.note}` : ''}`))),
         p ? [
@@ -577,6 +579,20 @@ async function voidDecision(number, approve, note) {
   await refresh();
   loadDetail();
 }
+/** The A4 evidence package, rebuilt by the backend on each download. */
+async function downloadPackage(number) {
+  try {
+    const res = await fetch(`/api/console/infringements/${encodeURIComponent(number)}/package.pdf`, { headers: { Authorization: `Bearer ${S.auth.token}`, ...(S.auth.staffId ? { 'X-Staff-Id': S.auth.staffId } : {}) } });
+    if (!res.ok) throw new Error(((await res.json().catch(() => null)) || {}).message || `HTTP ${res.status}`);
+    const url = URL.createObjectURL(await res.blob());
+    const a = h('a', { href: url, download: `infringement-${number}.pdf` });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  } catch (e) { toast(`Evidence package not built: ${e.message}`); }
+}
+
 async function markPosted(number) {
   try { await api('POST', `/api/console/infringements/${encodeURIComponent(number)}/posted`); toast('Marked posted.'); } catch (e) { toast(e.message); }
   await refresh();

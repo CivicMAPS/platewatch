@@ -1074,7 +1074,8 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const values = { offenceCode: '702' as const, timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', photos: [p] };
     await signer.closeNumber(n.number, buildIssuedRecord({ number: n.number, handoff: handoff(), values, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso }));
     await backend.queueInfringementPhoto(n.number, p.id);
-    await backend.syncNow();
+    // A sync already under way (started before the queueing) is joined; the next one sends the photo.
+    for (let k = 0; k < 5 && (await (await import('../src/lib/db')).getOutbox()).some((x) => x.kind === 'infringementPhoto' || x.kind === 'infringement'); k++) await backend.syncNow();
     expect(backend.backendState().lastError).toBeUndefined();
     expect((await (await import('../src/lib/db')).getOutbox()).filter((x) => x.kind === 'infringementPhoto')).toEqual([]);
 
@@ -1110,6 +1111,16 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
       return n.number;
     };
     const detail = async (n: string) => (await (await fetch(`${base}/api/console/infringements/${n}`, { headers: staff })).json());
+    // syncNow joins a sync already under way (one a debounced requestSync started before the change was
+    // queued) and runs again afterwards without waiting: sync until nothing of service is left queued.
+    const { getOutbox } = await import('../src/lib/db');
+    const drain = async () => {
+      for (let k = 0; k < 5; k++) {
+        await backend.syncNow();
+        if (!(await getOutbox()).some((it) => it.kind === 'service' || it.kind === 'infringementPhoto')) return;
+      }
+      throw new Error('service still queued');
+    };
     const serviceCall = (n: string, body: unknown) => fetch(`${base}/api/infringements/${n}/service`, { method: 'POST', headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': dev.keyId, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
     // Affix: printed, then a photo of the notice on the windscreen.
@@ -1120,7 +1131,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const photo = await photos.addEvidencePhoto(new Blob(['notice under the wiper'], { type: 'image/jpeg' }), 'notice_affixed', 'camera');
     backend.setServiceFlow(async ({ record }) => ({ number: record.number, method: 'affix', servedAt: toLocalIso(t(8, 28)), prints: 1, printedAt: toLocalIso(t(8, 27)), affixPhoto: photo, location: { lat: -37.81, lng: 144.96, accuracyM: 5 } }));
     expect((await backend.serveInfringement(affixed))?.method).toBe('affix');
-    await backend.syncNow();
+    await drain();
     expect(backend.backendState().lastError).toBeUndefined();
     const a = await detail(affixed);
     expect(a.service).toMatchObject({ method: 'affix', prints: 1, affixPhoto: { id: photo.id, sha256: photo.sha256, uploaded: true }, location: { lat: -37.81 } });
@@ -1132,7 +1143,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const posted = await issue('sPost', 'post');
     await backend.syncNow();
     expect((await backend.serveInfringement(posted))?.method).toBe('post');
-    await backend.syncNow();
+    await drain();
     const queue = async () => (await (await fetch(`${base}/api/console/posting-queue`, { headers: staff })).json()).infringements.map((x: { number: string }) => x.number);
     expect(await queue()).toContain(posted);
     expect(await queue()).not.toContain(affixed);
@@ -1140,6 +1151,21 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     expect((await (await fetch(`${base}/api/console/infringements/${posted}/posted`, { method: 'POST', headers: staff })).json()).status).toBe('posted');
     expect(await queue()).not.toContain(posted);
     expect((await detail(posted)).service).toMatchObject({ method: 'post', postedBy: expect.any(String) });
+
+    // The A4 evidence package, built from what the backend holds now.
+    const pkg = await fetch(`${base}/api/console/infringements/${affixed}/package.pdf`, { headers: staff });
+    expect(pkg.status).toBe(200);
+    expect(pkg.headers.get('content-type')).toBe('application/pdf');
+    const { PDFDocument } = await import('pdf-lib');
+    const doc = await PDFDocument.load(new Uint8Array(await pkg.arrayBuffer()));
+    expect(doc.getTitle()).toContain('evidence package');
+    expect(doc.getPageCount()).toBeGreaterThanOrEqual(7);
+    expect(Math.round(doc.getPage(0).getWidth())).toBe(595);
+    const unissued = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sNone' });
+    await backend.syncNow();
+    expect((await fetch(`${base}/api/console/infringements/${unissued.number}/package.pdf`, { headers: staff })).status).toBe(409);
+    await signer.closeNumber(unissued.number, null);
+    await backend.syncNow();
   });
 
   it('pointing the handset at another backend: fresh registration, signing key and chain there; the first backend\'s state is kept', async () => {

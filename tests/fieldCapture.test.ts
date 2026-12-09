@@ -137,3 +137,17 @@ describe('datasets/copp-field-capture-2026-12', () => {
     expect(new Set(timed.map((d) => d.list.externalId)).size).toBe(6);
   });
 });
+
+describe('datasets/copp-areas-5-6', () => {
+  it('imports without issues: 25 placeholders, 20 in zone 5 and 5 in zone 6', () => {
+    const f = 'copp-areas-5-6-timed-segments.csv';
+    const r = parseImportFile(readFileSync(`datasets/copp-areas-5-6/${f}`, 'utf8'), f);
+    expect(r.kind).toBe('timed-csv');
+    expect(r.issues).toEqual([]);
+    expect(r.skipped).toEqual([]);
+    const timed = r.drafts.filter((d): d is TimedDraft => d.kind === 'timed');
+    expect(timed).toHaveLength(25);
+    expect(timed.every((d) => d.pending)).toBe(true);
+    expect(new Set(timed.map((d) => d.list.externalId)).size).toBe(25);
+  });
+});

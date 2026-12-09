@@ -426,15 +426,34 @@ async function main() {
   await tap(app, '[data-testid=wiz-next]');
   await tap(app, '[data-testid=wiz-next]');
   await tap(app, '[data-testid=wiz-next]');
-  // The reissue keeps the original's service method (post).
+  // The reissue is to be affixed; the notice cannot be printed in the browser, so it goes by post instead.
+  await tap(app, '[data-testid=wiz-service-affix]');
   await tap(app, '[data-testid=wiz-next]');
   await tap(app, '[data-testid=wiz-confirm]');
   const n3 = (await app.$eval('[data-testid=wiz-number]', (e) => e.textContent)).replace(/\s/g, '');
   await tap(app, '[data-testid=wiz-issue]');
+  await app.waitForSelector('[data-testid=service-sheet]', { visible: true });
+  // While the photo of the affixed notice is saving the sheet cannot be closed (Codex review, PR 27).
+  await app.evaluate(() => {
+    window.__svc = { saving: 0, open: 0 };
+    new MutationObserver(() => {
+      if (!document.querySelector('[data-testid=service-photo-saving]')) return;
+      window.__svc.saving++;
+      for (const id of ['service-done', 'service-later', 'service-change-post']) if (!document.querySelector(`[data-testid=${id}]`)?.disabled) window.__svc.open++;
+    }).observe(document.body, { subtree: true, childList: true, attributes: true });
+  });
+  await (await app.$('[data-testid=service-affix-photo]')).uploadFile(join(root, 'public/brand/paystay.png'));
+  await app.waitForFunction(() => window.__svc.saving > 0 && !document.querySelector('[data-testid=service-photo-saving]'), { timeout: 15000 });
+  const svc = await app.evaluate(() => window.__svc);
+  if (svc.open) throw new Error(`service sheet closable while the affix photo was saving: ${JSON.stringify(svc)}`);
+  await tap(app, '[data-testid=service-change-post]');
+  await tap(app, '[data-testid=service-done]');
+  await app.waitForSelector('[data-testid=service-sheet]', { hidden: true });
   await until('reissue accepted and original voided', async () => {
     const o = await consoleApi('GET', `/api/console/infringements/${n2}`, 'S1');
     const r = await consoleApi('GET', `/api/console/infringements/${n3}`, 'S1');
-    return o.infringement.status === 'voided' && o.infringement.reissuedBy === n3 && r.infringement.status === 'issued' && r.infringement.vehicle.colour === 'Silver';
+    return o.infringement.status === 'voided' && o.infringement.reissuedBy === n3 && r.infringement.status === 'issued' && r.infringement.vehicle.colour === 'Silver'
+      && r.service?.method === 'post' && r.service?.plannedMethod === 'affix';
   });
   await app.goto(`${ORIGIN}/#/record/${i2.infringement.scanId}`);
   await text(app, 'Earlier numbers on this sighting');

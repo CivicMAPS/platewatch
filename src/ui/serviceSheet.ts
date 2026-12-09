@@ -28,6 +28,9 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
   let affixPhoto: EvidencePhoto | undefined;
   let affixUrl = '';
   let photoError = '';
+  /** An affix photo is being saved: Served and Later wait, or the event could name a photo this deletes (Codex review, PR 27). */
+  let photoBusy = false;
+  let closed = false;
   let driver = r.service?.driverDescription ?? '';
   let changing = false;
   let changeReason: string = CHANGE_REASONS[0];
@@ -38,6 +41,8 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
 
   return new Promise<ServiceEvent | null>((resolve) => {
     const finish = (e: ServiceEvent | null) => {
+      if (photoBusy) return;
+      closed = true;
       render(nothing, host);
       host.remove();
       if (affixUrl) URL.revokeObjectURL(affixUrl);
@@ -67,16 +72,21 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
       const f = files?.[0];
       if (!f) return;
       photoError = '';
+      photoBusy = true;
+      draw();
       try {
         const p = await addEvidencePhoto(f, 'notice_affixed', 'camera');
+        if (closed) { void discardEvidencePhotos([p.id]); return; }
         if (affixPhoto) void discardEvidencePhotos([affixPhoto.id]);
         if (affixUrl) URL.revokeObjectURL(affixUrl);
         affixPhoto = p;
         affixUrl = URL.createObjectURL(f);
       } catch (e) {
         photoError = (e as Error).message;
+      } finally {
+        photoBusy = false;
       }
-      draw();
+      if (!closed) draw();
     };
     const reasonText = () => (changeReason === 'Other' ? changeOther.trim() : changeReason);
     const problems = (): string[] => {
@@ -124,8 +134,9 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
                       ? html`<div class="mt-4 grid gap-2">
                           <p class="field-label">Notice on the windscreen (required)</p>
                           ${affixUrl ? html`<img src=${affixUrl} alt="Notice on the windscreen" class="aspect-[4/3] w-full rounded object-cover" />` : nothing}
-                          <label class="btn-secondary cursor-pointer text-center">${affixPhoto ? 'Retake photo' : 'Take photo'}
+                          <label class="btn-secondary cursor-pointer text-center ${photoBusy ? 'pointer-events-none opacity-60' : ''}">${affixPhoto ? 'Retake photo' : 'Take photo'}
                             <input type="file" accept="image/*" capture="environment" class="sr-only" data-testid="service-affix-photo" @change=${(e: Event) => { const i = e.target as HTMLInputElement; void takeAffixPhoto(i.files).then(() => { i.value = ''; }); }} /></label>
+                          ${photoBusy ? html`<p class="text-xs text-neutral-600" role="status" data-testid="service-photo-saving">Saving photo…</p>` : nothing}
                           ${photoError ? html`<p class="text-xs font-semibold text-alert-strong" role="alert">${photoError}</p>` : nothing}
                         </div>`
                       : html`<label class="mt-4 block"><span class="field-label">Driver description (optional)</span><textarea class="field" rows="3" data-testid="service-driver" .value=${driver} @input=${(e: Event) => { driver = (e.target as HTMLTextAreaElement).value; }}></textarea></label>`}`}
@@ -136,14 +147,14 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
                             <select class="field" data-testid="service-change-reason" .value=${changeReason} @change=${(e: Event) => { changeReason = (e.target as HTMLSelectElement).value; draw(); }}>${CHANGE_REASONS.map((x) => html`<option .value=${x} ?selected=${x === changeReason}>${x}</option>`)}</select></label>
                           ${changeReason === 'Other' ? html`<textarea class="field mt-2" rows="2" data-testid="service-change-other" .value=${changeOther} @input=${(e: Event) => { changeOther = (e.target as HTMLTextAreaElement).value; draw(); }}></textarea>` : nothing}
                           <button type="button" class="btn-ghost mt-2" data-testid="service-change-back" @click=${() => { method = planned; changing = false; draw(); }}>Back to ${SERVICE_LABEL[planned].toLowerCase()}</button>`
-                      : html`<button type="button" class="btn-ghost" data-testid="service-change-post" @click=${() => { method = 'post'; changing = true; draw(); }}>Cannot serve it here: post it instead</button>`}
+                      : html`<button type="button" class="btn-ghost" data-testid="service-change-post" ?disabled=${photoBusy} @click=${() => { method = 'post'; changing = true; draw(); }}>Cannot serve it here: post it instead</button>`}
                   </div>`
                 : nothing}
               ${p.length ? html`<ul class="mt-3 list-disc pl-4 text-xs text-neutral-700" data-testid="service-todo">${p.map((x) => html`<li>${x}</li>`)}</ul>` : nothing}
             </div>
             <footer class="grid grid-cols-2 gap-2 border-t border-neutral-200 p-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
-              <button type="button" class="btn-secondary" data-testid="service-later" @click=${() => finish(null)}>Later</button>
-              <button type="button" class="btn-primary" data-testid="service-done" ?disabled=${p.length > 0} @click=${done}>${method === 'post' ? 'Queue for posting' : 'Served'}</button>
+              <button type="button" class="btn-secondary" data-testid="service-later" ?disabled=${photoBusy} @click=${() => finish(null)}>Later</button>
+              <button type="button" class="btn-primary" data-testid="service-done" ?disabled=${p.length > 0 || photoBusy} @click=${done}>${method === 'post' ? 'Queue for posting' : 'Served'}</button>
             </footer>
           </section>
         </div>`,

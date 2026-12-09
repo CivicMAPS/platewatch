@@ -121,3 +121,28 @@ export function canonicalOption(options: readonly string[], typed: string): stri
   const t = typed.trim();
   return options.find((o) => o.toLowerCase() === t.toLowerCase()) ?? t;
 }
+
+export type FromScanKey = 'make' | 'colour' | 'registrationState' | 'registrationType';
+
+/**
+ * The vehicle the infringement hand-off starts from (owner 09/12/2026: the form was left for the
+ * officer to fill): an exact hot-list or permit entry's details win; the sighting's read make,
+ * colour and state fill the gaps; a blank registration type starts as Private, the usual case.
+ * `fromScan` names what came from the scan or the default, for the officer to check.
+ */
+export function handoffVehicleFrom(entry: Partial<VehicleDetails> | undefined, read: { make?: string; colour?: string; registrationState?: string }): { vehicle: VehicleDetails; fromScan: FromScanKey[] } {
+  const registered = vehicleOf(entry ?? {});
+  // vehicleOf defaults the state to VIC: only an entry's own state counts as registered.
+  const entryState = entry?.registrationState ?? '';
+  const make = registered.make || canonicalOption(VEHICLE_MAKES, read.make ?? '');
+  const colour = registered.colour || canonicalOption(COLOURS, read.colour ?? '');
+  const fromScan: FromScanKey[] = [];
+  if (!registered.make && make) fromScan.push('make');
+  if (!registered.colour && colour) fromScan.push('colour');
+  if (!entryState && read.registrationState) fromScan.push('registrationState');
+  if (!registered.registrationType) fromScan.push('registrationType');
+  return {
+    vehicle: { ...registered, make, colour, registrationType: registered.registrationType || 'private', registrationState: entryState || read.registrationState || registered.registrationState },
+    fromScan,
+  };
+}

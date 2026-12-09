@@ -116,6 +116,29 @@ export function colourFromPixels(rgba: ArrayLike<number>, minShare = 0.45): { co
   return share >= minShare && count > second ? { colour, share } : { colour: '', share };
 }
 
+/**
+ * Correct paint pixels for light and shade using the plate as a white reference (field diagnostics
+ * 09/12/2026: a white car in shade was read as grey). The plate's brightest tenth of pixels is its
+ * white background; each channel is scaled so that it reads as white (at most 2.5 times). A plate
+ * that is not near-white and neutral (a coloured custom plate, or too dark to say) leaves the
+ * pixels as they are.
+ */
+export function whiteBalanced(paint: ArrayLike<number>, plate: ArrayLike<number>): ArrayLike<number> {
+  const ch: number[][] = [[], [], []];
+  for (let i = 0; i + 3 < plate.length; i += 4) for (let c = 0; c < 3; c++) ch[c]!.push(plate[i + c]!);
+  if (!ch[0]!.length) return paint;
+  const ref = ch.map((xs) => { xs.sort((a, b) => a - b); return xs[Math.floor(xs.length * 0.9)]!; });
+  const lo = Math.min(...ref), hi = Math.max(...ref);
+  if (lo < 60 || hi - lo > 0.2 * hi) return paint;
+  const gain = ref.map((r) => Math.min(2.5, 240 / r));
+  const out = new Uint8ClampedArray(paint.length);
+  for (let i = 0; i + 3 < paint.length; i += 4) {
+    for (let c = 0; c < 3; c++) out[i + c] = paint[i + c]! * gain[c]!;
+    out[i + 3] = paint[i + 3]!;
+  }
+  return out;
+}
+
 /** Paint colour beside a plate in a captured frame ('' when it cannot be told). */
 export function vehicleColour(frame: HTMLCanvasElement, plate: Box): string {
   const ctx = frame.getContext('2d', { willReadFrequently: true });
@@ -125,7 +148,10 @@ export function vehicleColour(frame: HTMLCanvasElement, plate: Box): string {
     const data = ctx.getImageData(r.x, r.y, r.width, r.height).data;
     for (let i = 0; i < data.length; i++) pixels.push(data[i]!);
   }
-  return colourFromPixels(pixels).colour;
+  const px = Math.max(0, Math.round(plate.x)), py = Math.max(0, Math.round(plate.y));
+  const pw = Math.min(frame.width - px, Math.round(plate.width)), ph = Math.min(frame.height - py, Math.round(plate.height));
+  const plateData = pw >= 4 && ph >= 4 ? ctx.getImageData(px, py, pw, ph).data : new Uint8ClampedArray(0);
+  return colourFromPixels(whiteBalanced(pixels, plateData)).colour;
 }
 
 /**

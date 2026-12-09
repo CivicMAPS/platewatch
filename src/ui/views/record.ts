@@ -34,7 +34,7 @@ import { evidenceViewer } from '../evidenceViewer';
 import { scanLocationMap } from '../scanLocationMap';
 import { recordSightingCard } from '../recordSightingCard';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
-import { plateReentry, vehicleComplete, vehicleOf } from '../../lib/vehicle';
+import { handoffVehicleFrom, plateReentry, vehicleComplete, type FromScanKey } from '../../lib/vehicle';
 import { isPlaceholderList } from '../../lib/restrictionReport';
 import type { GeoFix, VehicleDetails } from '../../lib/types';
 import { openHotAlert } from '../../lib/safety';
@@ -166,7 +166,7 @@ export function recordView(params: Record<string, string>, app: App): View {
   const urls = new UrlBag();
   const viewer = evidenceViewer(() => app.update());
   const scanMap = scanLocationMap(() => app.update(), { testId: 'record-location-map', pinTestId: 'record-location-pin', single: true });
-  let handoff: { offer: OffenceOffer; plate: string; vehicle: VehicleDetails; second: string; fromScan: ('registrationState')[] } | null = null;
+  let handoff: { offer: OffenceOffer; plate: string; vehicle: VehicleDetails; second: string; fromScan: FromScanKey[] } | null = null;
   let issuing = false;
   let disposed = false;
   let ticker: number | undefined;
@@ -488,12 +488,10 @@ export function recordView(params: Record<string, string>, app: App): View {
     if (disposed || issuing || handoff) return;
     const exact = hotLists.flatMap((row) => row.entries).find((entry) => entry.key === key)
       ?? permits.flatMap((row) => row.entries).find((entry) => entry.key === key);
-    // vehicleOf defaults the state to VIC: a list entry's own state wins, else the sighting's.
-    const entryState = (exact as Partial<VehicleDetails> | undefined)?.registrationState ?? '';
-    const read = sightingVehicle(current.sighting, current.first);
-    const vehicle = vehicleOf(exact ?? {});
-    handoff = { offer: current.offer, plate: current.sighting.plate, vehicle: { ...vehicle, registrationState: entryState || read.registrationState || vehicle.registrationState }, second: '',
-      fromScan: !entryState && read.registrationState ? ['registrationState'] : [] };
+    // As on the scan screen (owner 09/12/2026): an exact entry wins, the sighting's read make,
+    // colour and state fill the gaps, a blank registration type starts as Private.
+    const start = handoffVehicleFrom(exact as Partial<VehicleDetails> | undefined, sightingVehicle(current.sighting, current.first));
+    handoff = { offer: current.offer, plate: current.sighting.plate, vehicle: start.vehicle, second: '', fromScan: start.fromScan };
     void logAudit('infringement_offer', { view: 'record', plate: current.sighting.plate, scanId: current.sighting.id, observationId: current.timing.id, listId: current.sighting.listId, offence: current.offer.code, basis: current.offer.basis, variant: current.offer.internalVariant, fromScan: handoff.fromScan });
     app.update();
   };

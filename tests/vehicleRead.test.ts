@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { BADGE_WORDS, extractPlateCandidates, plateState } from '../src/lib/plate';
 import { plateFromLines } from '../src/lib/nativeOcr';
-import { areaStateOf, colourFromPixels, MAKE_OF_BADGE, makeFromText, makeNearPlate, mergeReads, paintRegions, pixelColour, resolveState, SHORT_MAKES, recordVehicle, sightingVehicle, stateNearPlate, stateSourceLabel, vehicleRead, withOfficerState } from '../src/lib/vehicleRead';
+import { areaStateOf, colourFromPixels, whiteBalanced, MAKE_OF_BADGE, makeFromText, makeNearPlate, mergeReads, paintRegions, pixelColour, resolveState, SHORT_MAKES, recordVehicle, sightingVehicle, stateNearPlate, stateSourceLabel, vehicleRead, withOfficerState } from '../src/lib/vehicleRead';
 
 const fill = (rgb: [number, number, number], n = 400) => Array.from({ length: n }, () => [...rgb, 255]).flat();
 
@@ -264,5 +264,31 @@ describe('state on an issued (locked) sighting (PR 26 review)', () => {
   it('an unlocked sighting still follows the officer\'s correction', () => {
     const corrected = { vehicleRead: withOfficerState(first.vehicleRead, 'NSW') };
     expect(recordVehicle(later, corrected, false)).toMatchObject({ registrationState: 'NSW', stateSource: 'officer' });
+  });
+});
+
+describe('colour against the plate white (field diagnostics 09/12/2026)', () => {
+  const fill = (n: number, rgb: [number, number, number]) => Array.from({ length: n }, () => [...rgb, 255]).flat();
+  // Plate: mostly white background with some dark characters.
+  const plate = (white: number) => [...fill(80, [white, white, white]), ...fill(20, [30, 30, 30])];
+  it('a white car in shade reads White, not Grey', () => {
+    const paint = fill(200, [120, 122, 125]);
+    expect(colourFromPixels(paint).colour).toBe('Grey');
+    expect(colourFromPixels(whiteBalanced(paint, plate(125))).colour).toBe('White');
+  });
+  it('a grey car in sunlight stays Grey; silver stays Silver', () => {
+    expect(colourFromPixels(whiteBalanced(fill(200, [110, 110, 112]), plate(245))).colour).toBe('Grey');
+    expect(colourFromPixels(whiteBalanced(fill(200, [170, 172, 175]), plate(245))).colour).toBe('Silver');
+  });
+  it('a mild warm cast is removed (a strongly yellow plate is taken as a coloured plate)', () => {
+    const paint = fill(200, [215, 198, 160]);
+    const warmPlate = [...fill(80, [238, 222, 192]), ...fill(20, [30, 30, 30])];
+    expect(colourFromPixels(paint).colour).not.toBe('White');
+    expect(colourFromPixels(whiteBalanced(paint, warmPlate)).colour).toBe('White');
+  });
+  it('a coloured or dark plate is no reference: pixels left as they are', () => {
+    const paint = fill(10, [100, 100, 100]);
+    expect(Array.from(whiteBalanced(paint, fill(50, [40, 40, 40])))).toEqual(paint);
+    expect(Array.from(whiteBalanced(paint, fill(50, [240, 200, 40])))).toEqual(paint);
   });
 });

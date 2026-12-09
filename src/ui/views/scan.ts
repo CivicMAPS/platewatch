@@ -59,7 +59,7 @@ import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer, 
 import { SAFE_CLEAR_LABEL } from '../../lib/hotlist';
 import { openHotAlert, raiseCode1 } from '../../lib/safety';
 import { host, officerNumber } from '../../lib/host';
-import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, hasVehicle, VEHICLE_MAKES, vehicleOf } from '../../lib/vehicle';
+import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, handoffVehicleFrom, hasVehicle, VEHICLE_MAKES, type FromScanKey } from '../../lib/vehicle';
 import { comboField } from '../comboField';
 import { areaStateOf, inheritVehicle, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
@@ -224,7 +224,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   let vehicleDraft: { scanId: string; make: string; colour: string } | null = null;
   let plateSecond = '';
   /** Hand-off fields pre-filled from the scan's own read (not a registered entry): the officer checks them. */
-  let handoffFromScan: ('make' | 'colour' | 'registrationState')[] = [];
+  let handoffFromScan: FromScanKey[] = [];
   /** Paint colour read once per capture (makeRecord can run more than once for one capture). */
   const paintColour = new WeakMap<PendingCapture, string>();
   let evidence: Evidence | null = null;
@@ -2404,14 +2404,12 @@ export function scanView(params: Record<string, string>, app: App): View {
     const firstScan = obs && obs.firstScanId !== scan.id ? await getScan(obs.firstScanId) : undefined;
     if (disposed || result?.saved?.id !== scan.id || result.saved.key !== key || result.saved.paymentConflict || !sameOffer(currentOffer(), offer)) return;
     // Registered details win; captured make, colour and state fill the gaps.
-    const registered = vehicleOf(hot ?? permit ?? {});
     // 8 Dec item 3: a re-sighting's make and colour are the first sighting's (or the officer's).
     const read = sightingVehicle(result.saved, firstScan);
     if (vehicleDraft?.scanId === scan.id) Object.assign(read, { make: canonicalOption(VEHICLE_MAKES, vehicleDraft.make), colour: canonicalOption(COLOURS, vehicleDraft.colour) });
-    // vehicleOf defaults the state to VIC: only an entry's own state counts as registered.
-    const entryState = ((hot ?? permit) as Partial<VehicleDetails> | undefined)?.registrationState ?? '';
-    handoffFromScan = (['make', 'colour', 'registrationState'] as const).filter((k) => !(k === 'registrationState' ? entryState : registered[k]) && read[k]);
-    handoffVehicle = { ...registered, make: registered.make || read.make || '', colour: registered.colour || read.colour || '', registrationState: entryState || read.registrationState || registered.registrationState };
+    const start = handoffVehicleFrom((hot ?? permit) as Partial<VehicleDetails> | undefined, read);
+    handoffFromScan = start.fromScan;
+    handoffVehicle = start.vehicle;
     plateSecond = '';
     handoffOffer = offer;
     void logAudit('infringement_offer', { view: 'scan', plate, scanId: scan.id, observationId: obs?.id, listId: scan.listId, offence: offer.code, basis: offer.basis, variant: offer.internalVariant, fromScan: handoffFromScan });

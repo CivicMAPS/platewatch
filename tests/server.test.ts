@@ -1020,17 +1020,54 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const settings = { backendUrl: base, backendToken: DEVICE, officerNumber: '5123' };
     backend.installBackend(() => settings as never);
     const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sI' });
-    const record = buildIssuedRecord({ number: n.number, handoff: handoff(), values: { offenceCode: '702', timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x' }, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso });
+    const record = buildIssuedRecord({ number: n.number, handoff: handoff(), values: { offenceCode: '702', timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', service: { method: 'post' } }, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso });
     await signer.closeNumber(n.number, record);
     const issued = { ...scan('sI', t(8, 20, 5)), observationId: null, infringement: { status: 'issued' as const, sync: 'pending' as const, pinSource: 'device' as const, handoffId: 'h', number: n.number, offenceCode: '702' as const, offenceOverridden: false, timeFrom: 0, timeTo: 0, officerNumber: '5123' } };
     await saveScan(issued);
     settings.backendUrl = base.replace('127.0.0.1', 'localhost'); // now another backend
     await expect(backend.reissue(issued, 'officer_error')).rejects.toThrow(/another backend/);
     await expect(backend.requestVoid(issued, 'officer_error', '')).rejects.toThrow(/another backend/);
+    // Nor served: it would print with this backend's council and queue for a backend without the issue (Codex review, PR 27).
+    await expect(backend.serveInfringement(n.number)).rejects.toThrow(/another backend/);
+    expect(await backend.getService(n.number)).toBeUndefined();
     expect((await getScan('sI'))?.infringement).toMatchObject({ number: n.number, status: 'issued' });
-    expect((await getOutbox()).some((x) => x.kind === 'voidRequest')).toBe(false);
-    settings.backendUrl = base; // back on the original backend: the void request is allowed
+    expect((await getOutbox()).some((x) => x.kind === 'voidRequest' || x.kind === 'service')).toBe(false);
+    settings.backendUrl = base; // back on the original backend: service and the void request are allowed
+    expect((await backend.serveInfringement(n.number))?.method).toBe('post');
+    expect((await getOutbox()).filter((x) => x.kind === 'service').map((x) => x.id)).toEqual([`${base}|${n.number}`]);
     expect((await backend.requestVoid(issued, 'officer_error', '')).infringement?.status).toBe('void_requested');
+  });
+
+  it('a reissue is saved before its service sheet opens, and a sync meanwhile is kept (Codex review, PR 27)', async () => {
+    const { closeDb, getScan, saveScan } = await import('../src/lib/db');
+    await settleSync();
+    await closeDb();
+    await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
+    const backend = await import('../src/lib/backend');
+    const signer = await import('../src/lib/signer');
+    backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '5123' }) as never);
+    const values = { offenceCode: '702' as const, timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', service: { method: 'hand' as const } };
+    const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sRe' });
+    await signer.closeNumber(n.number, buildIssuedRecord({ number: n.number, handoff: handoff(), values, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso }));
+    const issued = { ...scan('sRe', t(8, 20, 5)), observationId: null, infringement: { status: 'issued' as const, sync: 'synced' as const, pinSource: 'device' as const, handoffId: 'h', number: n.number, offenceCode: '702' as const, offenceOverridden: false, timeFrom: 0, timeTo: 0, officerNumber: '5123' } };
+    await saveScan(issued);
+    backend.setInfringementWizard(async () => ({ action: 'issue', values }));
+    let seenAtService: string | undefined;
+    backend.setServiceFlow(async ({ record }) => {
+      // The sheet is open: the replacement is already saved, and a sync reconciles it meanwhile.
+      const now = (await getScan('sRe'))!;
+      seenAtService = now.infringement?.number;
+      if (now.infringement?.number === record.number) await saveScan({ ...now, infringement: { ...now.infringement, sync: 'synced' } });
+      return { number: record.number, method: 'hand', servedAt: toLocalIso(t(8, 40)), prints: 1 };
+    });
+    const out = await backend.reissue(issued, 'officer_error');
+    const replacement = out.infringement!;
+    expect(replacement.number).not.toBe(n.number);
+    expect(seenAtService).toBe(replacement.number);
+    expect((await getScan('sRe'))?.infringement).toMatchObject({ number: replacement.number, status: 'issued', reissueOf: n.number, sync: 'synced' });
+    expect((await getScan('sRe'))?.infringementHistory).toMatchObject([{ number: n.number, status: 'voided' }]);
+    expect((await backend.getService(replacement.number))?.method).toBe('hand');
+    await settleSync();
   });
 
   it("a replacement handset continues the officer's daily sequence from the backend (no restart at 001)", async () => {

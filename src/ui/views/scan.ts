@@ -1276,8 +1276,9 @@ export function scanView(params: Record<string, string>, app: App): View {
       ? addressMatch(hit.entry.address?.location, pending?.meta.location, pending?.meta.locationAgeMs)
       : null;
 
-  const permitExemption = (hit: PermitHit): NonNullable<ScanRecord['exemption']> => {
-    const m = rpAddressMatch(hit);
+  /** `addressCheck`: the officer dismissed on a timed kerb, where an RP is checked against its address. */
+  const permitExemption = (hit: PermitHit, addressCheck = false): NonNullable<ScanRecord['exemption']> => {
+    const m = addressCheck ? rpAddressMatch(hit) : null;
     const address = m ? (m.status === 'at_address' ? ` · address auto ${m.distanceM} m ±${m.accuracyM} m` : ` · address visual (${m.reason})`) : '';
     if (m) void logDiag('permit_address', { status: m.status, ...(m.status === 'confirm' ? { reason: m.reason } : {}), distanceM: m.distanceM ?? null, accuracyM: m.accuracyM ?? null });
     return {
@@ -1310,7 +1311,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   const acceptPermit = (hit: PermitHit) =>
     decide((r, l, at) => {
       const next: Decision = { kind: 'timed_exempt', hit };
-      return continueTiming(r, l, at, next, { exemption: permitExemption(hit) });
+      return continueTiming(r, l, at, next, { exemption: permitExemption(hit, true) });
     });
 
   /**
@@ -2814,6 +2815,9 @@ export function scanView(params: Record<string, string>, app: App): View {
                 : addr
                   ? html`<p class="mt-2 rounded-md border border-alert-border bg-alert-bg p-2 text-sm font-semibold text-alert-strong" data-testid="permit-address" data-match="confirm" data-reason=${addr.reason}>${icon('alert', 'inline h-4 w-4')} Valid permit — confirm the vehicle is outside ${where}: ${ADDRESS_MATCH_REASON[addr.reason]}${addr.distanceM !== undefined ? ` (${addr.distanceM} m, GPS ±${addr.accuracyM} m)` : ''}</p>`
                   : nothing}
+              ${valid && !zone && h.scope === 'applies' && h.foreshore
+                ? html`<button type="button" class="btn-secondary mt-3 w-full" data-testid="permit-foreshore-away" @click=${() => void acceptForeshore(h)}>${icon('check')} Away from address · foreshore payment exemption</button>`
+                : nothing}
               ${valid && h.scope === 'payment_only'
                 ? html`<button type="button" class="btn-primary mt-3 w-full" data-testid="permit-foreshore" @click=${() => void acceptForeshore(h)}>${icon('check')} Confirm payment exemption</button>`
                 : valid && (!zone || h.scope === 'applies')

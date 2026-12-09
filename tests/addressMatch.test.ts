@@ -25,6 +25,11 @@ describe('resident permit address match (owner direction 9/12/2026)', () => {
     expect(addressMatch(point, fix(60), 0)).toEqual({ status: 'confirm', reason: 'too_far', distanceM: 60, accuracyM: 5 });
   });
 
+  it('compares the measured distance, rounding only what it reports (PR 26 review)', () => {
+    expect(addressMatch(point, fix(24.6), 0)).toEqual({ status: 'at_address', distanceM: 25, accuracyM: 5 });
+    expect(addressMatch(point, fix(25.4), 0)).toEqual({ status: 'confirm', reason: 'too_far', distanceM: 25, accuracyM: 5 });
+  });
+
   it('treats an unknown fix age as fresh', () => {
     expect(addressMatch(point, fix(3), undefined).status).toBe('at_address');
   });

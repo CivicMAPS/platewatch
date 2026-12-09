@@ -35,9 +35,9 @@ export function addressMatch(
 ): AddressMatch {
   if (!point) return { status: 'confirm', reason: 'no_address_point' };
   if (!fix) return { status: 'confirm', reason: 'no_fix' };
-  const distance = Math.round(distanceM(fix, { latitude: point.lat, longitude: point.lng }));
-  const accuracy = Math.round(fix.accuracy);
-  const measured = { distanceM: distance, accuracyM: accuracy };
+  // Thresholds compare the measured values; only the reported values are rounded.
+  const distance = distanceM(fix, { latitude: point.lat, longitude: point.lng });
+  const measured = { distanceM: Math.round(distance), accuracyM: Math.round(fix.accuracy) };
   if (fixAgeMs !== null && fixAgeMs !== undefined && fixAgeMs > cfg.maxFixAgeMs) return { status: 'confirm', reason: 'stale_fix', ...measured };
   if (!Number.isFinite(fix.accuracy) || fix.accuracy > cfg.maxAccuracyM) return { status: 'confirm', reason: 'poor_accuracy', ...measured };
   if (distance > cfg.maxDistanceM) return { status: 'confirm', reason: 'too_far', ...measured };

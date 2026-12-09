@@ -111,5 +111,17 @@ describe('resident permits apply outside their registered address (owner directi
     lists[0]!.entries[0]!.permitTypes = ['RPA'];
     expect(findPermits('RES025', kerb('Danks Street'), lists, at(2026, 12, 9, 10, 0))[0]).toMatchObject({ scope: 'other_area' });
   });
+
+  it('keeps the street type: Street matches St, but not Road (PR 26 review)', () => {
+    expect(findPermits('RES025', kerb('Smith St'), resident('Smith Street'), at(2026, 12, 9, 10, 0))[0]).toMatchObject({ scope: 'applies', basis: 'RP' });
+    expect(findPermits('RES025', kerb('Smith Road'), resident('Smith Street'), at(2026, 12, 9, 10, 0))[0]).toMatchObject({ scope: 'other_area' });
+  });
+  it('a combined permit (PKCB) on a foreshore kerb of its street keeps its FS right (PR 26 review)', () => {
+    const lists = resident('Beaconsfield Parade');
+    lists[0]!.entries[0]!.permitNo = 'PKCB/01234/2026';
+    const fore = timed({ rpa: '25', externalId: 'copp-seg-2', segment: { ...timed().segment, street: 'Beaconsfield Parade' }, restrictions: [r2P({ description: 'Meter · Foreshore' })] });
+    expect(findPermits('RES025', fore, lists, at(2026, 12, 9, 10, 0), fore.restrictions[0])[0]).toMatchObject({ scope: 'applies', basis: 'RP', foreshore: true });
+    expect(findPermits('RES025', kerb('Beaconsfield Parade'), lists, at(2026, 12, 9, 10, 0))[0]?.foreshore).toBeUndefined();
+  });
 });
 

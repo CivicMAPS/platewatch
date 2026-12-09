@@ -48,6 +48,11 @@ export interface PermitHit extends AllowHit {
   basis?: PermitType;
   /** Linked to this segment through the timed list's allow lists. */
   linked: boolean;
+  /**
+   * Also holds a foreshore (FS) right in this paid foreshore space: when the officer declines the
+   * address exemption of a combined permit (PKCB: RP + FS), payment-only timing is still offered.
+   */
+  foreshore?: true;
 }
 
 export type Decision =
@@ -231,24 +236,28 @@ export function findPermits(plate: string, list: TimedList | PermitZoneList, all
       const sameCouncil = !entry.council || !council || entry.council.code === council;
       const permitArea = entry.rpa?.trim() ? parseArea(entry.rpa) : null;
       const inArea = !!permitArea && !!listArea && permitArea.area === listArea.area && sameCouncil && (!listArea.council || !entry.council || listArea.council === entry.council.code);
-      const streets = [...(entry.streets ?? []), ...(entry.address ? [entry.address.street] : [])].map(streetKey).filter(Boolean);
+      const rawStreets = [...(entry.streets ?? []), ...(entry.address ? [entry.address.street] : [])].filter((x) => x.trim());
+      const streets = rawStreets.map(streetKey).filter(Boolean);
       const onStreet = streets.includes(segStreet) && sameCouncil;
+      // Typed street permits (RSP, RP) keep the street type: Smith Street is not Smith Road.
+      const onTypedStreet = sameCouncil && rawStreets.some((x) => permitStreet(x) === permitStreet(list.segment.street));
       const types = permitTypesOf(entry);
+      const foreshore = types.includes('FS') && sameCouncil && !!restriction && isForeshoreRestriction(restriction.code, restriction.description);
       let scope: PermitScope;
       let basis: PermitType | undefined;
       if (types.length) {
         if (types.includes('RPA') && inArea) [scope, basis] = ['applies', 'RPA'];
         else if (types.includes('CS') && inArea) [scope, basis] = ['applies', 'CS'];
-        else if (types.includes('RSP') && onStreet) [scope, basis] = ['applies', 'RSP'];
-        else if (types.includes('RP') && onStreet) [scope, basis] = ['applies', 'RP'];
-        else if (types.includes('FS') && sameCouncil && restriction && isForeshoreRestriction(restriction.code, restriction.description)) [scope, basis] = ['payment_only', 'FS'];
+        else if (types.includes('RSP') && onTypedStreet) [scope, basis] = ['applies', 'RSP'];
+        else if (types.includes('RP') && onTypedStreet) [scope, basis] = ['applies', 'RP'];
+        else if (foreshore) [scope, basis] = ['payment_only', 'FS'];
         else scope = 'other_area';
       } else {
         // Held without types (older lists): an area, a street or both; either matching applies.
         const hasScope = !!permitArea || streets.length > 0;
         scope = inArea || onStreet ? 'applies' : hasScope ? 'other_area' : linked ? 'applies' : 'unknown';
       }
-      hits.push({ list: a, entry, validity, notYetValid, ...grace, scope, ...(basis ? { basis } : {}), linked });
+      hits.push({ list: a, entry, validity, notYetValid, ...grace, scope, ...(basis ? { basis } : {}), linked, ...(foreshore && basis !== 'FS' ? { foreshore: true as const } : {}) });
     }
   }
   const rank: Record<PermitScope, number> = { applies: 0, payment_only: 1, unknown: 2, other_area: 3 };

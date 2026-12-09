@@ -18,6 +18,7 @@ Checks, in order:
 | 09/12/2026 | `Areas_5-6.zip` (`725386aca690`) | **Passed in part** | 25 placeholders in [`copp-areas-5-6/`](copp-areas-5-6/README.md). 2 screenshots of a live customer request with personal details were rejected; 5 restriction-layer maps are unreadable without a legend. |
 | 09/12/2026 | `01-timed-segments.csv` (`ffa4fbfe251a`) | **Duplicate** | Byte-identical to [`field-test/01-timed-segments.csv`](field-test/README.md). The check found that the mock rows merged into real CoPP lists on 4 kerbs. Fixed: each mock row is now its own *Field test* part of the kerb. |
 | 09/12/2026 | `broad_scope.csv` (`e4e477d03664`) | **Rejected** | See below. |
+| 09/12/2026 | `RPP_zone_23.json` (`dcfe28abadd8`), `RPP_zone_24.json` (`df06012059da`), `RPP_zone_25.json` (`e0077571e2a6`), `RPP_zone_26.json` (`61dc05fdce8c`) | **Rejected: not stored** | See below. |
 
 ## `broad_scope.csv`: rejected
 
@@ -33,3 +34,18 @@ One row: `extent_id 89bbf1b8-…`, `street_id 37a45d0c-…`, `side_label south`,
 
 To pass, send it with: the road name (or the street register that resolves `street_id`), the council, one row per
 road segment (split at Swanston Street), and either the restrictions or `pending_field_capture`.
+
+## `RPP_zone_23`–`26.json`: rejected, not stored
+
+25 resident and combined permits across permit zones 23–26. Each one gives a registration, permit type, council
+permit number and **the holder's home address**. The content isn't repeated here.
+
+| Check | Result |
+|---|---|
+| Scope | **Fails.** Permit records that tie a plate to a home address are personal information and live operational data, not public reference data. They aren't stored in this repository, the dev seed or project notes. Real permits reach handsets only through the council's authenticated permit sync, and only once real-world use is authorised. |
+| Structure | Well-formed and consistent: every record has the same keys, its zone matches the file, and the permit-number prefix matches the type (`PKRP` Resident, `PKRC` Resident Conc, `PKCB` Comb Res/For, `PKCC` Comb Res/For Conc). It isn't the CivicMAPS permit schema (`schemas/civicmaps-parking-permit.v1.schema.json`): no council code, no `validFrom`/`validTo`, and make, vehicle type and colour are all null. |
+| Validity | 1 permit has no registration, so it can't be matched. 1 registration holds two permits, numbered 2025 and 2026; with no dates, the current one can't be told apart. Without validity dates, PlateWatch can't tell a valid permit from an expired one. |
+
+For field testing, use the fictitious permits in [`field-test/07-albert-park-permits.csv`](field-test/README.md)
+(RPA 25: valid, expired, not yet valid, and a look-alike plate). If these permit types should be recognised, the
+type names and number prefixes above can be added to the permit-type mapping without any personal data.

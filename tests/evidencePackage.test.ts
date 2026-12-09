@@ -45,6 +45,14 @@ describe('A4 evidence package (owner 09/12/2026)', () => {
     }
   });
 
+  it('long officer notes run on to continuation pages, not off the page (Codex review, PR 27)', async () => {
+    const notes = Array.from({ length: 160 }, (_, i) => `Note line ${i + 1}: the vehicle remained in the bay.`).join('\n');
+    const pdf = await PDFDocument.load(await buildEvidencePackage({ ...input([]), record: { ...record, notes } }));
+    const short = await PDFDocument.load(await buildEvidencePackage(input([])));
+    // 160 lines at 13 pt need about three A4 pages, so at least two more than with short notes.
+    expect(pdf.getPageCount()).toBeGreaterThanOrEqual(short.getPageCount() + 2);
+  });
+
   it('a photo whose bytes do not match the hash signed on the device is flagged', () => {
     expect(photoIntegrity({ sha256: sha(PNG), bytes: PNG })).toEqual({ state: 'match', computed: sha(PNG) });
     expect(photoIntegrity({ sha256: 'f'.repeat(64), bytes: PNG }).state).toBe('mismatch');
@@ -61,6 +69,10 @@ describe('A4 evidence package (owner 09/12/2026)', () => {
 });
 
 describe('photo times in the package (Codex review, PR 27)', () => {
+  it('a scan photo keeps its scan capture time as the time taken', () => {
+    expect(photoTimes({ capturedAt: '2026-12-09T08:20:05.000+11:00', timeSource: 'scan' })).toEqual([['Taken', '2026-12-09T08:20:05.000+11:00 (scan capture time)']]);
+  });
+
   it('a shutter time is "Taken"; otherwise only when it was added, and says so', () => {
     expect(photoTimes({ capturedAt: '2026-12-09T08:20:00+11:00', timeSource: 'shutter', addedAt: '2026-12-09T08:21:00+11:00' }))
       .toEqual([['Taken', '2026-12-09T08:20:00+11:00 (camera file time)'], ['Added on the device', '2026-12-09T08:21:00+11:00']]);

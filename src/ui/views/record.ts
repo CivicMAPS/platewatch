@@ -22,7 +22,7 @@ import { sameVehicleLink } from '../../lib/lookalike';
 import { applyInfringementResult, notAttached, buildHandoff, canIssueInfringement, formatInfringementNumber } from '../../lib/infringement';
 import { logAudit } from '../../lib/audit';
 import { SERVICE_LABEL, VOID_REASON_LABEL } from '../../lib/issuance';
-import { getService, isConfigured, onBackendChange, paymentSessions, reissue, requestVoid, serveInfringement } from '../../lib/backend';
+import { getService, isConfigured, onBackendChange, paymentSessions, reissue, requestVoid, serveInfringement, canServe } from '../../lib/backend';
 import { getBundle } from '../../lib/signer';
 import type { VoidReason } from '../../lib/types';
 import type { App, View } from '../app';
@@ -187,6 +187,7 @@ export function recordView(params: Record<string, string>, app: App): View {
     if (!i || i.status === 'cancelled' || !service) return nothing;
     const sv = service;
     const d = sv.done;
+    if (!d && !canServe(i)) return nothing;
     if (d)
       return html`<p class="mt-2 text-sm" data-testid="record-service">Served: <strong>${SERVICE_LABEL[d.method]}</strong>${d.plannedMethod ? ` (instead of ${SERVICE_LABEL[d.plannedMethod].toLowerCase()}: ${d.changeReason})` : ''} · <span class="font-plate">${formatStamp(Date.parse(d.servedAt))}</span>${d.prints ? ` · printed ${d.prints}×` : ''}${d.affixPhoto ? ' · photo of the affixed notice' : ''}</p>`;
     return html`<div class="mt-2 grid gap-2" data-testid="record-service-todo">

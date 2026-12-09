@@ -38,6 +38,8 @@ export interface StoredBundle extends IssueBundle {
  * without a backend (queued before this) goes to whichever backend is configured.
  */
 export const evidenceJob = (sc: string, scanId: string): string => (sc ? `${sc}|${scanId}` : scanId);
+/** Upload job for a photo added in the issue wizard: "<scope>|<number>|<photoId>". */
+export const infringementPhotoJob = (sc: string, number: string, photoId: string): string => `${sc}|${number}|${photoId}`;
 export function parseEvidenceJob(id: string): { scope?: string; scanId: string } {
   const i = id.lastIndexOf('|');
   return i < 0 ? { scanId: id } : { scope: id.slice(0, i), scanId: id.slice(i + 1) };
@@ -99,7 +101,10 @@ export async function getBundle(number: string): Promise<StoredBundle | undefine
 
 /** The new chain head, the signed bundle and its outbox row: one transaction (never a chain gap). */
 async function commit(sc: string, chainState: ChainState, b: StoredBundle, evidence: readonly string[] = []): Promise<void> {
-  await putKvsAndQueue([[CHAIN(sc), chainState], [bundleKey(b.number), b]], [{ kind: 'infringement', id: b.number }, ...evidence.map((id) => ({ kind: 'evidence' as const, id: evidenceJob(sc, id) }))]);
+  // Photos the officer added in the wizard: one upload job each ("<scope>|<number>|<photoId>"), in
+  // the same transaction as the signed issue (Codex review, PR 27).
+  const photos = (b.record?.photos ?? []).map((p) => ({ kind: 'infringementPhoto' as const, id: infringementPhotoJob(sc, b.number, p.id) }));
+  await putKvsAndQueue([[CHAIN(sc), chainState], [bundleKey(b.number), b]], [{ kind: 'infringement', id: b.number }, ...evidence.map((id) => ({ kind: 'evidence' as const, id: evidenceJob(sc, id) })), ...photos]);
 }
 
 const poolKey = (officer: string, day: string) => `${officer.padStart(5, '0')}|${day}`;
@@ -175,8 +180,8 @@ export function closeNumber(number: string, record: IssuedRecord | null, now = D
     };
     const closing = await signStatement(k.privateKey, statement);
     const next: StoredBundle = { ...b, closing: closing as unknown as IssueBundle['closing'], ...(record ? { record } : {}) };
-    // The evidence uploads are queued in the same transaction as the signed issue: an interruption
-    // can never leave an issued number whose photos are not on their way.
+    // The evidence and wizard-photo uploads are queued in the same transaction as the signed issue:
+    // an interruption can never leave an issued number whose photos are not on their way.
     const evidence = record ? ((record.handoff as { evidence?: { scanId?: string }[] }).evidence ?? []).map((e) => e.scanId).filter((id): id is string => !!id) : [];
     await commit(sc, { ...c, prevHash: closing.hash }, next, evidence);
     return next;

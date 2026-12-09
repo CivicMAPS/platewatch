@@ -20,7 +20,7 @@ import { applyInfringementResult, type InfringementHandoff, type InfringementRes
 import { logAudit } from './audit';
 import { buildIssuedRecord, type WizardValues } from './issuance';
 import { evidencePhotoBlob } from './evidencePhotos';
-import { allocateNumber, closeNumber, deviceKey, getBundle, holdWizard, ifAbandoned, raisePoolFloors, setSigningScope, evidenceJob, parseEvidenceJob, type StoredBundle } from './signer';
+import { allocateNumber, closeNumber, deviceKey, getBundle, holdWizard, ifAbandoned, raisePoolFloors, setSigningScope, evidenceJob, infringementPhotoJob, parseEvidenceJob, type StoredBundle } from './signer';
 import { policyContext, setBackendListMode } from './listPolicy';
 import { toLocalIso } from './time';
 import { serialPayment } from './paymentQueue';
@@ -631,7 +631,7 @@ async function pushVoidRequest(number: string): Promise<void> {
 
 /** Queue an issue-wizard photo for the backend configured now (job "<scope>|<number>|<photoId>"). */
 export function queueInfringementPhoto(number: string, photoId: string): Promise<void> {
-  return enqueue('infringementPhoto', `${serverScope()}|${number}|${photoId}`);
+  return enqueue('infringementPhoto', infringementPhotoJob(serverScope(), number, photoId));
 }
 
 /**
@@ -690,12 +690,21 @@ export async function recordService(e: ServiceEvent): Promise<void> {
  * on the street and is queued at once; hand and affix open the service sheet (print, photo). Null
  * while service is still to do (the officer chose "later").
  */
+/** Whether a notice may still be served: not voided or cancelled, and not refused by the server. */
+export function canServe(i: Pick<InfringementRecord, 'status' | 'sync'>): boolean {
+  return i.status !== 'voided' && i.status !== 'cancelled' && i.sync !== 'rejected';
+}
+
 export async function serveInfringement(number: string, resume = false): Promise<ServiceEvent | null> {
   const done = await getService(number);
   if (done) return done;
   const b = await getBundle(number);
   const record = b?.record;
   if (!record?.service) return null;
+  // A voided, cancelled or refused notice is not served (Codex review, PR 27).
+  const scan = await getScan(b!.scanId);
+  const inf = scan?.infringement?.number === number ? scan.infringement : scan?.infringementHistory?.find((r) => r.number === number);
+  if (inf && !canServe(inf)) throw new Error(inf.sync === 'rejected' ? 'The server refused this notice: it cannot be served.' : `This notice is ${inf.status}: it cannot be served.`);
   if (record.service.method === 'post') {
     const e: ServiceEvent = { number, method: 'post', servedAt: toLocalIso(Date.now()), prints: 0 };
     await recordService(e);
@@ -940,7 +949,6 @@ async function runIssueWizard(args: WizardArgs): Promise<{ result: InfringementR
       const record = buildIssuedRecord({ number: b.number, handoff: args.handoff, values: outcome.values, issuedAt: toLocalIso(issuedAt), toIso: toLocalIso, ...(args.reissueOf ? { reissueOf: args.reissueOf, reissueReason: args.reissueReason } : {}) });
       const signed = await closeNumber(b.number, record, issuedAt);
       if (!args.reissueOf) await storeSignedIssue(signed, false);
-      for (const p of record.photos ?? []) await queueInfringementPhoto(b.number, p.id);
       requestSync(100);
       return {
         record,

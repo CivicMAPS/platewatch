@@ -1073,7 +1073,8 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sPhoto' });
     const values = { offenceCode: '702' as const, timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', photos: [p] };
     await signer.closeNumber(n.number, buildIssuedRecord({ number: n.number, handoff: handoff(), values, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso }));
-    await backend.queueInfringementPhoto(n.number, p.id);
+    // Signing the issue queued the photo's upload in the same transaction (Codex review, PR 27).
+    expect((await (await import('../src/lib/db')).getOutbox()).filter((x) => x.kind === 'infringementPhoto').map((x) => x.id)).toEqual([`${base}|${n.number}|${p.id}`]);
     // A sync already under way (started before the queueing) is joined; the next one sends the photo.
     for (let k = 0; k < 5 && (await (await import('../src/lib/db')).getOutbox()).some((x) => x.kind === 'infringementPhoto' || x.kind === 'infringement'); k++) await backend.syncNow();
     expect(backend.backendState().lastError).toBeUndefined();
@@ -1151,6 +1152,20 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     expect((await (await fetch(`${base}/api/console/infringements/${posted}/posted`, { method: 'POST', headers: staff })).json()).status).toBe('posted');
     expect(await queue()).not.toContain(posted);
     expect((await detail(posted)).service).toMatchObject({ method: 'post', postedBy: expect.any(String) });
+
+    // A voided notice is not served: refused by the server and by the handset (Codex review, PR 27).
+    const voided = await issue('sVoid', 'affix');
+    await drain(['infringement']);
+    const devHeaders = { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': dev.keyId, 'Content-Type': 'application/json' };
+    expect((await (await fetch(`${base}/api/infringements/${voided}/void-request`, { method: 'POST', headers: devHeaders, body: JSON.stringify({ reason: 'officer_error' }) })).json()).status).toBe('void_requested');
+    expect((await (await fetch(`${base}/api/console/infringements/${voided}/void-decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) })).json()).status).toBe('voided');
+    const refused = await (await serviceCall(voided, { method: 'post', servedAt: toLocalIso(t(9, 0)), prints: 0, changeReason: 'x' })).json();
+    expect(refused).toMatchObject({ error: 'state', message: expect.stringMatching(/voided/) });
+    const { saveScan } = await import('../src/lib/db');
+    await saveScan({ ...scan('sVoid', t(8, 20, 5)), observationId: null, infringement: { status: 'voided', sync: 'synced', pinSource: 'device', handoffId: 'h0', number: voided, offenceCode: '702', offenceOverridden: false, timeFrom: 0, timeTo: 0, officerNumber: '5123' } });
+    await expect(backend.serveInfringement(voided)).rejects.toThrow(/voided/);
+    expect(backend.canServe({ status: 'issued', sync: 'rejected' })).toBe(false);
+    expect(backend.canServe({ status: 'void_requested', sync: 'synced' })).toBe(true);
 
     // The A4 evidence package, built from what the backend holds now.
     const pkg = await fetch(`${base}/api/console/infringements/${affixed}/package.pdf`, { headers: staff });

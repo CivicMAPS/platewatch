@@ -358,6 +358,7 @@ export function createApp(db: Db, cfg: Config) {
       if (inf.key_id !== keyId) throw new HttpError(403, 'forbidden', 'Only the issuing device records service.');
       if (!inf.record) throw new HttpError(409, 'not_issued', 'Sync the issue before its service.');
       if (inf.service) return { status: 'recorded', duplicate: true };
+      if (inf.status === 'voided' || inf.status === 'cancelled') throw new HttpError(409, 'state', `Infringement is ${inf.status}: it cannot be served.`);
       const method = str(b.method, 8);
       if (!SERVICE_METHODS.includes(method)) throw new HttpError(422, 'invalid', 'method must be hand, affix or post.');
       const planned = inf.record.service?.method;
@@ -819,7 +820,7 @@ export function createApp(db: Db, cfg: Config) {
       const sc = scanById.get(e.scanId) ?? (await db.query<ScanRow>('select id, captured_at, lat, lng, accuracy_m, sha256, outcome, observation_id from scans where id = $1', [e.scanId])).rows[0];
       const row = e.role === 'payment_ticket' ? undefined : (await db.query<{ bytes: Buffer | null; storage_key: string | null; mime: string }>('select bytes, storage_key, mime from evidence where scan_id = $1', [e.scanId])).rows[0];
       photos.push({
-        title: EV_ROLE[e.role] ?? e.role, capturedAt: e.capturedAt ?? (sc ? sc.captured_at.toISOString() : null), source: 'PlateWatch scan camera',
+        title: EV_ROLE[e.role] ?? e.role, capturedAt: e.capturedAt ?? (sc ? sc.captured_at.toISOString() : null), timeSource: 'scan', source: 'PlateWatch scan camera',
         location: sc && sc.lat !== null && sc.lng !== null ? { lat: sc.lat, lng: sc.lng, accuracyM: sc.accuracy_m } : null,
         sha256: e.sha256, mime: row?.mime ?? 'image/jpeg', bytes: await bytesOf(row),
         ...(e.role === 'payment_ticket' ? { note: 'Held on the officer\'s handset; listed here by its hash.' } : {}),

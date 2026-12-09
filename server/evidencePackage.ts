@@ -20,7 +20,8 @@ export interface PackagePhoto {
   title: string;
   capturedAt?: string | null;
   /** 'shutter': the camera file's own time; 'added': when it reached the device (shutter time not known). */
-  timeSource?: 'shutter' | 'added';
+  /** shutter: a camera file's own time; scan: the scan camera's capture time; added: only when it reached the device. */
+  timeSource?: 'shutter' | 'scan' | 'added';
   addedAt?: string | null;
   source?: string;
   location?: { lat: number; lng: number; accuracyM?: number | null } | null;
@@ -80,6 +81,7 @@ export interface PackageInput {
  */
 export function photoTimes(ph: Pick<PackagePhoto, 'capturedAt' | 'timeSource' | 'addedAt'>, at: (iso: string) => string = (v) => v): [string, string][] {
   if (!ph.capturedAt) return [['Taken', '-']];
+  if (ph.timeSource === 'scan') return [['Taken', `${at(ph.capturedAt)} (scan capture time)`]];
   if (ph.timeSource === 'shutter') {
     return [['Taken', `${at(ph.capturedAt)} (camera file time)`], ...(ph.addedAt ? [['Added on the device', at(ph.addedAt)] as [string, string]] : [])];
   }
@@ -174,10 +176,12 @@ class Doc {
     return out;
   }
 
-  text(s: string, o: { size?: number; font?: PDFFont; color?: ReturnType<typeof rgb>; x?: number; width?: number } = {}): void {
+  /** Draws wrapped text. With `flow`, a line that would run off the page starts a continuation page with that title. */
+  text(s: string, o: { size?: number; font?: PDFFont; color?: ReturnType<typeof rgb>; x?: number; width?: number; flow?: string } = {}): void {
     const size = o.size ?? 10;
     const font = o.font ?? this.font;
     for (const line of this.lines(s, size, font, o.width ?? W - (o.x ?? 0))) {
+      if (o.flow) this.ensure(size + 3, o.flow);
       this.y -= size + 3;
       this.page.drawText(line, { x: M + (o.x ?? 0), y: this.y, size, font, color: o.color ?? INK });
     }
@@ -351,7 +355,7 @@ export async function buildEvidencePackage(p: PackageInput): Promise<Uint8Array>
   // 6. Notes.
   const T5 = '5. Officer notes';
   d.newPage(T5);
-  d.text(r.notes || 'No notes.');
+  d.text(r.notes || 'No notes.', { flow: T5 });
   if (r.evidenceOverride) {
     d.y -= 8;
     d.rows(T5, [['Fewer than three photos', r.evidenceOverride.reason]]);

@@ -524,6 +524,8 @@ async function main() {
   await page.select('[data-testid=council]', 'copp');
   await page.goto(`${ORIGIN}/#/`);
   await waitText('City of Port Phillip');
+  // The header shows the council before the lists load; the recent row comes with the lists.
+  await page.waitForSelector('[data-testid=recent-clear]', { visible: true });
   await page.click('[data-testid=recent-clear]');
   await page.waitForFunction(() => !document.querySelector('[data-testid=recent-searches]'));
   await page.goto(`${ORIGIN}/#/settings`);
@@ -682,8 +684,19 @@ async function main() {
   const autoConfirm = () => { setInterval(() => document.querySelector('[data-testid=alarm-confirm]')?.click(), 150); };
   const alarmAnswerer = await page.evaluateOnNewDocument(autoConfirm);
   await page.evaluate(autoConfirm);
-  await page.click('[data-testid=next-scan]');
-  await page.waitForSelector('[data-testid=shutter]:not([disabled])');
+  // The time-shifted timing rings as soon as it is read back: a click on Next scan in that moment
+  // lands on the alarm overlay (CI run 48254395147 stayed on the result). Press it again once the
+  // ring is answered.
+  for (let tries = 0; ; tries++) {
+    await page.waitForSelector('[data-testid=segment-alarm]', { hidden: true, timeout: 20000 });
+    await page.click('[data-testid=next-scan]').catch(() => undefined);
+    try {
+      await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 8000 });
+      break;
+    } catch (e) {
+      if (tries >= 3) throw e;
+    }
+  }
   await page.click('[data-testid=shutter]');
   await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
   // A ring can come up between the overlay closing and the click (CI run 47975954384): the click

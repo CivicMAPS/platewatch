@@ -20,6 +20,7 @@ import { formatClock, formatDateTime, formatStamp } from '../../lib/time';
 import type { LookalikeLink, Observation, PlateList, ScanRecord } from '../../lib/types';
 import { sameVehicleLink } from '../../lib/lookalike';
 import { applyInfringementResult, buildHandoff, canIssueInfringement, formatInfringementNumber } from '../../lib/infringement';
+import { logAudit } from '../../lib/audit';
 import { VOID_REASON_LABEL } from '../../lib/issuance';
 import { isConfigured, onBackendChange, paymentSessions, reissue, requestVoid } from '../../lib/backend';
 import { getBundle } from '../../lib/signer';
@@ -506,21 +507,30 @@ export function recordView(params: Record<string, string>, app: App): View {
     const vehicle = vehicleOf(exact ?? {});
     handoff = { offer: current.offer, plate: current.sighting.plate, vehicle: { ...vehicle, registrationState: entryState || read.registrationState || vehicle.registrationState }, second: '',
       fromScan: !entryState && read.registrationState ? ['registrationState'] : [] };
+    void logAudit('infringement_offer', { view: 'record', plate: current.sighting.plate, scanId: current.sighting.id, observationId: current.timing.id, listId: current.sighting.listId, offence: current.offer.code, basis: current.offer.basis, variant: current.offer.internalVariant, fromScan: handoff.fromScan });
     app.update();
   };
 
   const startInfringement = async () => {
     const entry = handoff;
     const start = host()?.startInfringement;
-    if (issuing || !start || !entry || !vehicleComplete(entry.vehicle) || plateReentry(entry.plate, entry.second) !== 'match') return;
+    if (issuing || !start || !entry || !vehicleComplete(entry.vehicle) || plateReentry(entry.plate, entry.second) !== 'match') {
+      const missing = Object.entries({ busy: issuing, host: !start, offer: !entry, vehicle: !!entry && !vehicleComplete(entry.vehicle), plateSecond: !!entry && plateReentry(entry.plate, entry.second) !== 'match' }).filter(([, m]) => m).map(([k]) => k);
+      void logAudit('infringement_error', { view: 'record', plate: entry?.plate, scanId: id, stage: 'prepare', message: 'not ready', missing });
+      return;
+    }
     issuing = true;
     handoff = null;
     app.update();
+    const ids = { view: 'record', plate: entry.plate, scanId: id };
+    let handoffId: string | undefined;
+    let stage: 'prepare' | 'wizard' | 'store' = 'prepare';
     try {
       const current = await serialPayment(currentPaymentSighting);
       if (!current || current.sighting.plate !== entry.plate || current.offer.timeFrom !== entry.offer.timeFrom
         || current.offer.internalVariant !== entry.offer.internalVariant || current.offer.basis !== entry.offer.basis
         || !hasRecordedPaymentEvidence(current.sighting, current.offer, current.first)) {
+        void logAudit('infringement_error', { ...ids, stage, message: 'sighting changed' });
         app.toast('Sighting changed. Review the updated card.', 'warn');
         return;
       }
@@ -531,8 +541,14 @@ export function recordView(params: Record<string, string>, app: App): View {
         firstScan: current.first, offer: current.offer, paymentEvidence: current.offer.paymentEvidence, officerNumber: officerNumber(app.settings.officerNumber),
         device: navigator.userAgent, vehicle: entry.vehicle, plateSecondEntry: { plate: entry.second, at: Date.now() },
       });
+      handoffId = payload.handoffId;
+      void logAudit('infringement_start', { ...ids, handoffId, observationId: current.timing.id, listId: current.sighting.listId, offence: current.offer.code, basis: current.offer.basis, variant: current.offer.internalVariant, officerNumber: payload.officerNumber, vehicle: entry.vehicle });
+      stage = 'wizard';
+      const startedAt = Date.now();
       const result = await start(payload);
+      void logAudit('infringement_result', { ...ids, handoffId, status: result.status, number: result.number, offenceCode: result.offenceCode, offenceOverridden: !!result.offenceCode && result.offenceCode !== current.offer.code, sync: result.sync, ms: Date.now() - startedAt });
       if (!result.number) return;
+      stage = 'store';
       await serialPayment(async () => {
         const fresh = await getScan(id);
         if (!fresh || fresh.plate !== entry.plate || (fresh.infringement && fresh.infringement.status !== 'cancelled')) return;
@@ -542,7 +558,8 @@ export function recordView(params: Record<string, string>, app: App): View {
       });
       hasBundle = !!(await getBundle(result.number))?.record;
     } catch (error) {
-      app.toast(`Infringement not started: ${(error as Error).message}`, 'error');
+      void logAudit('infringement_error', { ...ids, handoffId, stage, message: (error as Error).message });
+      app.toast(`${stage === 'store' ? 'Infringement result not saved to this sighting' : 'Infringement not started'}: ${(error as Error).message}`, 'error');
     } finally {
       issuing = false;
       await load();
@@ -733,7 +750,11 @@ export function recordView(params: Record<string, string>, app: App): View {
           onVehicle: (patch) => { if (handoff) handoff.vehicle = { ...handoff.vehicle, ...patch }; app.update(); },
           onPlate: (plate) => { if (handoff) handoff.second = plate; app.update(); },
           onStart: () => void startInfringement(),
-          onCancel: () => { handoff = null; app.update(); },
+          onCancel: () => {
+            void logAudit('infringement_declined', { view: 'record', plate: handoff?.plate, scanId: id, offence: handoff?.offer.code });
+            handoff = null;
+            app.update();
+          },
         }) : nothing}`;
     },
   };

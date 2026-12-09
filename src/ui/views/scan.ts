@@ -49,6 +49,7 @@ import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinut
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { hasNativeOcr, readMakeNative, recognisePlateNative } from '../../lib/nativeOcr';
 import { diagnosticsEnabled, heartbeat, logDiag, statsProblems } from '../../lib/diagnostics';
+import { logAudit } from '../../lib/audit';
 import { tooEarlyEvent, tooEarlyRemainingMs, tooEarlyTitle } from '../../lib/tooEarly';
 import { timingsAtShutter } from '../../lib/timingLife';
 import { carLink, dedupSighting, mergeReadState, distanceM, nearInTimeAndPlace, sameCarRecord, sessionDismissed, typedMerge, type DedupCandidate, type PatrolRecord } from '../../lib/sightingDedup';
@@ -2397,6 +2398,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     handoffVehicle = { ...registered, make: registered.make || read.make || '', colour: registered.colour || read.colour || '', registrationState: entryState || read.registrationState || registered.registrationState };
     plateSecond = '';
     handoffOffer = offer;
+    void logAudit('infringement_offer', { view: 'scan', plate, scanId: scan.id, observationId: obs?.id, listId: scan.listId, offence: offer.code, basis: offer.basis, variant: offer.internalVariant, fromScan: handoffFromScan });
     app.update();
   };
 
@@ -2441,12 +2443,20 @@ export function scanView(params: Record<string, string>, app: App): View {
     const r = result;
     const offer = handoffOffer;
     const obs = r ? offerTiming(r) : undefined;
-    if (!start || !r?.saved || !offer || !obs || !list || list.type !== 'timed' || phase !== 'result') return;
+    if (!start || !r?.saved || !offer || !obs || !list || list.type !== 'timed' || phase !== 'result') {
+      // A Start tap that does nothing is recorded with what was missing.
+      const missing = Object.entries({ host: !start, sighting: !r?.saved, offer: !offer, timing: !obs, list: !list || list.type !== 'timed', phase: phase !== 'result' }).filter(([, m]) => m).map(([k]) => k);
+      void logAudit('infringement_error', { view: 'scan', plate: r?.saved?.plate, scanId: r?.saved?.id, stage: 'prepare', message: 'not ready', missing, phase });
+      return;
+    }
     const shown = r.saved;
     const currentList = list;
     phase = 'saving';
     handoffOffer = null;
     app.update();
+    const ids = { view: 'scan', plate: shown.plate, scanId: shown.id, observationId: obs.id, listId: currentList.id };
+    let handoffId: string | undefined;
+    let stage: 'prepare' | 'wizard' | 'store' = 'prepare';
     try {
       const handoff = await serialPayment(async () => {
         const scan = await getScan(shown.id);
@@ -2466,7 +2476,13 @@ export function scanView(params: Record<string, string>, app: App): View {
         });
       });
       if (disposed) return;
+      handoffId = handoff.handoffId;
+      void logAudit('infringement_start', { ...ids, handoffId, offence: offer.code, basis: offer.basis, variant: offer.internalVariant, officerNumber: handoff.officerNumber, vehicle: handoffVehicle });
+      stage = 'wizard';
+      const startedAt = Date.now();
       const res = await start(handoff);
+      void logAudit('infringement_result', { ...ids, handoffId, status: res.status, number: res.number, offenceCode: res.offenceCode, offenceOverridden: !!res.offenceCode && res.offenceCode !== offer.code, sync: res.sync, ms: Date.now() - startedAt });
+      stage = 'store';
       // The payment lookup may have saved while the wizard was open: apply the result to the stored records.
       await serialPayment(async () => {
         const scanNow = await getScan(shown.id);
@@ -2482,7 +2498,8 @@ export function scanView(params: Record<string, string>, app: App): View {
         }
       });
     } catch (e) {
-      app.toast(`Infringement not started: ${(e as Error).message}`, 'error');
+      void logAudit('infringement_error', { ...ids, handoffId, stage, message: (e as Error).message });
+      app.toast(`${stage === 'store' ? 'Infringement result not saved to this sighting' : 'Infringement not started'}: ${(e as Error).message}`, 'error');
     }
     phase = 'result';
     app.update();
@@ -2497,7 +2514,11 @@ export function scanView(params: Record<string, string>, app: App): View {
     },
     onPlate: (plate) => { plateSecond = plate; app.update(); },
     onStart: () => void startInfringement(),
-    onCancel: () => { handoffOffer = null; app.update(); },
+    onCancel: () => {
+      void logAudit('infringement_declined', { view: 'scan', plate: result?.saved?.plate, scanId: result?.saved?.id, offence: offer.code });
+      handoffOffer = null;
+      app.update();
+    },
   });
 
   /** 31f: issued — persistent, purple; timing closed as issued. */

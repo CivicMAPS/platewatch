@@ -1675,7 +1675,8 @@ async function main() {
   diag = diagEvents.map((e) => e.kind);
   // Field test 2026-12-07 6.4: the timing life cycle and the overstay position check are logged,
   // and every capture, sighting and record carries its list id.
-  for (const kind of ['camera_start', 'capture', 'record', 'sample', 'timing_open', 'timing_expired', 'timing_close', 'overstay', 'position_check', 'alarm_scheduled'])
+  // Field report 09/12/2026: the infringement workflow is logged (offer, start, result).
+  for (const kind of ['camera_start', 'capture', 'record', 'sample', 'timing_open', 'timing_expired', 'timing_close', 'overstay', 'position_check', 'alarm_scheduled', 'infringement_offer', 'infringement_start', 'infringement_result'])
     if (!diag.includes(kind)) throw new Error(`diagnostics missing "${kind}" (have ${[...new Set(diag)].join(', ')})`);
   const noList = diagEvents.filter((e) => ['capture', 'sighting', 'record'].includes(e.kind) && typeof e.listId !== 'string');
   if (noList.length) throw new Error(`capture / sighting / record without a list id: ${JSON.stringify(noList.slice(0, 3))}`);

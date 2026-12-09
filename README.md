@@ -98,6 +98,13 @@ Interpretation notes:
   sighting of the vehicle in that timing (marked *Set by officer*, so a later assumed state never
   replaces it), and the infringement hand-off from the record starts from it. Issued evidence is
   locked and keeps its state.
+- **Infringement audit:** each infringement step (offer shown, declined, hand-off started,
+  number allocated, result, error, reissue, void request) is written to field diagnostics,
+  including a Start tap that did nothing and what was missing. A build with
+  `VITE_PLATEWATCH_AUDIT_TRAIL=on` also keeps an append-only, SHA-256 hash-chained audit trail
+  in its own on-device database. Officers cannot turn it off or clear it, and it is exported
+  from *Settings → Field diagnostics*, where the export says whether the chain is intact. It is
+  off by default, for a later real-world deployment build.
 
 ### Patrol mode (Android APK only)
 

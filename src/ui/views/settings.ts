@@ -7,6 +7,7 @@ import { manualPermitFlag } from '../../lib/permitList';
 import { countDismissed, enqueueAll, purgeScansOlderThan, putPermitFlags } from '../../lib/db';
 import { BackendError, backendSettingsChanged, backendState, holdSync, onBackendChange, registerDevice, syncNow, testConnection } from '../../lib/backend';
 import { clearDiagnostics, countDiagnostics, diagnosticsExport } from '../../lib/diagnostics';
+import { auditExport, auditTrailEnabled } from '../../lib/audit';
 import { saveFile } from '../../lib/files';
 import { formatLatLng, geo, type GeoState } from '../../lib/geo';
 import { hasPatrol, patrol } from '../../lib/patrol';
@@ -121,6 +122,21 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     try {
       const name = `${new Date().toISOString().replace(/[:.]/g, '-')}_platewatch-diagnostics.json`;
       await saveFile(await diagnosticsExport(__APP_VERSION__, __APP_BUILD__), name, 'PlateWatch diagnostics');
+    } catch (e) {
+      app.toast(`Export failed: ${(e as Error).message}`, 'error');
+    } finally {
+      busy = false;
+      app.update();
+    }
+  };
+
+  /** Audit trail build only: the hash-chained infringement record (it cannot be cleared here). */
+  const exportAudit = async () => {
+    busy = true;
+    app.update();
+    try {
+      const name = `${new Date().toISOString().replace(/[:.]/g, '-')}_platewatch-audit.json`;
+      await saveFile(await auditExport(__APP_VERSION__, __APP_BUILD__), name, 'PlateWatch audit trail');
     } catch (e) {
       app.toast(`Export failed: ${(e as Error).message}`, 'error');
     } finally {
@@ -489,6 +505,10 @@ export function settingsView(_p: Record<string, string>, app: App): View {
             <button type="button" class="btn-secondary" ?disabled=${busy || !diagCount} @click=${() => void exportDiagnostics()}>${icon('share')} Export diagnostics</button>
             <button type="button" class="btn-secondary" ?disabled=${!diagCount} @click=${() => void clearDiag()}>${icon('trash')} Clear diagnostics</button>
             <p class="text-xs text-neutral-500">Diagnostics include number plates, OCR text and locations. They stay on this device unless you export them.</p>
+            ${auditTrailEnabled()
+              ? html`<button type="button" class="btn-secondary" data-testid="export-audit" ?disabled=${busy} @click=${() => void exportAudit()}>${icon('share')} Export audit trail</button>
+                <p class="text-xs text-neutral-500">The infringement audit trail is always recorded in this build and cannot be cleared on the device.</p>`
+              : nothing}
           </section>
 
           <section class="card mt-4 grid gap-3" data-testid="officer">

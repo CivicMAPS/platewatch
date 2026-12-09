@@ -1,0 +1,54 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { auditEntries, auditExport, auditTrailSwitch, canonicalJson, logAudit, setAuditTrailForTest, verifyAuditTrail } from '../src/lib/audit';
+import { clearDiagnostics, configureDiagnostics, diagnosticsExport } from '../src/lib/diagnostics';
+
+const diagEvents = async () => JSON.parse(await (await diagnosticsExport('test')).text()).events as { kind: string }[];
+
+beforeEach(async () => {
+  configureDiagnostics(true);
+  await clearDiagnostics();
+  setAuditTrailForTest(false);
+});
+
+describe('infringement audit', () => {
+  it('the build switch turns on only for the exact value on', () => {
+    expect(auditTrailSwitch({})).toBe(false);
+    expect(auditTrailSwitch({ VITE_PLATEWATCH_AUDIT_TRAIL: 'ON' })).toBe(false);
+    expect(auditTrailSwitch({ VITE_PLATEWATCH_AUDIT_TRAIL: 'true' })).toBe(false);
+    expect(auditTrailSwitch({ VITE_PLATEWATCH_AUDIT_TRAIL: 'on' })).toBe(true);
+  });
+
+  it('switch off: events go to diagnostics only', async () => {
+    const before = (await auditEntries()).length;
+    await logAudit('infringement_start', { plate: '2GH8EK', handoffId: 'h1' });
+    expect((await diagEvents()).map((e) => e.kind)).toEqual(['infringement_start']);
+    expect((await auditEntries()).length).toBe(before);
+  });
+
+  it('switch on: a hash chain that survives clearing diagnostics and detects tampering', async () => {
+    setAuditTrailForTest(true);
+    const before = (await auditEntries()).length;
+    // Fired without awaiting, as the views do: the chain still links in order.
+    void logAudit('infringement_offer', { plate: '2GH8EK', offence: '701' });
+    void logAudit('infringement_start', { plate: '2GH8EK', handoffId: 'h1' });
+    await logAudit('infringement_result', { plate: '2GH8EK', handoffId: 'h1', status: 'issued', number: '123' });
+    await clearDiagnostics();
+    const all = await auditEntries();
+    const mine = all.slice(before);
+    expect(mine.map((e) => e.kind)).toEqual(['infringement_offer', 'infringement_start', 'infringement_result']);
+    expect(mine[1]!.prev).toBe(mine[0]!.hash);
+    expect(await verifyAuditTrail(all)).toMatchObject({ ok: true, count: all.length, head: all.at(-1)!.hash });
+
+    const edited = all.map((e) => (e === mine[2] ? { ...e, data: { ...e.data, number: '999' } } : e));
+    expect(await verifyAuditTrail(edited)).toMatchObject({ ok: false, brokenAt: mine[2]!.seq });
+    const removed = all.filter((e) => e !== mine[1]);
+    expect((await verifyAuditTrail(removed)).ok).toBe(false);
+
+    const body = JSON.parse(await (await auditExport('test')).text());
+    expect(body).toMatchObject({ schema: 'platewatch-audit', version: 1, chain: { ok: true, count: all.length } });
+  });
+
+  it('canonical JSON ignores key order and undefined fields', () => {
+    expect(canonicalJson({ b: 1, a: { d: [1, { y: 2, x: 1 }], c: undefined } })).toBe(canonicalJson({ a: { d: [1, { x: 1, y: 2 }] }, b: 1 }));
+  });
+});

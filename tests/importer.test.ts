@@ -117,10 +117,10 @@ describe('timed CSV template', () => {
   });
 
   it('ships templates whose example rows import cleanly', () => {
-    for (const kind of ['timed', 'bays', 'allow', 'hot'] as const) {
+    for (const kind of ['timed', 'bays', 'allow', 'hot', 'permits'] as const) {
       const r = parseImportFile(CSV_TEMPLATES[kind].header + '\n' + CSV_TEMPLATES[kind].example, `${kind}.csv`);
       expect(r.issues, kind).toEqual([]);
-      expect(r.drafts.length, kind).toBeGreaterThan(0);
+      expect(r.drafts.length + (r.permits?.length ?? 0), kind).toBeGreaterThan(0);
     }
   });
 });

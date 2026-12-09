@@ -4,7 +4,9 @@
  */
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
-import { getLists, getTimedLists, putLists } from '../../lib/db';
+import { getFlags, getLists, getTimedLists, putFlags, putLists } from '../../lib/db';
+import { manualPermitFlag } from '../../lib/permitList';
+import { plateKey, normalisePlate } from '../../lib/plate';
 import { releaseToCsv } from '../../lib/kerbsideRelease';
 import { councilCode, listsToRelease } from '../../lib/releaseAdapters';
 import { unzipEntry, zipStore } from '../../lib/zip';
@@ -21,6 +23,7 @@ const KIND_LABEL: Record<ImportResult['kind'], string> = {
   'allow-csv': 'Allow list (CSV)',
   'hot-csv': 'Hot list (CSV)',
   'bays-csv': 'Numbered bays (CSV)',
+  'permits-csv': 'Disability & PX2 permits (CSV)',
   'civicmaps-kerbside': 'CivicMAPS kerbside segment',
   'civicmaps-road-segment': 'CivicMAPS road segment',
   'civicmaps-survey': 'CivicMAPS field survey',
@@ -47,6 +50,8 @@ export function importView(_p: Record<string, string>, app: App): View {
   const fileRef = createRef<HTMLInputElement>();
   let results: ImportResult[] = [];
   let existing: PlateList[] = [];
+  /** Plates already on the permit list or tagged (a permits CSV row for one replaces its tag). */
+  let taggedKeys = new Set<string>();
   let updateExisting = true;
   let busy = false;
   let showAllIssues = false;
@@ -65,6 +70,7 @@ export function importView(_p: Record<string, string>, app: App): View {
     app.update();
     try {
       existing = await getLists();
+      taggedKeys = new Set((await getFlags()).map((f) => f.key));
       const read = await Promise.all([...files].map(async (f) => parseImportFile(await importText(f), f.name)));
       // Picking more files adds to the selection; the same file name replaces its earlier reading.
       const names = new Set(read.map((r) => r.file));
@@ -78,16 +84,29 @@ export function importView(_p: Record<string, string>, app: App): View {
     }
   };
 
+  const permits = () => {
+    // The same plate in two files: the later file wins, as within a file.
+    const byKey = new Map(results.flatMap((r) => r.permits ?? []).map((x) => [plateKey(normalisePlate(x.plate)), x] as const));
+    return [...byKey.values()];
+  };
+
   const save = async () => {
     const p = plan();
     const lists = [...p.created, ...p.updated];
-    if (!lists.length) return;
+    const ps = permits();
+    if (!lists.length && !ps.length) return;
     busy = true;
     failure = null;
     app.update();
     try {
-      await putLists(lists);
-      app.toast(`Imported: ${p.created.length} list(s) created, ${p.updated.length} updated.`, 'success');
+      if (lists.length) await putLists(lists);
+      const now = Date.now();
+      if (ps.length) await putFlags(ps.map((x) => manualPermitFlag(x, now)));
+      const done = [
+        ...(lists.length || !ps.length ? [`${p.created.length} list(s) created, ${p.updated.length} updated`] : []),
+        ...(ps.length ? [`${ps.length} disability/PX2 permit(s) on the permit list`] : []),
+      ];
+      app.toast(`Imported: ${done.join('; ')}.`, 'success');
       app.navigate('/', true);
     } catch (e) {
       failure = { title: 'Import failed — nothing was saved', body: (e as Error).message };
@@ -130,6 +149,8 @@ export function importView(_p: Record<string, string>, app: App): View {
   const summary = (): TemplateResult => {
     const p = plan();
     const c = counts(p);
+    const ps = permits();
+    const replacing = ps.filter((x) => taggedKeys.has(plateKey(normalisePlate(x.plate)))).length;
     const issues = results.flatMap((r) => r.issues);
     const skipped = results.flatMap((r) => r.skipped.map((s) => `${r.file}: ${s}`));
     const shown = showAllIssues ? issues : issues.slice(0, ISSUES_SHOWN);
@@ -139,7 +160,7 @@ export function importView(_p: Record<string, string>, app: App): View {
           ${results.map(
             (r) => html`<li class="flex items-center justify-between gap-2 py-2">
               <span class="min-w-0"><span class="block truncate font-semibold">${r.file}</span><span class="text-xs ${r.kind === 'unknown' ? 'font-semibold text-alert-strong' : 'text-neutral-600'}">${r.kind === 'unknown' ? html`<span class="inline-flex items-center gap-1">${icon('alert', 'h-3.5 w-3.5')}${KIND_LABEL[r.kind]}</span>` : KIND_LABEL[r.kind]}</span></span>
-              <span class="flex flex-none items-center gap-1.5 text-xs text-neutral-600">${r.drafts.length} list${r.drafts.length === 1 ? '' : 's'}${r.issues.length ? statusPill('verify', `${r.issues.length} issue${r.issues.length === 1 ? '' : 's'}`) : nothing}</span>
+              <span class="flex flex-none items-center gap-1.5 text-xs text-neutral-600">${r.kind === 'permits-csv' ? `${r.permits?.length ?? 0} permit${r.permits?.length === 1 ? '' : 's'}` : `${r.drafts.length} list${r.drafts.length === 1 ? '' : 's'}`}${r.issues.length ? statusPill('verify', `${r.issues.length} issue${r.issues.length === 1 ? '' : 's'}`) : nothing}</span>
             </li>`,
           )}
         </ul>
@@ -147,9 +168,10 @@ export function importView(_p: Record<string, string>, app: App): View {
       <section class="card mt-4" data-testid="import-plan">
         <h2 class="section-title">What will happen</h2>
         <ul class="grid gap-1 text-sm">
-          <li><strong>${c.timedNew}</strong> timed list${c.timedNew === 1 ? '' : 's'} created${p.placeholders ? html` ${statusPill('restrictions_to_enter', `${p.placeholders} without restrictions yet`)}` : nothing}</li>
-          <li><strong>${c.timedUpd}</strong> timed list${c.timedUpd === 1 ? '' : 's'} updated</li>
+          ${ps.length && !results.some((r) => r.drafts.length) ? nothing : html`<li><strong>${c.timedNew}</strong> timed list${c.timedNew === 1 ? '' : 's'} created${p.placeholders ? html` ${statusPill('restrictions_to_enter', `${p.placeholders} without restrictions yet`)}` : nothing}</li>
+          <li><strong>${c.timedUpd}</strong> timed list${c.timedUpd === 1 ? '' : 's'} updated</li>`}
           ${c.otherNew || c.otherUpd ? html`<li><strong>${c.otherNew}</strong> allow/hot list(s) created, <strong>${c.otherUpd}</strong> updated · ${c.entries} plate${c.entries === 1 ? '' : 's'}</li>` : nothing}
+          ${ps.length ? html`<li data-testid="import-permits"><strong>${ps.length}</strong> disability/PX2 permit${ps.length === 1 ? '' : 's'} added to the permit list${replacing ? html` <span class="text-neutral-600">(${replacing} replace${replacing === 1 ? 's' : ''} a plate already listed or tagged)</span>` : nothing}</li>` : nothing}
           ${p.unchanged ? html`<li class="text-neutral-600">${p.unchanged} matching list(s) left as they are</li>` : nothing}
           ${p.unmatchedBays.length
             ? html`<li class="mt-1 flex gap-1.5 text-alert-strong"><span class="mt-0.5">${icon('alert', 'h-4 w-4')}</span><span><span class="font-semibold">${p.unmatchedBays.length} set(s) of bays have no matching timed list and will not be imported:</span>
@@ -163,7 +185,7 @@ export function importView(_p: Record<string, string>, app: App): View {
         <p class="mt-1 text-xs text-neutral-600">A matching list keeps its name, linked allow lists and scan history; restrictions already entered are kept when the import has none.</p>
         <div class="mt-4 grid grid-cols-2 gap-3">
           <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => { results = []; app.update(); }}>Clear</button>
-          <button type="button" class="btn-primary" data-testid="import-save" ?disabled=${busy || !(p.created.length + p.updated.length)} @click=${() => void save()}>
+          <button type="button" class="btn-primary" data-testid="import-save" ?disabled=${busy || !(p.created.length + p.updated.length + ps.length)} @click=${() => void save()}>
             ${busy ? spinner() : icon('check')} Import
           </button>
         </div>
@@ -196,7 +218,7 @@ export function importView(_p: Record<string, string>, app: App): View {
           <div class="mb-4">${banner('pending', 'Imported lists are system lists', 'In this development build they can still be edited here. Inside EnforcementMAPS, importing is done in CommandMAPS and these lists are read-only on the device.', 'import-dev-note')}</div>
           <section class="card">
             <h2 class="section-title">Choose files</h2>
-            <p class="text-sm text-neutral-700">Select one or more files: civicmaps.kerbside_release JSON (the CivicMAPS release format), area datasets (street_segments), CSV files made from the templates below, or CivicMAPS-preview data files. Nothing is saved until you press Import.</p>
+            <p class="text-sm text-neutral-700">Select one or more files: civicmaps.kerbside_release JSON (the CivicMAPS release format), area datasets (street_segments), CSV files made from the templates below (a disability &amp; PX2 permits CSV adds to the permit list), or CivicMAPS-preview data files. Nothing is saved until you press Import.</p>
             <input ${ref(fileRef)} type="file" accept=".csv,.json,.kml,.kmz,text/csv,application/json,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz" multiple class="hidden" data-testid="import-file"
               @change=${(e: Event) => void read((e.target as HTMLInputElement).files)} />
             <button type="button" class="btn-primary mt-3 w-full" ?disabled=${busy} @click=${() => fileRef.value?.click()}>
@@ -213,6 +235,7 @@ export function importView(_p: Record<string, string>, app: App): View {
               <button type="button" class="btn-secondary" @click=${() => download('allow')}>${icon('download')} Allow list template</button>
               <button type="button" class="btn-secondary" @click=${() => download('bays')}>${icon('download')} Numbered bays template (positions)</button>
               <button type="button" class="btn-secondary" @click=${() => download('hot')}>${icon('download')} Hot list template</button>
+              <button type="button" class="btn-secondary" data-testid="template-permits" @click=${() => download('permits')}>${icon('download')} Disability &amp; PX2 permits template</button>
             </div>
           </section>
           <section class="card mt-4">

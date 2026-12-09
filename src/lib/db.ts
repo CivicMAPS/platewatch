@@ -585,6 +585,19 @@ export async function putFlag(f: PlateFlag): Promise<void> {
   queued();
 }
 
+/** Save several tags in one transaction (a permits CSV) and queue each for the backend. */
+export async function putFlags(fs: readonly PlateFlag[]): Promise<void> {
+  if (!fs.length) return;
+  const tx = (await db()).transaction(['flags', 'kv', 'outbox'], 'readwrite');
+  for (const f of fs) {
+    const removal = await tx.objectStore('kv').get(FLAG_REMOVAL + f.key) as FlagRemoval | undefined;
+    await tx.objectStore('flags').put(tagAfterRemoval(f, removal));
+    await queue(tx.objectStore('outbox'), 'flag', f.key);
+  }
+  await tx.done;
+  queued();
+}
+
 /** Remove a tag on this device, with the reason, and queue the removal for the backend. */
 export async function deleteFlag(key: string, reason: FlagRemoval['reason'] = 'removed_on_device'): Promise<void> {
   const tx = (await db()).transaction(['flags', 'kv', 'outbox'], 'readwrite');

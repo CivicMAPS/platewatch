@@ -6,6 +6,8 @@ import type { PlateFlag } from '../src/lib/types';
 import { backendFailure, backendUrlProblem } from '../src/ui/views/settings';
 import { BackendError } from '../src/lib/backend';
 import { at, r2P, timed } from './fixtures';
+import { CSV_TEMPLATES, parseImportFile } from '../src/lib/importer';
+import { restoreSummary } from '../src/lib/backup';
 
 const TODAY = '2026-12-09';
 const MON_0900 = at(2026, 12, 14, 9, 0);
@@ -104,5 +106,51 @@ describe('Settings: Save and verify the backend', () => {
     expect(backendFailure(new BackendError(401, 'auth', 'Unauthorised'))).toMatch(/did not accept this token/);
     expect(backendFailure(new BackendError(404, 'http', 'HTTP 404'))).toMatch(/not a PlateWatch server/);
     expect(backendFailure(new BackendError(0, 'network', 'Cannot reach the backend (offline).'))).toMatch(/Cannot reach/);
+  });
+});
+
+describe('disability & PX2 permits CSV', () => {
+  const NOW = Date.parse('2026-12-09T10:00:00+11:00');
+
+  it('reads plates, kind, issuing state, number and expiry; blank kind is disability', () => {
+    const csv = ['plate,kind,state,permit_number,expires', 'dps 123,,nsw,mps-1,30/06/2027', 'PX2456,PX2,QLD,,', 'ABC789,Disability,SA,,'].join('\n');
+    const r = parseImportFile(csv, 'interstate.csv', NOW);
+    expect(r.kind).toBe('permits-csv');
+    expect(r.issues).toEqual([]);
+    expect(r.drafts).toEqual([]);
+    expect(r.permits).toEqual([
+      { plate: 'dps 123', kind: 'disability', state: 'NSW', number: 'mps-1', expires: '2027-06-30' },
+      { plate: 'PX2456', kind: 'px2', state: 'QLD' },
+      { plate: 'ABC789', kind: 'disability', state: 'SA' },
+    ]);
+    expect(manualPermitFlag(r.permits![0]!, NOW)).toMatchObject({ key: 'DPS123', plate: 'DPS123', kind: 'disability', source: 'manual', permit: { number: 'MPS-1', state: 'NSW', expires: '2027-06-30' } });
+  });
+
+  it('reports bad rows by row number and keeps the good ones; the same plate twice keeps the later row', () => {
+    const csv = ['plate,kind,state,permit_number,expires', 'AAA111,resident,,,', ',px2,,,', 'BBB222,px2,XX,,', 'CCC333,,VIC,,2026-01-01', 'DDD444,,,,not a date', 'EEE555,disability,,,', 'EEE555,px2,,,'].join('\n');
+    const r = parseImportFile(csv, 'p.csv', NOW);
+    expect(r.issues.map((i) => i.row)).toEqual([2, 3, 4, 5, 6]);
+    expect(r.issues[0]!.message).toMatch(/disability or PX2/);
+    expect(r.issues[3]!.message).toMatch(/already expired/);
+    expect(r.permits).toEqual([{ plate: 'EEE555', kind: 'px2' }]);
+  });
+
+  it('accepts the older column names (permit_type, permit_no, issuing_state, expiry)', () => {
+    const r = parseImportFile('Plate,Permit_Type,Issuing_State,Permit_No,Expiry\nXYZ1,dps,ACT,77,2027-01-31', 'old.csv', NOW);
+    expect(r.kind).toBe('permits-csv');
+    expect(r.permits).toEqual([{ plate: 'XYZ1', kind: 'disability', state: 'ACT', number: '77', expires: '2027-01-31' }]);
+  });
+
+  it('leaves allow and hot list CSVs alone', () => {
+    expect(parseImportFile(CSV_TEMPLATES.allow.header + '\n' + CSV_TEMPLATES.allow.example, 'a.csv', NOW).kind).toBe('allow-csv');
+    expect(parseImportFile(CSV_TEMPLATES.hot.header + '\n' + CSV_TEMPLATES.hot.example, 'h.csv', NOW).kind).toBe('hot-csv');
+  });
+});
+
+describe('restore summary', () => {
+  it('counts tagged vehicles, so a tags-only restore does not read as nothing', () => {
+    expect(restoreSummary({ lists: 0, scans: 0, dismissed: 0, tags: 3 })).toBe('Imported 0 lists, 0 scan records and 3 tagged vehicles.');
+    expect(restoreSummary({ lists: 1, scans: 1, dismissed: 2, tags: 1 })).toBe('Imported 1 list, 1 scan record, 1 tagged vehicle and 2 dismissed captures.');
+    expect(restoreSummary({ lists: 2, scans: 0, dismissed: 0, tags: 0 })).toBe('Imported 2 lists and 0 scan records.');
   });
 });

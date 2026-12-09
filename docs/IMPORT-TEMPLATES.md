@@ -139,6 +139,21 @@ Link an allow list to timed lists from each timed list's *Edit* screen.
 The example rows in each template are illustrations to overwrite. Restrictions marked
 *Example – replace* are not surveyed signs.
 
+## Disability & PX2 permits: `platewatch-disability-px2-permits-template.csv`
+
+Adds permits to the **Disability & PX2 permits** list (Home), for permits the council's own data
+does not hold, such as interstate permits. Each row becomes a permit-list tag. The first scan of
+the plate each day asks the officer to check the vehicle for the displayed permit. Accepted by
+**Import lists** and by **Settings → Backup → Import backup**, which both report the count added.
+
+| Column | Required | Example | Notes |
+|---|---|---|---|
+| `plate` | ✔ | `DPS123` | 2–10 letters and digits. A plate already listed or tagged is replaced. The same plate twice: the later row wins. |
+| `kind` | | `disability` (default), `px2` | `dps`, `mps` and `disabled` are also read as disability. Older column name: `permit_type`. |
+| `state` | | `NSW` | Issuing state or territory. Older names: `issuing_state`, `registration_state`. |
+| `permit_number` | | `MPS-1234567` | Up to 40 characters, stored upper case. Older name: `permit_no`. |
+| `expires` | | `2027-06-30` or `30/06/2027` | Blank: no expiry. A row already expired is not imported. After this date the permit no longer applies. Older names: `expiry`, `valid_to`. |
+
 ## Field captures (CSV, KML, KMZ)
 
 Placemarks recorded on site with a mapping app (Avenza PDF Maps' *Title, Date Created, Latitude, Longitude,

@@ -397,10 +397,21 @@ export async function readBackup(file: Blob): Promise<ParsedBackup> {
   return backupFromObject(head, { scans, dismissed });
 }
 
-export async function restoreBackup(file: Blob | string, merge: boolean): Promise<{ lists: number; scans: number; dismissed: number }> {
+export interface RestoreCounts { lists: number; scans: number; dismissed: number; tags: number }
+
+export async function restoreBackup(file: Blob | string, merge: boolean): Promise<RestoreCounts> {
   const data = await readBackup(typeof file === 'string' ? new Blob([file]) : file);
   await replaceAll({ ...data, merge });
-  return { lists: data.lists.length, scans: data.scans.length, dismissed: data.dismissed?.length ?? 0 };
+  return { lists: data.lists.length, scans: data.scans.length, dismissed: data.dismissed?.length ?? 0, tags: data.flags?.length ?? 0 };
+}
+
+/** What a restore brought in, for the toast: tagged vehicles count too (a tags-only backup is not "nothing"). */
+export function restoreSummary(r: RestoreCounts): string {
+  const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
+  const parts = [n(r.lists, 'list', 'lists'), n(r.scans, 'scan record', 'scan records')];
+  if (r.tags) parts.push(n(r.tags, 'tagged vehicle', 'tagged vehicles'));
+  if (r.dismissed) parts.push(n(r.dismissed, 'dismissed capture', 'dismissed captures'));
+  return `Imported ${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}.`;
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {

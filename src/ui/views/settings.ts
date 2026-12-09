@@ -1,8 +1,10 @@
 import { html, nothing } from 'lit-html';
 import { PLATE_STATE_CODES } from '../../lib/plate';
 import { createRef, ref } from 'lit-html/directives/ref.js';
-import { createBackup, restoreBackup } from '../../lib/backup';
-import { countDismissed, enqueueAll, purgeScansOlderThan } from '../../lib/db';
+import { createBackup, restoreBackup, restoreSummary } from '../../lib/backup';
+import { parseImportFile } from '../../lib/importer';
+import { manualPermitFlag } from '../../lib/permitList';
+import { countDismissed, enqueueAll, purgeScansOlderThan, putFlags } from '../../lib/db';
 import { BackendError, backendSettingsChanged, backendState, onBackendChange, registerDevice, syncNow, testConnection } from '../../lib/backend';
 import { clearDiagnostics, countDiagnostics, diagnosticsExport } from '../../lib/diagnostics';
 import { saveFile } from '../../lib/files';
@@ -138,7 +140,28 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     await refresh();
   };
 
+  /** A disability & PX2 permits CSV picked here (not a backup): its permits join the permit list. */
+  const importPermitsCsv = async (file: File) => {
+    busy = true;
+    app.update();
+    try {
+      const now = Date.now();
+      const r = parseImportFile(await file.text(), file.name, now);
+      if (r.kind !== 'permits-csv') throw new Error('Not a PlateWatch backup or a disability & PX2 permits CSV.');
+      const permits = r.permits ?? [];
+      await putFlags(permits.map((p) => manualPermitFlag(p, now)));
+      const skipped = r.issues.length ? ` ${r.issues.length} row(s) not imported: ${r.issues.slice(0, 3).map((i) => `${i.row ? `row ${i.row}: ` : ''}${i.message}`).join(' ')}` : '';
+      app.toast(`Imported ${permits.length} disability/PX2 permit(s) to the permit list.${skipped}`, permits.length ? (skipped ? 'warn' : 'success') : 'error');
+    } catch (e) {
+      app.toast(`Import failed: ${(e as Error).message}`, 'error');
+    } finally {
+      busy = false;
+      await refresh();
+    }
+  };
+
   const importBackup = async (file: File) => {
+    if (/\.(csv|txt)$/i.test(file.name) || file.type === 'text/csv') return importPermitsCsv(file);
     const merge = await app.confirm({
       title: 'Import backup',
       body: 'Merge keeps existing lists and adds/updates from the file.\nReplace deletes everything on this device first.',
@@ -158,7 +181,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     app.update();
     try {
       const r = await restoreBackup(file, merge);
-      app.toast(`Imported ${r.lists} list(s), ${r.scans} scan record(s)${r.dismissed ? ` and ${r.dismissed} dismissed capture(s)` : ''}.`, 'success');
+      app.toast(restoreSummary(r), 'success');
     } catch (e) {
       app.toast(`Import failed: ${(e as Error).message}`, 'error');
     } finally {
@@ -311,7 +334,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       const s = app.settings;
       return html`${header({ title: 'Settings', back: () => app.back() })}
         ${page(html`
-          <input ${ref(importRef)} type="file" accept="application/json,.json" class="hidden"
+          <input ${ref(importRef)} type="file" accept="application/json,.json,text/csv,.csv" class="hidden" data-testid="backup-file"
             @change=${(e: Event) => {
               const input = e.target as HTMLInputElement;
               const f = input.files?.[0];
@@ -468,6 +491,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
             <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => void exportBackup(true)}>${icon('share')} Export lists + scan records</button>
             <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => importRef.value?.click()}>${icon('upload')} Import backup</button>
             ${canImportOnDevice(policyContext()) ? html`<button type="button" class="btn-secondary" data-testid="settings-import-lists" @click=${() => app.navigate('/import')}>${icon('upload')} Import lists from CSV / CivicMAPS files</button>` : nothing}
+            <p class="text-xs text-neutral-500">Import backup also takes a disability &amp; PX2 permits CSV (template in Import lists): its permits join the permit list.</p>
             <p class="text-xs text-neutral-500">All data stays on this device unless you export it. Backups containing scan records include evidence images, locations and number plates — handle as personal information.</p>
           </section>
 

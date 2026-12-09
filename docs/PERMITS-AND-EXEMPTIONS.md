@@ -36,6 +36,9 @@ officer add one by plate — interstate permits in particular:
 | Permit number | Optional |
 | Expiry date | Optional; after it the permit no longer applies at a scan and is shown *Expired* |
 
+Many permits at once: fill the disability & PX2 permits CSV template (docs/IMPORT-TEMPLATES.md), then
+load it with **Import lists** or **Settings → Import backup**.
+
 An added permit is a plate tag like one left by a *Disability permit displayed* dismissal, so the
 first scan of the plate (and the first on each later day) shows the *check vehicle* pop-up with the
 permit's state, number and expiry. **Confirmed**:

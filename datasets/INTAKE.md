@@ -20,6 +20,7 @@ Checks, in order:
 | 09/12/2026 | `broad_scope.csv` (`e4e477d03664`) | **Rejected** | See below. |
 | 09/12/2026 | `RPP_zone_23.json` (`dcfe28abadd8`), `RPP_zone_24.json` (`df06012059da`), `RPP_zone_25.json` (`e0077571e2a6`), `RPP_zone_26.json` (`61dc05fdce8c`) | **Rejected: not stored** | See below. |
 | 09/12/2026 | `Vert_to_PlateWatch_CSVs.zip` (`076ed409a666`) | **Passed in part** | 13 City of Melbourne placeholders in [`com-vert-scan-lists-2026-05/`](com-vert-scan-lists-2026-05/README.md). 11 draft rows held for confirmation, 2 rejected (no extent), 3 header-only files duplicate the templates, and the scan history (plates, officer details, GPS, images) was rejected and not stored. |
+| 09/12/2026 | `RPP_zone_23`–`26.json`, second version (`96e15497c7d7`, `45dcd9629c64`, `b655b3349714`, `61dc05fdce8c`), and `PlateWatch_RPP_Zones_23-26.csv` (`f011efdd8375`) | **Validated, not stored** | 44 permits; the CSV matches the JSON record for record. Owner direction: needed for permit matching and for residential address parking. Real permit holders' details are kept out of git (the repository and its review bots), so the files are imported on the handset instead. A copy with the council set was prepared for import. Still missing: `valid_from`/`valid_to` (permits show as *unverified* at permit zones), and the current permit for the one plate that holds two. |
 
 ## `broad_scope.csv`: rejected
 

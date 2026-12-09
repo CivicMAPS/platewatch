@@ -22,7 +22,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-ashworth-street-from-bleakhouse-lane-to-philipson-street-north-north-01",
+   "id": "seed-copp-50149ad6368bc821",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -48,7 +48,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-ashworth-street-from-bleakhouse-lane-to-philipson-street-south-south-02",
+   "id": "seed-copp-bc8f8f82b8e3076c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -74,7 +74,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-ashworth-street-from-philipson-street-to-kerferd-road-north-north-01",
+   "id": "seed-copp-6473e059414a853b",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -100,7 +100,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-ashworth-street-from-philipson-street-to-kerferd-road-south-south-02",
+   "id": "seed-copp-da8e3245f7509654",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -126,7 +126,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-barrett-lane-from-bridport-street-west-to-foote-lane-both-all",
+   "id": "seed-copp-5f91e3c1080a2f37",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -152,7 +152,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-barrett-lane-from-foote-lane-to-withers-street-both-all",
+   "id": "seed-copp-5738e365e34b5b20",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -178,7 +178,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-barrett-lane-from-withers-street-to-cowie-lane-both-all",
+   "id": "seed-copp-575cc8158d51ab9b",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -204,7 +204,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-barrett-street-from-foote-street-to-withers-street-north-north-01",
+   "id": "seed-copp-65ba174da9bac345",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -230,7 +230,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-barrett-street-from-foote-street-to-withers-street-south-south-02",
+   "id": "seed-copp-0aff468875d80d29",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -256,7 +256,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-barrett-street-from-withers-street-to-victoria-avenue-north-north-01",
+   "id": "seed-copp-0957bd24e8a3f563",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -282,7 +282,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-barrett-street-from-withers-street-to-victoria-avenue-south-south-02",
+   "id": "seed-copp-7bb870964ca3d4a6",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -308,7 +308,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-beaconsfield-lane-from-foote-street-to-withers-street-both-all",
+   "id": "seed-copp-4e704785c481c1bc",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -334,7 +334,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-beaconsfield-lane-from-withers-street-to-victoria-avenue-both-all",
+   "id": "seed-copp-ab0be49e8dfae387",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -360,7 +360,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-beaconsfield-parade-from-foote-street-to-withers-street-north-north-01",
+   "id": "seed-copp-0718f9a91877bf0a",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -386,7 +386,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-beaconsfield-parade-from-philipson-street-to-kerferd-road-north-north-01",
+   "id": "seed-copp-82cdf863c76a6059",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -412,7 +412,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-beaconsfield-parade-from-rpa-25-western-boundary-to-foote-street-north-north-01",
+   "id": "seed-copp-ab15008b87f3bb2e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -439,7 +439,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-beaconsfield-parade-from-victoria-avenue-to-philipson-street-north-north-01",
+   "id": "seed-copp-dc7f9c971195d987",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -466,7 +466,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-beaconsfield-parade-from-victoria-avenue-to-philipson-street-north-north-02",
+   "id": "seed-copp-e00aa9225bb6c18a",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -492,7 +492,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-beaconsfield-parade-from-withers-street-to-victoria-avenue-north-north-01",
+   "id": "seed-copp-1d0752eab79e72b1",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -518,7 +518,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bevan-street-from-brooke-street-merton-street-to-montague-street-south-south-01",
+   "id": "seed-copp-a4a4874d51401187",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -544,7 +544,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bevan-street-from-montague-street-to-ferrars-street-south-south-01",
+   "id": "seed-copp-8db846aa08fc2438",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -570,7 +570,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bleakhouse-lane-from-ashworth-street-to-beaconsfield-parade-both-all",
+   "id": "seed-copp-4e36ceb521a532b7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -596,7 +596,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bleakhouse-lane-from-danks-street-to-ashworth-street-both-all",
+   "id": "seed-copp-25ade0894cbf8135",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -623,7 +623,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bridport-street-from-faussett-street-to-montague-street-north-north-02",
+   "id": "seed-copp-3c789560779c2a50",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -650,7 +650,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bridport-street-from-faussett-street-to-montague-street-north-north-01",
+   "id": "seed-copp-edce22081417b7a2",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -676,7 +676,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bridport-street-from-faussett-street-to-montague-street-south-all",
+   "id": "seed-copp-b4f9e27a8766c80d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -702,7 +702,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bridport-street-from-madden-street-to-ferrars-street-north-north-01",
+   "id": "seed-copp-ba50169c85d2c2c6",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -728,7 +728,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bridport-street-from-madden-street-to-ferrars-street-south-south-02",
+   "id": "seed-copp-12aa18c0b886b287",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -754,7 +754,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bridport-street-from-montague-street-to-madden-street-north-north-03",
+   "id": "seed-copp-ab67f88257dc5773",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -780,7 +780,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bridport-street-from-montague-street-to-madden-street-south-south-04",
+   "id": "seed-copp-4bf33c76adf7a369",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -806,7 +806,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bridport-street-from-victoria-avenue-cardigan-place-to-faussett-street-north-north-01",
+   "id": "seed-copp-7e63b2b5f9d14dea",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -832,7 +832,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bridport-street-from-victoria-avenue-cardigan-place-to-faussett-street-south-south-02",
+   "id": "seed-copp-72e8fd8569fa9e69",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -858,7 +858,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bridport-street-west-from-durham-street-to-smith-street-north-north-01",
+   "id": "seed-copp-5af417951e19c8d5",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -884,7 +884,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bridport-street-west-from-durham-street-to-smith-street-south-south-02",
+   "id": "seed-copp-770fd32ca40a1010",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -910,7 +910,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bridport-street-west-from-foote-street-to-richardson-street-both-all",
+   "id": "seed-copp-381d8411a2535fd1",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -936,7 +936,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bridport-street-west-from-richardson-street-to-durham-street-north-north-01",
+   "id": "seed-copp-d7dd427873ae7b95",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -962,7 +962,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bridport-street-west-from-richardson-street-to-durham-street-south-south-02",
+   "id": "seed-copp-ef344a5dd14a83a3",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -988,7 +988,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bridport-street-west-from-smith-street-to-moubray-street-north-north-01",
+   "id": "seed-copp-852951941841c265",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1014,7 +1014,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-bridport-street-west-from-smith-street-to-moubray-street-south-south-02",
+   "id": "seed-copp-e8339c5b2cbdae92",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1040,7 +1040,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-brooke-street-from-st-vincent-street-to-bevan-street-merton-street-west-west-01",
+   "id": "seed-copp-1674a209acbc87f1",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1066,7 +1066,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-cameron-place-from-western-end-to-foote-street-both-all",
+   "id": "seed-copp-5fb51aebb8f80d1b",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1092,7 +1092,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-college-place-from-faussett-lane-to-little-finlay-street-both-all",
+   "id": "seed-copp-eea87f5eea1645da",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1118,7 +1118,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-college-place-from-little-finlay-street-to-kerferd-road-both-all",
+   "id": "seed-copp-937d8e4a0e37add4",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1144,7 +1144,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-cowie-lane-from-barrett-lane-to-richardson-street-both-all",
+   "id": "seed-copp-5688aa3484eadebb",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1170,7 +1170,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-cowie-lane-from-barrett-street-to-barrett-lane-both-all",
+   "id": "seed-copp-fed0062c58fd83a8",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1196,7 +1196,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-danks-street-from-foote-street-to-withers-street-north-north-01",
+   "id": "seed-copp-37d105d625faeeef",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1222,7 +1222,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-danks-street-from-foote-street-to-withers-street-south-all",
+   "id": "seed-copp-dce76278627a0ea6",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1248,7 +1248,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-danks-street-from-pickles-street-to-foote-street-north-all",
+   "id": "seed-copp-a34f1dee5f29d7e5",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1274,7 +1274,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-danks-street-from-pickles-street-to-foote-street-south-south-01",
+   "id": "seed-copp-6446fa7f238f9da4",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1300,7 +1300,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-danks-street-from-victoria-avenue-to-philipson-street-north-north-01",
+   "id": "seed-copp-1fb6eadab8893975",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1327,7 +1327,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-danks-street-from-victoria-avenue-to-philipson-street-south-south-03",
+   "id": "seed-copp-95e9353b9e11a865",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1354,7 +1354,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-danks-street-from-victoria-avenue-to-philipson-street-south-south-02",
+   "id": "seed-copp-786b6491b4570b11",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1380,7 +1380,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-danks-street-from-withers-street-to-victoria-avenue-north-north-01",
+   "id": "seed-copp-abdee87fa51dec18",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1406,7 +1406,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-danks-street-from-withers-street-to-victoria-avenue-south-south-02",
+   "id": "seed-copp-b81d5633252c4998",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1432,7 +1432,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dinsdale-street-from-gatehouse-lane-to-philipson-street-north-north-01",
+   "id": "seed-copp-3a4cf59687511d6e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1458,7 +1458,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dinsdale-street-from-gatehouse-lane-to-philipson-street-south-south-02",
+   "id": "seed-copp-250ef8755e0fc862",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1484,7 +1484,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dinsdale-street-from-philipson-street-to-kerferd-road-north-north-01",
+   "id": "seed-copp-29ee8ec47a12f946",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1510,7 +1510,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dinsdale-street-from-philipson-street-to-kerferd-road-south-south-02",
+   "id": "seed-copp-0161e5eb156e6a2b",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1536,7 +1536,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dinsdale-street-from-victoria-avenue-to-gatehouse-lane-north-north-01",
+   "id": "seed-copp-2aad782a3c3ef73e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1562,7 +1562,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dinsdale-street-from-victoria-avenue-to-gatehouse-lane-south-south-02",
+   "id": "seed-copp-b6ad703b084f420a",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1588,7 +1588,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dundas-lane-from-faussett-street-to-montague-street-both-all",
+   "id": "seed-copp-0062b151aef052ea",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1614,7 +1614,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dundas-lane-from-merton-street-to-faussett-street-both-all",
+   "id": "seed-copp-15a0d01a63d4f7a2",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1640,7 +1640,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dundas-lane-from-montague-lane-to-dundas-place-both-all",
+   "id": "seed-copp-da8ace6668b3c090",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1666,7 +1666,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dundas-lane-from-montague-street-to-montague-lane-both-all",
+   "id": "seed-copp-e984c2bac71a016e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1692,7 +1692,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dundas-lane-from-victoria-lane-to-merton-street-both-all",
+   "id": "seed-copp-2866e571f6fe5fc2",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1718,7 +1718,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dundas-place-from-dundas-lane-to-eastern-end-near-ferrars-street-north-north-01",
+   "id": "seed-copp-6600cdba7736b0f0",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1745,7 +1745,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dundas-place-from-dundas-lane-to-eastern-end-near-ferrars-street-south-south-02",
+   "id": "seed-copp-f73eaab29ca8df98",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1772,7 +1772,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dundas-place-from-dundas-lane-to-eastern-end-near-ferrars-street-south-south-03",
+   "id": "seed-copp-e6433c095b6ca4c6",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1798,7 +1798,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dundas-place-from-faussett-street-to-montague-street-north-north-01",
+   "id": "seed-copp-e13e4b86d5f418db",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1825,7 +1825,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dundas-place-from-faussett-street-to-montague-street-south-south-02",
+   "id": "seed-copp-28881ab4f296e474",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1852,7 +1852,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dundas-place-from-faussett-street-to-montague-street-south-south-03",
+   "id": "seed-copp-b5953f6ca1241ac0",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1879,7 +1879,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dundas-place-from-montague-street-to-dundas-lane-north-north-01",
+   "id": "seed-copp-c239378770ba1b36",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1906,7 +1906,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dundas-place-from-montague-street-to-dundas-lane-north-north-02",
+   "id": "seed-copp-60a52849d03b6f78",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1933,7 +1933,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dundas-place-from-montague-street-to-dundas-lane-south-south-03",
+   "id": "seed-copp-4ea3e7591b48967a",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1960,7 +1960,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-dundas-place-from-montague-street-to-dundas-lane-south-south-04",
+   "id": "seed-copp-a396513f448063cb",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -1986,7 +1986,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-durham-street-from-greig-street-to-little-greig-street-both-all",
+   "id": "seed-copp-ca4fd902c145c34e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2012,7 +2012,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-durham-street-from-little-greig-street-to-bridport-street-west-both-all",
+   "id": "seed-copp-7b71248cdfb105f1",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2038,7 +2038,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-durham-street-from-little-st-vincent-street-to-greig-street-both-all",
+   "id": "seed-copp-04776d6f17526c44",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2064,7 +2064,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-durham-street-from-st-vincent-street-to-little-st-vincent-street-both-all",
+   "id": "seed-copp-aa16195c54b73e06",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2090,7 +2090,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-faussett-lane-from-college-place-to-kerferd-road-both-all",
+   "id": "seed-copp-a200e3bf6e5e37ba",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2116,7 +2116,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-faussett-lane-from-finlay-street-to-college-place-both-all",
+   "id": "seed-copp-803c05cd5e12833c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2142,7 +2142,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-faussett-lane-from-little-ogrady-street-to-finlay-street-both-all",
+   "id": "seed-copp-5991aaf005125481",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2168,7 +2168,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-faussett-street-from-bridport-street-to-dundas-lane-east-east-02",
+   "id": "seed-copp-691d0423ac5c5e50",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2194,7 +2194,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-faussett-street-from-bridport-street-to-dundas-lane-west-west-01",
+   "id": "seed-copp-1053b512c5c90039",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2220,7 +2220,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-faussett-street-from-dundas-lane-to-ogrady-street-east-east-02",
+   "id": "seed-copp-5bcb90fe0c098901",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2246,7 +2246,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-faussett-street-from-dundas-lane-to-ogrady-street-west-west-01",
+   "id": "seed-copp-e20b72272c6ec714",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2272,7 +2272,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-ferrars-street-from-bevan-street-to-bridport-street-west-west-01",
+   "id": "seed-copp-38a6d04bde715153",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2298,7 +2298,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-ferrars-street-from-bridport-street-to-madden-street-west-west-01",
+   "id": "seed-copp-a25c2c0e6fb9e471",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2324,7 +2324,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-ferrars-street-from-madden-street-to-kerferd-road-west-west-01",
+   "id": "seed-copp-fbc745302e91daa3",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2350,7 +2350,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-finlay-street-from-faussett-lane-to-montague-street-north-north-01",
+   "id": "seed-copp-752119372c84e32e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2376,7 +2376,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-finlay-street-from-faussett-lane-to-montague-street-south-south-02",
+   "id": "seed-copp-1a03c54623bc6196",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2402,7 +2402,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-finlay-street-from-merton-street-to-faussett-lane-north-north-01",
+   "id": "seed-copp-afb8a4c298ee7768",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2428,7 +2428,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-finlay-street-from-merton-street-to-faussett-lane-south-south-02",
+   "id": "seed-copp-370b7927b03b10a7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2454,7 +2454,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-finlay-street-from-moubray-street-to-merton-street-north-north-01",
+   "id": "seed-copp-4ef0566e9a28aa5c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2480,7 +2480,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-finlay-street-from-moubray-street-to-merton-street-south-south-02",
+   "id": "seed-copp-83338ff8b7870a2e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2506,7 +2506,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-foote-lane-from-barrett-lane-to-barrett-street-both-all",
+   "id": "seed-copp-55c984d9ef974a9c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2532,7 +2532,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-foote-lane-from-richardson-street-to-barrett-lane-both-all",
+   "id": "seed-copp-e76e719ba93a1efe",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2558,7 +2558,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-foote-street-from-bridport-street-west-to-little-graham-street-east-east-01",
+   "id": "seed-copp-d0548a25da0d6767",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2584,7 +2584,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-foote-street-from-bridport-street-west-to-little-graham-street-west-all",
+   "id": "seed-copp-0793efa20b554470",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2610,7 +2610,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-foote-street-from-cameron-place-to-beaconsfield-parade-east-east-02",
+   "id": "seed-copp-46d6f3ff8d672e3f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2636,7 +2636,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-foote-street-from-cameron-place-to-beaconsfield-parade-west-west-01",
+   "id": "seed-copp-596289b6f8ff3049",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2662,7 +2662,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-foote-street-from-danks-street-to-reed-street-east-east-02",
+   "id": "seed-copp-c595a4df995a290e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2688,7 +2688,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-foote-street-from-danks-street-to-reed-street-west-west-01",
+   "id": "seed-copp-ed438f7adc1a743d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2714,7 +2714,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-foote-street-from-little-graham-street-to-northern-carriageway-end-lemnos-square-east-east-01",
+   "id": "seed-copp-04ab467d8f1a4834",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2740,7 +2740,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-foote-street-from-little-graham-street-to-northern-carriageway-end-lemnos-square-west-all",
+   "id": "seed-copp-27f022bdc6642a1d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2766,7 +2766,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-foote-street-from-reed-street-to-cameron-place-east-east-02",
+   "id": "seed-copp-c48df47fa8cc2691",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2792,7 +2792,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-foote-street-from-reed-street-to-cameron-place-west-west-01",
+   "id": "seed-copp-321a6166e27bfb44",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2818,7 +2818,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-gatehouse-lane-from-dinsdale-street-to-page-street-east-all",
+   "id": "seed-copp-4f21cdce151bb656",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2844,7 +2844,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-gatehouse-lane-from-dinsdale-street-to-page-street-west-west-01",
+   "id": "seed-copp-542434ee1319421d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2870,7 +2870,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-gatehouse-lane-from-moubray-street-to-richardson-street-both-all",
+   "id": "seed-copp-62139cc4c6be3953",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2896,7 +2896,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-gatehouse-lane-from-richardson-street-to-dinsdale-street-east-east-02",
+   "id": "seed-copp-7b54d7afb9874c29",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2922,7 +2922,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-gatehouse-lane-from-richardson-street-to-dinsdale-street-west-west-01",
+   "id": "seed-copp-162425383f1b0cc3",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2948,7 +2948,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-graham-street-from-eastern-carriageway-end-lemnos-square-to-withers-street-north-all",
+   "id": "seed-copp-5bf4ce913eb2aebc",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -2974,7 +2974,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-graham-street-from-eastern-carriageway-end-lemnos-square-to-withers-street-south-south-01",
+   "id": "seed-copp-0c564ecb05f72545",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3000,7 +3000,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-graham-street-from-pickles-street-to-western-carriageway-end-lemnos-square-north-all",
+   "id": "seed-copp-f89d358449aed82b",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3026,7 +3026,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-graham-street-from-pickles-street-to-western-carriageway-end-lemnos-square-south-south-01",
+   "id": "seed-copp-8e3d3bcde270cff5",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3052,7 +3052,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-graham-street-from-withers-street-to-victoria-avenue-north-north-01",
+   "id": "seed-copp-1a064fdd78b29424",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3078,7 +3078,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-graham-street-from-withers-street-to-victoria-avenue-south-south-02",
+   "id": "seed-copp-8f6de441ab40c78e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3104,7 +3104,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-gray-lane-from-finlay-street-to-little-finlay-street-both-both-01",
+   "id": "seed-copp-8919c08ea3835e75",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3130,7 +3130,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-gray-lane-from-little-ogrady-street-to-finlay-street-both-both-01",
+   "id": "seed-copp-bfa50fdc1d07d070",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3156,7 +3156,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-gray-lane-from-ogrady-street-to-little-ogrady-street-both-all",
+   "id": "seed-copp-25aa77f2a041bb83",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3182,7 +3182,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-gray-lane-from-victoria-lane-to-ogrady-street-both-all",
+   "id": "seed-copp-93010764c0452138",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3208,7 +3208,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-greig-street-from-durham-street-to-smith-street-both-all",
+   "id": "seed-copp-a57000d5f1c8a7ab",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3234,7 +3234,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-greig-street-from-richardson-street-to-durham-street-north-north-01",
+   "id": "seed-copp-957b1c04467c2540",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3260,7 +3260,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-greig-street-from-richardson-street-to-durham-street-south-all",
+   "id": "seed-copp-6a444006f975529d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3286,7 +3286,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-greig-street-from-smith-street-to-moubray-street-north-north-01",
+   "id": "seed-copp-400532dca87caa97",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3312,7 +3312,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-greig-street-from-smith-street-to-moubray-street-south-all",
+   "id": "seed-copp-d5b4761d3aa9d18c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3338,7 +3338,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-johnson-lane-from-little-finlay-street-to-merton-place-both-all",
+   "id": "seed-copp-964b3dd2ef63b761",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3364,7 +3364,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-johnson-lane-from-merton-place-to-moubray-lane-both-all",
+   "id": "seed-copp-ead61752701743a5",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3390,7 +3390,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-johnson-lane-from-moubray-lane-to-richardson-street-both-all",
+   "id": "seed-copp-1ed755150300a3fb",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3416,7 +3416,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-lane-from-montague-lane-to-kerferd-place-both-all",
+   "id": "seed-copp-13e08d07fe812e96",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3442,7 +3442,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-lane-from-montague-street-to-montague-lane-both-all",
+   "id": "seed-copp-b8b8c2997b91b305",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3468,7 +3468,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-place-from-kerferd-lane-to-kerferd-road-north-north-01",
+   "id": "seed-copp-6e779800f6c61f4f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3494,7 +3494,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-place-from-kerferd-lane-to-kerferd-road-south-south-02",
+   "id": "seed-copp-aa4c1cd0ed1ee271",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3520,7 +3520,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-place-from-montague-lane-to-kerferd-lane-north-north-01",
+   "id": "seed-copp-59c0e7c9ab1bbf2b",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3546,7 +3546,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-place-from-montague-lane-to-kerferd-lane-south-south-02",
+   "id": "seed-copp-d172f300b40676b9",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3572,7 +3572,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-place-from-montague-street-to-montague-lane-north-north-01",
+   "id": "seed-copp-2a0bf18acea45fb7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3598,7 +3598,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-place-from-montague-street-to-montague-lane-south-south-02",
+   "id": "seed-copp-cbface39408c46c4",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3625,7 +3625,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-road-from-ashworth-street-to-beaconsfield-parade-west-west-01",
+   "id": "seed-copp-7339120cb4a597c6",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3652,7 +3652,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-road-from-ashworth-street-to-beaconsfield-parade-west-west-02",
+   "id": "seed-copp-c3c90eac0325c8a4",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3678,7 +3678,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-road-from-danks-street-to-ashworth-street-west-west-01",
+   "id": "seed-copp-e4357cc9c92e7a69",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3704,7 +3704,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-road-from-dinsdale-street-to-page-street-west-all",
+   "id": "seed-copp-8c2a5318c1700d0d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3730,7 +3730,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-road-from-ferrars-street-to-kerferd-place-west-all",
+   "id": "seed-copp-69078bc488c7c3ca",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3756,7 +3756,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-road-from-kerferd-place-to-montague-street-west-west-01",
+   "id": "seed-copp-155ba201811f1cc8",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3782,7 +3782,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-road-from-little-page-street-to-danks-street-west-west-01",
+   "id": "seed-copp-0b9e0a3d7815c384",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3808,7 +3808,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-road-from-montague-street-to-richardson-street-west-west-01",
+   "id": "seed-copp-7382a511b2653048",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3834,7 +3834,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-road-from-page-street-to-little-page-street-west-west-01",
+   "id": "seed-copp-083f07762e9d5edb",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3860,7 +3860,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-kerferd-road-from-richardson-street-to-dinsdale-street-west-all",
+   "id": "seed-copp-756d61fe70d02995",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3886,7 +3886,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-finlay-street-from-gray-lane-to-merton-street-both-all",
+   "id": "seed-copp-ed1406477c490d84",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3912,7 +3912,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-finlay-street-from-merton-street-to-college-place-both-all",
+   "id": "seed-copp-73ea91403689ffef",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3938,7 +3938,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-finlay-street-from-moubray-street-to-gray-lane-both-all",
+   "id": "seed-copp-d97725294337a8fd",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3964,7 +3964,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-graham-street-from-foote-street-to-withers-street-both-all",
+   "id": "seed-copp-4621ab065649bd87",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -3990,7 +3990,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-graham-street-from-withers-street-to-victoria-avenue-north-north-01",
+   "id": "seed-copp-3a1af1c585c5739d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4016,7 +4016,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-graham-street-from-withers-street-to-victoria-avenue-south-south-02",
+   "id": "seed-copp-35ddd4a8c06d2cfe",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4042,7 +4042,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-greig-street-from-durham-street-to-smith-street-both-all",
+   "id": "seed-copp-13110e94881cf08f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4068,7 +4068,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-greig-street-from-richardson-street-to-durham-street-both-all",
+   "id": "seed-copp-3f737d1340eb7ff5",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4094,7 +4094,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-merton-street-from-dundas-lane-to-ogrady-street-both-all",
+   "id": "seed-copp-61b4e7cb27d0c83b",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4120,7 +4120,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-merton-street-from-finlay-street-to-college-place-both-all",
+   "id": "seed-copp-b2c398d8c3a215ec",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4146,7 +4146,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-merton-street-from-little-ogrady-street-to-finlay-street-both-all",
+   "id": "seed-copp-48f786ea2361a5a0",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4172,7 +4172,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-merton-street-from-ogrady-street-to-little-ogrady-street-both-all",
+   "id": "seed-copp-dab955df239ca06a",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4198,7 +4198,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-ogrady-street-from-faussett-lane-to-montague-street-north-north-01",
+   "id": "seed-copp-734fa834a89f60a8",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4224,7 +4224,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-ogrady-street-from-faussett-lane-to-montague-street-south-all",
+   "id": "seed-copp-b54c9f7371a342fe",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4250,7 +4250,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-ogrady-street-from-merton-street-to-faussett-lane-north-north-02",
+   "id": "seed-copp-e72d1529dd7f3748",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4276,7 +4276,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-ogrady-street-from-merton-street-to-faussett-lane-south-south-01",
+   "id": "seed-copp-c6028958b45c05bf",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4302,7 +4302,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-ogrady-street-from-moubray-street-to-merton-street-north-north-02",
+   "id": "seed-copp-f3cbf711ee5ad5fa",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4328,7 +4328,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-ogrady-street-from-moubray-street-to-merton-street-south-south-01",
+   "id": "seed-copp-0fbc67888b90f5cf",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4354,7 +4354,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-page-street-from-philipson-street-to-kerferd-road-north-all",
+   "id": "seed-copp-ffbeb255964ff913",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4380,7 +4380,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-page-street-from-philipson-street-to-kerferd-road-south-south-01",
+   "id": "seed-copp-73db6a60e18d924f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4406,7 +4406,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-page-street-from-victoria-avenue-to-philipson-street-north-north-01",
+   "id": "seed-copp-ddb94de9652b3644",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4433,7 +4433,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-page-street-from-victoria-avenue-to-philipson-street-south-south-03",
+   "id": "seed-copp-b14ebf0f286bffa8",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4460,7 +4460,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-page-street-from-victoria-avenue-to-philipson-street-south-south-02",
+   "id": "seed-copp-cf1b8362e28d2459",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4486,7 +4486,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-st-vincent-street-from-durham-street-to-smith-street-both-all",
+   "id": "seed-copp-e314a80b5a61e3aa",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4512,7 +4512,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-st-vincent-street-from-richardson-street-to-durham-street-both-all",
+   "id": "seed-copp-4a1865d6330253e0",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4538,7 +4538,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-withers-street-from-richardson-street-to-withers-street-both-all",
+   "id": "seed-copp-af718fcc16dba4b3",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4564,7 +4564,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-little-withers-street-from-withers-street-to-mcfarlane-lane-both-all",
+   "id": "seed-copp-03e1957d66d86cf1",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4590,7 +4590,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-madden-street-from-bridport-street-to-ferrars-street-north-north-01",
+   "id": "seed-copp-10cc92417ba77f54",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4616,7 +4616,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-madden-street-from-bridport-street-to-ferrars-street-south-south-02",
+   "id": "seed-copp-023b165f93111b9e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4642,7 +4642,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-mcfarlane-lane-from-little-withers-street-to-richardson-street-both-all",
+   "id": "seed-copp-219e618230301f7f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4668,7 +4668,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-mcfarlane-lane-from-withers-street-to-little-withers-street-both-all",
+   "id": "seed-copp-c29c67a6ed9272c0",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4694,7 +4694,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-merton-place-from-johnson-lane-to-merton-street-both-all",
+   "id": "seed-copp-a9942a77f969a717",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4720,7 +4720,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-merton-place-from-moubray-lane-to-johnson-lane-both-all",
+   "id": "seed-copp-1c230ea8122ee5ca",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4746,7 +4746,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-merton-place-from-richardson-street-to-moubray-lane-both-all",
+   "id": "seed-copp-481fd95119205c9d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4772,7 +4772,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-merton-street-from-bevan-street-brooke-street-to-bridport-street-cardigan-place-east-east-02",
+   "id": "seed-copp-eddfcb74f15063e7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4798,7 +4798,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-merton-street-from-bevan-street-brooke-street-to-bridport-street-cardigan-place-west-west-01",
+   "id": "seed-copp-726b0aa59368ee90",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4824,7 +4824,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-merton-street-from-bridport-street-cardigan-place-to-ogrady-street-east-east-02",
+   "id": "seed-copp-c42549735f8d0547",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4850,7 +4850,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-merton-street-from-bridport-street-cardigan-place-to-ogrady-street-west-west-01",
+   "id": "seed-copp-6dbbc8a3a6454d05",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4876,7 +4876,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-merton-street-from-finlay-street-to-little-finlay-street-east-east-02",
+   "id": "seed-copp-d6030cf2fa8a2f9f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4902,7 +4902,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-merton-street-from-finlay-street-to-little-finlay-street-west-west-01",
+   "id": "seed-copp-dcece793d2bf70ae",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4928,7 +4928,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-merton-street-from-little-finlay-street-to-merton-place-both-all",
+   "id": "seed-copp-f0e34495d049c469",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4954,7 +4954,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-merton-street-from-little-ogrady-street-to-finlay-street-east-east-02",
+   "id": "seed-copp-bb8e6db94e504a5c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -4980,7 +4980,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-merton-street-from-little-ogrady-street-to-finlay-street-west-west-01",
+   "id": "seed-copp-c479d7c7edda2f0d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5006,7 +5006,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-merton-street-from-merton-place-to-kerferd-road-both-all",
+   "id": "seed-copp-010b6bb7a751fd8f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5032,7 +5032,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-merton-street-from-ogrady-street-to-little-ogrady-street-east-east-02",
+   "id": "seed-copp-a9c2be15344140b2",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5058,7 +5058,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-merton-street-from-ogrady-street-to-little-ogrady-street-west-west-01",
+   "id": "seed-copp-2f0d9b92441faf3f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5084,7 +5084,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-montague-lane-from-dundas-lane-to-kerferd-place-both-all",
+   "id": "seed-copp-b8242ae9872d0340",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5110,7 +5110,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-montague-lane-from-dundas-place-to-dundas-lane-both-all",
+   "id": "seed-copp-1499b25fdca6a612",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5136,7 +5136,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-montague-lane-from-kerferd-lane-to-kerferd-road-both-all",
+   "id": "seed-copp-832e4c1537015e9e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5162,7 +5162,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-montague-street-from-bevan-street-to-bridport-street-east-east-01",
+   "id": "seed-copp-1266d7b1fca0bd46",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5188,7 +5188,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-montague-street-from-bevan-street-to-bridport-street-west-all",
+   "id": "seed-copp-f7f7c71175b2fb26",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5214,7 +5214,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-montague-street-from-bridport-street-to-dundas-place-east-east-03",
+   "id": "seed-copp-c5c262956108ee58",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5240,7 +5240,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-montague-street-from-bridport-street-to-dundas-place-west-all",
+   "id": "seed-copp-1e9dc9fc80aea1b2",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5266,7 +5266,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-montague-street-from-dundas-place-to-ogrady-street-east-east-03",
+   "id": "seed-copp-2fbddf97878735a1",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5293,7 +5293,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-montague-street-from-dundas-place-to-ogrady-street-west-west-01",
+   "id": "seed-copp-e9fc08113614c947",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5320,7 +5320,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-montague-street-from-dundas-place-to-ogrady-street-west-west-04",
+   "id": "seed-copp-e10dc0c67fc51414",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5347,7 +5347,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-montague-street-from-dundas-place-to-ogrady-street-west-west-02",
+   "id": "seed-copp-c68f3bb422b64d07",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5373,7 +5373,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-montague-street-from-finlay-street-to-kerferd-road-east-east-02",
+   "id": "seed-copp-6a792e962c140590",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5399,7 +5399,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-montague-street-from-finlay-street-to-kerferd-road-west-west-01",
+   "id": "seed-copp-747486c4e2ae6df3",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5425,7 +5425,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-montague-street-from-little-ogrady-street-to-finlay-street-east-east-02",
+   "id": "seed-copp-269933b54cd9186a",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5451,7 +5451,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-montague-street-from-little-ogrady-street-to-finlay-street-west-west-01",
+   "id": "seed-copp-85bc8b3e045383bd",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5477,7 +5477,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-montague-street-from-ogrady-street-to-little-ogrady-street-east-east-02",
+   "id": "seed-copp-45d887d87c4d00f1",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5503,7 +5503,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-montague-street-from-ogrady-street-to-little-ogrady-street-west-west-01",
+   "id": "seed-copp-4b4e4c2cb9d97a8f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5529,7 +5529,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-lane-from-finlay-street-to-little-finlay-street-both-all",
+   "id": "seed-copp-62e30a11eb49f3d9",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5555,7 +5555,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-lane-from-little-finlay-street-to-merton-place-both-all",
+   "id": "seed-copp-d762bbbbb4231593",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5581,7 +5581,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-lane-from-little-ogrady-street-to-finlay-street-both-all",
+   "id": "seed-copp-61e521b8302c5478",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5607,7 +5607,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-lane-from-merton-place-to-johnson-lane-both-all",
+   "id": "seed-copp-dc608194f89b6919",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5633,7 +5633,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-lane-from-ogrady-street-to-little-ogrady-street-both-all",
+   "id": "seed-copp-0c39599d6348dc7d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5659,7 +5659,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-street-from-bridport-street-west-to-withers-street-east-east-01",
+   "id": "seed-copp-9cd5f79e33c659e1",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5685,7 +5685,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-street-from-bridport-street-west-to-withers-street-west-all",
+   "id": "seed-copp-26f84a610c4c7b06",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5711,7 +5711,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-street-from-cardigan-place-to-greig-street-east-all",
+   "id": "seed-copp-03bd057f933efeaf",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5737,7 +5737,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-street-from-cardigan-place-to-greig-street-west-west-01",
+   "id": "seed-copp-832b310f64cc952a",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5763,7 +5763,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-street-from-finlay-street-to-little-finlay-street-both-all",
+   "id": "seed-copp-963f1be7848c05ea",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5790,7 +5790,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-street-from-greig-street-to-bridport-street-west-east-east-03",
+   "id": "seed-copp-4fe7b0b1bbce3f9f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5817,7 +5817,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-street-from-greig-street-to-bridport-street-west-east-east-02",
+   "id": "seed-copp-0813c8c15fc0f19f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5843,7 +5843,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-street-from-greig-street-to-bridport-street-west-west-west-01",
+   "id": "seed-copp-2619dbc9f2420296",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5869,7 +5869,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-street-from-little-ogrady-street-to-finlay-street-east-east-01",
+   "id": "seed-copp-9b6fa0e4e82100a2",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5895,7 +5895,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-street-from-little-ogrady-street-to-finlay-street-west-all",
+   "id": "seed-copp-0ca380f9e49b2acd",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5921,7 +5921,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-street-from-ogrady-street-to-little-ogrady-street-east-east-03",
+   "id": "seed-copp-a9e34670f5ee2a97",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5948,7 +5948,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-street-from-ogrady-street-to-little-ogrady-street-west-west-02",
+   "id": "seed-copp-a78517917ebe7a1f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -5975,7 +5975,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-street-from-ogrady-street-to-little-ogrady-street-west-west-01",
+   "id": "seed-copp-80f003d3f772e29c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6001,7 +6001,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-street-from-victoria-avenue-to-ogrady-street-east-east-01",
+   "id": "seed-copp-88efcbb41e56f104",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6027,7 +6027,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-street-from-victoria-avenue-to-ogrady-street-west-all",
+   "id": "seed-copp-914b688a47bc536f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6053,7 +6053,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-street-from-withers-street-to-victoria-avenue-east-all",
+   "id": "seed-copp-1017bab0f1a85539",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6079,7 +6079,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-moubray-street-from-withers-street-to-victoria-avenue-west-west-01",
+   "id": "seed-copp-8704772388a76ab6",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6105,7 +6105,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-ogrady-street-from-faussett-street-to-montague-street-north-north-01",
+   "id": "seed-copp-4a7e45d7fb113c72",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6131,7 +6131,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-ogrady-street-from-faussett-street-to-montague-street-south-south-02",
+   "id": "seed-copp-bd5f830fcfcab78b",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6157,7 +6157,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-ogrady-street-from-merton-street-to-faussett-street-north-north-01",
+   "id": "seed-copp-700a6f97d7a196d0",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6183,7 +6183,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-ogrady-street-from-merton-street-to-faussett-street-south-south-02",
+   "id": "seed-copp-70c86ce453dd4236",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6210,7 +6210,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-ogrady-street-from-moubray-street-to-merton-street-north-north-02",
+   "id": "seed-copp-906e7ecc0966cc63",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6237,7 +6237,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-ogrady-street-from-moubray-street-to-merton-street-north-north-01",
+   "id": "seed-copp-d200cc45359ddd09",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6264,7 +6264,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-ogrady-street-from-moubray-street-to-merton-street-south-south-03",
+   "id": "seed-copp-c8c6cde5f6bff9b7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6291,7 +6291,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-ogrady-street-from-moubray-street-to-merton-street-south-south-04",
+   "id": "seed-copp-f97f2c7f93abeb53",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6317,7 +6317,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-ogrady-street-from-victoria-avenue-to-moubray-street-north-all",
+   "id": "seed-copp-c54a76a765a1a97a",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6343,7 +6343,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-ogrady-street-from-victoria-avenue-to-moubray-street-south-south-01",
+   "id": "seed-copp-2acad1315e1684c4",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6369,7 +6369,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-page-street-from-gatehouse-lane-to-philipson-street-north-north-01",
+   "id": "seed-copp-d2b7729a076f6f1b",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6395,7 +6395,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-page-street-from-gatehouse-lane-to-philipson-street-south-south-02",
+   "id": "seed-copp-d54c6613cdbf2c95",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6422,7 +6422,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-page-street-from-philipson-street-to-kerferd-road-north-north-01",
+   "id": "seed-copp-a0efdabef83f5b80",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6449,7 +6449,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-page-street-from-philipson-street-to-kerferd-road-north-north-02",
+   "id": "seed-copp-dcc9fd84c9758e61",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6475,7 +6475,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-page-street-from-philipson-street-to-kerferd-road-south-south-03",
+   "id": "seed-copp-9a5fd34f7c576a1c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6501,7 +6501,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-page-street-from-victoria-avenue-to-gatehouse-lane-north-all",
+   "id": "seed-copp-38f4ab61ac595791",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6527,7 +6527,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-page-street-from-victoria-avenue-to-gatehouse-lane-south-south-01",
+   "id": "seed-copp-d34ed3b4b1a7d741",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6553,7 +6553,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-philipson-street-from-ashworth-street-to-beaconsfield-parade-east-east-02",
+   "id": "seed-copp-c0240109e080a996",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6579,7 +6579,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-philipson-street-from-ashworth-street-to-beaconsfield-parade-west-west-01",
+   "id": "seed-copp-d99e5aaa3147cffc",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6605,7 +6605,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-philipson-street-from-danks-street-to-ashworth-street-east-east-02",
+   "id": "seed-copp-602131ce2921a322",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6631,7 +6631,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-philipson-street-from-danks-street-to-ashworth-street-west-west-01",
+   "id": "seed-copp-69a33dd9ad1671a6",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6657,7 +6657,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-philipson-street-from-dinsdale-street-to-page-street-both-all",
+   "id": "seed-copp-be93dc57e936ca45",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6683,7 +6683,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-philipson-street-from-little-page-street-to-danks-street-east-east-02",
+   "id": "seed-copp-76dabe245f863f46",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6709,7 +6709,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-philipson-street-from-little-page-street-to-danks-street-west-west-01",
+   "id": "seed-copp-3358ed1d505c88bd",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6735,7 +6735,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-philipson-street-from-page-street-to-little-page-street-east-east-02",
+   "id": "seed-copp-829df9ac0584ac3c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6761,7 +6761,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-philipson-street-from-page-street-to-little-page-street-west-west-01",
+   "id": "seed-copp-950f555a1da6de5a",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6787,7 +6787,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-philipson-street-from-richardson-street-to-dinsdale-street-east-east-02",
+   "id": "seed-copp-290769dab5a15751",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6813,7 +6813,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-philipson-street-from-richardson-street-to-dinsdale-street-west-west-01",
+   "id": "seed-copp-bacfd3037aaf599d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6839,7 +6839,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-pickles-street-from-danks-street-to-reed-street-east-east-01",
+   "id": "seed-copp-b837d7ce4e683654",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6865,7 +6865,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-pickles-street-from-graham-street-to-danks-street-east-all",
+   "id": "seed-copp-b43144d8e1dd26dd",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6891,7 +6891,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-pickles-street-from-reed-street-to-cameron-place-east-east-01",
+   "id": "seed-copp-be50cd99c1ca0174",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6917,7 +6917,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-pickles-street-from-rpa-25-northern-boundary-south-of-richardson-street-to-graham-street-east-all",
+   "id": "seed-copp-f0ae0942117ce2a2",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6943,7 +6943,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-reed-lane-from-foote-street-to-withers-street-both-all",
+   "id": "seed-copp-07eda48bcbd22100",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6969,7 +6969,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-reed-lane-from-western-end-to-foote-street-both-all",
+   "id": "seed-copp-54e0ba2991197f27",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -6995,7 +6995,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-reed-lane-from-withers-street-to-eastern-end-near-victoria-avenue-both-all",
+   "id": "seed-copp-981a204c7c876450",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7021,7 +7021,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-reed-street-from-foote-street-to-withers-street-north-north-01",
+   "id": "seed-copp-5a178c00e35dc1bf",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7047,7 +7047,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-reed-street-from-foote-street-to-withers-street-south-south-02",
+   "id": "seed-copp-bda63da2298f414c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7073,7 +7073,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-reed-street-from-western-end-to-foote-street-north-north-01",
+   "id": "seed-copp-3d16080de9a05a27",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7099,7 +7099,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-reed-street-from-western-end-to-foote-street-south-south-02",
+   "id": "seed-copp-878f3c51648ff749",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7126,7 +7126,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-reed-street-from-withers-street-to-victoria-avenue-north-north-01",
+   "id": "seed-copp-8b4d812acd36e703",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7153,7 +7153,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-reed-street-from-withers-street-to-victoria-avenue-north-north-02",
+   "id": "seed-copp-47595b85575f32e7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7179,7 +7179,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-reed-street-from-withers-street-to-victoria-avenue-south-south-03",
+   "id": "seed-copp-b2fecc20893e701d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7205,7 +7205,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-richardson-street-from-bridport-street-west-to-withers-street-north-north-02",
+   "id": "seed-copp-cdf844ad8a3f76d4",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7231,7 +7231,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-richardson-street-from-bridport-street-west-to-withers-street-south-south-01",
+   "id": "seed-copp-2f017a40ebe735de",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7257,7 +7257,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-richardson-street-from-gatehouse-lane-to-merton-place-north-north-03",
+   "id": "seed-copp-a38b8d33f1551fe4",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7284,7 +7284,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-richardson-street-from-gatehouse-lane-to-merton-place-south-south-02",
+   "id": "seed-copp-1c71e0f56dd822c5",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7311,7 +7311,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-richardson-street-from-gatehouse-lane-to-merton-place-south-south-01",
+   "id": "seed-copp-849a21bef250c347",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7337,7 +7337,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-richardson-street-from-greig-street-to-little-greig-street-both-all",
+   "id": "seed-copp-115b310e9ebdea25",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7363,7 +7363,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-richardson-street-from-little-greig-street-to-bridport-street-west-north-north-01",
+   "id": "seed-copp-bded5767ea45bb85",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7389,7 +7389,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-richardson-street-from-little-greig-street-to-bridport-street-west-south-all",
+   "id": "seed-copp-153feb2bc31abd13",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7415,7 +7415,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-richardson-street-from-little-st-vincent-street-to-greig-street-north-north-01",
+   "id": "seed-copp-fc3b598328499bc4",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7441,7 +7441,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-richardson-street-from-little-st-vincent-street-to-greig-street-south-all",
+   "id": "seed-copp-54762eddf97fdcc0",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7467,7 +7467,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-richardson-street-from-merton-place-to-kerferd-road-both-all",
+   "id": "seed-copp-6b533f3e78de1968",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7493,7 +7493,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-richardson-street-from-st-vincent-street-to-little-st-vincent-street-both-all",
+   "id": "seed-copp-ee907e41e187a36c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7519,7 +7519,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-richardson-street-from-victoria-avenue-to-gatehouse-lane-north-all",
+   "id": "seed-copp-f2e9f9eb07e63866",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7545,7 +7545,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-richardson-street-from-victoria-avenue-to-gatehouse-lane-south-south-01",
+   "id": "seed-copp-97bc1d90cd0f9a7d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7571,7 +7571,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-richardson-street-from-withers-street-to-victoria-avenue-north-north-01",
+   "id": "seed-copp-0d884115537c6c0d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7597,7 +7597,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-richardson-street-from-withers-street-to-victoria-avenue-south-south-02",
+   "id": "seed-copp-5500a0bf72f10ff9",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7623,7 +7623,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-smith-street-from-greig-street-to-little-greig-street-both-all",
+   "id": "seed-copp-55feb022939e8f16",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7649,7 +7649,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-smith-street-from-little-greig-street-to-bridport-street-west-both-all",
+   "id": "seed-copp-241855535a9e8086",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7675,7 +7675,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-smith-street-from-little-st-vincent-street-to-greig-street-both-all",
+   "id": "seed-copp-61fbdaefd5bd6c71",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7701,7 +7701,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-smith-street-from-st-vincent-street-to-little-st-vincent-street-both-all",
+   "id": "seed-copp-a191f9cab798e73c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7727,7 +7727,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-st-vincent-street-from-durham-street-to-smith-street-south-south-01",
+   "id": "seed-copp-db5d53fffe9c9227",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7753,7 +7753,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-st-vincent-street-from-richardson-street-to-durham-street-south-south-01",
+   "id": "seed-copp-4b289d44e65423b7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7780,7 +7780,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-st-vincent-street-from-smith-street-to-brooke-street-south-south-02",
+   "id": "seed-copp-8927a25ed733347c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7807,7 +7807,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-st-vincent-street-from-smith-street-to-brooke-street-south-south-01",
+   "id": "seed-copp-da0e86af46d45c2a",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7834,7 +7834,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-barrett-street-dinsdale-street-to-richardson-street-east-east-02",
+   "id": "seed-copp-e1f8387718ebf84b",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7861,7 +7861,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-barrett-street-dinsdale-street-to-richardson-street-east-east-04",
+   "id": "seed-copp-5edd1794d336e460",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7888,7 +7888,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-barrett-street-dinsdale-street-to-richardson-street-east-east-03",
+   "id": "seed-copp-05cc4e4696ac072f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7914,7 +7914,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-barrett-street-dinsdale-street-to-richardson-street-west-west-01",
+   "id": "seed-copp-dee62250dd80e85a",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7940,7 +7940,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-beaconsfield-parade-to-reed-street-east-east-02",
+   "id": "seed-copp-a509a43f28460d58",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7966,7 +7966,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-beaconsfield-parade-to-reed-street-west-west-01",
+   "id": "seed-copp-7a384c00fd89be68",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -7993,7 +7993,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-danks-street-to-graham-street-little-page-street-east-east-03",
+   "id": "seed-copp-ba3bb035887b27e4",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8020,7 +8020,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-danks-street-to-graham-street-little-page-street-east-east-02",
+   "id": "seed-copp-9c5cec01f3d5548f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8046,7 +8046,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-danks-street-to-graham-street-little-page-street-west-west-01",
+   "id": "seed-copp-05a0bc03b92c4b4e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8072,7 +8072,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-graham-street-little-page-street-to-little-graham-street-page-street-east-east-02",
+   "id": "seed-copp-578d7ee52f9f25f7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8098,7 +8098,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-graham-street-little-page-street-to-little-graham-street-page-street-west-west-01",
+   "id": "seed-copp-d193e1d4c52bda79",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8124,7 +8124,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-little-graham-street-page-street-to-barrett-street-dinsdale-street-east-east-02",
+   "id": "seed-copp-4c110ed8df1ed777",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8150,7 +8150,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-little-graham-street-page-street-to-barrett-street-dinsdale-street-west-west-01",
+   "id": "seed-copp-b204bd7d0c4a3df9",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8176,7 +8176,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-moubray-street-to-victoria-lane-east-east-01",
+   "id": "seed-copp-c6074ddbe032f544",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8202,7 +8202,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-moubray-street-to-victoria-lane-west-all",
+   "id": "seed-copp-4942934aacf1bacc",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8228,7 +8228,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-ogrady-street-to-moubray-street-east-all",
+   "id": "seed-copp-4daad1595e536c41",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8254,7 +8254,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-ogrady-street-to-moubray-street-west-west-01",
+   "id": "seed-copp-36886f3fc01ae1a7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8280,7 +8280,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-reed-street-to-danks-street-east-east-03",
+   "id": "seed-copp-2edf4d21b22bed00",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8307,7 +8307,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-reed-street-to-danks-street-west-west-02",
+   "id": "seed-copp-3cf87143b3d8973d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8334,7 +8334,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-reed-street-to-danks-street-west-west-01",
+   "id": "seed-copp-d37e8d8c0e134e86",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8360,7 +8360,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-richardson-street-to-ogrady-street-both-all",
+   "id": "seed-copp-cad7275bd6816c25",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8386,7 +8386,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-victoria-lane-to-cardigan-place-bridport-street-east-east-01",
+   "id": "seed-copp-a660d1dcb62c9b30",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8412,7 +8412,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-avenue-from-victoria-lane-to-cardigan-place-bridport-street-west-all",
+   "id": "seed-copp-ab2cc1a0715cf25f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8438,7 +8438,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-lane-from-gray-lane-to-dundas-lane-both-all",
+   "id": "seed-copp-1b47d46fed6a9d35",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8464,7 +8464,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-victoria-lane-from-victoria-avenue-to-gray-lane-both-all",
+   "id": "seed-copp-adcdcbc7b77386ae",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8490,7 +8490,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-withers-street-from-barrett-street-to-richardson-street-both-all",
+   "id": "seed-copp-0bce4c11f159cbec",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8516,7 +8516,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-withers-street-from-beaconsfield-lane-to-reed-street-both-all",
+   "id": "seed-copp-1157dc7f8f8160e9",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8542,7 +8542,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-withers-street-from-beaconsfield-parade-to-beaconsfield-lane-both-all",
+   "id": "seed-copp-5d399ab9be7f37fe",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8568,7 +8568,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-withers-street-from-danks-street-to-graham-street-east-east-01",
+   "id": "seed-copp-9f6d6e848bf91d88",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8594,7 +8594,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-withers-street-from-danks-street-to-graham-street-west-all",
+   "id": "seed-copp-ca0448e3ba7012dc",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8620,7 +8620,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-withers-street-from-graham-street-to-little-graham-street-east-east-02",
+   "id": "seed-copp-52481b1f9e45c232",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8646,7 +8646,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-withers-street-from-graham-street-to-little-graham-street-west-west-01",
+   "id": "seed-copp-5c0ece256cb8057f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8672,7 +8672,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-withers-street-from-little-graham-street-to-barrett-street-east-east-02",
+   "id": "seed-copp-21345efe5c1b11a2",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8698,7 +8698,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-withers-street-from-little-graham-street-to-barrett-street-west-west-01",
+   "id": "seed-copp-c0d9732a91167db7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8724,7 +8724,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-withers-street-from-little-withers-street-to-mcfarlane-lane-north-north-01",
+   "id": "seed-copp-16650d600c06d9ac",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8750,7 +8750,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-withers-street-from-little-withers-street-to-mcfarlane-lane-south-south-02",
+   "id": "seed-copp-902d7d3f8444cd92",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8776,7 +8776,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-withers-street-from-mcfarlane-lane-to-moubray-street-north-north-01",
+   "id": "seed-copp-b8653ce3766608a0",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8802,7 +8802,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-withers-street-from-mcfarlane-lane-to-moubray-street-south-all",
+   "id": "seed-copp-d9be2d12251621f9",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8828,7 +8828,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-withers-street-from-reed-street-to-danks-street-east-all",
+   "id": "seed-copp-adde42648382fc9a",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8854,7 +8854,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-withers-street-from-reed-street-to-danks-street-west-west-01",
+   "id": "seed-copp-d2f5e17892480e3e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8880,7 +8880,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-withers-street-from-richardson-street-to-little-withers-street-east-east-02",
+   "id": "seed-copp-5e14c3356a6d394c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8906,7 +8906,7 @@
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
-   "id": "seed-copp-copp-rpa25-withers-street-from-richardson-street-to-little-withers-street-west-west-01",
+   "id": "seed-copp-66888943e7695e0e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8928,7 +8928,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-copp-copp-228948-east-all-r1",
+     "id": "seed-copp-6641aed756c3f525-r1",
      "code": "2P",
      "limitMinutes": 120,
      "graceMinutes": 0,
@@ -8953,7 +8953,7 @@
    "patrolZoneName": "Patrol Zone 1",
    "rpa": "13",
    "roadSegmentId": "228948",
-   "id": "seed-copp-copp-228948-east-all",
+   "id": "seed-copp-6641aed756c3f525",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -8975,7 +8975,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-copp-copp-228955-east-all-r1",
+     "id": "seed-copp-0c7da9bf8c7759a2-r1",
      "code": "2P",
      "limitMinutes": 120,
      "graceMinutes": 0,
@@ -9000,7 +9000,7 @@
    "patrolZoneName": "Patrol Zone 1",
    "rpa": "13",
    "roadSegmentId": "228955",
-   "id": "seed-copp-copp-228955-east-all",
+   "id": "seed-copp-0c7da9bf8c7759a2",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9040,7 +9040,7 @@
      "endTime": "18:00"
     }
    ],
-   "id": "seed-copp-copp-228956-east-all",
+   "id": "seed-copp-1b5f7d66abf69d66",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9062,7 +9062,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-copp-copp-woodstock-street-from-grosvenor-street-to-bothwell-street-south-all-r1",
+     "id": "seed-copp-8f3ec9d8d6da6e42-r1",
      "code": "2P",
      "limitMinutes": 120,
      "graceMinutes": 0,
@@ -9085,7 +9085,7 @@
    "patrolZone": "1",
    "patrolZoneName": "PEA-1",
    "rpa": "13",
-   "id": "seed-copp-copp-woodstock-street-from-grosvenor-street-to-bothwell-street-south-all",
+   "id": "seed-copp-8f3ec9d8d6da6e42",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9107,7 +9107,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-copp-copp-228948-west-all-r1",
+     "id": "seed-copp-f1a7ba8351581fcb-r1",
      "code": "2P",
      "limitMinutes": 120,
      "graceMinutes": 0,
@@ -9132,7 +9132,7 @@
    "patrolZoneName": "Patrol Zone 1",
    "rpa": "13",
    "roadSegmentId": "228948",
-   "id": "seed-copp-copp-228948-west-all",
+   "id": "seed-copp-f1a7ba8351581fcb",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9154,7 +9154,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-copp-copp-228956-west-all-r1",
+     "id": "seed-copp-ec9721c57afd2600-r1",
      "code": "2P",
      "limitMinutes": 120,
      "graceMinutes": 0,
@@ -9179,7 +9179,7 @@
    "patrolZoneName": "Patrol Zone 1",
    "rpa": "13",
    "roadSegmentId": "228956",
-   "id": "seed-copp-copp-228956-west-all",
+   "id": "seed-copp-ec9721c57afd2600",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9219,7 +9219,7 @@
      "endTime": "18:00"
     }
    ],
-   "id": "seed-copp-copp-228955-west-all",
+   "id": "seed-copp-442c8d56cdadee59",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9243,7 +9243,7 @@
    "allowListIds": [],
    "externalId": "copp-rosamond-bothwell-woodstock:east:all",
    "rpa": "13",
-   "id": "seed-copp-copp-rosamond-bothwell-woodstock-east-all",
+   "id": "seed-copp-5d1103e35475091d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9266,7 +9266,7 @@
    "councilCode": "copp",
    "rpa": "16",
    "externalId": "copp-vautier-street-from-ormond-road-to-ormond-esplanade:north:all",
-   "id": "seed-copp-copp-vautier-street-from-ormond-road-to-ormond-esplanade-north-all",
+   "id": "seed-copp-dcb6ddf2f3f24425",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9288,7 +9288,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-copp-copp-vautier-street-from-ormond-road-to-ormond-esplanade-south-all-r1",
+     "id": "seed-copp-7816e7492c610c63-r1",
      "code": "2P",
      "limitMinutes": 120,
      "graceMinutes": 0,
@@ -9311,7 +9311,7 @@
    "allowListIds": [],
    "externalId": "copp-vautier-street-from-ormond-road-to-ormond-esplanade:south:all",
    "rpa": "16",
-   "id": "seed-copp-copp-vautier-street-from-ormond-road-to-ormond-esplanade-south-all",
+   "id": "seed-copp-7816e7492c610c63",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9336,7 +9336,7 @@
    "externalId": "copp-alfred-street-from-montague-street-to-west-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-alfred-street-from-montague-street-to-west-end-both-all",
+   "id": "seed-copp-d072eca4a1350095",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9361,7 +9361,7 @@
    "externalId": "copp-ann-street-from-buckhurst-street-to-south-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-ann-street-from-buckhurst-street-to-south-end-both-all",
+   "id": "seed-copp-e5e73c521a6e90ab",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9386,7 +9386,7 @@
    "externalId": "copp-argyle-place-from-thistlethwaite-street-to-north-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-argyle-place-from-thistlethwaite-street-to-north-end-both-all",
+   "id": "seed-copp-3611f70b4329a6e6",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9411,7 +9411,7 @@
    "externalId": "copp-arthur-street-from-buckhurst-street-to-south-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-arthur-street-from-buckhurst-street-to-south-end-both-all",
+   "id": "seed-copp-e0a1346dc97cb38d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9436,7 +9436,7 @@
    "externalId": "copp-barkly-avenue-from-garton-street-to-south-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-barkly-avenue-from-garton-street-to-south-end-both-all",
+   "id": "seed-copp-4438d39332662492",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9461,7 +9461,7 @@
    "externalId": "copp-baxter-place-from-dorcas-street-to-north-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-baxter-place-from-dorcas-street-to-north-end-both-all",
+   "id": "seed-copp-5723f81cf0f572e7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9486,7 +9486,7 @@
    "externalId": "copp-boundary-street-from-patrol-zone-11-boundary-at-woodgate-street-park-to-gladstone-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-boundary-street-from-patrol-zone-11-boundary-at-woodgate-street-park-to-gladstone-street-both-all",
+   "id": "seed-copp-0db6d7d8fe3098be",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9511,7 +9511,7 @@
    "externalId": "copp-boundary-street-from-gladstone-to-buckhurst:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-boundary-street-from-gladstone-to-buckhurst-both-all",
+   "id": "seed-copp-80c36c87292c90fe",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9536,7 +9536,7 @@
    "externalId": "copp-boundary-street-from-buckhurst-to-thistlethwaite:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-boundary-street-from-buckhurst-to-thistlethwaite-both-all",
+   "id": "seed-copp-985e193f8ab3f851",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9561,7 +9561,7 @@
    "externalId": "copp-boundary-street-from-thistlethwaite-to-city:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-boundary-street-from-thistlethwaite-to-city-both-all",
+   "id": "seed-copp-41b094f73e3958e1",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9586,7 +9586,7 @@
    "externalId": "copp-buckhurst-lane-from-george-street-to-ferrars-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-buckhurst-lane-from-george-street-to-ferrars-street-both-all",
+   "id": "seed-copp-726e73b07003cbe7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9611,7 +9611,7 @@
    "externalId": "copp-buckhurst-street-from-ingles-street-end-to-boundary-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-buckhurst-street-from-ingles-street-end-to-boundary-street-both-all",
+   "id": "seed-copp-bc6dcba7b1bbee1d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9636,7 +9636,7 @@
    "externalId": "copp-buckhurst-street-from-boundary-to-montague:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-buckhurst-street-from-boundary-to-montague-both-all",
+   "id": "seed-copp-915fb758a54a59fd",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9661,7 +9661,7 @@
    "externalId": "copp-buckhurst-street-from-montague-street-to-kerr-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-buckhurst-street-from-montague-street-to-kerr-street-both-all",
+   "id": "seed-copp-ae4b0f765132feb0",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9686,7 +9686,7 @@
    "externalId": "copp-buckhurst-street-from-kerr-street-to-ferrars-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-buckhurst-street-from-kerr-street-to-ferrars-street-both-all",
+   "id": "seed-copp-6762f072fa2c5ffb",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9711,7 +9711,7 @@
    "externalId": "copp-buckhurst-street-from-ferrars-street-to-meaden-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-buckhurst-street-from-ferrars-street-to-meaden-street-both-all",
+   "id": "seed-copp-fb6b0c3af5f8200a",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9736,7 +9736,7 @@
    "externalId": "copp-carrington-place-from-thistlethwaite-street-to-south-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-carrington-place-from-thistlethwaite-street-to-south-end-both-all",
+   "id": "seed-copp-682d0f33eb870235",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9761,7 +9761,7 @@
    "externalId": "copp-cecil-street-from-city-road-to-whiteman-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-cecil-street-from-city-road-to-whiteman-street-both-all",
+   "id": "seed-copp-b73c1cf5d90dd9a3",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9786,7 +9786,7 @@
    "externalId": "copp-city-road-from-boundary-to-montague:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-city-road-from-boundary-to-montague-both-all",
+   "id": "seed-copp-22456cdf7af44750",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9811,7 +9811,7 @@
    "externalId": "copp-city-road-from-montague-to-ferrars:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-city-road-from-montague-to-ferrars-both-all",
+   "id": "seed-copp-de6a3f89de4881ad",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9836,7 +9836,7 @@
    "externalId": "copp-city-road-from-ferrars-street-to-whiteman-street:north:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-city-road-from-ferrars-street-to-whiteman-street-north-all",
+   "id": "seed-copp-05811dbea9dc3394",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9861,7 +9861,7 @@
    "externalId": "copp-city-road-from-whiteman-street-to-cecil-street:north:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-city-road-from-whiteman-street-to-cecil-street-north-all",
+   "id": "seed-copp-84559eb78e81afd7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9886,7 +9886,7 @@
    "externalId": "copp-city-road-from-cecil-street-to-city-of-melbourne-boundary:north:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-city-road-from-cecil-street-to-city-of-melbourne-boundary-north-all",
+   "id": "seed-copp-28c60e9dabb05e88",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9911,7 +9911,7 @@
    "externalId": "copp-coote-street-from-coventry-street-to-dorcas-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-coote-street-from-coventry-street-to-dorcas-street-both-all",
+   "id": "seed-copp-e2d9f79ffe872d09",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9936,7 +9936,7 @@
    "externalId": "copp-coventry-place-from-york-street-to-coventry-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-coventry-place-from-york-street-to-coventry-street-both-all",
+   "id": "seed-copp-583f4a921ea34f7e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9961,7 +9961,7 @@
    "externalId": "copp-coventry-street-from-pickles-street-to-imla-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-coventry-street-from-pickles-street-to-imla-street-both-all",
+   "id": "seed-copp-40e8eb3091870868",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -9986,7 +9986,7 @@
    "externalId": "copp-coventry-street-from-imla-street-to-sol-green-reserve-roundabout:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-coventry-street-from-imla-street-to-sol-green-reserve-roundabout-both-all",
+   "id": "seed-copp-4e12c667dc942f5f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10011,7 +10011,7 @@
    "externalId": "copp-coventry-street-from-sol-green-reserve-roundabout-to-montague-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-coventry-street-from-sol-green-reserve-roundabout-to-montague-street-both-all",
+   "id": "seed-copp-057b9672cf68edc8",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10036,7 +10036,7 @@
    "externalId": "copp-coventry-street-from-montague-street-to-morris-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-coventry-street-from-montague-street-to-morris-street-both-all",
+   "id": "seed-copp-790dd261d0b231b3",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10061,7 +10061,7 @@
    "externalId": "copp-coventry-street-from-morris-street-to-ferrars-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-coventry-street-from-morris-street-to-ferrars-street-both-all",
+   "id": "seed-copp-2fc9885b5642e165",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10086,7 +10086,7 @@
    "externalId": "copp-crockford-street-from-ingles-street-to-boundary-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-crockford-street-from-ingles-street-to-boundary-street-both-all",
+   "id": "seed-copp-3d688ef7b2fb0d2d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10111,7 +10111,7 @@
    "externalId": "copp-dairy-lane-from-ingles-street-to-east-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-dairy-lane-from-ingles-street-to-east-end-both-all",
+   "id": "seed-copp-6fa7a9e90b3e6950",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10136,7 +10136,7 @@
    "externalId": "copp-dorcas-street-from-pickles-street-to-imla-street:north:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-dorcas-street-from-pickles-street-to-imla-street-north-all",
+   "id": "seed-copp-4f72d0ef2869ff95",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10161,7 +10161,7 @@
    "externalId": "copp-dorcas-street-from-imla-street-to-montague-street:north:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-dorcas-street-from-imla-street-to-montague-street-north-all",
+   "id": "seed-copp-c46ed5899ac00b8c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10186,7 +10186,7 @@
    "externalId": "copp-dorcas-street-from-montague-street-to-coote-street:north:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-dorcas-street-from-montague-street-to-coote-street-north-all",
+   "id": "seed-copp-8d90e94a9bc9ecf3",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10211,7 +10211,7 @@
    "externalId": "copp-dorcas-street-from-coote-street-to-ferrars-street:north:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-dorcas-street-from-coote-street-to-ferrars-street-north-all",
+   "id": "seed-copp-e4c260b822144eba",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10236,7 +10236,7 @@
    "externalId": "copp-eville-street-from-montague-street-to-east-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-eville-street-from-montague-street-to-east-end-both-all",
+   "id": "seed-copp-263e80791fe99bb8",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10261,7 +10261,7 @@
    "externalId": "copp-ferrars-street-from-kirrip-park-end-to-buckhurst-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-ferrars-street-from-kirrip-park-end-to-buckhurst-street-both-all",
+   "id": "seed-copp-ff2c50afdb5aaa86",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10286,7 +10286,7 @@
    "externalId": "copp-ferrars-street-from-buckhurst-street-to-thistlethwaite-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-ferrars-street-from-buckhurst-street-to-thistlethwaite-street-both-all",
+   "id": "seed-copp-cb4be732bf07eb09",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10311,7 +10311,7 @@
    "externalId": "copp-ferrars-street-from-thistlethwaite-street-to-city-road:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-ferrars-street-from-thistlethwaite-street-to-city-road-both-all",
+   "id": "seed-copp-d0964292bf5a5c0d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10336,7 +10336,7 @@
    "externalId": "copp-ferrars-street-from-city-to-york:west:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-ferrars-street-from-city-to-york-west-all",
+   "id": "seed-copp-3bfc7816bb33a0aa",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10361,7 +10361,7 @@
    "externalId": "copp-ferrars-street-from-york-to-coventry:west:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-ferrars-street-from-york-to-coventry-west-all",
+   "id": "seed-copp-495a19da7b8540fb",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10386,7 +10386,7 @@
    "externalId": "copp-ferrars-street-from-coventry-to-dorcas:west:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-ferrars-street-from-coventry-to-dorcas-west-all",
+   "id": "seed-copp-e94a90e5f1237120",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10411,7 +10411,7 @@
    "externalId": "copp-garton-street-from-ingles-street-to-boundary-street-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-garton-street-from-ingles-street-to-boundary-street-end-both-all",
+   "id": "seed-copp-5faf3b2c8592ab5d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10436,7 +10436,7 @@
    "externalId": "copp-george-street-from-buckhurst-street-to-thistlethwaite-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-george-street-from-buckhurst-street-to-thistlethwaite-street-both-all",
+   "id": "seed-copp-ff612dcd1d1e1349",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10461,7 +10461,7 @@
    "externalId": "copp-gladstone-lane-from-boundary-street-end-to-montague-street-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-gladstone-lane-from-boundary-street-end-to-montague-street-end-both-all",
+   "id": "seed-copp-c5c4be7ac9a508d3",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10486,7 +10486,7 @@
    "externalId": "copp-gladstone-place-from-gladstone-street-to-buckhurst-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-gladstone-place-from-gladstone-street-to-buckhurst-street-both-all",
+   "id": "seed-copp-0135df128b664a4b",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10511,7 +10511,7 @@
    "externalId": "copp-gladstone-street-from-montague-street-to-kerr-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-gladstone-street-from-montague-street-to-kerr-street-both-all",
+   "id": "seed-copp-09d735fff94744e4",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10536,7 +10536,7 @@
    "externalId": "copp-heath-street-from-ingles-street-to-boundary-street-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-heath-street-from-ingles-street-to-boundary-street-end-both-all",
+   "id": "seed-copp-2f81eaa2c782eab8",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10561,7 +10561,7 @@
    "externalId": "copp-imla-street-from-coventry-street-to-normanby-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-imla-street-from-coventry-street-to-normanby-street-both-all",
+   "id": "seed-copp-bfa300631fb82f85",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10586,7 +10586,7 @@
    "externalId": "copp-imla-street-from-normanby-street-to-dorcas-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-imla-street-from-normanby-street-to-dorcas-street-both-all",
+   "id": "seed-copp-7e3e1b3cef104aba",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10611,7 +10611,7 @@
    "externalId": "copp-ingles-street-from-fennell-reserve-boundary-to-station-street:east:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-ingles-street-from-fennell-reserve-boundary-to-station-street-east-all",
+   "id": "seed-copp-f79cbabd0b64a76e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10636,7 +10636,7 @@
    "externalId": "copp-ingles-street-from-station-street-to-heath-street:east:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-ingles-street-from-station-street-to-heath-street-east-all",
+   "id": "seed-copp-8ebe8092b268809e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10661,7 +10661,7 @@
    "externalId": "copp-ingles-street-from-heath-street-to-garton-street:east:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-ingles-street-from-heath-street-to-garton-street-east-all",
+   "id": "seed-copp-e212d336ea765be3",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10686,7 +10686,7 @@
    "externalId": "copp-ingles-street-from-garton-street-to-crockford-street:east:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-ingles-street-from-garton-street-to-crockford-street-east-all",
+   "id": "seed-copp-5db7f8b443dc2771",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10711,7 +10711,7 @@
    "externalId": "copp-ingles-street-from-crockford-street-to-little-ingles-street:east:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-ingles-street-from-crockford-street-to-little-ingles-street-east-all",
+   "id": "seed-copp-9e4f25725ff10a89",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10736,7 +10736,7 @@
    "externalId": "copp-ingles-street-from-little-ingles-street-to-pickles-street:east:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-ingles-street-from-little-ingles-street-to-pickles-street-east-all",
+   "id": "seed-copp-52ab4ea0a266f12d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10761,7 +10761,7 @@
    "externalId": "copp-kerr-street-from-gladstone-street-to-buckhurst-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-kerr-street-from-gladstone-street-to-buckhurst-street-both-all",
+   "id": "seed-copp-1241d8c5e0911b4e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10786,7 +10786,7 @@
    "externalId": "copp-little-ingles-street-from-ingles-street-to-pickles-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-little-ingles-street-from-ingles-street-to-pickles-street-both-all",
+   "id": "seed-copp-ca300eb8d0020e9f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10811,7 +10811,7 @@
    "externalId": "copp-meaden-street-from-buckhurst-street-to-city-of-melbourne-boundary:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-meaden-street-from-buckhurst-street-to-city-of-melbourne-boundary-both-all",
+   "id": "seed-copp-0fec0210803a2d3e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10836,7 +10836,7 @@
    "externalId": "copp-milsom-place-from-buckhurst-street-to-north-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-milsom-place-from-buckhurst-street-to-north-end-both-all",
+   "id": "seed-copp-2d417b7c3749990f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10861,7 +10861,7 @@
    "externalId": "copp-montague-street-from-patrol-zone-11-boundary-at-light-rail-to-gladstone-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-montague-street-from-patrol-zone-11-boundary-at-light-rail-to-gladstone-street-both-all",
+   "id": "seed-copp-a04f30bdea9af2e3",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10886,7 +10886,7 @@
    "externalId": "copp-montague-street-from-gladstone-to-buckhurst:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-montague-street-from-gladstone-to-buckhurst-both-all",
+   "id": "seed-copp-eb6911ca9a15298d",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10911,7 +10911,7 @@
    "externalId": "copp-montague-street-from-buckhurst-street-to-alfred-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-montague-street-from-buckhurst-street-to-alfred-street-both-all",
+   "id": "seed-copp-43426634a7dbbb87",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10936,7 +10936,7 @@
    "externalId": "copp-montague-street-from-alfred-street-to-thistlethwaite-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-montague-street-from-alfred-street-to-thistlethwaite-street-both-all",
+   "id": "seed-copp-9c5f98d17adaeca7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10961,7 +10961,7 @@
    "externalId": "copp-montague-street-from-thistlethwaite-to-city:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-montague-street-from-thistlethwaite-to-city-both-all",
+   "id": "seed-copp-ee6ce16d922f57a8",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -10986,7 +10986,7 @@
    "externalId": "copp-montague-street-from-sol-green-reserve-end-to-coventry-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-montague-street-from-sol-green-reserve-end-to-coventry-street-both-all",
+   "id": "seed-copp-72cc5dcec6155fc1",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11011,7 +11011,7 @@
    "externalId": "copp-montague-street-from-coventry-to-dorcas:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-montague-street-from-coventry-to-dorcas-both-all",
+   "id": "seed-copp-e5b2d5092e94bb0e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11036,7 +11036,7 @@
    "externalId": "copp-morris-street-from-york-street-to-coventry-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-morris-street-from-york-street-to-coventry-street-both-all",
+   "id": "seed-copp-afedb23e0b401a28",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11061,7 +11061,7 @@
    "externalId": "copp-nixon-place-from-coventry-street-to-dorcas-street-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-nixon-place-from-coventry-street-to-dorcas-street-end-both-all",
+   "id": "seed-copp-a1f10e8af80ed509",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11086,7 +11086,7 @@
    "externalId": "copp-normanby-street-from-dorcas-street-to-imla-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-normanby-street-from-dorcas-street-to-imla-street-both-all",
+   "id": "seed-copp-0193afa696d52088",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11111,7 +11111,7 @@
    "externalId": "copp-normanby-street-from-imla-street-to-east-junction:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-normanby-street-from-imla-street-to-east-junction-both-all",
+   "id": "seed-copp-6eb9a39228fe3487",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11136,7 +11136,7 @@
    "externalId": "copp-patterson-place-from-montague-street-to-east-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-patterson-place-from-montague-street-to-east-end-both-all",
+   "id": "seed-copp-73dd36c606eea843",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11161,7 +11161,7 @@
    "externalId": "copp-peel-place-from-york-street-to-south-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-peel-place-from-york-street-to-south-end-both-all",
+   "id": "seed-copp-b4be01b29ad9a89e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11186,7 +11186,7 @@
    "externalId": "copp-pickles-street-from-city-road-to-little-ingles-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-pickles-street-from-city-road-to-little-ingles-street-both-all",
+   "id": "seed-copp-b4e01d49dd53c5bc",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11211,7 +11211,7 @@
    "externalId": "copp-pickles-street-from-little-ingles-street-to-coventry-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-pickles-street-from-little-ingles-street-to-coventry-street-both-all",
+   "id": "seed-copp-0aad3e6e6fb4398f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11236,7 +11236,7 @@
    "externalId": "copp-pickles-street-from-coventry-street-to-ingles-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-pickles-street-from-coventry-street-to-ingles-street-both-all",
+   "id": "seed-copp-9269544c25b26175",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11261,7 +11261,7 @@
    "externalId": "copp-railway-place-from-city-road-end-to-meaden-street-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-railway-place-from-city-road-end-to-meaden-street-end-both-all",
+   "id": "seed-copp-5b0e1340f7da291c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11286,7 +11286,7 @@
    "externalId": "copp-roshenville-place-from-buckhurst-street-to-south-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-roshenville-place-from-buckhurst-street-to-south-end-both-all",
+   "id": "seed-copp-931b611490079673",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11311,7 +11311,7 @@
    "externalId": "copp-shamrock-place-from-thistlethwaite-street-to-south-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-shamrock-place-from-thistlethwaite-street-to-south-end-both-all",
+   "id": "seed-copp-341e4b0ad28db746",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11336,7 +11336,7 @@
    "externalId": "copp-station-street-from-ingles-street-to-boundary-street-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-station-street-from-ingles-street-to-boundary-street-end-both-all",
+   "id": "seed-copp-c115045ca208f95e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11361,7 +11361,7 @@
    "externalId": "copp-tates-place-from-buckhurst-lane-to-thistlethwaite-street-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-tates-place-from-buckhurst-lane-to-thistlethwaite-street-end-both-all",
+   "id": "seed-copp-cfa24d99d60db8e9",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11386,7 +11386,7 @@
    "externalId": "copp-thistlethwaite-street-from-montague-street-to-george-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-thistlethwaite-street-from-montague-street-to-george-street-both-all",
+   "id": "seed-copp-be3e16d3411815b9",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11411,7 +11411,7 @@
    "externalId": "copp-thistlethwaite-street-from-george-street-to-ferrars-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-thistlethwaite-street-from-george-street-to-ferrars-street-both-all",
+   "id": "seed-copp-3dc2857cb63d3154",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11436,7 +11436,7 @@
    "externalId": "copp-whitaker-lane-from-boundary-street-to-east-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-whitaker-lane-from-boundary-street-to-east-end-both-all",
+   "id": "seed-copp-87c9d437d88ff3c0",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11461,7 +11461,7 @@
    "externalId": "copp-williams-place-from-williams-street-end-to-west-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-williams-place-from-williams-street-end-to-west-end-both-all",
+   "id": "seed-copp-b9ec2701f7a787ce",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11486,7 +11486,7 @@
    "externalId": "copp-williams-street-from-thistlethwaite-street-to-south-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-williams-street-from-thistlethwaite-street-to-south-end-both-all",
+   "id": "seed-copp-aac0e1ab2a6138da",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11511,7 +11511,7 @@
    "externalId": "copp-wolseley-street-from-city-road-to-north-end:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-wolseley-street-from-city-road-to-north-end-both-all",
+   "id": "seed-copp-53645829ae9964c1",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11536,7 +11536,7 @@
    "externalId": "copp-york-street-from-city-road-at-montague-street-to-morris-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-york-street-from-city-road-at-montague-street-to-morris-street-both-all",
+   "id": "seed-copp-97f6796bdbb43be3",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11561,7 +11561,7 @@
    "externalId": "copp-york-street-from-morris-street-to-ferrars-street:both:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-york-street-from-morris-street-to-ferrars-street-both-all",
+   "id": "seed-copp-04418dd5943a9480",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11584,7 +11584,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-copp-copp-gladstone-street-from-boundary-to-montague-north-paystay-33883196-r1",
+     "id": "seed-copp-65526e8550a780ce-r1",
      "code": "1P",
      "limitMinutes": 60,
      "graceMinutes": 0,
@@ -11629,7 +11629,7 @@
    "externalId": "copp-gladstone-street-from-boundary-to-montague:north:paystay-33883196",
    "patrolZone": "10",
    "rpa": "32",
-   "id": "seed-copp-copp-gladstone-street-from-boundary-to-montague-north-paystay-33883196",
+   "id": "seed-copp-65526e8550a780ce",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11652,7 +11652,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-copp-copp-gladstone-street-from-boundary-to-montague-north-paystay-33883194-r1",
+     "id": "seed-copp-74e6fb1ea885fc13-r1",
      "code": "4P",
      "limitMinutes": 240,
      "graceMinutes": 0,
@@ -11704,7 +11704,7 @@
    "externalId": "copp-gladstone-street-from-boundary-to-montague:north:paystay-33883194",
    "patrolZone": "10",
    "rpa": "32",
-   "id": "seed-copp-copp-gladstone-street-from-boundary-to-montague-north-paystay-33883194",
+   "id": "seed-copp-74e6fb1ea885fc13",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11727,7 +11727,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-copp-copp-gladstone-street-from-boundary-to-montague-north-paystay-33883192-r1",
+     "id": "seed-copp-c332b8dcb72ef9e4-r1",
      "code": "2P",
      "limitMinutes": 120,
      "graceMinutes": 0,
@@ -11772,7 +11772,7 @@
    "externalId": "copp-gladstone-street-from-boundary-to-montague:north:paystay-33883192",
    "patrolZone": "10",
    "rpa": "32",
-   "id": "seed-copp-copp-gladstone-street-from-boundary-to-montague-north-paystay-33883192",
+   "id": "seed-copp-c332b8dcb72ef9e4",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11821,7 +11821,7 @@
    "externalId": "copp-gladstone-street-from-boundary-to-montague:south:paystay-33883190",
    "patrolZone": "10",
    "rpa": "32",
-   "id": "seed-copp-copp-gladstone-street-from-boundary-to-montague-south-paystay-33883190",
+   "id": "seed-copp-5012555b32e245e7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11843,7 +11843,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-copp-copp-229574-east-city-road-cecil-street-r1",
+     "id": "seed-copp-1d7f3d8c85811910-r1",
      "code": "9P",
      "limitMinutes": 540,
      "graceMinutes": 0,
@@ -11903,7 +11903,7 @@
    "patrolZoneName": "Patrol Zone 10",
    "rpa": "3q",
    "roadSegmentId": "229574",
-   "id": "seed-copp-copp-229574-east-city-road-cecil-street",
+   "id": "seed-copp-1d7f3d8c85811910",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11925,7 +11925,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-copp-copp-229574-west-city-road-clarendon-street-r1",
+     "id": "seed-copp-0a2db173ab157be7-r1",
      "code": "9P",
      "limitMinutes": 540,
      "graceMinutes": 0,
@@ -11974,7 +11974,7 @@
    "patrolZoneName": "Patrol Zone 10",
    "rpa": "3q",
    "roadSegmentId": "229574",
-   "id": "seed-copp-copp-229574-west-city-road-clarendon-street",
+   "id": "seed-copp-0a2db173ab157be7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -11996,7 +11996,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-copp-copp-230417-east-all-r1",
+     "id": "seed-copp-0fdeb529681942ea-r1",
      "code": "2P",
      "limitMinutes": 120,
      "graceMinutes": 0,
@@ -12043,7 +12043,7 @@
    "patrolZoneName": "Patrol Zone 10",
    "rpa": "32",
    "roadSegmentId": "230417",
-   "id": "seed-copp-copp-230417-east-all",
+   "id": "seed-copp-0fdeb529681942ea",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12085,7 +12085,7 @@
    "externalId": "copp-thistlethwaite-street-from-boundary-to-montague:north:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-thistlethwaite-street-from-boundary-to-montague-north-all",
+   "id": "seed-copp-490c67c1e458dae7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12107,7 +12107,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-copp-copp-thistlethwaite-street-from-boundary-to-montague-south-all-r1",
+     "id": "seed-copp-696b8975efdce833-r1",
      "code": "4P",
      "limitMinutes": 240,
      "graceMinutes": 0,
@@ -12152,7 +12152,7 @@
    "externalId": "copp-thistlethwaite-street-from-boundary-to-montague:south:all",
    "patrolZone": "10",
    "patrolZoneName": "Patrol Zone 10",
-   "id": "seed-copp-copp-thistlethwaite-street-from-boundary-to-montague-south-all",
+   "id": "seed-copp-696b8975efdce833",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12192,7 +12192,7 @@
     ]
    },
    "externalId": "copp-barring-buluk-circuit-car-park-elp6:both:all",
-   "id": "seed-copp-copp-barring-buluk-circuit-car-park-elp6-both-all",
+   "id": "seed-copp-4924710bacecdffb",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12232,7 +12232,7 @@
     ]
    },
    "externalId": "copp-barring-buluk-circuit-car-park-elp3:both:all",
-   "id": "seed-copp-copp-barring-buluk-circuit-car-park-elp3-both-all",
+   "id": "seed-copp-7734f49bc729abcc",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12272,7 +12272,7 @@
     ]
    },
    "externalId": "copp-barring-buluk-circuit-car-park-elp2:both:all",
-   "id": "seed-copp-copp-barring-buluk-circuit-car-park-elp2-both-all",
+   "id": "seed-copp-20b0a1a4f1a0e9d0",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12312,7 +12312,7 @@
     ]
    },
    "externalId": "copp-barring-buluk-circuit-car-park-elp1:both:all",
-   "id": "seed-copp-copp-barring-buluk-circuit-car-park-elp1-both-all",
+   "id": "seed-copp-0f03f3e2c569ee32",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12334,7 +12334,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-copp-copp-230091-west-all-r1",
+     "id": "seed-copp-49ec535ec681c17b-r1",
      "code": "1/4P",
      "limitMinutes": 15,
      "graceMinutes": 0,
@@ -12360,7 +12360,7 @@
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
    "roadSegmentId": "230091",
-   "id": "seed-copp-copp-230091-west-all",
+   "id": "seed-copp-49ec535ec681c17b",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12385,7 +12385,7 @@
    "externalId": "copp-230090:east:all",
    "patrolZone": "13",
    "patrolZoneName": "Includes COPP-RPA-25",
-   "id": "seed-copp-copp-230090-east-all",
+   "id": "seed-copp-ed430f3f7c5f307c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12407,7 +12407,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-copp-copp-230508-east-all-r1",
+     "id": "seed-copp-9ece8ba487880e27-r1",
      "code": "2P",
      "limitMinutes": 120,
      "graceMinutes": 0,
@@ -12425,7 +12425,7 @@
      "spaceType": "timed"
     },
     {
-     "id": "seed-copp-copp-230508-east-all-r2",
+     "id": "seed-copp-9ece8ba487880e27-r2",
      "code": "2P",
      "limitMinutes": 120,
      "graceMinutes": 0,
@@ -12445,7 +12445,7 @@
    "patrolZoneName": "Includes COPP-RPA-25",
    "rpa": "25",
    "roadSegmentId": "230508",
-   "id": "seed-copp-copp-230508-east-all",
+   "id": "seed-copp-9ece8ba487880e27",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12468,7 +12468,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-ft-ft-gladstone-st-n-2p-rpa-7-r1",
+     "id": "seed-ft-7714ca3f349b751e-r1",
      "code": "2P",
      "limitMinutes": 120,
      "graceMinutes": 0,
@@ -12489,12 +12489,12 @@
     }
    ],
    "allowListIds": [
-    "seed-ft-ft-rpa-7-residents"
+    "seed-ft-02a1ecbc2813f2d3"
    ],
    "externalId": "copp-gladstone-street-from-boundary-to-montague:north:field-test",
    "patrolZone": "10",
    "rpa": "7",
-   "id": "seed-ft-ft-gladstone-st-n-2p-rpa-7",
+   "id": "seed-ft-7714ca3f349b751e",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12517,7 +12517,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-ft-ft-gladstone-st-s-2p-ticket-r1",
+     "id": "seed-ft-64d7acda92431f4c-r1",
      "code": "2P",
      "limitMinutes": 120,
      "graceMinutes": 0,
@@ -12563,7 +12563,7 @@
    },
    "externalId": "copp-gladstone-street-from-boundary-to-montague:south:field-test",
    "patrolZone": "10",
-   "id": "seed-ft-ft-gladstone-st-s-2p-ticket",
+   "id": "seed-ft-64d7acda92431f4c",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12586,7 +12586,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-ft-ft-buckhurst-st-n-1p-meter-r1",
+     "id": "seed-ft-1cac2758f79921c1-r1",
      "code": "1P",
      "limitMinutes": 60,
      "graceMinutes": 0,
@@ -12621,7 +12621,7 @@
    },
    "externalId": "copp-buckhurst-street-from-boundary-to-montague:north:field-test",
    "patrolZone": "10",
-   "id": "seed-ft-ft-buckhurst-st-n-1p-meter",
+   "id": "seed-ft-1cac2758f79921c1",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12644,7 +12644,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-ft-ft-buckhurst-st-s-p5-ticket-quick-test-r1",
+     "id": "seed-ft-85597019e74010ea-r1",
      "code": "P5",
      "limitMinutes": 5,
      "graceMinutes": 0,
@@ -12690,7 +12690,7 @@
    },
    "externalId": "copp-buckhurst-street-from-boundary-to-montague:south:field-test",
    "patrolZone": "10",
-   "id": "seed-ft-ft-buckhurst-st-s-p5-ticket-quick-test",
+   "id": "seed-ft-85597019e74010ea",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12713,7 +12713,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-ft-ft-munro-st-p10-quick-test-r1",
+     "id": "seed-ft-c8611ce503a62d09-r1",
      "code": "P10",
      "limitMinutes": 10,
      "graceMinutes": 0,
@@ -12736,7 +12736,7 @@
    "allowListIds": [],
    "externalId": "copp-munro-street-from-boundary-to-kings:both:field-test",
    "patrolZone": "10",
-   "id": "seed-ft-ft-munro-st-p10-quick-test",
+   "id": "seed-ft-c8611ce503a62d09",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12759,7 +12759,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-ft-ft-woodgate-st-lz-30-statutory-r1",
+     "id": "seed-ft-0072f23818ef3dc2-r1",
      "code": "LZ30",
      "limitMinutes": 30,
      "graceMinutes": 0,
@@ -12782,7 +12782,7 @@
    "allowListIds": [],
    "externalId": "copp-woodgate-street-from-boundary-to-kings:both:field-test",
    "patrolZone": "10",
-   "id": "seed-ft-ft-woodgate-st-lz-30-statutory",
+   "id": "seed-ft-0072f23818ef3dc2",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12805,7 +12805,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-ft-ft-normanby-rd-n-2p-dis-r1",
+     "id": "seed-ft-ffbb41f1d93c40d3-r1",
      "code": "2P",
      "limitMinutes": 120,
      "graceMinutes": 0,
@@ -12828,7 +12828,7 @@
    "allowListIds": [],
    "externalId": "copp-normanby-road-from-montague-to-ferrars:north:field-test",
    "patrolZone": "10",
-   "id": "seed-ft-ft-normanby-rd-n-2p-dis",
+   "id": "seed-ft-ffbb41f1d93c40d3",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12851,7 +12851,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-ft-ft-normanby-rd-s-police-only-statutory-r1",
+     "id": "seed-ft-2778b3d555634466-r1",
      "code": "P5",
      "limitMinutes": 5,
      "graceMinutes": 0,
@@ -12874,7 +12874,7 @@
    "allowListIds": [],
    "externalId": "copp-normanby-road-from-montague-to-ferrars:south:field-test",
    "patrolZone": "10",
-   "id": "seed-ft-ft-normanby-rd-s-police-only-statutory",
+   "id": "seed-ft-2778b3d555634466",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12897,7 +12897,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-ft-ft-beaconsfield-pde-p10-foreshore-quick-test-r1",
+     "id": "seed-ft-719d72eb56ecaaf0-r1",
      "code": "P10",
      "limitMinutes": 10,
      "graceMinutes": 0,
@@ -12943,7 +12943,7 @@
    },
    "externalId": "copp-beaconsfield-parade-from-kerferd-to-fraser:south:field-test",
    "patrolZone": "10",
-   "id": "seed-ft-ft-beaconsfield-pde-p10-foreshore-quick-test",
+   "id": "seed-ft-719d72eb56ecaaf0",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -12958,7 +12958,7 @@
    "notes": "",
    "entries": [
     {
-     "id": "seed-ft-ft-rpa-7-residents-PWP101",
+     "id": "seed-ft-02a1ecbc2813f2d3-PWP101",
      "plate": "PWP101",
      "key": "PWP101",
      "label": "RPA (in area)",
@@ -12984,7 +12984,7 @@
      "rpa": "7"
     },
     {
-     "id": "seed-ft-ft-rpa-7-residents-PWP2E7",
+     "id": "seed-ft-02a1ecbc2813f2d3-PWP2E7",
      "plate": "PWP2E7",
      "key": "PWP2E7",
      "label": "RPA (look-alike target)",
@@ -13010,7 +13010,7 @@
      "rpa": "7"
     },
     {
-     "id": "seed-ft-ft-rpa-7-residents-PWP303",
+     "id": "seed-ft-02a1ecbc2813f2d3-PWP303",
      "plate": "PWP303",
      "key": "PWP303",
      "label": "RPA (expired)",
@@ -13036,7 +13036,7 @@
      "rpa": "7"
     },
     {
-     "id": "seed-ft-ft-rpa-7-residents-PWP404",
+     "id": "seed-ft-02a1ecbc2813f2d3-PWP404",
      "plate": "PWP404",
      "key": "PWP404",
      "label": "RPA (not yet valid)",
@@ -13062,7 +13062,7 @@
      "rpa": "7"
     }
    ],
-   "id": "seed-ft-ft-rpa-7-residents",
+   "id": "seed-ft-02a1ecbc2813f2d3",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -13077,7 +13077,7 @@
    "notes": "",
    "entries": [
     {
-     "id": "seed-ft-ft-rpa-5a-residents-PWP505",
+     "id": "seed-ft-b00585115c8e5d0b-PWP505",
      "plate": "PWP505",
      "key": "PWP505",
      "label": "RPA (other area)",
@@ -13103,7 +13103,7 @@
      "rpa": "5A"
     }
    ],
-   "id": "seed-ft-ft-rpa-5a-residents",
+   "id": "seed-ft-b00585115c8e5d0b",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -13118,7 +13118,7 @@
    "notes": "",
    "entries": [
     {
-     "id": "seed-ft-ft-street-and-address-permits-PWP606",
+     "id": "seed-ft-64a2eab1135cb4a5-PWP606",
      "plate": "PWP606",
      "key": "PWP606",
      "label": "RSP (street segment)",
@@ -13146,7 +13146,7 @@
      ]
     },
     {
-     "id": "seed-ft-ft-street-and-address-permits-PWP707",
+     "id": "seed-ft-64a2eab1135cb4a5-PWP707",
      "plate": "PWP707",
      "key": "PWP707",
      "label": "RP (in front of address)",
@@ -13174,7 +13174,7 @@
      ]
     }
    ],
-   "id": "seed-ft-ft-street-and-address-permits",
+   "id": "seed-ft-64a2eab1135cb4a5",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -13189,7 +13189,7 @@
    "notes": "",
    "entries": [
     {
-     "id": "seed-ft-ft-foreshore-and-combination-permits-PWP808",
+     "id": "seed-ft-d2b933d62b9e40b7-PWP808",
      "plate": "PWP808",
      "key": "PWP808",
      "label": "FS (foreshore)",
@@ -13214,7 +13214,7 @@
      }
     },
     {
-     "id": "seed-ft-ft-foreshore-and-combination-permits-PWP909",
+     "id": "seed-ft-d2b933d62b9e40b7-PWP909",
      "plate": "PWP909",
      "key": "PWP909",
      "label": "RPA + FS combination",
@@ -13241,7 +13241,7 @@
      "rpa": "7"
     }
    ],
-   "id": "seed-ft-ft-foreshore-and-combination-permits",
+   "id": "seed-ft-d2b933d62b9e40b7",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -13256,7 +13256,7 @@
    "notes": "",
    "entries": [
     {
-     "id": "seed-ft-ft-other-council-permits-PWP110",
+     "id": "seed-ft-281c449fcabfc50b-PWP110",
      "plate": "PWP110",
      "key": "PWP110",
      "label": "com RPA 7 (other council)",
@@ -13283,7 +13283,7 @@
      "rpa": "7"
     }
    ],
-   "id": "seed-ft-ft-other-council-permits",
+   "id": "seed-ft-281c449fcabfc50b",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -13298,7 +13298,7 @@
    "notes": "",
    "entries": [
     {
-     "id": "seed-ft-ft-officer-safety-PWH801",
+     "id": "seed-ft-23bdccf9e8dc419f-PWH801",
      "plate": "PWH801",
      "key": "PWH801",
      "risks": [
@@ -13317,7 +13317,7 @@
      "addedAt": 1796774400000
     },
     {
-     "id": "seed-ft-ft-officer-safety-PWH902",
+     "id": "seed-ft-23bdccf9e8dc419f-PWH902",
      "plate": "PWH902",
      "key": "PWH902",
      "risks": [
@@ -13335,7 +13335,7 @@
      "addedAt": 1796774400000
     },
     {
-     "id": "seed-ft-ft-officer-safety-PWH003",
+     "id": "seed-ft-23bdccf9e8dc419f-PWH003",
      "plate": "PWH003",
      "key": "PWH003",
      "risks": [
@@ -13352,7 +13352,7 @@
      "addedAt": 1796774400000
     }
    ],
-   "id": "seed-ft-ft-officer-safety",
+   "id": "seed-ft-23bdccf9e8dc419f",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -13375,7 +13375,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-ft-ft-ap-bridport-st-n-1p-rpa-25-r1",
+     "id": "seed-ft-a7c073022fb5d394-r1",
      "code": "1P",
      "limitMinutes": 60,
      "graceMinutes": 0,
@@ -13396,12 +13396,12 @@
     }
    ],
    "allowListIds": [
-    "seed-ft-ft-rpa-25-residents"
+    "seed-ft-5af0b7d3d402a60a"
    ],
    "externalId": "copp-rpa25-bridport-street-from-faussett-street-to-montague-street:north:ft-01",
    "patrolZone": "13",
    "rpa": "25",
-   "id": "seed-ft-ft-ap-bridport-st-n-1p-rpa-25",
+   "id": "seed-ft-a7c073022fb5d394",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -13424,7 +13424,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-ft-ft-ap-bridport-st-s-2p-ticket-r1",
+     "id": "seed-ft-f207341e83cb5da4-r1",
      "code": "2P",
      "limitMinutes": 120,
      "graceMinutes": 0,
@@ -13470,7 +13470,7 @@
    },
    "externalId": "copp-rpa25-bridport-street-from-faussett-street-to-montague-street:south:ft-02",
    "patrolZone": "13",
-   "id": "seed-ft-ft-ap-bridport-st-s-2p-ticket",
+   "id": "seed-ft-f207341e83cb5da4",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -13493,7 +13493,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-ft-ft-ap-dundas-pl-n-1-2p-meter-r1",
+     "id": "seed-ft-d4d0fdd5872ce3f1-r1",
      "code": "1/2P",
      "limitMinutes": 30,
      "graceMinutes": 0,
@@ -13528,7 +13528,7 @@
    },
    "externalId": "copp-rpa25-dundas-place-from-faussett-street-to-montague-street:north:ft-01",
    "patrolZone": "13",
-   "id": "seed-ft-ft-ap-dundas-pl-n-1-2p-meter",
+   "id": "seed-ft-d4d0fdd5872ce3f1",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -13551,7 +13551,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-ft-ft-ap-dundas-pl-s-p5-ticket-quick-test-r1",
+     "id": "seed-ft-0b9f90c7a1a89298-r1",
      "code": "P5",
      "limitMinutes": 5,
      "graceMinutes": 0,
@@ -13597,7 +13597,7 @@
    },
    "externalId": "copp-rpa25-dundas-place-from-faussett-street-to-montague-street:south:ft-02",
    "patrolZone": "13",
-   "id": "seed-ft-ft-ap-dundas-pl-s-p5-ticket-quick-test",
+   "id": "seed-ft-0b9f90c7a1a89298",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -13620,7 +13620,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-ft-ft-ap-merton-st-p10-rpa-25-quick-test-r1",
+     "id": "seed-ft-30e3809d147ac021-r1",
      "code": "P10",
      "limitMinutes": 10,
      "graceMinutes": 0,
@@ -13641,12 +13641,12 @@
     }
    ],
    "allowListIds": [
-    "seed-ft-ft-rpa-25-residents"
+    "seed-ft-5af0b7d3d402a60a"
    ],
    "externalId": "copp-rpa25-merton-street-from-bridport-street-cardigan-place-to-ogrady-street:both:ft-01",
    "patrolZone": "13",
    "rpa": "25",
-   "id": "seed-ft-ft-ap-merton-st-p10-rpa-25-quick-test",
+   "id": "seed-ft-30e3809d147ac021",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -13669,7 +13669,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-ft-ft-ap-kerferd-pl-1-4p-quick-test-r1",
+     "id": "seed-ft-3b588ea437468e87-r1",
      "code": "1/4P",
      "limitMinutes": 15,
      "graceMinutes": 0,
@@ -13692,7 +13692,7 @@
    "allowListIds": [],
    "externalId": "copp-rpa25-kerferd-place-from-montague-street-to-montague-lane:both:ft-01",
    "patrolZone": "13",
-   "id": "seed-ft-ft-ap-kerferd-pl-1-4p-quick-test",
+   "id": "seed-ft-3b588ea437468e87",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -13717,7 +13717,7 @@
    "rpa": "25",
    "externalId": "copp-rpa25-page-street-from-gatehouse-lane-to-philipson-street:both:ft-01",
    "patrolZone": "13",
-   "id": "seed-ft-ft-ap-page-st-pz-25-permit-zone",
+   "id": "seed-ft-22af98b2eab03359",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -13740,7 +13740,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-ft-ft-ap-victoria-ave-e-lz-30-statutory-r1",
+     "id": "seed-ft-806347784a9d21ba-r1",
      "code": "LZ30",
      "limitMinutes": 30,
      "graceMinutes": 0,
@@ -13763,7 +13763,7 @@
    "allowListIds": [],
    "externalId": "copp-rpa25-victoria-avenue-from-reed-street-to-danks-street:east:ft-01",
    "patrolZone": "13",
-   "id": "seed-ft-ft-ap-victoria-ave-e-lz-30-statutory",
+   "id": "seed-ft-806347784a9d21ba",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -13786,7 +13786,7 @@
    },
    "restrictions": [
     {
-     "id": "seed-ft-ft-ap-victoria-ave-w-2p-dis-r1",
+     "id": "seed-ft-e45c8da5ce2cf3aa-r1",
      "code": "2P",
      "limitMinutes": 120,
      "graceMinutes": 0,
@@ -13809,7 +13809,7 @@
    "allowListIds": [],
    "externalId": "copp-rpa25-victoria-avenue-from-reed-street-to-danks-street:west:ft-02",
    "patrolZone": "13",
-   "id": "seed-ft-ft-ap-victoria-ave-w-2p-dis",
+   "id": "seed-ft-e45c8da5ce2cf3aa",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -13824,7 +13824,7 @@
    "notes": "",
    "entries": [
     {
-     "id": "seed-ft-ft-rpa-25-residents-PWR251",
+     "id": "seed-ft-5af0b7d3d402a60a-PWR251",
      "plate": "PWR251",
      "key": "PWR251",
      "label": "RPA 25 (in area)",
@@ -13850,7 +13850,7 @@
      "rpa": "25"
     },
     {
-     "id": "seed-ft-ft-rpa-25-residents-PWR258",
+     "id": "seed-ft-5af0b7d3d402a60a-PWR258",
      "plate": "PWR258",
      "key": "PWR258",
      "label": "RPA 25 (look-alike target: read PWR25B)",
@@ -13876,7 +13876,7 @@
      "rpa": "25"
     },
     {
-     "id": "seed-ft-ft-rpa-25-residents-PWR252",
+     "id": "seed-ft-5af0b7d3d402a60a-PWR252",
      "plate": "PWR252",
      "key": "PWR252",
      "label": "RPA 25 (expired)",
@@ -13902,7 +13902,7 @@
      "rpa": "25"
     },
     {
-     "id": "seed-ft-ft-rpa-25-residents-PWR255",
+     "id": "seed-ft-5af0b7d3d402a60a-PWR255",
      "plate": "PWR255",
      "key": "PWR255",
      "label": "RPA 25 (not yet valid)",
@@ -13928,7 +13928,7 @@
      "rpa": "25"
     }
    ],
-   "id": "seed-ft-ft-rpa-25-residents",
+   "id": "seed-ft-5af0b7d3d402a60a",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -13943,7 +13943,7 @@
    "notes": "",
    "entries": [
     {
-     "id": "seed-ft-ft-rpa-13-residents-PWR253",
+     "id": "seed-ft-7330091614c2e8e0-PWR253",
      "plate": "PWR253",
      "key": "PWR253",
      "label": "RPA 13 (other area)",
@@ -13969,7 +13969,7 @@
      "rpa": "13"
     }
    ],
-   "id": "seed-ft-ft-rpa-13-residents",
+   "id": "seed-ft-7330091614c2e8e0",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -13984,7 +13984,7 @@
    "notes": "",
    "entries": [
     {
-     "id": "seed-ft-ft-ap-street-permits-PWR254",
+     "id": "seed-ft-46e67d45a673956a-PWR254",
      "plate": "PWR254",
      "key": "PWR254",
      "label": "RSP (street segment)",
@@ -14012,7 +14012,7 @@
      ]
     }
    ],
-   "id": "seed-ft-ft-ap-street-permits",
+   "id": "seed-ft-46e67d45a673956a",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {
@@ -14027,7 +14027,7 @@
    "notes": "",
    "entries": [
     {
-     "id": "seed-ft-ft-ap-officer-safety-PWH251",
+     "id": "seed-ft-df60c7981e729ffb-PWH251",
      "plate": "PWH251",
      "key": "PWH251",
      "risks": [
@@ -14046,7 +14046,7 @@
      "addedAt": 1796774400000
     },
     {
-     "id": "seed-ft-ft-ap-officer-safety-PWH252",
+     "id": "seed-ft-df60c7981e729ffb-PWH252",
      "plate": "PWH252",
      "key": "PWH252",
      "risks": [
@@ -14063,7 +14063,7 @@
      "addedAt": 1796774400000
     },
     {
-     "id": "seed-ft-ft-ap-officer-safety-PWH253",
+     "id": "seed-ft-df60c7981e729ffb-PWH253",
      "plate": "PWH253",
      "key": "PWH253",
      "risks": [
@@ -14081,7 +14081,7 @@
      "addedAt": 1796774400000
     }
    ],
-   "id": "seed-ft-ft-ap-officer-safety",
+   "id": "seed-ft-df60c7981e729ffb",
    "createdAt": 1796774400000,
    "updatedAt": 1796774400000,
    "source": {

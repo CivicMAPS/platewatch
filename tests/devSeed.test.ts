@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { BACKUP_SCHEMA, BACKUP_VERSION, parseBackup, restoreBackup } from '../src/lib/backup';
+import { closeDb, enqueueAll, getOutbox } from '../src/lib/db';
 import { parseImportFile, planImport } from '../src/lib/importer';
 import type { AllowList, PlateList, TimedList } from '../src/lib/types';
 
@@ -27,12 +29,16 @@ function importAlone(file: string): PlateList[] {
   return planImport(r.drafts, [], { updateExisting: true }, AT).created;
 }
 
-/** Stable ids: a re-publish updates the same lists on the server instead of adding copies (BE-15). */
+/**
+ * Stable ids: a re-publish updates the same lists on the server instead of adding copies (BE-15).
+ * Short (seed-<source>-<16 hex>, 26 characters): the backend keeps 64 characters of a list id on
+ * scans, timings and reports, and a long slug cut there no longer told two kerbs apart (PR 26 review).
+ */
 function stable(lists: PlateList[], prefix: string): PlateList[] {
   const ids = new Map<string, string>();
   const out = lists.map((l) => {
     const ext = 'externalId' in l && l.externalId && !l.name.startsWith('FT ') ? l.externalId : l.name;
-    const id = `seed-${prefix}-${slug(ext)}`;
+    const id = `seed-${prefix}-${createHash('sha256').update(slug(ext)).digest('hex').slice(0, 16)}`;
     ids.set(l.id, id);
     const entries = 'entries' in l ? { entries: l.entries.map((e) => ({ ...e, id: `${id}-${e.key}`, ...('addedAt' in e ? { addedAt: AT } : {}) })) } : {};
     const restrictions = l.type === 'timed' ? { restrictions: l.restrictions.map((r, i) => ({ ...r, id: `${id}-r${i + 1}` })) } : {};
@@ -91,6 +97,26 @@ describe('development server seed', () => {
 
   it('merges on a handset: every list and tag is restored', async () => {
     expect(await restoreBackup(text, true)).toMatchObject({ lists: 485, tags: 4 });
+  });
+
+  it('a seed handset delivers the tags with Send every record (PR 26 review)', async () => {
+    await closeDb();
+    indexedDB.deleteDatabase('platewatch');
+    await restoreBackup(text, true);
+    // A merge queues the lists; tags restored from a backup are not queued on their own.
+    expect((await getOutbox()).filter((o) => o.kind === 'flag')).toHaveLength(0);
+    await enqueueAll();
+    const out = await getOutbox();
+    expect(out.filter((o) => o.kind === 'flag').map((o) => o.id).sort()).toEqual(['PWD111', 'PWD251', 'PWE222', 'PWE252']);
+    expect(out.filter((o) => o.kind === 'list')).toHaveLength(485);
+  });
+
+  it('every id fits the backend (64 characters for list ids, entry ids and restriction ids)', () => {
+    for (const l of parseBackup(text).lists as PlateList[]) {
+      expect(l.id.length).toBeLessThanOrEqual(26);
+      for (const e of 'entries' in l ? l.entries : []) expect(e.id.length, e.id).toBeLessThanOrEqual(64);
+      for (const r of l.type === 'timed' ? l.restrictions : []) expect(r.id.length, r.id).toBeLessThanOrEqual(64);
+    }
   });
 
   it('restores as a backup with unique, stable ids and linked permits', () => {

@@ -5,6 +5,7 @@
  * `npm run test:server` fails if it is not set, so CI cannot pass it silently.
  */
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -664,6 +665,16 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const codes = a.json.byCode as { offence_code: string; variant: string; n: number }[];
     expect(codes.every((x) => x.offence_code === '701' || x.offence_code === '702')).toBe(true);
     expect(codes.find((x) => x.offence_code === '702' && x.variant === 'no_payment')?.n).toBeGreaterThan(0);
+  });
+
+  it('dev seed kerbs keep distinct list ids through sync: a sighting on each side of Ashworth Street (PR 26 review)', async () => {
+    const seed = JSON.parse(readFileSync(new URL('../datasets/dev-seed/platewatch-dev-seed.backup.json', import.meta.url), 'utf8')) as { lists: { id: string; name: string; segment?: { side: string } }[] };
+    const sides = seed.lists.filter((l) => l.name.includes('Ashworth Street | Bleakhouse Lane to Philipson Street'));
+    expect(sides.map((l) => l.segment?.side).sort()).toEqual(['north', 'south']);
+    const scans = sides.map((l, i) => { const { image: _i, thumb: _t, ...x } = scan(`seed-side-${i}`, t(10, i), { listId: l.id, plate: 'SEED01', key: 'SEED01', observationId: undefined }); return x; });
+    expect((await call('POST', '/api/sync', { body: { scans } })).json).toMatchObject({ accepted: { scans: scans.map((x) => x.id) }, rejected: [] });
+    const back = (await call('GET', '/api/plate-history?plate=SEED01')).json.sightings as { id: string; listId: string }[];
+    expect(Object.fromEntries(back.map((x) => [x.id, x.listId]))).toEqual(Object.fromEntries(scans.map((x) => [x.id, x.listId])));
   });
 
   it('council plate history: every officer\'s sightings of a plate, newest first, no images (WS3 4.2)', async () => {

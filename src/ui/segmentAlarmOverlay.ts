@@ -36,7 +36,7 @@ export function mountSegmentAlarmOverlay(app: App): void {
       ${a.time ? html`<p class="text-xl font-bold text-neutral-900" data-testid="segment-alarm-time">${a.time}</p>` : nothing}
       ${waiting ? html`<p class="text-sm text-neutral-600" data-testid="segment-alarm-waiting">${waiting} more segment${waiting === 1 ? '' : 's'} due after this one</p>` : nothing}
       <div class="mt-3 grid grid-cols-2 gap-3">
-        <button type="button" class="btn-secondary min-h-14 text-lg" data-testid="alarm-snooze" @click=${() => void answerAlarm(e.key, 'snooze')}>Snooze\u00a05\u00a0min</button>
+        <button type="button" class="btn-secondary min-h-14 gap-2 text-lg whitespace-nowrap" data-testid="alarm-snooze" aria-label="Snooze 5 minutes" @click=${() => void answerAlarm(e.key, 'snooze')}>${icon('bell', 'h-6 w-6')}5\u00a0min</button>
         <button type="button" class="btn-primary min-h-14 text-lg" data-testid="alarm-confirm" @click=${() => void answerAlarm(e.key, 'confirm')}>Confirm</button>
       </div>
     </section>

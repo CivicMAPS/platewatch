@@ -1815,8 +1815,10 @@ async function main() {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-testid=segment-alarm][data-list=smoke-alarm]', { visible: true, timeout: 30000 });
   const alarmText = await page.$eval('[data-testid=segment-alarm]', (el) => el.textContent.replace(/\s+/g, ' '));
-  for (const want of ['EXPIRES ', 'Kings Place South', 'Both sides', 'Between Palmerston Cres and Millers Ln', '1 scan', 'Confirm', 'Snooze 5 min'])
+  for (const want of ['EXPIRES ', 'Kings Place South', 'Both sides', 'Between Palmerston Cres and Millers Ln', '1 scan', 'Confirm', '5 min'])
     if (!alarmText.includes(want)) throw new Error(`segment alarm missing "${want}": ${alarmText}`);
+  // Owner 09/12/2026: Snooze is a bell and the time, named for screen readers.
+  if (await page.$eval('[data-testid=alarm-snooze]', (el) => `${el.getAttribute('aria-label')}|${!!el.querySelector('svg')}`) !== 'Snooze 5 minutes|true') throw new Error('Snooze is not a bell with "Snooze 5 minutes"');
   // No runt lines on a phone, at Android's larger font too: a wrapped line never ends with one short word.
   const alarmViewport = page.viewport();
   await page.setViewport({ width: 360, height: 800, deviceScaleFactor: 1, isMobile: true, hasTouch: true });

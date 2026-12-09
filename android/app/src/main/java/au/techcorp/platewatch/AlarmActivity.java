@@ -70,7 +70,18 @@ public class AlarmActivity extends Activity {
         LinearLayout buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         buttons.setPadding(0,dp(32),0,0);
-        Button snooze = button("Snooze\u00a05\u00a0min",Color.rgb(70,78,92));
+        // Owner 09/12/2026: a bell and the time, not "Snooze 5 min" squeezed into half the width.
+        Button snooze = button("5\u00a0min",Color.rgb(70,78,92));
+        snooze.setContentDescription("Snooze 5 minutes");
+        android.graphics.drawable.Drawable bell = getDrawable(R.drawable.ic_alarm_snooze);
+        if (bell!=null) {
+            // In the text, so bell and label stay centred together.
+            bell.setBounds(0,0,dp(24),dp(24));
+            android.text.SpannableString label = new android.text.SpannableString("\u00a0\u00a05\u00a0min");
+            int align = Build.VERSION.SDK_INT>=29 ? android.text.style.DynamicDrawableSpan.ALIGN_CENTER : android.text.style.DynamicDrawableSpan.ALIGN_BOTTOM;
+            label.setSpan(new android.text.style.ImageSpan(bell,align),0,1,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            snooze.setText(label);
+        }
         Button confirm = button("Confirm",Color.rgb(201,120,0));
         snooze.setOnClickListener(v -> answer(false));
         confirm.setOnClickListener(v -> answer(true));

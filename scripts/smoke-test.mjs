@@ -1318,6 +1318,14 @@ async function main() {
   await page.reload();
   await page.waitForFunction((selector) => /Alert dismissed/i.test(document.querySelector(selector)?.textContent), {}, card);
   await checkCard('CARD02', /TICKET[\s\S]*UNPAID \+11:00[\s\S]*Paid to[\s\S]*Limit/i);
+  // Field report 09/12/2026: a wrong state of registration can be corrected on the record and reaches the hand-off.
+  await page.click('[data-testid=record-state-edit]');
+  await page.select('[data-testid=record-state-select]', 'NSW');
+  await page.click('[data-testid=record-state-save]');
+  await page.waitForFunction(() => document.querySelector('[data-testid=record-state-value]')?.textContent.trim() === 'NSW'
+    && /Set by officer/.test(document.querySelector('[data-testid=record-state-source]')?.textContent));
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('[data-testid=record-state-value]')?.textContent.trim() === 'NSW');
   await page.evaluate(() => {
     window.EnforcementMAPS = {
       startInfringement: async (payload) => {
@@ -1336,7 +1344,9 @@ async function main() {
   await type('[data-testid=handoff-plate-again]', 'CARD02');
   await page.click('[data-testid=handoff-start]');
   await page.waitForSelector('[data-testid=record-locked]', { visible: true });
+  if (await page.$('[data-testid=record-state-edit]')) throw new Error('Issued evidence still offers Edit state');
   const recordedHandoff = await page.evaluate(() => window.__recordHandoff);
+  if (recordedHandoff?.vehicle.registrationState !== 'NSW') throw new Error(`Record hand-off lost the officer's state: ${recordedHandoff?.vehicle.registrationState}`);
   if (recordedHandoff?.offence.suggestedCode !== '702' || recordedHandoff.offence.internalVariant !== 'expired_session'
     || !recordedHandoff.evidence.some((item) => item.role === 'payment_ticket')) throw new Error('Record hand-off lost the 702 payment evidence');
   await page.evaluate(() => { delete window.EnforcementMAPS; });

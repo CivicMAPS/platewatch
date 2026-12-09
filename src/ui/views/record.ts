@@ -1,4 +1,5 @@
-import { comparePlates, normalisePlate, plateKey } from '../../lib/plate';
+import { comparePlates, normalisePlate, plateKey, PLATE_STATE_CODES } from '../../lib/plate';
+import { sightingVehicle, stateSourceLabel, withOfficerState } from '../../lib/vehicleRead';
 import { getAllowLists,getHotLists,getObservations } from '../../lib/db';
 import { correctRecord } from '../../lib/corrections';
 import { paymentLines } from '../../lib/payment';
@@ -164,7 +165,7 @@ export function recordView(params: Record<string, string>, app: App): View {
   const urls = new UrlBag();
   const viewer = evidenceViewer(() => app.update());
   const scanMap = scanLocationMap(() => app.update(), { testId: 'record-location-map', pinTestId: 'record-location-pin', single: true });
-  let handoff: { offer: OffenceOffer; plate: string; vehicle: VehicleDetails; second: string } | null = null;
+  let handoff: { offer: OffenceOffer; plate: string; vehicle: VehicleDetails; second: string; fromScan: ('registrationState')[] } | null = null;
   let issuing = false;
   let disposed = false;
   let ticker: number | undefined;
@@ -187,6 +188,33 @@ export function recordView(params: Record<string, string>, app: App): View {
       lifecycle = { ...l, error: (e as Error).message };
     }
     app.update();
+  };
+
+  /** State of registration on the sighting, with an edit for a wrong OCR or assumed state (field report 09/12/2026). */
+  const stateCard = (s: ScanRecord, first: ScanRecord, locked: boolean): TemplateResult => {
+    const read = sightingVehicle(s, first.id === s.id ? undefined : first);
+    const state = read.registrationState ?? '';
+    const assumed = !!state && read.stateSource !== 'ocr' && read.stateSource !== 'officer';
+    if (stateDraft === null)
+      return html`<section class="card mt-3 flex items-center justify-between gap-3" data-testid="record-state">
+        <div class="min-w-0">
+          <p class="field-label">State of registration</p>
+          <p class="font-plate text-lg font-semibold" data-testid="record-state-value">${state || '—'}</p>
+          <p class="text-xs ${assumed || !state ? 'text-amber-700' : 'text-neutral-600'}" data-testid="record-state-source">${stateSourceLabel(read)}</p>
+        </div>
+        ${locked ? nothing : html`<button type="button" class="btn-secondary" data-testid="record-state-edit" @click=${() => { stateDraft = state || app.settings.defaultState || 'VIC'; app.update(); }}>${icon('edit')} Edit state</button>`}
+      </section>`;
+    return html`<form class="card mt-3" data-testid="record-state-form" @submit=${(event: Event) => { event.preventDefault(); void saveState(); }}>
+      <label class="block"><span class="field-label">State of registration</span>
+        <select class="field" data-testid="record-state-select" .value=${stateDraft} @change=${(e: Event) => { stateDraft = (e.target as HTMLSelectElement).value; app.update(); }}>
+          ${PLATE_STATE_CODES.map((c) => html`<option value=${c} ?selected=${c === stateDraft}>${c}</option>`)}
+        </select></label>
+      <p class="mt-1 text-xs text-neutral-600">Applies to every sighting of this vehicle in this timing. Issued evidence is not changed.</p>
+      <div class="mt-3 grid grid-cols-2 gap-3">
+        <button type="button" class="btn-secondary" @click=${() => { stateDraft = null; app.update(); }}>Cancel</button>
+        <button type="submit" class="btn-primary" data-testid="record-state-save">${icon('check')} Save state</button>
+      </div>
+    </form>`;
   };
 
   const lifecycleActions = (s: ScanRecord): TemplateResult | typeof nothing => {
@@ -255,6 +283,36 @@ export function recordView(params: Record<string, string>, app: App): View {
     }
   };
   let draft: string | null = null;
+  /** State of registration being corrected on the record (a wrong OCR or assumed state). */
+  let stateDraft: string | null = null;
+  const saveState = async () => {
+    const state = stateDraft;
+    if (!scan || !state || !(PLATE_STATE_CODES as readonly string[]).includes(state)) return;
+    const plate = scan.plate;
+    try {
+      const changed = await serialPayment(async () => {
+        const fresh = await getScan(id);
+        if (!fresh || fresh.plate !== plate) throw new Error('Record changed. Reopen it to edit.');
+        if (fresh.infringement && fresh.infringement.status !== 'cancelled') throw new Error('Issued evidence is locked.');
+        // One vehicle: every sighting in the timing takes the officer's state, except issued evidence.
+        const rows = fresh.observationId ? await getScansForObservation(fresh.observationId) : [fresh];
+        let n = 0;
+        for (const row of rows.some((r) => r.id === fresh.id) ? rows : [...rows, fresh]) {
+          if (row.key !== fresh.key || (row.infringement && row.infringement.status !== 'cancelled')) continue;
+          const cur = row.id === fresh.id ? fresh : await getScan(row.id);
+          if (!cur) continue;
+          await saveScan({ ...cur, vehicleRead: withOfficerState(cur.vehicleRead, state) });
+          n++;
+        }
+        return n;
+      });
+      stateDraft = null;
+      app.toast(`State of registration set to ${state}${changed > 1 ? ` on ${changed} sightings` : ''}.`, 'success');
+    } catch (error) {
+      app.toast(`Not saved: ${(error as Error).message}`, 'error');
+    }
+    await load();
+  };
   let delivery: OutboxItem[] = [];
   const load = async () => {
     const version = ++loadVersion;
@@ -442,7 +500,12 @@ export function recordView(params: Record<string, string>, app: App): View {
     if (disposed || issuing || handoff) return;
     const exact = hotLists.flatMap((row) => row.entries).find((entry) => entry.key === key)
       ?? permits.flatMap((row) => row.entries).find((entry) => entry.key === key);
-    handoff = { offer: current.offer, plate: current.sighting.plate, vehicle: vehicleOf(exact ?? {}), second: '' };
+    // vehicleOf defaults the state to VIC: a list entry's own state wins, else the sighting's.
+    const entryState = (exact as Partial<VehicleDetails> | undefined)?.registrationState ?? '';
+    const read = sightingVehicle(current.sighting, current.first);
+    const vehicle = vehicleOf(exact ?? {});
+    handoff = { offer: current.offer, plate: current.sighting.plate, vehicle: { ...vehicle, registrationState: entryState || read.registrationState || vehicle.registrationState }, second: '',
+      fromScan: !entryState && read.registrationState ? ['registrationState'] : [] };
     app.update();
   };
 
@@ -577,6 +640,7 @@ export function recordView(params: Record<string, string>, app: App): View {
             : nothing}
           ${lookalikeCard(s, observation?.firstScanId === s.id ? timeline.filter((t) => observation?.linkedScanIds?.includes(t.id)) : [])}
           ${s.infringement ? infringementRecord(s, lifecycleActions(s)) : nothing}
+          ${stateCard(s, first, locked)}
           ${locked
             ? html`<p class="mt-3 text-sm text-neutral-700" data-testid="record-locked">${icon('lock', 'h-4 w-4 inline')} Evidence locked: an infringement was issued from this scan, so the plate cannot be edited or the record deleted.</p>`
             : draft === null
@@ -665,7 +729,7 @@ export function recordView(params: Record<string, string>, app: App): View {
         `)}
         ${viewer.render()}
         ${handoff ? infringementHandoffSheet({
-          first: handoff.plate, offer: handoff.offer, handoffVehicle: handoff.vehicle, plateSecond: handoff.second,
+          first: handoff.plate, offer: handoff.offer, handoffVehicle: handoff.vehicle, plateSecond: handoff.second, fromScan: handoff.fromScan,
           onVehicle: (patch) => { if (handoff) handoff.vehicle = { ...handoff.vehicle, ...patch }; app.update(); },
           onPlate: (plate) => { if (handoff) handoff.second = plate; app.update(); },
           onStart: () => void startInfringement(),

@@ -231,3 +231,18 @@ export function sightingVehicle(
   const own = scan.vehicleSource || !first ? scan.vehicleRead : first.vehicleRead;
   return { ...state, make: own?.make ?? '', colour: own?.colour ?? '' };
 }
+
+/** Why a sighting shows the state it does: read on the plate, assumed from the area (to check), or set by the officer. */
+export function stateSourceLabel(read: VehicleRead): string {
+  if (!read.registrationState) return 'Not read';
+  return read.stateSource === 'officer' ? 'Set by officer' : read.stateSource === 'ocr' ? 'Read on the plate' : 'Assumed from the patrol area: check the plate';
+}
+
+/**
+ * The officer's state of registration on a saved sighting (a wrong OCR or inferred state on the
+ * record). Make and colour are kept as they are; the state is marked as the officer's, so a later
+ * merge (mergeReads) never replaces it with an inferred one.
+ */
+export function withOfficerState(read: VehicleRead | undefined, state: string): VehicleRead {
+  return { ...read, registrationState: state, stateSource: 'officer' };
+}

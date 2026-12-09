@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { BADGE_WORDS, extractPlateCandidates, plateState } from '../src/lib/plate';
 import { plateFromLines } from '../src/lib/nativeOcr';
-import { areaStateOf, colourFromPixels, MAKE_OF_BADGE, makeFromText, makeNearPlate, mergeReads, paintRegions, pixelColour, resolveState, SHORT_MAKES, stateNearPlate, vehicleRead } from '../src/lib/vehicleRead';
+import { areaStateOf, colourFromPixels, MAKE_OF_BADGE, makeFromText, makeNearPlate, mergeReads, paintRegions, pixelColour, resolveState, SHORT_MAKES, sightingVehicle, stateNearPlate, stateSourceLabel, vehicleRead, withOfficerState } from '../src/lib/vehicleRead';
 
 const fill = (rgb: [number, number, number], n = 400) => Array.from({ length: n }, () => [...rgb, 255]).flat();
 
@@ -233,5 +233,22 @@ describe('state source (field test item 3)', () => {
       .toEqual({ make: 'Toyota', registrationState: 'NSW', stateSource: 'ocr' });
     expect(mergeReads({ registrationState: 'VIC', stateSource: 'inferred' }, { registrationState: 'NSW', stateSource: 'ocr' }))
       .toEqual({ registrationState: 'NSW', stateSource: 'ocr' });
+  });
+
+  it('the officer corrects a saved state of registration; make and colour stay', () => {
+    const read = withOfficerState({ make: 'Toyota', colour: 'White', registrationState: 'VIC', stateSource: 'inferred' }, 'NSW');
+    expect(read).toEqual({ make: 'Toyota', colour: 'White', registrationState: 'NSW', stateSource: 'officer' });
+    expect(withOfficerState(undefined, 'QLD')).toEqual({ registrationState: 'QLD', stateSource: 'officer' });
+    // A re-sighting with an assumed state does not undo the officer's state on the first sighting.
+    expect(mergeReads(read, { registrationState: 'VIC', stateSource: 'inferred' }).registrationState).toBe('NSW');
+    // Corrected on the re-sighting: it wins over the first sighting's OCR state.
+    expect(sightingVehicle({ vehicleRead: withOfficerState({ registrationState: 'VIC', stateSource: 'ocr' }, 'SA') }, { vehicleRead: { registrationState: 'VIC', stateSource: 'ocr' } }).registrationState).toBe('SA');
+  });
+
+  it('labels where a state came from', () => {
+    expect(stateSourceLabel({})).toBe('Not read');
+    expect(stateSourceLabel({ registrationState: 'NSW', stateSource: 'ocr' })).toBe('Read on the plate');
+    expect(stateSourceLabel({ registrationState: 'NSW', stateSource: 'officer' })).toBe('Set by officer');
+    expect(stateSourceLabel({ registrationState: 'VIC', stateSource: 'inferred' })).toMatch(/Assumed/);
   });
 });

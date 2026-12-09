@@ -94,6 +94,10 @@ Interpretation notes:
   plate at the original shutter time, moves the record to the right observation (or none),
   repairs both observations' scan 1 / overstay outcomes, and keeps a revision history. The
   evidence image and its SHA-256 are never altered.
+- **Correcting the state of registration:** *Record → Edit state* sets the state on every
+  sighting of the vehicle in that timing (marked *Set by officer*, so a later assumed state never
+  replaces it), and the infringement hand-off from the record starts from it. Issued evidence is
+  locked and keeps its state.
 
 ### Patrol mode (Android APK only)
 

@@ -19,6 +19,7 @@ Checks, in order:
 | 09/12/2026 | `01-timed-segments.csv` (`ffa4fbfe251a`) | **Duplicate** | Byte-identical to [`field-test/01-timed-segments.csv`](field-test/README.md). The check found that the mock rows merged into real CoPP lists on 4 kerbs. Fixed: each mock row is now its own *Field test* part of the kerb. |
 | 09/12/2026 | `broad_scope.csv` (`e4e477d03664`) | **Rejected** | See below. |
 | 09/12/2026 | `RPP_zone_23.json` (`dcfe28abadd8`), `RPP_zone_24.json` (`df06012059da`), `RPP_zone_25.json` (`e0077571e2a6`), `RPP_zone_26.json` (`61dc05fdce8c`) | **Rejected: not stored** | See below. |
+| 09/12/2026 | `Vert_to_PlateWatch_CSVs.zip` (`076ed409a666`) | **Passed in part** | 13 City of Melbourne placeholders in [`com-vert-scan-lists-2026-05/`](com-vert-scan-lists-2026-05/README.md). 11 draft rows held for confirmation, 2 rejected (no extent), 3 header-only files duplicate the templates, and the scan history (plates, officer details, GPS, images) was rejected and not stored. |
 
 ## `broad_scope.csv`: rejected
 

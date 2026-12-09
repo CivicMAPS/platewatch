@@ -151,3 +151,19 @@ describe('datasets/copp-areas-5-6', () => {
     expect(new Set(timed.map((d) => d.list.externalId)).size).toBe(25);
   });
 });
+
+describe('datasets/com-vert-scan-lists-2026-05', () => {
+  it('imports without issues: 13 City of Melbourne placeholders', () => {
+    const f = 'com-vert-scan-lists-timed-segments.csv';
+    const r = parseImportFile(readFileSync(`datasets/com-vert-scan-lists-2026-05/${f}`, 'utf8'), f);
+    expect(r.kind).toBe('timed-csv');
+    expect(r.issues).toEqual([]);
+    expect(r.skipped).toEqual([]);
+    const timed = r.drafts.filter((d): d is TimedDraft => d.kind === 'timed');
+    expect(timed).toHaveLength(13);
+    expect(timed.every((d) => d.pending && d.list.externalId?.startsWith('com-'))).toBe(true);
+    expect(new Set(timed.map((d) => d.list.externalId)).size).toBe(13);
+    expect(timed.filter((d) => d.list.payment?.easyPark.length).map((d) => d.list.payment!.easyPark)).toEqual([['7519'], ['7518'], ['7571'], ['7754']]);
+  });
+});
+

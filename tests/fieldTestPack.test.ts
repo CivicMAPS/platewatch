@@ -123,6 +123,7 @@ describe('field-test pack stays apart from real council data', () => {
     'copp-road-segments-2026-12/copp-road-segments.csv',
     'copp-field-capture-2026-12/copp-field-capture-2026-12-timed-segments.csv',
     'copp-areas-5-6/copp-areas-5-6-timed-segments.csv',
+    'com-vert-scan-lists-2026-05/com-vert-scan-lists-timed-segments.csv',
   ];
   const mock = ['field-test/01-timed-segments.csv', 'field-test/06-albert-park-segments.csv'];
   const drafts = (p: string) => parseImportFile(file(p), p.split('/').pop()!).drafts;

@@ -197,16 +197,29 @@ export async function putList(list: PlateList): Promise<void> {
   queued();
 }
 
-/** Save many lists in one transaction (bulk import); keeps each list's own updatedAt. */
-export async function putLists(lists: readonly PlateList[]): Promise<void> {
-  const tx = (await db()).transaction(['lists', 'kv', 'outbox'], 'readwrite');
+/** Save imported lists and add new tags together. An earlier observation cannot undo a removal. */
+export async function putLists(lists: readonly PlateList[], tags: readonly PlateFlag[] = []): Promise<number> {
+  const tx = (await db()).transaction(['lists', 'flags', 'kv', 'outbox'], 'readwrite');
+  const flags = tx.objectStore('flags');
+  const kv = tx.objectStore('kv');
+  const outbox = tx.objectStore('outbox');
   for (const l of lists) {
     await tx.objectStore('lists').put(l);
-    await tx.objectStore('kv').delete(LIST_DELETED + l.id);
-    await queue(tx.objectStore('outbox'), 'list', l.id);
+    await kv.delete(LIST_DELETED + l.id);
+    await queue(outbox, 'list', l.id);
+  }
+  let added = 0;
+  for (const tag of [...tags].sort((a, b) => b.createdAt - a.createdAt)) {
+    if (await flags.getKey(tag.key)) continue;
+    const removal = await kv.get(FLAG_REMOVAL + tag.key) as FlagRemoval | undefined;
+    if (removal && removal.at >= tag.createdAt) continue;
+    await flags.add(tag);
+    await queue(outbox, 'flag', tag.key);
+    added++;
   }
   await tx.done;
-  if (lists.length) queued();
+  if (lists.length || added) queued();
+  return added;
 }
 
 /**

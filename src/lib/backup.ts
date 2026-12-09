@@ -394,10 +394,10 @@ export async function readBackup(file: Blob): Promise<ParsedBackup> {
   return backupFromObject(head, { scans, dismissed });
 }
 
-export async function restoreBackup(file: Blob | string, merge: boolean): Promise<{ lists: number; scans: number; dismissed: number }> {
+export async function restoreBackup(file: Blob | string, merge: boolean): Promise<{ lists: number; scans: number; dismissed: number; tags: number }> {
   const data = await readBackup(typeof file === 'string' ? new Blob([file]) : file);
   await replaceAll({ ...data, merge });
-  return { lists: data.lists.length, scans: data.scans.length, dismissed: data.dismissed?.length ?? 0 };
+  return { lists: data.lists.length, scans: data.scans.length, dismissed: data.dismissed?.length ?? 0, tags: data.flags?.length ?? 0 };
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {

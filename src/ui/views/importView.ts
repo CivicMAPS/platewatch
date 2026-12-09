@@ -20,6 +20,7 @@ const KIND_LABEL: Record<ImportResult['kind'], string> = {
   'timed-csv': 'Timed segments (CSV)',
   'allow-csv': 'Allow list (CSV)',
   'hot-csv': 'Hot list (CSV)',
+  'disability-tags-csv': 'Disability tags (CSV)',
   'bays-csv': 'Numbered bays (CSV)',
   'civicmaps-kerbside': 'CivicMAPS kerbside segment',
   'civicmaps-road-segment': 'CivicMAPS road segment',
@@ -57,6 +58,7 @@ export function importView(_p: Record<string, string>, app: App): View {
   let linkingId = '';
 
   const plan = (): ImportPlan => planImport(results.flatMap((r) => r.drafts), existing, { updateExisting });
+  const tags = () => results.flatMap((r) => r.tags ?? []);
 
   const read = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -81,13 +83,22 @@ export function importView(_p: Record<string, string>, app: App): View {
   const save = async () => {
     const p = plan();
     const lists = [...p.created, ...p.updated];
-    if (!lists.length) return;
+    const importedTags = tags();
+    if (!lists.length && !importedTags.length) return;
     busy = true;
     failure = null;
     app.update();
     try {
-      await putLists(lists);
-      app.toast(`Imported: ${p.created.length} list(s) created, ${p.updated.length} updated.`, 'success');
+      const added = await putLists(lists, importedTags);
+      const messages = [
+        lists.length ? `${p.created.length} list(s) created, ${p.updated.length} updated.` : '',
+        importedTags.length ? `${added} disability tag(s) added.` : '',
+      ];
+      app.toast(messages.filter(Boolean).join(' '), 'success');
+      if (importedTags.length && !lists.length) {
+        app.navigate('/tags', true);
+        return;
+      }
       app.navigate('/', true);
     } catch (e) {
       failure = { title: 'Import failed — nothing was saved', body: (e as Error).message };
@@ -130,6 +141,7 @@ export function importView(_p: Record<string, string>, app: App): View {
   const summary = (): TemplateResult => {
     const p = plan();
     const c = counts(p);
+    const tagCount = new Set(tags().map((tag) => tag.key)).size;
     const issues = results.flatMap((r) => r.issues);
     const skipped = results.flatMap((r) => r.skipped.map((s) => `${r.file}: ${s}`));
     const shown = showAllIssues ? issues : issues.slice(0, ISSUES_SHOWN);
@@ -139,7 +151,7 @@ export function importView(_p: Record<string, string>, app: App): View {
           ${results.map(
             (r) => html`<li class="flex items-center justify-between gap-2 py-2">
               <span class="min-w-0"><span class="block truncate font-semibold">${r.file}</span><span class="text-xs ${r.kind === 'unknown' ? 'font-semibold text-alert-strong' : 'text-neutral-600'}">${r.kind === 'unknown' ? html`<span class="inline-flex items-center gap-1">${icon('alert', 'h-3.5 w-3.5')}${KIND_LABEL[r.kind]}</span>` : KIND_LABEL[r.kind]}</span></span>
-              <span class="flex flex-none items-center gap-1.5 text-xs text-neutral-600">${r.drafts.length} list${r.drafts.length === 1 ? '' : 's'}${r.issues.length ? statusPill('verify', `${r.issues.length} issue${r.issues.length === 1 ? '' : 's'}`) : nothing}</span>
+              <span class="flex flex-none items-center gap-1.5 text-xs text-neutral-600">${r.tags ? `${r.tags.length} tag(s)` : `${r.drafts.length} list(s)`}${r.issues.length ? statusPill('verify', `${r.issues.length} issue${r.issues.length === 1 ? '' : 's'}`) : nothing}</span>
             </li>`,
           )}
         </ul>
@@ -150,6 +162,7 @@ export function importView(_p: Record<string, string>, app: App): View {
           <li><strong>${c.timedNew}</strong> timed list${c.timedNew === 1 ? '' : 's'} created${p.placeholders ? html` ${statusPill('restrictions_to_enter', `${p.placeholders} without restrictions yet`)}` : nothing}</li>
           <li><strong>${c.timedUpd}</strong> timed list${c.timedUpd === 1 ? '' : 's'} updated</li>
           ${c.otherNew || c.otherUpd ? html`<li><strong>${c.otherNew}</strong> allow/hot list(s) created, <strong>${c.otherUpd}</strong> updated · ${c.entries} plate${c.entries === 1 ? '' : 's'}</li>` : nothing}
+          ${tagCount ? html`<li><strong>${tagCount}</strong> disability tag(s) selected. Existing tags and later removals are kept.</li>` : nothing}
           ${p.unchanged ? html`<li class="text-neutral-600">${p.unchanged} matching list(s) left as they are</li>` : nothing}
           ${p.unmatchedBays.length
             ? html`<li class="mt-1 flex gap-1.5 text-alert-strong"><span class="mt-0.5">${icon('alert', 'h-4 w-4')}</span><span><span class="font-semibold">${p.unmatchedBays.length} set(s) of bays have no matching timed list and will not be imported:</span>
@@ -163,7 +176,7 @@ export function importView(_p: Record<string, string>, app: App): View {
         <p class="mt-1 text-xs text-neutral-600">A matching list keeps its name, linked allow lists and scan history; restrictions already entered are kept when the import has none.</p>
         <div class="mt-4 grid grid-cols-2 gap-3">
           <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => { results = []; app.update(); }}>Clear</button>
-          <button type="button" class="btn-primary" data-testid="import-save" ?disabled=${busy || !(p.created.length + p.updated.length)} @click=${() => void save()}>
+          <button type="button" class="btn-primary" data-testid="import-save" ?disabled=${busy || !(p.created.length + p.updated.length + tagCount)} @click=${() => void save()}>
             ${busy ? spinner() : icon('check')} Import
           </button>
         </div>
@@ -213,6 +226,7 @@ export function importView(_p: Record<string, string>, app: App): View {
               <button type="button" class="btn-secondary" @click=${() => download('allow')}>${icon('download')} Allow list template</button>
               <button type="button" class="btn-secondary" @click=${() => download('bays')}>${icon('download')} Numbered bays template (positions)</button>
               <button type="button" class="btn-secondary" @click=${() => download('hot')}>${icon('download')} Hot list template</button>
+              <button type="button" class="btn-secondary" @click=${() => download('disability')}>${icon('download')} Disability tags template</button>
             </div>
           </section>
           <section class="card mt-4">

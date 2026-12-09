@@ -17,7 +17,7 @@ import { uid } from './db';
 import { systemSource } from './listPolicy';
 import { RELEASE_SCHEMA, validateRelease, type KerbsideRelease } from './kerbsideRelease';
 import { areaDatasetToRelease, isAreaDataset, releaseToDrafts } from './releaseAdapters';
-import { normalisePlate, plateKey } from './plate';
+import { normalisePlate, plateKey, PLATE_MAX } from './plate';
 import { minutesFromCode, spaceTypeOf, spaceTypeOfRule } from './restriction';
 import {
   RISK_LEVEL_LABELS,
@@ -29,6 +29,7 @@ import {
   type HotList,
   type PaymentAreas,
   type PermitZoneList,
+  type PlateFlag,
   type PlateList,
   type RiskLevel,
   type RiskTag,
@@ -42,7 +43,7 @@ import {
 } from './types';
 import { captureKey, captureToRow, capturesFromCsvRows, capturesFromKml, isCaptureHeader, isKml, type FieldCapture } from './fieldCapture';
 import { compactVehicle, REGISTRATION_STATES, registrationTypeCode, vehicleOf, vehicleTypeCode } from './vehicle';
-import { parsePermitNumber, permitRecords, permitToEntry, validatePermitRecord } from './permit';
+import { parsePermitNumber, permitRecords, permitToEntry, validatePermitRecord, validPermitDate } from './permit';
 
 /* ───────────────────────────── Results ───────────────────────────── */
 
@@ -93,6 +94,7 @@ export type ImportKind =
   | 'timed-csv'
   | 'allow-csv'
   | 'hot-csv'
+  | 'disability-tags-csv'
   | 'bays-csv'
   | 'civicmaps-kerbside'
   | 'civicmaps-road-segment'
@@ -109,6 +111,7 @@ export interface ImportResult {
   file: string;
   kind: ImportKind;
   drafts: ImportDraft[];
+  tags?: PlateFlag[];
   /** Rows or records that could not be imported. */
   issues: ImportIssue[];
   /** Sides and stretches left out on purpose (nothing to time), for the report. */
@@ -156,6 +159,11 @@ export const CSV_TEMPLATES = {
     fileName: 'platewatch-hot-list-template.csv',
     header: 'list_name,plate,risk_level,risks,registration_state,registration_type,type,make,colour,notes,alert_message,owner_description',
     example: 'Officer safety,ABC123,high,Aggressive;Threats / intimidation,VIC,private,ute,Toyota,White,Approach with a second officer,Do not approach — prior aggressive male driver interaction,"Male, 40s, heavy build"',
+  },
+  disability: {
+    fileName: 'platewatch-disability-tags-template.csv',
+    header: 'plate,kind,registration_state,make,colour,body_type,observed_at,confirmed_day',
+    example: 'ABC123,disability,VIC,Toyota,White,hatchback,2026-01-01T09:00:00+11:00,',
   },
 } as const;
 
@@ -1231,6 +1239,10 @@ export function parseImportFile(text: string, file: string): ImportResult {
       out.issues.push({ file, message: 'File is not valid JSON.' });
       return out;
     }
+    if (isObj(data) && data.schema === 'platewatch.backup') {
+      out.issues.push({ file, message: 'Open Settings, then choose Import backup and Merge to restore this PlateWatch backup.' });
+      return out;
+    }
     // Residential parking permits (schemas/civicmaps-parking-permit.v1.schema.json).
     const permits = permitRecords(data);
     if (permits) {
@@ -1281,8 +1293,28 @@ export function parseImportFile(text: string, file: string): ImportResult {
   } else if (header.includes('plate') && header.includes('list_name')) {
     out.kind = 'allow-csv';
     allowFromCsv(file, table, out);
+  } else if (header.includes('plate') && header.includes('kind') && header.includes('observed_at')) {
+    out.kind = 'disability-tags-csv';
+    const tags = new Map<string, PlateFlag>();
+    for (const { line, row } of rows) {
+      const plate = normalisePlate(row.plate ?? '');
+      const observedAt = row.observed_at ?? '';
+      const createdAt = Date.parse(observedAt);
+      if (!plate || plate.length > PLATE_MAX || row.kind?.toLowerCase() !== 'disability') {
+        out.issues.push({ file, row: line, message: 'A valid plate and kind disability are required.' });
+      } else if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(observedAt)
+        || !validPermitDate(observedAt.slice(0, 10)) || !Number.isFinite(createdAt) || createdAt > Date.now()) {
+        out.issues.push({ file, row: line, message: 'observed_at must be a past ISO date and time with a time zone.' });
+      } else {
+        const key = plateKey(plate);
+        if ((tags.get(key)?.createdAt ?? -Infinity) < createdAt) {
+          tags.set(key, { key, plate, kind: 'disability', createdAt, sourceScanId: '', confirmedDay: '' });
+        }
+      }
+    }
+    out.tags = [...tags.values()];
   } else if (/\.(csv|txt)$/i.test(file)) {
-    out.issues.push({ file, row: 1, message: 'CSV header not recognised: start from one of the PlateWatch templates (timed segments, allow list or hot list).' });
+    out.issues.push({ file, row: 1, message: 'CSV header not recognised. Start from a PlateWatch import template.' });
   } else {
     out.issues.push({ file, message: 'Not a recognised file: expected a PlateWatch CSV template or a CivicMAPS-preview JSON data file.' });
   }

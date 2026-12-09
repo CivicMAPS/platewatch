@@ -2,7 +2,8 @@ import { html, nothing } from 'lit-html';
 import { PLATE_STATE_CODES } from '../../lib/plate';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { createBackup, restoreBackup } from '../../lib/backup';
-import { countDismissed, enqueueAll, purgeScansOlderThan } from '../../lib/db';
+import { countDismissed, enqueueAll, purgeScansOlderThan, putLists } from '../../lib/db';
+import { parseImportFile } from '../../lib/importer';
 import { backendSettingsChanged, backendState, onBackendChange, registerDevice, syncNow, testConnection } from '../../lib/backend';
 import { clearDiagnostics, countDiagnostics, diagnosticsExport } from '../../lib/diagnostics';
 import { saveFile } from '../../lib/files';
@@ -115,6 +116,29 @@ export function settingsView(_p: Record<string, string>, app: App): View {
   };
 
   const importBackup = async (file: File) => {
+    if (/\.csv$/i.test(file.name)) {
+      if (!canImportOnDevice(policyContext())) return;
+      busy = true;
+      app.update();
+      try {
+        const result = parseImportFile(await file.text(), file.name);
+        if (result.kind !== 'disability-tags-csv' || !result.tags?.length || result.issues.length) {
+          const issue = result.issues[0];
+          throw new Error(issue && result.kind === 'disability-tags-csv'
+            ? `Row ${issue.row}: ${issue.message}`
+            : 'Choose a disability tag CSV with at least one tag, or a PlateWatch JSON backup.');
+        }
+        const added = await putLists([], result.tags);
+        app.toast(`${added} disability tag(s) added. ${result.tags.length - added} left as they were.`, 'success');
+        app.navigate('/tags', true);
+      } catch (e) {
+        app.toast(`Import failed: ${(e as Error).message}`, 'error');
+      } finally {
+        busy = false;
+        app.update();
+      }
+      return;
+    }
     const merge = await app.confirm({
       title: 'Import backup',
       body: 'Merge keeps existing lists and adds/updates from the file.\nReplace deletes everything on this device first.',
@@ -134,7 +158,8 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     app.update();
     try {
       const r = await restoreBackup(file, merge);
-      app.toast(`Imported ${r.lists} list(s), ${r.scans} scan record(s)${r.dismissed ? ` and ${r.dismissed} dismissed capture(s)` : ''}.`, 'success');
+      app.toast(`Imported ${r.lists} list(s), ${r.scans} scan record(s)${r.dismissed ? `, ${r.dismissed} dismissed capture(s)` : ''}${r.tags ? `, ${r.tags} vehicle tag(s)` : ''}.`, 'success');
+      if (canRemoveTagsOnDevice(policyContext()) && r.tags && !r.lists && !r.scans && !r.dismissed) app.navigate('/tags', true);
     } catch (e) {
       app.toast(`Import failed: ${(e as Error).message}`, 'error');
     } finally {
@@ -258,7 +283,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       const s = app.settings;
       return html`${header({ title: 'Settings', back: () => app.back() })}
         ${page(html`
-          <input ${ref(importRef)} type="file" accept="application/json,.json" class="hidden"
+          <input ${ref(importRef)} type="file" accept=${canImportOnDevice(policyContext()) ? 'application/json,.json,text/csv,.csv' : 'application/json,.json'} class="hidden"
             @change=${(e: Event) => {
               const input = e.target as HTMLInputElement;
               const f = input.files?.[0];
@@ -415,7 +440,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
             </label>
             <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => void exportBackup(false)}>${icon('share')} Export lists</button>
             <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => void exportBackup(true)}>${icon('share')} Export lists + scan records</button>
-            <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => importRef.value?.click()}>${icon('upload')} Import backup</button>
+            <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => importRef.value?.click()}>${icon('upload')} Import backup${canImportOnDevice(policyContext()) ? ' or disability tags' : ''}</button>
             ${canImportOnDevice(policyContext()) ? html`<button type="button" class="btn-secondary" data-testid="settings-import-lists" @click=${() => app.navigate('/import')}>${icon('upload')} Import lists from CSV / CivicMAPS files</button>` : nothing}
             <p class="text-xs text-neutral-500">All data stays on this device unless you export it. Backups containing scan records include evidence images, locations and number plates — handle as personal information.</p>
           </section>

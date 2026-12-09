@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
 import { newObservation } from '../src/lib/engine';
-import { applyInfringementResult, buildHandoff, formatInfringementNumber } from '../src/lib/infringement';
+import { applyInfringementResult, notAttached, buildHandoff, formatInfringementNumber } from '../src/lib/infringement';
 import { offenceFor } from '../src/lib/offence';
 import type { Observation, ScanRecord } from '../src/lib/types';
 import { at, r2P, timed } from './fixtures';
@@ -150,5 +150,13 @@ describe('infringement hand-off payload (WF-S31, requirements §10)', () => {
     expect(c.observation.status).toBe('active');
     const o = applyInfringementResult({ scan: current, observation: obs, handoff, result: { status: 'issued', number: '04471261121001836393', offenceCode: '702', issuedAt: 1 } });
     expect(o.scan.infringement?.offenceOverridden).toBe(true);
+  });
+});
+
+describe('result that cannot be attached (PR 26 review)', () => {
+  it('names the issued number so the officer can record it', () => {
+    const msg = notAttached('123456789');
+    expect(msg).toContain('123456789');
+    expect(msg).toMatch(/not attached/);
   });
 });

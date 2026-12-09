@@ -19,7 +19,7 @@ import { sha256Hex } from '../../lib/hash';
 import { formatClock, formatDateTime, formatStamp } from '../../lib/time';
 import type { LookalikeLink, Observation, PlateList, ScanRecord } from '../../lib/types';
 import { sameVehicleLink } from '../../lib/lookalike';
-import { applyInfringementResult, buildHandoff, canIssueInfringement, formatInfringementNumber } from '../../lib/infringement';
+import { applyInfringementResult, notAttached, buildHandoff, canIssueInfringement, formatInfringementNumber } from '../../lib/infringement';
 import { logAudit } from '../../lib/audit';
 import { VOID_REASON_LABEL } from '../../lib/issuance';
 import { isConfigured, onBackendChange, paymentSessions, reissue, requestVoid } from '../../lib/backend';
@@ -511,6 +511,7 @@ export function recordView(params: Record<string, string>, app: App): View {
     app.update();
     const ids = { view: 'record', plate: entry.plate, scanId: id };
     let handoffId: string | undefined;
+    let issuedNumber: string | undefined;
     let stage: 'prepare' | 'wizard' | 'store' = 'prepare';
     try {
       const current = await serialPayment(currentPaymentSighting);
@@ -535,17 +536,19 @@ export function recordView(params: Record<string, string>, app: App): View {
       const result = await start(payload);
       void logAudit('infringement_result', { ...ids, handoffId, status: result.status, number: result.number, offenceCode: result.offenceCode, offenceOverridden: !!result.offenceCode && result.offenceCode !== current.offer.code, sync: result.sync, ms: Date.now() - startedAt });
       if (!result.number) return;
+      issuedNumber = result.number;
       stage = 'store';
       await serialPayment(async () => {
         const fresh = await getScan(id);
-        if (!fresh || fresh.plate !== entry.plate || (fresh.infringement && fresh.infringement.status !== 'cancelled')) return;
+        if (fresh?.infringement?.number === result.number) return;
+        if (!fresh || fresh.plate !== entry.plate || (fresh.infringement && fresh.infringement.status !== 'cancelled')) throw new Error(notAttached(result.number!));
         const timing = await getObservation(current.timing.id);
         const out = applyInfringementResult({ scan: fresh, observation: timing ?? current.timing, handoff: payload, result });
         await saveScan(out.scan, result.status === 'issued' && timing?.status === 'active' && timing.lastScanId === id ? out.observation : undefined);
       });
       hasBundle = !!(await getBundle(result.number))?.record;
     } catch (error) {
-      void logAudit('infringement_error', { ...ids, handoffId, stage, message: (error as Error).message });
+      void logAudit('infringement_error', { ...ids, handoffId, number: issuedNumber, stage, message: (error as Error).message });
       app.toast(`${stage === 'store' ? 'Infringement result not saved to this sighting' : 'Infringement not started'}: ${(error as Error).message}`, 'error');
     } finally {
       issuing = false;

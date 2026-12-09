@@ -3,7 +3,7 @@ import { html, nothing, type TemplateResult } from 'lit-html';
 import { countDismissed, getAllObservations, getFlags, getLists } from '../../lib/db';
 import { permitListEntries } from '../../lib/permitList';
 import {
-  categoryOptions, councilInUse, councilName, councilProvider, groupByZone, listHasOption, hasLoadingZone, isAllTimesPermitZone, patrolZones, SEARCH_CATEGORIES, searchHome, zoneKey, zoneLabel, zoneNames,
+  categoryOptions, councilInUse, councilName, councilProvider, groupByZone, listHasOption, pickedRows, hasLoadingZone, isAllTimesPermitZone, patrolZones, SEARCH_CATEGORIES, searchHome, zoneKey, zoneLabel, zoneNames,
   type CategoryOption, type FieldMatch, type HomeResult, type SearchCategory, type SearchResult,
 } from '../../lib/listIndex';
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../../lib/recentSearches';
@@ -400,14 +400,14 @@ export function homeView(_p: Record<string, string>, app: App): View {
       const council = councilInUse(app.settings.council, timedAll, geo.bestRecent());
       const provider = councilProvider(council?.code, timedAll);
       const searched = searchHome(kinded.filter((list): list is TimedList => list.type === 'timed'), query, { categories, provider });
-      // A value picked from the browser (and not since edited): only the lists that carry it exactly.
+      // A value picked from the browser (and not since edited): only the lists that carry it exactly, whatever the row kind.
       const pick = picked && query === picked.query ? picked : null;
-      const timedMatches = pick ? searched.filter((r) => r.kind !== 'match' || listHasOption(r.list, pick)) : searched;
+      const timedMatches = pickedRows(searched, pick);
       // The browser lists values across the area chosen, else across every list (search reaches assigned lists).
       const browsable = (zone || rpa ? kinded : kerbKind === 'pz' ? lists.filter(isAllTimesPermitZone) : kerbKind === 'lz' ? lists.filter(hasLoadingZone) : lists)
         .filter((list): list is TimedList | PermitZoneList => list.type === 'timed' || list.type === 'permit_zone');
       const options = categories.size && optionsOpen ? categoryOptions(browsable, categories, query, provider) : [];
-      const otherMatches = kinded.filter((list) => list.type !== 'timed' && (pick && list.type === 'permit_zone' ? listHasOption(list, pick) : !q || [list.name,
+      const otherMatches = kinded.filter((list) => list.type !== 'timed' && (pick ? list.type === 'permit_zone' && listHasOption(list, pick) : !q || [list.name,
         ...(rpasByList.get(list.id) ?? []).map((area) => `RPA ${area}`),
         ...(list.type === 'permit_zone' ? [segmentLabel(list), list.segment.suburb, list.councilCode] : []),
       ].join(' ').toLowerCase().includes(q)));

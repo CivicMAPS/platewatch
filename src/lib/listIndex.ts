@@ -509,6 +509,11 @@ export function categoryOptions(lists: readonly BrowsableList[], categories: Rea
 }
 
 /** A list carries the picked value exactly (zone 9, not 90). */
+/** An exact pick shows only the rows whose list carries the value, whatever the row kind (match, similar, name). */
+export function pickedRows<T extends { list: BrowsableList }>(rows: readonly T[], pick: Pick<CategoryOption, 'kinds' | 'value'> | null): T[] {
+  return pick ? rows.filter((r) => listHasOption(r.list, pick)) : [...rows];
+}
+
 export function listHasOption(l: BrowsableList, o: Pick<CategoryOption, 'kinds' | 'value'>): boolean {
   return optionValues(l, o.kinds).some((v) => compareText(v, o.value) === 0);
 }

@@ -44,8 +44,16 @@ describe('infringement audit', () => {
     const removed = all.filter((e) => e !== mine[1]);
     expect((await verifyAuditTrail(removed)).ok).toBe(false);
 
+    // Cutting entries off the end leaves a valid chain: the unanchored check says so by its scope (PR 26 review).
+    const cut = all.slice(0, -1);
+    expect(await verifyAuditTrail(cut)).toMatchObject({ ok: true, scope: 'links' });
+    const anchor = { count: all.length, head: all.at(-1)!.hash };
+    expect(await verifyAuditTrail(cut, anchor)).toMatchObject({ ok: false, scope: 'anchored', truncated: true });
+    expect(await verifyAuditTrail(all, anchor)).toMatchObject({ ok: true, scope: 'anchored' });
+    expect(await verifyAuditTrail(all, { count: 2, head: 'not-the-hash' })).toMatchObject({ ok: false, brokenAt: 2 });
+
     const body = JSON.parse(await (await auditExport('test')).text());
-    expect(body).toMatchObject({ schema: 'platewatch-audit', version: 1, chain: { ok: true, count: all.length } });
+    expect(body).toMatchObject({ schema: 'platewatch-audit', version: 1, chain: { ok: true, scope: 'links', count: all.length } });
   });
 
   it('an export taken straight after logging includes the event (PR 26 review)', async () => {

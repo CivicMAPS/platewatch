@@ -63,7 +63,7 @@ import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, hasVehicle, V
 import { comboField } from '../comboField';
 import { areaStateOf, inheritVehicle, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
-import { applyInfringementResult, buildHandoff, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
+import { applyInfringementResult, notAttached, buildHandoff, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
 import { backendState, isConfigured as backendConfigured, onBackendChange, paymentSessions, queueEvidence } from '../../lib/backend';
 import { firstLookalike, hotLookalikes, logChoice, permitLookalikes, sameVehicleLink, type HotLookalike, type PermitLookalike } from '../../lib/lookalike';
 import {
@@ -2472,6 +2472,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     app.update();
     const ids = { view: 'scan', plate: shown.plate, scanId: shown.id, observationId: obs.id, listId: currentList.id };
     let handoffId: string | undefined;
+    let issuedNumber: string | undefined;
     let stage: 'prepare' | 'wizard' | 'store' = 'prepare';
     try {
       const handoff = await serialPayment(async () => {
@@ -2498,12 +2499,16 @@ export function scanView(params: Record<string, string>, app: App): View {
       const startedAt = Date.now();
       const res = await start(handoff);
       void logAudit('infringement_result', { ...ids, handoffId, status: res.status, number: res.number, offenceCode: res.offenceCode, offenceOverridden: !!res.offenceCode && res.offenceCode !== offer.code, sync: res.sync, ms: Date.now() - startedAt });
+      issuedNumber = res.number;
       stage = 'store';
       // The payment lookup may have saved while the wizard was open: apply the result to the stored records.
       await serialPayment(async () => {
         const scanNow = await getScan(shown.id);
         const obsNow = await getObservation(obs.id);
-        if (!scanNow || scanNow.key !== shown.key || !obsNow) return;
+        if (!scanNow || scanNow.key !== shown.key || !obsNow) {
+          if (res.number) throw new Error(notAttached(res.number));
+          return;
+        }
         const base = result && result.hotScanIds === r.hotScanIds ? result : r;
         if (scanNow.infringement?.number && scanNow.infringement.number === res.number) {
           result = withSaved(base, scanNow, obsNow);
@@ -2514,7 +2519,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         }
       });
     } catch (e) {
-      void logAudit('infringement_error', { ...ids, handoffId, stage, message: (e as Error).message });
+      void logAudit('infringement_error', { ...ids, handoffId, number: issuedNumber, stage, message: (e as Error).message });
       app.toast(`${stage === 'store' ? 'Infringement result not saved to this sighting' : 'Infringement not started'}: ${(e as Error).message}`, 'error');
     }
     phase = 'result';

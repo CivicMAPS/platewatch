@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SEARCH_CATEGORIES,
-  categoryKinds, categoryOptions, listHasOption, councilInUse, councilProvider, groupByZone, hasLoadingZone, isAllTimesPermitZone, isMeterQuery, patrolZones, searchHome, searchTimedLists,
+  categoryKinds, categoryOptions, listHasOption, pickedRows, councilInUse, councilProvider, groupByZone, hasLoadingZone, isAllTimesPermitZone, isMeterQuery, patrolZones, searchHome, searchTimedLists,
   zoneKey, zoneLabel, NO_ZONE, type SearchCategory,
 } from '../src/lib/listIndex';
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../src/lib/recentSearches';
@@ -347,6 +347,18 @@ describe('category browser under the home search (owner, 09/12/2026)', () => {
     const ids = searchHome(zoned, nine.query, { categories: new Set(['zone']) }).filter((r) => r.kind === 'match').map((r) => r.list.id);
     expect(ids).toContain('zone90');
     expect(ids.filter((id) => listHasOption(zoned.find((l) => l.id === id)!, nine))).toEqual(['zone9']);
+  });
+
+  it('every row shown for a pick (match, similar or name) carries it: the shown count is the option count (PR 26 review)', () => {
+    const all = categoryOptions(zoned, new Set(['zone', 'street', 'parking_area', 'meter']), '', 'easypark');
+    expect(all.length).toBeGreaterThan(5);
+    for (const o of all) {
+      const rows = searchHome(zoned, o.query, { categories: new Set([o.category]), provider: 'easypark' });
+      const shown = pickedRows(rows, o);
+      expect(new Set(shown.map((r) => r.list.id)).size, `${o.label} ${o.value}`).toBe(o.count);
+      expect(shown.every((r) => listHasOption(r.list, o))).toBe(true);
+    }
+    expect(pickedRows([{ list: zoned[0]! }], null)).toHaveLength(1);
   });
 
   it('lists permit-zone kerbs too, so the all-times PZ filter has values (PR 26 review)', () => {

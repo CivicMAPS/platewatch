@@ -122,15 +122,30 @@ export async function auditEntries(): Promise<AuditEntry[]> {
   return crossContext('platewatch-audit', async () => (await (await db()).getAll('entries')) as AuditEntry[]);
 }
 
-/** Check the chain: sequence, links and hashes. `brokenAt` is the first bad entry's seq. */
-export async function verifyAuditTrail(entries?: readonly AuditEntry[]): Promise<{ ok: boolean; count: number; head: string; brokenAt?: number }> {
+/** A head kept apart from this trail (an earlier export's `count` and `head`). */
+export interface AuditAnchor { count: number; head: string }
+
+/**
+ * Check the chain: sequence, links and hashes. `brokenAt` is the first bad entry's seq.
+ *
+ * Without an anchor this is internal link verification only (`scope: 'links'`): it finds an edited,
+ * removed or reordered entry, but not entries cut off the end, since a shorter chain is still
+ * valid. Pass an anchor held elsewhere (an earlier export's count and head) to also find that:
+ * the trail must still hold that entry with that hash (`scope: 'anchored'`, `truncated`).
+ */
+export async function verifyAuditTrail(entries?: readonly AuditEntry[], anchor?: AuditAnchor): Promise<{ ok: boolean; scope: 'links' | 'anchored'; count: number; head: string; brokenAt?: number; truncated?: true }> {
   const list = entries ?? (await auditEntries());
+  const scope = anchor ? 'anchored' as const : 'links' as const;
   let prev = '';
   for (const [i, e] of list.entries()) {
-    if (e.seq !== i + 1 || e.prev !== prev || (await entryHash(e)) !== e.hash) return { ok: false, count: list.length, head: prev, brokenAt: e.seq };
+    if (e.seq !== i + 1 || e.prev !== prev || (await entryHash(e)) !== e.hash) return { ok: false, scope, count: list.length, head: prev, brokenAt: e.seq };
     prev = e.hash;
   }
-  return { ok: true, count: list.length, head: prev };
+  if (anchor && anchor.count > 0) {
+    if (list.length < anchor.count) return { ok: false, scope, count: list.length, head: prev, truncated: true };
+    if (list[anchor.count - 1]!.hash !== anchor.head) return { ok: false, scope, count: list.length, head: prev, brokenAt: anchor.count };
+  }
+  return { ok: true, scope, count: list.length, head: prev };
 }
 
 export async function auditExport(appVersion: string, build?: { commit: string; branch: string; number: number | null }): Promise<Blob> {

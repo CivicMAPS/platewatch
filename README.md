@@ -103,8 +103,12 @@ Interpretation notes:
   including a Start tap that did nothing and what was missing. A build with
   `VITE_PLATEWATCH_AUDIT_TRAIL=on` also keeps an append-only, SHA-256 hash-chained audit trail
   in its own on-device database. Officers cannot turn it off or clear it, and it is exported
-  from *Settings → Field diagnostics*, where the export says whether the chain is intact. It is
-  off by default, for a later real-world deployment build.
+  from *Settings → Field diagnostics*, where the export says whether the chain is intact. That
+  check is internal link verification (`chain.scope: "links"`): it finds an edited, removed or
+  reordered entry, but not entries cut off the end. To find that, keep each export's `chain.count`
+  and `chain.head` off the device and check a later trail against them
+  (`verifyAuditTrail(entries, { count, head })`, `scope: "anchored"`). It is off by default, for a
+  later real-world deployment build.
 
 ### Patrol mode (Android APK only)
 

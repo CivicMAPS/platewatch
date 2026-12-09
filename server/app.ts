@@ -370,7 +370,7 @@ export function createApp(db: Db, cfg: Config) {
       if (method !== 'post' && !prints) throw new HttpError(422, 'invalid', 'A notice served on the street must be printed.');
       const a = b.affixPhoto as Record<string, unknown> | undefined;
       const affixPhoto = a && typeof a === 'object' && /^[0-9a-f]{64}$/.test(String(a.sha256)) && str(a.id, 64)
-        ? { id: str(a.id, 64), role: 'notice_affixed', sha256: String(a.sha256), capturedAt: isoTime(a.capturedAt), source: 'camera', mime: str(a.mime, 40), bytes: Number(a.bytes) || 0, ...(a.location && typeof a.location === 'object' ? { location: a.location } : {}) }
+        ? { id: str(a.id, 64), role: 'notice_affixed', sha256: String(a.sha256), capturedAt: isoTime(a.capturedAt), timeSource: a.timeSource === 'shutter' ? 'shutter' : 'added', ...(isoTime(a.addedAt) ? { addedAt: isoTime(a.addedAt) } : {}), source: 'camera', mime: str(a.mime, 40), bytes: Number(a.bytes) || 0, ...(a.location && typeof a.location === 'object' ? { location: a.location } : {}) }
         : undefined;
       if (method === 'affix' && !affixPhoto) throw new HttpError(422, 'invalid', 'An affixed notice needs a photo of it in place.');
       const l = b.location as Record<string, unknown> | undefined;
@@ -831,6 +831,7 @@ export function createApp(db: Db, cfg: Config) {
     for (const ph of [...(record.photos ?? []), ...(service?.affixPhoto ? [service.affixPhoto] : [])]) {
       photos.push({
         title: `${ROLE[ph.role] ?? ph.role} (added at ${ph.role === 'notice_affixed' ? 'service' : 'issue'})`, capturedAt: ph.capturedAt,
+        timeSource: ph.timeSource === 'shutter' ? 'shutter' : 'added', addedAt: ph.addedAt ?? null,
         source: ph.source === 'upload' ? `uploaded file${ph.fileTime ? `, file time ${ph.fileTime}` : ''}` : 'device camera',
         location: ph.location ?? null, sha256: ph.sha256, mime: ph.mime, bytes: await bytesOf(photoRows.get(ph.id)),
       });

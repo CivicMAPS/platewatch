@@ -362,6 +362,8 @@ async function main() {
   await focus(cons);
   await cons.waitForFunction(() => [...document.querySelectorAll('.thumbs img')].some((i) => i.complete && i.naturalWidth > 0), { timeout: 20000 });
   await shot(cons, 'console-infringement');
+  // The A4 evidence package is downloaded from the infringement's own detail (Codex review, PR 27).
+  await cons.waitForSelector('[data-testid=evidence-package]', { visible: true });
   log('backend verified the signed statements; console shows 702 · internal no_payment (derived) with the evidence image');
 
   // 6. Void without reissue: requested on the device, approved by the supervisor.
@@ -567,6 +569,14 @@ async function main() {
   await clickText(disp, 'ACKNOWLEDGE');
   await until('Code 1 acknowledged', async () => (await consoleApi('GET', '/api/console/alerts', 'D1')).alerts.some((x) => x.kind === 'code1' && x.status === 'acknowledged'));
   await clickText(cons, 'Live');
+  // An alert's detail opens whole: officer, location and life cycle, no script error (Codex review, PR 27).
+  await clickText(cons, 'Open');
+  await text(cons, 'Life cycle');
+  {
+    const broken = await cons.evaluate(() => [...document.querySelectorAll('.notice.alert')].map((n) => n.textContent).find((t) => /not defined|TypeError/.test(t)));
+    if (broken) throw new Error(`alert detail: ${broken}`);
+    if (await cons.$('[data-testid=evidence-package]')) throw new Error('evidence package offered on an alert');
+  }
   await clickText(cons, 'CLEAR');
   const c1 = await until('Code 1 cleared', async () => (await consoleApi('GET', '/api/console/alerts?scope=all', 'D1')).alerts.find((x) => x.kind === 'code1' && x.status === 'cleared'));
   if (c1.outcome !== 'Units attended, officer safe') throw new Error(`outcome ${c1.outcome}`);

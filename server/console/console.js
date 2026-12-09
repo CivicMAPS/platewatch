@@ -502,8 +502,6 @@ async function loadDetail() {
           d.receipts.length ? [h('dt', {}, 'Alarm received'), h('dd', {}, d.receipts.map((r) => `${r.officerNumber} ${clock(r.at)}`).join(' · '))] : null),
         d.scanId ? h('div', { class: 'thumbs', style: 'margin-top:12px' }, img(`/api/console/evidence/${encodeURIComponent(d.scanId)}`, 'Evidence at the hit')) : null,
         d.trail.length > 1 ? [h('h2', { style: 'margin-top:14px' }, 'Location trail'), h('ul', { class: 'timeline small' }, d.trail.slice(0, 12).map((t) => h('li', {}, h('span', { class: 'mono' }, clock(t.at)), ' · ', where(t), ' ', mapLink(t))))] : null,
-        x.issuedAt ? h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn primary', 'data-testid': 'evidence-package', onclick: () => downloadPackage(x.number) }, 'Evidence package (A4 PDF)'),
-          h('span', { class: 'muted small' }, ' Built now from everything the backend holds, for a review or a court hearing.')) : null,
         h('h2', { style: 'margin-top:14px' }, 'Life cycle'),
         h('ul', { class: 'timeline' }, d.events.map((x) => h('li', {}, h('strong', {}, x.action.replace(/_/g, ' ')), ` · ${stamp(x.at)} · ${x.actor} (${x.role})${x.note ? ` — ${x.note}` : ''}`))),
         p ? [
@@ -550,10 +548,10 @@ async function loadDetail() {
             : h('div', {}, h('strong', {}, `${label} · photo not uploaded`), h('p', { class: 'mono', title: e.sha256 }, hash));
         })) : null,
         d.service?.affixPhoto ? [h('h2', { style: 'margin-top:14px' }, 'Notice on the windscreen'), h('div', { class: 'thumbs', style: 'margin-top:8px' }, d.service.affixPhoto.uploaded
-          ? img(`/api/console/infringements/${encodeURIComponent(x.number)}/photos/${encodeURIComponent(d.service.affixPhoto.id)}`, `Affixed · ${stamp(d.service.affixPhoto.capturedAt)} · SHA-256 ${d.service.affixPhoto.sha256.slice(0, 12)}…`)
+          ? img(`/api/console/infringements/${encodeURIComponent(x.number)}/photos/${encodeURIComponent(d.service.affixPhoto.id)}`, `Affixed · ${stamp(d.service.affixPhoto.capturedAt)}${d.service.affixPhoto.timeSource === 'shutter' ? '' : ' (added)'} · SHA-256 ${d.service.affixPhoto.sha256.slice(0, 12)}…`)
           : h('div', {}, h('strong', {}, 'Photo of the affixed notice · not uploaded yet'), h('p', { class: 'mono' }, `SHA-256 ${d.service.affixPhoto.sha256.slice(0, 12)}…`)))] : null,
         (d.photos || []).length ? [h('h2', { style: 'margin-top:14px' }, 'Photos added at issue'), h('div', { class: 'thumbs', style: 'margin-top:8px' }, d.photos.map((p) => {
-          const label = `${PHOTO_ROLE[p.role] || p.role} · ${p.source === 'upload' ? 'uploaded' : 'camera'} · ${stamp(p.capturedAt)}`;
+          const label = `${PHOTO_ROLE[p.role] || p.role} · ${p.source === 'upload' ? 'uploaded' : 'camera'} · ${stamp(p.capturedAt)}${p.timeSource === 'shutter' ? '' : ' (added)'}`;
           const where = p.location ? ` · ${p.location.lat.toFixed(6)}, ${p.location.lng.toFixed(6)} ±${p.location.accuracyM} m` : '';
           const hash = `SHA-256 ${p.sha256.slice(0, 12)}…`;
           return p.uploaded
@@ -566,6 +564,8 @@ async function loadDetail() {
             h('button', { class: 'btn', onclick: () => voidDecision(x.number, false, note.value) }, 'Reject — keep in force'))) : null,
         x.status === 'void_requested' && !sup ? h('div', { class: 'notice', style: 'margin-top:12px' }, 'Awaiting a supervisor’s void decision.') : null,
         x.status === 'issued' ? h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: () => pay(x.number) }, 'Record payment (simulated)')) : null,
+        x.issuedAt ? h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn primary', 'data-testid': 'evidence-package', onclick: () => downloadPackage(x.number) }, 'Evidence package (A4 PDF)'),
+          h('span', { class: 'muted small' }, ' Built now from everything the backend holds, for a review or a court hearing.')) : null,
         h('h2', { style: 'margin-top:14px' }, 'Life cycle'),
         h('ul', { class: 'timeline' }, d.events.map((e) => h('li', {}, h('strong', {}, e.action.replace(/_/g, ' ')), ` · ${stamp(e.at)} · ${e.actor} (${e.actor_role})${e.reason ? ` — ${VOID_LABEL[e.reason] || e.reason}` : ''}`))),
         h('h2', { style: 'margin-top:14px' }, 'Signed statements'),

@@ -19,6 +19,9 @@ import type { IssuedRecord, ServiceMethod } from '../src/lib/types';
 export interface PackagePhoto {
   title: string;
   capturedAt?: string | null;
+  /** 'shutter': the camera file's own time; 'added': when it reached the device (shutter time not known). */
+  timeSource?: 'shutter' | 'added';
+  addedAt?: string | null;
   source?: string;
   location?: { lat: number; lng: number; accuracyM?: number | null } | null;
   /** The hash recorded on the device (signed record, service or scan). */
@@ -71,6 +74,18 @@ export interface PackageInput {
 }
 
 /** Whether the bytes the backend holds are the photo taken on the device. */
+/**
+ * When a photo was taken, said only as far as it is known: a camera file's own time is the shutter;
+ * otherwise only when the photo reached the device (Codex review, PR 27).
+ */
+export function photoTimes(ph: Pick<PackagePhoto, 'capturedAt' | 'timeSource' | 'addedAt'>, at: (iso: string) => string = (v) => v): [string, string][] {
+  if (!ph.capturedAt) return [['Taken', '-']];
+  if (ph.timeSource === 'shutter') {
+    return [['Taken', `${at(ph.capturedAt)} (camera file time)`], ...(ph.addedAt ? [['Added on the device', at(ph.addedAt)] as [string, string]] : [])];
+  }
+  return [['Added on the device', `${at(ph.addedAt ?? ph.capturedAt)} (time taken not recorded)`]];
+}
+
 export function photoIntegrity(ph: Pick<PackagePhoto, 'sha256' | 'bytes'>): { state: 'match' | 'mismatch' | 'missing'; computed: string | null } {
   if (!ph.bytes) return { state: 'missing', computed: null };
   const computed = createHash('sha256').update(ph.bytes).digest('hex');
@@ -307,7 +322,7 @@ export async function buildEvidencePackage(p: PackageInput): Promise<Uint8Array>
     d.newPage(`${T4} - ${k + 1} of ${p.photos.length}: ${ph.title}`);
     const { computed } = photoIntegrity(ph);
     d.rows(T4, [
-      ['Taken', ph.capturedAt ? at(ph.capturedAt) : '-'],
+      ...photoTimes(ph, at),
       ['Source', ph.source ?? '-'],
       ['GPS', where(ph.location)],
       ['SHA-256 (device)', ph.sha256],

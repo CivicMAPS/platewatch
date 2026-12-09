@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { PDFDocument } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
-import { buildEvidencePackage, pdfText, photoIntegrity, when, type PackageInput } from '../server/evidencePackage';
+import { buildEvidencePackage, pdfText, photoIntegrity, photoTimes, when, type PackageInput } from '../server/evidencePackage';
 import type { IssuedRecord } from '../src/lib/types';
 
 // A 1×1 white PNG.
@@ -57,5 +57,16 @@ describe('A4 evidence package (owner 09/12/2026)', () => {
     // Server instants (UTC) in the council's zone.
     expect(when('2026-12-08T23:43:00.000Z', 'Australia/Melbourne')).toBe('09/12/2026 10:43:00 (UTC+11:00)');
     expect(when('2026-12-08T23:43:00.000Z')).toBe('08/12/2026 23:43:00 (UTC)');
+  });
+});
+
+describe('photo times in the package (Codex review, PR 27)', () => {
+  it('a shutter time is "Taken"; otherwise only when it was added, and says so', () => {
+    expect(photoTimes({ capturedAt: '2026-12-09T08:20:00+11:00', timeSource: 'shutter', addedAt: '2026-12-09T08:21:00+11:00' }))
+      .toEqual([['Taken', '2026-12-09T08:20:00+11:00 (camera file time)'], ['Added on the device', '2026-12-09T08:21:00+11:00']]);
+    expect(photoTimes({ capturedAt: '2026-12-09T08:21:00+11:00', timeSource: 'added', addedAt: '2026-12-09T08:21:00+11:00' }))
+      .toEqual([['Added on the device', '2026-12-09T08:21:00+11:00 (time taken not recorded)']]);
+    expect(photoTimes({ capturedAt: '2026-12-09T08:21:00+11:00' })).toEqual([['Added on the device', '2026-12-09T08:21:00+11:00 (time taken not recorded)']]);
+    expect(photoTimes({ capturedAt: null })).toEqual([['Taken', '-']]);
   });
 });

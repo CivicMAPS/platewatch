@@ -474,13 +474,21 @@ export type EvidencePhotoRole = 'vehicle' | 'plate' | 'signage' | 'tyre_valve' |
 export interface EvidencePhoto {
   id: string;
   role: EvidencePhotoRole;
-  /** ISO 8601: when the camera took it, or when it was added for an upload. */
+  /**
+   * ISO 8601. `timeSource` says what it is: 'shutter' = the camera file's own time, taken within
+   * minutes of being handed to PlateWatch; 'added' = when the photo reached PlateWatch (an upload,
+   * or a camera file without a usable time), not when it was taken.
+   */
   capturedAt: string;
+  /** Absent on photos added before 10/12/2026: read as 'added'. */
+  timeSource?: 'shutter' | 'added';
+  /** ISO 8601: when the photo reached PlateWatch (after the officer accepted it in the camera). */
+  addedAt?: string;
   sha256: string;
   source: 'camera' | 'upload';
   /** An uploaded file's own modified time (ISO), as the file reports it: not verified. */
   fileTime?: string;
-  /** GPS at the shutter (camera only: an upload's place is not known). */
+  /** GPS at `capturedAt` (camera only: an upload's place is not known). */
   location?: { lat: number; lng: number; accuracyM: number; fixAgeMs: number };
   mime: string;
   bytes: number;

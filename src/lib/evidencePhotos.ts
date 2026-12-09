@@ -45,9 +45,15 @@ async function dimensions(blob: Blob): Promise<{ width: number; height: number }
   }
 }
 
+/** A camera file's own time is taken as the shutter only if it falls this long before it was handed over. */
+export const SHUTTER_WINDOW_MS = 10 * 60_000;
+
 /**
- * Keep a photo and describe it. A camera photo carries the GPS fix at the shutter; an upload carries
- * the file's own modified time and no place, since neither can be verified.
+ * Keep a photo and describe it. The photo reaches PlateWatch only after the officer accepts it in the
+ * camera, so the time it arrives is not the shutter (Codex review, PR 27). A camera file's own time
+ * is used as the shutter when it falls within the last few minutes, and the GPS fix is chosen for
+ * that moment; otherwise the photo records only when it was added and its time is marked so. An
+ * upload carries the file's own modified time and no place, since neither can be verified.
  */
 export async function addEvidencePhoto(file: Blob & { lastModified?: number }, role: EvidencePhotoRole, source: 'camera' | 'upload', now = Date.now()): Promise<EvidencePhoto> {
   if (!file.type.startsWith('image/')) throw new Error('Choose a photo (an image file).');
@@ -55,17 +61,22 @@ export async function addEvidencePhoto(file: Blob & { lastModified?: number }, r
   if (!file.size) throw new Error('That photo is empty.');
   const sha256 = await sha256Hex(file);
   const id = crypto.randomUUID();
-  const fix = source === 'camera' ? await geo.fixForCapture(now).catch(() => null) : null;
+  const lm = file.lastModified;
+  const shutter = source === 'camera' && typeof lm === 'number' && Number.isFinite(lm) && lm <= now + 5_000 && now - lm <= SHUTTER_WINDOW_MS ? Math.min(lm, now) : undefined;
+  const at = shutter ?? now;
+  const fix = source === 'camera' ? await geo.fixForCapture(at).catch(() => null) : null;
   const dims = await dimensions(file);
   await putKv(key(id), { id, blob: file } satisfies StoredPhoto);
   return {
     id,
     role,
-    capturedAt: toLocalIso(now),
+    capturedAt: toLocalIso(at),
+    timeSource: shutter !== undefined ? 'shutter' : 'added',
+    addedAt: toLocalIso(now),
     sha256,
     source,
     ...(source === 'upload' && file.lastModified ? { fileTime: toLocalIso(file.lastModified) } : {}),
-    ...(fix ? { location: { lat: fix.latitude, lng: fix.longitude, accuracyM: Math.round(fix.accuracy), fixAgeMs: Math.max(0, now - fix.timestamp) } } : {}),
+    ...(fix ? { location: { lat: fix.latitude, lng: fix.longitude, accuracyM: Math.round(fix.accuracy), fixAgeMs: Math.max(0, at - fix.timestamp) } } : {}),
     mime: file.type,
     bytes: file.size,
     ...(dims ?? {}),

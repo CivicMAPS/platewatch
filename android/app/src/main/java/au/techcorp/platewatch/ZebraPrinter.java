@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothSocket;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -113,7 +114,12 @@ public class ZebraPrinter extends Plugin {
             BluetoothSocket socket = null;
             try {
                 BluetoothDevice d = a.getRemoteDevice(address);
-                a.cancelDiscovery();
+                // PlateWatch never starts discovery. Cancelling one another app started speeds up the
+                // connection, but from Android 12 it needs BLUETOOTH_SCAN, which this app does not ask for.
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+                    || getContext().checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED) {
+                    a.cancelDiscovery();
+                }
                 socket = d.createRfcommSocketToServiceRecord(SPP);
                 socket.connect();
                 OutputStream out = socket.getOutputStream();
@@ -124,6 +130,8 @@ public class ZebraPrinter extends Plugin {
                 call.resolve();
             } catch (IOException | IllegalArgumentException e) {
                 call.reject("Could not reach the printer: is it on, charged and in range? (" + e.getMessage() + ")");
+            } catch (SecurityException e) {
+                call.reject("Bluetooth permission is needed to print. Allow Nearby devices for PlateWatch in Android settings.");
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 call.reject("Printing was interrupted.");

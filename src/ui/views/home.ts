@@ -405,9 +405,9 @@ export function homeView(_p: Record<string, string>, app: App): View {
       const timedMatches = pick ? searched.filter((r) => r.kind !== 'match' || listHasOption(r.list, pick)) : searched;
       // The browser lists values across the area chosen, else across every list (search reaches assigned lists).
       const browsable = (zone || rpa ? kinded : kerbKind === 'pz' ? lists.filter(isAllTimesPermitZone) : kerbKind === 'lz' ? lists.filter(hasLoadingZone) : lists)
-        .filter((list): list is TimedList => list.type === 'timed');
+        .filter((list): list is TimedList | PermitZoneList => list.type === 'timed' || list.type === 'permit_zone');
       const options = categories.size && optionsOpen ? categoryOptions(browsable, categories, query, provider) : [];
-      const otherMatches = kinded.filter((list) => list.type !== 'timed' && (!q || [list.name,
+      const otherMatches = kinded.filter((list) => list.type !== 'timed' && (pick && list.type === 'permit_zone' ? listHasOption(list, pick) : !q || [list.name,
         ...(rpasByList.get(list.id) ?? []).map((area) => `RPA ${area}`),
         ...(list.type === 'permit_zone' ? [segmentLabel(list), list.segment.suburb, list.councilCode] : []),
       ].join(' ').toLowerCase().includes(q)));

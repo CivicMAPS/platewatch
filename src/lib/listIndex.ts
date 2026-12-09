@@ -3,7 +3,7 @@
  * (patrol zone number or name, RPA, road segment, parking area, bay sign, EasyPark area, PayStay
  * zone, meter ID), and grouping by patrol zone, then road segment name.
  */
-import type { GeoFix, PlateList, TimedList } from './types';
+import type { GeoFix, PermitZoneList, PlateList, TimedList } from './types';
 
 /** Group key for timed lists without a patrol zone. */
 export const NO_ZONE = '';
@@ -434,7 +434,12 @@ export interface CategoryOption {
   query: string;
 }
 
-type OptionSource = { category: SearchCategory; kinds: FieldKind[]; label: string; word: string; values: (l: TimedList) => (string | undefined)[] };
+/** A kerb the category browser lists values from: a timed kerb or a permit zone (no payment data). */
+export type BrowsableList = TimedList | PermitZoneList;
+
+type OptionSource = { category: SearchCategory; kinds: FieldKind[]; label: string; word: string; values: (l: BrowsableList) => (string | undefined)[] };
+
+const paymentOf = (l: BrowsableList) => (l.type === 'timed' ? l.payment : undefined);
 
 function optionSources(categories: ReadonlySet<SearchCategory>, provider: PaymentProvider | null): OptionSource[] {
   const out: OptionSource[] = [];
@@ -445,17 +450,17 @@ function optionSources(categories: ReadonlySet<SearchCategory>, provider: Paymen
   if (categories.has('street')) out.push({ category: 'street', kinds: ['street'], label: 'Street', word: '', values: (l) => [l.segment.street] });
   if (categories.has('parking_area')) {
     if (provider !== 'paystay') {
-      out.push({ category: 'parking_area', kinds: ['parkingarea'], label: 'Parking area', word: 'parking', values: (l) => [l.payment?.parkingArea] });
-      out.push({ category: 'parking_area', kinds: ['easypark'], label: 'EasyPark area', word: 'easypark', values: (l) => [...(l.payment?.easyPark ?? [])] });
+      out.push({ category: 'parking_area', kinds: ['parkingarea'], label: 'Parking area', word: 'parking', values: (l) => [paymentOf(l)?.parkingArea] });
+      out.push({ category: 'parking_area', kinds: ['easypark'], label: 'EasyPark area', word: 'easypark', values: (l) => [...(paymentOf(l)?.easyPark ?? [])] });
     }
-    if (provider !== 'easypark') out.push({ category: 'parking_area', kinds: ['paystay'], label: 'PayStay zone', word: 'paystay', values: (l) => (l.payment?.payStay ?? []).map((p) => p.zone) });
+    if (provider !== 'easypark') out.push({ category: 'parking_area', kinds: ['paystay'], label: 'PayStay zone', word: 'paystay', values: (l) => (paymentOf(l)?.payStay ?? []).map((p) => p.zone) });
   }
-  if (categories.has('meter')) out.push({ category: 'meter', kinds: ['meter'], label: 'Meter ID', word: 'meter', values: (l) => [...(l.payment?.payStay ?? []).map((p) => p.meter), ...(l.payment?.meters ?? []).map((m) => m.id)] });
+  if (categories.has('meter')) out.push({ category: 'meter', kinds: ['meter'], label: 'Meter ID', word: 'meter', values: (l) => [...(paymentOf(l)?.payStay ?? []).map((p) => p.meter), ...(paymentOf(l)?.meters ?? []).map((m) => m.id)] });
   return out;
 }
 
 /** The value as a list holds it for `kinds` (the same fields as `optionSources`). */
-function optionValues(l: TimedList, kinds: readonly FieldKind[]): string[] {
+function optionValues(l: BrowsableList, kinds: readonly FieldKind[]): string[] {
   return optionSources(new Set(SEARCH_CATEGORIES.map((c) => c.id)), null)
     .filter((s) => s.kinds.some((k) => kinds.includes(k)))
     .flatMap((s) => s.values(l))
@@ -468,7 +473,7 @@ function optionValues(l: TimedList, kinds: readonly FieldKind[]): string[] {
  * the search: "zone 9"). Values that start with the typed text come first, then those containing
  * it; each group in natural order (1, 2, 10). Zone names are searched with their zones.
  */
-export function categoryOptions(lists: readonly TimedList[], categories: ReadonlySet<SearchCategory>, query: string, provider: PaymentProvider | null = null): CategoryOption[] {
+export function categoryOptions(lists: readonly BrowsableList[], categories: ReadonlySet<SearchCategory>, query: string, provider: PaymentProvider | null = null): CategoryOption[] {
   const names = zoneNames(lists);
   const byKey = new Map<string, CategoryOption>();
   for (const src of optionSources(categories, provider)) {
@@ -504,6 +509,6 @@ export function categoryOptions(lists: readonly TimedList[], categories: Readonl
 }
 
 /** A list carries the picked value exactly (zone 9, not 90). */
-export function listHasOption(l: TimedList, o: Pick<CategoryOption, 'kinds' | 'value'>): boolean {
+export function listHasOption(l: BrowsableList, o: Pick<CategoryOption, 'kinds' | 'value'>): boolean {
   return optionValues(l, o.kinds).some((v) => compareText(v, o.value) === 0);
 }

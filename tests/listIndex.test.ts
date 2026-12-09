@@ -5,7 +5,7 @@ import { SEARCH_CATEGORIES,
 } from '../src/lib/listIndex';
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../src/lib/recentSearches';
 import { markListUsed, recentListIds, recentLists } from '../src/lib/recentLists';
-import type { TimedList } from '../src/lib/types';
+import type { PermitZoneList, TimedList } from '../src/lib/types';
 import { timed } from './fixtures';
 
 const seg = (
@@ -347,6 +347,14 @@ describe('category browser under the home search (owner, 09/12/2026)', () => {
     const ids = searchHome(zoned, nine.query, { categories: new Set(['zone']) }).filter((r) => r.kind === 'match').map((r) => r.list.id);
     expect(ids).toContain('zone90');
     expect(ids.filter((id) => listHasOption(zoned.find((l) => l.id === id)!, nine))).toEqual(['zone9']);
+  });
+
+  it('lists permit-zone kerbs too, so the all-times PZ filter has values (PR 26 review)', () => {
+    const pz: PermitZoneList = { type: 'permit_zone', id: 'pz', name: 'Test PZ', notes: '', createdAt: 0, updatedAt: 0, councilCode: 'copp', rpa: '25', patrolZone: '14',
+      segment: { street: 'Test Street', fromStreet: 'A Street', toStreet: 'B Street', side: 'north', suburb: '' } };
+    expect(categoryOptions([pz], new Set(['zone', 'street', 'parking_area', 'meter']), '').map((o) => `${o.label}:${o.value}`)).toEqual(['Street:Test Street', 'Patrol zone:14', 'RPA:25']);
+    const zone = categoryOptions([pz], new Set(['zone']), '14')[0]!;
+    expect(listHasOption(pz, zone)).toBe(true);
   });
 });
 

@@ -7,7 +7,8 @@
  *   moves it; a within-allowance rescan leaves it where it is (8 Dec: rescans at 11:33 had moved
  *   the alarm to 12:17:45, and the heads-up brought the officer back before any allowance ended).
  * - Stage 1 (heads-up): at expiry − the lead time (15 min by default, 5–30 in settings), "Expires
- *   HH:MM". No response: ring 1 min, repeat every 5 min until expiry, then `missed`.
+ *   HH:MM". No response: ring 1 min, repeat every 5 min until expiry, then `missed`. None when the
+ *   lead is as long as the allowance or longer (P5–P15 with the default lead): Stage 2 only.
  * - Stage 2 ("Rescan now"): at expiry, the same full screen, sound and Do Not Disturb behaviour,
  *   with Confirm or Snooze 5 min. No response: it repeats every 5 min for up to STAGE2_MS (and not
  *   past the restriction end), then `missed`.
@@ -129,7 +130,11 @@ export const stageKey = (listId: string, stage: AlarmStage): string => (stage ==
 
 /** The stages a plan rings: Stage 1 (or the deferred notice), and Stage 2 unless deferred. */
 export function stagesOf(p: SegmentAlarmPlan): Pick<AlarmEntry, 'key' | 'stage' | 'ringAt' | 'endsAt'>[] {
-  const out: Pick<AlarmEntry, 'key' | 'stage' | 'ringAt' | 'endsAt'>[] = [{ key: stageKey(p.listId, 1), stage: 1, ringAt: p.alarmAt, endsAt: p.expiresAt }];
+  const out: Pick<AlarmEntry, 'key' | 'stage' | 'ringAt' | 'endsAt'>[] = [];
+  // A lead as long as the allowance or longer (P15 with a 15 min lead, P5, P10) would ring the
+  // heads-up at the sighting itself: no Stage 1, only Stage 2 at expiry (owner, 09/12/2026; field
+  // diagnostics: a P15 heads-up rang 9 s after the car was recorded). A deferred notice stays.
+  if (p.deferred || p.alarmAt > p.latestSightingAt) out.push({ key: stageKey(p.listId, 1), stage: 1, ringAt: p.alarmAt, endsAt: p.expiresAt });
   const end2 = Math.min(p.expiresAt + STAGE2_MS, p.restrictionEndsAt);
   if (!p.deferred && end2 > p.expiresAt) out.push({ key: stageKey(p.listId, 2), stage: 2, ringAt: p.expiresAt, endsAt: end2 });
   return out;

@@ -391,19 +391,23 @@ export async function putObservation(o: Observation): Promise<void> {
   queued();
 }
 
-export async function expireObservations(ids: readonly string[], at: number): Promise<void> {
-  if (!ids.length) return;
+/** Close the still-active timings among `ids`. Returns the ids this call closed (not ones already closed). */
+export async function expireObservations(ids: readonly string[], at: number): Promise<string[]> {
+  if (!ids.length) return [];
   const d = await db();
   const tx = d.transaction(['observations', 'outbox'], 'readwrite');
+  const closed: string[] = [];
   for (const id of ids) {
     const o = await tx.objectStore('observations').get(id);
     if (o && o.status === 'active') {
       await tx.objectStore('observations').put({ ...o, status: 'expired', closedAt: at });
       await queue(tx.objectStore('outbox'), 'observation', id);
+      closed.push(id);
     }
   }
   await tx.done;
-  queued();
+  if (closed.length) queued();
+  return closed;
 }
 
 /* ────────────────────────────── Scans ────────────────────────────── */

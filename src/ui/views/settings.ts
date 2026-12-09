@@ -482,7 +482,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
                 @change=${(e: Event) => void app.updateSettings({ alarmLeadMinutes: leadMinutes(Number((e.target as HTMLSelectElement).value)) })}>
                 ${Array.from({ length: (LEAD_MAX_MIN - LEAD_MIN_MIN) / 5 + 1 }, (_, i) => LEAD_MIN_MIN + i * 5).map((m) => html`<option value=${String(m)} ?selected=${m === leadMinutes(s.alarmLeadMinutes)}>${m} min</option>`)}
               </select>
-              <span class="text-sm text-neutral-600">Rings that long before the last scan in a segment reaches its allowed time, over the lock screen. No sound when the timings expire after the restriction ends.</span>
+              <span class="text-sm text-neutral-600">Rings that long before the last scan in a segment reaches its allowed time, over the lock screen. Not for a limit this short or shorter (only the Rescan now alarm at expiry). No sound when the timings expire after the restriction ends.</span>
             </label>
             <label class="flex items-center justify-between gap-3">
               <span class="font-medium">Vibration alerts</span>

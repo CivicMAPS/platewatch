@@ -684,21 +684,23 @@ async function main() {
   const autoConfirm = () => { setInterval(() => document.querySelector('[data-testid=alarm-confirm]')?.click(), 150); };
   const alarmAnswerer = await page.evaluateOnNewDocument(autoConfirm);
   await page.evaluate(autoConfirm);
-  // The time-shifted timing rings as soon as it is read back: a click on Next scan in that moment
-  // lands on the alarm overlay (CI run 48254395147 stayed on the result). Press it again once the
-  // ring is answered.
-  for (let tries = 0; ; tries++) {
-    await page.waitForSelector('[data-testid=segment-alarm]', { hidden: true, timeout: 20000 });
-    await page.click('[data-testid=next-scan]').catch(() => undefined);
-    try {
-      await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 8000 });
-      break;
-    } catch (e) {
-      if (tries >= 3) throw e;
+  // While the time-shifted timing is overdue its alarm rings again and again (auto-confirmed
+  // above). A tap in that moment lands on the overlay and does nothing (CI runs 48254395147,
+  // 48258244446), so each tap below is repeated, once the ring is answered, until its result shows.
+  const tapPastAlarm = async (selector, result, timeout = 8000) => {
+    for (let tries = 0; ; tries++) {
+      await page.waitForSelector('[data-testid=segment-alarm]', { hidden: true, timeout: 20000 });
+      await page.click(selector).catch(() => undefined);
+      try {
+        await page.waitForSelector(result, { visible: true, timeout });
+        return;
+      } catch (e) {
+        if (tries >= 3) throw e;
+      }
     }
-  }
-  await page.click('[data-testid=shutter]');
-  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  };
+  await tapPastAlarm('[data-testid=next-scan]', '[data-testid=shutter]:not([disabled])');
+  await tapPastAlarm('[data-testid=shutter]', '[data-testid=plate-input]', 20000);
   // A ring can come up between the overlay closing and the click (CI run 47975954384): the click
   // then lands on the overlay, so press Check again once the ring is answered. The assertions
   // below are unchanged.

@@ -66,13 +66,16 @@ export interface SegmentAlarmPlan {
 /**
  * The alarm for one segment from its running timings. Null when nothing in the segment has an
  * allowance running. Rescans are not an input: only first sightings set the expiry (8 Dec).
+ * A timing whose restriction period ended before `now` is over, even before the sweep closes it
+ * (field diagnostics 09/12/2026: timings left open since 6 Dec planned alarms at app start).
  */
 export function planSegment(
   list: Pick<TimedList, 'id' | 'name' | 'segment'>,
   active: readonly Observation[],
   lead: number,
+  now = -Infinity,
 ): SegmentAlarmPlan | null {
-  const timings = active.filter((o) => o.listId === list.id && o.status === 'active' && !o.paymentOnly);
+  const timings = active.filter((o) => o.listId === list.id && o.status === 'active' && !o.paymentOnly && o.windowEndsAt > now);
   if (!timings.length) return null;
   // The latest open timing: its allowance end, restriction and restriction period.
   const last = timings.reduce((a, b) => (b.allowanceEndsAt > a.allowanceEndsAt || (b.allowanceEndsAt === a.allowanceEndsAt && b.startedAt > a.startedAt) ? b : a));
@@ -135,9 +138,11 @@ export function stagesOf(p: SegmentAlarmPlan): Pick<AlarmEntry, 'key' | 'stage' 
 /**
  * Bring the stored alarms in line with the plans. An alarm whose time moved (a new first sighting,
  * or the latest timing closed) starts again; one whose segment has no running timing is dropped,
- * except a deferred notice not yet shown.
+ * except a deferred notice not yet shown (an unanswered one whose end has passed is logged missed).
+ * A stage that would end by `now` is not scheduled: it could only be logged as missed (field
+ * diagnostics 09/12/2026).
  */
-export function reconcile(entries: AlarmEntries, plans: readonly SegmentAlarmPlan[]): { entries: AlarmEntries; events: AlarmEvent[] } {
+export function reconcile(entries: AlarmEntries, plans: readonly SegmentAlarmPlan[], now = -Infinity): { entries: AlarmEntries; events: AlarmEvent[] } {
   const out: AlarmEntries = {};
   const events: AlarmEvent[] = [];
   for (const p of plans) {
@@ -147,12 +152,18 @@ export function reconcile(entries: AlarmEntries, plans: readonly SegmentAlarmPla
         out[st.key] = { ...e, ...p, ...st };
         continue;
       }
+      if (st.endsAt <= now) continue;
       const deferred = st.stage === 1 && p.deferred;
       out[st.key] = { ...p, ...st, status: deferred ? 'deferred' : 'scheduled', nextRingAt: deferred ? null : st.ringAt };
       events.push({ kind: 'alarm_scheduled', listId: p.listId, stage: st.stage, alarmAt: st.ringAt, expiresAt: p.expiresAt, deferred: p.deferred });
     }
   }
-  for (const [key, e] of Object.entries(entries)) if (!out[key] && e.status === 'deferred') out[key] = e;
+  for (const [key, e] of Object.entries(entries)) {
+    if (out[key]) continue;
+    if (e.status === 'deferred') out[key] = e;
+    // Its timing is over and it was never answered in time: logged as missed, then dropped.
+    else if (OPEN.has(e.status) && e.endsAt <= now) events.push({ kind: 'alarm_missed', listId: e.listId, stage: e.stage, at: now, expiresAt: e.expiresAt });
+  }
   return { entries: out, events };
 }
 

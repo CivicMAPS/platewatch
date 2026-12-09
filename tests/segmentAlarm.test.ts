@@ -247,4 +247,36 @@ describe('field test 2026-12-07 4: in the app, with diagnostics', () => {
     const events = JSON.parse(await (await diagnosticsExport('test')).text()).events as { kind: string; alarmAt?: number }[];
     expect(events.filter((e) => e.kind === 'alarm_scheduled').map((e) => e.alarmAt)).toEqual([DAY(10, 45), DAY(11)]);
   });
+
+  it('field diagnostics 09/12/2026: timings left open past their period plan no alarm at app start', async () => {
+    await putList(marl);
+    const a = timing(marl, 'a', 'ABC123', DAY(10));
+    await saveScan(scanOf(marl, a, DAY(10)), a);
+    // App next opened days later, before the sweep closed the timing (still active in storage).
+    const later = DAY(18) + 3 * 24 * 60 * MINUTE;
+    await runAlarms(15, later);
+    await new Promise((r) => setTimeout(r, 20));
+    const events = JSON.parse(await (await diagnosticsExport('test')).text()).events as { kind: string }[];
+    expect(events.filter((e) => e.kind.startsWith('alarm_'))).toEqual([]);
+    expect(alarmState(later).head).toBeUndefined();
+  });
 });
+
+describe('field diagnostics 09/12/2026: stale plans', () => {
+  it('a timing whose period ended is not planned; a stage already over is not scheduled', () => {
+    const a = timing(marl, 'a', 'ABC123', DAY(10));
+    expect(planSegment(marl, [a], 15, DAY(18))).toBeNull();
+    expect(planSegment(marl, [a], 15, DAY(17, 59))).not.toBeNull();
+    const plan = planSegment(marl, [a], 15)!;
+    // Opened at 11:10: Stage 1 (ends 11:00) is over, Stage 2 (to 11:30) still rings.
+    const r = reconcile({}, [plan], DAY(11, 10));
+    expect(Object.keys(r.entries)).toEqual(['marl#2']);
+    expect(kinds(r.events)).toEqual(['alarm_scheduled']);
+    // Its timing then closes with Stage 2 unanswered and over: logged missed, then dropped.
+    const fired = tick(r.entries, DAY(11, 10)).entries;
+    const closed = reconcile(fired, [], DAY(11, 40));
+    expect(closed.entries).toEqual({});
+    expect(kinds(closed.events)).toEqual(['alarm_missed']);
+  });
+});
+

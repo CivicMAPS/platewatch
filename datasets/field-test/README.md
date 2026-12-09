@@ -4,6 +4,8 @@ Mock data to exercise every PlateWatch feature. **Not real data:** the signs are
 every restriction applies **at all times** (so you can test at any hour), and the plates are
 fictitious. To test with the camera, print a synthetic plate from this pack or type it on the confirm screen. Checked on every build by `tests/fieldTestPack.test.ts`.
 
+Every mock row is its own **Field test** part of the kerb (`part_from` = `Field test`), so importing this pack and real council data in either order never merges mock signs into a real list, or real data into an FT list. The test checks this against every real dataset in `datasets/`.
+
 ## Files and how to load them
 
 | # | File | Load with | Gives you |
@@ -17,7 +19,7 @@ fictitious. To test with the camera, print a synthetic plate from this pack or t
 | 7 | `07-albert-park-permits.csv` | Home → Import (⇧) | 3 permit lists: RPA 25 (valid, expired, not yet valid, look-alike), RPA 13, RSP |
 | 8 | `08-albert-park-hot-list.csv` | Home → Import (⇧) | Hot list `FT AP Officer safety`, 3 entries |
 | — | `../dev-seed/platewatch-dev-seed.backup.json` | Settings → Import backup → **Merge**, or console Lists → Publish | Everything above, plus the CoPP road segments, with permit lists already linked. See `../dev-seed/README.md` |
-| — | `../copp-patrol-area-10.release.json` | Home → Import (optional, first) | All 55 Area 10 segments as "Restrictions to enter" placeholders. Rows in file 1 for a whole segment fill the matching placeholder (keeping its name); one-side rows are added beside it |
+| — | `../copp-patrol-area-10.release.json` | Home → Import (optional, first) | All 55 Area 10 segments as "Restrictions to enter" placeholders. The FT lists are added beside them and never fill or change them |
 
 Before testing hot lists: **Settings → Officer → Officer number** (any number, e.g. `4471`).
 Tagged vehicles cannot be imported as CSV (a tag is created by a dismissal); file 4 is a backup

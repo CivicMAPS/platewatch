@@ -18,13 +18,13 @@ describe('field-test pack', () => {
   const alone = planImport(segs.drafts, [], { updateExisting: true }).created as TimedList[];
   const byName = (n: string) => alone.find((l) => l.name.startsWith(n))!;
 
-  it('imports every sign row with no issues; after Area 10 it fills matching placeholders', () => {
+  it('imports every sign row with no issues; after Area 10 it adds its own lists', () => {
     expect(area10.issues).toEqual([]);
     expect(segs.issues).toEqual([]);
     expect(alone).toHaveLength(9);
-    // Rows for a whole segment (both sides) update the Area 10 placeholder; one-side rows add a list.
-    expect(plan.updated.length).toBeGreaterThan(0);
-    expect(plan.updated.length + plan.created.length).toBe(9);
+    // Mock signs never merge into real data: each row is its own "Field test" part of the kerb.
+    expect(plan.updated).toEqual([]);
+    expect(plan.created).toHaveLength(9);
     for (const l of alone) {
       expect(l.restrictions.length).toBeGreaterThan(0);
       for (const r of l.restrictions) expect(r.allDay).toBe(true); // testable at any time
@@ -114,4 +114,24 @@ describe('field-test pack', () => {
     expect(comparePlates('PWHB01', 'PWH801')).toBe('possible');
     expect(comparePlates('PWT1OO', 'PWT100')).toBe('possible');
   });
+});
+
+/** Mock lists sit on real kerbs as their own "Field test" part, so real and mock data never merge. */
+describe('field-test pack stays apart from real council data', () => {
+  const real = [
+    'copp-patrol-area-10.release.json',
+    'copp-road-segments-2026-12/copp-road-segments.csv',
+    'copp-field-capture-2026-12/copp-field-capture-2026-12-timed-segments.csv',
+    'copp-areas-5-6/copp-areas-5-6-timed-segments.csv',
+  ];
+  const mock = ['field-test/01-timed-segments.csv', 'field-test/06-albert-park-segments.csv'];
+  const drafts = (p: string) => parseImportFile(file(p), p.split('/').pop()!).drafts;
+  for (const r of real)
+    for (const m of mock)
+      it(`${m} and ${r} update nothing in each other, in either order`, () => {
+        const realLists = planImport(drafts(r), [], { updateExisting: true }).created;
+        const mockLists = planImport(drafts(m), [], { updateExisting: true }).created;
+        expect(planImport(drafts(m), realLists, { updateExisting: true }).updated.map((l) => l.name)).toEqual([]);
+        expect(planImport(drafts(r), mockLists, { updateExisting: true }).updated.map((l) => l.name)).toEqual([]);
+      });
 });

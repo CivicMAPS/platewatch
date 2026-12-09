@@ -12463,7 +12463,8 @@
     "fromStreet": "Boundary Street",
     "toStreet": "Montague Street",
     "side": "north",
-    "suburb": "South Melbourne"
+    "suburb": "South Melbourne",
+    "subFrom": "Field test"
    },
    "restrictions": [
     {
@@ -12490,7 +12491,7 @@
    "allowListIds": [
     "seed-ft-ft-rpa-7-residents"
    ],
-   "externalId": "copp-gladstone-street-from-boundary-to-montague:north:all",
+   "externalId": "copp-gladstone-street-from-boundary-to-montague:north:field-test",
    "patrolZone": "10",
    "rpa": "7",
    "id": "seed-ft-ft-gladstone-st-n-2p-rpa-7",
@@ -12511,7 +12512,8 @@
     "fromStreet": "Boundary Street",
     "toStreet": "Montague Street",
     "side": "south",
-    "suburb": "South Melbourne"
+    "suburb": "South Melbourne",
+    "subFrom": "Field test"
    },
    "restrictions": [
     {
@@ -12559,7 +12561,7 @@
      }
     ]
    },
-   "externalId": "copp-gladstone-street-from-boundary-to-montague:south:all",
+   "externalId": "copp-gladstone-street-from-boundary-to-montague:south:field-test",
    "patrolZone": "10",
    "id": "seed-ft-ft-gladstone-st-s-2p-ticket",
    "createdAt": 1796774400000,
@@ -12579,7 +12581,8 @@
     "fromStreet": "Boundary Street",
     "toStreet": "Montague Street",
     "side": "north",
-    "suburb": "South Melbourne"
+    "suburb": "South Melbourne",
+    "subFrom": "Field test"
    },
    "restrictions": [
     {
@@ -12616,7 +12619,7 @@
     ],
     "payStay": []
    },
-   "externalId": "copp-buckhurst-street-from-boundary-to-montague:north:all",
+   "externalId": "copp-buckhurst-street-from-boundary-to-montague:north:field-test",
    "patrolZone": "10",
    "id": "seed-ft-ft-buckhurst-st-n-1p-meter",
    "createdAt": 1796774400000,
@@ -12636,7 +12639,8 @@
     "fromStreet": "Boundary Street",
     "toStreet": "Montague Street",
     "side": "south",
-    "suburb": "South Melbourne"
+    "suburb": "South Melbourne",
+    "subFrom": "Field test"
    },
    "restrictions": [
     {
@@ -12684,7 +12688,7 @@
      }
     ]
    },
-   "externalId": "copp-buckhurst-street-from-boundary-to-montague:south:all",
+   "externalId": "copp-buckhurst-street-from-boundary-to-montague:south:field-test",
    "patrolZone": "10",
    "id": "seed-ft-ft-buckhurst-st-s-p5-ticket-quick-test",
    "createdAt": 1796774400000,
@@ -12704,7 +12708,8 @@
     "fromStreet": "Boundary Street",
     "toStreet": "Kings Way",
     "side": "both",
-    "suburb": "South Melbourne"
+    "suburb": "South Melbourne",
+    "subFrom": "Field test"
    },
    "restrictions": [
     {
@@ -12729,7 +12734,7 @@
     }
    ],
    "allowListIds": [],
-   "externalId": "copp-munro-street-from-boundary-to-kings:both:all",
+   "externalId": "copp-munro-street-from-boundary-to-kings:both:field-test",
    "patrolZone": "10",
    "id": "seed-ft-ft-munro-st-p10-quick-test",
    "createdAt": 1796774400000,
@@ -12749,7 +12754,8 @@
     "fromStreet": "Boundary Street",
     "toStreet": "Kings Way",
     "side": "both",
-    "suburb": "South Melbourne"
+    "suburb": "South Melbourne",
+    "subFrom": "Field test"
    },
    "restrictions": [
     {
@@ -12774,7 +12780,7 @@
     }
    ],
    "allowListIds": [],
-   "externalId": "copp-woodgate-street-from-boundary-to-kings:both:all",
+   "externalId": "copp-woodgate-street-from-boundary-to-kings:both:field-test",
    "patrolZone": "10",
    "id": "seed-ft-ft-woodgate-st-lz-30-statutory",
    "createdAt": 1796774400000,
@@ -12794,7 +12800,8 @@
     "fromStreet": "Montague Street",
     "toStreet": "Ferrars Street",
     "side": "north",
-    "suburb": "South Melbourne"
+    "suburb": "South Melbourne",
+    "subFrom": "Field test"
    },
    "restrictions": [
     {
@@ -12819,7 +12826,7 @@
     }
    ],
    "allowListIds": [],
-   "externalId": "copp-normanby-road-from-montague-to-ferrars:north:all",
+   "externalId": "copp-normanby-road-from-montague-to-ferrars:north:field-test",
    "patrolZone": "10",
    "id": "seed-ft-ft-normanby-rd-n-2p-dis",
    "createdAt": 1796774400000,
@@ -12839,7 +12846,8 @@
     "fromStreet": "Montague Street",
     "toStreet": "Ferrars Street",
     "side": "south",
-    "suburb": "South Melbourne"
+    "suburb": "South Melbourne",
+    "subFrom": "Field test"
    },
    "restrictions": [
     {
@@ -12864,7 +12872,7 @@
     }
    ],
    "allowListIds": [],
-   "externalId": "copp-normanby-road-from-montague-to-ferrars:south:all",
+   "externalId": "copp-normanby-road-from-montague-to-ferrars:south:field-test",
    "patrolZone": "10",
    "id": "seed-ft-ft-normanby-rd-s-police-only-statutory",
    "createdAt": 1796774400000,
@@ -12884,7 +12892,8 @@
     "fromStreet": "Kerferd Road",
     "toStreet": "Fraser Street",
     "side": "south",
-    "suburb": "Albert Park"
+    "suburb": "Albert Park",
+    "subFrom": "Field test"
    },
    "restrictions": [
     {
@@ -12932,7 +12941,7 @@
      }
     ]
    },
-   "externalId": "copp-beaconsfield-parade-from-kerferd-to-fraser:south:all",
+   "externalId": "copp-beaconsfield-parade-from-kerferd-to-fraser:south:field-test",
    "patrolZone": "10",
    "id": "seed-ft-ft-beaconsfield-pde-p10-foreshore-quick-test",
    "createdAt": 1796774400000,
@@ -13361,7 +13370,8 @@
     "fromStreet": "Faussett Street",
     "toStreet": "Montague Street",
     "side": "north",
-    "suburb": "Albert Park"
+    "suburb": "Albert Park",
+    "subFrom": "Field test"
    },
    "restrictions": [
     {
@@ -13409,7 +13419,8 @@
     "fromStreet": "Faussett Street",
     "toStreet": "Montague Street",
     "side": "south",
-    "suburb": "Albert Park"
+    "suburb": "Albert Park",
+    "subFrom": "Field test"
    },
    "restrictions": [
     {
@@ -13477,7 +13488,8 @@
     "fromStreet": "Faussett Street",
     "toStreet": "Montague Street",
     "side": "north",
-    "suburb": "Albert Park"
+    "suburb": "Albert Park",
+    "subFrom": "Field test"
    },
    "restrictions": [
     {
@@ -13534,7 +13546,8 @@
     "fromStreet": "Faussett Street",
     "toStreet": "Montague Street",
     "side": "south",
-    "suburb": "Albert Park"
+    "suburb": "Albert Park",
+    "subFrom": "Field test"
    },
    "restrictions": [
     {
@@ -13602,7 +13615,8 @@
     "fromStreet": "Bridport Street / Cardigan Place",
     "toStreet": "O'Grady Street",
     "side": "both",
-    "suburb": "Albert Park"
+    "suburb": "Albert Park",
+    "subFrom": "Field test"
    },
    "restrictions": [
     {
@@ -13650,7 +13664,8 @@
     "fromStreet": "Montague Street",
     "toStreet": "Montague Lane",
     "side": "both",
-    "suburb": "Albert Park"
+    "suburb": "Albert Park",
+    "subFrom": "Field test"
    },
    "restrictions": [
     {
@@ -13695,7 +13710,8 @@
     "fromStreet": "Gatehouse Lane",
     "toStreet": "Philipson Street",
     "side": "both",
-    "suburb": "Albert Park"
+    "suburb": "Albert Park",
+    "subFrom": "Field test"
    },
    "councilCode": "copp",
    "rpa": "25",
@@ -13719,7 +13735,8 @@
     "fromStreet": "Reed Street",
     "toStreet": "Danks Street",
     "side": "east",
-    "suburb": "Albert Park"
+    "suburb": "Albert Park",
+    "subFrom": "Field test"
    },
    "restrictions": [
     {
@@ -13764,7 +13781,8 @@
     "fromStreet": "Reed Street",
     "toStreet": "Danks Street",
     "side": "west",
-    "suburb": "Albert Park"
+    "suburb": "Albert Park",
+    "subFrom": "Field test"
    },
    "restrictions": [
     {

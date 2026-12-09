@@ -4,7 +4,7 @@ import { closeDb, putList, saveScan } from '../src/lib/db';
 import { clearDiagnostics, configureDiagnostics, diagnosticsExport } from '../src/lib/diagnostics';
 import { newObservation, timingLocation } from '../src/lib/engine';
 import {
-  acknowledge, alarmHeadline, alarmQueue, deferredNotices, leadMinutes, MINUTE, nativeSchedule, noticeShown, planSegment, reconcile, sounding, stagesOf, tick,
+  acknowledge, alarmHeadline, alarmScreen, displayName, noRunt, alarmQueue, deferredNotices, leadMinutes, MINUTE, nativeSchedule, noticeShown, planSegment, reconcile, sounding, stagesOf, tick,
   type AlarmEntries, type AlarmEvent,
 } from '../src/lib/segmentAlarm';
 import { alarmState, answerAlarm, dismissNotice, resetSegmentAlarmsForTests, runAlarms } from '../src/lib/segmentAlarmRuntime';
@@ -162,7 +162,7 @@ describe('field test 2026-12-07 4: ringing', () => {
     ]);
     expect(nativeSchedule(r.entries)[0]!.title).toBe('Expires 12:06: Marlborough Street (west)');
     expect(nativeSchedule(r.entries)[1]!.title).toBe('Rescan now: Marlborough Street (west)');
-    expect(nativeSchedule(r.entries)[0]!.body).toContain('between Woodstock Street and Dead end');
+    expect(nativeSchedule(r.entries)[0]!.body).toContain('Between Woodstock Street and Dead end');
   });
 
   it('field test 2026-12-08 replay: Stage 1 at 11:22:08, Stage 2 at 11:37:08; the 11:33 rescans move neither', () => {
@@ -277,6 +277,43 @@ describe('field diagnostics 09/12/2026: stale plans', () => {
     const closed = reconcile(fired, [], DAY(11, 40));
     expect(closed.entries).toEqual({});
     expect(kinds(closed.events)).toEqual(['alarm_missed']);
+  });
+});
+
+describe('alarm screen layout (owner, 09/12/2026: no trailing runt lines)', () => {
+  const NB = '\u00a0';
+  const field = { listId: 'kps', street: 'kings place south', between: 'between palmerston cres and millers ln', side: 'north', restriction: '1P', scanCount: 4,
+    latestSightingAt: DAY(13, 27), expiresAt: DAY(14, 27), alarmAt: DAY(14, 12), restrictionEndsAt: DAY(18), deferred: false };
+
+  it('lays the 09/12 field alarm out in parts: names in title case, each cross street whole, a break only before "and"', () => {
+    const a = alarmScreen({ ...field, stage: 2 });
+    expect(a.headline).toBe('RESCAN NOW');
+    expect(a.street).toBe(`Kings Place${NB}South`);
+    expect(a.side).toBe(`North${NB}side`);
+    expect(a.between).toBe(`Between${NB}Palmerston${NB}Cres and${NB}Millers${NB}Ln`);
+    // The only place a line can break: before "and" (never "Millers" / "Ln").
+    expect(a.between.split(' ')).toEqual([`Between${NB}Palmerston${NB}Cres`, `and${NB}Millers${NB}Ln`]);
+    expect(a.detail).toBe(`1P${NB}·${NB}4${NB}scans`);
+    expect(a.time).toBe(`Expired${NB}14:27`);
+    expect(alarmScreen({ ...field, stage: 1 }).headline).toBe('EXPIRES 14:27');
+    // Stage 1's headline gives the time: no second time line.
+    expect(alarmScreen({ ...field, stage: 1 }).time).toBe('');
+    expect(alarmScreen({ ...field, side: 'both' }).side).toBe(`Both${NB}sides`);
+  });
+
+  it('keeps names that already have capitals; joins the last two words of a heading', () => {
+    expect(displayName('Marlborough Street')).toBe('Marlborough Street');
+    expect(displayName('kings place south')).toBe('Kings Place South');
+    expect(noRunt('Rescan now: kings place south')).toBe(`Rescan now: kings place${NB}south`);
+    expect(alarmScreen({ ...field, between: '', side: '' })).toMatchObject({ between: '', side: '' });
+  });
+
+  it('the native alarm gets the screen in parts with its notification text', () => {
+    const r = reconcile({}, [field]);
+    const native = nativeSchedule(r.entries).find((x) => x.id === 'kps#2')!;
+    expect(native.title).toBe('Rescan now: Kings Place South (north)');
+    expect(native.body.split('\n')[0]).toBe('Between Palmerston Cres and Millers Ln');
+    expect(native.screen.between).toBe(`Between${NB}Palmerston${NB}Cres and${NB}Millers${NB}Ln`);
   });
 });
 

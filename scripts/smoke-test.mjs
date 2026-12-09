@@ -1797,12 +1797,13 @@ async function main() {
         obs.getAll().onsuccess = (ov) => {
           const tpl = ov.target.result.find((o) => o.listId === 'smoke-elsewhere');
           const now = Date.now(), limit = tpl.limitMinutes * 60_000;
-          const add = (id, street, startedAt, windowEndsAt) => {
-            lists.put({ ...base, id, name: `${street} smoke`, segment: { ...base.segment, street, fromStreet: 'First St', toStreet: 'Second St' } });
+          const add = (id, street, startedAt, windowEndsAt, fromStreet = 'First St', toStreet = 'Second St') => {
+            lists.put({ ...base, id, name: `${street} smoke`, segment: { ...base.segment, street, fromStreet, toStreet } });
             obs.put({ ...tpl, id: `obs-${id}`, listId: id, plate: 'ALM001', key: 'ALM001', status: 'active', closedAt: null, closedReason: undefined,
               startedAt, allowanceEndsAt: startedAt + limit, windowEndsAt, paymentOnly: false, scanCount: 1 });
           };
-          add('smoke-alarm', 'Alarm Street', now - limit + 10 * 60_000, now + 3 * 3600_000);
+          // Owner 09/12/2026: the field alarm's lower-case names ("ln" was left on a line of its own).
+          add('smoke-alarm', 'kings place south', now - limit + 10 * 60_000, now + 3 * 3600_000, 'palmerston cres', 'millers ln');
           add('smoke-alarm-late', 'Late Street', now - limit + 5 * 60_000, now + 60_000);
         };
       };
@@ -1814,8 +1815,35 @@ async function main() {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-testid=segment-alarm][data-list=smoke-alarm]', { visible: true, timeout: 30000 });
   const alarmText = await page.$eval('[data-testid=segment-alarm]', (el) => el.textContent.replace(/\s+/g, ' '));
-  for (const want of ['Expires ', 'Alarm Street', 'between First St and Second St', '1 scan', 'Confirm', 'Snooze 5 min'])
+  for (const want of ['EXPIRES ', 'Kings Place South', 'Both sides', 'Between Palmerston Cres and Millers Ln', '1 scan', 'Confirm', 'Snooze 5 min'])
     if (!alarmText.includes(want)) throw new Error(`segment alarm missing "${want}": ${alarmText}`);
+  // No runt lines on a phone, at Android's larger font too: a wrapped line never ends with one short word.
+  const alarmViewport = page.viewport();
+  await page.setViewport({ width: 360, height: 800, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+  for (const scale of ['100%', '130%']) {
+    await page.evaluate((scale) => { document.documentElement.style.fontSize = scale; }, scale);
+    const runts = await page.$$eval('[data-testid=segment-alarm] h2, [data-testid=segment-alarm] p, [data-testid=segment-alarm] button', (els) => els.flatMap((el) => {
+      const node = el.firstChild?.nodeType === 3 ? el.firstChild : null;
+      if (!node) return [];
+      const text = node.textContent;
+      const chunks = [];
+      let i = 0;
+      for (const part of text.split(' ')) {
+        const r = document.createRange();
+        r.setStart(node, i); r.setEnd(node, i + part.length);
+        if (part) chunks.push({ part, top: Math.round(r.getClientRects()[0]?.top ?? 0) });
+        i += part.length + 1;
+      }
+      const tops = [...new Set(chunks.map((c) => c.top))];
+      if (tops.length < 2) return [];
+      const last = chunks.filter((c) => c.top === tops.at(-1)).map((c) => c.part).join(' ');
+      return last.replace(/\s/g, '').length < 5 ? [`${el.dataset.testid ?? el.tagName}: "${last}" in "${text}"`] : [];
+    }));
+    if (runts.length) throw new Error(`segment alarm runt lines at ${scale}: ${runts.join('; ')}`);
+  }
+  await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+  await shot('segment-alarm-360');
+  if (alarmViewport) await page.setViewport(alarmViewport);
   await page.waitForSelector('[data-testid=alarm-notice][data-list=smoke-alarm-late]', { visible: true, timeout: 20000 });
   await shot('segment-alarm');
   await page.click('[data-testid=alarm-confirm]');

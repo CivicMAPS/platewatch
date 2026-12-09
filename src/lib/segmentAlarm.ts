@@ -225,12 +225,59 @@ export function noticeShown(entries: AlarmEntries, key: string, now: number): { 
 
 /**
  * Rings to hand the native alarm: each open alarm (stage) under its key, its next ring (its end
- * when none is left), and its end as `expiresAt` (the native alarm marks it missed then).
+ * when none is left), and its end as `expiresAt` (the native alarm marks it missed then). `title`
+ * and `body` are the notification's; `screen` lays out the full-screen alarm (alarmScreen).
  */
-export function nativeSchedule(entries: AlarmEntries): { id: string; at: number; expiresAt: number; title: string; body: string }[] {
+export function nativeSchedule(entries: AlarmEntries): { id: string; at: number; expiresAt: number; title: string; body: string; screen: AlarmScreen }[] {
   return Object.values(entries)
     .filter((e) => OPEN.has(e.status))
-    .map((e) => ({ id: e.key, at: Math.min(e.nextRingAt ?? e.endsAt, e.endsAt), expiresAt: e.endsAt, title: alarmTitle(e), body: alarmBody(e) }));
+    .map((e) => ({ id: e.key, at: Math.min(e.nextRingAt ?? e.endsAt, e.endsAt), expiresAt: e.endsAt, title: alarmTitle(e), body: alarmBody(e), screen: alarmScreen(e) }));
+}
+
+/* ───────────── Full-screen layout (owner, 09/12/2026: no trailing runt lines) ───────────── */
+
+const NBSP = '\u00a0';
+
+/** A name an import left all in lower case ("kings place south") in title case; others as given. */
+export function displayName(s: string): string {
+  const t = s.trim();
+  return /[A-Z]/.test(t) ? t : t.replace(/(^|[\s\-/(])([a-z])/g, (_m, sep: string, c: string) => sep + c.toUpperCase());
+}
+
+/** Kept on one line: a street name never splits ("Millers Ln"). */
+const together = (s: string) => s.trim().replace(/\s+/g, NBSP);
+
+/** "between kings st and york st" → "Between Kings St and York St" (the joining words stay lower case). */
+export function betweenText(between: string): string {
+  const m = /^between (.+?) and (.+)$/i.exec(between.trim());
+  return m ? `Between ${displayName(m[1]!)} and ${displayName(m[2]!)}` : displayName(between);
+}
+
+/** No runt: the last two words stay on one line, so a line never ends with one short word left over. */
+export function noRunt(s: string): string {
+  return s.trim().replace(/\s+(\S+)$/, `${NBSP}$1`);
+}
+
+/**
+ * The alarm screen in parts: headline (RESCAN NOW / EXPIRES 14:27), street, side, the cross
+ * streets (each name kept whole; a break only falls before "and"), restriction and scans, and the
+ * time. Shown by the Android alarm (AlarmActivity) and the in-app alarm.
+ */
+export interface AlarmScreen { headline: string; street: string; side: string; between: string; detail: string; time: string }
+
+export function alarmScreen(e: SegmentAlarmPlan & { stage?: AlarmStage }): AlarmScreen {
+  const stage = e.stage ?? 1;
+  const m = /^between (.+?) and (.+)$/i.exec(e.between.trim());
+  const between = m ? `Between${NBSP}${together(displayName(m[1]!))} and${NBSP}${together(displayName(m[2]!))}` : noRunt(displayName(e.between));
+  return {
+    headline: (stage === 2 ? 'Rescan now' : `Expires ${hhmm(e.expiresAt)}`).toUpperCase(),
+    street: noRunt(displayName(e.street)),
+    side: !e.side ? '' : /^both$/i.test(e.side.trim()) ? `Both${NBSP}sides` : `${displayName(e.side)}${NBSP}side`,
+    between,
+    detail: `${e.restriction}${NBSP}·${NBSP}${e.scanCount}${NBSP}${e.scanCount === 1 ? 'scan' : 'scans'}`,
+    // Stage 1's headline already gives the time.
+    time: stage === 2 ? `Expired${NBSP}${hhmm(e.expiresAt)}` : '',
+  };
 }
 
 const hhmm = (ms: number) => {
@@ -244,9 +291,9 @@ export function alarmHeadline(e: Pick<AlarmEntry, 'stage' | 'expiresAt'>): strin
 }
 
 export function alarmTitle(e: SegmentAlarmPlan & { stage?: AlarmStage }): string {
-  return `${alarmHeadline({ stage: e.stage ?? 1, expiresAt: e.expiresAt })}: ${e.street}${e.side ? ` (${e.side})` : ''}`;
+  return `${alarmHeadline({ stage: e.stage ?? 1, expiresAt: e.expiresAt })}: ${displayName(e.street)}${e.side ? ` (${e.side})` : ''}`;
 }
 
 export function alarmBody(e: SegmentAlarmPlan & { stage?: AlarmStage }): string {
-  return [e.between, `${e.restriction} · ${e.scanCount} ${e.scanCount === 1 ? 'scan' : 'scans'}`, `${e.stage === 2 ? 'Expired' : 'Expires'} ${hhmm(e.expiresAt)}`].filter(Boolean).join('\n');
+  return [betweenText(e.between), `${e.restriction} · ${e.scanCount} ${e.scanCount === 1 ? 'scan' : 'scans'}`, `${e.stage === 2 ? 'Expired' : 'Expires'} ${hhmm(e.expiresAt)}`].filter(Boolean).join('\n');
 }

@@ -306,6 +306,37 @@ export function createApp(db: Db, cfg: Config) {
     return { scanId: c.params.scanId, sha256: got, verifiedAgainstCapture: true };
   });
 
+  /** Image types a wizard photo may be served as; anything else is served as bytes. */
+  const PHOTO_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
+
+  /**
+   * A photo the officer added in the issue wizard (owner 09/12/2026). Accepted only from the issuing
+   * device, after the issue, and only when the bytes hash to the SHA-256 in the signed record.
+   */
+  r.on('PUT', '/api/infringements/:number/photos/:photoId', async (c) => {
+    const keyId = await needDevice(c);
+    const want = str(c.req.headers['x-content-sha256'], 64);
+    const bytes = await c.raw(20 * MB);
+    const got = createHash('sha256').update(bytes).digest('hex');
+    if (got !== want) throw new HttpError(422, 'sha256', 'Photo bytes do not match X-Content-SHA256.');
+    const inf = (await db.query<{ key_id: string; status: string; record: { photos?: { id: string; sha256: string; mime?: string }[] } | null }>('select key_id, status, record from infringements where number = $1', [c.params.number])).rows[0];
+    if (!inf) throw new HttpError(404, 'not_found', 'No such infringement.');
+    if (inf.key_id !== keyId) throw new HttpError(403, 'forbidden', 'Only the issuing device can upload its photos.');
+    if (!inf.record) throw new HttpError(409, 'not_issued', 'Sync the issue before its photos.');
+    const photo = inf.record.photos?.find((p) => p.id === c.params.photoId);
+    if (!photo) throw new HttpError(404, 'not_found', 'That photo is not on the signed record.');
+    if (photo.sha256 !== got) throw new HttpError(422, 'sha256', 'Photo does not match the SHA-256 in the signed record.');
+    const mime = PHOTO_MIMES.includes(String(photo.mime)) ? String(photo.mime) : 'application/octet-stream';
+    const storageKey = cfg.photos ? `infphoto-${got}` : null;
+    if (storageKey) await cfg.photos!.put(storageKey, bytes, mime);
+    await db.query(
+      `insert into infringement_photos (number, photo_id, sha256, mime, bytes, storage_key) values ($1,$2,$3,$4,$5,$6)
+       on conflict (number, photo_id) do nothing`,
+      [c.params.number, c.params.photoId, got, mime, storageKey ? null : bytes, storageKey],
+    );
+    return { number: c.params.number, photoId: c.params.photoId, sha256: got, verifiedAgainstRecord: true };
+  });
+
   /* ─────────── WS3 4.3: known-vehicle tags (shared; removed in CommandMAPS with a reason) ─────────── */
 
   const TAG_KINDS = ['disability', 'px2', 'emergency', 'permit'];
@@ -590,7 +621,10 @@ export function createApp(db: Db, cfg: Config) {
     const record = x.record as { notes?: string; vehicle?: unknown; evidenceOverride?: unknown; handoff?: { evidence?: { scanId: string; role: string; sha256: string }[] } } | null;
     const evidence = record?.handoff?.evidence ?? [];
     const have = new Set((await db.query<{ scan_id: string }>('select scan_id from evidence where scan_id = any($1)', [evidence.map((e) => e.scanId)])).rows.map((e) => e.scan_id));
+    const photos = (x.record as { photos?: Record<string, unknown>[] } | null)?.photos ?? [];
+    const gotPhotos = new Set((await db.query<{ photo_id: string }>('select photo_id from infringement_photos where number = $1', [c.params.number])).rows.map((p) => p.photo_id));
     return {
+      photos: photos.map((p) => ({ ...p, uploaded: gotPhotos.has(String(p.id)) })),
       infringement: { ...infJson(x), notes: record?.notes ?? null, vehicle: record?.vehicle ?? null, evidenceOverride: record?.evidenceOverride ?? null },
       // The scan image is uploaded per scan; a ticket photo (OQ30-3) is held on the handset and listed by hash only.
       evidence: evidence.map((e) => ({ ...e, uploaded: e.role === 'payment_ticket' ? false : have.has(e.scanId) })),
@@ -672,6 +706,14 @@ export function createApp(db: Db, cfg: Config) {
     const row = (await db.query<{ bytes: Buffer | null; storage_key: string | null; mime: string; sha256: string }>('select bytes, storage_key, mime, sha256 from evidence where scan_id = $1', [c.params.scanId])).rows[0];
     const bytes = row?.storage_key && cfg.photos ? await cfg.photos.get(row.storage_key) : row?.bytes;
     if (!row || !bytes) throw new HttpError(404, 'not_found', 'Evidence not uploaded yet.');
+    send(c.res, 200, bytes, { 'Content-Type': row.mime, 'X-Content-SHA256': row.sha256, 'Cache-Control': 'private, max-age=3600' });
+  });
+
+  r.on('GET', '/api/console/infringements/:number/photos/:photoId', async (c) => {
+    await staffAuth(c);
+    const row = (await db.query<{ bytes: Buffer | null; storage_key: string | null; mime: string; sha256: string }>('select bytes, storage_key, mime, sha256 from infringement_photos where number = $1 and photo_id = $2', [c.params.number, c.params.photoId])).rows[0];
+    const bytes = row?.storage_key && cfg.photos ? await cfg.photos.get(row.storage_key) : row?.bytes;
+    if (!row || !bytes) throw new HttpError(404, 'not_found', 'Photo not uploaded yet.');
     send(c.res, 200, bytes, { 'Content-Type': row.mime, 'X-Content-SHA256': row.sha256, 'Cache-Control': 'private, max-age=3600' });
   });
 

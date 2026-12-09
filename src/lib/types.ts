@@ -464,6 +464,30 @@ export interface IssueBundle {
 }
 
 /** The infringement as issued in the wizard; its canonical SHA-256 is signed by the issue statement. */
+/** What an issue-wizard photo shows. */
+export type EvidencePhotoRole = 'vehicle' | 'plate' | 'signage' | 'tyre_valve' | 'context' | 'notice_affixed' | 'other';
+
+/**
+ * A photo added in the issue wizard. The bytes stay on the device (kv `infPhoto:<id>`) until the
+ * backend has them; the record carries the hash, so the upload is checked against what was signed.
+ */
+export interface EvidencePhoto {
+  id: string;
+  role: EvidencePhotoRole;
+  /** ISO 8601: when the camera took it, or when it was added for an upload. */
+  capturedAt: string;
+  sha256: string;
+  source: 'camera' | 'upload';
+  /** An uploaded file's own modified time (ISO), as the file reports it: not verified. */
+  fileTime?: string;
+  /** GPS at the shutter (camera only: an upload's place is not known). */
+  location?: { lat: number; lng: number; accuracyM: number; fixAgeMs: number };
+  mime: string;
+  bytes: number;
+  width?: number;
+  height?: number;
+}
+
 export interface IssuedRecord {
   number: string;
   handoffId: string;
@@ -477,6 +501,8 @@ export interface IssuedRecord {
   issuedAt: string;
   notes: string;
   evidenceOverride?: { reason: string };
+  /** Photos taken or uploaded in the issue wizard (owner 09/12/2026), signed with the record. */
+  photos?: EvidencePhoto[];
   vehicle: Record<string, unknown>;
   officerNumber: string;
   reissueOf?: string;

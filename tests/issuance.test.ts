@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildIssuedRecord, issueProblems, timeFromFor, variantFor } from '../src/lib/issuance';
+import { buildIssuedRecord, evidenceCount, issueProblems, timeFromFor, variantFor } from '../src/lib/issuance';
 import type { InfringementHandoff } from '../src/lib/infringement';
 
 const base = {
@@ -37,5 +37,28 @@ describe('issuing from the hand-off', () => {
   it('records an override of the suggested code', () => {
     const r = buildIssuedRecord({ number: '04471261121001836393', handoff: h({ suggestedCode: '701', basis: 'allowance_exceeded' }, { status: 'not_found' }), values: { offenceCode: '702', timeTo: Date.parse(base.times.timeTo), notes: ' n ', vehicle: veh }, issuedAt: 'x', toIso: (ms) => new Date(ms).toISOString() });
     expect(r).toMatchObject({ offenceCode: '702', offenceOverridden: true, internalVariant: 'no_payment', notes: 'n', vehicle: { registration: 'QXS987', colour: 'White' } });
+  });
+});
+
+describe('photos added in the issue wizard (owner 09/12/2026)', () => {
+  const photo = (id: string, role: 'vehicle' | 'plate' | 'notice_affixed' = 'vehicle') => ({ id, role, capturedAt: '2026-11-21T10:42:00.000+11:00', sha256: id.repeat(64).slice(0, 64), source: 'camera' as const, mime: 'image/jpeg', bytes: 10 });
+  const x = h({ suggestedCode: '701', basis: 'allowance_exceeded' });
+  const values = { offenceCode: '701' as const, timeTo: Date.parse(base.times.timeTo), notes: '', vehicle: veh };
+
+  it('count towards the three photos, so no override is needed once there are three', () => {
+    expect(evidenceCount(x)).toBe(2);
+    expect(issueProblems(x, values)).toEqual(['Fewer than 3 photos: give the override reason.']);
+    expect(evidenceCount(x, [photo('a')])).toBe(3);
+    expect(issueProblems(x, { ...values, photos: [photo('a')] })).toEqual([]);
+  });
+
+  it('a photo of the notice on the windscreen is proof of service, not evidence of the offence', () => {
+    expect(evidenceCount(x, [photo('a', 'notice_affixed')])).toBe(2);
+  });
+
+  it('are signed into the issued record with their hashes', () => {
+    const r = buildIssuedRecord({ number: '1', handoff: x, values: { ...values, photos: [photo('a'), photo('b', 'plate')] }, issuedAt: base.times.timeTo, toIso: (ms) => new Date(ms).toISOString() });
+    expect(r.photos?.map((p) => [p.id, p.role, p.sha256.length])).toEqual([['a', 'vehicle', 64], ['b', 'plate', 64]]);
+    expect('photos' in buildIssuedRecord({ number: '1', handoff: x, values, issuedAt: base.times.timeTo, toIso: (ms) => new Date(ms).toISOString() })).toBe(false);
   });
 });

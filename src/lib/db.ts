@@ -30,7 +30,7 @@ export const LIST_CURSOR_PREFIX = 'backendListCursor:';
 export const TAG_CURSOR_NAMES = ['backendTagCursor', 'backendTagReceiptCursor', 'backendTagChangeCursor', 'backendTagChangeCursorPx2'] as const;
 
 /** What the backend sync sends (DB v7). The payload is read at send time, so one row per record. */
-export type OutboxKind = 'scan' | 'observation' | 'hotEvent' | 'infringement' | 'voidRequest' | 'evidence' | 'restrictionReport' | 'flag' | 'list';
+export type OutboxKind = 'scan' | 'observation' | 'hotEvent' | 'infringement' | 'voidRequest' | 'evidence' | 'infringementPhoto' | 'restrictionReport' | 'flag' | 'list';
 export interface OutboxItem {
   /** `${kind}:${id}` — a newer change to the same record replaces the row. */
   key: string;
@@ -862,6 +862,10 @@ export async function getKvsByPrefix<T>(prefix: string): Promise<T[]> {
 
 export async function putKv(key: string, value: unknown): Promise<void> {
   await (await db()).put('kv', value, key);
+}
+
+export async function deleteKv(key: string): Promise<void> {
+  await (await db()).delete('kv', key);
 }
 
 export async function getHotEventsForEntry(entryId: string): Promise<HotListEvent[]> {

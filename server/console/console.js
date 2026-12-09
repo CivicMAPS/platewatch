@@ -8,6 +8,7 @@ const isManager = () => S.auth && (S.auth.role === 'team_supervisor' || S.auth.r
 const ALERT_STATUS = { active: ['alert', 'Active'], radio_requested: ['alert', 'Radio response requested'], resolved: ['active', 'Resolved — officer OK'], escalated: ['inactive', 'Escalated to Code 1'], acknowledged: ['alert', 'Acknowledged'], cleared: ['active', 'Cleared'], cancelled: ['inactive', 'Cancelled'] };
 const OPEN = new Set(['active', 'radio_requested', 'acknowledged']);
 const INF_PILL = { allocated: ['pending', 'Allocated'], issued: ['issued', 'PIN issued'], cancelled: ['inactive', 'Cancelled'], void_requested: ['alert', 'Void requested'], voided: ['inactive', 'Voided'], paid: ['active', 'Paid'], rejected: ['alert', 'Rejected'] };
+const PHOTO_ROLE = { vehicle: 'Vehicle', plate: 'Number plate', signage: 'Signage', tyre_valve: 'Tyre valve', context: 'Position in the space', notice_affixed: 'Notice on the windscreen', other: 'Other' };
 const VOID_LABEL = { officer_error: 'Officer error', permit_displayed: 'Permit displayed', incorrect_offence: 'Incorrect offence', incorrect_vehicle_details: 'Incorrect vehicle details', non_conforming_signage: 'Non-conforming signage', other: 'Other' };
 const VARIANT_LABEL = { no_payment: 'No valid payment', expired_session: 'Paid session expired (702e)', unknown: 'Unknown (no payment check)', '': '—' };
 
@@ -527,6 +528,14 @@ async function loadDetail() {
             ? img(`/api/console/evidence/${encodeURIComponent(e.scanId)}`, `${label} · ${hash}`)
             : h('div', {}, h('strong', {}, `${label} · photo not uploaded`), h('p', { class: 'mono', title: e.sha256 }, hash));
         })) : null,
+        (d.photos || []).length ? [h('h2', { style: 'margin-top:14px' }, 'Photos added at issue'), h('div', { class: 'thumbs', style: 'margin-top:8px' }, d.photos.map((p) => {
+          const label = `${PHOTO_ROLE[p.role] || p.role} · ${p.source === 'upload' ? 'uploaded' : 'camera'} · ${stamp(p.capturedAt)}`;
+          const where = p.location ? ` · ${p.location.lat.toFixed(6)}, ${p.location.lng.toFixed(6)} ±${p.location.accuracyM} m` : '';
+          const hash = `SHA-256 ${p.sha256.slice(0, 12)}…`;
+          return p.uploaded
+            ? img(`/api/console/infringements/${encodeURIComponent(x.number)}/photos/${encodeURIComponent(p.id)}`, `${label}${where} · ${hash}`)
+            : h('div', {}, h('strong', {}, `${label} · not uploaded yet`), h('p', { class: 'mono', title: p.sha256 }, hash));
+        }))] : null,
         x.status === 'void_requested' && sup ? h('div', { class: 'card', style: 'margin-top:12px' }, h('h2', {}, 'Void decision'), h('label', { class: 'f' }, 'Note', note),
           h('div', { class: 'row', style: 'margin-top:8px' },
             h('button', { class: 'btn primary', onclick: () => voidDecision(x.number, true, note.value) }, 'Approve void'),

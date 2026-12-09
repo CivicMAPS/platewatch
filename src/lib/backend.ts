@@ -19,6 +19,7 @@ import { setAckSeconds } from './safety';
 import { applyInfringementResult, type InfringementHandoff, type InfringementResult } from './infringement';
 import { logAudit } from './audit';
 import { buildIssuedRecord, type WizardValues } from './issuance';
+import { evidencePhotoBlob } from './evidencePhotos';
 import { allocateNumber, closeNumber, deviceKey, getBundle, holdWizard, ifAbandoned, raisePoolFloors, setSigningScope, evidenceJob, parseEvidenceJob, type StoredBundle } from './signer';
 import { policyContext, setBackendListMode } from './listPolicy';
 import { toLocalIso } from './time';
@@ -272,10 +273,11 @@ async function pushOutbox(): Promise<void> {
     chainError = e;
   }
   for (const it of items) {
-    if (it.kind !== 'voidRequest' && it.kind !== 'evidence' && it.kind !== 'restrictionReport' && it.kind !== 'flag') continue;
+    if (it.kind !== 'voidRequest' && it.kind !== 'evidence' && it.kind !== 'infringementPhoto' && it.kind !== 'restrictionReport' && it.kind !== 'flag') continue;
     try {
       const done =
         it.kind === 'voidRequest' ? (await pushVoidRequest(it.id), true)
+        : it.kind === 'infringementPhoto' ? await pushInfringementPhoto(it.id)
         : it.kind === 'restrictionReport' ? await pushRestrictionReport(it.id)
         : it.kind === 'flag' ? await pushFlag(it)
         : await pushEvidence(it.id, it.queuedAt);
@@ -625,6 +627,35 @@ async function pushVoidRequest(number: string): Promise<void> {
   await request('POST', `/api/infringements/${encodeURIComponent(number)}/void-request`, { json: { reason: v.reason, note: v.note, requestedAt: v.requestedAt, officerNumber: settingsRef().officerNumber } });
 }
 
+/** Queue an issue-wizard photo for the backend configured now (job "<scope>|<number>|<photoId>"). */
+export function queueInfringementPhoto(number: string, photoId: string): Promise<void> {
+  return enqueue('infringementPhoto', `${serverScope()}|${number}|${photoId}`);
+}
+
+/**
+ * Upload a photo the officer added in the issue wizard, after its infringement. Kept queued while the
+ * job is for another backend or the issue has not been accepted yet; dropped when the photo or its
+ * record is no longer on this device.
+ */
+async function pushInfringementPhoto(jobId: string): Promise<boolean> {
+  const [forScope, number, photoId] = (() => {
+    const j = jobId.lastIndexOf('|');
+    const i = jobId.lastIndexOf('|', j - 1);
+    return [jobId.slice(0, i), jobId.slice(i + 1, j), jobId.slice(j + 1)];
+  })();
+  if (forScope !== serverScope()) return false;
+  const b = await getBundle(number);
+  const photo = b?.record?.photos?.find((p) => p.id === photoId);
+  if (!b || !photo) return true;
+  const scan = await getScan(b.scanId);
+  const inf = scan?.infringement?.number === number ? scan.infringement : scan?.infringementHistory?.find((r) => r.number === number);
+  if (inf?.sync === 'pending') return false;
+  const blob = await evidencePhotoBlob(photoId);
+  if (!blob) return true;
+  await request('PUT', `/api/infringements/${encodeURIComponent(number)}/photos/${encodeURIComponent(photoId)}`, { body: blob, headers: { 'Content-Type': photo.mime, 'X-Content-SHA256': photo.sha256 }, timeoutMs: 90_000 });
+  return true;
+}
+
 /** How long an evidence job waits for its scan to be saved (the hit is reported before the photo). */
 const EVIDENCE_WAIT_MS = 60 * 60_000;
 
@@ -831,6 +862,7 @@ async function runWizard(args: { handoff: InfringementHandoff; scanId: string; i
       const record = buildIssuedRecord({ number: b.number, handoff: args.handoff, values: outcome.values, issuedAt: toLocalIso(issuedAt), toIso: toLocalIso, ...(args.reissueOf ? { reissueOf: args.reissueOf, reissueReason: args.reissueReason } : {}) });
       const signed = await closeNumber(b.number, record, issuedAt);
       if (!args.reissueOf) await storeSignedIssue(signed, false);
+      for (const p of record.photos ?? []) await queueInfringementPhoto(b.number, p.id);
       requestSync(100);
       return {
         record,
@@ -861,7 +893,7 @@ export async function reissue(scan: ScanRecord, reason: VoidReason): Promise<Sca
   const { result } = await runWizard({
     handoff,
     scanId: scan.id,
-    initial: { offenceCode: orig.record.offenceCode, notes: orig.record.notes, vehicle: orig.record.vehicle, evidenceOverride: orig.record.evidenceOverride?.reason, timeTo: Date.parse(orig.record.timeTo) },
+    initial: { offenceCode: orig.record.offenceCode, notes: orig.record.notes, vehicle: orig.record.vehicle, evidenceOverride: orig.record.evidenceOverride?.reason, timeTo: Date.parse(orig.record.timeTo), ...(orig.record.photos?.length ? { photos: orig.record.photos } : {}) },
     reissueOf: cur.number,
     reissueReason: reason,
   });

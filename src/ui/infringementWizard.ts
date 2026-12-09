@@ -10,6 +10,8 @@ import { evidenceCount, issueProblems, MIN_EVIDENCE_IMAGES, timeFromFor, variant
 import { offenceChipText } from '../lib/offence';
 import type { WizardOutcome } from '../lib/backend';
 import { banner, plateBadge } from './components';
+import { addEvidencePhoto, discardEvidencePhotos, EVIDENCE_ROLES, evidencePhotoBlob, PHOTO_ROLE_LABEL } from '../lib/evidencePhotos';
+import type { EvidencePhoto, EvidencePhotoRole } from '../lib/types';
 
 const STEPS = ['Location & vehicle', 'Evidence & notes', 'Offence & time', 'Review & issue'] as const;
 
@@ -41,7 +43,14 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
     notes: args.initial?.notes ?? String((h as { notesTemplate?: string }).notesTemplate ?? ''),
     vehicle: { registrationType: veh.registrationType ?? '', make: veh.make ?? '', type: veh.type ?? '', colour: veh.colour ?? '', registrationState: veh.registrationState ?? 'VIC', ...(args.initial?.vehicle ?? {}) },
     evidenceOverride: args.initial?.evidenceOverride ?? '',
+    photos: [...(args.initial?.photos ?? [])],
   };
+  // Photos carried over (a reissue) belong to the original record: never discarded here.
+  const carried = new Set((args.initial?.photos ?? []).map((p) => p.id));
+  const thumbs = new Map<string, string>();
+  let photoRole: EvidencePhotoRole = 'vehicle';
+  let photoBusy = false;
+  let photoError = '';
 
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -50,8 +59,45 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
     const finish = (o: WizardOutcome) => {
       render(nothing, host);
       host.remove();
+      for (const url of thumbs.values()) URL.revokeObjectURL(url);
+      if (o.action === 'cancel') void discardEvidencePhotos((v.photos ?? []).filter((p) => !carried.has(p.id)).map((p) => p.id));
       resolve(o);
     };
+    const photos = () => v.photos ?? [];
+    const count = () => evidenceCount(h, photos());
+    const nextRole = (): EvidencePhotoRole => EVIDENCE_ROLES.find((r) => !photos().some((p) => p.role === r) && r !== 'tyre_valve' && r !== 'other') ?? 'other';
+    const addPhotos = async (files: FileList | null, source: 'camera' | 'upload') => {
+      if (!files?.length) return;
+      photoBusy = true;
+      photoError = '';
+      draw();
+      for (const f of Array.from(files)) {
+        try {
+          const p = await addEvidencePhoto(f, photoRole, source);
+          thumbs.set(p.id, URL.createObjectURL(f));
+          v = { ...v, photos: [...photos(), p] };
+          photoRole = nextRole();
+        } catch (e) {
+          photoError = (e as Error).message;
+        }
+      }
+      photoBusy = false;
+      if (count() >= MIN_EVIDENCE_IMAGES) overrideOn = false;
+      draw();
+    };
+    const removePhoto = (p: EvidencePhoto) => {
+      v = { ...v, photos: photos().filter((x) => x.id !== p.id) };
+      const url = thumbs.get(p.id);
+      if (url) URL.revokeObjectURL(url);
+      thumbs.delete(p.id);
+      if (!carried.has(p.id)) void discardEvidencePhotos([p.id]);
+      draw();
+    };
+    // Thumbnails of carried-over photos load from the device store.
+    void Promise.all(photos().map(async (p) => {
+      const b = await evidencePhotoBlob(p.id);
+      if (b) thumbs.set(p.id, URL.createObjectURL(b));
+    })).then(() => draw());
     const set = (patch: Partial<WizardValues>) => {
       v = { ...v, ...patch };
       draw();
@@ -84,9 +130,35 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
             ${field('Colour', 'colour', 'wiz-colour')}
           </div>`;
       if (step === 1)
-        return html`<p class="font-semibold text-neutral-900">Evidence <span class="font-plate">${evidenceCount(h)}/${MIN_EVIDENCE_IMAGES}</span></p>
+        return html`<p class="font-semibold text-neutral-900">Evidence <span class="font-plate" data-testid="wiz-evidence-count">${count()}/${MIN_EVIDENCE_IMAGES}</span></p>
           <ul class="mt-1 grid gap-1 text-sm">${ev.map((e) => html`<li><span class="font-semibold">${ROLE[e.role] ?? e.role}</span> · <span class="font-plate">${stamp(e.capturedAt)}</span> · SHA-256 <span class="font-plate">${e.sha256.slice(0, 12)}…</span></li>`)}</ul>
-          ${evidenceCount(h) < MIN_EVIDENCE_IMAGES
+          <section class="mt-3 rounded-lg border border-neutral-200 p-3" aria-label="Add photos" data-testid="wiz-photos">
+            <p class="field-label">Add a photo of</p>
+            <div class="flex flex-wrap gap-2" role="group" aria-label="What the photo shows">${EVIDENCE_ROLES.map(
+              (r) => html`<button type="button" class="chip-button" aria-pressed=${photoRole === r} data-testid=${`wiz-photo-role-${r}`} @click=${() => { photoRole = r; draw(); }}>${PHOTO_ROLE_LABEL[r]}</button>`,
+            )}</div>
+            <div class="mt-3 grid grid-cols-2 gap-2">
+              <label class="btn-primary cursor-pointer text-center ${photoBusy ? 'pointer-events-none opacity-60' : ''}">Take photo
+                <input type="file" accept="image/*" capture="environment" class="sr-only" data-testid="wiz-photo-camera" @change=${(e: Event) => { const i = e.target as HTMLInputElement; void addPhotos(i.files, 'camera').then(() => { i.value = ''; }); }} /></label>
+              <label class="btn-secondary cursor-pointer text-center ${photoBusy ? 'pointer-events-none opacity-60' : ''}">Upload
+                <input type="file" accept="image/*" multiple class="sr-only" data-testid="wiz-photo-upload" @change=${(e: Event) => { const i = e.target as HTMLInputElement; void addPhotos(i.files, 'upload').then(() => { i.value = ''; }); }} /></label>
+            </div>
+            ${photoBusy ? html`<p class="mt-2 text-xs text-neutral-600" role="status">Saving photo…</p>` : nothing}
+            ${photoError ? html`<p class="mt-2 text-xs font-semibold text-alert-strong" role="alert" data-testid="wiz-photo-error">${photoError}</p>` : nothing}
+            ${photos().length
+              ? html`<ul class="mt-3 grid grid-cols-2 gap-2" data-testid="wiz-photo-list">${photos().map(
+                  (p) => html`<li class="rounded-md border border-neutral-200 p-1 text-xs" data-testid="wiz-photo">
+                    ${thumbs.get(p.id) ? html`<img src=${thumbs.get(p.id)!} alt=${PHOTO_ROLE_LABEL[p.role]} class="aspect-[4/3] w-full rounded object-cover" />` : nothing}
+                    <p class="mt-1 font-semibold">${PHOTO_ROLE_LABEL[p.role]} · ${p.source === 'camera' ? 'camera' : 'uploaded'}</p>
+                    <p class="font-plate">${stamp(p.capturedAt)}${p.location ? ` · ±${p.location.accuracyM} m` : p.source === 'camera' ? ' · no GPS' : ''}</p>
+                    <p class="font-plate text-neutral-600">SHA-256 ${p.sha256.slice(0, 12)}…</p>
+                    ${carried.has(p.id) ? nothing : html`<button type="button" class="btn-ghost mt-1 w-full" data-testid="wiz-photo-remove" @click=${() => removePhoto(p)}>Remove</button>`}
+                  </li>`,
+                )}</ul>`
+              : nothing}
+            <p class="mt-2 text-xs text-neutral-600">Camera photos record the time and GPS at the shutter. Uploaded photos keep their file time; their place is not known. Each photo's SHA-256 is signed into the infringement.</p>
+          </section>
+          ${count() < MIN_EVIDENCE_IMAGES
             ? html`<label class="mt-3 flex min-h-11 items-center gap-2"><input type="checkbox" class="h-5 w-5" data-testid="wiz-override" .checked=${overrideOn} @change=${(e: Event) => { overrideOn = (e.target as HTMLInputElement).checked; draw(); }} /> Fewer than ${MIN_EVIDENCE_IMAGES} photos — override</label>
               ${overrideOn ? html`<label class="block"><span class="field-label">Override reason (required)</span><textarea class="field" rows="2" data-testid="wiz-override-reason" .value=${v.evidenceOverride ?? ''} @input=${(e: Event) => set({ evidenceOverride: (e.target as HTMLTextAreaElement).value })}></textarea></label>` : nothing}`
             : nothing}
@@ -114,7 +186,7 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
           ${row('Time from', html`<span class="font-plate">${stamp(timeFrom())}</span> (locked)`)}
           ${row('Time to', html`<span class="font-plate">${Number.isFinite(v.timeTo) ? stamp(v.timeTo) : '—'}</span>`)}
           ${row('Issuance time', 'captured at issue')}
-          ${row('Evidence', `${evidenceCount(h)} image(s)${overrideOn && v.evidenceOverride ? ` · override: ${v.evidenceOverride}` : ''}`)}
+          ${row('Evidence', `${count()} image(s)${photos().length ? ` (${photos().length} added here)` : ''}${overrideOn && v.evidenceOverride ? ` · override: ${v.evidenceOverride}` : ''}`)}
           ${row('Notes', v.notes || '—')}
         </dl>
         ${p.length ? html`<div class="mt-3">${banner('alert', 'Cannot issue yet', html`<ul class="list-disc pl-4">${p.map((x) => html`<li>${x}</li>`)}</ul>`, 'wiz-problems')}</div>` : nothing}
@@ -137,7 +209,7 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
               <button type="button" class="btn-ghost" data-testid="wiz-cancel" @click=${() => { if (window.confirm(`Cancel this infringement? Number ${formatInfringementNumber(args.number)} is consumed and cannot be used again.`)) finish({ action: 'cancel' }); }}>Cancel</button>
               <button type="button" class="btn-secondary" data-testid="wiz-back" ?disabled=${step === 0} @click=${() => { step -= 1; draw(); }}>Back</button>
               ${last
-                ? html`<button type="button" class="btn-primary" data-testid="wiz-issue" ?disabled=${!canIssue} @click=${() => finish({ action: 'issue', values: { ...v, evidenceOverride: overrideOn ? v.evidenceOverride : undefined } })}>Issue</button>`
+                ? html`<button type="button" class="btn-primary" data-testid="wiz-issue" ?disabled=${!canIssue} @click=${() => finish({ action: 'issue', values: { ...v, evidenceOverride: overrideOn && count() < MIN_EVIDENCE_IMAGES ? v.evidenceOverride : undefined } })}>Issue</button>`
                 : html`<button type="button" class="btn-primary" data-testid="wiz-next" @click=${() => { step += 1; draw(); }}>Next</button>`}
             </footer>
           </section>

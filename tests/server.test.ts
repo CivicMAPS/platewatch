@@ -1055,6 +1055,41 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     expect((await (await fetch(`${base}/api/console/infringements/${b.number}`, { headers: staff })).json()).infringement.status).toBe('allocated');
   });
 
+  it('photos added at issue go up after the issue and must match the signed hash (owner 09/12/2026)', async () => {
+    const { closeDb } = await import('../src/lib/db');
+    await closeDb();
+    await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
+    const backend = await import('../src/lib/backend');
+    const signer = await import('../src/lib/signer');
+    const photos = await import('../src/lib/evidencePhotos');
+    const staff = { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1', 'Content-Type': 'application/json' };
+    const settings = { backendUrl: base, backendToken: DEVICE, officerNumber: '5123' } as never;
+    backend.installBackend(() => settings);
+    const dev = await backend.registerDevice();
+    await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
+    await backend.syncNow();
+
+    const p = await photos.addEvidencePhoto(new Blob(['tyre valve at twelve'], { type: 'image/jpeg' }), 'tyre_valve', 'upload');
+    const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sPhoto' });
+    const values = { offenceCode: '702' as const, timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', photos: [p] };
+    await signer.closeNumber(n.number, buildIssuedRecord({ number: n.number, handoff: handoff(), values, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso }));
+    await backend.queueInfringementPhoto(n.number, p.id);
+    await backend.syncNow();
+    expect(backend.backendState().lastError).toBeUndefined();
+    expect((await (await import('../src/lib/db')).getOutbox()).filter((x) => x.kind === 'infringementPhoto')).toEqual([]);
+
+    const detail = await (await fetch(`${base}/api/console/infringements/${n.number}`, { headers: staff })).json();
+    expect(detail.photos).toMatchObject([{ id: p.id, role: 'tyre_valve', source: 'upload', sha256: p.sha256, uploaded: true }]);
+    const got = await fetch(`${base}/api/console/infringements/${n.number}/photos/${p.id}`, { headers: staff });
+    expect(got.headers.get('x-content-sha256')).toBe(p.sha256);
+    expect(await got.text()).toBe('tyre valve at twelve');
+
+    // Other bytes, or a photo the signed record does not list, are refused.
+    const put = (id: string, bytes: Buffer) => fetch(`${base}/api/infringements/${n.number}/photos/${id}`, { method: 'PUT', headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': dev.keyId, 'Content-Type': 'image/jpeg', 'X-Content-SHA256': createHash('sha256').update(bytes).digest('hex') }, body: new Uint8Array(bytes) });
+    expect((await (await put(p.id, Buffer.from('a different photo'))).json()).error).toBe('sha256');
+    expect((await put('not-on-the-record', Buffer.from('x'))).status).toBe(404);
+  });
+
   it('pointing the handset at another backend: fresh registration, signing key and chain there; the first backend\'s state is kept', async () => {
     const { getKv } = await import('../src/lib/db');
     const backend = await import('../src/lib/backend');

@@ -17,12 +17,12 @@ import { shareFile } from '../../lib/files';
 import { formatLatLng } from '../../lib/geo';
 import { sha256Hex } from '../../lib/hash';
 import { formatClock, formatDateTime, formatStamp } from '../../lib/time';
-import type { LookalikeLink, Observation, PlateList, ScanRecord } from '../../lib/types';
+import type { LookalikeLink, Observation, PlateList, ScanRecord, ServiceEvent, ServiceMethod } from '../../lib/types';
 import { sameVehicleLink } from '../../lib/lookalike';
 import { applyInfringementResult, notAttached, buildHandoff, canIssueInfringement, formatInfringementNumber } from '../../lib/infringement';
 import { logAudit } from '../../lib/audit';
-import { VOID_REASON_LABEL } from '../../lib/issuance';
-import { isConfigured, onBackendChange, paymentSessions, reissue, requestVoid } from '../../lib/backend';
+import { SERVICE_LABEL, VOID_REASON_LABEL } from '../../lib/issuance';
+import { getService, isConfigured, onBackendChange, paymentSessions, reissue, requestVoid, serveInfringement } from '../../lib/backend';
 import { getBundle } from '../../lib/signer';
 import type { VoidReason } from '../../lib/types';
 import type { App, View } from '../app';
@@ -176,6 +176,35 @@ export function recordView(params: Record<string, string>, app: App): View {
   /** Void / reissue (development host with the backend; owner 23/11/2026). */
   let lifecycle: { mode: 'void' | 'reissue'; reason: VoidReason | ''; note: string; error: string } | null = null;
   let hasBundle = false;
+  /** How the notice is served (owner 09/12/2026): the method chosen at issue, and what was done. */
+  let service: { planned: ServiceMethod; done?: ServiceEvent; busy?: boolean; error?: string } | null = null;
+  const loadService = async (number: string) => {
+    const planned = (await getBundle(number))?.record?.service?.method;
+    service = planned ? { planned, done: await getService(number) } : null;
+  };
+  const serviceBlock = (s: ScanRecord): TemplateResult | typeof nothing => {
+    const i = s.infringement;
+    if (!i || i.status === 'cancelled' || !service) return nothing;
+    const sv = service;
+    const d = sv.done;
+    if (d)
+      return html`<p class="mt-2 text-sm" data-testid="record-service">Served: <strong>${SERVICE_LABEL[d.method]}</strong>${d.plannedMethod ? ` (instead of ${SERVICE_LABEL[d.plannedMethod].toLowerCase()}: ${d.changeReason})` : ''} · <span class="font-plate">${formatStamp(Date.parse(d.servedAt))}</span>${d.prints ? ` · printed ${d.prints}×` : ''}${d.affixPhoto ? ' · photo of the affixed notice' : ''}</p>`;
+    return html`<div class="mt-2 grid gap-2" data-testid="record-service-todo">
+      <p class="text-sm">Service to do: <strong>${SERVICE_LABEL[sv.planned]}</strong></p>
+      ${sv.error ? banner('alert', sv.error) : nothing}
+      <button type="button" class="btn-primary" data-testid="record-serve" ?disabled=${!!sv.busy} @click=${async () => {
+        service = { ...sv, busy: true, error: undefined };
+        app.update();
+        try {
+          await serveInfringement(i.number, true);
+          await loadService(i.number);
+        } catch (e) {
+          service = { ...sv, busy: false, error: (e as Error).message };
+        }
+        app.update();
+      }}>Serve the notice</button>
+    </div>`;
+  };
   let unsubBackend: (() => void) | null = null;
 
   const runLifecycle = async () => {
@@ -185,6 +214,7 @@ export function recordView(params: Record<string, string>, app: App): View {
     try {
       scan = l.mode === 'void' ? await requestVoid(scan, l.reason, l.note) : await reissue(scan, l.reason);
       lifecycle = null;
+      if (scan.infringement) await loadService(scan.infringement.number);
     } catch (e) {
       lifecycle = { ...l, error: (e as Error).message };
     }
@@ -545,6 +575,7 @@ export function recordView(params: Record<string, string>, app: App): View {
         await saveScan(out.scan, result.status === 'issued' && timing?.status === 'active' && timing.lastScanId === id ? out.observation : undefined);
       });
       hasBundle = !!(await getBundle(result.number))?.record;
+      await loadService(result.number);
     } catch (error) {
       void logAudit('infringement_error', { ...ids, handoffId, number: issuedNumber, stage, message: (error as Error).message });
       app.toast(`${stage === 'store' ? 'Infringement result not saved to this sighting' : 'Infringement not started'}: ${(error as Error).message}`, 'error');
@@ -576,6 +607,7 @@ export function recordView(params: Record<string, string>, app: App): View {
         if (observation?.status === 'active' && !document.hidden) app.update();
       }, 1000);
       hasBundle = !!(scan?.infringement && (await getBundle(scan.infringement.number))?.record);
+      if (scan?.infringement) await loadService(scan.infringement.number);
       if (disposed) return;
       // A late payment lookup can change the card's offer and timing.
       unsubBackend = onBackendChange(() => {
@@ -644,7 +676,7 @@ export function recordView(params: Record<string, string>, app: App): View {
               : html`<button type="button" class="btn-secondary mt-3 w-full" data-testid="record-manual-open" @click=${() => { manualForm = emptyPayForm(); app.update(); }}>${icon('edit')} Record manual check</button>`
             : nothing}
           ${lookalikeCard(s, observation?.firstScanId === s.id ? timeline.filter((t) => observation?.linkedScanIds?.includes(t.id)) : [])}
-          ${s.infringement ? infringementRecord(s, lifecycleActions(s)) : nothing}
+          ${s.infringement ? infringementRecord(s, html`${serviceBlock(s)}${lifecycleActions(s)}`) : nothing}
           ${stateCard(s, first, locked)}
           ${locked
             ? html`<p class="mt-3 text-sm text-neutral-700" data-testid="record-locked">${icon('lock', 'h-4 w-4 inline')} Evidence locked: an infringement was issued from this scan, so the plate cannot be edited or the record deleted.</p>`

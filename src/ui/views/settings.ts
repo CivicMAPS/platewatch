@@ -18,6 +18,7 @@ import { banner, header, icon, page, spinner, statusPill } from '../components';
 import { offlineMaps } from '../offlineMaps';
 import { LEAD_MAX_MIN, LEAD_MIN_MIN, leadMinutes } from '../../lib/segmentAlarm';
 import { councilName } from '../../lib/listIndex';
+import { canPrint, choosePrinter, chosenPrinter, pairedPrinters, type PairedPrinter } from '../../lib/printer';
 import { alarmPermissions, openAlarmSettings } from '../../lib/segmentAlarmRuntime';
 import { canImportOnDevice, canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
 
@@ -73,6 +74,10 @@ export function settingsView(_p: Record<string, string>, app: App): View {
   let unsubBackend: (() => void) | null = null;
   let backendTest: { tone: 'active' | 'pending' | 'alert'; text: string } | null = null;
   let diagCount = 0;
+  /** Zebra printer for the street notice (owner 09/12/2026). */
+  let printer: PairedPrinter | undefined;
+  let printers: PairedPrinter[] | null = null;
+  let printerError = '';
   const maps = offlineMaps(app);
   let dismissedCount = 0;
   /** Add the Dismissed list to the next export (off by default; it carries evidence images). */
@@ -382,6 +387,8 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       });
       await refresh();
       void maps.load();
+      printer = await chosenPrinter();
+      app.update();
     },
     unmount() {
       unsubBackend?.();
@@ -520,6 +527,35 @@ export function settingsView(_p: Record<string, string>, app: App): View {
                   void syncNow();
                 }} /></label>
             <p class="text-xs text-neutral-600">Required to acknowledge hot-list alerts. Development build only: inside EnforcementMAPS the officer number comes from your sign-in.</p>
+          </section>
+
+          <section class="card mt-4 grid gap-3" data-testid="printer">
+            <h2 class="section-title">Printer</h2>
+            <p class="text-sm">Notices print on a Zebra ZQ mobile printer over Bluetooth. Pair it once in Android's Bluetooth settings, then choose it here.</p>
+            <p class="text-sm">Printer: <strong data-testid="printer-chosen">${printer ? `${printer.name} (${printer.address})` : 'none chosen'}</strong></p>
+            ${canPrint()
+              ? html`<button type="button" class="btn-secondary" data-testid="printer-find" @click=${async () => {
+                  printerError = '';
+                  try {
+                    printers = await pairedPrinters();
+                  } catch (e) {
+                    printerError = (e as Error).message;
+                  }
+                  app.update();
+                }}>Find paired printers</button>
+                ${printers && !printers.length ? html`<p class="text-xs text-neutral-700">No paired devices. Turn Bluetooth on and pair the printer in Android's settings first.</p>` : nothing}
+                ${printers?.length
+                  ? html`<ul class="grid gap-2" data-testid="printer-list">${printers.map(
+                      (p) => html`<li><button type="button" class="chip-button w-full justify-start" aria-pressed=${printer?.address === p.address} @click=${async () => {
+                        await choosePrinter(p);
+                        printer = p;
+                        app.update();
+                      }}>${p.name} <span class="ml-2 font-plate text-xs text-neutral-600">${p.address}</span></button></li>`,
+                    )}</ul>`
+                  : nothing}
+                ${printer ? html`<button type="button" class="btn-ghost" data-testid="printer-forget" @click=${async () => { await choosePrinter(null); printer = undefined; app.update(); }}>Forget printer</button>` : nothing}
+                ${printerError ? banner('alert', 'Printers not listed', printerError) : nothing}`
+              : html`<p class="text-xs text-neutral-600">Printing needs the PlateWatch Android app.</p>`}
           </section>
 
           ${backendSection()}

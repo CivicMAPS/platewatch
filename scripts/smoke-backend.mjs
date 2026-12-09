@@ -323,6 +323,8 @@ async function main() {
     await app.waitForSelector('[data-testid=wiz-time-from]', { visible: true });
     await shot(app, `${name}-step3`);
     await tap(app, '[data-testid=wiz-next]');
+    await tap(app, '[data-testid=wiz-service-post]');
+    await tap(app, '[data-testid=wiz-next]');
     await app.waitForSelector('[data-testid=wiz-review]', { visible: true });
     if (!(await app.$eval('[data-testid=wiz-issue]', (b) => b.disabled))) throw new Error('Issue enabled before the confirmation');
     await tap(app, '[data-testid=wiz-confirm]');
@@ -401,6 +403,8 @@ async function main() {
   await change(app, '[data-testid=wiz-colour]', 'Silver');
   await tap(app, '[data-testid=wiz-next]');
   await tap(app, '[data-testid=wiz-next]');
+  await tap(app, '[data-testid=wiz-next]');
+  // The reissue keeps the original's service method (post).
   await tap(app, '[data-testid=wiz-next]');
   await tap(app, '[data-testid=wiz-confirm]');
   const n3 = (await app.$eval('[data-testid=wiz-number]', (e) => e.textContent)).replace(/\s/g, '');

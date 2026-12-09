@@ -1090,6 +1090,58 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     expect((await put('not-on-the-record', Buffer.from('x'))).status).toBe(404);
   });
 
+  it('service: affixed with a photo of the notice, or posted from the console queue (owner 09/12/2026)', async () => {
+    const { closeDb } = await import('../src/lib/db');
+    await closeDb();
+    await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
+    const backend = await import('../src/lib/backend');
+    const signer = await import('../src/lib/signer');
+    const photos = await import('../src/lib/evidencePhotos');
+    const staff = { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1', 'Content-Type': 'application/json' };
+    const settings = { backendUrl: base, backendToken: DEVICE, officerNumber: '5123' } as never;
+    backend.installBackend(() => settings);
+    const dev = await backend.registerDevice();
+    await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
+    await backend.syncNow();
+    const values = (method: 'affix' | 'post') => ({ offenceCode: '702' as const, timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', service: { method } });
+    const issue = async (scanId: string, method: 'affix' | 'post') => {
+      const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId });
+      await signer.closeNumber(n.number, buildIssuedRecord({ number: n.number, handoff: handoff(), values: values(method), issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso }));
+      return n.number;
+    };
+    const detail = async (n: string) => (await (await fetch(`${base}/api/console/infringements/${n}`, { headers: staff })).json());
+    const serviceCall = (n: string, body: unknown) => fetch(`${base}/api/infringements/${n}/service`, { method: 'POST', headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': dev.keyId, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+    // Affix: printed, then a photo of the notice on the windscreen.
+    const affixed = await issue('sAffix', 'affix');
+    await backend.syncNow();
+    expect((await (await serviceCall(affixed, { method: 'affix', servedAt: toLocalIso(t(8, 28)), prints: 1 })).json()).message).toMatch(/photo/);
+    expect((await (await serviceCall(affixed, { method: 'hand', servedAt: toLocalIso(t(8, 28)), prints: 1 })).json()).error).toBe('service_method');
+    const photo = await photos.addEvidencePhoto(new Blob(['notice under the wiper'], { type: 'image/jpeg' }), 'notice_affixed', 'camera');
+    backend.setServiceFlow(async ({ record }) => ({ number: record.number, method: 'affix', servedAt: toLocalIso(t(8, 28)), prints: 1, printedAt: toLocalIso(t(8, 27)), affixPhoto: photo, location: { lat: -37.81, lng: 144.96, accuracyM: 5 } }));
+    expect((await backend.serveInfringement(affixed))?.method).toBe('affix');
+    await backend.syncNow();
+    expect(backend.backendState().lastError).toBeUndefined();
+    const a = await detail(affixed);
+    expect(a.service).toMatchObject({ method: 'affix', prints: 1, affixPhoto: { id: photo.id, sha256: photo.sha256, uploaded: true }, location: { lat: -37.81 } });
+    expect(a.events.map((e: { action: string }) => e.action)).toContain('served');
+    // Recorded once: a second service is a no-op.
+    expect(await (await serviceCall(affixed, { method: 'post', servedAt: toLocalIso(t(9, 0)), prints: 0, changeReason: 'x' })).json()).toEqual({ status: 'recorded', duplicate: true });
+
+    // Post: queued at once on the device, then posted from the console.
+    const posted = await issue('sPost', 'post');
+    await backend.syncNow();
+    expect((await backend.serveInfringement(posted))?.method).toBe('post');
+    await backend.syncNow();
+    const queue = async () => (await (await fetch(`${base}/api/console/posting-queue`, { headers: staff })).json()).infringements.map((x: { number: string }) => x.number);
+    expect(await queue()).toContain(posted);
+    expect(await queue()).not.toContain(affixed);
+    expect((await (await fetch(`${base}/api/console/infringements/${affixed}/posted`, { method: 'POST', headers: staff })).json()).error).toBe('state');
+    expect((await (await fetch(`${base}/api/console/infringements/${posted}/posted`, { method: 'POST', headers: staff })).json()).status).toBe('posted');
+    expect(await queue()).not.toContain(posted);
+    expect((await detail(posted)).service).toMatchObject({ method: 'post', postedBy: expect.any(String) });
+  });
+
   it('pointing the handset at another backend: fresh registration, signing key and chain there; the first backend\'s state is kept', async () => {
     const { getKv } = await import('../src/lib/db');
     const backend = await import('../src/lib/backend');

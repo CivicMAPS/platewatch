@@ -27,7 +27,7 @@ import { serialPayment } from './paymentQueue';
 import { recordedPaymentOffer } from './recordSummary';
 import { missingExpiredTicketPhoto } from './paymentLookup';
 import { flagPermit } from './permitList';
-import type { HotHitPayload, InfringementRecord, PatrolAreaAssignment, PaymentSession, PlateFlag, PlateList, ScanRecord, Settings, SharedSighting, VoidReason } from './types';
+import type { HotHitPayload, InfringementRecord, IssuedRecord, ServiceEvent, PatrolAreaAssignment, PaymentSession, PlateFlag, PlateList, ScanRecord, Settings, SharedSighting, VoidReason } from './types';
 
 export interface BackendState {
   configured: boolean;
@@ -272,11 +272,13 @@ async function pushOutbox(): Promise<void> {
   } catch (e) {
     chainError = e;
   }
-  for (const it of items) {
-    if (it.kind !== 'voidRequest' && it.kind !== 'evidence' && it.kind !== 'infringementPhoto' && it.kind !== 'restrictionReport' && it.kind !== 'flag') continue;
+  // Issue-wizard photos last: the photo of an affixed notice needs its service sent first.
+  for (const it of [...items].sort((a, b) => Number(a.kind === 'infringementPhoto') - Number(b.kind === 'infringementPhoto'))) {
+    if (it.kind !== 'voidRequest' && it.kind !== 'evidence' && it.kind !== 'infringementPhoto' && it.kind !== 'service' && it.kind !== 'restrictionReport' && it.kind !== 'flag') continue;
     try {
       const done =
         it.kind === 'voidRequest' ? (await pushVoidRequest(it.id), true)
+        : it.kind === 'service' ? await pushService(it.id)
         : it.kind === 'infringementPhoto' ? await pushInfringementPhoto(it.id)
         : it.kind === 'restrictionReport' ? await pushRestrictionReport(it.id)
         : it.kind === 'flag' ? await pushFlag(it)
@@ -645,14 +647,78 @@ async function pushInfringementPhoto(jobId: string): Promise<boolean> {
   })();
   if (forScope !== serverScope()) return false;
   const b = await getBundle(number);
-  const photo = b?.record?.photos?.find((p) => p.id === photoId);
+  const service = await getService(number);
+  const affix = service?.affixPhoto?.id === photoId ? service.affixPhoto : undefined;
+  const photo = b?.record?.photos?.find((p) => p.id === photoId) ?? affix;
   if (!b || !photo) return true;
+  // The photo of an affixed notice is listed by the service, which goes first.
+  if (affix && (await getOutbox()).some((it) => it.kind === 'service' && it.id.endsWith(`|${number}`))) return false;
   const scan = await getScan(b.scanId);
   const inf = scan?.infringement?.number === number ? scan.infringement : scan?.infringementHistory?.find((r) => r.number === number);
   if (inf?.sync === 'pending') return false;
   const blob = await evidencePhotoBlob(photoId);
   if (!blob) return true;
   await request('PUT', `/api/infringements/${encodeURIComponent(number)}/photos/${encodeURIComponent(photoId)}`, { body: blob, headers: { 'Content-Type': photo.mime, 'X-Content-SHA256': photo.sha256 }, timeoutMs: 90_000 });
+  return true;
+}
+
+/* ───────────── Service of the notice (owner 09/12/2026) ───────────── */
+
+export type ServiceFn = (args: { record: IssuedRecord; council: string; resume?: boolean }) => Promise<ServiceEvent | null>;
+let serviceFlow: ServiceFn | null = null;
+export function setServiceFlow(fn: ServiceFn): void {
+  serviceFlow = fn;
+}
+
+const SERVICE_KEY = (number: string) => `service:${number}`;
+
+export function getService(number: string): Promise<ServiceEvent | undefined> {
+  return getKv<ServiceEvent>(SERVICE_KEY(number));
+}
+
+/** Keep the service on the device and queue it (and the photo of an affixed notice) for the backend. */
+export async function recordService(e: ServiceEvent): Promise<void> {
+  await putKv(SERVICE_KEY(e.number), e);
+  if (e.affixPhoto) await queueInfringementPhoto(e.number, e.affixPhoto.id);
+  await enqueue('service', `${serverScope()}|${e.number}`);
+  void logAudit('infringement_served', { number: e.number, method: e.method, plannedMethod: e.plannedMethod, prints: e.prints, affixPhoto: !!e.affixPhoto });
+  requestSync(100);
+}
+
+/**
+ * Serve an issued infringement: right after the issue, or resumed from the record. Post needs nothing
+ * on the street and is queued at once; hand and affix open the service sheet (print, photo). Null
+ * while service is still to do (the officer chose "later").
+ */
+export async function serveInfringement(number: string, resume = false): Promise<ServiceEvent | null> {
+  const done = await getService(number);
+  if (done) return done;
+  const b = await getBundle(number);
+  const record = b?.record;
+  if (!record?.service) return null;
+  if (record.service.method === 'post') {
+    const e: ServiceEvent = { number, method: 'post', servedAt: toLocalIso(Date.now()), prints: 0 };
+    await recordService(e);
+    return e;
+  }
+  if (!serviceFlow) return null;
+  const e = await serviceFlow({ record, council: await council(), resume });
+  if (e) await recordService(e);
+  return e;
+}
+
+async function pushService(jobId: string): Promise<boolean> {
+  const i = jobId.lastIndexOf('|');
+  if (jobId.slice(0, i) !== serverScope()) return false;
+  const number = jobId.slice(i + 1);
+  const e = await getService(number);
+  if (!e) return true;
+  // The issue goes first; a refused issue has nothing to serve.
+  const b = await getBundle(number);
+  const scan = b ? await getScan(b.scanId) : undefined;
+  const inf = scan?.infringement?.number === number ? scan.infringement : scan?.infringementHistory?.find((r) => r.number === number);
+  if (inf?.sync === 'pending') return false;
+  await request('POST', `/api/infringements/${encodeURIComponent(number)}/service`, { json: e });
   return true;
 }
 
@@ -839,7 +905,19 @@ async function wizardPaymentIsCurrent(handoff: InfringementHandoff, scanId: stri
     && payment.paidTo === (check.paidTo === undefined ? undefined : toLocalIso(check.paidTo));
 }
 
-async function runWizard(args: { handoff: InfringementHandoff; scanId: string; initial?: Partial<WizardValues>; reissueOf?: string; reissueReason?: VoidReason }): Promise<{ result: InfringementResult; record?: ReturnType<typeof buildIssuedRecord> }> {
+type WizardArgs = { handoff: InfringementHandoff; scanId: string; initial?: Partial<WizardValues>; reissueOf?: string; reissueReason?: VoidReason };
+
+/** The wizard, then (once issued, the wizard closed) service: print and hand over or affix, or queue for post. */
+async function runWizard(args: WizardArgs): Promise<{ result: InfringementResult; record?: ReturnType<typeof buildIssuedRecord> }> {
+  const out = await runIssueWizard(args);
+  if (out.result.status === 'issued' && out.result.number) {
+    const number = out.result.number;
+    await serveInfringement(number).catch((e: unknown) => void logAudit('infringement_error', { scanId: args.scanId, number, stage: 'service', message: (e as Error).message }));
+  }
+  return out;
+}
+
+async function runIssueWizard(args: WizardArgs): Promise<{ result: InfringementResult; record?: ReturnType<typeof buildIssuedRecord> }> {
   if (!wizard) throw new Error('The issue wizard is not available.');
   const officer = args.handoff.officerNumber;
   const b = await allocateNumber({ officer, council: await council(), scanId: args.scanId });
@@ -893,7 +971,7 @@ export async function reissue(scan: ScanRecord, reason: VoidReason): Promise<Sca
   const { result } = await runWizard({
     handoff,
     scanId: scan.id,
-    initial: { offenceCode: orig.record.offenceCode, notes: orig.record.notes, vehicle: orig.record.vehicle, evidenceOverride: orig.record.evidenceOverride?.reason, timeTo: Date.parse(orig.record.timeTo), ...(orig.record.photos?.length ? { photos: orig.record.photos } : {}) },
+    initial: { offenceCode: orig.record.offenceCode, notes: orig.record.notes, vehicle: orig.record.vehicle, evidenceOverride: orig.record.evidenceOverride?.reason, timeTo: Date.parse(orig.record.timeTo), ...(orig.record.photos?.length ? { photos: orig.record.photos } : {}), ...(orig.record.service ? { service: orig.record.service } : {}) },
     reissueOf: cur.number,
     reissueReason: reason,
   });

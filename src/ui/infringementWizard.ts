@@ -6,14 +6,20 @@
  */
 import { html, nothing, render, type TemplateResult } from 'lit-html';
 import { formatInfringementNumber, type InfringementHandoff } from '../lib/infringement';
-import { evidenceCount, issueProblems, MIN_EVIDENCE_IMAGES, timeFromFor, variantFor, type WizardValues } from '../lib/issuance';
+import { evidenceCount, issueProblems, MIN_EVIDENCE_IMAGES, SERVICE_LABEL, timeFromFor, variantFor, type WizardValues } from '../lib/issuance';
 import { offenceChipText } from '../lib/offence';
 import type { WizardOutcome } from '../lib/backend';
 import { banner, plateBadge } from './components';
 import { addEvidencePhoto, discardEvidencePhotos, EVIDENCE_ROLES, evidencePhotoBlob, PHOTO_ROLE_LABEL } from '../lib/evidencePhotos';
-import type { EvidencePhoto, EvidencePhotoRole } from '../lib/types';
+import type { EvidencePhoto, EvidencePhotoRole, ServiceMethod } from '../lib/types';
 
-const STEPS = ['Location & vehicle', 'Evidence & notes', 'Offence & time', 'Review & issue'] as const;
+const STEPS = ['Location & vehicle', 'Evidence & notes', 'Offence & time', 'Service', 'Review & issue'] as const;
+
+const SERVICE_HELP: Record<ServiceMethod, string> = {
+  hand: 'Print the notice and hand it to the driver. You can describe the driver.',
+  affix: 'Print the notice and fix it to the windscreen, then photograph it in place.',
+  post: 'No notice on the street: the office posts it to the registered owner.',
+};
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const toInput = (ms: number) => {
@@ -44,6 +50,7 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
     vehicle: { registrationType: veh.registrationType ?? '', make: veh.make ?? '', type: veh.type ?? '', colour: veh.colour ?? '', registrationState: veh.registrationState ?? 'VIC', ...(args.initial?.vehicle ?? {}) },
     evidenceOverride: args.initial?.evidenceOverride ?? '',
     photos: [...(args.initial?.photos ?? [])],
+    ...(args.initial?.service ? { service: { ...args.initial.service } } : {}),
   };
   // Photos carried over (a reissue) belong to the original record: never discarded here.
   const carried = new Set((args.initial?.photos ?? []).map((p) => p.id));
@@ -107,7 +114,7 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
     const field = (label: string, key: string, testid: string) => html`<label class="block"><span class="field-label">${label}</span>
       <input class="field" data-testid=${testid} .value=${String(v.vehicle[key] ?? '')} @input=${(e: Event) => setVehicle(key, (e.target as HTMLInputElement).value)} /></label>`;
 
-    const problems = () => issueProblems(h, { ...v, evidenceOverride: overrideOn ? v.evidenceOverride : '' });
+    const problems = () => [...issueProblems(h, { ...v, evidenceOverride: overrideOn ? v.evidenceOverride : '' }), ...(v.service ? [] : ['Choose how the notice is served: hand, affix or post.'])];
     const timeFrom = () => timeFromFor(h, v.offenceCode);
     const chip = (code: '701' | '702') => offenceChipText({ code, internalVariant: variantFor(h, code) === 'expired_session' ? 'expired_session' : 'no_payment' });
 
@@ -176,6 +183,16 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
           </dl>
           <label class="mt-2 block"><span class="field-label">Time to</span><input type="datetime-local" step="1" class="field font-plate" data-testid="wiz-time-to" .value=${toInput(v.timeTo)} @input=${(e: Event) => set({ timeTo: fromInput((e.target as HTMLInputElement).value) })} /></label>
           <p class="mt-1 text-sm text-neutral-700">Issuance time — captured at issue.</p>`;
+      if (step === 3)
+        return html`<p class="field-label">How will the notice be served?</p>
+          <div class="grid gap-2" role="group" aria-label="Service">${(['hand', 'affix', 'post'] as const).map(
+            (m) => html`<button type="button" class="chip-button flex-col items-start text-left" aria-pressed=${v.service?.method === m} data-testid=${`wiz-service-${m}`} @click=${() => set({ service: { method: m, driverDescription: v.service?.driverDescription } })}>
+              <span class="font-semibold">${SERVICE_LABEL[m]}</span><span class="text-xs font-normal text-neutral-700">${SERVICE_HELP[m]}</span></button>`,
+          )}</div>
+          ${v.service?.method === 'hand'
+            ? html`<label class="mt-3 block"><span class="field-label">Driver description (optional)</span><textarea class="field" rows="3" data-testid="wiz-driver" placeholder="e.g. male, about 40, grey hoodie" .value=${v.service.driverDescription ?? ''} @input=${(e: Event) => set({ service: { method: 'hand', driverDescription: (e.target as HTMLTextAreaElement).value } })}></textarea></label>`
+            : nothing}
+          <p class="mt-2 text-xs text-neutral-600">The method, time and place of service are recorded on the infringement and in the evidence package.</p>`;
       const p = problems();
       return html`<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm" data-testid="wiz-review">
           ${row('Infringement number', html`<span class="font-plate font-bold" data-testid="wiz-number">${formatInfringementNumber(args.number)}</span>`)}
@@ -188,6 +205,7 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
           ${row('Issuance time', 'captured at issue')}
           ${row('Evidence', `${count()} image(s)${photos().length ? ` (${photos().length} added here)` : ''}${overrideOn && v.evidenceOverride ? ` · override: ${v.evidenceOverride}` : ''}`)}
           ${row('Notes', v.notes || '—')}
+          ${row('Service', v.service ? `${SERVICE_LABEL[v.service.method]}${v.service.method === 'hand' && v.service.driverDescription?.trim() ? ` · driver: ${v.service.driverDescription.trim()}` : ''}` : '—')}
         </dl>
         ${p.length ? html`<div class="mt-3">${banner('alert', 'Cannot issue yet', html`<ul class="list-disc pl-4">${p.map((x) => html`<li>${x}</li>`)}</ul>`, 'wiz-problems')}</div>` : nothing}
         <label class="mt-3 flex min-h-11 items-center gap-2 font-semibold"><input type="checkbox" class="h-5 w-5" data-testid="wiz-confirm" .checked=${confirmed} @change=${(e: Event) => { confirmed = (e.target as HTMLInputElement).checked; draw(); }} /> I confirm these details are correct</label>`;

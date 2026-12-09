@@ -488,6 +488,30 @@ export interface EvidencePhoto {
   height?: number;
 }
 
+/** How the notice reaches the driver: handed over, affixed to the vehicle, or posted by the office. */
+export type ServiceMethod = 'hand' | 'affix' | 'post';
+
+/**
+ * What happened at service, after the issue (owner 09/12/2026). Kept on the device under kv
+ * `service:<number>` and sent to the backend. Affix needs a photo of the notice on the vehicle; a
+ * notice that could not be handed over or affixed (the driver left) is changed to post.
+ */
+export interface ServiceEvent {
+  number: string;
+  method: ServiceMethod;
+  /** The method chosen in the wizard, when the officer had to change it here. */
+  plannedMethod?: ServiceMethod;
+  changeReason?: string;
+  /** ISO 8601: when the officer finished service (for post: when it was queued). */
+  servedAt: string;
+  location?: { lat: number; lng: number; accuracyM: number };
+  /** Notices printed on the street (reprints included). */
+  prints: number;
+  printedAt?: string;
+  affixPhoto?: EvidencePhoto;
+  driverDescription?: string;
+}
+
 export interface IssuedRecord {
   number: string;
   handoffId: string;
@@ -503,6 +527,8 @@ export interface IssuedRecord {
   evidenceOverride?: { reason: string };
   /** Photos taken or uploaded in the issue wizard (owner 09/12/2026), signed with the record. */
   photos?: EvidencePhoto[];
+  /** How the officer chose to serve the notice (owner 09/12/2026). */
+  service?: { method: ServiceMethod; driverDescription?: string };
   vehicle: Record<string, unknown>;
   officerNumber: string;
   reissueOf?: string;

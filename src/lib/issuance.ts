@@ -11,7 +11,7 @@
  * - Fewer than 3 evidence images needs an override reason (8d-ii.1 / 8d-ii.2).
  */
 import type { InfringementHandoff } from './infringement';
-import type { EvidencePhoto, IssuedRecord, VoidReason } from './types';
+import type { EvidencePhoto, IssuedRecord, ServiceMethod, VoidReason } from './types';
 
 export const MIN_EVIDENCE_IMAGES = 3;
 
@@ -67,7 +67,11 @@ export interface WizardValues {
   evidenceOverride?: string;
   /** Photos taken or uploaded in the wizard. */
   photos?: EvidencePhoto[];
+  /** How the notice will be served; the wizard asks for it before Issue. */
+  service?: { method: ServiceMethod; driverDescription?: string };
 }
+
+export const SERVICE_LABEL: Record<ServiceMethod, string> = { hand: 'Hand to the driver', affix: 'Affix to the vehicle', post: 'Post' };
 
 /** Problems that block Issue (empty = can issue). */
 export function issueProblems(h: HandoffLike, v: WizardValues): string[] {
@@ -104,6 +108,7 @@ export function buildIssuedRecord(args: {
     notes: v.notes.trim(),
     ...(v.evidenceOverride?.trim() ? { evidenceOverride: { reason: v.evidenceOverride.trim() } } : {}),
     ...(v.photos?.length ? { photos: v.photos.map((p) => ({ ...p })) } : {}),
+    ...(v.service ? { service: { method: v.service.method, ...(v.service.method === 'hand' && v.service.driverDescription?.trim() ? { driverDescription: v.service.driverDescription.trim() } : {}) } } : {}),
     vehicle: { ...(h.vehicle as Record<string, unknown>), ...v.vehicle },
     officerNumber: h.officerNumber,
     ...(args.reissueOf ? { reissueOf: args.reissueOf } : {}),

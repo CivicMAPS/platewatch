@@ -62,3 +62,15 @@ describe('photos added in the issue wizard (owner 09/12/2026)', () => {
     expect('photos' in buildIssuedRecord({ number: '1', handoff: x, values, issuedAt: base.times.timeTo, toIso: (ms) => new Date(ms).toISOString() })).toBe(false);
   });
 });
+
+describe('service method signed at issue (owner 09/12/2026)', () => {
+  const x = h({ suggestedCode: '701', basis: 'allowance_exceeded' });
+  const values = { offenceCode: '701' as const, timeTo: Date.parse(base.times.timeTo), notes: '', vehicle: veh, evidenceOverride: 'r' };
+  const build = (service: { method: 'hand' | 'affix' | 'post'; driverDescription?: string }) => buildIssuedRecord({ number: '1', handoff: x, values: { ...values, service }, issuedAt: base.times.timeTo, toIso: (ms) => new Date(ms).toISOString() }).service;
+
+  it('the method goes on the record; a driver description only with hand', () => {
+    expect(build({ method: 'hand', driverDescription: '  grey hoodie ' })).toEqual({ method: 'hand', driverDescription: 'grey hoodie' });
+    expect(build({ method: 'affix', driverDescription: 'left over' })).toEqual({ method: 'affix' });
+    expect(build({ method: 'post' })).toEqual({ method: 'post' });
+  });
+});

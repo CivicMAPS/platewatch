@@ -104,8 +104,13 @@ PostgreSQL. For a LAN `http://` address, build the app with
 ### Connect a handset
 
 1. **Settings → Officer number** (digits, up to 5: it becomes the I-N officer id).
-2. **Settings → Backend**: server URL and the device token → **Test connection**. The device's
-   signing key registers as **Awaiting approval**.
+2. **Settings → Backend**: server URL and the device token → **Save and verify**. It saves both,
+   checks the server answers and accepts the token (a refused token says so), and the device's
+   signing key registers as **Awaiting approval**. Typed changes are not used until saved. Nothing
+   syncs with new details until they are verified. If the server refuses them (wrong token, not a
+   PlateWatch server, a revoked device key), sync stays paused until Save and verify succeeds.
+   **Disconnect from this backend** clears the URL and token; records waiting to be sent stay on
+   the device.
 3. Console → **Roster**: add the officer (staff number, name, officer number, team) and mark the
    team supervisor and dispatch on shift today. Then **Devices** (team supervisor or compliance
    lead) → **Approve**. Until then the device still issues offline;
@@ -253,10 +258,11 @@ Errors: `{ error: <code>, message, details? }`.
 | POST | `/api/infringements/statements` | device | `{ keyId, scanId, allocation, closing?, record? }` → `{ number, status }` (idempotent) |
 | POST | `/api/infringements/:number/void-request` | issuing device | `{ reason, note?, requestedAt, officerNumber }` |
 | PUT | `/api/evidence/:scanId` | device | JPEG body, `X-Content-SHA256` |
-| PUT | `/api/tags/:key` · POST `/api/tags/:key/remove` · GET `/api/tags/removals?since=` | device | Known-vehicle tags: upsert (`removed: true` if CommandMAPS removed it after this tag was made), removal on the handset (`not_confirmed`), removals since the cursor (WS3 4.3) |
+| PUT | `/api/tags/:key` · POST `/api/tags/:key/remove` · GET `/api/tags/removals?since=` | device | Known-vehicle tags (`disability`, `px2`, `emergency`, `permit`; disability / PX2 carry `permit: { number, state, expires }` and `source: manual` when added from the permit list): upsert (`removed: true` if CommandMAPS removed it after this tag was made), removal on the handset (`not_confirmed`), removals since the cursor (WS3 4.3) |
 | PUT | `/api/lists/:id` | device | WS5: `{ list }` or `{ deleted: { at } }` → `{ status: applied }`, or `{ status: stale, current }` when the backend has a later edit. EnforcementMAPS mode: 403 `system_list` for a system list, `not_yours` for another officer's |
 | GET | `/api/lists?after=` | device | Lists changed since the cursor `{ lists: [{ id, deleted, updatedAt, list? }], cursor, more }`: all lists in development; system lists and the officer's own in EnforcementMAPS mode |
-| GET | `/api/tags?after=` | device | Every tag change since the cursor (new, re-confirmed, removed) `{ tags, cursor, more }` |
+| — | `/api/health` → `features: ['tag-permits']` | — | A handset sends PX2 tags and tags with permit details only to a server listing `tag-permits`, and only counts one as sent when the PUT answers `permits: true` (a server from before PX2 dropped the details and said nothing); until then they wait in its outbox |
+| GET | `/api/tags?after=&kinds=px2` | device | Every tag change since the cursor (new, re-confirmed, removed) `{ tags, cursor, more }`. PX2 tags only with `kinds=px2`: a handset from before PX2 would read the kind as a full exemption |
 | GET | `/api/plate-history?plate=` | device | Every officer's sightings of a plate, newest first, no images (`mine` = this device). 404 `shared_history_off` unless `PLATEWATCH_SHARED_HISTORY=on` (WS3 4.2) |
 | GET | `/api/offences` | device | Council offence labels `{ offences: [{ code, label }] }` from `PLATEWATCH_OFFENCES` (OQ30-8) |
 | PUT | `/api/restriction-reports/:id` | device | Missing restrictions on a placeholder segment: segment, listed and confirmed side, note, location, `photo: { sha256, jpegBase64 }` (idempotent, OQ26-14) |

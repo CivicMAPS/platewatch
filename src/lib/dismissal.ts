@@ -42,14 +42,27 @@ export const DISMISS_LABEL: Record<DismissReason, string> = Object.fromEntries(D
 export const FLAG_MESSAGE: Record<PlateFlagKind, string> = {
   emergency: 'Known police / emergency vehicle — check vehicle',
   disability: 'Previous disability permit vehicle — check vehicle for displayed permit',
+  px2: 'PX2 permit vehicle — check vehicle for displayed permit',
   permit: 'Previous resident permit vehicle — check vehicle for displayed permit',
 };
 
 export const FLAG_LABEL: Record<PlateFlagKind, string> = {
   emergency: 'Police / emergency vehicle',
   disability: 'Disability permit vehicle',
+  px2: 'PX2 permit vehicle',
   permit: 'Resident permit displayed',
 };
+
+/** What "Confirmed" does at a known-vehicle check, by tag kind. */
+export const FLAG_CONFIRM_HINT: Record<PlateFlagKind, string> = {
+  disability: 'Permit displayed · double allowance',
+  px2: 'PX2 permit displayed · double allowance',
+  permit: 'Resident permit displayed · no timer',
+  emergency: 'Authorised vehicle · no timer',
+};
+
+/** A PX2 permit gives no access to a disability-only space (owner direction 09/12/2026). */
+export const PX2_DISABILITY_SPACE_TEXT = 'Disability-only space: a PX2 permit gives no access here. The signed time applies.';
 
 /** Where a permit applies here, for the permit pop-up. */
 export const PERMIT_SCOPE_TEXT: Record<PermitScope, string> = {

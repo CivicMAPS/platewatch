@@ -373,9 +373,11 @@ const VIEWS = {
   tags() {
     const sup = isManager();
     const d = S.data.tags || { tags: [], reasons: {} };
-    const KIND = { disability: 'Disability permit', emergency: 'Emergency services', permit: 'Resident permit' };
+    const KIND = { disability: 'Disability permit', px2: 'PX2 permit', emergency: 'Emergency services', permit: 'Resident permit' };
     // A permit tag applies only where its permit does: show the council and area, or the street.
-    const place = (w) => (w ? [w.council, w.rpa ? `RPA ${w.rpa}` : '', w.rpa ? '' : w.street].filter(Boolean).join(' ') : '');
+    // A disability / PX2 permit added on a handset: its number, issuing state and expiry.
+    const place = (t) => (t.where ? [t.where.council, t.where.rpa ? `RPA ${t.where.rpa}` : '', t.where.rpa ? '' : t.where.street].filter(Boolean).join(' ')
+      : [t.permit && t.permit.state, t.permit && t.permit.number, t.permit && t.permit.expires ? `exp ${t.permit.expires}` : '', t.source === 'manual' ? 'added on handset' : ''].filter(Boolean).join(' · '));
     const DEVICE_REASON = { not_confirmed: 'Not confirmed at a vehicle check', removed_on_device: 'Removed on the handset (development)' };
     const f = S.tagForm;
     const form = (t) => h('div', { class: 'stack', 'data-testid': 'tag-remove-form' },
@@ -386,9 +388,9 @@ const VIEWS = {
         h('button', { class: 'btn primary', 'data-testid': 'tag-remove-confirm', onclick: () => removeTag(t.key) }, 'Remove tag'),
         h('button', { class: 'btn', onclick: () => { S.tagForm = null; draw(); } }, 'Cancel')));
     return h('section', { class: 'card' }, h('h2', {}, 'Tagged vehicles'),
-      h('p', { class: 'muted small' }, 'Plates tagged on handsets after a disability-permit, resident-permit or emergency-services dismissal. A removal reaches every handset at its next sync.'),
+      h('p', { class: 'muted small' }, 'Plates tagged on handsets after a disability-permit, resident-permit or emergency-services dismissal, and disability or PX2 permits officers added to the permit list (interstate permits). A removal reaches every handset at its next sync.'),
       table(['Plate', 'Tag', 'Tagged', 'Officer', 'Status', ''], d.tags.map((t) => [
-        plate(t.plate), place(t.where) ? `${KIND[t.kind] || t.kind} · ${place(t.where)}` : KIND[t.kind] || t.kind, h('span', { class: 'mono small' }, stamp(t.createdAt)), h('span', { class: 'mono' }, t.officerNumber || '—'),
+        plate(t.plate), place(t) ? `${KIND[t.kind] || t.kind} · ${place(t)}` : KIND[t.kind] || t.kind, h('span', { class: 'mono small' }, stamp(t.createdAt)), h('span', { class: 'mono' }, t.officerNumber || '—'),
         t.removedAt ? h('span', {}, pill('inactive', 'Removed'), ' ', h('span', { class: 'small' }, `${d.reasons[t.removalReason] || DEVICE_REASON[t.removalReason] || t.removalReason}${t.removalNote ? ` — ${t.removalNote}` : ''} · ${t.removedBy || ''} · ${stamp(t.removedAt)}`)) : pill('active', 'Active'),
         sup && !t.removedAt ? (f && f.key === t.key ? form(t) : h('button', { class: 'btn', 'data-testid': 'tag-remove', onclick: () => { S.tagForm = { key: t.key, reason: '', note: '' }; draw(); } }, 'Remove…')) : '',
       ])));

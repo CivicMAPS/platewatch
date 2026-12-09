@@ -1,0 +1,89 @@
+/**
+ * PR #25 review: a handset updated before its server. A server from before PX2 keeps a disability
+ * tag but drops its permit details while answering success, and refuses PX2: such tags stay queued
+ * on the handset, unsent, until the server says it keeps them (/api/health features: tag-permits).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { closeDb, getOutbox, putFlag } from '../src/lib/db';
+import { holdSync, installBackend, syncNow } from '../src/lib/backend';
+import { DEFAULT_SETTINGS, type PlateFlag } from '../src/lib/types';
+
+const URL_ = 'https://old-server.example';
+const settings = { ...DEFAULT_SETTINGS, backendUrl: URL_, backendToken: 'dev-token', officerNumber: '4471' };
+
+type Call = { method: string; path: string; body?: unknown };
+
+/** A stub backend: `updated` says whether it is the PX2-aware server. */
+function server(state: { updated: boolean; calls: Call[] }) {
+  return vi.fn(async (input: string, init: RequestInit = {}) => {
+    const path = input.slice(URL_.length);
+    const method = init.method ?? 'GET';
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
+    state.calls.push({ method, path, body });
+    const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } });
+    if (path === '/api/health') return json({ ok: true, council: 'test', version: '1', ...(state.updated ? { features: ['tag-permits'] } : {}) });
+    if (path === '/api/devices/register') return json({ keyId: 'k1', status: 'approved', council: 'test' });
+    if (path === '/api/devices/me') return json({});
+    if (path.startsWith('/api/updates')) return json({ cursor: 0, infringements: [] });
+    if (path.startsWith('/api/tags/removals')) return json({ removals: [], receiptCursor: 0 });
+    if (path.startsWith('/api/tags?')) return json({ tags: [], cursor: 0, more: false });
+    if (path.startsWith('/api/lists?')) return json({ lists: [], cursor: 0, more: false });
+    if (path.startsWith('/api/tags/') && method === 'PUT') {
+      if (!state.updated && body?.kind === 'px2') return json({ error: 'tag', message: 'Plate and kind required.' }, 400);
+      return json({ key: path.split('/')[3], removed: false, ...(state.updated ? { permits: true } : {}) });
+    }
+    if (path === '/api/sync') return json({ rejected: [] });
+    return json({});
+  });
+}
+
+const tag = (key: string, patch: Partial<PlateFlag>): PlateFlag => ({ key, plate: key, kind: 'disability', createdAt: 10, sourceScanId: '', confirmedDay: '', ...patch });
+const queuedFlags = async () => (await getOutbox()).filter((o) => o.kind === 'flag').map((o) => o.id).sort();
+const tagPuts = (calls: Call[]) => calls.filter((c) => c.method === 'PUT' && c.path.startsWith('/api/tags/')).map((c) => c.path.split('/')[3]).sort();
+
+beforeEach(async () => {
+  await closeDb();
+  await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); });
+  installBackend(() => settings);
+  holdSync(false);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe('permit tags and a server from before PX2', () => {
+  it('waits, unsent, for the server update; then sends them with their details', async () => {
+    const state = { updated: false, calls: [] as Call[] };
+    vi.stubGlobal('fetch', server(state));
+    await putFlag(tag('DIS001', { permit: { state: 'NSW', expires: '2027-06-30' }, source: 'manual' }));
+    await putFlag(tag('PX2001', { kind: 'px2', source: 'manual' }));
+    await putFlag(tag('SCAN01', { sourceScanId: 'scan-1' }));
+    await syncNow();
+    // The plain tag from a scan goes up; the permit tags are not sent to the old server at all.
+    expect(tagPuts(state.calls)).toEqual(['SCAN01']);
+    expect(await queuedFlags()).toEqual(['DIS001', 'PX2001']);
+    const waiting = (await getOutbox()).find((o) => o.id === 'DIS001');
+    expect(waiting?.rejected).toBeFalsy();
+    expect(waiting?.lastError).toMatch(/server must be updated/);
+
+    // The server is updated (the handset asks again once its 5-minute answer is stale).
+    state.updated = true;
+    state.calls = [];
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 301_000);
+    await syncNow();
+    expect(tagPuts(state.calls)).toEqual(['DIS001', 'PX2001']);
+    expect(state.calls.find((c) => c.path === '/api/tags/DIS001')?.body).toMatchObject({ permit: { state: 'NSW', expires: '2027-06-30' }, source: 'manual' });
+    expect(await queuedFlags()).toEqual([]);
+  });
+
+  it('a tag the server took without acknowledging its details stays queued', async () => {
+    const state = { updated: true, calls: [] as Call[] };
+    const ok = server(state);
+    // Health says yes, but the PUT answers like an older server (no permits acknowledgement).
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      if (input.endsWith('/api/tags/DIS002') && init?.method === 'PUT') return new Response(JSON.stringify({ key: 'DIS002', removed: false }), { status: 200 });
+      return ok(input, init);
+    }));
+    await putFlag(tag('DIS002', { permit: { expires: '2027-01-31' } }));
+    await syncNow();
+    expect(await queuedFlags()).toEqual(['DIS002']);
+  });
+});

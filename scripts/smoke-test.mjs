@@ -873,8 +873,85 @@ async function main() {
   await page.click('[data-testid=tag-remove]');
   await page.waitForSelector('[data-testid=confirm-ok]', { visible: true });
   await page.click('[data-testid=confirm-ok]');
-  await waitText('No tagged vehicles');
+  await waitText('No permits listed');
   log('tagged vehicles: listed and removed in the development build');
+
+  // Owner direction 09/12/2026: Home → Disability & PX2 permits; an officer adds an interstate PX2
+  // permit by plate (state, number, expiry), and the Home count follows.
+  await page.goto(`${ORIGIN}/#/`);
+  await page.waitForSelector('[data-testid=permits-link]', { visible: true });
+  if ((await page.$eval('[data-testid=permits-count]', (e) => e.textContent.trim())) !== '0') throw new Error('permit count should start at 0');
+  await page.click('[data-testid=permits-link]');
+  await page.waitForSelector('[data-testid=permit-add]', { visible: true });
+  await page.click('[data-testid=permit-add]');
+  await page.waitForSelector('[data-testid=permit-form]', { visible: true });
+  await page.click('[data-testid=permit-save]');
+  await waitText('Enter the vehicle’s number plate.');
+  await page.type('[data-testid=permit-plate]', 'nsw px2 1');
+  await page.click('[data-testid=permit-kind-px2]');
+  await page.select('[data-testid=permit-state]', 'NSW');
+  await page.type('[data-testid=permit-number]', 'MPS-778812');
+  await page.$eval('[data-testid=permit-expires]', (el) => { el.value = '2099-06-30'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.click('[data-testid=permit-save]');
+  await page.waitForSelector('[data-testid=permit-list] [data-testid=tag-row]', { visible: true });
+  const permitRow = await page.$eval('[data-testid=permit-list]', (e) => e.textContent.replace(/\s+/g, ' '));
+  if (!/NSWPX21/.test(permitRow) || !/PX2 permit vehicle/.test(permitRow) || !/NSW · MPS-778812 · expires/.test(permitRow)) throw new Error(`permit row: ${permitRow}`);
+  await shot('permit-list');
+  const stored = await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      e.target.result.transaction('flags').objectStore('flags').get('NSWPX21').onsuccess = (ev) => res(ev.target.result);
+    };
+  }));
+  if (stored?.kind !== 'px2' || stored.source !== 'manual' || stored.confirmedDay !== '' || stored.permit?.expires !== '2099-06-30') throw new Error(`stored permit: ${JSON.stringify(stored)}`);
+  await page.goto(`${ORIGIN}/#/`);
+  await page.waitForSelector('[data-testid=permits-link]', { visible: true });
+  if ((await page.$eval('[data-testid=permits-count]', (e) => e.textContent.trim())) !== '1') throw new Error('permit count should be 1');
+  await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction('flags', 'readwrite');
+      tx.objectStore('flags').delete('NSWPX21');
+      tx.oncomplete = () => res(undefined);
+    };
+  }));
+  log('permit list: opened from Home, interstate PX2 permit added with state, number and expiry; Home count follows');
+
+  // A disability & PX2 permits CSV is accepted by Import lists and by Settings → Import backup;
+  // both report the permits added (not "0 lists").
+  const permitsCsv = join(dir, 'interstate-permits.csv');
+  await writeFile(permitsCsv, ['plate,kind,state,permit_number,expires', 'CSVDPS1,disability,NSW,MPS-1,2099-01-31', 'CSVPX21,px2,QLD,,', 'BADROW1,resident,,,', ''].join('\n'));
+  await page.goto(`${ORIGIN}/#/import`);
+  await page.waitForSelector('[data-testid=import-file]');
+  await (await page.$('[data-testid=import-file]')).uploadFile(permitsCsv);
+  await page.waitForSelector('[data-testid=import-permits]', { visible: true });
+  const importPlan = await page.$eval('[data-testid=import-permits]', (e) => e.textContent.replace(/\s+/g, ' '));
+  if (!/2 disability\/PX2 permits added/.test(importPlan)) throw new Error(`import plan: ${importPlan}`);
+  await waitText('Disability & PX2 permits (CSV)');
+  if (!/must be disability or PX2/.test(await page.$eval('[data-testid=import-issues]', (e) => e.textContent))) throw new Error('bad permit row not reported');
+  await shot('permits-csv-import');
+  await page.click('[data-testid=import-save]');
+  await waitText('2 disability/PX2 permit(s) on the permit list');
+  await page.waitForSelector('[data-testid=permits-link]', { visible: true });
+  if ((await page.$eval('[data-testid=permits-count]', (e) => e.textContent.trim())) !== '2') throw new Error('permit count should be 2 after the CSV import');
+  const clearPermits = () => page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction('flags', 'readwrite');
+      tx.objectStore('flags').clear();
+      tx.oncomplete = () => res(undefined);
+    };
+  }));
+  await clearPermits();
+  await page.goto(`${ORIGIN}/#/settings`);
+  await page.waitForSelector('[data-testid=backup-file]');
+  await (await page.$('[data-testid=backup-file]')).uploadFile(permitsCsv);
+  await waitText('Imported 2 disability/PX2 permit(s) to the permit list.');
+  const viaBackup = await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      e.target.result.transaction('flags').objectStore('flags').getAll().onsuccess = (ev) => res(ev.target.result.map((f) => `${f.key}:${f.kind}`).sort());
+    };
+  }));
+  if (JSON.stringify(viaBackup) !== '["CSVDPS1:disability","CSVPX21:px2"]') throw new Error(`permits via Import backup: ${JSON.stringify(viaBackup)}`);
+  await clearPermits();
+  log('permits CSV: accepted by Import lists and by Import backup; both report the permit count');
 
   // Field test 2026-12-07 1.2: a plate timed on Smith St and scanned on another segment is "Seen
   // elsewhere"; the earlier timing stays open until the officer confirms, which closes it and starts

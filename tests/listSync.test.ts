@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, closeDb, deleteFlag, deleteList, enqueue, enqueueLists, getFlag, getList,
-  getKv, getOutbox, getQueuedList, getScan, putFlag, putKv, putList, putLists, removeOutbox, replaceAll, saveScan,
+  getFlags, getKv, getLists, getOutbox, getQueuedList, getScan, putFlag, putKv, putList, putLists, putPermitFlags, removeOutbox, replaceAll, saveScan,
 } from '../src/lib/db';
 import { listGoesUp } from '../src/lib/backend';
 import type { HotList, ScanRecord } from '../src/lib/types';
@@ -105,10 +105,10 @@ describe('WS5: lists on the backend, device side', () => {
 
   it('restoring a backup with tags makes the next sync fetch every tag and tag removal again', async () => {
     for (const merge of [false, true]) {
-      for (const name of ['backendTagCursor', 'backendTagReceiptCursor', 'backendTagChangeCursor']) await putKv(`${name}:https://backend.example`, 9);
+      for (const name of ['backendTagCursor', 'backendTagReceiptCursor', 'backendTagChangeCursor', 'backendTagChangeCursorPx2']) await putKv(`${name}:https://backend.example`, 9);
       await putKv('backendListCursor:https://backend.example:4471', 42);
       await replaceAll({ lists: [], observations: [], scans: [], flags: [], merge });
-      for (const name of ['backendTagCursor', 'backendTagReceiptCursor', 'backendTagChangeCursor']) expect(await getKv(`${name}:https://backend.example`)).toBeUndefined();
+      for (const name of ['backendTagCursor', 'backendTagReceiptCursor', 'backendTagChangeCursor', 'backendTagChangeCursorPx2']) expect(await getKv(`${name}:https://backend.example`)).toBeUndefined();
       // A merge without lists leaves the lists as they are, so their cursor stays.
       expect(await getKv('backendListCursor:https://backend.example:4471')).toBe(merge ? 42 : undefined);
     }
@@ -139,3 +139,47 @@ describe('WS5: lists on the backend, device side', () => {
     expect(await getFlag('TAG1')).toBeUndefined();
   });
 });
+
+describe('PR #25 review: permit tags on the device', () => {
+  const tag = (patch: Record<string, unknown> = {}) => ({ key: 'PX2001', plate: 'PX2001', kind: 'px2' as const, createdAt: 10, sourceScanId: '', confirmedDay: '', ...patch });
+
+  it('a newer tag from another handset replaces the record whole: a renewal without an expiry clears the old one', async () => {
+    await putFlag(tag({ permit: { state: 'NSW', expires: '2026-12-31' }, source: 'manual' }));
+    expect(await applyRemoteFlag(tag({ createdAt: 20 }))).toBe(true);
+    const f = await getFlag('PX2001');
+    expect(f?.permit).toBeUndefined();
+    expect(f?.source).toBeUndefined();
+    // The same tag re-confirmed keeps its details.
+    await applyRemoteFlag(tag({ createdAt: 30, permit: { expires: '2027-06-30' } }));
+    await applyRemoteFlag(tag({ createdAt: 30, confirmedDay: '2026-12-09' }));
+    expect(await getFlag('PX2001')).toMatchObject({ confirmedDay: '2026-12-09', permit: { expires: '2027-06-30' } });
+  });
+
+  it('in EnforcementMAPS an officer permit never replaces an emergency or resident-permit tag', async () => {
+    await putFlag(tag({ key: 'EMR001', plate: 'EMR001', kind: 'emergency' }));
+    await putFlag(tag({ key: 'RES001', plate: 'RES001', kind: 'permit' }));
+    await putFlag(tag({ key: 'DIS001', plate: 'DIS001', kind: 'disability' }));
+    await clearOutbox();
+    const kept = await putPermitFlags(
+      ['EMR001', 'RES001', 'DIS001', 'NEW001'].map((k) => tag({ key: k, plate: k, createdAt: 50, source: 'manual' })),
+      { keepProtected: true },
+    );
+    expect(kept.map((f) => f.key)).toEqual(['EMR001', 'RES001']);
+    const kinds = Object.fromEntries((await getFlags()).map((f) => [f.key, f.kind]));
+    expect(kinds).toEqual({ EMR001: 'emergency', RES001: 'permit', DIS001: 'px2', NEW001: 'px2' });
+    expect(await keys()).toEqual(['flag:DIS001', 'flag:NEW001']);
+    // The development build may replace any tag.
+    expect(await putPermitFlags([tag({ key: 'EMR001', plate: 'EMR001', createdAt: 60 })], { keepProtected: false })).toEqual([]);
+    expect((await getFlag('EMR001'))?.kind).toBe('px2');
+  });
+
+  it('lists and permits from one import are saved together or not at all', async () => {
+    const broken = { ...timed({ id: 'ok-list' }) } as unknown as Parameters<typeof putLists>[0][number];
+    const noKey = { ...timed(), id: undefined } as unknown as Parameters<typeof putLists>[0][number];
+    await expect(putPermitFlags([tag()], { keepProtected: false, lists: [broken, noKey] })).rejects.toThrow();
+    expect(await getLists()).toEqual([]);
+    expect(await getFlags()).toEqual([]);
+    expect(await getOutbox()).toEqual([]);
+  });
+});
+

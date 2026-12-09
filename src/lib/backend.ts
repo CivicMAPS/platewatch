@@ -24,6 +24,7 @@ import { toLocalIso } from './time';
 import { serialPayment } from './paymentQueue';
 import { recordedPaymentOffer } from './recordSummary';
 import { missingExpiredTicketPhoto } from './paymentLookup';
+import { flagPermit } from './permitList';
 import type { HotHitPayload, InfringementRecord, PatrolAreaAssignment, PaymentSession, PlateFlag, PlateList, ScanRecord, Settings, SharedSighting, VoidReason } from './types';
 
 export interface BackendState {
@@ -56,7 +57,7 @@ const CURSOR_KEY = serverKey('backendCursor');
 const LAST_KEY = serverKey('backendLast');
 const TAG_CURSOR_KEY = serverKey(TAG_CURSOR_NAMES[0]);
 const TAG_RECEIPT_KEY = serverKey(TAG_CURSOR_NAMES[1]);
-const TAG_CHANGE_KEY = serverKey(TAG_CURSOR_NAMES[2]);
+const TAG_CHANGE_KEY = serverKey(TAG_CURSOR_NAMES[3]);
 // Per officer as well: in EnforcementMAPS mode each officer is sent a different set of lists, so one
 // officer's cursor would skip another's older lists on a shared handset.
 const LIST_CURSOR_KEY = () => `${LIST_CURSOR_PREFIX}${serverScope()}:${settingsRef().officerNumber?.trim() ?? ''}`;
@@ -289,6 +290,19 @@ async function pushOutbox(): Promise<void> {
  * WS3 4.3: a known-vehicle tag, or its removal on this device. A tag the backend already had removed
  * (in CommandMAPS, after this tag was made) is dropped here too.
  */
+const TAG_PERMITS_WAIT = 'The server must be updated before PX2 tags and permit details are sent; they wait on this device.';
+/** Whether the server keeps PX2 tags and permit details (its /api/health lists tag-permits), per server. */
+let tagPermitSupport: { scope: string; ok: boolean; at: number } | undefined;
+async function serverKeepsTagPermits(): Promise<boolean> {
+  const scope = serverScope();
+  // Asked again after 5 minutes, so a server updated during the shift is noticed.
+  if (tagPermitSupport?.scope === scope && Date.now() - tagPermitSupport.at < 300_000) return tagPermitSupport.ok;
+  const h = await request<{ features?: unknown }>('GET', '/api/health', { timeoutMs: 8000 });
+  const ok = Array.isArray(h.features) && h.features.includes('tag-permits');
+  tagPermitSupport = { scope, ok, at: Date.now() };
+  return ok;
+}
+
 async function pushFlag(item: OutboxItem): Promise<boolean> {
   const key = item.id;
   const change = await getQueuedFlag(item);
@@ -299,7 +313,15 @@ async function pushFlag(item: OutboxItem): Promise<boolean> {
     if (!(await acknowledgeFlagRemoval(item)) || !f) return false;
   }
   if (f) {
-    const res = await request<{ removed?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay, ...(f.where ? { where: f.where } : {}) } });
+    // A server from before PX2 rejects a PX2 tag, and keeps a disability tag but drops its permit
+    // details while answering success: such tags wait here until the server is updated.
+    const needsPermits = f.kind === 'px2' || !!f.permit || f.source === 'manual';
+    if (needsPermits && !(await serverKeepsTagPermits())) throw new BackendError(0, 'server_update', TAG_PERMITS_WAIT);
+    const res = await request<{ removed?: boolean; permits?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay, ...(f.where ? { where: f.where } : {}), ...(f.permit ? { permit: f.permit } : {}), ...(f.source ? { source: f.source } : {}) } });
+    if (needsPermits && !res.permits) {
+      tagPermitSupport = undefined;
+      throw new BackendError(0, 'server_update', TAG_PERMITS_WAIT);
+    }
     if (res.removed) await dropFlagIf(key, (cur) => !!cur && cur.createdAt <= f.createdAt);
     return true;
   }
@@ -421,11 +443,11 @@ async function pullTags(): Promise<void> {
   let after = (await getKv<number>(key)) ?? 0;
   let changed = false;
   for (let page = 0; page < 100; page++) {
-    const res = await request<{ tags: (PlateFlag & { removedAt: number | null })[]; cursor: number; more: boolean }>('GET', `/api/tags?after=${after}`);
+    const res = await request<{ tags: (PlateFlag & { removedAt: number | null; permit?: unknown; source?: string })[]; cursor: number; more: boolean }>('GET', `/api/tags?after=${after}&kinds=px2`);
     if (TAG_CHANGE_KEY() !== key) return;
     for (const { removedAt, ...t } of res.tags) {
       if (removedAt) continue;
-      const flag: PlateFlag = { key: t.key, plate: t.plate, kind: t.kind, createdAt: t.createdAt, sourceScanId: t.sourceScanId ?? '', confirmedDay: t.confirmedDay ?? '', ...(t.where ? { where: t.where } : {}) };
+      const flag: PlateFlag = { key: t.key, plate: t.plate, kind: t.kind, createdAt: t.createdAt, sourceScanId: t.sourceScanId ?? '', confirmedDay: t.confirmedDay ?? '', ...(t.where ? { where: t.where } : {}), ...flagPermit(t.permit), ...(t.source === 'manual' ? { source: 'manual' as const } : {}) };
       if (await applyRemoteFlag(flag)) changed = true;
     }
     if (res.cursor > after) {
@@ -680,6 +702,7 @@ export function syncNow(): Promise<void> {
     if (applyListMode(undefined)) bumpRemote();
     return Promise.resolve();
   }
+  if (syncHeld) return Promise.resolve();
   if (running) {
     again = true;
     return running;
@@ -964,12 +987,24 @@ export function installBackend(getSettings: () => Settings): void {
   });
 }
 
-export function backendSettingsChanged(): void {
+let syncHeld = false;
+/**
+ * Settings → Save and verify: no sync while a newly saved server and token are being checked, and
+ * none after the server refused them, until they are verified or changed (or the app restarts).
+ */
+export function holdSync(hold: boolean): void {
+  syncHeld = hold;
+}
+
+export function backendSettingsChanged(opts: { sync?: boolean } = {}): void {
   setState({ configured: isConfigured(), device: undefined, lastSyncAt: undefined, lastError: undefined });
   // Show this server's registration (none yet for a new server: the next sync registers).
   void getKv<BackendState['device']>(DEVICE_KEY()).then((device) => device && setState({ device }));
   void getKv<number>(LAST_KEY()).then((lastSyncAt) => lastSyncAt && setState({ lastSyncAt }));
-  if (isConfigured()) void syncNow();
+  if (isConfigured() && opts.sync !== false) {
+    syncHeld = false;
+    void syncNow();
+  }
 }
 
 /** Start the background loop (every 30 s, when back online, and when the app is shown). */

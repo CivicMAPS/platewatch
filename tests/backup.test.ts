@@ -344,7 +344,7 @@ describe('restore read a piece at a time (large backup restore)', () => {
       flags: [{ plate: 'OLD001', kind: 'disability', createdAt: 1, sourceScanId: 'old-scan', confirmedDay: '2026-11-30' }],
     });
     const r = await restoreBackup(new StreamOnly([old]), false);
-    expect(r).toEqual({ lists: 1, scans: 1, dismissed: 0 });
+    expect(r).toEqual({ lists: 1, scans: 1, dismissed: 0, tags: 1 });
     expect((await getScan('old-scan'))?.plate).toBe('OLD001');
   });
 

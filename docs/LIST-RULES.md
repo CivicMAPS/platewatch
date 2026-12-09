@@ -29,11 +29,12 @@ is **development**, so a typo can never lock officers out during field testing.
 | Edit / delete an officer list | Yes | Yes, on the day it was created |
 | Officer list after its day | Kept | Hidden from Home; read-only if opened (boundary: local midnight) |
 
-## Plate tags (known disability / emergency vehicles)
+## Plate tags (known disability / PX2 / emergency vehicles)
 
 | | Development (now) | EnforcementMAPS |
 |---|---|---|
-| Remove a tag | Settings → Tagged vehicles, or Dismiss at a vehicle check | Dismiss at a vehicle check; otherwise CommandMAPS operational dashboard, supervisors and above with parking services branch authority (`canRemoveTagsInCommandMaps`) |
+| View the permit list, add a disability or PX2 permit | Home → Disability & PX2 permits (any officer) | Same |
+| Remove a tag | Home → Disability & PX2 permits, or Dismiss at a vehicle check | Dismiss at a vehicle check; otherwise CommandMAPS operational dashboard, supervisors and above with parking services branch authority (`canRemoveTagsInCommandMaps`) |
 
 See `docs/PERMITS-AND-EXEMPTIONS.md`.
 

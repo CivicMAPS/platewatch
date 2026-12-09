@@ -43,6 +43,8 @@ import {
 import { captureKey, captureToRow, capturesFromCsvRows, capturesFromKml, isCaptureHeader, isKml, type FieldCapture } from './fieldCapture';
 import { compactVehicle, REGISTRATION_STATES, registrationTypeCode, vehicleOf, vehicleTypeCode } from './vehicle';
 import { parsePermitNumber, permitRecords, permitToEntry, validatePermitRecord } from './permit';
+import { manualPermitError, type ManualPermitInput } from './permitList';
+import { localDateString } from './time';
 
 /* ───────────────────────────── Results ───────────────────────────── */
 
@@ -94,6 +96,7 @@ export type ImportKind =
   | 'allow-csv'
   | 'hot-csv'
   | 'bays-csv'
+  | 'permits-csv'
   | 'civicmaps-kerbside'
   | 'civicmaps-road-segment'
   | 'civicmaps-survey'
@@ -113,6 +116,8 @@ export interface ImportResult {
   issues: ImportIssue[];
   /** Sides and stretches left out on purpose (nothing to time), for the report. */
   skipped: string[];
+  /** Disability and PX2 permits (permits CSV): tags for the permit list, not lists. */
+  permits?: ManualPermitInput[];
 }
 
 /* ───────────────────────────── Templates ───────────────────────────── */
@@ -156,6 +161,11 @@ export const CSV_TEMPLATES = {
     fileName: 'platewatch-hot-list-template.csv',
     header: 'list_name,plate,risk_level,risks,registration_state,registration_type,type,make,colour,notes,alert_message,owner_description',
     example: 'Officer safety,ABC123,high,Aggressive;Threats / intimidation,VIC,private,ute,Toyota,White,Approach with a second officer,Do not approach — prior aggressive male driver interaction,"Male, 40s, heavy build"',
+  },
+  permits: {
+    fileName: 'platewatch-disability-px2-permits-template.csv',
+    header: 'plate,kind,state,permit_number,expires',
+    example: ['DPS123,disability,NSW,MPS-1234567,2027-06-30', 'PX2456,px2,QLD,PX2-778812,', 'ABC789,disability,SA,,'].join('\n'),
   },
 } as const;
 
@@ -1220,7 +1230,72 @@ function permitsFromJson(file: string, records: unknown[], out: ImportResult): v
   out.drafts.push(...lists.values());
 }
 
-export function parseImportFile(text: string, file: string): ImportResult {
+/* ───────────────────────────── Disability & PX2 permits ───────────────────────────── */
+
+const pick = (row: Row, ...names: string[]): string => {
+  for (const n of names) if (row[n]?.trim()) return row[n]!.trim();
+  return '';
+};
+
+/** Every column a permits CSV may hold (current names and the older ones still read). */
+const PERMIT_COLUMNS = ['plate', 'kind', 'permit_type', 'type', 'state', 'issuing_state', 'registration_state', 'permit_number', 'permit_no', 'number', 'expires', 'expiry', 'valid_to'];
+
+/**
+ * A disability or PX2 permits CSV (checked after the allow and hot lists, whose list_name /
+ * risk_level columns win): a plate and a permit column, or only permit-template columns — so
+ * `plate`, `plate,state` and `plate,valid_to` are permit files too.
+ */
+function isPermitsHeader(header: readonly string[]): boolean {
+  if (!header.includes('plate')) return false;
+  if (['kind', 'permit_type', 'permit_number', 'expires', 'expiry', 'issuing_state'].some((h) => header.includes(h))) return true;
+  return header.filter(Boolean).every((h) => PERMIT_COLUMNS.includes(h));
+}
+
+/** Permit kind as written: blank or a disability word is a disability permit; PX2 is PX2. */
+function permitKindOf(v: string): ManualPermitInput['kind'] | null {
+  const k = v.trim().toLowerCase().replace(/[\s_-]+/g, '');
+  if (!k || ['disability', 'disabled', 'dps', 'dpp', 'mps', 'disabilitypermit', 'disabilityparkingpermit'].includes(k)) return 'disability';
+  if (k === 'px2' || k === 'px2permit') return 'px2';
+  return null;
+}
+
+function permitsFromCsv(file: string, table: string[][], now: number, out: ImportResult): void {
+  const today = localDateString(now);
+  const byKey = new Map<string, ManualPermitInput>();
+  for (const { line, row } of rowsWithHeader(table).rows) {
+    const kind = permitKindOf(pick(row, 'kind', 'permit_type', 'type'));
+    if (!kind) {
+      out.issues.push({ file, row: line, message: `kind "${pick(row, 'kind', 'permit_type', 'type')}" must be disability or PX2.` });
+      continue;
+    }
+    const rawExpiry = pick(row, 'expires', 'expiry', 'valid_to');
+    const expires = isoDate(rawExpiry);
+    if (expires === null) {
+      out.issues.push({ file, row: line, message: 'expires must be YYYY-MM-DD or DD/MM/YYYY.' });
+      continue;
+    }
+    const input: ManualPermitInput = {
+      plate: row.plate ?? '',
+      kind,
+      ...(pick(row, 'state', 'issuing_state', 'registration_state') ? { state: pick(row, 'state', 'issuing_state', 'registration_state').toUpperCase() } : {}),
+      ...(pick(row, 'permit_number', 'permit_no', 'number') ? { number: pick(row, 'permit_number', 'permit_no', 'number') } : {}),
+      ...(expires ? { expires } : {}),
+    };
+    const problem = manualPermitError(input, today);
+    if (problem) {
+      out.issues.push({ file, row: line, message: problem });
+      continue;
+    }
+    // The same plate twice: the later row wins.
+    const key = plateKey(normalisePlate(input.plate));
+    byKey.delete(key);
+    byKey.set(key, input);
+  }
+  out.permits = [...byKey.values()];
+  if (!out.permits.length && !out.issues.length) out.issues.push({ file, message: 'The file has no permit rows.' });
+}
+
+export function parseImportFile(text: string, file: string, now = Date.now()): ImportResult {
   const out: ImportResult = { file, kind: 'unknown', drafts: [], issues: [], skipped: [] };
   const trimmed = text.replace(/^﻿/, '').trim();
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
@@ -1281,8 +1356,11 @@ export function parseImportFile(text: string, file: string): ImportResult {
   } else if (header.includes('plate') && header.includes('list_name')) {
     out.kind = 'allow-csv';
     allowFromCsv(file, table, out);
+  } else if (isPermitsHeader(header)) {
+    out.kind = 'permits-csv';
+    permitsFromCsv(file, table, now, out);
   } else if (/\.(csv|txt)$/i.test(file)) {
-    out.issues.push({ file, row: 1, message: 'CSV header not recognised: start from one of the PlateWatch templates (timed segments, allow list or hot list).' });
+    out.issues.push({ file, row: 1, message: 'CSV header not recognised: start from one of the PlateWatch templates (timed segments, allow list, hot list or disability & PX2 permits).' });
   } else {
     out.issues.push({ file, message: 'Not a recognised file: expected a PlateWatch CSV template or a CivicMAPS-preview JSON data file.' });
   }

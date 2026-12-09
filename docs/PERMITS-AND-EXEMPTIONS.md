@@ -14,12 +14,43 @@ Code: `src/lib/engine.ts` (`decideTimed`, `findPermits`, `isStatutoryRestriction
 1. **No restriction in force** and no running timing → *Not in force*; nothing recorded.
 2. **Alert dismissed earlier in this restriction period** (same list, same plate) → recorded
    as exempt ("Exempt · <reason>"), no timer.
-3. **Tagged plate** (disability / emergency, see below), not in a statutory restriction:
-   confirmed today → emergency: recorded, no timer; disability: timed against 2 × the allowance.
-   Otherwise the *check vehicle* pop-up.
+3. **Tagged plate** (disability / PX2 / emergency, see below), not in a statutory restriction:
+   confirmed today → emergency: recorded, no timer; disability and PX2: timed against 2 × the
+   allowance (a PX2 permit gives no access to disability-only spaces: the signed time applies).
+   Otherwise the *check vehicle* pop-up. A listed permit past its expiry date no longer applies.
 4. **Permit held** for the plate on any allow list, not in a statutory restriction → the
    *permit* pop-up.
 5. Timing as before: re-sighting (within allowance / overstay) or new sighting.
+
+## Disability & PX2 permit list (owner direction 09/12/2026)
+
+The council's data holds only the disability and PX2 permits its state issued. **Home → Disability
+& PX2 permits** (also in Settings) lists every disability and PX2 permit on the device and lets any
+officer add one by plate — interstate permits in particular:
+
+| Field | |
+|---|---|
+| Number plate | Required |
+| Permit type | **Disability** or **PX2** only |
+| Issuing state or territory | Optional (VIC, NSW, QLD, SA, WA, TAS, ACT, NT) |
+| Permit number | Optional |
+| Expiry date | Optional; after it the permit no longer applies at a scan and is shown *Expired* |
+
+Many permits at once: fill the disability & PX2 permits CSV template (docs/IMPORT-TEMPLATES.md), then
+load it with **Import lists** or **Settings → Import backup**.
+
+An added permit is a plate tag like one left by a *Disability permit displayed* dismissal, so the
+first scan of the plate (and the first on each later day) shows the *check vehicle* pop-up with the
+permit's state, number and expiry. **Confirmed**:
+
+| Kind | Timed (green sign) space, paid or not | Disability-only space | Statutory (red sign) |
+|---|---|---|---|
+| Disability | 2 × the allowance | Prescribed (signed) time | Never exempt |
+| PX2 | 2 × the allowance | **No access** — the signed time applies; the pop-up says so | Never exempt |
+
+Added permits sync to the backend with their details (`plate_tags.tag_permit`, `tag_source =
+manual`) and show in CommandMAPS → Tagged vehicles, where supervisors remove them as any tag.
+Other tagged vehicles (emergency, resident permit displayed) are listed below the permits.
 
 ## Resident permits — the permit pop-up
 

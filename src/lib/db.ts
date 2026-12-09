@@ -22,7 +22,12 @@ export const RESTRICTION_REPORT_PREFIX = 'restrictionReport:';
 /** WS5: the backend's list pull cursor, one per server and officer (`backendListCursor:<server>:<officer>`). */
 export const LIST_CURSOR_PREFIX = 'backendListCursor:';
 /** WS3 4.3 / WS5: the backend's tag cursors, one each per server (`<name>:<server>`): removals by time and by receipt, and tag changes. */
-export const TAG_CURSOR_NAMES = ['backendTagCursor', 'backendTagReceiptCursor', 'backendTagChangeCursor'] as const;
+/**
+ * Tag cursors by server. The tag feed leaves PX2 tags out for handsets that do not ask for them, so
+ * this build reads it afresh under backendTagChangeCursorPx2 (not the older backendTagChangeCursor):
+ * PX2 tags skipped before the update arrive.
+ */
+export const TAG_CURSOR_NAMES = ['backendTagCursor', 'backendTagReceiptCursor', 'backendTagChangeCursor', 'backendTagChangeCursorPx2'] as const;
 
 /** What the backend sync sends (DB v7). The payload is read at send time, so one row per record. */
 export type OutboxKind = 'scan' | 'observation' | 'hotEvent' | 'infringement' | 'voidRequest' | 'evidence' | 'restrictionReport' | 'flag' | 'list';
@@ -352,7 +357,9 @@ export async function applyRemoteFlag(f: PlateFlag): Promise<boolean> {
   const mine = await tx.objectStore('flags').get(f.key);
   const removal = await tx.objectStore('kv').get(FLAG_REMOVAL + f.key) as FlagRemoval | undefined;
   const apply = (!mine || mine.createdAt < f.createdAt || (mine.createdAt === f.createdAt && (f.confirmedDay ?? '') > (mine.confirmedDay ?? ''))) && !(removal && removal.at >= f.createdAt);
-  if (apply) await tx.objectStore('flags').put(mine ? { ...mine, ...f } : f);
+  // A newer tag replaces the record whole: details it leaves out (a permit's expiry, where) go.
+  // The same tag re-confirmed keeps its details and takes the later confirmation.
+  if (apply) await tx.objectStore('flags').put(mine && mine.createdAt === f.createdAt ? { ...mine, ...f } : f);
   await tx.done;
   return apply;
 }
@@ -570,6 +577,8 @@ export interface FlagRemoval {
   at: number;
 }
 const FLAG_REMOVAL = 'flagRemoval:';
+/** Tags an officer's permit never replaces in EnforcementMAPS (only CommandMAPS removes them). */
+export const PROTECTED_TAG_KINDS: readonly PlateFlag['kind'][] = ['emergency', 'permit'];
 
 function tagAfterRemoval(flag: PlateFlag, removal: FlagRemoval | undefined): PlateFlag {
   return removal && flag.createdAt <= removal.at ? { ...flag, createdAt: removal.at + 1 } : flag;
@@ -583,6 +592,45 @@ export async function putFlag(f: PlateFlag): Promise<void> {
   await queue(tx.objectStore('outbox'), 'flag', f.key);
   await tx.done;
   queued();
+}
+
+/**
+ * Disability & PX2 permits added on the device (the permit list, a permits CSV), saved in one
+ * transaction and queued for the backend. With `keepProtected` (EnforcementMAPS: tags are removed
+ * in CommandMAPS only), a plate already tagged as an emergency or resident-permit vehicle keeps
+ * that tag: replacing it would be a removal. Returns the permits not saved for that reason.
+ */
+export async function putPermitFlags(fs: readonly PlateFlag[], opts: { keepProtected: boolean; lists?: readonly PlateList[] }): Promise<PlateFlag[]> {
+  const lists = opts.lists ?? [];
+  if (!fs.length && !lists.length) return [];
+  const tx = (await db()).transaction(['flags', 'lists', 'kv', 'outbox'], 'readwrite');
+  const kept: PlateFlag[] = [];
+  try {
+    // Lists from the same import go in the same transaction: all of it is saved, or none.
+    for (const l of lists) {
+      await tx.objectStore('lists').put(l);
+      await tx.objectStore('kv').delete(LIST_DELETED + l.id);
+      await queue(tx.objectStore('outbox'), 'list', l.id);
+    }
+    for (const f of fs) {
+      const mine = await tx.objectStore('flags').get(f.key);
+      if (opts.keepProtected && mine && PROTECTED_TAG_KINDS.includes(mine.kind)) {
+        kept.push(f);
+        continue;
+      }
+      const removal = await tx.objectStore('kv').get(FLAG_REMOVAL + f.key) as FlagRemoval | undefined;
+      await tx.objectStore('flags').put(tagAfterRemoval(f, removal));
+      await queue(tx.objectStore('outbox'), 'flag', f.key);
+    }
+  } catch (e) {
+    // A write refused outright (a bad record) does not abort the transaction by itself.
+    try { tx.abort(); } catch { /* already finished */ }
+    await tx.done.catch(() => undefined);
+    throw e;
+  }
+  await tx.done;
+  if (lists.length || fs.length > kept.length) queued();
+  return kept;
 }
 
 /** Remove a tag on this device, with the reason, and queue the removal for the backend. */

@@ -122,7 +122,8 @@ export function createApp(db: Db, cfg: Config) {
 
   r.on('GET', '/api/health', async () => {
     await db.query('select 1');
-    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString() };
+    // features: what handsets may rely on. tag-permits: PX2 tags and permit details on tags are kept.
+    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features: ['tag-permits'] };
   });
 
   /* ─────────────────────────── Device API ─────────────────────────── */
@@ -307,7 +308,21 @@ export function createApp(db: Db, cfg: Config) {
 
   /* ─────────── WS3 4.3: known-vehicle tags (shared; removed in CommandMAPS with a reason) ─────────── */
 
-  const TAG_KINDS = ['disability', 'emergency', 'permit'];
+  const TAG_KINDS = ['disability', 'px2', 'emergency', 'permit'];
+  const TAG_STATES = ['VIC', 'NSW', 'QLD', 'SA', 'WA', 'TAS', 'ACT', 'NT'];
+  /** A disability / PX2 permit's details (number, issuing state, expiry), text fields only; null otherwise. */
+  const tagPermit = (v: unknown): string | null => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    const src = v as Record<string, unknown>;
+    const out: Record<string, string> = {};
+    const number = str(src.number, 40).trim();
+    const state = str(src.state, 3).trim().toUpperCase();
+    const expires = str(src.expires, 10).trim();
+    if (number) out.number = number;
+    if (TAG_STATES.includes(state)) out.state = state;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(expires)) out.expires = expires;
+    return Object.keys(out).length ? JSON.stringify(out) : null;
+  };
   /** A permit tag's place (council, parking area, street), text fields only; null for other kinds. */
   const tagWhere = (v: unknown): string | null => {
     if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
@@ -334,9 +349,10 @@ export function createApp(db: Db, cfg: Config) {
   r.on('PUT', '/api/tags/:key', async (c) => {
     const keyId = await needDevice(c);
     const key = plateKey(normalisePlate(str(c.params.key, 16)));
-    const b = await c.body<{ plate?: string; kind?: string; createdAt?: number; sourceScanId?: string; confirmedDay?: string; where?: unknown }>();
+    const b = await c.body<{ plate?: string; kind?: string; createdAt?: number; sourceScanId?: string; confirmedDay?: string; where?: unknown; permit?: unknown; source?: string }>();
     const kind = need(str(b.kind, 16), 'kind');
-    if (!key || !TAG_KINDS.includes(kind)) throw new HttpError(400, 'tag', 'Plate and kind (disability / emergency / permit) required.');
+    if (!key || !TAG_KINDS.includes(kind)) throw new HttpError(400, 'tag', 'Plate and kind (disability / px2 / emergency / permit) required.');
+    const permitTag = kind === 'disability' || kind === 'px2';
     const createdAt = num(b.createdAt);
     if (createdAt === null) throw new HttpError(400, 'createdAt', 'createdAt required.');
     const removed = await changeTags(async (q) => {
@@ -346,12 +362,14 @@ export function createApp(db: Db, cfg: Config) {
       );
       if (tombstone.rowCount) return true;
       const row = (await q.query<{ removed: boolean }>(
-      `insert into plate_tags (key, plate, kind, created_at, source_scan_id, confirmed_day, officer_number, device_key_id, tag_where)
-       values ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7,$8,$9)
+      `insert into plate_tags (key, plate, kind, created_at, source_scan_id, confirmed_day, officer_number, device_key_id, tag_where, tag_permit, tag_source)
+       values ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7,$8,$9,$10,$11)
        on conflict (key) do update set
          plate = case when excluded.created_at > plate_tags.created_at then excluded.plate else plate_tags.plate end,
          kind = case when excluded.created_at > plate_tags.created_at then excluded.kind else plate_tags.kind end,
          tag_where = case when excluded.created_at > plate_tags.created_at then excluded.tag_where else plate_tags.tag_where end,
+         tag_permit = case when excluded.created_at > plate_tags.created_at then excluded.tag_permit else plate_tags.tag_permit end,
+         tag_source = case when excluded.created_at > plate_tags.created_at then excluded.tag_source else plate_tags.tag_source end,
          created_at = greatest(plate_tags.created_at, excluded.created_at),
          confirmed_day = case
            when excluded.created_at > plate_tags.created_at then excluded.confirmed_day
@@ -366,11 +384,13 @@ export function createApp(db: Db, cfg: Config) {
          removal_note = case when plate_tags.removed_at is not null and excluded.created_at > plate_tags.removed_at then null else plate_tags.removal_note end,
          updated_at = now()
        returning removed_at is not null as removed`,
-      [key, normalisePlate(str(b.plate, 16)) || key, kind, createdAt, str(b.sourceScanId, 64) || null, str(b.confirmedDay, 10) || null, c.device?.officerNumber ?? null, keyId, kind === 'permit' ? tagWhere(b.where) : null],
+      [key, normalisePlate(str(b.plate, 16)) || key, kind, createdAt, str(b.sourceScanId, 64) || null, str(b.confirmedDay, 10) || null, c.device?.officerNumber ?? null, keyId, kind === 'permit' ? tagWhere(b.where) : null,
+        permitTag ? tagPermit(b.permit) : null, permitTag && b.source === 'manual' ? 'manual' : null],
       )).rows[0];
       return !!row?.removed;
     });
-    return { key, removed };
+    // permits: this server keeps PX2 and permit details (older servers dropped them and said nothing).
+    return { key, removed, permits: true };
   });
 
   /** A tag removed on a handset (not confirmed at a vehicle check). */
@@ -421,14 +441,19 @@ export function createApp(db: Db, cfg: Config) {
     return { removals, cursor: Math.max(since, ...removals.map((x) => x.removedAt)) };
   });
 
-  /** WS5: every tag change since the cursor (new, re-confirmed or removed), so tags reach every handset. */
+  /**
+   * WS5: every tag change since the cursor (new, re-confirmed or removed), so tags reach every handset.
+   * PX2 tags go only to handsets that say they understand them (`kinds=px2`): a handset from before
+   * PX2 would read the unknown kind as a full exemption and start no clock.
+   */
   r.on('GET', '/api/tags', async (c) => {
     await needDevice(c);
     const after = Number(c.url.searchParams.get('after') ?? 0);
     if (!Number.isSafeInteger(after) || after < 0) throw new HttpError(400, 'cursor', 'Invalid tag cursor.');
-    const { rows } = await db.query('select * from plate_tags where change_no > $1 order by change_no limit 500', [after]);
+    const px2 = (c.url.searchParams.get('kinds') ?? '').split(',').includes('px2');
+    const { rows } = await db.query(`select * from plate_tags where change_no > $1 ${px2 ? '' : "and kind <> 'px2'"} order by change_no limit 500`, [after]);
     return {
-      tags: rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, sourceScanId: t.source_scan_id, where: t.tag_where ?? undefined, removedAt: ms(t.removed_at) })),
+      tags: rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, sourceScanId: t.source_scan_id, where: t.tag_where ?? undefined, permit: t.tag_permit ?? undefined, source: t.tag_source ?? undefined, removedAt: ms(t.removed_at) })),
       cursor: rows.length ? Number(rows.at(-1).change_no) : after,
       more: rows.length === 500,
     };
@@ -438,7 +463,7 @@ export function createApp(db: Db, cfg: Config) {
     await staffAuth(c);
     const rows = await db.query('select * from plate_tags order by (removed_at is null) desc, coalesce(removed_at, created_at) desc limit 500');
     return {
-      tags: rows.rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, where: t.tag_where ?? null, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, officerNumber: t.officer_number, sourceScanId: t.source_scan_id, removedAt: ms(t.removed_at), removedBy: t.removed_by, removalReason: t.removal_reason, removalNote: t.removal_note })),
+      tags: rows.rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, where: t.tag_where ?? null, permit: t.tag_permit ?? null, source: t.tag_source ?? null, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, officerNumber: t.officer_number, sourceScanId: t.source_scan_id, removedAt: ms(t.removed_at), removedBy: t.removed_by, removalReason: t.removal_reason, removalNote: t.removal_note })),
       reasons: TAG_REMOVAL_REASONS,
     };
   });

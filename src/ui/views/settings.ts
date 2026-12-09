@@ -1,9 +1,11 @@
 import { html, nothing } from 'lit-html';
 import { PLATE_STATE_CODES } from '../../lib/plate';
 import { createRef, ref } from 'lit-html/directives/ref.js';
-import { createBackup, restoreBackup } from '../../lib/backup';
-import { countDismissed, enqueueAll, purgeScansOlderThan } from '../../lib/db';
-import { backendSettingsChanged, backendState, onBackendChange, registerDevice, syncNow, testConnection } from '../../lib/backend';
+import { createBackup, restoreBackup, restoreSummary } from '../../lib/backup';
+import { parseImportFile } from '../../lib/importer';
+import { manualPermitFlag } from '../../lib/permitList';
+import { countDismissed, enqueueAll, purgeScansOlderThan, putPermitFlags } from '../../lib/db';
+import { BackendError, backendSettingsChanged, backendState, holdSync, onBackendChange, registerDevice, syncNow, testConnection } from '../../lib/backend';
 import { clearDiagnostics, countDiagnostics, diagnosticsExport } from '../../lib/diagnostics';
 import { saveFile } from '../../lib/files';
 import { formatLatLng, geo, type GeoState } from '../../lib/geo';
@@ -30,6 +32,31 @@ async function permission(name: 'camera' | 'geolocation'): Promise<PermState> {
   }
 }
 
+/** Why a typed backend address cannot be used, or null. Plain http only for local test servers. */
+export function backendUrlProblem(url: string): string | null {
+  if (!url) return 'Enter the server URL, for example https://platewatch.civicmaps.com.au.';
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return 'The server URL is not a web address. It starts with https://.';
+  }
+  const local = /^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|\[::1\])$/.test(u.hostname);
+  if (u.protocol === 'https:' || (u.protocol === 'http:' && local)) return null;
+  return 'The server URL must start with https://.';
+}
+
+/** A connection check's failure, in words an officer can act on. */
+export function backendFailure(e: unknown): string {
+  if (e instanceof BackendError) {
+    if (e.status === 401) return 'The server did not accept this token. Check the access token or device token and save again.';
+    if (e.code === 'revoked') return 'This device’s key was revoked on this server. A supervisor re-approves it in CommandMAPS (Devices).';
+    if (e.status === 403) return `The server refused this device: ${e.message}`;
+    if (e.status === 404) return 'This address answered, but it is not a PlateWatch server. Check the server URL.';
+  }
+  return (e as Error)?.message || 'The connection check failed.';
+}
+
 export function settingsView(_p: Record<string, string>, app: App): View {
   const importRef = createRef<HTMLInputElement>();
   let cameraPerm: PermState = 'unknown';
@@ -43,7 +70,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
   let busy = false;
   let unsubGeo: (() => void) | null = null;
   let unsubBackend: (() => void) | null = null;
-  let backendTest: { tone: 'active' | 'alert'; text: string } | null = null;
+  let backendTest: { tone: 'active' | 'pending' | 'alert'; text: string } | null = null;
   let diagCount = 0;
   const maps = offlineMaps(app);
   let dismissedCount = 0;
@@ -114,7 +141,35 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     await refresh();
   };
 
+  /** A disability & PX2 permits CSV picked here (not a backup): its permits join the permit list. */
+  const importPermitsCsv = async (file: File) => {
+    busy = true;
+    app.update();
+    try {
+      const now = Date.now();
+      const r = parseImportFile(await file.text(), file.name, now);
+      if (r.kind !== 'permits-csv') throw new Error('Not a PlateWatch backup or a disability & PX2 permits CSV.');
+      const permits = r.permits ?? [];
+      const kept = await putPermitFlags(permits.map((p) => manualPermitFlag(p, now)), { keepProtected: !canRemoveTagsOnDevice(policyContext()) });
+      const added = permits.length - kept.length;
+      const skipped = r.issues.length ? ` ${r.issues.length} row(s) not imported: ${r.issues.slice(0, 3).map((i) => `${i.row ? `row ${i.row}: ` : ''}${i.message}`).join(' ')}` : '';
+      const protectedNote = kept.length ? ` ${kept.length} left as tagged (changed in CommandMAPS): ${kept.map((f) => f.plate).join(', ')}.` : '';
+      app.toast(`Imported ${added} disability/PX2 permit(s) to the permit list.${protectedNote}${skipped}`, added ? (skipped || protectedNote ? 'warn' : 'success') : 'error');
+    } catch (e) {
+      app.toast(`Import failed: ${(e as Error).message}`, 'error');
+    } finally {
+      busy = false;
+      await refresh();
+    }
+  };
+
   const importBackup = async (file: File) => {
+    if (/\.(csv|txt)$/i.test(file.name) || file.type === 'text/csv') {
+      // The same rule as Import lists: in EnforcementMAPS, bulk imports are made in CommandMAPS.
+      if (!canImportOnDevice(policyContext()))
+        return app.toast('Permit files are imported in CommandMAPS. Add a single permit from Home → Disability & PX2 permits.', 'error');
+      return importPermitsCsv(file);
+    }
     const merge = await app.confirm({
       title: 'Import backup',
       body: 'Merge keeps existing lists and adds/updates from the file.\nReplace deletes everything on this device first.',
@@ -134,7 +189,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     app.update();
     try {
       const r = await restoreBackup(file, merge);
-      app.toast(`Imported ${r.lists} list(s), ${r.scans} scan record(s)${r.dismissed ? ` and ${r.dismissed} dismissed capture(s)` : ''}.`, 'success');
+      app.toast(restoreSummary(r), 'success');
     } catch (e) {
       app.toast(`Import failed: ${(e as Error).message}`, 'error');
     } finally {
@@ -178,26 +233,83 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     void refresh();
   };
 
-  const saveBackend = async (patch: { backendUrl?: string; backendToken?: string }) => {
-    await app.updateSettings(patch);
-    backendTest = null;
-    backendSettingsChanged();
-    app.update();
+  /** Backend details as typed, saved only with "Save and verify" (null: as saved). */
+  let draftUrl: string | null = null;
+  let draftToken: string | null = null;
+  const draft = () => ({ url: (draftUrl ?? app.settings.backendUrl).trim(), token: (draftToken ?? app.settings.backendToken).trim() });
+  const draftDirty = () => {
+    const d = draft();
+    return d.url !== app.settings.backendUrl.trim() || d.token !== app.settings.backendToken.trim();
   };
 
-  const runBackendTest = async () => {
+  /**
+   * Check the saved server and token: the server answers as PlateWatch, and registering the device
+   * key (which checks the token) is not refused. Sync starts only once this passes; a refusal keeps
+   * it held, so queued work is not sent with details the server does not accept.
+   */
+  const runBackendTest = async (): Promise<boolean> => {
     backendTest = null;
     busy = true;
     app.update();
+    let ok = false;
     try {
       const h = await testConnection();
+      if (!h || typeof h !== 'object' || !h.version) throw new BackendError(404, 'not_platewatch', 'not a PlateWatch server');
       const d = await registerDevice();
-      backendTest = { tone: 'active', text: `Connected · council ${h.council} · server v${h.version} · device key ${d.keyId} ${d.status}` };
+      if (d.status === 'revoked') throw new BackendError(403, 'revoked', 'device revoked');
+      backendTest = d.status === 'pending'
+        ? { tone: 'pending', text: `Connected · council ${h.council} · server v${h.version} · device key ${d.keyId} waiting for approval in CommandMAPS` }
+        : { tone: 'active', text: `Connected · council ${h.council} · server v${h.version} · device key ${d.keyId} ${d.status}` };
+      ok = true;
+      holdSync(false);
       void syncNow();
     } catch (e) {
-      backendTest = { tone: 'alert', text: (e as Error).message };
+      const refused = e instanceof BackendError && [401, 403, 404].includes(e.status);
+      holdSync(refused);
+      backendTest = { tone: 'alert', text: `${backendFailure(e)}${refused ? ' Sync is paused until Save and verify succeeds.' : ''}` };
     }
     busy = false;
+    app.update();
+    return ok;
+  };
+
+  /** Save the typed server URL and token, then check them: the server answers and accepts the token. */
+  const saveAndVerify = async () => {
+    if (busy) return;
+    const d = draft();
+    const problem = backendUrlProblem(d.url) ?? (d.token ? null : 'Enter the access token or development device token.');
+    if (problem) {
+      backendTest = { tone: 'alert', text: problem };
+      return app.update();
+    }
+    const url = d.url.replace(/\/+$/, '');
+    // Nothing syncs with the new details until they are verified.
+    holdSync(true);
+    await app.updateSettings({ backendUrl: url, backendToken: d.token });
+    draftUrl = null;
+    draftToken = null;
+    backendSettingsChanged({ sync: false });
+    if (await runBackendTest())
+      app.toast(backendState().device?.status === 'pending' ? 'Backend saved. This device is waiting for approval in CommandMAPS.' : 'Backend saved and connected.', 'success');
+  };
+
+  /** Stop syncing with the saved backend: the URL and token are cleared (queued work stays on the device). */
+  const disconnect = async () => {
+    if (busy) return;
+    const ok = await app.confirm({
+      title: 'Disconnect from the backend?',
+      body: 'The server URL and token are cleared and this device stops syncing. Records waiting to be sent stay on the device and go up when a backend is saved again.',
+      confirmLabel: 'Disconnect',
+      danger: true,
+    });
+    if (!ok) return;
+    await app.updateSettings({ backendUrl: '', backendToken: '' });
+    draftUrl = null;
+    draftToken = null;
+    backendTest = null;
+    holdSync(false);
+    backendSettingsChanged();
+    app.toast('Disconnected: this device no longer syncs.', 'success');
     app.update();
   };
 
@@ -210,11 +322,17 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       <h2 class="section-title">Backend</h2>
       <p class="text-sm text-neutral-700">Set the server URL and an OIDC access token or a development sign-in token. This connection syncs scans, timings and hot-list events to the PlateWatch backend, sends soft Code 1 alerts to the CommandMAPS console, and issues infringements with numbers signed on this device. Inside EnforcementMAPS the host connection is used instead.</p>
       <label class="block"><span class="field-label">Server URL</span>
-        <input class="field font-plate" data-testid="backend-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://platewatch.example.org" .value=${s.backendUrl}
-          @change=${(e: Event) => void saveBackend({ backendUrl: (e.target as HTMLInputElement).value.trim() })} /></label>
+        <input class="field font-plate" data-testid="backend-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://platewatch.example.org" .value=${draftUrl ?? s.backendUrl}
+          @input=${(e: Event) => { draftUrl = (e.target as HTMLInputElement).value; backendTest = null; app.update(); }}
+          @change=${(e: Event) => { draftUrl = (e.target as HTMLInputElement).value; app.update(); }} /></label>
       <label class="block"><span class="field-label">Access token or development device token</span>
-        <input class="field font-plate" data-testid="backend-token" type="password" autocomplete="off" spellcheck="false" .value=${s.backendToken}
-          @change=${(e: Event) => void saveBackend({ backendToken: (e.target as HTMLInputElement).value.trim() })} /></label>
+        <input class="field font-plate" data-testid="backend-token" type="password" autocomplete="off" spellcheck="false" .value=${draftToken ?? s.backendToken}
+          @input=${(e: Event) => { draftToken = (e.target as HTMLInputElement).value; backendTest = null; app.update(); }}
+          @change=${(e: Event) => { draftToken = (e.target as HTMLInputElement).value; app.update(); }}
+          @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); void saveAndVerify(); } }} /></label>
+      ${draftDirty() ? html`<p class="text-sm text-alert-strong" data-testid="backend-unsaved">Not saved yet: tap Save and verify.</p>` : nothing}
+      <button type="button" class="btn-primary" data-testid="backend-save" ?disabled=${busy || (!draft().url && !draft().token)} @click=${() => void saveAndVerify()}>${icon('check')} ${busy ? 'Checking…' : 'Save and verify'}</button>
+      ${b.configured ? html`<button type="button" class="btn-ghost" data-testid="backend-disconnect" ?disabled=${busy} @click=${() => void disconnect()}>Disconnect from this backend</button>` : nothing}
       ${b.configured
         ? html`<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
             <dt class="text-neutral-600">Device key</dt><dd>${dev ? html`<span class="font-plate">${dev.keyId}</span> ${dev.status === 'approved' ? statusPill('permit_valid', 'Approved') : dev.status === 'revoked' ? statusPill('not_valid', 'Revoked') : statusPill('timing', 'Awaiting approval')}` : '—'}</dd>
@@ -225,9 +343,9 @@ export function settingsView(_p: Record<string, string>, app: App): View {
           ${b.lastError ? banner('alert', 'Last sync failed', b.lastError, 'backend-error') : nothing}
           ${!s.officerNumber ? banner('alert', 'Officer number required', 'Set it above: it is needed to acknowledge hot-list alerts and to allocate infringement numbers.') : nothing}`
         : nothing}
-      ${backendTest ? banner(backendTest.tone, backendTest.tone === 'active' ? 'Connection OK' : 'Connection failed', backendTest.text, 'backend-test-result') : nothing}
+      ${backendTest ? banner(backendTest.tone, backendTest.tone === 'active' ? 'Connection OK' : backendTest.tone === 'pending' ? 'Connected · awaiting approval' : 'Connection failed', backendTest.text, 'backend-test-result') : nothing}
       <div class="grid grid-cols-2 gap-2">
-        <button type="button" class="btn-secondary" data-testid="backend-test" ?disabled=${busy || !b.configured} @click=${() => void runBackendTest()}>${icon('refresh')} Test connection</button>
+        <button type="button" class="btn-secondary" data-testid="backend-test" ?disabled=${busy || !b.configured || draftDirty()} @click=${() => void runBackendTest()}>${icon('refresh')} Test connection</button>
         <button type="button" class="btn-secondary" data-testid="backend-sync" ?disabled=${b.syncing || !b.configured} @click=${() => void syncNow()}>${icon('share')} Sync now</button>
       </div>
       <label class="flex items-center justify-between gap-3">
@@ -258,7 +376,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       const s = app.settings;
       return html`${header({ title: 'Settings', back: () => app.back() })}
         ${page(html`
-          <input ${ref(importRef)} type="file" accept="application/json,.json" class="hidden"
+          <input ${ref(importRef)} type="file" accept="application/json,.json,text/csv,.csv" class="hidden" data-testid="backup-file"
             @change=${(e: Event) => {
               const input = e.target as HTMLInputElement;
               const f = input.files?.[0];
@@ -391,9 +509,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
             ${policyContext().mode === 'development'
               ? banner('pending', 'Development build', html`Every list can be imported, created, edited and deleted in PlateWatch. Inside EnforcementMAPS, importing moves to CommandMAPS (team leaders and parking services management, with authorisation); imported lists are read-only on the device; officers create timed lists for the day only.`)
               : banner('pending', 'EnforcementMAPS', html`Lists are imported in CommandMAPS and cannot be edited here. You can create a timed list for today's patrol on segments without paid parking.`)}
-            ${canRemoveTagsOnDevice(policyContext())
-              ? html`<button type="button" class="btn-secondary" data-testid="settings-tags" @click=${() => app.navigate('/tags')}>${icon('shield')} Tagged vehicles</button>`
-              : nothing}
+            <button type="button" class="btn-secondary" data-testid="settings-tags" @click=${() => app.navigate('/tags')}>${icon('shield')} Disability & PX2 permits</button>
           </section>
 
           <section class="card mt-4 grid gap-3">
@@ -417,6 +533,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
             <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => void exportBackup(true)}>${icon('share')} Export lists + scan records</button>
             <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => importRef.value?.click()}>${icon('upload')} Import backup</button>
             ${canImportOnDevice(policyContext()) ? html`<button type="button" class="btn-secondary" data-testid="settings-import-lists" @click=${() => app.navigate('/import')}>${icon('upload')} Import lists from CSV / CivicMAPS files</button>` : nothing}
+            <p class="text-xs text-neutral-500">Import backup also takes a disability &amp; PX2 permits CSV (template in Import lists): its permits join the permit list.</p>
             <p class="text-xs text-neutral-500">All data stays on this device unless you export it. Backups containing scan records include evidence images, locations and number plates — handle as personal information.</p>
           </section>
 

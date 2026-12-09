@@ -140,7 +140,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const dir = await call('GET', '/api/console/directory', { token: CONSOLE, device: false });
     expect(dir.json).toMatchObject({ bootstrap: false });
     expect(dir.json.staff.map((x: { id: string }) => x.id).sort()).toEqual(['CL1', 'D1', 'S1', 'S2']);
-    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com' });
+    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits'] });
     // OQ30-8: the council's offence labels, for devices only.
     expect((await call('GET', '/api/offences', { token: 'wrong', device: false })).status).toBe(401);
     expect((await call('GET', '/api/offences')).json).toEqual({ offences: [{ code: '701', label: 'Overstay time limit' }] });
@@ -187,7 +187,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
 
   it('known-vehicle tags sync; a supervisor removes one with a reason; handsets pull the removal (WS3 4.3)', async () => {
     const tag = { plate: 'TAG001', kind: 'disability', createdAt: t(8), sourceScanId: 'st1', confirmedDay: '2026-11-21' };
-    expect((await call('PUT', '/api/tags/TAG001', { body: tag })).json).toEqual({ key: 'TAG001', removed: false });
+    expect((await call('PUT', '/api/tags/TAG001', { body: tag })).json).toEqual({ key: 'TAG001', removed: false, permits: true });
     const listed = await call('GET', '/api/console/tags', { staff: sup });
     expect(listed.json.tags).toContainEqual(expect.objectContaining({ key: 'TAG001', kind: 'disability', removedAt: null }));
     expect(listed.json.reasons).toMatchObject({ permit_invalid: 'Permit no longer valid', vehicle_sold: 'Vehicle sold / plate transferred', tagged_in_error: 'Tagged in error', other: 'Other' });
@@ -200,8 +200,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(pulled.json.removals.map((x: { key: string }) => x.key)).toContain('TAG001');
     expect((await call('GET', `/api/tags/removals?since=${pulled.json.cursor}`)).json.removals).toEqual([]);
     // An older copy of the tag from another handset stays removed; a new tag made later brings it back.
-    expect((await call('PUT', '/api/tags/TAG001', { body: tag })).json).toEqual({ key: 'TAG001', removed: true });
-    expect((await call('PUT', '/api/tags/TAG001', { body: { ...tag, createdAt: Date.now() + 60_000 } })).json).toEqual({ key: 'TAG001', removed: false });
+    expect((await call('PUT', '/api/tags/TAG001', { body: tag })).json).toEqual({ key: 'TAG001', removed: true, permits: true });
+    expect((await call('PUT', '/api/tags/TAG001', { body: { ...tag, createdAt: Date.now() + 60_000 } })).json).toEqual({ key: 'TAG001', removed: false, permits: true });
     // Not confirmed at a vehicle check on a handset.
     expect((await call('POST', '/api/tags/TAG001/remove', { body: { reason: 'bogus' } })).status).toBe(400);
     expect((await call('POST', '/api/tags/TAG001/remove', { body: { reason: 'not_confirmed', at: Date.now() + 120_000 } })).json).toEqual({ key: 'TAG001', removed: true });
@@ -210,12 +210,32 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
 
   it('resident-permit tags sync with their place; other kinds keep none (owner direction 30/11/2026)', async () => {
     const tag = { plate: 'PMT001', kind: 'permit', createdAt: t(9), sourceScanId: 'sp1', confirmedDay: '2026-11-30', where: { council: 'copp', rpa: '25', junk: 1 } };
-    expect((await call('PUT', '/api/tags/PMT001', { body: tag })).json).toEqual({ key: 'PMT001', removed: false });
-    expect((await call('PUT', '/api/tags/DIS001', { body: { ...tag, plate: 'DIS001', kind: 'disability' } })).json).toEqual({ key: 'DIS001', removed: false });
+    expect((await call('PUT', '/api/tags/PMT001', { body: tag })).json).toEqual({ key: 'PMT001', removed: false, permits: true });
+    expect((await call('PUT', '/api/tags/DIS001', { body: { ...tag, plate: 'DIS001', kind: 'disability' } })).json).toEqual({ key: 'DIS001', removed: false, permits: true });
     expect((await call('PUT', '/api/tags/VIP001', { body: { ...tag, plate: 'VIP001', kind: 'vip' } })).status).toBe(400);
     const tags = (await call('GET', '/api/console/tags', { staff: sup })).json.tags as { key: string; where: unknown }[];
     expect(tags.find((x) => x.key === 'PMT001')).toMatchObject({ kind: 'permit', where: { council: 'copp', rpa: '25' } });
     expect(tags.find((x) => x.key === 'DIS001')?.where).toBeNull();
+  });
+
+  it('disability and PX2 permits added on a handset sync with their details (owner direction 09/12/2026)', async () => {
+    const px2 = { plate: 'NSWPX2', kind: 'px2', createdAt: t(10), sourceScanId: '', confirmedDay: '', source: 'manual', permit: { number: 'MPS-778812', state: 'nsw', expires: '2027-06-30', junk: 1 } };
+    expect((await call('PUT', '/api/tags/NSWPX2', { body: px2 })).json).toEqual({ key: 'NSWPX2', removed: false, permits: true });
+    // Details are kept for disability and PX2 permits only; a bad state or date is dropped.
+    expect((await call('PUT', '/api/tags/EMR002', { body: { ...px2, plate: 'EMR002', kind: 'emergency' } })).json).toEqual({ key: 'EMR002', removed: false, permits: true });
+    expect((await call('PUT', '/api/tags/DIS002', { body: { ...px2, plate: 'DIS002', kind: 'disability', permit: { state: 'ZZ', expires: 'soon' } } })).json).toEqual({ key: 'DIS002', removed: false, permits: true });
+    // A handset from before PX2 (no kinds=px2) would read PX2 as a full exemption: it never gets one.
+    const legacy = (await call('GET', '/api/tags?after=0')).json.tags as { key: string; kind: string }[];
+    expect(legacy.find((x) => x.key === 'NSWPX2')).toBeUndefined();
+    expect(legacy.find((x) => x.key === 'DIS002')).toMatchObject({ kind: 'disability' });
+    const pulled = (await call('GET', '/api/tags?after=0&kinds=px2')).json.tags as { key: string; kind: string; permit?: unknown; source?: string }[];
+    expect(pulled.find((x) => x.key === 'NSWPX2')).toMatchObject({ kind: 'px2', source: 'manual', permit: { number: 'MPS-778812', state: 'NSW', expires: '2027-06-30' } });
+    expect(pulled.find((x) => x.key === 'EMR002')).toMatchObject({ kind: 'emergency' });
+    expect(pulled.find((x) => x.key === 'EMR002')?.permit).toBeUndefined();
+    expect(pulled.find((x) => x.key === 'EMR002')?.source).toBeUndefined();
+    expect(pulled.find((x) => x.key === 'DIS002')?.permit).toBeUndefined();
+    const listed = (await call('GET', '/api/console/tags', { staff: sup })).json.tags as { key: string }[];
+    expect(listed.find((x) => x.key === 'NSWPX2')).toMatchObject({ kind: 'px2', source: 'manual', permit: { state: 'NSW' } });
   });
 
   it('delivers an offline tag removal even when its device time predates the previous cursor', async () => {
@@ -253,10 +273,10 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const after = await call('GET', `/api/tags/removals?after=${before.json.receiptCursor}`);
     expect(after.json.removals).toEqual([{ key: 'OFFTAG', removedAt: t(9) }]);
     const tag = { kind: 'disability', createdAt: t(8), sourceScanId: 'offline-old' };
-    expect((await call('PUT', path, { body: tag })).json).toEqual({ key: 'OFFTAG', removed: true });
+    expect((await call('PUT', path, { body: tag })).json).toEqual({ key: 'OFFTAG', removed: true, permits: true });
     expect((await call('PUT', path, { body: { ...tag, createdAt: t(10), sourceScanId: 'on-site-new' } })).json)
-      .toEqual({ key: 'OFFTAG', removed: false });
-    expect((await call('PUT', path, { body: tag })).json).toEqual({ key: 'OFFTAG', removed: true });
+      .toEqual({ key: 'OFFTAG', removed: false, permits: true });
+    expect((await call('PUT', path, { body: tag })).json).toEqual({ key: 'OFFTAG', removed: true, permits: true });
     const consoleTags = await call('GET', '/api/console/tags', { staff: sup });
     expect(consoleTags.json.tags.find((row: { key: string }) => row.key === 'OFFTAG')).toMatchObject({
       sourceScanId: 'on-site-new', removedAt: null,

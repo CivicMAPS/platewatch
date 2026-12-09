@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SEARCH_CATEGORIES,
-  categoryKinds, councilInUse, councilProvider, groupByZone, hasLoadingZone, isAllTimesPermitZone, isMeterQuery, patrolZones, searchHome, searchTimedLists,
+  categoryKinds, categoryOptions, listHasOption, councilInUse, councilProvider, groupByZone, hasLoadingZone, isAllTimesPermitZone, isMeterQuery, patrolZones, searchHome, searchTimedLists,
   zoneKey, zoneLabel, NO_ZONE, type SearchCategory,
 } from '../src/lib/listIndex';
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../src/lib/recentSearches';
@@ -312,3 +312,41 @@ describe('council in use (field test 2026-12-07 item 5)', () => {
     expect(councilProvider('copp', [])).toBe('paystay');
   });
 });
+
+describe('category browser under the home search (owner, 09/12/2026)', () => {
+  const zoned = [
+    ...lists.filter((l) => ['york', 'coventry', 'york-west', 'fitzroy', 'chapel'].includes(l.id)),
+    seg('zone9', 'Clarendon Street', 'York Street', 'Dorcas Street', { patrolZone: '9', patrolZoneName: 'South Melbourne Market', payment: { easyPark: ['637'], payStay: [], parkingArea: '637', meters: [{ id: 'BTP3', easyPark: [], payStay: [] }] } }),
+    seg('zone90', 'Ferrars Street', 'York Street', 'Dorcas Street', { patrolZone: '90' }),
+  ];
+  const show = (cats: SearchCategory[], q = '', provider: 'easypark' | 'paystay' | null = null) =>
+    categoryOptions(zoned, new Set(cats), q, provider).map((o) => `${o.label}:${o.value}${o.name ? `(${o.name})` : ''}×${o.count}`);
+
+  it('PEA with nothing typed lists every patrol zone (with names and list counts) and RPA, in natural order', () => {
+    expect(show(['zone'])).toEqual(['Patrol zone:1×3', 'Patrol zone:2×1', 'Patrol zone:9(South Melbourne Market)×1', 'Patrol zone:10×1', 'Patrol zone:90×1', 'RPA:7×1', 'RPA:12×1']);
+  });
+
+  it('narrows as the officer types: values starting with it first, then containing it; zone names count', () => {
+    expect(show(['zone'], '9')).toEqual(['Patrol zone:9(South Melbourne Market)×1', 'Patrol zone:90×1']);
+    expect(show(['zone'], 'market')).toEqual(['Patrol zone:9(South Melbourne Market)×1']);
+    expect(show(['zone'], 'zone 1')).toEqual(['Patrol zone:1×3', 'Patrol zone:10×1', 'RPA:12×1']);
+    expect(show(['street'], 'york')).toEqual(['Street:York Street×2']);
+    expect(show(['street'], 'zzz')).toEqual([]);
+  });
+
+  it('PA follows the council provider; MID lists meter IDs', () => {
+    expect(show(['parking_area'], '', 'easypark')).toEqual(['EasyPark area:637×1', 'EasyPark area:3051×1', 'Parking area:637×1']);
+    expect(show(['parking_area'], '', 'paystay')).toEqual(['PayStay zone:00042×1', 'PayStay zone:00099×1']);
+    expect(show(['meter'])).toEqual(['Meter ID:4521×1', 'Meter ID:7788×1', 'Meter ID:BTP3×1']);
+  });
+
+  it('a pick fills the search with its field word and matches its lists exactly (zone 9, not 90)', () => {
+    const nine = categoryOptions(zoned, new Set(['zone']), '9').find((o) => o.value === '9')!;
+    expect(nine.query).toBe('zone 9');
+    expect(zoned.filter((l) => listHasOption(l, nine)).map((l) => l.id)).toEqual(['zone9']);
+    const ids = searchHome(zoned, nine.query, { categories: new Set(['zone']) }).filter((r) => r.kind === 'match').map((r) => r.list.id);
+    expect(ids).toContain('zone90');
+    expect(ids.filter((id) => listHasOption(zoned.find((l) => l.id === id)!, nine))).toEqual(['zone9']);
+  });
+});
+

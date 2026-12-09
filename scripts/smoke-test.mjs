@@ -1462,6 +1462,30 @@ async function main() {
   await click('Unassigned');
   log('civicmaps.kerbside_release import: Patrol Area 10 → 54 new placeholders + 1 matched by extent ID');
 
+  // Owner 09/12/2026: with PEA ticked, the patrol zones are listed under the search, narrowed as the
+  // officer types; a pick fills the search and shows only that zone's lists.
+  await page.goto(`${ORIGIN}/#/`);
+  await setValue('[data-testid=list-search]', '');
+  await page.click('[data-testid=search-category][data-category=zone]');
+  await page.waitForSelector('[data-testid=search-options] [data-testid=search-option]', { visible: true });
+  const browsed = await page.$$eval('[data-testid=search-option]', (els) => els.map((e) => e.dataset.value));
+  if (!browsed.includes('10')) throw new Error(`PEA browser without zone 10: ${browsed.join()}`);
+  if (await page.$eval('[data-testid=search-options] ul', (el) => getComputedStyle(el).overflowY) !== 'auto') throw new Error('PEA browser does not scroll');
+  await shot('home-pea-options');
+  await type('[data-testid=list-search]', '1');
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=search-option]')].every((e) => /1/.test(e.textContent)));
+  const zone10 = await page.$eval('[data-testid=search-option][data-value="10"]', (el) => Number(/(\d+) lists?/.exec(el.textContent)[1]));
+  await page.click('[data-testid=search-option][data-value="10"]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid=search-options]'));
+  if (await page.$eval('[data-testid=list-search]', (el) => el.value) !== 'zone 10') throw new Error('PEA pick did not fill the search');
+  await page.waitForSelector('[data-testid=search-results] [data-testid=timed-row]');
+  const zone10Rows = await page.$$eval('[data-testid=search-results] [data-testid=timed-row]', (els) => els.length);
+  if (zone10Rows !== zone10) throw new Error(`zone 10 pick: ${zone10Rows} rows for ${zone10} lists`);
+  await shot('home-pea-browser');
+  await page.click('[data-testid=search-category][data-category=zone]');
+  await setValue('[data-testid=list-search]', '');
+  log('PEA tick box lists the patrol zones under the search, filtered as typed; a pick shows that zone only');
+
   // The zone scroller must stay in its grid column, and the buttons must stay inside the screen.
   await page.evaluate(async () => {
     const db = await new Promise((resolve, reject) => {

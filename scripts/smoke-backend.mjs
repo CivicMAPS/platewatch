@@ -314,9 +314,29 @@ async function main() {
       await app.waitForSelector('[data-testid=infringement-wizard]', { visible: true });
     }
   };
-  const wizardIssue = async (name) => {
+  const wizardIssue = async (name, photo = false) => {
     await shot(app, `${name}-step1`);
     await tap(app, '[data-testid=wiz-next]');
+    if (photo) {
+      // While a photo is being saved the wizard cannot move on or issue: it would miss the signed record (Codex review, PR 27).
+      await app.waitForSelector('[data-testid=wiz-photo-upload]');
+      await app.evaluate(() => {
+        window.__busy = { saving: 0, open: 0 };
+        const check = () => {
+          if (!document.querySelector('[data-testid=infringement-wizard] [role=status]')) return;
+          window.__busy.saving++;
+          for (const id of ['wiz-next', 'wiz-back', 'wiz-cancel', 'wiz-issue']) {
+            const b = document.querySelector(`[data-testid=${id}]`);
+            if (b && !b.disabled) window.__busy.open++;
+          }
+        };
+        new MutationObserver(check).observe(document.body, { subtree: true, childList: true, attributes: true });
+      });
+      await (await app.$('[data-testid=wiz-photo-upload]')).uploadFile(join(root, 'public/brand/easypark.png'));
+      await app.waitForFunction(() => window.__busy.saving > 0 && !document.querySelector('[data-testid=infringement-wizard] [role=status]'), { timeout: 15000 });
+      const busy = await app.evaluate(() => window.__busy);
+      if (busy.open) throw new Error(`wizard controls enabled while a photo was saving: ${JSON.stringify(busy)}`);
+    }
     await tap(app, '[data-testid=wiz-override]');
     await type(app, '[data-testid=wiz-override-reason]', 'Driver returned and left after the first photo');
     await tap(app, '[data-testid=wiz-next]');
@@ -344,7 +364,7 @@ async function main() {
   if (chip !== '702 · No valid payment' || /702e/i.test(await app.evaluate(() => document.body.innerText))) throw new Error(`officer must only see 702: ${chip}`);
   await shot(app, '702-offer');
   await handoffAndWizard('PWT702');
-  const n1 = await wizardIssue('wizard');
+  const n1 = await wizardIssue('wizard', true);
   if (!/^\d{20}$/.test(n1) || !n1.startsWith('04471')) throw new Error(`unexpected I-N ${n1}`);
   await shot(app, '702-pin-issued');
   log(`702 (no valid payment) issued through the four-step wizard: I-N ${n1} allocated and signed on the device`);

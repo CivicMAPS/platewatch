@@ -8,7 +8,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { canonical, GENESIS_HASH, keyIdOf, sha256Hex, verifyStatement } from '../src/lib/inNumber';
 import { councilName } from '../src/lib/listIndex';
-import { buildEvidencePackage, type PackagePhoto } from './evidencePackage';
+import { buildEvidencePackage, handoffPhotoMeta, type PackagePhoto } from './evidencePackage';
 import { normalisePlate, plateKey } from '../src/lib/plate';
 import { tx, txChanges, type Db, type Tx } from './db';
 import { CONSOLE_ROLES, HttpError, MANAGER_ROLES, need, num, readBody, Router, send, STAFF_ROLES, str, type Ctx, type StaffRole } from './http';
@@ -820,8 +820,8 @@ export function createApp(db: Db, cfg: Config) {
       const sc = scanById.get(e.scanId) ?? (await db.query<ScanRow>('select id, captured_at, lat, lng, accuracy_m, sha256, outcome, observation_id from scans where id = $1', [e.scanId])).rows[0];
       const row = e.role === 'payment_ticket' ? undefined : (await db.query<{ bytes: Buffer | null; storage_key: string | null; mime: string }>('select bytes, storage_key, mime from evidence where scan_id = $1', [e.scanId])).rows[0];
       photos.push({
-        title: EV_ROLE[e.role] ?? e.role, capturedAt: e.capturedAt ?? (sc ? sc.captured_at.toISOString() : null), timeSource: 'scan', source: 'PlateWatch scan camera',
-        location: sc && sc.lat !== null && sc.lng !== null ? { lat: sc.lat, lng: sc.lng, accuracyM: sc.accuracy_m } : null,
+        title: EV_ROLE[e.role] ?? e.role,
+        ...handoffPhotoMeta(e.role, e.capturedAt ?? null, sc ? { capturedAt: sc.captured_at.toISOString(), lat: sc.lat, lng: sc.lng, accuracyM: sc.accuracy_m } : undefined),
         sha256: e.sha256, mime: row?.mime ?? 'image/jpeg', bytes: await bytesOf(row),
         ...(e.role === 'payment_ticket' ? { note: 'Held on the officer\'s handset; listed here by its hash.' } : {}),
       });

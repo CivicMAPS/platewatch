@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { PDFDocument } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
-import { buildEvidencePackage, pdfText, photoIntegrity, photoTimes, when, type PackageInput } from '../server/evidencePackage';
+import { buildEvidencePackage, handoffPhotoMeta, pdfText, photoIntegrity, photoTimes, when, type PackageInput } from '../server/evidencePackage';
 import type { IssuedRecord } from '../src/lib/types';
 
 // A 1×1 white PNG.
@@ -69,6 +69,14 @@ describe('A4 evidence package (owner 09/12/2026)', () => {
 });
 
 describe('photo times in the package (Codex review, PR 27)', () => {
+  it('a payment ticket keeps its own added time and no place; a plate scan takes the scan time and position', () => {
+    const sc = { capturedAt: '2026-12-08T21:20:05.000Z', lat: -37.81, lng: 144.96, accuracyM: 4 };
+    const ticket = handoffPhotoMeta('payment_ticket', '2026-12-09T08:31:00.000+11:00', sc);
+    expect(ticket).toMatchObject({ capturedAt: '2026-12-09T08:31:00.000+11:00', timeSource: 'added', location: null });
+    expect(photoTimes(ticket)).toEqual([['Added on the device', '2026-12-09T08:31:00.000+11:00 (time taken not recorded)']]);
+    expect(handoffPhotoMeta('current_scan', null, sc)).toEqual({ capturedAt: sc.capturedAt, timeSource: 'scan', source: 'PlateWatch scan camera', location: { lat: -37.81, lng: 144.96, accuracyM: 4 } });
+  });
+
   it('a scan photo keeps its scan capture time as the time taken', () => {
     expect(photoTimes({ capturedAt: '2026-12-09T08:20:05.000+11:00', timeSource: 'scan' })).toEqual([['Taken', '2026-12-09T08:20:05.000+11:00 (scan capture time)']]);
   });

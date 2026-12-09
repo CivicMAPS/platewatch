@@ -88,6 +88,19 @@ export function photoTimes(ph: Pick<PackagePhoto, 'capturedAt' | 'timeSource' | 
   return [['Added on the device', `${at(ph.addedAt ?? ph.capturedAt)} (time taken not recorded)`]];
 }
 
+/**
+ * Time and place of a photo from the hand-off evidence. A plate scan is taken by the scan camera at
+ * the scan's own time and position; a payment ticket is a separate photo added later, with no GPS
+ * of its own, so it borrows neither (Codex review, PR 27).
+ */
+export function handoffPhotoMeta(role: string, capturedAt: string | null, scan: { capturedAt: string; lat: number | null; lng: number | null; accuracyM: number | null } | undefined): Pick<PackagePhoto, 'capturedAt' | 'timeSource' | 'source' | 'location'> {
+  if (role === 'payment_ticket') return { capturedAt, timeSource: 'added', source: 'photo of the payment ticket, added on the device', location: null };
+  return {
+    capturedAt: capturedAt ?? scan?.capturedAt ?? null, timeSource: 'scan', source: 'PlateWatch scan camera',
+    location: scan && scan.lat !== null && scan.lng !== null ? { lat: scan.lat, lng: scan.lng, accuracyM: scan.accuracyM } : null,
+  };
+}
+
 export function photoIntegrity(ph: Pick<PackagePhoto, 'sha256' | 'bytes'>): { state: 'match' | 'mismatch' | 'missing'; computed: string | null } {
   if (!ph.bytes) return { state: 'missing', computed: null };
   const computed = createHash('sha256').update(ph.bytes).digest('hex');

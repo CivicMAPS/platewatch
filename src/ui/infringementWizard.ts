@@ -63,7 +63,11 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
   document.body.appendChild(host);
 
   return new Promise<WizardOutcome>((resolve) => {
+    let closed = false;
     const finish = (o: WizardOutcome) => {
+      // Photos still being saved would miss the signed record: the controls wait for them (Codex review, PR 27).
+      if (photoBusy) return;
+      closed = true;
       render(nothing, host);
       host.remove();
       for (const url of thumbs.values()) URL.revokeObjectURL(url);
@@ -81,6 +85,7 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
       for (const f of Array.from(files)) {
         try {
           const p = await addEvidencePhoto(f, photoRole, source);
+          if (closed) { void discardEvidencePhotos([p.id]); continue; }
           thumbs.set(p.id, URL.createObjectURL(f));
           v = { ...v, photos: [...photos(), p] };
           photoRole = nextRole();
@@ -213,7 +218,7 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
 
     const draw = () => {
       const last = step === STEPS.length - 1;
-      const canIssue = confirmed && problems().length === 0;
+      const canIssue = confirmed && problems().length === 0 && !photoBusy;
       render(
         html`<div class="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="wiz-title" data-testid="infringement-wizard">
           <section class="flex max-h-[94vh] w-full max-w-lg flex-col rounded-t-xl border border-neutral-200 bg-surface shadow-xl sm:rounded-xl">
@@ -224,11 +229,11 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
             </header>
             <div class="min-h-0 flex-1 overflow-auto p-4 text-sm text-neutral-800">${body()}</div>
             <footer class="grid grid-cols-[auto_1fr_1fr] gap-2 border-t border-neutral-200 p-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
-              <button type="button" class="btn-ghost" data-testid="wiz-cancel" @click=${() => { if (window.confirm(`Cancel this infringement? Number ${formatInfringementNumber(args.number)} is consumed and cannot be used again.`)) finish({ action: 'cancel' }); }}>Cancel</button>
-              <button type="button" class="btn-secondary" data-testid="wiz-back" ?disabled=${step === 0} @click=${() => { step -= 1; draw(); }}>Back</button>
+              <button type="button" class="btn-ghost" data-testid="wiz-cancel" ?disabled=${photoBusy} @click=${() => { if (window.confirm(`Cancel this infringement? Number ${formatInfringementNumber(args.number)} is consumed and cannot be used again.`)) finish({ action: 'cancel' }); }}>Cancel</button>
+              <button type="button" class="btn-secondary" data-testid="wiz-back" ?disabled=${step === 0 || photoBusy} @click=${() => { step -= 1; draw(); }}>Back</button>
               ${last
                 ? html`<button type="button" class="btn-primary" data-testid="wiz-issue" ?disabled=${!canIssue} @click=${() => finish({ action: 'issue', values: { ...v, evidenceOverride: overrideOn && count() < MIN_EVIDENCE_IMAGES ? v.evidenceOverride : undefined } })}>Issue</button>`
-                : html`<button type="button" class="btn-primary" data-testid="wiz-next" @click=${() => { step += 1; draw(); }}>Next</button>`}
+                : html`<button type="button" class="btn-primary" data-testid="wiz-next" ?disabled=${photoBusy} @click=${() => { step += 1; draw(); }}>Next</button>`}
             </footer>
           </section>
         </div>`,

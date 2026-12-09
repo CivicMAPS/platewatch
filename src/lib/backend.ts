@@ -647,7 +647,10 @@ async function pushInfringementPhoto(jobId: string): Promise<boolean> {
   const photo = b?.record?.photos?.find((p) => p.id === photoId) ?? affix;
   if (!b || !photo) return true;
   // The photo of an affixed notice is listed by the service, which goes first.
-  if (affix && (await getOutbox()).some((it) => it.kind === 'service' && it.id.endsWith(`|${number}`))) return false;
+  const outbox = await getOutbox();
+  if (affix && outbox.some((it) => it.kind === 'service' && it.id.endsWith(`|${number}`))) return false;
+  // The signed issue goes first: its job is queued with this one, before the scan shows it.
+  if (outbox.some((it) => it.kind === 'infringement' && it.id === number)) return false;
   const scan = await getScan(b.scanId);
   const inf = scan?.infringement?.number === number ? scan.infringement : scan?.infringementHistory?.find((r) => r.number === number);
   if (inf?.sync === 'pending') return false;

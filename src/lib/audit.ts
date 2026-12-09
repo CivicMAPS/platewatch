@@ -15,6 +15,7 @@
  */
 import { openDB, type IDBPDatabase } from 'idb';
 import { logDiag } from './diagnostics';
+import { crossContext } from './locks';
 
 export type AuditKind =
   | 'infringement_offer'
@@ -80,10 +81,15 @@ export function entryHash(e: Pick<AuditEntry, 'seq' | 't' | 'kind' | 'data' | 'p
   return sha256Text(canonicalJson({ seq: e.seq, t: e.t, kind: e.kind, data: e.data, prev: e.prev }));
 }
 
-/** Appends run one at a time so each entry chains to the one before it. */
+/**
+ * Appends run one at a time so each entry chains to the one before it: in this page (`tail`) and
+ * across every tab and the installed PWA (a Web Lock around the whole read, hash and write).
+ */
 let tail: Promise<unknown> = Promise.resolve();
 
-async function append(kind: AuditKind, data: Record<string, unknown>, t: number): Promise<void> {
+const append = (kind: AuditKind, data: Record<string, unknown>, t: number): Promise<void> => crossContext('platewatch-audit', () => appendNow(kind, data, t));
+
+async function appendNow(kind: AuditKind, data: Record<string, unknown>, t: number): Promise<void> {
   const d = await db();
   const tx = d.transaction('entries', 'readwrite');
   const last = await tx.store.openCursor(null, 'prev');

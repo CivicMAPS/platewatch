@@ -4,7 +4,7 @@ import { closeDb, putList, saveScan } from '../src/lib/db';
 import { clearDiagnostics, configureDiagnostics, diagnosticsExport } from '../src/lib/diagnostics';
 import { newObservation, timingLocation } from '../src/lib/engine';
 import {
-  acknowledge, alarmHeadline, alarmScreen, displayName, noRunt, alarmQueue, deferredNotices, leadMinutes, MINUTE, nativeSchedule, noticeShown, planSegment, reconcile, sounding, stagesOf, tick,
+  WHOLE_NAME_MAX, acknowledge, alarmHeadline, alarmScreen, displayName, noRunt, alarmQueue, deferredNotices, leadMinutes, MINUTE, nativeSchedule, noticeShown, planSegment, reconcile, sounding, stagesOf, tick,
   type AlarmEntries, type AlarmEvent,
 } from '../src/lib/segmentAlarm';
 import { alarmState, answerAlarm, dismissNotice, resetSegmentAlarmsForTests, runAlarms } from '../src/lib/segmentAlarmRuntime';
@@ -284,6 +284,16 @@ describe('alarm screen layout (owner, 09/12/2026: no trailing runt lines)', () =
   const NB = '\u00a0';
   const field = { listId: 'kps', street: 'kings place south', between: 'between palmerston cres and millers ln', side: 'north', restriction: '1P', scanCount: 4,
     latestSightingAt: DAY(13, 27), expiresAt: DAY(14, 27), alarmAt: DAY(14, 12), restrictionEndsAt: DAY(18), deferred: false };
+
+  it('lets a long combined cross street wrap: no unbreakable run wider than a 360 px alarm (PR 26 review)', () => {
+    const a = alarmScreen({ ...field, between: "between Bridport Street / Cardigan Place and O'Grady Street" });
+    expect(a.between).toBe(`Between${NB}Bridport${NB}Street${NB}/ Cardigan${NB}Place and${NB}O'Grady${NB}Street`);
+    const runs = a.between.split(' ').map((r) => r.length);
+    expect(Math.max(...runs)).toBeLessThanOrEqual('Between '.length + WHOLE_NAME_MAX + 2);
+    // One very long single name keeps only its last two words together.
+    const long = alarmScreen({ ...field, between: 'between Upper Esplanade Service Road North and Millers Ln' });
+    expect(long.between).toBe(`Between${NB}Upper Esplanade Service Road${NB}North and${NB}Millers${NB}Ln`);
+  });
 
   it('lays the 09/12 field alarm out in parts: names in title case, each cross street whole, a break only before "and"', () => {
     const a = alarmScreen({ ...field, stage: 2 });

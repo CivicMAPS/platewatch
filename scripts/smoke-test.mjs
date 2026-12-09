@@ -1853,7 +1853,7 @@ async function main() {
               startedAt, allowanceEndsAt: startedAt + limit, windowEndsAt, paymentOnly: false, scanCount: 1 });
           };
           // Owner 09/12/2026: the field alarm's lower-case names ("ln" was left on a line of its own).
-          add('smoke-alarm', 'kings place south', now - limit + 10 * 60_000, now + 3 * 3600_000, 'palmerston cres', 'millers ln');
+          add('smoke-alarm', 'kings place south', now - limit + 10 * 60_000, now + 3 * 3600_000, 'bridport street / cardigan place', 'millers ln');
           add('smoke-alarm-late', 'Late Street', now - limit + 5 * 60_000, now + 60_000);
         };
       };
@@ -1865,7 +1865,7 @@ async function main() {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-testid=segment-alarm][data-list=smoke-alarm]', { visible: true, timeout: 30000 });
   const alarmText = await page.$eval('[data-testid=segment-alarm]', (el) => el.textContent.replace(/\s+/g, ' '));
-  for (const want of ['EXPIRES ', 'Kings Place South', 'Both sides', 'Between Palmerston Cres and Millers Ln', '1 scan', 'Confirm', '5 min'])
+  for (const want of ['EXPIRES ', 'Kings Place South', 'Both sides', 'Between Bridport Street / Cardigan Place and Millers Ln', '1 scan', 'Confirm', '5 min'])
     if (!alarmText.includes(want)) throw new Error(`segment alarm missing "${want}": ${alarmText}`);
   await checkContrast('[data-testid=segment-alarm] section', 'segment-alarm');
   // Owner 09/12/2026: Snooze is a bell and the time, named for screen readers.
@@ -1893,6 +1893,9 @@ async function main() {
       return last.replace(/\s/g, '').length < 5 ? [`${el.dataset.testid ?? el.tagName}: "${last}" in "${text}"`] : [];
     }));
     if (runts.length) throw new Error(`segment alarm runt lines at ${scale}: ${runts.join('; ')}`);
+    // PR 26 review: a long combined cross-street name still wraps inside the card.
+    const wide = await page.$$eval('[data-testid=segment-alarm] h2, [data-testid=segment-alarm] p', (els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => `${el.dataset.testid ?? el.tagName}: ${el.textContent}`));
+    if (wide.length) throw new Error(`segment alarm text wider than the card at ${scale}: ${wide.join('; ')}`);
   }
   await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
   await shot('segment-alarm-360');

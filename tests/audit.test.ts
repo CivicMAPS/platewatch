@@ -52,3 +52,34 @@ describe('infringement audit', () => {
     expect(canonicalJson({ b: 1, a: { d: [1, { y: 2, x: 1 }], c: undefined } })).toBe(canonicalJson({ a: { d: [1, { x: 1, y: 2 }] }, b: 1 }));
   });
 });
+
+describe('audit trail across tabs and the installed PWA (PR 26 review)', () => {
+  it('appends while holding the shared Web Lock', async () => {
+    const held: string[] = [];
+    let busy = false;
+    const nav = globalThis.navigator as unknown as { locks?: unknown };
+    const before = nav.locks;
+    Object.defineProperty(nav, 'locks', {
+      configurable: true,
+      value: {
+        async request(name: string, _o: unknown, fn: () => Promise<unknown>) {
+          expect(busy).toBe(false);
+          busy = true;
+          held.push(name);
+          try { return await fn(); } finally { busy = false; }
+        },
+      },
+    });
+    try {
+      setAuditTrailForTest(true);
+      const n = (await auditEntries()).length;
+      void logAudit('infringement_offer', { plate: 'PWR251' });
+      await logAudit('infringement_declined', { plate: 'PWR251' });
+      expect(held).toEqual(['platewatch-audit', 'platewatch-audit']);
+      expect((await auditEntries()).length).toBe(n + 2);
+      expect((await verifyAuditTrail()).ok).toBe(true);
+    } finally {
+      Object.defineProperty(nav, 'locks', { configurable: true, value: before });
+    }
+  });
+});

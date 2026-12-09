@@ -244,8 +244,16 @@ export function displayName(s: string): string {
   return /[A-Z]/.test(t) ? t : t.replace(/(^|[\s\-/(])([a-z])/g, (_m, sep: string, c: string) => sep + c.toUpperCase());
 }
 
-/** Kept on one line: a street name never splits ("Millers Ln"). */
-const together = (s: string) => s.trim().replace(/\s+/g, NBSP);
+/** Longest name kept on one line: wider runs would overflow a 360 px alarm (PR 26 review). */
+export const WHOLE_NAME_MAX = 20;
+
+/**
+ * A street name kept on one line ("Millers Ln"). A combined name ("Bridport Street / Cardigan
+ * Place") may break after the slash, and a single name longer than WHOLE_NAME_MAX only keeps its
+ * last two words together, so no unbreakable run is wider than the screen.
+ */
+const together = (s: string) =>
+  s.trim().split(/\s*\/\s*/).map((part) => (part.length <= WHOLE_NAME_MAX ? part.replace(/\s+/g, NBSP) : noRunt(part))).join(`${NBSP}/ `);
 
 /** "between kings st and york st" → "Between Kings St and York St" (the joining words stay lower case). */
 export function betweenText(between: string): string {

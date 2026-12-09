@@ -80,12 +80,12 @@ in `src/lib/displayText.ts`). The values are tokens, never raw hex in components
 
 | Token | AS 2700 | Hex | Used for |
 | --- | --- | --- | --- |
-| `sign-green` (`--pw-sign-green`) | G16 Traffic Green | `#305441` | Permissive parking and time limits (R5-1 … R5-17), meter, ticket, loading and permit zones |
-| `sign-red` (`--pw-sign-red`) | R13 Signal Red | `#BA2A26` | No Stopping, No Parking, Clearway (R5-35 … R5-51) |
+| `sign-green` (`--pw-sign-green`) | G16 Traffic Green | `#305441` | Permissive parking and time limits (R5-1 … R5-17), including METER, TICKET, PERMIT ZONE and HOLDERS EXCEPTED as supplementary text |
+| `sign-red` (`--pw-sign-red`) | R13 Signal Red | `#BA2A26` | Zones R5-20 … R5-26 (bus, taxi, permit, loading, truck, works, mail) and prohibitions R5-35 … R5-51 (No Stopping, No Parking, Clearway) |
 | `sign-blue` (`--pw-sign-blue`) | B21 Ultramarine | `#1C3D70` | Accessible / disability parking (R5-31) |
 | `sign-face` | — | plate white | Plate background |
 
-Other zones (bus, taxi, truck, works, mail) have no colour yet and are drawn in neutral ink.
+Area controls and anything not on a known plate are drawn in neutral ink.
 Sign codes, legends and typography are in [PARKING-SIGN-CODES.md](PARKING-SIGN-CODES.md).
 
 Kerb text standard on Home and search: side code (one-side kerbs only), segment name in capitals

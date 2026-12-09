@@ -66,8 +66,17 @@ describe('restrictions', () => {
     expect(controlColour(c({}))).toBe('red');
     expect(controlColour(c({ control: 'clearway', label: 'Clearway' }))).toBe('red');
     expect(controlColour(c({ control: 'accessible', label: 'Accessible parking' }))).toBe('blue');
-    expect(controlColour(c({ control: 'loading_zone', label: 'Loading zone' }))).toBe('green');
-    expect(controlColour(c({ control: 'bus_zone', label: 'Bus zone' }))).toBeNull();
+    expect(controlColour(c({ control: 'time_limit', label: '2P' }))).toBe('green');
+    expect(controlColour(c({ control: 'other', label: 'Unsigned' }))).toBeNull();
+  });
+  it('zone plates R5-20 … R5-26 are red; PERMIT ZONE as supplementary text stays green', () => {
+    for (const [control, label] of [['bus_zone', 'Bus zone'], ['taxi_zone', 'Taxi zone'], ['permit_zone', 'Permit zone'], ['loading_zone', 'Loading zone'], ['works_zone', 'Works zone'], ['other', 'Truck Zone'], ['other', 'Mail Zone']] as const) {
+      expect(controlColour(c({ control, label })), label).toBe('red');
+    }
+    expect(restrictionColour(r({ code: 'LZ30' }))).toBe('red');
+    expect(restrictionColour(r({ code: 'Loading Zone 15' }))).toBe('red');
+    expect(restrictionColour(r({ code: '2P', description: 'Permit zone 12 excepted' }))).toBe('green');
+    expect(restrictionColour(r({ code: '1P', description: 'Meter' }))).toBe('green');
   });
 });
 

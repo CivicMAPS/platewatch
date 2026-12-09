@@ -80,23 +80,37 @@ export const restrictionLine = (r: Pick<TimedRestriction, 'code' | 'days' | 'all
 export const controlLine = (c: Pick<UntimedControl, 'label' | 'days' | 'allDay' | 'startTime' | 'endTime'>): string =>
   `${c.label.trim().toUpperCase()} / ${daysText(c.days)} / ${hoursText(c)}`;
 
-/** AS 2700 sign colour: green permissive and time limits, red prohibitions, blue accessible parking. */
+/**
+ * AS 2700 sign colour, by the R5-series plate it stands for (docs/PARKING-SIGN-CODES.md):
+ *   green  permissive time limits R5-1 … R5-17 (with METER, TICKET, PERMIT ZONE or HOLDERS EXCEPTED)
+ *   red    special-purpose zones R5-20 … R5-26 (bus, taxi, permit, loading, truck, works, mail)
+ *          and prohibitions R5-35 … R5-51 (No Stopping, No Parking, Clearway)
+ *   blue   accessible / disability parking R5-31
+ */
 export type SignColour = 'green' | 'red' | 'blue';
 
 const RED = /\b(no\s*stopping|no\s*parking|clearway)\b/i;
 const BLUE = /\b(disab\w*|accessible|wheelchair)\b/i;
+/** A zone plate (R5-20 … R5-26): "Loading Zone", "LZ30", "Bus Zone", "Permit Zone"… */
+const ZONE = /^\s*lz\s*\d|\b(bus|taxi|permit|loading|truck|works|mail)\s*zone\b/i;
+const ZONE_CONTROLS: readonly UntimedControl['control'][] = ['bus_zone', 'taxi_zone', 'permit_zone', 'loading_zone', 'works_zone'];
 
+/**
+ * A timed restriction's plate. The zone is read from the sign code only: a description such as
+ * "Permit zone 12 excepted" is supplementary text on a green time-limit plate.
+ */
 export function restrictionColour(r: Pick<TimedRestriction, 'code' | 'description'>): SignColour {
-  const text = `${r.code} ${r.description}`;
-  if (RED.test(text)) return 'red';
-  if (BLUE.test(text)) return 'blue';
+  if (RED.test(`${r.code} ${r.description}`)) return 'red';
+  if (BLUE.test(`${r.code} ${r.description}`)) return 'blue';
+  if (ZONE.test(r.code)) return 'red';
   return 'green';
 }
 
 export function controlColour(c: Pick<UntimedControl, 'control' | 'label'>): SignColour | null {
   if (c.control === 'no_stopping' || c.control === 'no_parking' || c.control === 'clearway' || RED.test(c.label)) return 'red';
   if (c.control === 'accessible' || BLUE.test(c.label)) return 'blue';
-  if (['time_limit', 'metered', 'ticket', 'loading_zone', 'permit_zone'].includes(c.control)) return 'green';
+  if (ZONE_CONTROLS.includes(c.control) || ZONE.test(c.label)) return 'red';
+  if (c.control === 'time_limit' || c.control === 'metered' || c.control === 'ticket') return 'green';
   return null;
 }
 

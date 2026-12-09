@@ -218,6 +218,22 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(tags.find((x) => x.key === 'DIS001')?.where).toBeNull();
   });
 
+  it('disability and PX2 permits added on a handset sync with their details (owner direction 09/12/2026)', async () => {
+    const px2 = { plate: 'NSWPX2', kind: 'px2', createdAt: t(10), sourceScanId: '', confirmedDay: '', source: 'manual', permit: { number: 'MPS-778812', state: 'nsw', expires: '2027-06-30', junk: 1 } };
+    expect((await call('PUT', '/api/tags/NSWPX2', { body: px2 })).json).toEqual({ key: 'NSWPX2', removed: false });
+    // Details are kept for disability and PX2 permits only; a bad state or date is dropped.
+    expect((await call('PUT', '/api/tags/EMR002', { body: { ...px2, plate: 'EMR002', kind: 'emergency' } })).json).toEqual({ key: 'EMR002', removed: false });
+    expect((await call('PUT', '/api/tags/DIS002', { body: { ...px2, plate: 'DIS002', kind: 'disability', permit: { state: 'ZZ', expires: 'soon' } } })).json).toEqual({ key: 'DIS002', removed: false });
+    const pulled = (await call('GET', '/api/tags?after=0')).json.tags as { key: string; kind: string; permit?: unknown; source?: string }[];
+    expect(pulled.find((x) => x.key === 'NSWPX2')).toMatchObject({ kind: 'px2', source: 'manual', permit: { number: 'MPS-778812', state: 'NSW', expires: '2027-06-30' } });
+    expect(pulled.find((x) => x.key === 'EMR002')).toMatchObject({ kind: 'emergency' });
+    expect(pulled.find((x) => x.key === 'EMR002')?.permit).toBeUndefined();
+    expect(pulled.find((x) => x.key === 'EMR002')?.source).toBeUndefined();
+    expect(pulled.find((x) => x.key === 'DIS002')?.permit).toBeUndefined();
+    const listed = (await call('GET', '/api/console/tags', { staff: sup })).json.tags as { key: string }[];
+    expect(listed.find((x) => x.key === 'NSWPX2')).toMatchObject({ kind: 'px2', source: 'manual', permit: { state: 'NSW' } });
+  });
+
   it('delivers an offline tag removal even when its device time predates the previous cursor', async () => {
     const newer = { plate: 'LATE01', kind: 'disability', createdAt: t(8) };
     const offline = { ...newer, plate: 'LATE02' };

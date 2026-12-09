@@ -104,8 +104,9 @@ PostgreSQL. For a LAN `http://` address, build the app with
 ### Connect a handset
 
 1. **Settings → Officer number** (digits, up to 5: it becomes the I-N officer id).
-2. **Settings → Backend**: server URL and the device token → **Test connection**. The device's
-   signing key registers as **Awaiting approval**.
+2. **Settings → Backend**: server URL and the device token → **Save and verify**. It saves both,
+   checks the server answers and accepts the token (a refused token says so), and the device's
+   signing key registers as **Awaiting approval**. Typed changes are not used until saved.
 3. Console → **Roster**: add the officer (staff number, name, officer number, team) and mark the
    team supervisor and dispatch on shift today. Then **Devices** (team supervisor or compliance
    lead) → **Approve**. Until then the device still issues offline;
@@ -253,7 +254,7 @@ Errors: `{ error: <code>, message, details? }`.
 | POST | `/api/infringements/statements` | device | `{ keyId, scanId, allocation, closing?, record? }` → `{ number, status }` (idempotent) |
 | POST | `/api/infringements/:number/void-request` | issuing device | `{ reason, note?, requestedAt, officerNumber }` |
 | PUT | `/api/evidence/:scanId` | device | JPEG body, `X-Content-SHA256` |
-| PUT | `/api/tags/:key` · POST `/api/tags/:key/remove` · GET `/api/tags/removals?since=` | device | Known-vehicle tags: upsert (`removed: true` if CommandMAPS removed it after this tag was made), removal on the handset (`not_confirmed`), removals since the cursor (WS3 4.3) |
+| PUT | `/api/tags/:key` · POST `/api/tags/:key/remove` · GET `/api/tags/removals?since=` | device | Known-vehicle tags (`disability`, `px2`, `emergency`, `permit`; disability / PX2 carry `permit: { number, state, expires }` and `source: manual` when added from the permit list): upsert (`removed: true` if CommandMAPS removed it after this tag was made), removal on the handset (`not_confirmed`), removals since the cursor (WS3 4.3) |
 | PUT | `/api/lists/:id` | device | WS5: `{ list }` or `{ deleted: { at } }` → `{ status: applied }`, or `{ status: stale, current }` when the backend has a later edit. EnforcementMAPS mode: 403 `system_list` for a system list, `not_yours` for another officer's |
 | GET | `/api/lists?after=` | device | Lists changed since the cursor `{ lists: [{ id, deleted, updatedAt, list? }], cursor, more }`: all lists in development; system lists and the officer's own in EnforcementMAPS mode |
 | GET | `/api/tags?after=` | device | Every tag change since the cursor (new, re-confirmed, removed) `{ tags, cursor, more }` |

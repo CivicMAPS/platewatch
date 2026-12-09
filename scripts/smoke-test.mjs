@@ -873,8 +873,47 @@ async function main() {
   await page.click('[data-testid=tag-remove]');
   await page.waitForSelector('[data-testid=confirm-ok]', { visible: true });
   await page.click('[data-testid=confirm-ok]');
-  await waitText('No tagged vehicles');
+  await waitText('No permits listed');
   log('tagged vehicles: listed and removed in the development build');
+
+  // Owner direction 09/12/2026: Home → Disability & PX2 permits; an officer adds an interstate PX2
+  // permit by plate (state, number, expiry), and the Home count follows.
+  await page.goto(`${ORIGIN}/#/`);
+  await page.waitForSelector('[data-testid=permits-link]', { visible: true });
+  if ((await page.$eval('[data-testid=permits-count]', (e) => e.textContent.trim())) !== '0') throw new Error('permit count should start at 0');
+  await page.click('[data-testid=permits-link]');
+  await page.waitForSelector('[data-testid=permit-add]', { visible: true });
+  await page.click('[data-testid=permit-add]');
+  await page.waitForSelector('[data-testid=permit-form]', { visible: true });
+  await page.click('[data-testid=permit-save]');
+  await waitText('Enter the vehicle’s number plate.');
+  await page.type('[data-testid=permit-plate]', 'nsw px2 1');
+  await page.click('[data-testid=permit-kind-px2]');
+  await page.select('[data-testid=permit-state]', 'NSW');
+  await page.type('[data-testid=permit-number]', 'MPS-778812');
+  await page.$eval('[data-testid=permit-expires]', (el) => { el.value = '2099-06-30'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.click('[data-testid=permit-save]');
+  await page.waitForSelector('[data-testid=permit-list] [data-testid=tag-row]', { visible: true });
+  const permitRow = await page.$eval('[data-testid=permit-list]', (e) => e.textContent.replace(/\s+/g, ' '));
+  if (!/NSWPX21/.test(permitRow) || !/PX2 permit vehicle/.test(permitRow) || !/NSW · MPS-778812 · expires/.test(permitRow)) throw new Error(`permit row: ${permitRow}`);
+  await shot('permit-list');
+  const stored = await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      e.target.result.transaction('flags').objectStore('flags').get('NSWPX21').onsuccess = (ev) => res(ev.target.result);
+    };
+  }));
+  if (stored?.kind !== 'px2' || stored.source !== 'manual' || stored.confirmedDay !== '' || stored.permit?.expires !== '2099-06-30') throw new Error(`stored permit: ${JSON.stringify(stored)}`);
+  await page.goto(`${ORIGIN}/#/`);
+  await page.waitForSelector('[data-testid=permits-link]', { visible: true });
+  if ((await page.$eval('[data-testid=permits-count]', (e) => e.textContent.trim())) !== '1') throw new Error('permit count should be 1');
+  await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction('flags', 'readwrite');
+      tx.objectStore('flags').delete('NSWPX21');
+      tx.oncomplete = () => res(undefined);
+    };
+  }));
+  log('permit list: opened from Home, interstate PX2 permit added with state, number and expiry; Home count follows');
 
   // Field test 2026-12-07 1.2: a plate timed on Smith St and scanned on another segment is "Seen
   // elsewhere"; the earlier timing stays open until the officer confirms, which closes it and starts

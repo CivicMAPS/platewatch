@@ -3,7 +3,7 @@ import { PLATE_STATE_CODES } from '../../lib/plate';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { createBackup, restoreBackup } from '../../lib/backup';
 import { countDismissed, enqueueAll, purgeScansOlderThan } from '../../lib/db';
-import { backendSettingsChanged, backendState, onBackendChange, registerDevice, syncNow, testConnection } from '../../lib/backend';
+import { BackendError, backendSettingsChanged, backendState, onBackendChange, registerDevice, syncNow, testConnection } from '../../lib/backend';
 import { clearDiagnostics, countDiagnostics, diagnosticsExport } from '../../lib/diagnostics';
 import { saveFile } from '../../lib/files';
 import { formatLatLng, geo, type GeoState } from '../../lib/geo';
@@ -16,7 +16,7 @@ import { offlineMaps } from '../offlineMaps';
 import { LEAD_MAX_MIN, LEAD_MIN_MIN, leadMinutes } from '../../lib/segmentAlarm';
 import { councilName } from '../../lib/listIndex';
 import { alarmPermissions, openAlarmSettings } from '../../lib/segmentAlarmRuntime';
-import { canImportOnDevice, canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
+import { canImportOnDevice, policyContext } from '../../lib/listPolicy';
 
 
 type PermState = PermissionState | 'unknown';
@@ -28,6 +28,30 @@ async function permission(name: 'camera' | 'geolocation'): Promise<PermState> {
   } catch {
     return 'unknown';
   }
+}
+
+/** Why a typed backend address cannot be used, or null. Plain http only for local test servers. */
+export function backendUrlProblem(url: string): string | null {
+  if (!url) return 'Enter the server URL, for example https://platewatch.civicmaps.com.au.';
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return 'The server URL is not a web address. It starts with https://.';
+  }
+  const local = /^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|\[::1\])$/.test(u.hostname);
+  if (u.protocol === 'https:' || (u.protocol === 'http:' && local)) return null;
+  return 'The server URL must start with https://.';
+}
+
+/** A connection check's failure, in words an officer can act on. */
+export function backendFailure(e: unknown): string {
+  if (e instanceof BackendError) {
+    if (e.status === 401) return 'The server did not accept this token. Check the access token or device token and save again.';
+    if (e.status === 403) return `The server refused this device: ${e.message}`;
+    if (e.status === 404) return 'This address answered, but it is not a PlateWatch server. Check the server URL.';
+  }
+  return (e as Error)?.message || 'The connection check failed.';
 }
 
 export function settingsView(_p: Record<string, string>, app: App): View {
@@ -178,27 +202,51 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     void refresh();
   };
 
-  const saveBackend = async (patch: { backendUrl?: string; backendToken?: string }) => {
-    await app.updateSettings(patch);
-    backendTest = null;
-    backendSettingsChanged();
-    app.update();
+  /** Backend details as typed, saved only with "Save and verify" (null: as saved). */
+  let draftUrl: string | null = null;
+  let draftToken: string | null = null;
+  const draft = () => ({ url: (draftUrl ?? app.settings.backendUrl).trim(), token: (draftToken ?? app.settings.backendToken).trim() });
+  const draftDirty = () => {
+    const d = draft();
+    return d.url !== app.settings.backendUrl.trim() || d.token !== app.settings.backendToken.trim();
   };
 
-  const runBackendTest = async () => {
+  const runBackendTest = async (): Promise<boolean> => {
     backendTest = null;
     busy = true;
     app.update();
+    let ok = false;
     try {
       const h = await testConnection();
+      if (!h || typeof h !== 'object' || !h.version) throw new Error('This address answered, but it is not a PlateWatch server. Check the server URL.');
+      // Registering the device key is what checks the token.
       const d = await registerDevice();
       backendTest = { tone: 'active', text: `Connected · council ${h.council} · server v${h.version} · device key ${d.keyId} ${d.status}` };
+      ok = true;
       void syncNow();
     } catch (e) {
-      backendTest = { tone: 'alert', text: (e as Error).message };
+      backendTest = { tone: 'alert', text: backendFailure(e) };
     }
     busy = false;
     app.update();
+    return ok;
+  };
+
+  /** Save the typed server URL and token, then check them: the server answers and accepts the token. */
+  const saveAndVerify = async () => {
+    if (busy) return;
+    const d = draft();
+    const problem = backendUrlProblem(d.url) ?? (d.token ? null : 'Enter the access token or development device token.');
+    if (problem) {
+      backendTest = { tone: 'alert', text: problem };
+      return app.update();
+    }
+    const url = d.url.replace(/\/+$/, '');
+    await app.updateSettings({ backendUrl: url, backendToken: d.token });
+    draftUrl = null;
+    draftToken = null;
+    backendSettingsChanged();
+    if (await runBackendTest()) app.toast('Backend saved and connected.', 'success');
   };
 
   /** PlateWatch backend (docs/BACKEND.md): where the device syncs and how its I-N key stands. */
@@ -210,11 +258,16 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       <h2 class="section-title">Backend</h2>
       <p class="text-sm text-neutral-700">Set the server URL and an OIDC access token or a development sign-in token. This connection syncs scans, timings and hot-list events to the PlateWatch backend, sends soft Code 1 alerts to the CommandMAPS console, and issues infringements with numbers signed on this device. Inside EnforcementMAPS the host connection is used instead.</p>
       <label class="block"><span class="field-label">Server URL</span>
-        <input class="field font-plate" data-testid="backend-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://platewatch.example.org" .value=${s.backendUrl}
-          @change=${(e: Event) => void saveBackend({ backendUrl: (e.target as HTMLInputElement).value.trim() })} /></label>
+        <input class="field font-plate" data-testid="backend-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://platewatch.example.org" .value=${draftUrl ?? s.backendUrl}
+          @input=${(e: Event) => { draftUrl = (e.target as HTMLInputElement).value; backendTest = null; app.update(); }}
+          @change=${(e: Event) => { draftUrl = (e.target as HTMLInputElement).value; app.update(); }} /></label>
       <label class="block"><span class="field-label">Access token or development device token</span>
-        <input class="field font-plate" data-testid="backend-token" type="password" autocomplete="off" spellcheck="false" .value=${s.backendToken}
-          @change=${(e: Event) => void saveBackend({ backendToken: (e.target as HTMLInputElement).value.trim() })} /></label>
+        <input class="field font-plate" data-testid="backend-token" type="password" autocomplete="off" spellcheck="false" .value=${draftToken ?? s.backendToken}
+          @input=${(e: Event) => { draftToken = (e.target as HTMLInputElement).value; backendTest = null; app.update(); }}
+          @change=${(e: Event) => { draftToken = (e.target as HTMLInputElement).value; app.update(); }}
+          @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); void saveAndVerify(); } }} /></label>
+      ${draftDirty() ? html`<p class="text-sm text-alert-strong" data-testid="backend-unsaved">Not saved yet: tap Save and verify.</p>` : nothing}
+      <button type="button" class="btn-primary" data-testid="backend-save" ?disabled=${busy || (!draft().url && !draft().token)} @click=${() => void saveAndVerify()}>${icon('check')} ${busy ? 'Checking…' : 'Save and verify'}</button>
       ${b.configured
         ? html`<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
             <dt class="text-neutral-600">Device key</dt><dd>${dev ? html`<span class="font-plate">${dev.keyId}</span> ${dev.status === 'approved' ? statusPill('permit_valid', 'Approved') : dev.status === 'revoked' ? statusPill('not_valid', 'Revoked') : statusPill('timing', 'Awaiting approval')}` : '—'}</dd>
@@ -227,7 +280,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
         : nothing}
       ${backendTest ? banner(backendTest.tone, backendTest.tone === 'active' ? 'Connection OK' : 'Connection failed', backendTest.text, 'backend-test-result') : nothing}
       <div class="grid grid-cols-2 gap-2">
-        <button type="button" class="btn-secondary" data-testid="backend-test" ?disabled=${busy || !b.configured} @click=${() => void runBackendTest()}>${icon('refresh')} Test connection</button>
+        <button type="button" class="btn-secondary" data-testid="backend-test" ?disabled=${busy || !b.configured || draftDirty()} @click=${() => void runBackendTest()}>${icon('refresh')} Test connection</button>
         <button type="button" class="btn-secondary" data-testid="backend-sync" ?disabled=${b.syncing || !b.configured} @click=${() => void syncNow()}>${icon('share')} Sync now</button>
       </div>
       <label class="flex items-center justify-between gap-3">
@@ -391,9 +444,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
             ${policyContext().mode === 'development'
               ? banner('pending', 'Development build', html`Every list can be imported, created, edited and deleted in PlateWatch. Inside EnforcementMAPS, importing moves to CommandMAPS (team leaders and parking services management, with authorisation); imported lists are read-only on the device; officers create timed lists for the day only.`)
               : banner('pending', 'EnforcementMAPS', html`Lists are imported in CommandMAPS and cannot be edited here. You can create a timed list for today's patrol on segments without paid parking.`)}
-            ${canRemoveTagsOnDevice(policyContext())
-              ? html`<button type="button" class="btn-secondary" data-testid="settings-tags" @click=${() => app.navigate('/tags')}>${icon('shield')} Tagged vehicles</button>`
-              : nothing}
+            <button type="button" class="btn-secondary" data-testid="settings-tags" @click=${() => app.navigate('/tags')}>${icon('shield')} Disability & PX2 permits</button>
           </section>
 
           <section class="card mt-4 grid gap-3">

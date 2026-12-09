@@ -37,7 +37,7 @@ import {
   uid,
 } from '../../lib/db';
 import { disabilityDoubles, evaluate, isDisabilityOnlyRestriction, isStatutoryRestriction, kerbPermitZone, newObservation, resighting, seenElsewhere, timingLocation, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
-import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, dismissReasonsFor, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT } from '../../lib/dismissal';
+import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, dismissReasonsFor, FLAG_CONFIRM_HINT, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT, PX2_DISABILITY_SPACE_TEXT } from '../../lib/dismissal';
 import { areaId, graceEnd, parseArea, PERMIT_TYPE_LABEL } from '../../lib/permit';
 import { feedback, unlockAudio } from '../../lib/feedback';
 import { accuracyTone, formatLatLng, FRESH_MS, geo, type GeoState } from '../../lib/geo';
@@ -2783,22 +2783,39 @@ export function scanView(params: Record<string, string>, app: App): View {
     });
   };
 
-  /** Known vehicle (tagged after a disability / emergency dismissal) scanned on a new day. */
-  const flagSheet = (d: Extract<Decision, { kind: 'timed_flag_check' }>) =>
-    decisionSheet({
+  /** The restriction a known-vehicle check is about (for the PX2 disability-space note). */
+  const flagRestriction = (d: Extract<Decision, { kind: 'timed_flag_check' }>): { code: string; description: string } | null => {
+    const t = d.then.kind === 'timed_permit' ? d.then.then : d.then;
+    if (t.kind === 'timed_new' || t.kind === 'timed_possible') return { code: t.instance.restriction.code, description: t.instance.restriction.description ?? '' };
+    if (t.kind === 'timed_resighting') {
+      const description = list?.type === 'timed' ? (list.restrictions.find((x) => x.id === t.observation.restrictionId)?.description ?? '') : '';
+      return { code: t.observation.restrictionCode, description };
+    }
+    return null;
+  };
+
+  /** Known vehicle (tagged after a disability / emergency dismissal, or on the permit list) scanned on a new day. */
+  const flagSheet = (d: Extract<Decision, { kind: 'timed_flag_check' }>) => {
+    const p = d.flag.permit;
+    const r0 = flagRestriction(d);
+    const px2NoAccess = d.flag.kind === 'px2' && !!r0 && isDisabilityOnlyRestriction(r0.code, r0.description);
+    return decisionSheet({
       testid: 'flag-sheet',
       pill: statusPill('verify', FLAG_LABEL[d.flag.kind]),
       title: FLAG_MESSAGE[d.flag.kind],
-      body: html`<p>Tagged ${formatIsoDate(localDateString(d.flag.createdAt))} · ${FLAG_LABEL[d.flag.kind]}</p>`,
+      body: html`<p>${d.flag.source === 'manual' ? 'On the permit list since' : 'Tagged'} ${formatIsoDate(localDateString(d.flag.createdAt))} · ${FLAG_LABEL[d.flag.kind]}</p>
+        ${p ? html`<p class="mt-1 text-sm" data-testid="flag-permit">${[p.state, p.number ? html`<span class="font-plate">${p.number}</span>` : '', p.expires ? `expires ${formatIsoDate(p.expires)}` : ''].filter(Boolean).map((x, i) => html`${i ? ' · ' : ''}${x}`)}</p>` : nothing}
+        ${px2NoAccess ? html`<p class="mt-2 text-alert-strong" data-testid="flag-px2-disability">${PX2_DISABILITY_SPACE_TEXT}</p>` : nothing}`,
       actions: html`<button type="button" class="btn-primary flex-col gap-0" data-testid="flag-confirm" @click=${() => void confirmKnownVehicle()}>
           <span class="flex items-center gap-2">${icon('check')} Confirmed</span>
-          <span class="text-sm font-normal text-white/80">${d.flag.kind === 'disability' ? 'Permit displayed · double allowance' : d.flag.kind === 'permit' ? 'Resident permit displayed · no timer' : 'Authorised vehicle · no timer'} · tag kept</span>
+          <span class="text-sm font-normal text-white/80">${px2NoAccess ? 'PX2 permit displayed · signed time applies' : FLAG_CONFIRM_HINT[d.flag.kind]} · tag kept</span>
         </button>
         <button type="button" class="btn-secondary flex-col gap-0" data-testid="flag-dismiss" @click=${() => void dismissKnownVehicle()}>
           <span>Dismiss</span>
           <span class="text-sm font-normal text-neutral-600">Not confirmed at vehicle check · tag removed · timer applied</span>
         </button>`,
     });
+  };
 
   /** "Dismiss offence alert": the reasons an officer can dismiss an overstay after checking the vehicle. */
   const dismissSheet = (r: ResultState) => {

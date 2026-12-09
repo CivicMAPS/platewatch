@@ -665,8 +665,26 @@ export type ObservationStatus = 'active' | 'expired' | 'reset' | 'dismissed' | '
 /** Why an officer dismissed an overstay alert after checking the vehicle. */
 export type DismissReason = 'ticket_displayed' | 'disability_permit' | 'permit_displayed' | 'emergency_vehicle';
 
-/** A plate tagged after a disability-permit or emergency-services dismissal. */
-export type PlateFlagKind = 'disability' | 'permit' | 'emergency';
+/**
+ * A plate tagged after a disability-permit or emergency-services dismissal, or a disability / PX2
+ * permit an officer added to the permit list (interstate permits the council's data does not hold).
+ * PX2 (owner direction 09/12/2026): double time in all green signed (timed) spaces, paid and not
+ * paid; no access to disability-only spaces.
+ */
+export type PlateFlagKind = 'disability' | 'px2' | 'permit' | 'emergency';
+
+/** Permit kinds an officer can add to the permit list by hand. */
+export type ManualPermitKind = Extract<PlateFlagKind, 'disability' | 'px2'>;
+
+/** A disability / PX2 permit's details, as the officer entered them (all optional but the plate). */
+export interface FlagPermit {
+  /** Permit number as printed on the permit. */
+  number?: string;
+  /** Issuing state or territory (VIC, NSW, …). */
+  state?: string;
+  /** Last day the permit is valid ("YYYY-MM-DD"); after it the permit no longer applies. */
+  expires?: string;
+}
 
 /**
  * Plate record tag: from the next day on, every scan of this plate on a timed list asks the
@@ -687,6 +705,10 @@ export interface PlateFlag {
    * a check on a kerb in the same parking area (or, without one, on the same street).
    */
   where?: { council?: string; rpa?: string; street?: string };
+  /** Disability / PX2 permit details (added to the permit list by an officer). */
+  permit?: FlagPermit;
+  /** `manual`: added from the permit list, not after a dismissal (`sourceScanId` is empty). */
+  source?: 'manual';
 }
 
 /**

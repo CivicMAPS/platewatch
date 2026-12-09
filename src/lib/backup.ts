@@ -6,6 +6,7 @@ import { plateKey } from './plate';
 import { normalisePayment, prunePaidBy } from './payment';
 import { SIDES } from './kerbsideRelease';
 import { PERMIT_TYPE_LABEL } from './permit';
+import { flagPermit } from './permitList';
 import type { RestrictionReport } from './restrictionReport';
 import type { DismissedCapture, HotListEvent, Observation, PaidBy, PaymentAreas, PaymentCheck, PlateFlag, PlateList, ScanRecord, StreetSide } from './types';
 
@@ -346,7 +347,7 @@ function backupFromObject(raw: unknown, streamed?: { scans: ScanRecord[]; dismis
     : streamed?.dismissed ?? (Array.isArray(raw.dismissed) ? raw.dismissed : []).map(importDismissed).filter((x): x is DismissedCapture => !!x);
   const flags = Array.isArray(raw.flags)
     ? (raw.flags as unknown[])
-        .filter((f): f is Record<string, unknown> => isObj(f) && typeof f.plate === 'string' && (f.kind === 'disability' || f.kind === 'permit' || f.kind === 'emergency'))
+        .filter((f): f is Record<string, unknown> => isObj(f) && typeof f.plate === 'string' && (f.kind === 'disability' || f.kind === 'px2' || f.kind === 'permit' || f.kind === 'emergency'))
         .map((f): PlateFlag => ({
           key: plateKey(str(f.plate)),
           plate: str(f.plate),
@@ -355,6 +356,8 @@ function backupFromObject(raw: unknown, streamed?: { scans: ScanRecord[]; dismis
           sourceScanId: str(f.sourceScanId),
           confirmedDay: typeof f.confirmedDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(f.confirmedDay) ? f.confirmedDay : '',
           ...flagWhere(f.where),
+          ...flagPermit(f.permit),
+          ...(f.source === 'manual' ? { source: 'manual' as const } : {}),
         }))
     : undefined;
   const hotEvents = Array.isArray(raw.hotEvents)

@@ -24,6 +24,7 @@ import { toLocalIso } from './time';
 import { serialPayment } from './paymentQueue';
 import { recordedPaymentOffer } from './recordSummary';
 import { missingExpiredTicketPhoto } from './paymentLookup';
+import { flagPermit } from './permitList';
 import type { HotHitPayload, InfringementRecord, PatrolAreaAssignment, PaymentSession, PlateFlag, PlateList, ScanRecord, Settings, SharedSighting, VoidReason } from './types';
 
 export interface BackendState {
@@ -299,7 +300,7 @@ async function pushFlag(item: OutboxItem): Promise<boolean> {
     if (!(await acknowledgeFlagRemoval(item)) || !f) return false;
   }
   if (f) {
-    const res = await request<{ removed?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay, ...(f.where ? { where: f.where } : {}) } });
+    const res = await request<{ removed?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay, ...(f.where ? { where: f.where } : {}), ...(f.permit ? { permit: f.permit } : {}), ...(f.source ? { source: f.source } : {}) } });
     if (res.removed) await dropFlagIf(key, (cur) => !!cur && cur.createdAt <= f.createdAt);
     return true;
   }
@@ -421,11 +422,11 @@ async function pullTags(): Promise<void> {
   let after = (await getKv<number>(key)) ?? 0;
   let changed = false;
   for (let page = 0; page < 100; page++) {
-    const res = await request<{ tags: (PlateFlag & { removedAt: number | null })[]; cursor: number; more: boolean }>('GET', `/api/tags?after=${after}`);
+    const res = await request<{ tags: (PlateFlag & { removedAt: number | null; permit?: unknown; source?: string })[]; cursor: number; more: boolean }>('GET', `/api/tags?after=${after}`);
     if (TAG_CHANGE_KEY() !== key) return;
     for (const { removedAt, ...t } of res.tags) {
       if (removedAt) continue;
-      const flag: PlateFlag = { key: t.key, plate: t.plate, kind: t.kind, createdAt: t.createdAt, sourceScanId: t.sourceScanId ?? '', confirmedDay: t.confirmedDay ?? '', ...(t.where ? { where: t.where } : {}) };
+      const flag: PlateFlag = { key: t.key, plate: t.plate, kind: t.kind, createdAt: t.createdAt, sourceScanId: t.sourceScanId ?? '', confirmedDay: t.confirmedDay ?? '', ...(t.where ? { where: t.where } : {}), ...flagPermit(t.permit), ...(t.source === 'manual' ? { source: 'manual' as const } : {}) };
       if (await applyRemoteFlag(flag)) changed = true;
     }
     if (res.cursor > after) {

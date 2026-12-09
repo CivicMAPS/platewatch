@@ -9,7 +9,7 @@
 import { comparePlates, plateKey, type MatchStrength } from './plate';
 import { periodInForce, permitZoneInForce, restrictionInForce, nextRestrictionStart, type RestrictionInstance } from './restriction';
 import { localDateString } from './time';
-import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateList, ScanRecord, StreetSegment, TimedList, TimingLocation } from './types';
+import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateFlagKind, PlateList, ScanRecord, StreetSegment, TimedList, TimingLocation } from './types';
 import { parseArea, parsePermitNumber, permitValidity, validPermitDate } from './permit';
 
 export interface HotHit {
@@ -275,6 +275,11 @@ export function disabilityDoubles(code: string, description = ''): boolean {
   return !isStatutoryRestriction(code) && !isStatutoryRestriction(description) && !isDisabilityOnlyRestriction(code, description);
 }
 
+/** Tag kinds whose confirmed permit doubles the allowance: disability and PX2 (owner direction 09/12/2026). */
+export function doublesAllowance(kind: PlateFlagKind): boolean {
+  return kind === 'disability' || kind === 'px2';
+}
+
 /** The observation timed against twice the signed allowance (idempotent). */
 export function withDisabilityConcession(o: Observation): Observation {
   if (o.concession) return o;
@@ -330,23 +335,27 @@ function decideTimed(input: EngineInput, list: TimedList, expireIds: Set<string>
   const permits = statutory ? [] : findPermits(plate, list, input.allowLists, at, { code, description });
   const afterFlag: Decision = permits.length ? { kind: 'timed_permit', hits: permits, then: rest } : rest;
 
-  const flag = statutory ? undefined : input.flags?.find((f) => f.key === key && flagApplies(f, list));
+  const flag = statutory ? undefined : input.flags?.find((f) => f.key === key && flagApplies(f, list, at));
   if (!flag) return afterFlag;
-  // Emergency: recorded without a timer. Disability: timed against twice the allowance (prescribed
-  // time in disability-only spaces); a permit pop-up still follows if the plate holds one.
+  // Emergency: recorded without a timer. Disability / PX2: timed against twice the allowance in timed
+  // spaces (disability-only spaces: the prescribed time; a PX2 permit gives no access to them); a
+  // permit pop-up still follows if the plate holds one.
   const disabled = applyDisability(rest, list, at);
   const confirmed: Decision =
     // Emergency vehicle or displayed resident permit confirmed: recorded, no timer.
-    flag.kind !== 'disability' ? { kind: 'timed_flag_exempt', flag } : permits.length ? { kind: 'timed_permit', hits: permits, then: disabled } : disabled;
+    !doublesAllowance(flag.kind) ? { kind: 'timed_flag_exempt', flag } : permits.length ? { kind: 'timed_permit', hits: permits, then: disabled } : disabled;
   return flag.confirmedDay === localDateString(at) ? confirmed : { kind: 'timed_flag_check', flag, then: afterFlag, confirmed };
 }
 
 /**
- * A plate tag applies on this kerb: disability and emergency tags everywhere; a permit-displayed tag
+ * A plate tag applies on this kerb: disability, PX2 and emergency tags everywhere (until a listed
+ * permit's expiry date); a permit-displayed tag
  * only where that permit applies (owner direction 30/11/2026) — the same parking area (and council),
  * or, for a tag recorded without an area, the same street.
  */
-export function flagApplies(flag: PlateFlag, list: TimedList): boolean {
+export function flagApplies(flag: PlateFlag, list: TimedList, at?: number): boolean {
+  // A permit past its expiry date (entered on the permit list) no longer applies.
+  if (at !== undefined && flag.permit?.expires && flag.permit.expires < localDateString(at)) return false;
   if (flag.kind !== 'permit') return true;
   const w = flag.where;
   if (!w) return false;

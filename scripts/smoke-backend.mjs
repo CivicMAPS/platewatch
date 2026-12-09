@@ -222,10 +222,20 @@ async function main() {
   await app.goto(`${ORIGIN}/#/settings`);
   await type(app, '[data-testid=officer-number]', '4471');
   await app.$eval('[data-testid=officer-number]', (el) => el.dispatchEvent(new Event('change')));
+  // A wrong token is refused at Save and verify; the right one saves, registers and connects.
+  // The browser logs the refused requests (401) of this step: expected, so they are not problems.
+  const beforeWrongToken = problems.length;
   await change(app, '[data-testid=backend-url]', ORIGIN);
+  await change(app, '[data-testid=backend-token]', 'not-the-device-token');
+  await text(app, 'Not saved yet');
+  await tap(app, '[data-testid=backend-save]');
+  await text(app, 'did not accept this token');
   await change(app, '[data-testid=backend-token]', DEVICE_TOKEN);
-  await tap(app, '[data-testid=backend-test]');
+  await tap(app, '[data-testid=backend-save]');
   await app.waitForSelector('[data-testid=backend-test-result]', { visible: true });
+  await until('the connection check passed', () => app.$eval('[data-testid=backend-test-result]', (e) => /Connection OK/.test(e.textContent)));
+  const refused = problems.splice(beforeWrongToken).filter((x) => !/^\[app console\.error\] Failed to load resource: the server responded with a status of 401/.test(x));
+  problems.push(...refused);
   if (!/pending/.test(await app.$eval('[data-testid=backend-test-result]', (e) => e.textContent))) throw new Error('device key should be pending');
   await text(app, 'Device key awaiting approval');
   await shot(app, 'device-pending');
@@ -432,6 +442,8 @@ async function main() {
   await field2.$eval('[data-testid=officer-number]', (el) => el.dispatchEvent(new Event('change')));
   await change(field2, '[data-testid=backend-url]', ORIGIN);
   await change(field2, '[data-testid=backend-token]', DEVICE_TOKEN);
+  await tap(field2, '[data-testid=backend-save]');
+  await field2.waitForSelector('[data-testid=backend-test-result]', { visible: true });
 
   // WS5 (owner, 2026-12-07): the lists imported on officer 4471's handset reach officer 5123's handset
   // through PostgreSQL, and the console lists them.

@@ -1,6 +1,7 @@
 import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
-import { countDismissed, getAllObservations, getLists } from '../../lib/db';
+import { countDismissed, getAllObservations, getFlags, getLists } from '../../lib/db';
+import { permitListEntries } from '../../lib/permitList';
 import {
   councilInUse, councilName, councilProvider, groupByZone, hasLoadingZone, isAllTimesPermitZone, patrolZones, SEARCH_CATEGORIES, searchHome, zoneKey, zoneLabel, zoneNames,
   type FieldMatch, type HomeResult, type SearchCategory, type SearchResult,
@@ -80,6 +81,8 @@ export function homeView(_p: Record<string, string>, app: App): View {
   const unassigned = new Set<string>();
   let active: Observation[] = [];
   let dismissedCount = 0;
+  /** Owner direction 09/12/2026: disability and PX2 permits on the permit list. */
+  let permitCount = 0;
   /** WS3 3.3: officer lists from earlier days, kept for reuse. */
   let temporaryCount = 0;
   let today = { scans: 0, alerts: 0 };
@@ -115,6 +118,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
     const observations = await getAllObservations();
     active = observations.filter((o) => o.status === 'active');
     dismissedCount = await countDismissed();
+    permitCount = permitListEntries(await getFlags()).length;
     // Today's scans plus the earlier scans of their timings (a timing can start before midnight), so a
     // 702 is judged on the timing's payment as on Alerts today; only today's scans are counted.
     const todays = await getScansSince(new Date().setHours(0, 0, 0, 0));
@@ -382,6 +386,12 @@ export function homeView(_p: Record<string, string>, app: App): View {
         })}
         ${page(html`
           ${loaded ? todayCard() : nothing}
+          ${loaded
+            ? html`<button type="button" class="card mb-3 flex w-full items-center justify-between text-left" data-testid="permits-link" @click=${() => app.navigate('/tags')}>
+                <span><span class="font-semibold">Disability & PX2 permits</span><span class="block text-sm text-neutral-600">View the permit list and add interstate permits</span></span>
+                <span class="flex items-center gap-2"><span class="font-plate font-semibold" data-testid="permits-count">${permitCount}</span><span class="text-neutral-500">${icon('chevron')}</span></span>
+              </button>`
+            : nothing}
           ${!loaded
             ? html`<p class="text-neutral-600">Loading…</p>`
             : lists.length === 0

@@ -216,6 +216,50 @@ async function main() {
     await page.type(selector, value);
   };
   const waitText = (text, timeout = 30000) => page.waitForSelector(`::-p-text(${text})`, { visible: true, timeout });
+  /**
+   * Owner 09/12/2026 ("tested in dark mode?"): in the low-light theme, and in light, every text in
+   * `selector` meets WCAG contrast against what is behind it (4.5:1; 3:1 for large text), icons
+   * against 3:1. Colours are read through a canvas, so oklch and color-mix resolve like the page.
+   */
+  const checkContrast = async (selector, name) => {
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((t) => { const r = document.documentElement; if (t === 'dark') r.dataset.theme = 'dark'; else delete r.dataset.theme; }, theme);
+      await sleep(80);
+      const fails = await page.$$eval(selector, (roots) => {
+        const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+        const rgba = (c) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = '#000'; ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); const d = ctx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+        const over = (top, under) => top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3])).concat(1);
+        const bgOf = (el) => {
+          const layers = [];
+          for (let e = el; e; e = e.parentElement) { const c = rgba(getComputedStyle(e).backgroundColor); if (c[3] > 0) { layers.push(c); if (c[3] >= 1) break; } }
+          return layers.reduceRight((under, top) => over(top, under), [255, 255, 255, 1]);
+        };
+        const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+        const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+        const out = [];
+        for (const root of roots) for (const el of [root, ...root.querySelectorAll('*')]) {
+          const cs = getComputedStyle(el);
+          if (cs.visibility === 'hidden' || cs.display === 'none' || !el.getClientRects().length) continue;
+          const svg = el.tagName.toLowerCase() === 'svg';
+          const text = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
+          if (!svg && !text) continue;
+          const bg = bgOf(el);
+          const fg = over(rgba(svg ? (cs.stroke !== 'none' ? cs.stroke : cs.color) : cs.color), bg);
+          const size = parseFloat(cs.fontSize), bold = Number(cs.fontWeight) >= 700;
+          const need = svg || size >= 24 || (bold && size >= 18.66) ? 3 : 4.5;
+          const r = ratio(fg, bg);
+          if (r < need) out.push(`${svg ? 'icon' : `"${text.slice(0, 30)}"`} ${r.toFixed(2)}:1 < ${need}`);
+        }
+        return out;
+      });
+      if (fails.length) throw new Error(`${name} contrast in ${theme} theme: ${fails.join('; ')}`);
+      if (theme === 'dark') {
+        await page.$eval(selector, (el) => el.scrollIntoView({ block: 'center' }));
+        await shot(`${name}-dark`);
+      }
+    }
+    await page.evaluate(() => { delete document.documentElement.dataset.theme; });
+  };
   /** WF-S30 rev B: no payment provider in the standalone build → PAYMENT API OFFLINE; open the manual check (30g). */
   const openManualCheck = async (timeout = 20000) => {
     await page.waitForSelector('[data-testid=payment-lookup][data-state=unchecked]', { visible: true, timeout });
@@ -1319,6 +1363,9 @@ async function main() {
   await page.waitForFunction((selector) => /Alert dismissed/i.test(document.querySelector(selector)?.textContent), {}, card);
   await checkCard('CARD02', /TICKET[\s\S]*UNPAID \+11:00[\s\S]*Paid to[\s\S]*Limit/i);
   // Field report 09/12/2026: a wrong state of registration can be corrected on the record and reaches the hand-off.
+  // Before the edit: state not read or assumed, in amber (the colour most at risk on a dark surface).
+  if (!/text-amber-700/.test(await page.$eval('[data-testid=record-state-source]', (el) => el.className))) throw new Error('unread state is not flagged amber');
+  await checkContrast('[data-testid=record-state]', 'record-state-unread');
   await page.click('[data-testid=record-state-edit]');
   await page.select('[data-testid=record-state-select]', 'NSW');
   await page.click('[data-testid=record-state-save]');
@@ -1326,6 +1373,7 @@ async function main() {
     && /Set by officer/.test(document.querySelector('[data-testid=record-state-source]')?.textContent));
   await page.reload();
   await page.waitForFunction(() => document.querySelector('[data-testid=record-state-value]')?.textContent.trim() === 'NSW');
+  await checkContrast('[data-testid=record-state]', 'record-state');
   await page.evaluate(() => {
     window.EnforcementMAPS = {
       startInfringement: async (payload) => {
@@ -1471,6 +1519,7 @@ async function main() {
   const browsed = await page.$$eval('[data-testid=search-option]', (els) => els.map((e) => e.dataset.value));
   if (!browsed.includes('10')) throw new Error(`PEA browser without zone 10: ${browsed.join()}`);
   if (await page.$eval('[data-testid=search-options] ul', (el) => getComputedStyle(el).overflowY) !== 'auto') throw new Error('PEA browser does not scroll');
+  await checkContrast('[data-testid=search-options]', 'home-pea-options');
   await shot('home-pea-options');
   await type('[data-testid=list-search]', '1');
   await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=search-option]')].every((e) => /1/.test(e.textContent)));
@@ -1817,6 +1866,7 @@ async function main() {
   const alarmText = await page.$eval('[data-testid=segment-alarm]', (el) => el.textContent.replace(/\s+/g, ' '));
   for (const want of ['EXPIRES ', 'Kings Place South', 'Both sides', 'Between Palmerston Cres and Millers Ln', '1 scan', 'Confirm', '5 min'])
     if (!alarmText.includes(want)) throw new Error(`segment alarm missing "${want}": ${alarmText}`);
+  await checkContrast('[data-testid=segment-alarm] section', 'segment-alarm');
   // Owner 09/12/2026: Snooze is a bell and the time, named for screen readers.
   if (await page.$eval('[data-testid=alarm-snooze]', (el) => `${el.getAttribute('aria-label')}|${!!el.querySelector('svg')}`) !== 'Snooze 5 minutes|true') throw new Error('Snooze is not a bell with "Snooze 5 minutes"');
   // No runt lines on a phone, at Android's larger font too: a wrapped line never ends with one short word.

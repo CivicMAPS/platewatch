@@ -290,6 +290,19 @@ async function pushOutbox(): Promise<void> {
  * WS3 4.3: a known-vehicle tag, or its removal on this device. A tag the backend already had removed
  * (in CommandMAPS, after this tag was made) is dropped here too.
  */
+const TAG_PERMITS_WAIT = 'The server must be updated before PX2 tags and permit details are sent; they wait on this device.';
+/** Whether the server keeps PX2 tags and permit details (its /api/health lists tag-permits), per server. */
+let tagPermitSupport: { scope: string; ok: boolean; at: number } | undefined;
+async function serverKeepsTagPermits(): Promise<boolean> {
+  const scope = serverScope();
+  // Asked again after 5 minutes, so a server updated during the shift is noticed.
+  if (tagPermitSupport?.scope === scope && Date.now() - tagPermitSupport.at < 300_000) return tagPermitSupport.ok;
+  const h = await request<{ features?: unknown }>('GET', '/api/health', { timeoutMs: 8000 });
+  const ok = Array.isArray(h.features) && h.features.includes('tag-permits');
+  tagPermitSupport = { scope, ok, at: Date.now() };
+  return ok;
+}
+
 async function pushFlag(item: OutboxItem): Promise<boolean> {
   const key = item.id;
   const change = await getQueuedFlag(item);
@@ -300,7 +313,15 @@ async function pushFlag(item: OutboxItem): Promise<boolean> {
     if (!(await acknowledgeFlagRemoval(item)) || !f) return false;
   }
   if (f) {
-    const res = await request<{ removed?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay, ...(f.where ? { where: f.where } : {}), ...(f.permit ? { permit: f.permit } : {}), ...(f.source ? { source: f.source } : {}) } });
+    // A server from before PX2 rejects a PX2 tag, and keeps a disability tag but drops its permit
+    // details while answering success: such tags wait here until the server is updated.
+    const needsPermits = f.kind === 'px2' || !!f.permit || f.source === 'manual';
+    if (needsPermits && !(await serverKeepsTagPermits())) throw new BackendError(0, 'server_update', TAG_PERMITS_WAIT);
+    const res = await request<{ removed?: boolean; permits?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay, ...(f.where ? { where: f.where } : {}), ...(f.permit ? { permit: f.permit } : {}), ...(f.source ? { source: f.source } : {}) } });
+    if (needsPermits && !res.permits) {
+      tagPermitSupport = undefined;
+      throw new BackendError(0, 'server_update', TAG_PERMITS_WAIT);
+    }
     if (res.removed) await dropFlagIf(key, (cur) => !!cur && cur.createdAt <= f.createdAt);
     return true;
   }

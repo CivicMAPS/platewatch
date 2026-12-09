@@ -172,7 +172,7 @@ export function tagsView(_p: Record<string, string>, app: App): View {
           ${!loaded
             ? html`<p class="text-neutral-600">Loading…</p>`
             : html`
-              ${tags.length > 5
+              ${tags.length > 5 || query.trim()
                 ? html`<label class="relative mb-3 block"><span class="sr-only">Search plates</span>
                     <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-neutral-500">${icon('search')}</span>
                     <input type="search" class="field pl-10" data-testid="permit-search" placeholder="Plate or permit number" autocomplete="off" spellcheck="false"

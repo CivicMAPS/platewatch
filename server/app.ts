@@ -122,7 +122,8 @@ export function createApp(db: Db, cfg: Config) {
 
   r.on('GET', '/api/health', async () => {
     await db.query('select 1');
-    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString() };
+    // features: what handsets may rely on. tag-permits: PX2 tags and permit details on tags are kept.
+    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features: ['tag-permits'] };
   });
 
   /* ─────────────────────────── Device API ─────────────────────────── */
@@ -388,7 +389,8 @@ export function createApp(db: Db, cfg: Config) {
       )).rows[0];
       return !!row?.removed;
     });
-    return { key, removed };
+    // permits: this server keeps PX2 and permit details (older servers dropped them and said nothing).
+    return { key, removed, permits: true };
   });
 
   /** A tag removed on a handset (not confirmed at a vehicle check). */

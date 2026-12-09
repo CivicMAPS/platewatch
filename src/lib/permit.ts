@@ -24,11 +24,13 @@ export const PERMIT_TYPE_LABEL: Record<PermitType, string> = {
  * City of Port Phillip permit numbers ("PKRP/04701/2026"), owner direction 30/11/2026:
  * PKRP resident; PKRC resident concession; PKCB combined resident + foreshore; PKCC community
  * service / club (valid in its parking area, plus free foreshore parking, still time-limited); PKFS foreshore.
+ * Owner direction 9/12/2026: a resident permit applies outside its registered address only (RP),
+ * not across the whole parking area.
  */
 export const COPP_PERMIT_PREFIXES: Record<string, PermitType[]> = {
-  PKRP: ['RPA'],
-  PKRC: ['RPA'],
-  PKCB: ['RPA', 'FS'],
+  PKRP: ['RP'],
+  PKRC: ['RP'],
+  PKCB: ['RP', 'FS'],
   PKCC: ['CS', 'FS'],
   PKFS: ['FS'],
 };
@@ -79,6 +81,15 @@ export function parsePermitNumber(n: string): PermitNumberParts | null {
   const year = Number(m[2]);
   if (year < 2000 || year > 2099) return null;
   return { prefix: m[1]!, types, combination, issueYear: year, sequentialId: m[3]!, amendmentVersion: m[4] ? Number(m[4]) : null };
+}
+
+/**
+ * A permit's types: read from its number when the number follows a known format, so a change to a
+ * council's prefix rules (owner direction 9/12/2026) applies to permits already on the device;
+ * otherwise the types held on the entry.
+ */
+export function permitTypesOf(e: Pick<AllowEntry, 'permitNo' | 'permitTypes'>): PermitType[] {
+  return parsePermitNumber(e.permitNo ?? '')?.types ?? e.permitTypes ?? [];
 }
 
 /**

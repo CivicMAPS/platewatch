@@ -112,6 +112,7 @@ found are listed on the Import screen.
 | `valid_from`, `valid_to` | | `2026-07-01` or `01/07/2026` | Valid from 00:00 on `valid_from` to midnight at the end of `valid_to`. |
 | `parking_area` | RPA | `7`, `4B`, `com-rpa7` | Residential parking area (`rpa` also read). |
 | `street_number`, `street` | | `12`, `Gladstone Street` | Registered address. RSP / RP permits apply on this street. |
+| `address_lat`, `address_lng` | | `-37.8512`, `144.9563` | Address point (WGS84 decimal degrees, e.g. from Vicmap Address). When the scan's GPS fix is within 25 m, accurate to 15 m and under 15 s old, an RP permit shows "At the registered address" with a dismiss cue; otherwise the officer confirms the vehicle is outside the address by eye. Give both or neither. |
 | `registration_state` | | `VIC` | VIC, NSW, QLD, SA, WA, TAS, ACT, NT (blank = VIC). |
 | `registration_type` | | `private` | private, commercial, company, lease, diplomatic, other. |
 | `type` | | `sedan` | sedan, hatchback, suv, wagon, coupe, convertible, ute, van, people_mover, light_truck, truck, bus, motorcycle, scooter, other (`body_type` also read). |

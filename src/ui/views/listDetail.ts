@@ -4,7 +4,7 @@ import { markListUsed } from '../../lib/recentLists';
 import { formatBays } from '../../lib/importer';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
-import { PERMIT_TYPE_LABEL, permitValidity } from '../../lib/permit';
+import { PERMIT_TYPE_LABEL, permitTypesOf, permitValidity } from '../../lib/permit';
 import { onSafetyChange, safetyInterruptsModal } from '../../lib/safety';
 import {
   deleteList,
@@ -258,7 +258,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
     const { status, notYetValid, inGrace } = permitValidity(entry, now);
     const hasDates = !!(entry.validFrom || entry.validTo);
     const fields = [
-      ['Permit type', entry.permitTypes?.map((type) => PERMIT_TYPE_LABEL[type]).join(' + ')],
+      ['Permit type', permitTypesOf(entry).map((type) => PERMIT_TYPE_LABEL[type]).join(' + ')],
       ['Label', entry.label],
       ['Permit number', entry.permitNo],
       ['Permit area', entry.rpa],

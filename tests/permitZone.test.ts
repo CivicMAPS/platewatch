@@ -27,6 +27,9 @@ describe('non-timed residential permit zone', () => {
   it('accepts a current council area permit through the end of its last day, independently of address', () => {
     expect(hit({ rpa: '123-copp-rpa4B', address: undefined })).toMatchObject({ validity: 'valid', scope: 'applies', basis: 'RPA' });
   });
+  it('accepts a resident permit in a permit zone of its own area (owner direction 9/12/2026)', () => {
+    expect(hit({ permitNo: 'RP-2026-0001' })).toMatchObject({ scope: 'applies', basis: 'RP' });
+  });
   it('accepts a street permit on the signed street regardless of its parking area', () => {
     expect(hit({ permitNo: 'RSP-2026-0001', rpa: '9' })).toMatchObject({ scope: 'applies', basis: 'RSP' });
     expect(hit({ permitNo: 'RPA/COMB/RSP-2026-0001', rpa: '9' })).toMatchObject({ scope: 'applies', basis: 'RSP' });
@@ -34,7 +37,7 @@ describe('non-timed residential permit zone', () => {
   it.each<Partial<AllowEntry>>([
     { rpa: '5' }, { rpa: 'com-rpa4B' }, { council: { code: 'com' } }, { council: undefined },
     { permitNo: 'RSP-2026-0001', address: { streetNumber: '12', street: 'Smith Road' } },
-    { permitNo: 'FS-2026-0001' }, { permitNo: 'RP-2026-0001' }, { permitNo: 'legacy' },
+    { permitNo: 'FS-2026-0001' }, { permitNo: 'RP-2026-0001', rpa: '5' }, { permitNo: 'legacy' },
   ])('withholds confirmation for incompatible or unknown entitlement %j', (entry) => {
     expect(hit(entry)?.scope).not.toBe('applies');
   });

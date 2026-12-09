@@ -10,7 +10,7 @@ import { comparePlates, plateKey, type MatchStrength } from './plate';
 import { periodInForce, permitZoneInForce, restrictionInForce, nextRestrictionStart, type RestrictionInstance } from './restriction';
 import { localDateString } from './time';
 import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateFlagKind, PlateList, ScanRecord, StreetSegment, TimedList, TimingLocation } from './types';
-import { parseArea, parsePermitNumber, permitValidity, validPermitDate } from './permit';
+import { parseArea, permitTypesOf, permitValidity, validPermitDate } from './permit';
 
 export interface HotHit {
   list: HotList;
@@ -188,13 +188,15 @@ function permitStreet(value: string): string {
 }
 
 function zoneScope(entry: AllowEntry, zone: PermitZoneList): Pick<PermitHit, 'scope' | 'basis'> {
-  const types = parsePermitNumber(entry.permitNo ?? '')?.types;
+  const types = permitTypesOf(entry);
   const council = entry.council?.code.toLowerCase();
-  if (!types || !council) return { scope: 'unknown' };
+  if (!types.length || !council) return { scope: 'unknown' };
   if (council !== zone.councilCode) return { scope: 'other_area' };
   const area = parseArea(entry.rpa ?? '');
-  // An area permit, or a community service / club permit, applies in its own parking area.
-  const areaType = types.includes('RPA') ? 'RPA' : types.includes('CS') ? 'CS' : null;
+  // An area permit, or a community service / club permit, applies in its own parking area. A
+  // resident permit (RP) also applies in a permit zone of its own area: on timed kerbs it applies
+  // outside its address only (owner direction 9/12/2026; permit zones unchanged pending decision).
+  const areaType = types.includes('RPA') ? 'RPA' : types.includes('CS') ? 'CS' : types.includes('RP') ? 'RP' : null;
   if (areaType && area.area === zone.rpa && (!area.council || area.council === council))
     return { scope: 'applies', basis: areaType };
   const streets = entry.address?.street ? [entry.address.street] : entry.streets ?? [];
@@ -231,8 +233,7 @@ export function findPermits(plate: string, list: TimedList | PermitZoneList, all
       const inArea = !!permitArea && !!listArea && permitArea.area === listArea.area && sameCouncil && (!listArea.council || !entry.council || listArea.council === entry.council.code);
       const streets = [...(entry.streets ?? []), ...(entry.address ? [entry.address.street] : [])].map(streetKey).filter(Boolean);
       const onStreet = streets.includes(segStreet) && sameCouncil;
-      // Types held on the entry, or read from its number (permits imported before a prefix was known).
-      const types = entry.permitTypes ?? parsePermitNumber(entry.permitNo ?? '')?.types ?? [];
+      const types = permitTypesOf(entry);
       let scope: PermitScope;
       let basis: PermitType | undefined;
       if (types.length) {

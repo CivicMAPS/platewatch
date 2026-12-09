@@ -150,11 +150,11 @@ export const CSV_TEMPLATES = {
   },
   allow: {
     fileName: 'platewatch-allow-list-template.csv',
-    header: 'list_name,plate,permit_no,council,linking_id,valid_from,valid_to,parking_area,street_number,street,registration_state,registration_type,type,make,colour,label',
+    header: 'list_name,plate,permit_no,council,linking_id,valid_from,valid_to,parking_area,street_number,street,address_lat,address_lng,registration_state,registration_type,type,make,colour,label',
     example: [
-      'RPA 7 residents,1AB2CD,RPA-2026-0789,com,,2026-07-01,2027-06-30,7,12,Gladstone Street,VIC,private,sedan,Toyota,White,',
-      'RPA 7 residents,XYZ789,RPA/COMB/FS-2026-0791/1,com,,01/07/2026,31/12/2026,7,3/45,Gladstone Street,VIC,lease,hatchback,Mazda,Blue,',
-      'Street permits,STR001,RSP-2026-0790,com,,2026-07-01,2027-06-30,,8,Smith Street,VIC,private,suv,Kia,Silver,',
+      'RPA 7 residents,1AB2CD,RPA-2026-0789,com,,2026-07-01,2027-06-30,7,12,Gladstone Street,,,VIC,private,sedan,Toyota,White,',
+      'RPA 7 residents,XYZ789,RPA/COMB/FS-2026-0791/1,com,,01/07/2026,31/12/2026,7,3/45,Gladstone Street,,,VIC,lease,hatchback,Mazda,Blue,',
+      'Street permits,STR001,RSP-2026-0790,com,,2026-07-01,2027-06-30,,8,Smith Street,,,VIC,private,suv,Kia,Silver,',
     ].join('\n'),
   },
   hot: {
@@ -813,6 +813,15 @@ function namedLists<T extends AllowDraft | HotDraft>(make: (name: string) => T):
   };
 }
 
+/** The address point from optional columns: undefined when both are blank, null when invalid. */
+function addressPoint(latText = '', lngText = ''): { lat: number; lng: number } | undefined | null {
+  if (!latText.trim() && !lngText.trim()) return undefined;
+  const lat = Number(latText.trim());
+  const lng = Number(lngText.trim());
+  if (!latText.trim() || !lngText.trim() || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return { lat, lng };
+}
+
 function allowFromCsv(file: string, table: string[][], out: ImportResult): void {
   const lists = namedLists<AllowDraft>((name) => ({ kind: 'allow', source: file, list: { type: 'allow', name, notes: '', entries: [] } }));
   for (const { line, row } of rowsWithHeader(table).rows) {
@@ -840,7 +849,12 @@ function allowFromCsv(file: string, table: string[][], out: ImportResult): void 
     if (parts) entry.permitTypes = parts.types;
     const council = (row.council ?? '').trim().toLowerCase();
     if (council) entry.council = { code: council, ...(row.linking_id?.trim() ? { linkingId: row.linking_id.trim() } : {}) };
-    if (row.street?.trim()) entry.address = { streetNumber: (row.street_number ?? '').trim(), street: row.street.trim() };
+    const point = addressPoint(row.address_lat, row.address_lng);
+    if (point === null) {
+      out.issues.push({ file, row: line, message: 'address_lat and address_lng must both be given, in decimal degrees.' });
+      continue;
+    }
+    if (row.street?.trim()) entry.address = { streetNumber: (row.street_number ?? '').trim(), street: row.street.trim(), ...(point ? { location: point } : {}) };
     const rpa = (row.parking_area ?? row.rpa ?? '').trim();
     const streets = [
       ...(row.streets ?? '').split(/[;|]/).map((x) => x.trim()).filter(Boolean),

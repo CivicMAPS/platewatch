@@ -288,7 +288,9 @@ function backupFromObject(raw: unknown, streamed?: { scans: ScanRecord[]; dismis
           if (isObj(c) && typeof c.code === 'string' && c.code) out.council = { code: c.code, ...(typeof c.linkingId === 'string' && c.linkingId ? { linkingId: c.linkingId } : {}) };
           else delete out.council;
           const ad = out.address as Record<string, unknown> | undefined;
-          if (isObj(ad) && typeof ad.street === 'string' && ad.street) out.address = { streetNumber: typeof ad.streetNumber === 'string' ? ad.streetNumber : '', street: ad.street };
+          const loc = isObj(ad) && isObj(ad.location) ? (ad.location as Record<string, unknown>) : undefined;
+          const point = loc && typeof loc.lat === 'number' && typeof loc.lng === 'number' && Math.abs(loc.lat) <= 90 && Math.abs(loc.lng) <= 180 ? { location: { lat: loc.lat, lng: loc.lng } } : {};
+          if (isObj(ad) && typeof ad.street === 'string' && ad.street) out.address = { streetNumber: typeof ad.streetNumber === 'string' ? ad.streetNumber : '', street: ad.street, ...point };
           else delete out.address;
           if (Array.isArray(out.streets)) out.streets = (out.streets as unknown[]).filter((x): x is string => typeof x === 'string' && !!x.trim());
           if (!Array.isArray(out.streets) || !(out.streets as string[]).length) delete out.streets;

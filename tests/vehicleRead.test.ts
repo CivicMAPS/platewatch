@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { BADGE_WORDS, extractPlateCandidates, plateState } from '../src/lib/plate';
 import { plateFromLines } from '../src/lib/nativeOcr';
-import { areaStateOf, colourFromPixels, MAKE_OF_BADGE, makeFromText, makeNearPlate, mergeReads, paintRegions, pixelColour, resolveState, SHORT_MAKES, sightingVehicle, stateNearPlate, stateSourceLabel, vehicleRead, withOfficerState } from '../src/lib/vehicleRead';
+import { areaStateOf, colourFromPixels, MAKE_OF_BADGE, makeFromText, makeNearPlate, mergeReads, paintRegions, pixelColour, resolveState, SHORT_MAKES, recordVehicle, sightingVehicle, stateNearPlate, stateSourceLabel, vehicleRead, withOfficerState } from '../src/lib/vehicleRead';
 
 const fill = (rgb: [number, number, number], n = 400) => Array.from({ length: n }, () => [...rgb, 255]).flat();
 
@@ -250,5 +250,19 @@ describe('state source (field test item 3)', () => {
     expect(stateSourceLabel({ registrationState: 'NSW', stateSource: 'ocr' })).toBe('Read on the plate');
     expect(stateSourceLabel({ registrationState: 'NSW', stateSource: 'officer' })).toBe('Set by officer');
     expect(stateSourceLabel({ registrationState: 'VIC', stateSource: 'inferred' })).toMatch(/Assumed/);
+  });
+});
+
+describe('state on an issued (locked) sighting (PR 26 review)', () => {
+  const first = { vehicleRead: { registrationState: 'VIC', stateSource: 'inferred' as const } };
+  const later = { vehicleRead: { registrationState: 'VIC', stateSource: 'inferred' as const, make: 'Toyota' }, vehicleSource: 'inherited' as const };
+  it('shows the state frozen at issue, not a later correction of the first sighting', () => {
+    const corrected = { vehicleRead: withOfficerState(first.vehicleRead, 'NSW') };
+    expect(recordVehicle(later, corrected, true)).toMatchObject({ registrationState: 'VIC', stateSource: 'inferred' });
+    expect(stateSourceLabel(recordVehicle(later, corrected, true))).not.toBe('Set by officer');
+  });
+  it('an unlocked sighting still follows the officer\'s correction', () => {
+    const corrected = { vehicleRead: withOfficerState(first.vehicleRead, 'NSW') };
+    expect(recordVehicle(later, corrected, false)).toMatchObject({ registrationState: 'NSW', stateSource: 'officer' });
   });
 });

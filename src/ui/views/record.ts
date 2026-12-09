@@ -1,11 +1,11 @@
 import { comparePlates, normalisePlate, plateKey, PLATE_STATE_CODES } from '../../lib/plate';
-import { sightingVehicle, stateSourceLabel, withOfficerState } from '../../lib/vehicleRead';
+import { recordVehicle, sightingVehicle, stateSourceLabel, withOfficerState } from '../../lib/vehicleRead';
 import { getAllowLists,getHotLists,getObservations } from '../../lib/db';
 import { correctRecord } from '../../lib/corrections';
 import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { evidenceFileName } from '../../lib/capture';
-import { deleteScan, getList, getObservation, getScan, getScansForObservation, putObservation, saveScan } from '../../lib/db';
+import { deleteScan, getList, getObservation, getScan, getScansForObservation, putObservation, saveScan, updateTimingSightings } from '../../lib/db';
 import { allowanceEnd, paidBeyondAllowance, type OffenceOffer } from '../../lib/offence';
 import { approve, capturePlace, lookupCapturedPayment, paymentRefs, timingPaymentFromScans, withManual } from '../../lib/paymentLookup';
 import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
@@ -193,7 +193,7 @@ export function recordView(params: Record<string, string>, app: App): View {
 
   /** State of registration on the sighting, with an edit for a wrong OCR or assumed state (field report 09/12/2026). */
   const stateCard = (s: ScanRecord, first: ScanRecord, locked: boolean): TemplateResult => {
-    const read = sightingVehicle(s, first.id === s.id ? undefined : first);
+    const read = recordVehicle(s, first.id === s.id ? undefined : first, locked);
     const state = read.registrationState ?? '';
     const assumed = !!state && read.stateSource !== 'ocr' && read.stateSource !== 'officer';
     if (stateDraft === null)
@@ -291,22 +291,9 @@ export function recordView(params: Record<string, string>, app: App): View {
     if (!scan || !state || !(PLATE_STATE_CODES as readonly string[]).includes(state)) return;
     const plate = scan.plate;
     try {
-      const changed = await serialPayment(async () => {
-        const fresh = await getScan(id);
-        if (!fresh || fresh.plate !== plate) throw new Error('Record changed. Reopen it to edit.');
-        if (fresh.infringement && fresh.infringement.status !== 'cancelled') throw new Error('Issued evidence is locked.');
-        // One vehicle: every sighting in the timing takes the officer's state, except issued evidence.
-        const rows = fresh.observationId ? await getScansForObservation(fresh.observationId) : [fresh];
-        let n = 0;
-        for (const row of rows.some((r) => r.id === fresh.id) ? rows : [...rows, fresh]) {
-          if (row.key !== fresh.key || (row.infringement && row.infringement.status !== 'cancelled')) continue;
-          const cur = row.id === fresh.id ? fresh : await getScan(row.id);
-          if (!cur) continue;
-          await saveScan({ ...cur, vehicleRead: withOfficerState(cur.vehicleRead, state) });
-          n++;
-        }
-        return n;
-      });
+      // One vehicle: every sighting in the timing takes the officer's state, except issued evidence,
+      // in one transaction.
+      const changed = await serialPayment(() => updateTimingSightings(id, plate, (row) => ({ ...row, vehicleRead: withOfficerState(row.vehicleRead, state) })));
       stateDraft = null;
       app.toast(`State of registration set to ${state}${changed > 1 ? ` on ${changed} sightings` : ''}.`, 'success');
     } catch (error) {

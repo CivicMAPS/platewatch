@@ -113,8 +113,13 @@ export function logAudit(kind: AuditKind, data: Record<string, unknown> = {}): P
   return Promise.all([diag, run]).then(() => undefined);
 }
 
+/**
+ * The whole trail, after every append already logged in this page, read under the shared lock so
+ * no append in another tab is half-done.
+ */
 export async function auditEntries(): Promise<AuditEntry[]> {
-  return (await (await db()).getAll('entries')) as AuditEntry[];
+  await tail;
+  return crossContext('platewatch-audit', async () => (await (await db()).getAll('entries')) as AuditEntry[]);
 }
 
 /** Check the chain: sequence, links and hashes. `brokenAt` is the first bad entry's seq. */

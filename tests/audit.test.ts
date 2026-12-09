@@ -48,6 +48,16 @@ describe('infringement audit', () => {
     expect(body).toMatchObject({ schema: 'platewatch-audit', version: 1, chain: { ok: true, count: all.length } });
   });
 
+  it('an export taken straight after logging includes the event (PR 26 review)', async () => {
+    setAuditTrailForTest(true);
+    const before = (await auditEntries()).length;
+    void logAudit('infringement_void_request', { handoffId: 'h9', hasNote: true });
+    const body = JSON.parse(await (await auditExport('test')).text()) as { chain: { ok: boolean; count: number }; entries: { kind: string }[] };
+    expect(body.entries.length).toBe(before + 1);
+    expect(body.entries.at(-1)!.kind).toBe('infringement_void_request');
+    expect(body.chain).toMatchObject({ ok: true, count: before + 1 });
+  });
+
   it('canonical JSON ignores key order and undefined fields', () => {
     expect(canonicalJson({ b: 1, a: { d: [1, { y: 2, x: 1 }], c: undefined } })).toBe(canonicalJson({ a: { d: [1, { x: 1, y: 2 }] }, b: 1 }));
   });
@@ -73,6 +83,8 @@ describe('audit trail across tabs and the installed PWA (PR 26 review)', () => {
     try {
       setAuditTrailForTest(true);
       const n = (await auditEntries()).length;
+      expect(held).toEqual(['platewatch-audit']); // reads take the lock too: no half-done append
+      held.length = 0;
       void logAudit('infringement_offer', { plate: 'PWR251' });
       await logAudit('infringement_declined', { plate: 'PWR251' });
       expect(held).toEqual(['platewatch-audit', 'platewatch-audit']);

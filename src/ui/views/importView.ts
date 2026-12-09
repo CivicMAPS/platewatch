@@ -4,7 +4,7 @@
  */
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
-import { getFlags, getLists, getTimedLists, putFlags, putLists } from '../../lib/db';
+import { getFlags, getLists, getTimedLists, putPermitFlags } from '../../lib/db';
 import { manualPermitFlag } from '../../lib/permitList';
 import { plateKey, normalisePlate } from '../../lib/plate';
 import { releaseToCsv } from '../../lib/kerbsideRelease';
@@ -16,7 +16,7 @@ import { CSV_TEMPLATES, parseImportFile, planImport, templateCsv, type ImportPla
 import type { PlateList } from '../../lib/types';
 import type { App, View } from '../app';
 import { banner, header, icon, page, spinner, statusPill } from '../components';
-import { canImportOnDevice, policyContext } from '../../lib/listPolicy';
+import { canImportOnDevice, canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
 
 const KIND_LABEL: Record<ImportResult['kind'], string> = {
   'timed-csv': 'Timed segments (CSV)',
@@ -99,14 +99,16 @@ export function importView(_p: Record<string, string>, app: App): View {
     failure = null;
     app.update();
     try {
-      if (lists.length) await putLists(lists);
       const now = Date.now();
-      if (ps.length) await putFlags(ps.map((x) => manualPermitFlag(x, now)));
+      // Lists and permits in one transaction: if anything fails, nothing is saved.
+      const kept = await putPermitFlags(ps.map((x) => manualPermitFlag(x, now)), { keepProtected: !canRemoveTagsOnDevice(policyContext()), lists });
+      const added = ps.length - kept.length;
       const done = [
         ...(lists.length || !ps.length ? [`${p.created.length} list(s) created, ${p.updated.length} updated`] : []),
-        ...(ps.length ? [`${ps.length} disability/PX2 permit(s) on the permit list`] : []),
+        ...(ps.length ? [`${added} disability/PX2 permit(s) on the permit list`] : []),
+        ...(kept.length ? [`${kept.length} left as tagged (emergency or resident permit: changed in CommandMAPS): ${kept.map((f) => f.plate).join(', ')}`] : []),
       ];
-      app.toast(`Imported: ${done.join('; ')}.`, 'success');
+      app.toast(`Imported: ${done.join('; ')}.`, kept.length ? 'warn' : 'success');
       app.navigate('/', true);
     } catch (e) {
       failure = { title: 'Import failed — nothing was saved', body: (e as Error).message };

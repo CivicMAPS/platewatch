@@ -154,3 +154,27 @@ describe('restore summary', () => {
     expect(restoreSummary({ lists: 2, scans: 0, dismissed: 0, tags: 0 })).toBe('Imported 2 lists and 0 scan records.');
   });
 });
+
+describe('PR #25 review: permit dates and minimal CSV headers', () => {
+  const NOW = Date.parse('2026-12-09T10:00:00+11:00');
+  it('refuses dates that do not exist; a real leap day passes', () => {
+    const at = (expires: string) => manualPermitError({ plate: 'ABC123', kind: 'disability', expires }, '2026-12-09');
+    expect(at('2027-02-31')).toMatch(/real date/);
+    expect(at('2027-02-29')).toMatch(/real date/);
+    expect(at('2028-02-29')).toBeNull();
+    const r = parseImportFile('plate,expires\nAAA111,31/02/2027\nBBB222,29/02/2028', 'p.csv', NOW);
+    expect(r.issues).toEqual([{ file: 'p.csv', row: 2, message: 'Enter the expiry as a real date.' }]);
+    expect(r.permits).toEqual([{ plate: 'BBB222', kind: 'disability', expires: '2028-02-29' }]);
+  });
+
+  it('reads the documented minimal headers as permit files; allow and hot lists keep precedence', () => {
+    for (const header of ['plate', 'plate,state', 'plate,valid_to']) {
+      const r = parseImportFile(`${header}\nMIN001${header.includes(',') ? ',' : ''}`, 'min.csv', NOW);
+      expect(r.kind, header).toBe('permits-csv');
+      expect(r.permits, header).toEqual([{ plate: 'MIN001', kind: 'disability' }]);
+    }
+    expect(parseImportFile('list_name,plate,valid_to\nResidents,ABC123,', 'a.csv', NOW).kind).toBe('allow-csv');
+    expect(parseImportFile('plate,colour\nABC123,red', 'x.csv', NOW).kind).toBe('unknown');
+  });
+});
+

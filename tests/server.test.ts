@@ -224,7 +224,11 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     // Details are kept for disability and PX2 permits only; a bad state or date is dropped.
     expect((await call('PUT', '/api/tags/EMR002', { body: { ...px2, plate: 'EMR002', kind: 'emergency' } })).json).toEqual({ key: 'EMR002', removed: false });
     expect((await call('PUT', '/api/tags/DIS002', { body: { ...px2, plate: 'DIS002', kind: 'disability', permit: { state: 'ZZ', expires: 'soon' } } })).json).toEqual({ key: 'DIS002', removed: false });
-    const pulled = (await call('GET', '/api/tags?after=0')).json.tags as { key: string; kind: string; permit?: unknown; source?: string }[];
+    // A handset from before PX2 (no kinds=px2) would read PX2 as a full exemption: it never gets one.
+    const legacy = (await call('GET', '/api/tags?after=0')).json.tags as { key: string; kind: string }[];
+    expect(legacy.find((x) => x.key === 'NSWPX2')).toBeUndefined();
+    expect(legacy.find((x) => x.key === 'DIS002')).toMatchObject({ kind: 'disability' });
+    const pulled = (await call('GET', '/api/tags?after=0&kinds=px2')).json.tags as { key: string; kind: string; permit?: unknown; source?: string }[];
     expect(pulled.find((x) => x.key === 'NSWPX2')).toMatchObject({ kind: 'px2', source: 'manual', permit: { number: 'MPS-778812', state: 'NSW', expires: '2027-06-30' } });
     expect(pulled.find((x) => x.key === 'EMR002')).toMatchObject({ kind: 'emergency' });
     expect(pulled.find((x) => x.key === 'EMR002')?.permit).toBeUndefined();

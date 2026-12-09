@@ -1237,9 +1237,18 @@ const pick = (row: Row, ...names: string[]): string => {
   return '';
 };
 
-/** A disability or PX2 permits CSV: a plate and at least one permit column, and not an allow or hot list. */
+/** Every column a permits CSV may hold (current names and the older ones still read). */
+const PERMIT_COLUMNS = ['plate', 'kind', 'permit_type', 'type', 'state', 'issuing_state', 'registration_state', 'permit_number', 'permit_no', 'number', 'expires', 'expiry', 'valid_to'];
+
+/**
+ * A disability or PX2 permits CSV (checked after the allow and hot lists, whose list_name /
+ * risk_level columns win): a plate and a permit column, or only permit-template columns — so
+ * `plate`, `plate,state` and `plate,valid_to` are permit files too.
+ */
 function isPermitsHeader(header: readonly string[]): boolean {
-  return header.includes('plate') && ['kind', 'permit_type', 'permit_number', 'permit_no', 'expires', 'expiry', 'issuing_state'].some((h) => header.includes(h));
+  if (!header.includes('plate')) return false;
+  if (['kind', 'permit_type', 'permit_number', 'expires', 'expiry', 'issuing_state'].some((h) => header.includes(h))) return true;
+  return header.filter(Boolean).every((h) => PERMIT_COLUMNS.includes(h));
 }
 
 /** Permit kind as written: blank or a disability word is a disability permit; PX2 is PX2. */

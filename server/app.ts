@@ -439,12 +439,17 @@ export function createApp(db: Db, cfg: Config) {
     return { removals, cursor: Math.max(since, ...removals.map((x) => x.removedAt)) };
   });
 
-  /** WS5: every tag change since the cursor (new, re-confirmed or removed), so tags reach every handset. */
+  /**
+   * WS5: every tag change since the cursor (new, re-confirmed or removed), so tags reach every handset.
+   * PX2 tags go only to handsets that say they understand them (`kinds=px2`): a handset from before
+   * PX2 would read the unknown kind as a full exemption and start no clock.
+   */
   r.on('GET', '/api/tags', async (c) => {
     await needDevice(c);
     const after = Number(c.url.searchParams.get('after') ?? 0);
     if (!Number.isSafeInteger(after) || after < 0) throw new HttpError(400, 'cursor', 'Invalid tag cursor.');
-    const { rows } = await db.query('select * from plate_tags where change_no > $1 order by change_no limit 500', [after]);
+    const px2 = (c.url.searchParams.get('kinds') ?? '').split(',').includes('px2');
+    const { rows } = await db.query(`select * from plate_tags where change_no > $1 ${px2 ? '' : "and kind <> 'px2'"} order by change_no limit 500`, [after]);
     return {
       tags: rows.map((t) => ({ key: t.key, plate: t.plate, kind: t.kind, createdAt: ms(t.created_at), confirmedDay: t.confirmed_day, sourceScanId: t.source_scan_id, where: t.tag_where ?? undefined, permit: t.tag_permit ?? undefined, source: t.tag_source ?? undefined, removedAt: ms(t.removed_at) })),
       cursor: rows.length ? Number(rows.at(-1).change_no) : after,

@@ -57,7 +57,7 @@ const CURSOR_KEY = serverKey('backendCursor');
 const LAST_KEY = serverKey('backendLast');
 const TAG_CURSOR_KEY = serverKey(TAG_CURSOR_NAMES[0]);
 const TAG_RECEIPT_KEY = serverKey(TAG_CURSOR_NAMES[1]);
-const TAG_CHANGE_KEY = serverKey(TAG_CURSOR_NAMES[2]);
+const TAG_CHANGE_KEY = serverKey(TAG_CURSOR_NAMES[3]);
 // Per officer as well: in EnforcementMAPS mode each officer is sent a different set of lists, so one
 // officer's cursor would skip another's older lists on a shared handset.
 const LIST_CURSOR_KEY = () => `${LIST_CURSOR_PREFIX}${serverScope()}:${settingsRef().officerNumber?.trim() ?? ''}`;
@@ -422,7 +422,7 @@ async function pullTags(): Promise<void> {
   let after = (await getKv<number>(key)) ?? 0;
   let changed = false;
   for (let page = 0; page < 100; page++) {
-    const res = await request<{ tags: (PlateFlag & { removedAt: number | null; permit?: unknown; source?: string })[]; cursor: number; more: boolean }>('GET', `/api/tags?after=${after}`);
+    const res = await request<{ tags: (PlateFlag & { removedAt: number | null; permit?: unknown; source?: string })[]; cursor: number; more: boolean }>('GET', `/api/tags?after=${after}&kinds=px2`);
     if (TAG_CHANGE_KEY() !== key) return;
     for (const { removedAt, ...t } of res.tags) {
       if (removedAt) continue;
@@ -681,6 +681,7 @@ export function syncNow(): Promise<void> {
     if (applyListMode(undefined)) bumpRemote();
     return Promise.resolve();
   }
+  if (syncHeld) return Promise.resolve();
   if (running) {
     again = true;
     return running;
@@ -965,12 +966,24 @@ export function installBackend(getSettings: () => Settings): void {
   });
 }
 
-export function backendSettingsChanged(): void {
+let syncHeld = false;
+/**
+ * Settings → Save and verify: no sync while a newly saved server and token are being checked, and
+ * none after the server refused them, until they are verified or changed (or the app restarts).
+ */
+export function holdSync(hold: boolean): void {
+  syncHeld = hold;
+}
+
+export function backendSettingsChanged(opts: { sync?: boolean } = {}): void {
   setState({ configured: isConfigured(), device: undefined, lastSyncAt: undefined, lastError: undefined });
   // Show this server's registration (none yet for a new server: the next sync registers).
   void getKv<BackendState['device']>(DEVICE_KEY()).then((device) => device && setState({ device }));
   void getKv<number>(LAST_KEY()).then((lastSyncAt) => lastSyncAt && setState({ lastSyncAt }));
-  if (isConfigured()) void syncNow();
+  if (isConfigured() && opts.sync !== false) {
+    syncHeld = false;
+    void syncNow();
+  }
 }
 
 /** Start the background loop (every 30 s, when back online, and when the app is shown). */

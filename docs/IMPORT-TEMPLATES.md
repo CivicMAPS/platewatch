@@ -145,6 +145,9 @@ Adds permits to the **Disability & PX2 permits** list (Home), for permits the co
 does not hold, such as interstate permits. Each row becomes a permit-list tag. The first scan of
 the plate each day asks the officer to check the vehicle for the displayed permit. Accepted by
 **Import lists** and by **Settings → Backup → Import backup**, which both report the count added.
+In EnforcementMAPS both are closed to officers (bulk imports are made in CommandMAPS), and a plate
+tagged as an emergency or resident-permit vehicle keeps that tag. A file with only `plate` (or
+`plate` plus any of the columns below) is read as a permits file.
 
 | Column | Required | Example | Notes |
 |---|---|---|---|
@@ -152,7 +155,7 @@ the plate each day asks the officer to check the vehicle for the displayed permi
 | `kind` | | `disability` (default), `px2` | `dps`, `mps` and `disabled` are also read as disability. Older column name: `permit_type`. |
 | `state` | | `NSW` | Issuing state or territory. Older names: `issuing_state`, `registration_state`. |
 | `permit_number` | | `MPS-1234567` | Up to 40 characters, stored upper case. Older name: `permit_no`. |
-| `expires` | | `2027-06-30` or `30/06/2027` | Blank: no expiry. A row already expired is not imported. After this date the permit no longer applies. Older names: `expiry`, `valid_to`. |
+| `expires` | | `2027-06-30` or `30/06/2027` | Blank: no expiry. A row already expired, or a date that does not exist (31/02), is not imported. After this date the permit no longer applies. Older names: `expiry`, `valid_to`. |
 
 ## Field captures (CSV, KML, KMZ)
 

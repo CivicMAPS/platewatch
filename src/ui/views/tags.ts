@@ -10,7 +10,7 @@
  */
 import { html, nothing } from 'lit-html';
 import { backendState, onBackendChange } from '../../lib/backend';
-import { deleteFlag, getFlags, putFlag } from '../../lib/db';
+import { deleteFlag, getFlags, putPermitFlags, PROTECTED_TAG_KINDS } from '../../lib/db';
 import { FLAG_LABEL } from '../../lib/dismissal';
 import { canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
 import { MANUAL_PERMIT_KINDS, manualPermitError, manualPermitFlag, PERMIT_STATES, permitExpired, permitListEntries, type ManualPermitInput } from '../../lib/permitList';
@@ -58,6 +58,11 @@ export function tagsView(_p: Record<string, string>, app: App): View {
     if (formError) return app.update();
     const plate = normalisePlate(form.plate);
     const existing = tags.find((t) => t.key === plateKey(plate));
+    const keepProtected = !canRemoveTagsOnDevice(policyContext());
+    if (existing && keepProtected && PROTECTED_TAG_KINDS.includes(existing.kind)) {
+      formError = `${plate} is tagged as ${FLAG_LABEL[existing.kind]}. That tag is changed in CommandMAPS, not on this device.`;
+      return app.update();
+    }
     if (existing) {
       const ok = await app.confirm({
         title: 'Plate already listed',
@@ -69,7 +74,13 @@ export function tagsView(_p: Record<string, string>, app: App): View {
     saving = true;
     app.update();
     try {
-      await putFlag(manualPermitFlag(form, now));
+      // The write checks again (a tag can arrive from the backend while the form is open).
+      const [kept] = await putPermitFlags([manualPermitFlag(form, now)], { keepProtected });
+      if (kept) {
+        formError = `${plate} is now tagged as an emergency or resident-permit vehicle. That tag is changed in CommandMAPS, not on this device.`;
+        await load();
+        return;
+      }
       app.toast(`${plate} added to the permit list.${backendState().configured ? '' : ' It stays on this device until a backend is set.'}`, 'success');
       form = null;
       formError = '';

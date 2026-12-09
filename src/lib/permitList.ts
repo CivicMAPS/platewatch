@@ -11,6 +11,7 @@
 import { normalisePlate, plateKey } from './plate';
 import { localDateString } from './time';
 import { REGISTRATION_STATES } from './vehicle';
+import { validPermitDate } from './permit';
 import type { FlagPermit, ManualPermitKind, PlateFlag } from './types';
 
 export const MANUAL_PERMIT_KINDS: readonly { kind: ManualPermitKind; label: string; hint: string }[] = [
@@ -37,7 +38,8 @@ export function manualPermitError(input: ManualPermitInput, today: string): stri
   if (input.state && !(PERMIT_STATES as readonly string[]).includes(input.state)) return 'Choose the issuing state or territory.';
   if ((input.number ?? '').trim().length > 40) return 'The permit number is too long.';
   if (input.expires) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.expires) || Number.isNaN(Date.parse(`${input.expires}T00:00:00Z`))) return 'Enter the expiry as a date.';
+    // A real calendar date: 2027-02-31 and 2026-02-29 are refused (Date.parse would roll them over).
+    if (!validPermitDate(input.expires)) return 'Enter the expiry as a real date.';
     if (input.expires < today) return 'This permit has already expired.';
   }
   return null;

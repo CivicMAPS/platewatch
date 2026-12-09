@@ -230,13 +230,15 @@ async function main() {
   await text(app, 'Not saved yet');
   await tap(app, '[data-testid=backend-save]');
   await text(app, 'did not accept this token');
+  // Refused details hold sync: nothing is sent with them until Save and verify succeeds.
+  await text(app, 'Sync is paused until Save and verify succeeds');
   await change(app, '[data-testid=backend-token]', DEVICE_TOKEN);
   await tap(app, '[data-testid=backend-save]');
   await app.waitForSelector('[data-testid=backend-test-result]', { visible: true });
-  await until('the connection check passed', () => app.$eval('[data-testid=backend-test-result]', (e) => /Connection OK/.test(e.textContent)));
+  await until('the connection check passed', () => app.$eval('[data-testid=backend-test-result]', (e) => /Connected · awaiting approval/.test(e.textContent)));
   const refused = problems.splice(beforeWrongToken).filter((x) => !/^\[app console\.error\] Failed to load resource: the server responded with a status of 401/.test(x));
   problems.push(...refused);
-  if (!/pending/.test(await app.$eval('[data-testid=backend-test-result]', (e) => e.textContent))) throw new Error('device key should be pending');
+  if (!/waiting for approval/.test(await app.$eval('[data-testid=backend-test-result]', (e) => e.textContent))) throw new Error('device key should be pending');
   await text(app, 'Device key awaiting approval');
   await shot(app, 'device-pending');
   log('device signing key registered with the backend: awaiting approval');
@@ -566,6 +568,18 @@ async function main() {
   if (c1.outcome !== 'Units attended, officer safe') throw new Error(`outcome ${c1.outcome}`);
   await focus(field2);
   await field2.waitForFunction(() => !document.querySelector('[data-testid=code1-branch-banner]'), { timeout: 20000 });
+
+  // A configured handset can be disconnected: the details are cleared and stay cleared.
+  await field2.goto(`${ORIGIN}/#/settings`, { waitUntil: 'networkidle0' });
+  await tap(field2, '[data-testid=backend-disconnect]');
+  await tap(field2, '[data-testid=confirm-ok]');
+  await text(field2, 'Disconnected: this device no longer syncs.');
+  await field2.reload({ waitUntil: 'networkidle0' });
+  await field2.waitForSelector('[data-testid=backend-url]', { visible: true });
+  const after = await field2.$eval('[data-testid=backend-url]', (e) => e.value + '|' + document.querySelector('[data-testid=backend-token]').value);
+  if (after !== '|') throw new Error(`backend details after disconnect: ${after}`);
+  if (await field2.$('[data-testid=backend-disconnect]')) throw new Error('disconnect still offered after disconnecting');
+  log('a configured handset disconnects: URL and token cleared, still cleared after reopening');
   await focus(app);
   await app.waitForFunction(() => !document.querySelector('[data-testid=code1-own-escalated]'), { timeout: 20000 });
   const detail = await consoleApi('GET', `/api/console/alerts/${c1.id}`, 'CL1');

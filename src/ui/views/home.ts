@@ -8,10 +8,9 @@ import {
 } from '../../lib/listIndex';
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../../lib/recentSearches';
 import { recentLists } from '../../lib/recentLists';
-import { shortStreet } from '../../lib/releaseAdapters';
-import { shortName } from '../../lib/importer';
+import { betweenText, compareSegments, controlColour, controlLine, recentSearchLabel, restrictionColour, restrictionLine, segmentName, sideCode, type SignColour } from '../../lib/displayText';
 import { geo } from '../../lib/geo';
-import { describeRestriction, nextRestrictionStart, restrictionInForce } from '../../lib/restriction';
+import { nextRestrictionStart, restrictionInForce } from '../../lib/restriction';
 import { formatUntil } from '../../lib/time';
 import type { ListType, Observation, PermitZoneList, PlateList, StreetSide, TimedList } from '../../lib/types';
 import { getScansForObservation, getScansSince } from '../../lib/db';
@@ -28,35 +27,41 @@ export function segmentLabel(l: Pick<TimedList, 'segment'>): string {
 
 const SIDE_SHORT: Record<StreetSide, string> = { both: 'both sides', north: 'N side', south: 'S side', east: 'E side', west: 'W side', centre: 'centre', odd: 'odd nos', even: 'even nos' };
 
-/** Compass letter that leads a one-side kerb's title; both sides, centre, odd and even have none. */
-const SIDE_LETTER: Partial<Record<StreetSide, string>> = { north: 'N', south: 'S', east: 'E', west: 'W' };
-const SIDE_FULL: Record<StreetSide, string> = {
-  both: 'both sides', north: 'north side', south: 'south side', east: 'east side', west: 'west side',
-  centre: 'centre', odd: 'odd-numbered side', even: 'even-numbered side',
-};
-
 /**
- * Owner, 2026-12-07: a Home kerb reads as three lines, led by its kerb side's compass letter:
- * "W Rosamond St" / "From Chapel St → Woodstock St" / "west side". Street and cross streets use
- * the short names (full or already abbreviated in the data); from/to keep their stored order.
- * Home only: the scan and list screens keep `segmentLabel`.
+ * Owner 09/12/2026 (replaces the 07/12 three-line title): a Home kerb reads
+ *   N                                 side of street, one-side kerbs only
+ *   ASHLEY ST                         segment name, capitals
+ *   clarendon st & halstead st        between streets, lower case
+ *   2P / Mon-Fri / 0800-1800          each restriction, in its AS 2700 sign colour
+ * From/to keep their stored order. Home only: the scan and list screens keep `segmentLabel`.
  */
-export function kerbTitle(seg: Pick<TimedList['segment'], 'street' | 'fromStreet' | 'toStreet' | 'side'>): { title: string; between: string; side: string } {
-  const letter = SIDE_LETTER[seg.side];
-  return {
-    title: `${letter ? `${letter} ` : ''}${shortName(seg.street)}`,
-    between: `From ${shortName(seg.fromStreet)} → ${shortName(seg.toStreet)}`,
-    side: SIDE_FULL[seg.side] ?? seg.side,
-  };
+export function kerbTitle(seg: Pick<TimedList['segment'], 'street' | 'fromStreet' | 'toStreet' | 'side'>): { side: string; title: string; between: string } {
+  return { side: sideCode(seg.side), title: segmentName(seg.street), between: betweenText(seg.fromStreet, seg.toStreet) };
 }
 
-/** The three lines, then any bay or address sub-range. */
-function kerbLines(seg: TimedList['segment'], size: 'row' | 'preview' = 'row'): TemplateResult {
+const SIGN_CLASS: Record<SignColour, string> = { green: 'text-sign-green border-sign-green', red: 'text-sign-red border-sign-red', blue: 'text-sign-blue border-sign-blue' };
+
+/** A restriction drawn like its kerb sign: white face, AS 2700 coloured lettering and edge. */
+const signLine = (text: string, colour: SignColour | null) => html`<span class="inline-block rounded-sm border-2 bg-sign-face px-1.5 font-plate text-xs font-bold ${colour ? SIGN_CLASS[colour] : 'border-neutral-400 text-plate-ink'}"
+  data-testid="kerb-restriction" data-sign=${colour ?? 'none'}>${text}</span>`;
+
+/** The kerb's restrictions and signed controls, one sign line each. */
+function kerbSigns(l: Pick<TimedList, 'restrictions' | 'untimedControls'>): TemplateResult | typeof nothing {
+  const lines = [
+    ...l.restrictions.map((r) => signLine(restrictionLine(r), restrictionColour(r))),
+    ...(l.untimedControls ?? []).map((c) => signLine(controlLine(c), controlColour(c))),
+  ];
+  return lines.length ? html`<div class="mt-1 flex flex-wrap gap-1" data-testid="kerb-restrictions">${lines}</div>` : nothing;
+}
+
+/** Side (one-side kerbs only), name, between streets, any bay or address part, then the signs. */
+function kerbLines(seg: TimedList['segment'], size: 'row' | 'preview' = 'row', signs?: Pick<TimedList, 'restrictions' | 'untimedControls'>): TemplateResult {
   const k = kerbTitle(seg);
-  return html`<p class="wrap-anywhere ${size === 'preview' ? 'text-lg font-bold' : 'text-sm font-semibold'}" data-testid="kerb-title">${k.title}</p>
-    <p class="wrap-anywhere text-sm text-neutral-800" data-testid="kerb-between">${k.between}</p>
-    <p class="text-xs text-neutral-600" data-testid="kerb-side">${k.side}</p>
-    ${seg.subFrom ? html`<p class="wrap-anywhere text-xs text-neutral-700" data-testid="kerb-sub">${seg.subFrom}${seg.subTo ? ` → ${seg.subTo}` : ''}</p>` : nothing}`;
+  return html`${k.side ? html`<p class="font-plate text-xs font-bold text-neutral-700" data-testid="kerb-side">${k.side}</p>` : nothing}
+    <p class="wrap-anywhere ${size === 'preview' ? 'text-lg font-bold' : 'text-sm font-semibold'}" data-testid="kerb-title">${k.title}</p>
+    ${k.between ? html`<p class="wrap-anywhere text-sm text-neutral-800" data-testid="kerb-between">${k.between}</p>` : nothing}
+    ${seg.subFrom ? html`<p class="wrap-anywhere text-xs text-neutral-700" data-testid="kerb-sub">${seg.subFrom}${seg.subTo ? ` → ${seg.subTo}` : ''}</p>` : nothing}
+    ${signs ? kerbSigns(signs) : nothing}`;
 }
 
 function listRpas(list: PlateList): string[] {
@@ -146,9 +151,11 @@ export function homeView(_p: Record<string, string>, app: App): View {
   };
 
   /** A recent list's pill: the kerb (street, between, side), short, or the list's name; the full kerb is read aloud. */
-  const recentLabel = (l: PlateList) => l.type === 'timed' || l.type === 'permit_zone'
-    ? `${shortStreet(l.segment.street)} ${shortStreet(l.segment.fromStreet)}–${shortStreet(l.segment.toStreet)} · ${SIDE_SHORT[l.segment.side] ?? l.segment.side}`
-    : l.name;
+  const recentLabel = (l: PlateList) => {
+    if (l.type !== 'timed' && l.type !== 'permit_zone') return l.name;
+    const side = sideCode(l.segment.side);
+    return `${side ? `${side} ` : ''}${segmentName(l.segment.street)} ${betweenText(l.segment.fromStreet, l.segment.toStreet)}`;
+  };
   const recentName = (l: PlateList) => l.type === 'timed' || l.type === 'permit_zone' ? `${segmentLabel(l)}, ${SIDE_SHORT[l.segment.side] ?? l.segment.side}` : l.name;
 
   /**
@@ -199,7 +206,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
         if (flat || !matchMedia('(min-width: 768px)').matches) openResult(l);
         else { previewId = l.id; app.update(); }
       }}>
-        ${kerbLines(l.segment)}
+        ${kerbLines(l.segment, 'row', l)}
         <div class="mt-1 flex flex-wrap items-center gap-1.5">
           ${(l.restrictions.length || l.untimedControls?.length) ? statusChip(l, now) : statusPill('restrictions_to_enter')}
           ${c.tracked ? html`<span class="text-xs text-neutral-700">${c.tracked} tracked</span>` : nothing}
@@ -226,12 +233,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
                 <h3 class="min-w-0 truncate font-bold">${zoneLabel(g.zone, g.name)}</h3>
                 <p class="flex min-w-0 flex-wrap items-center gap-1 text-xs text-neutral-600">${zoneLists.length} segment${zoneLists.length === 1 ? '' : 's'}${overdue ? statusPill('overdue', `${overdue} overdue`) : nothing}</p>
               </div>
-              ${g.streets.map(
-                (st) => html`<div class="pt-2" data-testid="street-group">
-                  <h4 class="text-xs font-semibold text-neutral-600">${st.street}</h4>
-                  <ul class="divide-y divide-neutral-200">${st.lists.map((l) => timedRow(l, now, query.trim() ? matchesById.get(l.id) ?? [] : []))}</ul>
-                </div>`,
-              )}
+              <ul class="divide-y divide-neutral-200" data-testid="zone-segments">${[...zoneLists].sort((a, b) => compareSegments(a.segment, b.segment)).map((l) => timedRow(l, now, query.trim() ? matchesById.get(l.id) ?? [] : []))}</ul>
             </section>`;
           })}
     </section>`;
@@ -286,7 +288,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
   const recentRow = () => recent.length
     ? html`<div class="mt-2 flex flex-wrap items-center gap-2 text-sm" data-testid="recent-searches">
         <span class="text-xs font-semibold text-neutral-600">Recent</span>
-        ${recent.map((r) => html`<button type="button" class="chip-button flex-none whitespace-nowrap" data-testid="recent-search" @click=${() => { query = r; app.update(); }}>${icon('clock', 'h-4 w-4')} ${r}</button>`)}
+        ${recent.map((r) => html`<button type="button" class="chip-button flex-none whitespace-nowrap" data-testid="recent-search" aria-label=${`Search ${r}`} @click=${() => { query = r; app.update(); }}>${icon('clock', 'h-4 w-4')} ${recentSearchLabel(r)}</button>`)}
         <button type="button" class="link text-xs" data-testid="recent-clear" @click=${() => { clearRecentSearches(); recent = []; app.update(); }}>Clear</button>
       </div>`
     : nothing;
@@ -296,11 +298,9 @@ export function homeView(_p: Record<string, string>, app: App): View {
     if (!selected) return nothing;
     const tracking = counts(selected, now);
     return html`<aside class="card hidden self-start md:sticky md:top-32 md:block" aria-label="Selected segment">
-      ${kerbLines(selected.segment, 'preview')}
+      ${kerbLines(selected.segment, 'preview', selected)}
       <div class="mt-3">${statusChip(selected, now)}</div>
-      <ul class="mt-3 grid gap-1 text-sm">${selected.restrictions.map((restriction) => html`<li>${describeRestriction(restriction)}</li>`)}
-        ${paymentLines(selected.payment).map((line) => html`<li>${line}</li>`)}
-      </ul>
+      ${paymentLines(selected.payment).length ? html`<ul class="mt-3 grid gap-1 text-sm">${paymentLines(selected.payment).map((line) => html`<li>${line}</li>`)}</ul>` : nothing}
       <p class="mt-3 text-sm">${tracking.tracked} tracked · ${tracking.overdue} overdue</p>
       <div class="mt-4 grid grid-cols-2 gap-2">
         <a class="btn-secondary" href=${`#/list/${selected.id}`}>Open segment</a>

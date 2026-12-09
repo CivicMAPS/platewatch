@@ -4,6 +4,7 @@
  * zone, meter ID), and grouping by patrol zone, then road segment name.
  */
 import type { GeoFix, PermitZoneList, PlateList, TimedList } from './types';
+import { compareSegments } from './displayText';
 
 /** Group key for timed lists without a patrol zone. */
 export const NO_ZONE = '';
@@ -231,7 +232,7 @@ export function zoneLabel(zone: string, name?: string): string {
 
 /**
  * Group by patrol zone (natural order, lists without a zone last), then by road segment name;
- * segments of one road are ordered by their first cross street.
+ * segments of one road are ordered by side of street, then between streets (owner 09/12/2026).
  */
 export function groupByZone(lists: readonly TimedList[]): ZoneGroup[] {
   const zones = new Map<string, Map<string, TimedList[]>>();
@@ -254,13 +255,7 @@ export function groupByZone(lists: readonly TimedList[]): ZoneGroup[] {
         .sort(([a], [b]) => compareText(a, b))
         .map(([street, ls]) => ({
           street,
-          lists: ls.sort(
-            (a, b) =>
-              compareText(a.segment.fromStreet, b.segment.fromStreet) ||
-              compareText(a.segment.toStreet, b.segment.toStreet) ||
-              compareText(a.segment.side, b.segment.side) ||
-              compareText(a.segment.subFrom ?? '', b.segment.subFrom ?? ''),
-          ),
+          lists: ls.sort((a, b) => compareSegments(a.segment, b.segment)),
         })),
     }));
 }
@@ -352,7 +347,8 @@ export function searchHome(lists: readonly TimedList[], query: string, opts: { c
   const isMeter = (h: SearchResult) => h.matches.some((m) => m.label === 'Meter ID');
   const isStreet = (h: SearchResult) => !isMeter(h) && STREET_LABELS.has(h.matches[0]?.label ?? '');
   const group = (h: SearchResult) => (!meterQuery ? 0 : isStreet(h) ? 0 : isMeter(h) ? 1 : 2);
-  const ordered = hits.map((h, i) => ({ h, i })).sort((a, b) => group(a.h) - group(b.h) || a.i - b.i).map(({ h }) => ({ ...h, kind: 'match' as const }));
+  // Owner 09/12/2026: results list by side of street, then segment name, then between streets, for a fast pick.
+  const ordered = hits.map((h, i) => ({ h, i })).sort((a, b) => group(a.h) - group(b.h) || compareSegments(a.h.list.segment, b.h.list.segment) || a.i - b.i).map(({ h }) => ({ ...h, kind: 'match' as const }));
   const top = ordered[0]?.list;
   return top ? [...ordered, ...similarLists(lists, top, new Set(ordered.map((r) => r.list.id)))] : ordered;
 }

@@ -3,6 +3,7 @@ import {
   Activity,
   Archive,
   Ban,
+  Bell,
   ArrowLeft,
   ArrowLeftRight,
   Camera,
@@ -77,6 +78,7 @@ const ICONS = {
   vehicle: Car,
   download: Download,
   ban: Ban,
+  bell: Bell,
   file: FileText,
   scan: ScanLine,
 } as const satisfies Record<string, IconNode>;

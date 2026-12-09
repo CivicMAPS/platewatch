@@ -38,7 +38,7 @@ import {
 } from '../../lib/db';
 import { disabilityDoubles, evaluate, isDisabilityOnlyRestriction, isStatutoryRestriction, kerbPermitZone, newObservation, resighting, seenElsewhere, timingLocation, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
 import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, dismissReasonsFor, FLAG_CONFIRM_HINT, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT, PX2_DISABILITY_SPACE_TEXT } from '../../lib/dismissal';
-import { areaId, graceEnd, parseArea, PERMIT_TYPE_LABEL } from '../../lib/permit';
+import { areaId, graceEnd, parseArea, PERMIT_TYPE_LABEL, permitTypesOf } from '../../lib/permit';
 import { feedback, unlockAudio } from '../../lib/feedback';
 import { accuracyTone, formatLatLng, FRESH_MS, geo, type GeoState } from '../../lib/geo';
 import { cropCanvas, mapCoverRect, padRect, reviewRect } from '../../lib/image';
@@ -48,7 +48,9 @@ import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { hasNativeOcr, readMakeNative, recognisePlateNative } from '../../lib/nativeOcr';
+import { ADDRESS_MATCH_REASON, addressMatch, type AddressMatch } from '../../lib/addressMatch';
 import { diagnosticsEnabled, heartbeat, logDiag, statsProblems } from '../../lib/diagnostics';
+import { logAudit } from '../../lib/audit';
 import { tooEarlyEvent, tooEarlyRemainingMs, tooEarlyTitle } from '../../lib/tooEarly';
 import { timingsAtShutter } from '../../lib/timingLife';
 import { carLink, dedupSighting, mergeReadState, distanceM, nearInTimeAndPlace, sameCarRecord, sessionDismissed, typedMerge, type DedupCandidate, type PatrolRecord } from '../../lib/sightingDedup';
@@ -61,7 +63,7 @@ import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, hasVehicle, V
 import { comboField } from '../comboField';
 import { areaStateOf, inheritVehicle, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
-import { applyInfringementResult, buildHandoff, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
+import { applyInfringementResult, notAttached, buildHandoff, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
 import { backendState, isConfigured as backendConfigured, onBackendChange, paymentSessions, queueEvidence } from '../../lib/backend';
 import { firstLookalike, hotLookalikes, logChoice, permitLookalikes, sameVehicleLink, type HotLookalike, type PermitLookalike } from '../../lib/lookalike';
 import {
@@ -1265,12 +1267,27 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (l?.type === 'timed') return saveDecision((r, at) => fn(r, l, at));
   };
 
-  const permitExemption = (hit: PermitHit): NonNullable<ScanRecord['exemption']> => ({
-    by: 'permit',
-    permitNo: hit.entry.permitNo,
-    listName: hit.list.name,
-    status: `${hit.validity} · ${hit.scope}${hit.basis ? ` · ${hit.basis}` : ''}`,
-  });
+  /**
+   * A resident permit (RP) applies outside its registered address only (owner direction
+   * 9/12/2026): the scan's GPS fix is matched to the address point. Null when not an RP hit.
+   */
+  const rpAddressMatch = (hit: PermitHit): AddressMatch | null =>
+    hit.validity === 'valid' && hit.scope === 'applies' && hit.basis === 'RP'
+      ? addressMatch(hit.entry.address?.location, pending?.meta.location, pending?.meta.locationAgeMs)
+      : null;
+
+  /** `addressCheck`: the officer dismissed on a timed kerb, where an RP is checked against its address. */
+  const permitExemption = (hit: PermitHit, addressCheck = false): NonNullable<ScanRecord['exemption']> => {
+    const m = addressCheck ? rpAddressMatch(hit) : null;
+    const address = m ? (m.status === 'at_address' ? ` · address auto ${m.distanceM} m ±${m.accuracyM} m` : ` · address visual (${m.reason})`) : '';
+    if (m) void logDiag('permit_address', { status: m.status, ...(m.status === 'confirm' ? { reason: m.reason } : {}), distanceM: m.distanceM ?? null, accuracyM: m.accuracyM ?? null });
+    return {
+      by: 'permit',
+      permitNo: hit.entry.permitNo,
+      listName: hit.list.name,
+      status: `${hit.validity} · ${hit.scope}${hit.basis ? ` · ${hit.basis}` : ''}${address}`,
+    };
+  };
 
   const finishZoneCheck = (hit?: PermitHit) => saveDecision(async (r) => {
     if ((list?.type !== 'permit_zone' && list?.type !== 'timed') || r.decision.kind !== 'zone_permits') return r;
@@ -1294,7 +1311,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   const acceptPermit = (hit: PermitHit) =>
     decide((r, l, at) => {
       const next: Decision = { kind: 'timed_exempt', hit };
-      return continueTiming(r, l, at, next, { exemption: permitExemption(hit) });
+      return continueTiming(r, l, at, next, { exemption: permitExemption(hit, true) });
     });
 
   /**
@@ -2397,6 +2414,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     handoffVehicle = { ...registered, make: registered.make || read.make || '', colour: registered.colour || read.colour || '', registrationState: entryState || read.registrationState || registered.registrationState };
     plateSecond = '';
     handoffOffer = offer;
+    void logAudit('infringement_offer', { view: 'scan', plate, scanId: scan.id, observationId: obs?.id, listId: scan.listId, offence: offer.code, basis: offer.basis, variant: offer.internalVariant, fromScan: handoffFromScan });
     app.update();
   };
 
@@ -2441,12 +2459,21 @@ export function scanView(params: Record<string, string>, app: App): View {
     const r = result;
     const offer = handoffOffer;
     const obs = r ? offerTiming(r) : undefined;
-    if (!start || !r?.saved || !offer || !obs || !list || list.type !== 'timed' || phase !== 'result') return;
+    if (!start || !r?.saved || !offer || !obs || !list || list.type !== 'timed' || phase !== 'result') {
+      // A Start tap that does nothing is recorded with what was missing.
+      const missing = Object.entries({ host: !start, sighting: !r?.saved, offer: !offer, timing: !obs, list: !list || list.type !== 'timed', phase: phase !== 'result' }).filter(([, m]) => m).map(([k]) => k);
+      void logAudit('infringement_error', { view: 'scan', plate: r?.saved?.plate, scanId: r?.saved?.id, stage: 'prepare', message: 'not ready', missing, phase });
+      return;
+    }
     const shown = r.saved;
     const currentList = list;
     phase = 'saving';
     handoffOffer = null;
     app.update();
+    const ids = { view: 'scan', plate: shown.plate, scanId: shown.id, observationId: obs.id, listId: currentList.id };
+    let handoffId: string | undefined;
+    let issuedNumber: string | undefined;
+    let stage: 'prepare' | 'wizard' | 'store' = 'prepare';
     try {
       const handoff = await serialPayment(async () => {
         const scan = await getScan(shown.id);
@@ -2466,12 +2493,22 @@ export function scanView(params: Record<string, string>, app: App): View {
         });
       });
       if (disposed) return;
+      handoffId = handoff.handoffId;
+      void logAudit('infringement_start', { ...ids, handoffId, offence: offer.code, basis: offer.basis, variant: offer.internalVariant, officerNumber: handoff.officerNumber, vehicle: handoffVehicle });
+      stage = 'wizard';
+      const startedAt = Date.now();
       const res = await start(handoff);
+      void logAudit('infringement_result', { ...ids, handoffId, status: res.status, number: res.number, offenceCode: res.offenceCode, offenceOverridden: !!res.offenceCode && res.offenceCode !== offer.code, sync: res.sync, ms: Date.now() - startedAt });
+      issuedNumber = res.number;
+      stage = 'store';
       // The payment lookup may have saved while the wizard was open: apply the result to the stored records.
       await serialPayment(async () => {
         const scanNow = await getScan(shown.id);
         const obsNow = await getObservation(obs.id);
-        if (!scanNow || scanNow.key !== shown.key || !obsNow) return;
+        if (!scanNow || scanNow.key !== shown.key || !obsNow) {
+          if (res.number) throw new Error(notAttached(res.number));
+          return;
+        }
         const base = result && result.hotScanIds === r.hotScanIds ? result : r;
         if (scanNow.infringement?.number && scanNow.infringement.number === res.number) {
           result = withSaved(base, scanNow, obsNow);
@@ -2482,7 +2519,8 @@ export function scanView(params: Record<string, string>, app: App): View {
         }
       });
     } catch (e) {
-      app.toast(`Infringement not started: ${(e as Error).message}`, 'error');
+      void logAudit('infringement_error', { ...ids, handoffId, number: issuedNumber, stage, message: (e as Error).message });
+      app.toast(`${stage === 'store' ? 'Infringement result not saved to this sighting' : 'Infringement not started'}: ${(e as Error).message}`, 'error');
     }
     phase = 'result';
     app.update();
@@ -2497,7 +2535,11 @@ export function scanView(params: Record<string, string>, app: App): View {
     },
     onPlate: (plate) => { plateSecond = plate; app.update(); },
     onStart: () => void startInfringement(),
-    onCancel: () => { handoffOffer = null; app.update(); },
+    onCancel: () => {
+      void logAudit('infringement_declined', { view: 'scan', plate: result?.saved?.plate, scanId: result?.saved?.id, offence: offer.code });
+      handoffOffer = null;
+      app.update();
+    },
   });
 
   /** 31f: issued — persistent, purple; timing closed as issued. */
@@ -2754,6 +2796,8 @@ export function scanView(params: Record<string, string>, app: App): View {
             const e = h.entry;
             const valid = h.validity === 'valid';
             const unverified = h.validity === 'unverified';
+            const addr = zone ? null : rpAddressMatch(h);
+            const where = [e.address?.streetNumber, e.address?.street].filter(Boolean).join(' ') || 'the registered address';
             return html`<li class="rounded-md bg-surface p-3 ${valid ? 'permit-valid' : unverified ? 'border border-neutral-300' : 'permit-expired'}" data-testid="permit-hit" data-validity=${h.validity} data-scope=${h.scope}>
               <div class="flex flex-wrap items-center gap-2">
                 ${plateBadge(e.plate, 'sm')}
@@ -2762,7 +2806,7 @@ export function scanView(params: Record<string, string>, app: App): View {
               <p class="mt-1 text-sm font-semibold text-neutral-900" data-testid="permit-scope">${zone && h.scope !== 'applies' ? 'Area unconfirmed' : PERMIT_SCOPE_TEXT[h.scope]}</p>
               <dl class="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-sm [&>dd]:wrap-anywhere">
                 ${e.permitNo ? html`<dt class="text-neutral-600">Permit</dt><dd class="font-plate">${e.permitNo}</dd>` : nothing}
-                ${e.permitTypes?.length ? html`<dt class="text-neutral-600">Type</dt><dd>${e.permitTypes.map((t) => `${t} · ${PERMIT_TYPE_LABEL[t]}`).join(' + ')}</dd>` : nothing}
+                ${permitTypesOf(e).length ? html`<dt class="text-neutral-600">Type</dt><dd>${permitTypesOf(e).map((t) => `${t} · ${PERMIT_TYPE_LABEL[t]}`).join(' + ')}</dd>` : nothing}
                 ${e.rpa ? html`<dt class="text-neutral-600">Area</dt><dd class="font-plate">${e.council ? areaId(e.council, parseArea(e.rpa).area) : `RPA ${e.rpa}`}${list?.type === 'timed' && list.rpa ? html` <span class="font-sans text-neutral-600">(here: ${list.rpa})</span>` : nothing}</dd>` : nothing}
                 ${e.address ? html`<dt class="text-neutral-600">Address</dt><dd>${[e.address.streetNumber, e.address.street].filter(Boolean).join(' ')}</dd>` : e.streets?.length ? html`<dt class="text-neutral-600">Streets</dt><dd>${e.streets.join(', ')}</dd>` : nothing}
                 <dt class="text-neutral-600">Valid</dt><dd><span class="font-plate">${e.validFrom ? formatIsoDate(e.validFrom) : 'any time'}</span> to <span class="font-plate">${e.validTo ? formatIsoDate(e.validTo) : 'no end date'}</span>${h.notYetValid ? ' (not started)' : h.inGrace ? ` (ended · grace to ${formatIsoDate(graceEnd(e.validTo!))})` : ''}</dd>
@@ -2771,10 +2815,18 @@ export function scanView(params: Record<string, string>, app: App): View {
                 ${e.label ? html`<dt class="text-neutral-600">Holder</dt><dd>${e.label}</dd>` : nothing}
                 <dt class="text-neutral-600">List</dt><dd>${h.list.name}${h.linked ? ' · linked to this segment' : ''}</dd>
               </dl>
+              ${addr?.status === 'at_address'
+                ? html`<p class="mt-2 rounded-md border border-active-border bg-active-bg p-2 text-sm font-semibold text-active-strong" data-testid="permit-address" data-match="at_address">${icon('check', 'inline h-4 w-4')} At the registered address · ${addr.distanceM} m (GPS ±${addr.accuracyM} m)</p>`
+                : addr
+                  ? html`<p class="mt-2 rounded-md border border-alert-border bg-alert-bg p-2 text-sm font-semibold text-alert-strong" data-testid="permit-address" data-match="confirm" data-reason=${addr.reason}>${icon('alert', 'inline h-4 w-4')} Valid permit — confirm the vehicle is outside ${where}: ${ADDRESS_MATCH_REASON[addr.reason]}${addr.distanceM !== undefined ? ` (${addr.distanceM} m, GPS ±${addr.accuracyM} m)` : ''}</p>`
+                  : nothing}
+              ${valid && !zone && h.scope === 'applies' && h.foreshore
+                ? html`<button type="button" class="btn-secondary mt-3 w-full" data-testid="permit-foreshore-away" @click=${() => void acceptForeshore(h)}>${icon('check')} Away from address · foreshore payment exemption</button>`
+                : nothing}
               ${valid && h.scope === 'payment_only'
                 ? html`<button type="button" class="btn-primary mt-3 w-full" data-testid="permit-foreshore" @click=${() => void acceptForeshore(h)}>${icon('check')} Confirm payment exemption</button>`
                 : valid && (!zone || h.scope === 'applies')
-                  ? html`<button type="button" class=${`${h.scope === 'applies' ? 'btn-primary' : 'btn-secondary'} mt-3 w-full`} data-testid="permit-exempt" @click=${() => void (zone ? finishZoneCheck(h) : acceptPermit(h))}>${icon('check')} ${zone ? 'Exempt here' : 'Dismiss · valid permit holder'}</button>`
+                  ? html`<button type="button" class=${`${h.scope === 'applies' ? 'btn-primary' : 'btn-secondary'} mt-3 w-full`} data-testid="permit-exempt" @click=${() => void (zone ? finishZoneCheck(h) : acceptPermit(h))}>${icon('check')} ${zone ? 'Exempt here' : addr?.status === 'at_address' ? 'Dismiss · at registered address' : addr ? 'Seen outside address · dismiss' : 'Dismiss · valid permit holder'}</button>`
                   : nothing}
             </li>`;
           })}

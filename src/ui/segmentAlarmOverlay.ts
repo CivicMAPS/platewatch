@@ -9,7 +9,7 @@
  */
 import { html, nothing, render } from 'lit-html';
 import { feedback } from '../lib/feedback';
-import { alarmHeadline, sounding, type AlarmEntry } from '../lib/segmentAlarm';
+import { alarmScreen, betweenText, displayName, sounding, type AlarmEntry } from '../lib/segmentAlarm';
 import { alarmState, answerAlarm, dismissNotice, onAlarmChange } from '../lib/segmentAlarmRuntime';
 import { formatStamp } from '../lib/time';
 import type { App } from './app';
@@ -24,16 +24,19 @@ export function mountSegmentAlarmOverlay(app: App): void {
   let lastBeep = 0;
 
   // Interaction required: amber, as the hot-list pop-up (red stays reserved for Code 1).
-  const alarm = (e: AlarmEntry, waiting: number) => html`<div class="fixed inset-0 z-[70] grid place-items-center bg-overlay p-4" role="alertdialog" aria-modal="true" aria-labelledby="segment-alarm-title" data-testid="segment-alarm" data-list=${e.listId} data-stage=${e.stage}>
+  // Owner 09/12/2026: in parts (alarmScreen), balanced lines, no runt line; as the Android alarm.
+  const alarm = (e: AlarmEntry, waiting: number, a = alarmScreen(e)) => html`<div class="fixed inset-0 z-[70] grid place-items-center bg-overlay p-4" role="alertdialog" aria-modal="true" aria-labelledby="segment-alarm-title" data-testid="segment-alarm" data-list=${e.listId} data-stage=${e.stage}>
     <section class="grid w-full max-w-md gap-2 rounded-md border-4 border-alert bg-surface p-5 text-center shadow-xl">
       <span class="mx-auto text-alert-strong">${icon('alert', 'h-12 w-12', 2.5)}</span>
-      <p class="text-sm font-bold tracking-[0.08em] text-alert-strong uppercase" data-testid="segment-alarm-headline">${alarmHeadline(e)}</p>
-      <h2 id="segment-alarm-title" class="text-2xl font-extrabold text-neutral-900">${e.street}${e.side ? html` <span class="text-lg font-semibold">(${e.side})</span>` : nothing}</h2>
-      ${e.between ? html`<p class="text-lg text-neutral-800" data-testid="segment-alarm-between">${e.between}</p>` : nothing}
-      <p class="text-lg text-neutral-800" data-testid="segment-alarm-detail">${e.restriction} · ${e.scanCount} ${e.scanCount === 1 ? 'scan' : 'scans'} · ${e.stage === 2 ? 'expired' : 'expires'} <span class="font-plate">${hhmm(e.expiresAt)}</span></p>
+      <p class="text-sm font-bold tracking-[0.08em] text-alert-strong" data-testid="segment-alarm-headline">${a.headline}</p>
+      <h2 id="segment-alarm-title" class="text-2xl font-extrabold text-balance text-neutral-900">${a.street}</h2>
+      ${a.side ? html`<p class="text-base font-semibold text-neutral-700" data-testid="segment-alarm-side">${a.side}</p>` : nothing}
+      ${a.between ? html`<p class="mt-1 text-lg text-balance text-neutral-800" data-testid="segment-alarm-between">${a.between}</p>` : nothing}
+      <p class="text-lg text-neutral-800" data-testid="segment-alarm-detail">${a.detail}</p>
+      ${a.time ? html`<p class="text-xl font-bold text-neutral-900" data-testid="segment-alarm-time">${a.time}</p>` : nothing}
       ${waiting ? html`<p class="text-sm text-neutral-600" data-testid="segment-alarm-waiting">${waiting} more segment${waiting === 1 ? '' : 's'} due after this one</p>` : nothing}
       <div class="mt-3 grid grid-cols-2 gap-3">
-        <button type="button" class="btn-secondary min-h-14 text-lg" data-testid="alarm-snooze" @click=${() => void answerAlarm(e.key, 'snooze')}>Snooze 5 min</button>
+        <button type="button" class="btn-secondary min-h-14 gap-2 text-lg whitespace-nowrap" data-testid="alarm-snooze" aria-label="Snooze 5 minutes" @click=${() => void answerAlarm(e.key, 'snooze')}>${icon('bell', 'h-6 w-6')}5\u00a0min</button>
         <button type="button" class="btn-primary min-h-14 text-lg" data-testid="alarm-confirm" @click=${() => void answerAlarm(e.key, 'confirm')}>Confirm</button>
       </div>
     </section>
@@ -43,7 +46,7 @@ export function mountSegmentAlarmOverlay(app: App): void {
     ${list.map((e) => html`<div class="card flex items-start gap-3 border-2 border-neutral-300 shadow-lg" role="status" data-testid="alarm-notice" data-list=${e.listId}>
       <span class="mt-0.5 text-neutral-600">${icon('clock', 'h-5 w-5')}</span>
       <div class="min-w-0 flex-1 text-sm">
-        <p class="font-semibold text-neutral-900">${e.street}${e.between ? ` · ${e.between}` : ''}</p>
+        <p class="font-semibold text-neutral-900">${displayName(e.street)}${e.between ? ` · ${betweenText(e.between)}` : ''}</p>
         <p class="text-neutral-700">${e.scanCount} ${e.restriction} ${e.scanCount === 1 ? 'timing' : 'timings'}: allowed time ends <span class="font-plate">${formatStamp(e.expiresAt)}</span>, after the restriction ends at <span class="font-plate">${hhmm(e.restrictionEndsAt)}</span>. No alarm sounds.</p>
       </div>
       <button type="button" class="btn-secondary shrink-0" data-testid="alarm-notice-ok" @click=${() => dismissNotice(e.key)}>OK</button>

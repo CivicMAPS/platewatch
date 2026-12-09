@@ -1,0 +1,7 @@
+list_name,plate,permit_no,council,linking_id,valid_from,valid_to,parking_area,street_number,street,registration_state,registration_type,type,make,colour,label
+FT RPA 25 residents,PWR251,RPA-2026-2501,copp,,2026-01-01,2027-12-31,25,10,Bridport Street,VIC,private,sedan,Toyota,White,RPA 25 (in area)
+FT RPA 25 residents,PWR258,RPA-2026-2508,copp,,2026-01-01,2027-12-31,25,12,Merton Street,VIC,private,hatchback,Mazda,Grey,RPA 25 (look-alike target: read PWR25B)
+FT RPA 25 residents,PWR252,RPA-2025-2502,copp,,2025-01-01,2025-12-31,25,14,Merton Street,VIC,private,hatchback,Hyundai,Blue,RPA 25 (expired)
+FT RPA 25 residents,PWR255,RPA-2027-2505,copp,,2027-07-01,2028-06-30,25,16,Page Street,VIC,private,hatchback,Kia,Red,RPA 25 (not yet valid)
+FT RPA 13 residents,PWR253,RPA-2026-2503,copp,,2026-01-01,2027-12-31,13,8,Danks Street,VIC,company,sedan,Subaru,Black,RPA 13 (other area)
+FT AP street permits,PWR254,RSP-2026-2504,copp,,2026-01-01,2027-12-31,,30,Merton Street,VIC,private,hatchback,Honda,Silver,RSP (street segment)

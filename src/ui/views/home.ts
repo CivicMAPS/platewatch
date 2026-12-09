@@ -3,8 +3,8 @@ import { html, nothing, type TemplateResult } from 'lit-html';
 import { countDismissed, getAllObservations, getFlags, getLists } from '../../lib/db';
 import { permitListEntries } from '../../lib/permitList';
 import {
-  councilInUse, councilName, councilProvider, groupByZone, hasLoadingZone, isAllTimesPermitZone, patrolZones, SEARCH_CATEGORIES, searchHome, zoneKey, zoneLabel, zoneNames,
-  type FieldMatch, type HomeResult, type SearchCategory, type SearchResult,
+  categoryOptions, councilInUse, councilName, councilProvider, groupByZone, listHasOption, pickedRows, hasLoadingZone, isAllTimesPermitZone, patrolZones, SEARCH_CATEGORIES, searchHome, zoneKey, zoneLabel, zoneNames,
+  type CategoryOption, type FieldMatch, type HomeResult, type SearchCategory, type SearchResult,
 } from '../../lib/listIndex';
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../../lib/recentSearches';
 import { recentLists } from '../../lib/recentLists';
@@ -90,6 +90,13 @@ export function homeView(_p: Record<string, string>, app: App): View {
   let query = '';
   /** Field test 2026-12-07 item 5: tick boxes under the search (none = all four) and recent searches. */
   const categories = new Set<SearchCategory>();
+  /**
+   * Owner 09/12/2026: with a tick box on, the values under it (zones, streets, areas, meters) are
+   * listed below the search, narrowed as the officer types, for officers new to the naming. A pick
+   * fills the search and shows only the lists that carry that value exactly.
+   */
+  let optionsOpen = false;
+  let picked: CategoryOption | null = null;
   let recent = recentSearches();
   let previewId: string | undefined;
   let timer: number | undefined;
@@ -248,12 +255,33 @@ export function homeView(_p: Record<string, string>, app: App): View {
     ${SEARCH_CATEGORIES.map(({ id, label, name }) => {
       const on = categories.has(id);
       return html`<label class="inline-flex min-h-9 cursor-pointer items-center gap-1.5 text-xs font-bold tracking-[0.06em] text-neutral-800" data-testid="search-category" data-category=${id}>
-        <input type="checkbox" class="peer sr-only" aria-label=${name} .checked=${on} @change=${(e: Event) => { if ((e.target as HTMLInputElement).checked) categories.add(id); else categories.delete(id); app.update(); }} />
+        <input type="checkbox" class="peer sr-only" aria-label=${name} .checked=${on} @change=${(e: Event) => { if ((e.target as HTMLInputElement).checked) categories.add(id); else categories.delete(id); optionsOpen = categories.size > 0; app.update(); }} />
         <span class="grid h-5 w-5 place-items-center rounded-sm border-2 ${on ? 'border-primary bg-primary text-white' : 'border-neutral-400 bg-surface'} peer-focus-visible:outline-2 peer-focus-visible:outline-primary" aria-hidden="true">${on ? icon('check', 'h-3.5 w-3.5', 3) : nothing}</span>
         ${label}
       </label>`;
     })}
   </div>`;
+
+  /** The values under the ticked boxes: scrollable, narrowed as the officer types. */
+  const optionBrowser = (options: readonly CategoryOption[]) => {
+    if (!categories.size || !optionsOpen) return nothing;
+    const shown = options.slice(0, 200);
+    return html`<div class="mt-2 rounded-md border border-neutral-300 bg-surface" data-testid="search-options">
+      <div class="flex items-center justify-between gap-2 border-b border-neutral-200 px-3 py-1.5 text-xs text-neutral-700">
+        <span data-testid="search-options-count">${options.length} ${options.length === 1 ? 'match' : 'matches'}${options.length > shown.length ? ` · first ${shown.length} shown, keep typing` : ''}</span>
+        <button type="button" class="link text-xs" data-testid="search-options-close" @click=${() => { optionsOpen = false; app.update(); }}>Hide</button>
+      </div>
+      ${shown.length
+        ? html`<ul id="search-options" class="max-h-60 overflow-y-auto overscroll-contain py-1" aria-label="Values to search">
+            ${shown.map((o) => html`<li><button type="button" class="flex w-full min-h-11 items-center justify-between gap-3 px-3 py-1.5 text-left hover:bg-neutral-100 focus-visible:bg-neutral-100"
+                data-testid="search-option" data-value=${o.value} @click=${() => { picked = o; query = o.query; optionsOpen = false; app.update(); }}>
+              <span class="min-w-0"><span class="block text-xs text-neutral-600">${o.label}</span><span class="block truncate font-semibold">${o.value}${o.name ? html` <span class="font-normal text-neutral-700">· ${o.name}</span>` : nothing}</span></span>
+              <span class="flex-none text-xs text-neutral-600">${o.count} ${o.count === 1 ? 'list' : 'lists'}</span>
+            </button></li>`)}
+          </ul>`
+        : html`<p class="px-3 py-2 text-sm text-neutral-600" data-testid="search-options-empty">Nothing under the ticked boxes matches. Untick to search everything.</p>`}
+    </div>`;
+  };
 
   const recentRow = () => recent.length
     ? html`<div class="mt-2 flex flex-wrap items-center gap-2 text-sm" data-testid="recent-searches">
@@ -370,8 +398,16 @@ export function homeView(_p: Record<string, string>, app: App): View {
       const timedAll = lists.filter((list): list is TimedList => list.type === 'timed');
       // Council in use (owner): Settings, then the loaded lists' council, then GPS.
       const council = councilInUse(app.settings.council, timedAll, geo.bestRecent());
-      const timedMatches = searchHome(kinded.filter((list): list is TimedList => list.type === 'timed'), query, { categories, provider: councilProvider(council?.code, timedAll) });
-      const otherMatches = kinded.filter((list) => list.type !== 'timed' && (!q || [list.name,
+      const provider = councilProvider(council?.code, timedAll);
+      const searched = searchHome(kinded.filter((list): list is TimedList => list.type === 'timed'), query, { categories, provider });
+      // A value picked from the browser (and not since edited): only the lists that carry it exactly, whatever the row kind.
+      const pick = picked && query === picked.query ? picked : null;
+      const timedMatches = pickedRows(searched, pick);
+      // The browser lists values across the area chosen, else across every list (search reaches assigned lists).
+      const browsable = (zone || rpa ? kinded : kerbKind === 'pz' ? lists.filter(isAllTimesPermitZone) : kerbKind === 'lz' ? lists.filter(hasLoadingZone) : lists)
+        .filter((list): list is TimedList | PermitZoneList => list.type === 'timed' || list.type === 'permit_zone');
+      const options = categories.size && optionsOpen ? categoryOptions(browsable, categories, query, provider) : [];
+      const otherMatches = kinded.filter((list) => list.type !== 'timed' && (pick ? list.type === 'permit_zone' && listHasOption(list, pick) : !q || [list.name,
         ...(rpasByList.get(list.id) ?? []).map((area) => `RPA ${area}`),
         ...(list.type === 'permit_zone' ? [segmentLabel(list), list.segment.suburb, list.councilCode] : []),
       ].join(' ').toLowerCase().includes(q)));
@@ -379,6 +415,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
           title: 'PlateWatch',
           subtitle: council ? `Number plate scanning · ${councilName(council.code)}` : 'Number plate scanning',
           actions: html`
+            ${loaded && lists.length && canCreate ? html`<button type="button" class="btn-chrome" aria-label="New list" data-testid="header-new-list" @click=${() => app.navigate('/new')}>${icon('plus')}</button>` : nothing}
             ${canImport ? html`<button type="button" class="btn-chrome" aria-label="Import lists" data-testid="header-import" @click=${() => app.navigate('/import')}>${icon('upload')}</button>` : nothing}
             <button type="button" class="btn-chrome" aria-label="Text reader" @click=${() => app.navigate('/text')}>${icon('text')}</button>
             <button type="button" class="btn-chrome" aria-label="Settings" @click=${() => app.navigate('/settings')}>${icon('settings')}</button>
@@ -408,9 +445,11 @@ export function homeView(_p: Record<string, string>, app: App): View {
                       <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-neutral-500">${icon('search')}</span>
                       <input type="search" class="field pl-10" data-testid="list-search" placeholder="Street, zone, RPA, meter, area…" aria-describedby="search-help"
                         autocomplete="off" spellcheck="false" .value=${query}
-                        @input=${(e: Event) => { query = (e.target as HTMLInputElement).value; app.update(); }} />
+                        aria-controls=${categories.size && optionsOpen ? 'search-options' : nothing} aria-expanded=${categories.size ? String(optionsOpen) : nothing}
+                        @focus=${() => { if (categories.size && !optionsOpen && !(picked && query === picked.query)) { optionsOpen = true; app.update(); } }}
+                        @input=${(e: Event) => { query = (e.target as HTMLInputElement).value; optionsOpen = categories.size > 0; app.update(); }} />
                     </label>
-                    ${categoryBoxes()}${recentRow()}
+                    ${categoryBoxes()}${optionBrowser(options)}${recentRow()}
                     <p id="search-help" class="sr-only">Searches patrol zone, RPA, road segment, EasyPark area, PayStay zone and meter ID. Start with rpa, meter, zone, easypark or paystay to search only that field.</p>
                   </div>
                   ${areaFilters(kerbs, defaultZone, assignedRpa, zone, rpa)}${kindFilters(scope)}
@@ -432,11 +471,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
               </button>`
             : nothing}
         `)}
-        ${loaded && lists.length && canCreate
-          ? html`<button type="button" class="btn-primary fixed right-4 bottom-[calc(1.25rem+env(safe-area-inset-bottom))] z-20 px-5 shadow-lg" @click=${() => app.navigate('/new')}>
-              ${icon('plus')} New list
-            </button>`
-          : nothing}`;
+`;
     },
   };
 }

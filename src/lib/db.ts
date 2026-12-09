@@ -428,6 +428,38 @@ export async function saveScan(scan: ScanRecord, observation?: Observation, also
 }
 
 /**
+ * One vehicle's correction across its timing (the officer's state of registration): every sighting
+ * of the same plate in the timing of `scanId`, except issued evidence, is rewritten by `update` and
+ * queued, in one transaction. A failure part way leaves every sighting as it was (PR 26 review).
+ * Throws when the record changed since the officer opened it, or is itself issued evidence.
+ */
+export async function updateTimingSightings(scanId: string, plate: string, update: (s: ScanRecord) => ScanRecord): Promise<number> {
+  const tx = (await db()).transaction(['scans', 'outbox'], 'readwrite');
+  const scans = tx.objectStore('scans');
+  const issued = (r: ScanRecord) => !!r.infringement && r.infringement.status !== 'cancelled';
+  try {
+    const fresh = await scans.get(scanId);
+    if (!fresh || fresh.plate !== plate) throw new Error('Record changed. Reopen it to edit.');
+    if (issued(fresh)) throw new Error('Issued evidence is locked.');
+    const rows = fresh.observationId ? await scans.index('by-observation').getAll(fresh.observationId) : [fresh];
+    let n = 0;
+    for (const row of rows.some((r) => r.id === fresh.id) ? rows : [...rows, fresh]) {
+      if (row.key !== fresh.key || issued(row)) continue;
+      await scans.put(update(row));
+      await queue(tx.objectStore('outbox'), 'scan', row.id);
+      n++;
+    }
+    await tx.done;
+    if (n) queued();
+    return n;
+  } catch (e) {
+    try { tx.abort(); } catch { /* already finished */ }
+    await tx.done.catch(() => undefined);
+    throw e;
+  }
+}
+
+/**
  * Field test 2026-12-07 1.2 (owner, supersedes the automatic close of 29/11/2026): the officer
  * confirmed that the plate seen here is the vehicle timed elsewhere. In one transaction: the earlier
  * timings close (seen_elsewhere, at this shutter time, by this scan) and, where the new timing was

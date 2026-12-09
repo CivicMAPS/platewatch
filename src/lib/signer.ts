@@ -7,6 +7,7 @@ import { getKv, putKv, putKvsAndQueue } from './db';
 import { allocate, generateSigningKey, GENESIS_HASH, type AllocationStatement, type IssueStatement, signStatement, sha256Hex, canonical } from './inNumber';
 import { toLocalIso } from './time';
 import type { IssueBundle, IssuedRecord } from './types';
+import { crossContext, lockManager } from './locks';
 
 interface StoredKey {
   privateKey: CryptoKey;
@@ -57,21 +58,6 @@ const KEY = (sc: string) => scoped('signingKey', sc);
 const CHAIN = (sc: string) => scoped('inChain', sc);
 const bundleKey = (n: string) => `inBundle:${n}`;
 
-interface LockManagerLike {
-  request<T>(name: string, options: { mode: 'exclusive'; ifAvailable?: boolean }, fn: (lock: unknown) => Promise<T>): Promise<T>;
-}
-
-const lockManager = (): LockManagerLike | undefined => (globalThis as { navigator?: { locks?: LockManagerLike } }).navigator?.locks;
-
-/**
- * Run `fn` holding a lock shared by every tab and the installed PWA of this origin (Web Locks).
- * They share the IndexedDB key and chain, so two contexts must never read the same chain head and
- * sign two statements onto it. Where Web Locks are unavailable, the in-page lock is all there is.
- */
-function crossContext<T>(name: string, fn: () => Promise<T>): Promise<T> {
-  const locks = lockManager();
-  return locks ? locks.request(name, { mode: 'exclusive' }, () => fn()) : fn();
-}
 
 let lock: Promise<unknown> = Promise.resolve();
 /** Serialise everything that reads and advances the chain (in this page and across contexts). */

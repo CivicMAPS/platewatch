@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SEARCH_CATEGORIES,
-  categoryKinds, councilInUse, councilProvider, groupByZone, hasLoadingZone, isAllTimesPermitZone, isMeterQuery, patrolZones, searchHome, searchTimedLists,
+  categoryKinds, categoryOptions, listHasOption, pickedRows, councilInUse, councilProvider, groupByZone, hasLoadingZone, isAllTimesPermitZone, isMeterQuery, patrolZones, searchHome, searchTimedLists,
   zoneKey, zoneLabel, NO_ZONE, type SearchCategory,
 } from '../src/lib/listIndex';
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../src/lib/recentSearches';
 import { markListUsed, recentListIds, recentLists } from '../src/lib/recentLists';
-import type { TimedList } from '../src/lib/types';
+import type { PermitZoneList, TimedList } from '../src/lib/types';
 import { timed } from './fixtures';
 
 const seg = (
@@ -312,3 +312,61 @@ describe('council in use (field test 2026-12-07 item 5)', () => {
     expect(councilProvider('copp', [])).toBe('paystay');
   });
 });
+
+describe('category browser under the home search (owner, 09/12/2026)', () => {
+  const zoned = [
+    ...lists.filter((l) => ['york', 'coventry', 'york-west', 'fitzroy', 'chapel'].includes(l.id)),
+    seg('zone9', 'Clarendon Street', 'York Street', 'Dorcas Street', { patrolZone: '9', patrolZoneName: 'South Melbourne Market', payment: { easyPark: ['637'], payStay: [], parkingArea: '637', meters: [{ id: 'BTP3', easyPark: [], payStay: [] }] } }),
+    seg('zone90', 'Ferrars Street', 'York Street', 'Dorcas Street', { patrolZone: '90' }),
+  ];
+  const show = (cats: SearchCategory[], q = '', provider: 'easypark' | 'paystay' | null = null) =>
+    categoryOptions(zoned, new Set(cats), q, provider).map((o) => `${o.label}:${o.value}${o.name ? `(${o.name})` : ''}×${o.count}`);
+
+  it('PEA with nothing typed lists every patrol zone (with names and list counts) and RPA, in natural order', () => {
+    expect(show(['zone'])).toEqual(['Patrol zone:1×3', 'Patrol zone:2×1', 'Patrol zone:9(South Melbourne Market)×1', 'Patrol zone:10×1', 'Patrol zone:90×1', 'RPA:7×1', 'RPA:12×1']);
+  });
+
+  it('narrows as the officer types: values starting with it first, then containing it; zone names count', () => {
+    expect(show(['zone'], '9')).toEqual(['Patrol zone:9(South Melbourne Market)×1', 'Patrol zone:90×1']);
+    expect(show(['zone'], 'market')).toEqual(['Patrol zone:9(South Melbourne Market)×1']);
+    expect(show(['zone'], 'zone 1')).toEqual(['Patrol zone:1×3', 'Patrol zone:10×1', 'RPA:12×1']);
+    expect(show(['street'], 'york')).toEqual(['Street:York Street×2']);
+    expect(show(['street'], 'zzz')).toEqual([]);
+  });
+
+  it('PA follows the council provider; MID lists meter IDs', () => {
+    expect(show(['parking_area'], '', 'easypark')).toEqual(['EasyPark area:637×1', 'EasyPark area:3051×1', 'Parking area:637×1']);
+    expect(show(['parking_area'], '', 'paystay')).toEqual(['PayStay zone:00042×1', 'PayStay zone:00099×1']);
+    expect(show(['meter'])).toEqual(['Meter ID:4521×1', 'Meter ID:7788×1', 'Meter ID:BTP3×1']);
+  });
+
+  it('a pick fills the search with its field word and matches its lists exactly (zone 9, not 90)', () => {
+    const nine = categoryOptions(zoned, new Set(['zone']), '9').find((o) => o.value === '9')!;
+    expect(nine.query).toBe('zone 9');
+    expect(zoned.filter((l) => listHasOption(l, nine)).map((l) => l.id)).toEqual(['zone9']);
+    const ids = searchHome(zoned, nine.query, { categories: new Set(['zone']) }).filter((r) => r.kind === 'match').map((r) => r.list.id);
+    expect(ids).toContain('zone90');
+    expect(ids.filter((id) => listHasOption(zoned.find((l) => l.id === id)!, nine))).toEqual(['zone9']);
+  });
+
+  it('every row shown for a pick (match, similar or name) carries it: the shown count is the option count (PR 26 review)', () => {
+    const all = categoryOptions(zoned, new Set(['zone', 'street', 'parking_area', 'meter']), '', 'easypark');
+    expect(all.length).toBeGreaterThan(5);
+    for (const o of all) {
+      const rows = searchHome(zoned, o.query, { categories: new Set([o.category]), provider: 'easypark' });
+      const shown = pickedRows(rows, o);
+      expect(new Set(shown.map((r) => r.list.id)).size, `${o.label} ${o.value}`).toBe(o.count);
+      expect(shown.every((r) => listHasOption(r.list, o))).toBe(true);
+    }
+    expect(pickedRows([{ list: zoned[0]! }], null)).toHaveLength(1);
+  });
+
+  it('lists permit-zone kerbs too, so the all-times PZ filter has values (PR 26 review)', () => {
+    const pz: PermitZoneList = { type: 'permit_zone', id: 'pz', name: 'Test PZ', notes: '', createdAt: 0, updatedAt: 0, councilCode: 'copp', rpa: '25', patrolZone: '14',
+      segment: { street: 'Test Street', fromStreet: 'A Street', toStreet: 'B Street', side: 'north', suburb: '' } };
+    expect(categoryOptions([pz], new Set(['zone', 'street', 'parking_area', 'meter']), '').map((o) => `${o.label}:${o.value}`)).toEqual(['Street:Test Street', 'Patrol zone:14', 'RPA:25']);
+    const zone = categoryOptions([pz], new Set(['zone']), '14')[0]!;
+    expect(listHasOption(pz, zone)).toBe(true);
+  });
+});
+

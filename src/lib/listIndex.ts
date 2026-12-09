@@ -3,7 +3,7 @@
  * (patrol zone number or name, RPA, road segment, parking area, bay sign, EasyPark area, PayStay
  * zone, meter ID), and grouping by patrol zone, then road segment name.
  */
-import type { GeoFix, PlateList, TimedList } from './types';
+import type { GeoFix, PermitZoneList, PlateList, TimedList } from './types';
 
 /** Group key for timed lists without a patrol zone. */
 export const NO_ZONE = '';
@@ -410,4 +410,110 @@ export function councilProvider(code: string | undefined, lists: readonly TimedL
   }
   if (!paystay && !easypark) return code === 'copp' ? 'paystay' : code === 'com' ? 'easypark' : null;
   return paystay > easypark ? 'paystay' : 'easypark';
+}
+
+/* ───────────── Category browser (owner, 09/12/2026) ───────────── */
+
+/**
+ * One value an officer can pick under the home search once a tick box is on: a patrol zone (with
+ * its name), an RPA, a street, a parking area, EasyPark area or PayStay zone, or a meter ID. New
+ * officers do not know the naming yet, so the values are listed (scrollable) and narrowed as they type.
+ */
+export interface CategoryOption {
+  category: SearchCategory;
+  /** The fields an exact pick matches (zone, rpa, street, …). */
+  kinds: readonly FieldKind[];
+  /** Field label shown beside the value (Patrol zone, RPA, Street, Parking area, …). */
+  label: string;
+  value: string;
+  /** Operational name (a patrol zone's), when there is one. */
+  name?: string;
+  /** Timed lists that carry the value. */
+  count: number;
+  /** Put in the search box when picked: a field word, then the value ("zone 9", "meter BTP3"). */
+  query: string;
+}
+
+/** A kerb the category browser lists values from: a timed kerb or a permit zone (no payment data). */
+export type BrowsableList = TimedList | PermitZoneList;
+
+type OptionSource = { category: SearchCategory; kinds: FieldKind[]; label: string; word: string; values: (l: BrowsableList) => (string | undefined)[] };
+
+const paymentOf = (l: BrowsableList) => (l.type === 'timed' ? l.payment : undefined);
+
+function optionSources(categories: ReadonlySet<SearchCategory>, provider: PaymentProvider | null): OptionSource[] {
+  const out: OptionSource[] = [];
+  if (categories.has('zone')) {
+    out.push({ category: 'zone', kinds: ['zone'], label: 'Patrol zone', word: 'zone', values: (l) => [zoneKey(l) || undefined] });
+    out.push({ category: 'zone', kinds: ['rpa'], label: 'RPA', word: 'rpa', values: (l) => [l.rpa] });
+  }
+  if (categories.has('street')) out.push({ category: 'street', kinds: ['street'], label: 'Street', word: '', values: (l) => [l.segment.street] });
+  if (categories.has('parking_area')) {
+    if (provider !== 'paystay') {
+      out.push({ category: 'parking_area', kinds: ['parkingarea'], label: 'Parking area', word: 'parking', values: (l) => [paymentOf(l)?.parkingArea] });
+      out.push({ category: 'parking_area', kinds: ['easypark'], label: 'EasyPark area', word: 'easypark', values: (l) => [...(paymentOf(l)?.easyPark ?? [])] });
+    }
+    if (provider !== 'easypark') out.push({ category: 'parking_area', kinds: ['paystay'], label: 'PayStay zone', word: 'paystay', values: (l) => (paymentOf(l)?.payStay ?? []).map((p) => p.zone) });
+  }
+  if (categories.has('meter')) out.push({ category: 'meter', kinds: ['meter'], label: 'Meter ID', word: 'meter', values: (l) => [...(paymentOf(l)?.payStay ?? []).map((p) => p.meter), ...(paymentOf(l)?.meters ?? []).map((m) => m.id)] });
+  return out;
+}
+
+/** The value as a list holds it for `kinds` (the same fields as `optionSources`). */
+function optionValues(l: BrowsableList, kinds: readonly FieldKind[]): string[] {
+  return optionSources(new Set(SEARCH_CATEGORIES.map((c) => c.id)), null)
+    .filter((s) => s.kinds.some((k) => kinds.includes(k)))
+    .flatMap((s) => s.values(l))
+    .map((v) => v?.trim() ?? '')
+    .filter(Boolean);
+}
+
+/**
+ * The values under the ticked categories, narrowed by what is typed (a field word may lead, as in
+ * the search: "zone 9"). Values that start with the typed text come first, then those containing
+ * it; each group in natural order (1, 2, 10). Zone names are searched with their zones.
+ */
+export function categoryOptions(lists: readonly BrowsableList[], categories: ReadonlySet<SearchCategory>, query: string, provider: PaymentProvider | null = null): CategoryOption[] {
+  const names = zoneNames(lists);
+  const byKey = new Map<string, CategoryOption>();
+  for (const src of optionSources(categories, provider)) {
+    for (const l of lists) {
+      for (const raw of new Set(src.values(l).map((v) => v?.trim() ?? '').filter(Boolean))) {
+        const key = `${src.label}\u0000${raw.toLowerCase()}`;
+        const o = byKey.get(key);
+        if (o) { o.count++; continue; }
+        const name = src.kinds.includes('zone') ? names.get(raw) : undefined;
+        byKey.set(key, { category: src.category, kinds: src.kinds, label: src.label, value: raw, ...(name && name !== raw ? { name } : {}), count: 1,
+          query: src.word ? `${src.word} ${raw}` : raw });
+      }
+    }
+  }
+  const raw = query.trim().split(/\s+/).map(norm).filter(Boolean);
+  let lead = 0;
+  while (lead < raw.length - 1 && FIELD_WORDS[raw[lead]!]) lead++;
+  const typed = raw.slice(lead).join('');
+  const rank = (o: CategoryOption): number => {
+    if (!typed) return 0;
+    const v = norm(o.value), n = norm(o.name ?? '');
+    if (v === typed) return 0;
+    if (v.startsWith(typed) || n.startsWith(typed) || words(`${o.value} ${o.name ?? ''}`).some((w) => w.startsWith(typed))) return 1;
+    if (v.includes(typed) || n.includes(typed)) return 2;
+    return -1;
+  };
+  return [...byKey.values()]
+    .map((o) => ({ o, r: rank(o) }))
+    .filter(({ r }) => r >= 0)
+    .sort((a, b) => a.r - b.r || SEARCH_CATEGORIES.findIndex((c) => c.id === a.o.category) - SEARCH_CATEGORIES.findIndex((c) => c.id === b.o.category)
+      || compareText(a.o.label, b.o.label) || compareText(a.o.value, b.o.value))
+    .map(({ o }) => o);
+}
+
+/** A list carries the picked value exactly (zone 9, not 90). */
+/** An exact pick shows only the rows whose list carries the value, whatever the row kind (match, similar, name). */
+export function pickedRows<T extends { list: BrowsableList }>(rows: readonly T[], pick: Pick<CategoryOption, 'kinds' | 'value'> | null): T[] {
+  return pick ? rows.filter((r) => listHasOption(r.list, pick)) : [...rows];
+}
+
+export function listHasOption(l: BrowsableList, o: Pick<CategoryOption, 'kinds' | 'value'>): boolean {
+  return optionValues(l, o.kinds).some((v) => compareText(v, o.value) === 0);
 }

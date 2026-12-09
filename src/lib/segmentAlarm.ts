@@ -66,13 +66,16 @@ export interface SegmentAlarmPlan {
 /**
  * The alarm for one segment from its running timings. Null when nothing in the segment has an
  * allowance running. Rescans are not an input: only first sightings set the expiry (8 Dec).
+ * A timing whose restriction period ended before `now` is over, even before the sweep closes it
+ * (field diagnostics 09/12/2026: timings left open since 6 Dec planned alarms at app start).
  */
 export function planSegment(
   list: Pick<TimedList, 'id' | 'name' | 'segment'>,
   active: readonly Observation[],
   lead: number,
+  now = -Infinity,
 ): SegmentAlarmPlan | null {
-  const timings = active.filter((o) => o.listId === list.id && o.status === 'active' && !o.paymentOnly);
+  const timings = active.filter((o) => o.listId === list.id && o.status === 'active' && !o.paymentOnly && o.windowEndsAt > now);
   if (!timings.length) return null;
   // The latest open timing: its allowance end, restriction and restriction period.
   const last = timings.reduce((a, b) => (b.allowanceEndsAt > a.allowanceEndsAt || (b.allowanceEndsAt === a.allowanceEndsAt && b.startedAt > a.startedAt) ? b : a));
@@ -135,9 +138,11 @@ export function stagesOf(p: SegmentAlarmPlan): Pick<AlarmEntry, 'key' | 'stage' 
 /**
  * Bring the stored alarms in line with the plans. An alarm whose time moved (a new first sighting,
  * or the latest timing closed) starts again; one whose segment has no running timing is dropped,
- * except a deferred notice not yet shown.
+ * except a deferred notice not yet shown (an unanswered one whose end has passed is logged missed).
+ * A stage that would end by `now` is not scheduled: it could only be logged as missed (field
+ * diagnostics 09/12/2026).
  */
-export function reconcile(entries: AlarmEntries, plans: readonly SegmentAlarmPlan[]): { entries: AlarmEntries; events: AlarmEvent[] } {
+export function reconcile(entries: AlarmEntries, plans: readonly SegmentAlarmPlan[], now = -Infinity): { entries: AlarmEntries; events: AlarmEvent[] } {
   const out: AlarmEntries = {};
   const events: AlarmEvent[] = [];
   for (const p of plans) {
@@ -147,12 +152,18 @@ export function reconcile(entries: AlarmEntries, plans: readonly SegmentAlarmPla
         out[st.key] = { ...e, ...p, ...st };
         continue;
       }
+      if (st.endsAt <= now) continue;
       const deferred = st.stage === 1 && p.deferred;
       out[st.key] = { ...p, ...st, status: deferred ? 'deferred' : 'scheduled', nextRingAt: deferred ? null : st.ringAt };
       events.push({ kind: 'alarm_scheduled', listId: p.listId, stage: st.stage, alarmAt: st.ringAt, expiresAt: p.expiresAt, deferred: p.deferred });
     }
   }
-  for (const [key, e] of Object.entries(entries)) if (!out[key] && e.status === 'deferred') out[key] = e;
+  for (const [key, e] of Object.entries(entries)) {
+    if (out[key]) continue;
+    if (e.status === 'deferred') out[key] = e;
+    // Its timing is over and it was never answered in time: logged as missed, then dropped.
+    else if (OPEN.has(e.status) && e.endsAt <= now) events.push({ kind: 'alarm_missed', listId: e.listId, stage: e.stage, at: now, expiresAt: e.expiresAt });
+  }
   return { entries: out, events };
 }
 
@@ -214,12 +225,67 @@ export function noticeShown(entries: AlarmEntries, key: string, now: number): { 
 
 /**
  * Rings to hand the native alarm: each open alarm (stage) under its key, its next ring (its end
- * when none is left), and its end as `expiresAt` (the native alarm marks it missed then).
+ * when none is left), and its end as `expiresAt` (the native alarm marks it missed then). `title`
+ * and `body` are the notification's; `screen` lays out the full-screen alarm (alarmScreen).
  */
-export function nativeSchedule(entries: AlarmEntries): { id: string; at: number; expiresAt: number; title: string; body: string }[] {
+export function nativeSchedule(entries: AlarmEntries): { id: string; at: number; expiresAt: number; title: string; body: string; screen: AlarmScreen }[] {
   return Object.values(entries)
     .filter((e) => OPEN.has(e.status))
-    .map((e) => ({ id: e.key, at: Math.min(e.nextRingAt ?? e.endsAt, e.endsAt), expiresAt: e.endsAt, title: alarmTitle(e), body: alarmBody(e) }));
+    .map((e) => ({ id: e.key, at: Math.min(e.nextRingAt ?? e.endsAt, e.endsAt), expiresAt: e.endsAt, title: alarmTitle(e), body: alarmBody(e), screen: alarmScreen(e) }));
+}
+
+/* ───────────── Full-screen layout (owner, 09/12/2026: no trailing runt lines) ───────────── */
+
+const NBSP = '\u00a0';
+
+/** A name an import left all in lower case ("kings place south") in title case; others as given. */
+export function displayName(s: string): string {
+  const t = s.trim();
+  return /[A-Z]/.test(t) ? t : t.replace(/(^|[\s\-/(])([a-z])/g, (_m, sep: string, c: string) => sep + c.toUpperCase());
+}
+
+/** Longest name kept on one line: wider runs would overflow a 360 px alarm (PR 26 review). */
+export const WHOLE_NAME_MAX = 20;
+
+/**
+ * A street name kept on one line ("Millers Ln"). A combined name ("Bridport Street / Cardigan
+ * Place") may break after the slash, and a single name longer than WHOLE_NAME_MAX only keeps its
+ * last two words together, so no unbreakable run is wider than the screen.
+ */
+const together = (s: string) =>
+  s.trim().split(/\s*\/\s*/).map((part) => (part.length <= WHOLE_NAME_MAX ? part.replace(/\s+/g, NBSP) : noRunt(part))).join(`${NBSP}/ `);
+
+/** "between kings st and york st" → "Between Kings St and York St" (the joining words stay lower case). */
+export function betweenText(between: string): string {
+  const m = /^between (.+?) and (.+)$/i.exec(between.trim());
+  return m ? `Between ${displayName(m[1]!)} and ${displayName(m[2]!)}` : displayName(between);
+}
+
+/** No runt: the last two words stay on one line, so a line never ends with one short word left over. */
+export function noRunt(s: string): string {
+  return s.trim().replace(/\s+(\S+)$/, `${NBSP}$1`);
+}
+
+/**
+ * The alarm screen in parts: headline (RESCAN NOW / EXPIRES 14:27), street, side, the cross
+ * streets (each name kept whole; a break only falls before "and"), restriction and scans, and the
+ * time. Shown by the Android alarm (AlarmActivity) and the in-app alarm.
+ */
+export interface AlarmScreen { headline: string; street: string; side: string; between: string; detail: string; time: string }
+
+export function alarmScreen(e: SegmentAlarmPlan & { stage?: AlarmStage }): AlarmScreen {
+  const stage = e.stage ?? 1;
+  const m = /^between (.+?) and (.+)$/i.exec(e.between.trim());
+  const between = m ? `Between${NBSP}${together(displayName(m[1]!))} and${NBSP}${together(displayName(m[2]!))}` : noRunt(displayName(e.between));
+  return {
+    headline: (stage === 2 ? 'Rescan now' : `Expires ${hhmm(e.expiresAt)}`).toUpperCase(),
+    street: noRunt(displayName(e.street)),
+    side: !e.side ? '' : /^both$/i.test(e.side.trim()) ? `Both${NBSP}sides` : `${displayName(e.side)}${NBSP}side`,
+    between,
+    detail: `${e.restriction}${NBSP}·${NBSP}${e.scanCount}${NBSP}${e.scanCount === 1 ? 'scan' : 'scans'}`,
+    // Stage 1's headline already gives the time.
+    time: stage === 2 ? `Expired${NBSP}${hhmm(e.expiresAt)}` : '',
+  };
 }
 
 const hhmm = (ms: number) => {
@@ -233,9 +299,9 @@ export function alarmHeadline(e: Pick<AlarmEntry, 'stage' | 'expiresAt'>): strin
 }
 
 export function alarmTitle(e: SegmentAlarmPlan & { stage?: AlarmStage }): string {
-  return `${alarmHeadline({ stage: e.stage ?? 1, expiresAt: e.expiresAt })}: ${e.street}${e.side ? ` (${e.side})` : ''}`;
+  return `${alarmHeadline({ stage: e.stage ?? 1, expiresAt: e.expiresAt })}: ${displayName(e.street)}${e.side ? ` (${e.side})` : ''}`;
 }
 
 export function alarmBody(e: SegmentAlarmPlan & { stage?: AlarmStage }): string {
-  return [e.between, `${e.restriction} · ${e.scanCount} ${e.scanCount === 1 ? 'scan' : 'scans'}`, `${e.stage === 2 ? 'Expired' : 'Expires'} ${hhmm(e.expiresAt)}`].filter(Boolean).join('\n');
+  return [betweenText(e.between), `${e.restriction} · ${e.scanCount} ${e.scanCount === 1 ? 'scan' : 'scans'}`, `${e.stage === 2 ? 'Expired' : 'Expires'} ${hhmm(e.expiresAt)}`].filter(Boolean).join('\n');
 }

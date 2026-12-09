@@ -104,9 +104,9 @@ function applyNative(events: readonly NativeEvent[]): AlarmEvent[] {
 }
 
 /** Plans for every timed segment with timings running. */
-export async function currentPlans(lead: number): Promise<SegmentAlarmPlan[]> {
+export async function currentPlans(lead: number, now = Date.now()): Promise<SegmentAlarmPlan[]> {
   const [lists, active] = await Promise.all([getTimedLists(), getAllActiveObservations()]);
-  return lists.map((l) => planSegment(l, active, lead)).filter((p): p is SegmentAlarmPlan => !!p);
+  return lists.map((l) => planSegment(l, active, lead, now)).filter((p): p is SegmentAlarmPlan => !!p);
 }
 
 let running: Promise<void> | null = null;
@@ -116,7 +116,7 @@ async function pass(lead: number, now: number): Promise<void> {
   const native = hasNativeAlarm();
   const events: AlarmEvent[] = [];
   if (native) events.push(...applyNative((await plugin.takeEvents()).events ?? []));
-  events.push(...apply(reconcile(entries, await currentPlans(lead))));
+  events.push(...apply(reconcile(entries, await currentPlans(lead, now), now)));
   if (!native) events.push(...apply(tick(entries, now)));
   save();
   emit(events);

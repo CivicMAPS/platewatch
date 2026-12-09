@@ -216,6 +216,50 @@ async function main() {
     await page.type(selector, value);
   };
   const waitText = (text, timeout = 30000) => page.waitForSelector(`::-p-text(${text})`, { visible: true, timeout });
+  /**
+   * Owner 09/12/2026 ("tested in dark mode?"): in the low-light theme, and in light, every text in
+   * `selector` meets WCAG contrast against what is behind it (4.5:1; 3:1 for large text), icons
+   * against 3:1. Colours are read through a canvas, so oklch and color-mix resolve like the page.
+   */
+  const checkContrast = async (selector, name) => {
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((t) => { const r = document.documentElement; if (t === 'dark') r.dataset.theme = 'dark'; else delete r.dataset.theme; }, theme);
+      await sleep(80);
+      const fails = await page.$$eval(selector, (roots) => {
+        const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+        const rgba = (c) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = '#000'; ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); const d = ctx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+        const over = (top, under) => top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3])).concat(1);
+        const bgOf = (el) => {
+          const layers = [];
+          for (let e = el; e; e = e.parentElement) { const c = rgba(getComputedStyle(e).backgroundColor); if (c[3] > 0) { layers.push(c); if (c[3] >= 1) break; } }
+          return layers.reduceRight((under, top) => over(top, under), [255, 255, 255, 1]);
+        };
+        const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+        const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+        const out = [];
+        for (const root of roots) for (const el of [root, ...root.querySelectorAll('*')]) {
+          const cs = getComputedStyle(el);
+          if (cs.visibility === 'hidden' || cs.display === 'none' || !el.getClientRects().length) continue;
+          const svg = el.tagName.toLowerCase() === 'svg';
+          const text = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
+          if (!svg && !text) continue;
+          const bg = bgOf(el);
+          const fg = over(rgba(svg ? (cs.stroke !== 'none' ? cs.stroke : cs.color) : cs.color), bg);
+          const size = parseFloat(cs.fontSize), bold = Number(cs.fontWeight) >= 700;
+          const need = svg || size >= 24 || (bold && size >= 18.66) ? 3 : 4.5;
+          const r = ratio(fg, bg);
+          if (r < need) out.push(`${svg ? 'icon' : `"${text.slice(0, 30)}"`} ${r.toFixed(2)}:1 < ${need}`);
+        }
+        return out;
+      });
+      if (fails.length) throw new Error(`${name} contrast in ${theme} theme: ${fails.join('; ')}`);
+      if (theme === 'dark') {
+        await page.$eval(selector, (el) => el.scrollIntoView({ block: 'center' }));
+        await shot(`${name}-dark`);
+      }
+    }
+    await page.evaluate(() => { delete document.documentElement.dataset.theme; });
+  };
   /** WF-S30 rev B: no payment provider in the standalone build → PAYMENT API OFFLINE; open the manual check (30g). */
   const openManualCheck = async (timeout = 20000) => {
     await page.waitForSelector('[data-testid=payment-lookup][data-state=unchecked]', { visible: true, timeout });
@@ -480,6 +524,8 @@ async function main() {
   await page.select('[data-testid=council]', 'copp');
   await page.goto(`${ORIGIN}/#/`);
   await waitText('City of Port Phillip');
+  // The header shows the council before the lists load; the recent row comes with the lists.
+  await page.waitForSelector('[data-testid=recent-clear]', { visible: true });
   await page.click('[data-testid=recent-clear]');
   await page.waitForFunction(() => !document.querySelector('[data-testid=recent-searches]'));
   await page.goto(`${ORIGIN}/#/settings`);
@@ -638,10 +684,23 @@ async function main() {
   const autoConfirm = () => { setInterval(() => document.querySelector('[data-testid=alarm-confirm]')?.click(), 150); };
   const alarmAnswerer = await page.evaluateOnNewDocument(autoConfirm);
   await page.evaluate(autoConfirm);
-  await page.click('[data-testid=next-scan]');
-  await page.waitForSelector('[data-testid=shutter]:not([disabled])');
-  await page.click('[data-testid=shutter]');
-  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  // While the time-shifted timing is overdue its alarm rings again and again (auto-confirmed
+  // above). A tap in that moment lands on the overlay and does nothing (CI runs 48254395147,
+  // 48258244446), so each tap below is repeated, once the ring is answered, until its result shows.
+  const tapPastAlarm = async (selector, result, timeout = 8000) => {
+    for (let tries = 0; ; tries++) {
+      await page.waitForSelector('[data-testid=segment-alarm]', { hidden: true, timeout: 20000 });
+      await page.click(selector).catch(() => undefined);
+      try {
+        await page.waitForSelector(result, { visible: true, timeout });
+        return;
+      } catch (e) {
+        if (tries >= 3) throw e;
+      }
+    }
+  };
+  await tapPastAlarm('[data-testid=next-scan]', '[data-testid=shutter]:not([disabled])');
+  await tapPastAlarm('[data-testid=shutter]', '[data-testid=plate-input]', 20000);
   // A ring can come up between the overlay closing and the click (CI run 47975954384): the click
   // then lands on the overlay, so press Check again once the ring is answered. The assertions
   // below are unchanged.
@@ -1318,6 +1377,18 @@ async function main() {
   await page.reload();
   await page.waitForFunction((selector) => /Alert dismissed/i.test(document.querySelector(selector)?.textContent), {}, card);
   await checkCard('CARD02', /TICKET[\s\S]*UNPAID \+11:00[\s\S]*Paid to[\s\S]*Limit/i);
+  // Field report 09/12/2026: a wrong state of registration can be corrected on the record and reaches the hand-off.
+  // Before the edit: state not read or assumed, in amber (the colour most at risk on a dark surface).
+  if (!/text-amber-700/.test(await page.$eval('[data-testid=record-state-source]', (el) => el.className))) throw new Error('unread state is not flagged amber');
+  await checkContrast('[data-testid=record-state]', 'record-state-unread');
+  await page.click('[data-testid=record-state-edit]');
+  await page.select('[data-testid=record-state-select]', 'NSW');
+  await page.click('[data-testid=record-state-save]');
+  await page.waitForFunction(() => document.querySelector('[data-testid=record-state-value]')?.textContent.trim() === 'NSW'
+    && /Set by officer/.test(document.querySelector('[data-testid=record-state-source]')?.textContent));
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('[data-testid=record-state-value]')?.textContent.trim() === 'NSW');
+  await checkContrast('[data-testid=record-state]', 'record-state');
   await page.evaluate(() => {
     window.EnforcementMAPS = {
       startInfringement: async (payload) => {
@@ -1336,7 +1407,9 @@ async function main() {
   await type('[data-testid=handoff-plate-again]', 'CARD02');
   await page.click('[data-testid=handoff-start]');
   await page.waitForSelector('[data-testid=record-locked]', { visible: true });
+  if (await page.$('[data-testid=record-state-edit]')) throw new Error('Issued evidence still offers Edit state');
   const recordedHandoff = await page.evaluate(() => window.__recordHandoff);
+  if (recordedHandoff?.vehicle.registrationState !== 'NSW') throw new Error(`Record hand-off lost the officer's state: ${recordedHandoff?.vehicle.registrationState}`);
   if (recordedHandoff?.offence.suggestedCode !== '702' || recordedHandoff.offence.internalVariant !== 'expired_session'
     || !recordedHandoff.evidence.some((item) => item.role === 'payment_ticket')) throw new Error('Record hand-off lost the 702 payment evidence');
   await page.evaluate(() => { delete window.EnforcementMAPS; });
@@ -1451,6 +1524,31 @@ async function main() {
   await waitText('Patrol zone 10');
   await click('Unassigned');
   log('civicmaps.kerbside_release import: Patrol Area 10 → 54 new placeholders + 1 matched by extent ID');
+
+  // Owner 09/12/2026: with PEA ticked, the patrol zones are listed under the search, narrowed as the
+  // officer types; a pick fills the search and shows only that zone's lists.
+  await page.goto(`${ORIGIN}/#/`);
+  await setValue('[data-testid=list-search]', '');
+  await page.click('[data-testid=search-category][data-category=zone]');
+  await page.waitForSelector('[data-testid=search-options] [data-testid=search-option]', { visible: true });
+  const browsed = await page.$$eval('[data-testid=search-option]', (els) => els.map((e) => e.dataset.value));
+  if (!browsed.includes('10')) throw new Error(`PEA browser without zone 10: ${browsed.join()}`);
+  if (await page.$eval('[data-testid=search-options] ul', (el) => getComputedStyle(el).overflowY) !== 'auto') throw new Error('PEA browser does not scroll');
+  await checkContrast('[data-testid=search-options]', 'home-pea-options');
+  await shot('home-pea-options');
+  await type('[data-testid=list-search]', '1');
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=search-option]')].every((e) => /1/.test(e.textContent)));
+  const zone10 = await page.$eval('[data-testid=search-option][data-value="10"]', (el) => Number(/(\d+) lists?/.exec(el.textContent)[1]));
+  await page.click('[data-testid=search-option][data-value="10"]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid=search-options]'));
+  if (await page.$eval('[data-testid=list-search]', (el) => el.value) !== 'zone 10') throw new Error('PEA pick did not fill the search');
+  await page.waitForSelector('[data-testid=search-results] [data-testid=timed-row]');
+  const zone10Rows = await page.$$eval('[data-testid=search-results] [data-testid=timed-row]', (els) => els.length);
+  if (zone10Rows !== zone10) throw new Error(`zone 10 pick: ${zone10Rows} rows for ${zone10} lists`);
+  await shot('home-pea-browser');
+  await page.click('[data-testid=search-category][data-category=zone]');
+  await setValue('[data-testid=list-search]', '');
+  log('PEA tick box lists the patrol zones under the search, filtered as typed; a pick shows that zone only');
 
   // The zone scroller must stay in its grid column, and the buttons must stay inside the screen.
   await page.evaluate(async () => {
@@ -1592,7 +1690,8 @@ async function main() {
   diag = diagEvents.map((e) => e.kind);
   // Field test 2026-12-07 6.4: the timing life cycle and the overstay position check are logged,
   // and every capture, sighting and record carries its list id.
-  for (const kind of ['camera_start', 'capture', 'record', 'sample', 'timing_open', 'timing_expired', 'timing_close', 'overstay', 'position_check', 'alarm_scheduled'])
+  // Field report 09/12/2026: the infringement workflow is logged (offer, start, result).
+  for (const kind of ['camera_start', 'capture', 'record', 'sample', 'timing_open', 'timing_expired', 'timing_close', 'overstay', 'position_check', 'alarm_scheduled', 'infringement_offer', 'infringement_start', 'infringement_result'])
     if (!diag.includes(kind)) throw new Error(`diagnostics missing "${kind}" (have ${[...new Set(diag)].join(', ')})`);
   const noList = diagEvents.filter((e) => ['capture', 'sighting', 'record'].includes(e.kind) && typeof e.listId !== 'string');
   if (noList.length) throw new Error(`capture / sighting / record without a list id: ${JSON.stringify(noList.slice(0, 3))}`);
@@ -1763,12 +1862,13 @@ async function main() {
         obs.getAll().onsuccess = (ov) => {
           const tpl = ov.target.result.find((o) => o.listId === 'smoke-elsewhere');
           const now = Date.now(), limit = tpl.limitMinutes * 60_000;
-          const add = (id, street, startedAt, windowEndsAt) => {
-            lists.put({ ...base, id, name: `${street} smoke`, segment: { ...base.segment, street, fromStreet: 'First St', toStreet: 'Second St' } });
+          const add = (id, street, startedAt, windowEndsAt, fromStreet = 'First St', toStreet = 'Second St') => {
+            lists.put({ ...base, id, name: `${street} smoke`, segment: { ...base.segment, street, fromStreet, toStreet } });
             obs.put({ ...tpl, id: `obs-${id}`, listId: id, plate: 'ALM001', key: 'ALM001', status: 'active', closedAt: null, closedReason: undefined,
               startedAt, allowanceEndsAt: startedAt + limit, windowEndsAt, paymentOnly: false, scanCount: 1 });
           };
-          add('smoke-alarm', 'Alarm Street', now - limit + 10 * 60_000, now + 3 * 3600_000);
+          // Owner 09/12/2026: the field alarm's lower-case names ("ln" was left on a line of its own).
+          add('smoke-alarm', 'kings place south', now - limit + 10 * 60_000, now + 3 * 3600_000, 'bridport street / cardigan place', 'millers ln');
           add('smoke-alarm-late', 'Late Street', now - limit + 5 * 60_000, now + 60_000);
         };
       };
@@ -1780,8 +1880,41 @@ async function main() {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-testid=segment-alarm][data-list=smoke-alarm]', { visible: true, timeout: 30000 });
   const alarmText = await page.$eval('[data-testid=segment-alarm]', (el) => el.textContent.replace(/\s+/g, ' '));
-  for (const want of ['Expires ', 'Alarm Street', 'between First St and Second St', '1 scan', 'Confirm', 'Snooze 5 min'])
+  for (const want of ['EXPIRES ', 'Kings Place South', 'Both sides', 'Between Bridport Street / Cardigan Place and Millers Ln', '1 scan', 'Confirm', '5 min'])
     if (!alarmText.includes(want)) throw new Error(`segment alarm missing "${want}": ${alarmText}`);
+  await checkContrast('[data-testid=segment-alarm] section', 'segment-alarm');
+  // Owner 09/12/2026: Snooze is a bell and the time, named for screen readers.
+  if (await page.$eval('[data-testid=alarm-snooze]', (el) => `${el.getAttribute('aria-label')}|${!!el.querySelector('svg')}`) !== 'Snooze 5 minutes|true') throw new Error('Snooze is not a bell with "Snooze 5 minutes"');
+  // No runt lines on a phone, at Android's larger font too: a wrapped line never ends with one short word.
+  const alarmViewport = page.viewport();
+  await page.setViewport({ width: 360, height: 800, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+  for (const scale of ['100%', '130%']) {
+    await page.evaluate((scale) => { document.documentElement.style.fontSize = scale; }, scale);
+    const runts = await page.$$eval('[data-testid=segment-alarm] h2, [data-testid=segment-alarm] p, [data-testid=segment-alarm] button', (els) => els.flatMap((el) => {
+      const node = el.firstChild?.nodeType === 3 ? el.firstChild : null;
+      if (!node) return [];
+      const text = node.textContent;
+      const chunks = [];
+      let i = 0;
+      for (const part of text.split(' ')) {
+        const r = document.createRange();
+        r.setStart(node, i); r.setEnd(node, i + part.length);
+        if (part) chunks.push({ part, top: Math.round(r.getClientRects()[0]?.top ?? 0) });
+        i += part.length + 1;
+      }
+      const tops = [...new Set(chunks.map((c) => c.top))];
+      if (tops.length < 2) return [];
+      const last = chunks.filter((c) => c.top === tops.at(-1)).map((c) => c.part).join(' ');
+      return last.replace(/\s/g, '').length < 5 ? [`${el.dataset.testid ?? el.tagName}: "${last}" in "${text}"`] : [];
+    }));
+    if (runts.length) throw new Error(`segment alarm runt lines at ${scale}: ${runts.join('; ')}`);
+    // PR 26 review: a long combined cross-street name still wraps inside the card.
+    const wide = await page.$$eval('[data-testid=segment-alarm] h2, [data-testid=segment-alarm] p', (els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => `${el.dataset.testid ?? el.tagName}: ${el.textContent}`));
+    if (wide.length) throw new Error(`segment alarm text wider than the card at ${scale}: ${wide.join('; ')}`);
+  }
+  await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+  await shot('segment-alarm-360');
+  if (alarmViewport) await page.setViewport(alarmViewport);
   await page.waitForSelector('[data-testid=alarm-notice][data-list=smoke-alarm-late]', { visible: true, timeout: 20000 });
   await shot('segment-alarm');
   await page.click('[data-testid=alarm-confirm]');

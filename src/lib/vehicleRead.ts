@@ -231,3 +231,37 @@ export function sightingVehicle(
   const own = scan.vehicleSource || !first ? scan.vehicleRead : first.vehicleRead;
   return { ...state, make: own?.make ?? '', colour: own?.colour ?? '' };
 }
+
+/**
+ * The state of registration a record screen shows. A sighting with an issued infringement is locked:
+ * it shows what it holds itself, as frozen at issue, never a later correction of the first sighting
+ * merged in (PR 26 review). Otherwise as `sightingVehicle`.
+ */
+export function recordVehicle(
+  scan: { vehicleRead?: VehicleRead; vehicleSource?: 'inherited' | 'officer' },
+  first: { vehicleRead?: VehicleRead; vehicleSource?: 'inherited' | 'officer' } | undefined,
+  locked: boolean,
+): VehicleRead {
+  const read = sightingVehicle(scan, first);
+  if (!locked || !scan.vehicleRead?.registrationState) return read;
+  const { registrationState, stateSource } = scan.vehicleRead;
+  const out: VehicleRead = { ...read, registrationState };
+  if (stateSource) out.stateSource = stateSource;
+  else delete out.stateSource;
+  return out;
+}
+
+/** Why a sighting shows the state it does: read on the plate, assumed from the area (to check), or set by the officer. */
+export function stateSourceLabel(read: VehicleRead): string {
+  if (!read.registrationState) return 'Not read';
+  return read.stateSource === 'officer' ? 'Set by officer' : read.stateSource === 'ocr' ? 'Read on the plate' : 'Assumed from the patrol area: check the plate';
+}
+
+/**
+ * The officer's state of registration on a saved sighting (a wrong OCR or inferred state on the
+ * record). Make and colour are kept as they are; the state is marked as the officer's, so a later
+ * merge (mergeReads) never replaces it with an inferred one.
+ */
+export function withOfficerState(read: VehicleRead | undefined, state: string): VehicleRead {
+  return { ...read, registrationState: state, stateSource: 'officer' };
+}

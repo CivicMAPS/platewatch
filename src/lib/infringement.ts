@@ -225,6 +225,11 @@ export function buildHandoff(args: {
 }
 
 /** Requirements §11: store the wizard's result on the scan and close the timing as issued. */
+/** The wizard issued a number but its sighting changed or was deleted meanwhile: the officer must note the number. */
+export function notAttached(number: string): string {
+  return `infringement ${number} was issued, but its sighting changed while the wizard was open, so it is not attached. Note the number and record it against the correct sighting.`;
+}
+
 export function applyInfringementResult(args: { scan: ScanRecord; observation: Observation; handoff: InfringementHandoff; result: InfringementResult; now?: number }): {
   scan: ScanRecord;
   observation: Observation;

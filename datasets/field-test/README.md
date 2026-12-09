@@ -4,6 +4,8 @@ Mock data to exercise every PlateWatch feature. **Not real data:** the signs are
 every restriction applies **at all times** (so you can test at any hour), and the plates are
 fictitious. To test with the camera, print a synthetic plate from this pack or type it on the confirm screen. Checked on every build by `tests/fieldTestPack.test.ts`.
 
+Every mock row is its own **Field test** part of the kerb (`part_from` = `Field test`), so importing this pack and real council data in either order never merges mock signs into a real list, or real data into an FT list. The test checks this against every real dataset in `datasets/`.
+
 ## Files and how to load them
 
 | # | File | Load with | Gives you |
@@ -13,7 +15,11 @@ fictitious. To test with the camera, print a synthetic plate from this pack or t
 | 3 | `03-hot-list.csv` | Home → Import (⇧) | Hot list `FT Officer safety`, 3 entries |
 | 4 | `04-tagged-vehicles.backup.json` | Settings → Import backup → **Merge** | 2 tagged vehicles (disability, emergency) |
 | 5 | `05-permits.json` (optional) | Home → Import (⇧) | 2 permits in the CivicMAPS permit JSON schema, list `Permits · copp` |
-| — | `../copp-patrol-area-10.release.json` | Home → Import (optional, first) | All 55 Area 10 segments as "Restrictions to enter" placeholders. Rows in file 1 for a whole segment fill the matching placeholder (keeping its name); one-side rows are added beside it |
+| 6 | `06-albert-park-segments.csv` | Home → Import (⇧) | 8 timed lists and 1 permit zone on real Albert Park (zone 13, RPA 25) kerbs, names start `FT AP` |
+| 7 | `07-albert-park-permits.csv` | Home → Import (⇧) | 3 permit lists: RPA 25 (valid, expired, not yet valid, look-alike), RPA 13, RSP |
+| 8 | `08-albert-park-hot-list.csv` | Home → Import (⇧) | Hot list `FT AP Officer safety`, 3 entries |
+| — | `../dev-seed/platewatch-dev-seed.backup.json` | Settings → Import backup → **Merge**, or console Lists → Publish | Everything above, plus the CoPP road segments, with permit lists already linked. See `../dev-seed/README.md` |
+| — | `../copp-patrol-area-10.release.json` | Home → Import (optional, first) | All 55 Area 10 segments as "Restrictions to enter" placeholders. The FT lists are added beside them and never fill or change them |
 
 Before testing hot lists: **Settings → Officer → Officer number** (any number, e.g. `4471`).
 Tagged vehicles cannot be imported as CSV (a tag is created by a dismissal); file 4 is a backup
@@ -65,3 +71,30 @@ green border, **expired** = amber verification status.
 4. With the test provider enabled, create a synthetic session in the console and scan the plate again. To exercise approval, enter a manual result that disagrees with the automatic result.
 
 With a connected development backend, use synthetic officer accounts and complete the issue wizard to exercise offline issue, sync, void approval and reissue.
+
+## Albert Park (files 6–8, zone 13 / RPA 25)
+
+| List | Sign | Tests |
+|---|---|---|
+| FT AP Bridport St N 1P (RPA 25) | 1P, Permit Zone 25 excepted | Timed, not paid → 701 after 1 h; RPA 25 permits exempt (linked) |
+| FT AP Bridport St S 2P Ticket | 2P Ticket, PayStay 338800004001, meter FTM4 | Payment check on first sighting; 701 / 702 |
+| FT AP Dundas Pl N 1/2P Meter | 1/2P Meter, EasyPark 7002 | Payment check (EasyPark); 701 after 30 min |
+| FT AP Dundas Pl S P5 Ticket (quick test) | P5 Ticket, PayStay 338800005001 | Quick paid tests: 701 after 5 min; 702 |
+| FT AP Merton St P10 RPA 25 (quick test) | P10, Permit Zone 25 excepted | Quick overstay → position check → infringement; RPA 25 exempt (linked) |
+| FT AP Kerferd Pl 1/4P (quick test) | 1/4P | 15-minute timing; segment alarm before expiry |
+| FT AP Page St PZ 25 (permit zone) | PZ, Permit Area 25 | Permit zone: only RPA 25 permits |
+| FT AP Victoria Ave E LZ 30 (statutory) | LZ 30 | Statutory: no permit / disability / tag; emergency reason only |
+| FT AP Victoria Ave W 2P DIS | 2P, disability permit holders only | Prescribed time; disability reason not offered |
+
+| Plate | Where held | Scan on | Expect |
+|---|---|---|---|
+| `PWR251` | RPA 25 | FT AP Bridport St N or Merton St | **Valid · Applies here** → Exempt here |
+| `PWR252` | RPA 25, expired 2025 | FT AP Bridport St N | **EXPIRED** (amber), no Exempt button |
+| `PWR255` | RPA 25, from 2027 | FT AP Bridport St N | **EXPIRED · not yet valid** |
+| `PWR25B` (read) | look-alike of permit `PWR258` (B·8) | FT AP Merton St | Similar permit plate sheet |
+| `PWR253` | RPA 13 | FT AP Bridport St N | **Valid · For another area, street or council** |
+| `PWR254` | RSP, 30 Merton Street | FT AP Merton St | **Valid · Applies here** (street of the address) |
+| `PWH251` | FT AP Officer safety (extreme) | any list | Hot list match → SAFE & CLEAR or CODE 1 |
+| `PWH252` | FT AP Officer safety (high, NSW plate) | any list | Hot list match with an NSW state |
+| `PWD251` / `PWE252` | tagged: disability / emergency (seed file only) | any timed list | Disability 2 × / no timer after the check |
+| any new plate, e.g. `PWT250` | — | FT AP Merton St | Overstay after 10 min → Same position? → Issue infringement (logged step by step in diagnostics) |

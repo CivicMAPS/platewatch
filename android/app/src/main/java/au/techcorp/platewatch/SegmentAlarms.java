@@ -53,7 +53,7 @@ final class SegmentAlarms {
     interface Listener { void onEvent(JSONObject event); }
     static volatile Listener listener;
 
-    /* ───────────── Stored alarms: id → {at, expiresAt, title, body, ringing, firedAt} ───────────── */
+    /* ───────────── Stored alarms: id → {at, expiresAt, title, body, screen, ringing, firedAt} ───────────── */
 
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS,Context.MODE_PRIVATE); }
 
@@ -73,6 +73,9 @@ final class SegmentAlarms {
             JSONObject a = new JSONObject();
             a.put("at",p.getLong("at")); a.put("expiresAt",p.getLong("expiresAt"));
             a.put("title",p.optString("title")); a.put("body",p.optString("body"));
+            // The full-screen layout in parts (AlarmActivity); absent from alarms planned by an older app.
+            JSONObject screen = p.optJSONObject("screen");
+            if (screen!=null) a.put("screen",screen);
             boolean ringing = prev!=null && prev.optBoolean("ringing") && prev.optLong("expiresAt")==a.getLong("expiresAt");
             a.put("ringing",ringing);
             if (ringing) a.put("firedAt",prev.optLong("firedAt"));

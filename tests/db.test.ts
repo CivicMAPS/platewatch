@@ -30,6 +30,7 @@ import {
   setOutboxHook,
   enqueueAll,
   confirmSeenElsewhere,
+  updateTimingSightings,
 } from '../src/lib/db';
 import { applyDismissal } from '../src/lib/dismissal';
 import { newObservation } from '../src/lib/engine';
@@ -585,5 +586,39 @@ describe('a held first sighting (Proceed never chosen; review 30/11/2026)', () =
     await correctRecord('held', 'ABQ123', 'ABC123');
     expect(await getScan('held')).toMatchObject({ plate: 'ABQ123', observationId: null, timingHeld: true });
     expect(await getActiveObservations(list.id)).toHaveLength(0);
+  });
+});
+
+describe('state correction across a timing (PR 26 review)', () => {
+  const issued = { status: 'issued' as const, sync: 'synced' as const, pinSource: 'device' as const, handoffId: 'h', number: '04471261121001836393', offenceCode: '701', offenceOverridden: false, timeFrom: 0, timeTo: 0, officerNumber: '4471' };
+  const setup = async () => {
+    await saveScan(scan('t1', 'l1', 1, 'o9'));
+    await saveScan(scan('t2', 'l1', 2, 'o9'));
+    await saveScan({ ...scan('t3', 'l1', 3, 'o9'), infringement: issued });
+    for (const o of await getOutbox()) await removeOutbox(o.key, o.queuedAt);
+  };
+  const nsw = (s: ScanRecord): ScanRecord => ({ ...s, vehicleRead: { registrationState: 'NSW', stateSource: 'officer' } });
+
+  it('rewrites and queues every unissued sighting of the timing together', async () => {
+    await setup();
+    expect(await updateTimingSightings('t1', 'ABC123', nsw)).toBe(2);
+    expect((await getScan('t2'))?.vehicleRead?.registrationState).toBe('NSW');
+    expect((await getScan('t3'))?.vehicleRead).toBeUndefined();
+    expect((await getOutbox()).map((o) => o.id).sort()).toEqual(['t1', 't2']);
+  });
+
+  it('a failure on the second sighting leaves every sighting and the queue as they were', async () => {
+    await setup();
+    let n = 0;
+    await expect(updateTimingSightings('t1', 'ABC123', (s) => { if (++n === 2) throw new Error('disk full'); return nsw(s); })).rejects.toThrow('disk full');
+    expect((await getScan('t1'))?.vehicleRead).toBeUndefined();
+    expect((await getScan('t2'))?.vehicleRead).toBeUndefined();
+    expect(await getOutbox()).toEqual([]);
+  });
+
+  it('refuses a changed or issued record', async () => {
+    await setup();
+    await expect(updateTimingSightings('t1', 'XYZ999', nsw)).rejects.toThrow('Record changed');
+    await expect(updateTimingSightings('t3', 'ABC123', nsw)).rejects.toThrow('locked');
   });
 });

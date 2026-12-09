@@ -87,8 +87,11 @@ export interface AllowEntry {
   permitTypes?: PermitType[];
   /** Issuing council: user-facing code (com) and, once onboarded, the CivicMAPS linking ID. */
   council?: { code: string; linkingId?: string };
-  /** Registered address the permit is tied to (RSP: its street segment; RP: in front of it). */
-  address?: { streetNumber: string; street: string };
+  /**
+   * Registered address the permit is tied to (RSP: its street segment; RP: in front of it).
+   * `location`: the address point (WGS84), e.g. from Vicmap Address, for the live position match.
+   */
+  address?: { streetNumber: string; street: string; location?: { lat: number; lng: number } };
   /** Residential parking area the permit applies to, as the issuing council holds it (e.g. "12"). */
   rpa?: string;
   /** Streets a street-specific resident permit applies to. */

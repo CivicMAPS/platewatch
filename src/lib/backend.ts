@@ -17,6 +17,7 @@ import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
 import { applyInfringementResult, type InfringementHandoff, type InfringementResult } from './infringement';
+import { logAudit } from './audit';
 import { buildIssuedRecord, type WizardValues } from './issuance';
 import { allocateNumber, closeNumber, deviceKey, getBundle, holdWizard, ifAbandoned, raisePoolFloors, setSigningScope, evidenceJob, parseEvidenceJob, type StoredBundle } from './signer';
 import { policyContext, setBackendListMode } from './listPolicy';
@@ -811,6 +812,7 @@ async function runWizard(args: { handoff: InfringementHandoff; scanId: string; i
   if (!wizard) throw new Error('The issue wizard is not available.');
   const officer = args.handoff.officerNumber;
   const b = await allocateNumber({ officer, council: await council(), scanId: args.scanId });
+  void logAudit('infringement_number', { handoffId: args.handoff.handoffId, scanId: args.scanId, number: b.number, officerNumber: officer, ...(args.reissueOf ? { reissueOf: args.reissueOf } : {}) });
   const release = await holdWizard(b.number);
   try {
     const outcome = await wizard({ handoff: args.handoff, number: b.number, initial: args.initial, reissueOf: args.reissueOf });
@@ -876,6 +878,7 @@ export async function reissue(scan: ScanRecord, reason: VoidReason): Promise<Sca
       : { ...latest, infringementHistory: [...(latest.infringementHistory ?? []), fresh] };
   await saveScan(next);
   requestSync(100);
+  void logAudit('infringement_reissue', { scanId: scan.id, plate: scan.plate, original: cur.number, number: result.number, status: result.status, reason });
   return next;
 }
 
@@ -889,6 +892,7 @@ export async function requestVoid(scan: ScanRecord, reason: VoidReason, note: st
   // The local status and the request to the supervisor are saved together: never one without the other.
   await saveScan(next, undefined, [{ kind: 'voidRequest', id: cur.number }]);
   requestSync(100);
+  void logAudit('infringement_void_request', { scanId: scan.id, plate: scan.plate, number: cur.number, reason, hasNote: !!note.trim() });
   return next;
 }
 

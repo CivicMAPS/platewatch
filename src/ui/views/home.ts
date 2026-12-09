@@ -415,6 +415,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
           title: 'PlateWatch',
           subtitle: council ? `Number plate scanning · ${councilName(council.code)}` : 'Number plate scanning',
           actions: html`
+            ${loaded && lists.length && canCreate ? html`<button type="button" class="btn-chrome" aria-label="New list" data-testid="header-new-list" @click=${() => app.navigate('/new')}>${icon('plus')}</button>` : nothing}
             ${canImport ? html`<button type="button" class="btn-chrome" aria-label="Import lists" data-testid="header-import" @click=${() => app.navigate('/import')}>${icon('upload')}</button>` : nothing}
             <button type="button" class="btn-chrome" aria-label="Text reader" @click=${() => app.navigate('/text')}>${icon('text')}</button>
             <button type="button" class="btn-chrome" aria-label="Settings" @click=${() => app.navigate('/settings')}>${icon('settings')}</button>
@@ -470,11 +471,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
               </button>`
             : nothing}
         `)}
-        ${loaded && lists.length && canCreate
-          ? html`<button type="button" class="btn-primary fixed right-4 bottom-[calc(1.25rem+env(safe-area-inset-bottom))] z-20 px-5 shadow-lg" @click=${() => app.navigate('/new')}>
-              ${icon('plus')} New list
-            </button>`
-          : nothing}`;
+`;
     },
   };
 }

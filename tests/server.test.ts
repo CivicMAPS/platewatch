@@ -1114,18 +1114,18 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     // syncNow joins a sync already under way (one a debounced requestSync started before the change was
     // queued) and runs again afterwards without waiting: sync until nothing of service is left queued.
     const { getOutbox } = await import('../src/lib/db');
-    const drain = async () => {
+    const drain = async (kinds: readonly string[] = ['service', 'infringementPhoto']) => {
       for (let k = 0; k < 5; k++) {
         await backend.syncNow();
-        if (!(await getOutbox()).some((it) => it.kind === 'service' || it.kind === 'infringementPhoto')) return;
+        if (!(await getOutbox()).some((it) => kinds.includes(it.kind))) return;
       }
-      throw new Error('service still queued');
+      throw new Error(`${kinds.join(', ')} still queued`);
     };
     const serviceCall = (n: string, body: unknown) => fetch(`${base}/api/infringements/${n}/service`, { method: 'POST', headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': dev.keyId, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
     // Affix: printed, then a photo of the notice on the windscreen.
     const affixed = await issue('sAffix', 'affix');
-    await backend.syncNow();
+    await drain(['infringement']);
     expect((await (await serviceCall(affixed, { method: 'affix', servedAt: toLocalIso(t(8, 28)), prints: 1 })).json()).message).toMatch(/photo/);
     expect((await (await serviceCall(affixed, { method: 'hand', servedAt: toLocalIso(t(8, 28)), prints: 1 })).json()).error).toBe('service_method');
     const photo = await photos.addEvidencePhoto(new Blob(['notice under the wiper'], { type: 'image/jpeg' }), 'notice_affixed', 'camera');
@@ -1141,7 +1141,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
 
     // Post: queued at once on the device, then posted from the console.
     const posted = await issue('sPost', 'post');
-    await backend.syncNow();
+    await drain(['infringement']);
     expect((await backend.serveInfringement(posted))?.method).toBe('post');
     await drain();
     const queue = async () => (await (await fetch(`${base}/api/console/posting-queue`, { headers: staff })).json()).infringements.map((x: { number: string }) => x.number);

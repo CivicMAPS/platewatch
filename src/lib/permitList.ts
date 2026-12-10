@@ -27,6 +27,11 @@ export interface ManualPermitInput {
   state?: string;
   number?: string;
   expires?: string;
+  /**
+   * When the vehicle was seen with the permit displayed (a permits CSV's optional observed_at).
+   * The tag dates from then, so a removal made on the device after it is not undone by the import.
+   */
+  observedAt?: number;
 }
 
 /** Why a permit cannot be added as entered, or null. */
@@ -57,12 +62,17 @@ export function manualPermitFlag(input: ManualPermitInput, at: number): PlateFla
     key: plateKey(plate),
     plate,
     kind: input.kind,
-    createdAt: at,
+    createdAt: input.observedAt ?? at,
     sourceScanId: '',
     confirmedDay: '',
     source: 'manual',
     ...(Object.keys(permit).length ? { permit } : {}),
   };
+}
+
+/** Keys of the permits dated by an observation (observed_at), for putPermitFlags' `observed`. */
+export function observedPermitKeys(inputs: readonly ManualPermitInput[]): Set<string> {
+  return new Set(inputs.filter((x) => x.observedAt !== undefined).map((x) => plateKey(normalisePlate(x.plate))));
 }
 
 /** Disability and PX2 tags (the permit list), newest first. */

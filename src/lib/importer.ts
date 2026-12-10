@@ -42,7 +42,7 @@ import {
 } from './types';
 import { captureKey, captureToRow, capturesFromCsvRows, capturesFromKml, isCaptureHeader, isKml, type FieldCapture } from './fieldCapture';
 import { compactVehicle, REGISTRATION_STATES, registrationTypeCode, vehicleOf, vehicleTypeCode } from './vehicle';
-import { parsePermitNumber, permitRecords, permitToEntry, validatePermitRecord } from './permit';
+import { parsePermitNumber, permitRecords, permitToEntry, validatePermitRecord, validPermitDate } from './permit';
 import { manualPermitError, type ManualPermitInput } from './permitList';
 import { localDateString } from './time';
 
@@ -1252,7 +1252,7 @@ const pick = (row: Row, ...names: string[]): string => {
 };
 
 /** Every column a permits CSV may hold (current names and the older ones still read). */
-const PERMIT_COLUMNS = ['plate', 'kind', 'permit_type', 'type', 'state', 'issuing_state', 'registration_state', 'permit_number', 'permit_no', 'number', 'expires', 'expiry', 'valid_to'];
+const PERMIT_COLUMNS = ['plate', 'kind', 'permit_type', 'type', 'state', 'issuing_state', 'registration_state', 'permit_number', 'permit_no', 'number', 'expires', 'expiry', 'valid_to', 'observed_at'];
 
 /**
  * A disability or PX2 permits CSV (checked after the allow and hot lists, whose list_name /
@@ -1273,6 +1273,14 @@ function permitKindOf(v: string): ManualPermitInput['kind'] | null {
   return null;
 }
 
+/** An observed_at value: an ISO date and time with a zone, not in the future; null when it is not. */
+function observedTime(v: string, now: number): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/i.test(v)) return null;
+  if (!validPermitDate(v.slice(0, 10))) return null;
+  const t = Date.parse(v);
+  return Number.isFinite(t) && t <= now ? t : null;
+}
+
 function permitsFromCsv(file: string, table: string[][], now: number, out: ImportResult): void {
   const today = localDateString(now);
   const byKey = new Map<string, ManualPermitInput>();
@@ -1288,12 +1296,19 @@ function permitsFromCsv(file: string, table: string[][], now: number, out: Impor
       out.issues.push({ file, row: line, message: 'expires must be YYYY-MM-DD or DD/MM/YYYY.' });
       continue;
     }
+    const rawObserved = pick(row, 'observed_at');
+    const observedAt = rawObserved ? observedTime(rawObserved, now) : undefined;
+    if (observedAt === null) {
+      out.issues.push({ file, row: line, message: 'observed_at must be a past ISO date and time with a time zone.' });
+      continue;
+    }
     const input: ManualPermitInput = {
       plate: row.plate ?? '',
       kind,
       ...(pick(row, 'state', 'issuing_state', 'registration_state') ? { state: pick(row, 'state', 'issuing_state', 'registration_state').toUpperCase() } : {}),
       ...(pick(row, 'permit_number', 'permit_no', 'number') ? { number: pick(row, 'permit_number', 'permit_no', 'number') } : {}),
       ...(expires ? { expires } : {}),
+      ...(observedAt !== undefined ? { observedAt } : {}),
     };
     const problem = manualPermitError(input, today);
     if (problem) {
@@ -1318,6 +1333,11 @@ export function parseImportFile(text: string, file: string, now = Date.now()): I
       data = JSON.parse(trimmed);
     } catch {
       out.issues.push({ file, message: 'File is not valid JSON.' });
+      return out;
+    }
+    // A PlateWatch backup (backup.ts BACKUP_SCHEMA) is restored from Settings, not imported here.
+    if (isObj(data) && data.schema === 'platewatch.backup') {
+      out.issues.push({ file, message: 'This is a PlateWatch backup: open Settings, choose Import backup, then Merge to restore it.' });
       return out;
     }
     // Residential parking permits (schemas/civicmaps-parking-permit.v1.schema.json).

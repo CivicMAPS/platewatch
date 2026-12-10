@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { FLAG_CONFIRM_HINT, FLAG_LABEL, FLAG_MESSAGE } from '../src/lib/dismissal';
 import { doublesAllowance, evaluate, flagApplies, newObservation } from '../src/lib/engine';
-import { flagPermit, manualPermitError, manualPermitFlag, permitExpired, permitListEntries } from '../src/lib/permitList';
+import { flagPermit, manualPermitError, manualPermitFlag, observedPermitKeys, permitExpired, permitListEntries } from '../src/lib/permitList';
 import type { PlateFlag } from '../src/lib/types';
 import { backendFailure, backendUrlProblem } from '../src/ui/views/settings';
 import { BackendError } from '../src/lib/backend';
 import { at, r2P, timed } from './fixtures';
 import { CSV_TEMPLATES, parseImportFile } from '../src/lib/importer';
-import { restoreSummary } from '../src/lib/backup';
+import { BACKUP_SCHEMA, restoreSummary } from '../src/lib/backup';
 
 const TODAY = '2026-12-09';
 const MON_0900 = at(2026, 12, 14, 9, 0);
@@ -178,3 +178,46 @@ describe('PR #25 review: permit dates and minimal CSV headers', () => {
   });
 });
 
+
+describe('PR #24 carried over: observed_at, the older tags template and backups', () => {
+  const NOW = Date.parse('2026-12-09T10:00:00+11:00');
+
+  it('reads an optional observed_at as the time the tag dates from; a bad or future one is refused by row', () => {
+    const csv = [
+      'plate,kind,state,observed_at',
+      'OBS001,disability,VIC,2026-12-01T09:00:00+11:00',
+      'OBS002,px2,,2026-12-01T09:00+11:00',
+      'OBS003,,,2026-12-01T09:00:00',
+      'OBS004,,,2026-02-30T09:00:00+11:00',
+      'OBS005,,,2026-12-31T09:00:00+11:00',
+      'OBS006,,,',
+    ].join('\n');
+    const r = parseImportFile(csv, 'o.csv', NOW);
+    expect(r.kind).toBe('permits-csv');
+    expect(r.issues.map((i) => i.row)).toEqual([4, 5, 6]);
+    expect(r.issues[0]!.message).toMatch(/observed_at must be a past ISO date and time with a time zone/);
+    const observed = Date.parse('2026-12-01T09:00:00+11:00');
+    expect(r.permits).toEqual([
+      { plate: 'OBS001', kind: 'disability', state: 'VIC', observedAt: observed },
+      { plate: 'OBS002', kind: 'px2', observedAt: observed },
+      { plate: 'OBS006', kind: 'disability' },
+    ]);
+    expect(manualPermitFlag(r.permits![0]!, NOW).createdAt).toBe(observed);
+    expect(manualPermitFlag(r.permits![2]!, NOW).createdAt).toBe(NOW);
+    expect([...observedPermitKeys(r.permits!)]).toEqual(['OBS001', 'OBS002']);
+  });
+
+  it('reads the PR #24 disability tags template as a permits file, with its observed_at', () => {
+    const csv = 'plate,kind,registration_state,make,colour,body_type,observed_at,confirmed_day\nABC123,disability,VIC,Toyota,White,hatchback,2026-01-01T09:00:00+11:00,';
+    const r = parseImportFile(csv, 'platewatch-disability-tags-template.csv', NOW);
+    expect(r.kind).toBe('permits-csv');
+    expect(r.issues).toEqual([]);
+    expect(r.permits).toEqual([{ plate: 'ABC123', kind: 'disability', state: 'VIC', observedAt: Date.parse('2026-01-01T09:00:00+11:00') }]);
+  });
+
+  it('a PlateWatch backup given to Import lists says where to restore it', () => {
+    const r = parseImportFile(JSON.stringify({ schema: BACKUP_SCHEMA, version: 1, lists: [], scans: [] }), 'backup.json', NOW);
+    expect(r.kind).toBe('unknown');
+    expect(r.issues).toEqual([{ file: 'backup.json', message: 'This is a PlateWatch backup: open Settings, choose Import backup, then Merge to restore it.' }]);
+  });
+});

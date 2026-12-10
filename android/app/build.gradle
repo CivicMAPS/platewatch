@@ -20,6 +20,9 @@ android {
         // diagnostics export can tell builds apart (6 Dec 2026). Local builds: 2.
         versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '2') as int)
         versionName "1.4.0"
+        // In-app updates (owner 10/12/2026): fingerprint of the native layer (scripts/native-hash.mjs).
+        // A live web update is offered only to an APK with the same fingerprint. Local builds: dev.
+        resValue "string", "native_hash", (System.getenv('PLATEWATCH_NATIVE_HASH') ?: 'dev')
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

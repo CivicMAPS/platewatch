@@ -24,6 +24,9 @@ new AppStack(app, 'PlateWatchApp', {
   radioEscalateSeconds: Number(ctx('radioEscalateSeconds') ?? 0),
   listMode,
   sharedHistory: String(ctx('sharedHistory') ?? 'off') === 'on',
+  releaseRepo: String(ctx('releaseRepo') ?? 'CivicMAPS/platewatch'),
+  // -c githubOidcExists=true when the account already has token.actions.githubusercontent.com.
+  githubOidcExists: String(ctx('githubOidcExists') ?? 'false') === 'true',
 });
 cdk.Tags.of(app).add('Project', 'PlateWatch');
 cdk.Tags.of(app).add('Environment', 'field-test');

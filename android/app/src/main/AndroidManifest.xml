@@ -70,6 +70,8 @@
     <!-- WebView origin (https://localhost) is served locally; INTERNET is only used by the
          "open in Maps" link and is required by Capacitor's bridge. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- In-app updates (owner 10/12/2026): the officer installs a newer signed APK from the PlateWatch server. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Live plate scanning (getUserMedia) and native camera fallback. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Printing the street notice on a paired Zebra printer (Bluetooth serial). -->

@@ -15,6 +15,18 @@ const config: CapacitorConfig = {
   server: {
     androidScheme: 'https',
   },
+  plugins: {
+    // Live web updates (owner 10/12/2026), self-hosted: the app itself decides what to download
+    // from the PlateWatch server (src/lib/appUpdate.ts); nothing goes to Capgo's cloud.
+    CapacitorUpdater: {
+      autoUpdate: false,
+      statsUrl: '',
+      // A newer APK replaces any downloaded web bundle.
+      resetWhenUpdate: true,
+      // A bundle that does not report ready within 10 s rolls back to the previous one.
+      appReadyTimeout: 10000,
+    },
+  },
 };
 
 export default config;

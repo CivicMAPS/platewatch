@@ -19,6 +19,7 @@ import { officerDigits } from '../src/lib/inNumber';
 
 import { developmentAuth, type Auth } from './auth';
 import { registerLists, type ListMode } from './lists';
+import { registerReleases, type UpdateDefaults } from './releases';
 import type { PaymentProvider } from './paymentProvider';
 import type { PhotoStorage } from './photoStorage';
 import type { EvidencePhoto, IssuedRecord, PatrolAreaAssignment, ServiceMethod, StreetSide } from '../src/lib/types';
@@ -47,6 +48,10 @@ export interface Config {
   safety: SafetyConfig;
   /** WS5: how lists sync (PLATEWATCH_LIST_MODE). Development unless set to enforcementmaps. */
   listMode?: ListMode;
+  /** Published app releases for in-app updates (owner 10/12/2026): latest.json, apk/, web/. */
+  releases?: PhotoStorage;
+  /** The council's update defaults; a device's own device management (e.g. Intune) overrides them. */
+  updateDefaults?: UpdateDefaults;
 }
 
 const MB = 1024 * 1024;
@@ -1008,6 +1013,7 @@ export function createApp(db: Db, cfg: Config) {
 
   registerSafety(r, db, cfg.safety, { now, needDevice, deviceOfficer, staffAuth, audit });
   registerLists(r, db, cfg.listMode ?? 'development', { needDevice, deviceOfficer, staffAuth, audit });
+  registerReleases((m, p, h) => r.on(m, p, h), cfg.releases, cfg.updateDefaults ?? {}, now);
 
   /* ─────────────────────────── Static ─────────────────────────── */
 

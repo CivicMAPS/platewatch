@@ -52,6 +52,21 @@ Add four repository secrets (GitHub → Settings → Secrets and variables → A
 apart from the file. **If the key is lost, no device can be updated again without an uninstall.**
 Delete the `.b64` file afterwards.
 
+### The PlateWatch release key (created 10/12/2026)
+
+The owner created the key in AWS CloudShell. It is stored only in AWS Secrets Manager (Sydney), plus
+the owner's own offline copy, if they kept one.
+
+| | |
+|---|---|
+| Keystore (binary) | `platewatch/android-release-keystore` |
+| Passwords and alias (`storePassword`, `keyPassword`, `alias` = `platewatch`) | `platewatch/android-release-passwords` |
+| Certificate SHA-256 | `BF:5E:F8:3E:6D:17:B3:DC:E6:B4:EB:E1:96:34:D0:0C:26:93:AA:7B:46:3B:3A:94:84:38:CD:96:D1:E8:F5:08` |
+
+The fingerprint is public: compare it with a release APK's signer (`apksigner verify --print-certs`).
+CI is to read the key from Secrets Manager through a narrowly scoped AWS role, for `main` and `v*`
+builds only (next PR). Until then, the GitHub secrets route above still works.
+
 ### What CI signs
 
 The `apk` job builds a debug APK for every run. It builds `…_platewatch-release.apk`, signed with

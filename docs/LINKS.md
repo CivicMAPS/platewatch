@@ -1,6 +1,6 @@
 # PlateWatch: application and AWS links
 
-As of 09/12/2026. AWS account `597663815195`, region **Asia Pacific (Sydney) `ap-southeast-2`**.
+As of 10/12/2026. AWS account `597663815195`, region **Asia Pacific (Sydney) `ap-southeast-2`**.
 No secret values are recorded here. Open a secret in the console to read its value.
 
 ## Application
@@ -18,19 +18,20 @@ device token (see Secrets below). Then tap **Save and verify**.
 
 | Build | URL |
 |---|---|
-| **Latest main** (merge f42f9ab, PR #25) | https://github.com/CivicMAPS/platewatch/actions/runs/48205822050/artifacts/16239245617 |
-| Previous main (ffe8f20, PR #23) | https://github.com/CivicMAPS/platewatch/actions/runs/47994374066/artifacts/16137679296 |
+| **Latest main** (merge 4438e38, PR #27) | https://github.com/CivicMAPS/platewatch/actions/runs/48461506721/artifacts/16362550117 |
+| Previous main (f42f9ab, PR #25) | https://github.com/CivicMAPS/platewatch/actions/runs/48205822050/artifacts/16239245617 |
 | All builds | https://github.com/CivicMAPS/platewatch/actions |
 
 You need to be signed in to GitHub. The download is a zip with the APK inside. A build artifact
-expires 90 days after the build; the latest expires 09/03/2027.
+expires 90 days after the build; the latest expires 10/03/2027.
 
 ## Code
 
 | What | URL |
 |---|---|
 | Repository | https://github.com/CivicMAPS/platewatch |
-| PR #25 (Save and verify, Disability & PX2 permits) | https://github.com/CivicMAPS/platewatch/pull/25 |
+| PR #27 (issuance: photos, service, Zebra printing, A4 evidence package; merged) | https://github.com/CivicMAPS/platewatch/pull/27 |
+| PR #28 (permits CSV observed_at, backup hint, wording matrix v0.1 draft; open) | https://github.com/CivicMAPS/platewatch/pull/28 |
 
 ## AWS console
 

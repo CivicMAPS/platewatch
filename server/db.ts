@@ -13,6 +13,8 @@ import migration010 from './migrations/010_tag_removal_lookup.sql?raw';
 import migration011 from './migrations/011_tag_where.sql?raw';
 import migration012 from './migrations/012_lists.sql?raw';
 import migration013 from './migrations/013_tag_permit.sql?raw';
+import migration014 from './migrations/014_infringement_photos.sql?raw';
+import migration015 from './migrations/015_infringement_service.sql?raw';
 
 export type Db = pg.Pool;
 export type Tx = pg.PoolClient;
@@ -33,6 +35,8 @@ const MIGRATIONS: { id: string; sql: string }[] = [
   { id: '011_tag_where', sql: migration011 },
   { id: '012_lists', sql: migration012 },
   { id: '013_tag_permit', sql: migration013 },
+  { id: '014_infringement_photos', sql: migration014 },
+  { id: '015_infringement_service', sql: migration015 },
 ];
 
 /**

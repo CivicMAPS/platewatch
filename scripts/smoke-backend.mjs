@@ -314,14 +314,36 @@ async function main() {
       await app.waitForSelector('[data-testid=infringement-wizard]', { visible: true });
     }
   };
-  const wizardIssue = async (name) => {
+  const wizardIssue = async (name, photo = false) => {
     await shot(app, `${name}-step1`);
     await tap(app, '[data-testid=wiz-next]');
+    if (photo) {
+      // While a photo is being saved the wizard cannot move on or issue: it would miss the signed record (Codex review, PR 27).
+      await app.waitForSelector('[data-testid=wiz-photo-upload]');
+      await app.evaluate(() => {
+        window.__busy = { saving: 0, open: 0 };
+        const check = () => {
+          if (!document.querySelector('[data-testid=infringement-wizard] [role=status]')) return;
+          window.__busy.saving++;
+          for (const id of ['wiz-next', 'wiz-back', 'wiz-cancel', 'wiz-issue']) {
+            const b = document.querySelector(`[data-testid=${id}]`);
+            if (b && !b.disabled) window.__busy.open++;
+          }
+        };
+        new MutationObserver(check).observe(document.body, { subtree: true, childList: true, attributes: true });
+      });
+      await (await app.$('[data-testid=wiz-photo-upload]')).uploadFile(join(root, 'public/brand/easypark.png'));
+      await app.waitForFunction(() => window.__busy.saving > 0 && !document.querySelector('[data-testid=infringement-wizard] [role=status]'), { timeout: 15000 });
+      const busy = await app.evaluate(() => window.__busy);
+      if (busy.open) throw new Error(`wizard controls enabled while a photo was saving: ${JSON.stringify(busy)}`);
+    }
     await tap(app, '[data-testid=wiz-override]');
     await type(app, '[data-testid=wiz-override-reason]', 'Driver returned and left after the first photo');
     await tap(app, '[data-testid=wiz-next]');
     await app.waitForSelector('[data-testid=wiz-time-from]', { visible: true });
     await shot(app, `${name}-step3`);
+    await tap(app, '[data-testid=wiz-next]');
+    await tap(app, '[data-testid=wiz-service-post]');
     await tap(app, '[data-testid=wiz-next]');
     await app.waitForSelector('[data-testid=wiz-review]', { visible: true });
     if (!(await app.$eval('[data-testid=wiz-issue]', (b) => b.disabled))) throw new Error('Issue enabled before the confirmation');
@@ -342,7 +364,7 @@ async function main() {
   if (chip !== '702 · No valid payment' || /702e/i.test(await app.evaluate(() => document.body.innerText))) throw new Error(`officer must only see 702: ${chip}`);
   await shot(app, '702-offer');
   await handoffAndWizard('PWT702');
-  const n1 = await wizardIssue('wizard');
+  const n1 = await wizardIssue('wizard', true);
   if (!/^\d{20}$/.test(n1) || !n1.startsWith('04471')) throw new Error(`unexpected I-N ${n1}`);
   await shot(app, '702-pin-issued');
   log(`702 (no valid payment) issued through the four-step wizard: I-N ${n1} allocated and signed on the device`);
@@ -360,6 +382,8 @@ async function main() {
   await focus(cons);
   await cons.waitForFunction(() => [...document.querySelectorAll('.thumbs img')].some((i) => i.complete && i.naturalWidth > 0), { timeout: 20000 });
   await shot(cons, 'console-infringement');
+  // The A4 evidence package is downloaded from the infringement's own detail (Codex review, PR 27).
+  await cons.waitForSelector('[data-testid=evidence-package]', { visible: true });
   log('backend verified the signed statements; console shows 702 · internal no_payment (derived) with the evidence image');
 
   // 6. Void without reissue: requested on the device, approved by the supervisor.
@@ -402,13 +426,34 @@ async function main() {
   await tap(app, '[data-testid=wiz-next]');
   await tap(app, '[data-testid=wiz-next]');
   await tap(app, '[data-testid=wiz-next]');
+  // The reissue is to be affixed; the notice cannot be printed in the browser, so it goes by post instead.
+  await tap(app, '[data-testid=wiz-service-affix]');
+  await tap(app, '[data-testid=wiz-next]');
   await tap(app, '[data-testid=wiz-confirm]');
   const n3 = (await app.$eval('[data-testid=wiz-number]', (e) => e.textContent)).replace(/\s/g, '');
   await tap(app, '[data-testid=wiz-issue]');
+  await app.waitForSelector('[data-testid=service-sheet]', { visible: true });
+  // While the photo of the affixed notice is saving the sheet cannot be closed (Codex review, PR 27).
+  await app.evaluate(() => {
+    window.__svc = { saving: 0, open: 0 };
+    new MutationObserver(() => {
+      if (!document.querySelector('[data-testid=service-photo-saving]')) return;
+      window.__svc.saving++;
+      for (const id of ['service-done', 'service-later', 'service-change-post']) if (!document.querySelector(`[data-testid=${id}]`)?.disabled) window.__svc.open++;
+    }).observe(document.body, { subtree: true, childList: true, attributes: true });
+  });
+  await (await app.$('[data-testid=service-affix-photo]')).uploadFile(join(root, 'public/brand/paystay.png'));
+  await app.waitForFunction(() => window.__svc.saving > 0 && !document.querySelector('[data-testid=service-photo-saving]'), { timeout: 15000 });
+  const svc = await app.evaluate(() => window.__svc);
+  if (svc.open) throw new Error(`service sheet closable while the affix photo was saving: ${JSON.stringify(svc)}`);
+  await tap(app, '[data-testid=service-change-post]');
+  await tap(app, '[data-testid=service-done]');
+  await app.waitForSelector('[data-testid=service-sheet]', { hidden: true });
   await until('reissue accepted and original voided', async () => {
     const o = await consoleApi('GET', `/api/console/infringements/${n2}`, 'S1');
     const r = await consoleApi('GET', `/api/console/infringements/${n3}`, 'S1');
-    return o.infringement.status === 'voided' && o.infringement.reissuedBy === n3 && r.infringement.status === 'issued' && r.infringement.vehicle.colour === 'Silver';
+    return o.infringement.status === 'voided' && o.infringement.reissuedBy === n3 && r.infringement.status === 'issued' && r.infringement.vehicle.colour === 'Silver'
+      && r.service?.method === 'post' && r.service?.plannedMethod === 'affix';
   });
   await app.goto(`${ORIGIN}/#/record/${i2.infringement.scanId}`);
   await text(app, 'Earlier numbers on this sighting');
@@ -563,6 +608,14 @@ async function main() {
   await clickText(disp, 'ACKNOWLEDGE');
   await until('Code 1 acknowledged', async () => (await consoleApi('GET', '/api/console/alerts', 'D1')).alerts.some((x) => x.kind === 'code1' && x.status === 'acknowledged'));
   await clickText(cons, 'Live');
+  // An alert's detail opens whole: officer, location and life cycle, no script error (Codex review, PR 27).
+  await clickText(cons, 'Open');
+  await text(cons, 'Life cycle');
+  {
+    const broken = await cons.evaluate(() => [...document.querySelectorAll('.notice.alert')].map((n) => n.textContent).find((t) => /not defined|TypeError/.test(t)));
+    if (broken) throw new Error(`alert detail: ${broken}`);
+    if (await cons.$('[data-testid=evidence-package]')) throw new Error('evidence package offered on an alert');
+  }
   await clickText(cons, 'CLEAR');
   const c1 = await until('Code 1 cleared', async () => (await consoleApi('GET', '/api/console/alerts?scope=all', 'D1')).alerts.find((x) => x.kind === 'code1' && x.status === 'cleared'));
   if (c1.outcome !== 'Units attended, officer safe') throw new Error(`outcome ${c1.outcome}`);

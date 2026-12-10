@@ -23,6 +23,7 @@ export type AuditKind =
   | 'infringement_start'
   | 'infringement_number'
   | 'infringement_result'
+  | 'infringement_served'
   | 'infringement_error'
   | 'infringement_reissue'
   | 'infringement_void_request';

@@ -30,7 +30,7 @@ export const LIST_CURSOR_PREFIX = 'backendListCursor:';
 export const TAG_CURSOR_NAMES = ['backendTagCursor', 'backendTagReceiptCursor', 'backendTagChangeCursor', 'backendTagChangeCursorPx2'] as const;
 
 /** What the backend sync sends (DB v7). The payload is read at send time, so one row per record. */
-export type OutboxKind = 'scan' | 'observation' | 'hotEvent' | 'infringement' | 'voidRequest' | 'evidence' | 'restrictionReport' | 'flag' | 'list';
+export type OutboxKind = 'scan' | 'observation' | 'hotEvent' | 'infringement' | 'voidRequest' | 'evidence' | 'infringementPhoto' | 'service' | 'restrictionReport' | 'flag' | 'list';
 export interface OutboxItem {
   /** `${kind}:${id}` — a newer change to the same record replaces the row. */
   key: string;
@@ -391,19 +391,23 @@ export async function putObservation(o: Observation): Promise<void> {
   queued();
 }
 
-export async function expireObservations(ids: readonly string[], at: number): Promise<void> {
-  if (!ids.length) return;
+/** Close the still-active timings among `ids`. Returns the ids this call closed (not ones already closed). */
+export async function expireObservations(ids: readonly string[], at: number): Promise<string[]> {
+  if (!ids.length) return [];
   const d = await db();
   const tx = d.transaction(['observations', 'outbox'], 'readwrite');
+  const closed: string[] = [];
   for (const id of ids) {
     const o = await tx.objectStore('observations').get(id);
     if (o && o.status === 'active') {
       await tx.objectStore('observations').put({ ...o, status: 'expired', closedAt: at });
       await queue(tx.objectStore('outbox'), 'observation', id);
+      closed.push(id);
     }
   }
   await tx.done;
-  queued();
+  if (closed.length) queued();
+  return closed;
 }
 
 /* ────────────────────────────── Scans ────────────────────────────── */
@@ -858,6 +862,10 @@ export async function getKvsByPrefix<T>(prefix: string): Promise<T[]> {
 
 export async function putKv(key: string, value: unknown): Promise<void> {
   await (await db()).put('kv', value, key);
+}
+
+export async function deleteKv(key: string): Promise<void> {
+  await (await db()).delete('kv', key);
 }
 
 export async function getHotEventsForEntry(entryId: string): Promise<HotListEvent[]> {

@@ -14,6 +14,7 @@ import {
   type AllowList,
   type HotEntry,
   type ListType,
+  type PermitZoneList,
   type PlateList,
   type RiskLevel,
   type RiskTag,
@@ -33,6 +34,7 @@ import { allowsPaidParking, creatableListTypes, listPermissions, officerSource, 
 import { compactVehicle, describeVehicle, EMPTY_VEHICLE, hasVehicle, vehicleComplete, vehicleOf } from '../../lib/vehicle';
 import { parsePermitNumber } from '../../lib/permit';
 import { vehicleFields } from '../vehicleFields';
+import { autoSegmentName } from '../../lib/displayText';
 
 export const SIDES: { value: StreetSide; label: string }[] = [
   { value: 'both', label: 'Both sides' },
@@ -128,6 +130,8 @@ export function listFormView(params: Record<string, string>, app: App): View {
   const prefillPlate = query.get('plate') ?? '';
   /** WS3 3.2: an officer list for the shift, from a placeholder segment (its segment and reported side). */
   const fromListId = query.get('from') ?? '';
+  /** Words after the segment in an automatic name: an officer's shift list keeps its date. */
+  let nameSuffix = '';
   const fromSide = query.get('side') ?? '';
   let list: PlateList | null = null;
   let allowLists: AllowList[] = [];
@@ -150,11 +154,33 @@ export function listFormView(params: Record<string, string>, app: App): View {
     app.update();
   };
 
+  /**
+   * Owner 09/12/2026: a new street segment is named from what is entered (side, street, between
+   * streets), not typed. The name is read only and stays grey until street and both cross streets
+   * are in. Lists being edited keep their stored name.
+   */
+  const autoName = (l: PlateList): boolean => !editingId && (l.type === 'timed' || l.type === 'permit_zone');
+  const syncAutoName = (l: PlateList) => {
+    if (!autoName(l) || (l.type !== 'timed' && l.type !== 'permit_zone')) return;
+    const base = autoSegmentName(l.segment);
+    l.name = base ? `${base}${nameSuffix}` : '';
+  };
+  const segmentNameField = (l: TimedList | PermitZoneList) => {
+    const complete = !!(l.segment.street.trim() && l.segment.fromStreet.trim() && l.segment.toStreet.trim());
+    return html`<div>
+      <label class="field-label" for="name">Segment name</label>
+      <input id="name" class="${fieldCls('name')} bg-surface-sunken ${complete ? 'text-neutral-900' : 'text-neutral-500'}" type="text" readonly aria-readonly="true"
+        data-testid="segment-name" data-complete=${complete ? 'true' : 'false'} .value=${l.name} placeholder="Filled in from the street segment below" tabindex="-1" />
+      <p class="mt-1 text-xs text-neutral-600">Filled in from the side, street and between streets.</p>
+      ${err('name')}
+    </div>`;
+  };
+
   /* ───────────────────────── Validation / save ───────────────────────── */
 
   const validate = (l: PlateList): Record<string, string> => {
     const e: Record<string, string> = {};
-    if (!l.name.trim()) e.name = 'List name is required.';
+    if (!l.name.trim()) e.name = autoName(l) ? 'Enter the street segment below to name this list.' : 'List name is required.';
     if (l.type === 'permit_zone') {
       if (!/^[a-z]{2,8}$/.test(l.councilCode)) e.councilCode = 'Enter the council code, for example copp.';
       if (!/^\d{1,2}[A-Z]?$/.test(l.rpa)) e.rpa = 'Enter a residential area such as 7 or 4B.';
@@ -178,6 +204,7 @@ export function listFormView(params: Record<string, string>, app: App): View {
 
   const save = async () => {
     if (!list || saving) return;
+    syncAutoName(list);
     // A permit typed but not yet added would otherwise be discarded silently, and the vehicle
     // would then be enforced as if it had no permit.
     if (list.type === 'allow' && allowDraft.plate.trim()) {
@@ -429,6 +456,16 @@ export function listFormView(params: Record<string, string>, app: App): View {
     for (const m of l.payment?.meters ?? []) m[kind] = swap(m[kind]);
   };
 
+  /**
+   * Owner 09/12/2026: EasyPark and PayStay side by side, each shown with its own logo. The tick box
+   * keeps the provider's full name for screen readers and tests (#easyPark, #payStay).
+   */
+  const providerPick = (id: 'easyPark' | 'payStay', name: string, on: boolean, onChange: () => void) => html`<label
+      class="flex min-h-14 cursor-pointer items-center gap-2 rounded-md border-2 bg-sign-face px-2 py-1.5 ${on ? 'border-primary' : 'border-neutral-300'}" data-testid=${`provider-${id}`}>
+      <input id=${id} type="checkbox" class="h-5 w-5 flex-none accent-primary" aria-label=${name} .checked=${on} @change=${onChange}>
+      <img src=${`${import.meta.env.BASE_URL}brand/${id.toLowerCase()}.png`} alt=${name} class="h-6 min-w-0 max-w-full object-contain object-left" draggable="false" />
+    </label>`;
+
   const paymentFields = (l: TimedList): TemplateResult => {
     const pay = (l.payment ??= { easyPark: [], payStay: [] });
     const meters = (pay.meters ??= []);
@@ -437,15 +474,17 @@ export function listFormView(params: Record<string, string>, app: App): View {
       <h2 class="section-title">Paid parking (optional)</h2>
       ${text({ id: 'parkingArea', label: 'Parking area number', value: pay.parkingArea ?? '', placeholder: 'e.g. 637 (one per segment)', maxlength: 12, onInput: (v) => { pay.parkingArea = v.trim(); } })}
       <p class="-mt-2 text-xs text-neutral-600">A bay's kerb sign is this number followed by the bay number (637 + bay 58 = 63758); search accepts either.</p>
-      <label class="flex min-h-12 items-center gap-3"><input id="easyPark" type="checkbox" class="h-5 w-5 accent-primary" .checked=${!!pay.easyPark.length} @change=${() => set(() => { pay.easyPark = pay.easyPark.length ? [] : ['']; })}> EasyPark</label>
+      <div class="grid grid-cols-2 gap-3" role="group" aria-label="Pay providers" data-testid="pay-providers">
+        ${providerPick('easyPark', 'EasyPark', !!pay.easyPark.length, () => set(() => { pay.easyPark = pay.easyPark.length ? [] : ['']; }))}
+        ${providerPick('payStay', 'PayStay', !!pay.payStay.length, () => set(() => { pay.payStay = pay.payStay.length ? [] : [{ zone: '' }]; }))}
+      </div>
       ${pay.easyPark.map((entry, i) => html`<div class="grid grid-cols-[1fr_auto] items-end gap-2">
-        ${text({ id: `easyPark-${i}`, label: 'AreaNumber', value: entry, required: true, onInput: (v) => set(() => { renameNumber(l, 'easyPark', pay.easyPark[i]!, v.trim()); pay.easyPark[i] = v.trim(); }) })}
+        ${text({ id: `easyPark-${i}`, label: 'EasyPark AreaNumber', value: entry, required: true, onInput: (v) => set(() => { renameNumber(l, 'easyPark', pay.easyPark[i]!, v.trim()); pay.easyPark[i] = v.trim(); }) })}
         <button type="button" class="btn-secondary" @click=${() => set(() => pay.easyPark.splice(i, 1))}>Remove</button>
       </div>`)}
       ${pay.easyPark.length ? html`<button type="button" class="btn-secondary" @click=${() => set(() => pay.easyPark.push(''))}>Add EasyPark area</button>` : nothing}
-      <label class="flex min-h-12 items-center gap-3"><input id="payStay" type="checkbox" class="h-5 w-5 accent-primary" .checked=${!!pay.payStay.length} @change=${() => set(() => { pay.payStay = pay.payStay.length ? [] : [{ zone: '' }]; })}> PayStay</label>
       ${pay.payStay.map((entry, i) => html`<div class="grid grid-cols-[1fr_auto] items-end gap-2">
-        ${text({ id: `payStayzone-${i}`, label: 'ParkingZone', value: entry.zone, required: true, placeholder: 'e.g. 3388… (one per side)', onInput: (v) => set(() => { renameNumber(l, 'payStay', entry.zone, v.trim()); entry.zone = v.trim(); }) })}
+        ${text({ id: `payStayzone-${i}`, label: 'PayStay ParkingZone', value: entry.zone, required: true, placeholder: 'e.g. 3388… (one per side)', onInput: (v) => set(() => { renameNumber(l, 'payStay', entry.zone, v.trim()); entry.zone = v.trim(); }) })}
         <button type="button" class="btn-secondary" @click=${() => set(() => pay.payStay.splice(i, 1))}>Remove</button>
       </div>`)}
       ${pay.payStay.length ? html`<button type="button" class="btn-secondary" @click=${() => set(() => pay.payStay.push({ zone: '' }))}>Add PayStay zone</button>` : nothing}
@@ -883,7 +922,7 @@ ${allowsPaidParking(l, policy) ? paymentFields(l) : nothing}
         if (from?.type === 'timed' && list.type === 'timed') {
           const side = SIDES.some((x) => x.value === fromSide) ? (fromSide as StreetSide) : from.segment.side;
           list.segment = { ...structuredClone(from.segment), side };
-          list.name = `${from.segment.street} ${side === 'both' ? '' : `(${side}) `}· shift ${localDateString(Date.now())}`.replace(/\s+/g, ' ');
+          nameSuffix = ` · shift ${localDateString(Date.now())}`;
           if (from.roadSegmentId) list.roadSegmentId = from.roadSegmentId;
           if (from.displayId) list.displayId = from.displayId;
           if (from.patrolZone) list.patrolZone = from.patrolZone;
@@ -900,6 +939,7 @@ ${allowsPaidParking(l, policy) ? paymentFields(l) : nothing}
     render() {
       if (!list) return html`${header({ title: 'Loading…', back: () => app.back() })}`;
       const l = list;
+      syncAutoName(l);
       return html`${header({
           title: editingId ? `Edit ${LIST_TYPE_META[l.type].label.toLowerCase()}` : `New ${LIST_TYPE_META[l.type].label.toLowerCase()}`,
           back: () => app.back(),
@@ -914,7 +954,7 @@ ${allowsPaidParking(l, policy) ? paymentFields(l) : nothing}
             : nothing}
           <section class="card grid gap-3">
             <div class="flex items-center gap-2">${typeChip(l.type)}<span class="text-sm text-neutral-600">${LIST_TYPE_META[l.type].description}</span></div>
-            ${text({
+            ${autoName(l) && (l.type === 'timed' || l.type === 'permit_zone') ? segmentNameField(l) : text({
               id: 'name',
               label: 'List name',
               value: l.name,

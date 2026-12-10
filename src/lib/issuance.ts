@@ -11,7 +11,7 @@
  * - Fewer than 3 evidence images needs an override reason (8d-ii.1 / 8d-ii.2).
  */
 import type { InfringementHandoff } from './infringement';
-import type { IssuedRecord, VoidReason } from './types';
+import type { EvidencePhoto, IssuedRecord, ServiceMethod, VoidReason } from './types';
 
 export const MIN_EVIDENCE_IMAGES = 3;
 
@@ -53,8 +53,9 @@ export function variantFor(h: HandoffLike, code: '701' | '702'): IssuedRecord['i
   return p.status === 'not_found' ? 'no_payment' : 'unknown';
 }
 
-export function evidenceCount(h: HandoffLike): number {
-  return Array.isArray(h.evidence) ? h.evidence.length : 0;
+/** Scan photos in the hand-off plus photos added in the wizard (a photo of the affixed notice is proof of service, not evidence). */
+export function evidenceCount(h: HandoffLike, photos: readonly EvidencePhoto[] = []): number {
+  return (Array.isArray(h.evidence) ? h.evidence.length : 0) + photos.filter((p) => p.role !== 'notice_affixed').length;
 }
 
 export interface WizardValues {
@@ -64,7 +65,13 @@ export interface WizardValues {
   notes: string;
   vehicle: Record<string, unknown>;
   evidenceOverride?: string;
+  /** Photos taken or uploaded in the wizard. */
+  photos?: EvidencePhoto[];
+  /** How the notice will be served; the wizard asks for it before Issue. */
+  service?: { method: ServiceMethod; driverDescription?: string };
 }
+
+export const SERVICE_LABEL: Record<ServiceMethod, string> = { hand: 'Hand to the driver', affix: 'Affix to the vehicle', post: 'Post' };
 
 /** Problems that block Issue (empty = can issue). */
 export function issueProblems(h: HandoffLike, v: WizardValues): string[] {
@@ -72,7 +79,7 @@ export function issueProblems(h: HandoffLike, v: WizardValues): string[] {
   if (h.offence.decisionRule === 'time_first' && v.offenceCode !== h.offence.suggestedCode) out.push('The offence must match the sighting decision.');
   if (!Number.isFinite(v.timeTo)) out.push('Enter time to.');
   else if (v.timeTo < Date.parse(timeFromFor(h, v.offenceCode))) out.push('Time to is before time from.');
-  if (evidenceCount(h) < MIN_EVIDENCE_IMAGES && !v.evidenceOverride?.trim()) out.push(`Fewer than ${MIN_EVIDENCE_IMAGES} photos: give the override reason.`);
+  if (evidenceCount(h, v.photos) < MIN_EVIDENCE_IMAGES && !v.evidenceOverride?.trim()) out.push(`Fewer than ${MIN_EVIDENCE_IMAGES} photos: give the override reason.`);
   for (const k of ['make', 'type', 'colour', 'registrationType'] as const) if (!String(v.vehicle[k] ?? '').trim()) out.push(`Vehicle ${k === 'registrationType' ? 'registration type' : k} is required.`);
   return out;
 }
@@ -100,6 +107,8 @@ export function buildIssuedRecord(args: {
     issuedAt: args.issuedAt,
     notes: v.notes.trim(),
     ...(v.evidenceOverride?.trim() ? { evidenceOverride: { reason: v.evidenceOverride.trim() } } : {}),
+    ...(v.photos?.length ? { photos: v.photos.map((p) => ({ ...p })) } : {}),
+    ...(v.service ? { service: { method: v.service.method, ...(v.service.method === 'hand' && v.service.driverDescription?.trim() ? { driverDescription: v.service.driverDescription.trim() } : {}) } } : {}),
     vehicle: { ...(h.vehicle as Record<string, unknown>), ...v.vehicle },
     officerNumber: h.officerNumber,
     ...(args.reissueOf ? { reissueOf: args.reissueOf } : {}),

@@ -121,6 +121,17 @@ describe('field test 2026-12-07 4: ringing', () => {
     expect(last).toMatchObject({ kind: 'alarm_missed', stage: 2, at: DAY(11, 50) });
   });
 
+  it('no Stage 1 when the lead is as long as the allowance or longer: Stage 2 only (owner, 09/12/2026)', () => {
+    const a = timing(marl, 'a', 'ABC123', DAY(10));
+    const p15 = { ...a, allowanceEndsAt: DAY(10, 15) };
+    expect(stagesOf(planSegment(marl, [p15], 15)!).map((s) => [s.stage, s.ringAt])).toEqual([[2, DAY(10, 15)]]);
+    expect(stagesOf(planSegment(marl, [p15], 30)!).map((s) => s.stage)).toEqual([2]);
+    expect(stagesOf(planSegment(marl, [p15], 10)!).map((s) => [s.stage, s.ringAt])).toEqual([[1, DAY(10, 5)], [2, DAY(10, 15)]]);
+    const r = reconcile({}, [planSegment(marl, [p15], 15)!], DAY(10));
+    expect(r.events).toMatchObject([{ kind: 'alarm_scheduled', stage: 2, alarmAt: DAY(10, 15) }]);
+    expect(nativeSchedule(r.entries).map((x) => x.id)).toEqual(['marl#2']);
+  });
+
   it('Stage 2 does not ring past the restriction end, and not at all for a deferred segment', () => {
     const p = planSegment(marl, [timing(marl, 'a', 'ABC123', DAY(16, 55))], 15)!;
     expect(stagesOf(p).map((s) => [s.key, s.ringAt, s.endsAt])).toEqual([['marl', DAY(17, 40), DAY(17, 55)], ['marl#2', DAY(17, 55), DAY(18)]]);

@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PatrolCamera.class);
         registerPlugin(HardwareSos.class);
         registerPlugin(SegmentAlarm.class);
+        registerPlugin(ZebraPrinter.class);
         super.onCreate(state);
     }
 

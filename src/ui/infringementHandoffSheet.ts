@@ -2,7 +2,7 @@ import { html, nothing } from 'lit-html';
 import { offenceChipText, type OffenceOffer } from '../lib/offence';
 import { formatClock } from '../lib/time';
 import type { VehicleDetails } from '../lib/types';
-import { plateReentry, vehicleComplete } from '../lib/vehicle';
+import { plateReentry, vehicleComplete, type FromScanKey } from '../lib/vehicle';
 import { banner, decisionSheet, icon, plateBadge } from './components';
 import { vehicleFields } from './vehicleFields';
 
@@ -12,7 +12,7 @@ export function infringementHandoffSheet({ first, offer, handoffVehicle, plateSe
   offer: OffenceOffer;
   handoffVehicle: VehicleDetails;
   plateSecond: string;
-  fromScan?: readonly ('make' | 'colour' | 'registrationState')[];
+  fromScan?: readonly FromScanKey[];
   onVehicle: (patch: Partial<VehicleDetails>) => void;
   onPlate: (plate: string) => void;
   onStart: () => void;
@@ -29,7 +29,7 @@ export function infringementHandoffSheet({ first, offer, handoffVehicle, plateSe
       <h3 class="mt-3 font-semibold text-neutral-900">Vehicle details</h3>
       <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-3 text-sm"><dt class="text-neutral-600">Licence plate</dt><dd>${plateBadge(first, 'sm')}</dd></dl>
       ${fromScan.length
-        ? html`<p class="mt-1 text-xs text-neutral-700" data-testid="handoff-read-from-scan">${fromScan.map((key) => ({ make: 'Make', colour: 'Colour', registrationState: 'State' })[key]).join(', ').replace(/, ([^,]*)$/, ' and $1')} read from the scan: check on the vehicle.</p>`
+        ? html`<p class="mt-1 text-xs text-neutral-700" data-testid="handoff-read-from-scan">${fromScan.map((key) => ({ make: 'Make', colour: 'Colour', registrationState: 'State', registrationType: 'Registration type (Private)' })[key]).join(', ').replace(/, ([^,]*)$/, ' and $1')} filled in for you: check on the vehicle.</p>`
         : nothing}
       <div class="mt-2">${vehicleFields({ id: 'handoff', value: handoffVehicle, required: true, onChange: onVehicle })}</div>
       <label class="mt-3 block"><span class="field-label">Licence plate — enter again${complete ? '' : ' (after the vehicle details)'}</span>

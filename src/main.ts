@@ -2,7 +2,8 @@ import './styles.css';
 import { Capacitor } from '@capacitor/core';
 import { registerSW } from 'virtual:pwa-register';
 import { purgeScansOlderThan, setOutboxHook } from './lib/db';
-import { installBackend, isConfigured as backendConfigured, paymentSessions, requestSync, setInfringementWizard, startSyncLoop } from './lib/backend';
+import { installBackend, isConfigured as backendConfigured, paymentSessions, requestSync, setInfringementWizard, setServiceFlow, startSyncLoop } from './lib/backend';
+import { openServiceSheet } from './ui/serviceSheet';
 import { retryUncheckedLookups } from './lib/paymentRetry';
 import { loadOffenceTable } from './lib/offenceTable';
 import { officerNumber } from './lib/host';
@@ -61,6 +62,7 @@ const app = new App(root)
 // PlateWatch backend (docs/BACKEND.md): development host + sync, only when configured in Settings.
 installBackend(() => app.settings);
 setInfringementWizard(openInfringementWizard);
+setServiceFlow(openServiceSheet);
 // A saved change goes to the backend, and a timing or sighting re-plans the segment alarm.
 setOutboxHook(() => { requestSync(); void alarmsChanged(); });
 

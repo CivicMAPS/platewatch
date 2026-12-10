@@ -6,7 +6,9 @@ import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
-import { keyIdOf } from '../src/lib/inNumber';
+import { canonical, GENESIS_HASH, keyIdOf, sha256Hex, verifyStatement } from '../src/lib/inNumber';
+import { councilName } from '../src/lib/listIndex';
+import { buildEvidencePackage, handoffPhotoMeta, type PackagePhoto } from './evidencePackage';
 import { normalisePlate, plateKey } from '../src/lib/plate';
 import { tx, txChanges, type Db, type Tx } from './db';
 import { CONSOLE_ROLES, HttpError, MANAGER_ROLES, need, num, readBody, Router, send, STAFF_ROLES, str, type Ctx, type StaffRole } from './http';
@@ -19,7 +21,7 @@ import { developmentAuth, type Auth } from './auth';
 import { registerLists, type ListMode } from './lists';
 import type { PaymentProvider } from './paymentProvider';
 import type { PhotoStorage } from './photoStorage';
-import type { PatrolAreaAssignment, StreetSide } from '../src/lib/types';
+import type { EvidencePhoto, IssuedRecord, PatrolAreaAssignment, ServiceMethod, StreetSide } from '../src/lib/types';
 
 export interface Config {
   council: string;
@@ -306,6 +308,111 @@ export function createApp(db: Db, cfg: Config) {
     return { scanId: c.params.scanId, sha256: got, verifiedAgainstCapture: true };
   });
 
+  /** Image types a wizard photo may be served as; anything else is served as bytes. */
+  const PHOTO_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
+
+  /**
+   * A photo the officer added in the issue wizard (owner 09/12/2026). Accepted only from the issuing
+   * device, after the issue, and only when the bytes hash to the SHA-256 in the signed record.
+   */
+  r.on('PUT', '/api/infringements/:number/photos/:photoId', async (c) => {
+    const keyId = await needDevice(c);
+    const want = str(c.req.headers['x-content-sha256'], 64);
+    const bytes = await c.raw(20 * MB);
+    const got = createHash('sha256').update(bytes).digest('hex');
+    if (got !== want) throw new HttpError(422, 'sha256', 'Photo bytes do not match X-Content-SHA256.');
+    type Photo = { id: string; sha256: string; mime?: string };
+    const inf = (await db.query<{ key_id: string; status: string; record: { photos?: Photo[] } | null; service: { affixPhoto?: Photo } | null }>('select key_id, status, record, service from infringements where number = $1', [c.params.number])).rows[0];
+    if (!inf) throw new HttpError(404, 'not_found', 'No such infringement.');
+    if (inf.key_id !== keyId) throw new HttpError(403, 'forbidden', 'Only the issuing device can upload its photos.');
+    if (!inf.record) throw new HttpError(409, 'not_issued', 'Sync the issue before its photos.');
+    const photo = inf.record.photos?.find((p) => p.id === c.params.photoId) ?? (inf.service?.affixPhoto?.id === c.params.photoId ? inf.service!.affixPhoto : undefined);
+    if (!photo) throw new HttpError(404, 'not_found', 'That photo is not on the signed record or the service.');
+    if (photo.sha256 !== got) throw new HttpError(422, 'sha256', 'Photo does not match the SHA-256 in the signed record.');
+    const mime = PHOTO_MIMES.includes(String(photo.mime)) ? String(photo.mime) : 'application/octet-stream';
+    const storageKey = cfg.photos ? `infphoto-${got}` : null;
+    if (storageKey) await cfg.photos!.put(storageKey, bytes, mime);
+    await db.query(
+      `insert into infringement_photos (number, photo_id, sha256, mime, bytes, storage_key) values ($1,$2,$3,$4,$5,$6)
+       on conflict (number, photo_id) do nothing`,
+      [c.params.number, c.params.photoId, got, mime, storageKey ? null : bytes, storageKey],
+    );
+    return { number: c.params.number, photoId: c.params.photoId, sha256: got, verifiedAgainstRecord: true };
+  });
+
+  const SERVICE_METHODS = ['hand', 'affix', 'post'];
+  /** An ISO 8601 time with its offset, as the device writes it; '' otherwise. */
+  const isoTime = (v: unknown): string => (typeof v === 'string' && v.length <= 40 && Number.isFinite(Date.parse(v)) ? v : '');
+
+  /**
+   * How the notice was served (owner 09/12/2026), from the issuing device, once per infringement.
+   * Hand and affix need a print on the street; affix also a photo of the notice in place; a method
+   * other than the one signed at issue needs a reason (only a change to post is accepted).
+   */
+  r.on('POST', '/api/infringements/:number/service', async (c) => {
+    const keyId = await needDevice(c);
+    const b = await c.body<Record<string, unknown>>();
+    const out = await txChanges(db, async (q) => {
+      const inf = (await q.query<{ key_id: string; status: string; record: { service?: { method?: string }; officerNumber?: string } | null; service: unknown }>('select key_id, status, record, service from infringements where number = $1 for update', [c.params.number])).rows[0];
+      if (!inf) throw new HttpError(404, 'not_found', 'No such infringement.');
+      if (inf.key_id !== keyId) throw new HttpError(403, 'forbidden', 'Only the issuing device records service.');
+      if (!inf.record) throw new HttpError(409, 'not_issued', 'Sync the issue before its service.');
+      if (inf.service) return { status: 'recorded', duplicate: true };
+      if (inf.status === 'voided' || inf.status === 'cancelled') throw new HttpError(409, 'state', `Infringement is ${inf.status}: it cannot be served.`);
+      const method = str(b.method, 8);
+      if (!SERVICE_METHODS.includes(method)) throw new HttpError(422, 'invalid', 'method must be hand, affix or post.');
+      const planned = inf.record.service?.method;
+      if (planned && method !== planned && method !== 'post') throw new HttpError(422, 'service_method', `Signed for ${planned}: only a change to post is accepted.`);
+      const changeReason = str(b.changeReason, 300).trim();
+      if (planned && method !== planned && !changeReason) throw new HttpError(422, 'invalid', 'A change of service method needs a reason.');
+      const servedAt = isoTime(b.servedAt);
+      if (!servedAt) throw new HttpError(422, 'invalid', 'servedAt must be an ISO 8601 time.');
+      const prints = Math.max(0, Math.min(99, Math.floor(Number(b.prints) || 0)));
+      if (method !== 'post' && !prints) throw new HttpError(422, 'invalid', 'A notice served on the street must be printed.');
+      const a = b.affixPhoto as Record<string, unknown> | undefined;
+      const affixPhoto = a && typeof a === 'object' && /^[0-9a-f]{64}$/.test(String(a.sha256)) && str(a.id, 64)
+        ? { id: str(a.id, 64), role: 'notice_affixed', sha256: String(a.sha256), capturedAt: isoTime(a.capturedAt), timeSource: a.timeSource === 'shutter' ? 'shutter' : 'added', ...(isoTime(a.addedAt) ? { addedAt: isoTime(a.addedAt) } : {}), source: 'camera', mime: str(a.mime, 40), bytes: Number(a.bytes) || 0, ...(a.location && typeof a.location === 'object' ? { location: a.location } : {}) }
+        : undefined;
+      if (method === 'affix' && !affixPhoto) throw new HttpError(422, 'invalid', 'An affixed notice needs a photo of it in place.');
+      const l = b.location as Record<string, unknown> | undefined;
+      const location = l && Number.isFinite(Number(l.lat)) && Number.isFinite(Number(l.lng)) ? { lat: Number(l.lat), lng: Number(l.lng), accuracyM: Number(l.accuracyM) || null } : null;
+      const service = {
+        method, servedAt, prints, location,
+        ...(planned && method !== planned ? { plannedMethod: planned, changeReason } : {}),
+        ...(isoTime(b.printedAt) ? { printedAt: isoTime(b.printedAt) } : {}),
+        ...(method === 'affix' ? { affixPhoto } : {}),
+        ...(method === 'hand' && str(b.driverDescription, 500).trim() ? { driverDescription: str(b.driverDescription, 500).trim() } : {}),
+        receivedAt: new Date(now()).toISOString(),
+      };
+      await q.query("update infringements set service = $2, updated_at = now(), change_no = nextval('change_seq') where number = $1", [c.params.number, JSON.stringify(service)]);
+      await recordInfringementEvent(q, c.params.number!, { actor: String(inf.record.officerNumber ?? ''), role: 'officer', action: method === 'post' ? 'queued_for_post' : 'served', from: inf.status, to: inf.status, reason: service.changeReason ?? null, data: { method, servedAt, prints } });
+      return { status: 'recorded' };
+    });
+    return out;
+  });
+
+  /** The console's posting queue: notices to post, oldest first (owner 09/12/2026). */
+  r.on('GET', '/api/console/posting-queue', async (c) => {
+    await staffAuth(c);
+    const rows = await db.query("select * from infringements where service->>'method' = 'post' and posted_at is null and status in ('issued', 'void_requested') order by issued_at limit 500");
+    return { infringements: rows.rows.map((x) => ({ ...infJson(x), service: x.service })) };
+  });
+
+  r.on('POST', '/api/console/infringements/:number/posted', async (c) => {
+    const s = await staffAuth(c);
+    const out = await txChanges(db, async (q) => {
+      const x = (await q.query<{ status: string; service: { method?: string } | null; posted_at: Date | null }>('select status, service, posted_at from infringements where number = $1 for update', [c.params.number])).rows[0];
+      if (!x) throw new HttpError(404, 'not_found', 'No such infringement.');
+      if (x.service?.method !== 'post') throw new HttpError(409, 'state', 'This notice is not to be posted.');
+      if (x.posted_at) return { status: 'posted', duplicate: true };
+      await q.query("update infringements set posted_at = now(), posted_by = $2, updated_at = now(), change_no = nextval('change_seq') where number = $1", [c.params.number, s.name]);
+      await recordInfringementEvent(q, c.params.number!, { actor: s.name, role: s.role, action: 'posted', from: x.status, to: x.status, reason: null });
+      return { status: 'posted' };
+    });
+    await audit(c, 'notice_posted', 'infringement', c.params.number!);
+    return out;
+  });
+
   /* ─────────── WS3 4.3: known-vehicle tags (shared; removed in CommandMAPS with a reason) ─────────── */
 
   const TAG_KINDS = ['disability', 'px2', 'emergency', 'permit'];
@@ -590,7 +697,12 @@ export function createApp(db: Db, cfg: Config) {
     const record = x.record as { notes?: string; vehicle?: unknown; evidenceOverride?: unknown; handoff?: { evidence?: { scanId: string; role: string; sha256: string }[] } } | null;
     const evidence = record?.handoff?.evidence ?? [];
     const have = new Set((await db.query<{ scan_id: string }>('select scan_id from evidence where scan_id = any($1)', [evidence.map((e) => e.scanId)])).rows.map((e) => e.scan_id));
+    const photos = (x.record as { photos?: Record<string, unknown>[] } | null)?.photos ?? [];
+    const gotPhotos = new Set((await db.query<{ photo_id: string }>('select photo_id from infringement_photos where number = $1', [c.params.number])).rows.map((p) => p.photo_id));
+    const service = x.service as { affixPhoto?: { id: string } } | null;
     return {
+      photos: photos.map((p) => ({ ...p, uploaded: gotPhotos.has(String(p.id)) })),
+      service: service ? { ...service, ...(service.affixPhoto ? { affixPhoto: { ...service.affixPhoto, uploaded: gotPhotos.has(service.affixPhoto.id) } } : {}), postedAt: iso(x.posted_at as Date | null), postedBy: x.posted_by ?? null } : null,
       infringement: { ...infJson(x), notes: record?.notes ?? null, vehicle: record?.vehicle ?? null, evidenceOverride: record?.evidenceOverride ?? null },
       // The scan image is uploaded per scan; a ticket photo (OQ30-3) is held on the handset and listed by hash only.
       evidence: evidence.map((e) => ({ ...e, uploaded: e.role === 'payment_ticket' ? false : have.has(e.scanId) })),
@@ -673,6 +785,90 @@ export function createApp(db: Db, cfg: Config) {
     const bytes = row?.storage_key && cfg.photos ? await cfg.photos.get(row.storage_key) : row?.bytes;
     if (!row || !bytes) throw new HttpError(404, 'not_found', 'Evidence not uploaded yet.');
     send(c.res, 200, bytes, { 'Content-Type': row.mime, 'X-Content-SHA256': row.sha256, 'Cache-Control': 'private, max-age=3600' });
+  });
+
+  r.on('GET', '/api/console/infringements/:number/photos/:photoId', async (c) => {
+    await staffAuth(c);
+    const row = (await db.query<{ bytes: Buffer | null; storage_key: string | null; mime: string; sha256: string }>('select bytes, storage_key, mime, sha256 from infringement_photos where number = $1 and photo_id = $2', [c.params.number, c.params.photoId])).rows[0];
+    const bytes = row?.storage_key && cfg.photos ? await cfg.photos.get(row.storage_key) : row?.bytes;
+    if (!row || !bytes) throw new HttpError(404, 'not_found', 'Photo not uploaded yet.');
+    send(c.res, 200, bytes, { 'Content-Type': row.mime, 'X-Content-SHA256': row.sha256, 'Cache-Control': 'private, max-age=3600' });
+  });
+
+  /**
+   * The A4 evidence package for an issued infringement (owner 09/12/2026): built on each request from
+   * what the backend holds, so later photos, service, posting and decisions are always in it.
+   */
+  r.on('GET', '/api/console/infringements/:number/package.pdf', async (c) => {
+    const staff = await staffAuth(c);
+    const x = (await db.query('select * from infringements where number = $1', [c.params.number])).rows[0];
+    if (!x) throw new HttpError(404, 'not_found', 'No such infringement.');
+    if (!x.record) throw new HttpError(409, 'not_issued', 'Only an issued infringement has an evidence package.');
+    const record = x.record as IssuedRecord;
+    const bytesOf = async (row: { bytes: Buffer | null; storage_key: string | null } | undefined) => (row?.storage_key && cfg.photos ? await cfg.photos.get(row.storage_key).catch(() => null) : row?.bytes ?? null);
+
+    type ScanRow = { id: string; captured_at: Date; lat: number | null; lng: number | null; accuracy_m: number | null; sha256: string; outcome: string; observation_id: string | null };
+    const issueScan = (await db.query<ScanRow>('select id, captured_at, lat, lng, accuracy_m, sha256, outcome, observation_id from scans where id = $1', [x.scan_id])).rows[0];
+    const scans = issueScan?.observation_id
+      ? (await db.query<ScanRow>('select id, captured_at, lat, lng, accuracy_m, sha256, outcome, observation_id from scans where observation_id = $1 order by captured_at', [issueScan.observation_id])).rows
+      : issueScan ? [issueScan] : [];
+    const scanById = new Map(scans.map((s) => [s.id, s]));
+
+    const photos: PackagePhoto[] = [];
+    const EV_ROLE: Record<string, string> = { first_sighting: 'First sighting', current_scan: 'Scan at issue', payment_ticket: 'Payment ticket' };
+    for (const e of ((record.handoff as { evidence?: { scanId: string; role: string; capturedAt?: string; sha256: string }[] }).evidence ?? [])) {
+      const sc = scanById.get(e.scanId) ?? (await db.query<ScanRow>('select id, captured_at, lat, lng, accuracy_m, sha256, outcome, observation_id from scans where id = $1', [e.scanId])).rows[0];
+      const row = e.role === 'payment_ticket' ? undefined : (await db.query<{ bytes: Buffer | null; storage_key: string | null; mime: string }>('select bytes, storage_key, mime from evidence where scan_id = $1', [e.scanId])).rows[0];
+      photos.push({
+        title: EV_ROLE[e.role] ?? e.role,
+        ...handoffPhotoMeta(e.role, e.capturedAt ?? null, sc ? { capturedAt: sc.captured_at.toISOString(), lat: sc.lat, lng: sc.lng, accuracyM: sc.accuracy_m } : undefined),
+        sha256: e.sha256, mime: row?.mime ?? 'image/jpeg', bytes: await bytesOf(row),
+        ...(e.role === 'payment_ticket' ? { note: 'Held on the officer\'s handset; listed here by its hash.' } : {}),
+      });
+    }
+    const photoRows = new Map((await db.query<{ photo_id: string; bytes: Buffer | null; storage_key: string | null; mime: string }>('select photo_id, bytes, storage_key, mime from infringement_photos where number = $1', [x.number])).rows.map((p) => [p.photo_id, p]));
+    const ROLE: Record<string, string> = { vehicle: 'Vehicle', plate: 'Number plate', signage: 'Signage', tyre_valve: 'Tyre valve', context: 'Position in the space', notice_affixed: 'Notice on the windscreen', other: 'Other' };
+    const service = x.service as (Record<string, unknown> & { method: ServiceMethod; servedAt: string; affixPhoto?: EvidencePhoto }) | null;
+    for (const ph of [...(record.photos ?? []), ...(service?.affixPhoto ? [service.affixPhoto] : [])]) {
+      photos.push({
+        title: `${ROLE[ph.role] ?? ph.role} (added at ${ph.role === 'notice_affixed' ? 'service' : 'issue'})`, capturedAt: ph.capturedAt,
+        timeSource: ph.timeSource === 'shutter' ? 'shutter' : 'added', addedAt: ph.addedAt ?? null,
+        source: ph.source === 'upload' ? `uploaded file${ph.fileTime ? `, file time ${ph.fileTime}` : ''}` : 'device camera',
+        location: ph.location ?? null, sha256: ph.sha256, mime: ph.mime, bytes: await bytesOf(photoRows.get(ph.id)),
+      });
+    }
+
+    const dev = (await db.query<{ public_jwk: JsonWebKey }>('select public_jwk from devices where key_id = $1', [x.key_id])).rows[0];
+    const stmts = (await db.query<{ type: string; hash: string; prev_hash: string; received_at: Date; statement: Record<string, unknown>; signature: string; prev_held: boolean }>(
+      `select s.type, s.hash, s.prev_hash, s.received_at, s.statement, s.signature,
+              exists (select 1 from statements p where p.hash = s.prev_hash and p.key_id = s.key_id) as prev_held
+         from statements s where s.number = $1 order by s.received_at`, [x.number])).rows;
+    const recordHash = await sha256Hex(canonical(record));
+    const statements = await Promise.all(stmts.map(async (st) => ({
+      type: st.type, hash: st.hash, prevHash: st.prev_hash, receivedAt: st.received_at.toISOString(),
+      signatureValid: dev ? await verifyStatement(dev.public_jwk, { statement: st.statement as never, signature: st.signature }).catch(() => false) : false,
+      ...(st.type === 'issue' ? { recordHashMatches: st.statement.recordHash === recordHash } : {}),
+      prevKnown: st.prev_hash === GENESIS_HASH || st.prev_held,
+    })));
+    const events = (await db.query('select at, actor, actor_role, action, from_status, to_status, reason from infringement_events where number = $1 order by id', [x.number])).rows
+      .map((e) => ({ at: (e.at as Date).toISOString(), actor: String(e.actor), role: String(e.actor_role), action: String(e.action), from: (e.from_status as string | null) ?? null, to: (e.to_status as string | null) ?? null, reason: (e.reason as string | null) ?? null }));
+
+    const pdf = await buildEvidencePackage({
+      councilName: councilName(cfg.council), timeZone: cfg.safety.timeZone, generatedAt: new Date(now()).toISOString(), generatedBy: `${staff.name} (${staff.role})`,
+      infringement: {
+        number: x.number, status: x.status, plate: x.plate ?? '', offenceCode: x.offence_code ?? '', timeFrom: iso(x.time_from), timeTo: iso(x.time_to), issuedAt: iso(x.issued_at),
+        officerNumber: x.officer_number ?? '', reissueOf: x.reissue_of, reissuedBy: x.reissued_by, voidRequest: x.void_request, paidAt: iso(x.paid_at),
+      },
+      record,
+      sightings: scans.map((s) => ({ id: s.id, capturedAt: s.captured_at.toISOString(), lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m, sha256: s.sha256, outcome: s.outcome, isIssueScan: s.id === x.scan_id })),
+      photos,
+      service: service ? { ...service, postedAt: iso(x.posted_at), postedBy: x.posted_by ?? null } : null,
+      deviceKeyId: x.key_id,
+      statements,
+      events,
+    });
+    await audit(c, 'evidence_package', 'infringement', x.number);
+    send(c.res, 200, Buffer.from(pdf), { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="infringement-${x.number}.pdf"`, 'Cache-Control': 'no-store' });
   });
 
   /** WS3 3.2: missing-restrictions reports for CommandMAPS (newest first). */

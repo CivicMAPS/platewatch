@@ -388,10 +388,15 @@ async function main() {
   // Create and patrol a non-timed permit zone from the normal list picker.
   await page.goto(`${ORIGIN}/#/new`);
   await click('Non-timed permit zone');
-  await type('#name', 'Smith Street residents');
+  // Owner 09/12/2026: a new street segment is named from the segment (read only, grey until complete).
+  if (!(await page.$eval('#name', (el) => el.readOnly && el.value === ''))) throw new Error('segment name should start empty and read only');
   await type('#street', 'Smith St');
   await type('#from', 'Johnston Street');
   await type('#to', 'Gertrude Street');
+  {
+    const name = await page.$eval('[data-testid=segment-name]', (el) => [el.value, el.dataset.complete].join('|'));
+    if (name !== 'SMITH ST, johnston st & gertrude st|true') throw new Error(`segment name: ${name}`);
+  }
   await type('#councilCode', 'com');
   await type('#rpa', '12');
   await click('Save list');
@@ -443,16 +448,22 @@ async function main() {
 
   // Timed list: in force at all times so the test is time-of-day independent.
   await page.goto(`${ORIGIN}/#/new/timed`);
-  await type('#name', 'Smith St 2P');
   await type('#patrolZone', '9');
   await type('#patrolZoneName', 'South Melbourne Market');
   await type('#street', 'Smith Street');
+  if ((await page.$eval('[data-testid=segment-name]', (el) => el.dataset.complete)) !== 'false') throw new Error('segment name should stay grey until the between streets are in');
   await type('#from', 'Johnston Street');
   await type('#to', 'Gertrude Street');
   for (const d of ['Sat', 'Sun']) await click(d);
   await click('Applies at all times on these days');
   await click('Zone 12 residents');
   await type('#parkingArea', '637');
+  // Owner 09/12/2026: EasyPark and PayStay side by side, with their logos.
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid^=provider-] img')].every((i) => i.complete && i.naturalWidth > 0));
+  {
+    const [ep, ps] = await Promise.all(['easyPark', 'payStay'].map((id) => page.$eval(`[data-testid=provider-${id}]`, (el) => ({ top: Math.round(el.getBoundingClientRect().top), logo: el.querySelector('img').naturalWidth }))));
+    if (ep.top !== ps.top || !ep.logo || !ps.logo) throw new Error(`pay providers side by side with logos: ${JSON.stringify([ep, ps])}`);
+  }
   await page.click('#payStay');
   await click('Save list');
   await page.waitForFunction(() => document.body.innerText.includes('PayStay ParkingZone is required.'));
@@ -473,7 +484,7 @@ async function main() {
   // Home: grouped by patrol zone, found by a bay kerb sign (parking area 637 + bay 58) and by PayStay number.
   await page.goto(`${ORIGIN}/#/`);
   await click('Unassigned');
-  if (await page.$('[aria-label="Scan Smith St 2P"], [aria-label="Selected segment"]')) throw new Error('Assigned timed list visible without a filter');
+  if (await page.$('[aria-label="Scan SMITH ST, johnston st & gertrude st"], [aria-label="Selected segment"]')) throw new Error('Assigned timed list visible without a filter');
   // Owner, 2026-12-07: the pills are Unassigned and the 4 lists last used on this phone (tap opens);
   // a patrol zone is found by search.
   const timedId = decodeURIComponent(timedUrl.split('#/list/')[1]);
@@ -481,7 +492,17 @@ async function main() {
   if (pills.length > 4 || pills[0] !== timedId) throw new Error(`recent lists: ${pills.join()}`);
   if (await page.$('[data-testid=zone-chip]:not(:first-child)')) throw new Error('area pills beside Unassigned without a host assignment');
   await type('[data-testid=list-search]', 'South Melbourne Market');
-  await page.waitForSelector('[aria-label="Scan Smith St 2P"]', { visible: true });
+  await page.waitForSelector('[aria-label="Scan SMITH ST, johnston st & gertrude st"]', { visible: true });
+  {
+    // Owner 09/12/2026: both sides, so no side line; name, between, then the restriction in AS 2700 green.
+    const row = await page.$eval('[data-testid=timed-row]', (el) => ({
+      side: !!el.querySelector('[data-testid=kerb-side]'),
+      title: el.querySelector('[data-testid=kerb-title]').textContent.trim(),
+      between: el.querySelector('[data-testid=kerb-between]').textContent.trim(),
+      sign: [...el.querySelectorAll('[data-testid=kerb-restriction]')].map((x) => `${x.textContent.trim()}|${x.dataset.sign}|${getComputedStyle(x).color}`),
+    }));
+    if (row.side || row.title !== 'SMITH ST' || row.between !== 'johnston st & gertrude st' || row.sign.join() !== '2P / Every day / ALL TIMES|green|rgb(48, 84, 65)') throw new Error(`home kerb card: ${JSON.stringify(row)}`);
+  }
   await page.click(`[data-testid=recent-list][data-list-id="${timedId}"]`);
   await page.waitForFunction((u) => location.href === u, {}, timedUrl);
   await page.goto(`${ORIGIN}/#/`);

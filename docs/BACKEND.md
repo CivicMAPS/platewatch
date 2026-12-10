@@ -258,6 +258,8 @@ Errors: `{ error: <code>, message, details? }`.
 | POST | `/api/infringements/statements` | device | `{ keyId, scanId, allocation, closing?, record? }` → `{ number, status }` (idempotent) |
 | POST | `/api/infringements/:number/void-request` | issuing device | `{ reason, note?, requestedAt, officerNumber }` |
 | PUT | `/api/evidence/:scanId` | device | JPEG body, `X-Content-SHA256` |
+| PUT | `/api/infringements/:number/photos/:photoId` | issuing device | Issue-wizard or affixed-notice photo; bytes must hash to the SHA-256 in the signed record or the service |
+| POST | `/api/infringements/:number/service` | issuing device | `{ method: hand\|affix\|post, servedAt, prints, printedAt?, location?, affixPhoto?, driverDescription?, changeReason? }`, once per infringement |
 | PUT | `/api/tags/:key` · POST `/api/tags/:key/remove` · GET `/api/tags/removals?since=` | device | Known-vehicle tags (`disability`, `px2`, `emergency`, `permit`; disability / PX2 carry `permit: { number, state, expires }` and `source: manual` when added from the permit list): upsert (`removed: true` if CommandMAPS removed it after this tag was made), removal on the handset (`not_confirmed`), removals since the cursor (WS3 4.3) |
 | PUT | `/api/lists/:id` | device | WS5: `{ list }` or `{ deleted: { at } }` → `{ status: applied }`, or `{ status: stale, current }` when the backend has a later edit. EnforcementMAPS mode: 403 `system_list` for a system list, `not_yours` for another officer's |
 | GET | `/api/lists?after=` | device | Lists changed since the cursor `{ lists: [{ id, deleted, updatedAt, list? }], cursor, more }`: all lists in development; system lists and the officer's own in EnforcementMAPS mode |
@@ -276,6 +278,10 @@ Errors: `{ error: <code>, message, details? }`.
 | GET | `/api/console/infringements` · `/:number` | staff | List; detail with events, statements, evidence |
 | POST | `/api/console/infringements/:number/void-decision` | supervisor | `{ approve, note? }` |
 | POST | `/api/console/infringements/:number/payment` | staff | Simulated customer payment |
+| GET | `/api/console/infringements/:number/photos/:photoId` | staff | Photo added at issue or service |
+| GET | `/api/console/infringements/:number/package.pdf` | staff | A4 evidence package, built on request (cover, offence/location/times, vehicle, sightings with GPS, one page per photo with SHA-256 check, notes, payment check, service, signed statements and chain check, audit trail) |
+| GET | `/api/console/posting-queue` | staff | Notices to be served by post, not yet posted |
+| POST | `/api/console/infringements/:number/posted` | staff | Mark a notice posted |
 | GET/POST | `/api/console/devices` · `/:keyId/decision` | staff / supervisor | Key approval |
 | GET | `/api/console/scans` · `/scans/:id/thumb` · `/evidence/:scanId` | staff | Sightings and images |
 | GET / POST | `/api/console/tags` · `/tags/:key/remove` | staff / managers | Tagged vehicles; remove with `{ reason: permit_invalid \| vehicle_sold \| tagged_in_error \| other, note }` (note required for other; audited) |

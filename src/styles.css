@@ -99,6 +99,11 @@
      black characters) in both themes. */
   --color-plate: var(--pw-plate-bg);
   --color-plate-ink: var(--pw-plate-ink);
+  /* Kerb sign colours (AS 2700), drawn like the sign itself (white face) in both themes. */
+  --color-sign-face: var(--pw-plate-bg);
+  --color-sign-green: var(--pw-sign-green);
+  --color-sign-red: var(--pw-sign-red);
+  --color-sign-blue: var(--pw-sign-blue);
 
   --font-sans: var(--font-primary);
   --font-plate: var(--font-mono);
@@ -144,6 +149,11 @@
   --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', 'Fira Code', 'SF Mono', monospace;
   --pw-plate-bg: #ffffff;
   --pw-plate-ink: #111827;
+  /* Owner 09/12/2026: AS 2700 G16 Traffic Green (permissive, time limits), R13 Signal Red
+     (No Stopping, No Parking, Clearway), B21 Ultramarine (accessible parking). */
+  --pw-sign-green: #305441;
+  --pw-sign-red: #ba2a26;
+  --pw-sign-blue: #1c3d70;
 }
 
 @layer base {

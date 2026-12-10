@@ -47,10 +47,13 @@ export async function sweepTimings(now = Date.now()): Promise<Observation[]> {
     // 8 Dec item 5: at the true expiry time, however late the sweep noticed it (`loggedAt`).
     void logDiag('timing_expired', { observationId: o.id, plate: o.plate, listId: o.listId, allowanceEndsAt: o.allowanceEndsAt, windowEndsAt: o.windowEndsAt }, o.allowanceEndsAt);
   }
-  // Each closes at the end of its own period, not at the moment the sweep ran.
-  for (const o of ended) await expireObservations([o.id], o.windowEndsAt);
-  for (const o of ended) void logDiag('timing_close', { reason: 'window_ended', observationId: o.id, plate: o.plate, listId: o.listId, windowEndsAt: o.windowEndsAt });
-  return ended;
+  // Each closes at the end of its own period, not at the moment the sweep ran. Two sweeps can
+  // overlap (resume and the interval): only the one that closed a timing logs and returns it
+  // (field diagnostics 09/12/2026: every window_ended close was logged twice, 3 ms apart).
+  const closed: Observation[] = [];
+  for (const o of ended) if ((await expireObservations([o.id], o.windowEndsAt)).length) closed.push(o);
+  for (const o of closed) void logDiag('timing_close', { reason: 'window_ended', observationId: o.id, plate: o.plate, listId: o.listId, windowEndsAt: o.windowEndsAt });
+  return closed;
 }
 
 /**

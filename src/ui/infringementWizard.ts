@@ -6,12 +6,20 @@
  */
 import { html, nothing, render, type TemplateResult } from 'lit-html';
 import { formatInfringementNumber, type InfringementHandoff } from '../lib/infringement';
-import { evidenceCount, issueProblems, MIN_EVIDENCE_IMAGES, timeFromFor, variantFor, type WizardValues } from '../lib/issuance';
+import { evidenceCount, issueProblems, MIN_EVIDENCE_IMAGES, SERVICE_LABEL, timeFromFor, variantFor, type WizardValues } from '../lib/issuance';
 import { offenceChipText } from '../lib/offence';
 import type { WizardOutcome } from '../lib/backend';
 import { banner, plateBadge } from './components';
+import { addEvidencePhoto, discardEvidencePhotos, EVIDENCE_ROLES, evidencePhotoBlob, PHOTO_ROLE_LABEL } from '../lib/evidencePhotos';
+import type { EvidencePhoto, EvidencePhotoRole, ServiceMethod } from '../lib/types';
 
-const STEPS = ['Location & vehicle', 'Evidence & notes', 'Offence & time', 'Review & issue'] as const;
+const STEPS = ['Location & vehicle', 'Evidence & notes', 'Offence & time', 'Service', 'Review & issue'] as const;
+
+const SERVICE_HELP: Record<ServiceMethod, string> = {
+  hand: 'Print the notice and hand it to the driver. You can describe the driver.',
+  affix: 'Print the notice and fix it to the windscreen, then photograph it in place.',
+  post: 'No notice on the street: the office posts it to the registered owner.',
+};
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const toInput = (ms: number) => {
@@ -41,17 +49,67 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
     notes: args.initial?.notes ?? String((h as { notesTemplate?: string }).notesTemplate ?? ''),
     vehicle: { registrationType: veh.registrationType ?? '', make: veh.make ?? '', type: veh.type ?? '', colour: veh.colour ?? '', registrationState: veh.registrationState ?? 'VIC', ...(args.initial?.vehicle ?? {}) },
     evidenceOverride: args.initial?.evidenceOverride ?? '',
+    photos: [...(args.initial?.photos ?? [])],
+    ...(args.initial?.service ? { service: { ...args.initial.service } } : {}),
   };
+  // Photos carried over (a reissue) belong to the original record: never discarded here.
+  const carried = new Set((args.initial?.photos ?? []).map((p) => p.id));
+  const thumbs = new Map<string, string>();
+  let photoRole: EvidencePhotoRole = 'vehicle';
+  let photoBusy = false;
+  let photoError = '';
 
   const host = document.createElement('div');
   document.body.appendChild(host);
 
   return new Promise<WizardOutcome>((resolve) => {
+    let closed = false;
     const finish = (o: WizardOutcome) => {
+      // Photos still being saved would miss the signed record: the controls wait for them (Codex review, PR 27).
+      if (photoBusy) return;
+      closed = true;
       render(nothing, host);
       host.remove();
+      for (const url of thumbs.values()) URL.revokeObjectURL(url);
+      if (o.action === 'cancel') void discardEvidencePhotos((v.photos ?? []).filter((p) => !carried.has(p.id)).map((p) => p.id));
       resolve(o);
     };
+    const photos = () => v.photos ?? [];
+    const count = () => evidenceCount(h, photos());
+    const nextRole = (): EvidencePhotoRole => EVIDENCE_ROLES.find((r) => !photos().some((p) => p.role === r) && r !== 'tyre_valve' && r !== 'other') ?? 'other';
+    const addPhotos = async (files: FileList | null, source: 'camera' | 'upload') => {
+      if (!files?.length) return;
+      photoBusy = true;
+      photoError = '';
+      draw();
+      for (const f of Array.from(files)) {
+        try {
+          const p = await addEvidencePhoto(f, photoRole, source);
+          if (closed) { void discardEvidencePhotos([p.id]); continue; }
+          thumbs.set(p.id, URL.createObjectURL(f));
+          v = { ...v, photos: [...photos(), p] };
+          photoRole = nextRole();
+        } catch (e) {
+          photoError = (e as Error).message;
+        }
+      }
+      photoBusy = false;
+      if (count() >= MIN_EVIDENCE_IMAGES) overrideOn = false;
+      draw();
+    };
+    const removePhoto = (p: EvidencePhoto) => {
+      v = { ...v, photos: photos().filter((x) => x.id !== p.id) };
+      const url = thumbs.get(p.id);
+      if (url) URL.revokeObjectURL(url);
+      thumbs.delete(p.id);
+      if (!carried.has(p.id)) void discardEvidencePhotos([p.id]);
+      draw();
+    };
+    // Thumbnails of carried-over photos load from the device store.
+    void Promise.all(photos().map(async (p) => {
+      const b = await evidencePhotoBlob(p.id);
+      if (b) thumbs.set(p.id, URL.createObjectURL(b));
+    })).then(() => draw());
     const set = (patch: Partial<WizardValues>) => {
       v = { ...v, ...patch };
       draw();
@@ -61,7 +119,7 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
     const field = (label: string, key: string, testid: string) => html`<label class="block"><span class="field-label">${label}</span>
       <input class="field" data-testid=${testid} .value=${String(v.vehicle[key] ?? '')} @input=${(e: Event) => setVehicle(key, (e.target as HTMLInputElement).value)} /></label>`;
 
-    const problems = () => issueProblems(h, { ...v, evidenceOverride: overrideOn ? v.evidenceOverride : '' });
+    const problems = () => [...issueProblems(h, { ...v, evidenceOverride: overrideOn ? v.evidenceOverride : '' }), ...(v.service ? [] : ['Choose how the notice is served: hand, affix or post.'])];
     const timeFrom = () => timeFromFor(h, v.offenceCode);
     const chip = (code: '701' | '702') => offenceChipText({ code, internalVariant: variantFor(h, code) === 'expired_session' ? 'expired_session' : 'no_payment' });
 
@@ -84,9 +142,35 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
             ${field('Colour', 'colour', 'wiz-colour')}
           </div>`;
       if (step === 1)
-        return html`<p class="font-semibold text-neutral-900">Evidence <span class="font-plate">${evidenceCount(h)}/${MIN_EVIDENCE_IMAGES}</span></p>
+        return html`<p class="font-semibold text-neutral-900">Evidence <span class="font-plate" data-testid="wiz-evidence-count">${count()}/${MIN_EVIDENCE_IMAGES}</span></p>
           <ul class="mt-1 grid gap-1 text-sm">${ev.map((e) => html`<li><span class="font-semibold">${ROLE[e.role] ?? e.role}</span> · <span class="font-plate">${stamp(e.capturedAt)}</span> · SHA-256 <span class="font-plate">${e.sha256.slice(0, 12)}…</span></li>`)}</ul>
-          ${evidenceCount(h) < MIN_EVIDENCE_IMAGES
+          <section class="mt-3 rounded-lg border border-neutral-200 p-3" aria-label="Add photos" data-testid="wiz-photos">
+            <p class="field-label">Add a photo of</p>
+            <div class="flex flex-wrap gap-2" role="group" aria-label="What the photo shows">${EVIDENCE_ROLES.map(
+              (r) => html`<button type="button" class="chip-button" aria-pressed=${photoRole === r} data-testid=${`wiz-photo-role-${r}`} @click=${() => { photoRole = r; draw(); }}>${PHOTO_ROLE_LABEL[r]}</button>`,
+            )}</div>
+            <div class="mt-3 grid grid-cols-2 gap-2">
+              <label class="btn-primary cursor-pointer text-center ${photoBusy ? 'pointer-events-none opacity-60' : ''}">Take photo
+                <input type="file" accept="image/*" capture="environment" class="sr-only" data-testid="wiz-photo-camera" @change=${(e: Event) => { const i = e.target as HTMLInputElement; void addPhotos(i.files, 'camera').then(() => { i.value = ''; }); }} /></label>
+              <label class="btn-secondary cursor-pointer text-center ${photoBusy ? 'pointer-events-none opacity-60' : ''}">Upload
+                <input type="file" accept="image/*" multiple class="sr-only" data-testid="wiz-photo-upload" @change=${(e: Event) => { const i = e.target as HTMLInputElement; void addPhotos(i.files, 'upload').then(() => { i.value = ''; }); }} /></label>
+            </div>
+            ${photoBusy ? html`<p class="mt-2 text-xs text-neutral-600" role="status">Saving photo…</p>` : nothing}
+            ${photoError ? html`<p class="mt-2 text-xs font-semibold text-alert-strong" role="alert" data-testid="wiz-photo-error">${photoError}</p>` : nothing}
+            ${photos().length
+              ? html`<ul class="mt-3 grid grid-cols-2 gap-2" data-testid="wiz-photo-list">${photos().map(
+                  (p) => html`<li class="rounded-md border border-neutral-200 p-1 text-xs" data-testid="wiz-photo">
+                    ${thumbs.get(p.id) ? html`<img src=${thumbs.get(p.id)!} alt=${PHOTO_ROLE_LABEL[p.role]} class="aspect-[4/3] w-full rounded object-cover" />` : nothing}
+                    <p class="mt-1 font-semibold">${PHOTO_ROLE_LABEL[p.role]} · ${p.source === 'camera' ? 'camera' : 'uploaded'}</p>
+                    <p class="font-plate">${stamp(p.capturedAt)}${p.location ? ` · ±${p.location.accuracyM} m` : p.source === 'camera' ? ' · no GPS' : ''}</p>
+                    <p class="font-plate text-neutral-600">SHA-256 ${p.sha256.slice(0, 12)}…</p>
+                    ${carried.has(p.id) ? nothing : html`<button type="button" class="btn-ghost mt-1 w-full" data-testid="wiz-photo-remove" @click=${() => removePhoto(p)}>Remove</button>`}
+                  </li>`,
+                )}</ul>`
+              : nothing}
+            <p class="mt-2 text-xs text-neutral-600">Camera photos record the time and GPS at the shutter. Uploaded photos keep their file time; their place is not known. Each photo's SHA-256 is signed into the infringement.</p>
+          </section>
+          ${count() < MIN_EVIDENCE_IMAGES
             ? html`<label class="mt-3 flex min-h-11 items-center gap-2"><input type="checkbox" class="h-5 w-5" data-testid="wiz-override" .checked=${overrideOn} @change=${(e: Event) => { overrideOn = (e.target as HTMLInputElement).checked; draw(); }} /> Fewer than ${MIN_EVIDENCE_IMAGES} photos — override</label>
               ${overrideOn ? html`<label class="block"><span class="field-label">Override reason (required)</span><textarea class="field" rows="2" data-testid="wiz-override-reason" .value=${v.evidenceOverride ?? ''} @input=${(e: Event) => set({ evidenceOverride: (e.target as HTMLTextAreaElement).value })}></textarea></label>` : nothing}`
             : nothing}
@@ -104,6 +188,16 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
           </dl>
           <label class="mt-2 block"><span class="field-label">Time to</span><input type="datetime-local" step="1" class="field font-plate" data-testid="wiz-time-to" .value=${toInput(v.timeTo)} @input=${(e: Event) => set({ timeTo: fromInput((e.target as HTMLInputElement).value) })} /></label>
           <p class="mt-1 text-sm text-neutral-700">Issuance time — captured at issue.</p>`;
+      if (step === 3)
+        return html`<p class="field-label">How will the notice be served?</p>
+          <div class="grid gap-2" role="group" aria-label="Service">${(['hand', 'affix', 'post'] as const).map(
+            (m) => html`<button type="button" class="chip-button flex-col items-start text-left" aria-pressed=${v.service?.method === m} data-testid=${`wiz-service-${m}`} @click=${() => set({ service: { method: m, driverDescription: v.service?.driverDescription } })}>
+              <span class="font-semibold">${SERVICE_LABEL[m]}</span><span class="text-xs font-normal text-neutral-700">${SERVICE_HELP[m]}</span></button>`,
+          )}</div>
+          ${v.service?.method === 'hand'
+            ? html`<label class="mt-3 block"><span class="field-label">Driver description (optional)</span><textarea class="field" rows="3" data-testid="wiz-driver" placeholder="e.g. male, about 40, grey hoodie" .value=${v.service.driverDescription ?? ''} @input=${(e: Event) => set({ service: { method: 'hand', driverDescription: (e.target as HTMLTextAreaElement).value } })}></textarea></label>`
+            : nothing}
+          <p class="mt-2 text-xs text-neutral-600">The method, time and place of service are recorded on the infringement and in the evidence package.</p>`;
       const p = problems();
       return html`<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm" data-testid="wiz-review">
           ${row('Infringement number', html`<span class="font-plate font-bold" data-testid="wiz-number">${formatInfringementNumber(args.number)}</span>`)}
@@ -114,8 +208,9 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
           ${row('Time from', html`<span class="font-plate">${stamp(timeFrom())}</span> (locked)`)}
           ${row('Time to', html`<span class="font-plate">${Number.isFinite(v.timeTo) ? stamp(v.timeTo) : '—'}</span>`)}
           ${row('Issuance time', 'captured at issue')}
-          ${row('Evidence', `${evidenceCount(h)} image(s)${overrideOn && v.evidenceOverride ? ` · override: ${v.evidenceOverride}` : ''}`)}
+          ${row('Evidence', `${count()} image(s)${photos().length ? ` (${photos().length} added here)` : ''}${overrideOn && v.evidenceOverride ? ` · override: ${v.evidenceOverride}` : ''}`)}
           ${row('Notes', v.notes || '—')}
+          ${row('Service', v.service ? `${SERVICE_LABEL[v.service.method]}${v.service.method === 'hand' && v.service.driverDescription?.trim() ? ` · driver: ${v.service.driverDescription.trim()}` : ''}` : '—')}
         </dl>
         ${p.length ? html`<div class="mt-3">${banner('alert', 'Cannot issue yet', html`<ul class="list-disc pl-4">${p.map((x) => html`<li>${x}</li>`)}</ul>`, 'wiz-problems')}</div>` : nothing}
         <label class="mt-3 flex min-h-11 items-center gap-2 font-semibold"><input type="checkbox" class="h-5 w-5" data-testid="wiz-confirm" .checked=${confirmed} @change=${(e: Event) => { confirmed = (e.target as HTMLInputElement).checked; draw(); }} /> I confirm these details are correct</label>`;
@@ -123,7 +218,7 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
 
     const draw = () => {
       const last = step === STEPS.length - 1;
-      const canIssue = confirmed && problems().length === 0;
+      const canIssue = confirmed && problems().length === 0 && !photoBusy;
       render(
         html`<div class="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="wiz-title" data-testid="infringement-wizard">
           <section class="flex max-h-[94vh] w-full max-w-lg flex-col rounded-t-xl border border-neutral-200 bg-surface shadow-xl sm:rounded-xl">
@@ -134,11 +229,11 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
             </header>
             <div class="min-h-0 flex-1 overflow-auto p-4 text-sm text-neutral-800">${body()}</div>
             <footer class="grid grid-cols-[auto_1fr_1fr] gap-2 border-t border-neutral-200 p-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
-              <button type="button" class="btn-ghost" data-testid="wiz-cancel" @click=${() => { if (window.confirm(`Cancel this infringement? Number ${formatInfringementNumber(args.number)} is consumed and cannot be used again.`)) finish({ action: 'cancel' }); }}>Cancel</button>
-              <button type="button" class="btn-secondary" data-testid="wiz-back" ?disabled=${step === 0} @click=${() => { step -= 1; draw(); }}>Back</button>
+              <button type="button" class="btn-ghost" data-testid="wiz-cancel" ?disabled=${photoBusy} @click=${() => { if (window.confirm(`Cancel this infringement? Number ${formatInfringementNumber(args.number)} is consumed and cannot be used again.`)) finish({ action: 'cancel' }); }}>Cancel</button>
+              <button type="button" class="btn-secondary" data-testid="wiz-back" ?disabled=${step === 0 || photoBusy} @click=${() => { step -= 1; draw(); }}>Back</button>
               ${last
-                ? html`<button type="button" class="btn-primary" data-testid="wiz-issue" ?disabled=${!canIssue} @click=${() => finish({ action: 'issue', values: { ...v, evidenceOverride: overrideOn ? v.evidenceOverride : undefined } })}>Issue</button>`
-                : html`<button type="button" class="btn-primary" data-testid="wiz-next" @click=${() => { step += 1; draw(); }}>Next</button>`}
+                ? html`<button type="button" class="btn-primary" data-testid="wiz-issue" ?disabled=${!canIssue} @click=${() => finish({ action: 'issue', values: { ...v, evidenceOverride: overrideOn && count() < MIN_EVIDENCE_IMAGES ? v.evidenceOverride : undefined } })}>Issue</button>`
+                : html`<button type="button" class="btn-primary" data-testid="wiz-next" ?disabled=${photoBusy} @click=${() => { step += 1; draw(); }}>Next</button>`}
             </footer>
           </section>
         </div>`,

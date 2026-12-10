@@ -8,6 +8,8 @@ const isManager = () => S.auth && (S.auth.role === 'team_supervisor' || S.auth.r
 const ALERT_STATUS = { active: ['alert', 'Active'], radio_requested: ['alert', 'Radio response requested'], resolved: ['active', 'Resolved — officer OK'], escalated: ['inactive', 'Escalated to Code 1'], acknowledged: ['alert', 'Acknowledged'], cleared: ['active', 'Cleared'], cancelled: ['inactive', 'Cancelled'] };
 const OPEN = new Set(['active', 'radio_requested', 'acknowledged']);
 const INF_PILL = { allocated: ['pending', 'Allocated'], issued: ['issued', 'PIN issued'], cancelled: ['inactive', 'Cancelled'], void_requested: ['alert', 'Void requested'], voided: ['inactive', 'Voided'], paid: ['active', 'Paid'], rejected: ['alert', 'Rejected'] };
+const SERVICE_LABEL = { hand: 'Handed to the driver', affix: 'Affixed to the vehicle', post: 'Post' };
+const PHOTO_ROLE = { vehicle: 'Vehicle', plate: 'Number plate', signage: 'Signage', tyre_valve: 'Tyre valve', context: 'Position in the space', notice_affixed: 'Notice on the windscreen', other: 'Other' };
 const VOID_LABEL = { officer_error: 'Officer error', permit_displayed: 'Permit displayed', incorrect_offence: 'Incorrect offence', incorrect_vehicle_details: 'Incorrect vehicle details', non_conforming_signage: 'Non-conforming signage', other: 'Other' };
 const VARIANT_LABEL = { no_payment: 'No valid payment', expired_session: 'Paid session expired (702e)', unknown: 'Unknown (no payment check)', '': '—' };
 
@@ -126,7 +128,7 @@ function bootstrapView(dir, error) {
 function render(node) { $app.replaceChildren(node); }
 
 /* ───────────── Shell ───────────── */
-const TABS = [['live', 'Live'], ['infringements', 'Infringements'], ['sightings', 'Sightings'], ['analytics', '701 / 702'], ['payments', 'Paid sessions (test)'], ['roster', 'Roster'], ['lists', 'Lists'], ['tags', 'Tagged vehicles'], ['devices', 'Devices'], ['audit', 'Audit']];
+const TABS = [['live', 'Live'], ['infringements', 'Infringements'], ['posting', 'To post'], ['sightings', 'Sightings'], ['analytics', '701 / 702'], ['payments', 'Paid sessions (test)'], ['roster', 'Roster'], ['lists', 'Lists'], ['tags', 'Tagged vehicles'], ['devices', 'Devices'], ['audit', 'Audit']];
 
 async function refresh() {
   try {
@@ -134,6 +136,7 @@ async function refresh() {
     S.data.summary = summary;
     S.data.alerts = alerts.alerts;
     if (S.tab === 'infringements') S.data.inf = (await api('GET', '/api/console/infringements')).infringements;
+    if (S.tab === 'posting') S.data.posting = (await api('GET', '/api/console/posting-queue')).infringements;
     if (S.tab === 'sightings') S.data.scans = (await api('GET', '/api/console/scans?limit=200')).scans;
     if (S.tab === 'devices') S.data.devices = (await api('GET', '/api/console/devices')).devices;
     if (S.tab === 'tags') S.data.tags = await api('GET', '/api/console/tags');
@@ -309,6 +312,17 @@ const VIEWS = {
             h('td', {}, pill(...(INF_PILL[x.status] || ['inactive', x.status]))), h('td', { class: 'mono small' }, stamp(x.issuedAt))))))
           : h('p', { class: 'muted' }, 'No infringements yet.')),
       h('section', { class: 'card' }, S.selected?.kind === 'inf' ? detailBox : h('p', { class: 'muted' }, 'Select an infringement.')));
+  },
+  posting() {
+    const rows = S.data.posting || [];
+    return h('section', { class: 'card' }, h('h2', {}, 'Notices to post'),
+      h('p', { class: 'muted small' }, 'Infringements the officer chose to serve by post (or changed to post on the street, with the reason). Post the notice to the registered owner, then mark it posted: the time and who posted it go on the life cycle and the evidence package.'),
+      rows.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'I-N'), h('th', {}, 'Plate'), h('th', {}, 'Offence'), h('th', {}, 'Issued'), h('th', {}, 'Officer'), h('th', {}, 'Why post'), h('th', {}, ''))),
+        h('tbody', {}, rows.map((x) => h('tr', {},
+          h('td', { class: 'mono small' }, fmtIN(x.number)), h('td', {}, x.plate ? plate(x.plate) : '—'), h('td', { class: 'mono' }, x.offenceCode || '—'), h('td', { class: 'mono small' }, stamp(x.issuedAt)),
+          h('td', { class: 'mono' }, x.officerNumber || '—'), h('td', { class: 'small' }, x.service?.plannedMethod ? `Changed from ${SERVICE_LABEL[x.service.plannedMethod]}: ${x.service.changeReason}` : 'Chosen at issue'),
+          h('td', {}, h('button', { class: 'btn', onclick: () => markPosted(x.number) }, 'Mark posted'))))))
+        : h('p', { class: 'muted' }, 'Nothing to post.'));
   },
   sightings() {
     const rows = S.data.scans || [];
@@ -514,6 +528,12 @@ async function loadDetail() {
           h('dt', {}, 'Location'), h('dd', {}, x.location ? `${x.location.street}, ${x.location.fromStreet} – ${x.location.toStreet} (${x.location.side})${x.location.displayId ? ` · ${x.location.displayId}` : ''}` : '—'),
           h('dt', {}, 'Vehicle'), h('dd', {}, x.vehicle ? [x.vehicle.registrationState, x.vehicle.registrationType, x.vehicle.make, x.vehicle.type, x.vehicle.colour].filter(Boolean).join(' · ') : '—'),
           h('dt', {}, 'Notes'), h('dd', {}, x.notes || '—'),
+          h('dt', {}, 'Service'), h('dd', {}, d.service
+            ? [SERVICE_LABEL[d.service.method] || d.service.method, ` · ${stamp(d.service.servedAt)}`, d.service.prints ? ` · printed ${d.service.prints}×` : '',
+              d.service.plannedMethod ? ` · changed from ${SERVICE_LABEL[d.service.plannedMethod]}: ${d.service.changeReason}` : '',
+              d.service.driverDescription ? ` · driver: ${d.service.driverDescription}` : '', d.service.location ? [' · ', mapLink(d.service.location)] : '',
+              d.service.method === 'post' ? (d.service.postedAt ? ` · posted ${stamp(d.service.postedAt)} by ${d.service.postedBy}` : ' · not posted yet') : '']
+            : 'Not recorded yet'),
           x.evidenceOverride ? [h('dt', {}, 'Evidence override'), h('dd', {}, x.evidenceOverride.reason)] : null,
           x.rejection ? [h('dt', {}, 'Rejected'), h('dd', {}, `${x.rejection.message} (${x.rejection.code}) — the signed statements are kept in the device's chain; the number is not valid.`)] : null,
           x.reissueOf ? [h('dt', {}, 'Reissue of'), h('dd', { class: 'mono' }, fmtIN(x.reissueOf))] : null,
@@ -527,12 +547,25 @@ async function loadDetail() {
             ? img(`/api/console/evidence/${encodeURIComponent(e.scanId)}`, `${label} · ${hash}`)
             : h('div', {}, h('strong', {}, `${label} · photo not uploaded`), h('p', { class: 'mono', title: e.sha256 }, hash));
         })) : null,
+        d.service?.affixPhoto ? [h('h2', { style: 'margin-top:14px' }, 'Notice on the windscreen'), h('div', { class: 'thumbs', style: 'margin-top:8px' }, d.service.affixPhoto.uploaded
+          ? img(`/api/console/infringements/${encodeURIComponent(x.number)}/photos/${encodeURIComponent(d.service.affixPhoto.id)}`, `Affixed · ${stamp(d.service.affixPhoto.capturedAt)}${d.service.affixPhoto.timeSource === 'shutter' ? '' : ' (added)'} · SHA-256 ${d.service.affixPhoto.sha256.slice(0, 12)}…`)
+          : h('div', {}, h('strong', {}, 'Photo of the affixed notice · not uploaded yet'), h('p', { class: 'mono' }, `SHA-256 ${d.service.affixPhoto.sha256.slice(0, 12)}…`)))] : null,
+        (d.photos || []).length ? [h('h2', { style: 'margin-top:14px' }, 'Photos added at issue'), h('div', { class: 'thumbs', style: 'margin-top:8px' }, d.photos.map((p) => {
+          const label = `${PHOTO_ROLE[p.role] || p.role} · ${p.source === 'upload' ? 'uploaded' : 'camera'} · ${stamp(p.capturedAt)}${p.timeSource === 'shutter' ? '' : ' (added)'}`;
+          const where = p.location ? ` · ${p.location.lat.toFixed(6)}, ${p.location.lng.toFixed(6)} ±${p.location.accuracyM} m` : '';
+          const hash = `SHA-256 ${p.sha256.slice(0, 12)}…`;
+          return p.uploaded
+            ? img(`/api/console/infringements/${encodeURIComponent(x.number)}/photos/${encodeURIComponent(p.id)}`, `${label}${where} · ${hash}`)
+            : h('div', {}, h('strong', {}, `${label} · not uploaded yet`), h('p', { class: 'mono', title: p.sha256 }, hash));
+        }))] : null,
         x.status === 'void_requested' && sup ? h('div', { class: 'card', style: 'margin-top:12px' }, h('h2', {}, 'Void decision'), h('label', { class: 'f' }, 'Note', note),
           h('div', { class: 'row', style: 'margin-top:8px' },
             h('button', { class: 'btn primary', onclick: () => voidDecision(x.number, true, note.value) }, 'Approve void'),
             h('button', { class: 'btn', onclick: () => voidDecision(x.number, false, note.value) }, 'Reject — keep in force'))) : null,
         x.status === 'void_requested' && !sup ? h('div', { class: 'notice', style: 'margin-top:12px' }, 'Awaiting a supervisor’s void decision.') : null,
         x.status === 'issued' ? h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: () => pay(x.number) }, 'Record payment (simulated)')) : null,
+        x.issuedAt ? h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn primary', 'data-testid': 'evidence-package', onclick: () => downloadPackage(x.number) }, 'Evidence package (A4 PDF)'),
+          h('span', { class: 'muted small' }, ' Built now from everything the backend holds, for a review or a court hearing.')) : null,
         h('h2', { style: 'margin-top:14px' }, 'Life cycle'),
         h('ul', { class: 'timeline' }, d.events.map((e) => h('li', {}, h('strong', {}, e.action.replace(/_/g, ' ')), ` · ${stamp(e.at)} · ${e.actor} (${e.actor_role})${e.reason ? ` — ${VOID_LABEL[e.reason] || e.reason}` : ''}`))),
         h('h2', { style: 'margin-top:14px' }, 'Signed statements'),
@@ -546,6 +579,25 @@ async function voidDecision(number, approve, note) {
   await refresh();
   loadDetail();
 }
+/** The A4 evidence package, rebuilt by the backend on each download. */
+async function downloadPackage(number) {
+  try {
+    const res = await fetch(`/api/console/infringements/${encodeURIComponent(number)}/package.pdf`, { headers: { Authorization: `Bearer ${S.auth.token}`, ...(S.auth.staffId ? { 'X-Staff-Id': S.auth.staffId } : {}) } });
+    if (!res.ok) throw new Error(((await res.json().catch(() => null)) || {}).message || `HTTP ${res.status}`);
+    const url = URL.createObjectURL(await res.blob());
+    const a = h('a', { href: url, download: `infringement-${number}.pdf` });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  } catch (e) { toast(`Evidence package not built: ${e.message}`); }
+}
+
+async function markPosted(number) {
+  try { await api('POST', `/api/console/infringements/${encodeURIComponent(number)}/posted`); toast('Marked posted.'); } catch (e) { toast(e.message); }
+  await refresh();
+}
+
 async function pay(number) {
   try { await api('POST', `/api/console/infringements/${encodeURIComponent(number)}/payment`); toast('Payment recorded.'); } catch (e) { toast(e.message); }
   await refresh();

@@ -52,6 +52,16 @@ describe('field test 2026-12-07 1.3: timing lifetime', () => {
     expect(events.filter((e) => e.kind === 'timing_close')).toMatchObject([{ reason: 'window_ended', listId: list.id }]);
   });
 
+  it('two overlapping sweeps close and log a timing once (field diagnostics 09/12/2026)', async () => {
+    await saveScan(scan, timing);
+    const after = instance.end + 30_000;
+    const [a, b] = await Promise.all([sweepTimings(after), sweepTimings(after)]);
+    expect([...a, ...b].map((o) => o.id)).toEqual(['t1']);
+    await new Promise((r) => setTimeout(r, 10));
+    const events = JSON.parse(await (await diagnosticsExport('test')).text()).events as { kind: string }[];
+    expect(events.filter((e) => e.kind === 'timing_close')).toHaveLength(1);
+  });
+
   it('8 Dec item 5: an expiry noticed late is logged at the true expiry time, with when it was logged', async () => {
     await saveScan(scan, timing);
     const late = timing.allowanceEndsAt + 47 * 60_000; // the app was away: the sweep runs 47 min late

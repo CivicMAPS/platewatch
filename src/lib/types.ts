@@ -464,6 +464,62 @@ export interface IssueBundle {
 }
 
 /** The infringement as issued in the wizard; its canonical SHA-256 is signed by the issue statement. */
+/** What an issue-wizard photo shows. */
+export type EvidencePhotoRole = 'vehicle' | 'plate' | 'signage' | 'tyre_valve' | 'context' | 'notice_affixed' | 'other';
+
+/**
+ * A photo added in the issue wizard. The bytes stay on the device (kv `infPhoto:<id>`) until the
+ * backend has them; the record carries the hash, so the upload is checked against what was signed.
+ */
+export interface EvidencePhoto {
+  id: string;
+  role: EvidencePhotoRole;
+  /**
+   * ISO 8601. `timeSource` says what it is: 'shutter' = the camera file's own time, taken within
+   * minutes of being handed to PlateWatch; 'added' = when the photo reached PlateWatch (an upload,
+   * or a camera file without a usable time), not when it was taken.
+   */
+  capturedAt: string;
+  /** Absent on photos added before 10/12/2026: read as 'added'. */
+  timeSource?: 'shutter' | 'added';
+  /** ISO 8601: when the photo reached PlateWatch (after the officer accepted it in the camera). */
+  addedAt?: string;
+  sha256: string;
+  source: 'camera' | 'upload';
+  /** An uploaded file's own modified time (ISO), as the file reports it: not verified. */
+  fileTime?: string;
+  /** GPS at `capturedAt` (camera only: an upload's place is not known). */
+  location?: { lat: number; lng: number; accuracyM: number; fixAgeMs: number };
+  mime: string;
+  bytes: number;
+  width?: number;
+  height?: number;
+}
+
+/** How the notice reaches the driver: handed over, affixed to the vehicle, or posted by the office. */
+export type ServiceMethod = 'hand' | 'affix' | 'post';
+
+/**
+ * What happened at service, after the issue (owner 09/12/2026). Kept on the device under kv
+ * `service:<number>` and sent to the backend. Affix needs a photo of the notice on the vehicle; a
+ * notice that could not be handed over or affixed (the driver left) is changed to post.
+ */
+export interface ServiceEvent {
+  number: string;
+  method: ServiceMethod;
+  /** The method chosen in the wizard, when the officer had to change it here. */
+  plannedMethod?: ServiceMethod;
+  changeReason?: string;
+  /** ISO 8601: when the officer finished service (for post: when it was queued). */
+  servedAt: string;
+  location?: { lat: number; lng: number; accuracyM: number };
+  /** Notices printed on the street (reprints included). */
+  prints: number;
+  printedAt?: string;
+  affixPhoto?: EvidencePhoto;
+  driverDescription?: string;
+}
+
 export interface IssuedRecord {
   number: string;
   handoffId: string;
@@ -477,6 +533,10 @@ export interface IssuedRecord {
   issuedAt: string;
   notes: string;
   evidenceOverride?: { reason: string };
+  /** Photos taken or uploaded in the issue wizard (owner 09/12/2026), signed with the record. */
+  photos?: EvidencePhoto[];
+  /** How the officer chose to serve the notice (owner 09/12/2026). */
+  service?: { method: ServiceMethod; driverDescription?: string };
   vehicle: Record<string, unknown>;
   officerNumber: string;
   reissueOf?: string;

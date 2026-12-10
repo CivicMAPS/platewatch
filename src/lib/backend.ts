@@ -12,21 +12,22 @@
  */
 import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
-import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
+import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
 import { applyInfringementResult, type InfringementHandoff, type InfringementResult } from './infringement';
 import { logAudit } from './audit';
 import { buildIssuedRecord, type WizardValues } from './issuance';
-import { allocateNumber, closeNumber, deviceKey, getBundle, holdWizard, ifAbandoned, raisePoolFloors, setSigningScope, evidenceJob, parseEvidenceJob, type StoredBundle } from './signer';
+import { evidencePhotoBlob } from './evidencePhotos';
+import { allocateNumber, closeNumber, deviceKey, getBundle, holdWizard, ifAbandoned, raisePoolFloors, setSigningScope, evidenceJob, infringementPhotoJob, parseEvidenceJob, type StoredBundle } from './signer';
 import { policyContext, setBackendListMode } from './listPolicy';
 import { toLocalIso } from './time';
 import { serialPayment } from './paymentQueue';
 import { recordedPaymentOffer } from './recordSummary';
 import { missingExpiredTicketPhoto } from './paymentLookup';
 import { flagPermit } from './permitList';
-import type { HotHitPayload, InfringementRecord, PatrolAreaAssignment, PaymentSession, PlateFlag, PlateList, ScanRecord, Settings, SharedSighting, VoidReason } from './types';
+import type { HotHitPayload, InfringementRecord, IssuedRecord, ServiceEvent, PatrolAreaAssignment, PaymentSession, PlateFlag, PlateList, ScanRecord, Settings, SharedSighting, VoidReason } from './types';
 
 export interface BackendState {
   configured: boolean;
@@ -271,11 +272,14 @@ async function pushOutbox(): Promise<void> {
   } catch (e) {
     chainError = e;
   }
-  for (const it of items) {
-    if (it.kind !== 'voidRequest' && it.kind !== 'evidence' && it.kind !== 'restrictionReport' && it.kind !== 'flag') continue;
+  // Issue-wizard photos last: the photo of an affixed notice needs its service sent first.
+  for (const it of [...items].sort((a, b) => Number(a.kind === 'infringementPhoto') - Number(b.kind === 'infringementPhoto'))) {
+    if (it.kind !== 'voidRequest' && it.kind !== 'evidence' && it.kind !== 'infringementPhoto' && it.kind !== 'service' && it.kind !== 'restrictionReport' && it.kind !== 'flag') continue;
     try {
       const done =
         it.kind === 'voidRequest' ? (await pushVoidRequest(it.id), true)
+        : it.kind === 'service' ? await pushService(it.id)
+        : it.kind === 'infringementPhoto' ? await pushInfringementPhoto(it.id)
         : it.kind === 'restrictionReport' ? await pushRestrictionReport(it.id)
         : it.kind === 'flag' ? await pushFlag(it)
         : await pushEvidence(it.id, it.queuedAt);
@@ -625,6 +629,110 @@ async function pushVoidRequest(number: string): Promise<void> {
   await request('POST', `/api/infringements/${encodeURIComponent(number)}/void-request`, { json: { reason: v.reason, note: v.note, requestedAt: v.requestedAt, officerNumber: settingsRef().officerNumber } });
 }
 
+/**
+ * Upload a photo the officer added in the issue wizard, after its infringement. Kept queued while the
+ * job is for another backend or the issue has not been accepted yet; dropped when the photo or its
+ * record is no longer on this device.
+ */
+async function pushInfringementPhoto(jobId: string): Promise<boolean> {
+  const [forScope, number, photoId] = (() => {
+    const j = jobId.lastIndexOf('|');
+    const i = jobId.lastIndexOf('|', j - 1);
+    return [jobId.slice(0, i), jobId.slice(i + 1, j), jobId.slice(j + 1)];
+  })();
+  if (forScope !== serverScope()) return false;
+  const b = await getBundle(number);
+  const service = await getService(number);
+  const affix = service?.affixPhoto?.id === photoId ? service.affixPhoto : undefined;
+  const photo = b?.record?.photos?.find((p) => p.id === photoId) ?? affix;
+  if (!b || !photo) return true;
+  // The photo of an affixed notice is listed by the service, which goes first.
+  const outbox = await getOutbox();
+  if (affix && outbox.some((it) => it.kind === 'service' && it.id.endsWith(`|${number}`))) return false;
+  // The signed issue goes first: its job is queued with this one, before the scan shows it.
+  if (outbox.some((it) => it.kind === 'infringement' && it.id === number)) return false;
+  const scan = await getScan(b.scanId);
+  const inf = scan?.infringement?.number === number ? scan.infringement : scan?.infringementHistory?.find((r) => r.number === number);
+  if (inf?.sync === 'pending') return false;
+  const blob = await evidencePhotoBlob(photoId);
+  if (!blob) return true;
+  await request('PUT', `/api/infringements/${encodeURIComponent(number)}/photos/${encodeURIComponent(photoId)}`, { body: blob, headers: { 'Content-Type': photo.mime, 'X-Content-SHA256': photo.sha256 }, timeoutMs: 90_000 });
+  return true;
+}
+
+/* ───────────── Service of the notice (owner 09/12/2026) ───────────── */
+
+export type ServiceFn = (args: { record: IssuedRecord; council: string; resume?: boolean }) => Promise<ServiceEvent | null>;
+let serviceFlow: ServiceFn | null = null;
+export function setServiceFlow(fn: ServiceFn): void {
+  serviceFlow = fn;
+}
+
+const SERVICE_KEY = (number: string) => `service:${number}`;
+
+export function getService(number: string): Promise<ServiceEvent | undefined> {
+  return getKv<ServiceEvent>(SERVICE_KEY(number));
+}
+
+/** Keep the service on the device and queue it (and the photo of an affixed notice) for the backend. */
+export async function recordService(e: ServiceEvent): Promise<void> {
+  // The event and its uploads in one transaction: never served on the device but not on its way (Codex review, PR 27).
+  await putKvsAndQueue([[SERVICE_KEY(e.number), e]], [
+    ...(e.affixPhoto ? [{ kind: 'infringementPhoto' as const, id: infringementPhotoJob(serverScope(), e.number, e.affixPhoto.id) }] : []),
+    { kind: 'service' as const, id: `${serverScope()}|${e.number}` },
+  ]);
+  void logAudit('infringement_served', { number: e.number, method: e.method, plannedMethod: e.plannedMethod, prints: e.prints, affixPhoto: !!e.affixPhoto });
+  requestSync(100);
+}
+
+/**
+ * Serve an issued infringement: right after the issue, or resumed from the record. Post needs nothing
+ * on the street and is queued at once; hand and affix open the service sheet (print, photo). Null
+ * while service is still to do (the officer chose "later").
+ */
+/** Whether a notice may still be served: not voided or cancelled, and not refused by the server. */
+export function canServe(i: Pick<InfringementRecord, 'status' | 'sync'>): boolean {
+  return i.status !== 'voided' && i.status !== 'cancelled' && i.sync !== 'rejected';
+}
+
+export async function serveInfringement(number: string, resume = false): Promise<ServiceEvent | null> {
+  const done = await getService(number);
+  if (done) return done;
+  const b = await getBundle(number);
+  const record = b?.record;
+  if (!record?.service) return null;
+  // A voided, cancelled or refused notice is not served (Codex review, PR 27).
+  const scan = await getScan(b!.scanId);
+  const inf = scan?.infringement?.number === number ? scan.infringement : scan?.infringementHistory?.find((r) => r.number === number);
+  if (inf && !canServe(inf)) throw new Error(inf.sync === 'rejected' ? 'The server refused this notice: it cannot be served.' : `This notice is ${inf.status}: it cannot be served.`);
+  // Printed with this backend's council and queued for it: only the backend that holds the issue (Codex review, PR 27).
+  if (b!.keyId !== (await deviceKey()).keyId) throw new Error(OTHER_BACKEND_SERVE);
+  if (record.service.method === 'post') {
+    const e: ServiceEvent = { number, method: 'post', servedAt: toLocalIso(Date.now()), prints: 0 };
+    await recordService(e);
+    return e;
+  }
+  if (!serviceFlow) return null;
+  const e = await serviceFlow({ record, council: await council(), resume });
+  if (e) await recordService(e);
+  return e;
+}
+
+async function pushService(jobId: string): Promise<boolean> {
+  const i = jobId.lastIndexOf('|');
+  if (jobId.slice(0, i) !== serverScope()) return false;
+  const number = jobId.slice(i + 1);
+  const e = await getService(number);
+  if (!e) return true;
+  // The issue goes first; a refused issue has nothing to serve.
+  const b = await getBundle(number);
+  const scan = b ? await getScan(b.scanId) : undefined;
+  const inf = scan?.infringement?.number === number ? scan.infringement : scan?.infringementHistory?.find((r) => r.number === number);
+  if (inf?.sync === 'pending') return false;
+  await request('POST', `/api/infringements/${encodeURIComponent(number)}/service`, { json: e });
+  return true;
+}
+
 /** How long an evidence job waits for its scan to be saved (the hit is reported before the photo). */
 const EVIDENCE_WAIT_MS = 60 * 60_000;
 
@@ -808,7 +916,19 @@ async function wizardPaymentIsCurrent(handoff: InfringementHandoff, scanId: stri
     && payment.paidTo === (check.paidTo === undefined ? undefined : toLocalIso(check.paidTo));
 }
 
-async function runWizard(args: { handoff: InfringementHandoff; scanId: string; initial?: Partial<WizardValues>; reissueOf?: string; reissueReason?: VoidReason }): Promise<{ result: InfringementResult; record?: ReturnType<typeof buildIssuedRecord> }> {
+type WizardArgs = { handoff: InfringementHandoff; scanId: string; initial?: Partial<WizardValues>; reissueOf?: string; reissueReason?: VoidReason };
+
+/** The wizard, then (once issued, the wizard closed) service: print and hand over or affix, or queue for post. */
+async function runWizard(args: WizardArgs): Promise<{ result: InfringementResult; record?: ReturnType<typeof buildIssuedRecord> }> {
+  const out = await runIssueWizard(args);
+  if (out.result.status === 'issued' && out.result.number) {
+    const number = out.result.number;
+    await serveInfringement(number).catch((e: unknown) => void logAudit('infringement_error', { scanId: args.scanId, number, stage: 'service', message: (e as Error).message }));
+  }
+  return out;
+}
+
+async function runIssueWizard(args: WizardArgs): Promise<{ result: InfringementResult; record?: ReturnType<typeof buildIssuedRecord> }> {
   if (!wizard) throw new Error('The issue wizard is not available.');
   const officer = args.handoff.officerNumber;
   const b = await allocateNumber({ officer, council: await council(), scanId: args.scanId });
@@ -844,6 +964,7 @@ async function runWizard(args: { handoff: InfringementHandoff; scanId: string; i
 
 /** Reissue and void requests go to the backend that holds the original. */
 const OTHER_BACKEND = 'This infringement was issued for another backend. Switch Settings back to that backend to reissue or void it.';
+const OTHER_BACKEND_SERVE = 'This infringement was issued for another backend. Switch Settings back to that backend to serve it.';
 
 /**
  * Reissue (void + reissue, no approval — owner 23/11/2026): a new number for the same sighting,
@@ -858,16 +979,18 @@ export async function reissue(scan: ScanRecord, reason: VoidReason): Promise<Sca
   // The replacement is signed with the configured backend's key: only the original's backend accepts it.
   if (orig.keyId !== (await deviceKey()).keyId) throw new Error(OTHER_BACKEND);
   const handoff = { ...(orig.record.handoff as InfringementHandoff), handoffId: crypto.randomUUID() };
-  const { result } = await runWizard({
+  const { result } = await runIssueWizard({
     handoff,
     scanId: scan.id,
-    initial: { offenceCode: orig.record.offenceCode, notes: orig.record.notes, vehicle: orig.record.vehicle, evidenceOverride: orig.record.evidenceOverride?.reason, timeTo: Date.parse(orig.record.timeTo) },
+    initial: { offenceCode: orig.record.offenceCode, notes: orig.record.notes, vehicle: orig.record.vehicle, evidenceOverride: orig.record.evidenceOverride?.reason, timeTo: Date.parse(orig.record.timeTo), ...(orig.record.photos?.length ? { photos: orig.record.photos } : {}), ...(orig.record.service ? { service: orig.record.service } : {}) },
     reissueOf: cur.number,
     reissueReason: reason,
   });
   const latest = (await getScan(scan.id)) ?? scan;
+  // A sync may already have reconciled the replacement: keep what it recorded.
+  const known = latest.infringement?.number === result.number ? latest.infringement : latest.infringementHistory?.find((x) => x.number === result.number);
   const fresh: InfringementRecord = {
-    status: result.status === 'issued' ? 'issued' : 'cancelled', sync: 'pending', pinSource: 'device', handoffId: handoff.handoffId, number: result.number!,
+    status: result.status === 'issued' ? 'issued' : 'cancelled', sync: known?.sync ?? 'pending', pinSource: 'device', handoffId: handoff.handoffId, number: result.number!,
     offenceCode: result.offenceCode ?? orig.record.offenceCode, offenceOverridden: (result.offenceCode ?? orig.record.offenceCode) !== handoff.offence.suggestedCode,
     timeFrom: result.timeFrom ?? Date.parse(orig.record.timeFrom), timeTo: result.timeTo ?? Date.parse(orig.record.timeTo), ...(result.issuedAt ? { issuedAt: result.issuedAt } : {}),
     officerNumber: handoff.officerNumber, reissueOf: cur.number,
@@ -879,7 +1002,11 @@ export async function reissue(scan: ScanRecord, reason: VoidReason): Promise<Sca
   await saveScan(next);
   requestSync(100);
   void logAudit('infringement_reissue', { scanId: scan.id, plate: scan.plate, original: cur.number, number: result.number, status: result.status, reason });
-  return next;
+  // Service only once the replacement is saved: the sheet can stay open while syncs run (Codex review, PR 27).
+  if (result.status === 'issued' && result.number) {
+    await serveInfringement(result.number).catch((e: unknown) => void logAudit('infringement_error', { scanId: scan.id, number: result.number, stage: 'service', message: (e as Error).message }));
+  }
+  return (await getScan(scan.id)) ?? next;
 }
 
 /** Void without a reissue: request it; a supervisor decides in CommandMAPS. */

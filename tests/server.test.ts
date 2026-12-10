@@ -1020,17 +1020,54 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const settings = { backendUrl: base, backendToken: DEVICE, officerNumber: '5123' };
     backend.installBackend(() => settings as never);
     const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sI' });
-    const record = buildIssuedRecord({ number: n.number, handoff: handoff(), values: { offenceCode: '702', timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x' }, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso });
+    const record = buildIssuedRecord({ number: n.number, handoff: handoff(), values: { offenceCode: '702', timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', service: { method: 'post' } }, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso });
     await signer.closeNumber(n.number, record);
     const issued = { ...scan('sI', t(8, 20, 5)), observationId: null, infringement: { status: 'issued' as const, sync: 'pending' as const, pinSource: 'device' as const, handoffId: 'h', number: n.number, offenceCode: '702' as const, offenceOverridden: false, timeFrom: 0, timeTo: 0, officerNumber: '5123' } };
     await saveScan(issued);
     settings.backendUrl = base.replace('127.0.0.1', 'localhost'); // now another backend
     await expect(backend.reissue(issued, 'officer_error')).rejects.toThrow(/another backend/);
     await expect(backend.requestVoid(issued, 'officer_error', '')).rejects.toThrow(/another backend/);
+    // Nor served: it would print with this backend's council and queue for a backend without the issue (Codex review, PR 27).
+    await expect(backend.serveInfringement(n.number)).rejects.toThrow(/another backend/);
+    expect(await backend.getService(n.number)).toBeUndefined();
     expect((await getScan('sI'))?.infringement).toMatchObject({ number: n.number, status: 'issued' });
-    expect((await getOutbox()).some((x) => x.kind === 'voidRequest')).toBe(false);
-    settings.backendUrl = base; // back on the original backend: the void request is allowed
+    expect((await getOutbox()).some((x) => x.kind === 'voidRequest' || x.kind === 'service')).toBe(false);
+    settings.backendUrl = base; // back on the original backend: service and the void request are allowed
+    expect((await backend.serveInfringement(n.number))?.method).toBe('post');
+    expect((await getOutbox()).filter((x) => x.kind === 'service').map((x) => x.id)).toEqual([`${base}|${n.number}`]);
     expect((await backend.requestVoid(issued, 'officer_error', '')).infringement?.status).toBe('void_requested');
+  });
+
+  it('a reissue is saved before its service sheet opens, and a sync meanwhile is kept (Codex review, PR 27)', async () => {
+    const { closeDb, getScan, saveScan } = await import('../src/lib/db');
+    await settleSync();
+    await closeDb();
+    await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
+    const backend = await import('../src/lib/backend');
+    const signer = await import('../src/lib/signer');
+    backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '5123' }) as never);
+    const values = { offenceCode: '702' as const, timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', service: { method: 'hand' as const } };
+    const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sRe' });
+    await signer.closeNumber(n.number, buildIssuedRecord({ number: n.number, handoff: handoff(), values, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso }));
+    const issued = { ...scan('sRe', t(8, 20, 5)), observationId: null, infringement: { status: 'issued' as const, sync: 'synced' as const, pinSource: 'device' as const, handoffId: 'h', number: n.number, offenceCode: '702' as const, offenceOverridden: false, timeFrom: 0, timeTo: 0, officerNumber: '5123' } };
+    await saveScan(issued);
+    backend.setInfringementWizard(async () => ({ action: 'issue', values }));
+    let seenAtService: string | undefined;
+    backend.setServiceFlow(async ({ record }) => {
+      // The sheet is open: the replacement is already saved, and a sync reconciles it meanwhile.
+      const now = (await getScan('sRe'))!;
+      seenAtService = now.infringement?.number;
+      if (now.infringement?.number === record.number) await saveScan({ ...now, infringement: { ...now.infringement, sync: 'synced' } });
+      return { number: record.number, method: 'hand', servedAt: toLocalIso(t(8, 40)), prints: 1 };
+    });
+    const out = await backend.reissue(issued, 'officer_error');
+    const replacement = out.infringement!;
+    expect(replacement.number).not.toBe(n.number);
+    expect(seenAtService).toBe(replacement.number);
+    expect((await getScan('sRe'))?.infringement).toMatchObject({ number: replacement.number, status: 'issued', reissueOf: n.number, sync: 'synced' });
+    expect((await getScan('sRe'))?.infringementHistory).toMatchObject([{ number: n.number, status: 'voided' }]);
+    expect((await backend.getService(replacement.number))?.method).toBe('hand');
+    await settleSync();
   });
 
   it("a replacement handset continues the officer's daily sequence from the backend (no restart at 001)", async () => {
@@ -1053,6 +1090,134 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     await backend.syncNow();
     expect(backend.backendState().lastError).toBeUndefined();
     expect((await (await fetch(`${base}/api/console/infringements/${b.number}`, { headers: staff })).json()).infringement.status).toBe('allocated');
+  });
+
+  it('photos added at issue go up after the issue and must match the signed hash (owner 09/12/2026)', async () => {
+    const { closeDb } = await import('../src/lib/db');
+    await closeDb();
+    await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
+    const backend = await import('../src/lib/backend');
+    const signer = await import('../src/lib/signer');
+    const photos = await import('../src/lib/evidencePhotos');
+    const staff = { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1', 'Content-Type': 'application/json' };
+    const settings = { backendUrl: base, backendToken: DEVICE, officerNumber: '5123' } as never;
+    backend.installBackend(() => settings);
+    const dev = await backend.registerDevice();
+    await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
+    await backend.syncNow();
+
+    const p = await photos.addEvidencePhoto(new Blob(['tyre valve at twelve'], { type: 'image/jpeg' }), 'tyre_valve', 'upload');
+    const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sPhoto' });
+    const values = { offenceCode: '702' as const, timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', photos: [p] };
+    await signer.closeNumber(n.number, buildIssuedRecord({ number: n.number, handoff: handoff(), values, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso }));
+    // Signing the issue queued the photo's upload in the same transaction (Codex review, PR 27).
+    expect((await (await import('../src/lib/db')).getOutbox()).filter((x) => x.kind === 'infringementPhoto').map((x) => x.id)).toEqual([`${base}|${n.number}|${p.id}`]);
+    // A sync already under way (started before the queueing) is joined; the next one sends the photo.
+    for (let k = 0; k < 5 && (await (await import('../src/lib/db')).getOutbox()).some((x) => x.kind === 'infringementPhoto' || x.kind === 'infringement'); k++) await backend.syncNow();
+    expect(backend.backendState().lastError).toBeUndefined();
+    expect((await (await import('../src/lib/db')).getOutbox()).filter((x) => x.kind === 'infringementPhoto')).toEqual([]);
+
+    const detail = await (await fetch(`${base}/api/console/infringements/${n.number}`, { headers: staff })).json();
+    expect(detail.photos).toMatchObject([{ id: p.id, role: 'tyre_valve', source: 'upload', sha256: p.sha256, uploaded: true }]);
+    const got = await fetch(`${base}/api/console/infringements/${n.number}/photos/${p.id}`, { headers: staff });
+    expect(got.headers.get('x-content-sha256')).toBe(p.sha256);
+    expect(await got.text()).toBe('tyre valve at twelve');
+
+    // Other bytes, or a photo the signed record does not list, are refused.
+    const put = (id: string, bytes: Buffer) => fetch(`${base}/api/infringements/${n.number}/photos/${id}`, { method: 'PUT', headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': dev.keyId, 'Content-Type': 'image/jpeg', 'X-Content-SHA256': createHash('sha256').update(bytes).digest('hex') }, body: new Uint8Array(bytes) });
+    expect((await (await put(p.id, Buffer.from('a different photo'))).json()).error).toBe('sha256');
+    expect((await put('not-on-the-record', Buffer.from('x'))).status).toBe(404);
+  });
+
+  it('service: affixed with a photo of the notice, or posted from the console queue (owner 09/12/2026)', async () => {
+    const { closeDb } = await import('../src/lib/db');
+    await closeDb();
+    await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
+    const backend = await import('../src/lib/backend');
+    const signer = await import('../src/lib/signer');
+    const photos = await import('../src/lib/evidencePhotos');
+    const staff = { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1', 'Content-Type': 'application/json' };
+    const settings = { backendUrl: base, backendToken: DEVICE, officerNumber: '5123' } as never;
+    backend.installBackend(() => settings);
+    const dev = await backend.registerDevice();
+    await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
+    await backend.syncNow();
+    const values = (method: 'affix' | 'post') => ({ offenceCode: '702' as const, timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', service: { method } });
+    const issue = async (scanId: string, method: 'affix' | 'post') => {
+      const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId });
+      await signer.closeNumber(n.number, buildIssuedRecord({ number: n.number, handoff: handoff(), values: values(method), issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso }));
+      return n.number;
+    };
+    const detail = async (n: string) => (await (await fetch(`${base}/api/console/infringements/${n}`, { headers: staff })).json());
+    // syncNow joins a sync already under way (one a debounced requestSync started before the change was
+    // queued) and runs again afterwards without waiting: sync until nothing of service is left queued.
+    const { getOutbox } = await import('../src/lib/db');
+    const drain = async (kinds: readonly string[] = ['service', 'infringementPhoto']) => {
+      for (let k = 0; k < 5; k++) {
+        await backend.syncNow();
+        if (!(await getOutbox()).some((it) => kinds.includes(it.kind))) return;
+      }
+      throw new Error(`${kinds.join(', ')} still queued`);
+    };
+    const serviceCall = (n: string, body: unknown) => fetch(`${base}/api/infringements/${n}/service`, { method: 'POST', headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': dev.keyId, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+    // Affix: printed, then a photo of the notice on the windscreen.
+    const affixed = await issue('sAffix', 'affix');
+    await drain(['infringement']);
+    expect((await (await serviceCall(affixed, { method: 'affix', servedAt: toLocalIso(t(8, 28)), prints: 1 })).json()).message).toMatch(/photo/);
+    expect((await (await serviceCall(affixed, { method: 'hand', servedAt: toLocalIso(t(8, 28)), prints: 1 })).json()).error).toBe('service_method');
+    const photo = await photos.addEvidencePhoto(new Blob(['notice under the wiper'], { type: 'image/jpeg' }), 'notice_affixed', 'camera');
+    backend.setServiceFlow(async ({ record }) => ({ number: record.number, method: 'affix', servedAt: toLocalIso(t(8, 28)), prints: 1, printedAt: toLocalIso(t(8, 27)), affixPhoto: photo, location: { lat: -37.81, lng: 144.96, accuracyM: 5 } }));
+    expect((await backend.serveInfringement(affixed))?.method).toBe('affix');
+    await drain();
+    expect(backend.backendState().lastError).toBeUndefined();
+    const a = await detail(affixed);
+    expect(a.service).toMatchObject({ method: 'affix', prints: 1, affixPhoto: { id: photo.id, sha256: photo.sha256, uploaded: true }, location: { lat: -37.81 } });
+    expect(a.events.map((e: { action: string }) => e.action)).toContain('served');
+    // Recorded once: a second service is a no-op.
+    expect(await (await serviceCall(affixed, { method: 'post', servedAt: toLocalIso(t(9, 0)), prints: 0, changeReason: 'x' })).json()).toEqual({ status: 'recorded', duplicate: true });
+
+    // Post: queued at once on the device, then posted from the console.
+    const posted = await issue('sPost', 'post');
+    await drain(['infringement']);
+    expect((await backend.serveInfringement(posted))?.method).toBe('post');
+    await drain();
+    const queue = async () => (await (await fetch(`${base}/api/console/posting-queue`, { headers: staff })).json()).infringements.map((x: { number: string }) => x.number);
+    expect(await queue()).toContain(posted);
+    expect(await queue()).not.toContain(affixed);
+    expect((await (await fetch(`${base}/api/console/infringements/${affixed}/posted`, { method: 'POST', headers: staff })).json()).error).toBe('state');
+    expect((await (await fetch(`${base}/api/console/infringements/${posted}/posted`, { method: 'POST', headers: staff })).json()).status).toBe('posted');
+    expect(await queue()).not.toContain(posted);
+    expect((await detail(posted)).service).toMatchObject({ method: 'post', postedBy: expect.any(String) });
+
+    // A voided notice is not served: refused by the server and by the handset (Codex review, PR 27).
+    const voided = await issue('sVoid', 'affix');
+    await drain(['infringement']);
+    const devHeaders = { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': dev.keyId, 'Content-Type': 'application/json' };
+    expect((await (await fetch(`${base}/api/infringements/${voided}/void-request`, { method: 'POST', headers: devHeaders, body: JSON.stringify({ reason: 'officer_error' }) })).json()).status).toBe('void_requested');
+    expect((await (await fetch(`${base}/api/console/infringements/${voided}/void-decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) })).json()).status).toBe('voided');
+    const refused = await (await serviceCall(voided, { method: 'post', servedAt: toLocalIso(t(9, 0)), prints: 0, changeReason: 'x' })).json();
+    expect(refused).toMatchObject({ error: 'state', message: expect.stringMatching(/voided/) });
+    const { saveScan } = await import('../src/lib/db');
+    await saveScan({ ...scan('sVoid', t(8, 20, 5)), observationId: null, infringement: { status: 'voided', sync: 'synced', pinSource: 'device', handoffId: 'h0', number: voided, offenceCode: '702', offenceOverridden: false, timeFrom: 0, timeTo: 0, officerNumber: '5123' } });
+    await expect(backend.serveInfringement(voided)).rejects.toThrow(/voided/);
+    expect(backend.canServe({ status: 'issued', sync: 'rejected' })).toBe(false);
+    expect(backend.canServe({ status: 'void_requested', sync: 'synced' })).toBe(true);
+
+    // The A4 evidence package, built from what the backend holds now.
+    const pkg = await fetch(`${base}/api/console/infringements/${affixed}/package.pdf`, { headers: staff });
+    expect(pkg.status).toBe(200);
+    expect(pkg.headers.get('content-type')).toBe('application/pdf');
+    const { PDFDocument } = await import('pdf-lib');
+    const doc = await PDFDocument.load(new Uint8Array(await pkg.arrayBuffer()));
+    expect(doc.getTitle()).toContain('evidence package');
+    expect(doc.getPageCount()).toBeGreaterThanOrEqual(7);
+    expect(Math.round(doc.getPage(0).getWidth())).toBe(595);
+    const unissued = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sNone' });
+    await backend.syncNow();
+    expect((await fetch(`${base}/api/console/infringements/${unissued.number}/package.pdf`, { headers: staff })).status).toBe(409);
+    await signer.closeNumber(unissued.number, null);
+    await backend.syncNow();
   });
 
   it('pointing the handset at another backend: fresh registration, signing key and chain there; the first backend\'s state is kept', async () => {

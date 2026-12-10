@@ -109,8 +109,10 @@ jobs:
       - name: Build debug APK
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
-      - name: Build signed release APK (when signing secrets are configured)
-        if: env.HAS_KEYSTORE == 'true'
+      # Owner 10/12/2026: only main and v* tags are signed with the release key, so code that has
+      # not been merged is never signed as a release (docs/ANDROID-RELEASES.md).
+      - name: Build signed release APK (main or a v* tag, when signing secrets are configured)
+        if: env.HAS_KEYSTORE == 'true' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Managed configuration shown to a council's device management (e.g. Microsoft Intune) for
+     PlateWatch (owner 10/12/2026). See docs/ANDROID-RELEASES.md. -->
+<resources>
+    <string name="mc_apk_updates_title">APK updates</string>
+    <string name="mc_apk_updates_description">In app: PlateWatch checks its server and offers new versions to the officer. Managed: the organisation\'s device management installs new versions; PlateWatch never offers one.</string>
+    <string name="mc_apk_updates_in_app">In app</string>
+    <string name="mc_apk_updates_managed">Managed by device management</string>
+    <string-array name="mc_apk_updates_entries">
+        <item>@string/mc_apk_updates_in_app</item>
+        <item>@string/mc_apk_updates_managed</item>
+    </string-array>
+    <string-array name="mc_apk_updates_values">
+        <item>in_app</item>
+        <item>managed</item>
+    </string-array>
+    <string name="mc_web_updates_title">Live updates</string>
+    <string name="mc_web_updates_description">Allow PlateWatch to download updates to its screens and rules from its server between APK releases. Off: the app changes only when a new APK is installed.</string>
+</resources>

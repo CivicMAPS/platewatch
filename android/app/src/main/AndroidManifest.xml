@@ -49,6 +49,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- Managed configuration for device management such as Microsoft Intune (owner 10/12/2026). -->
+        <meta-data
+            android:name="android.content.APP_RESTRICTIONS"
+            android:resource="@xml/app_restrictions" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

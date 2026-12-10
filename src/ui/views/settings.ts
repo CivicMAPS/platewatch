@@ -3,7 +3,7 @@ import { PLATE_STATE_CODES } from '../../lib/plate';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { createBackup, restoreBackup, restoreSummary } from '../../lib/backup';
 import { parseImportFile } from '../../lib/importer';
-import { manualPermitFlag } from '../../lib/permitList';
+import { manualPermitFlag, observedPermitKeys } from '../../lib/permitList';
 import { countDismissed, enqueueAll, purgeScansOlderThan, putPermitFlags } from '../../lib/db';
 import { BackendError, backendSettingsChanged, backendState, holdSync, onBackendChange, registerDevice, syncNow, testConnection } from '../../lib/backend';
 import { clearDiagnostics, countDiagnostics, diagnosticsExport } from '../../lib/diagnostics';
@@ -14,6 +14,7 @@ import { hasPatrol, patrol } from '../../lib/patrol';
 import { warmUpOcr } from '../../lib/ocr';
 import { deviceTimeZone, formatStamp } from '../../lib/time';
 import type { App, View } from '../app';
+import type { PlateFlag } from '../../lib/types';
 import { banner, header, icon, page, spinner, statusPill } from '../components';
 import { offlineMaps } from '../offlineMaps';
 import { LEAD_MAX_MIN, LEAD_MIN_MIN, leadMinutes } from '../../lib/segmentAlarm';
@@ -171,11 +172,16 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       const r = parseImportFile(await file.text(), file.name, now);
       if (r.kind !== 'permits-csv') throw new Error('Not a PlateWatch backup or a disability & PX2 permits CSV.');
       const permits = r.permits ?? [];
-      const kept = await putPermitFlags(permits.map((p) => manualPermitFlag(p, now)), { keepProtected: !canRemoveTagsOnDevice(policyContext()) });
-      const added = permits.length - kept.length;
+      const removed: PlateFlag[] = [];
+      const kept = await putPermitFlags(permits.map((p) => manualPermitFlag(p, now)), {
+        keepProtected: !canRemoveTagsOnDevice(policyContext()),
+        observed: observedPermitKeys(permits), onRemoved: (f) => removed.push(f),
+      });
+      const added = permits.length - kept.length - removed.length;
       const skipped = r.issues.length ? ` ${r.issues.length} row(s) not imported: ${r.issues.slice(0, 3).map((i) => `${i.row ? `row ${i.row}: ` : ''}${i.message}`).join(' ')}` : '';
       const protectedNote = kept.length ? ` ${kept.length} left as tagged (changed in CommandMAPS): ${kept.map((f) => f.plate).join(', ')}.` : '';
-      app.toast(`Imported ${added} disability/PX2 permit(s) to the permit list.${protectedNote}${skipped}`, added ? (skipped || protectedNote ? 'warn' : 'success') : 'error');
+      const removedNote = removed.length ? ` ${removed.length} not added: removed on this device after the observation (${removed.map((f) => f.plate).join(', ')}).` : '';
+      app.toast(`Imported ${added} disability/PX2 permit(s) to the permit list.${protectedNote}${removedNote}${skipped}`, added ? (skipped || protectedNote || removedNote ? 'warn' : 'success') : 'error');
     } catch (e) {
       app.toast(`Import failed: ${(e as Error).message}`, 'error');
     } finally {

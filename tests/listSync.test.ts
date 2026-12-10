@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, closeDb, deleteFlag, deleteList, enqueue, enqueueLists, getFlag, getList,
-  getFlags, getKv, getLists, getOutbox, getQueuedList, getScan, putFlag, putKv, putList, putLists, putPermitFlags, removeOutbox, replaceAll, saveScan,
+  getFlagRemoval, getFlags, getKv, getLists, getOutbox, getQueuedList, getScan, putFlag, putKv, putList, putLists, putPermitFlags, removeOutbox, replaceAll, saveScan,
 } from '../src/lib/db';
 import { listGoesUp } from '../src/lib/backend';
 import type { HotList, ScanRecord } from '../src/lib/types';
@@ -171,6 +171,31 @@ describe('PR #25 review: permit tags on the device', () => {
     // The development build may replace any tag.
     expect(await putPermitFlags([tag({ key: 'EMR001', plate: 'EMR001', createdAt: 60 })], { keepProtected: false })).toEqual([]);
     expect((await getFlag('EMR001'))?.kind).toBe('px2');
+  });
+
+  it('an observed permit removed on this device at or after the observation is not added again', async () => {
+    await putFlag(tag({ key: 'RM0001', plate: 'RM0001', createdAt: 5 }));
+    await deleteFlag('RM0001');
+    const removedAt = (await getFlagRemoval('RM0001'))!.at;
+    await clearOutbox();
+    const removed: string[] = [];
+    const observedBefore = tag({ key: 'RM0001', plate: 'RM0001', createdAt: removedAt - 1000 });
+    const fresh = tag({ key: 'NEW002', plate: 'NEW002', createdAt: 7 });
+    const kept = await putPermitFlags([observedBefore, fresh], {
+      keepProtected: false, observed: new Set(['RM0001', 'NEW002']), onRemoved: (f) => removed.push(f.key),
+    });
+    expect(kept).toEqual([]);
+    expect(removed).toEqual(['RM0001']);
+    expect(await getFlag('RM0001')).toBeUndefined();
+    expect(await keys()).toEqual(['flag:NEW002']);
+    // Seen again after the removal: added back, dated from the observation.
+    await putPermitFlags([{ ...observedBefore, createdAt: removedAt + 1000 }], { keepProtected: false, observed: new Set(['RM0001']), onRemoved: (f) => removed.push(f.key) });
+    expect((await getFlag('RM0001'))?.createdAt).toBe(removedAt + 1000);
+    // Without an observation (added now), the import re-adds the tag after the removal, as before.
+    await deleteFlag('RM0001');
+    await putPermitFlags([observedBefore], { keepProtected: false });
+    expect((await getFlag('RM0001'))!.createdAt).toBeGreaterThan((await getFlagRemoval('RM0001'))!.at);
+    expect(removed).toEqual(['RM0001']);
   });
 
   it('lists and permits from one import are saved together or not at all', async () => {

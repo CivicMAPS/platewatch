@@ -224,7 +224,10 @@ async function main() {
   const checkContrast = async (selector, name) => {
     for (const theme of ['light', 'dark']) {
       await page.evaluate((t) => { const r = document.documentElement; if (t === 'dark') r.dataset.theme = 'dark'; else delete r.dataset.theme; }, theme);
-      await sleep(80);
+      // A theme switch starts colour transitions (buttons: 120 ms). Read the colours only once they
+      // have finished: a fixed 80 ms sleep read the snooze button mid-transition on CI (1.98:1).
+      await sleep(30);
+      await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished.catch(() => {}))));
       const fails = await page.$$eval(selector, (roots) => {
         const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
         const rgba = (c) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = '#000'; ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); const d = ctx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };

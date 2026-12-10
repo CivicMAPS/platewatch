@@ -635,12 +635,19 @@ export async function putFlag(f: PlateFlag): Promise<void> {
  * transaction and queued for the backend. With `keepProtected` (EnforcementMAPS: tags are removed
  * in CommandMAPS only), a plate already tagged as an emergency or resident-permit vehicle keeps
  * that tag: replacing it would be a removal. Returns the permits not saved for that reason.
+ * A permit in `observed` (keys whose createdAt is when the vehicle was seen, a CSV's observed_at)
+ * that the device removed at or after that time is not added again: `onRemoved` gets each one.
  */
-export async function putPermitFlags(fs: readonly PlateFlag[], opts: { keepProtected: boolean; lists?: readonly PlateList[] }): Promise<PlateFlag[]> {
+export async function putPermitFlags(
+  fs: readonly PlateFlag[],
+  opts: { keepProtected: boolean; lists?: readonly PlateList[]; observed?: ReadonlySet<string>; onRemoved?: (f: PlateFlag) => void },
+): Promise<PlateFlag[]> {
   const lists = opts.lists ?? [];
   if (!fs.length && !lists.length) return [];
   const tx = (await db()).transaction(['flags', 'lists', 'kv', 'outbox'], 'readwrite');
   const kept: PlateFlag[] = [];
+  const removed: PlateFlag[] = [];
+  let saved = 0;
   try {
     // Lists from the same import go in the same transaction: all of it is saved, or none.
     for (const l of lists) {
@@ -655,8 +662,13 @@ export async function putPermitFlags(fs: readonly PlateFlag[], opts: { keepProte
         continue;
       }
       const removal = await tx.objectStore('kv').get(FLAG_REMOVAL + f.key) as FlagRemoval | undefined;
+      if (removal && opts.observed?.has(f.key) && removal.at >= f.createdAt) {
+        removed.push(f);
+        continue;
+      }
       await tx.objectStore('flags').put(tagAfterRemoval(f, removal));
       await queue(tx.objectStore('outbox'), 'flag', f.key);
+      saved++;
     }
   } catch (e) {
     // A write refused outright (a bad record) does not abort the transaction by itself.
@@ -665,7 +677,8 @@ export async function putPermitFlags(fs: readonly PlateFlag[], opts: { keepProte
     throw e;
   }
   await tx.done;
-  if (lists.length || fs.length > kept.length) queued();
+  if (lists.length || saved) queued();
+  for (const f of removed) opts.onRemoved?.(f);
   return kept;
 }
 

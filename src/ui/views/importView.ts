@@ -5,7 +5,7 @@
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { getFlags, getLists, getTimedLists, putPermitFlags } from '../../lib/db';
-import { manualPermitFlag } from '../../lib/permitList';
+import { manualPermitFlag, observedPermitKeys } from '../../lib/permitList';
 import { plateKey, normalisePlate } from '../../lib/plate';
 import { releaseToCsv } from '../../lib/kerbsideRelease';
 import { councilCode, listsToRelease } from '../../lib/releaseAdapters';
@@ -13,7 +13,7 @@ import { unzipEntry, zipStore } from '../../lib/zip';
 import { deviceTimeZone } from '../../lib/time';
 import { saveFile } from '../../lib/files';
 import { CSV_TEMPLATES, parseImportFile, planImport, templateCsv, type ImportPlan, type ImportResult } from '../../lib/importer';
-import type { PlateList } from '../../lib/types';
+import type { PlateFlag, PlateList } from '../../lib/types';
 import type { App, View } from '../app';
 import { banner, header, icon, page, spinner, statusPill } from '../components';
 import { canImportOnDevice, canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
@@ -111,14 +111,19 @@ export function importView(_p: Record<string, string>, app: App): View {
     try {
       const now = Date.now();
       // Lists and permits in one transaction: if anything fails, nothing is saved.
-      const kept = await putPermitFlags(ps.map((x) => manualPermitFlag(x, now)), { keepProtected: !canRemoveTagsOnDevice(policyContext()), lists });
-      const added = ps.length - kept.length;
+      const removed: PlateFlag[] = [];
+      const kept = await putPermitFlags(ps.map((x) => manualPermitFlag(x, now)), {
+        keepProtected: !canRemoveTagsOnDevice(policyContext()), lists,
+        observed: observedPermitKeys(ps), onRemoved: (f) => removed.push(f),
+      });
+      const added = ps.length - kept.length - removed.length;
       const done = [
         ...(lists.length || !ps.length ? [`${p.created.length} list(s) created, ${p.updated.length} updated`] : []),
         ...(ps.length ? [`${added} disability/PX2 permit(s) on the permit list`] : []),
         ...(kept.length ? [`${kept.length} left as tagged (emergency or resident permit: changed in CommandMAPS): ${kept.map((f) => f.plate).join(', ')}`] : []),
+        ...(removed.length ? [`${removed.length} not added: removed on this device after the observation (${removed.map((f) => f.plate).join(', ')})`] : []),
       ];
-      app.toast(`Imported: ${done.join('; ')}.`, kept.length ? 'warn' : 'success');
+      app.toast(`Imported: ${done.join('; ')}.`, kept.length || removed.length ? 'warn' : 'success');
       app.navigate('/', true);
     } catch (e) {
       failure = { title: 'Import failed — nothing was saved', body: (e as Error).message };

@@ -144,23 +144,30 @@ export function registerLists(
   /** Publish system lists (e.g. from a PlateWatch backup file) to every handset. The console's version wins. */
   r.on('POST', '/api/console/lists/publish', async (c) => {
     const s = await deps.staffAuth(c, MANAGER_ROLES);
-    const b = await c.body<{ lists?: unknown[]; from?: string }>();
+    const b = await c.body<{ lists?: unknown[]; from?: string; addOnly?: boolean }>();
     if (!Array.isArray(b.lists) || !b.lists.length) throw new HttpError(400, 'lists', 'No lists to publish.');
     if (b.lists.length > 2000) throw new HttpError(413, 'lists', 'Publish at most 2000 lists at a time.');
     const from = str(b.from, 200).trim() || 'CommandMAPS console';
     const at = Date.now();
     const lists = b.lists.map((l) => validList(l, (l as { id?: unknown })?.id as string));
-    await change(async (q) => {
+    const published = await change(async (q) => {
+      let count = 0;
       for (const l of lists) {
         // After the version it replaces, even one stamped by a handset whose clock runs ahead.
         const row = await current(q, l.id);
+        // A council inventory retry must preserve verified lists and intentional deletions.
+        if (b.addOnly === true && (row || (l.externalId && (await q.query(
+          "select 1 from lists where deleted_at is null and body->>'externalId' = $1 limit 1", [l.externalId],
+        )).rowCount))) continue;
         const stamp = Math.max(at, (row?.updated_at.getTime() ?? 0) + 1);
         const body = { ...l, updatedAt: stamp, source: { origin: 'system', importedFrom: from, importedAt: at } };
         await write(q, { id: l.id, type: l.type, source: 'system', owner: null, body, at: stamp, deleted: false, by: `${s.name} (${s.id})` });
+        count++;
       }
+      return count;
     });
-    await deps.audit(c, 'lists_published', 'list', lists.map((l) => l.id).join(',').slice(0, 200), { count: lists.length, from });
-    return { published: lists.length };
+    await deps.audit(c, 'lists_published', 'list', lists.map((l) => l.id).join(',').slice(0, 200), { count: published, from });
+    return { published };
   });
 
   r.on('POST', '/api/console/lists/:id/delete', async (c) => {

@@ -184,6 +184,8 @@ export function listDetailView(params: Record<string, string>, app: App): View {
         ${l.segment.subFrom ? html`<p class="text-sm text-neutral-800">Part of side: ${l.segment.subFrom}${l.segment.subTo ? ` → ${l.segment.subTo}` : ''}</p>` : nothing}
         <p class="text-sm text-neutral-600">${[l.patrolZone || l.patrolZoneName ? zoneLabel(l.patrolZone?.trim() || l.patrolZoneName!.trim(), l.patrolZoneName?.trim()) : '', l.rpa ? `RPA ${l.rpa}` : '', l.segment.suburb, l.segment.side !== 'both' ? `${l.segment.side} side` : 'both sides', l.displayId ? `Segment ${l.displayId}` : l.roadSegmentId ? `Segment ID ${l.roadSegmentId}` : ''].filter(Boolean).join(' · ')}</p>
         ${l.bays?.length ? html`<p class="text-sm text-neutral-600">Bays <span class="font-plate">${formatBays(l.bays)}</span>${l.bayPoints?.length ? ` · ${l.bayPoints.length} with a position` : ''}</p>` : nothing}
+        ${l.roadReference?.bayPlates?.length ? html`<p class="text-sm text-neutral-600">Source bay plates <span class="font-plate">${l.roadReference.bayPlates.join(', ')}</span></p>` : nothing}
+        ${l.roadReference?.parkingZones?.length ? html`<p class="text-sm text-neutral-600">Source parking zones <span class="font-plate">${l.roadReference.parkingZones.join(', ')}</span></p>` : nothing}
         ${l.untimedControls?.length
           ? html`<p class="mt-2 text-xs font-semibold text-neutral-600">Other signs (not timed)</p>
               <ul class="grid gap-0.5 text-sm text-neutral-700" data-testid="untimed-controls">

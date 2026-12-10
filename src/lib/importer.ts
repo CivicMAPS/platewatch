@@ -53,6 +53,8 @@ type Draftable<T extends PlateList> = Omit<T, 'id' | 'createdAt' | 'updatedAt'>;
 export interface TimedDraft {
   kind: 'timed';
   list: Draftable<TimedList>;
+  /** The same published list ID is used by local import and the manager console. */
+  systemId?: string;
   /** No timed rules yet (still to be surveyed): imported so the segment exists. */
   pending: boolean;
   /** File (and row) it came from, for the import report. */
@@ -103,6 +105,7 @@ export type ImportKind =
   | 'civicmaps-parking-areas'
   | 'civicmaps-mixed'
   | 'civicmaps-release'
+  | 'melbourne-system-lists'
   | 'area-dataset'
   | 'permits-json'
   | 'field-capture'
@@ -1320,6 +1323,37 @@ export function parseImportFile(text: string, file: string, now = Date.now()): I
       out.issues.push({ file, message: 'File is not valid JSON.' });
       return out;
     }
+    if (isObj(data) && data.schema === 'platewatch.melbourne_system_lists.v1') {
+      out.kind = 'melbourne-system-lists';
+      const ids = new Set<string>();
+      for (const row of arr(data.lists)) {
+        const seg = isObj(row) && isObj(row.segment) ? row.segment : null;
+        const side = seg ? parseSide(str(seg.side)) : null;
+        const asset = isObj(row) ? str(row.roadSegmentId) : '';
+        const id = `com-${asset}-${side}`;
+        if (!isObj(row) || !seg || !side || !str(seg.street) || !/^\d+$/.test(asset) || row.id !== id || ids.has(id)) {
+          out.issues.push({ file, message: 'Melbourne system list has an invalid or repeated road segment and side.' });
+          out.drafts = [];
+          return out;
+        }
+        ids.add(id);
+        const refs = isObj(row.roadReference) ? row.roadReference : {};
+        const numbers = (value: unknown) => arr(value).map(str).filter((part) => /^\d+$/.test(part));
+        out.drafts.push({
+          kind: 'timed', systemId: id, source: file, pending: true,
+          list: {
+            type: 'timed', name: str(row.name) || str(seg.street), notes: '',
+            roadSegmentId: asset, displayId: `com-${asset}`, externalId: `com-${asset}:${side}:all`, areaState: 'VIC',
+            segment: { street: str(seg.street), fromStreet: str(seg.fromStreet), toStreet: str(seg.toStreet), suburb: str(seg.suburb), side },
+            ...(arr(row.bays).length ? { bays: numbers(row.bays).map(Number) } : {}),
+            roadReference: { bayPlates: numbers(refs.bayPlates), parkingZones: numbers(refs.parkingZones) },
+            restrictions: [], allowListIds: [],
+          },
+        });
+      }
+      if (!out.drafts.length) out.issues.push({ file, message: 'Melbourne system list file is empty.' });
+      return out;
+    }
     // Residential parking permits (schemas/civicmaps-parking-permit.v1.schema.json).
     const permits = permitRecords(data);
     if (permits) {
@@ -1409,6 +1443,7 @@ export function planImport(drafts: readonly ImportDraft[], existing: readonly Pl
       ? [...(l.externalId ? [`ext:${l.externalId}`] : []), `timed:${segmentKey(l.segment!)}`]
       : [`${l.type}:${l.name.trim().toLowerCase()}`];
   const index = new Map<string, PlateList>();
+  const byId = new Map(existing.map((l) => [l.id, l]));
   for (const l of existing) for (const k of keysOf(l)) if (!index.has(k)) index.set(k, l);
   const changed = new Map<string, { list: PlateList; isNew: boolean }>();
   const leftAlone = new Set<string>();
@@ -1424,7 +1459,14 @@ export function planImport(drafts: readonly ImportDraft[], existing: readonly Pl
 
   for (const d of drafts) {
     const keys = d.kind === 'bays' ? keysOf({ type: 'timed', name: '', ...d.target }) : keysOf(d.list as PlateList);
-    const found = keys.map((k) => index.get(k)).find(Boolean);
+    const systemId = d.kind === 'timed' ? d.systemId : undefined;
+    const found = systemId && d.kind === 'timed'
+      ? byId.get(systemId) ?? index.get(`ext:${d.list.externalId}`)
+      : keys.map((k) => index.get(k)).find(Boolean);
+    if (systemId && found && found.type !== 'timed' && found.type !== 'permit_zone') {
+      leftAlone.add(found.id);
+      continue;
+    }
     const target = found ? changed.get(found.id)?.list ?? found : undefined;
     if (d.kind === 'bays') {
       // Bays attach to a timed list already on the device or in this import; they never create one.
@@ -1452,7 +1494,7 @@ export function planImport(drafts: readonly ImportDraft[], existing: readonly Pl
     }
     let next: PlateList;
     let isNew = true;
-    if (!target) next = { ...structuredClone(d.list), id: uid(), createdAt: now, updatedAt: now } as PlateList;
+    if (!target) next = { ...structuredClone(d.list), id: systemId ?? uid(), createdAt: now, updatedAt: now } as PlateList;
     else {
       isNew = changed.get(target.id)?.isNew ?? false;
       if (!isNew && !opts.updateExisting) {
@@ -1462,6 +1504,7 @@ export function planImport(drafts: readonly ImportDraft[], existing: readonly Pl
       next = mergeInto(target, d, now);
     }
     changed.set(next.id, { list: next, isNew });
+    byId.set(next.id, next);
     noteFile(next.id, d.source);
     for (const k of [...keys, ...keysOf(next)]) index.set(k, next);
   }
@@ -1500,8 +1543,9 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
       ...(l.patrolZoneName ? { patrolZoneName: l.patrolZoneName } : {}),
       ...(l.rpa ? { rpa: l.rpa } : {}),
       ...(l.roadSegmentId ? { roadSegmentId: l.roadSegmentId } : {}),
-      ...(l.bays?.length ? { bays: l.bays } : {}),
+      ...(l.bays?.length && (!d.systemId || !target.bays?.length) ? { bays: l.bays } : {}),
       ...(l.bayPoints?.length ? { bayPoints: l.bayPoints } : {}),
+      ...(l.roadReference ? { roadReference: l.roadReference } : {}),
       ...(l.externalId ? { externalId: l.externalId } : {}),
       ...(l.displayId ? { displayId: l.displayId } : {}),
       ...(l.areaState ? { areaState: l.areaState } : {}),

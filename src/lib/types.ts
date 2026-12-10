@@ -229,6 +229,8 @@ export interface TimedList extends BaseList {
   bays?: number[];
   /** Bay positions (WGS84) where known, with the kerb plate number when it is not area + bay. */
   bayPoints?: BayPoint[];
+  /** Historical road inventory values for search and review. They do not configure payment or signs. */
+  roadReference?: { bayPlates: string[]; parkingZones: string[] };
   /** Signs on this stretch with no time allowance (No Stopping, No Parking, Permit Zone…). */
   untimedControls?: UntimedControl[];
   /**

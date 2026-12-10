@@ -160,7 +160,7 @@ describe('review 30/11/2026', () => {
     expect(colourFromPixels([...blue, ...red]).colour).toBe('');
   });
   it('short makes match the native list', () => {
-    const java = readFileSync(new URL('../android/app/src/main/java/au/techcorp/platewatch/PlateRules.java', import.meta.url), 'utf8');
+    const java = readFileSync(new URL('../android/app/src/main/java/au/com/civicmaps/platewatch/PlateRules.java', import.meta.url), 'utf8');
     const line = java.split('\n').find((l) => l.includes('SHORT_MAKES = Set.of('))!;
     expect([...line.matchAll(/"([A-Z]+)"/g)].map((m) => m[1]).sort()).toEqual(Object.keys(SHORT_MAKES).sort());
   });

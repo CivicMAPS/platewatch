@@ -90,7 +90,7 @@ describe('isPlateVariant', () => {
 
 describe('BADGE_WORDS', () => {
   it('matches the native list in PlateRules.java', () => {
-    const java = readFileSync(new URL('../android/app/src/main/java/au/techcorp/platewatch/PlateRules.java', import.meta.url), 'utf8');
+    const java = readFileSync(new URL('../android/app/src/main/java/au/com/civicmaps/platewatch/PlateRules.java', import.meta.url), 'utf8');
     const block = java.slice(java.indexOf('BADGE_WORDS = {'), java.indexOf('};', java.indexOf('BADGE_WORDS = {')));
     expect([...block.matchAll(/"([A-Z]+)"/g)].map((m) => m[1])).toEqual(BADGE_WORDS);
   });

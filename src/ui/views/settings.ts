@@ -20,6 +20,7 @@ import { offlineMaps } from '../offlineMaps';
 import { LEAD_MAX_MIN, LEAD_MIN_MIN, leadMinutes } from '../../lib/segmentAlarm';
 import { councilName } from '../../lib/listIndex';
 import { canPrint, choosePrinter, chosenPrinter, pairedPrinters, type PairedPrinter } from '../../lib/printer';
+import { currentUpdatePolicy, describeUpdatePolicy, isAndroidApp, onManagedConfigChange, type UpdatePolicy } from '../../lib/updatePolicy';
 import { alarmPermissions, openAlarmSettings } from '../../lib/segmentAlarmRuntime';
 import { canImportOnDevice, canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
 
@@ -79,6 +80,9 @@ export function settingsView(_p: Record<string, string>, app: App): View {
   let printer: PairedPrinter | undefined;
   let printers: PairedPrinter[] | null = null;
   let printerError = '';
+  /** Owner 10/12/2026: APK and live updates, in app or by device management (Intune). */
+  let updatePolicy: UpdatePolicy | undefined;
+  let unsubManaged: (() => void) | undefined;
   const maps = offlineMaps(app);
   let dismissedCount = 0;
   /** Add the Dismissed list to the next export (off by default; it carries evidence images). */
@@ -394,10 +398,16 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       await refresh();
       void maps.load();
       printer = await chosenPrinter();
+      updatePolicy = await currentUpdatePolicy();
+      unsubManaged = await onManagedConfigChange(async () => {
+        updatePolicy = await currentUpdatePolicy();
+        app.update();
+      });
       app.update();
     },
     unmount() {
       unsubBackend?.();
+      unsubManaged?.();
       unsubGeo?.();
       if (geoTesting) geo.stop();
     },
@@ -562,6 +572,14 @@ export function settingsView(_p: Record<string, string>, app: App): View {
                 ${printer ? html`<button type="button" class="btn-ghost" data-testid="printer-forget" @click=${async () => { await choosePrinter(null); printer = undefined; app.update(); }}>Forget printer</button>` : nothing}
                 ${printerError ? banner('alert', 'Printers not listed', printerError) : nothing}`
               : html`<p class="text-xs text-neutral-600">Printing needs the PlateWatch Android app.</p>`}
+          </section>
+
+          <section class="card mt-4 grid gap-2" data-testid="app-updates">
+            <h2 class="section-title">App updates</h2>
+            ${isAndroidApp() && updatePolicy
+              ? html`<p class="text-sm">New Android versions: <strong data-testid="apk-updates">${describeUpdatePolicy(updatePolicy).apk}</strong></p>
+                <p class="text-sm">Live updates to screens and rules: <strong data-testid="web-updates">${describeUpdatePolicy(updatePolicy).web}</strong></p>`
+              : html`<p class="text-sm">This browser app updates itself from the web each time it is opened online.</p>`}
           </section>
 
           ${backendSection()}

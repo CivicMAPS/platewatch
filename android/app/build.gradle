@@ -10,10 +10,10 @@ def signingValue = { String key, String env -> keystoreProps.getProperty(key) ?:
 def hasReleaseSigning = signingValue('storeFile', 'ANDROID_KEYSTORE_FILE') != null
 
 android {
-    namespace = "au.techcorp.platewatch"
+    namespace = "au.com.civicmaps.platewatch"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "au.techcorp.platewatch"
+        applicationId "au.com.civicmaps.platewatch"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // Every CI build gets a higher versionCode (the workflow's run number), so Android and the

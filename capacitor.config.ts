@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'au.techcorp.platewatch',
+  appId: 'au.com.civicmaps.platewatch',
   appName: 'PlateWatch',
   webDir: 'dist',
   android: {

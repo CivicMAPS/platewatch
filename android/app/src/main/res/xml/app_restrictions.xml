@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Managed configuration keys (Android Enterprise), read by ManagedConfig.java. Absent keys keep
+     the defaults below, so an unmanaged device behaves as before. -->
+<restrictions xmlns:android="http://schemas.android.com/apk/res/android">
+    <restriction
+        android:key="apk_updates"
+        android:restrictionType="choice"
+        android:title="@string/mc_apk_updates_title"
+        android:description="@string/mc_apk_updates_description"
+        android:entries="@array/mc_apk_updates_entries"
+        android:entryValues="@array/mc_apk_updates_values"
+        android:defaultValue="in_app" />
+    <restriction
+        android:key="web_updates"
+        android:restrictionType="bool"
+        android:title="@string/mc_web_updates_title"
+        android:description="@string/mc_web_updates_description"
+        android:defaultValue="true" />
+</restrictions>

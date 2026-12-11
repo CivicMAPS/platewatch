@@ -218,9 +218,11 @@ describe('home search (field test 2026-12-07 item 5)', () => {
     expect(kinds('BTP4', ['street'])).toEqual([]);
     expect(kinds('BTP4', ['meter'])[0]).toBe('match:marl-s');
   });
-  it('tick boxes narrow the fields: ZONE takes the patrol zone and permit zone (RPA)', () => {
-    expect(kinds('BTP3', ['zone'])[0]).toBe('match:far');
+  it('PEA and RPA are separate fields since 11/12/2026: PEA the patrol zone only, RPA the permit area only', () => {
+    expect([...categoryKinds(new Set(['zone']), null)]).toEqual(['zone']);
+    expect([...categoryKinds(new Set(['rpa']), null)]).toEqual(['rpa']);
     expect(kinds('Marl', ['zone'])).toEqual([]);
+    expect(kinds('Marl', ['rpa'])).toEqual([]);
   });
   it('PA (parking area) follows the council in use: EasyPark areas and parking areas, or PayStay zones', () => {
     expect([...categoryKinds(new Set(['parking_area']), 'easypark')].sort()).toEqual(['easypark', 'parkingarea']);
@@ -269,9 +271,9 @@ describe('Home tick boxes and recent lists (owner, 2026-12-07)', () => {
     store.clear();
     vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) });
   });
-  it('the tick boxes read St, PA, PEA, MID, each with a full name read aloud', () => {
-    expect(SEARCH_CATEGORIES.map((c) => c.label)).toEqual(['St', 'PA', 'PEA', 'MID']);
-    expect(SEARCH_CATEGORIES.map((c) => c.id)).toEqual(['street', 'parking_area', 'zone', 'meter']);
+  it('the Filter menu tick boxes read St, PA, MID (PEA and RPA have their own pickers, 11/12/2026), each with a full name read aloud', () => {
+    expect(SEARCH_CATEGORIES.map((c) => c.label)).toEqual(['St', 'PA', 'MID']);
+    expect(SEARCH_CATEGORIES.map((c) => c.id)).toEqual(['street', 'parking_area', 'meter']);
     for (const c of SEARCH_CATEGORIES) expect(c.name.length).toBeGreaterThan(c.label.length);
   });
   it('keeps the lists last used on this phone, newest first, without repeats, across restarts', () => {
@@ -322,14 +324,16 @@ describe('category browser under the home search (owner, 09/12/2026)', () => {
   const show = (cats: SearchCategory[], q = '', provider: 'easypark' | 'paystay' | null = null) =>
     categoryOptions(zoned, new Set(cats), q, provider).map((o) => `${o.label}:${o.value}${o.name ? `(${o.name})` : ''}×${o.count}`);
 
-  it('PEA with nothing typed lists every patrol zone (with names and list counts) and RPA, in natural order', () => {
-    expect(show(['zone'])).toEqual(['Patrol zone:1×3', 'Patrol zone:2×1', 'Patrol zone:9(South Melbourne Market)×1', 'Patrol zone:10×1', 'Patrol zone:90×1', 'RPA:7×1', 'RPA:12×1']);
+  it('PEA with nothing typed lists every patrol zone (with names and list counts) in natural order; RPA lists the RPAs', () => {
+    expect(show(['zone'])).toEqual(['Patrol zone:1×3', 'Patrol zone:2×1', 'Patrol zone:9(South Melbourne Market)×1', 'Patrol zone:10×1', 'Patrol zone:90×1']);
+    expect(show(['rpa'])).toEqual(['RPA:7×1', 'RPA:12×1']);
   });
 
   it('narrows as the officer types: values starting with it first, then containing it; zone names count', () => {
     expect(show(['zone'], '9')).toEqual(['Patrol zone:9(South Melbourne Market)×1', 'Patrol zone:90×1']);
     expect(show(['zone'], 'market')).toEqual(['Patrol zone:9(South Melbourne Market)×1']);
-    expect(show(['zone'], 'zone 1')).toEqual(['Patrol zone:1×3', 'Patrol zone:10×1', 'RPA:12×1']);
+    expect(show(['zone'], 'zone 1')).toEqual(['Patrol zone:1×3', 'Patrol zone:10×1']);
+    expect(show(['rpa'], 'rpa 1')).toEqual(['RPA:12×1']);
     expect(show(['street'], 'york')).toEqual(['Street:York Street×2']);
     expect(show(['street'], 'zzz')).toEqual([]);
   });
@@ -350,7 +354,7 @@ describe('category browser under the home search (owner, 09/12/2026)', () => {
   });
 
   it('every row shown for a pick (match, similar or name) carries it: the shown count is the option count (PR 26 review)', () => {
-    const all = categoryOptions(zoned, new Set(['zone', 'street', 'parking_area', 'meter']), '', 'easypark');
+    const all = categoryOptions(zoned, new Set(['zone', 'rpa', 'street', 'parking_area', 'meter']), '', 'easypark');
     expect(all.length).toBeGreaterThan(5);
     for (const o of all) {
       const rows = searchHome(zoned, o.query, { categories: new Set([o.category]), provider: 'easypark' });
@@ -364,7 +368,7 @@ describe('category browser under the home search (owner, 09/12/2026)', () => {
   it('lists permit-zone kerbs too, so the all-times PZ filter has values (PR 26 review)', () => {
     const pz: PermitZoneList = { type: 'permit_zone', id: 'pz', name: 'Test PZ', notes: '', createdAt: 0, updatedAt: 0, councilCode: 'copp', rpa: '25', patrolZone: '14',
       segment: { street: 'Test Street', fromStreet: 'A Street', toStreet: 'B Street', side: 'north', suburb: '' } };
-    expect(categoryOptions([pz], new Set(['zone', 'street', 'parking_area', 'meter']), '').map((o) => `${o.label}:${o.value}`)).toEqual(['Street:Test Street', 'Patrol zone:14', 'RPA:25']);
+    expect(categoryOptions([pz], new Set(['zone', 'rpa', 'street', 'parking_area', 'meter']), '').map((o) => `${o.label}:${o.value}`)).toEqual(['Street:Test Street', 'Patrol zone:14', 'RPA:25']);
     const zone = categoryOptions([pz], new Set(['zone']), '14')[0]!;
     expect(listHasOption(pz, zone)).toBe(true);
   });

@@ -140,7 +140,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,woff2,ttf}', 'melbourne/*.json'],
+        globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,woff2,ttf}', 'melbourne/*.json', 'geo/*.json'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         globIgnores: ['ocr/**'],
         navigateFallback: 'index.html',

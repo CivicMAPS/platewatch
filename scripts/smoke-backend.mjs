@@ -273,13 +273,13 @@ async function main() {
   await deviceSync();
   await app.goto(`${ORIGIN}/#/`);
   await app.waitForSelector('[aria-label^="Scan FT Gladstone St N"]', { visible: true });
-  const activeArea = await app.$eval('[data-testid=zone-chip][aria-pressed=true]', (chip) => chip.textContent.trim());
-  if (!activeArea.startsWith('Zone 10 ')) throw new Error(`Expected assigned patrol zone, got ${activeArea}`);
+  const activeArea = await app.$eval('[data-testid=home-menu-button][data-menu=pea]', (b) => b.textContent.replace(/\s+/g, ' ').trim());
+  if (!activeArea.includes('PEA 10')) throw new Error(`Expected assigned patrol zone, got ${activeArea}`);
   await consoleApi('POST', '/api/console/staff/O4471/patrol-area', 'S1', { patrolArea: null });
   await deviceSync();
   await app.goto(`${ORIGIN}/#/`);
-  await app.waitForSelector('[data-testid=zone-chip][aria-pressed=true]');
-  await app.waitForFunction(() => document.querySelector('[data-testid=zone-chip][aria-pressed=true]')?.textContent.startsWith('Unassigned'));
+  await app.waitForSelector('[data-testid=home-menu-button][data-menu=pea]');
+  await app.waitForFunction(() => document.querySelector('[data-testid=home-menu-button][data-menu=pea]')?.getAttribute('aria-pressed') === 'false');
   if (await app.$('[aria-label^="Scan FT Gladstone St N"]')) throw new Error('Cleared patrol area still visible by default');
   log('roster assignment opens the correct zone on the handset and clearing restores Unassigned');
 

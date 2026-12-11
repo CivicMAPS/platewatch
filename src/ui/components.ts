@@ -28,6 +28,9 @@ import {
   RefreshCw,
   ScanLine,
   Search,
+  SlidersHorizontal,
+  Hexagon,
+  House,
   Settings,
   Share2,
   ShieldAlert,
@@ -81,6 +84,9 @@ const ICONS = {
   bell: Bell,
   file: FileText,
   scan: ScanLine,
+  filter: SlidersHorizontal,
+  zone: Hexagon,
+  house: House,
 } as const satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

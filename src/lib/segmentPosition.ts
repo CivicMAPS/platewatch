@@ -1,0 +1,120 @@
+/**
+ * Where a kerb list is on the ground, and how far it is from the officer (owner 11/12/2026: Home
+ * lists every kerb nearest first). A list's position comes from, in order:
+ *   1. its bay positions (imported with the kerbside release);
+ *   2. the council road reference: the road segment's principal axis (City of Melbourne, from the
+ *      CivicMAPS Rebuild road reference), by road segment ID, else by street and cross streets;
+ *   3. a geocoded position cached on the device (both intersections, looked up once online).
+ * A list with none of these has no distance and goes after those that do.
+ */
+import type { PermitZoneList, StreetSegment, TimedList } from './types';
+
+export interface LatLng { lat: number; lng: number }
+
+/** One road segment's axis from the council road reference. */
+export interface RoadAxis { id: string; street: string; from: string; to: string; start: LatLng; end: LatLng }
+
+export interface RoadReference {
+  byId: Map<string, RoadAxis>;
+  byName: Map<string, RoadAxis>;
+}
+
+export type KerbList = TimedList | PermitZoneList;
+
+/** Cached geocode for a segment: its end points, or a miss (not found; not retried for a week). */
+export type GeocodeEntry = { points: LatLng[]; at: number } | { miss: true; at: number };
+
+const norm = (s: string | undefined) => (s ?? '').toLowerCase()
+  .replace(/\bst\b\.?/g, 'street').replace(/\brd\b\.?/g, 'road').replace(/\bave?\b\.?/g, 'avenue').replace(/\bpde\b\.?/g, 'parade')
+  .replace(/\bpl\b\.?/g, 'place').replace(/\bln\b\.?/g, 'lane').replace(/\bcres\b\.?/g, 'crescent').replace(/\bdr\b\.?/g, 'drive')
+  .replace(/[^a-z0-9]+/g, ' ').trim();
+
+/** Street + cross streets, in either order, as one key. */
+export function segmentNameKey(street: string, a: string, b: string): string {
+  const [x, y] = [norm(a), norm(b)].sort();
+  return `${norm(street)}|${x}|${y}`;
+}
+
+/** The key a geocode is cached under: the segment's street, cross streets and suburb. */
+export function geocodeKey(seg: Pick<StreetSegment, 'street' | 'fromStreet' | 'toStreet' | 'suburb'>): string {
+  return `${segmentNameKey(seg.street, seg.fromStreet, seg.toStreet)}|${norm(seg.suburb)}`;
+}
+
+/** Rows of public/geo/com-road-axes.json: [id, street, from, to, startLat, startLng, endLat, endLng]. */
+export type RoadAxisRow = [string, string, string, string, number, number, number, number];
+
+export function roadReference(rows: readonly RoadAxisRow[]): RoadReference {
+  const byId = new Map<string, RoadAxis>();
+  const byName = new Map<string, RoadAxis>();
+  const ambiguous = new Set<string>();
+  for (const [id, street, from, to, sLat, sLng, eLat, eLng] of rows) {
+    const axis: RoadAxis = { id, street, from, to, start: { lat: sLat, lng: sLng }, end: { lat: eLat, lng: eLng } };
+    byId.set(id, axis);
+    const key = segmentNameKey(street, from, to);
+    // A name shared by two segments is ambiguous: keep neither.
+    if (ambiguous.has(key)) continue;
+    if (byName.has(key) && byName.get(key)!.id !== id) { byName.delete(key); ambiguous.add(key); }
+    else byName.set(key, axis);
+  }
+  return { byId, byName };
+}
+
+/** The road segment ID a list names: its own field, else a council display ID (com-20567). */
+function roadSegmentIdOf(l: KerbList): string | undefined {
+  if (l.type !== 'timed') return /^com-(\d+):/i.exec(l.externalId ?? '')?.[1];
+  if (l.roadSegmentId?.trim()) return l.roadSegmentId.trim();
+  return /^com-(\d+)$/i.exec(l.displayId ?? '')?.[1];
+}
+
+/** The points that stand for a list on the ground, or null when its position is unknown. */
+export function kerbPoints(l: KerbList, ref: RoadReference | null, geocodes: ReadonlyMap<string, GeocodeEntry>): LatLng[] | null {
+  if (l.type === 'timed' && l.bayPoints?.length) return l.bayPoints.map((p) => ({ lat: p.lat, lng: p.lng }));
+  if (ref) {
+    const id = roadSegmentIdOf(l);
+    const axis = (id ? ref.byId.get(id) : undefined) ?? ref.byName.get(segmentNameKey(l.segment.street, l.segment.fromStreet, l.segment.toStreet));
+    if (axis) return [axis.start, axis.end];
+  }
+  const g = geocodes.get(geocodeKey(l.segment));
+  return g && 'points' in g && g.points.length ? g.points : null;
+}
+
+const M_PER_DEG = 111_320;
+
+/** Metres from `p` to the nearest point of the polyline through `pts` (a single point is a point). */
+export function distanceToPoints(p: LatLng, pts: readonly LatLng[]): number {
+  const kx = M_PER_DEG * Math.cos((p.lat * Math.PI) / 180);
+  const xy = (q: LatLng) => [(q.lng - p.lng) * kx, (q.lat - p.lat) * M_PER_DEG] as const;
+  if (pts.length === 1) return Math.hypot(...xy(pts[0]!));
+  let best = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [ax, ay] = xy(pts[i]!), [bx, by] = xy(pts[i + 1]!);
+    const dx = bx - ax, dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+    best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+  }
+  return best;
+}
+
+export interface Ranked<T> { item: T; distanceM: number | null }
+
+/**
+ * Nearest first. Lists without a position keep their incoming order after those with one; with no
+ * fix nothing is reordered and no distance is given.
+ */
+export function nearestFirst<T>(items: readonly T[], here: LatLng | null, pointsOf: (item: T) => LatLng[] | null): Ranked<T>[] {
+  const ranked = items.map((item, i) => {
+    const pts = here ? pointsOf(item) : null;
+    return { item, i, distanceM: pts && here ? distanceToPoints(here, pts) : null };
+  });
+  if (!here) return ranked.map(({ item }) => ({ item, distanceM: null }));
+  return ranked
+    .sort((a, b) => (a.distanceM === null ? (b.distanceM === null ? a.i - b.i : 1) : b.distanceM === null ? -1 : a.distanceM - b.distanceM || a.i - b.i))
+    .map(({ item, distanceM }) => ({ item, distanceM }));
+}
+
+/** "40 m", "850 m", "1.2 km", "12 km". */
+export function formatDistance(m: number): string {
+  if (m < 1000) return `${Math.max(10, Math.round(m / 10) * 10)} m`;
+  return m < 10_000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 1000)} km`;
+}

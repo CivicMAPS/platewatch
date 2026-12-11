@@ -49,6 +49,7 @@ import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinut
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { hasNativeOcr, readMakeNative, recognisePlateNative } from '../../lib/nativeOcr';
 import { ADDRESS_MATCH_REASON, addressMatch, type AddressMatch } from '../../lib/addressMatch';
+import { loadMelbourneAddresses, matchMelbourneAddress, melbourneRoadSegment, type MelbourneAddressIndex } from '../../lib/melbourneAddresses';
 import { diagnosticsEnabled, heartbeat, logDiag, statsProblems } from '../../lib/diagnostics';
 import { logAudit } from '../../lib/audit';
 import { tooEarlyEvent, tooEarlyRemainingMs, tooEarlyTitle } from '../../lib/tooEarly';
@@ -153,6 +154,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   const urls = new UrlBag();
 
   let list: PlateList | null = null;
+  let melbourneAddresses: MelbourneAddressIndex | null = null;
   let phase: Phase = 'starting';
   let cameraMessage = '';
   let caps: CameraCapabilities = { torch: false, zoom: null };
@@ -1271,15 +1273,23 @@ export function scanView(params: Record<string, string>, app: App): View {
    * A resident permit (RP) applies outside its registered address only (owner direction
    * 9/12/2026): the scan's GPS fix is matched to the address point. Null when not an RP hit.
    */
-  const rpAddressMatch = (hit: PermitHit): AddressMatch | null =>
-    hit.validity === 'valid' && hit.scope === 'applies' && hit.basis === 'RP'
-      ? addressMatch(hit.entry.address?.location, pending?.meta.location, pending?.meta.locationAgeMs)
-      : null;
+  const rpAddressMatch = (hit: PermitHit): AddressMatch | null => {
+    if (hit.validity !== 'valid' || hit.scope !== 'applies' || hit.basis !== 'RP') return null;
+    const address = hit.entry.address;
+    const location = pending?.meta.location;
+    const age = pending?.meta.locationAgeMs;
+    const segmentId = melbourneRoadSegment(list);
+    const council = hit.entry.council?.code.toLowerCase();
+    if (!address?.location && address && segmentId && melbourneAddresses && (!council || council === 'com')) {
+      return matchMelbourneAddress(melbourneAddresses, address, segmentId, location, age);
+    }
+    return addressMatch(address?.location, location, age);
+  };
 
   /** `addressCheck`: the officer dismissed on a timed kerb, where an RP is checked against its address. */
   const permitExemption = (hit: PermitHit, addressCheck = false): NonNullable<ScanRecord['exemption']> => {
     const m = addressCheck ? rpAddressMatch(hit) : null;
-    const address = m ? (m.status === 'at_address' ? ` · address auto ${m.distanceM} m ±${m.accuracyM} m` : ` · address visual (${m.reason})`) : '';
+    const address = m ? (m.status === 'at_address' ? ` · address auto ${m.distanceM} m ±${m.accuracyM} m${m.source ? ' · Melbourne street address directory' : ''}` : ` · address visual (${m.reason})`) : '';
     if (m) void logDiag('permit_address', { status: m.status, ...(m.status === 'confirm' ? { reason: m.reason } : {}), distanceM: m.distanceM ?? null, accuracyM: m.accuracyM ?? null });
     return {
       by: 'permit',
@@ -2816,7 +2826,7 @@ export function scanView(params: Record<string, string>, app: App): View {
                 <dt class="text-neutral-600">List</dt><dd>${h.list.name}${h.linked ? ' · linked to this segment' : ''}</dd>
               </dl>
               ${addr?.status === 'at_address'
-                ? html`<p class="mt-2 rounded-md border border-active-border bg-active-bg p-2 text-sm font-semibold text-active-strong" data-testid="permit-address" data-match="at_address">${icon('check', 'inline h-4 w-4')} At the registered address · ${addr.distanceM} m (GPS ±${addr.accuracyM} m)</p>`
+                ? html`<p class="mt-2 rounded-md border border-active-border bg-active-bg p-2 text-sm font-semibold text-active-strong" data-testid="permit-address" data-match="at_address">${icon('check', 'inline h-4 w-4')} ${addr.source ? 'GPS matches the registered street number' : 'At the registered address'} · ${addr.distanceM} m (GPS ±${addr.accuracyM} m)</p>`
                 : addr
                   ? html`<p class="mt-2 rounded-md border border-alert-border bg-alert-bg p-2 text-sm font-semibold text-alert-strong" data-testid="permit-address" data-match="confirm" data-reason=${addr.reason}>${icon('alert', 'inline h-4 w-4')} Valid permit — confirm the vehicle is outside ${where}: ${ADDRESS_MATCH_REASON[addr.reason]}${addr.distanceM !== undefined ? ` (${addr.distanceM} m, GPS ±${addr.accuracyM} m)` : ''}</p>`
                   : nothing}
@@ -2959,6 +2969,11 @@ export function scanView(params: Record<string, string>, app: App): View {
         return;
       }
       list = found;
+      if (melbourneRoadSegment(found)) {
+        void loadMelbourneAddresses().then((index) => {
+          if (!disposed && index) { melbourneAddresses = index; app.update(); }
+        });
+      }
       markListUsed(found.id);
       let lastRemote = backendState().remoteChanges;
       unsubscribeBackend = onBackendChange(() => {

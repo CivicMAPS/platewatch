@@ -30,6 +30,7 @@ const KIND_LABEL: Record<ImportResult['kind'], string> = {
   'civicmaps-parking-areas': 'CivicMAPS parking areas',
   'civicmaps-mixed': 'CivicMAPS (several kinds)',
   'civicmaps-release': 'civicmaps.kerbside_release',
+  'melbourne-system-lists': 'City of Melbourne system lists',
   'area-dataset': 'Area dataset (street segments)',
   'permits-json': 'Residential parking permits (JSON)',
   'field-capture': 'Field captures (CSV / KML / KMZ)',
@@ -63,15 +64,14 @@ export function importView(_p: Record<string, string>, app: App): View {
 
   const plan = (): ImportPlan => planImport(results.flatMap((r) => r.drafts), existing, { updateExisting });
 
-  const read = async (files: FileList | null) => {
-    if (!files?.length) return;
+  const readResults = async (load: () => Promise<ImportResult[]>) => {
     busy = true;
     failure = null;
     app.update();
     try {
       existing = await getLists();
       taggedKeys = new Set((await getFlags()).map((f) => f.key));
-      const read = await Promise.all([...files].map(async (f) => parseImportFile(await importText(f), f.name)));
+      const read = await load();
       // Picking more files adds to the selection; the same file name replaces its earlier reading.
       const names = new Set(read.map((r) => r.file));
       results = [...results.filter((r) => !names.has(r.file)), ...read];
@@ -83,6 +83,16 @@ export function importView(_p: Record<string, string>, app: App): View {
       app.update();
     }
   };
+
+  const read = (files: FileList | null) => {
+    if (files?.length) void readResults(() => Promise.all([...files].map(async (f) => parseImportFile(await importText(f), f.name))));
+  };
+
+  const readMelbourne = () => readResults(async () => {
+    const response = await fetch(`${import.meta.env.BASE_URL}melbourne/system-lists.json`);
+    if (!response.ok) throw new Error('The City of Melbourne system list file is unavailable.');
+    return [parseImportFile(await response.text(), 'City of Melbourne system lists')];
+  });
 
   const permits = () => {
     // The same plate in two files: the later file wins, as within a file.
@@ -230,6 +240,9 @@ export function importView(_p: Record<string, string>, app: App): View {
               @change=${(e: Event) => void read((e.target as HTMLInputElement).files)} />
             <button type="button" class="btn-primary mt-3 w-full" ?disabled=${busy} @click=${() => fileRef.value?.click()}>
               ${busy ? spinner() : icon('upload')} ${results.length ? 'Add more files' : 'Choose files'}
+            </button>
+            <button type="button" class="btn-secondary mt-2 w-full" data-testid="import-melbourne" ?disabled=${busy} @click=${() => void readMelbourne()}>
+              ${icon('pin')} City of Melbourne system lists
             </button>
           </section>
           ${failure ? html`<div class="mt-4">${banner('alert', failure.title, failure.body, 'import-failure')}</div>` : nothing}

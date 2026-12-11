@@ -726,6 +726,33 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       expect(again.json.current.updatedAt).toBeGreaterThan(ahead);
     });
 
+    it('a system inventory retry leaves existing extents and deleted lists alone', async () => {
+      const publish = (lists: Record<string, unknown>[], addOnly = false) =>
+        call('POST', '/api/console/lists/publish', { staff: sup, body: { lists, addOnly } });
+      const placeholder = { id: 'com-21649-north', externalId: 'com-21649:north:all', type: 'timed', name: 'Inventory', updatedAt: t(8), restrictions: [] };
+      const confirmed = { ...placeholder, id: 'existing-melbourne-list', name: 'Verified north kerb', restrictions: [{ code: '1P' }] };
+      const other = { ...placeholder, id: 'com-21649-south', externalId: 'com-21649:south:all' };
+      expect((await publish([confirmed])).json).toEqual({ published: 1 });
+      expect((await publish([placeholder, other], true)).json).toEqual({ published: 1 });
+      expect((await publish([placeholder, other], true)).json).toEqual({ published: 0 });
+      expect((await call('POST', `/api/console/lists/${other.id}/delete`, { staff: sup })).status).toBe(200);
+      expect((await publish([other], true)).json).toEqual({ published: 0 });
+      expect((await pull(B)).lists).toContainEqual(expect.objectContaining({ id: confirmed.id, list: expect.objectContaining({ restrictions: [{ code: '1P' }] }) }));
+    });
+
+    it('a kerb deleted under another list ID is not republished by an inventory retry (PR #30 review)', async () => {
+      const publish = (lists: Record<string, unknown>[], addOnly = false) =>
+        call('POST', '/api/console/lists/publish', { staff: sup, body: { lists, addOnly } });
+      const inventory = { id: 'com-30001-east', externalId: 'com-30001:east:all', type: 'timed', name: 'Inventory', updatedAt: t(8), restrictions: [] };
+      const existing = { ...inventory, id: 'kerb-entered-by-hand', name: 'Hand-entered east kerb', restrictions: [{ code: '2P' }] };
+      expect((await publish([existing])).json).toEqual({ published: 1 });
+      expect((await publish([inventory], true)).json).toEqual({ published: 0 });
+      // The manager removes the kerb on purpose: a retry must not bring it back under the inventory's ID.
+      expect((await call('POST', `/api/console/lists/${existing.id}/delete`, { staff: sup })).status).toBe(200);
+      expect((await publish([inventory], true)).json).toEqual({ published: 0 });
+      expect((await pull(B)).lists.some((l: { id: string; list: unknown }) => l.id === inventory.id && l.list)).toBe(false);
+    });
+
     it('enforcementmaps: system lists come from the console only; officer lists stay with their officer', async () => {
       const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
       const enforce = createServer((req, res) => void handler(req, res));

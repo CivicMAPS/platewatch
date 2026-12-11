@@ -21,10 +21,10 @@ export const ADDRESS_MATCH = {
   maxFixAgeMs: FRESH_MS,
 } as const;
 
-export type AddressMatchReason = 'no_address_point' | 'no_fix' | 'stale_fix' | 'poor_accuracy' | 'too_far';
+export type AddressMatchReason = 'no_address_point' | 'no_fix' | 'stale_fix' | 'poor_accuracy' | 'too_far' | 'ambiguous_address' | 'different_address';
 
 export type AddressMatch =
-  | { status: 'at_address'; distanceM: number; accuracyM: number }
+  | { status: 'at_address'; distanceM: number; accuracyM: number; source?: 'melbourne_directory' }
   | { status: 'confirm'; reason: AddressMatchReason; distanceM?: number; accuracyM?: number };
 
 export function addressMatch(
@@ -51,4 +51,6 @@ export const ADDRESS_MATCH_REASON: Record<AddressMatchReason, string> = {
   stale_fix: 'GPS fix too old',
   poor_accuracy: 'GPS accuracy too low',
   too_far: 'scan not at the address',
+  ambiguous_address: 'GPS also matches a nearby address',
+  different_address: 'the closest mapped address differs from the registered address or segment',
 };

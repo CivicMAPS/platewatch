@@ -140,7 +140,8 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,woff2,ttf}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,woff2,ttf}', 'melbourne/*.json'],
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         globIgnores: ['ocr/**'],
         navigateFallback: 'index.html',
         // When the backend serves this app, its API and the CommandMAPS console share the origin.

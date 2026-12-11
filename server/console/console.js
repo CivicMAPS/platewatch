@@ -457,9 +457,10 @@ async function publishLists(input) {
     const data = JSON.parse(await f.text());
     const lists = Array.isArray(data) ? data : Array.isArray(data.lists) ? data.lists : [];
     if (!lists.length) throw new Error('No lists in this file.');
+    const addOnly = data.schema === 'platewatch.melbourne_system_lists.v1';
     let published = 0;
-    for (let i = 0; i < lists.length; i += 200) published += (await api('POST', '/api/console/lists/publish', { lists: lists.slice(i, i + 200), from: f.name })).published;
-    toast(`${published} list${published === 1 ? '' : 's'} published to every handset.`);
+    for (let i = 0; i < lists.length; i += 200) published += (await api('POST', '/api/console/lists/publish', { lists: lists.slice(i, i + 200), from: f.name, ...(addOnly ? { addOnly } : {}) })).published;
+    toast(`${published} list${published === 1 ? '' : 's'} published to every handset.${addOnly ? ` ${lists.length - published} already held.` : ''}`);
     await refresh();
   } catch (e) { toast(e.message); }
 }

@@ -183,3 +183,106 @@ export function spaceTypeOf(r: Pick<TimedRestriction, 'spaceType' | 'description
 
 /** A release / CSV rule type as a space type. */
 export const spaceTypeOfRule = (type: string | undefined | null): SpaceType => (type === 'metered' ? 'meter' : type === 'ticket' ? 'ticket' : 'timed');
+
+/**
+ * Owner 11/12/2026: "permit zone at all other times" on a timed kerb (e.g. 2P Mon–Fri 08:00–18:00,
+ * PZ at all other times). The officer ticks one box; the PZ periods are the week minus every
+ * restriction's period, worked out here so nothing has to be typed.
+ */
+export const ALL_OTHER_TIMES = 'All other times';
+
+const DAY = 1440;
+const WEEK = 7 * DAY;
+
+/** Minutes of the week (Sunday 00:00 = 0) taken by the restrictions. */
+function takenMinutes(restrictions: readonly TimedRestriction[]): Uint8Array {
+  const taken = new Uint8Array(WEEK);
+  const mark = (from: number, to: number) => { for (let m = from; m < to; m++) taken[((m % WEEK) + WEEK) % WEEK] = 1; };
+  for (const r of restrictions) {
+    for (const d of r.days) {
+      const base = d * DAY;
+      if (r.allDay) { mark(base, base + DAY); continue; }
+      const s = parseHhmm(r.startTime);
+      const e = parseHhmm(r.endTime);
+      if (s === null || e === null || s === e) continue;
+      mark(base + s, e > s ? base + e : base + DAY + e);
+    }
+  }
+  return taken;
+}
+
+const hhmmOf = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+/**
+ * The "all other times" hours in a few words, e.g. "Mon–Thu 18:00–08:00 · Fri 18:00–Mon 08:00"
+ * for 2P Mon–Fri 08:00–18:00; '' when the restrictions cover the whole week.
+ */
+export function allOtherTimesText(restrictions: readonly TimedRestriction[]): string {
+  const taken = takenMinutes(restrictions);
+  const firstTaken = taken.indexOf(1);
+  if (firstTaken < 0) return 'All times';
+  // Free stretches, walking the week once from a taken minute so none is split at Sunday 00:00.
+  const stretches: { from: number; len: number }[] = [];
+  let from = -1;
+  for (let i = 1; i <= WEEK; i++) {
+    const m = (firstTaken + i) % WEEK;
+    const free = i < WEEK && !taken[m];
+    if (free && from < 0) from = m;
+    if (!free && from >= 0) { stretches.push({ from, len: (m - from + WEEK) % WEEK || WEEK }); from = -1; }
+  }
+  const nightly = new Map<string, Weekday[]>();
+  const spans: string[] = [];
+  for (const { from: f, len } of stretches) {
+    const day = Math.floor(f / DAY) as Weekday;
+    const end = (f + len) % WEEK;
+    // Under a day (an evening, a night, a morning): grouped by its hours across days.
+    if (len < DAY) {
+      const key = `${hhmmOf(f % DAY)}–${end % DAY === 0 ? '24:00' : hhmmOf(end % DAY)}`;
+      nightly.set(key, [...(nightly.get(key) ?? []), day]);
+    } else if (f % DAY === 0 && end % DAY === 0) {
+      // Whole days: "Sat–Sun all day".
+      const days: Weekday[] = [];
+      for (let d = 0; d < len / DAY; d++) days.push(((day + d) % 7) as Weekday);
+      spans.push(`${summariseDays(days)} all day`);
+    } else spans.push(`${DAY_SHORT[day]} ${hhmmOf(f % DAY)}–${DAY_SHORT[Math.floor(end / DAY)]} ${hhmmOf(end % DAY)}`);
+  }
+  return [...[...nightly].map(([hours, days]) => `${summariseDays(days)} ${hours}`), ...spans].join(' · ');
+}
+
+export function allOtherTimes(restrictions: readonly TimedRestriction[]): UntimedControl[] {
+  const taken = takenMinutes(restrictions);
+  // Free stretches inside each day, as [start, end) minutes of that day.
+  const pieces: { day: Weekday; s: number; e: number }[] = [];
+  for (let d = 0; d < 7; d++) {
+    let s = -1;
+    for (let m = 0; m <= DAY; m++) {
+      const free = m < DAY && !taken[d * DAY + m];
+      if (free && s < 0) s = m;
+      if (!free && s >= 0) { pieces.push({ day: d as Weekday, s, e: m }); s = -1; }
+    }
+  }
+  // A stretch to midnight that runs on into the next morning reads as one overnight period (18:00–08:00).
+  const periods: { day: Weekday; s: number; e: number; allDay: boolean }[] = [];
+  const used = new Set<number>();
+  pieces.forEach((p, i) => {
+    if (used.has(i)) return;
+    const allDay = p.s === 0 && p.e === DAY;
+    if (!allDay && p.e === DAY) {
+      const next = pieces.findIndex((q, j) => !used.has(j) && j !== i && q.day === (p.day + 1) % 7 && q.s === 0 && q.e < DAY);
+      if (next >= 0) { used.add(next); periods.push({ day: p.day, s: p.s, e: pieces[next]!.e, allDay: false }); return; }
+    }
+    periods.push({ ...p, allDay });
+  });
+  const hhmm = (m: number) => m === DAY ? '24:00' : `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  const grouped = new Map<string, UntimedControl>();
+  for (const p of periods) {
+    const key = p.allDay ? 'all' : `${p.s}-${p.e}`;
+    const g = grouped.get(key);
+    if (g) g.days.push(p.day);
+    else grouped.set(key, { control: 'permit_zone', label: 'Permit zone', days: [p.day], allDay: p.allDay, startTime: p.allDay ? '00:00' : hhmm(p.s), endTime: p.allDay ? '24:00' : hhmm(p.e), description: ALL_OTHER_TIMES });
+  }
+  return [...grouped.values()];
+}
+
+/** True for PZ periods made by the "All other times" box (shown as one sign line). */
+export const isAllOtherTimes = (c: Pick<UntimedControl, 'control' | 'description'>): boolean => c.control === 'permit_zone' && c.description === ALL_OTHER_TIMES;

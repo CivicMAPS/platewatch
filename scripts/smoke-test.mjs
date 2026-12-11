@@ -216,6 +216,20 @@ async function main() {
     await page.type(selector, value);
   };
   const waitText = (text, timeout = 30000) => page.waitForSelector(`::-p-text(${text})`, { visible: true, timeout });
+  /**
+   * Owner 11/12/2026: messages that need no action go to the bell's list, not the screen. Waits for a
+   * new entry (since the last waitNotice) holding the text; returns its tone.
+   */
+  let lastNotice = 0;
+  page.on('load', () => { lastNotice = 0; }); // the list starts afresh with each page load
+  const waitNotice = async (text, timeout = 30000) => {
+    const handle = await page.waitForFunction((t, after) => [...document.querySelectorAll('[data-testid=notice-log] li')]
+      .find((li) => Number(li.dataset.id) > after && li.textContent.includes(t)), { timeout }, text, lastNotice)
+      .catch(async (e) => { throw new Error(`notice "${text}" not found after #${lastNotice}; log: ${await page.$eval('[data-testid=notice-log]', (el) => [...el.children].slice(0, 5).map((li) => `#${li.dataset.id} ${li.textContent}`).join(' | ')).catch(() => 'none')} (${e.message})`); });
+    const { id, tone } = await handle.evaluate((li) => ({ id: Number(li.dataset.id), tone: li.dataset.tone }));
+    lastNotice = id;
+    return tone;
+  };
   /** Owner 11/12/2026: areas are picked from Home's PEA / RPA menus ('' = Unassigned). */
   const pickArea = async (value, menu = 'pea') => {
     await page.waitForSelector(`[data-testid=home-menu-button][data-menu=${menu}]`, { visible: true });
@@ -493,8 +507,44 @@ async function main() {
   await click('Save list');
   await waitText('Tracked vehicles (0)');
   await waitText('PayStay 338851200001 (meter GLP1)');
-  log('timed list saved (segment, between streets, restriction paid with PayStay + meter, linked allow list)');
+  // Owner 11/12/2026: a confirmation needs no action, so it goes to the bell's list, not the screen.
+  if ((await waitNotice('Timed list saved.')) !== 'success') throw new Error('save confirmation should be a success notice');
+  if (/saved/i.test(await page.$eval('[data-testid=toast]', (e) => e.textContent).catch(() => ''))) throw new Error('a success message should not pop up');
+  if ((await page.$eval('[data-testid=notice-count]', (e) => e.textContent.trim())) === '') throw new Error('bell should count the new notice');
+  await page.click('[data-testid=notice-bell]');
+  await page.waitForSelector('[data-testid=notice-panel] [data-testid=notice-item][data-tone=success]', { visible: true });
+  if (!/Timed list saved\./.test(await page.$eval('[data-testid=notice-panel]', (e) => e.textContent))) throw new Error('bell list should hold the save');
+  if (await page.$('[data-testid=notice-count]')) throw new Error('opening the bell marks notices read');
+  await shot('notice-panel');
+  await page.click('[data-testid=notice-bell]');
+  await page.waitForSelector('[data-testid=notice-panel]', { hidden: true });
+  log('timed list saved (segment, between streets, restriction paid with PayStay + meter, linked allow list); confirmation in the bell list, not on screen');
   const timedUrl = page.url();
+
+  // Owner 11/12/2026: the allowance comes from the sign code, typed only when the code gives none;
+  // "Permit zone at all other times" is one tick, its hours worked out from the restrictions.
+  await page.goto(`${ORIGIN}/#/new/timed`);
+  await page.waitForSelector('[data-testid=allowance-from-code]', { visible: true, timeout: 8000 }).catch(async (e) => {
+    throw new Error(`${e.message}: ${page.url()} ${await page.$$eval('[id^=code-], [id^=limit-]', (els) => els.map((x) => `${x.id}=${x.value}`).join(','))}`);
+  });
+  if (!/120 min/.test(await page.$eval('[data-testid=allowance-from-code]', (e) => e.textContent))) throw new Error('2P should give 120 min');
+  if (await page.$('[id^=limit-]')) throw new Error('allowance should not be asked for when the sign code gives it');
+  const codeInput = await page.$('[id^=code-]');
+  await codeInput.evaluate((el) => { el.value = ''; });
+  await codeInput.type('LZ');
+  await page.waitForSelector('[id^=limit-]', { visible: true });
+  await codeInput.evaluate((el) => { el.value = ''; });
+  await codeInput.type('2P');
+  await page.waitForSelector('[data-testid=allowance-from-code]', { visible: true, timeout: 8000 }).catch(async (e) => {
+    throw new Error(`${e.message}: ${await page.$$eval('[id^=code-], [id^=limit-]', (els) => els.map((x) => `${x.id}=${x.value}`).join(','))}`);
+  });
+  await page.click('[data-testid=pz-other-times]');
+  const pzHours = await page.$eval('[data-testid=pz-other-hours]', (e) => e.textContent.trim());
+  if (pzHours !== 'PZ Mon–Thu 18:00–08:00 · Fri 18:00–Mon 08:00') throw new Error(`PZ hours: ${pzHours}`);
+  await click('Applies at all times on these days');
+  await page.waitForFunction(() => document.querySelector('[data-testid=pz-other-hours]')?.textContent.trim() === 'PZ Sat–Sun all day');
+  await shot('timed-form-pz-other-times');
+  log('timed form: allowance from the sign code (typed only when the code gives none); permit zone at all other times worked out from the restrictions');
 
   // Home: grouped by patrol zone, found by a bay kerb sign (parking area 637 + bay 58) and by PayStay number.
   await page.goto(`${ORIGIN}/#/`);
@@ -1035,7 +1085,7 @@ async function main() {
   if (!/must be disability or PX2/.test(await page.$eval('[data-testid=import-issues]', (e) => e.textContent))) throw new Error('bad permit row not reported');
   await shot('permits-csv-import');
   await page.click('[data-testid=import-save]');
-  await waitText('2 disability/PX2 permit(s) on the permit list');
+  await waitNotice('Imported: 2 permit(s).');
   await page.goto(`${ORIGIN}/#/new`);
   await page.waitForFunction(() => document.querySelector('[data-testid=permits-count]')?.textContent.trim() === '2');
   if ((await page.$eval('[data-testid=permits-count]', (e) => e.textContent.trim())) !== '2') throw new Error('permit count should be 2 after the CSV import');
@@ -1050,7 +1100,7 @@ async function main() {
   await page.goto(`${ORIGIN}/#/settings`);
   await page.waitForSelector('[data-testid=backup-file]');
   await (await page.$('[data-testid=backup-file]')).uploadFile(permitsCsv);
-  await waitText('Imported 2 disability/PX2 permit(s) to the permit list.');
+  await waitNotice('2 permit(s) imported.');
   const viaBackup = await page.evaluate(() => new Promise((res) => {
     indexedDB.open('platewatch').onsuccess = (e) => {
       e.target.result.transaction('flags').objectStore('flags').getAll().onsuccess = (ev) => res(ev.target.result.map((f) => `${f.key}:${f.kind}`).sort());
@@ -1503,7 +1553,7 @@ async function main() {
   await waitText('2 without restrictions yet');
   await shot('import-plan');
   await page.click('[data-testid=import-save]');
-  await waitText('Imported: 4 list(s) created');
+  await waitNotice('Imported: 4 list(s) new');
   await type('[data-testid=list-search]', '64558');
   await waitText('64558 = area 645 · bay 58');
   await setValue('[data-testid=list-search]', 'Normanby Road');
@@ -1565,7 +1615,7 @@ async function main() {
   await waitText('54 timed lists created');
   await waitText('1 timed list updated');
   await page.click('[data-testid=import-save]');
-  await waitText('Imported: 54 list(s) created, 1 updated');
+  await waitNotice('Imported: 54 list(s) new, 1 updated');
   // Owner, 2026-12-07: zones are found by search (PEA), not by a pill.
   await page.goto(`${ORIGIN}/#/`);
   await type('[data-testid=list-search]', 'Patrol zone 10');

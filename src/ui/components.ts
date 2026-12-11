@@ -1,3 +1,4 @@
+import { notices } from './notices';
 import { html, nothing, svg, type TemplateResult } from 'lit-html';
 import {
   Activity,
@@ -286,6 +287,15 @@ export function decisionSheet(opts: {
 /* ─────────────────────────── Layout ─────────────────────────── */
 
 /** App header: Civic Navy chrome (design system §5). Flat — no blur on operational screens. */
+/** Owner 11/12/2026: the notification list (messages that need no action) opens from the bell. */
+function bellButton(): TemplateResult {
+  const n = notices.unread();
+  return html`<button type="button" class="btn-chrome relative" data-testid="notice-bell" aria-pressed=${notices.isOpen() ? 'true' : 'false'}
+    aria-label=${n ? `Notifications, ${n} new` : 'Notifications'} @click=${() => notices.toggle()}>
+    ${icon('bell')}${n ? html`<span class="absolute top-1 right-1 min-w-5 rounded-full bg-white px-1 text-center text-xs font-bold leading-5 text-primary" data-testid="notice-count">${n > 9 ? '9+' : n}</span>` : nothing}
+  </button>`;
+}
+
 export function header(opts: {
   title: string;
   subtitle?: string;
@@ -302,6 +312,7 @@ export function header(opts: {
         ${opts.subtitle ? html`<p class="truncate text-sm text-white/80">${opts.subtitle}</p>` : nothing}
       </div>
       ${opts.actions ?? nothing}
+      ${bellButton()}
     </div>
   </header>`;
 }

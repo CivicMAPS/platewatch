@@ -12,7 +12,7 @@ import { geo } from '../../lib/geo';
 import { loadRoadReference, placeUnknownKerbs, pointsFor } from '../../lib/kerbPositions';
 import { formatDistance, nearestFirst, type LatLng } from '../../lib/segmentPosition';
 import { isPlaceholderList } from '../../lib/restrictionReport';
-import { nextRestrictionStart, restrictionInForce } from '../../lib/restriction';
+import { isAllOtherTimes, nextRestrictionStart, restrictionInForce } from '../../lib/restriction';
 import { formatUntil } from '../../lib/time';
 import type { ListType, Observation, PermitZoneList, PlateList, TimedList } from '../../lib/types';
 import { getScansForObservation, getScansSince } from '../../lib/db';
@@ -49,7 +49,9 @@ const signLine = (text: string, colour: SignColour | null) => html`<span class="
 function kerbSigns(l: Pick<TimedList, 'restrictions' | 'untimedControls'>): TemplateResult | typeof nothing {
   const lines = [
     ...l.restrictions.map((r) => signLine(restrictionLine(r), restrictionColour(r))),
-    ...(l.untimedControls ?? []).map((c) => signLine(controlLine(c), controlColour(c))),
+    ...(l.untimedControls ?? []).filter((c) => !isAllOtherTimes(c)).map((c) => signLine(controlLine(c), controlColour(c))),
+    // Owner 11/12/2026: the worked-out "all other times" periods read as the one sign line they are.
+    ...((l.untimedControls ?? []).some(isAllOtherTimes) ? [signLine('PERMIT ZONE / ALL OTHER TIMES', 'red')] : []),
   ];
   return lines.length ? html`<div class="mt-1 flex flex-wrap gap-1" data-testid="kerb-restrictions">${lines}</div>` : nothing;
 }

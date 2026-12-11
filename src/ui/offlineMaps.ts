@@ -39,7 +39,7 @@ export function offlineMaps(app: App) {
     app.update();
     try {
       const info = await downloadPack({ zone: r.zone, bounds: r.bounds, origin: ORIGIN, onProgress: (done, total) => { progress = { zone: r.zone, done, total }; app.update(); } });
-      app.toast(`${r.label}: ${info.tiles} map tiles saved for offline use`, 'success');
+      app.toast(`${r.label}: ${info.tiles} tiles saved offline`, 'success');
     } catch (e) {
       error = `${r.label}: ${(e as Error).message}`;
     }

@@ -118,10 +118,10 @@ export function importView(_p: Record<string, string>, app: App): View {
       });
       const added = ps.length - kept.length - removed.length;
       const done = [
-        ...(lists.length || !ps.length ? [`${p.created.length} list(s) created, ${p.updated.length} updated`] : []),
-        ...(ps.length ? [`${added} disability/PX2 permit(s) on the permit list`] : []),
-        ...(kept.length ? [`${kept.length} left as tagged (emergency or resident permit: changed in CommandMAPS): ${kept.map((f) => f.plate).join(', ')}`] : []),
-        ...(removed.length ? [`${removed.length} not added: removed on this device after the observation (${removed.map((f) => f.plate).join(', ')})`] : []),
+        ...(lists.length || !ps.length ? [`${p.created.length} list(s) new, ${p.updated.length} updated`] : []),
+        ...(ps.length ? [`${added} permit(s)`] : []),
+        ...(kept.length ? [`kept as tagged: ${kept.map((f) => f.plate).join(', ')}`] : []),
+        ...(removed.length ? [`not re-added: ${removed.map((f) => f.plate).join(', ')}`] : []),
       ];
       app.toast(`Imported: ${done.join('; ')}.`, kept.length || removed.length ? 'warn' : 'success');
       app.navigate('/', true);

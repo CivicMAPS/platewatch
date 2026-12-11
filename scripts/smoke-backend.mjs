@@ -626,7 +626,8 @@ async function main() {
   await field2.goto(`${ORIGIN}/#/settings`, { waitUntil: 'networkidle0' });
   await tap(field2, '[data-testid=backend-disconnect]');
   await tap(field2, '[data-testid=confirm-ok]');
-  await text(field2, 'Disconnected: this device no longer syncs.');
+  // Owner 11/12/2026: a confirmation goes to the bell's list, not the screen.
+  await field2.waitForFunction(() => [...document.querySelectorAll('[data-testid=notice-log] li')].some((li) => li.textContent === 'Disconnected · sync off.'));
   await field2.reload({ waitUntil: 'networkidle0' });
   await field2.waitForSelector('[data-testid=backend-url]', { visible: true });
   const after = await field2.$eval('[data-testid=backend-url]', (e) => e.value + '|' + document.querySelector('[data-testid=backend-token]').value);

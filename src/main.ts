@@ -16,6 +16,7 @@ import { installTimingSweep } from './lib/timingLife';
 import { installBackgroundSamples } from './lib/backgroundSample';
 import { alarmsChanged, installSegmentAlarms } from './lib/segmentAlarmRuntime';
 import { mountSegmentAlarmOverlay } from './ui/segmentAlarmOverlay';
+import { installUpdateChecks, markAppReady } from './lib/appUpdate';
 import { App } from './ui/app';
 import { homeView, newListTypeView } from './ui/views/home';
 import { dismissedView } from './ui/views/dismissed';
@@ -31,6 +32,9 @@ import { hotLogView } from './ui/views/hotLog';
 import { alertsView, dayView, historyView, plateView } from './ui/views/history';
 import { reportRestrictionsView } from './ui/views/reportRestrictions';
 import { temporaryListsView } from './ui/views/temporaryLists';
+
+// A live web update that does not get this far is rolled back to the previous bundle.
+void markAppReady();
 
 const root = document.getElementById('app');
 if (!root) throw new Error('#app root missing');
@@ -68,6 +72,8 @@ setOutboxHook(() => { requestSync(); void alarmsChanged(); });
 
 await app.start();
 startSyncLoop();
+// Android app updates (docs/ANDROID-RELEASES.md): live web updates apply at the next restart; a new APK is offered.
+installUpdateChecks(() => app.settings.backendUrl, (version) => app.toast(`PlateWatch ${version} is ready to install: Settings → App updates.`, 'info', 8000));
 // Field test 2026-12-07 1.3: timings close at the end of their restriction period whichever view is open.
 installTimingSweep(() => app.update());
 // Field test 2026-12-07 item 4: the pre-expiry segment alarm (native on Android, in the app otherwise).

@@ -74,6 +74,14 @@ const photos = photoDriver === 's3' ? s3Photos(new S3Client({
     sessionToken: env.S3_SESSION_TOKEN || undefined,
   } : undefined,
 }), required('S3_BUCKET')) : localPhotos(resolve(env.PLATEWATCH_PHOTO_DIR ?? './platewatch-photos'));
+/** In-app updates (owner 10/12/2026): releases CI publishes from v* tags. S3 in AWS; a folder otherwise. */
+const releases = env.PLATEWATCH_RELEASES_BUCKET
+  ? s3Photos(new S3Client({ region: env.S3_REGION || env.AWS_REGION || 'ap-southeast-2' }), env.PLATEWATCH_RELEASES_BUCKET)
+  : env.PLATEWATCH_RELEASES_DIR ? localPhotos(resolve(env.PLATEWATCH_RELEASES_DIR)) : undefined;
+const apkUpdatesEnv = env.PLATEWATCH_APK_UPDATES?.trim();
+if (apkUpdatesEnv && apkUpdatesEnv !== 'in_app' && apkUpdatesEnv !== 'managed') throw new Error('PLATEWATCH_APK_UPDATES must be in_app or managed.');
+const webUpdatesEnv = env.PLATEWATCH_WEB_UPDATES?.trim();
+if (webUpdatesEnv && webUpdatesEnv !== 'on' && webUpdatesEnv !== 'off') throw new Error('PLATEWATCH_WEB_UPDATES must be on or off.');
 const paymentMode = env.PLATEWATCH_PAYMENT_PROVIDER ?? 'off';
 if (paymentMode !== 'off' && paymentMode !== 'test') throw new Error('PLATEWATCH_PAYMENT_PROVIDER must be off or test.');
 if (paymentMode === 'test' && authMode !== 'development') throw new Error('The test payment provider requires development sign-in.');
@@ -121,6 +129,11 @@ const handler = createApp(db, {
   offences: offencesEnv(env.PLATEWATCH_OFFENCES),
   sharedHistory: env.PLATEWATCH_SHARED_HISTORY === 'on',
   listMode: listMode(env.PLATEWATCH_LIST_MODE),
+  releases,
+  updateDefaults: {
+    ...(apkUpdatesEnv ? { apkUpdates: apkUpdatesEnv as 'in_app' | 'managed' } : {}),
+    ...(webUpdatesEnv ? { webUpdates: webUpdatesEnv === 'on' } : {}),
+  },
 });
 
 // Raise the soft Code 1 for hits the handset could not report (and auto-escalate if configured).

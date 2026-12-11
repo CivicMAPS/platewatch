@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SegmentAlarm.class);
         registerPlugin(ZebraPrinter.class);
         registerPlugin(ManagedConfig.class);
+        registerPlugin(AppUpdate.class);
         super.onCreate(state);
     }
 

@@ -10,11 +10,14 @@ Owner decisions, 10/12/2026:
 | | How it updates | Covers |
 |---|---|---|
 | Browser app | Updates itself from the web each time it is opened online (`vite-plugin-pwa`, `registerType: 'autoUpdate'`) | Everything |
-| Android app: live update | The app downloads a new web bundle from the PlateWatch server, checks it and rolls back if it fails to start (to be built next) | Screens, wording, layout, and the TypeScript logic (offence rules, timing, imports) |
+| Android app: live update | The app downloads a new web bundle from the PlateWatch server, checks it and rolls back if it fails to start (`src/lib/appUpdate.ts`) | Screens, wording, layout, and the TypeScript logic (offence rules, timing, imports) |
 | Android app: new APK | A new **signed** APK, offered in the app or installed by device management | Native code: Zebra Bluetooth printing, ML Kit, the camera, segment alarms and background work, permissions, Capacitor and plugin upgrades |
 
-Each web bundle states the lowest APK version it needs. An older APK is not offered a bundle that
-calls native code it does not have.
+Each web bundle carries the **native fingerprint** of the APK it was built with
+(`scripts/native-hash.mjs`: every tracked file under `android/`, `capacitor.config.ts`, and the
+Capacitor and Capgo package versions). A handset is offered a bundle only if its APK has the same
+fingerprint. An APK with another fingerprint is offered the new APK instead, so a bundle never calls
+native code that the installed APK does not have.
 
 ## Signing
 
@@ -27,30 +30,11 @@ APK, which each CI runner signs with a throwaway key made seconds before the bui
 
 No build could be installed over another, and uninstalling **wipes the app's data on the device**.
 
-### Create the release key (once, by the owner, on your own computer)
+### Release key backups
 
-The private key must never be pasted into a chat, an issue or a sandbox.
-
-```sh
-keytool -genkeypair -v -keystore platewatch-release.jks -alias platewatch \
-  -keyalg RSA -keysize 4096 -validity 10000 \
-  -dname "CN=PlateWatch, O=CivicMAPS, C=AU"
-base64 -w0 platewatch-release.jks > platewatch-release.jks.b64   # macOS: base64 -i platewatch-release.jks
-keytool -list -v -keystore platewatch-release.jks -alias platewatch | grep SHA256   # note the fingerprint
-```
-
-Add four repository secrets (GitHub → Settings → Secrets and variables → Actions):
-
-| Secret | Value |
-|---|---|
-| `ANDROID_KEYSTORE_BASE64` | Contents of `platewatch-release.jks.b64` |
-| `ANDROID_KEYSTORE_PASSWORD` | The keystore password |
-| `ANDROID_KEY_ALIAS` | `platewatch` |
-| `ANDROID_KEY_PASSWORD` | The key password (often the same) |
-
-**Keep two backups:** AWS Secrets Manager (Sydney) and one offline copy, with the passwords stored
-apart from the file. **If the key is lost, no device can be updated again without an uninstall.**
-Delete the `.b64` file afterwards.
+**If the key is lost, no device can be updated again without an uninstall.** Keep two copies: AWS
+Secrets Manager (Sydney) and one offline copy, with the passwords stored apart from the file. The
+private key must never be pasted into a chat, an issue or a sandbox.
 
 ### The PlateWatch release key (created 10/12/2026)
 
@@ -64,14 +48,50 @@ the owner's own offline copy, if they kept one.
 | Certificate SHA-256 | `BF:5E:F8:3E:6D:17:B3:DC:E6:B4:EB:E1:96:34:D0:0C:26:93:AA:7B:46:3B:3A:94:84:38:CD:96:D1:E8:F5:08` |
 
 The fingerprint is public: compare it with a release APK's signer (`apksigner verify --print-certs`).
-CI is to read the key from Secrets Manager through a narrowly scoped AWS role, for `main` and `v*`
-builds only (next PR). Until then, the GitHub secrets route above still works.
+
+CI reads the key from Secrets Manager through the AWS role `PlateWatchReleaseCi`
+(`deploy/aws/lib/stacks.ts`). GitHub signs in to it with OIDC, so GitHub holds no AWS keys and no
+keystore. The role trusts only `main` and `v*` tags of `CivicMAPS/platewatch`. It can read only the
+`platewatch/android-release-*` secrets and the releases bucket, and write only to that bucket.
+
+One GitHub setting turns it on: the repository **variable** `AWS_RELEASE_ROLE_ARN` (GitHub →
+Settings → Secrets and variables → Actions → Variables), set to the `ReleaseCiRoleArn` output of the
+`PlateWatchApp` stack. Without it, CI builds only the debug APK.
 
 ### What CI signs
 
 The `apk` job builds a debug APK for every run. It builds `…_platewatch-release.apk`, signed with
 the release key, **only for `main` and `v*` tags**. A pull request is never signed as a release.
+CI then checks the signer against the fingerprint above and fails the build if it differs.
 The `versionCode` is the workflow's run number, so every build is higher than the last.
+
+### Publishing a release (v* tags)
+
+Push a tag such as `v1.5.0` from `main`. The `apk` job then publishes to the bucket
+`platewatch-releases-<account>`, in this order:
+1. The signed APK, as `apk/<sha256>.apk`.
+2. The web bundle (`dist` zipped), as `web/<sha256>.zip`.
+3. `latest.json` (`scripts/release-manifest.mjs`).
+
+The web bundle is always the new one. The APK in `latest.json` changes **only if the native
+fingerprint changed**. A release that changes only web code therefore reaches handsets as a live
+update, and none of them is asked to install an APK.
+
+The server serves `GET /api/app/release` and the files (`server/releases.ts`). Each file is named by
+its SHA-256, and the app checks that hash before using the file.
+
+### What the app does
+
+On launch, on return to the foreground (at most every 30 minutes) and from *Settings → App updates
+→ Check for updates*:
+- **Live update:** downloaded and checked, then applied the next time PlateWatch is restarted. If
+  the new bundle does not start within 10 seconds, the app rolls back to the previous one.
+- **New APK:** a notice, and an *Install update* button in Settings. The app downloads the APK,
+  checks its SHA-256, package name and signer, then opens Android's installer. The first time,
+  Android asks the officer to allow PlateWatch to install apps; the button opens that setting.
+
+The server can set the council's default with `PLATEWATCH_APK_UPDATES` (`in_app` | `managed`) and
+`PLATEWATCH_WEB_UPDATES` (`on` | `off`). Device management overrides both.
 
 ### Moving each device to the release key (once)
 

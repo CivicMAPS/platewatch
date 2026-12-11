@@ -2085,6 +2085,8 @@ export function scanView(params: Record<string, string>, app: App): View {
         );
       case 'timed_not_in_force':
         // An imported placeholder: the segment exists but its signs are still to be entered (WF-S26 26a.8, WF-S27 27e).
+        if (list?.type === 'timed' && list.noTimedRestrictions && !list.restrictions.length && !d.next)
+          return statusCard('not_in_force', 'No time limit here', 'This segment has no timed parking restrictions. Sighting saved to history.', 'result-not-in-force');
         if (list?.type === 'timed' && !list.restrictions.length)
           return statusCard(
             'restrictions_to_enter',

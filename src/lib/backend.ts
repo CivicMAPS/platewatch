@@ -803,9 +803,13 @@ async function pullUpdates(): Promise<void> {
 }
 
 let running: Promise<void> | null = null;
-let again = false;
+/** One sync after the running one, shared by every call made while it runs. */
+let followUp: Promise<void> | null = null;
 
-/** Send the outbox and pull updates. Concurrent calls coalesce. */
+/**
+ * Send the outbox and pull updates. Concurrent calls coalesce. A call made while a sync runs waits for
+ * the next one: the running sync read the outbox before the caller's change, so it may not send it.
+ */
 export function syncNow(): Promise<void> {
   if (!isConfigured()) {
     if (applyListMode(undefined)) bumpRemote();
@@ -813,8 +817,11 @@ export function syncNow(): Promise<void> {
   }
   if (syncHeld) return Promise.resolve();
   if (running) {
-    again = true;
-    return running;
+    followUp ??= running.then(() => {
+      followUp = null;
+      return syncNow();
+    });
+    return followUp;
   }
   running = (async () => {
     setState({ syncing: true });
@@ -855,10 +862,6 @@ export function syncNow(): Promise<void> {
     } finally {
       setState({ syncing: false, pending: await countOutbox() });
       running = null;
-      if (again) {
-        again = false;
-        void syncNow();
-      }
     }
   })();
   return running;

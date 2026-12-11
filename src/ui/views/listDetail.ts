@@ -190,7 +190,10 @@ export function listDetailView(params: Record<string, string>, app: App): View {
                 ${l.untimedControls.map((u) => html`<li>${u.label} · ${summariseDays(u.days)} ${u.allDay ? 'all times' : `${u.startTime}–${u.endTime}`}${u.description ? html` <span class="text-neutral-500">— ${u.description}</span>` : nothing}</li>`)}
               </ul>`
           : nothing}
-        ${!l.restrictions.length ? html`<div class="mt-2">${banner('alert', 'Restrictions to enter', 'Imported without restrictions. Add them with Edit before scanning here.', 'pending-note')}</div>` : nothing}
+        ${l.noTimedRestrictions || l.noPermitRestrictions
+          ? html`<p class="mt-2 text-sm text-neutral-700" data-testid="no-restrictions">${[l.noTimedRestrictions ? 'No timed restrictions' : '', l.noPermitRestrictions ? 'No residential permit restrictions' : ''].filter(Boolean).join(' · ')}</p>`
+          : nothing}
+        ${!l.restrictions.length && !l.noTimedRestrictions ? html`<div class="mt-2">${banner('alert', 'Restrictions to enter', 'Imported without restrictions. Add them with Edit before scanning here.', 'pending-note')}</div>` : nothing}
         <ul class="mt-3 grid gap-1 text-sm" data-testid="restriction-lines">
           ${l.restrictions.map(
             (r) => html`<li class="flex flex-wrap items-center gap-2">

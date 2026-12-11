@@ -188,9 +188,9 @@ npx cap open android       # Android Studio
 ```
 
 CI: `.github/workflows/android-apk.yml` runs typecheck, unit tests, build and the smoke test,
-then builds the debug APK (and a signed release APK when the `ANDROID_KEYSTORE_BASE64`,
-`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` secrets exist) and
-uploads them as artifacts.
+then builds the debug APK and uploads it as an artifact. On `main` and `v*` tags it also builds a
+release APK, signed with the key in AWS Secrets Manager through an OIDC role. A `v*` tag also
+publishes the release for in-app updates. See `docs/ANDROID-RELEASES.md`.
 
 ## Project layout
 

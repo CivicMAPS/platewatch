@@ -12,6 +12,8 @@ describe('missing-restrictions report (OQ26-14)', () => {
     expect(isPlaceholderList(placeholder)).toBe(true);
     expect(isPlaceholderList(timed({}))).toBe(false);
     expect(isPlaceholderList({ ...placeholder, untimedControls: [{ code: 'NS' } as never] })).toBe(false);
+    // Owner 11/12/2026: checked as having no timed restrictions is not a placeholder.
+    expect(isPlaceholderList({ ...placeholder, noTimedRestrictions: true })).toBe(false);
   });
 
   it('the sign photo is mandatory; the side is as confirmed or corrected', () => {

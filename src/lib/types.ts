@@ -242,6 +242,14 @@ export interface TimedList extends BaseList {
   restrictions: TimedRestriction[];
   /** Linked allow lists (e.g. residential permits) exempt on this segment. */
   allowListIds: string[];
+  /**
+   * Owner 11/12/2026: checked, not missing. The segment has no timed parking. It has no restrictions,
+   * is not a "restrictions to enter" placeholder, and stays part of the patrol coverage (sightings,
+   * history, map, zone).
+   */
+  noTimedRestrictions?: boolean;
+  /** Owner 11/12/2026: no residential permit scheme here. No RPA or linked allow lists, and residential permits do not exempt. */
+  noPermitRestrictions?: boolean;
 }
 
 /* ────────────────────────────── Hot list ────────────────────────────── */

@@ -20,6 +20,7 @@ import { offlineMaps } from '../offlineMaps';
 import { LEAD_MAX_MIN, LEAD_MIN_MIN, leadMinutes } from '../../lib/segmentAlarm';
 import { councilName } from '../../lib/listIndex';
 import { canPrint, choosePrinter, chosenPrinter, pairedPrinters, type PairedPrinter } from '../../lib/printer';
+import { checkForUpdates, installApk, InstallNotAllowed, onUpdateStatus, openInstallSettings, updateStatus } from '../../lib/appUpdate';
 import { currentUpdatePolicy, describeUpdatePolicy, isAndroidApp, onManagedConfigChange, type UpdatePolicy } from '../../lib/updatePolicy';
 import { alarmPermissions, openAlarmSettings } from '../../lib/segmentAlarmRuntime';
 import { canImportOnDevice, canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
@@ -82,6 +83,40 @@ export function settingsView(_p: Record<string, string>, app: App): View {
   let printerError = '';
   /** Owner 10/12/2026: APK and live updates, in app or by device management (Intune). */
   let updatePolicy: UpdatePolicy | undefined;
+  let unsubUpdates: (() => void) | undefined;
+  const appUpdates = () => {
+    const u = updateStatus();
+    const policy = u.policy ?? updatePolicy;
+    const url = app.settings.backendUrl?.trim();
+    const install = async () => {
+      if (!url) return;
+      try {
+        await installApk(url);
+      } catch (e) {
+        if (e instanceof InstallNotAllowed) {
+          app.toast(e.message, 'warn', 6000);
+          await openInstallSettings();
+        } else app.toast((e as Error).message || 'The update could not be installed.', 'error');
+      }
+    };
+    return html`
+      ${policy
+        ? html`<p class="text-sm">New Android versions: <strong data-testid="apk-updates">${describeUpdatePolicy(policy).apk}</strong></p>
+          <p class="text-sm">Live updates to screens and rules: <strong data-testid="web-updates">${describeUpdatePolicy(policy).web}</strong></p>`
+        : nothing}
+      ${u.apk
+        ? html`<p class="text-sm" data-testid="apk-available">PlateWatch ${u.apk.version} is ready to install (${Math.round(u.apk.size / 1e6)} MB).</p>
+          <button type="button" class="btn-primary" data-testid="apk-install" ?disabled=${!!u.installing} @click=${install}>
+            ${u.installing ? `Downloading… ${Math.floor((100 * u.installing.received) / Math.max(1, u.installing.total))}%` : 'Install update'}
+          </button>`
+        : nothing}
+      ${u.webPending ? html`<p class="text-sm" data-testid="web-pending">An update to screens and rules is downloaded. It applies the next time PlateWatch is restarted.</p>` : nothing}
+      ${u.error ? html`<p class="text-xs text-neutral-600" data-testid="update-error">Last check: ${u.error}</p>` : nothing}
+      ${url
+        ? html`<button type="button" class="btn-ghost" data-testid="update-check" @click=${() => void checkForUpdates(url)}>Check for updates</button>`
+        : html`<p class="text-xs text-neutral-600">Updates are checked once the PlateWatch server is set up below.</p>`}
+      ${u.checkedAt && !u.error && !u.apk && !u.webPending ? html`<p class="text-xs text-neutral-600" data-testid="update-current">Up to date.</p>` : nothing}`;
+  };
   let unsubManaged: (() => void) | undefined;
   const maps = offlineMaps(app);
   let dismissedCount = 0;
@@ -403,11 +438,13 @@ export function settingsView(_p: Record<string, string>, app: App): View {
         updatePolicy = await currentUpdatePolicy();
         app.update();
       });
+      unsubUpdates = onUpdateStatus(() => app.update());
       app.update();
     },
     unmount() {
       unsubBackend?.();
       unsubManaged?.();
+      unsubUpdates?.();
       unsubGeo?.();
       if (geoTesting) geo.stop();
     },
@@ -576,9 +613,8 @@ export function settingsView(_p: Record<string, string>, app: App): View {
 
           <section class="card mt-4 grid gap-2" data-testid="app-updates">
             <h2 class="section-title">App updates</h2>
-            ${isAndroidApp() && updatePolicy
-              ? html`<p class="text-sm">New Android versions: <strong data-testid="apk-updates">${describeUpdatePolicy(updatePolicy).apk}</strong></p>
-                <p class="text-sm">Live updates to screens and rules: <strong data-testid="web-updates">${describeUpdatePolicy(updatePolicy).web}</strong></p>`
+            ${isAndroidApp()
+              ? appUpdates()
               : html`<p class="text-sm">This browser app updates itself from the web each time it is opened online.</p>`}
           </section>
 

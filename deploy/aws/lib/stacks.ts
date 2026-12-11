@@ -18,6 +18,7 @@ import { Platform } from 'aws-cdk-lib/aws-ecr-assets';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as ecsPatterns from 'aws-cdk-lib/aws-ecs-patterns';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as rds from 'aws-cdk-lib/aws-rds';
 import * as route53 from 'aws-cdk-lib/aws-route53';
@@ -58,6 +59,10 @@ export interface AppStackProps extends cdk.StackProps {
   listMode: 'development' | 'enforcementmaps';
   /** PLATEWATCH_SHARED_HISTORY: every officer's sightings of a plate (WS3 4.2); off by default. */
   sharedHistory: boolean;
+  /** GitHub repository allowed to publish signed releases (owner/name). */
+  releaseRepo: string;
+  /** The account already has GitHub's OIDC identity provider (an account holds only one per URL). */
+  githubOidcExists: boolean;
 }
 
 export class AppStack extends cdk.Stack {
@@ -87,6 +92,45 @@ export class AppStack extends cdk.Stack {
       objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
+
+    // Android releases (docs/ANDROID-RELEASES.md): signed APKs and live web bundles, named by their
+    // SHA-256, and latest.json. CI writes them; the server only reads and serves them.
+    const releases = new s3.Bucket(this, 'Releases', {
+      bucketName: `platewatch-releases-${this.account}`,
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      versioned: true,
+      objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+
+    // GitHub Actions signs and publishes releases with short-lived credentials (no stored AWS keys),
+    // only from main and v* tags of this repository.
+    const githubOidc = props.githubOidcExists
+      ? iam.OidcProviderNative.fromOidcProviderArn(this, 'GitHubOidc', `arn:aws:iam::${this.account}:oidc-provider/token.actions.githubusercontent.com`)
+      : new iam.OidcProviderNative(this, 'GitHubOidc', { url: 'https://token.actions.githubusercontent.com', clientIds: ['sts.amazonaws.com'] });
+    const releaseCi = new iam.Role(this, 'ReleaseCi', {
+      roleName: 'PlateWatchReleaseCi',
+      description: 'GitHub Actions: read the Android release key, publish releases',
+      maxSessionDuration: cdk.Duration.hours(1),
+      assumedBy: new iam.WebIdentityPrincipal(githubOidc.oidcProviderArn, {
+        StringEquals: { 'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com' },
+        StringLike: {
+          'token.actions.githubusercontent.com:sub': [
+            `repo:${props.releaseRepo}:ref:refs/heads/main`,
+            `repo:${props.releaseRepo}:ref:refs/tags/v*`,
+          ],
+        },
+      }),
+    });
+    // The key itself was created by the owner in Secrets Manager (10/12/2026), never in the repository.
+    releaseCi.addToPolicy(new iam.PolicyStatement({
+      actions: ['secretsmanager:GetSecretValue'],
+      resources: [`arn:aws:secretsmanager:${this.region}:${this.account}:secret:platewatch/android-release-*`],
+    }));
+    releases.grantPut(releaseCi);
+    releases.grantRead(releaseCi);
 
     const db = new rds.DatabaseInstance(this, 'Database', {
       engine: rds.DatabaseInstanceEngine.postgres({ version: rds.PostgresEngineVersion.VER_16 }),
@@ -158,6 +202,7 @@ export class AppStack extends cdk.Stack {
           PLATEWATCH_PHOTO_STORAGE: 's3',
           S3_REGION: this.region,
           S3_BUCKET: photos.bucketName,
+          PLATEWATCH_RELEASES_BUCKET: releases.bucketName,
           // Verify the RDS certificate (CA bundle baked into the image).
           PLATEWATCH_DB_CA_FILE: '/app/rds-ca.pem',
         },
@@ -178,6 +223,7 @@ export class AppStack extends cdk.Stack {
     db.connections.allowDefaultPortFrom(service.service, 'PlateWatch server');
     photos.grantPut(service.taskDefinition.taskRole);
     photos.grantRead(service.taskDefinition.taskRole);
+    releases.grantRead(service.taskDefinition.taskRole);
 
     const url = `https://${props.domainName}`;
     new cdk.CfnOutput(this, 'Url', { value: url, description: 'App (handsets), API and console at /console/' });
@@ -185,6 +231,8 @@ export class AppStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'DeviceTokenCommand', { value: `aws secretsmanager get-secret-value --region ${this.region} --secret-id ${deviceToken.secretName} --query SecretString --output text` });
     new cdk.CfnOutput(this, 'ConsoleTokenCommand', { value: `aws secretsmanager get-secret-value --region ${this.region} --secret-id ${consoleToken.secretName} --query SecretString --output text` });
     new cdk.CfnOutput(this, 'PhotoBucket', { value: photos.bucketName, description: 'Evidence photos (kept if the stack is destroyed)' });
+    new cdk.CfnOutput(this, 'ReleaseBucket', { value: releases.bucketName, description: 'Android releases (APKs, web bundles, latest.json)' });
+    new cdk.CfnOutput(this, 'ReleaseCiRoleArn', { value: releaseCi.roleArn, description: 'GitHub repository variable AWS_RELEASE_ROLE_ARN' });
     new cdk.CfnOutput(this, 'ListMode', { value: props.listMode, description: 'PLATEWATCH_LIST_MODE: change with -c listMode=enforcementmaps' });
     new cdk.CfnOutput(this, 'LogGroupHint', { value: 'CloudWatch Logs → log groups containing "PlateWatchApp-Server"' });
   }

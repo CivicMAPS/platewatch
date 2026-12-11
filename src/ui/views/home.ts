@@ -182,6 +182,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
     const inst = restrictionInForce(l, now);
     if (inst) return statusPill('in_force', `${inst.restriction.code} until ${formatUntil(inst.end, now)}`);
     const next = nextRestrictionStart(l, now);
+    if (!next && l.noTimedRestrictions) return statusPill('not_in_force', 'No time limit');
     return statusPill('not_in_force', `Not in force${next ? ` · from ${new Intl.DateTimeFormat('en-AU', { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(next.start)}` : ''}`);
   };
 
@@ -208,7 +209,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
       }}>
         ${kerbLines(l.segment, 'row', l)}
         <div class="mt-1 flex flex-wrap items-center gap-1.5">
-          ${(l.restrictions.length || l.untimedControls?.length) ? statusChip(l, now) : statusPill('restrictions_to_enter')}
+          ${(l.restrictions.length || l.untimedControls?.length || l.noTimedRestrictions) ? statusChip(l, now) : statusPill('restrictions_to_enter')}
           ${c.tracked ? html`<span class="text-xs text-neutral-700">${c.tracked} tracked</span>` : nothing}
           ${c.overdue ? statusPill('overdue', `${c.overdue} overdue`) : nothing}
           ${ids.length ? html`<span class="min-w-0 max-w-full font-plate text-xs wrap-anywhere text-neutral-600">${ids.join(' · ')}</span>` : nothing}

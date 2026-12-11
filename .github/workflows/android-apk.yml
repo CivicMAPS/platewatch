@@ -61,8 +61,17 @@ jobs:
   apk:
     needs: test
     runs-on: ubuntu-latest
+    # id-token: the release signing role in AWS (OIDC), no stored AWS keys or keystore secrets.
+    permissions:
+      contents: read
+      id-token: write
     env:
-      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+      # Owner 10/12/2026: only main and v* tags are signed with the release key, so code that has
+      # not been merged is never signed as a release (docs/ANDROID-RELEASES.md).
+      SIGN_RELEASE: ${{ vars.AWS_RELEASE_ROLE_ARN != '' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+      PUBLISH_RELEASE: ${{ vars.AWS_RELEASE_ROLE_ARN != '' && startsWith(github.ref, 'refs/tags/v') }}
+      # The PlateWatch release key (created 10/12/2026). A release signed with anything else is refused.
+      RELEASE_SIGNER_SHA256: bf5ef83e6d17b3dce6b4ebe19634d00c2693aa7b463b3a948438cd96d1e8f508
       # WS6 build traceability (8 Dec 2026): a pull_request run checks out GitHub's synthetic merge
       # commit (refs/pull/N/merge), which is on no branch, so the field APK reported 018d404.
       # Build the pushed head commit instead and stamp it, with its branch, into the diagnostics.
@@ -98,6 +107,10 @@ jobs:
         with:
           packages: 'platforms;android-36 build-tools;35.0.0 build-tools;36.0.0 platform-tools'
       - run: npm ci
+      # Fingerprint of the native layer, before cap sync touches anything: a live web bundle is only
+      # offered to an APK with the same fingerprint (scripts/native-hash.mjs).
+      - name: Native fingerprint
+        run: echo "PLATEWATCH_NATIVE_HASH=$(node scripts/native-hash.mjs)" >> "$GITHUB_ENV"
       - run: npm run build
         env:
           VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
@@ -109,19 +122,60 @@ jobs:
       - name: Build debug APK
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
-      # Owner 10/12/2026: only main and v* tags are signed with the release key, so code that has
-      # not been merged is never signed as a release (docs/ANDROID-RELEASES.md).
-      - name: Build signed release APK (main or a v* tag, when signing secrets are configured)
-        if: env.HAS_KEYSTORE == 'true' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: AWS credentials for release signing (OIDC role, main or a v* tag)
+        if: env.SIGN_RELEASE == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}
+          aws-region: ap-southeast-2
+          role-session-name: platewatch-release-${{ github.run_number }}
+      - name: Build signed release APK (key from AWS Secrets Manager)
+        if: env.SIGN_RELEASE == 'true'
         working-directory: android
         run: |
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-          ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release.jks" ./gradlew assembleRelease --no-daemon
+          set -euo pipefail
+          KS="$RUNNER_TEMP/release.jks"
+          aws secretsmanager get-secret-value --secret-id platewatch/android-release-keystore --query SecretBinary --output text | base64 -d > "$KS"
+          PW=$(aws secretsmanager get-secret-value --secret-id platewatch/android-release-passwords --query SecretString --output text)
+          export ANDROID_KEYSTORE_PASSWORD=$(jq -r .storePassword <<<"$PW")
+          export ANDROID_KEY_PASSWORD=$(jq -r .keyPassword <<<"$PW")
+          export ANDROID_KEY_ALIAS=$(jq -r .alias <<<"$PW")
+          echo "::add-mask::$ANDROID_KEYSTORE_PASSWORD"; echo "::add-mask::$ANDROID_KEY_PASSWORD"
+          ANDROID_KEYSTORE_FILE="$KS" ./gradlew assembleRelease --no-daemon
+          rm -f "$KS"
+      - name: Check the release APK is signed with the PlateWatch release key
+        if: env.SIGN_RELEASE == 'true'
+        run: |
+          set -euo pipefail
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          SIGNER=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1 | tr -d ': ' | tr 'A-F' 'a-f')
+          if [ "$SIGNER" != "$RELEASE_SIGNER_SHA256" ]; then echo "::error::release APK signed by $SIGNER, expected $RELEASE_SIGNER_SHA256"; exit 1; fi
+          echo "Signed with the PlateWatch release key"
+      # A v* tag publishes the release for in-app updates: the APK and the web bundle (named by their
+      # SHA-256) first, latest.json last, so a handset never sees a manifest for files not yet there.
+      - name: Publish release for in-app updates (v* tags)
+        if: env.PUBLISH_RELEASE == 'true'
+        run: |
+          set -euo pipefail
+          BUCKET="platewatch-releases-$(aws sts get-caller-identity --query Account --output text)"
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          (cd dist && zip -qr -X "$RUNNER_TEMP/web.zip" .)
+          WEB="$RUNNER_TEMP/web.zip"
+          APK_SHA=$(sha256sum "$APK" | cut -d' ' -f1); WEB_SHA=$(sha256sum "$WEB" | cut -d' ' -f1)
+          VERSION=$(node -p "require('./package.json').version")
+          aws s3 cp "$APK" "s3://$BUCKET/apk/$APK_SHA.apk" --content-type application/vnd.android.package-archive
+          aws s3 cp "$WEB" "s3://$BUCKET/web/$WEB_SHA.zip" --content-type application/zip
+          aws s3 cp "s3://$BUCKET/latest.json" "$RUNNER_TEMP/prev.json" || echo '{}' > "$RUNNER_TEMP/prev.json"
+          jq -n --arg commit "$PLATEWATCH_BUILD_SHA" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg version "$VERSION" --argjson code "$GITHUB_RUN_NUMBER" \
+            --arg apkSha "$APK_SHA" --argjson apkSize "$(stat -c%s "$APK")" --arg signer "$RELEASE_SIGNER_SHA256" \
+            --arg webSha "$WEB_SHA" --argjson webSize "$(stat -c%s "$WEB")" --arg native "$PLATEWATCH_NATIVE_HASH" \
+            '{commit: $commit, publishedAt: $at,
+              apk: {version: $version, versionCode: $code, sha256: $apkSha, size: $apkSize, key: ("apk/" + $apkSha + ".apk"), signerSha256: $signer},
+              web: {build: $code, sha256: $webSha, size: $webSize, key: ("web/" + $webSha + ".zip"), nativeHash: $native}}' > "$RUNNER_TEMP/release.json"
+          node scripts/release-manifest.mjs "$RUNNER_TEMP/prev.json" "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/latest.json"
+          cat "$RUNNER_TEMP/latest.json"
+          aws s3 cp "$RUNNER_TEMP/latest.json" "s3://$BUCKET/latest.json" --content-type application/json --cache-control no-store
       - name: Name artifacts
         run: |
           STAMP=$(date -u +%Y-%m-%dT%H-%M-%SZ)

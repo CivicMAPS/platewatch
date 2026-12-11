@@ -10,7 +10,7 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const app = new cdk.App();
 const env = { region: 'ap-southeast-2' };
 const dns = new DnsStack(app, 'Dns', { env, zoneName: 'platewatch.civicmaps.com.au' });
-const stack = new AppStack(app, 'App', { env, zone: dns.zone, domainName: 'platewatch.civicmaps.com.au', repoRoot, council: 'com', timeZone: 'Australia/Melbourne', hotAckSeconds: 60, radioEscalateSeconds: 0, listMode: 'development', sharedHistory: false });
+const stack = new AppStack(app, 'App', { env, zone: dns.zone, domainName: 'platewatch.civicmaps.com.au', repoRoot, council: 'com', timeZone: 'Australia/Melbourne', hotAckSeconds: 60, radioEscalateSeconds: 0, listMode: 'development', sharedHistory: false, releaseRepo: 'CivicMAPS/platewatch', releaseRepoIds: 'CivicMAPS@272728341/platewatch@1464882755', githubOidcExists: false });
 const t = Template.fromStack(stack);
 
 test('database: private, encrypted, backed up, protected', () => {
@@ -61,4 +61,18 @@ test('photo bucket: private, encrypted, versioned, TLS only, kept; the server ca
 test('health check on /api/health; database reachable only from the service', () => {
   t.hasResourceProperties('AWS::ElasticLoadBalancingV2::TargetGroup', { HealthCheckPath: '/api/health' });
   t.hasResourceProperties('AWS::EC2::SecurityGroupIngress', { Description: 'PlateWatch server', SourceSecurityGroupId: Match.anyValue(), FromPort: { 'Fn::GetAtt': [Match.stringLikeRegexp('^Database'), 'Endpoint.Port'] } });
+});
+
+test('release CI role: GitHub OIDC on main and v* tags only, in both subject forms', () => {
+  const roles = Object.values(t.findResources('AWS::IAM::Role')) as { Properties: { RoleName?: string; AssumeRolePolicyDocument: { Statement: { Condition?: Record<string, Record<string, unknown>> }[] } } }[];
+  const role = roles.find((r) => r.Properties.RoleName === 'PlateWatchReleaseCi');
+  assert.ok(role);
+  const cond = role.Properties.AssumeRolePolicyDocument.Statement[0]!.Condition!;
+  assert.deepEqual(cond.StringEquals, { 'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com' });
+  assert.deepEqual(cond.StringLike!['token.actions.githubusercontent.com:sub'], [
+    'repo:CivicMAPS/platewatch:ref:refs/heads/main',
+    'repo:CivicMAPS/platewatch:ref:refs/tags/v*',
+    'repo:CivicMAPS@272728341/platewatch@1464882755:ref:refs/heads/main',
+    'repo:CivicMAPS@272728341/platewatch@1464882755:ref:refs/tags/v*',
+  ]);
 });

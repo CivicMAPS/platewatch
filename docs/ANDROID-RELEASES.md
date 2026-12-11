@@ -51,7 +51,9 @@ The fingerprint is public: compare it with a release APK's signer (`apksigner ve
 
 CI reads the key from Secrets Manager through the AWS role `PlateWatchReleaseCi`
 (`deploy/aws/lib/stacks.ts`). GitHub signs in to it with OIDC, so GitHub holds no AWS keys and no
-keystore. The role trusts only `main` and `v*` tags of `CivicMAPS/platewatch`. It can read only the
+keystore. The role trusts only `main` and `v*` tags of `CivicMAPS/platewatch`, whether GitHub names the
+repository plainly or with its immutable IDs (`repo:CivicMAPS@272728341/platewatch@1464882755:…`,
+the form GitHub sends since December 2026; context `releaseRepoIds`). It can read only the
 `platewatch/android-release-*` secrets and the releases bucket, and write only to that bucket.
 
 One GitHub setting turns it on: the repository **variable** `AWS_RELEASE_ROLE_ARN` (GitHub →

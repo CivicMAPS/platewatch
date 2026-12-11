@@ -70,15 +70,21 @@ export function registerLists(
     return fn(q);
   });
   const current = async (q: Tx, id: string) => (await q.query<Row>('select * from lists where id = $1 for update', [id])).rows[0];
+  const externalIdOf = (body: unknown): string | null => {
+    const v = (body as { externalId?: unknown } | null)?.externalId;
+    return typeof v === 'string' && v.trim() ? v.trim() : null;
+  };
   const write = (q: Tx, a: { id: string; type: string; source: 'system' | 'officer'; owner: string | null; body: unknown; at: number; deleted: boolean; by: string }) =>
     q.query<Row>(
-      `insert into lists (id, type, source, owner_officer, body, updated_at, deleted_at, updated_by, change_no)
-       values ($1,$2,$3,$4,$5,to_timestamp($6 / 1000.0),case when $7 then to_timestamp($6 / 1000.0) end,$8,nextval('list_change_no'))
+      `insert into lists (id, type, source, owner_officer, body, updated_at, deleted_at, updated_by, change_no, external_id)
+       values ($1,$2,$3,$4,$5,to_timestamp($6 / 1000.0),case when $7 then to_timestamp($6 / 1000.0) end,$8,nextval('list_change_no'),$9)
        on conflict (id) do update set type = excluded.type, source = excluded.source, owner_officer = excluded.owner_officer,
          body = excluded.body, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at, updated_by = excluded.updated_by,
-         change_no = excluded.change_no
+         change_no = excluded.change_no,
+         -- A deletion (no body) keeps the extent identity, so add-only publications skip the kerb.
+         external_id = coalesce(excluded.external_id, lists.external_id)
        returning *`,
-      [a.id, a.type, a.source, a.owner, a.deleted ? null : JSON.stringify(a.body), a.at, a.deleted, a.by],
+      [a.id, a.type, a.source, a.owner, a.deleted ? null : JSON.stringify(a.body), a.at, a.deleted, a.by, a.deleted ? null : externalIdOf(a.body)],
     );
 
   r.on('GET', '/api/lists/mode', async (c) => {
@@ -155,9 +161,11 @@ export function registerLists(
       for (const l of lists) {
         // After the version it replaces, even one stamped by a handset whose clock runs ahead.
         const row = await current(q, l.id);
-        // A council inventory retry must preserve verified lists and intentional deletions.
-        if (b.addOnly === true && (row || (l.externalId && (await q.query(
-          "select 1 from lists where deleted_at is null and body->>'externalId' = $1 limit 1", [l.externalId],
+        // A council inventory retry must preserve verified lists and intentional deletions, also a
+        // deleted kerb that had another list ID (external_id outlives the deleted body).
+        const extent = externalIdOf(l);
+        if (b.addOnly === true && (row || (extent && (await q.query(
+          'select 1 from lists where external_id = $1 limit 1', [extent],
         )).rowCount))) continue;
         const stamp = Math.max(at, (row?.updated_at.getTime() ?? 0) + 1);
         const body = { ...l, updatedAt: stamp, source: { origin: 'system', importedFrom: from, importedAt: at } };

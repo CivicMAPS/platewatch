@@ -61,6 +61,11 @@ export interface AppStackProps extends cdk.StackProps {
   sharedHistory: boolean;
   /** GitHub repository allowed to publish signed releases (owner/name). */
   releaseRepo: string;
+  /**
+   * The same repository as GitHub now names it in OIDC subjects, with its immutable owner and
+   * repository IDs (owner@id/name@id). Empty to trust only the plain owner/name form.
+   */
+  releaseRepoIds: string;
   /** The account already has GitHub's OIDC identity provider (an account holds only one per URL). */
   githubOidcExists: boolean;
 }
@@ -117,10 +122,11 @@ export class AppStack extends cdk.Stack {
       assumedBy: new iam.WebIdentityPrincipal(githubOidc.oidcProviderArn, {
         StringEquals: { 'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com' },
         StringLike: {
-          'token.actions.githubusercontent.com:sub': [
-            `repo:${props.releaseRepo}:ref:refs/heads/main`,
-            `repo:${props.releaseRepo}:ref:refs/tags/v*`,
-          ],
+          // GitHub's subject is repo:owner/name:ref:… or, with immutable IDs, repo:owner@id/name@id:ref:…
+          // (seen in CloudTrail 11/12/2026). Trust both, on main and v* tags only.
+          'token.actions.githubusercontent.com:sub': [props.releaseRepo, props.releaseRepoIds]
+            .filter(Boolean)
+            .flatMap((repo) => [`repo:${repo}:ref:refs/heads/main`, `repo:${repo}:ref:refs/tags/v*`]),
         },
       }),
     });

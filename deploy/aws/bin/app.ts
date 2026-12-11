@@ -25,6 +25,8 @@ new AppStack(app, 'PlateWatchApp', {
   listMode,
   sharedHistory: String(ctx('sharedHistory') ?? 'off') === 'on',
   releaseRepo: String(ctx('releaseRepo') ?? 'CivicMAPS/platewatch'),
+  // GitHub's OIDC subject with immutable IDs; -c releaseRepoIds= (empty) to trust only the name form.
+  releaseRepoIds: String(ctx('releaseRepoIds') ?? 'CivicMAPS@272728341/platewatch@1464882755'),
   // -c githubOidcExists=true when the account already has token.actions.githubusercontent.com.
   githubOidcExists: String(ctx('githubOidcExists') ?? 'false') === 'true',
 });

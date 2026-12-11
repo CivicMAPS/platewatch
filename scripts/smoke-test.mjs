@@ -601,6 +601,15 @@ async function main() {
     if (card.payStayColour === card.valueColour) throw new Error('PayStay label should be in its green, the number in black');
     if (/PayStay zone/.test(card.text)) throw new Error('PayStay shown twice on the card');
   }
+  // Owner 11/12/2026: the status pill sits top right, on the street-name line.
+  {
+    const pos = await page.$eval('[data-testid=search-results] [data-testid=timed-row]', (row) => {
+      const r = (sel) => row.querySelector(sel).getBoundingClientRect();
+      const title = r('[data-testid=kerb-title]'), pill = r('[data-testid=kerb-status] > *'), card = row.getBoundingClientRect(), scan = r('[data-testid=row-scan]');
+      return { sameLine: pill.top < title.bottom && pill.bottom > title.top, rightGap: Math.round(card.right - pill.right), scanRightGap: Math.round(card.right - scan.right) };
+    });
+    if (!pos.sameLine || Math.abs(pos.rightGap - pos.scanRightGap) > 2) throw new Error(`status pill should be top right on the street line: ${JSON.stringify(pos)}`);
+  }
   log('home defaults to unassigned lists; patrol zone, RPA, bay sign and PayStay filters reveal matching lists');
   // Owner 11/12/2026: the search tick boxes (St, PA, MID) and Show only sit in the Filter menu;
   // the three menu buttons stay on one line on a 412 px phone, also at Android's larger fonts.

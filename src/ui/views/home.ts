@@ -76,13 +76,21 @@ function kerbSigns(l: Pick<TimedList, 'restrictions' | 'untimedControls'>): Temp
 }
 
 /** Side (one-side kerbs only), name, between streets, any bay or address part, then the signs. */
-function kerbLines(seg: TimedList['segment'], size: 'row' | 'preview' = 'row', signs?: Pick<TimedList, 'restrictions' | 'untimedControls'>): TemplateResult {
+function kerbHead(seg: TimedList['segment'], size: 'row' | 'preview' = 'row'): TemplateResult {
   const k = kerbTitle(seg);
   return html`${k.side ? html`<p class="font-plate text-xs font-bold text-neutral-700" data-testid="kerb-side">${k.side}</p>` : nothing}
-    <p class="wrap-anywhere ${size === 'preview' ? 'text-lg font-bold' : 'text-sm font-semibold'}" data-testid="kerb-title">${k.title}</p>
-    ${k.between ? html`<p class="wrap-anywhere text-sm text-neutral-800" data-testid="kerb-between">${k.between}</p>` : nothing}
+    <p class="wrap-anywhere ${size === 'preview' ? 'text-lg font-bold' : 'text-sm font-semibold'}" data-testid="kerb-title">${k.title}</p>`;
+}
+
+function kerbRest(seg: TimedList['segment'], signs?: Pick<TimedList, 'restrictions' | 'untimedControls'>): TemplateResult {
+  const k = kerbTitle(seg);
+  return html`${k.between ? html`<p class="wrap-anywhere text-sm text-neutral-800" data-testid="kerb-between">${k.between}</p>` : nothing}
     ${seg.subFrom ? html`<p class="wrap-anywhere text-xs text-neutral-700" data-testid="kerb-sub">${seg.subFrom}${seg.subTo ? ` → ${seg.subTo}` : ''}</p>` : nothing}
     ${signs ? kerbSigns(signs) : nothing}`;
+}
+
+function kerbLines(seg: TimedList['segment'], size: 'row' | 'preview' = 'row', signs?: Pick<TimedList, 'restrictions' | 'untimedControls'>): TemplateResult {
+  return html`${kerbHead(seg, size)}${kerbRest(seg, signs)}`;
 }
 
 function listRpas(list: PlateList): string[] {
@@ -211,21 +219,29 @@ export function homeView(_p: Record<string, string>, app: App): View {
     const ids = kerbIdLines(l.payment, l.rpa);
     // A search match already shown on the card (street, cross streets, a number below) is not repeated.
     const extra = [...new Set(matches.filter((m) => !SHOWN_ON_CARD.has(m.label)).map((m) => `${m.label} ${m.value}`))];
-    return html`<li class="flex items-center gap-2 py-2" data-testid="timed-row" data-list-id=${l.id}>
-      <button type="button" class="min-w-0 flex-1 text-left" @click=${() => {
-        if (flat || !matchMedia('(min-width: 768px)').matches) openResult(l);
-        else { previewId = l.id; app.update(); }
-      }}>
-        ${distanceTag(distanceM)}${kerbLines(l.segment, 'row', l)}
-        <div class="mt-1 flex flex-wrap items-center gap-1.5">
-          ${(l.restrictions.length || l.untimedControls?.length || l.noTimedRestrictions) ? statusChip(l, now) : statusPill('restrictions_to_enter')}
-          ${c.tracked ? html`<span class="text-xs text-neutral-700">${c.tracked} tracked</span>` : nothing}
-          ${c.overdue ? statusPill('overdue', `${c.overdue} overdue`) : nothing}
+    const open = () => {
+      if (flat || !matchMedia('(min-width: 768px)').matches) openResult(l);
+      else { previewId = l.id; app.update(); }
+    };
+    // Owner 11/12/2026: the status pill sits top right, on the street-name line; on a narrow screen
+    // it drops to its own line, still on the right, rather than squeezing the street name.
+    return html`<li class="py-2" data-testid="timed-row" data-list-id=${l.id}>
+      <div class="flex flex-wrap items-end justify-between gap-x-2 gap-y-1">
+        <button type="button" class="min-w-0 flex-[1_1_8rem] text-left" data-testid="kerb-open" @click=${open}>${distanceTag(distanceM)}${kerbHead(l.segment)}</button>
+        <span class="ml-auto flex-none" data-testid="kerb-status">${(l.restrictions.length || l.untimedControls?.length || l.noTimedRestrictions) ? statusChip(l, now) : statusPill('restrictions_to_enter')}</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <div class="min-w-0 flex-1 cursor-pointer" @click=${open}>
+          ${kerbRest(l.segment, l)}
+          ${c.tracked || c.overdue ? html`<div class="mt-1 flex flex-wrap items-center gap-1.5">
+            ${c.tracked ? html`<span class="text-xs text-neutral-700">${c.tracked} tracked</span>` : nothing}
+            ${c.overdue ? statusPill('overdue', `${c.overdue} overdue`) : nothing}
+          </div>` : nothing}
+          ${idBlock(ids)}
+          ${extra.length ? inlineItems(extra, 'mt-0.5 text-xs font-medium text-secondary') : nothing}
         </div>
-        ${idBlock(ids)}
-        ${extra.length ? inlineItems(extra, 'mt-0.5 text-xs font-medium text-secondary') : nothing}
-      </button>
-      ${scanButton(l)}
+        ${scanButton(l)}
+      </div>
     </li>`;
   };
 

@@ -5,6 +5,7 @@
  */
 import type { GeoFix, PermitZoneList, PlateList, TimedList } from './types';
 import { compareSegments } from './displayText';
+import { periodInForce, permitZoneInForce } from './restriction';
 
 /** Group key for timed lists without a patrol zone. */
 export const NO_ZONE = '';
@@ -192,6 +193,16 @@ export interface ZoneGroup {
 }
 
 /** Grouping key: the zone number, or the zone name when a list has only a name. */
+/**
+ * A kerb that is a permit zone at `at` (owner 11/12/2026, Home's "PZ in force now"): a permit zone
+ * at all times, a scheduled permit zone within its hours, or a timed kerb whose permit zone period
+ * is in force (e.g. "2P Mon-Fri 0800-1800, permit zone at all other times" at 22:00 on a Tuesday).
+ */
+export function permitZoneNow(l: PlateList, at: number): boolean {
+  if (l.type === 'permit_zone') return !l.schedule?.length || periodInForce(l.schedule, at);
+  return l.type === 'timed' && permitZoneInForce(l, at);
+}
+
 /** A permit zone in force at all times (no signed schedule): area permit holders only, always. */
 export function isAllTimesPermitZone(l: PlateList): boolean {
   return l.type === 'permit_zone' && !l.schedule?.length;
@@ -264,15 +275,19 @@ export function groupByZone(lists: readonly TimedList[]): ZoneGroup[] {
 
 /* ───────────── Home search (field test 2026-12-07 item 5, owner) ───────────── */
 
-/** Tick boxes under the home search; none ticked = a global search across all four. */
-export type SearchCategory = 'street' | 'zone' | 'meter' | 'parking_area';
-/** Short labels so the four boxes fit one line on a phone (owner, 2026-12-07); `name` is read aloud. */
+/**
+ * Fields the home search can be narrowed to; none = a global search. Patrol zone (PEA) and RPA are
+ * separate since 11/12/2026: each has its own picker on Home (owner), so they are not tick boxes.
+ */
+export type SearchCategory = 'street' | 'zone' | 'rpa' | 'meter' | 'parking_area';
+/** The tick boxes in Home's Filter menu (owner 11/12/2026); `name` is read aloud. */
 export const SEARCH_CATEGORIES: readonly { id: SearchCategory; label: string; name: string }[] = [
   { id: 'street', label: 'St', name: 'Street' },
   { id: 'parking_area', label: 'PA', name: 'Parking area' },
-  { id: 'zone', label: 'PEA', name: 'Patrol zone (PEA)' },
   { id: 'meter', label: 'MID', name: 'Meter ID' },
 ];
+/** Every category, in display order, including the PEA and RPA pickers. */
+const ALL_CATEGORIES: readonly SearchCategory[] = ['street', 'parking_area', 'zone', 'rpa', 'meter'];
 
 /** How the council in use takes payment: EasyPark areas (and parking areas) or PayStay zones. */
 export type PaymentProvider = 'easypark' | 'paystay';
@@ -291,7 +306,8 @@ export function categoryKinds(categories: ReadonlySet<SearchCategory>, provider:
   const kinds = new Set<FieldKind>();
   for (const c of categories) {
     if (c === 'street') ['street', 'cross', 'suburb', 'name', 'segmentid'].forEach((k) => kinds.add(k as FieldKind));
-    if (c === 'zone') ['zone', 'rpa'].forEach((k) => kinds.add(k as FieldKind));
+    if (c === 'zone') kinds.add('zone');
+    if (c === 'rpa') kinds.add('rpa');
     if (c === 'meter') kinds.add('meter');
     if (c === 'parking_area') {
       if (provider !== 'paystay') ['parkingarea', 'easypark'].forEach((k) => kinds.add(k as FieldKind));
@@ -441,10 +457,8 @@ const paymentOf = (l: BrowsableList) => (l.type === 'timed' ? l.payment : undefi
 
 function optionSources(categories: ReadonlySet<SearchCategory>, provider: PaymentProvider | null): OptionSource[] {
   const out: OptionSource[] = [];
-  if (categories.has('zone')) {
-    out.push({ category: 'zone', kinds: ['zone'], label: 'Patrol zone', word: 'zone', values: (l) => [zoneKey(l) || undefined] });
-    out.push({ category: 'zone', kinds: ['rpa'], label: 'RPA', word: 'rpa', values: (l) => [l.rpa] });
-  }
+  if (categories.has('zone')) out.push({ category: 'zone', kinds: ['zone'], label: 'Patrol zone', word: 'zone', values: (l) => [zoneKey(l) === NO_ZONE ? undefined : zoneKey(l)] });
+  if (categories.has('rpa')) out.push({ category: 'rpa', kinds: ['rpa'], label: 'RPA', word: 'rpa', values: (l) => [l.rpa] });
   if (categories.has('street')) out.push({ category: 'street', kinds: ['street'], label: 'Street', word: '', values: (l) => [l.segment.street] });
   if (categories.has('parking_area')) {
     if (provider !== 'paystay') {
@@ -459,7 +473,7 @@ function optionSources(categories: ReadonlySet<SearchCategory>, provider: Paymen
 
 /** The value as a list holds it for `kinds` (the same fields as `optionSources`). */
 function optionValues(l: BrowsableList, kinds: readonly FieldKind[]): string[] {
-  return optionSources(new Set(SEARCH_CATEGORIES.map((c) => c.id)), null)
+  return optionSources(new Set(ALL_CATEGORIES), null)
     .filter((s) => s.kinds.some((k) => kinds.includes(k)))
     .flatMap((s) => s.values(l))
     .map((v) => v?.trim() ?? '')
@@ -501,7 +515,7 @@ export function categoryOptions(lists: readonly BrowsableList[], categories: Rea
   return [...byKey.values()]
     .map((o) => ({ o, r: rank(o) }))
     .filter(({ r }) => r >= 0)
-    .sort((a, b) => a.r - b.r || SEARCH_CATEGORIES.findIndex((c) => c.id === a.o.category) - SEARCH_CATEGORIES.findIndex((c) => c.id === b.o.category)
+    .sort((a, b) => a.r - b.r || ALL_CATEGORIES.indexOf(a.o.category) - ALL_CATEGORIES.indexOf(b.o.category)
       || compareText(a.o.label, b.o.label) || compareText(a.o.value, b.o.value))
     .map(({ o }) => o);
 }

@@ -1009,7 +1009,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       const sameCar = recordOfSameCar(d);
       if (sameCar) {
         void logDiag('dedup', { action: 'typed_merge', plate: plateKey(plate), keptScanId: sameCar.scanId, droppedAt: at, link: 'typed' });
-        app.toast(`Same car as the ${plate} just recorded: merged into that record.`, 'info');
+        app.toast(`Same car as ${plate} · merged.`, 'info');
         resetToLive();
         return;
       }
@@ -1516,7 +1516,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   const tooEarlyWait = () => {
     if (!tooEarlyPrompt) return;
     void logDiag('too_early', tooEarlyEvent(tooEarlyPrompt.plate, tooEarlyPrompt.remainingMs, 'wait'));
-    app.toast(`${tooEarlyPrompt.plate}: not recorded. Rescan after the allowance ends.`, 'info');
+    app.toast(`${tooEarlyPrompt.plate} not recorded · rescan after allowance.`, 'info');
     resetToLive();
     app.update();
   };
@@ -1558,7 +1558,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     await putObservation({ ...observation, status: 'reset', closedAt: at });
     const instance = restrictionInForce(list, at);
     if (!instance) {
-      app.toast('Timing closed. No restriction is in force, so no new allowance was started.', 'warn');
+      app.toast('Timing closed · no restriction in force.', 'warn');
       resetToLive();
       return;
     }
@@ -2442,7 +2442,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       result = { ...r, saved, ...(r.comparison ? { comparison: { ...r.comparison, current: saved } } : {}) };
       void logDiag('position_check', { plate: saved.plate, listId: saved.listId, scanId: saved.id, samePosition: same, offence: offer.code });
       if (same) await openHandoff(offer);
-      else app.toast('Not in the same position: no infringement from this overstay.', 'info');
+      else app.toast('Moved position · no infringement.', 'info');
     } catch (e) {
       app.toast(`Not saved: ${(e as Error).message}`, 'error');
     }
@@ -2941,7 +2941,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       list = next;
       return true;
     }
-    app.toast('This list was removed on another device.', 'warn');
+    app.toast('List removed on another device.', 'warn');
     app.navigate('/', true);
     return false;
   };
@@ -2964,7 +2964,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       }
       // WS3 3.2: no scanning on a segment whose restrictions are not entered; report them instead.
       if (isPlaceholderList(found)) {
-        app.toast('Restrictions not entered: scanning is off for this segment.', 'warn');
+        app.toast('No restrictions entered · scanning off.', 'warn');
         app.navigate(`/list/${found.id}`, true);
         return;
       }

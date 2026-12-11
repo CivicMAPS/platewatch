@@ -217,6 +217,32 @@ async function main() {
   };
   const waitText = (text, timeout = 30000) => page.waitForSelector(`::-p-text(${text})`, { visible: true, timeout });
   /**
+   * Owner 11/12/2026: messages that need no action go to the bell's list, not the screen. Waits for a
+   * new entry (since the last waitNotice) holding the text; returns its tone.
+   */
+  let lastNotice = 0;
+  page.on('load', () => { lastNotice = 0; }); // the list starts afresh with each page load
+  const waitNotice = async (text, timeout = 30000) => {
+    const handle = await page.waitForFunction((t, after) => [...document.querySelectorAll('[data-testid=notice-log] li')]
+      .find((li) => Number(li.dataset.id) > after && li.textContent.includes(t)), { timeout }, text, lastNotice)
+      .catch(async (e) => { throw new Error(`notice "${text}" not found after #${lastNotice}; log: ${await page.$eval('[data-testid=notice-log]', (el) => [...el.children].slice(0, 5).map((li) => `#${li.dataset.id} ${li.textContent}`).join(' | ')).catch(() => 'none')} (${e.message})`); });
+    const { id, tone } = await handle.evaluate((li) => ({ id: Number(li.dataset.id), tone: li.dataset.tone }));
+    lastNotice = id;
+    return tone;
+  };
+  /** Owner 11/12/2026: areas are picked from Home's PEA / RPA menus ('' = Unassigned). */
+  const pickArea = async (value, menu = 'pea') => {
+    await page.waitForSelector(`[data-testid=home-menu-button][data-menu=${menu}]`, { visible: true });
+    if (!(await page.$(`[data-testid=home-menu][data-menu=${menu}]`))) await page.click(`[data-testid=home-menu-button][data-menu=${menu}]`);
+    await page.click(`[data-testid=home-menu][data-menu=${menu}] [data-testid=area-option][data-value="${value}"]`);
+    await page.waitForSelector(`[data-testid=home-menu][data-menu=${menu}]`, { hidden: true });
+  };
+  /** Opens Home's Filter menu (search fields and Show only). */
+  const openFilter = async () => {
+    if (!(await page.$('[data-testid=home-menu][data-menu=filter]'))) await page.click('[data-testid=home-menu-button][data-menu=filter]');
+    await page.waitForSelector('[data-testid=home-menu][data-menu=filter]', { visible: true });
+  };
+  /**
    * Owner 09/12/2026 ("tested in dark mode?"): in the low-light theme, and in light, every text in
    * `selector` meets WCAG contrast against what is behind it (4.5:1; 3:1 for large text), icons
    * against 3:1. Colours are read through a canvas, so oklch and color-mix resolve like the page.
@@ -481,19 +507,61 @@ async function main() {
   await click('Save list');
   await waitText('Tracked vehicles (0)');
   await waitText('PayStay 338851200001 (meter GLP1)');
-  log('timed list saved (segment, between streets, restriction paid with PayStay + meter, linked allow list)');
+  // Owner 11/12/2026: "in force" said once on the list's segment card.
+  {
+    const inForce = await page.$eval('[data-testid=restriction-lines]', (e) => (e.closest('section').innerText.match(/in force/gi) ?? []).length);
+    if (inForce !== 1) throw new Error(`segment card says "in force" ${inForce} times`);
+  }
+  // Owner 11/12/2026: a confirmation needs no action, so it goes to the bell's list, not the screen.
+  if ((await waitNotice('Timed list saved.')) !== 'success') throw new Error('save confirmation should be a success notice');
+  if (/saved/i.test(await page.$eval('[data-testid=toast]', (e) => e.textContent).catch(() => ''))) throw new Error('a success message should not pop up');
+  if ((await page.$eval('[data-testid=notice-count]', (e) => e.textContent.trim())) === '') throw new Error('bell should count the new notice');
+  await page.click('[data-testid=notice-bell]');
+  await page.waitForSelector('[data-testid=notice-panel] [data-testid=notice-item][data-tone=success]', { visible: true });
+  if (!/Timed list saved\./.test(await page.$eval('[data-testid=notice-panel]', (e) => e.textContent))) throw new Error('bell list should hold the save');
+  if (await page.$('[data-testid=notice-count]')) throw new Error('opening the bell marks notices read');
+  await shot('notice-panel');
+  await page.click('[data-testid=notice-bell]');
+  await page.waitForSelector('[data-testid=notice-panel]', { hidden: true });
+  log('timed list saved (segment, between streets, restriction paid with PayStay + meter, linked allow list); confirmation in the bell list, not on screen');
   const timedUrl = page.url();
+
+  // Owner 11/12/2026: the allowance comes from the sign code, typed only when the code gives none;
+  // "Permit zone at all other times" is one tick, its hours worked out from the restrictions.
+  await page.goto(`${ORIGIN}/#/new/timed`);
+  await page.waitForSelector('[data-testid=allowance-from-code]', { visible: true, timeout: 8000 }).catch(async (e) => {
+    throw new Error(`${e.message}: ${page.url()} ${await page.$$eval('[id^=code-], [id^=limit-]', (els) => els.map((x) => `${x.id}=${x.value}`).join(','))}`);
+  });
+  if (!/120 min/.test(await page.$eval('[data-testid=allowance-from-code]', (e) => e.textContent))) throw new Error('2P should give 120 min');
+  if (await page.$('[id^=limit-]')) throw new Error('allowance should not be asked for when the sign code gives it');
+  const codeInput = await page.$('[id^=code-]');
+  await codeInput.evaluate((el) => { el.value = ''; });
+  await codeInput.type('LZ');
+  await page.waitForSelector('[id^=limit-]', { visible: true });
+  await codeInput.evaluate((el) => { el.value = ''; });
+  await codeInput.type('2P');
+  await page.waitForSelector('[data-testid=allowance-from-code]', { visible: true, timeout: 8000 }).catch(async (e) => {
+    throw new Error(`${e.message}: ${await page.$$eval('[id^=code-], [id^=limit-]', (els) => els.map((x) => `${x.id}=${x.value}`).join(','))}`);
+  });
+  await page.click('[data-testid=pz-other-times]');
+  const pzHours = await page.$eval('[data-testid=pz-other-hours]', (e) => e.textContent.trim());
+  if (pzHours !== 'PZ Mon–Thu 18:00–08:00 · Fri 18:00–Mon 08:00') throw new Error(`PZ hours: ${pzHours}`);
+  await click('Applies at all times on these days');
+  await page.waitForFunction(() => document.querySelector('[data-testid=pz-other-hours]')?.textContent.trim() === 'PZ Sat–Sun all day');
+  await shot('timed-form-pz-other-times');
+  log('timed form: allowance from the sign code (typed only when the code gives none); permit zone at all other times worked out from the restrictions');
 
   // Home: grouped by patrol zone, found by a bay kerb sign (parking area 637 + bay 58) and by PayStay number.
   await page.goto(`${ORIGIN}/#/`);
-  await click('Unassigned');
+  await pickArea('');
   if (await page.$('[aria-label="Scan SMITH ST, johnston st & gertrude st"], [aria-label="Selected segment"]')) throw new Error('Assigned timed list visible without a filter');
-  // Owner, 2026-12-07: the pills are Unassigned and the 4 lists last used on this phone (tap opens);
-  // a patrol zone is found by search.
   const timedId = decodeURIComponent(timedUrl.split('#/list/')[1]);
-  const pills = await page.$$eval('[data-testid=recent-list]', (b) => b.map((x) => x.dataset.listId));
-  if (pills.length > 4 || pills[0] !== timedId) throw new Error(`recent lists: ${pills.join()}`);
-  if (await page.$('[data-testid=zone-chip]:not(:first-child)')) throw new Error('area pills beside Unassigned without a host assignment');
+  // Owner 11/12/2026: no pills or kerb chips; Filter, PEA and RPA menus under the search.
+  if (await page.$('[data-testid=zone-chip], [data-testid=recent-list], [data-testid=kind-chip]')) throw new Error('area pills or kerb chips still on Home');
+  {
+    const menus = await page.$$eval('[data-testid=home-menu-button]', (b) => b.map((x) => x.dataset.menu));
+    if (menus.join() !== 'filter,pea,rpa') throw new Error(`home menus: ${menus.join()}`);
+  }
   await type('[data-testid=list-search]', 'South Melbourne Market');
   await page.waitForSelector('[aria-label="Scan SMITH ST, johnston st & gertrude st"]', { visible: true });
   {
@@ -506,33 +574,65 @@ async function main() {
     }));
     if (row.side || row.title !== 'SMITH ST' || row.between !== 'johnston st & gertrude st' || row.sign.join() !== '2P / Every day / ALL TIMES|green|rgb(48, 84, 65)') throw new Error(`home kerb card: ${JSON.stringify(row)}`);
   }
-  await page.click(`[data-testid=recent-list][data-list-id="${timedId}"]`);
-  await page.waitForFunction((u) => location.href === u, {}, timedUrl);
   await page.goto(`${ORIGIN}/#/`);
-  await click('Unassigned');
+  await pickArea('');
   await page.waitForSelector('[aria-label="Scan Zone 12 residents"]', { visible: true });
   await type('[data-testid=list-search]', '63758');
   await waitText('63758 = area 637 · bay 58');
   await page.$eval('[data-testid=list-search]', (el) => { el.value = ''; });
   await type('[data-testid=list-search]', '5120');
-  await waitText('PayStay zone 338851200001');
+  await page.waitForSelector('[data-testid=search-results] [data-testid=timed-row] [data-testid=kerb-ids]', { visible: true });
   await shot('home-search');
+  // Owner 11/12/2026: the card's identifiers one per line, label then number (PayStay in its green,
+  // numbers in black), each whole on one line; the PayStay search match is not repeated below.
+  {
+    const card = await page.$eval('[data-testid=search-results] [data-testid=timed-row]', (row) => {
+      const labels = [...row.querySelectorAll('[data-testid=kerb-id-label]')];
+      return {
+        lines: labels.map((dt) => `${dt.textContent} ${dt.nextElementSibling.textContent}`),
+        tall: labels.filter((dt) => dt.nextElementSibling.getBoundingClientRect().height > parseFloat(getComputedStyle(dt).lineHeight) * 1.5).map((dt) => dt.textContent),
+        payStayColour: getComputedStyle(labels.find((dt) => dt.textContent === 'PayStay')).color,
+        valueColour: getComputedStyle(labels[0].nextElementSibling).color,
+        text: row.innerText,
+      };
+    });
+    if (card.lines.join(' / ') !== 'PayStay 338851200001 / Meter ID GLP1 / ParkingArea 637') throw new Error(`card identifiers: ${card.lines.join(' / ')}`);
+    if (card.tall.length) throw new Error(`identifiers split over lines: ${card.tall.join(', ')}`);
+    if (card.payStayColour === card.valueColour) throw new Error('PayStay label should be in its green, the number in black');
+    if (/PayStay zone/.test(card.text)) throw new Error('PayStay shown twice on the card');
+  }
+  // Owner 11/12/2026: the status pill sits top right, on the street-name line.
+  {
+    const pos = await page.$eval('[data-testid=search-results] [data-testid=timed-row]', (row) => {
+      const r = (sel) => row.querySelector(sel).getBoundingClientRect();
+      const title = r('[data-testid=kerb-title]'), pill = r('[data-testid=kerb-status] > *'), card = row.getBoundingClientRect(), scan = r('[data-testid=row-scan]');
+      return { sameLine: pill.top < title.bottom && pill.bottom > title.top, rightGap: Math.round(card.right - pill.right), scanRightGap: Math.round(card.right - scan.right) };
+    });
+    if (!pos.sameLine || Math.abs(pos.rightGap - pos.scanRightGap) > 2) throw new Error(`status pill should be top right on the street line: ${JSON.stringify(pos)}`);
+  }
   log('home defaults to unassigned lists; patrol zone, RPA, bay sign and PayStay filters reveal matching lists');
-  // Field test 2026-12-07 item 5: tick boxes (not chips), meter IDs, recent searches, council in use.
-  if ((await page.$$('[data-testid=search-category] input[type=checkbox]')).length !== 4) throw new Error('four search tick boxes expected');
-  // Owner, 2026-12-07: St, PA, PEA, MID on one line on a 412 px phone, also at Android's larger fonts.
+  // Owner 11/12/2026: the search tick boxes (St, PA, MID) and Show only sit in the Filter menu;
+  // the three menu buttons stay on one line on a 412 px phone, also at Android's larger fonts.
   await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   for (const scale of ['100%', '130%']) {
     await page.evaluate((scale) => { document.documentElement.style.fontSize = scale; }, scale);
-    const boxes = await page.$$eval('[data-testid=search-category]', (els) => els.map((e) => ({ text: e.textContent.trim(), top: Math.round(e.getBoundingClientRect().top) })));
-    if (boxes.map((x) => x.text).join() !== 'St,PA,PEA,MID' || new Set(boxes.map((x) => x.top)).size !== 1) throw new Error(`tick boxes at ${scale}: ${JSON.stringify(boxes)}`);
+    const tops = await page.$$eval('[data-testid=home-menu-button]', (els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+    if (new Set(tops).size !== 1) throw new Error(`home menu buttons wrap at ${scale}: ${tops.join()}`);
   }
   await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
-  await shot('home-tick-boxes');
+  await openFilter();
+  {
+    const boxes = await page.$$eval('[data-testid=search-category]', (els) => els.map((e) => e.textContent.trim()));
+    if (boxes.join() !== 'St,PA,MID') throw new Error(`filter tick boxes: ${boxes.join()}`);
+    const only = await page.$$eval('[data-testid=show-only][data-kind]', (els) => els.map((e) => e.dataset.kind));
+    if (only.join() !== 'pz,lz') throw new Error(`show only: ${only.join()}`);
+  }
+  await checkContrast('[data-testid=home-menu][data-menu=filter]', 'home-filter-menu');
+  await shot('home-filter-menu');
   await page.$eval('[data-testid=list-search]', (el) => { el.value = ''; });
   await type('[data-testid=list-search]', 'GLP1');
   await page.waitForSelector('[data-testid=search-results] [data-testid=timed-row]');
-  await waitText('Meter ID GLP1');
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=search-results] [data-testid=kerb-id-label]')].some((dt) => dt.textContent === 'Meter ID' && dt.nextElementSibling.textContent === 'GLP1'));
   await page.click('[data-testid=search-category][data-category=street]');
   await page.waitForFunction(() => !document.querySelector('[data-testid=search-results]'));
   await page.click('[data-testid=search-category][data-category=meter]');
@@ -547,14 +647,16 @@ async function main() {
   await page.goto(`${ORIGIN}/#/settings`);
   await page.select('[data-testid=council]', 'copp');
   await page.goto(`${ORIGIN}/#/`);
-  await waitText('City of Port Phillip');
-  // The header shows the council before the lists load; the recent row comes with the lists.
+  // Owner 11/12/2026: Home's header carries no title or subtitle (PlateWatch sits inside
+  // EnforcementMAPS); the name stays for screen readers only.
+  await page.waitForSelector('header h1.sr-only', { timeout: 10000 });
+  if (/City of Port Phillip|Number plate scanning/.test(await page.$eval('header', (e) => e.innerText))) throw new Error('Home header should show no title or subtitle');
   await page.waitForSelector('[data-testid=recent-clear]', { visible: true });
   await page.click('[data-testid=recent-clear]');
   await page.waitForFunction(() => !document.querySelector('[data-testid=recent-searches]'));
   await page.goto(`${ORIGIN}/#/settings`);
   await page.select('[data-testid=council]', '');
-  log('home search: tick boxes narrow the fields, meter ID found, recent search kept across a reload, council setting shown in the header');
+  log('home search: tick boxes narrow the fields, meter ID found, recent search kept across a reload; no title or subtitle in the Home header');
   await page.goto(timedUrl);
   await waitText('Tracked vehicles (0)');
 
@@ -959,10 +1061,14 @@ async function main() {
   await waitText('No permits listed');
   log('tagged vehicles: listed and removed in the development build');
 
-  // Owner direction 09/12/2026: Home → Disability & PX2 permits; an officer adds an interstate PX2
-  // permit by plate (state, number, expiry), and the Home count follows.
+  // Owner direction 09/12/2026: Disability & PX2 permits; an officer adds an interstate PX2 permit by
+  // plate (state, number, expiry), and the count follows. Owner 11/12/2026: the link moved from Home
+  // to Add list (the header +), to keep Home uncluttered.
   await page.goto(`${ORIGIN}/#/`);
-  await page.waitForSelector('[data-testid=permits-link]', { visible: true });
+  await page.waitForSelector('[data-testid=list-search]', { visible: true });
+  if (await page.$('[data-testid=permits-link]')) throw new Error('permits link should not be on Home');
+  await page.click('[data-testid=header-new-list]');
+  await page.waitForFunction(() => (document.querySelector('[data-testid=permits-count]')?.textContent.trim() ?? '') !== '');
   if ((await page.$eval('[data-testid=permits-count]', (e) => e.textContent.trim())) !== '0') throw new Error('permit count should start at 0');
   await page.click('[data-testid=permits-link]');
   await page.waitForSelector('[data-testid=permit-add]', { visible: true });
@@ -986,8 +1092,8 @@ async function main() {
     };
   }));
   if (stored?.kind !== 'px2' || stored.source !== 'manual' || stored.confirmedDay !== '' || stored.permit?.expires !== '2099-06-30') throw new Error(`stored permit: ${JSON.stringify(stored)}`);
-  await page.goto(`${ORIGIN}/#/`);
-  await page.waitForSelector('[data-testid=permits-link]', { visible: true });
+  await page.goto(`${ORIGIN}/#/new`);
+  await page.waitForFunction(() => (document.querySelector('[data-testid=permits-count]')?.textContent.trim() ?? '') !== '');
   if ((await page.$eval('[data-testid=permits-count]', (e) => e.textContent.trim())) !== '1') throw new Error('permit count should be 1');
   await page.evaluate(() => new Promise((res) => {
     indexedDB.open('platewatch').onsuccess = (e) => {
@@ -996,7 +1102,8 @@ async function main() {
       tx.oncomplete = () => res(undefined);
     };
   }));
-  log('permit list: opened from Home, interstate PX2 permit added with state, number and expiry; Home count follows');
+  await shot('add-list-permits');
+  log('permit list: not on Home, opened from Add list; interstate PX2 permit added with state, number and expiry; count follows');
 
   // A disability & PX2 permits CSV is accepted by Import lists and by Settings → Import backup;
   // both report the permits added (not "0 lists").
@@ -1012,8 +1119,9 @@ async function main() {
   if (!/must be disability or PX2/.test(await page.$eval('[data-testid=import-issues]', (e) => e.textContent))) throw new Error('bad permit row not reported');
   await shot('permits-csv-import');
   await page.click('[data-testid=import-save]');
-  await waitText('2 disability/PX2 permit(s) on the permit list');
-  await page.waitForSelector('[data-testid=permits-link]', { visible: true });
+  await waitNotice('Imported: 2 permit(s).');
+  await page.goto(`${ORIGIN}/#/new`);
+  await page.waitForFunction(() => document.querySelector('[data-testid=permits-count]')?.textContent.trim() === '2');
   if ((await page.$eval('[data-testid=permits-count]', (e) => e.textContent.trim())) !== '2') throw new Error('permit count should be 2 after the CSV import');
   const clearPermits = () => page.evaluate(() => new Promise((res) => {
     indexedDB.open('platewatch').onsuccess = (e) => {
@@ -1026,7 +1134,7 @@ async function main() {
   await page.goto(`${ORIGIN}/#/settings`);
   await page.waitForSelector('[data-testid=backup-file]');
   await (await page.$('[data-testid=backup-file]')).uploadFile(permitsCsv);
-  await waitText('Imported 2 disability/PX2 permit(s) to the permit list.');
+  await waitNotice('2 permit(s) imported.');
   const viaBackup = await page.evaluate(() => new Promise((res) => {
     indexedDB.open('platewatch').onsuccess = (e) => {
       e.target.result.transaction('flags').objectStore('flags').getAll().onsuccess = (ev) => res(ev.target.result.map((f) => `${f.key}:${f.kind}`).sort());
@@ -1479,7 +1587,7 @@ async function main() {
   await waitText('2 without restrictions yet');
   await shot('import-plan');
   await page.click('[data-testid=import-save]');
-  await waitText('Imported: 4 list(s) created');
+  await waitNotice('Imported: 4 list(s) new');
   await type('[data-testid=list-search]', '64558');
   await waitText('64558 = area 645 · bay 58');
   await setValue('[data-testid=list-search]', 'Normanby Road');
@@ -1541,38 +1649,34 @@ async function main() {
   await waitText('54 timed lists created');
   await waitText('1 timed list updated');
   await page.click('[data-testid=import-save]');
-  await waitText('Imported: 54 list(s) created, 1 updated');
+  await waitNotice('Imported: 54 list(s) new, 1 updated');
   // Owner, 2026-12-07: zones are found by search (PEA), not by a pill.
   await page.goto(`${ORIGIN}/#/`);
   await type('[data-testid=list-search]', 'Patrol zone 10');
   await waitText('Patrol zone 10');
-  await click('Unassigned');
+  await setValue('[data-testid=list-search]', '');
+  await pickArea('');
   log('civicmaps.kerbside_release import: Patrol Area 10 → 54 new placeholders + 1 matched by extent ID');
 
-  // Owner 09/12/2026: with PEA ticked, the patrol zones are listed under the search, narrowed as the
-  // officer types; a pick fills the search and shows only that zone's lists.
+  // Owner 11/12/2026: the PEA menu lists the patrol zones with counts; a pick shows that zone's lists.
   await page.goto(`${ORIGIN}/#/`);
   await setValue('[data-testid=list-search]', '');
-  await page.click('[data-testid=search-category][data-category=zone]');
-  await page.waitForSelector('[data-testid=search-options] [data-testid=search-option]', { visible: true });
-  const browsed = await page.$$eval('[data-testid=search-option]', (els) => els.map((e) => e.dataset.value));
-  if (!browsed.includes('10')) throw new Error(`PEA browser without zone 10: ${browsed.join()}`);
-  if (await page.$eval('[data-testid=search-options] ul', (el) => getComputedStyle(el).overflowY) !== 'auto') throw new Error('PEA browser does not scroll');
-  await checkContrast('[data-testid=search-options]', 'home-pea-options');
+  await page.click('[data-testid=home-menu-button][data-menu=pea]');
+  await page.waitForSelector('[data-testid=home-menu][data-menu=pea] [data-testid=area-option]', { visible: true });
+  const browsed = await page.$$eval('[data-testid=home-menu][data-menu=pea] [data-testid=area-option]', (els) => els.map((e) => e.dataset.value));
+  if (browsed[0] !== '' || !browsed.includes('10')) throw new Error(`PEA menu: ${browsed.join()}`);
+  if (await page.$eval('[data-testid=home-menu][data-menu=pea]', (el) => getComputedStyle(el).overflowY) !== 'auto') throw new Error('PEA menu does not scroll');
+  await checkContrast('[data-testid=home-menu][data-menu=pea]', 'home-pea-options');
   await shot('home-pea-options');
-  await type('[data-testid=list-search]', '1');
-  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=search-option]')].every((e) => /1/.test(e.textContent)));
-  const zone10 = await page.$eval('[data-testid=search-option][data-value="10"]', (el) => Number(/(\d+) lists?/.exec(el.textContent)[1]));
-  await page.click('[data-testid=search-option][data-value="10"]');
-  await page.waitForFunction(() => !document.querySelector('[data-testid=search-options]'));
-  if (await page.$eval('[data-testid=list-search]', (el) => el.value) !== 'zone 10') throw new Error('PEA pick did not fill the search');
-  await page.waitForSelector('[data-testid=search-results] [data-testid=timed-row]');
-  const zone10Rows = await page.$$eval('[data-testid=search-results] [data-testid=timed-row]', (els) => els.length);
+  const zone10 = await page.$eval('[data-testid=area-option][data-value="10"]', (el) => Number(el.querySelector('.font-plate').textContent));
+  await pickArea('10');
+  if (!(await page.$eval('[data-testid=home-menu-button][data-menu=pea]', (el) => el.textContent.includes('PEA 10')))) throw new Error('PEA button does not show the zone');
+  await page.waitForSelector('[data-testid=timed-row]');
+  const zone10Rows = await page.$$eval('[data-testid=timed-section] [data-testid=timed-row]', (els) => els.length);
   if (zone10Rows !== zone10) throw new Error(`zone 10 pick: ${zone10Rows} rows for ${zone10} lists`);
   await shot('home-pea-browser');
-  await page.click('[data-testid=search-category][data-category=zone]');
-  await setValue('[data-testid=list-search]', '');
-  log('PEA tick box lists the patrol zones under the search, filtered as typed; a pick shows that zone only');
+  await pickArea('');
+  log('PEA menu lists the patrol zones with counts; a pick shows that zone only');
 
   // The zone scroller must stay in its grid column, and the buttons must stay inside the screen.
   await page.evaluate(async () => {
@@ -1605,7 +1709,7 @@ async function main() {
     await page.setViewport({ width, height: 915, deviceScaleFactor: 2, isMobile: width < 768, hasTouch: width < 768 });
     await page.goto(`${ORIGIN}/#/`);
     await page.reload();
-    await waitText('Unassigned');
+    await page.waitForSelector('[data-testid=home-menus]', { visible: true });
     if (await page.$('[aria-label="Scan Synthetic layout check 3"]')) throw new Error('Assigned list on the unfiltered finder');
     await type('[data-testid=list-search]', 'Synthetic long patrol zone 3');
     await page.waitForSelector('[aria-label="Scan Synthetic layout check 3"]', { visible: true });
@@ -1622,7 +1726,8 @@ async function main() {
       throw new Error(`Home overflow at ${width}px: ${JSON.stringify(layout)}`);
     }
   }
-  await click('Unassigned');
+  await setValue('[data-testid=list-search]', '');
+  await pickArea('');
   await page.waitForSelector('[aria-label="Scan Synthetic layout check 3"]', { hidden: true });
   await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   log('patrol finder and scan buttons stay within 320, 360, 412 and 900 px viewports');
@@ -1633,7 +1738,7 @@ async function main() {
   await page.goto(`${ORIGIN}/#/`);
   await page.waitForSelector('[aria-label="Scan Synthetic layout check 3"]', { visible: true });
   if (await page.$('[aria-label="Scan Synthetic layout check 2"], [aria-label="Scan Zone 12 residents"]')) throw new Error('Officer area default contains unrelated lists');
-  await click('Unassigned');
+  await pickArea('');
   await page.waitForSelector('[aria-label="Scan Zone 12 residents"]', { visible: true });
   await page.goto(`${ORIGIN}/#/history`);
   await page.waitForSelector('[data-testid=plate-search]', { visible: true });

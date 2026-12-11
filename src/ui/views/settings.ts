@@ -217,10 +217,10 @@ export function settingsView(_p: Record<string, string>, app: App): View {
         observed: observedPermitKeys(permits), onRemoved: (f) => removed.push(f),
       });
       const added = permits.length - kept.length - removed.length;
-      const skipped = r.issues.length ? ` ${r.issues.length} row(s) not imported: ${r.issues.slice(0, 3).map((i) => `${i.row ? `row ${i.row}: ` : ''}${i.message}`).join(' ')}` : '';
-      const protectedNote = kept.length ? ` ${kept.length} left as tagged (changed in CommandMAPS): ${kept.map((f) => f.plate).join(', ')}.` : '';
-      const removedNote = removed.length ? ` ${removed.length} not added: removed on this device after the observation (${removed.map((f) => f.plate).join(', ')}).` : '';
-      app.toast(`Imported ${added} disability/PX2 permit(s) to the permit list.${protectedNote}${removedNote}${skipped}`, added ? (skipped || protectedNote || removedNote ? 'warn' : 'success') : 'error');
+      const skipped = r.issues.length ? ` ${r.issues.length} row(s) skipped (${r.issues[0]!.row ? `row ${r.issues[0]!.row}: ` : ''}${r.issues[0]!.message}).` : '';
+      const protectedNote = kept.length ? ` Kept as tagged: ${kept.map((f) => f.plate).join(', ')}.` : '';
+      const removedNote = removed.length ? ` Not re-added: ${removed.map((f) => f.plate).join(', ')}.` : '';
+      app.toast(`${added} permit(s) imported.${protectedNote}${removedNote}${skipped}`, added ? (skipped || protectedNote || removedNote ? 'warn' : 'success') : 'error');
     } catch (e) {
       app.toast(`Import failed: ${(e as Error).message}`, 'error');
     } finally {
@@ -233,7 +233,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     if (/\.(csv|txt)$/i.test(file.name) || file.type === 'text/csv') {
       // The same rule as Import lists: in EnforcementMAPS, bulk imports are made in CommandMAPS.
       if (!canImportOnDevice(policyContext()))
-        return app.toast('Permit files are imported in CommandMAPS. Add a single permit from Home → Disability & PX2 permits.', 'error');
+        return app.toast('Permit files import in CommandMAPS. Add one from Add list → Disability & PX2.', 'error');
       return importPermitsCsv(file);
     }
     const merge = await app.confirm({
@@ -356,7 +356,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     draftToken = null;
     backendSettingsChanged({ sync: false });
     if (await runBackendTest())
-      app.toast(backendState().device?.status === 'pending' ? 'Backend saved. This device is waiting for approval in CommandMAPS.' : 'Backend saved and connected.', 'success');
+      app.toast(backendState().device?.status === 'pending' ? 'Backend saved · awaiting approval.' : 'Backend connected.', 'success');
   };
 
   /** Stop syncing with the saved backend: the URL and token are cleared (queued work stays on the device). */
@@ -375,7 +375,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     backendTest = null;
     holdSync(false);
     backendSettingsChanged();
-    app.toast('Disconnected: this device no longer syncs.', 'success');
+    app.toast('Disconnected · sync off.', 'success');
     app.update();
   };
 
@@ -418,7 +418,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
         <span><span class="block font-medium">Council plate history (all officers)</span><span class="text-sm text-neutral-600">Off for field test. Switch on once the backend serves it.</span></span>
         <input type="checkbox" class="h-6 w-6 accent-primary" data-testid="shared-history" .checked=${s.sharedHistory} @change=${(e: Event) => void app.updateSettings({ sharedHistory: (e.target as HTMLInputElement).checked })} />
       </label>
-      <button type="button" class="btn-ghost" ?disabled=${!b.configured} @click=${async () => { const n = await enqueueAll(); app.toast(`${n} record(s) queued for the backend.`, 'info'); void syncNow(); }}>Send every record on this device</button>
+      <button type="button" class="btn-ghost" ?disabled=${!b.configured} @click=${async () => { const n = await enqueueAll(); app.toast(`${n} record(s) queued.`, 'info'); void syncNow(); }}>Send every record on this device</button>
       <p class="text-xs text-neutral-500">Scan records include number plates, locations and thumbnails; evidence images are sent only for issued infringements and acknowledged hot-list sightings.</p>
     </section>`;
   };

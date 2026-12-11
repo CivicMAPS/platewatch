@@ -81,7 +81,7 @@ export function tagsView(_p: Record<string, string>, app: App): View {
         await load();
         return;
       }
-      app.toast(`${plate} added to the permit list.${backendState().configured ? '' : ' It stays on this device until a backend is set.'}`, 'success');
+      app.toast(`${plate} added${backendState().configured ? '' : ' · this device only'}.`, 'success');
       form = null;
       formError = '';
       await load();

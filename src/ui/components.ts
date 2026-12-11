@@ -1,3 +1,4 @@
+import { notices } from './notices';
 import { html, nothing, svg, type TemplateResult } from 'lit-html';
 import {
   Activity,
@@ -28,6 +29,9 @@ import {
   RefreshCw,
   ScanLine,
   Search,
+  SlidersHorizontal,
+  Hexagon,
+  House,
   Settings,
   Share2,
   ShieldAlert,
@@ -81,6 +85,9 @@ const ICONS = {
   bell: Bell,
   file: FileText,
   scan: ScanLine,
+  filter: SlidersHorizontal,
+  zone: Hexagon,
+  house: House,
 } as const satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;
@@ -280,9 +287,20 @@ export function decisionSheet(opts: {
 /* ─────────────────────────── Layout ─────────────────────────── */
 
 /** App header: Civic Navy chrome (design system §5). Flat — no blur on operational screens. */
+/** Owner 11/12/2026: the notification list (messages that need no action) opens from the bell. */
+function bellButton(): TemplateResult {
+  const n = notices.unread();
+  return html`<button type="button" class="btn-chrome relative" data-testid="notice-bell" aria-pressed=${notices.isOpen() ? 'true' : 'false'}
+    aria-label=${n ? `Notifications, ${n} new` : 'Notifications'} @click=${() => notices.toggle()}>
+    ${icon('bell')}${n ? html`<span class="absolute top-1 right-1 min-w-5 rounded-full bg-white px-1 text-center text-xs font-bold leading-5 text-primary" data-testid="notice-count">${n > 9 ? '9+' : n}</span>` : nothing}
+  </button>`;
+}
+
 export function header(opts: {
   title: string;
   subtitle?: string;
+  /** Owner 11/12/2026: Home shows no title (PlateWatch is a feature set inside EnforcementMAPS); kept for screen readers. */
+  hideTitle?: boolean;
   back?: () => void;
   actions?: TemplateResult | typeof nothing;
 }): TemplateResult {
@@ -292,12 +310,23 @@ export function header(opts: {
         ? html`<button type="button" class="btn-chrome px-2" aria-label="Back" @click=${opts.back}>${icon('back', 'h-6 w-6')}</button>`
         : html`<span class="w-2"></span>`}
       <div class="min-w-0 flex-1">
-        <h1 class="truncate text-md font-bold leading-tight text-white">${opts.title}</h1>
-        ${opts.subtitle ? html`<p class="truncate text-sm text-white/80">${opts.subtitle}</p>` : nothing}
+        <h1 class=${opts.hideTitle ? 'sr-only' : 'truncate text-md font-bold leading-tight text-white'}>${opts.title}</h1>
+        ${opts.subtitle && !opts.hideTitle ? html`<p class="truncate text-sm text-white/80">${opts.subtitle}</p>` : nothing}
       </div>
       ${opts.actions ?? nothing}
+      ${bellButton()}
     </div>
   </header>`;
+}
+
+/**
+ * Owner 11/12/2026: identifiers read at a glance, each whole on one line ("Meter ID GLP1" never
+ * split); an item that does not fit moves to the next line as a whole (flex items break at their
+ * full width), and only one longer than a whole line wraps.
+ */
+export function inlineItems(items: readonly string[], cls = '', testId?: string): TemplateResult | typeof nothing {
+  if (!items.length) return nothing;
+  return html`<span class="flex flex-wrap gap-x-1.5 ${cls}" data-testid=${testId ?? nothing}>${items.map((t, i) => html`<span class="min-w-0 max-w-full" data-testid="inline-item">${t}${i < items.length - 1 ? ' ·' : ''}</span>`)}</span>`;
 }
 
 export function page(content: TemplateResult): TemplateResult {

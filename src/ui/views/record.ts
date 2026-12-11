@@ -326,7 +326,7 @@ export function recordView(params: Record<string, string>, app: App): View {
       // in one transaction.
       const changed = await serialPayment(() => updateTimingSightings(id, plate, (row) => ({ ...row, vehicleRead: withOfficerState(row.vehicleRead, state) })));
       stateDraft = null;
-      app.toast(`State of registration set to ${state}${changed > 1 ? ` on ${changed} sightings` : ''}.`, 'success');
+      app.toast(`State set to ${state}${changed > 1 ? ` on ${changed} sightings` : ''}.`, 'success');
     } catch (error) {
       app.toast(`Not saved: ${(error as Error).message}`, 'error');
     }
@@ -445,7 +445,7 @@ export function recordView(params: Record<string, string>, app: App): View {
       if (out.obs) observation = out.obs;
       timeline = timeline.map((t) => (t.id === out.next.id ? out.next : t));
       manualForm = null;
-      app.toast(out.next.paymentConflict ? 'Saved · results disagree, choose one below.' : 'Manual check saved.', 'success');
+      app.toast(out.next.paymentConflict ? 'Results disagree · choose one.' : 'Manual check saved.', out.next.paymentConflict ? 'warn' : 'success');
     } catch (e) {
       app.toast(`Save failed: ${(e as Error).message}`, 'error');
     }
@@ -548,7 +548,7 @@ export function recordView(params: Record<string, string>, app: App): View {
         || current.offer.internalVariant !== entry.offer.internalVariant || current.offer.basis !== entry.offer.basis
         || !hasRecordedPaymentEvidence(current.sighting, current.offer, current.first)) {
         void logAudit('infringement_error', { ...ids, stage, message: 'sighting changed' });
-        app.toast('Sighting changed. Review the updated card.', 'warn');
+        app.toast('Sighting changed · review card.', 'warn');
         return;
       }
       const currentList = await getList(current.sighting.listId);

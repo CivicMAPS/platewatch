@@ -1,6 +1,7 @@
-import { db, queue, queued, uid } from './db';
+import { db, queue, queued, toMidnight, uid } from './db';
 import { capturedTimingLocation, evaluate, newObservation, resighting, timingMatches } from './engine';
 import { timingPaymentFromScans } from './paymentLookup';
+import { timingWindowEnd } from './time';
 import { normalisePlate, isValidPlate, plateKey } from './plate';
 import { expiredPermitOf } from './history';
 import type { Observation, PaymentCheck, PaymentLookup, PlateList, ScanRecord, Weekday } from './types';
@@ -18,7 +19,8 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
   if (s.plate === plate) return;
   if (s.infringement && s.infringement.status !== 'cancelled') throw new Error('Issued evidence is locked.');
   const lists = await tx.objectStore('lists').getAll();
-  const previous = s.observationId ? await obs.get(s.observationId) : undefined;
+  const stored = s.observationId ? await obs.get(s.observationId) : undefined;
+  const previous = stored && toMidnight(stored);
   const found = lists.find(l => l.id === s.listId) ?? lists.find(l => l.id === previous?.listId);
   const location = capturedTimingLocation(s);
   // Re-check under the regime the scan was taken in: a kerb's list can change type on re-import
@@ -52,7 +54,7 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
   const at = s.meta.capturedAt;
   const eligible: Observation[] = [];
   if (list.type === 'timed') {
-    for (const o of await obs.getAll()) {
+    for (const o of (await obs.getAll()).map(toMidnight)) {
       if (o.key !== plateKey(plate) || o.windowEndsAt <= at || (o.closedAt && o.closedAt <= at)) continue;
       const timingLocation = o.timingLocation?.extentId !== undefined ? o.timingLocation
         : capturedTimingLocation(await scans.get(o.firstScanId), o.timingLocation);
@@ -71,7 +73,7 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
   if (decision.kind === 'timed_resighting') target = eligible.find(o => o.id === decision.observation.id);
   // A held sighting (Proceed never chosen) does not start a timing through a correction.
   if ((decision.kind === 'timed_new' || decision.kind === 'timed_possible') && list.type === 'timed' && !s.timingHeld) {
-    target = eligible.find(o => o.windowEndsAt === decision.instance.end && o.startedAt >= at)
+    target = eligible.find(o => o.windowEndsAt === timingWindowEnd(o.startedAt, decision.instance.end) && o.startedAt >= at)
       ?? newObservation({id:uid(),list,plate,scanId:id,at,instance:decision.instance,timingLocation:location});
   }
   const amendedAt = Date.now();

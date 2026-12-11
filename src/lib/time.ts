@@ -107,6 +107,14 @@ export function localMidnight(ms: number, dayOffset = 0): Date {
   return d;
 }
 
+/**
+ * Owner decision 11/12/2026: a timing closes at the end of its restriction period or at midnight of
+ * the day it started, whichever is first. Consecutive "all times" days no longer carry a timing over.
+ */
+export function timingWindowEnd(startedAt: number, periodEnd: number): number {
+  return Math.min(periodEnd, localMidnight(startedAt, 1).getTime());
+}
+
 /** Local instant for a day (midnight Date) plus minutes after midnight (DST-safe). */
 export function atMinutes(midnight: Date, minutes: number): number {
   const d = new Date(midnight.getTime());

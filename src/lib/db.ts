@@ -1,5 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { capturedTimingLocation } from './engine';
+import { timingWindowEnd } from './time';
 import { registrationTypeCode, vehicleTypeCode } from './vehicle';
 import type { RestrictionReport } from './restrictionReport';
 import {
@@ -366,12 +367,21 @@ export async function applyRemoteFlag(f: PlateFlag): Promise<boolean> {
 
 /* ─────────────────────────── Observations ─────────────────────────── */
 
+/**
+ * Timings stored before the owner decision of 11/12/2026 may run past midnight of the day they
+ * started; read back, they end there (the sweep then closes them at that time).
+ */
+export const toMidnight = (o: Observation): Observation => {
+  const end = timingWindowEnd(o.startedAt, o.windowEndsAt);
+  return end === o.windowEndsAt ? o : { ...o, windowEndsAt: end };
+};
+
 export async function getObservations(listId: string): Promise<Observation[]> {
-  return (await db()).getAllFromIndex('observations', 'by-list', listId);
+  return (await (await db()).getAllFromIndex('observations', 'by-list', listId)).map(toMidnight);
 }
 
 export async function getActiveObservations(listId: string): Promise<Observation[]> {
-  return (await db()).getAllFromIndex('observations', 'by-list-status', [listId, 'active']);
+  return (await (await db()).getAllFromIndex('observations', 'by-list-status', [listId, 'active'])).map(toMidnight);
 }
 
 /** Every running timing on any list (WF-S27 27h: a plate seen elsewhere closes its earlier timing). */
@@ -380,7 +390,8 @@ export async function getAllActiveObservations(): Promise<Observation[]> {
 }
 
 export async function getObservation(id: string): Promise<Observation | undefined> {
-  return (await db()).get('observations', id);
+  const o = await (await db()).get('observations', id);
+  return o && toMidnight(o);
 }
 
 export async function putObservation(o: Observation): Promise<void> {
@@ -518,7 +529,7 @@ export async function getScansSince(ms: number): Promise<ScanRecord[]> {
 
 export async function getAllObservations(): Promise<Observation[]> {
   const tx = (await db()).transaction(['observations', 'scans'], 'readonly');
-  const observations = await tx.objectStore('observations').getAll();
+  const observations = (await tx.objectStore('observations').getAll()).map(toMidnight);
   const scans = tx.objectStore('scans');
   return Promise.all(observations.map(async (o) => {
     if (o.status !== 'active' || (o.timingLocation?.extentId !== undefined && o.timingLocation.segmentKey !== undefined)) return o;

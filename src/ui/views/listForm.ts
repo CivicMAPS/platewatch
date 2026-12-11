@@ -193,7 +193,7 @@ export function listFormView(params: Record<string, string>, app: App): View {
     if (l.type === 'timed') {
       const paymentError = paymentConfigurationError(l.payment);
       if (paymentError) e.payment = paymentError;
-      if (!l.restrictions.length) e.restrictions = 'Add at least one parking restriction.';
+      if (!l.restrictions.length && !l.noTimedRestrictions) e.restrictions = 'Add at least one parking restriction, or tick No timed restrictions.';
       l.restrictions.forEach((r) => {
         const errs = validateRestriction(r);
         if (errs.length) e[`r-${r.id}`] = errs.join(' ');
@@ -274,6 +274,13 @@ export function listFormView(params: Record<string, string>, app: App): View {
         if (v) cleaned[k] = v;
         else delete cleaned[k];
       }
+      // Owner 11/12/2026: a segment checked as having none keeps its place in the coverage, without rules.
+      if (cleaned.noTimedRestrictions) cleaned.restrictions = [];
+      else delete cleaned.noTimedRestrictions;
+      if (cleaned.noPermitRestrictions) {
+        delete cleaned.rpa;
+        cleaned.allowListIds = [];
+      } else delete cleaned.noPermitRestrictions;
     }
     errors = validate(cleaned);
     if (Object.keys(errors).length) {
@@ -543,7 +550,19 @@ export function listFormView(params: Record<string, string>, app: App): View {
     if (list?.type !== 'timed') return html``;
     const l = list;
     const seg = (patch: Partial<typeof l.segment>) => set(() => (l.segment = { ...l.segment, ...patch }));
+    const flag = (id: string, label: string, hint: string, on: boolean, change: (v: boolean) => void) => html`
+      <label class="flex min-h-12 items-start gap-3 rounded-md border border-neutral-300 bg-surface-sunken px-3 py-2">
+        <input type="checkbox" class="mt-0.5 h-5 w-5 flex-none accent-primary" data-testid=${id} .checked=${on}
+          @change=${(e: Event) => set(() => change((e.target as HTMLInputElement).checked))} />
+        <span class="grid gap-0.5"><span class="font-medium">${label}</span><span class="text-xs text-neutral-600">${hint}</span></span>
+      </label>`;
     return html`
+      <section class="card mt-4 grid gap-3" data-testid="segment-restriction-flags">
+        <h2 class="section-title">Restrictions on this segment</h2>
+        ${flag('no-timed-restrictions', 'No timed restrictions', 'No time-limited parking here. Scans are kept in history and coverage, and no overstay is flagged.', !!l.noTimedRestrictions, (v) => (l.noTimedRestrictions = v || undefined))}
+        ${flag('no-permit-restrictions', 'No residential permit restrictions', 'No residential permit area here. Residential permits do not exempt, and no allow list is linked.', !!l.noPermitRestrictions, (v) => (l.noPermitRestrictions = v || undefined))}
+      </section>
+
       <section class="card mt-4 grid gap-3">
         <h2 class="section-title">Enforcement area</h2>
         <div class="grid grid-cols-[2fr_3fr] gap-3">
@@ -556,7 +575,9 @@ export function listFormView(params: Record<string, string>, app: App): View {
             }) })}
           ${text({ id: 'patrolZoneName', label: 'Zone name', value: l.patrolZoneName ?? '', onInput: (v) => set(() => (l.patrolZoneName = v)), placeholder: 'e.g. Flagstaff', list: 'known-zone-names', maxlength: 48 })}
         </div>
-        ${text({ id: 'rpa', label: 'Residential permit area (RPA)', value: l.rpa ?? '', onInput: (v) => set(() => (l.rpa = v)), placeholder: 'Optional', list: 'known-rpas', maxlength: 24 })}
+        ${l.noPermitRestrictions
+          ? html`<p class="text-sm text-neutral-600" data-testid="rpa-none">Residential permit area: none (no residential permit restrictions).</p>`
+          : text({ id: 'rpa', label: 'Residential permit area (RPA)', value: l.rpa ?? '', onInput: (v) => set(() => (l.rpa = v)), placeholder: 'Optional', list: 'known-rpas', maxlength: 24 })}
         <p class="text-xs text-neutral-600">Patrol zone: the internal enforcement area number and its day-to-day name. Home groups timed lists by zone, then road, and search finds them by zone, RPA, parking area or bay sign, EasyPark, PayStay and meter ID.</p>
         <datalist id="known-zones">${knownZones.map((z) => html`<option value=${z}>${knownZoneNames.get(z) ?? ''}</option>`)}</datalist>
         <datalist id="known-zone-names">${[...new Set(knownZoneNames.values())].map((n) => html`<option value=${n}></option>`)}</datalist>
@@ -578,14 +599,16 @@ export function listFormView(params: Record<string, string>, app: App): View {
 ${allowsPaidParking(l, policy) ? paymentFields(l) : nothing}
       <section class="card mt-4 grid gap-3">
         <h2 class="section-title">Parking restrictions</h2>
-        ${l.restrictions.map((r, i) => restrictionEditor(r, i))}
-        ${err('restrictions')}
-        <button type="button" class="btn-secondary" @click=${() => set(() => (l.restrictions = [...l.restrictions, newRestriction()]))}>
-          ${icon('plus')} Add restriction
-        </button>
+        ${l.noTimedRestrictions
+          ? html`<p class="text-sm text-neutral-600" data-testid="restrictions-none">No timed restrictions on this segment.${l.restrictions.length ? ' The restrictions entered are removed when you save.' : ''}</p>`
+          : html`${l.restrictions.map((r, i) => restrictionEditor(r, i))}
+            ${err('restrictions')}
+            <button type="button" class="btn-secondary" @click=${() => set(() => (l.restrictions = [...l.restrictions, newRestriction()]))}>
+              ${icon('plus')} Add restriction
+            </button>`}
       </section>
 
-      <section class="card mt-4">
+      ${l.noPermitRestrictions ? nothing : html`<section class="card mt-4">
         <h2 class="section-title">Linked allow lists (residential permits)</h2>
         ${allowLists.length === 0
           ? html`<p class="text-sm text-neutral-600">No allow lists saved yet. Create one (e.g. resident permits), then link it here.</p>`
@@ -605,7 +628,7 @@ ${allowsPaidParking(l, policy) ? paymentFields(l) : nothing}
                 </li>`;
               })}
             </ul>`}
-      </section>
+      </section>`}
     `;
   };
 

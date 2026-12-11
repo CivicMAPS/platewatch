@@ -245,7 +245,10 @@ export function findPermits(plate: string, list: TimedList | PermitZoneList, all
       const foreshore = types.includes('FS') && sameCouncil && !!restriction && isForeshoreRestriction(restriction.code, restriction.description);
       let scope: PermitScope;
       let basis: PermitType | undefined;
-      if (types.length) {
+      if (list.noPermitRestrictions) {
+        // No residential permit scheme on this segment: only a foreshore right still counts.
+        [scope, basis] = foreshore ? ['payment_only', 'FS'] : ['other_area', undefined];
+      } else if (types.length) {
         if (types.includes('RPA') && inArea) [scope, basis] = ['applies', 'RPA'];
         else if (types.includes('CS') && inArea) [scope, basis] = ['applies', 'CS'];
         else if (types.includes('RSP') && onTypedStreet) [scope, basis] = ['applies', 'RSP'];
@@ -367,6 +370,7 @@ export function flagApplies(flag: PlateFlag, list: TimedList, at?: number): bool
   // A permit past its expiry date (entered on the permit list) no longer applies.
   if (at !== undefined && flag.permit?.expires && flag.permit.expires < localDateString(at)) return false;
   if (flag.kind !== 'permit') return true;
+  if (list.noPermitRestrictions) return false;
   const w = flag.where;
   if (!w) return false;
   const here = list.rpa?.trim() ? parseArea(list.rpa) : null;

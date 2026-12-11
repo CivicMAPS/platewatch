@@ -28,9 +28,9 @@ export interface RestrictionReport {
   reportedAt: number;
 }
 
-/** A timed segment with no restrictions or untimed controls entered yet (WF-S26 26a.8). */
+/** A timed segment with no restrictions or untimed controls entered yet (WF-S26 26a.8), and not marked as having none. */
 export function isPlaceholderList(l: PlateList | null | undefined): l is TimedList {
-  return !!l && l.type === 'timed' && !l.restrictions.length && !l.untimedControls?.length;
+  return !!l && l.type === 'timed' && !l.noTimedRestrictions && !l.restrictions.length && !l.untimedControls?.length;
 }
 
 export function buildReport(args: {

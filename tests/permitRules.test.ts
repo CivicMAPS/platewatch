@@ -125,3 +125,28 @@ describe('resident permits apply outside their registered address (owner directi
   });
 });
 
+
+describe('no residential permit restrictions on the segment (owner 11/12/2026)', () => {
+  const rpaPermit = () => { const a = allow(['RES001']); Object.assign(a.entries[0]!, { permitNo: 'RPA-2026-0789', rpa: '25', council: { code: 'copp' } }); return [a]; };
+  const tag: PlateFlag = { key: 'RES001', plate: 'RES001', kind: 'permit', createdAt: 0, sourceScanId: 's', confirmedDay: '', where: { council: 'copp', rpa: '25' } };
+  it('a residential permit does not exempt, and the timed check goes ahead', () => {
+    const list = timed({ allowListIds: [], rpa: 'copp-rpa25', noPermitRestrictions: true });
+    expect(findPermits('RES001', list, rpaPermit(), at(2026, 11, 30, 9, 0))[0]?.scope).toBe('other_area');
+    expect(flagApplies(tag, list)).toBe(false);
+    const d = evaluate({ list, hotLists: [], allowLists: rpaPermit(), observations: [], plate: 'RES001', at: at(2026, 11, 30, 9, 0) }).decision;
+    expect(d.kind).not.toBe('timed_exempt');
+  });
+  it('without the tick, the same permit applies', () => {
+    const list = timed({ allowListIds: [], rpa: 'copp-rpa25' });
+    expect(findPermits('RES001', list, rpaPermit(), at(2026, 11, 30, 9, 0))[0]).toMatchObject({ scope: 'applies', basis: 'RPA' });
+    expect(flagApplies(tag, list)).toBe(true);
+  });
+});
+
+describe('no timed restrictions on the segment (owner 11/12/2026)', () => {
+  it('a sighting is saved with no timing and no overstay', () => {
+    const list = timed({ restrictions: [], noTimedRestrictions: true });
+    const d = evaluate({ list, hotLists: [], allowLists: [], observations: [], plate: 'ABC123', at: at(2026, 11, 30, 9, 0) }).decision;
+    expect(d).toMatchObject({ kind: 'timed_not_in_force', next: null });
+  });
+});

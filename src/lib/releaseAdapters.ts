@@ -233,7 +233,8 @@ export function listsToRelease(
   for (const l of lists) {
     const segmentId = b.segment({ asset_id: l.roadSegmentId ?? null, road_name: l.segment.street, from_label: l.segment.fromStreet, to_label: l.segment.toStreet, locality: l.segment.suburb || null, source_id: src });
     if (l.roadSegmentId) b.sourceRef(segmentId, src, l.roadSegmentId, 'road_segment_asset_id');
-    const hasRules = l.restrictions.length > 0 || (l.untimedControls?.length ?? 0) > 0;
+    // Checked as having no timed restrictions: supplied (with none), not pending field capture.
+    const hasRules = l.restrictions.length > 0 || (l.untimedControls?.length ?? 0) > 0 || !!l.noTimedRestrictions;
     const extentId = b.extent({
       segment_id: segmentId,
       side: (SIDES as readonly string[]).includes(l.segment.side) ? (l.segment.side as Side) : 'both',

@@ -644,7 +644,7 @@ async function main() {
   await page.waitForSelector('[data-testid=recent-search]');
   const recents = await page.$$eval('[data-testid=recent-search]', (b) => b.map((x) => x.textContent.trim()));
   if (recents.join() !== 'GLP1') throw new Error(`recent searches after a restart: ${recents.join()}`);
-  await page.goto(`${ORIGIN}/#/settings`);
+  await page.goto(`${ORIGIN}/#/settings/patrol`);
   await page.select('[data-testid=council]', 'copp');
   await page.goto(`${ORIGIN}/#/`);
   // Owner 11/12/2026: Home's header carries no title or subtitle (PlateWatch sits inside
@@ -654,7 +654,7 @@ async function main() {
   await page.waitForSelector('[data-testid=recent-clear]', { visible: true });
   await page.click('[data-testid=recent-clear]');
   await page.waitForFunction(() => !document.querySelector('[data-testid=recent-searches]'));
-  await page.goto(`${ORIGIN}/#/settings`);
+  await page.goto(`${ORIGIN}/#/settings/patrol`);
   await page.select('[data-testid=council]', '');
   log('home search: tick boxes narrow the fields, meter ID found, recent search kept across a reload; no title or subtitle in the Home header');
   await page.goto(timedUrl);
@@ -1051,8 +1051,8 @@ async function main() {
       tx.oncomplete = () => res(undefined);
     };
   }));
-  await page.goto(`${ORIGIN}/#/settings`);
-  await page.click('[data-testid=settings-tags]');
+  await page.goto(`${ORIGIN}/#/new`);
+  await page.click('[data-testid=permits-link]');
   await page.waitForSelector('[data-testid=tag-row]', { visible: true });
   await shot('tags');
   await page.click('[data-testid=tag-remove]');
@@ -1131,7 +1131,7 @@ async function main() {
     };
   }));
   await clearPermits();
-  await page.goto(`${ORIGIN}/#/settings`);
+  await page.goto(`${ORIGIN}/#/settings/data`);
   await page.waitForSelector('[data-testid=backup-file]');
   await (await page.$('[data-testid=backup-file]')).uploadFile(permitsCsv);
   await waitNotice('2 permit(s) imported.');
@@ -1428,7 +1428,7 @@ async function main() {
   }, { timeout: 15000 }, recordMap);
   await page.evaluate(() => caches.delete('platewatch-tiles'));
   mapTilesAvailable = true;
-  await page.goto(`${ORIGIN}/#/settings`);
+  await page.goto(`${ORIGIN}/#/settings/maps`);
   await page.waitForSelector('[data-testid=offline-maps-unavailable]', { visible: true });
   await page.goto(gpsRecordUrl);
   await waitText('OpenStreetMap contributors');
@@ -1800,9 +1800,31 @@ async function main() {
   await shot('alerts-today');
   log(`history: today summary, days with counts, day view with positions, plate search (${nScans} scans of ABC123, look-alike A8C123 offered apart), scans / lists for a plate, alerts today`);
 
-  // Field diagnostics recorded the camera, captures and confirmed records, and can be exported.
+  // Owner 11/12/2026: Settings is an index of sub-pages. Officers get display, the segment
+  // alarm and app updates; everything operational sits under Administration (DTS), unlocked for now.
   await page.goto(`${ORIGIN}/#/settings`);
-  await waitText('Field diagnostics');
+  await page.waitForSelector('[data-testid=settings-admin]');
+  const groups = await page.evaluate(() => {
+    const ids = (sel) => [...document.querySelectorAll(`${sel} [data-testid=settings-link]`)].map((a) => a.dataset.page);
+    return { officer: ids('[data-testid=settings-officer]'), admin: ids('[data-testid=settings-admin]'),
+      lock: document.querySelector('[data-testid=admin-lock]')?.textContent ?? '' };
+  });
+  if (groups.officer.join() !== 'display,alarm,updates') throw new Error(`officer settings: ${groups.officer.join()}`);
+  for (const p of ['patrol', 'alerts', 'printer', 'device', 'connection', 'data', 'diagnostics', 'maps']) {
+    if (!groups.admin.includes(p)) throw new Error(`admin settings missing ${p}: ${groups.admin.join()}`);
+  }
+  if (!/unlocked/i.test(groups.lock)) throw new Error(`admin group should read Unlocked: ${groups.lock}`);
+  await shot('settings-index');
+  await page.click('[data-testid=settings-link][data-page=connection]');
+  await page.waitForSelector('[data-testid=admin-note]', { visible: true });
+  await page.goto(`${ORIGIN}/#/settings/display`);
+  await page.waitForSelector('[data-testid=theme-light]', { visible: true });
+  if (await page.$('[data-testid=admin-note]')) throw new Error('officer page shows the admin note');
+  log('settings: index with officer pages (display, alarm, updates) and Administration (DTS) unlocked');
+
+  // Field diagnostics recorded the camera, captures and confirmed records, and can be exported.
+  await page.goto(`${ORIGIN}/#/settings/diagnostics`);
+  await waitText('Diagnostics & audit');
   let diag = await page.evaluate(
     () =>
       new Promise((resolve, reject) => {
@@ -2082,7 +2104,8 @@ async function main() {
     const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const routes = ['/', '/new', '/new/timed', '/list/smoke-elsewhere', '/list/smoke-elsewhere/edit', '/list/smoke-elsewhere/report',
       `/record/${scanId}`, '/text', '/dismissed', '/temporary', '/tags', '/alerts', '/history', `/history/day/${today}`,
-      '/plate/ELS001', '/plate/ELS001/scans', '/plate/ELS001/lists', '/import', '/settings'];
+      '/plate/ELS001', '/plate/ELS001/scans', '/plate/ELS001/lists', '/import', '/settings',
+      ...['display', 'alarm', 'updates', 'patrol', 'alerts', 'printer', 'device', 'connection', 'data', 'diagnostics', 'maps'].map((p) => `/settings/${p}`)];
     await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     const overflow = [];
     for (const route of routes) {

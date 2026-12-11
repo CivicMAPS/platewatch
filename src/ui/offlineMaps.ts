@@ -1,5 +1,5 @@
 /**
- * Settings → Offline street maps (WS3 5.1): one pack per patrol zone, downloaded once, so the scan
+ * Settings → Offline maps (WS3 5.1): one pack per patrol zone, downloaded once, so the scan
  * record and day maps draw without a connection.
  */
 import { html, nothing } from 'lit-html';
@@ -54,10 +54,9 @@ export function offlineMaps(app: App) {
 
   return {
     load,
-    render: () => html`<section class="card mt-4 grid gap-3" data-testid="offline-maps">
-      <h2 class="section-title">Offline street maps</h2>
+    render: () => html`<section class="card grid gap-3" data-testid="offline-maps">
       ${!allowed
-        ? banner('pending', 'Needs the council tile server', 'OpenStreetMap’s public servers do not allow downloading maps for offline use. Set the council tile server for this build; street maps still load online.', 'offline-maps-unavailable')
+        ? banner('pending', 'Needs the council tile server', 'Set the council tile server for this build. Street maps still load online.', 'offline-maps-unavailable')
         : !rows
           ? html`<p class="text-sm text-neutral-600">Loading…</p>`
           : !rows.length

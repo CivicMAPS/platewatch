@@ -114,7 +114,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       ${u.error ? html`<p class="text-xs text-neutral-600" data-testid="update-error">Last check: ${u.error}</p>` : nothing}
       ${url
         ? html`<button type="button" class="btn-ghost" data-testid="update-check" @click=${() => void checkForUpdates(url)}>Check for updates</button>`
-        : html`<p class="text-xs text-neutral-600">Updates are checked once the PlateWatch server is set up below.</p>`}
+        : html`<p class="text-xs text-neutral-600">Updates are checked once Connection is set up.</p>`}
       ${u.checkedAt && !u.error && !u.apk && !u.webPending ? html`<p class="text-xs text-neutral-600" data-testid="update-current">Up to date.</p>` : nothing}`;
   };
   let unsubManaged: (() => void) | undefined;
@@ -384,9 +384,8 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     const s = app.settings;
     const b = backendState();
     const dev = b.device;
-    return html`<section class="card mt-4 grid gap-3" data-testid="backend">
-      <h2 class="section-title">Backend</h2>
-      <p class="text-sm text-neutral-700">Set the server URL and an OIDC access token or a development sign-in token. This connection syncs scans, timings and hot-list events to the PlateWatch backend, sends soft Code 1 alerts to the CommandMAPS console, and issues infringements with numbers signed on this device. Inside EnforcementMAPS the host connection is used instead.</p>
+    return html`<section class="card grid gap-3" data-testid="backend">
+      <p class="text-sm text-neutral-700">Syncs scans, timings, hot-list events and Code 1 to CommandMAPS.</p>
       <label class="block"><span class="field-label">Server URL</span>
         <input class="field font-plate" data-testid="backend-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://platewatch.example.org" .value=${draftUrl ?? s.backendUrl}
           @input=${(e: Event) => { draftUrl = (e.target as HTMLInputElement).value; backendTest = null; app.update(); }}
@@ -396,7 +395,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
           @input=${(e: Event) => { draftToken = (e.target as HTMLInputElement).value; backendTest = null; app.update(); }}
           @change=${(e: Event) => { draftToken = (e.target as HTMLInputElement).value; app.update(); }}
           @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); void saveAndVerify(); } }} /></label>
-      ${draftDirty() ? html`<p class="text-sm text-alert-strong" data-testid="backend-unsaved">Not saved yet: tap Save and verify.</p>` : nothing}
+      ${draftDirty() ? html`<p class="text-sm text-alert-strong" data-testid="backend-unsaved">Not saved yet.</p>` : nothing}
       <button type="button" class="btn-primary" data-testid="backend-save" ?disabled=${busy || (!draft().url && !draft().token)} @click=${() => void saveAndVerify()}>${icon('check')} ${busy ? 'Checking…' : 'Save and verify'}</button>
       ${b.configured ? html`<button type="button" class="btn-ghost" data-testid="backend-disconnect" ?disabled=${busy} @click=${() => void disconnect()}>Disconnect from this backend</button>` : nothing}
       ${b.configured
@@ -405,9 +404,9 @@ export function settingsView(_p: Record<string, string>, app: App): View {
             <dt class="text-neutral-600">Waiting to send</dt><dd class="font-plate" data-testid="backend-pending">${b.pending}</dd>
             <dt class="text-neutral-600">Last sync</dt><dd>${b.syncing ? 'syncing…' : b.lastSyncAt ? html`<span class="font-plate">${formatStamp(b.lastSyncAt)}</span>` : 'never'}</dd>
           </dl>
-          ${dev && dev.status !== 'approved' ? banner('pending', 'Device key awaiting approval', html`A supervisor approves this device in the console (Devices). Until then infringements are issued and kept on this device; the server accepts their numbers once approved.`) : nothing}
+          ${dev && dev.status !== 'approved' ? banner('pending', 'Awaiting approval', 'A supervisor approves this device in the console (Devices).') : nothing}
           ${b.lastError ? banner('alert', 'Last sync failed', b.lastError, 'backend-error') : nothing}
-          ${!s.officerNumber ? banner('alert', 'Officer number required', 'Set it above: it is needed to acknowledge hot-list alerts and to allocate infringement numbers.') : nothing}`
+          ${!s.officerNumber ? banner('alert', 'Officer number required', 'Set it in Officer & patrol.') : nothing}`
         : nothing}
       ${backendTest ? banner(backendTest.tone, backendTest.tone === 'active' ? 'Connection OK' : backendTest.tone === 'pending' ? 'Connected · awaiting approval' : 'Connection failed', backendTest.text, 'backend-test-result') : nothing}
       <div class="grid grid-cols-2 gap-2">
@@ -415,14 +414,225 @@ export function settingsView(_p: Record<string, string>, app: App): View {
         <button type="button" class="btn-secondary" data-testid="backend-sync" ?disabled=${b.syncing || !b.configured} @click=${() => void syncNow()}>${icon('share')} Sync now</button>
       </div>
       <label class="flex items-center justify-between gap-3">
-        <span><span class="block font-medium">Council plate history (all officers)</span><span class="text-sm text-neutral-600">Off for field test. Switch on once the backend serves it.</span></span>
+        <span class="font-medium">Council plate history (all officers)</span>
         <input type="checkbox" class="h-6 w-6 accent-primary" data-testid="shared-history" .checked=${s.sharedHistory} @change=${(e: Event) => void app.updateSettings({ sharedHistory: (e.target as HTMLInputElement).checked })} />
       </label>
       <button type="button" class="btn-ghost" ?disabled=${!b.configured} @click=${async () => { const n = await enqueueAll(); app.toast(`${n} record(s) queued.`, 'info'); void syncNow(); }}>Send every record on this device</button>
-      <p class="text-xs text-neutral-500">Scan records include number plates, locations and thumbnails; evidence images are sent only for issued infringements and acknowledged hot-list sightings.</p>
     </section>`;
   };
 
+
+  /* ───────────────────── Settings index: one line per page ───────────────────── */
+
+  function summary(id: SettingsPageId): string {
+    const s = app.settings;
+    const b = backendState();
+    switch (id) {
+      case 'display': return s.theme === 'dark' ? 'Low light' : 'Light';
+      case 'alarm': return `${leadMinutes(s.alarmLeadMinutes)} min before expiry`;
+      case 'updates': return updateStatus().apk ? `${updateStatus().apk!.version} ready to install` : `v${__APP_VERSION__}`;
+      case 'patrol': return [s.officerNumber || 'No officer number', s.defaultState, s.council ? councilName(s.council) : 'Council automatic'].join(' · ');
+      case 'alerts': return `Sound ${s.sound ? 'on' : 'off'} · vibration ${s.vibrate ? 'on' : 'off'}`;
+      case 'printer': return printer ? printer.name : 'None chosen';
+      case 'device': return deviceNeedsAttention() ? 'Needs attention' : 'All permissions OK';
+      case 'connection': return !b.configured ? 'Not connected' : b.device?.status === 'approved' ? `Approved${b.lastSyncAt ? ` · synced ${formatStamp(b.lastSyncAt)}` : ''}` : 'Awaiting approval';
+      case 'data': return s.retentionDays ? `Keep scans ${s.retentionDays} days` : 'Keep all scans';
+      case 'diagnostics': return s.diagnostics ? `On · ${diagCount || "no"} event${diagCount === 1 ? "" : "s"}` : 'Off';
+      case 'maps': return 'Patrol zone map packs';
+    }
+  }
+
+  function deviceNeedsAttention(): boolean {
+    const a = androidPermissions;
+    if (a) return !a.camera || !a.location || !a.preciseLocation || a.notifications === false || a.unusedAppRestrictions === 'on' || (!!alarmPerms && (!alarmPerms.exact || !alarmPerms.fullScreen));
+    return cameraPerm === 'denied' || geoPerm === 'denied' || !window.isSecureContext;
+  }
+
+  function renderIndex() {
+    const row = (d: (typeof SETTINGS_PAGES)[number]) => html`<li>
+      <button type="button" class="flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left" data-testid="settings-link" data-page=${d.id} @click=${() => app.navigate(`/settings/${d.id}`)}>
+        <span class="min-w-0 flex-1"><span class="block font-semibold">${d.title}</span>
+          <span class="block truncate text-sm ${d.id === 'device' && deviceNeedsAttention() ? 'font-semibold text-alert-strong' : 'text-neutral-600'}" data-testid="settings-summary">${summary(d.id)}</span></span>
+        <span class="text-neutral-500">${icon('chevron')}</span>
+      </button>
+    </li>`;
+    const group = (admin: boolean) => html`<ul class="card divide-y divide-neutral-200 p-0">${SETTINGS_PAGES.filter((d) => d.admin === admin).map(row)}</ul>`;
+    return html`${header({ title: 'Settings', back: () => app.back() })}
+      ${page(html`
+        <div data-testid="settings-officer">${group(false)}</div>
+        <h2 class="mt-6 mb-2 flex items-center justify-between px-1 text-xs font-bold tracking-wide text-neutral-600 uppercase">
+          Administration (DTS)<span class="flex items-center gap-1 normal-case" data-testid="admin-lock">${icon('unlock', 'h-4 w-4')} Unlocked</span></h2>
+        <div data-testid="settings-admin">${group(true)}</div>
+        <p class="mt-6 text-center text-xs text-neutral-600">PlateWatch <span class="font-plate">v${__APP_VERSION__}</span></p>
+      `)}`;
+  }
+
+  /* ───────────────────────────── Pages ───────────────────────────── */
+
+  const toggle = (label: string, on: boolean, change: (v: boolean) => void, testId?: string) => html`<label class="flex min-h-11 items-center justify-between gap-3">
+    <span class="font-medium">${label}</span>
+    <input type="checkbox" class="h-6 w-6 accent-primary" data-testid=${testId ?? nothing} .checked=${on} @change=${(e: Event) => change((e.target as HTMLInputElement).checked)} />
+  </label>`;
+
+  const pages: Record<SettingsPageId, (s: typeof app.settings) => unknown> = {
+    display: (s) => html`<section class="card grid gap-3">
+      <div class="grid grid-cols-2 gap-2" role="group" aria-label="Theme">
+        <button type="button" class="chip-button justify-center" aria-pressed=${s.theme !== 'dark'} data-testid="theme-light" @click=${() => void app.updateSettings({ theme: 'light' })}>Light</button>
+        <button type="button" class="chip-button justify-center" aria-pressed=${s.theme === 'dark'} data-testid="theme-dark" @click=${() => void app.updateSettings({ theme: 'dark' })}>Low light</button>
+      </div>
+      <p class="text-sm text-neutral-600">Low light is for night patrols.</p>
+    </section>`,
+
+    alarm: (s) => html`<section class="card grid gap-3">
+      <label class="block">
+        <span class="field-label">Segment alarm before the timings expire</span>
+        <select class="field" data-testid="alarm-lead" .value=${String(leadMinutes(s.alarmLeadMinutes))}
+          @change=${(e: Event) => void app.updateSettings({ alarmLeadMinutes: leadMinutes(Number((e.target as HTMLSelectElement).value)) })}>
+          ${Array.from({ length: (LEAD_MAX_MIN - LEAD_MIN_MIN) / 5 + 1 }, (_, i) => LEAD_MIN_MIN + i * 5).map((m) => html`<option value=${String(m)} ?selected=${m === leadMinutes(s.alarmLeadMinutes)}>${m} min</option>`)}
+        </select>
+      </label>
+    </section>`,
+
+    updates: () => html`<section class="card grid gap-2" data-testid="app-updates">
+      ${isAndroidApp() ? appUpdates() : html`<p class="text-sm">Updates itself each time it opens online.</p>`}
+    </section>`,
+
+    patrol: (s) => html`<section class="card grid gap-4" data-testid="officer">
+      <label class="block"><span class="field-label">Officer number</span>
+        <input class="field font-plate" data-testid="officer-number" inputmode="numeric" maxlength="12" autocomplete="off" .value=${s.officerNumber}
+          @change=${async (e: Event) => {
+            await app.updateSettings({ officerNumber: (e.target as HTMLInputElement).value.trim() });
+            void syncNow();
+          }} /></label>
+      <label class="block">
+        <span class="field-label">Council in use</span>
+        <select class="field" data-testid="council" .value=${s.council}
+          @change=${(e: Event) => void app.updateSettings({ council: (e.target as HTMLSelectElement).value })}>
+          <option value="" ?selected=${!s.council}>Automatic (lists, then GPS)</option>
+          ${['com', 'copp'].map((c) => html`<option value=${c} ?selected=${c === s.council}>${councilName(c)}</option>`)}
+        </select>
+      </label>
+      <label class="block">
+        <span class="field-label">Default state of registration</span>
+        <select class="field" data-testid="default-state" .value=${s.defaultState}
+          @change=${(e: Event) => void app.updateSettings({ defaultState: (e.target as HTMLSelectElement).value })}>
+          ${PLATE_STATE_CODES.map((c) => html`<option value=${c} ?selected=${c === s.defaultState}>${c}</option>`)}
+        </select>
+      </label>
+      ${toggle('Require GPS fix to check', s.requireLocation, (v) => void app.updateSettings({ requireLocation: v }))}
+      <label class="block">
+        <span class="field-label">Warn when GPS accuracy is worse than (m)</span>
+        <input type="number" class="field" min="3" max="500" inputmode="numeric" .value=${String(s.accuracyWarnMetres)}
+          @change=${(e: Event) => void app.updateSettings({ accuracyWarnMetres: Math.max(3, Math.min(500, Math.round(Number((e.target as HTMLInputElement).value) || 25))) })} />
+      </label>
+    </section>`,
+
+    alerts: (s) => html`<section class="card grid gap-2">
+      ${toggle('Sound alerts', s.sound, (v) => void app.updateSettings({ sound: v }))}
+      ${toggle('Vibration alerts', s.vibrate, (v) => void app.updateSettings({ vibrate: v }))}
+    </section>`,
+
+    printer: () => html`<section class="card grid gap-3" data-testid="printer">
+      <p class="text-sm">Printer: <strong data-testid="printer-chosen">${printer ? `${printer.name} (${printer.address})` : 'none chosen'}</strong></p>
+      ${canPrint()
+        ? html`<button type="button" class="btn-secondary" data-testid="printer-find" @click=${async () => {
+            printerError = '';
+            try {
+              printers = await pairedPrinters();
+            } catch (e) {
+              printerError = (e as Error).message;
+            }
+            app.update();
+          }}>Find paired printers</button>
+          ${printers && !printers.length ? html`<p class="text-xs text-neutral-700">No paired printers. Pair a Zebra ZQ in Android Bluetooth settings.</p>` : nothing}
+          ${printers?.length
+            ? html`<ul class="grid gap-2" data-testid="printer-list">${printers.map(
+                (p) => html`<li><button type="button" class="chip-button w-full justify-start" aria-pressed=${printer?.address === p.address} @click=${async () => {
+                  await choosePrinter(p);
+                  printer = p;
+                  app.update();
+                }}>${p.name} <span class="ml-2 font-plate text-xs text-neutral-600">${p.address}</span></button></li>`,
+              )}</ul>`
+            : nothing}
+          ${printer ? html`<button type="button" class="btn-ghost" data-testid="printer-forget" @click=${async () => { await choosePrinter(null); printer = undefined; app.update(); }}>Forget printer</button>` : nothing}
+          ${printerError ? banner('alert', 'Printers not listed', printerError) : nothing}`
+        : html`<p class="text-xs text-neutral-600">Printing needs the Android app.</p>`}
+    </section>`,
+
+    device: () => html`<section class="card">
+      <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+        <dt class="text-neutral-600">Camera</dt><dd>${permChip(androidPermissions ? androidPermissions.camera ? 'granted' : 'denied' : cameraPerm)}</dd>
+        <dt class="text-neutral-600">Location</dt><dd>${androidPermissions?.location && !androidPermissions.preciseLocation ? statusPill('verify', 'Approximate only') : permChip(androidPermissions ? androidPermissions.location ? 'granted' : 'denied' : geoPerm)}</dd>
+        ${androidPermissions?.notifications !== undefined
+          ? html`<dt class="text-neutral-600">Notifications</dt><dd data-testid="perm-notifications">${androidPermissions.notifications ? statusPill('permit_valid', 'On') : statusPill('not_valid', 'Off')}</dd>`
+          : nothing}
+        ${androidPermissions?.unusedAppRestrictions && androidPermissions.unusedAppRestrictions !== 'unavailable'
+          ? html`<dt class="text-neutral-600">Manage app if unused</dt><dd data-testid="perm-unused">${androidPermissions.unusedAppRestrictions === 'off' ? statusPill('permit_valid', 'Off') : statusPill('verify', 'On · turn off')}</dd>`
+          : nothing}
+        ${alarmPerms
+          ? html`<dt class="text-neutral-600">Exact alarms</dt><dd data-testid="perm-exact-alarm">${alarmPerms.exact ? statusPill('permit_valid', 'On') : html`<button type="button" class="underline" @click=${() => void openAlarmSettings('exact')}>${statusPill('verify', 'Off · turn on')}</button>`}</dd>
+            <dt class="text-neutral-600">Full-screen alarm</dt><dd data-testid="perm-full-screen">${alarmPerms.fullScreen ? statusPill('permit_valid', 'On') : html`<button type="button" class="underline" @click=${() => void openAlarmSettings('fullScreen')}>${statusPill('verify', 'Off · turn on')}</button>`}</dd>`
+          : nothing}
+        <dt class="text-neutral-600">Device time</dt><dd class="font-plate">${formatStamp(Date.now())}</dd>
+        <dt class="text-neutral-600">Time zone</dt><dd>${deviceTimeZone()}</dd>
+        <dt class="text-neutral-600">Secure context</dt><dd>${window.isSecureContext ? 'Yes' : html`<span class="inline-flex items-center gap-1 font-semibold text-alert-strong">${icon('alert', 'h-4 w-4')} No · needs HTTPS</span>`}</dd>
+        ${storage
+          ? html`<dt class="text-neutral-600">Storage</dt><dd>${mb(storage.usage)} of ${mb(storage.quota)} · ${storage.persisted ? 'persistent' : html`<span class="inline-flex items-center gap-1 font-semibold text-alert-strong">${icon('alert', 'h-4 w-4')} not persistent</span>`}</dd>`
+          : nothing}
+      </dl>
+      <div class="mt-3 grid grid-cols-2 gap-3">
+        <button type="button" class="btn-secondary" @click=${testGps}>${icon('pin')} ${geoTesting ? 'Stop GPS test' : 'Test GPS'}</button>
+        <button type="button" class="btn-secondary" @click=${testOcr} ?disabled=${ocrState === 'loading'}>
+          ${ocrState === 'loading' ? spinner() : icon('text')} ${ocrState === 'ready' ? 'OCR ready' : ocrState === 'error' ? 'OCR failed · retry' : 'Load OCR'}
+        </button>
+      </div>
+      ${androidPermissions ? html`<button type="button" class="btn-secondary mt-3 w-full" @click=${() => void patrol.openAppSettings()}>Open Android app info</button>` : nothing}
+      ${geoTesting
+        ? html`<p class="mt-2 text-sm text-neutral-700">
+            ${geoState.status === 'fix' ? html`<span class="font-plate">${formatLatLng(geoState.fix)}</span> · ±${geoState.fix.accuracy.toFixed(1)} m` : geoState.status === 'searching' ? 'Searching for GPS fix…' : 'message' in geoState ? geoState.message : geoState.status}
+          </p>`
+        : nothing}
+      ${storage && !storage.persisted
+        ? html`<button type="button" class="btn-secondary mt-3 w-full text-sm" @click=${async () => { await navigator.storage.persist?.(); await refresh(); }}>Request persistent storage</button>`
+        : nothing}
+    </section>`,
+
+    connection: () => backendSection(),
+
+    data: (s) => html`<section class="card grid gap-3">
+      <label class="block">
+        <span class="field-label">Delete scan records after (days, 0 = keep)</span>
+        <input type="number" class="field" min="0" max="3650" inputmode="numeric" .value=${String(s.retentionDays)}
+          @change=${(e: Event) => void app.updateSettings({ retentionDays: Math.max(0, Math.min(3650, Math.round(Number((e.target as HTMLInputElement).value) || 0))) })} />
+      </label>
+      <button type="button" class="btn-secondary" @click=${purgeNow}>${icon('trash')} Delete old records now</button>
+    </section>
+    <section class="card mt-4 grid gap-3">
+      <h2 class="section-title">Backup</h2>
+      <label class="flex min-h-11 items-center gap-3 text-sm">
+        <input type="checkbox" class="h-6 w-6 accent-primary" data-testid="include-dismissed" .checked=${includeDismissed} ?disabled=${!dismissedCount}
+          @change=${(e: Event) => { includeDismissed = (e.target as HTMLInputElement).checked; app.update(); }} />
+        <span>Include dismissed captures <span class="text-neutral-600">(${dismissedCount})</span></span>
+      </label>
+      <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => void exportBackup(false)}>${icon('share')} Export lists</button>
+      <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => void exportBackup(true)}>${icon('share')} Export lists + scan records</button>
+      <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => importRef.value?.click()}>${icon('upload')} Import backup or permits CSV</button>
+      ${canImportOnDevice(policyContext()) ? html`<button type="button" class="btn-secondary" data-testid="settings-import-lists" @click=${() => app.navigate('/import')}>${icon('upload')} Import lists from files</button>` : nothing}
+      <p class="text-xs text-neutral-600">Backups with scan records hold plates, locations and images: personal information.</p>
+    </section>`,
+
+    diagnostics: (s) => html`<section class="card grid gap-3" data-testid="diagnostics">
+      ${toggle('Record diagnostics', s.diagnostics, (v) => void app.updateSettings({ diagnostics: v }))}
+      <p class="text-sm text-neutral-600">${diagCount} event(s) on this device. Shown as DIAG on the camera.</p>
+      <button type="button" class="btn-secondary" ?disabled=${busy || !diagCount} @click=${() => void exportDiagnostics()}>${icon('share')} Export diagnostics</button>
+      <button type="button" class="btn-secondary" ?disabled=${!diagCount} @click=${() => void clearDiag()}>${icon('trash')} Clear diagnostics</button>
+      ${auditTrailEnabled()
+        ? html`<button type="button" class="btn-secondary" data-testid="export-audit" ?disabled=${busy} @click=${() => void exportAudit()}>${icon('share')} Export audit trail</button>`
+        : nothing}
+    </section>`,
+
+    maps: () => maps.render(),
+  };
   return {
     async mount() {
       unsubBackend = onBackendChange(() => app.update());
@@ -450,7 +660,9 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     },
     render() {
       const s = app.settings;
-      return html`${header({ title: 'Settings', back: () => app.back() })}
+      const pageDef = SETTINGS_PAGES.find((d) => d.id === _p.page);
+      if (!pageDef) return renderIndex();
+      return html`${header({ title: pageDef.title, back: () => app.back() })}
         ${page(html`
           <input ${ref(importRef)} type="file" accept="application/json,.json,text/csv,.csv" class="hidden" data-testid="backup-file"
             @change=${(e: Event) => {
@@ -459,202 +671,29 @@ export function settingsView(_p: Record<string, string>, app: App): View {
               input.value = '';
               if (f) void importBackup(f);
             }} />
-
-          <section class="card">
-            <h2 class="section-title">Device & permissions</h2>
-            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-              <dt class="text-neutral-600">Camera</dt><dd>${permChip(androidPermissions ? androidPermissions.camera ? 'granted' : 'denied' : cameraPerm)}</dd>
-              <dt class="text-neutral-600">Location</dt><dd>${androidPermissions?.location && !androidPermissions.preciseLocation ? statusPill('verify', 'Approximate only') : permChip(androidPermissions ? androidPermissions.location ? 'granted' : 'denied' : geoPerm)}</dd>
-              ${androidPermissions?.notifications !== undefined
-                ? html`<dt class="text-neutral-600">Notifications</dt><dd data-testid="perm-notifications">${androidPermissions.notifications ? statusPill('permit_valid', 'On') : statusPill('not_valid', 'Off')}</dd>`
-                : nothing}
-              ${androidPermissions?.unusedAppRestrictions && androidPermissions.unusedAppRestrictions !== 'unavailable'
-                ? html`<dt class="text-neutral-600">Manage app if unused</dt><dd data-testid="perm-unused">${androidPermissions.unusedAppRestrictions === 'off' ? statusPill('permit_valid', 'Off') : statusPill('verify', 'On — turn off')}</dd>`
-                : nothing}
-              ${alarmPerms
-                ? html`<dt class="text-neutral-600">Exact alarms</dt><dd data-testid="perm-exact-alarm">${alarmPerms.exact ? statusPill('permit_valid', 'On') : html`<button type="button" class="underline" @click=${() => void openAlarmSettings('exact')}>${statusPill('verify', 'Off — turn on')}</button>`}</dd>
-                  <dt class="text-neutral-600">Full-screen alarm</dt><dd data-testid="perm-full-screen">${alarmPerms.fullScreen ? statusPill('permit_valid', 'On') : html`<button type="button" class="underline" @click=${() => void openAlarmSettings('fullScreen')}>${statusPill('verify', 'Off — turn on')}</button>`}</dd>`
-                : nothing}
-              <dt class="text-neutral-600">Device time</dt><dd class="font-plate">${formatStamp(Date.now())}</dd>
-              <dt class="text-neutral-600">Time zone</dt><dd>${deviceTimeZone()}</dd>
-              <dt class="text-neutral-600">Secure context</dt><dd>${window.isSecureContext ? 'Yes' : html`<span class="inline-flex items-center gap-1 font-semibold text-alert-strong">${icon('alert', 'h-4 w-4')} No — camera and GPS need HTTPS</span>`}</dd>
-              ${storage
-                ? html`<dt class="text-neutral-600">Storage</dt><dd>${mb(storage.usage)} of ${mb(storage.quota)} · ${storage.persisted ? 'persistent' : html`<span class="inline-flex items-center gap-1 font-semibold text-alert-strong">${icon('alert', 'h-4 w-4')} may be cleared by the browser</span>`}</dd>`
-                : nothing}
-            </dl>
-            <div class="mt-3 grid grid-cols-2 gap-3">
-              <button type="button" class="btn-secondary" @click=${testGps}>${icon('pin')} ${geoTesting ? 'Stop GPS test' : 'Test GPS'}</button>
-              <button type="button" class="btn-secondary" @click=${testOcr} ?disabled=${ocrState === 'loading'}>
-                ${ocrState === 'loading' ? spinner() : icon('text')} ${ocrState === 'ready' ? 'OCR ready' : ocrState === 'error' ? 'OCR failed — retry' : 'Load OCR'}
-              </button>
-            </div>
-            ${androidPermissions ? html`<button type="button" class="btn-secondary mt-3 w-full" @click=${() => void patrol.openAppSettings()}>Open Android app info</button>` : nothing}
-            ${geoTesting
-              ? html`<p class="mt-2 text-sm text-neutral-700">
-                  ${geoState.status === 'fix' ? html`<span class="font-plate">${formatLatLng(geoState.fix)}</span> · ±${geoState.fix.accuracy.toFixed(1)} m` : geoState.status === 'searching' ? 'Searching for GPS fix…' : 'message' in geoState ? geoState.message : geoState.status}
-                </p>`
-              : nothing}
-            ${storage && !storage.persisted
-              ? html`<button type="button" class="btn-secondary mt-3 w-full text-sm" @click=${async () => { await navigator.storage.persist?.(); await refresh(); }}>Request persistent storage</button>`
-              : nothing}
-          </section>
-
-          <section class="card mt-4 grid gap-3">
-            <h2 class="section-title">Display</h2>
-            <div class="grid grid-cols-2 gap-2" role="group" aria-label="Theme">
-              <button type="button" class="chip-button justify-center" aria-pressed=${s.theme !== 'dark'} data-testid="theme-light" @click=${() => void app.updateSettings({ theme: 'light' })}>Light</button>
-              <button type="button" class="chip-button justify-center" aria-pressed=${s.theme === 'dark'} data-testid="theme-dark" @click=${() => void app.updateSettings({ theme: 'dark' })}>Low light</button>
-            </div>
-            <p class="text-sm text-neutral-600">CivicMAPS light surfaces by default; low light uses the design system's dark theme for night patrols. The camera is always dark.</p>
-          </section>
-
-          <section class="card mt-4 grid gap-4">
-            <h2 class="section-title">Scanning</h2>
-            <label class="flex items-center justify-between gap-3">
-              <span><span class="block font-medium">Require GPS fix</span><span class="text-sm text-neutral-600">Block checks without a location</span></span>
-              <input type="checkbox" class="h-6 w-6 accent-primary" .checked=${s.requireLocation} @change=${(e: Event) => void app.updateSettings({ requireLocation: (e.target as HTMLInputElement).checked })} />
-            </label>
-            <label class="block">
-              <span class="field-label">Warn when GPS accuracy is worse than (metres)</span>
-              <input type="number" class="field" min="3" max="500" inputmode="numeric" .value=${String(s.accuracyWarnMetres)}
-                @change=${(e: Event) => void app.updateSettings({ accuracyWarnMetres: Math.max(3, Math.min(500, Math.round(Number((e.target as HTMLInputElement).value) || 25))) })} />
-            </label>
-            <label class="block">
-              <span class="field-label">Default state of registration</span>
-              <select class="field" data-testid="default-state" .value=${s.defaultState}
-                @change=${(e: Event) => void app.updateSettings({ defaultState: (e.target as HTMLSelectElement).value })}>
-                ${PLATE_STATE_CODES.map((c) => html`<option value=${c} ?selected=${c === s.defaultState}>${c}</option>`)}
-              </select>
-              <span class="text-sm text-neutral-600">Used, and marked inferred, when the state is not read on the plate and the list has no state from its data release.</span>
-            </label>
-            <label class="block">
-              <span class="field-label">Council in use</span>
-              <select class="field" data-testid="council" .value=${s.council}
-                @change=${(e: Event) => void app.updateSettings({ council: (e.target as HTMLSelectElement).value })}>
-                <option value="" ?selected=${!s.council}>Automatic: the loaded lists, then GPS</option>
-                ${['com', 'copp'].map((c) => html`<option value=${c} ?selected=${c === s.council}>${councilName(c)}</option>`)}
-              </select>
-              <span class="text-sm text-neutral-600">Home search uses its payment areas (EasyPark or PayStay) for PA (parking area).</span>
-            </label>
-            <label class="block">
-              <span class="field-label">Segment alarm: minutes before the timings expire</span>
-              <select class="field" data-testid="alarm-lead" .value=${String(leadMinutes(s.alarmLeadMinutes))}
-                @change=${(e: Event) => void app.updateSettings({ alarmLeadMinutes: leadMinutes(Number((e.target as HTMLSelectElement).value)) })}>
-                ${Array.from({ length: (LEAD_MAX_MIN - LEAD_MIN_MIN) / 5 + 1 }, (_, i) => LEAD_MIN_MIN + i * 5).map((m) => html`<option value=${String(m)} ?selected=${m === leadMinutes(s.alarmLeadMinutes)}>${m} min</option>`)}
-              </select>
-              <span class="text-sm text-neutral-600">Rings that long before the last scan in a segment reaches its allowed time, over the lock screen. Not for a limit this short or shorter (only the Rescan now alarm at expiry). No sound when the timings expire after the restriction ends.</span>
-            </label>
-            <label class="flex items-center justify-between gap-3">
-              <span class="font-medium">Vibration alerts</span>
-              <input type="checkbox" class="h-6 w-6 accent-primary" .checked=${s.vibrate} @change=${(e: Event) => void app.updateSettings({ vibrate: (e.target as HTMLInputElement).checked })} />
-            </label>
-            <label class="flex items-center justify-between gap-3">
-              <span class="font-medium">Sound alerts</span>
-              <input type="checkbox" class="h-6 w-6 accent-primary" .checked=${s.sound} @change=${(e: Event) => void app.updateSettings({ sound: (e.target as HTMLInputElement).checked })} />
-            </label>
-          </section>
-
-          ${maps.render()}
-          <section class="card mt-4 grid gap-3" data-testid="diagnostics">
-            <h2 class="section-title">Field diagnostics</h2>
-            <label class="flex items-center justify-between gap-3">
-              <span><span class="block font-medium">Record diagnostics</span><span class="text-sm text-neutral-600">Camera, plate reading, GPS, battery and heat measurements for field tests. Shown as DIAG on the camera.</span></span>
-              <input type="checkbox" class="h-6 w-6 accent-primary" .checked=${s.diagnostics} @change=${(e: Event) => void app.updateSettings({ diagnostics: (e.target as HTMLInputElement).checked })} />
-            </label>
-            <p class="text-sm text-neutral-600">${diagCount} event(s) recorded on this device.</p>
-            <button type="button" class="btn-secondary" ?disabled=${busy || !diagCount} @click=${() => void exportDiagnostics()}>${icon('share')} Export diagnostics</button>
-            <button type="button" class="btn-secondary" ?disabled=${!diagCount} @click=${() => void clearDiag()}>${icon('trash')} Clear diagnostics</button>
-            <p class="text-xs text-neutral-500">Diagnostics include number plates, OCR text and locations. They stay on this device unless you export them.</p>
-            ${auditTrailEnabled()
-              ? html`<button type="button" class="btn-secondary" data-testid="export-audit" ?disabled=${busy} @click=${() => void exportAudit()}>${icon('share')} Export audit trail</button>
-                <p class="text-xs text-neutral-500">The infringement audit trail is always recorded in this build and cannot be cleared on the device.</p>`
-              : nothing}
-          </section>
-
-          <section class="card mt-4 grid gap-3" data-testid="officer">
-            <h2 class="section-title">Officer</h2>
-            <label class="block"><span class="field-label">Officer number</span>
-              <input class="field font-plate" data-testid="officer-number" inputmode="numeric" maxlength="12" autocomplete="off" .value=${s.officerNumber}
-                @change=${async (e: Event) => {
-                  await app.updateSettings({ officerNumber: (e.target as HTMLInputElement).value.trim() });
-                  void syncNow();
-                }} /></label>
-            <p class="text-xs text-neutral-600">Required to acknowledge hot-list alerts. Development build only: inside EnforcementMAPS the officer number comes from your sign-in.</p>
-          </section>
-
-          <section class="card mt-4 grid gap-3" data-testid="printer">
-            <h2 class="section-title">Printer</h2>
-            <p class="text-sm">Notices print on a Zebra ZQ mobile printer over Bluetooth. Pair it once in Android's Bluetooth settings, then choose it here.</p>
-            <p class="text-sm">Printer: <strong data-testid="printer-chosen">${printer ? `${printer.name} (${printer.address})` : 'none chosen'}</strong></p>
-            ${canPrint()
-              ? html`<button type="button" class="btn-secondary" data-testid="printer-find" @click=${async () => {
-                  printerError = '';
-                  try {
-                    printers = await pairedPrinters();
-                  } catch (e) {
-                    printerError = (e as Error).message;
-                  }
-                  app.update();
-                }}>Find paired printers</button>
-                ${printers && !printers.length ? html`<p class="text-xs text-neutral-700">No paired devices. Turn Bluetooth on and pair the printer in Android's settings first.</p>` : nothing}
-                ${printers?.length
-                  ? html`<ul class="grid gap-2" data-testid="printer-list">${printers.map(
-                      (p) => html`<li><button type="button" class="chip-button w-full justify-start" aria-pressed=${printer?.address === p.address} @click=${async () => {
-                        await choosePrinter(p);
-                        printer = p;
-                        app.update();
-                      }}>${p.name} <span class="ml-2 font-plate text-xs text-neutral-600">${p.address}</span></button></li>`,
-                    )}</ul>`
-                  : nothing}
-                ${printer ? html`<button type="button" class="btn-ghost" data-testid="printer-forget" @click=${async () => { await choosePrinter(null); printer = undefined; app.update(); }}>Forget printer</button>` : nothing}
-                ${printerError ? banner('alert', 'Printers not listed', printerError) : nothing}`
-              : html`<p class="text-xs text-neutral-600">Printing needs the PlateWatch Android app.</p>`}
-          </section>
-
-          <section class="card mt-4 grid gap-2" data-testid="app-updates">
-            <h2 class="section-title">App updates</h2>
-            ${isAndroidApp()
-              ? appUpdates()
-              : html`<p class="text-sm">This browser app updates itself from the web each time it is opened online.</p>`}
-          </section>
-
-          ${backendSection()}
-
-          <section class="card mt-4 grid gap-3" data-testid="list-rules">
-            <h2 class="section-title">List rules</h2>
-            ${policyContext().mode === 'development'
-              ? banner('pending', 'Development build', html`Every list can be imported, created, edited and deleted in PlateWatch. Inside EnforcementMAPS, importing moves to CommandMAPS (team leaders and parking services management, with authorisation); imported lists are read-only on the device; officers create timed lists for the day only.`)
-              : banner('pending', 'EnforcementMAPS', html`Lists are imported in CommandMAPS and cannot be edited here. You can create a timed list for today's patrol on segments without paid parking.`)}
-            <button type="button" class="btn-secondary" data-testid="settings-tags" @click=${() => app.navigate('/tags')}>${icon('shield')} Disability & PX2 permits</button>
-          </section>
-
-          <section class="card mt-4 grid gap-3">
-            <h2 class="section-title">Data retention</h2>
-            <label class="block">
-              <span class="field-label">Auto-delete scan records after (days, 0 = keep)</span>
-              <input type="number" class="field" min="0" max="3650" inputmode="numeric" .value=${String(s.retentionDays)}
-                @change=${(e: Event) => void app.updateSettings({ retentionDays: Math.max(0, Math.min(3650, Math.round(Number((e.target as HTMLInputElement).value) || 0))) })} />
-            </label>
-            <button type="button" class="btn-secondary" @click=${purgeNow}>${icon('trash')} Delete old records now</button>
-          </section>
-
-          <section class="card mt-4 grid gap-3">
-            <h2 class="section-title">Backup</h2>
-            <label class="flex min-h-11 items-center gap-3 text-sm">
-              <input type="checkbox" class="h-6 w-6 accent-primary" data-testid="include-dismissed" .checked=${includeDismissed} ?disabled=${!dismissedCount}
-                @change=${(e: Event) => { includeDismissed = (e.target as HTMLInputElement).checked; app.update(); }} />
-              <span>Include dismissed captures <span class="text-neutral-600">(${dismissedCount}${dismissedCount ? ', with evidence images' : ''})</span></span>
-            </label>
-            <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => void exportBackup(false)}>${icon('share')} Export lists</button>
-            <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => void exportBackup(true)}>${icon('share')} Export lists + scan records</button>
-            <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => importRef.value?.click()}>${icon('upload')} Import backup</button>
-            ${canImportOnDevice(policyContext()) ? html`<button type="button" class="btn-secondary" data-testid="settings-import-lists" @click=${() => app.navigate('/import')}>${icon('upload')} Import lists from CSV / CivicMAPS files</button>` : nothing}
-            <p class="text-xs text-neutral-500">Import backup also takes a disability &amp; PX2 permits CSV (template in Import lists): its permits join the permit list.</p>
-            <p class="text-xs text-neutral-500">All data stays on this device unless you export it. Backups containing scan records include evidence images, locations and number plates — handle as personal information.</p>
-          </section>
-
-          <p class="mt-6 text-center text-xs text-neutral-600">PlateWatch <span class="font-plate">v${__APP_VERSION__}</span></p>
+          ${pageDef.admin ? html`<p class="mb-3 flex items-center gap-2 text-sm text-neutral-600" data-testid="admin-note">${icon('unlock', 'h-4 w-4')} Administration (DTS) · unlocked</p>` : nothing}
+          ${pages[pageDef.id](s)}
         `)}`;
     },
   };
 }
+
+/**
+ * Owner 11/12/2026: Settings is a short list of pages. Officers change only the display, their alarm
+ * lead time and app updates; everything with an operational effect sits under Administration (DTS),
+ * to go behind a DTS admin password (unlocked for now) and, in time, into EnforcementMAPS' settings.
+ */
+type SettingsPageId = 'display' | 'alarm' | 'updates' | 'patrol' | 'alerts' | 'printer' | 'device' | 'connection' | 'data' | 'diagnostics' | 'maps';
+const SETTINGS_PAGES: readonly { id: SettingsPageId; title: string; admin: boolean }[] = [
+  { id: 'display', title: 'Display', admin: false },
+  { id: 'alarm', title: 'Segment alarm', admin: false },
+  { id: 'updates', title: 'App updates', admin: false },
+  { id: 'patrol', title: 'Officer & patrol', admin: true },
+  { id: 'alerts', title: 'Alert sound & vibration', admin: true },
+  { id: 'printer', title: 'Printer', admin: true },
+  { id: 'device', title: 'Device', admin: true },
+  { id: 'connection', title: 'Connection', admin: true },
+  { id: 'data', title: 'Data & backup', admin: true },
+  { id: 'diagnostics', title: 'Diagnostics & audit', admin: true },
+  { id: 'maps', title: 'Offline maps', admin: true },
+];

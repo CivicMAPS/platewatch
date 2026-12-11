@@ -61,7 +61,8 @@ const app = new App(root)
   .route('/plate/:plate/scans', (p, app) => plateView(p, app, 'scans'))
   .route('/plate/:plate/lists', (p, app) => plateView(p, app, 'lists'))
   .route('/import', importView)
-  .route('/settings', settingsView);
+  .route('/settings', settingsView)
+  .route('/settings/:page', settingsView);
 
 // PlateWatch backend (docs/BACKEND.md): development host + sync, only when configured in Settings.
 installBackend(() => app.settings);

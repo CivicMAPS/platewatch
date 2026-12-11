@@ -87,3 +87,26 @@ describe('permit tags and a server from before PX2', () => {
     expect(await queuedFlags()).toEqual(['DIS002']);
   });
 });
+
+describe('a sync requested while one is running (CI 11/12/2026)', () => {
+  it('resolves only once the caller\'s change has been sent', async () => {
+    const state = { updated: true, calls: [] as Call[] };
+    const inner = server(state);
+    let release!: () => void;
+    const gate = new Promise<void>((res) => { release = res; });
+    // The first sync has already read the outbox and is mid-send when the second change arrives.
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
+      if (input.endsWith('/api/tags/FIRST1') && init.method === 'PUT') await gate;
+      return inner(input, init);
+    }));
+    await putFlag(tag('FIRST1', { sourceScanId: 'scan-1' }));
+    const first = syncNow();
+    await vi.waitFor(() => expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.some(([u]) => String(u).endsWith('/api/tags/FIRST1'))).toBe(true));
+    await putFlag(tag('SECOND', { sourceScanId: 'scan-2' }));
+    const second = syncNow();
+    release();
+    await second;
+    expect(tagPuts(state.calls)).toEqual(['FIRST1', 'SECOND']);
+    await first;
+  });
+});

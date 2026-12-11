@@ -507,6 +507,11 @@ async function main() {
   await click('Save list');
   await waitText('Tracked vehicles (0)');
   await waitText('PayStay 338851200001 (meter GLP1)');
+  // Owner 11/12/2026: "in force" said once on the list's segment card.
+  {
+    const inForce = await page.$eval('[data-testid=restriction-lines]', (e) => (e.closest('section').innerText.match(/in force/gi) ?? []).length);
+    if (inForce !== 1) throw new Error(`segment card says "in force" ${inForce} times`);
+  }
   // Owner 11/12/2026: a confirmation needs no action, so it goes to the bell's list, not the screen.
   if ((await waitNotice('Timed list saved.')) !== 'success') throw new Error('save confirmation should be a success notice');
   if (/saved/i.test(await page.$eval('[data-testid=toast]', (e) => e.textContent).catch(() => ''))) throw new Error('a success message should not pop up');
@@ -578,6 +583,15 @@ async function main() {
   await type('[data-testid=list-search]', '5120');
   await waitText('PayStay zone 338851200001');
   await shot('home-search');
+  // Owner 11/12/2026: each identifier on the card reads whole on one line ("Meter ID GLP1" never split).
+  for (const fontScale of [1, 1.3]) {
+    await page.evaluate((f) => { document.documentElement.style.fontSize = `${16 * f}px`; }, fontScale);
+    const split = await page.$$eval('[data-testid=kerb-ids] [data-testid=inline-item]', (els) => els
+      .filter((el) => el.getBoundingClientRect().height > parseFloat(getComputedStyle(el).lineHeight) * 1.5).map((el) => el.textContent));
+    if (split.length) throw new Error(`identifiers split over lines at ${fontScale * 100}%: ${split.join(' | ')}`);
+  }
+  await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+  if (!/Meter ID GLP1/.test(await page.$eval('[data-testid=kerb-ids]', (e) => e.textContent))) throw new Error('meter ID should be on the card');
   log('home defaults to unassigned lists; patrol zone, RPA, bay sign and PayStay filters reveal matching lists');
   // Owner 11/12/2026: the search tick boxes (St, PA, MID) and Show only sit in the Filter menu;
   // the three menu buttons stay on one line on a 412 px phone, also at Android's larger fonts.
@@ -615,14 +629,16 @@ async function main() {
   await page.goto(`${ORIGIN}/#/settings`);
   await page.select('[data-testid=council]', 'copp');
   await page.goto(`${ORIGIN}/#/`);
-  await waitText('City of Port Phillip');
-  // The header shows the council before the lists load; the recent row comes with the lists.
+  // Owner 11/12/2026: Home's header carries no title or subtitle (PlateWatch sits inside
+  // EnforcementMAPS); the name stays for screen readers only.
+  await page.waitForSelector('header h1.sr-only', { timeout: 10000 });
+  if (/City of Port Phillip|Number plate scanning/.test(await page.$eval('header', (e) => e.innerText))) throw new Error('Home header should show no title or subtitle');
   await page.waitForSelector('[data-testid=recent-clear]', { visible: true });
   await page.click('[data-testid=recent-clear]');
   await page.waitForFunction(() => !document.querySelector('[data-testid=recent-searches]'));
   await page.goto(`${ORIGIN}/#/settings`);
   await page.select('[data-testid=council]', '');
-  log('home search: tick boxes narrow the fields, meter ID found, recent search kept across a reload, council setting shown in the header');
+  log('home search: tick boxes narrow the fields, meter ID found, recent search kept across a reload; no title or subtitle in the Home header');
   await page.goto(timedUrl);
   await waitText('Tracked vehicles (0)');
 

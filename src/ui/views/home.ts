@@ -3,7 +3,7 @@ import { html, nothing, type TemplateResult } from 'lit-html';
 import { countDismissed, getAllObservations, getFlags, getLists } from '../../lib/db';
 import { permitListEntries } from '../../lib/permitList';
 import {
-  categoryOptions, councilInUse, councilName, councilProvider, groupByZone, listHasOption, pickedRows, hasLoadingZone, permitZoneNow, patrolZones, SEARCH_CATEGORIES, searchHome, zoneKey, zoneLabel, zoneNames,
+  categoryOptions, councilInUse, councilProvider, groupByZone, listHasOption, pickedRows, hasLoadingZone, permitZoneNow, patrolZones, SEARCH_CATEGORIES, searchHome, zoneKey, zoneLabel, zoneNames,
   type CategoryOption, type FieldMatch, type HomeResult, type SearchCategory, type SearchResult,
 } from '../../lib/listIndex';
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../../lib/recentSearches';
@@ -21,7 +21,7 @@ import type { App, View } from '../app';
 import { canImportOnDevice, creatableListTypes, isActiveList, policyContext, temporaryLists } from '../../lib/listPolicy';
 import { backendState, onBackendChange } from '../../lib/backend';
 import { host } from '../../lib/host';
-import { emptyState, header, icon, LIST_TYPE_META, page, statusPill, typeChip, type IconName } from '../components';
+import { emptyState, header, icon, inlineItems, LIST_TYPE_META, page, statusPill, typeChip, type IconName } from '../components';
 
 export function segmentLabel(l: Pick<TimedList, 'segment'>): string {
   return `${l.segment.street} — between ${l.segment.fromStreet} & ${l.segment.toStreet}`;
@@ -189,7 +189,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
 
   const timedRow = (l: TimedList, now: number, matches: FieldMatch[], flat = false, distanceM?: number | null): TemplateResult => {
     const c = counts(l, now);
-    const ids = [l.displayId ?? '', l.rpa ? `RPA ${l.rpa}` : '', ...paymentLines(l.payment).map((p) => p.replace('Parking area', 'Area').replace('AreaNumber ', '').replace('ParkingZone ', ''))].filter(Boolean);
+    const ids = [l.displayId ?? '', l.rpa ? `RPA ${l.rpa}` : '', ...paymentLines(l.payment).flatMap((p) => p.replace('Parking area', 'Area').replace('AreaNumber ', '').replace('ParkingZone ', '').split(' · '))].filter(Boolean);
     return html`<li class="flex items-center gap-2 py-2" data-testid="timed-row" data-list-id=${l.id}>
       <button type="button" class="min-w-0 flex-1 text-left" @click=${() => {
         if (flat || !matchMedia('(min-width: 768px)').matches) openResult(l);
@@ -200,9 +200,9 @@ export function homeView(_p: Record<string, string>, app: App): View {
           ${(l.restrictions.length || l.untimedControls?.length || l.noTimedRestrictions) ? statusChip(l, now) : statusPill('restrictions_to_enter')}
           ${c.tracked ? html`<span class="text-xs text-neutral-700">${c.tracked} tracked</span>` : nothing}
           ${c.overdue ? statusPill('overdue', `${c.overdue} overdue`) : nothing}
-          ${ids.length ? html`<span class="min-w-0 max-w-full font-plate text-xs wrap-anywhere text-neutral-600">${ids.join(' · ')}</span>` : nothing}
         </div>
-        ${matches.length ? html`<p class="mt-0.5 text-xs font-medium wrap-anywhere text-secondary">${matches.map((m) => `${m.label} ${m.value}`).join(' · ')}</p>` : nothing}
+        ${inlineItems(ids, 'mt-1 font-plate text-xs text-neutral-600', 'kerb-ids')}
+        ${matches.length ? inlineItems(matches.map((m) => `${m.label} ${m.value}`), 'mt-0.5 text-xs font-medium text-secondary') : nothing}
       </button>
       ${scanButton(l)}
     </li>`;
@@ -452,7 +452,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
       ].join(' ').toLowerCase().includes(q)));
       return html`${header({
           title: 'PlateWatch',
-          subtitle: council ? `Number plate scanning · ${councilName(council.code)}` : 'Number plate scanning',
+          hideTitle: true,
           actions: html`
             ${loaded && (lists.length || !canCreate) ? html`<button type="button" class="btn-chrome" aria-label="Add list" data-testid="header-new-list" @click=${() => app.navigate('/new')}>${icon('plus')}</button>` : nothing}
             ${canImport ? html`<button type="button" class="btn-chrome" aria-label="Import lists" data-testid="header-import" @click=${() => app.navigate('/import')}>${icon('upload')}</button>` : nothing}

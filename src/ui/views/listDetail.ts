@@ -31,7 +31,7 @@ import type { App, View } from '../app';
 import { listPermissions, policyContext } from '../../lib/listPolicy';
 import { DISMISS_LABEL, FLAG_LABEL } from '../../lib/dismissal';
 import { describeVehicle } from '../../lib/vehicle';
-import { banner, header, icon, LIST_TYPE_META, page, plateBadge, riskPill, statusPill, typeChip, UrlBag, type StatusKind } from '../components';
+import { banner, header, icon, inlineItems, LIST_TYPE_META, page, plateBadge, riskPill, statusPill, typeChip, UrlBag, type StatusKind } from '../components';
 import { segmentLabel } from './home';
 import { isPlaceholderList, reportsForList, type RestrictionReport } from '../../lib/restrictionReport';
 import { getOutbox } from '../../lib/db';
@@ -180,9 +180,9 @@ export function listDetailView(params: Record<string, string>, app: App): View {
     return html`<section class="card mt-4">
         <h2 class="section-title">Segment</h2>
         <p class="font-semibold">${segmentLabel(l)}</p>
-        ${paymentLines(l.payment).length ? html`<div class="mt-1 flex flex-wrap gap-1.5">${paymentLines(l.payment).map((line) => html`<span class="chip border-neutral-300 bg-surface-sunken font-plate text-xs text-neutral-800">${line}</span>`)}</div>` : nothing}
+        ${paymentLines(l.payment).length ? html`<div class="mt-1 flex flex-wrap gap-1.5">${paymentLines(l.payment).map((line) => html`<span class="chip max-w-full border-neutral-300 bg-surface-sunken font-plate text-xs text-neutral-800">${line}</span>`)}</div>` : nothing}
         ${l.segment.subFrom ? html`<p class="text-sm text-neutral-800">Part of side: ${l.segment.subFrom}${l.segment.subTo ? ` → ${l.segment.subTo}` : ''}</p>` : nothing}
-        <p class="text-sm text-neutral-600">${[l.patrolZone || l.patrolZoneName ? zoneLabel(l.patrolZone?.trim() || l.patrolZoneName!.trim(), l.patrolZoneName?.trim()) : '', l.rpa ? `RPA ${l.rpa}` : '', l.segment.suburb, l.segment.side !== 'both' ? `${l.segment.side} side` : 'both sides', l.displayId ? `Segment ${l.displayId}` : l.roadSegmentId ? `Segment ID ${l.roadSegmentId}` : ''].filter(Boolean).join(' · ')}</p>
+        ${inlineItems([l.patrolZone || l.patrolZoneName ? zoneLabel(l.patrolZone?.trim() || l.patrolZoneName!.trim(), l.patrolZoneName?.trim()) : '', l.rpa ? `RPA ${l.rpa}` : '', l.segment.suburb, l.segment.side !== 'both' ? `${l.segment.side} side` : 'both sides', l.displayId ? `Segment ${l.displayId}` : l.roadSegmentId ? `Segment ID ${l.roadSegmentId}` : ''].filter(Boolean), 'text-sm text-neutral-600')}
         ${l.bays?.length ? html`<p class="text-sm text-neutral-600">Bays <span class="font-plate">${formatBays(l.bays)}</span>${l.bayPoints?.length ? ` · ${l.bayPoints.length} with a position` : ''}</p>` : nothing}
         ${l.roadReference?.bayPlates?.length ? html`<p class="text-sm text-neutral-600">Source bay plates <span class="font-plate">${l.roadReference.bayPlates.join(', ')}</span></p>` : nothing}
         ${l.roadReference?.parkingZones?.length ? html`<p class="text-sm text-neutral-600">Source parking zones <span class="font-plate">${l.roadReference.parkingZones.join(', ')}</span></p>` : nothing}
@@ -199,18 +199,19 @@ export function listDetailView(params: Record<string, string>, app: App): View {
         <ul class="mt-3 grid gap-1 text-sm" data-testid="restriction-lines">
           ${l.restrictions.map(
             (r) => html`<li class="flex flex-wrap items-center gap-2">
-              ${inst?.restriction.id === r.id ? statusPill('in_force') : nothing}
+              ${inst?.restriction.id === r.id ? statusPill('in_force', `In force until ${formatUntil(inst.end, now)}`) : nothing}
               <span class=${inst?.restriction.id === r.id ? 'font-semibold text-neutral-900' : 'text-neutral-700'}>${describeRestriction(r)}${r.graceMinutes ? ` (+${r.graceMinutes}m grace)` : ''}</span>
               ${r.description ? html`<span class="text-neutral-500">— ${r.description}</span>` : nothing}
               ${restrictionPaymentLabel(l.payment, r) ? html`<span class="font-plate text-xs text-secondary-dark" data-testid="restriction-paid-by">· ${restrictionPaymentLabel(l.payment, r)}</span>` : nothing}
             </li>`,
           )}
         </ul>
-        <p class="mt-3 text-sm">
-          ${inst
-            ? statusPill('in_force', `In force now: ${inst.restriction.code} until ${formatUntil(inst.end, now)}`)
-            : statusPill('not_in_force', `Not in force${next ? ` — next ${formatDateTime(next.start)}` : ''}`)}
-        </p>
+        ${/* Owner 11/12/2026: "in force" once, on the restriction that is; the summary only when none is. */ ''}
+        ${inst && l.restrictions.some((r) => r.id === inst.restriction.id)
+          ? nothing
+          : html`<p class="mt-3 text-sm">${inst
+            ? statusPill('in_force', `In force: ${inst.restriction.code} until ${formatUntil(inst.end, now)}`)
+            : statusPill('not_in_force', `Not in force${next ? ` · next ${formatDateTime(next.start)}` : ''}`)}</p>`}
         ${allowLists.length
           ? html`<p class="mt-2 text-sm text-neutral-700">Exempt: ${allowLists.map((a) => html`<a class="link" href="#/list/${a.id}">${a.name}</a> `)}</p>`
           : html`<p class="mt-2 text-sm text-neutral-500">No linked allow lists.</p>`}

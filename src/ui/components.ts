@@ -299,6 +299,8 @@ function bellButton(): TemplateResult {
 export function header(opts: {
   title: string;
   subtitle?: string;
+  /** Owner 11/12/2026: Home shows no title (PlateWatch is a feature set inside EnforcementMAPS); kept for screen readers. */
+  hideTitle?: boolean;
   back?: () => void;
   actions?: TemplateResult | typeof nothing;
 }): TemplateResult {
@@ -308,13 +310,23 @@ export function header(opts: {
         ? html`<button type="button" class="btn-chrome px-2" aria-label="Back" @click=${opts.back}>${icon('back', 'h-6 w-6')}</button>`
         : html`<span class="w-2"></span>`}
       <div class="min-w-0 flex-1">
-        <h1 class="truncate text-md font-bold leading-tight text-white">${opts.title}</h1>
-        ${opts.subtitle ? html`<p class="truncate text-sm text-white/80">${opts.subtitle}</p>` : nothing}
+        <h1 class=${opts.hideTitle ? 'sr-only' : 'truncate text-md font-bold leading-tight text-white'}>${opts.title}</h1>
+        ${opts.subtitle && !opts.hideTitle ? html`<p class="truncate text-sm text-white/80">${opts.subtitle}</p>` : nothing}
       </div>
       ${opts.actions ?? nothing}
       ${bellButton()}
     </div>
   </header>`;
+}
+
+/**
+ * Owner 11/12/2026: identifiers read at a glance, each whole on one line ("Meter ID GLP1" never
+ * split); an item that does not fit moves to the next line as a whole (flex items break at their
+ * full width), and only one longer than a whole line wraps.
+ */
+export function inlineItems(items: readonly string[], cls = '', testId?: string): TemplateResult | typeof nothing {
+  if (!items.length) return nothing;
+  return html`<span class="flex flex-wrap gap-x-1.5 ${cls}" data-testid=${testId ?? nothing}>${items.map((t, i) => html`<span class="min-w-0 max-w-full" data-testid="inline-item">${t}${i < items.length - 1 ? ' ·' : ''}</span>`)}</span>`;
 }
 
 export function page(content: TemplateResult): TemplateResult {

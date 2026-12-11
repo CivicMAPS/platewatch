@@ -70,15 +70,21 @@ export function registerLists(
     return fn(q);
   });
   const current = async (q: Tx, id: string) => (await q.query<Row>('select * from lists where id = $1 for update', [id])).rows[0];
+  const externalIdOf = (body: unknown): string | null => {
+    const v = (body as { externalId?: unknown } | null)?.externalId;
+    return typeof v === 'string' && v.trim() ? v.trim() : null;
+  };
   const write = (q: Tx, a: { id: string; type: string; source: 'system' | 'officer'; owner: string | null; body: unknown; at: number; deleted: boolean; by: string }) =>
     q.query<Row>(
-      `insert into lists (id, type, source, owner_officer, body, updated_at, deleted_at, updated_by, change_no)
-       values ($1,$2,$3,$4,$5,to_timestamp($6 / 1000.0),case when $7 then to_timestamp($6 / 1000.0) end,$8,nextval('list_change_no'))
+      `insert into lists (id, type, source, owner_officer, body, updated_at, deleted_at, updated_by, change_no, external_id)
+       values ($1,$2,$3,$4,$5,to_timestamp($6 / 1000.0),case when $7 then to_timestamp($6 / 1000.0) end,$8,nextval('list_change_no'),$9)
        on conflict (id) do update set type = excluded.type, source = excluded.source, owner_officer = excluded.owner_officer,
          body = excluded.body, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at, updated_by = excluded.updated_by,
-         change_no = excluded.change_no
+         change_no = excluded.change_no,
+         -- A deletion (no body) keeps the extent identity, so add-only publications skip the kerb.
+         external_id = coalesce(excluded.external_id, lists.external_id)
        returning *`,
-      [a.id, a.type, a.source, a.owner, a.deleted ? null : JSON.stringify(a.body), a.at, a.deleted, a.by],
+      [a.id, a.type, a.source, a.owner, a.deleted ? null : JSON.stringify(a.body), a.at, a.deleted, a.by, a.deleted ? null : externalIdOf(a.body)],
     );
 
   r.on('GET', '/api/lists/mode', async (c) => {
@@ -144,23 +150,32 @@ export function registerLists(
   /** Publish system lists (e.g. from a PlateWatch backup file) to every handset. The console's version wins. */
   r.on('POST', '/api/console/lists/publish', async (c) => {
     const s = await deps.staffAuth(c, MANAGER_ROLES);
-    const b = await c.body<{ lists?: unknown[]; from?: string }>();
+    const b = await c.body<{ lists?: unknown[]; from?: string; addOnly?: boolean }>();
     if (!Array.isArray(b.lists) || !b.lists.length) throw new HttpError(400, 'lists', 'No lists to publish.');
     if (b.lists.length > 2000) throw new HttpError(413, 'lists', 'Publish at most 2000 lists at a time.');
     const from = str(b.from, 200).trim() || 'CommandMAPS console';
     const at = Date.now();
     const lists = b.lists.map((l) => validList(l, (l as { id?: unknown })?.id as string));
-    await change(async (q) => {
+    const published = await change(async (q) => {
+      let count = 0;
       for (const l of lists) {
         // After the version it replaces, even one stamped by a handset whose clock runs ahead.
         const row = await current(q, l.id);
+        // A council inventory retry must preserve verified lists and intentional deletions, also a
+        // deleted kerb that had another list ID (external_id outlives the deleted body).
+        const extent = externalIdOf(l);
+        if (b.addOnly === true && (row || (extent && (await q.query(
+          'select 1 from lists where external_id = $1 limit 1', [extent],
+        )).rowCount))) continue;
         const stamp = Math.max(at, (row?.updated_at.getTime() ?? 0) + 1);
         const body = { ...l, updatedAt: stamp, source: { origin: 'system', importedFrom: from, importedAt: at } };
         await write(q, { id: l.id, type: l.type, source: 'system', owner: null, body, at: stamp, deleted: false, by: `${s.name} (${s.id})` });
+        count++;
       }
+      return count;
     });
-    await deps.audit(c, 'lists_published', 'list', lists.map((l) => l.id).join(',').slice(0, 200), { count: lists.length, from });
-    return { published: lists.length };
+    await deps.audit(c, 'lists_published', 'list', lists.map((l) => l.id).join(',').slice(0, 200), { count: published, from });
+    return { published };
   });
 
   r.on('POST', '/api/console/lists/:id/delete', async (c) => {

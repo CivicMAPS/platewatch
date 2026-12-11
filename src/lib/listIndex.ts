@@ -22,21 +22,21 @@ export interface SearchResult {
 }
 
 type Field = FieldMatch & { kind: FieldKind };
-export type FieldKind = 'zone' | 'rpa' | 'street' | 'cross' | 'suburb' | 'name' | 'segmentid' | 'parkingarea' | 'easypark' | 'paystay' | 'meter';
+export type FieldKind = 'zone' | 'rpa' | 'street' | 'cross' | 'suburb' | 'name' | 'segmentid' | 'parkingarea' | 'easypark' | 'paystay' | 'meter' | 'bayplate' | 'sourcezone';
 
 /** Fields whose numbers start a bay's kerb sign: parking area 637 + bay 58 = sign 63758. */
 const BAY_SIGN_KINDS = new Set<FieldKind>(['parkingarea', 'easypark']);
 
 /** Words that say which field the following words refer to ("rpa 12", "meter 4521"). */
 const FIELD_WORDS: Record<string, FieldKind[]> = {
-  zone: ['zone', 'paystay'],
+  zone: ['zone', 'paystay', 'sourcezone'],
   patrol: ['zone'],
   pez: ['zone'],
   rpa: ['rpa'],
   permit: ['rpa'],
   area: ['parkingarea', 'easypark'],
   parking: ['parkingarea'],
-  bay: ['parkingarea', 'easypark'],
+  bay: ['parkingarea', 'easypark', 'bayplate'],
   segment: ['segmentid'],
   meter: ['meter'],
   easypark: ['easypark'],
@@ -65,6 +65,8 @@ function fields(l: TimedList): Field[] {
   add('segmentid', 'Segment', l.displayId);
   // Kerb plates that do not follow parking area + bay carry their own number.
   for (const p of l.bayPoints ?? []) if (p.sign) add('parkingarea', 'Bay sign', p.sign);
+  for (const plate of l.roadReference?.bayPlates ?? []) add('bayplate', 'Source bay plate', plate);
+  for (const zone of l.roadReference?.parkingZones ?? []) add('sourcezone', 'Source parking zone', zone);
   add('suburb', 'Suburb', l.segment.suburb);
   add('name', 'List', l.name);
   add('parkingarea', 'Parking area', l.payment?.parkingArea);
@@ -130,7 +132,7 @@ function matchList(list: TimedList, tokens: readonly string[], allowed: Set<Fiel
   for (const t of tokens) {
     let best: Scored | null = null;
     for (const f of fs) {
-      const s = tokenScore(t, f.value);
+      const s = f.kind === 'bayplate' || f.kind === 'sourcezone' ? (t === norm(f.value) ? 100 : 0) : tokenScore(t, f.value);
       if (s > (best?.s ?? 0)) best = { label: f.label, value: f.value, s };
       const sign = bayLookup && s < 100 ? baySign(t, f, list.bays) : null;
       if (sign && sign.s > (best?.s ?? 0)) best = sign;
@@ -299,7 +301,7 @@ export function categoryKinds(categories: ReadonlySet<SearchCategory>, provider:
   return kinds;
 }
 
-const ALL_KINDS: readonly FieldKind[] = ['zone', 'rpa', 'street', 'cross', 'suburb', 'name', 'segmentid', 'parkingarea', 'easypark', 'paystay', 'meter'];
+const ALL_KINDS: readonly FieldKind[] = ['zone', 'rpa', 'street', 'cross', 'suburb', 'name', 'segmentid', 'parkingarea', 'easypark', 'paystay', 'meter', 'bayplate', 'sourcezone'];
 const STREET_LABELS = new Set(['Road segment', 'Between', 'And', 'Part from', 'Part to', 'Suburb', 'List', 'Segment ID', 'Segment']);
 
 export interface HomeResult extends SearchResult {

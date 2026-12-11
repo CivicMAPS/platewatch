@@ -8,6 +8,7 @@
  */
 import { comparePlates, plateKey, type MatchStrength } from './plate';
 import { periodInForce, permitZoneInForce, restrictionInForce, nextRestrictionStart, type RestrictionInstance } from './restriction';
+import { permitStreet } from './streetName';
 import { localDateString } from './time';
 import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateFlagKind, PlateList, ScanRecord, StreetSegment, TimedList, TimingLocation } from './types';
 import { parseArea, permitTypesOf, permitValidity, validPermitDate } from './permit';
@@ -180,16 +181,6 @@ export const isForeshoreRestriction = (code: string, description = '') => /fores
 function listCouncil(l: TimedList): string | undefined {
   const m = /^(?:\d+-)?([a-z]{2,8})-/.exec(l.displayId ?? l.externalId ?? '');
   return m?.[1];
-}
-
-// Keep the street type for permit-only zones: Smith Rd and Smith St can be distinct streets.
-const streetSuffixes: Record<string, string> = {
-  st: 'street', rd: 'road', ave: 'avenue', pl: 'place', ln: 'lane', pde: 'parade', dr: 'drive',
-  cres: 'crescent', tce: 'terrace', blvd: 'boulevard', hwy: 'highway', cl: 'close', ct: 'court',
-};
-function permitStreet(value: string): string {
-  return value.trim().toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ')
-    .replace(/\b[a-z]+$/, (suffix) => streetSuffixes[suffix] ?? suffix);
 }
 
 function zoneScope(entry: AllowEntry, zone: PermitZoneList): Pick<PermitHit, 'scope' | 'basis'> {

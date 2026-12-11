@@ -10,6 +10,7 @@ import { addRecentSearch, clearRecentSearches, recentSearches } from '../../lib/
 import { recentLists } from '../../lib/recentLists';
 import { betweenText, compareSegments, controlColour, controlLine, recentSearchLabel, restrictionColour, restrictionLine, segmentName, sideCode, type SignColour } from '../../lib/displayText';
 import { geo } from '../../lib/geo';
+import { isPlaceholderList } from '../../lib/restrictionReport';
 import { nextRestrictionStart, restrictionInForce } from '../../lib/restriction';
 import { formatUntil } from '../../lib/time';
 import type { ListType, Observation, PermitZoneList, PlateList, StreetSide, TimedList } from '../../lib/types';
@@ -84,6 +85,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
   const rpasByList = new Map<string, string[]>();
   const rpaCounts = new Map<string, number>();
   const unassigned = new Set<string>();
+  let referenceRoads = 0;
   let active: Observation[] = [];
   let dismissedCount = 0;
   /** Owner direction 09/12/2026: disability and PX2 permits on the permit list. */
@@ -121,11 +123,13 @@ export function homeView(_p: Record<string, string>, app: App): View {
     rpasByList.clear();
     rpaCounts.clear();
     unassigned.clear();
+    referenceRoads = 0;
     for (const list of lists) {
       const rpas = listRpas(list);
       rpasByList.set(list.id, rpas);
       for (const rpa of rpas) rpaCounts.set(rpa, (rpaCounts.get(rpa) ?? 0) + 1);
-      if (!assignedToArea(list, rpas)) unassigned.add(list.id);
+      if (list.type === 'timed' && list.roadReference && isPlaceholderList(list)) referenceRoads++;
+      else if (!assignedToArea(list, rpas)) unassigned.add(list.id);
     }
     const observations = await getAllObservations();
     active = observations.filter((o) => o.status === 'active');
@@ -457,7 +461,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
                   ${timedMatches.length || otherMatches.length ? html`
                     <div class="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">${q ? rankedSection(now, timedMatches) : timedSection(now, timedMatches)}${segmentPreview(now, timedMatches)}</div>
                     ${otherSection('permit_zone', otherMatches)}${otherSection('hot', otherMatches)}${otherSection('allow', otherMatches)}`
-                    : html`<p class="card text-sm text-neutral-600" data-testid="no-results">${kerbKind !== 'all' ? (kerbKind === 'pz' ? 'No all-times permit zones here.' : 'No loading zones here.') : q ? 'No lists match your search.' : zone || rpa ? 'No lists in this area.' : 'No unassigned lists. Search to find a list.'}
+                    : html`<p class="card text-sm text-neutral-600" data-testid="no-results">${kerbKind !== 'all' ? (kerbKind === 'pz' ? 'No all-times permit zones here.' : 'No loading zones here.') : q ? 'No lists match your search.' : zone || rpa ? 'No lists in this area.' : referenceRoads ? `Search ${referenceRoads.toLocaleString('en-AU')} Melbourne road lists by street, segment ID or bay plate.` : 'No unassigned lists. Search to find a list.'}
                       ${q && (zone || rpa) ? html`<button type="button" class="link" @click=${() => setArea(null, null)}>Search all areas</button>` : nothing}</p>`}`}
           ${loaded && temporaryCount
             ? html`<button type="button" class="card mb-3 flex w-full items-center justify-between text-left" data-testid="temporary-link" @click=${() => app.navigate('/temporary')}>

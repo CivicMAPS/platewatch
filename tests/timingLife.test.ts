@@ -115,3 +115,34 @@ describe('PR #21 review: a capture reviewed after the sweep is judged at its shu
     expect(observations.map((o) => o.id).sort()).toEqual(['dismissed', 'running']);
   });
 });
+
+describe('owner decision 11/12/2026: a timing closes at midnight of the day it started', () => {
+  // As in the field diagnostics of 11/12/2026: 2P all times Mon–Fri, chalked Wednesday 20:22.
+  const allTimes = timed({ id: 'brighton', restrictions: [r2P({ allDay: true, days: [1, 2, 3, 4, 5] })] });
+  const WED = at(2026, 12, 9, 20, 22);
+
+  it('a new timing on consecutive "all times" days ends at midnight, not when the signed days stop', () => {
+    const d = evaluate({ list: allTimes, hotLists: [], allowLists: [], observations: [], plate: '2AR1RT', at: WED }).decision;
+    if (d.kind !== 'timed_new') throw new Error(d.kind);
+    // The restriction period itself still runs to Saturday 00:00.
+    expect(d.instance.end).toBe(at(2026, 12, 12, 0, 0));
+    const o = newObservation({ id: 'w1', list: allTimes, plate: '2AR1RT', scanId: 'sw', at: WED, instance: d.instance });
+    expect(o.windowEndsAt).toBe(at(2026, 12, 10, 0, 0));
+    // Thursday morning: a fresh first sighting, not an overstay.
+    const next = evaluate({ list: allTimes, hotLists: [], allowLists: [], observations: [o], plate: '2AR1RT', at: at(2026, 12, 10, 9, 0) }).decision;
+    expect(next.kind).toBe('timed_new');
+  });
+
+  it('a period ending before midnight still ends the timing first', () => {
+    expect(timing.windowEndsAt).toBe(at(2026, 12, 7, 18, 0));
+  });
+
+  it('a timing stored before the decision is read back ending at midnight, and the sweep closes it there', async () => {
+    const legacy = { ...newObservation({ id: 'w2', list: allTimes, plate: '2AR1RT', scanId: 's1', at: WED, instance: { restriction: allTimes.restrictions[0]!, start: at(2026, 12, 7), end: at(2026, 12, 12) } }), windowEndsAt: at(2026, 12, 12, 0, 0) };
+    await saveScan({ ...scan, listId: allTimes.id, observationId: 'w2', plate: '2AR1RT', key: '2AR1RT', meta: { ...scan.meta, capturedAt: WED, timingLocation: timingLocation(allTimes) }, createdAt: WED }, legacy);
+    expect((await getObservations(allTimes.id))[0]?.windowEndsAt).toBe(at(2026, 12, 10, 0, 0));
+    const closed = await sweepTimings(at(2026, 12, 11, 12, 21));
+    expect(closed.map((o) => o.id)).toEqual(['w2']);
+    expect((await getObservations(allTimes.id))[0]).toMatchObject({ status: 'expired', closedAt: at(2026, 12, 10, 0, 0) });
+  });
+});

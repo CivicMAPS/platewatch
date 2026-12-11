@@ -1,7 +1,7 @@
 /**
  * Field test 2026-12-07 item 1.3 (owner): a timing stays open until (a) the officer confirms the
- * plate was seen elsewhere (1.2) or (b) the end of the restriction period it started in
- * (`windowEndsAt`). Once its allowance has passed (`allowanceEndsAt`) the first sighting shows
+ * plate was seen elsewhere (1.2) or (b) the end of the restriction period it started in, or
+ * midnight of the day it started if that comes first (owner decision 11/12/2026) (`windowEndsAt`). Once its allowance has passed (`allowanceEndsAt`) the first sighting shows
  * EXPIRED; the timing is still open, so a rescan on the same segment is an overstay.
  *
  * The display state is derived when a screen renders, never stored; timings are closed at

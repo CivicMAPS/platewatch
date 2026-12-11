@@ -9,7 +9,7 @@
 import { comparePlates, plateKey, type MatchStrength } from './plate';
 import { periodInForce, permitZoneInForce, restrictionInForce, nextRestrictionStart, type RestrictionInstance } from './restriction';
 import { permitStreet } from './streetName';
-import { localDateString } from './time';
+import { localDateString, timingWindowEnd } from './time';
 import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateFlagKind, PlateList, ScanRecord, StreetSegment, TimedList, TimingLocation } from './types';
 import { parseArea, permitTypesOf, permitValidity, validPermitDate } from './permit';
 
@@ -545,7 +545,7 @@ export function newObservation(args: {
     limitMinutes: r.limitMinutes,
     graceMinutes: r.graceMinutes,
     allowanceEndsAt: args.at + r.limitMinutes * 60_000,
-    windowEndsAt: args.instance.end,
+    windowEndsAt: timingWindowEnd(args.at, args.instance.end),
     status: 'active',
     overstayFlaggedAt: null,
     closedAt: null,

@@ -984,7 +984,7 @@ async function main() {
   await page.waitForSelector('[data-testid=list-search]', { visible: true });
   if (await page.$('[data-testid=permits-link]')) throw new Error('permits link should not be on Home');
   await page.click('[data-testid=header-new-list]');
-  await page.waitForFunction(() => document.querySelector('[data-testid=permits-count]')?.textContent.trim() !== '');
+  await page.waitForFunction(() => (document.querySelector('[data-testid=permits-count]')?.textContent.trim() ?? '') !== '');
   if ((await page.$eval('[data-testid=permits-count]', (e) => e.textContent.trim())) !== '0') throw new Error('permit count should start at 0');
   await page.click('[data-testid=permits-link]');
   await page.waitForSelector('[data-testid=permit-add]', { visible: true });
@@ -1009,7 +1009,7 @@ async function main() {
   }));
   if (stored?.kind !== 'px2' || stored.source !== 'manual' || stored.confirmedDay !== '' || stored.permit?.expires !== '2099-06-30') throw new Error(`stored permit: ${JSON.stringify(stored)}`);
   await page.goto(`${ORIGIN}/#/new`);
-  await page.waitForFunction(() => document.querySelector('[data-testid=permits-count]')?.textContent.trim() !== '');
+  await page.waitForFunction(() => (document.querySelector('[data-testid=permits-count]')?.textContent.trim() ?? '') !== '');
   if ((await page.$eval('[data-testid=permits-count]', (e) => e.textContent.trim())) !== '1') throw new Error('permit count should be 1');
   await page.evaluate(() => new Promise((res) => {
     indexedDB.open('platewatch').onsuccess = (e) => {

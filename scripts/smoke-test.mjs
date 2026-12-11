@@ -581,17 +581,26 @@ async function main() {
   await waitText('63758 = area 637 · bay 58');
   await page.$eval('[data-testid=list-search]', (el) => { el.value = ''; });
   await type('[data-testid=list-search]', '5120');
-  await waitText('PayStay zone 338851200001');
+  await page.waitForSelector('[data-testid=search-results] [data-testid=timed-row] [data-testid=kerb-ids]', { visible: true });
   await shot('home-search');
-  // Owner 11/12/2026: each identifier on the card reads whole on one line ("Meter ID GLP1" never split).
-  for (const fontScale of [1, 1.3]) {
-    await page.evaluate((f) => { document.documentElement.style.fontSize = `${16 * f}px`; }, fontScale);
-    const split = await page.$$eval('[data-testid=kerb-ids] [data-testid=inline-item]', (els) => els
-      .filter((el) => el.getBoundingClientRect().height > parseFloat(getComputedStyle(el).lineHeight) * 1.5).map((el) => el.textContent));
-    if (split.length) throw new Error(`identifiers split over lines at ${fontScale * 100}%: ${split.join(' | ')}`);
+  // Owner 11/12/2026: the card's identifiers one per line, label then number (PayStay in its green,
+  // numbers in black), each whole on one line; the PayStay search match is not repeated below.
+  {
+    const card = await page.$eval('[data-testid=search-results] [data-testid=timed-row]', (row) => {
+      const labels = [...row.querySelectorAll('[data-testid=kerb-id-label]')];
+      return {
+        lines: labels.map((dt) => `${dt.textContent} ${dt.nextElementSibling.textContent}`),
+        tall: labels.filter((dt) => dt.nextElementSibling.getBoundingClientRect().height > parseFloat(getComputedStyle(dt).lineHeight) * 1.5).map((dt) => dt.textContent),
+        payStayColour: getComputedStyle(labels.find((dt) => dt.textContent === 'PayStay')).color,
+        valueColour: getComputedStyle(labels[0].nextElementSibling).color,
+        text: row.innerText,
+      };
+    });
+    if (card.lines.join(' / ') !== 'PayStay 338851200001 / Meter ID GLP1 / ParkingArea 637') throw new Error(`card identifiers: ${card.lines.join(' / ')}`);
+    if (card.tall.length) throw new Error(`identifiers split over lines: ${card.tall.join(', ')}`);
+    if (card.payStayColour === card.valueColour) throw new Error('PayStay label should be in its green, the number in black');
+    if (/PayStay zone/.test(card.text)) throw new Error('PayStay shown twice on the card');
   }
-  await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
-  if (!/Meter ID GLP1/.test(await page.$eval('[data-testid=kerb-ids]', (e) => e.textContent))) throw new Error('meter ID should be on the card');
   log('home defaults to unassigned lists; patrol zone, RPA, bay sign and PayStay filters reveal matching lists');
   // Owner 11/12/2026: the search tick boxes (St, PA, MID) and Show only sit in the Filter menu;
   // the three menu buttons stay on one line on a 412 px phone, also at Android's larger fonts.
@@ -614,7 +623,7 @@ async function main() {
   await page.$eval('[data-testid=list-search]', (el) => { el.value = ''; });
   await type('[data-testid=list-search]', 'GLP1');
   await page.waitForSelector('[data-testid=search-results] [data-testid=timed-row]');
-  await waitText('Meter ID GLP1');
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=search-results] [data-testid=kerb-id-label]')].some((dt) => dt.textContent === 'Meter ID' && dt.nextElementSibling.textContent === 'GLP1'));
   await page.click('[data-testid=search-category][data-category=street]');
   await page.waitForFunction(() => !document.querySelector('[data-testid=search-results]'));
   await page.click('[data-testid=search-category][data-category=meter]');

@@ -1,4 +1,4 @@
-import { paymentLines } from '../../lib/payment';
+import { kerbIdLines, paymentLines, type IdLine } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { countDismissed, getAllObservations, getFlags, getLists } from '../../lib/db';
 import { permitListEntries } from '../../lib/permitList';
@@ -44,6 +44,25 @@ const SIGN_CLASS: Record<SignColour, string> = { green: 'text-sign-green border-
 /** A restriction drawn like its kerb sign: white face, AS 2700 coloured lettering and edge. */
 const signLine = (text: string, colour: SignColour | null) => html`<span class="inline-block rounded-sm border-2 bg-sign-face px-1.5 font-plate text-xs font-bold ${colour ? SIGN_CLASS[colour] : 'border-neutral-400 text-plate-ink'}"
   data-testid="kerb-restriction" data-sign=${colour ?? 'none'}>${text}</span>`;
+
+/** Search-match fields the card already shows (kerb lines and identifier lines). */
+const SHOWN_ON_CARD = new Set(['Road segment', 'Between', 'And', 'Part from', 'Part to', 'RPA', 'Parking area', 'EasyPark area', 'PayStay zone', 'Meter ID']);
+
+/** Provider names in their brand colour; every number, and the other labels, in black. */
+const ID_LABEL_CLASS: Record<IdLine['label'], string> = {
+  EasyPark: 'text-easypark', PayStay: 'text-secondary', 'Meter ID': 'text-neutral-900', ParkingArea: 'text-neutral-900', RPA: 'text-neutral-900',
+};
+
+/**
+ * Owner 11/12/2026: the kerb's identifiers one per line, label then number, at a glance:
+ * "PayStay 338851200001 / Meter ID GLP1 / RPA 25".
+ */
+function idBlock(lines: readonly IdLine[]): TemplateResult | typeof nothing {
+  if (!lines.length) return nothing;
+  return html`<dl class="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 font-plate text-xs" data-testid="kerb-ids">
+    ${lines.map((l) => html`<dt class="whitespace-nowrap ${ID_LABEL_CLASS[l.label]}" data-testid="kerb-id-label">${l.label}</dt><dd class="text-neutral-900 wrap-anywhere" data-testid="kerb-id-value">${l.value}</dd>`)}
+  </dl>`;
+}
 
 /** The kerb's restrictions and signed controls, one sign line each. */
 function kerbSigns(l: Pick<TimedList, 'restrictions' | 'untimedControls'>): TemplateResult | typeof nothing {
@@ -189,7 +208,9 @@ export function homeView(_p: Record<string, string>, app: App): View {
 
   const timedRow = (l: TimedList, now: number, matches: FieldMatch[], flat = false, distanceM?: number | null): TemplateResult => {
     const c = counts(l, now);
-    const ids = [l.displayId ?? '', l.rpa ? `RPA ${l.rpa}` : '', ...paymentLines(l.payment).flatMap((p) => p.replace('Parking area', 'Area').replace('AreaNumber ', '').replace('ParkingZone ', '').split(' · '))].filter(Boolean);
+    const ids = kerbIdLines(l.payment, l.rpa);
+    // A search match already shown on the card (street, cross streets, a number below) is not repeated.
+    const extra = [...new Set(matches.filter((m) => !SHOWN_ON_CARD.has(m.label)).map((m) => `${m.label} ${m.value}`))];
     return html`<li class="flex items-center gap-2 py-2" data-testid="timed-row" data-list-id=${l.id}>
       <button type="button" class="min-w-0 flex-1 text-left" @click=${() => {
         if (flat || !matchMedia('(min-width: 768px)').matches) openResult(l);
@@ -201,8 +222,8 @@ export function homeView(_p: Record<string, string>, app: App): View {
           ${c.tracked ? html`<span class="text-xs text-neutral-700">${c.tracked} tracked</span>` : nothing}
           ${c.overdue ? statusPill('overdue', `${c.overdue} overdue`) : nothing}
         </div>
-        ${inlineItems(ids, 'mt-1 font-plate text-xs text-neutral-600', 'kerb-ids')}
-        ${matches.length ? inlineItems(matches.map((m) => `${m.label} ${m.value}`), 'mt-0.5 text-xs font-medium text-secondary') : nothing}
+        ${idBlock(ids)}
+        ${extra.length ? inlineItems(extra, 'mt-0.5 text-xs font-medium text-secondary') : nothing}
       </button>
       ${scanButton(l)}
     </li>`;

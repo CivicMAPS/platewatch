@@ -9,7 +9,9 @@ import { expiredPermitOf } from '../../lib/history';
 import { serialPayment } from '../../lib/paymentQueue';
 import { onPaymentRetrySaved } from '../../lib/paymentRetry';
 import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
-import { approve, classifySessions, paymentRefs, primarySource, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
+import { approve, capturePlace, classifySessions, lookupCheck, paymentRefs, primarySource, timingPayment, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
+import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, type ButtonId, type PatrolVerdict } from '../../lib/patrolAlert';
+import { PatrolAlerts } from '../../lib/patrolRun';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { CameraController, CameraError, fileToCanvas, type CameraCapabilities } from '../../lib/camera';
@@ -55,10 +57,10 @@ import { logAudit } from '../../lib/audit';
 import { tooEarlyEvent, tooEarlyRemainingMs, tooEarlyTitle } from '../../lib/tooEarly';
 import { timingsAtShutter } from '../../lib/timingLife';
 import { carLink, dedupSighting, mergeReadState, distanceM, nearInTimeAndPlace, sameCarRecord, sessionDismissed, typedMerge, type DedupCandidate, type PatrolRecord } from '../../lib/sightingDedup';
-import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, PlateFlag, VehicleDetails } from '../../lib/types';
+import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentLookup, PaymentSource, PlateFlag, VehicleDetails } from '../../lib/types';
 import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer, allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
 import { CONFIRMED_LABEL, HOT_DISMISS_LABEL, responseLabel } from '../../lib/hotlist';
-import { openHotAlert, raiseCode1 } from '../../lib/safety';
+import { currentOfficer, openHotAlert, raiseCode1, respond } from '../../lib/safety';
 import { host, officerNumber } from '../../lib/host';
 import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, handoffVehicleFrom, hasVehicle, VEHICLE_MAKES, type FromScanKey } from '../../lib/vehicle';
 import { comboField } from '../comboField';
@@ -329,7 +331,21 @@ export function scanView(params: Record<string, string>, app: App): View {
   let confirmError: { title: string; body?: string; field?: 'plate' } | null = null;
   const listeners: PluginListenerHandle[] = [];
   /** Patrol captures awaiting review; `variants` are other readings of the same plate seen after it. */
-  type Queued = {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; variantFrames:Required<PlateVariant>[]; badge?:string; lastAt?:number; lastLocation?:GeoFix|null};
+  type Queued = {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; variantFrames:Required<PlateVariant>[]; badge?:string; lastAt?:number; lastLocation?:GeoFix|null; rt?:Rt};
+  /** 1.6.0 (owner 12/12/2026): a timing started at the read (Q4), shown or voided at review. */
+  type AutoTiming = { scanId: string; observationId: string; plate: string; decision: Extract<Decision, { kind: 'timed_new' }> };
+  /** What the real-time check found for a capture, and what the officer did on the banner. */
+  type Rt = {
+    verdict?: PatrolVerdict;
+    hotHits?: HotHit[];
+    /** One brief line shown at review: what the read showed or the officer chose on the banner. */
+    note?: string;
+    /** Q3: no payment answer within 5 s, so no 702 at the read. */
+    paymentOffline?: boolean;
+    auto?: AutoTiming;
+    /** Hot-list hits reported when the banner opened, with the officer's answer (never asked twice). */
+    hot?: { entryId: string; answered: Promise<HotListEvent[]>; scanId: string }[];
+  };
   const queue: Queued[] = [];
   const asCandidate = (q: Queued): DedupCandidate => ({plate:q.s.plate, at:q.s.at, manual:!!q.s.manual, location:q.meta.location ?? null, lastAt:q.lastAt, lastLocation:q.lastLocation, ...(q.badge ? {badge:q.badge} : {})});
   /** Hot-list plates while patrolling: never merged into another car by the 2.1 links (badge, 2 edits). */
@@ -343,6 +359,7 @@ export function scanView(params: Record<string, string>, app: App): View {
    * state fill gaps) and release its frame. The window rolls from the latest repeat.
    */
   const mergeQueued = (kept: Queued, dropped: Queued, how: Record<string, unknown>) => {
+    mergeRt(kept, dropped);
     for (const v of dropped.variants) if (!kept.variants.includes(v)) kept.variants.push(v);
     kept.variantFrames.push(...dropped.variantFrames.filter(f => !kept.variantFrames.some(k => k.variant === f.variant)));
     if (!kept.badge && dropped.badge) kept.badge = dropped.badge;
@@ -367,6 +384,239 @@ export function scanView(params: Record<string, string>, app: App): View {
   /** The capture under review came from a patrol: it can only be checked or dismissed, not retaken. */
   let fromPatrol = false;
 
+  /* ───────────── Real-time patrol alerts (1.6.0, owner 12/12/2026) ───────────── */
+
+  /** Q3: how long the read waits for the payment provider before giving up (no 702 without it). */
+  const PAYMENT_WAIT_MS = 5_000;
+  let rtLists: { hot: HotList[]; allow: AllowList[] } | null = null;
+  /** One check at a time per plate, so a second read sees the timing the first one started. */
+  const rtChains = new Map<string, Promise<void>>();
+  /** A plate opened in the result screen from a patrol alert; the run resumes when its workflow ends. */
+  let alertHandoff: { item: Queued; button: ButtonId } | null = null;
+  const alerts = new PatrolAlerts<Queued>({
+    show: async (spec, item) => {
+      // The hot-list pop-up's report and 60 s watchdog start as the banner opens (one hit at a time).
+      if (spec.tone === 'hot' && item.rt?.verdict?.level === 'action' && item.rt.verdict.kind === 'hot') reportHot(item);
+      const s = settings();
+      await patrol.showAlert({ ...spec, sound: s.sound, vibrate: s.vibrate, volume: s.alertVolume });
+    },
+    close: () => patrol.closeAlert(),
+    confirm: (spec) => patrol.showConfirm(spec),
+  });
+
+  const refreshRtLists = async () => {
+    const [hot, allow] = await Promise.all([getHotLists(), getAllowLists()]);
+    rtLists = { hot, allow };
+    patrolHot = new Set(hot.flatMap((l) => l.entries).map((e) => plateKey(e.plate)));
+  };
+
+  /** Two queued captures became one car: the kept one carries the real-time state and any alert. */
+  const mergeRt = (kept: Queued, dropped: Queued) => {
+    const d = dropped.rt;
+    if (!d || d === kept.rt) return;
+    if (!kept.rt) {
+      kept.rt = d;
+      alerts.retarget((q) => q.rt === d, kept);
+      return;
+    }
+    alerts.forget((q) => q.rt === d);
+    if (d.hot?.length) kept.rt.hot = [...(kept.rt.hot ?? []), ...d.hot];
+    if (d.auto && d.auto.scanId !== kept.rt.auto?.scanId) void voidAutoTiming(d.auto, 'merged');
+  };
+
+  /** Report the exact hot-list hits of a capture (pop-up state, supervisor and dispatch, watchdog). */
+  const reportHot = (item: Queued) => {
+    const rt = item.rt!;
+    const fresh = (rt.hotHits ?? []).filter((h) => h.strength === 'exact' && !rt.hot?.some((x) => x.entryId === h.entry.id)).map((h) => ({ h, scanId: uid() }));
+    if (!fresh.length) return;
+    const l = item.list;
+    const answered = openHotAlert({
+      hits: fresh.map(({ h, scanId }) => ({ list: h.list, entry: h.entry, scanId })),
+      at: item.s.at,
+      location: fixOf(item.meta.location),
+      where: { listId: l.id, listName: l.name, ...(l.type === 'timed' && l.displayId ? { displayId: l.displayId } : {}) },
+    });
+    rt.hot = [...(rt.hot ?? []), ...fresh.map(({ h, scanId }) => ({ entryId: h.entry.id, answered, scanId }))];
+  };
+
+  const realtime = (item: Queued) => {
+    if (!rtLists || !item.s.plate) return;
+    item.rt ??= {};
+    const key = plateKey(item.s.plate);
+    const run = (rtChains.get(key) ?? Promise.resolve())
+      .then(() => checkAtRead(item))
+      .catch((e: unknown) => void logDiag('rt_error', { plate: key, error: (e as Error).message }));
+    rtChains.set(key, run);
+  };
+
+  /** Q3: the payment lookup at the read, at most PAYMENT_WAIT_MS. */
+  const lookupAtRead = async (item: Queued): Promise<PaymentLookup> => {
+    if (!backendConfigured()) return { state: 'unchecked', reason: 'not_configured', at: Date.now() };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<null>((ok) => (timer = setTimeout(() => ok(null), PAYMENT_WAIT_MS)));
+    try {
+      const sessions = await Promise.race([paymentSessions(item.s.plate, item.s.at), timeout]);
+      if (sessions) return classifySessions(sessions, item.s.at, capturePlace(item.meta), Date.now());
+    } catch { /* no answer: unchecked below */ } finally {
+      clearTimeout(timer);
+    }
+    return { state: 'unchecked', reason: uncheckedReason({ configured: true, online: navigator.onLine }), at: Date.now() };
+  };
+
+  /** The check at the moment a plate is read: same rules as the review; nothing recorded but a timing (Q4). */
+  const checkAtRead = async (item: Queued) => {
+    const lists = rtLists;
+    const rt = item.rt;
+    if (!lists || !rt || !nativeActive) return;
+    const l = item.list;
+    const at = item.s.at;
+    const plate = item.s.plate;
+    const timed = l.type === 'timed';
+    const [observations, flags] = await Promise.all([
+      timed ? getAllObservations().then((os) => timingsAtShutter(os, at).observations) : Promise.resolve([] as Observation[]),
+      timed ? getFlags() : Promise.resolve([] as PlateFlag[]),
+    ]);
+    const res = evaluate({ at, plate, list: l, hotLists: lists.hot, allowLists: lists.allow, observations, flags });
+    if (l.type === 'hot' && res.decision.kind === 'hot_match' && !res.hotHits.some((h) => h.list.id === l.id)) res.decision = { kind: 'hot_none' };
+    const d = res.decision;
+    rt.hotHits = res.hotHits;
+    const paid = timed && !res.hotHits.length && (d.kind === 'timed_new' || d.kind === 'timed_resighting') && paymentRefs(item.meta.payment).length > 0;
+    const lookup = paid ? await lookupAtRead(item) : undefined;
+    const payment = lookup ? lookupCheck(lookup, capturePlace(item.meta), officerNumber(settings().officerNumber)) : null;
+    if (lookup && !payment && lookup.reason !== 'not_configured') rt.paymentOffline = true;
+    // Time first, then payment (offenceFor); a 702 only with a payment result at this read.
+    const timing = d.kind === 'timed_resighting' ? d.observation
+      : d.kind === 'timed_new' && payment && l.type === 'timed' ? newObservation({ id: 'read', list: l, plate, scanId: 'read', at, instance: d.instance, concession: d.concession })
+        : undefined;
+    let offer = timing ? offenceFor(payment ? { ...timing, payment: timingPayment(payment) } : timing, at) : null;
+    if (offer?.code === '702' && !payment) offer = null;
+    const verdict = patrolVerdict({ decision: d, hotHits: res.hotHits, offer });
+    rt.verdict = verdict;
+    void logDiag('rt_check', { plate: plateKey(plate), listId: l.id, decision: d.kind, verdict: verdict.level, ...(verdict.level !== 'none' ? { kind: verdict.kind } : {}),
+      ...(offer ? { code: offer.code } : {}), ...(lookup ? { payment: lookup.state } : {}), latencyMs: Date.now() - at });
+    if (!nativeActive) return;
+    if (verdict.level === 'action') {
+      await alerts.raise(alertSpec(uid(), plate, verdict, res.hotHits, expiredPermitNo(d)), item);
+      return;
+    }
+    if (verdict.level === 'confirm') {
+      const c = confirmSpec(plate, verdict.kind);
+      rt.note = c.text;
+      void alerts.confirm(c);
+    } else if (rt.paymentOffline) rt.note = 'PAYMENT API OFFLINE';
+    // Q4: a Multi capture with nothing to act on starts its timing now; the review shows it.
+    if (d.kind === 'timed_new' && l.type === 'timed' && item.s.captureMode === 'multi' && !res.hotHits.length) await startTimingAtRead(item, l, d, lookup);
+  };
+
+  /** Q4: record the first sighting and start its timing from the patrol frame, as the review would. */
+  const startTimingAtRead = async (item: Queued, l: TimedList, d: Extract<Decision, { kind: 'timed_new' }>, lookup: PaymentLookup | undefined) => {
+    const rt = item.rt!;
+    if (rt.auto) return;
+    const response = await fetch(frameUrlFor(item.s));
+    if (!response.ok) throw new Error('Capture unavailable');
+    const frame = await fileToCanvas(await response.blob());
+    const plateBox = { x: item.s.x, y: item.s.y, width: item.s.width, height: item.s.height };
+    const plate = item.s.plate;
+    const ev = await buildEvidence({ frame, crop: cropCanvas(frame, reviewRect(item.s, frame)), meta: item.meta, plateBox }, plate, l, __APP_VERSION__);
+    const read = vehicleRead(makeFromText(item.badge ?? ''), vehicleColour(frame, plateBox), item.s.state ?? '', item.s.stateSource);
+    const scanId = uid();
+    const observationId = uid();
+    let scan: ScanRecord = {
+      id: scanId, listId: l.id, observationId, plate, key: plateKey(plate), ocrText: item.s.raw || plate, ocrPlate: plate,
+      ocrEngine: 'patrol', ocrConfidence: null, corrected: false, outcome: 'recorded', meta: item.meta,
+      image: ev.image, thumb: ev.thumb, sha256: ev.sha256, createdAt: Date.now(), ...(read ? { vehicleRead: read } : {}),
+    };
+    if (lookup) scan = { ...scan, ...withLookup(scan, lookup, capturePlace(item.meta), officerNumber(settings().officerNumber)) };
+    const obs = newObservation({ id: observationId, list: l, plate, scanId, at: item.s.at, instance: d.instance, concession: d.concession });
+    const payment = timingPaymentFromScans([scan], scanId);
+    await saveScan(scan, payment ? { ...obs, payment } : obs);
+    rt.auto = { scanId, observationId, plate, decision: d };
+    patrolRecords.push({ scanId, candidate: asCandidate(item) });
+    void logDiag('timing_open', { plate, listId: l.id, observationId, scanId, restriction: obs.restrictionCode, limitMinutes: obs.limitMinutes, allowanceEndsAt: obs.allowanceEndsAt ?? null, windowEndsAt: obs.windowEndsAt, atRead: true });
+  };
+
+  /** A timing started at the read for a capture the officer corrected or dismissed: closed, kept as evidence. */
+  const voidAutoTiming = async (auto: AutoTiming, why: string) => {
+    const [scan, obs] = await Promise.all([getScan(auto.scanId), getObservation(auto.observationId)]);
+    // Seen again since (a later sighting belongs to this timing): left for the officer.
+    if (!scan || !obs || obs.status !== 'active' || obs.lastScanId !== auto.scanId) return;
+    await saveScan({ ...scan, outcome: 'reviewed' }, { ...obs, status: 'reset', closedAt: Date.now() });
+    void logDiag('timing_void', { plate: auto.plate, observationId: obs.id, scanId: scan.id, why });
+  };
+
+  /** Review of a capture whose timing started at the read: its result, unless the plate is now on a hot list. */
+  const showAutoTiming = async (auto: AutoTiming, plate: string): Promise<boolean> => {
+    const hot = await getHotLists();
+    if (hot.some((h) => h.entries.some((e) => comparePlates(plate, e.plate) !== 'none'))) return false;
+    const [saved, observation] = await Promise.all([getScan(auto.scanId), getObservation(auto.observationId)]);
+    if (!saved || !observation || observation.status !== 'active') return false;
+    captureId = saved.id;
+    evidence = { image: saved.image, thumb: saved.thumb, sha256: saved.sha256 };
+    result = await elsewhereOf({ plate, observation, decision: auto.decision, hotHits: [], comparison: null, saved, possibleFirsts: new Map(), hotScanIds: {} });
+    return true;
+  };
+
+  /** The officer pressed a banner button. */
+  const onAlertAnswer = async (id: string, button: ButtonId) => {
+    const item = await alerts.answer(id, button);
+    if (!item) return;
+    item.rt ??= {};
+    const v = item.rt.verdict;
+    void logDiag('rt_answer', { plate: plateKey(item.s.plate), button, kind: v && v.level === 'action' ? v.kind : null });
+    const hotAnswer = button === 'code1' ? 'code1' : button === 'confirmed' ? 'interaction' : button === 'hot_dismiss' ? 'safe_clear' : null;
+    if (hotAnswer) {
+      // Confirmed and Dismiss are logged against the officer number: without one, the pop-up asks for it.
+      if (hotAnswer !== 'code1' && !currentOfficer()) return openFromAlert(item, button);
+      void respond(hotAnswer, '').catch((e: unknown) => app.toast(`Hot-list answer not logged: ${(e as Error).message}`, 'error'));
+    }
+    const effect = answerEffect(button);
+    if (effect.then === 'open') return openFromAlert(item, button);
+    // Q7 and offence Dismiss: the plate stays queued for its full review at the end of the run.
+    item.rt.note = effect.note;
+    await alerts.resume();
+  };
+
+  /**
+   * Option b: the plate opens in the existing result screen over the paused camera (kept bound); it
+   * leaves the queue, and the run resumes when that workflow ends (resetToLive).
+   */
+  const openFromAlert = async (item: Queued, button: ButtonId) => {
+    const at = queue.indexOf(item);
+    if (at >= 0) queue.splice(at, 1);
+    alertHandoff = { item, button };
+    try {
+      await patrol.hidePanel();
+      await openItem(item);
+      await patrol.release({ path: item.s.path });
+    } catch (e) {
+      // Could not open it: back in the queue for the review, and the run carries on.
+      alertHandoff = null;
+      queue.splice(at >= 0 ? Math.min(at, queue.length) : queue.length, 0, item);
+      app.toast(`Could not open ${item.s.plate}: ${(e as Error).message}`, 'error');
+      await backToPatrol();
+      return;
+    }
+    app.update();
+    // A possible hot-list plate is verified on the confirm screen's look-alike check first.
+    if (button === 'check') return;
+    await check();
+    if (phase !== 'result' || !result) return;
+    if (button === 'issue') {
+      const offer = currentOffer();
+      if (offer) await openHandoff(offer);
+    } else if (button === 'not_exempt') {
+      if (result.decision.kind === 'timed_permit') await declinePermit();
+      else if (result.decision.kind === 'zone_permits') await finishZoneCheck();
+    }
+    app.update();
+  };
+
+  const backToPatrol = async () => {
+    await refreshRtLists().catch(() => undefined);
+    await patrol.showPanel().catch(() => undefined);
+    await alerts.resume();
+  };
+
   const reviewNext = async () => {
     // Owner decision 2026-12-06: a plate dismissed this session is not offered again near where it was dismissed.
     // Officer safety (PR #19 review): a hot-list plate is never suppressed, including one listed
@@ -381,6 +631,15 @@ export function scanView(params: Record<string, string>, app: App): View {
     const item = queue[0];
     if (!item) { await startCamera(); return; }
     try {
+      await openItem(item);
+      queue.shift();
+      await patrol.release({path:item.s.path});
+    } catch (e) { phase = 'no_camera'; cameraMessage = (e as Error).message; }
+    app.update();
+  };
+
+  /** Load a patrol capture into the review screen: end-of-run review, or opened from a patrol alert. */
+  const openItem = async (item: Queued) => {
       const response = await fetch(frameUrlFor(item.s));
       if (!response.ok) throw new Error('Capture unavailable');
       const frame = await fileToCanvas(await response.blob());
@@ -425,11 +684,9 @@ export function scanView(params: Record<string, string>, app: App): View {
       fromPatrol = true;
       reviewing = item;
       autoTiming = item.s.captureMode === 'multi';
+      // A hot-list hit already put to the officer on the patrol banner is not asked again (1.6.0).
+      for (const h of item.rt?.hot ?? []) hotAlerted.set(h.entryId, { answered: h.answered, scanId: h.scanId });
       phase = 'confirm';
-      queue.shift();
-      await patrol.release({path:item.s.path});
-    } catch (e) { phase = 'no_camera'; cameraMessage = (e as Error).message; }
-    app.update();
   };
 
   const beginPatrol = async (mode:'walking'|'vehicle') => {
@@ -438,11 +695,13 @@ export function scanView(params: Record<string, string>, app: App): View {
     // WS3 3.4 (OQ33-1): the capture-mode explainer is a one-line card per mode on the native
     // patrol camera, with Don't show again per mode (PatrolCamera / ModeExplainer).
     try {
-      const [hot,allow,observed] = await Promise.all([getHotLists(),getAllowLists(),getActiveObservations(list.id)]);
+      const [hot,allow] = await Promise.all([getHotLists(),getAllowLists()]);
       const selected = structuredClone(list);
       const hotKeys = new Set(hot.flatMap(l => l.entries).map(e => plateKey(e.plate)));
       patrolHot = hotKeys;
-      const keys = new Set([...hot.flatMap(l => l.entries),...allow.filter(l => selected.type === 'allow' ? l.id === selected.id : selected.type === 'permit_zone' || selected.type === 'timed' && selected.allowListIds.includes(l.id)).flatMap(l => l.entries),...observed].map(e => plateKey(e.plate)));
+      // 1.6.0: every plate is checked against these at the read (refreshed after each worked plate).
+      rtLists = { hot, allow };
+      alerts.reset();
       listeners.push(await patrol.addListener('sighting', s => {
         // Best fix produced at or before the frame; a later fix must not displace older valid ones.
         const location = geo.latestAtCapture(s.at);
@@ -468,7 +727,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         // window and GPS radius (owner decision 2026-12-06); manual wins. Field test 2026-12-07 2.1:
         // also the same badge text, or plates within 2 edits.
         const dedup = dedupSighting(queue.map(asCandidate), asCandidate(item), undefined, isHot);
-        if (dedup.action === 'add') queue.push(item);
+        if (dedup.action === 'add') { queue.push(item); realtime(item); }
         else {
           const kept = dedup.action === 'replace' ? item : queue[dedup.index]!;
           const dropped = dedup.action === 'replace' ? queue[dedup.index]! : item;
@@ -478,7 +737,6 @@ export function scanView(params: Record<string, string>, app: App): View {
           kept.lastLocation = location;
           if (dedup.action === 'replace') queue[dedup.index] = item;
         }
-        if (keys.has(s.plate) && settings().sound) void patrol.alert();
       }));
       listeners.push(await patrol.addListener('noRead', n => { void logDiag('no_read', noReadEvent(n.choice, n.state)); }));
       listeners.push(await patrol.addListener('variant', v => {
@@ -520,15 +778,22 @@ export function scanView(params: Record<string, string>, app: App): View {
       }));
       listeners.push(await patrol.addListener('camera', info => void logDiag('patrol_camera', {mode, ...info})));
       listeners.push(await patrol.addListener('sos', () => void raiseCode1({ cause: 'duress' })));
+      listeners.push(await patrol.addListener('alertAnswer', a => void onAlertAnswer(a.id, a.button)));
       listeners.push(await patrol.addListener('torch', t => {
         torchWanted = t.on;
         void logDiag('torch', { surface: 'patrol', mode, requested: t.requested, on: t.on });
       }));
       listeners.push(await patrol.addListener('finished',async () => {
         nativeActive=false;
-        void logDiag('patrol_end', { mode, queued: queue.length });
+        void logDiag('patrol_end', { mode, queued: queue.length, alertsWaiting: alerts.pending });
         await Promise.all(listeners.splice(0).map(h => h.remove()));
-        if (!disposed) await reviewNext();
+        alerts.reset();
+        rtLists = null;
+        rtChains.clear();
+        // A plate still open from an alert is finished there; the review follows (resetToLive).
+        const working = alertHandoff !== null;
+        alertHandoff = null;
+        if (!disposed && !working) await reviewNext();
       }));
       // 6.2: the WebView camera has stopped and released its tracks before the native bind.
       void logDiag('camera_released', { mode, ...(await camera.stop()) });
@@ -538,6 +803,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: true, torch: torchWanted, state: areaState, ...(regoCheck ? {regoCheck} : {})});
     } catch(e) {
       nativeActive=false;
+      alerts.reset();
+      rtLists = null;
       await Promise.all(listeners.splice(0).map(h => h.remove()));
       app.toast((e as Error).message,'error');
       if (!queue.length) await startCamera();
@@ -587,6 +854,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     const next = remoteList;
     remoteList = undefined;
     if (next !== undefined && !takeRemoteList(next)) return;
+    // 1.6.0: a plate opened from a patrol alert is done: back to the paused camera, then the next alert.
+    if (alertHandoff && nativeActive) { alertHandoff = null; phase = 'live'; app.update(); void backToPatrol(); return; }
     if (!camera.active && hasPatrol()) { void reviewNext(); return; }
     phase = camera.active ? 'live' : 'no_camera';
     app.update();
@@ -873,6 +1142,12 @@ export function scanView(params: Record<string, string>, app: App): View {
         sha256: ev.sha256,
         createdAt: Date.now(),
       });
+      // 1.6.0 Q4: a capture dismissed at review leaves no timing started at the read.
+      const auto = fromPatrol ? reviewing?.rt?.auto : undefined;
+      if (auto) {
+        reviewing!.rt!.auto = undefined;
+        await voidAutoTiming(auto, 'dismissed');
+      }
       // Owner decision 2026-12-06: not captured again near here for the rest of the session.
       // Officer safety: a hot-list plate is never suppressed, even once dismissed.
       if (!hot) {
@@ -920,6 +1195,22 @@ export function scanView(params: Record<string, string>, app: App): View {
       logPlateCorrection(plate);
       mergeTyped(plate);
       list = l;
+      // 1.6.0 Q4: the timing started at the read stands when the plate is confirmed as read; a
+      // corrected plate (or a hot-list plate) closes it and is checked afresh.
+      const auto = fromPatrol ? reviewing?.rt?.auto : undefined;
+      if (auto) {
+        reviewing!.rt!.auto = undefined;
+        if (plateKey(plate) === plateKey(auto.plate) && await showAutoTiming(auto, plate)) {
+          phase = 'result';
+          manualOpen = false;
+          void autoLookup();
+          feedback('ok', settings());
+          app.update();
+          window.scrollTo(0, 0);
+          return;
+        }
+        await voidAutoTiming(auto, 'plate_corrected');
+      }
       // Evaluate against the shutter time, not the moment the officer pressed "Check".
       const at = pending.meta.capturedAt;
       const [hotLists, allowLists, shutter, flags] = await Promise.all([
@@ -1848,6 +2139,7 @@ export function scanView(params: Record<string, string>, app: App): View {
           : nothing,
       })}
       <div class="mx-auto max-w-xl px-4 pt-4 pb-28">
+        ${fromPatrol && reviewing?.rt?.note ? html`<p class="mb-3 rounded-md border border-neutral-200 bg-surface px-3 py-2 text-sm font-semibold" data-testid="patrol-note">On patrol: ${reviewing.rt.note}</p>` : nothing}
       ${variantCrops.length && cropUrl
         ? html`<div class="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="Readings and their frames" data-testid="variant-frames">
             ${[{plate: ocr?.candidates[0] ?? plateInput, url: cropUrl}, ...variantCrops].map((v) => html`<figure>

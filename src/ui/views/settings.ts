@@ -24,6 +24,7 @@ import { UPDATE_STEP_TEXT, applyStagedUpdate, checkForUpdates, installApk, Insta
 import { currentUpdatePolicy, describeUpdatePolicy, isAndroidApp, onManagedConfigChange, type UpdatePolicy } from '../../lib/updatePolicy';
 import { alarmPermissions, openAlarmSettings } from '../../lib/segmentAlarmRuntime';
 import { canImportOnDevice, canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
+import { feedback } from '../../lib/feedback';
 
 
 type PermState = PermissionState | 'unknown';
@@ -445,7 +446,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
         return u.busy ? 'Checking…' : u.apk ? `${u.apk.version} ready to install` : u.webPending ? 'Update downloaded · restart to apply' : u.error ? 'Last check failed' : `v${__APP_VERSION__}`;
       }
       case 'patrol': return [s.officerNumber || 'No officer number', s.defaultState, s.council ? councilName(s.council) : 'Council automatic'].join(' · ');
-      case 'alerts': return `Sound ${s.sound ? 'on' : 'off'} · vibration ${s.vibrate ? 'on' : 'off'}`;
+      case 'alerts': return `Sound ${s.sound ? `${s.alertVolume}%` : 'off'} · vibration ${s.vibrate ? 'on' : 'off'}`;
       case 'printer': return printer ? printer.name : 'None chosen';
       case 'device': return deviceNeedsAttention() ? 'Needs attention' : 'All permissions OK';
       case 'connection': return !b.configured ? 'Not connected' : b.device?.status === 'approved' ? `Approved${b.lastSyncAt ? ` · synced ${formatStamp(b.lastSyncAt)}` : ''}` : 'Awaiting approval';
@@ -541,8 +542,17 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     </section>`,
 
     alerts: (s) => html`<section class="card grid gap-2">
-      ${toggle('Sound alerts', s.sound, (v) => void app.updateSettings({ sound: v }))}
-      ${toggle('Vibration alerts', s.vibrate, (v) => void app.updateSettings({ vibrate: v }))}
+      ${toggle('Sound alerts', s.sound, (v) => void app.updateSettings({ sound: v }), 'alert-sound')}
+      <label class="block ${s.sound ? '' : 'opacity-50'}">
+        <span class="field-label flex justify-between">Volume <span class="font-plate" data-testid="alert-volume-value">${s.alertVolume}%</span></span>
+        <input type="range" class="w-full accent-primary" min="0" max="100" step="10" data-testid="alert-volume" ?disabled=${!s.sound} .value=${String(s.alertVolume)}
+          @change=${(e: Event) => {
+            const alertVolume = Math.max(0, Math.min(100, Math.round(Number((e.target as HTMLInputElement).value))));
+            void app.updateSettings({ alertVolume }).then(() => feedback('warn', { ...s, alertVolume }));
+          }} />
+      </label>
+      ${toggle('Vibration alerts', s.vibrate, (v) => void app.updateSettings({ vibrate: v }), 'alert-vibrate')}
+      <p class="text-sm text-neutral-600">Patrol alerts sound on silent.</p>
     </section>`,
 
     printer: () => html`<section class="card grid gap-3" data-testid="printer">
@@ -701,8 +711,9 @@ const SETTINGS_PAGES: readonly { id: SettingsPageId; title: string; admin: boole
   { id: 'display', title: 'Display', admin: false },
   { id: 'alarm', title: 'Segment alarm', admin: false },
   { id: 'updates', title: 'App updates', admin: false },
+  // Owner 12/12/2026 (1.6.0): officers set their own alert sound, volume and vibration.
+  { id: 'alerts', title: 'Alert sound & vibration', admin: false },
   { id: 'patrol', title: 'Officer & patrol', admin: true },
-  { id: 'alerts', title: 'Alert sound & vibration', admin: true },
   { id: 'printer', title: 'Printer', admin: true },
   { id: 'device', title: 'Device', admin: true },
   { id: 'connection', title: 'Connection', admin: true },

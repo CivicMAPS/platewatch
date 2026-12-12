@@ -13,9 +13,12 @@ function audio(): AudioContext | null {
   }
 }
 
+let level = 1;
+
 function tone(freq: number, startOffset: number, duration: number, type: OscillatorType = 'sine', gain = 0.25) {
   const ac = audio();
-  if (!ac) return;
+  if (!ac || level <= 0) return;
+  gain *= level;
   const osc = ac.createOscillator();
   const g = ac.createGain();
   osc.type = type;
@@ -39,7 +42,11 @@ const VIBRATION: Record<FeedbackKind, number[]> = {
   alarm: [500, 150, 500, 150, 500, 150, 800],
 };
 
-export function feedback(kind: FeedbackKind, settings: Pick<Settings, 'vibrate' | 'sound'>): void {
+/** Alert volume 0–100 (officer setting); older settings without one play at full level. */
+export const volumeLevel = (v: number | undefined): number => (v === undefined || !Number.isFinite(v) ? 1 : Math.max(0, Math.min(100, v)) / 100);
+
+export function feedback(kind: FeedbackKind, settings: Pick<Settings, 'vibrate' | 'sound'> & Partial<Pick<Settings, 'alertVolume'>>): void {
+  level = volumeLevel(settings.alertVolume);
   if (settings.vibrate && 'vibrate' in navigator) {
     try {
       navigator.vibrate(VIBRATION[kind]);

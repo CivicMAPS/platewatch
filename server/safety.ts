@@ -112,7 +112,7 @@ function entryOf(e: unknown, where: unknown): Record<string, unknown> {
 }
 
 export async function recordResponse(q: Q, hitId: string, r: { response: string; note?: string; at: number; officer?: string }): Promise<void> {
-  if (r.response !== 'safe_clear' && r.response !== 'code1') throw new HttpError(422, 'invalid', 'response must be safe_clear or code1.');
+  if (r.response !== 'safe_clear' && r.response !== 'code1' && r.response !== 'interaction') throw new HttpError(422, 'invalid', 'response must be safe_clear, interaction or code1.');
   // The answering officer is kept (the pop-up requires a number); a hit reported as "unknown"
   // before the number was entered takes it too, so history and the console name the officer.
   const officer = r.officer?.trim() && r.officer.trim() !== 'unknown' ? r.officer.trim().slice(0, 12) : null;
@@ -126,7 +126,7 @@ export async function recordResponse(q: Q, hitId: string, r: { response: string;
   // A late acknowledgement is shown on any open soft Code 1 for this hit (dispatch still confirms by radio).
   const open = (await q.query<{ id: string }>("select id from alerts where hit_id = $1 and kind = 'soft_code1' and status in ('active', 'radio_requested')", [hitId])).rows[0];
   if (open) {
-    await event(q, open.id, 'handset', 'officer', r.response === 'safe_clear' ? 'officer_safe_clear' : 'officer_code1', r.note ?? null);
+    await event(q, open.id, 'handset', 'officer', `officer_${r.response}`, r.note ?? null);
     await q.query("update alerts set updated_at = now(), change_no = nextval('change_seq'), data = data || $2 where id = $1", [open.id, JSON.stringify({ officerResponse: r.response, officerResponseAt: r.at })]);
   }
 }

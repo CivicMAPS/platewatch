@@ -8,7 +8,8 @@
  */
 import { html, nothing, render, type TemplateResult } from 'lit-html';
 import { getHotEventsForEntry } from '../lib/db';
-import { SAFE_CLEAR_HELP, SAFE_CLEAR_LABEL } from '../lib/hotlist';
+import { CONFIRMED_HELP, CONFIRMED_LABEL, HOT_DISMISS_HELP, HOT_DISMISS_LABEL, responseLabel } from '../lib/hotlist';
+import type { HotHitResponse } from '../lib/types';
 import type { HotProfile, LiveAlert } from '../lib/host';
 import { cancelCode1, currentOfficer, escalatedCode1, hotProfile, onSafetyChange, receiveCode1, respond, ringingBranchCode1, safetyState, type PendingHit } from '../lib/safety';
 import { formatStamp } from '../lib/time';
@@ -49,10 +50,10 @@ export function mountSafetyOverlay(app: App): void {
     draw();
   };
 
-  const answer = async (response: 'safe_clear' | 'code1') => {
+  const answer = async (response: HotHitResponse) => {
     if (busy) return;
     const officer = currentOfficer() || officerDraft.trim();
-    // CODE 1 is never blocked; SAFE & CLEAR needs the officer number for the log.
+    // CODE 1 is never blocked; Confirmed and Dismiss need the officer number for the log.
     if (!officer && response !== 'code1') return;
     busy = true;
     draw();
@@ -81,13 +82,13 @@ export function mountSafetyOverlay(app: App): void {
         ? html`<p class="text-neutral-600">Loading history…</p>`
         : p
           ? html`<div><p class="font-semibold text-neutral-900">Hot-list match history (${p.history.length})</p>
-                <ul class="mt-1 grid gap-1" data-testid="hot-profile-history">${p.history.slice(0, 10).map((x) => html`<li><span class="font-plate">${formatStamp(x.at)}</span> · officer <span class="font-plate">${x.officerNumber}</span>${x.where ? ` · ${x.where}` : ''}${x.response ? ` · ${x.response === 'code1' ? 'CODE 1' : SAFE_CLEAR_LABEL}` : ' · no answer'}${x.alerts.length ? ` · ${x.alerts.map((a) => `${a.kind === 'code1' ? 'Code 1' : 'soft Code 1'} ${a.status}`).join(', ')}` : ''}</li>`)}</ul></div>
+                <ul class="mt-1 grid gap-1" data-testid="hot-profile-history">${p.history.slice(0, 10).map((x) => html`<li><span class="font-plate">${formatStamp(x.at)}</span> · officer <span class="font-plate">${x.officerNumber}</span>${x.where ? ` · ${x.where}` : ''}${x.response ? ` · ${responseLabel(x.response)}` : ' · no answer'}${x.alerts.length ? ` · ${x.alerts.map((a) => `${a.kind === 'code1' ? 'Code 1' : 'soft Code 1'} ${a.status}`).join(', ')}` : ''}</li>`)}</ul></div>
               <div><p class="font-semibold text-neutral-900">Interaction details</p>
                 ${p.interactions.length ? html`<ul class="mt-1 grid gap-1">${p.interactions.slice(0, 10).map((x) => html`<li><span class="font-plate">${formatStamp(x.at)}</span> · <span class="font-plate">${x.officerNumber}</span>: ${x.note}</li>`)}</ul>` : html`<p class="text-neutral-600">No officer notes yet.</p>`}</div>
               <div><p class="font-semibold text-neutral-900">Known locations</p>
                 ${p.knownLocations.length ? html`<ul class="mt-1 grid gap-1">${p.knownLocations.slice(0, 8).map((x) => html`<li>${x.label} · ${x.count}× · last <span class="font-plate">${formatStamp(x.lastAt)}</span></li>`)}</ul>` : html`<p class="text-neutral-600">None recorded.</p>`}</div>`
           : html`<div><p class="font-semibold text-neutral-900">History on this device (${local.length})</p>
-              ${local.length ? html`<ul class="mt-1 grid gap-1">${local.slice(0, 10).map((x) => html`<li><span class="font-plate">${formatStamp(x.at)}</span> · ${x.response === 'code1' ? 'CODE 1' : SAFE_CLEAR_LABEL}${x.note ? ` — ${x.note}` : ''}</li>`)}</ul>` : html`<p class="text-neutral-600">No earlier interactions on this device. All officers' history needs the CommandMAPS connection.</p>`}</div>`}
+              ${local.length ? html`<ul class="mt-1 grid gap-1">${local.slice(0, 10).map((x) => html`<li><span class="font-plate">${formatStamp(x.at)}</span> · ${responseLabel(x.response)}${x.note ? ` — ${x.note}` : ''}</li>`)}</ul>` : html`<p class="text-neutral-600">No earlier interactions on this device. All officers' history needs the CommandMAPS connection.</p>`}</div>`}
     </section>`;
   };
 
@@ -130,16 +131,19 @@ export function mountSafetyOverlay(app: App): void {
         })}
         ${officerSet
           ? nothing
-          : html`<label class="mb-3 block"><span class="field-label">Your officer number (required for ${SAFE_CLEAR_LABEL})</span>
+          : html`<label class="mb-3 block"><span class="field-label">Your officer number (required for Confirmed or Dismiss)</span>
               <input class="field font-plate" data-testid="hot-officer" inputmode="numeric" maxlength="12" .value=${officerDraft} @input=${(ev: Event) => { officerDraft = (ev.target as HTMLInputElement).value; draw(); }} /></label>`}
         <label class="block"><span class="field-label">Note (optional) — kept on this plate’s history</span>
           <textarea class="field" rows="2" maxlength="1000" data-testid="hot-note" .value=${note} @input=${(ev: Event) => (note = (ev.target as HTMLTextAreaElement).value)}></textarea></label>
         <div class="mt-4 grid gap-3">
           <button type="button" class="flex min-h-16 w-full items-center justify-center gap-2 rounded-md bg-emergency px-4 text-lg font-extrabold tracking-[0.06em] text-white uppercase shadow-lg disabled:opacity-50" data-testid="hot-code1"
             ?disabled=${busy} @click=${() => void answer('code1')}>${icon('alert', 'h-6 w-6', 2.5)} Code 1 — I need help</button>
+          <button type="button" class="btn-secondary min-h-16 w-full flex-col gap-0 py-3 text-lg" data-testid="hot-interaction" ?disabled=${busy || (!officerSet && !officerDraft.trim())} @click=${() => void answer('interaction')}>
+            <span class="flex items-center gap-2 font-extrabold tracking-[0.06em]">${icon('walking', 'h-6 w-6', 2.5)} ${CONFIRMED_LABEL}</span>
+            <span class="text-sm font-normal">${CONFIRMED_HELP}</span></button>
           <button type="button" class="btn-primary min-h-16 w-full flex-col gap-0 py-3 text-lg" data-testid="hot-safe-clear" ?disabled=${busy || (!officerSet && !officerDraft.trim())} @click=${() => void answer('safe_clear')}>
-            <span class="flex items-center gap-2 font-extrabold tracking-[0.06em]">${icon('check', 'h-6 w-6', 2.5)} ${SAFE_CLEAR_LABEL}</span>
-            <span class="text-sm font-normal">${SAFE_CLEAR_HELP}</span></button>
+            <span class="flex items-center gap-2 font-extrabold tracking-[0.06em]">${icon('check', 'h-6 w-6', 2.5)} ${HOT_DISMISS_LABEL}</span>
+            <span class="text-sm font-normal">${HOT_DISMISS_HELP}</span></button>
         </div>
         <p class="mt-3 text-center text-xs text-neutral-600">Nothing else can be done in PlateWatch until you answer. Time, location and officer number are logged with your answer.</p>
       </div>

@@ -985,7 +985,8 @@ async function main() {
   // Everything else is covered: the pop-up is above the result screen.
   const covered = await page.evaluate(() => { const b = document.querySelector('[data-testid=next-scan]').getBoundingClientRect(); const top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return !!top?.closest('[data-testid=hot-popup]'); });
   if (!covered) throw new Error('Next scan reachable while the hot-list pop-up is open');
-  if (!(await page.$eval('[data-testid=hot-safe-clear]', (b) => b.disabled))) throw new Error('SAFE & CLEAR enabled without an officer number');
+  if (!(await page.$eval('[data-testid=hot-safe-clear]', (b) => b.disabled))) throw new Error('Dismiss enabled without an officer number');
+  if (!(await page.$eval('[data-testid=hot-interaction]', (b) => b.disabled))) throw new Error('Confirmed enabled without an officer number');
   if (await page.$eval('[data-testid=hot-code1]', (b) => b.disabled)) throw new Error('CODE 1 must never be blocked');
   await type('[data-testid=hot-officer]', '4471');
   await type('[data-testid=hot-note]', 'Driver in the car, did not approach');
@@ -996,7 +997,7 @@ async function main() {
   await type('[data-testid=hot-note]', 'Driver in the car, did not approach');
   await page.click('[data-testid=hot-safe-clear]');
   await page.waitForFunction(() => !document.querySelector('[data-testid=hot-popup]'), { timeout: 10000 });
-  log('hot-list match: blocking pop-up (vehicle, alert message, profile, countdown) survives a reload; SAFE & CLEAR with officer 4471 and a note');
+  log('hot-list match: blocking pop-up (vehicle, alert message, profile, countdown) survives a reload; Dismiss (SAFE & CLEAR) with officer 4471 and a note');
   // Scan again: the answer is shown on the result and logged with the note.
   await page.goto(timedUrl.replace('#/list/', '#/scan/'));
   await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 20000 });
@@ -1005,8 +1006,9 @@ async function main() {
   await type('[data-testid=plate-input]', 'BAD999');
   await page.click('[data-testid=check]');
   await page.waitForSelector('[data-testid=hot-popup]', { visible: true, timeout: 20000 });
-  await page.click('[data-testid=hot-safe-clear]');
-  await page.waitForSelector('[data-testid=hot-acked][data-response=safe_clear]', { visible: true });
+  await page.click('[data-testid=hot-interaction]');
+  await page.waitForSelector('[data-testid=hot-acked][data-response=interaction]', { visible: true });
+  await waitText('INTERACTION');
   await waitText('4471');
   if (await page.$eval('[data-testid=next-scan]', (b) => b.disabled)) throw new Error('Next scan still disabled after answering');
   await shot('hot-alert');
@@ -1016,7 +1018,8 @@ async function main() {
     r.onsuccess = () => { const q = r.result.transaction('hotEvents').objectStore('hotEvents').getAll(); q.onsuccess = () => res(q.result.filter((e) => e.kind === 'acknowledged').map((e) => [e.response, e.officerNumber, e.note ?? ''])); };
   }));
   if (!logged.some(([r, o, n]) => r === 'safe_clear' && o === '4471' && n === 'Driver in the car, did not approach')) throw new Error(`answer not logged: ${JSON.stringify(logged)}`);
-  log('answered SAFE & CLEAR: shown on the result, logged on the plate history with the note; Next scan enabled');
+  if (!logged.some(([r, o]) => r === 'interaction' && o === '4471')) throw new Error(`Confirmed not logged: ${JSON.stringify(logged)}`);
+  log('answered Dismiss, then Confirmed — interaction: shown on the result, logged on the plate history with the note; Next scan enabled');
 
   // Permit holder on a linked allow list: recorded, green "Permit valid", and still valid when
   // scanned again (no allowance clock, so never an overstay). RES002 was saved without "Add".

@@ -57,7 +57,7 @@ import { timingsAtShutter } from '../../lib/timingLife';
 import { carLink, dedupSighting, mergeReadState, distanceM, nearInTimeAndPlace, sameCarRecord, sessionDismissed, typedMerge, type DedupCandidate, type PatrolRecord } from '../../lib/sightingDedup';
 import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentSource, PlateFlag, VehicleDetails } from '../../lib/types';
 import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer, allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
-import { SAFE_CLEAR_LABEL } from '../../lib/hotlist';
+import { CONFIRMED_LABEL, HOT_DISMISS_LABEL, responseLabel } from '../../lib/hotlist';
 import { openHotAlert, raiseCode1 } from '../../lib/safety';
 import { host, officerNumber } from '../../lib/host';
 import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, handoffVehicleFrom, hasVehicle, VEHICLE_MAKES, type FromScanKey } from '../../lib/vehicle';
@@ -1953,12 +1953,12 @@ export function scanView(params: Record<string, string>, app: App): View {
       (id) => html`<a class="link text-sm" data-testid="hot-log-link" href="#/hotlog/${encodeURIComponent(id)}">View entry log${entryIds.length > 1 ? ` · ${r.hotHits.find((h) => h.entry.id === id)?.entry.plate}` : ''}</a>`,
     )}</div>`;
     if (!acks?.length)
-      return html`<section class="card border-2 border-alert" data-testid="hot-ack-waiting"><p class="text-sm text-neutral-800">Answer the officer-safety alert: <strong>CODE 1</strong> or <strong>${SAFE_CLEAR_LABEL}</strong>.</p></section>`;
+      return html`<section class="card border-2 border-alert" data-testid="hot-ack-waiting"><p class="text-sm text-neutral-800">Answer the officer-safety alert: <strong>CODE 1</strong>, <strong>${CONFIRMED_LABEL}</strong> or <strong>${HOT_DISMISS_LABEL}</strong>.</p></section>`;
     const a = acks[0]!;
     const where = a.location ? html`<span class="font-plate">${a.location.lat.toFixed(5)}, ${a.location.lng.toFixed(5)} ±${Math.round(a.location.accuracyM)} m</span>` : 'no GPS fix';
     const code1 = a.response === 'code1';
     return html`<section class="rounded-md border-2 ${code1 ? 'border-emergency bg-emergency-bg' : 'border-active bg-active-bg'} p-4" data-testid="hot-acked" data-response=${a.response ?? ''}>
-      ${code1 ? html`<span class="chip border-2 border-emergency bg-surface text-xs font-bold text-emergency-text">CODE 1</span>` : statusPill('permit_valid', SAFE_CLEAR_LABEL)}
+      ${code1 ? html`<span class="chip border-2 border-emergency bg-surface text-xs font-bold text-emergency-text">CODE 1</span>` : a.response === 'interaction' ? statusPill('hot_sighting', responseLabel(a.response)) : statusPill('permit_valid', responseLabel(a.response))}
       <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm">
         <dt class="text-neutral-600">When</dt><dd class="font-plate">${formatStamp(a.at)}${a.late ? ' (after the soft Code 1)' : ''}</dd>
         <dt class="text-neutral-600">Where</dt><dd>${where}</dd>

@@ -159,7 +159,8 @@ export function checkForUpdates(backendUrl: string | undefined): Promise<UpdateS
       if (!res.ok) throw new Error(`The server answered ${res.status}.`);
       const release = (await withTimeout(res.json(), UPDATE_LIMITS.release, UPDATE_STEP_TEXT.server)) as ReleaseInfo;
       at('policy');
-      const managed = await withTimeout(readManagedConfig(), UPDATE_LIMITS.managed, UPDATE_STEP_TEXT.policy).catch(() => null);
+      // A timeout stops the check: assuming an unmanaged device could override Intune's update policy.
+      const managed = await withTimeout(readManagedConfig(), UPDATE_LIMITS.managed, UPDATE_STEP_TEXT.policy);
       const policy = resolveUpdatePolicy(managed, release.defaults);
       const installed = { versionCode: info.versionCode, nativeHash: info.nativeHash, webBuild: __APP_BUILD__.number ?? 0, signerSha256: info.signerSha256, versionName: info.versionName, canInstall: info.canInstall };
       const plan = planUpdate(release, installed, policy);

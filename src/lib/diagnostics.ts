@@ -56,6 +56,19 @@ export async function logDiag(kind: string, data: Record<string, unknown> = {}, 
   }
 }
 
+/**
+ * Owner 12/12/2026: app update steps are always recorded, even with field diagnostics off, so a
+ * stalled live update can be read from one export.
+ */
+export async function logDiagAlways(kind: string, data: Record<string, unknown> = {}): Promise<void> {
+  try {
+    await (await db()).add('events', { ...data, t: Date.now(), kind });
+    if (++writes % PRUNE_EVERY === 0) await pruneDiagnostics();
+  } catch (e) {
+    console.warn('[diagnostics]', e);
+  }
+}
+
 export async function countDiagnostics(): Promise<number> {
   return (await db()).count('events');
 }

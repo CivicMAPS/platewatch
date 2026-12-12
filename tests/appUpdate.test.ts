@@ -86,3 +86,18 @@ describe('update check feedback', () => {
     expect(why(current, resolveUpdatePolicy({ managed: true, webUpdates: false }, null))).toMatch(/off for this device/);
   });
 });
+
+describe('shouldApplyAtLaunch (staged live update)', () => {
+  it('applies a newer staged bundle that has not failed', async () => {
+    const { shouldApplyAtLaunch } = await import('../src/lib/appUpdate');
+    expect(shouldApplyAtLaunch({ id: 'a', version: '301', status: 'pending' }, 'builtin', 298)).toBe(true);
+  });
+  it('never applies a failed, current, older or non-numeric bundle', async () => {
+    const { shouldApplyAtLaunch } = await import('../src/lib/appUpdate');
+    expect(shouldApplyAtLaunch(null, 'builtin', 298)).toBe(false);
+    expect(shouldApplyAtLaunch({ id: 'a', version: '301', status: 'error' }, 'builtin', 298)).toBe(false);
+    expect(shouldApplyAtLaunch({ id: 'a', version: '301', status: 'success' }, 'a', 298)).toBe(false);
+    expect(shouldApplyAtLaunch({ id: 'a', version: '298', status: 'pending' }, 'builtin', 298)).toBe(false);
+    expect(shouldApplyAtLaunch({ id: 'a', version: '1.4.0', status: 'pending' }, 'builtin', 298)).toBe(false);
+  });
+});

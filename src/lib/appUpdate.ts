@@ -84,9 +84,32 @@ export async function markAppReady(): Promise<void> {
     step = 'current bundle';
     const cur = await withTimeout(u.current(), 5_000, step);
     void logDiagAlways('update_launch', { webBuild, bundle: cur?.bundle?.version ?? null, bundleStatus: cur?.bundle?.status ?? null, native: cur?.native ?? null });
+    // Field test 12/12/2026 (1.5.3 → 1.5.4): the update downloaded and was staged, but after closing
+    // and reopening the app the built-in bundle was still running, and nothing from the new bundle
+    // was logged. The updater only applies a staged bundle when the app goes to the background, then
+    // reloads it there; a bundle that cannot report ready in time is rolled back. A rolled-back bundle
+    // is now recorded, and a staged bundle is applied here, at launch, in the foreground.
+    step = 'failed update';
+    const failed = await withTimeout(u.getFailedUpdate(), 5_000, step);
+    if (failed?.bundle) void logDiagAlways('update_rolled_back', { webBuild, bundle: failed.bundle.id, version: failed.bundle.version, status: failed.bundle.status });
+    step = 'staged update';
+    const next = await withTimeout(u.getNextBundle(), 5_000, step);
+    if (next) void logDiagAlways('update_next', { webBuild, bundle: next.id, version: next.version, status: next.status });
+    if (shouldApplyAtLaunch(next, cur?.bundle?.id, webBuild)) {
+      step = 'apply staged update';
+      void logDiagAlways('update_apply', { webBuild, bundle: next!.id, version: next!.version });
+      await withTimeout(u.set({ id: next!.id }), 10_000, step);
+    }
   } catch (e) {
     void logDiagAlways('update_launch_error', { webBuild, step, message: (e as Error).message });
   }
+}
+
+/** A staged bundle is applied at launch when it is newer than the running code and has not failed. */
+export function shouldApplyAtLaunch(next: { id: string; version: string; status: string } | null | undefined, currentId: string | undefined, webBuild: number): boolean {
+  if (!next || next.id === currentId || next.status === 'error' || next.status === 'deleting') return false;
+  const build = Number(next.version);
+  return Number.isFinite(build) && build > webBuild;
 }
 
 /** Rejects when `p` has not settled after `ms`, naming the step that stalled. */
@@ -117,6 +140,8 @@ export interface UpdateStatus {
   apk?: ReleaseInfo['apk'];
   /** A live web update has been downloaded and applies at the next restart. */
   webPending?: number;
+  /** The updater's id for the staged bundle, applied by applyStagedUpdate. */
+  stagedId?: string;
   /** A check in progress: its current step and, while downloading, the percentage. */
   busy?: { step: UpdateStep; percent?: number };
   /** The web build the server offers (shown beside the one running). */
@@ -183,6 +208,13 @@ export function checkForUpdates(backendUrl: string | undefined): Promise<UpdateS
       if (plan.web && status.webPending !== plan.web.build) {
         at('download', 0);
         const { plugin: u } = await withTimeout(updater(), UPDATE_LIMITS.info, UPDATE_STEP_TEXT.download);
+        // Already downloaded and staged (an earlier check, before a restart): not downloaded again.
+        const staged = await withTimeout(u.getNextBundle(), UPDATE_LIMITS.info, UPDATE_STEP_TEXT.download);
+        if (staged && staged.version === String(plan.web.build) && staged.status !== 'error' && staged.status !== 'deleting') {
+          set({ webPending: plan.web.build, stagedId: staged.id });
+          set({ checkedAt: Date.now(), busy: undefined });
+          return status;
+        }
         // Fails the step when no progress arrives for a minute, or the whole download runs too long.
         let idle: ReturnType<typeof setTimeout> | undefined;
         let failIdle: (e: Error) => void = () => {};
@@ -207,7 +239,7 @@ export function checkForUpdates(backendUrl: string | undefined): Promise<UpdateS
           at('stage');
           await withTimeout(u.next({ id: bundle.id }), UPDATE_LIMITS.info, UPDATE_STEP_TEXT.stage);
           void logDiagAlways('update_staged', { build: plan.web.build, bundle: bundle.id });
-          set({ webPending: plan.web.build });
+          set({ webPending: plan.web.build, stagedId: bundle.id });
         } finally {
           clearTimeout(idle);
         }
@@ -224,6 +256,15 @@ export function checkForUpdates(backendUrl: string | undefined): Promise<UpdateS
     return status;
   })();
   return checking;
+}
+
+/** Applies the downloaded update now: the app reloads into it (the officer's "Restart now"). */
+export async function applyStagedUpdate(): Promise<void> {
+  const id = status.stagedId;
+  if (!android() || !id) return;
+  void logDiagAlways('update_apply', { webBuild: __APP_BUILD__.number ?? 0, bundle: id, version: String(status.webPending ?? ''), source: 'button' });
+  const { plugin: u } = await withTimeout(updater(), UPDATE_LIMITS.info, UPDATE_STEP_TEXT.stage);
+  await withTimeout(u.set({ id }), UPDATE_LIMITS.info, UPDATE_STEP_TEXT.stage);
 }
 
 export class InstallNotAllowed extends Error {}

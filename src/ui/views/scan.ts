@@ -505,7 +505,12 @@ export function scanView(params: Record<string, string>, app: App): View {
       void alerts.confirm(c);
     } else if (rt.paymentOffline) rt.note = 'PAYMENT API OFFLINE';
     // Q4: a Multi capture with nothing to act on starts its timing now; the review shows it.
-    if (d.kind === 'timed_new' && l.type === 'timed' && item.s.captureMode === 'multi' && !res.hotHits.length) await startTimingAtRead(item, l, d, lookup);
+    // Not when the review would hold it (PR #46 review): no GPS fix with "Require GPS fix" on, or a
+    // timing still running on another segment ("Seen elsewhere" waits for the officer's Confirm).
+    if (d.kind !== 'timed_new' || l.type !== 'timed' || item.s.captureMode !== 'multi' || res.hotHits.length) return;
+    if (settings().requireLocation && !item.meta.location) return;
+    if (seenElsewhere(await getAllActiveObservations(), plateKey(plate), { listId: l.id, location: item.meta.timingLocation }, at).length) return;
+    if (nativeActive) await startTimingAtRead(item, l, d, lookup);
   };
 
   /** Q4: record the first sighting and start its timing from the patrol frame, as the review would. */
@@ -567,7 +572,10 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (hotAnswer) {
       // Confirmed and Dismiss are logged against the officer number: without one, the pop-up asks for it.
       if (hotAnswer !== 'code1' && !currentOfficer()) return openFromAlert(item, button);
-      void respond(hotAnswer, '').catch((e: unknown) => app.toast(`Hot-list answer not logged: ${(e as Error).message}`, 'error'));
+      const answered = respond(hotAnswer, '').catch((e: unknown) => app.toast(`Hot-list answer not logged: ${(e as Error).message}`, 'error'));
+      // The next hot banner opens a new pop-up: this answer settles first, so it is logged against
+      // its own hit (PR #46 review). Code 1 never waits.
+      if (hotAnswer !== 'code1') await answered;
     }
     const effect = answerEffect(button);
     if (effect.then === 'open') return openFromAlert(item, button);
@@ -805,6 +813,9 @@ export function scanView(params: Record<string, string>, app: App): View {
         await Promise.all(listeners.splice(0).map(h => h.remove()));
         alerts.reset();
         rtLists = null;
+        // Checks still running finish before the review uses the queue (PR #46 review): a timing
+        // started at the read is then on its plate, to be shown or closed there.
+        await Promise.allSettled([...rtChains.values()]);
         rtChains.clear();
         // A plate still open from an alert is finished there; the review follows (resetToLive).
         const working = alertHandoff !== null;

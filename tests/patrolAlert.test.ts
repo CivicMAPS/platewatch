@@ -103,7 +103,9 @@ describe('patrolVerdict', () => {
 
 describe('answerEffect', () => {
   it('Code 1, hot-list Dismiss and Dismiss offence alert resume the run; the plate stays queued', () => {
-    for (const b of ['code1', 'hot_dismiss', 'dismiss_offence'] as ButtonId[]) expect(answerEffect(b).then).toBe('resume');
+    for (const b of ['hot_dismiss', 'dismiss_offence'] as ButtonId[]) expect(answerEffect(b).then).toBe('resume');
+    // Code 1 (man down / duress) ends the patrol so its banner is on screen.
+    expect(answerEffect('code1')).toEqual({ then: 'end', note: 'Code 1 raised' });
   });
   it('Confirmed, Check plate, Issue infringement and the permit choices open the result screen', () => {
     for (const b of ['confirmed', 'check', 'issue', 'check_permit', 'not_exempt'] as ButtonId[]) expect(answerEffect(b)).toEqual({ then: 'open' });

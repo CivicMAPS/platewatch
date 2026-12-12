@@ -34,6 +34,16 @@ function tone(freq: number, startOffset: number, duration: number, type: Oscilla
 
 export type FeedbackKind = 'shutter' | 'ok' | 'info' | 'warn' | 'alarm';
 
+/**
+ * Android app: alarms and warnings go to the native alarm channel instead (sound on silent and
+ * through Do Not Disturb when it allows alarms; the officer's volume, not the phone's slider).
+ */
+export type AlarmOutput = (kind: 'alarm' | 'warn', volume: number, vibrate: boolean) => Promise<void>;
+let alarmOutput: AlarmOutput | null = null;
+export function setAlarmOutput(out: AlarmOutput | null): void {
+  alarmOutput = out;
+}
+
 const VIBRATION: Record<FeedbackKind, number[]> = {
   shutter: [30],
   ok: [60],
@@ -47,6 +57,14 @@ export const volumeLevel = (v: number | undefined): number => (v === undefined |
 
 export function feedback(kind: FeedbackKind, settings: Pick<Settings, 'vibrate' | 'sound'> & Partial<Pick<Settings, 'alertVolume'>>): void {
   level = volumeLevel(settings.alertVolume);
+  if (alarmOutput && settings.sound && (kind === 'alarm' || kind === 'warn')) {
+    // An older app without the native alarm: back to the tones below, from now on.
+    alarmOutput(kind, Math.round(level * 100), !!settings.vibrate).catch(() => {
+      alarmOutput = null;
+      feedback(kind, settings);
+    });
+    return;
+  }
   if (settings.vibrate && 'vibrate' in navigator) {
     try {
       navigator.vibrate(VIBRATION[kind]);

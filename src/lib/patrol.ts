@@ -152,8 +152,12 @@ interface PatrolPlugin {
   readText(options:{image:string}):Promise<{lines:TextLine[]; width:number; height:number; durationMs:number}>;
   deviceStatus():Promise<DeviceStatus>;
   /** WS3 3.5: notifications and "Manage app if unused" ("on" = Android may remove permissions after months unused). */
-  permissionHealth(): Promise<{ camera: boolean; location: boolean; preciseLocation: boolean; notifications?: boolean; unusedAppRestrictions?: 'on' | 'off' | 'unavailable' }>;
+  /** `alarmsBlockedByDnd`: Do Not Disturb is on and blocks alarms, so alerts are silent (Android 15+ will not let the app lift it). */
+  permissionHealth(): Promise<{ camera: boolean; location: boolean; preciseLocation: boolean; notifications?: boolean; unusedAppRestrictions?: 'on' | 'off' | 'unavailable'; alarmsBlockedByDnd?: boolean }>;
   openAppSettings(): Promise<void>;
+  openDndSettings(): Promise<void>;
+  /** An in-app alarm or warning on the alarm channel at the officer's volume (0–100), with or without a patrol. */
+  alarm(options:{kind:'alarm'|'warn'; volume:number; vibrate:boolean}):Promise<void>;
   addListener(event:'sighting', handler:(s:Sighting)=>void):Promise<PluginListenerHandle>;
   addListener(event:'sos', handler:()=>void):Promise<PluginListenerHandle>;
   /** The officer pressed a button on the real-time alert banner. */

@@ -150,6 +150,9 @@ public class PatrolCamera extends Plugin {
     private volatile boolean panelHidden;
     private Runnable confirmTimeout;
     private final List<Runnable> alarmBeats = new ArrayList<>();
+    /** Alarm volume before the officer's alert volume was applied; -1 when not overridden. */
+    private int savedAlarmVolume = -1;
+    private Runnable alarmRestore;
     private Runnable frameCheck;
 
     /* ───────────── Lifecycle ───────────── */
@@ -163,10 +166,53 @@ public class PatrolCamera extends Plugin {
         // WS3 3.5 (OQ34-2): alerts need notifications; "Manage app if unused" (Android 11+) would
         // remove permissions and stop the app after months unused. "off" means the app is exempt.
         result.put("notifications", androidx.core.app.NotificationManagerCompat.from(getContext()).areNotificationsEnabled());
+        result.put("alarmsBlockedByDnd", alarmsBlockedByDnd());
         result.put("unusedAppRestrictions", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
                 ? (getContext().getPackageManager().isAutoRevokeWhitelisted() ? "off" : "on")
                 : "unavailable");
         call.resolve(result);
+    }
+
+    /**
+     * Do Not Disturb set to block alarms (total silence, or alarms not allowed): then the alarm
+     * channel is muted. Android 15+ does not let an app lift the officer's Do Not Disturb
+     * (apps targeting API 35+ only add their own rules, and the strictest wins), so this is shown
+     * in Settings → Device and at patrol start for the officer to allow alarms.
+     */
+    private boolean alarmsBlockedByDnd() {
+        try {
+            android.app.NotificationManager nm = (android.app.NotificationManager) getContext().getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm==null) return false;
+            int f = nm.getCurrentInterruptionFilter();
+            if (f==android.app.NotificationManager.INTERRUPTION_FILTER_NONE) return true;
+            if (f!=android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY) return false;
+            android.app.NotificationManager.Policy policy = Build.VERSION.SDK_INT>=30 ? nm.getConsolidatedNotificationPolicy() : nm.getNotificationPolicy();
+            return policy!=null && (policy.priorityCategories & android.app.NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS)==0;
+        } catch (RuntimeException e) { return false; }
+    }
+
+    @PluginMethod public void openDndSettings(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            android.content.Intent intent = new android.content.Intent("android.settings.ZEN_MODE_SETTINGS");
+            try { getActivity().startActivity(intent); }
+            catch (RuntimeException e) { getActivity().startActivity(new android.content.Intent(android.provider.Settings.ACTION_SOUND_SETTINGS)); }
+            call.resolve();
+        });
+    }
+
+    /**
+     * In-app alarms outside the banner (hot-list match, Code 1, segment alarm, warnings, the volume
+     * preview): the same alarm channel and officer volume as the banner, with or without a patrol.
+     */
+    @PluginMethod public void alarm(PluginCall call) {
+        boolean hot = !"warn".equals(call.getString("kind"));
+        int volume = Math.max(0, Math.min(100, call.getInt("volume", 80)));
+        boolean vibrate = Boolean.TRUE.equals(call.getBoolean("vibrate", true));
+        getActivity().runOnUiThread(() -> {
+            if (volume>0) playAlarm(hot, volume);
+            if (vibrate) vibrate(hot ? new long[]{0,500,150,500,150,800} : new long[]{0,200,100,200});
+            call.resolve();
+        });
     }
 
     private boolean isPermissionGranted(String permission) {
@@ -398,7 +444,7 @@ public class PatrolCamera extends Plugin {
         badges.reset();
         notifyListeners("finished",new JSObject());
     }
-    @Override protected void handleOnDestroy(){finish();}
+    @Override protected void handleOnDestroy(){stopAlarm();finish();}
 
     /* ───────────── Screen ───────────── */
 
@@ -1440,25 +1486,54 @@ public class PatrolCamera extends Plugin {
     }
 
     /**
-     * Alarm channel (owner Q6): heard on silent and in Do Not Disturb's default (alarms allowed).
+     * Alarm channel (owner Q6): heard on silent and through Do Not Disturb when it allows alarms.
+     * Independent volume (owner 12/12/2026, Samsung S26 Ultra): the officer's alert volume is its
+     * own setting, not the phone's alarm slider. The alarm stream is set to that share of its range
+     * while the beats play, then put back as it was.
      * Hot list: four double beeps; other alerts: two. Stops when the banner is answered.
      */
     private void playAlarm(boolean hot, int volume) {
         stopAlarm();
-        try { alarmTone = new ToneGenerator(AudioManager.STREAM_ALARM, volume); }
-        catch (RuntimeException e) { alarmTone = null; return; } // no tone resources: vibration still runs
+        applyAlarmVolume(volume);
+        try { alarmTone = new ToneGenerator(AudioManager.STREAM_ALARM, ToneGenerator.MAX_VOLUME); }
+        catch (RuntimeException e) { alarmTone = null; restoreAlarmVolume(); return; } // no tone resources: vibration still runs
         int beats = hot ? 4 : 2;
         for (int i=0;i<beats;i++) {
             Runnable r = () -> { if (alarmTone!=null) alarmTone.startTone(ToneGenerator.TONE_PROP_BEEP2, 400); };
             alarmBeats.add(r);
             later.postDelayed(r, i*700L);
         }
+        alarmRestore = this::stopAlarm;
+        later.postDelayed(alarmRestore, beats*700L + 300);
     }
 
     private void stopAlarm() {
         for (Runnable r : alarmBeats) later.removeCallbacks(r);
         alarmBeats.clear();
+        if (alarmRestore!=null) { later.removeCallbacks(alarmRestore); alarmRestore = null; }
         if (alarmTone!=null) { alarmTone.stopTone(); alarmTone.release(); alarmTone = null; }
+        restoreAlarmVolume();
+    }
+
+    private void applyAlarmVolume(int volume) {
+        AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+        if (am==null) return;
+        try {
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM);
+            int min = Build.VERSION.SDK_INT>=28 ? am.getStreamMinVolume(AudioManager.STREAM_ALARM) : 0;
+            int target = Math.max(Math.max(min,1), Math.round(max*volume/100f));
+            int now = am.getStreamVolume(AudioManager.STREAM_ALARM);
+            if (savedAlarmVolume<0) savedAlarmVolume = now;
+            if (now!=target) am.setStreamVolume(AudioManager.STREAM_ALARM, target, 0);
+        } catch (RuntimeException e) { savedAlarmVolume = -1; } // not allowed here: the phone's alarm volume plays
+    }
+
+    private void restoreAlarmVolume() {
+        if (savedAlarmVolume<0) return;
+        AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+        try { if (am!=null) am.setStreamVolume(AudioManager.STREAM_ALARM, savedAlarmVolume, 0); }
+        catch (RuntimeException ignored) { /* left at the alert volume */ }
+        savedAlarmVolume = -1;
     }
 
     private void vibrate(long[] pattern) {

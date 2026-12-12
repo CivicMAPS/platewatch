@@ -573,6 +573,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (effect.then === 'open') return openFromAlert(item, button);
     // Q7 and offence Dismiss: the plate stays queued for its full review at the end of the run.
     item.rt.note = effect.note;
+    // Owner 12/12/2026: Code 1 is the man-down / duress alarm. The patrol ends, like the SOS
+    // button, so the red Code 1 banner is on screen; the queue goes to the review.
+    if (effect.then === 'end') return void (await patrol.stop());
     await alerts.resume();
   };
 
@@ -692,6 +695,19 @@ export function scanView(params: Record<string, string>, app: App): View {
   const beginPatrol = async (mode:'walking'|'vehicle') => {
     if (nativeActive || !list) return;
     nativeActive = true;
+    // Owner 12/12/2026: Android 15+ will not let the app lift Do Not Disturb, so the officer is told
+    // before the run when it blocks alarms (the banner then only vibrates).
+    const health = settings().sound ? await patrol.permissionHealth().catch(() => null) : null;
+    if (health?.alarmsBlockedByDnd && await app.confirm({
+      title: 'Do Not Disturb is blocking alarms',
+      body: 'Patrol alerts will vibrate but make no sound. Android does not let PlateWatch override this: allow alarms in Do Not Disturb.',
+      confirmLabel: 'Allow alarms',
+      cancelLabel: 'Start without sound',
+    })) {
+      nativeActive = false;
+      void patrol.openDndSettings();
+      return;
+    }
     // WS3 3.4 (OQ33-1): the capture-mode explainer is a one-line card per mode on the native
     // patrol camera, with Don't show again per mode (PatrolCamera / ModeExplainer).
     try {

@@ -148,15 +148,17 @@ export function expiredPermitNo(d: Decision): string | undefined {
 /* ───────────── What each answer does ───────────── */
 
 /**
+ * - `end`: Code 1 (man down / duress, owner 12/12/2026): the patrol ends so the Code 1 banner is
+ *   on screen; the plate stays queued for review.
  * - `resume`: the alert closes and the run carries on; the plate stays queued for review.
  * - `open`: the plate opens in the existing result screen (camera kept, hidden); the run resumes when
  *   that workflow ends, and the plate leaves the queue.
  */
-export type AnswerEffect = { then: 'resume'; note: string } | { then: 'open' };
+export type AnswerEffect = { then: 'end' | 'resume'; note: string } | { then: 'open' };
 
 export function answerEffect(button: ButtonId): AnswerEffect {
   switch (button) {
-    case 'code1': return { then: 'resume', note: 'Code 1 raised' };
+    case 'code1': return { then: 'end', note: 'Code 1 raised' };
     case 'hot_dismiss': return { then: 'resume', note: 'Hot list: SAFE & CLEAR' };
     case 'dismiss_offence': return { then: 'resume', note: 'Offence alert dismissed' };
     case 'confirmed':

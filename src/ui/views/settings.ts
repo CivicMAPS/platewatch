@@ -458,7 +458,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
 
   function deviceNeedsAttention(): boolean {
     const a = androidPermissions;
-    if (a) return !a.camera || !a.location || !a.preciseLocation || a.notifications === false || a.unusedAppRestrictions === 'on' || (!!alarmPerms && (!alarmPerms.exact || !alarmPerms.fullScreen));
+    if (a) return !a.camera || !a.location || !a.preciseLocation || a.notifications === false || a.unusedAppRestrictions === 'on' || a.alarmsBlockedByDnd === true || (!!alarmPerms && (!alarmPerms.exact || !alarmPerms.fullScreen));
     return cameraPerm === 'denied' || geoPerm === 'denied' || !window.isSecureContext;
   }
 
@@ -552,7 +552,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
           }} />
       </label>
       ${toggle('Vibration alerts', s.vibrate, (v) => void app.updateSettings({ vibrate: v }), 'alert-vibrate')}
-      <p class="text-sm text-neutral-600">Patrol alerts sound on silent.</p>
+      <p class="text-sm text-neutral-600">Alerts and alarms use this volume, not the phone's, and sound on silent and in Do Not Disturb when it allows alarms.</p>
     </section>`,
 
     printer: () => html`<section class="card grid gap-3" data-testid="printer">
@@ -591,6 +591,11 @@ export function settingsView(_p: Record<string, string>, app: App): View {
           : nothing}
         ${androidPermissions?.unusedAppRestrictions && androidPermissions.unusedAppRestrictions !== 'unavailable'
           ? html`<dt class="text-neutral-600">Manage app if unused</dt><dd data-testid="perm-unused">${androidPermissions.unusedAppRestrictions === 'off' ? statusPill('permit_valid', 'Off') : statusPill('verify', 'On · turn off')}</dd>`
+          : nothing}
+        ${androidPermissions?.alarmsBlockedByDnd !== undefined
+          ? html`<dt class="text-neutral-600">Do Not Disturb</dt><dd data-testid="perm-dnd">${androidPermissions.alarmsBlockedByDnd
+              ? html`<button type="button" class="underline" @click=${() => void patrol.openDndSettings()}>${statusPill('verify', 'Blocks alarms · allow alarms')}</button>`
+              : statusPill('permit_valid', 'Alarms allowed')}</dd>`
           : nothing}
         ${alarmPerms
           ? html`<dt class="text-neutral-600">Exact alarms</dt><dd data-testid="perm-exact-alarm">${alarmPerms.exact ? statusPill('permit_valid', 'On') : html`<button type="button" class="underline" @click=${() => void openAlarmSettings('exact')}>${statusPill('verify', 'Off · turn on')}</button>`}</dd>

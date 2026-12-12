@@ -50,6 +50,8 @@
   --color-secondary-light: var(--civic-secondary-light);
   --color-secondary-dark: var(--civic-secondary-dark);
   --color-accent: var(--civic-accent);
+  /* EasyPark's brand colour, for its name on kerb cards (owner 11/12/2026). */
+  --color-easypark: var(--brand-easypark);
 
   --color-neutral-50: var(--civic-neutral-50);
   --color-neutral-100: var(--civic-neutral-100);
@@ -145,6 +147,7 @@
 }
 
 :root {
+  --brand-easypark: #992b82; /* from the EasyPark logo; 6.9:1 on white */
   /* JetBrains Mono ships as a variable font under this family name. */
   --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', 'Fira Code', 'SF Mono', monospace;
   --pw-plate-bg: #ffffff;
@@ -293,4 +296,9 @@
   background-image: linear-gradient(to right, var(--color-neutral-200) 1px, transparent 1px),
     linear-gradient(to bottom, var(--color-neutral-200) 1px, transparent 1px);
   background-size: 24px 24px;
+}
+
+/* EasyPark name in the low-light theme: a lighter tint of the brand colour (6.6:1 on the card). */
+[data-theme='dark'] {
+  --brand-easypark: #e98fd5;
 }

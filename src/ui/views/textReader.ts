@@ -28,7 +28,7 @@ export function textReaderView(_p: Record<string, string>, app: App): View {
       const r = await recogniseText(canvas);
       text = r.text;
       confidence = r.confidence;
-      if (!text) app.toast('No text found. Try a closer, sharper photo.', 'warn');
+      if (!text) app.toast('No text found · try closer.', 'warn');
     } catch (e) {
       app.toast(`Text recognition failed: ${(e as Error).message}`, 'error');
     } finally {
@@ -42,7 +42,7 @@ export function textReaderView(_p: Record<string, string>, app: App): View {
       await navigator.clipboard.writeText(text);
       app.toast('Copied to clipboard.', 'success');
     } catch {
-      app.toast('Clipboard unavailable — select the text and copy manually.', 'warn');
+      app.toast('Clipboard unavailable · copy manually.', 'warn');
     }
   };
 

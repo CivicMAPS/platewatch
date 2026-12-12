@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { closeDb, getAllHotEvents, getKv, putKv } from '../src/lib/db';
-import { ackLocation, hitPayload, hotLogRows, responseEvent } from '../src/lib/hotlist';
+import { ackLocation, hitPayload, hotLogRows, responseEvent, responseLabel } from '../src/lib/hotlist';
 import { cancelCode1, checkDeadline, flushDeliveries, openHotAlert, raiseCode1, resetSafety, respond, safetyState, setAckSeconds, startSafety } from '../src/lib/safety';
 import type { GeoFix, HotEntry } from '../src/lib/types';
 import { hot } from './fixtures';
@@ -67,6 +67,19 @@ describe('hot-list officer safety: handset state machine', () => {
     expect(events[0]).toMatchObject({ kind: 'acknowledged', response: 'safe_clear', note: 'Driver stayed in the car', officerNumber: '4471' });
     expect(safetyState().pending).toBeNull();
     expect((await getAllHotEvents()).map((e) => e.kind).sort()).toEqual(['acknowledged', 'hit']);
+  });
+
+  it('Confirmed answers interaction and is logged like any answer (owner 12/12/2026)', async () => {
+    setWindow();
+    const done = openHotAlert({ hits: [{ list, entry, scanId: 's2' }], at: 2000, openedAt: 2000, location: null });
+    await new Promise((r) => setTimeout(r, 0));
+    await respond('interaction', 'Spoke with the driver');
+    expect((await done)[0]).toMatchObject({ kind: 'acknowledged', response: 'interaction', note: 'Spoke with the driver' });
+    expect(safetyState().pending).toBeNull();
+  });
+
+  it('labels each answer', () => {
+    expect([responseLabel('safe_clear'), responseLabel('interaction'), responseLabel('code1'), responseLabel(null)]).toEqual(['SAFE & CLEAR', 'INTERACTION', 'CODE 1', 'Ack']);
   });
 
   it('the answer window starts when the pop-up opens, not at capture (slow plate checks never shorten it)', async () => {

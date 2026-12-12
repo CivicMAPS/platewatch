@@ -210,7 +210,7 @@ async function main() {
     await p.waitForSelector('nav.tabs', { visible: true });
   };
   const deviceSync = async () => {
-    await app.goto(`${ORIGIN}/#/settings`);
+    await app.goto(`${ORIGIN}/#/settings/connection`);
     await tap(app, '[data-testid=backend-sync]');
     await until('device outbox to drain', async () => (await app.$eval('[data-testid=backend-pending]', (e) => e.textContent?.trim())) === '0' && !(await app.$('[data-testid=backend-error]')));
   };
@@ -219,9 +219,11 @@ async function main() {
 
   // 1. Device: officer number, backend URL and token; the key registers as pending.
   await app.goto(ORIGIN, { waitUntil: 'networkidle0' });
-  await app.goto(`${ORIGIN}/#/settings`);
+  // Owner 11/12/2026: the officer number and the connection are separate Settings pages.
+  await app.goto(`${ORIGIN}/#/settings/patrol`);
   await type(app, '[data-testid=officer-number]', '4471');
   await app.$eval('[data-testid=officer-number]', (el) => el.dispatchEvent(new Event('change')));
+  await app.goto(`${ORIGIN}/#/settings/connection`);
   // A wrong token is refused at Save and verify; the right one saves, registers and connects.
   // The browser logs the refused requests (401) of this step: expected, so they are not problems.
   const beforeWrongToken = problems.length;
@@ -273,13 +275,13 @@ async function main() {
   await deviceSync();
   await app.goto(`${ORIGIN}/#/`);
   await app.waitForSelector('[aria-label^="Scan FT Gladstone St N"]', { visible: true });
-  const activeArea = await app.$eval('[data-testid=zone-chip][aria-pressed=true]', (chip) => chip.textContent.trim());
-  if (!activeArea.startsWith('Zone 10 ')) throw new Error(`Expected assigned patrol zone, got ${activeArea}`);
+  const activeArea = await app.$eval('[data-testid=home-menu-button][data-menu=pea]', (b) => b.textContent.replace(/\s+/g, ' ').trim());
+  if (!activeArea.includes('PEA 10')) throw new Error(`Expected assigned patrol zone, got ${activeArea}`);
   await consoleApi('POST', '/api/console/staff/O4471/patrol-area', 'S1', { patrolArea: null });
   await deviceSync();
   await app.goto(`${ORIGIN}/#/`);
-  await app.waitForSelector('[data-testid=zone-chip][aria-pressed=true]');
-  await app.waitForFunction(() => document.querySelector('[data-testid=zone-chip][aria-pressed=true]')?.textContent.startsWith('Unassigned'));
+  await app.waitForSelector('[data-testid=home-menu-button][data-menu=pea]');
+  await app.waitForFunction(() => document.querySelector('[data-testid=home-menu-button][data-menu=pea]')?.getAttribute('aria-pressed') === 'false');
   if (await app.$('[aria-label^="Scan FT Gladstone St N"]')) throw new Error('Cleared patrol area still visible by default');
   log('roster assignment opens the correct zone on the handset and clearing restores Unassigned');
 
@@ -484,9 +486,10 @@ async function main() {
   await field2.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await field2.setGeolocation({ latitude: -37.8330, longitude: 144.9540, accuracy: 6 });
   await watch(field2, 'officer-5123');
-  await field2.goto(`${ORIGIN}/#/settings`, { waitUntil: 'networkidle0' });
+  await field2.goto(`${ORIGIN}/#/settings/patrol`, { waitUntil: 'networkidle0' });
   await type(field2, '[data-testid=officer-number]', '5123');
   await field2.$eval('[data-testid=officer-number]', (el) => el.dispatchEvent(new Event('change')));
+  await field2.goto(`${ORIGIN}/#/settings/connection`, { waitUntil: 'networkidle0' });
   await change(field2, '[data-testid=backend-url]', ORIGIN);
   await change(field2, '[data-testid=backend-token]', DEVICE_TOKEN);
   await tap(field2, '[data-testid=backend-save]');
@@ -623,10 +626,11 @@ async function main() {
   await field2.waitForFunction(() => !document.querySelector('[data-testid=code1-branch-banner]'), { timeout: 20000 });
 
   // A configured handset can be disconnected: the details are cleared and stay cleared.
-  await field2.goto(`${ORIGIN}/#/settings`, { waitUntil: 'networkidle0' });
+  await field2.goto(`${ORIGIN}/#/settings/connection`, { waitUntil: 'networkidle0' });
   await tap(field2, '[data-testid=backend-disconnect]');
   await tap(field2, '[data-testid=confirm-ok]');
-  await text(field2, 'Disconnected: this device no longer syncs.');
+  // Owner 11/12/2026: a confirmation goes to the bell's list, not the screen.
+  await field2.waitForFunction(() => [...document.querySelectorAll('[data-testid=notice-log] li')].some((li) => li.textContent === 'Disconnected · sync off.'));
   await field2.reload({ waitUntil: 'networkidle0' });
   await field2.waitForSelector('[data-testid=backend-url]', { visible: true });
   const after = await field2.$eval('[data-testid=backend-url]', (e) => e.value + '|' + document.querySelector('[data-testid=backend-token]').value);

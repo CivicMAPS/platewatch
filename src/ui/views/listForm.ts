@@ -4,7 +4,7 @@ import { patrolZones, zoneNames } from '../../lib/listIndex';
 import { formatBays, parseBays } from '../../lib/importer';
 import { isValidPlate, normalisePlate, plateKey } from '../../lib/plate';
 import { paymentConfigurationError, normalisePayment, paidByLabel, prunePaidBy } from '../../lib/payment';
-import { describeRestriction, minutesFromCode, SPACE_TYPE_LABEL, spaceTypeOf, validateRestriction } from '../../lib/restriction';
+import { allOtherTimes, allOtherTimesText, describeRestriction, isAllOtherTimes, minutesFromCode, SPACE_TYPE_LABEL, spaceTypeOf, summariseDays, validateRestriction } from '../../lib/restriction';
 import {
   RISK_LEVEL_LABELS,
   RISK_TAG_LABELS,
@@ -148,6 +148,10 @@ export function listFormView(params: Record<string, string>, app: App): View {
   let showBulk = false;
   let hotDraft = emptyHotDraft();
   let hotEditorOpen = false;
+  /** Owner 11/12/2026: "All other times" ticked or unticked in this edit (else imported PZ periods are kept as they are). */
+  let pzOtherTouched = false;
+  /** Restrictions whose allowance the officer chose to type instead of taking it from the sign code. */
+  const allowanceOpen = new Set<string>();
 
   const set = (fn: () => void) => {
     fn();
@@ -210,7 +214,7 @@ export function listFormView(params: Record<string, string>, app: App): View {
     if (list.type === 'allow' && allowDraft.plate.trim()) {
       addAllowEntry();
       if (errors.allowPlate) {
-        app.toast('Fix the permit being added, or clear its plate, before saving.', 'error');
+        app.toast('Finish or clear the permit being added.', 'error');
         document.getElementById('allow-plate')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
         return;
       }
@@ -220,7 +224,7 @@ export function listFormView(params: Record<string, string>, app: App): View {
       const payErr = validate(list).payment;
       if (payErr) {
         errors = { ...errors, payment: payErr };
-        app.toast('Please fix the highlighted fields.', 'error');
+        app.toast('Fix the highlighted fields.', 'error');
         app.update();
         return;
       }
@@ -262,7 +266,7 @@ export function listFormView(params: Record<string, string>, app: App): View {
         const bays = bayDraft.trim() ? parseBays(bayDraft) : [];
         if (bays === null) {
           errors = { ...errors, bays: 'Bays must be numbers or ranges, e.g. 58-72;80.' };
-          app.toast('Please fix the highlighted fields.', 'error');
+          app.toast('Fix the highlighted fields.', 'error');
           app.update();
           return;
         }
@@ -281,10 +285,17 @@ export function listFormView(params: Record<string, string>, app: App): View {
         delete cleaned.rpa;
         cleaned.allowListIds = [];
       } else delete cleaned.noPermitRestrictions;
+      // "All other times" follows the restrictions as saved; imported PZ periods left untouched are kept.
+      const pz = (cleaned.untimedControls ?? []).filter((c) => c.control === 'permit_zone');
+      if (pz.length && (pzOtherTouched || pz.every(isAllOtherTimes))) {
+        const others = [...(cleaned.untimedControls ?? []).filter((c) => c.control !== 'permit_zone'), ...allOtherTimes(cleaned.restrictions)];
+        if (others.length) cleaned.untimedControls = others;
+        else delete cleaned.untimedControls;
+      }
     }
     errors = validate(cleaned);
     if (Object.keys(errors).length) {
-      app.toast('Please fix the highlighted fields.', 'error');
+      app.toast('Fix the highlighted fields.', 'error');
       app.update();
       document.querySelector('.field-invalid, [data-error]')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return;
@@ -365,11 +376,18 @@ export function listFormView(params: Record<string, string>, app: App): View {
               update(mins ? { code, limitMinutes: mins } : { code });
             }} />
         </div>
-        <div>
-          <label class="field-label" for="limit-${r.id}">Allowance (min) <span class="text-neutral-600" aria-hidden="true">*</span></label>
-          <input id="limit-${r.id}" class="field" type="number" inputmode="numeric" min="1" max="1440" .value=${String(r.limitMinutes)}
-            @input=${(e: Event) => update({ limitMinutes: Math.round(Number((e.target as HTMLInputElement).value)) })} />
-        </div>
+        ${minutesFromCode(r.code) === r.limitMinutes && !allowanceOpen.has(r.id)
+          // Owner 11/12/2026: the allowance follows the sign code (2P = 120 min); typed only when the code does not give it.
+          ? html`<div>
+              <p class="field-label">Allowance</p>
+              <p class="flex min-h-12 items-center justify-between gap-2 text-neutral-800" data-testid="allowance-from-code">${r.limitMinutes} min
+                <button type="button" class="link text-sm" @click=${() => set(() => allowanceOpen.add(r.id))}>Change</button></p>
+            </div>`
+          : html`<div>
+              <label class="field-label" for="limit-${r.id}">Allowance (min) <span class="text-neutral-600" aria-hidden="true">*</span></label>
+              <input id="limit-${r.id}" class="field" type="number" inputmode="numeric" min="1" max="1440" .value=${String(r.limitMinutes)}
+                @input=${(e: Event) => update({ limitMinutes: Math.round(Number((e.target as HTMLInputElement).value)) })} />
+            </div>`}
       </div>
       <fieldset class="mt-3">
         <legend class="field-label">Days</legend>
@@ -420,6 +438,32 @@ export function listFormView(params: Record<string, string>, app: App): View {
       ${paidWith(l, r, update)}
       <p class="mt-2 text-xs text-neutral-600">${describeRestriction(r)}${r.graceMinutes ? ` · +${r.graceMinutes}m grace` : ''}${paidByLabel(r.paidBy) ? ` · paid with ${paidByLabel(r.paidBy)}` : ''}</p>
       ${err(`r-${r.id}`)}
+    </div>`;
+  };
+
+  /**
+   * Owner 11/12/2026: "Permit zone at all other times" is one tick; the periods are worked out from
+   * the restrictions (the week minus their hours) and shown, nothing to type.
+   */
+  const pzOtherBox = (l: TimedList): TemplateResult => {
+    const pz = (l.untimedControls ?? []).filter((c) => c.control === 'permit_zone');
+    const on = pz.length > 0;
+    const worked = on && (pzOtherTouched || pz.every(isAllOtherTimes));
+    const hours = (c: (typeof pz)[number]) => `${summariseDays(c.days)} ${c.allDay ? 'all day' : `${c.startTime}–${c.endTime}`}`;
+    const text = worked ? allOtherTimesText(l.noTimedRestrictions ? [] : l.restrictions) : pz.map(hours).join(' · ');
+    return html`<div class="rounded-md border border-neutral-300 bg-neutral-50 p-3">
+      <label class="flex items-center gap-3 text-sm font-semibold text-neutral-800">
+        <input type="checkbox" class="h-5 w-5 accent-primary" data-testid="pz-other-times" .checked=${on}
+          @change=${(e: Event) => set(() => {
+            pzOtherTouched = true;
+            const rest = (l.untimedControls ?? []).filter((c) => c.control !== 'permit_zone');
+            const next = (e.target as HTMLInputElement).checked ? [...rest, ...allOtherTimes(l.noTimedRestrictions ? [] : l.restrictions)] : rest;
+            if (next.length) l.untimedControls = next;
+            else delete l.untimedControls;
+          })} />
+        Permit zone at all other times
+      </label>
+      ${on ? html`<p class="mt-1 text-xs text-neutral-600" data-testid="pz-other-hours">${text ? `PZ ${text}` : 'No other times: restrictions cover the week.'}</p>` : nothing}
     </div>`;
   };
 
@@ -606,6 +650,7 @@ ${allowsPaidParking(l, policy) ? paymentFields(l) : nothing}
             <button type="button" class="btn-secondary" @click=${() => set(() => (l.restrictions = [...l.restrictions, newRestriction()]))}>
               ${icon('plus')} Add restriction
             </button>`}
+        ${pzOtherBox(l)}
       </section>
 
       ${l.noPermitRestrictions ? nothing : html`<section class="card mt-4">
@@ -717,7 +762,7 @@ ${allowsPaidParking(l, policy) ? paymentFields(l) : nothing}
       bulkText = '';
       showBulk = false;
     });
-    app.toast(`Added ${added} plate${added === 1 ? '' : 's'}${skipped ? `, skipped ${skipped} (duplicate/invalid)` : ''}.`, added ? 'success' : 'warn');
+    app.toast(`Added ${added} plate${added === 1 ? '' : 's'}${skipped ? `, ${skipped} skipped` : ''}.`, added ? 'success' : 'warn');
   };
 
   const allowFields = (): TemplateResult => {

@@ -33,8 +33,8 @@ is **development**, so a typo can never lock officers out during field testing.
 
 | | Development (now) | EnforcementMAPS |
 |---|---|---|
-| View the permit list, add a disability or PX2 permit | Home → Disability & PX2 permits (any officer) | Same |
-| Remove a tag | Home → Disability & PX2 permits, or Dismiss at a vehicle check | Dismiss at a vehicle check; otherwise CommandMAPS operational dashboard, supervisors and above with parking services branch authority (`canRemoveTagsInCommandMaps`) |
+| View the permit list, add a disability or PX2 permit | Add list (+) → Disability & PX2 permits (any officer) | Same |
+| Remove a tag | Add list (+) → Disability & PX2 permits, or Dismiss at a vehicle check | Dismiss at a vehicle check; otherwise CommandMAPS operational dashboard, supervisors and above with parking services branch authority (`canRemoveTagsInCommandMaps`) |
 
 See `docs/PERMITS-AND-EXEMPTIONS.md`.
 

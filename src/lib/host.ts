@@ -6,11 +6,11 @@
  * provides the same contract. When it is absent the officer-safety pop-up still blocks and logs
  * on the device, and tells the officer to use the radio.
  */
-import type { HotHitPayload, PatrolAreaAssignment, SharedSighting } from './types';
+import type { HotHitPayload, HotHitResponse, PatrolAreaAssignment, SharedSighting } from './types';
 import type { InfringementHandoff, InfringementResult } from './infringement';
 
 export interface HotHitAnswer {
-  response: 'safe_clear' | 'code1';
+  response: HotHitResponse;
   note?: string;
   at: number;
   officerNumber: string;

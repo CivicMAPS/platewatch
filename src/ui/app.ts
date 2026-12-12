@@ -4,6 +4,7 @@ import { configureDiagnostics } from '../lib/diagnostics';
 import type { Settings } from '../lib/types';
 import { DEFAULT_SETTINGS } from '../lib/types';
 import { icon, type IconName } from './components';
+import { needsAction, notices, type NoticeTone } from './notices';
 
 export interface View {
   render(): TemplateResult;
@@ -19,13 +20,17 @@ interface Route {
   factory: ViewFactory;
 }
 
-export type ToastTone = 'info' | 'success' | 'warn' | 'error';
+export type ToastTone = NoticeTone;
 
 interface Toast {
   id: number;
   message: string;
   tone: ToastTone;
+  ms: number;
 }
+
+/** Pause between on-screen messages, so they never swarm the screen (owner 11/12/2026). */
+const TOAST_GAP_MS = 900;
 
 interface ConfirmRequest {
   title: string;
@@ -38,8 +43,16 @@ interface ConfirmRequest {
   resolve: (ok: boolean) => void;
 }
 
-/** Toasts are for non-blocking confirmations only; anything the officer must act on is shown as a
- *  persistent banner in the view (assessment D6). Colour + icon + text, never red (Code 1 only). */
+/** The bell list: severity on the left edge only, so the list stays quiet. */
+const NOTICE_EDGE: Record<ToastTone, string> = {
+  info: 'border-l-pending text-pending-strong',
+  success: 'border-l-active text-active-strong',
+  warn: 'border-l-alert text-alert-strong',
+  error: 'border-l-alert text-alert-strong',
+};
+
+/** Border by severity (CivicMAPS design system): amber = needs the officer, green = done, blue =
+ *  information. Colour + icon + text, never red (Code 1 only). Only amber ones show on screen. */
 const TOAST_STYLE: Record<ToastTone, { cls: string; icon: IconName }> = {
   info: { cls: 'border-pending text-pending-strong', icon: 'info' },
   success: { cls: 'border-active text-active-strong', icon: 'checkCircle' },
@@ -59,13 +72,18 @@ export function applyTheme(theme: Settings['theme']): void {
 export class App {
   private routes: Route[] = [];
   private view: View | null = null;
-  private toasts: Toast[] = [];
-  private toastSeq = 0;
+  /** The one message on screen, and those waiting their turn. */
+  private shown: Toast | null = null;
+  private waiting: Toast[] = [];
+  private toastTimer: number | undefined;
   private confirmReq: ConfirmRequest | null = null;
   private navToken = 0;
   settings: Settings = DEFAULT_SETTINGS;
 
-  constructor(private root: HTMLElement) {}
+  constructor(private root: HTMLElement) {
+    // The bell's count and list re-render the screen as messages arrive.
+    notices.subscribe(() => this.update());
+  }
 
   route(path: string, factory: ViewFactory): this {
     const keys: string[] = [];
@@ -138,6 +156,7 @@ export class App {
     if (token !== this.navToken) return;
     const next = factory(params, this);
     this.view = next;
+    notices.close();
     this.update();
     window.scrollTo(0, 0);
     try {
@@ -153,27 +172,68 @@ export class App {
     render(
       html`
         ${this.view?.render() ?? nothing}
-        <div class="pointer-events-none fixed inset-x-0 bottom-[calc(6.5rem+env(safe-area-inset-bottom))] z-[60] flex flex-col items-center gap-2 p-3" aria-live="polite">
-          ${this.toasts.map(
-            (t) => html`<div class="civic-notification flex w-full max-w-md items-start gap-2 rounded-md border-2 bg-surface px-4 py-3 text-sm font-medium shadow-lg ${TOAST_STYLE[t.tone].cls}">
-              ${icon(TOAST_STYLE[t.tone].icon, 'h-5 w-5')}<span class="text-neutral-900">${t.message}</span>
-            </div>`,
-          )}
+        ${notices.isOpen() ? this.renderNotices() : nothing}
+        <div class="pointer-events-none fixed inset-x-0 bottom-[calc(6.5rem+env(safe-area-inset-bottom))] z-[60] flex justify-center p-3" aria-live="assertive">
+          ${this.shown
+            ? html`<div class="civic-notification flex w-full max-w-md items-start gap-2 rounded-md border-2 bg-surface px-4 py-3 text-sm font-medium shadow-lg ${TOAST_STYLE[this.shown.tone].cls}" data-testid="toast">
+                ${icon(TOAST_STYLE[this.shown.tone].icon, 'h-5 w-5')}<span class="text-neutral-900">${this.shown.message}</span>
+              </div>`
+            : nothing}
         </div>
+        <p class="sr-only" aria-live="polite">${notices.all().find((n) => !needsAction(n.tone))?.message ?? ''}</p>
+        <ol hidden data-testid="notice-log">${notices.all().map((n) => html`<li data-id=${n.id} data-tone=${n.tone}>${n.message}</li>`)}</ol>
         ${this.confirmReq ? this.renderConfirm(this.confirmReq) : nothing}
       `,
       this.root,
     );
   }
 
-  toast(message: string, tone: ToastTone = 'info', ms = 3500): void {
-    const t = { id: ++this.toastSeq, message, tone };
-    this.toasts = [...this.toasts.slice(-2), t];
+  /**
+   * A message for the officer. Every one is kept in the bell's list; only those that need the officer
+   * to act (warn, error) are shown on screen, one at a time with a pause between them.
+   */
+  toast(message: string, tone: ToastTone = 'info', ms = 4000): void {
+    const n = notices.add(message, tone);
+    if (!needsAction(tone)) return;
+    // The same message already on screen or waiting is not shown twice; at most three wait.
+    if (this.shown?.message === message || this.waiting.some((t) => t.message === message)) return;
+    this.waiting = [...this.waiting, { id: n.id, message, tone, ms: Math.max(ms, 4000) }].slice(-3);
+    if (!this.shown && this.toastTimer === undefined) this.nextToast();
+  }
+
+  private nextToast(): void {
+    this.toastTimer = undefined;
+    const next = this.waiting.shift();
+    this.shown = next ?? null;
     this.update();
-    setTimeout(() => {
-      this.toasts = this.toasts.filter((x) => x.id !== t.id);
+    if (!next) return;
+    this.toastTimer = window.setTimeout(() => {
+      this.shown = null;
       this.update();
-    }, ms);
+      this.toastTimer = window.setTimeout(() => this.nextToast(), TOAST_GAP_MS);
+    }, next.ms);
+  }
+
+  private renderNotices(): TemplateResult {
+    const time = (at: number) => new Date(at).toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const items = notices.all();
+    return html`<div class="fixed inset-0 z-[65]" @click=${() => notices.close()}></div>
+      <section class="fixed inset-x-0 top-[calc(env(safe-area-inset-top)+3.75rem)] z-[66] mx-auto max-w-md px-3" data-testid="notice-panel" aria-label="Notifications">
+        <div class="civic-notification rounded-md border border-neutral-300 bg-surface shadow-xl">
+          <div class="flex items-center justify-between border-b border-neutral-200 px-4 py-2">
+            <h2 class="text-sm font-bold text-neutral-900">Notifications</h2>
+            ${items.length ? html`<button type="button" class="link text-sm" data-testid="notice-clear" @click=${() => notices.clear()}>Clear</button>` : nothing}
+          </div>
+          ${items.length
+            ? html`<ol class="max-h-[60vh] divide-y divide-neutral-200 overflow-y-auto">
+                ${items.map((n) => html`<li class="flex items-start gap-2 border-l-4 border-neutral-200 px-3 py-2 text-sm ${NOTICE_EDGE[n.tone]}" data-testid="notice-item" data-tone=${n.tone}>
+                  ${icon(TOAST_STYLE[n.tone].icon, 'mt-0.5 h-4 w-4 shrink-0')}<span class="min-w-0 flex-1 text-neutral-900">${n.message}</span>
+                  <span class="shrink-0 text-xs text-neutral-600">${time(n.at)}</span>
+                </li>`)}
+              </ol>`
+            : html`<p class="px-4 py-3 text-sm text-neutral-600">No notifications.</p>`}
+        </div>
+      </section>`;
   }
 
   confirm(opts: { title: string; body: string; confirmLabel?: string; cancelLabel?: string; danger?: boolean; status?: TemplateResult }): Promise<boolean> {

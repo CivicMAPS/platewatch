@@ -539,6 +539,14 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await call('POST', '/api/console/alerts/sc1-h4/radio-ok', { staff: 'D1' });
   });
 
+  it('Confirmed sends interaction: stored, shown to consoles and logged; other answers are refused (owner 12/12/2026)', async () => {
+    await call('POST', '/api/hot-hits', { body: { hit: hit('h11', t(10, 0), '4471', { plate: 'QF1101', hotListEntryId: 'e11' }) } });
+    expect((await call('POST', '/api/hot-hits/h11/response', { body: { response: 'argued', at: t(10, 0, 20) } })).status).toBe(422);
+    await call('POST', '/api/hot-hits/h11/response', { body: { response: 'interaction', note: 'Spoke with the driver', at: t(10, 0, 30) } });
+    expect((await call('GET', '/api/console/hits', { staff: 'D1' })).json.hits.find((x: { id: string }) => x.id === 'h11')).toMatchObject({ response: 'interaction', note: 'Spoke with the driver' });
+    expect((await runWatchdog(db, SAFETY, t(10, 5))).softCode1).not.toContain('sc1-h11'); // answered: no soft Code 1
+  });
+
   it('CODE 1 is accepted from a handset with no officer number (hit and Code 1 take the officer the device is registered to)', async () => {
     const res = await call('POST', '/api/code1', { body: { id: 'c1-anon', hit: hit('h6', t(9, 1), '', { plate: 'QF8877' }), at: t(9, 1, 5), location: null } });
     expect(res.json).toEqual({ id: 'c1-anon', status: 'raised' });

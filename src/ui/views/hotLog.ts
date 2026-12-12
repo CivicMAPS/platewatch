@@ -4,7 +4,7 @@
  */
 import { html, nothing } from 'lit-html';
 import { getHotEventsForEntry, getHotLists, getScansForList } from '../../lib/db';
-import { hotLogRows, SAFE_CLEAR_LABEL, type HotLogRow } from '../../lib/hotlist';
+import { hotLogRows, responseLabel, type HotLogRow } from '../../lib/hotlist';
 import { formatStamp } from '../../lib/time';
 import { describeVehicle } from '../../lib/vehicle';
 import { RISK_LEVEL_LABELS, type HotEntry, type HotList } from '../../lib/types';
@@ -39,7 +39,7 @@ export function hotLogView(params: Record<string, string>, app: App): View {
     if (r.kind === 'acknowledged') {
       const code1 = e.response === 'code1';
       return html`<li class="py-3" data-testid="hot-log-row" data-kind="acknowledged">
-        <div class="flex flex-wrap items-center gap-2">${code1 ? html`<span class="chip border-2 border-emergency bg-surface text-xs font-bold text-emergency-text">CODE 1</span>` : statusPill('permit_valid', e.response ? SAFE_CLEAR_LABEL : 'Ack')}<span class="font-plate text-sm">${formatStamp(e.at)}</span>${e.late ? html`<span class="text-xs text-alert-strong">after the soft Code 1</span>` : nothing}</div>
+        <div class="flex flex-wrap items-center gap-2">${code1 ? html`<span class="chip border-2 border-emergency bg-surface text-xs font-bold text-emergency-text">CODE 1</span>` : e.response === 'interaction' ? statusPill('hot_sighting', responseLabel(e.response)) : statusPill('permit_valid', responseLabel(e.response))}<span class="font-plate text-sm">${formatStamp(e.at)}</span>${e.late ? html`<span class="text-xs text-alert-strong">after the soft Code 1</span>` : nothing}</div>
         <p class="mt-1 text-sm text-neutral-700">Officer <span class="font-plate">${e.officerNumber || '—'}</span>${where}${e.notification ? ` · soft Code 1 ${e.notification.status === 'sent' ? 'sent' : 'queued'}` : ''}</p>
         ${e.note ? html`<p class="mt-1 text-sm text-neutral-800">${e.note}</p>` : nothing}
       </li>`;

@@ -4,6 +4,8 @@
 const $app = document.getElementById('app');
 const S = { auth: null, mode: 'development', tab: 'live', selected: null, data: {}, timer: null, tick: null };
 const ROLE_LABEL = { officer: 'Officer', dispatch: 'Dispatch', team_supervisor: 'Team supervisor', compliance_lead: 'Compliance lead' };
+/** The officer's answer on the hot-list pop-up (Dismiss sends safe_clear; Confirmed sends interaction). */
+const RESPONSE_LABEL = { safe_clear: 'SAFE & CLEAR', interaction: 'INTERACTION', code1: 'CODE 1' };
 const isManager = () => S.auth && (S.auth.role === 'team_supervisor' || S.auth.role === 'compliance_lead');
 const ALERT_STATUS = { active: ['alert', 'Active'], radio_requested: ['alert', 'Radio response requested'], resolved: ['active', 'Resolved — officer OK'], escalated: ['inactive', 'Escalated to Code 1'], acknowledged: ['alert', 'Acknowledged'], cleared: ['active', 'Cleared'], cancelled: ['inactive', 'Cancelled'] };
 const OPEN = new Set(['active', 'radio_requested', 'acknowledged']);
@@ -187,7 +189,7 @@ function banners() {
       h('div', {},
         h('div', { class: 'row' }, h('span', { class: 'label' }, code1 ? 'CODE 1' : 'SOFT CODE 1 · HOT LIST'), a.hit ? plate(a.hit.plate) : null, a.hit?.entry?.riskLevel ? pill('alert', `Risk ${a.hit.entry.riskLevel}`) : null,
           a.status === 'radio_requested' ? pill('alert', `Radio requested by ${a.acknowledgedBy}`) : a.acknowledgedBy ? pill('active', `Ack ${a.acknowledgedBy}`) : null,
-          a.officerResponse ? pill('active', `Officer answered ${a.officerResponse === 'safe_clear' ? 'SAFE & CLEAR' : 'CODE 1'}`) : null),
+          a.officerResponse ? pill('active', `Officer answered ${RESPONSE_LABEL[a.officerResponse] || a.officerResponse}`) : null),
         h('div', { class: 'meta' }, `${a.officerName ? `${a.officerName} · ` : 'Officer '}${a.officerNumber}${a.team ? ` · team ${a.team}` : ''} · `, where(a.location), ' ', mapLink(a.location), ` · ${stamp(a.raisedAt)}`)),
       h('span', { class: 'timer', 'data-since': since }, elapsed(since)),
       h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => { S.tab = 'live'; S.selected = { kind: 'alert', id: a.id }; draw(); loadDetail(); } }, 'Open'), actions));
@@ -263,7 +265,7 @@ const VIEWS = {
             : h('p', { class: 'muted' }, 'No alerts.')),
         h('section', { class: 'card' }, h('h2', {}, 'Hot-list hits'),
           hits.length ? table(['When', 'Plate', 'Officer', 'Answer', 'Note', 'Where'], hits.map((x) => [stamp(x.at), plate(x.plate), h('span', { class: 'mono' }, x.officerNumber),
-            [x.response === 'code1' ? h('span', { class: 'pill code1' }, 'Code 1') : x.response === 'safe_clear' ? pill('active', 'SAFE & CLEAR') : pill('alert', 'No answer yet'), x.respondedBy && x.respondedBy !== x.officerNumber ? h('span', { class: 'small' }, ` by ${x.respondedBy}`) : null], x.note || '—', h('span', { class: 'small' }, x.entry?.listName || '', ' ', mapLink(x.location))]))
+            [x.response === 'code1' ? h('span', { class: 'pill code1' }, 'Code 1') : x.response === 'safe_clear' ? pill('active', 'SAFE & CLEAR') : x.response === 'interaction' ? pill('alert', 'INTERACTION') : pill('alert', 'No answer yet'), x.respondedBy && x.respondedBy !== x.officerNumber ? h('span', { class: 'small' }, ` by ${x.respondedBy}`) : null], x.note || '—', h('span', { class: 'small' }, x.entry?.listName || '', ' ', mapLink(x.location))]))
             : h('p', { class: 'muted' }, 'No hits yet.'))),
       h('section', { class: 'card' }, S.selected?.kind === 'alert' ? detailBox : h('p', { class: 'muted' }, 'Select an alert to see the officer’s location, the vehicle profile and the life cycle.')));
   },
@@ -507,7 +509,7 @@ async function loadDetail() {
         h('ul', { class: 'timeline' }, d.events.map((x) => h('li', {}, h('strong', {}, x.action.replace(/_/g, ' ')), ` · ${stamp(x.at)} · ${x.actor} (${x.role})${x.note ? ` — ${x.note}` : ''}`))),
         p ? [
           h('h2', { style: 'margin-top:14px' }, `Hot-list match history (${p.history.length})`),
-          h('ul', { class: 'timeline small' }, p.history.slice(0, 15).map((x) => h('li', {}, h('span', { class: 'mono' }, stamp(x.at)), ` · officer ${x.officerNumber}${x.where ? ` · ${x.where}` : ''} · ${x.response === 'code1' ? 'CODE 1' : x.response === 'safe_clear' ? 'SAFE & CLEAR' : 'no answer'}${x.respondedBy && x.respondedBy !== x.officerNumber ? ` by ${x.respondedBy}` : ''}${x.note ? ` — ${x.note}` : ''}`))),
+          h('ul', { class: 'timeline small' }, p.history.slice(0, 15).map((x) => h('li', {}, h('span', { class: 'mono' }, stamp(x.at)), ` · officer ${x.officerNumber}${x.where ? ` · ${x.where}` : ''} · ${RESPONSE_LABEL[x.response] || 'no answer'}${x.respondedBy && x.respondedBy !== x.officerNumber ? ` by ${x.respondedBy}` : ''}${x.note ? ` — ${x.note}` : ''}`))),
           h('h2', { style: 'margin-top:14px' }, 'Known locations'),
           h('ul', { class: 'timeline small' }, p.knownLocations.map((x) => h('li', {}, `${x.label} · ${x.count}× · last ${stamp(x.lastAt)}`))),
         ] : null);

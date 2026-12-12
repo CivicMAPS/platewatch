@@ -894,8 +894,10 @@ export const DEFAULT_SETTINGS: Settings = {
  * The officer's safety acknowledgement on the hot-list pop-up (owner 25/11/2026):
  * - `safe_clear` — SAFE & CLEAR: the officer is safe and has left the road segment where the vehicle is.
  * - `code1` — CODE 1: duress; the whole branch is alerted.
+ * - `interaction` — Confirmed (owner 12/12/2026): the sighting led to an interaction. `safe_clear` is
+ *   also what Dismiss sends: a cautionary hit logged quietly with time and location.
  */
-export type HotHitResponse = 'safe_clear' | 'code1';
+export type HotHitResponse = 'safe_clear' | 'code1' | 'interaction';
 
 /** Kept for events saved before 25/11/2026. */
 export type HotAlertRecipient = 'dispatch' | 'compliance_coordinator';

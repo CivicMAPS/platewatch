@@ -158,3 +158,44 @@ export function paymentConfigurationError(payment?: PaymentAreas): string | unde
   }
   if (payment.meters?.some((meter) => !meter.id.trim())) return 'Meter ID is required.';
 }
+
+/** One identifier line on a kerb card: provider (brand-coloured label) or plain label, then the number. */
+export interface IdLine {
+  label: 'EasyPark' | 'PayStay' | 'Meter ID' | 'ParkingArea' | 'RPA';
+  value: string;
+}
+
+/**
+ * Owner 11/12/2026: the kerb card's identifiers, one per line — each payment number with the meters
+ * that serve it, then whole-segment meters, the parking area and the RPA. e.g.
+ *   PayStay 338851200001 / Meter ID GLP1 / RPA 25     or     EasyPark 7636 / ParkingArea 517 / RPA 12
+ */
+export function kerbIdLines(payment: PaymentAreas | undefined, rpa?: string): IdLine[] {
+  const out: IdLine[] = [];
+  const seen = new Set<string>();
+  const push = (label: IdLine['label'], value: string) => {
+    const key = `${label}|${value}`;
+    if (!value || seen.has(key)) return;
+    seen.add(key);
+    out.push({ label, value });
+  };
+  if (payment) {
+    const p = normalisePayment(payment);
+    const meters = p.meters ?? [];
+    for (const a of p.easyPark) {
+      push('EasyPark', a);
+      const ms = meters.filter((m) => m.easyPark.includes(a));
+      if (ms.length) push('Meter ID', meterList(ms));
+    }
+    for (const { zone } of p.payStay) {
+      push('PayStay', zone);
+      const ms = meters.filter((m) => m.payStay.includes(zone));
+      if (ms.length) push('Meter ID', meterList(ms));
+    }
+    const whole = meters.filter((m) => !m.easyPark.length && !m.payStay.length);
+    if (whole.length) push('Meter ID', meterList(whole));
+    if (p.parkingArea) push('ParkingArea', p.parkingArea);
+  }
+  if (rpa?.trim()) push('RPA', rpa.trim());
+  return out;
+}

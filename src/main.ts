@@ -61,7 +61,8 @@ const app = new App(root)
   .route('/plate/:plate/scans', (p, app) => plateView(p, app, 'scans'))
   .route('/plate/:plate/lists', (p, app) => plateView(p, app, 'lists'))
   .route('/import', importView)
-  .route('/settings', settingsView);
+  .route('/settings', settingsView)
+  .route('/settings/:page', settingsView);
 
 // PlateWatch backend (docs/BACKEND.md): development host + sync, only when configured in Settings.
 installBackend(() => app.settings);
@@ -73,7 +74,7 @@ setOutboxHook(() => { requestSync(); void alarmsChanged(); });
 await app.start();
 startSyncLoop();
 // Android app updates (docs/ANDROID-RELEASES.md): live web updates apply at the next restart; a new APK is offered.
-installUpdateChecks(() => app.settings.backendUrl, (version) => app.toast(`PlateWatch ${version} is ready to install: Settings → App updates.`, 'info', 8000));
+installUpdateChecks(() => app.settings.backendUrl, (version) => app.toast(`PlateWatch ${version} ready · Settings → App updates.`, 'info', 8000));
 // Field test 2026-12-07 1.3: timings close at the end of their restriction period whichever view is open.
 installTimingSweep(() => app.update());
 // Field test 2026-12-07 item 4: the pre-expiry segment alarm (native on Android, in the app otherwise).
@@ -101,7 +102,7 @@ void navigator.storage?.persist?.().catch(() => false);
 // Apply retention policy.
 if (app.settings.retentionDays > 0) {
   void purgeScansOlderThan(app.settings.retentionDays)
-    .then((n) => n && app.toast(`Retention: removed ${n} old scan record(s).`, 'info'))
+    .then((n) => n && app.toast(`${n} old scan record(s) removed.`, 'info'))
     .catch((e: unknown) => console.warn('[retention]', e));
 }
 
@@ -114,7 +115,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD && !Capacitor.isNativeP
   registerSW({
     immediate: true,
     onNeedRefresh() {
-      app.toast('Update installed — reopen the app to use the latest version.', 'info', 6000);
+      app.toast('Update installed · reopen app.', 'info', 6000);
     },
     onOfflineReady() {
       app.toast('Ready to work offline.', 'success');

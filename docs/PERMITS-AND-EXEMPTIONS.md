@@ -24,7 +24,7 @@ Code: `src/lib/engine.ts` (`decideTimed`, `findPermits`, `isStatutoryRestriction
 
 ## Disability & PX2 permit list (owner direction 09/12/2026)
 
-The council's data holds only the disability and PX2 permits its state issued. **Home → Disability
+The council's data holds only the disability and PX2 permits its state issued. **Add list (+) → Disability
 & PX2 permits** (also in Settings) lists every disability and PX2 permit on the device and lets any
 officer add one by plate — interstate permits in particular:
 

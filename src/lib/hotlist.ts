@@ -25,6 +25,18 @@ export function ackLocation(fresh: GeoFix | null, scanFix: GeoFix | null, now: n
 /** The label officers see for the safe answer (OWNER VALIDATION REQUIRED: name / acronym). */
 export const SAFE_CLEAR_LABEL = 'SAFE & CLEAR';
 export const SAFE_CLEAR_HELP = 'I am safe and have left the road segment where the vehicle is parked.';
+/** The cautionary answer (owner 12/12/2026): log time and location quietly, then carry on. Sends `safe_clear`. */
+export const HOT_DISMISS_LABEL = 'Dismiss';
+export const HOT_DISMISS_HELP = `No interaction. Logs ${SAFE_CLEAR_LABEL} with the time and location, then carries on.`;
+/** The sighting led to an interaction with the driver or vehicle (owner 12/12/2026). Sends `interaction`. */
+export const INTERACTION_LABEL = 'INTERACTION';
+export const CONFIRMED_LABEL = 'Confirmed — interaction';
+export const CONFIRMED_HELP = 'The sighting has led to an interaction with the driver or vehicle.';
+
+/** How an answer reads in logs and history. */
+export function responseLabel(response: string | null | undefined): string {
+  return response === 'code1' ? 'CODE 1' : response === 'interaction' ? INTERACTION_LABEL : response === 'safe_clear' ? SAFE_CLEAR_LABEL : 'Ack';
+}
 
 export function hitPayload(args: {
   id: string;

@@ -1,6 +1,6 @@
 {
   "name": "platewatch",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "PlateWatch — offline-first number plate scanning for timed parking, allow lists and hot lists (PWA + Android APK), with an optional PostgreSQL backend for field testing.",
   "scripts": {
     "ocr:assets": "node scripts/copy-ocr-assets.mjs",

@@ -69,14 +69,20 @@ const updater = () => import('@capgo/capacitor-updater').then((m) => m.Capacitor
 /** Call early on every launch: a live bundle that never reports ready is rolled back. */
 export async function markAppReady(): Promise<void> {
   if (!android()) return;
+  // Owner 12/12/2026: each startup step is recorded with a time limit, so a call into the updater
+  // that never answers (a live bundle is rolled back after 10 s without it) is named in diagnostics.
+  const webBuild = __APP_BUILD__.number ?? 0;
+  let step = 'load updater';
   try {
-    const u = await updater();
-    await u.notifyAppReady();
-    // Owner 12/12/2026: which bundle started, so a live update that did not apply can be seen.
-    const cur = await u.current().catch(() => null);
-    void logDiagAlways('update_launch', { webBuild: __APP_BUILD__.number ?? 0, bundle: cur?.bundle?.version ?? null, bundleStatus: cur?.bundle?.status ?? null, native: cur?.native ?? null });
+    void logDiagAlways('update_launch_start', { webBuild });
+    const u = await withTimeout(updater(), 5_000, step);
+    step = 'notifyAppReady';
+    await withTimeout(u.notifyAppReady(), 5_000, step);
+    step = 'current bundle';
+    const cur = await withTimeout(u.current(), 5_000, step);
+    void logDiagAlways('update_launch', { webBuild, bundle: cur?.bundle?.version ?? null, bundleStatus: cur?.bundle?.status ?? null, native: cur?.native ?? null });
   } catch (e) {
-    void logDiagAlways('update_launch', { webBuild: __APP_BUILD__.number ?? 0, error: (e as Error).message });
+    void logDiagAlways('update_launch_error', { webBuild, step, message: (e as Error).message });
   }
 }
 

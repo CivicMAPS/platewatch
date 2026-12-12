@@ -10,6 +10,7 @@
  *   device management (Intune) says APKs are managed (src/lib/updatePolicy.ts).
  */
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { logDiagAlways } from './diagnostics';
 import { mayLiveUpdate, mayOfferApk, resolveUpdatePolicy, readManagedConfig, type ServerUpdateDefaults, type UpdatePolicy } from './updatePolicy';
 
 export interface ReleaseInfo {
@@ -68,8 +69,37 @@ const updater = () => import('@capgo/capacitor-updater').then((m) => m.Capacitor
 /** Call early on every launch: a live bundle that never reports ready is rolled back. */
 export async function markAppReady(): Promise<void> {
   if (!android()) return;
-  try { await (await updater()).notifyAppReady(); } catch { /* the built-in bundle needs nothing */ }
+  try {
+    const u = await updater();
+    await u.notifyAppReady();
+    // Owner 12/12/2026: which bundle started, so a live update that did not apply can be seen.
+    const cur = await u.current().catch(() => null);
+    void logDiagAlways('update_launch', { webBuild: __APP_BUILD__.number ?? 0, bundle: cur?.bundle?.version ?? null, bundleStatus: cur?.bundle?.status ?? null, native: cur?.native ?? null });
+  } catch (e) {
+    void logDiagAlways('update_launch', { webBuild: __APP_BUILD__.number ?? 0, error: (e as Error).message });
+  }
 }
+
+/** Rejects when `p` has not settled after `ms`, naming the step that stalled. */
+export function withTimeout<T>(p: Promise<T>, ms: number, step: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    p.finally(() => clearTimeout(timer)),
+    new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${step}: no answer after ${Math.round(ms / 1000)} s.`)), ms); }),
+  ]);
+}
+
+/** Time limits for each step of a check (owner 12/12/2026: a check must never hang silently). */
+export const UPDATE_LIMITS = { info: 10_000, release: 20_000, managed: 5_000, downloadIdle: 60_000, downloadTotal: 5 * 60_000 };
+
+export type UpdateStep = 'device' | 'server' | 'policy' | 'download' | 'stage';
+export const UPDATE_STEP_TEXT: Record<UpdateStep, string> = {
+  device: 'Reading this device',
+  server: 'Asking the PlateWatch server',
+  policy: 'Reading device management',
+  download: 'Downloading the update',
+  stage: 'Preparing the update',
+};
 
 export interface UpdateStatus {
   checkedAt?: number;
@@ -78,6 +108,12 @@ export interface UpdateStatus {
   apk?: ReleaseInfo['apk'];
   /** A live web update has been downloaded and applies at the next restart. */
   webPending?: number;
+  /** A check in progress: its current step and, while downloading, the percentage. */
+  busy?: { step: UpdateStep; percent?: number };
+  /** The web build the server offers (shown beside the one running). */
+  offeredBuild?: number;
+  /** Why no live update was offered, when the server has one. */
+  skipped?: string;
   error?: string;
   installing?: { received: number; total: number };
 }
@@ -96,28 +132,83 @@ function set(patch: Partial<UpdateStatus>): void {
 
 let checking: Promise<UpdateStatus> | undefined;
 
+/** Why a published live update was not offered to this device (shown and logged). */
+export function skipReason(r: ReleaseInfo, installed: Installed, policy: UpdatePolicy, plan: UpdatePlan, android = true): string | undefined {
+  if (!r.web || plan.web) return undefined;
+  if (plan.apk) return 'A new Android version replaces it.';
+  if (!mayLiveUpdate(policy, android)) return 'Live updates are off for this device.';
+  if (installed.nativeHash === 'dev') return 'This is a development build.';
+  if (r.web.nativeHash !== installed.nativeHash) return 'Built for another Android version: install the current APK.';
+  return undefined; // Already on this build or newer.
+}
+
 /** Asks the server what is published, downloads a live web update if one applies, and records any APK to offer. */
 export function checkForUpdates(backendUrl: string | undefined): Promise<UpdateStatus> {
   if (!android() || !backendUrl?.trim()) return Promise.resolve(status);
   checking ??= (async () => {
+    let step: UpdateStep = 'device';
+    const at = (s: UpdateStep, percent?: number) => { step = s; set({ busy: { step: s, percent } }); };
+    let sub: PluginListenerHandle | undefined;
     try {
-      const info = await AppUpdate.getInfo();
-      const res = await fetch(releaseUrl(backendUrl, '/api/app/release'), { cache: 'no-store' });
+      set({ error: undefined, skipped: undefined });
+      void logDiagAlways('update_check', { webBuild: __APP_BUILD__.number ?? 0 });
+      at('device');
+      const info = await withTimeout(AppUpdate.getInfo(), UPDATE_LIMITS.info, UPDATE_STEP_TEXT.device);
+      at('server');
+      const res = await withTimeout(fetch(releaseUrl(backendUrl, '/api/app/release'), { cache: 'no-store' }), UPDATE_LIMITS.release, UPDATE_STEP_TEXT.server);
       if (!res.ok) throw new Error(`The server answered ${res.status}.`);
-      const release = (await res.json()) as ReleaseInfo;
-      const policy = resolveUpdatePolicy(await readManagedConfig(), release.defaults);
+      const release = (await withTimeout(res.json(), UPDATE_LIMITS.release, UPDATE_STEP_TEXT.server)) as ReleaseInfo;
+      at('policy');
+      const managed = await withTimeout(readManagedConfig(), UPDATE_LIMITS.managed, UPDATE_STEP_TEXT.policy).catch(() => null);
+      const policy = resolveUpdatePolicy(managed, release.defaults);
       const installed = { versionCode: info.versionCode, nativeHash: info.nativeHash, webBuild: __APP_BUILD__.number ?? 0, signerSha256: info.signerSha256, versionName: info.versionName, canInstall: info.canInstall };
       const plan = planUpdate(release, installed, policy);
-      set({ checkedAt: Date.now(), policy, installed, apk: plan.apk, error: undefined });
+      const skipped = skipReason(release, installed, policy, plan);
+      void logDiagAlways('update_plan', {
+        versionCode: info.versionCode, webBuild: installed.webBuild, native: info.nativeHash.slice(0, 12),
+        offeredApk: release.apk?.versionCode ?? null, offeredWeb: release.web?.build ?? null, offeredNative: release.web?.nativeHash.slice(0, 12) ?? null,
+        apk: !!plan.apk, web: plan.web?.build ?? null, skipped: skipped ?? null,
+      });
+      set({ policy, installed, apk: plan.apk, offeredBuild: release.web?.build, skipped });
       if (plan.web && status.webPending !== plan.web.build) {
+        at('download', 0);
         const u = await updater();
-        const bundle = await u.download({ url: releaseUrl(backendUrl, plan.web.url), version: String(plan.web.build), checksum: plan.web.sha256 });
-        await u.next({ id: bundle.id });
-        set({ webPending: plan.web.build });
+        // Fails the step when no progress arrives for a minute, or the whole download runs too long.
+        let idle: ReturnType<typeof setTimeout> | undefined;
+        let failIdle: (e: Error) => void = () => {};
+        const stalled = new Promise<never>((_, reject) => { failIdle = reject; });
+        const kick = () => {
+          clearTimeout(idle);
+          idle = setTimeout(() => failIdle(new Error(`${UPDATE_STEP_TEXT.download}: no progress for ${UPDATE_LIMITS.downloadIdle / 1000} s.`)), UPDATE_LIMITS.downloadIdle);
+        };
+        let logged = -1;
+        sub = await u.addListener('download', (d: { percent: number }) => {
+          kick();
+          at('download', d.percent);
+          const bucket = Math.floor(d.percent / 25) * 25;
+          if (bucket > logged) { logged = bucket; void logDiagAlways('update_download', { build: plan.web!.build, percent: d.percent }); }
+        });
+        kick();
+        try {
+          const bundle = await withTimeout(
+            Promise.race([u.download({ url: releaseUrl(backendUrl, plan.web.url), version: String(plan.web.build), checksum: plan.web.sha256 }), stalled]),
+            UPDATE_LIMITS.downloadTotal, UPDATE_STEP_TEXT.download,
+          );
+          at('stage');
+          await withTimeout(u.next({ id: bundle.id }), UPDATE_LIMITS.info, UPDATE_STEP_TEXT.stage);
+          void logDiagAlways('update_staged', { build: plan.web.build, bundle: bundle.id });
+          set({ webPending: plan.web.build });
+        } finally {
+          clearTimeout(idle);
+        }
       }
+      set({ checkedAt: Date.now(), busy: undefined });
     } catch (e) {
-      set({ checkedAt: Date.now(), error: (e as Error).message || 'Update check failed.' });
+      const message = (e as Error).message || 'Update check failed.';
+      void logDiagAlways('update_error', { step, message });
+      set({ checkedAt: Date.now(), busy: undefined, error: message });
     } finally {
+      void sub?.remove();
       checking = undefined;
     }
     return status;

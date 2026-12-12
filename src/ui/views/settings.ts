@@ -20,7 +20,7 @@ import { offlineMaps } from '../offlineMaps';
 import { LEAD_MAX_MIN, LEAD_MIN_MIN, leadMinutes } from '../../lib/segmentAlarm';
 import { councilName } from '../../lib/listIndex';
 import { canPrint, choosePrinter, chosenPrinter, pairedPrinters, type PairedPrinter } from '../../lib/printer';
-import { checkForUpdates, installApk, InstallNotAllowed, onUpdateStatus, openInstallSettings, updateStatus } from '../../lib/appUpdate';
+import { UPDATE_STEP_TEXT, checkForUpdates, installApk, InstallNotAllowed, onUpdateStatus, openInstallSettings, updateStatus } from '../../lib/appUpdate';
 import { currentUpdatePolicy, describeUpdatePolicy, isAndroidApp, onManagedConfigChange, type UpdatePolicy } from '../../lib/updatePolicy';
 import { alarmPermissions, openAlarmSettings } from '../../lib/segmentAlarmRuntime';
 import { canImportOnDevice, canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
@@ -110,12 +110,17 @@ export function settingsView(_p: Record<string, string>, app: App): View {
             ${u.installing ? `Downloading… ${Math.floor((100 * u.installing.received) / Math.max(1, u.installing.total))}%` : 'Install update'}
           </button>`
         : nothing}
-      ${u.webPending ? html`<p class="text-sm" data-testid="web-pending">An update to screens and rules is downloaded. It applies the next time PlateWatch is restarted.</p>` : nothing}
-      ${u.error ? html`<p class="text-xs text-neutral-600" data-testid="update-error">Last check: ${u.error}</p>` : nothing}
+      <p class="text-sm text-neutral-600" data-testid="update-builds">This device: build <span class="font-plate">${__APP_BUILD__.number ?? 'dev'}</span>${u.offeredBuild ? html` · server: build <span class="font-plate">${u.offeredBuild}</span>` : nothing}</p>
+      ${u.webPending ? html`<p class="text-sm" data-testid="web-pending">Update downloaded. Close PlateWatch and reopen it to apply.</p>` : nothing}
+      ${u.busy
+        ? html`<p class="flex items-center gap-2 text-sm" data-testid="update-busy" role="status">${spinner()} ${UPDATE_STEP_TEXT[u.busy.step]}${u.busy.percent !== undefined ? html` <span class="font-plate">${u.busy.percent}%</span>` : nothing}…</p>`
+        : nothing}
+      ${u.error && !u.busy ? html`<p class="text-sm text-alert-strong" data-testid="update-error">Last check failed · ${u.error}</p>` : nothing}
+      ${u.skipped && !u.busy ? html`<p class="text-sm" data-testid="update-skipped">Not applied · ${u.skipped}</p>` : nothing}
       ${url
-        ? html`<button type="button" class="btn-ghost" data-testid="update-check" @click=${() => void checkForUpdates(url)}>Check for updates</button>`
+        ? html`<button type="button" class="btn-ghost" data-testid="update-check" ?disabled=${!!u.busy} @click=${() => void checkForUpdates(url)}>${u.busy ? 'Checking…' : 'Check for updates'}</button>`
         : html`<p class="text-xs text-neutral-600">Updates are checked once Connection is set up.</p>`}
-      ${u.checkedAt && !u.error && !u.apk && !u.webPending ? html`<p class="text-xs text-neutral-600" data-testid="update-current">Up to date.</p>` : nothing}`;
+      ${u.checkedAt && !u.busy && !u.error && !u.skipped && !u.apk && !u.webPending ? html`<p class="text-xs text-neutral-600" data-testid="update-current">Up to date.</p>` : nothing}`;
   };
   let unsubManaged: (() => void) | undefined;
   const maps = offlineMaps(app);
@@ -430,7 +435,10 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     switch (id) {
       case 'display': return s.theme === 'dark' ? 'Low light' : 'Light';
       case 'alarm': return `${leadMinutes(s.alarmLeadMinutes)} min before expiry`;
-      case 'updates': return updateStatus().apk ? `${updateStatus().apk!.version} ready to install` : `v${__APP_VERSION__}`;
+      case 'updates': {
+        const u = updateStatus();
+        return u.busy ? 'Checking…' : u.apk ? `${u.apk.version} ready to install` : u.webPending ? 'Update downloaded · reopen to apply' : u.error ? 'Last check failed' : `v${__APP_VERSION__}`;
+      }
       case 'patrol': return [s.officerNumber || 'No officer number', s.defaultState, s.council ? councilName(s.council) : 'Council automatic'].join(' · ');
       case 'alerts': return `Sound ${s.sound ? 'on' : 'off'} · vibration ${s.vibrate ? 'on' : 'off'}`;
       case 'printer': return printer ? printer.name : 'None chosen';

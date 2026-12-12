@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planUpdate, releaseUrl, type ReleaseInfo } from '../src/lib/appUpdate';
+import { planUpdate, releaseUrl, skipReason, withTimeout, type ReleaseInfo } from '../src/lib/appUpdate';
 import { resolveUpdatePolicy } from '../src/lib/updatePolicy';
 
 const SIGNER = 'bf5ef83e6d17b3dce6b4eb e19634d00c2693aa7b463b3a948438cd96d1e8f508'.replace(/ /g, '');
@@ -65,5 +65,24 @@ describe('releaseUrl', () => {
     expect(releaseUrl('https://api.example.au/', '/api/app/release')).toBe('https://api.example.au/api/app/release');
     expect(releaseUrl('https://api.example.au/base', '/api/app/release/apk/x.apk')).toBe('https://api.example.au/api/app/release/apk/x.apk');
     expect(() => releaseUrl('http://api.example.au', '/api/app/release')).toThrow(/https/);
+  });
+});
+
+// Owner 12/12/2026: a check never hangs silently, and a skipped live update says why.
+describe('update check feedback', () => {
+  it('withTimeout passes a result through and names the stalled step', async () => {
+    await expect(withTimeout(Promise.resolve(7), 50, 'Reading this device')).resolves.toBe(7);
+    await expect(withTimeout(new Promise(() => {}), 20, 'Asking the PlateWatch server')).rejects.toThrow('Asking the PlateWatch server: no answer after 0 s.');
+  });
+
+  it('skipReason explains why a published live update was not applied', () => {
+    const current = { ...installed, versionCode: 120 };
+    const why = (inst: typeof installed, policy = open) => skipReason(release(), inst, policy, planUpdate(release(), inst, policy));
+    expect(why(current)).toBeUndefined(); // offered
+    expect(why({ ...current, webBuild: 121 })).toBeUndefined(); // already current
+    expect(why({ ...current, nativeHash: 'ffffffffffffffff' })).toMatch(/another Android version/);
+    expect(why({ ...current, nativeHash: 'dev' })).toMatch(/development build/);
+    expect(why(installed)).toMatch(/new Android version/);
+    expect(why(current, resolveUpdatePolicy({ managed: true, webUpdates: false }, null))).toMatch(/off for this device/);
   });
 });

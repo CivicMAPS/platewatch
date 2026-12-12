@@ -20,7 +20,7 @@ import { offlineMaps } from '../offlineMaps';
 import { LEAD_MAX_MIN, LEAD_MIN_MIN, leadMinutes } from '../../lib/segmentAlarm';
 import { councilName } from '../../lib/listIndex';
 import { canPrint, choosePrinter, chosenPrinter, pairedPrinters, type PairedPrinter } from '../../lib/printer';
-import { UPDATE_STEP_TEXT, checkForUpdates, installApk, InstallNotAllowed, onUpdateStatus, openInstallSettings, updateStatus } from '../../lib/appUpdate';
+import { UPDATE_STEP_TEXT, applyStagedUpdate, checkForUpdates, installApk, InstallNotAllowed, onUpdateStatus, openInstallSettings, updateStatus } from '../../lib/appUpdate';
 import { currentUpdatePolicy, describeUpdatePolicy, isAndroidApp, onManagedConfigChange, type UpdatePolicy } from '../../lib/updatePolicy';
 import { alarmPermissions, openAlarmSettings } from '../../lib/segmentAlarmRuntime';
 import { canImportOnDevice, canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
@@ -111,7 +111,12 @@ export function settingsView(_p: Record<string, string>, app: App): View {
           </button>`
         : nothing}
       <p class="text-sm text-neutral-600" data-testid="update-builds">This device: build <span class="font-plate">${__APP_BUILD__.number ?? 'dev'}</span>${u.offeredBuild ? html` · server: build <span class="font-plate">${u.offeredBuild}</span>` : nothing}</p>
-      ${u.webPending ? html`<p class="text-sm" data-testid="web-pending">Update downloaded. Close PlateWatch and reopen it to apply.</p>` : nothing}
+      ${u.webPending ? html`<div class="flex flex-wrap items-center justify-between gap-2" data-testid="web-pending">
+          <p class="text-sm">Update downloaded. Restart to apply.</p>
+          ${u.stagedId ? html`<button type="button" class="btn-primary min-h-11" data-testid="update-apply" @click=${async () => {
+            try { await applyStagedUpdate(); } catch (e) { app.toast((e as Error).message, 'error'); }
+          }}>Restart now</button>` : nothing}
+        </div>` : nothing}
       ${u.busy
         ? html`<p class="flex items-center gap-2 text-sm" data-testid="update-busy" role="status">${spinner()} ${UPDATE_STEP_TEXT[u.busy.step]}${u.busy.percent !== undefined ? html` <span class="font-plate">${u.busy.percent}%</span>` : nothing}…</p>`
         : nothing}
@@ -437,7 +442,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       case 'alarm': return `${leadMinutes(s.alarmLeadMinutes)} min before expiry`;
       case 'updates': {
         const u = updateStatus();
-        return u.busy ? 'Checking…' : u.apk ? `${u.apk.version} ready to install` : u.webPending ? 'Update downloaded · reopen to apply' : u.error ? 'Last check failed' : `v${__APP_VERSION__}`;
+        return u.busy ? 'Checking…' : u.apk ? `${u.apk.version} ready to install` : u.webPending ? 'Update downloaded · restart to apply' : u.error ? 'Last check failed' : `v${__APP_VERSION__}`;
       }
       case 'patrol': return [s.officerNumber || 'No officer number', s.defaultState, s.council ? councilName(s.council) : 'Council automatic'].join(' · ');
       case 'alerts': return `Sound ${s.sound ? 'on' : 'off'} · vibration ${s.vibrate ? 'on' : 'off'}`;

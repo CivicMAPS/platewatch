@@ -64,7 +64,10 @@ interface AppUpdatePlugin {
 const AppUpdate = registerPlugin<AppUpdatePlugin>('AppUpdate');
 
 const android = () => Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
-const updater = () => import('@capgo/capacitor-updater').then((m) => m.CapacitorUpdater);
+// Field test 12/12/2026: a Capacitor plugin is a Proxy that answers every property, `then` included.
+// Resolving a promise with it calls a native "then" that never answers, so the promise never settled
+// and every live update stalled. The plugin is returned wrapped in an object, never on its own.
+const updater = async () => ({ plugin: (await import('@capgo/capacitor-updater')).CapacitorUpdater });
 
 /** Call early on every launch: a live bundle that never reports ready is rolled back. */
 export async function markAppReady(): Promise<void> {
@@ -75,7 +78,7 @@ export async function markAppReady(): Promise<void> {
   let step = 'load updater';
   try {
     void logDiagAlways('update_launch_start', { webBuild });
-    const u = await withTimeout(updater(), 5_000, step);
+    const { plugin: u } = await withTimeout(updater(), 5_000, step);
     step = 'notifyAppReady';
     await withTimeout(u.notifyAppReady(), 5_000, step);
     step = 'current bundle';
@@ -179,7 +182,7 @@ export function checkForUpdates(backendUrl: string | undefined): Promise<UpdateS
       set({ policy, installed, apk: plan.apk, offeredBuild: release.web?.build, skipped });
       if (plan.web && status.webPending !== plan.web.build) {
         at('download', 0);
-        const u = await updater();
+        const { plugin: u } = await withTimeout(updater(), UPDATE_LIMITS.info, UPDATE_STEP_TEXT.download);
         // Fails the step when no progress arrives for a minute, or the whole download runs too long.
         let idle: ReturnType<typeof setTimeout> | undefined;
         let failIdle: (e: Error) => void = () => {};
@@ -189,12 +192,12 @@ export function checkForUpdates(backendUrl: string | undefined): Promise<UpdateS
           idle = setTimeout(() => failIdle(new Error(`${UPDATE_STEP_TEXT.download}: no progress for ${UPDATE_LIMITS.downloadIdle / 1000} s.`)), UPDATE_LIMITS.downloadIdle);
         };
         let logged = -1;
-        sub = await u.addListener('download', (d: { percent: number }) => {
+        sub = await withTimeout(u.addListener('download', (d: { percent: number }) => {
           kick();
           at('download', d.percent);
           const bucket = Math.floor(d.percent / 25) * 25;
           if (bucket > logged) { logged = bucket; void logDiagAlways('update_download', { build: plan.web!.build, percent: d.percent }); }
-        });
+        }), UPDATE_LIMITS.info, UPDATE_STEP_TEXT.download);
         kick();
         try {
           const bundle = await withTimeout(

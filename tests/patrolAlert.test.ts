@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate, newObservation, type Decision, type HotHit } from '../src/lib/engine';
 import { offenceFor } from '../src/lib/offence';
-import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, permitOnRecord, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../src/lib/patrolAlert';
+import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, PermitDisplayedToday, permitOnRecord, sessionPermitDisplayed, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../src/lib/patrolAlert';
 import type { PermitZoneList } from '../src/lib/types';
 import { CONFIRMED_LABEL, HOT_DISMISS_LABEL } from '../src/lib/hotlist';
 import { allow, at, hot, timed } from './fixtures';
@@ -151,6 +151,29 @@ describe('permit zone in force (owner 14/12/2026)', () => {
 
   it('outside the zone hours nothing is shown', () => {
     expect(patrolVerdict({ decision: { kind: 'timed_not_in_force', next: null }, hotHits: [], offer: null })).toEqual({ level: 'none' });
+  });
+});
+
+describe('PermitDisplayedToday', () => {
+  it('remembers a displayed permit for that list and plate, that day only', () => {
+    const p = new PermitDisplayedToday();
+    p.add('zone-1', 'ngv 8yz', NOW);
+    expect(p.has('zone-1', 'NGV8YZ', NOW + 3_600_000)).toBe(true);
+    expect(p.has('zone-2', 'NGV8YZ', NOW)).toBe(false);
+    expect(p.has('zone-1', 'NGV8Y7', NOW)).toBe(false);
+    expect(p.has('zone-1', 'NGV8YZ', at(2026, 12, 15, 9))).toBe(false);
+  });
+
+  it('a new day starts afresh', () => {
+    const p = new PermitDisplayedToday();
+    p.add('zone-1', 'AAA111', NOW);
+    p.add('zone-1', 'BBB222', at(2026, 12, 15, 9));
+    expect(p.has('zone-1', 'AAA111', NOW)).toBe(false);
+    expect(p.has('zone-1', 'BBB222', at(2026, 12, 15, 10))).toBe(true);
+  });
+
+  it('one store for the app session, outside the scan screen', () => {
+    expect(sessionPermitDisplayed).toBeInstanceOf(PermitDisplayedToday);
   });
 });
 

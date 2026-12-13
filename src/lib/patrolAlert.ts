@@ -4,6 +4,7 @@
  * dismissal, a valid permit or a disability time extension shows a brief confirmation only, and the
  * plate stays queued for end-of-run review. Pure: no storage, no UI.
  */
+import { plateKey } from './plate';
 import type { Decision, HotHit, PermitHit } from './engine';
 import { offenceChipText, type OffenceOffer } from './offence';
 import { CONFIRMED_LABEL, HOT_DISMISS_LABEL } from './hotlist';
@@ -170,6 +171,31 @@ export function timingStartedSpec(plate: string, restrictionCode: string): Confi
   const code = restrictionCode.trim();
   return { plate, text: code ? `Timing started · ${code}` : 'Timing started' };
 }
+
+/**
+ * Permit-zone plates the officer answered "Permit displayed — continue" for (owner 14/12/2026): a
+ * later pass that day on the same list is not stopped again. One per app session, so it survives
+ * leaving and reopening the scan screen (as `sessionDismissed`); a new day starts afresh.
+ */
+export class PermitDisplayedToday {
+  private readonly seen = new Set<string>();
+  private day = '';
+  private static dayOf(at: number): string { return new Date(at).toDateString(); }
+  private roll(at: number): string {
+    const day = PermitDisplayedToday.dayOf(at);
+    if (day !== this.day) { this.seen.clear(); this.day = day; }
+    return day;
+  }
+  add(listId: string, plate: string, at: number): void {
+    const day = this.roll(at);
+    this.seen.add(`${listId}|${plateKey(plate)}|${day}`);
+  }
+  has(listId: string, plate: string, at: number): boolean {
+    return this.seen.has(`${listId}|${plateKey(plate)}|${PermitDisplayedToday.dayOf(at)}`);
+  }
+}
+
+export const sessionPermitDisplayed = new PermitDisplayedToday();
 
 /** A permit is held for the plate (one that does not count here, for a 728 alert). */
 export const permitOnRecord = (d: Decision): boolean => permitHits(d).length > 0;

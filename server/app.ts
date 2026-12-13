@@ -19,6 +19,7 @@ import { officerDigits } from '../src/lib/inNumber';
 
 import { developmentAuth, type Auth } from './auth';
 import { ON_DUTY_SQL, registerDuty } from './duty';
+import { registerSafetyAliases } from './safetyAliases';
 import { principalOf, staffRoleOf, type Principal } from './principal';
 import { registerLists, type ListMode } from './lists';
 import { registerReleases, type UpdateDefaults } from './releases';
@@ -1055,6 +1056,8 @@ export function createApp(db: Db, cfg: Config) {
   });
 
   registerSafety(r, db, cfg.safety, { now, needDevice, deviceOfficer, staffAuth, audit });
+  // The rebuild-shaped /api/safety/* routes (D27); hosted, CivicMAPS answers them itself (D34).
+  if (!cfg.principal) registerSafetyAliases(r, db, cfg.safety, { now, needDevice, deviceOfficer, staffAuth, audit });
   registerDuty(r, db, { hosted: !!cfg.principal, principal, deviceAuth, staffAuth, audit, onSignOff: cfg.onDutySignOff });
   registerLists(r, db, cfg.listMode ?? 'development', { needDevice, deviceOfficer, staffAuth, audit });
   registerReleases((m, p, h) => r.on(m, p, h), cfg.releases, cfg.updateDefaults ?? {}, now);

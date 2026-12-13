@@ -228,6 +228,10 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect(c1.status, JSON.stringify(c1.json)).toBe(200);
     // Device path: the number the key registered with.
     expect((await dbA.query("select officer_number from alerts where id = 'c1-after-sign-off'")).rows[0].officer_number).toBe('4471');
+    // The same on the /api/safety name (D27): never refused; the officer's oldest open Code 1 answers (D40).
+    const alias = await call('POST', '/api/safety/code1', { device: true, session: temps.officer, context: ctxA, body: {} });
+    expect([alias.status, alias.json.alert?.id, alias.json.created]).toEqual([200, 'c1-session', false]);
+    expect((await call('GET', '/api/safety/alerts', { device: true, session: temps.officer })).status).toBe(401);
   });
 
   it('legacy requests reach the legacy context only and are counted (D25, D36)', async () => {

@@ -315,7 +315,7 @@ or `allocated → cancelled` (number consumed).
   migration: it would run a second time against a database that already has its changes.
 - **Two scripts share the number 005**, `005_paid_session_place` and `005_portable_boundaries`. Both
   are applied under those ids and keep them. They run in that order (also their file-name order).
-- **Every new migration takes the next unused number** (the next is `018_`). Numbers are not reused.
+- **Every new migration takes the next unused number** (the next is `021_`). Numbers are not reused.
 - `001_init` to `004_hit_responder` have the same ids in the CivicMaps embedded backend
   (CivicMaps-rebuild `apps/platewatch/server/migrations`). Reconcile `005`–`017` with the tables
   CivicMaps creates outside those four before running them against a hosted schema.
@@ -341,7 +341,7 @@ Errors: `{ error: <code>, message, details? }`.
 | POST | `/api/alerts/soft-code1` | device | `{ hit, at, location }` at the deadline (idempotent per hit) |
 | POST | `/api/code1` · `/:id/location` · `/:id/cancel` | device | Raise a Code 1; share the location; cancel one raised in error (own only) |
 | GET | `/api/alerts/live` | device | This officer's open alerts and the branch's Code 1s (`received` per handset) |
-| POST | `/api/alerts/:id/receipt` | device | Alarm received (silenced) |
+| POST | `/api/alerts/:id/receipt` | device | Alarm received (silenced). A PlateWatch extension: no `/api/safety` alias (D27) |
 | GET | `/api/hot-profile?plate=&entryId=` | device / console | Match history, interactions, known locations |
 | POST | `/api/infringements/statements` | device | `{ keyId, scanId, allocation, closing?, record? }` → `{ number, status }` (idempotent) |
 | POST | `/api/infringements/:number/void-request` | issuing device | `{ reason, note?, requestedAt, officerNumber }` |
@@ -379,6 +379,43 @@ Errors: `{ error: <code>, message, details? }`.
 | POST | `/api/console/lists/publish` · `/lists/:id/delete` | managers | Publish `{ lists, from }` as system lists to every handset (the console's version wins); delete one everywhere. Audited |
 | GET | `/api/console/analytics/offences` | staff | 701 / 702 with the derived split |
 | GET | `/api/console/audit` | supervisor | Console audit log |
+
+### Safety aliases: `/api/safety/*` (WS4 S1c, D27, D37–D40)
+
+The officer-safety routes in the CivicMAPS rebuild's request and response shape
+(`services/api/safety-routes.mjs` there), so a handset or console can use one API standalone and
+hosted. They run PlateWatch's own safety rules (`server/safety.ts`, `server/safetyAliases.ts`); the
+old routes above are unchanged and 1.6.0 handsets keep using them. **Standalone only (D34):** hosted,
+CivicMAPS answers these routes itself, and PlateWatch does not register them.
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| POST | `/api/safety/hot-list-hits` | device | `{ id (UUID), plate, registrationState?, hotListEntryId, listName?, riskLevel, alertMessage, vehicle?, location?, seenAt? }` → 201 `{ hitId, ackDeadline, ackSeconds }`. `seenAt` must be within 10 minutes before and 60 s after the server's clock. An ID another officer used: 409. `registrationState` is checked but not stored |
+| POST | `/api/safety/hot-list-hits/:id/response` | device | `{ response: safe_clear \| code1, note? }` → `{ response, recorded, alert? }`. The first answer stands. CODE 1 raises the Code 1 for the hit and closes an open soft Code 1 as escalated (D39) |
+| POST | `/api/safety/hot-list-hits/:id/soft-code1` | device | `{ location? }` → `{ status: raised, alert }` or `{ status: not_needed, response }`. 404 until the hit has been sent; 409 more than 5 s before the deadline (a handset clock running fast retries at the deadline) |
+| POST | `/api/safety/code1` | device | `{ location?, note? }` → 201 `{ alert, created: true }`, or 200 `{ alert, created: false }` with the officer's open Code 1 (one open Code 1 per officer, D40) |
+| POST | `/api/safety/code1/:id/location` · `/:id/cancel` | device | `{ location }` · `{ reason }` (required) → `{ alert }`. The raising officer's own Code 1 only (404 otherwise) |
+| GET | `/api/safety/alerts` | device / staff | `{ alerts, recent, watchdogDue? }`. Handsets: their own open alerts and the branch's open Code 1s (`received` per handset); their own closed in the last 12 h. Consoles: every open alert; closed in the last 12 h |
+| POST | `/api/safety/alerts/:id/actions` | dispatch / recipients / staff | `{ action: acknowledge \| radio_ok \| escalate \| clear \| cancel, version, note?, outcome?, reason? }` → `{ alert, escalatedTo? }`. 409 when `version` is not the alert's current one, or the action does not apply |
+
+- **Locations** are `{ latitude, longitude, accuracyMeters }`; times are ISO 8601.
+- **Alerts** carry `version` (moved on by every change, on the old routes too), the `actions` the
+  caller may take, and `officer: { id, name }`, where `id` is the account linked to the officer
+  number, or null (D37); `officerNumber` is a PlateWatch extension.
+- **IDs are UUIDs (D38).** The aliases refuse any other hit or alert ID with 400. From S1c every
+  alert the server makes has a random UUID (before, `sc1-<hit>` and `c1-sc1-<hit>`); those older
+  alerts keep their IDs and stay on the console's current routes. An `Idempotency-Key` that is a UUID
+  names the Code 1 it raises, so a retry is the same alert.
+- **Duplicates** are stopped by the database (migration 020): one soft Code 1 per hit, and one open
+  Code 1 per hit. The handset, the watchdog, the officer's CODE 1 and a console escalation converge
+  on the same alert; a CODE 1 pressed after the hit's Code 1 closed is a new alarm. An escalated
+  Code 1 carries its hit.
+- **Never refused for an ended session:** the raise paths (`code1`, its location, `hot-list-hits`
+  and their `response` and `soft-code1`) take the device path when the session has ended, as the old
+  Code 1 routes do (D32).
+- Differences from the rebuild, kept from PlateWatch: console visibility (every console role sees
+  every open alert, as on the console's current routes) and who may act (dispatch and the
+  designated supervisors on a soft Code 1; any console role on a Code 1). See §8.
 
 ## 6. Testing
 
@@ -437,4 +474,5 @@ the analytics (14 checks, two officer handsets, production CSP, no console error
 | BE-16 | A list deleted elsewhere (WS5) | Applied on each handset as if deleted there (its sightings on that list go too, as on a local delete), but only once those sightings have been sent; a later local edit keeps the list |
 | BE-17 | Publishing system lists in EnforcementMAPS mode (WS5) | Console **Lists** publishes the lists in a PlateWatch backup file. A CSV / CivicMAPS import in the console itself is not built yet |
 | BE-18 | Shared handsets in EnforcementMAPS mode (WS5) | The list cursor is kept per officer, so an officer who signs in on a handset another officer used receives all of their own lists. The previous officer's lists stay on the handset (the server refuses changes to them: `not_yours`). **DECISION REQUIRED**: on a change of officer, should the handset hide or remove the previous officer's lists once they are sent? |
+| BE-19 | Safety rules where PlateWatch and the rebuild differ (WS4 S1c) | The `/api/safety` aliases keep PlateWatch's rules. (1) **Own alert:** the rebuild never lets the officer an alert is about acknowledge, resolve, escalate or clear it, even from a console role (a coerced officer cannot make the alarm go away); PlateWatch does not check this. (2) **Console visibility:** the rebuild shows a supervisor only Code 1s, their own and soft Code 1s addressed to them; PlateWatch shows every console role every open alert, with `forMe`. **DECISION REQUIRED**: adopt the rebuild's rules (on both route names)? |
 | BE-14 | Handset swapped mid-shift | The new handset continues the officer's daily I-N sequence from the backend on its first sync; one that issues **before** that sync (offline) can collide with the old handset's numbers and is refused (`sequence`) |

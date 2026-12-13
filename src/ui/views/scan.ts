@@ -10,7 +10,7 @@ import { serialPayment } from '../../lib/paymentQueue';
 import { onPaymentRetrySaved } from '../../lib/paymentRetry';
 import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
 import { approve, capturePlace, classifySessions, lookupCheck, paymentRefs, primarySource, timingPayment, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
-import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, permitOnRecord, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../../lib/patrolAlert';
+import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, permitOnRecord, sessionPermitDisplayed, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../../lib/patrolAlert';
 import { PatrolAlerts } from '../../lib/patrolRun';
 import { awaitingReview, evidenceGeometry, rememberForReview, reviewed, stillToReview } from '../../lib/patrolReview';
 import { html, nothing, type TemplateResult } from 'lit-html';
@@ -394,12 +394,6 @@ export function scanView(params: Record<string, string>, app: App): View {
   let rtLists: { hot: HotList[]; allow: AllowList[] } | null = null;
   /** One check at a time per plate, so a second read sees the timing the first one started. */
   const rtChains = new Map<string, Promise<void>>();
-  /**
-   * Permit-zone plates the officer answered "Permit displayed" for in this app session (list id and
-   * plate key, with the day): a later pass is not stopped again that day (no alert fatigue).
-   */
-  const permitDisplayed = new Set<string>();
-  const displayedKey = (listId: string, plate: string, at: number) => `${listId}|${plateKey(plate)}|${new Date(at).toDateString()}`;
   /** A plate opened in the result screen from a patrol alert; the run resumes when its workflow ends. */
   let alertHandoff: { item: Queued; button: ButtonId } | null = null;
   const alerts = new PatrolAlerts<Queued>({
@@ -504,7 +498,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     void logDiag('rt_check', { plate: plateKey(plate), listId: l.id, decision: d.kind, verdict: verdict.level, ...(verdict.level !== 'none' ? { kind: verdict.kind } : {}),
       ...(offer ? { code: offer.code } : {}), ...(lookup ? { payment: lookup.state } : {}), latencyMs: Date.now() - at });
     if (!nativeActive) return;
-    if (verdict.level === 'action' && verdict.kind === 'no_permit' && permitDisplayed.has(displayedKey(l.id, plate, at))) {
+    if (verdict.level === 'action' && verdict.kind === 'no_permit' && sessionPermitDisplayed.has(l.id, plate, at)) {
       rt.note = 'Permit zone: permit displayed earlier today';
       return;
     }
@@ -604,7 +598,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (effect.then === 'open') return openFromAlert(item, button);
     // Q7 and offence Dismiss: the plate stays queued for its full review at the end of the run.
     item.rt.note = effect.note;
-    if (button === 'dismiss_no_permit') permitDisplayed.add(displayedKey(item.list.id, item.s.plate, item.s.at));
+    if (button === 'dismiss_no_permit') sessionPermitDisplayed.add(item.list.id, item.s.plate, item.s.at);
     // Owner 12/12/2026: Code 1 is the man-down / duress alarm. The patrol ends, like the SOS
     // button, so the red Code 1 banner is on screen; the queue goes to the review.
     if (effect.then === 'end') return void (await patrol.stop());

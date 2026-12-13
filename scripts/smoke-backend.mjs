@@ -22,6 +22,7 @@ import { mkdtemp as mkdtempP, writeFile as writeFileP, access as accessP } from 
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import pg from 'pg';
 import puppeteer from 'puppeteer-core';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -86,7 +87,21 @@ async function until(what, fn, timeout = 30000) {
   throw new Error(`timed out waiting for ${what}${last instanceof Error ? `: ${last.message}` : ''}`);
 }
 
+/** A fresh database: the server then creates the control schema and the first context (WS4 S1a). */
+async function resetDatabase() {
+  const c = new pg.Client({ connectionString: DB });
+  await c.connect();
+  try {
+    const schemas = await c.query(`select nspname from pg_namespace where nspname like 'platewatch\\_%'`);
+    for (const { nspname } of schemas.rows) await c.query(`drop schema "${nspname}" cascade`);
+    await c.query('drop schema if exists public cascade; create schema public');
+  } finally {
+    await c.end();
+  }
+}
+
 async function main() {
+  await resetDatabase();
   const dir = await mkdtempP(join(tmpdir(), 'platewatch-backend-smoke-'));
   const server = spawn(process.execPath, [join(root, 'dist-server', 'server.mjs')], {
     cwd: root,

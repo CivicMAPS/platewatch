@@ -151,8 +151,10 @@ export async function officerCode1ForHit(
   cfg: SafetyConfig,
   o: { hitId: string; officer: string; keyId: string | null; at: number; now: number; location: Location; id?: string; note?: string },
 ): Promise<{ id: string; created: boolean }> {
-  // Lock order everywhere: the hit, then its soft Code 1 (as the watchdog and recordResponse do).
-  await q.query('select 1 from hot_hits where id = $1 for update', [o.hitId]);
+  // Lock order: the hit, then its soft Code 1. The hit is locked FOR NO KEY UPDATE, which still
+  // serialises the answer paths but never blocks the key-share lock a new Code 1's foreign key takes
+  // on it: a console escalation (soft Code 1 locked, then a Code 1 for the hit) cannot deadlock this.
+  await q.query('select 1 from hot_hits where id = $1 for no key update', [o.hitId]);
   const soft = (await q.query<{ id: string }>("select id from alerts where hit_id = $1 and kind = 'soft_code1' and status in ('active', 'radio_requested') for update", [o.hitId])).rows[0];
   await recordResponse(q, o.hitId, { response: 'code1', at: o.at, officer: o.officer, note: o.note });
   const out = await raiseAlert(q, cfg, { id: o.id, kind: 'code1', hitId: o.hitId, cause: 'hot_list_code1', raisedBy: 'officer', officerNumber: o.officer, keyId: o.keyId, at: o.at, location: o.location, now: o.now });
@@ -215,7 +217,7 @@ export async function raiseOverdueSoftCode1(
   now: number,
 ): Promise<{ id: string; created: boolean }> {
   return tx(db, async (q) => {
-    const cur = (await q.query<{ response: string | null }>('select response from hot_hits where id = $1 for update', [h.id])).rows[0];
+    const cur = (await q.query<{ response: string | null }>('select response from hot_hits where id = $1 for no key update', [h.id])).rows[0];
     if (!cur || cur.response) return { id: '', created: false };
     return raiseAlert(q, cfg, { kind: 'soft_code1', hitId: h.id, cause: 'hot_list_timeout', raisedBy: 'server_watchdog', officerNumber: h.officer_number, keyId: h.device_key_id, at: now, location: h.lat === null ? null : { lat: h.lat, lng: h.lng!, accuracyM: h.accuracy_m ?? undefined }, now });
   });
@@ -381,7 +383,7 @@ export function registerSafety(
     return tx(db, async (q) => {
       const hitId = await upsertHit(q, keyId, b.hit ?? {}, cfg);
       // Locked like the watchdog's check: an answer recorded meanwhile wins, never an alarm for it.
-      const hit = (await q.query<{ officer_number: string; response: string | null }>('select officer_number, response from hot_hits where id = $1 for update', [hitId])).rows[0]!;
+      const hit = (await q.query<{ officer_number: string; response: string | null }>('select officer_number, response from hot_hits where id = $1 for no key update', [hitId])).rows[0]!;
       if (hit.response) return { id: null, status: 'not_needed', response: hit.response };
       const out = await raiseAlert(q, cfg, { kind: 'soft_code1', hitId, cause: 'hot_list_timeout', raisedBy: 'handset', officerNumber: hit.officer_number, keyId, at: num(b.at) ?? now, location: loc(b.location), now });
       return { id: out.id, status: 'raised' };

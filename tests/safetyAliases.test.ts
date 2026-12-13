@@ -12,7 +12,8 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../server/app';
 import type { Db } from '../server/db';
-import { runWatchdog, type SafetyConfig } from '../server/safety';
+import { alertActions, officerCode1ForHit, runWatchdog, type SafetyConfig } from '../server/safety';
+import { tx } from '../server/db';
 import { openContext } from '../server/tenancy';
 import { generateSigningKey } from '../src/lib/inNumber';
 import { at } from './fixtures';
@@ -34,12 +35,12 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
   const keys: Record<string, string> = {};
   const accountOf4471 = randomUUID();
 
-  type Opts = { body?: unknown; officer?: string; staff?: string; consoleToken?: boolean; headers?: Record<string, string> };
+  type Opts = { body?: unknown; officer?: string; staff?: string; consoleToken?: boolean; anonymous?: boolean; headers?: Record<string, string> };
   const call = async (method: string, path: string, o: Opts = {}) => {
     const headers: Record<string, string> = { ...(o.headers ?? {}) };
     if (o.consoleToken) headers.Authorization = `Bearer ${CONSOLE}`;
     else if (o.staff) Object.assign(headers, { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': o.staff });
-    else Object.assign(headers, { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': keys[o.officer ?? '4471']!, 'X-Officer-Number': o.officer ?? '4471' });
+    else Object.assign(headers, { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': keys[o.officer ?? '4471']! }, o.anonymous ? {} : { 'X-Officer-Number': o.officer ?? '4471' });
     if (o.body !== undefined) headers['Content-Type'] = 'application/json';
     const res = await fetch(base + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) });
     const text = await res.text();
@@ -70,10 +71,12 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
     for (const [i, st] of roster.entries()) expect((await call('POST', '/api/console/staff', i ? { staff: 'S1', body: st } : { consoleToken: true, body: st })).status).toBe(200);
     await call('POST', '/api/console/staff/S1/shift', { staff: 'S1', body: { day: '2026-11-21', on: true } });
     await db.query("update staff set account_id = $1 where id = 'O4471'", [accountOf4471]);
-    for (const officer of ['4471', '5123']) {
+    // Two handsets with an officer number, and two registered without one ("unknown").
+    for (const officer of ['4471', '5123', 'anonA', 'anonB']) {
       const key = await generateSigningKey();
       keys[officer] = key.keyId;
-      expect((await call('POST', '/api/devices/register', { officer, body: { publicJwk: key.publicJwk, label: `handset ${officer}`, officerNumber: officer } })).status).toBe(200);
+      const anonymous = officer.startsWith('anon');
+      expect((await call('POST', '/api/devices/register', { officer, anonymous, body: { publicJwk: key.publicJwk, label: `handset ${officer}`, ...(anonymous ? {} : { officerNumber: officer }) } })).status).toBe(200);
       expect((await call('POST', `/api/console/devices/${key.keyId}/decision`, { staff: 'S1', body: { approve: true } })).json).toEqual({ status: 'approved' });
     }
   });
@@ -219,6 +222,48 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
     // An officer without an account: officer.id is null, the number is still there (D37).
     const other = await call('POST', '/api/safety/code1', { officer: '5123', body: {} });
     expect(other.json.alert).toMatchObject({ officer: { id: null, name: 'Officer 5123' }, officerNumber: '5123' });
+  });
+
+  it('handsets without an officer number are told apart by device key: separate duress, no cancelling each other\'s', async () => {
+    const a = await call('POST', '/api/safety/code1', { officer: 'anonA', anonymous: true, body: { location: where } });
+    const b = await call('POST', '/api/safety/code1', { officer: 'anonB', anonymous: true, body: {} });
+    expect([a.status, b.status]).toEqual([201, 201]);
+    expect(a.json.alert.officerNumber).toBe('unknown');
+    expect(b.json.alert.id).not.toBe(a.json.alert.id); // a second emergency, not a repeat of the first
+    expect((await call('POST', '/api/safety/code1', { officer: 'anonA', anonymous: true, body: {} })).json).toMatchObject({ created: false, alert: { id: a.json.alert.id } });
+    expect((await call('POST', `/api/safety/code1/${a.json.alert.id}/cancel`, { officer: 'anonB', anonymous: true, body: { reason: 'not mine' } })).status).toBe(404);
+    expect((await call('POST', `/api/safety/code1/${a.json.alert.id}/location`, { officer: 'anonB', anonymous: true, body: { location: where } })).status).toBe(404);
+    const feedB = (await call('GET', '/api/safety/alerts', { officer: 'anonB', anonymous: true })).json.alerts;
+    expect(feedB.find((x: { id: string }) => x.id === a.json.alert.id)).toMatchObject({ actions: [] }); // a branch Code 1, not its own
+    expect(feedB.find((x: { id: string }) => x.id === b.json.alert.id)).toMatchObject({ actions: ['cancel'] });
+    for (const [who, id] of [['anonA', a.json.alert.id], ['anonB', b.json.alert.id]]) {
+      expect((await call('POST', `/api/safety/code1/${id}/cancel`, { officer: who, anonymous: true, body: { reason: 'test' } })).status).toBe(200);
+    }
+  });
+
+  it("an officer's CODE 1 and a console escalation of the same soft Code 1 at once: no deadlock, one Code 1", async () => {
+    const h = newHit();
+    await call('POST', '/api/safety/hot-list-hits', { body: h });
+    clock += 60_000;
+    const soft = (await call('POST', `/api/safety/hot-list-hits/${h.id}/soft-code1`, { body: {} })).json.alert.id as string;
+    // The console holds the soft Code 1 (as an escalation does) ...
+    const consoleSide = await db.connect();
+    try {
+      await consoleSide.query('begin');
+      const row = (await consoleSide.query('select kind, status, recipients from alerts where id = $1 for update', [soft])).rows[0];
+      // ... while the officer's CODE 1 takes the hit and waits for the soft Code 1.
+      const officerSide = tx(db, (q) => officerCode1ForHit(q, SAFETY, { hitId: h.id, officer: '4471', keyId: keys['4471']!, at: clock, now: clock, location: null }));
+      for (let i = 0; i < 50 && !(await db.query("select 1 from pg_stat_activity where wait_event_type = 'Lock' and query like '%from alerts where hit_id%'")).rowCount; i++) await new Promise((r) => setTimeout(r, 20));
+      // The escalation's Code 1 references the hit; it must not wait on the officer's hit lock.
+      const staff = { id: 'D1', name: 'Dispatcher Kim', role: 'dispatch', team: null, branch: 'parking', officer_number: null } as never;
+      const out = await alertActions(SAFETY, () => clock).escalate(consoleSide, row, staff, {}, soft);
+      await consoleSide.query('commit');
+      const officer = await officerSide;
+      expect(officer.id).toBe(out.code1); // converged on the escalation's Code 1
+    } finally {
+      consoleSide.release();
+    }
+    expect((await db.query("select count(*)::int as n from alerts where hit_id = $1 and kind = 'code1'", [h.id])).rows[0].n).toBe(1);
   });
 
   it('hosted: the aliases are not served (CivicMAPS answers them, D34); CORS allows Idempotency-Key', async () => {

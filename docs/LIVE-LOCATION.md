@@ -1,7 +1,7 @@
 # Live location and map: contracts (WS4)
 
 The contracts for WS4, officer live location and the map interface. The decisions behind this
-document are in [`plans/WS4-live-location-map.md`](plans/WS4-live-location-map.md) (D1–D22). Where
+document are in [`plans/WS4-live-location-map.md`](plans/WS4-live-location-map.md) (D1–D26). Where
 the two differ, the workplan wins. Written in slice S0, which adds no UI, no handset change, no
 migration and no deploy (D22). Routes marked **planned** don't exist yet; each is built in the
 slice named.
@@ -14,9 +14,9 @@ exist (D2) and keeps every route the field handsets already call (D15).
 
 | Feature | Preview | Rebuild | PlateWatch | Slice |
 |---|---|---|---|---|
-| Sign-in (D13) | `/api/auth/*` | `POST /api/auth/login`, `/logout`, `GET /api/auth/session`, `/contexts` | Same names, **planned**. Email or badge number plus password, hashed; no PIN. The device token stays as the transport credential; every location and safety call also carries the officer's session, and the server takes the officer from the session, not from `X-Officer-Number` (transition: Q13). | S1 |
+| Sign-in (D13) | `/api/auth/*` | `POST /api/auth/login`, `/logout`, `GET /api/auth/session`, `/contexts` | Same names, **planned**. Email or badge number plus password, hashed; no PIN. Badge sign-in works only after an email sign-in in the last 24 h (D23). The device token stays as the transport credential; every location and safety call also carries the officer's session, and the server takes the officer from the session, not from `X-Officer-Number`. Until a web release ships sign-in, 1.6.0 handsets that send only `X-Officer-Number` keep working; each use is logged and the header is retired with a sunset (D25). | S1 |
 | Operating context (D19, D20) | none | `X-CivicMAPS-Context: <binding>`, `/api/auth/contexts` | Same header and route, **planned**. Selects the per-context schema, only among the officer's grants (§4). | S1 |
-| Duty (D14) | `POST /api/officer/me/status/off-duty` | `GET /api/duty/me`, `POST /api/duty/me/sign-on`, `/sign-off`; supervisor `POST /api/duty/officers/:officerId/sign-on`, `/sign-off` | Same names, **planned**. Signing off ends sharing and any pulse token. | S1 |
+| Duty (D14) | `POST /api/officer/me/status/off-duty` | `GET /api/duty/me`, `POST /api/duty/me/sign-on`, `/sign-off`; supervisor `POST /api/duty/officers/:officerId/sign-on`, `/sign-off` | Same names, **planned**. Signing off ends sharing and any pulse token. Duty status, not the roster, decides soft Code 1 recipients and on-shift handsets (D24). | S1 |
 | Accounts (D18) | admin pages | identity and officer management | Console pages for compliance leads, **planned**, extending `staff` (no second roster). | S1 |
 | Own live position | `POST`/`DELETE /api/officer/me/location` | none | **Proposed:** `POST`/`DELETE /api/duty/me/location`. Name to confirm with the S4 plan. | S4 |
 | Share toggle | `GET`/`PUT /api/officer/me/share-location` | none | **Proposed:** `GET`/`PUT /api/duty/me/share-location`. | S4 |
@@ -92,8 +92,11 @@ The full model is in the workplan, §2.1. In short:
   statements signed under today's single `PLATEWATCH_COUNCIL` stay valid.
 - S1 must prove that a Code 1 in one context never reaches another, including two councils that
   both have a branch called `parking`.
-- The live server keeps everything in `public` today. S1 includes a written plan for it (Q14). No
-  deploy without the owner's approval.
+- The live server keeps everything in `public` today. It **moves into `platewatch_<id>`** (D26), so
+  a connection that doesn't set its schema fails instead of reading a council's data. The move
+  uses `ALTER … SET SCHEMA` in one transaction (no row copy), after a snapshot and a rehearsal on
+  a restored copy; afterwards `public` stays empty and locked. No deploy without the owner's
+  approval.
 
 ## 5. Realtime (D16)
 
@@ -227,13 +230,10 @@ and coordinate system against it, and ask the owner about anything that doesn't 
 
 ## 7. Open questions
 
-From the workplan (Q12–Q15, before S1 unless marked), plus questions this document raises:
+Q12–Q14 are answered (D23–D26). Still open, from the workplan and from this document:
 
-- **Q12** Badge sign-in needing an email sign-in within the last 24 h: does that rebuild rule apply?
-- **Q13** Duty state and the roster `shifts` for soft Code 1 recipients and D6; accepting handsets
-  that still send `X-Officer-Number` during the transition.
-- **Q14** The live data: map `public` as the first context in place, or move it.
-- **Q15** (later) The retirement period for the old safety route names.
+- **Q15** (later) The retirement periods for the old safety route names (D15) and for
+  `X-Officer-Number` (D25).
 - **New, before S1:** the three safety routes whose shapes differ from the rebuild (§2): alias
   `soft-code1` (body vs path), keep `receipt` PlateWatch-only, and map console actions onto
   `/api/safety/alerts/:id/actions`?

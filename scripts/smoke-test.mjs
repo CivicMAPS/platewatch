@@ -2173,6 +2173,19 @@ async function main() {
     await p2.setViewport({ width: 412, height: 915, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await p2.setGeolocation(GPS);
     await p2.emulateTimezone('Australia/Melbourne');
+    // The Maps SDK and tiles stubbed as on the main page: the restored review opens Home and the
+    // confirm screen on this page too.
+    const cdp2 = await p2.createCDPSession();
+    await cdp2.send('Fetch.enable', { patterns: [{ urlPattern: 'https://tile.openstreetmap.org/*' }, { urlPattern: 'https://maps.googleapis.com/maps/api/js?*' }] });
+    cdp2.on('Fetch.requestPaused', ({ requestId, request }) => {
+      const sdk = request.url.startsWith('https://maps.googleapis.com/');
+      const body = sdk ? `(${googleMapsFixture})();` : '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#ebeddc"/></svg>';
+      void cdp2.send('Fetch.fulfillRequest', {
+        requestId, responseCode: 200,
+        responseHeaders: [{ name: 'Content-Type', value: sdk ? 'application/javascript' : 'image/svg+xml' }, { name: 'Cache-Control', value: 'no-store' }],
+        body: Buffer.from(body).toString('base64'),
+      }).catch((error) => { if (!error.message.includes('Invalid InterceptionId')) problems.push(redactMapsKey(error.message)); });
+    });
     p2.on('pageerror', (e) => problems.push(`patrol page: ${e.message}`));
     p2.on('console', (m) => { if (m.type() === 'error') problems.push(`patrol page: ${m.text()}`); });
     await p2.evaluateOnNewDocument(() => {

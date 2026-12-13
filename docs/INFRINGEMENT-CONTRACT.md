@@ -68,11 +68,23 @@ needs a new version (1.2 and on) and its own schema file; existing versions are 
 | `1.0` / `1.1` | anything else | number **rejected** (`invalid_handoff`); the statement is kept in the chain | — |
 | other / missing | — | number **rejected** | — |
 
-After a hand-off passes the contract, the verifier also refuses a position check answered "moved"
-(`sighting.positionCheck.samePosition` not `true`) with `position_check`. The schema allows
-`false`, but the client never opens the wizard on that answer, and the verifier does not trust the
-client. The number is rejected and the chain is kept, as for any business rule. A hand-off without a
-position check is not affected (whether a 1.1 overstay must carry one is an open owner decision).
+After a hand-off passes the contract, the verifier applies the position check rules
+(`positionCheckRefusal`; owner decisions 13/12/2026). Each refusal is `position_check`: the number is
+rejected and the chain is kept, as for any business rule.
+
+| Hand-off | Position check | Result |
+|---|---|---|
+| any label, any offence | answered "moved" (`samePosition` not `true`) | refused |
+| `1.1`, offence 701 | missing | refused |
+| `1.1`, offence 701 | "same" | accepted |
+| `1.0-standalone` (bundle path), 701 | missing | accepted: some were signed before the check existed |
+| `1.1` or `1.0-standalone`, offence 702 | missing | accepted |
+| plain `1.0` | never carries one | accepted |
+
+The schema allows `false`, but the client never opens the wizard on that answer, and the verifier
+does not trust the client. A genuine 1.1 701 always carries the check: 701 is offered only on an
+overstay scan, and the client asks "Same position?" before the wizard (`needsPositionCheck`,
+`buildHandoff`).
 
 A rejection lists the first three schema errors. For a `1.0` record that fails both checks they are
 labelled `as 1.0:` (its own contract) and `as standalone 1.0 (1.1 rules):`, interleaved.
@@ -81,7 +93,13 @@ labelled `as 1.0:` (its own contract) and `as standalone 1.0 (1.1 rules):`, inte
 labelling them `1.0` (Nov–Dec 2026, before the split). The verifier accepts them only on the
 signed-bundle path (`POST /api/infringements/statements`), which standalone handsets use
 (`checkHandoff(h, { allowStandalone1_0: true })`). CivicMaps' embedded `confirmIssued` path only
-ever receives plain 1.0 from its own builder, so there 1.0 means strict 1.0. They are signed and may already be queued on
+ever receives plain 1.0 from its own builder, so there 1.0 means strict 1.0.
+
+**When the bundle path stops accepting `1.0-standalone`** (owner decision 13/12/2026): once
+**every** standalone handset runs a client with this contract (which labels these records 1.1)
+**and** has no queued bundles left, **and** a fixed cut-off date set by the owner has passed. From
+then on, 1.0 means strict 1.0 on every path. **The cut-off date is an open owner decision; none is
+set.** Until it is, `allowStandalone1_0` stays on for the bundle path. They are signed and may already be queued on
 handsets. They are **never relabelled or rewritten**: the check runs on a relabelled copy, and the
 record's signed hash must still match. The profile is stored on the `issued` event
 (`infringement_events.data.handoffContract`).

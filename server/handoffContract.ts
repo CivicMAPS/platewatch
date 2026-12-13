@@ -48,11 +48,22 @@ export function checkHandoff(h: unknown, options: HandoffCheckOptions = {}): Han
 }
 
 /**
- * The officer answered "Same position? (tyre/valve)" with No: the vehicle moved, so there is no
- * overstay to issue. The client never opens the wizard on that answer; the verifier refuses it too,
- * rather than trusting the client. A hand-off without a position check is not affected here.
+ * Position check rules, applied by the verifier after the contract check (owner decisions,
+ * 13/12/2026; docs/INFRINGEMENT-CONTRACT.md):
+ *
+ * - Any hand-off whose officer answered "Same position? (tyre/valve)" with No (`samePosition` not
+ *   true) is refused: the vehicle moved, so there is no overstay. The client never opens the wizard
+ *   on that answer; the verifier does not trust the client.
+ * - A 1.1 overstay (offence 701) must carry the position check. The client always asks on an
+ *   overstay before the wizard, so a genuine 1.1 701 always has it.
+ * - A standalone record labelled 1.0 (`1.0-standalone`) may omit it: some were signed before the
+ *   check existed. A plain 1.0 record never carries it.
+ *
+ * Returns the reason for refusal, or null.
  */
-export function positionCheckFailed(h: unknown): boolean {
+export function positionCheckRefusal(h: unknown, issued: { offenceCode: string; profile: HandoffProfile }): string | null {
   const pos = (h as { sighting?: { positionCheck?: { samePosition?: unknown } } } | null)?.sighting?.positionCheck;
-  return pos !== undefined && pos !== null && pos.samePosition !== true;
+  if (pos !== undefined && pos !== null && pos.samePosition !== true) return 'The officer recorded that the vehicle had moved.';
+  if ((pos === undefined || pos === null) && issued.offenceCode === '701' && issued.profile === '1.1') return 'A 1.1 overstay (701) needs the position check (tyre/valve).';
+  return null;
 }

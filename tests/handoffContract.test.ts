@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
-import { checkHandoff, positionCheckFailed } from '../server/handoffContract';
+import { checkHandoff, positionCheckRefusal } from '../server/handoffContract';
 
 /** The signed-bundle path (standalone handsets): standalone records labelled 1.0 are allowed. */
 const BUNDLE = { allowStandalone1_0: true } as const;
@@ -205,17 +205,30 @@ describe('host version gate (before the wizard allocates a number)', () => {
   });
 });
 
-describe('position check (security review of #152, finding 1)', () => {
+describe('position check (security review of #152 finding 1; owner decision 13/12/2026)', () => {
   const [, base] = fixtures('embedded-1.0')[0]!;
-  const withPos = (positionCheck: unknown) => ({ ...base, schemaVersion: '1.1', sighting: { ...base.sighting, positionCheck } });
-  it('"moved" (samePosition false) validates against the schema but the verifier refuses it', () => {
-    const moved = withPos({ samePosition: false, at: base.times.scanAt });
+  const same = { samePosition: true, at: base.times.scanAt };
+  const sighting = (positionCheck?: unknown) => ({ ...base.sighting, ...(positionCheck === undefined ? {} : { positionCheck }) });
+  const v1_1 = (positionCheck?: unknown) => ({ ...base, schemaVersion: '1.1', sighting: sighting(positionCheck) });
+  const refusal = (h: unknown, offenceCode: '701' | '702', profile: '1.0' | '1.1' | '1.0-standalone') => positionCheckRefusal(h, { offenceCode, profile });
+
+  it('"moved" validates against the schema but is refused, for any offence and label', () => {
+    const moved = v1_1({ samePosition: false, at: base.times.scanAt });
     expect(checkHandoff(moved)).toEqual({ ok: true, profile: '1.1' });
-    expect(positionCheckFailed(moved)).toBe(true);
+    for (const code of ['701', '702'] as const) {
+      expect(refusal(moved, code, '1.1')).toMatch(/moved/);
+      expect(refusal({ ...moved, schemaVersion: '1.0' }, code, '1.0-standalone')).toMatch(/moved/);
+    }
   });
-  it('"same", or no position check, is not refused here', () => {
-    expect(positionCheckFailed(withPos({ samePosition: true, at: base.times.scanAt }))).toBe(false);
-    expect(positionCheckFailed(base)).toBe(false);
-    expect(positionCheckFailed(null)).toBe(false);
+  it('a 1.1 overstay (701) without a position check is refused', () => {
+    expect(refusal(v1_1(), '701', '1.1')).toMatch(/needs the position check/);
+    expect(refusal(v1_1(same), '701', '1.1')).toBeNull();
+  });
+  it('a 1.0-standalone 701 may omit it; a 702 and a plain 1.0 record are not affected', () => {
+    expect(refusal({ ...base, sighting: sighting() }, '701', '1.0-standalone')).toBeNull();
+    expect(refusal({ ...base, sighting: sighting(same) }, '701', '1.0-standalone')).toBeNull();
+    expect(refusal(v1_1(), '702', '1.1')).toBeNull();
+    expect(refusal(base, '701', '1.0')).toBeNull();
+    expect(refusal(null, '701', '1.1')).toMatch(/needs the position check/);
   });
 });

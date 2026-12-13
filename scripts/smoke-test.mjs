@@ -1805,6 +1805,7 @@ async function main() {
 
   // Owner 11/12/2026: Settings is an index of sub-pages. Officers get display, the segment
   // alarm and app updates; everything operational sits under Administration (DTS), unlocked for now.
+  // Owner 12/12/2026 (1.6.0): alert sound, volume and vibration are the officer's own.
   await page.goto(`${ORIGIN}/#/settings`);
   await page.waitForSelector('[data-testid=settings-admin]');
   const groups = await page.evaluate(() => {
@@ -1812,8 +1813,8 @@ async function main() {
     return { officer: ids('[data-testid=settings-officer]'), admin: ids('[data-testid=settings-admin]'),
       lock: document.querySelector('[data-testid=admin-lock]')?.textContent ?? '' };
   });
-  if (groups.officer.join() !== 'display,alarm,updates') throw new Error(`officer settings: ${groups.officer.join()}`);
-  for (const p of ['patrol', 'alerts', 'printer', 'device', 'connection', 'data', 'diagnostics', 'maps']) {
+  if (groups.officer.join() !== 'display,alarm,updates,alerts') throw new Error(`officer settings: ${groups.officer.join()}`);
+  for (const p of ['patrol', 'printer', 'device', 'connection', 'data', 'diagnostics', 'maps']) {
     if (!groups.admin.includes(p)) throw new Error(`admin settings missing ${p}: ${groups.admin.join()}`);
   }
   if (!/unlocked/i.test(groups.lock)) throw new Error(`admin group should read Unlocked: ${groups.lock}`);
@@ -1823,7 +1824,22 @@ async function main() {
   await page.goto(`${ORIGIN}/#/settings/display`);
   await page.waitForSelector('[data-testid=theme-light]', { visible: true });
   if (await page.$('[data-testid=admin-note]')) throw new Error('officer page shows the admin note');
-  log('settings: index with officer pages (display, alarm, updates) and Administration (DTS) unlocked');
+  // 1.6.0: the officer's alert volume, kept apart from vibration.
+  await page.goto(`${ORIGIN}/#/settings/alerts`);
+  await page.waitForSelector('[data-testid=alert-volume]', { visible: true });
+  if (await page.$('[data-testid=admin-note]')) throw new Error('alert settings show the admin note');
+  await page.$eval('[data-testid=alert-volume]', (el) => { el.value = '40'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+  await page.waitForFunction(() => document.querySelector('[data-testid=alert-volume-value]')?.textContent === '40%');
+  await page.click('[data-testid=alert-vibrate]');
+  const alertSettings = await page.evaluate(async () => {
+    const db = await new Promise((ok, no) => { const r = indexedDB.open('platewatch'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+    const kv = await new Promise((ok) => { const r = db.transaction('kv').objectStore('kv').get('settings'); r.onsuccess = () => ok(r.result); });
+    db.close();
+    return kv;
+  });
+  if (alertSettings?.alertVolume !== 40 || alertSettings?.vibrate !== false || alertSettings?.sound !== true) throw new Error(`alert settings not saved: ${JSON.stringify(alertSettings && { v: alertSettings.alertVolume, vib: alertSettings.vibrate, s: alertSettings.sound })}`);
+  await page.click('[data-testid=alert-vibrate]');
+  log('settings: index with officer pages (display, alarm, updates, alert sound & vibration) and Administration (DTS) unlocked; volume and vibration saved apart');
 
   // Field diagnostics recorded the camera, captures and confirmed records, and can be exported.
   await page.goto(`${ORIGIN}/#/settings/diagnostics`);
@@ -2147,6 +2163,137 @@ async function main() {
     }), oldName);
     if (overflow.length) throw new Error(`screens wider than 412 px:\n${overflow.join('\n')}`);
     log(`every screen fits 412 px at 100% and 130% font (${routes.length} screens, long list name)`);
+  }
+
+  // 1.6.0 real-time patrol alerts (owner 12/12/2026). The native patrol camera is stood in for by a
+  // fake PatrolCamera behind Capacitor's native bridge (this page only): sightings go in, banner
+  // calls come out. The banner itself is native and checked on the phone (PR field-test list).
+  {
+    const p2 = await browser.newPage();
+    await p2.setViewport({ width: 412, height: 915, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    await p2.setGeolocation(GPS);
+    await p2.emulateTimezone('Australia/Melbourne');
+    p2.on('pageerror', (e) => problems.push(`patrol page: ${e.message}`));
+    p2.on('console', (m) => { if (m.type() === 'error') problems.push(`patrol page: ${m.text()}`); });
+    await p2.evaluateOnNewDocument(() => {
+      const methods = ['start', 'stop', 'alert', 'release', 'readText', 'deviceStatus', 'permissionHealth', 'openAppSettings', 'showAlert', 'closeAlert', 'showConfirm', 'hidePanel', 'showPanel', 'removeListener'];
+      const fake = { calls: [], cbs: {}, n: 0 };
+      fake.emit = (event, data) => { for (const c of Object.values(fake.cbs)) if (c.event === event) c.callback(data); };
+      window.__patrol = fake;
+      window.Capacitor = {
+        PluginHeaders: [{ name: 'PatrolCamera', methods: [...methods.map((name) => ({ name, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }] }],
+        nativePromise: async (_plugin, method, options) => {
+          fake.calls.push({ method, options: JSON.parse(JSON.stringify(options ?? {})) });
+          if (method === 'removeListener') { delete fake.cbs[options.callbackId]; return undefined; }
+          if (method === 'deviceStatus') return { battery: 0.9, charging: false, batteryTemperature: 30, thermal: 0 };
+          if (method === 'readText') throw new Error('no native OCR in the smoke test');
+          if (method === 'stop') setTimeout(() => fake.emit('finished', {}), 0);
+          return undefined;
+        },
+        nativeCallback: (_plugin, _method, options, callback) => {
+          const id = String(++fake.n);
+          fake.cbs[id] = { event: options.eventName, callback };
+          return id;
+        },
+      };
+    });
+    await p2.goto(`${ORIGIN}/#/`);
+    await p2.waitForSelector('main', { timeout: 15000 });
+    // Officer number for the hot-list answer; an overstay already running on the timed list.
+    const before = await p2.evaluate((listId) => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => {
+        const d = e.target.result;
+        const tx = d.transaction(['kv', 'lists', 'observations'], 'readwrite');
+        let old;
+        tx.objectStore('kv').get('settings').onsuccess = (ev) => { old = ev.target.result; tx.objectStore('kv').put({ ...old, officerNumber: '4471' }, 'settings'); };
+        tx.objectStore('lists').get(listId).onsuccess = (ev) => {
+          const r = ev.target.result.restrictions[0];
+          const startedAt = Date.now() - (r.limitMinutes + r.graceMinutes + 30) * 60_000;
+          tx.objectStore('observations').put({ id: 'smoke-rt-overstay', listId, plate: 'KZX417', key: 'KZX417', firstScanId: 'smoke-rt-first', lastScanId: 'smoke-rt-first',
+            startedAt, restrictionId: r.id, restrictionCode: r.code, limitMinutes: r.limitMinutes, graceMinutes: r.graceMinutes, allowanceEndsAt: startedAt + r.limitMinutes * 60_000,
+            windowEndsAt: Date.now() + 6 * 3600_000, status: 'active', overstayFlaggedAt: null, closedAt: null, scanCount: 1 });
+        };
+        tx.oncomplete = () => { d.close(); res(old); };
+      };
+    }), timedId);
+    await p2.goto(timedUrl.replace('#/list/', '#/scan/'));
+    await p2.reload();
+    await p2.waitForSelector('[aria-label="Start walking patrol"]', { visible: true, timeout: 20000 });
+    await p2.click('[aria-label="Start walking patrol"]');
+    await p2.waitForFunction(() => window.__patrol.calls.some((c) => c.method === 'start') && Object.values(window.__patrol.cbs).some((c) => c.event === 'alertAnswer'), { timeout: 15000 });
+    const calls = (method) => p2.evaluate((m) => window.__patrol.calls.filter((c) => c.method === m).map((c) => c.options), method);
+    const waitCalls = (method, n) => p2.waitForFunction((m, k) => window.__patrol.calls.filter((c) => c.method === m).length >= k, { timeout: 20000 }, method, n);
+    const sight = (plate) => p2.evaluate((plate) => {
+      const c = document.createElement('canvas');
+      c.width = 1280; c.height = 720;
+      const g = c.getContext('2d');
+      g.fillStyle = '#556'; g.fillRect(0, 0, 1280, 720);
+      g.fillStyle = '#fff'; g.fillRect(440, 300, 400, 120);
+      g.fillStyle = '#000'; g.font = 'bold 90px monospace'; g.fillText(plate, 465, 395);
+      window.__patrol.emit('sighting', { plate, raw: plate, at: Date.now(), path: c.toDataURL('image/jpeg', 0.8), x: 440, y: 300, width: 400, height: 120, captureMode: 'multi', manual: false, zoom: 1 });
+    }, plate);
+
+    // Hot list: the run pauses on the banner (Code 1, Confirmed, Dismiss) with sound, volume and vibration.
+    await sight('BAD999');
+    await waitCalls('showAlert', 1);
+    const [hotBanner] = await calls('showAlert');
+    if (hotBanner.tone !== 'hot' || hotBanner.title !== 'Hot list' || hotBanner.plate !== 'BAD999') throw new Error(`hot-list banner: ${JSON.stringify(hotBanner)}`);
+    if (hotBanner.buttons.map((b) => b.id).join() !== 'code1,confirmed,hot_dismiss') throw new Error(`hot-list buttons: ${hotBanner.buttons.map((b) => b.id)}`);
+    if (typeof hotBanner.volume !== 'number' || hotBanner.sound !== true) throw new Error(`banner sound settings: ${JSON.stringify(hotBanner)}`);
+    // Q1: the camera keeps reading while paused; the overstay waits its turn.
+    await sight('KZX417');
+    await sleep(1500);
+    if ((await calls('showAlert')).length !== 1) throw new Error('a second banner opened while the run was paused');
+    // Q7: Dismiss logs SAFE & CLEAR quietly and the run carries on; the overstay banner follows.
+    await p2.evaluate((id) => window.__patrol.emit('alertAnswer', { id, button: 'hot_dismiss' }), hotBanner.id);
+    await waitCalls('closeAlert', 1);
+    await waitCalls('showAlert', 2);
+    const offence = (await calls('showAlert'))[1];
+    if (offence.plate !== 'KZX417' || !/^701 · /.test(offence.title) || offence.buttons.map((b) => b.id).join() !== 'issue,dismiss_offence') throw new Error(`overstay banner: ${JSON.stringify(offence)}`);
+    const hotAnswers = await p2.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('hotEvents').objectStore('hotEvents').getAll().onsuccess = (ev) => res(ev.target.result.filter((x) => x.kind === 'acknowledged' && x.officerNumber === '4471' && x.response === 'safe_clear').length); };
+    }));
+    if (hotAnswers < 1) throw new Error('hot-list Dismiss was not logged as SAFE & CLEAR');
+    // Issue infringement: the existing result screen over the paused camera, then back to the camera.
+    await p2.evaluate((id) => window.__patrol.emit('alertAnswer', { id, button: 'issue' }), offence.id);
+    await waitCalls('hidePanel', 1);
+    await p2.waitForSelector('[data-testid=position-check], [data-testid=handoff-sheet], [data-testid=next-scan]', { visible: true, timeout: 20000 });
+    await p2.screenshot({ path: join(shots, 'patrol-alert-result.png') });
+    if (await p2.$('[data-testid=position-check]')) {
+      await p2.click('[data-testid=position-moved]');
+      await p2.waitForSelector('[data-testid=position-check]', { hidden: true });
+    }
+    await p2.waitForSelector('[data-testid=next-scan]:not([disabled])', { visible: true, timeout: 20000 });
+    await p2.click('[data-testid=next-scan]');
+    await waitCalls('showPanel', 1);
+    // A valid permit: a green tick only. A plain first sighting: its timing starts at the read (Q4).
+    await sight('RES001');
+    await waitCalls('showConfirm', 1);
+    const [tick] = await calls('showConfirm');
+    if (tick.plate !== 'RES001' || tick.text !== 'Permit valid') throw new Error(`permit confirmation: ${JSON.stringify(tick)}`);
+    await sight('MWD552');
+    await p2.waitForFunction(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) => res(ev.target.result.some((o) => o.plate === 'MWD552' && o.status === 'active')); };
+    }), { timeout: 20000, polling: 500 });
+    if ((await calls('showAlert')).length !== 2) throw new Error('a banner opened for a plate needing no action');
+    // End of run: the hot-list plate is still reviewed for its parking result; the overstay worked
+    // from its banner has left the queue.
+    await p2.evaluate(() => window.__patrol.emit('finished', {}));
+    await p2.waitForSelector('[data-testid=patrol-note]', { visible: true, timeout: 20000 });
+    const note = await p2.$eval('[data-testid=patrol-note]', (e) => e.textContent.trim());
+    const remaining = await p2.$eval('[data-testid=review-remaining]', (e) => e.textContent.trim());
+    if (note !== 'On patrol: Hot list: SAFE & CLEAR') throw new Error(`review note: ${note}`);
+    if (remaining !== '2 more to review') throw new Error(`review queue after the run: ${remaining}`);
+    await p2.screenshot({ path: join(shots, 'patrol-review-note.png') });
+    await p2.evaluate((old) => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => {
+        const tx = e.target.result.transaction('kv', 'readwrite');
+        tx.objectStore('kv').put(old, 'settings');
+        tx.oncomplete = () => res(undefined);
+      };
+    }), before);
+    await p2.close();
+    log('real-time patrol alerts: hot list pauses the run (Dismiss → SAFE & CLEAR, plate kept for review); overstay waits, then Issue opens the result over the paused camera and returns; valid permit tick; first sighting timed at the read');
   }
 
   const cspIssues = problems.filter((p) => /Content Security Policy|CSP violation|Refused to/i.test(p));

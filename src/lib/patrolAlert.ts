@@ -1,0 +1,171 @@
+/**
+ * Real-time patrol alerts (owner decision 12/12/2026, 1.6.0): in a multi-capture run every plate is
+ * checked when it is read. A result needing action pauses the run on a banner low on the screen; a
+ * dismissal, a valid permit or a disability time extension shows a brief confirmation only, and the
+ * plate stays queued for end-of-run review. Pure: no storage, no UI.
+ */
+import type { Decision, HotHit, PermitHit } from './engine';
+import { offenceChipText, type OffenceOffer } from './offence';
+import { CONFIRMED_LABEL, HOT_DISMISS_LABEL } from './hotlist';
+
+/** Results that pause the run until the officer acts or decides. */
+export type ActionKind = 'hot' | 'hot_possible' | 'expired_permit' | 'offence';
+/** Results shown as a brief confirmation; the plate is reviewed at the end of the run. */
+export type ConfirmKind = 'permit_valid' | 'exempt' | 'disability';
+
+export type PatrolVerdict =
+  | { level: 'action'; kind: ActionKind; offer?: OffenceOffer }
+  | { level: 'confirm'; kind: ConfirmKind }
+  | { level: 'none' };
+
+export interface VerdictInput {
+  decision: Decision;
+  hotHits: readonly HotHit[];
+  /** The offence the timing supports at the read (time first, then payment), if any. */
+  offer: OffenceOffer | null;
+}
+
+/** A permit that applies here now: valid (or in its grace days) and not for another area. */
+const appliesHere = (h: PermitHit) => h.validity === 'valid' && h.scope !== 'other_area' && !h.notYetValid;
+const expiredHere = (h: PermitHit) => h.validity === 'expired' && h.scope !== 'other_area';
+
+/** The permit hits behind a decision, through tag checks (as `expiredPermitOf`). */
+function permitHits(d: Decision): PermitHit[] {
+  if (d.kind === 'timed_permit' || d.kind === 'zone_permits') return d.hits;
+  if (d.kind === 'timed_flag_check') return permitHits(d.then);
+  return [];
+}
+
+const disability = (d: Decision): boolean =>
+  ((d.kind === 'timed_new' || d.kind === 'timed_possible') && d.concession === 'disability') ||
+  (d.kind === 'timed_resighting' && !!d.observation.concession);
+
+/**
+ * What the run does with a plate read now. Officer safety first: hot list (exact, then look-alike),
+ * then an expired permit, then an offence (701 / 702), then the brief confirmations.
+ */
+export function patrolVerdict({ decision: d, hotHits, offer }: VerdictInput): PatrolVerdict {
+  if (hotHits.some((h) => h.strength === 'exact')) return { level: 'action', kind: 'hot' };
+  if (hotHits.some((h) => h.strength === 'possible')) return { level: 'action', kind: 'hot_possible' };
+  const permits = permitHits(d);
+  // A current permit outranks an expired one held for the same plate (the officer is not stopped).
+  if (permits.some(expiredHere) && !permits.some(appliesHere)) return { level: 'action', kind: 'expired_permit' };
+  if (offer) return { level: 'action', kind: 'offence', offer };
+  if (permits.some(appliesHere)) return { level: 'confirm', kind: 'permit_valid' };
+  if (d.kind === 'timed_exempt') return { level: 'confirm', kind: 'permit_valid' };
+  if (d.kind === 'allow_member' && d.validNow) return { level: 'confirm', kind: 'permit_valid' };
+  if (d.kind === 'timed_dismissed' || d.kind === 'timed_flag_exempt') return { level: 'confirm', kind: 'exempt' };
+  if (disability(d)) return { level: 'confirm', kind: 'disability' };
+  return { level: 'none' };
+}
+
+/** The running timing a decision rests on, for the offence check at the read. */
+export function timingOf(d: Decision): Extract<Decision, { kind: 'timed_resighting' }>['observation'] | undefined {
+  return d.kind === 'timed_resighting' ? d.observation : undefined;
+}
+
+/* ───────────── What the banner shows ───────────── */
+
+export type ButtonId = 'code1' | 'confirmed' | 'hot_dismiss' | 'check' | 'issue' | 'dismiss_offence' | 'check_permit' | 'not_exempt';
+export type ButtonStyle = 'emergency' | 'primary' | 'secondary';
+export interface AlertButton { id: ButtonId; label: string; style: ButtonStyle }
+
+export interface AlertSpec {
+  /** Ties the officer's answer to this alert. */
+  id: string;
+  plate: string;
+  /** One short line: what was found. */
+  title: string;
+  /** One short line, or empty: what it is about (never repeats the title). */
+  detail: string;
+  /** hot = amber with the alarm sound; alert = amber; both pause the run. */
+  tone: 'hot' | 'alert';
+  buttons: AlertButton[];
+}
+
+export interface ConfirmSpec {
+  plate: string;
+  text: string;
+}
+
+/** First line of a hot-list alert message, kept brief (UI rule: no stacking). */
+const firstLine = (s: string | undefined, max = 60) => {
+  const line = (s ?? '').split(/\r?\n/)[0]!.trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+};
+
+export function alertSpec(id: string, plate: string, v: Extract<PatrolVerdict, { level: 'action' }>, hotHits: readonly HotHit[] = [], permitNo?: string): AlertSpec {
+  switch (v.kind) {
+    case 'hot': {
+      const hit = hotHits.find((h) => h.strength === 'exact');
+      return {
+        id, plate, tone: 'hot',
+        title: 'Hot list',
+        detail: firstLine(hit?.entry.alertMessage) || (hit ? hit.list.name : ''),
+        buttons: [
+          { id: 'code1', label: 'Code 1', style: 'emergency' },
+          { id: 'confirmed', label: CONFIRMED_LABEL, style: 'primary' },
+          { id: 'hot_dismiss', label: HOT_DISMISS_LABEL, style: 'secondary' },
+        ],
+      };
+    }
+    case 'hot_possible':
+      return { id, plate, tone: 'hot', title: 'Possible hot list', detail: 'Similar plate on the hot list', buttons: [{ id: 'check', label: 'Check plate', style: 'primary' }] };
+    case 'expired_permit':
+      return {
+        id, plate, tone: 'alert',
+        title: 'Permit expired',
+        detail: permitNo ? `Permit ${permitNo}` : '',
+        buttons: [
+          // The permit pop-up's own choices: an expired permit is never exempt there, so the officer
+          // checks it in the pop-up (and may dismiss from there) or carries on timing it.
+          { id: 'check_permit', label: 'Check permit', style: 'secondary' },
+          { id: 'not_exempt', label: 'Not exempt here — continue', style: 'primary' },
+        ],
+      };
+    case 'offence':
+      return {
+        id, plate, tone: 'alert',
+        title: offenceChipText(v.offer!),
+        detail: '',
+        buttons: [
+          { id: 'issue', label: 'Issue infringement', style: 'primary' },
+          { id: 'dismiss_offence', label: 'Dismiss offence alert', style: 'secondary' },
+        ],
+      };
+  }
+}
+
+export function confirmSpec(plate: string, kind: ConfirmKind): ConfirmSpec {
+  return { plate, text: kind === 'permit_valid' ? 'Permit valid' : kind === 'disability' ? 'Disability · 2 × time' : 'Exempt' };
+}
+
+/** The first expired permit number behind a decision, for the banner. */
+export function expiredPermitNo(d: Decision): string | undefined {
+  return permitHits(d).find(expiredHere)?.entry.permitNo || undefined;
+}
+
+/* ───────────── What each answer does ───────────── */
+
+/**
+ * - `end`: Code 1 (man down / duress, owner 12/12/2026): the patrol ends so the Code 1 banner is
+ *   on screen; the plate stays queued for review.
+ * - `resume`: the alert closes and the run carries on; the plate stays queued for review.
+ * - `open`: the plate opens in the existing result screen (camera kept, hidden); the run resumes when
+ *   that workflow ends, and the plate leaves the queue.
+ */
+export type AnswerEffect = { then: 'end' | 'resume'; note: string } | { then: 'open' };
+
+export function answerEffect(button: ButtonId): AnswerEffect {
+  switch (button) {
+    case 'code1': return { then: 'end', note: 'Code 1 raised' };
+    case 'hot_dismiss': return { then: 'resume', note: 'Hot list: SAFE & CLEAR' };
+    case 'dismiss_offence': return { then: 'resume', note: 'Offence alert dismissed' };
+    case 'confirmed':
+    case 'check':
+    case 'issue':
+    case 'check_permit':
+    case 'not_exempt':
+      return { then: 'open' };
+  }
+}

@@ -82,7 +82,8 @@ async lookup:
   this group.
 - **The development backend host** asks its server. A server whose `/api/health` lists
   `handoff-1.1` takes 1.0 and 1.1. Any other server takes 1.0 only, which includes the deployed
-  standalone server, 1.3.0. The last answer is kept per server on the device, so an officer can
+  standalone server: on 13/12/2026 `https://platewatch.civicmaps.com.au/api/health` reports
+  version 1.5.5 with features `["tag-permits"]`. The last answer is kept per server on the device, so an officer can
   still issue offline. A server never heard from takes 1.0 only.
 
 `assertHostAcceptsHandoff` runs on the scan and record screens after the payload is built and
@@ -96,26 +97,50 @@ below exists.
 
 ## Release gate
 
-`release-gates.json` holds the gate `civicmaps-verifier-handoff-1.1`. While its `satisfiedBy` is
-`null`:
+`release-gates.json` holds two gates. A release waits for both:
+
+| Gate | Kind | Satisfied when |
+|---|---|---|
+| `civicmaps-verifier-handoff-1.1` | `civicmaps-pr` | The CivicMaps-rebuild verifier PR (adoption step 1) is merged, and the owner records it |
+| `standalone-server-handoff-1.1` | `server-feature` | A standalone PlateWatch server release that lists `handoff-1.1` is deployed at `https://platewatch.civicmaps.com.au`, the owner records it, **and** the live `/api/health` lists `handoff-1.1` when the checker runs |
+
+The second gate exists because every new hand-off is 1.1 and the deployed standalone server (1.5.5)
+does not list `handoff-1.1`. A client released before that server is upgraded would refuse every
+issue against it. The checker asks the live server each time it runs; a server that does not list
+the feature, answers with an error or cannot be reached keeps the gate closed, even with a
+deployment recorded. So a rollback of the server closes the gate again.
+
+While either gate is open:
 
 - CI (`.github/workflows/android-apk.yml`) **fails a `v*` tag** before anything is published, and on
   `main` builds the debug APK only. No release APK is signed and nothing is published for in-app
   updates.
 - `npm run android:release` stops at `npm run release:gates`.
-- `tests/releaseGates.test.ts` checks the gate is recorded, the checker's rules, and that every
-  signing and publish step in the workflow depends on the gate step.
+- `tests/releaseGates.test.ts` checks both gates are recorded, the checker's rules (including the
+  live check against a local server: missing feature, error, unreachable), and that every signing
+  and publish step in the workflow depends on the gate step.
 
-**To close it** (owner approval required): once the CivicMaps-rebuild PR for step 1 is merged to
-its main, set:
+**To close them** (owner approval required for each):
 
-```json
-"satisfiedBy": { "pr": "https://github.com/TechCorp25/CivicMaps-rebuild/pull/<n>", "mergeCommit": "<40-character merge commit>", "approvedBy": "<owner>" }
-```
+- `civicmaps-verifier-handoff-1.1`, once the CivicMaps-rebuild PR for step 1 is merged to its main:
 
-The gate is conservative. The standalone PlateWatch server is its own verifier, and an updated
-standalone server accepts 1.1. The gate still holds every release until CivicMaps is ready, as the
-owner directed.
+  ```json
+  "satisfiedBy": { "pr": "https://github.com/TechCorp25/CivicMaps-rebuild/pull/<n>", "mergeCommit": "<40-character merge commit>", "approvedBy": "<owner>" }
+  ```
+
+- `standalone-server-handoff-1.1`, once the server is deployed and its `/api/health` lists
+  `handoff-1.1`:
+
+  ```json
+  "satisfiedBy": { "version": "<server version>", "commit": "<40-character commit deployed>", "approvedBy": "<owner>" }
+  ```
+
+`npm run release:gates` must then pass. `node scripts/check-release-gates.mjs --offline` checks the
+records without asking the server; releases never use it.
+
+The first gate is conservative. The standalone server is its own verifier, and an updated standalone
+server accepts 1.1. The gate still holds every release until CivicMaps is ready, as the owner
+directed.
 
 ## Records queued before step 1
 
@@ -131,7 +156,7 @@ to that standalone PlateWatch server, never to CivicMaps' verifier:
 
 | Standalone server | Queued `1.0-standalone` record | New 1.1 hand-off from an upgraded client |
 |---|---|---|
-| Deployed 1.3.0 (`ffe8f20`, its 1.0 schema already has all five fields) | Accepted | Stopped before the wizard: 1.3.0 does not list `handoff-1.1`, so 1.0 only |
+| Deployed 1.5.5 (`e2bac3c` or `3d808cd`, both version 1.5.5 with the same 1.0 schema, which already has all five fields) | Accepted | Stopped before the wizard: 1.5.5 does not list `handoff-1.1`, so 1.0 only. **No issue is possible**, which is why the second release gate exists |
 | This change or later | Accepted as `1.0-standalone`, record unchanged | Accepted as `1.1` |
 
 Upgrading the client does not touch queued bundles. They are signed, kept as they are, and sent
@@ -161,11 +186,17 @@ confirmation. Nothing in `src/lib/inNumber.ts`, `src/lib/signer.ts` or the chain
 2. Deploy that verifier. Queued records (plain 1.0) stay valid.
 3. **Then the hosts.** Set `handoffVersions: ['1.0', '1.1']` on the EnforcementMAPS host only where
    step 2 is live.
-4. **Close the release gate** (owner approval), then ship the newer PlateWatch client. Until step 3,
-   a host stops 1.1 payloads before allocation.
+4. **Deploy the standalone PlateWatch server** that lists `handoff-1.1` (this change or later) to
+   `https://platewatch.civicmaps.com.au`, on the owner's instruction. It accepts queued
+   `1.0-standalone` records and new 1.1 hand-offs, so it is safe to deploy before any client.
+   Confirm `/api/health` lists `handoff-1.1`.
+5. **Close both release gates** (owner approval): `civicmaps-verifier-handoff-1.1` after step 1,
+   `standalone-server-handoff-1.1` after step 4.
+6. **Only then release the client** (`v*` tag, or a signed release APK). Until step 3, a CivicMaps
+   host stops 1.1 payloads before allocation.
 
-For the standalone server: deploy this server before, or together with, any client that includes
-this change. An older server keeps upgraded clients at 1.0, so they cannot issue.
+Server before client, always. A client released ahead of its server sees only 1.0, refuses every
+1.1 hand-off, and so cannot issue. The release checker enforces this by asking the live server.
 
 ## Evidence
 

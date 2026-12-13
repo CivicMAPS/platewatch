@@ -1,0 +1,54 @@
+/**
+ * Owner 13/12/2026 (1.6.0 field test): a timing started at the read (Q4) whose plate was never
+ * reviewed (the app was closed with the review queue open) comes back for review on the next start.
+ * The review queue lives in memory, so each timing started at the read is noted here until its
+ * plate is reviewed; what is left on the next start is reviewed from the saved evidence photo.
+ */
+import { deleteKv, getKvsByPrefix, putKv } from './db';
+import type { Decision } from './engine';
+import type { Observation, ScanRecord } from './types';
+
+const PREFIX = 'patrolReview:';
+
+export interface PatrolReviewEntry {
+  scanId: string;
+  observationId: string;
+  listId: string;
+  plate: string;
+  /** The reading as made (before the plate rules' clean-up). */
+  raw: string;
+  /** Capture time. */
+  at: number;
+  /** The plate in the patrol frame, in that frame's pixels. */
+  box: { x: number; y: number; width: number; height: number };
+  frameWidth: number;
+  frameHeight: number;
+  state?: string;
+  stateSource?: 'ocr' | 'inferred' | 'officer';
+  badge?: string;
+  decision: Extract<Decision, { kind: 'timed_new' }>;
+}
+
+export const rememberForReview = (e: PatrolReviewEntry): Promise<void> => putKv(PREFIX + e.scanId, e);
+
+export const reviewed = (scanId: string): Promise<void> => deleteKv(PREFIX + scanId);
+
+export const awaitingReview = (): Promise<PatrolReviewEntry[]> => getKvsByPrefix<PatrolReviewEntry>(PREFIX);
+
+/**
+ * Still to review: its timing is still running and nothing has been recorded against it since
+ * (a later sighting means the officer has already worked the plate).
+ */
+export function stillToReview(e: PatrolReviewEntry, scan: Pick<ScanRecord, 'id'> | undefined, obs: Pick<Observation, 'status' | 'lastScanId'> | undefined): boolean {
+  return !!scan && !!obs && obs.status === 'active' && obs.lastScanId === e.scanId;
+}
+
+/** Where the plate sits in the saved evidence photo: the frame resized, with the data bar below it. */
+export function evidenceGeometry(e: Pick<PatrolReviewEntry, 'box' | 'frameWidth' | 'frameHeight'>, imageWidth: number): { scale: number; frameHeight: number; box: PatrolReviewEntry['box'] } {
+  const scale = e.frameWidth > 0 ? imageWidth / e.frameWidth : 1;
+  return {
+    scale,
+    frameHeight: Math.round(e.frameHeight * scale),
+    box: { x: e.box.x * scale, y: e.box.y * scale, width: e.box.width * scale, height: e.box.height * scale },
+  };
+}

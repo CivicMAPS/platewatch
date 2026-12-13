@@ -34,11 +34,11 @@ overstays, permits and payment checks. This phase adds the map and location laye
 
 ### Owner decisions (12–13/12/2026), do not reopen
 
-These answer C1–C7 of the S0/S1 playback and Q1, Q4, Q6 and Q9 (§7).
+These answer C1–C7 of the S0/S1 playback and Q1, Q4, Q6, Q9, Q10 and Q11 (§7).
 
 | # | Decision |
 |---|---|
-| D9 Field device | The field device runs **1.5.5 or later**, with web-only live updates: a release reaches the device with no APK, so every release is a field change. The exact version is being confirmed (Q10). |
+| D9 Field device | The field device runs **1.5.5 or later**, with web-only live updates: a release reaches the device with no APK, so every release is a field change. The exact version is in D21. |
 | D10 Geometry sources (C1, refines D8) | City of Port Phillip segment lines come from **three sources**: council open data, the owner's polygon files and a council GIS export. Where they overlap or disagree, **nothing is picked automatically**: the conflict is flagged for review. Note: the CoM road reference bundled as `public/geo/com-road-axes.json` (from rebuild `data/curated/city-of-melbourne/gis/road-reference-segments.json`) is **one straight start→end axis per segment, not true street-line geometry**. That limits side-of-street and corner detection (S3). Port Phillip has no segment geometry in any repository. |
 | D11 Location pulse (C2) | The **preview model**. The requester sees the **live** position for 5 min after approval. Standby reminders every 5 min, 3 times, then a 60 s grace, then automatic decline. One approved token per requester and target; it can't be passed on; every request and every read is audit-logged; coordinates never travel on the socket. |
 | D12 Pulse requesters (C7) | **Console supervisors, console dispatch and officer handsets** may request a pulse. **Approval by the target officer is always needed.** |
@@ -50,6 +50,8 @@ These answer C1–C7 of the S0/S1 playback and Q1, Q4, Q6 and Q9 (§7).
 | D18 Roles (Q6) | Mapped onto the rebuild: **OFFICER**; **SUPERVISOR** with tier **TEAM_SUPERVISOR** or **COMPLIANCE_LEAD**; **DISPATCHER**. **Compliance leads** create and disable accounts. |
 | D19 Tenancy (Q9) | **Many councils, each its own separate tenant**, each with its own branches. A branch has several teams and officers, as in the rebuild (`docs/architecture/CivicMAPS_Architecture_Configuration_and_Tenancy_Model_v0.1.0.md` §3.1; migration 004 operating-context bindings and grants; `council_badges`). |
 | D20 Isolation (Q9) | **Each council branch context gets its own PostgreSQL schema**, as the hosted build does (rebuild `apps/platewatch/HOST-INTEGRATION.md`, `apps/platewatch/server/host.ts`: schema `platewatch_<context id>`, the same PlateWatch migrations, its own council code and time zone per context). Identity sits in a shared control schema (§2.1). |
+| D21 Field device (Q10) | The testing handset runs **PlateWatch 1.6.0**, with web-only live updates. |
+| D22 S0 scope (Q11) | **Option (a): docs and an offline script.** S0 is `docs/LIVE-LOCATION.md`, the GeoJSON contract and an offline import script (modelled on `scripts/build-road-axes.mjs`) that validates the files and writes a conflict report. **No migration, no deploy, no UI, no handset change.** The conflict checks are pure TypeScript in `src/lib` with unit tests, so the later console review page reuses them unchanged. The server tables and the console review page move to S1 (with its migration and deploy) unless the owner says otherwise when the S1 plan is shared. The CoPP polygon files are expected in 1–2 working days. Until then, test with synthetic fixtures and the CoM axes, and don't wait for the files to open the S0 PR. When they arrive, report their format, attributes, zone and RPA identifiers and CRS against the contract **before** mapping them, and ask if anything doesn't fit. |
 
 ### 2.1 Tenancy model (S1 onward)
 
@@ -213,8 +215,8 @@ If the rebuild's documents differ from the preview on any of these, **stop and a
 | Q7 | S2 | WF-S4 has open questions OQ4-1 to OQ4-5: dashed boundaries, opacity tokens, heading arrow on the web, SR colours, the Compass stub. Follow the code or the design profile? |
 | Q8 | S5 | Code 21 route bar: where do Code 21 jobs come from in PlateWatch, given dispatch is out of scope? Should it only show if a job exists? |
 | Q9 | S0 | The server's council code defaults to `com`. Confirm the council code and naming for City of Port Phillip data in this phase. **Answered: D19, D20.** |
-| Q10 | S0 | Is the field device on 1.5.5 or 1.6.0? |
-| Q11 | S0 | C1 asks for conflicts "flagged for review". Is S0 (a) `docs/LIVE-LOCATION.md` plus an offline import script that writes a conflict report, with the console review page and its tables in a later slice, or (b) also the server tables, a migration and a console review page (needs a deploy approval)? |
+| Q10 | S0 | Is the field device on 1.5.5 or 1.6.0? **Answered: D21.** |
+| Q11 | S0 | C1 asks for conflicts "flagged for review". Is S0 (a) `docs/LIVE-LOCATION.md` plus an offline import script that writes a conflict report, with the console review page and its tables in a later slice, or (b) also the server tables, a migration and a console review page (needs a deploy approval)? **Answered: D22.** |
 | Q12 | S1 | Does the rebuild rule that badge sign-in needs an email sign-in within the last 24 h apply? |
 | Q13 | S1 | Does the duty sign-on state replace the roster `shifts` table for routing soft Code 1 recipients and for D6 "on-shift handsets", or do both run side by side? During the transition, should handsets that still send `X-Officer-Number` with no signed-in session keep working until a web release ships sign-in (with a sunset like D15's)? |
 | Q14 | S1 | Live data move: map `public` as the first context in place, or move it into `platewatch_<id>` with a backup and rollback? |

@@ -2285,6 +2285,31 @@ async function main() {
     if (note !== 'On patrol: Hot list: SAFE & CLEAR') throw new Error(`review note: ${note}`);
     if (remaining !== '2 more to review') throw new Error(`review queue after the run: ${remaining}`);
     await p2.screenshot({ path: join(shots, 'patrol-review-note.png') });
+    // Owner 13/12/2026: the app swiped away with the review open. The timing started at the read
+    // (MWD552) comes back for review on the next start, from its saved photo, and is kept on Check.
+    const kvKeys = () => p2.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('kv').objectStore('kv').getAllKeys().onsuccess = (ev) => res(ev.target.result.filter((k) => String(k).startsWith('patrolReview:'))); };
+    }));
+    if ((await kvKeys()).length !== 1) throw new Error(`patrol plates noted for review: ${JSON.stringify(await kvKeys())}`);
+    await p2.goto(`${ORIGIN}/#/`);
+    await p2.reload({ waitUntil: 'networkidle0' });
+    await p2.waitForSelector('[data-testid=patrol-review-waiting]', { visible: true, timeout: 15000 });
+    const waiting = await p2.$eval('[data-testid=patrol-review-waiting]', (e) => e.textContent.replace(/\s+/g, ' ').trim());
+    if (!waiting.startsWith('1 plate from your last patrol to review')) throw new Error(`home review card: ${waiting}`);
+    await p2.screenshot({ path: join(shots, 'patrol-review-waiting.png') });
+    await p2.click('[data-testid=patrol-review-open]');
+    await p2.waitForSelector('[data-testid=patrol-note]', { visible: true, timeout: 20000 });
+    const restoredPlate = await p2.$eval('[data-testid=plate-input]', (e) => e.value);
+    const restoredNote = await p2.$eval('[data-testid=patrol-note]', (e) => e.textContent.trim());
+    if (restoredPlate !== 'MWD552' || restoredNote !== 'On patrol: Not reviewed before the app closed') throw new Error(`restored review: ${restoredPlate} · ${restoredNote}`);
+    await p2.screenshot({ path: join(shots, 'patrol-review-restored.png') });
+    await p2.click('[data-testid=check]');
+    await p2.waitForSelector('[data-testid=next-scan]', { visible: true, timeout: 20000 });
+    if ((await kvKeys()).length) throw new Error('a reviewed patrol plate is still waiting for review');
+    const kept = await p2.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) => res(ev.target.result.filter((o) => o.plate === 'MWD552' && o.status === 'active').length); };
+    }));
+    if (kept !== 1) throw new Error(`MWD552 timings running after the restored review: ${kept}`);
     await p2.evaluate((old) => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => {
         const tx = e.target.result.transaction('kv', 'readwrite');
@@ -2293,7 +2318,7 @@ async function main() {
       };
     }), before);
     await p2.close();
-    log('real-time patrol alerts: hot list pauses the run (Dismiss → SAFE & CLEAR, plate kept for review); overstay waits, then Issue opens the result over the paused camera and returns; valid permit tick; first sighting timed at the read');
+    log('real-time patrol alerts: hot list pauses the run (Dismiss → SAFE & CLEAR, plate kept for review); overstay waits, then Issue opens the result over the paused camera and returns; valid permit tick; first sighting timed at the read; after the app is closed mid-review, that plate comes back for review on the next start');
   }
 
   const cspIssues = problems.filter((p) => /Content Security Policy|CSP violation|Refused to/i.test(p));

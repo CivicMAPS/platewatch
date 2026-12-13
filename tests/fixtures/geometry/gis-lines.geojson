@@ -1,0 +1,39 @@
+{
+ "type": "FeatureCollection",
+ "civicmaps": {
+  "contract": "civicmaps.geometry_import",
+  "version": 1,
+  "dataset": "segment-lines",
+  "council": "copp",
+  "source": {
+   "kind": "council-gis",
+   "name": "SYNTHETIC test fixture: council GIS export (not council data)",
+   "referenceDate": "2026-12-13"
+  }
+ },
+ "features": [
+  {
+   "type": "Feature",
+   "id": "gis-ash",
+   "geometry": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      144.9511376,
+      -37.8435447
+     ],
+     [
+      144.9528439,
+      -37.8435447
+     ]
+    ]
+   },
+   "properties": {
+    "segmentId": "copp-rpa25-ashworth-street-from-bleakhouse-lane-to-philipson-street",
+    "street": "Ashworth Street",
+    "fromStreet": "Bleakhouse Lane",
+    "toStreet": "Philipson Street"
+   }
+  }
+ ]
+}

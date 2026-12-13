@@ -23,7 +23,8 @@
     "release:csv": "node --experimental-strip-types --no-warnings scripts/release-to-csv.ts",
     "release:link": "node --experimental-strip-types --no-warnings scripts/assign-linking-id.ts",
     "release:split": "node --experimental-strip-types --no-warnings scripts/split-release.ts",
-    "melbourne:import": "node scripts/import-melbourne-data.mjs"
+    "melbourne:import": "node scripts/import-melbourne-data.mjs",
+    "geo:import": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/import-geometry.ts"
   },
   "author": "TechCorp",
   "license": "UNLICENSED",

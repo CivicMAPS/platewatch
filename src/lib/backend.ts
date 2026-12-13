@@ -27,6 +27,7 @@ import { serialPayment } from './paymentQueue';
 import { recordedPaymentOffer } from './recordSummary';
 import { missingExpiredTicketPhoto } from './paymentLookup';
 import { flagPermit } from './permitList';
+import { HANDOFF_VERSIONS } from './handoffContract';
 import type { HotHitPayload, InfringementRecord, IssuedRecord, ServiceEvent, PatrolAreaAssignment, PaymentSession, PlateFlag, PlateList, ScanRecord, Settings, SharedSighting, VoidReason } from './types';
 
 export interface BackendState {
@@ -1106,6 +1107,8 @@ export function installBackend(getSettings: () => Settings): void {
     async hotProfile(plate, entryId) {
       return request<HotProfile>('GET', `/api/hot-profile?${new URLSearchParams({ plate, entryId })}`, { timeoutMs: 8000 });
     },
+    // The development server validates with server/handoffContract.ts.
+    handoffVersions: HANDOFF_VERSIONS,
     async startInfringement(handoff: InfringementHandoff) {
       if (!isConfigured()) throw new Error('No backend configured.');
       const scanId = String((handoff.sighting as { scanId?: string } | undefined)?.scanId ?? '');

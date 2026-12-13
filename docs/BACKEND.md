@@ -171,9 +171,11 @@ recordHash = SHA-256(canonical(issued record))
   (app closed mid-wizard) is closed with a signed **cancel** on the next sync.
 - The server (`server/verify.ts`) checks, in one transaction: key approved · signature · chain
   head · next sequence in the officer's daily pool · date plausible against receipt · number =
-  what the statement commits to · uniqueness · record hash · hand-off validates against
-  `schemas/platewatch-infringement-handoff.v1.schema.json` · locked time from and the internal 702
-  classification **re-derived** (a client that sends a different one is refused).
+  what the statement commits to · uniqueness · record hash · hand-off validates against its
+  contract version (1.0, 1.1, or a standalone record labelled 1.0; `server/handoffContract.ts`,
+  [INFRINGEMENT-CONTRACT.md](INFRINGEMENT-CONTRACT.md)) · locked time from and the internal 702
+  classification **re-derived** (a client that sends a different one is refused). The `issued`
+  event records the contract profile (`data.handoffContract`).
 - **Refused statement vs rejected number.** A statement that fails who-signed-it or chain checks
   (unknown or unapproved key, signature, chain head, number, uniqueness, a record that is not the
   signed one) is refused: it is not part of the key's chain, and the handset stops sending
@@ -233,6 +235,22 @@ scan. The officer is never offered or shown "702e"; the wizard's offence chips r
 
 Infringement status: `allocated → issued → (paid | void_requested → voided | issued) | voided (by reissue)`,
 or `allocated → cancelled` (number consumed).
+
+### Migrations
+
+`server/db.ts` runs the scripts in `server/migrations/` in the order listed there and records each
+**id** (the file name without `.sql`) in `schema_migrations`. A recorded id never runs again, so:
+
+- **Never rename or renumber a migration that has been applied anywhere.** A new id is a new
+  migration: it would run a second time against a database that already has its changes.
+- **Two scripts share the number 005**, `005_paid_session_place` and `005_portable_boundaries`. Both
+  are applied under those ids and keep them. They run in that order (also their file-name order).
+- **Every new migration takes the next unused number** (the next is `018_`). Numbers are not reused.
+- `001_init` to `004_hit_responder` have the same ids in the CivicMaps embedded backend
+  (CivicMaps-rebuild `apps/platewatch/server/migrations`). Reconcile `005`–`017` with the tables
+  CivicMaps creates outside those four before running them against a hosted schema.
+
+`tests/migrations.test.ts` checks these rules.
 
 ## 5. API
 

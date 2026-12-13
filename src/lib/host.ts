@@ -74,6 +74,11 @@ export interface EnforcementMapsHost {
   hotProfile?(plate: string, entryId: string): Promise<HotProfile>;
   /** Open the Issue Infringement wizard pre-filled from the sighting; resolves when issued or cancelled. */
   startInfringement?(handoff: InfringementHandoff): Promise<InfringementResult>;
+  /**
+   * Hand-off contract versions this host's wizard and verifier accept (docs/INFRINGEMENT-CONTRACT.md).
+   * Absent: the host predates versioning and accepts 1.0 only.
+   */
+  handoffVersions?: readonly string[];
 }
 
 declare global {

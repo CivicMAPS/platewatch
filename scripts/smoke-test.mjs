@@ -1288,7 +1288,7 @@ async function main() {
   // Field test 2026-12-07 1.4: on the overstay, Issue asks "Same position? (tyre/valve)" first; No
   // stops there, Yes goes on to the hand-off. The answer is kept on the record.
   await page.goto(`${ORIGIN}/#/scan/smoke-elsewhere`);
-  await page.evaluate(() => { window.EnforcementMAPS = { startInfringement: async () => ({ status: 'cancelled' }) }; });
+  await page.evaluate(() => { window.EnforcementMAPS = { handoffVersions: ['1.0', '1.1'], startInfringement: async () => ({ status: 'cancelled' }) }; });
   await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 20000 });
   await page.click('[data-testid=shutter]');
   await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
@@ -1323,6 +1323,7 @@ async function main() {
   await page.goto(timedUrl.replace('#/list/', '#/scan/'));
   await page.evaluate(() => {
     window.EnforcementMAPS = {
+      handoffVersions: ['1.0', '1.1'],
       startInfringement: async (h) => { window.__handoff = h; return { status: 'issued', number: '04471261121001836393', offenceCode: h.offence.suggestedCode, issuedAt: Date.now(), sync: 'pending' }; },
     };
   });
@@ -1361,7 +1362,7 @@ async function main() {
   await page.waitForSelector('[data-testid=pin-issued]', { visible: true });
   await waitText('04471 261121 001 8363 93');
   const handoff = await page.evaluate(() => window.__handoff);
-  if (handoff.schemaVersion !== '1.0' || handoff.offence.suggestedCode !== '702' || handoff.offence.basis !== 'no_payment_found' || handoff.offence.internalVariant !== 'no_payment' || handoff.vehicle.registration !== 'NOPAY1' || handoff.vehicle.make !== 'Holden' || handoff.vehicle.type !== 'hatchback' || handoff.vehicle.colour !== 'White' || handoff.vehicle.registrationType !== 'private' || handoff.vehicle.registrationState !== 'VIC' || !handoff.vehicle.plateReentry?.matched || !/^[0-9a-f]{64}$/.test(handoff.evidence[0].sha256))
+  if (!['1.0', '1.1'].includes(handoff.schemaVersion) || handoff.offence.suggestedCode !== '702' || handoff.offence.basis !== 'no_payment_found' || handoff.offence.internalVariant !== 'no_payment' || handoff.vehicle.registration !== 'NOPAY1' || handoff.vehicle.make !== 'Holden' || handoff.vehicle.type !== 'hatchback' || handoff.vehicle.colour !== 'White' || handoff.vehicle.registrationType !== 'private' || handoff.vehicle.registrationState !== 'VIC' || !handoff.vehicle.plateReentry?.matched || !/^[0-9a-f]{64}$/.test(handoff.evidence[0].sha256))
     throw new Error(`unexpected hand-off ${JSON.stringify(handoff).slice(0, 300)}`);
   await shot('pin-issued');
   await page.evaluate(() => { delete window.EnforcementMAPS; });
@@ -1526,6 +1527,7 @@ async function main() {
   await checkContrast('[data-testid=record-state]', 'record-state');
   await page.evaluate(() => {
     window.EnforcementMAPS = {
+      handoffVersions: ['1.0', '1.1'],
       startInfringement: async (payload) => {
         window.__recordHandoff = payload;
         return { status: 'issued', number: '04471261121002836393', offenceCode: '702', issuedAt: Date.now() };

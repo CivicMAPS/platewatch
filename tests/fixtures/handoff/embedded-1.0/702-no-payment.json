@@ -1,0 +1,85 @@
+{
+  "schemaVersion": "1.0",
+  "handoffId": "6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d21",
+  "source": "platewatch",
+  "officerNumber": "4471",
+  "device": "test",
+  "location": {
+    "listId": "timed-1",
+    "displayId": "com-20055",
+    "street": "Little Bourke Street",
+    "fromStreet": "Swanston Street",
+    "toStreet": "Elizabeth Street",
+    "side": "south",
+    "suburb": "Melbourne",
+    "parkingArea": "645",
+    "easyPark": [
+      "7514"
+    ],
+    "payStay": [],
+    "lat": -37.81277,
+    "lng": 144.96443,
+    "accuracyM": 4
+  },
+  "vehicle": {
+    "registration": "DTS512",
+    "registrationState": "VIC",
+    "registrationType": "Standard",
+    "make": "Holden",
+    "type": "Hatchback",
+    "colour": "White",
+    "plateReentry": {
+      "second": "DTS512",
+      "matched": true,
+      "at": "2026-11-21T10:43:00.000+11:00"
+    },
+    "ocrText": "DTS512",
+    "corrected": false,
+    "plateCheckedOnVehicle": false
+  },
+  "offence": {
+    "suggestedCode": "702",
+    "paidToGraceMinutes": 5,
+    "basis": "no_payment_found",
+    "internalVariant": "no_payment",
+    "variantSource": "derived",
+    "variantBasis": {
+      "checkedAt": "2026-11-21T08:21:00.000+11:00"
+    },
+    "restrictionCode": "2P",
+    "spaceType": "meter",
+    "limitMinutes": 120,
+    "graceMinutes": 0
+  },
+  "times": {
+    "timeFrom": "2026-11-21T08:20:05.000+11:00",
+    "timeTo": "2026-11-21T08:20:05.000+11:00",
+    "firstSightingAt": "2026-11-21T08:20:05.000+11:00",
+    "scanAt": "2026-11-21T08:20:05.000+11:00"
+  },
+  "payment": {
+    "status": "not_found",
+    "source": "easypark",
+    "sourceRef": "7514",
+    "checkedAt": "2026-11-21T08:21:00.000+11:00",
+    "checkedBy": "4471"
+  },
+  "evidence": [
+    {
+      "scanId": "s1",
+      "role": "current_scan",
+      "capturedAt": "2026-11-21T08:20:05.000+11:00",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mime": "image/jpeg",
+      "lat": -37.81277,
+      "lng": 144.96443,
+      "accuracyM": 4
+    }
+  ],
+  "notesTemplate": "No paid session found at 08:20:05 (EasyPark 7514 checked).",
+  "sighting": {
+    "observationId": "o1",
+    "scanId": "s1",
+    "scanCount": 1
+  }
+}

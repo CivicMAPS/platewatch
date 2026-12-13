@@ -1,0 +1,103 @@
+{
+  "schemaVersion": "1.0",
+  "handoffId": "6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d22",
+  "source": "platewatch",
+  "officerNumber": "4471",
+  "device": "test",
+  "location": {
+    "listId": "timed-1",
+    "displayId": "com-20055",
+    "street": "Little Bourke Street",
+    "fromStreet": "Swanston Street",
+    "toStreet": "Elizabeth Street",
+    "side": "south",
+    "suburb": "Melbourne",
+    "parkingArea": "645",
+    "easyPark": [
+      "7514"
+    ],
+    "payStay": [],
+    "lat": -37.81277,
+    "lng": 144.96443,
+    "accuracyM": 4
+  },
+  "vehicle": {
+    "registration": "1QP6QX",
+    "registrationState": "VIC",
+    "registrationType": "Standard",
+    "make": "Holden",
+    "type": "Hatchback",
+    "colour": "White",
+    "plateReentry": {
+      "second": "1QP6QX",
+      "matched": true,
+      "at": "2026-11-21T10:43:00.000+11:00"
+    },
+    "ocrText": "QXS987",
+    "corrected": false,
+    "plateCheckedOnVehicle": false,
+    "lookalike": {
+      "readAs": "1QP6QX",
+      "candidatePlate": "1QR6QX",
+      "source": "timed",
+      "choice": "same",
+      "decidedAt": "2026-11-21T10:41:30.000+11:00"
+    }
+  },
+  "offence": {
+    "suggestedCode": "701",
+    "paidToGraceMinutes": 5,
+    "basis": "allowance_exceeded",
+    "restrictionCode": "2P",
+    "spaceType": "meter",
+    "limitMinutes": 120,
+    "graceMinutes": 0
+  },
+  "times": {
+    "timeFrom": "2026-11-21T08:20:05.000+11:00",
+    "timeTo": "2026-11-21T10:41:07.000+11:00",
+    "firstSightingAt": "2026-11-21T08:20:05.000+11:00",
+    "scanAt": "2026-11-21T10:41:07.000+11:00"
+  },
+  "payment": {
+    "status": "paid",
+    "source": "easypark",
+    "sourceRef": "7514",
+    "paidFrom": "2026-11-21T08:18:00.000+11:00",
+    "paidTo": "2026-11-21T10:45:00.000+11:00",
+    "checkedAt": "2026-11-21T08:21:02.000+11:00",
+    "checkedBy": "4471"
+  },
+  "evidence": [
+    {
+      "scanId": "s1",
+      "role": "first_sighting",
+      "capturedAt": "2026-11-21T08:20:05.000+11:00",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mime": "image/jpeg",
+      "lat": -37.81277,
+      "lng": 144.96443,
+      "accuracyM": 4
+    },
+    {
+      "scanId": "s2",
+      "role": "current_scan",
+      "capturedAt": "2026-11-21T10:41:07.000+11:00",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mime": "image/jpeg",
+      "lat": -37.81277,
+      "lng": 144.96443,
+      "accuracyM": 4
+    }
+  ],
+  "notesTemplate": "First sighted 08:20:05, re-sighted 10:41:07, 2P allowance exceeded by 21m 02s. Paid to 10:45:00 (EasyPark 7514). Plate read as 1QP6QX; linked to timing for 1QR6QX by officer at 10:41:30.",
+  "sighting": {
+    "observationId": "o1",
+    "scanId": "s2",
+    "scanCount": 2,
+    "positionCheck": {
+      "samePosition": true,
+      "at": "2026-11-21T10:42:00.000+11:00"
+    }
+  }
+}

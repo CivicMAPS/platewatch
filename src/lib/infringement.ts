@@ -1,7 +1,8 @@
 /**
  * Issue Infringement hand-off (WF-S31, `PlateWatch - Issue Infringement Requirements`). PlateWatch
  * is the entry point: it builds a pre-fill payload from the sighting
- * (`schemas/platewatch-infringement-handoff.v1.schema.json`) and hands it to the EnforcementMAPS
+ * (`schemas/platewatch-infringement-handoff.v1.schema.json` 1.0 and `…v1.1.schema.json` 1.1,
+ * docs/INFRINGEMENT-CONTRACT.md) and hands it to the EnforcementMAPS
  * wizard, which allocates the infringement number on the handset, takes the officer through the
  * four steps and issues. PlateWatch stores the result back. Nothing is issued from an OCR read
  * alone (IR-1); the development build has no wizard and hides Issue (IR-3).
@@ -16,14 +17,20 @@ import { plateReentry } from './vehicle';
 import { variantFor } from './issuance';
 import { normalisePlate } from './plate';
 import { expiredSessionEvidence, missingExpiredTicketPhoto, type PaymentEvidence } from './paymentLookup';
+import { minimumHandoffVersion, type HandoffVersion } from './handoffContract';
 
-export type InfringementHandoff = Record<string, unknown> & {
-  schemaVersion: '1.0';
+/** The hand-off without its version label (the label is derived from the content). */
+type HandoffBody = Record<string, unknown> & {
   handoffId: string;
   source: 'platewatch';
   officerNumber: string;
   offence: { suggestedCode: '701' | '702'; basis: OffenceOffer['basis']; internalVariant?: InternalVariant } & Record<string, unknown>;
   times: { timeFrom: string; timeTo: string } & Record<string, unknown>;
+};
+
+export type InfringementHandoff = HandoffBody & {
+  /** The lowest contract version that describes the payload (src/lib/handoffContract.ts). */
+  schemaVersion: HandoffVersion;
 };
 
 /** What the wizard returns (requirements §11). */
@@ -136,8 +143,7 @@ export function buildHandoff(args: {
   const allEvidence = ticket
     ? [...evidence, { scanId: expiredEvidence?.scanId ?? ticketOwner?.id ?? scan.id, role: 'payment_ticket' as const, capturedAt: iso(ticket.capturedAt), sha256: ticket.sha256, mime: 'image/jpeg' as const }]
     : evidence;
-  return {
-    schemaVersion: '1.0',
+  const body: HandoffBody = {
     handoffId: args.handoffId,
     source: 'platewatch',
     officerNumber: args.officerNumber,
@@ -222,6 +228,9 @@ export function buildHandoff(args: {
       ...(scan.positionCheck ? { positionCheck: { samePosition: scan.positionCheck.answer === 'same', at: iso(scan.positionCheck.at) } } : {}),
     },
   };
+  // Labelled with the lowest version that describes it, so a hand-off with no 1.1 fields still
+  // validates against a host that only knows 1.0 (docs/INFRINGEMENT-CONTRACT.md).
+  return { schemaVersion: minimumHandoffVersion(body), ...body };
 }
 
 /** Requirements §11: store the wizard's result on the scan and close the timing as issued. */

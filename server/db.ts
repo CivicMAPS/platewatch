@@ -21,7 +21,11 @@ import migration017 from './migrations/017_hot_interaction.sql?raw';
 export type Db = pg.Pool;
 export type Tx = pg.PoolClient;
 
-/** Migrations bundled into the server (in order). */
+/**
+ * Migrations bundled into the server (in order). The id is what `schema_migrations` records, so an
+ * applied id is never renamed or renumbered (it would run again). The two 005 scripts are kept as
+ * they are; every new migration takes the next unused number (docs/BACKEND.md, Migrations).
+ */
 const MIGRATIONS: { id: string; sql: string }[] = [
   { id: '001_init', sql: migration001 },
   { id: '002_safety', sql: migration002 },
@@ -42,6 +46,9 @@ const MIGRATIONS: { id: string; sql: string }[] = [
   { id: '016_list_external_id', sql: migration016 },
   { id: '017_hot_interaction', sql: migration017 },
 ];
+
+/** The migration ids in the order they run (tests/migrations.test.ts). */
+export const MIGRATION_IDS: readonly string[] = MIGRATIONS.map((m) => m.id);
 
 /**
  * DATABASE_URL, or the standard PGHOST / PGPORT / PGUSER / PGPASSWORD / PGDATABASE variables (how

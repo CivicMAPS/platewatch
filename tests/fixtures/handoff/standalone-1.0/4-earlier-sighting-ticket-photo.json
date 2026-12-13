@@ -1,0 +1,104 @@
+{
+  "schemaVersion": "1.0",
+  "handoffId": "6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d30",
+  "source": "platewatch",
+  "officerNumber": "4471",
+  "device": "test",
+  "location": {
+    "listId": "timed-1",
+    "displayId": "com-20055",
+    "street": "Little Bourke Street",
+    "fromStreet": "Swanston Street",
+    "toStreet": "Elizabeth Street",
+    "side": "south",
+    "suburb": "Melbourne",
+    "parkingArea": "645",
+    "easyPark": [
+      "7514"
+    ],
+    "payStay": [],
+    "lat": -37.81277,
+    "lng": 144.96443,
+    "accuracyM": 4
+  },
+  "vehicle": {
+    "registration": "QXS987",
+    "registrationState": "VIC",
+    "registrationType": "Standard",
+    "make": "Holden",
+    "type": "Hatchback",
+    "colour": "White",
+    "plateReentry": {
+      "second": "QXS987",
+      "matched": true,
+      "at": "2026-11-21T11:04:00.000+11:00"
+    },
+    "ocrText": "QXS987",
+    "corrected": false,
+    "plateCheckedOnVehicle": false
+  },
+  "offence": {
+    "suggestedCode": "702",
+    "paidToGraceMinutes": 5,
+    "basis": "paid_to_passed",
+    "internalVariant": "expired_session",
+    "variantSource": "derived",
+    "variantBasis": {
+      "paidTo": "2026-11-21T10:45:00.000+11:00",
+      "checkedAt": "2026-11-21T10:30:00.000+11:00",
+      "shortfallMinutes": 17
+    },
+    "restrictionCode": "2P",
+    "spaceType": "meter",
+    "limitMinutes": 240,
+    "graceMinutes": 0
+  },
+  "times": {
+    "timeFrom": "2026-11-21T10:45:00.000+11:00",
+    "timeTo": "2026-11-21T11:02:00.000+11:00",
+    "firstSightingAt": "2026-11-21T08:20:05.000+11:00",
+    "scanAt": "2026-11-21T11:02:00.000+11:00"
+  },
+  "payment": {
+    "status": "paid",
+    "source": "ticket",
+    "paidTo": "2026-11-21T10:45:00.000+11:00",
+    "checkedAt": "2026-11-21T10:30:00.000+11:00",
+    "checkedBy": "4471"
+  },
+  "evidence": [
+    {
+      "scanId": "s1",
+      "role": "first_sighting",
+      "capturedAt": "2026-11-21T08:20:05.000+11:00",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mime": "image/jpeg",
+      "lat": -37.81277,
+      "lng": 144.96443,
+      "accuracyM": 4
+    },
+    {
+      "scanId": "s3",
+      "role": "current_scan",
+      "capturedAt": "2026-11-21T11:02:00.000+11:00",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mime": "image/jpeg",
+      "lat": -37.81277,
+      "lng": 144.96443,
+      "accuracyM": 4
+    },
+    {
+      "scanId": "s2",
+      "role": "payment_ticket",
+      "capturedAt": "2026-11-21T10:30:00.000+11:00",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "mime": "image/jpeg"
+    }
+  ],
+  "notesTemplate": "Paid to 10:45:00 (Ticket); vehicle still parked at 11:02:00, 17m 00s after paid to.",
+  "sighting": {
+    "observationId": "o1",
+    "scanId": "s3",
+    "scanCount": 2
+  }
+}

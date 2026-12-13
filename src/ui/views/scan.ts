@@ -67,6 +67,7 @@ import { comboField } from '../comboField';
 import { areaStateOf, inheritVehicle, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { applyInfringementResult, notAttached, buildHandoff, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
+import { assertHostAcceptsHandoff } from '../../lib/handoffContract';
 import { backendState, isConfigured as backendConfigured, onBackendChange, paymentSessions, queueEvidence } from '../../lib/backend';
 import { firstLookalike, hotLookalikes, logChoice, permitLookalikes, sameVehicleLink, type HotLookalike, type PermitLookalike } from '../../lib/lookalike';
 import {
@@ -2823,6 +2824,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       });
       if (disposed) return;
       handoffId = handoff.handoffId;
+      // Before the wizard: no number is allocated for a hand-off the host would reject.
+      assertHostAcceptsHandoff(host(), handoff);
       void logAudit('infringement_start', { ...ids, handoffId, offence: offer.code, basis: offer.basis, variant: offer.internalVariant, officerNumber: handoff.officerNumber, vehicle: handoffVehicle });
       stage = 'wizard';
       const startedAt = Date.now();

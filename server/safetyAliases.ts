@@ -21,7 +21,7 @@ import { HttpError, send, str, type Ctx, type Router, type StaffRole } from './h
 import { plateKey } from '../src/lib/plate';
 import {
   ALERT_COLS, alertActions, event, officerCode1ForHit, officerOf, OPEN, raiseAlert, recordResponse, upsertHit,
-  type AlertAction, type AlertRow, type Location, type Recipients, type SafetyConfig,
+  consoleSeesSql, ownAlert, type AlertAction, type AlertRow, type Location, type Recipients, type SafetyConfig,
 } from './safety';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -96,6 +96,7 @@ function permitted(viewer: Viewer, a: { kind: string; status: string; officer_nu
   const open = (action: AlertAction) => FROM[a.kind]?.[action]?.includes(a.status) ?? false;
   if ('officer' in viewer) return a.kind === 'code1' && isMine(viewer, a.officer_number, a.device_key_id) && open('cancel') ? ['cancel'] : [];
   const s = viewer.staff;
+  if (ownAlert(s, a)) return a.kind === 'code1' && open('cancel') ? ['cancel'] : []; // BE-19
   const mayAct = a.kind === 'code1' || s.role === 'dispatch' || (a.recipients?.staffIds ?? []).includes(s.id);
   return mayAct ? ACTIONS.filter(open) : [];
 }
@@ -337,9 +338,13 @@ export function registerSafetyAliases(
       alerts = (await db.query(`select ${VIEW_COLS}, ${received} from alerts a where ${OPEN} and (${mineSql('$1', '$3')} or (a.kind = 'code1' and a.branch = $2)) order by a.raised_at desc`, [officer, branch, keyId])).rows;
       recent = (await db.query(`select ${VIEW_COLS}, ${received} from alerts a where not ${OPEN} and ${mineSql('$1', '$3')} and a.closed_at > $2 order by a.closed_at desc limit 20`, [officer, since, keyId])).rows;
     } else {
-      viewer = { staff: await h.staffAuth(c, CONSOLE) };
-      alerts = (await db.query(`select ${VIEW_COLS} from alerts a where ${OPEN} order by a.raised_at desc`)).rows;
-      recent = (await db.query(`select ${VIEW_COLS} from alerts a where not ${OPEN} and a.closed_at > $1 order by a.closed_at desc limit 20`, [since])).rows;
+      const s = await h.staffAuth(c, CONSOLE);
+      viewer = { staff: s };
+      // BE-19: filtered in SQL before the limit, so others' closures never push out this person's.
+      const sees = consoleSeesSql('$1', '$2', '$3');
+      const who = [s.id, s.officerNumber, s.role === 'dispatch'];
+      alerts = (await db.query(`select ${VIEW_COLS} from alerts a where ${OPEN} and ${sees} order by a.raised_at desc`, who)).rows;
+      recent = (await db.query(`select ${VIEW_COLS} from alerts a where not ${OPEN} and ${sees} and a.closed_at > $4 order by a.closed_at desc limit 20`, [...who, since])).rows;
     }
     // When the server watchdog next falls due (the earliest unanswered hit's deadline plus grace):
     // a time only, no plate, officer or hit detail.
@@ -360,7 +365,7 @@ export function registerSafetyAliases(
     const s = await h.staffAuth(c, CONSOLE);
     const viewer: Viewer = { staff: s };
     const out = await tx(db, async (q) => {
-      const a = (await q.query<AlertRow & { version: number }>('select kind, status, recipients, version from alerts where id = $1 for update', [id])).rows[0];
+      const a = (await q.query<AlertRow & { version: number }>('select kind, status, recipients, officer_number, version from alerts where id = $1 for update', [id])).rows[0];
       if (!a) throw new HttpError(404, 'not_found', 'Alert not found');
       if (a.version !== b.version) throw new HttpError(409, 'version', 'This alert changed. Refresh before acting.');
       if (!FROM[a.kind]?.[action]) throw new HttpError(409, 'state', 'This action does not apply to this alert');

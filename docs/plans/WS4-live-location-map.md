@@ -34,7 +34,7 @@ overstays, permits and payment checks. This phase adds the map and location laye
 
 ### Owner decisions (12–13/12/2026), do not reopen
 
-These answer C1–C7 of the S0/S1 playback, Q1, Q4, Q6, Q9–Q14 (§7), two questions raised in S0 (D27, D28) and the S1 plan's questions (D29–D34), two S1b questions (D35, D36, 13/12/2026) and four S1c questions (D37–D40, 13/12/2026).
+These answer C1–C7 of the S0/S1 playback, Q1, Q4, Q6, Q9–Q14 (§7), two questions raised in S0 (D27, D28) and the S1 plan's questions (D29–D34), two S1b questions (D35, D36, 13/12/2026) four S1c questions (D37–D40, 13/12/2026) and BE-19 (D41, 13/12/2026).
 
 | # | Decision |
 |---|---|
@@ -70,6 +70,7 @@ These answer C1–C7 of the S0/S1 playback, Q1, Q4, Q6, Q9–Q14 (§7), two ques
 | D38 Alert IDs | **From S1c, every alert the server creates gets a random UUID**, as in the rebuild; the derived `sc1-<hit>` / `c1-sc1-<hit>` IDs stop. Duplicate alarms are prevented by the database: **migration 020** (approved by the owner the same day, replacing `alerts_hit_kind`) allows one soft Code 1 per hit and one *open* Code 1 per hit. An escalated Code 1 carries its hit, so the officer's CODE 1 and dispatch's escalation converge on one Code 1 in either order, and a CODE 1 pressed after the hit's Code 1 closed is a new alarm. Alerts created before the deploy keep their IDs (their events, trail, receipts and audit rows point at them); they stay readable in the feeds and actionable on the console's current routes. The `/api/safety/*` routes accept UUIDs only. 1.6.0 handsets already use the ID the server returns (owner, 13/12/2026). |
 | D39 Officer CODE 1 supersedes the soft Code 1 | When the officer answers CODE 1 to a hit with an open soft Code 1, **the soft Code 1 closes as escalated, pointing at the Code 1**, on both the old and the new routes (the rebuild's rule): one alarm per incident, and dispatch cannot escalate it into a second Code 1 (owner, 13/12/2026). |
 | D40 Repeat duress | `POST /api/safety/code1` keeps **one open Code 1 per officer**: a repeat press while one is open returns it (200, logged as a repeat); a new Code 1 is raised only after it closes. The old `/api/code1` is unchanged (owner, 13/12/2026). |
+| D41 Own alerts and console visibility (BE-19) | Adopt the rebuild's two rules on both route names. (1) The officer an alert is about never acknowledges, resolves, escalates or clears it from the console, even with a console role (a supervisor on patrol); they may only cancel their own Code 1 as raised in error, with a reason. (2) Dispatch sees every alert; a supervisor or compliance lead sees every Code 1, alerts about themselves and the soft Code 1s addressed to them, open and recently closed (owner, 13/12/2026). |
 
 ### 2.1 Tenancy model (S1 onward)
 

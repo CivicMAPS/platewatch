@@ -568,7 +568,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const list = (staff: string) => call('GET', '/api/console/alerts', { staff }).then((r) => r.json.alerts.find((a: { id: string }) => a.id === soft));
     expect(await list('S1')).toMatchObject({ kind: 'soft_code1', status: 'active', forMe: true, recipients: { staffIds: ['S1'], fallback: false } });
     expect(await list('D1')).toMatchObject({ forMe: true });
-    expect(await list('S2')).toMatchObject({ forMe: false });
+    expect(await list('S2')).toBeUndefined(); // BE-19: not addressed to S2, so not on S2's console
+    expect((await call('GET', `/api/console/alerts/${soft}`, { staff: 'S2' })).status).toBe(404);
     expect((await call('POST', `/api/console/alerts/${soft}/acknowledge`, { staff: 'S2' })).status).toBe(403);
     expect((await call('POST', `/api/console/alerts/${soft}/acknowledge`, { staff: 'D1' })).json).toEqual({ status: 'radio_requested' });
     const esc = await call('POST', `/api/console/alerts/${soft}/escalate`, { staff: 'S1', body: { note: 'No answer on channel 2' } });

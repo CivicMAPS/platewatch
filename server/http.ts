@@ -19,7 +19,7 @@ export interface Ctx {
   params: Record<string, string>;
   /** Set by the auth guard. */
   device?: { keyId: string | null; officerNumber?: string };
-  staff?: { id: string; name: string; role: StaffRole; team: string | null; branch: string };
+  staff?: { id: string; name: string; role: StaffRole; team: string | null; branch: string; officerNumber: string | null };
   body<T = unknown>(): Promise<T>;
   raw(limit: number): Promise<Buffer>;
 }

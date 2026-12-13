@@ -25,7 +25,12 @@ export type Tx = pg.PoolClient;
 
 export interface Migration { id: string; sql: string }
 
-/** Migrations bundled into the server (in order). They run in each context's schema. */
+/**
+ * Migrations bundled into the server (in order). They run in each context's schema. The id is what
+ * `schema_migrations` records, so an applied id is never renamed or renumbered (it would run again).
+ * The two 005 scripts are kept as they are; every new migration takes the next unused number
+ * (docs/BACKEND.md, Migrations).
+ */
 export const MIGRATIONS: Migration[] = [
   { id: '001_init', sql: migration001 },
   { id: '002_safety', sql: migration002 },
@@ -48,6 +53,9 @@ export const MIGRATIONS: Migration[] = [
   { id: '018_accounts', sql: migration018 },
   { id: '019_duty', sql: migration019 },
 ];
+
+/** The migration ids in the order they run (tests/migrations.test.ts). */
+export const MIGRATION_IDS: readonly string[] = MIGRATIONS.map((m) => m.id);
 
 /**
  * DATABASE_URL, or the standard PGHOST / PGPORT / PGUSER / PGPASSWORD / PGDATABASE variables (how

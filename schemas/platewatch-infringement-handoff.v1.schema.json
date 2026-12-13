@@ -227,7 +227,6 @@
       ],
       "additionalProperties": false,
       "properties": {
-        "decisionRule": { "const": "time_first" },
         "suggestedCode": {
           "enum": [
             "701",
@@ -421,24 +420,6 @@
         },
         "checkedBy": {
           "type": "string"
-        },
-        "method": {
-          "enum": ["lookup", "manual"],
-          "description": "How the result was obtained: the automatic provider lookup or the officer's own check (WF-S30 rev B). Absent on older hand-offs (manual)."
-        },
-        "lastValidPayment": {
-          "type": "object",
-          "description": "Only payments for another parking area, segment or side were found: the latest of them, as evidence (WF-S30 30i).",
-          "required": ["source", "sourceRef", "paidFrom", "paidTo"],
-          "additionalProperties": false,
-          "properties": {
-            "source": { "enum": ["easypark", "paystay", "meter", "ticket", "other"] },
-            "sourceRef": { "type": "string" },
-            "segmentId": { "type": "string" },
-            "side": { "type": "string" },
-            "paidFrom": { "type": "string", "format": "date-time" },
-            "paidTo": { "type": "string", "format": "date-time" }
-          }
         }
       }
     },
@@ -463,8 +444,7 @@
             "enum": [
               "first_sighting",
               "current_scan",
-              "resighting",
-              "payment_ticket"
+              "resighting"
             ]
           },
           "capturedAt": {
@@ -513,16 +493,6 @@
         "alertDismissal": {
           "type": "object",
           "description": "Present if an overstay alert was dismissed and later re-raised (S32)"
-        },
-        "positionCheck": {
-          "type": "object",
-          "description": "Field test 2026-12-07 1.4: the officer's answer to \"Same position? (tyre/valve)\" on the overstay. Required for an overstay; only true reaches the wizard.",
-          "required": ["samePosition", "at"],
-          "additionalProperties": false,
-          "properties": {
-            "samePosition": { "type": "boolean" },
-            "at": { "type": "string", "format": "date-time" }
-          }
         }
       }
     }

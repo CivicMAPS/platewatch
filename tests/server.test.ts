@@ -141,7 +141,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const dir = await call('GET', '/api/console/directory', { token: CONSOLE, device: false });
     expect(dir.json).toMatchObject({ bootstrap: false });
     expect(dir.json.staff.map((x: { id: string }) => x.id).sort()).toEqual(['CL1', 'D1', 'S1', 'S2']);
-    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits'] });
+    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1'] });
     // OQ30-8: the council's offence labels, for devices only.
     expect((await call('GET', '/api/offences', { token: 'wrong', device: false })).status).toBe(401);
     expect((await call('GET', '/api/offences')).json).toEqual({ offences: [{ code: '701', label: 'Overstay time limit' }] });
@@ -318,6 +318,81 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const detail = await call('GET', `/api/console/infringements/${number}`, { staff: sup });
     expect(detail.json.infringement).toMatchObject({ status: 'issued', offenceCode: '702', internalVariant: 'no_payment', variantSource: 'derived', plate: 'QXS987' });
     expect(detail.json.statements.map((s: { type: string }) => s.type)).toEqual(['allocation', 'issue']);
+  });
+
+  it('hand-off contract: issues 1.0, standalone records labelled 1.0, and 1.1; stores the signed record unchanged; rejects an invalid 1.1', async () => {
+    const issueWith = async (handoff: InfringementHandoff) => {
+      const { number, allocation } = await nextAllocation(t(8, 24));
+      commit(allocation);
+      const record = buildIssuedRecord({ number, handoff, values: values('702'), issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso });
+      const closing = await close(number, allocation.hash, record, t(8, 26));
+      const res = await call('POST', '/api/infringements/statements', { body: { keyId: key.keyId, scanId: 's1', allocation, closing, record } });
+      commit(closing);
+      const stored = (await db.query<{ record: unknown }>('select record from infringements where number = $1', [number])).rows[0]?.record;
+      const issued = (await db.query<{ data: { handoffContract?: string } | null }>("select data from infringement_events where number = $1 and action = 'issued'", [number])).rows[0]?.data;
+      return { res: res.json, signedHash: (closing.statement as IssueStatement).recordHash, storedHash: stored ? await sha256Hex(canonical(stored)) : null, profile: issued?.handoffContract, body: { keyId: key.keyId, scanId: 's1', allocation, closing, record } };
+    };
+    const positionCheck = { samePosition: true, at: toLocalIso(t(8, 22)) };
+    const embedded = handoff702();
+    expect(embedded.schemaVersion).toBe('1.0');
+    const cases: [string, InfringementHandoff][] = [
+      ['1.0', embedded],
+      // Signed before the versions were split: 1.1 fields under the 1.0 label. Never relabelled.
+      ['1.0-standalone', { ...handoff702(), sighting: { ...(handoff702().sighting as object), positionCheck } }],
+      ['1.1', { ...handoff702(), schemaVersion: '1.1', sighting: { ...(handoff702().sighting as object), positionCheck } }],
+    ];
+    for (const [profile, h] of cases) {
+      const out = await issueWith(h);
+      expect(out.res, profile).toMatchObject({ status: 'issued' });
+      expect(out.profile, profile).toBe(profile);
+      expect(out.storedHash, profile).toBe(out.signedHash);
+    }
+    const bad = await issueWith({ ...handoff702(), schemaVersion: '1.1', sighting: { ...(handoff702().sighting as object), unexpected: true } });
+    expect(bad.res).toMatchObject({ status: 'rejected', rejection: { code: 'invalid_handoff' } });
+    expect(bad.storedHash).toBe(bad.signedHash);
+    // Resending the same signed bundle gives the same answer; the chain is not moved twice.
+    expect((await call('POST', '/api/infringements/statements', { body: bad.body })).json).toMatchObject({ status: 'rejected', rejection: { code: 'invalid_handoff' } });
+
+    // Security review of #152, finding 1: "moved" validates against the schema, but is refused.
+    for (const label of ['1.1', '1.0'] as const) {
+      const moved = await issueWith({ ...handoff702(), schemaVersion: label, sighting: { ...(handoff702().sighting as object), positionCheck: { samePosition: false, at: toLocalIso(t(8, 22)) } } } as InfringementHandoff);
+      expect(moved.res, label).toMatchObject({ status: 'rejected', rejection: { code: 'position_check' } });
+      expect(moved.storedHash, label).toBe(moved.signedHash);
+    }
+
+    // Statements chained after the refusals are still accepted.
+    const after = await issueWith({ ...handoff702(), schemaVersion: '1.1', sighting: { ...(handoff702().sighting as object), positionCheck } });
+    expect(after.res).toMatchObject({ status: 'issued' });
+    expect(after.profile).toBe('1.1');
+
+    // Owner decision 13/12/2026: a 1.1 overstay (701) must carry the position check; a standalone
+    // record labelled 1.0 may omit it (bundle path).
+    const obs701 = newObservation({ id: 'o701', list, plate: 'QXS987', scanId: 's1', at: t(8, 20, 5), instance: { restriction: list.restrictions[0]!, start: t(7), end: t(22) } });
+    const offer701 = offenceFor(obs701, t(10, 40))!;
+    expect(offer701.code).toBe('701');
+    const overstay = scan('s701', t(10, 40), { observationId: 'o701', outcome: 'overstay', positionCheck: { answer: 'same', at: t(10, 41) } });
+    const h701 = buildHandoff({ handoffId: crypto.randomUUID(), list, observation: obs701, scan: overstay, firstScan: first, offer: offer701, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'QXS987', at: t(10, 42) } });
+    expect(h701.schemaVersion).toBe('1.1');
+    expect((h701.sighting as { positionCheck?: unknown }).positionCheck).toBeDefined();
+    const withoutCheck = (schemaVersion: string) => {
+      const { positionCheck: _omit, ...sighting } = h701.sighting as Record<string, unknown>;
+      return { ...h701, schemaVersion, sighting } as unknown as InfringementHandoff;
+    };
+    const issue701 = async (handoff: InfringementHandoff) => {
+      const { number, allocation } = await nextAllocation(t(10, 43));
+      commit(allocation);
+      const record = buildIssuedRecord({ number, handoff, values: values('701', t(10, 44)), issuedAt: toLocalIso(t(10, 45)), toIso: toLocalIso });
+      const closing = await close(number, allocation.hash, record, t(10, 45));
+      const res = await call('POST', '/api/infringements/statements', { body: { keyId: key.keyId, scanId: 's701', allocation, closing, record } });
+      commit(closing);
+      const stored = (await db.query<{ record: unknown }>('select record from infringements where number = $1', [number])).rows[0]?.record;
+      return { res: res.json, sameRecord: stored ? (await sha256Hex(canonical(stored))) === (closing.statement as IssueStatement).recordHash : false };
+    };
+    expect((await issue701(h701)).res).toMatchObject({ status: 'issued' });
+    const missing = await issue701(withoutCheck('1.1'));
+    expect(missing.res).toMatchObject({ status: 'rejected', rejection: { code: 'position_check' } });
+    expect(missing.sameRecord).toBe(true);
+    expect((await issue701(withoutCheck('1.0'))).res).toMatchObject({ status: 'issued' });
   });
 
   it('refuses a chain break and a tampered record outright; a skipped sequence or a chosen 702 variant rejects the number but keeps the chain', async () => {

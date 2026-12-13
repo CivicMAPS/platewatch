@@ -69,6 +69,20 @@ The `versionCode` is the workflow's run number, so every build is higher than th
 
 ### Publishing a release (v* tags)
 
+**Release gates first.** `release-gates.json` lists conditions a release waits for. Check them with
+`npm run release:gates`. While a gate is open, a `v*` tag fails before anything is published, and
+`main` builds the debug APK only (no release signing). The current gates
+([INFRINGEMENT-CONTRACT.md](INFRINGEMENT-CONTRACT.md#release-gate)):
+
+1. `civicmaps-verifier-handoff-1.1`: the CivicMaps-rebuild verifier PR is merged.
+2. `standalone-server-handoff-1.1`: a standalone server release that lists `handoff-1.1` is
+   **deployed** to `https://platewatch.civicmaps.com.au`. The checker asks the live `/api/health`
+   on every run and fails closed if the server is unreachable or does not list it.
+
+So the order for this release is: CivicMaps verifier merged, standalone server deployed, gates
+closed with owner approval, then the `v*` tag. Never tag a client release before its server is
+live.
+
 Push a tag such as `v1.5.0` from `main`. The `apk` job then publishes to the bucket
 `platewatch-releases-<account>`, in this order:
 1. The signed APK, as `apk/<sha256>.apk`.

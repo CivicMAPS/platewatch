@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+/**
+ * Release gates (release-gates.json). Exits 1 while any gate is open, so a release is not signed or
+ * published. Two kinds:
+ *
+ * - "civicmaps-pr" (default): closed by recording the merged CivicMaps-rebuild pull request, after
+ *   the owner approves:
+ *     "satisfiedBy": { "pr": "https://github.com/TechCorp25/CivicMaps-rebuild/pull/<n>",
+ *                      "mergeCommit": "<40-character commit>", "approvedBy": "<who approved>" }
+ *
+ * - "server-feature": a deployed PlateWatch server must advertise a feature on its /api/health.
+ *   Closed by recording the deployment, after the owner approves:
+ *     "satisfiedBy": { "version": "<server version>", "commit": "<40-character commit deployed>",
+ *                      "approvedBy": "<who approved>" }
+ *   and, unless --offline, the live server must list the feature now. A server that cannot be
+ *   reached keeps the gate open.
+ *
+ *   node scripts/check-release-gates.mjs [--offline] [release-gates.json]
+ */
+import { readFileSync } from 'node:fs';
+
+const args = process.argv.slice(2);
+const offline = args.includes('--offline');
+const file = args.find((a) => !a.startsWith('--')) ?? new URL('../release-gates.json', import.meta.url);
+const { gates } = JSON.parse(readFileSync(file, 'utf8'));
+if (!Array.isArray(gates)) {
+  console.error('release-gates.json: "gates" must be a list.');
+  process.exit(1);
+}
+
+const COMMIT = /^[0-9a-f]{40}$/;
+const problems = [];
+const notes = [];
+
+for (const g of gates) {
+  const s = g.satisfiedBy;
+  const kind = g.kind ?? 'civicmaps-pr';
+  if (!s) { problems.push(`${g.id}: open. Requires: ${g.requires}`); continue; }
+  if (!String(s.approvedBy ?? '').trim()) problems.push(`${g.id}: satisfiedBy.approvedBy is required.`);
+  if (kind === 'civicmaps-pr') {
+    if (!/^https:\/\/github\.com\/TechCorp25\/CivicMaps-rebuild\/pull\/\d+$/i.test(s.pr ?? '')) problems.push(`${g.id}: satisfiedBy.pr must be a TechCorp25/CivicMaps-rebuild pull request URL.`);
+    if (!COMMIT.test(s.mergeCommit ?? '')) problems.push(`${g.id}: satisfiedBy.mergeCommit must be a full 40-character commit hash.`);
+  } else if (kind === 'server-feature') {
+    if (!String(s.version ?? '').trim()) problems.push(`${g.id}: satisfiedBy.version is required.`);
+    if (!COMMIT.test(s.commit ?? '')) problems.push(`${g.id}: satisfiedBy.commit must be the full 40-character commit deployed.`);
+    if (offline) { notes.push(`${g.id}: live check of ${g.server} skipped (--offline).`); continue; }
+    try {
+      const res = await fetch(`${g.server.replace(/\/+$/, '')}/api/health`, { signal: AbortSignal.timeout(15_000) });
+      const h = await res.json();
+      if (!res.ok || !Array.isArray(h.features) || !h.features.includes(g.feature))
+        problems.push(`${g.id}: ${g.server} (version ${h.version ?? 'unknown'}) does not list ${g.feature} (features: ${JSON.stringify(h.features ?? [])}).`);
+      else notes.push(`${g.id}: ${g.server} version ${h.version} lists ${g.feature}.`);
+    } catch (e) {
+      problems.push(`${g.id}: could not reach ${g.server}/api/health (${e.message}); the gate stays open.`);
+    }
+  } else {
+    problems.push(`${g.id}: unknown gate kind ${JSON.stringify(kind)}.`);
+  }
+}
+
+for (const n of notes) console.log(n);
+if (problems.length) {
+  console.error(`Release blocked by ${problems.length} gate problem(s) (release-gates.json):`);
+  for (const p of problems) console.error(`  - ${p}`);
+  process.exit(1);
+}
+console.log(`Release gates: all ${gates.length} satisfied.`);

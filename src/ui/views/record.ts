@@ -20,6 +20,7 @@ import { formatClock, formatDateTime, formatStamp } from '../../lib/time';
 import type { LookalikeLink, Observation, PlateList, ScanRecord, ServiceEvent, ServiceMethod } from '../../lib/types';
 import { sameVehicleLink } from '../../lib/lookalike';
 import { applyInfringementResult, notAttached, buildHandoff, canIssueInfringement, formatInfringementNumber } from '../../lib/infringement';
+import { assertHostAcceptsHandoff } from '../../lib/handoffContract';
 import { logAudit } from '../../lib/audit';
 import { SERVICE_LABEL, VOID_REASON_LABEL } from '../../lib/issuance';
 import { getService, isConfigured, onBackendChange, paymentSessions, reissue, requestVoid, serveInfringement, canServe } from '../../lib/backend';
@@ -559,6 +560,8 @@ export function recordView(params: Record<string, string>, app: App): View {
         device: navigator.userAgent, vehicle: entry.vehicle, plateSecondEntry: { plate: entry.second, at: Date.now() },
       });
       handoffId = payload.handoffId;
+      // Before the wizard: no number is allocated for a hand-off the host would reject.
+      await assertHostAcceptsHandoff(host(), payload);
       void logAudit('infringement_start', { ...ids, handoffId, observationId: current.timing.id, listId: current.sighting.listId, offence: current.offer.code, basis: current.offer.basis, variant: current.offer.internalVariant, officerNumber: payload.officerNumber, vehicle: entry.vehicle });
       stage = 'wizard';
       const startedAt = Date.now();

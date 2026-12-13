@@ -1,15 +1,16 @@
-import { readFileSync } from 'node:fs';
-import Ajv2020 from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
+import { checkHandoff } from '../server/handoffContract';
 import { newObservation } from '../src/lib/engine';
 import { applyInfringementResult, notAttached, buildHandoff, formatInfringementNumber } from '../src/lib/infringement';
 import { offenceFor } from '../src/lib/offence';
 import type { Observation, ScanRecord } from '../src/lib/types';
 import { at, r2P, timed } from './fixtures';
 
-const schema = JSON.parse(readFileSync(new URL('../schemas/platewatch-infringement-handoff.v1.schema.json', import.meta.url), 'utf8'));
-const ajv = new Ajv2020({ allErrors: true, strict: false });
-const errors = (d: unknown) => (ajv.validate(schema, d) ? [] : (ajv.errors ?? []).map((e) => `${e.instancePath} ${e.message}`));
+/** Validated against the contract version the payload is labelled with (docs/INFRINGEMENT-CONTRACT.md). */
+const errors = (d: unknown) => {
+  const r = checkHandoff(d);
+  return r.ok ? [] : r.errors;
+};
 
 const t = (h: number, m = 0, s = 0) => at(2026, 11, 21, h, m, s);
 const list = timed({
@@ -38,6 +39,15 @@ describe('infringement hand-off payload (WF-S31, requirements §10)', () => {
 
   it('validates against the requirements JSON Schema', () => {
     expect(errors(handoff)).toEqual([]);
+    // Carries positionCheck (a 1.1 addition), so it is labelled 1.1.
+    expect(handoff.schemaVersion).toBe('1.1');
+  });
+
+  it('a hand-off with no 1.1 additions is labelled 1.0 and passes the frozen CivicMaps 1.0 contract', () => {
+    const plain = { ...current, outcome: 'recorded' as const, positionCheck: undefined };
+    const h = buildHandoff({ handoffId: '6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d21', list, observation: obs, scan: plain, firstScan: first, offer, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'QXS987', at: t(10, 43) } });
+    expect(h.schemaVersion).toBe('1.0');
+    expect(checkHandoff(h)).toEqual({ ok: true, profile: '1.0' });
   });
 
   it('carries the vehicle details in the infringement structure and the matched second plate entry', () => {

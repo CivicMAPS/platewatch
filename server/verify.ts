@@ -8,7 +8,8 @@
  *     against receipt time;
  *  5. the number is the one the statement commits to (tag + MOD 97-10) and is unique;
  *  6. an issue statement's record hash matches the record, the record's hand-off validates against
- *     the schema, and the locked time from and the internal 702 classification are what the rules
+ *     its contract version (server/handoffContract.ts: 1.0, 1.1, or a standalone record labelled
+ *     1.0), and the locked time from and the internal 702 classification are what the rules
  *     derive (re-derived here, never trusted from the client).
  *
  * Checks 1–3 and 5 (who signed, the chain, the number itself) refuse the statement: it is not
@@ -16,17 +17,13 @@
  * breaks one is still recorded in the chain and the number is marked `rejected` with the reason,
  * so the handset's later statements, already chained onto it, are not refused as chain breaks.
  */
-import Ajv2020 from 'ajv/dist/2020.js';
-import handoffSchema from '../schemas/platewatch-infringement-handoff.v1.schema.json';
 import { canonical, GENESIS_HASH, numberFor, officerDigits, sha256Hex, verifyStatement, type AllocationStatement, type IssueStatement, type Signed } from '../src/lib/inNumber';
 import { timeFromFor, variantFor } from '../src/lib/issuance';
 import type { InfringementHandoff } from '../src/lib/infringement';
 import type { IssuedRecord, VoidReason } from '../src/lib/types';
 import type { Tx } from './db';
+import { checkHandoff, positionCheckRefusal } from './handoffContract';
 import { HttpError } from './http';
-
-const ajv = new Ajv2020({ allErrors: true, strict: false, validateFormats: false });
-const validateHandoff = ajv.compile(handoffSchema);
 
 export interface BundleIn {
   keyId: string;
@@ -176,7 +173,11 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
   await insertStatement(c, b.keyId, 'issue', number, z);
   const officer = a.statement.officer;
   if (r.number !== number) return reject(c, number, officer, new HttpError(422, 'invalid', 'Record number does not match the allocation.'), r);
-  if (!validateHandoff(r.handoff)) return reject(c, number, officer, new HttpError(422, 'invalid_handoff', 'Hand-off payload does not validate against the schema.'), r);
+  // Standalone handsets sign bundles, so standalone records labelled 1.0 are accepted on this path.
+  const contract = checkHandoff(r.handoff, { allowStandalone1_0: true });
+  if (!contract.ok) return reject(c, number, officer, new HttpError(422, 'invalid_handoff', `Hand-off payload does not validate against the schema: ${contract.errors.slice(0, 3).join('; ')}.`), r);
+  const position = positionCheckRefusal(r.handoff, { offenceCode: r.offenceCode, profile: contract.profile });
+  if (position) return reject(c, number, officer, new HttpError(422, 'position_check', position), r);
   const handoff = r.handoff as unknown as InfringementHandoff;
   if (r.offenceCode !== '701' && r.offenceCode !== '702') return reject(c, number, officer, new HttpError(422, 'invalid', 'Offence code must be 701 or 702.'), r);
   if (handoff.offence.decisionRule === 'time_first' && r.offenceCode !== handoff.offence.suggestedCode)
@@ -212,7 +213,7 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
       r.officerNumber,
     ],
   );
-  await event(c, number, { actor: r.officerNumber, role: 'officer', action: 'issued', from: 'allocated', to: 'issued', data: { offenceCode: r.offenceCode, overridden: r.offenceOverridden, reissueOf: r.reissueOf ?? null } });
+  await event(c, number, { actor: r.officerNumber, role: 'officer', action: 'issued', from: 'allocated', to: 'issued', data: { offenceCode: r.offenceCode, overridden: r.offenceOverridden, reissueOf: r.reissueOf ?? null, handoffContract: contract.profile } });
   return { number, status: 'issued' };
 }
 

@@ -1,0 +1,23 @@
+{
+  "$comment": "Conditions a PlateWatch release waits for (owner reviews of workstream 1, 13/12/2026). While any gate is open, CI does not sign a release APK from main and fails a v* tag, and npm run android:release stops. Close a gate only after the owner approves; see docs/INFRINGEMENT-CONTRACT.md#release-gate.",
+  "gates": [
+    {
+      "id": "civicmaps-verifier-handoff-1.1",
+      "kind": "civicmaps-pr",
+      "introducedBy": "bef902f (infringement hand-off contract 1.0 / 1.1)",
+      "requires": "TechCorp25/CivicMaps-rebuild main has the hosted verifier that accepts hand-off contract 1.1 and standalone records labelled 1.0 (docs/INFRINGEMENT-CONTRACT.md, adoption step 1).",
+      "why": "Almost every hand-off the current client builds is 1.1 (offence.decisionRule is set on every timed-list scan). A host that has not adopted 1.1 refuses them before the wizard, so a release before step 1 would stop issuing in the field.",
+      "satisfiedBy": null
+    },
+    {
+      "id": "standalone-server-handoff-1.1",
+      "kind": "server-feature",
+      "server": "https://platewatch.civicmaps.com.au",
+      "feature": "handoff-1.1",
+      "introducedBy": "owner review 2 of workstream 1 (13/12/2026)",
+      "requires": "The deployed standalone PlateWatch server is a release that advertises handoff-1.1 on /api/health (this branch or later). Checked live by the release checker.",
+      "why": "On 13/12/2026 the deployed server (1.5.5) lists only tag-permits. Every new hand-off is 1.1, so a client released before the server would refuse every issue against it.",
+      "satisfiedBy": null
+    }
+  ]
+}

@@ -1,0 +1,117 @@
+/**
+ * Owner reviews of workstream 1 (13/12/2026): no PlateWatch release with hand-off contract 1.1 ships
+ * before (1) CivicMaps adopts the 1.1 verifier and (2) a standalone server that advertises handoff-1.1
+ * is deployed (docs/INFRINGEMENT-CONTRACT.md, adoption order). The gates live in release-gates.json;
+ * CI and `npm run android:release` refuse to release while any is open.
+ */
+import { execFile, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const root = new URL('../', import.meta.url);
+const read = (p: string) => readFileSync(new URL(p, root), 'utf8');
+const gatesFile = JSON.parse(read('release-gates.json')) as { gates: { id: string; satisfiedBy: unknown }[] };
+const check = (gates: unknown) => {
+  const dir = mkdtempSync(join(tmpdir(), 'platewatch-gates-'));
+  const file = join(dir, 'release-gates.json');
+  writeFileSync(file, JSON.stringify(gates));
+  return spawnSync(process.execPath, [new URL('scripts/check-release-gates.mjs', root).pathname, file], { encoding: 'utf8' }).status;
+};
+const checkAsync = (gates: unknown, ...flags: string[]) => {
+  const dir = mkdtempSync(join(tmpdir(), 'platewatch-gates-'));
+  const file = join(dir, 'release-gates.json');
+  writeFileSync(file, JSON.stringify(gates));
+  return new Promise<{ code: number; out: string }>((resolve) => {
+    execFile(process.execPath, [new URL('scripts/check-release-gates.mjs', root).pathname, ...flags, file], (err, stdout, stderr) =>
+      resolve({ code: err ? ((err as { code?: number }).code ?? 1) : 0, out: stdout + stderr }));
+  });
+};
+const GATE = 'civicmaps-verifier-handoff-1.1';
+const SERVER_GATE = 'standalone-server-handoff-1.1';
+const deployed = { version: '1.6.0', commit: 'b'.repeat(40), approvedBy: 'owner' };
+const satisfied = { pr: 'https://github.com/TechCorp25/CivicMaps-rebuild/pull/150', mergeCommit: 'a'.repeat(40), approvedBy: 'owner' };
+
+describe('release gate: CivicMaps verifier adoption of hand-off 1.1', () => {
+  it('is recorded, and stays recorded once satisfied', () => {
+    expect(gatesFile.gates.map((g) => g.id)).toContain(GATE);
+  });
+
+  it('the checker refuses while it is open, and when the record is incomplete', () => {
+    expect(check({ gates: [{ id: GATE, requires: 'x', satisfiedBy: null }] })).toBe(1);
+    expect(check({ gates: [{ id: GATE, satisfiedBy: { ...satisfied, mergeCommit: 'abc1234' } }] })).toBe(1);
+    expect(check({ gates: [{ id: GATE, satisfiedBy: { ...satisfied, pr: 'https://github.com/CivicMAPS/platewatch/pull/1' } }] })).toBe(1);
+    expect(check({ gates: [{ id: GATE, satisfiedBy: { ...satisfied, approvedBy: '' } }] })).toBe(1);
+    expect(check({ gates: [{ id: GATE, satisfiedBy: satisfied }] })).toBe(0);
+  });
+
+  it('the repository checker agrees with the file', () => {
+    const open = gatesFile.gates.some((g) => !g.satisfiedBy);
+    expect(spawnSync(process.execPath, [new URL('scripts/check-release-gates.mjs', root).pathname], { encoding: 'utf8' }).status).toBe(open ? 1 : 0);
+  });
+
+  it('CI signs and publishes only when the gate step passed; a tag fails while it is open', () => {
+    const wf = read('.github/workflows/android-apk.yml');
+    expect(wf).toMatch(/id: gate\n\s+if: env\.SIGN_RELEASE == 'true'\n\s+run: \|\n\s+if node scripts\/check-release-gates\.mjs/);
+    expect(wf).toMatch(/github\.ref_type \}\}" = "tag" \]; then echo "::error::A release gate is open/);
+    const conditions = [...wf.matchAll(/^\s+if: (.*(?:SIGN_RELEASE|PUBLISH_RELEASE).*)$/gm)].map((m) => m[1]!);
+    // The gate step itself, plus: AWS credentials, signing, signer check, publish.
+    expect(conditions.length).toBe(5);
+    for (const c of conditions.slice(1)) expect(c).toContain("steps.gate.outputs.ok == 'true'");
+  });
+
+  it('a local release build runs the checker first', () => {
+    expect(JSON.parse(read('package.json')).scripts['android:release']).toMatch(/^npm run release:gates && /);
+  });
+});
+
+describe('release gate: standalone server advertises handoff-1.1', () => {
+  const serverGate = (server: string, satisfiedBy: unknown) => ({ gates: [{ id: SERVER_GATE, kind: 'server-feature', server, feature: 'handoff-1.1', requires: 'x', satisfiedBy }] });
+  const withHealth = async (features: string[] | null, fn: (url: string) => Promise<void>) => {
+    const srv = createServer((req, res) => {
+      if (req.url !== '/api/health' || features === null) { res.writeHead(503).end('{}'); return; }
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, version: 'test', features }));
+    });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    try { await fn(`http://127.0.0.1:${(srv.address() as AddressInfo).port}`); } finally { srv.close(); }
+  };
+
+  it('is recorded against the deployed server, and checked live', () => {
+    const g = (gatesFile.gates as unknown as Record<string, unknown>[]).find((x) => x.id === SERVER_GATE);
+    expect(g).toMatchObject({ kind: 'server-feature', server: 'https://platewatch.civicmaps.com.au', feature: 'handoff-1.1' });
+  });
+
+  it('refuses while open, and when the deployment record is incomplete', async () => {
+    expect((await checkAsync(serverGate('http://127.0.0.1:1', null), '--offline')).code).toBe(1);
+    expect((await checkAsync(serverGate('http://127.0.0.1:1', { ...deployed, commit: 'abc1234' }), '--offline')).code).toBe(1);
+    expect((await checkAsync(serverGate('http://127.0.0.1:1', { ...deployed, version: '' }), '--offline')).code).toBe(1);
+    expect((await checkAsync(serverGate('http://127.0.0.1:1', { ...deployed, approvedBy: ' ' }), '--offline')).code).toBe(1);
+    expect((await checkAsync(serverGate('http://127.0.0.1:1', deployed), '--offline')).code).toBe(0);
+  });
+
+  it('a recorded deployment still fails unless the live server lists handoff-1.1', async () => {
+    // What platewatch.civicmaps.com.au (1.5.5) answers on 13/12/2026.
+    await withHealth(['tag-permits'], async (url) => {
+      const r = await checkAsync(serverGate(url, deployed));
+      expect(r.code).toBe(1);
+      expect(r.out).toMatch(/does not list handoff-1\.1/);
+    });
+    await withHealth(['tag-permits', 'handoff-1.1'], async (url) => {
+      expect((await checkAsync(serverGate(url, deployed))).code).toBe(0);
+    });
+  });
+
+  it('an unreachable or failing server keeps the gate closed (fails closed)', async () => {
+    await withHealth(null, async (url) => {
+      expect((await checkAsync(serverGate(url, deployed))).code).toBe(1);
+    });
+    expect((await checkAsync(serverGate('http://127.0.0.1:1', deployed))).out).toMatch(/could not reach|does not list/);
+  });
+
+  it('an unknown gate kind is refused', async () => {
+    expect((await checkAsync({ gates: [{ id: 'x', kind: 'nonsense', satisfiedBy: { approvedBy: 'owner' } }] })).code).toBe(1);
+  });
+});

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { closeDb, getAllHotEvents, getKv, putKv } from '../src/lib/db';
 import { ackLocation, hitPayload, hotLogRows, responseEvent, responseLabel } from '../src/lib/hotlist';
-import { cancelCode1, checkDeadline, flushDeliveries, openHotAlert, raiseCode1, resetSafety, respond, safetyState, setAckSeconds, startSafety } from '../src/lib/safety';
+import { alarmRinging, cancelCode1, checkDeadline, flushDeliveries, openHotAlert, pollLiveNow, raiseCode1, resetSafety, respond, safetyState, setAckSeconds, startSafety } from '../src/lib/safety';
 import type { GeoFix, HotEntry } from '../src/lib/types';
 import { hot } from './fixtures';
 
@@ -271,3 +271,40 @@ describe('hot-list officer safety: handset state machine', () => {
   });
 });
 
+describe('hot-list officer safety: live feed ordering (main review P1, 11/12/2026)', () => {
+  beforeEach(() => resetSafety());
+  afterEach(() => { resetSafety(); delete (globalThis as { window?: unknown }).window; });
+
+  const branchAlert = { id: 'b1', kind: 'code1', status: 'active', received: false } as unknown as import('../src/lib/host').LiveAlert;
+  const deferred = () => { let resolve!: (v: { own: unknown[]; branch_code1: unknown[] }) => void; const p = new Promise<{ own: unknown[]; branch_code1: unknown[] }>((r) => (resolve = r)); return { p, resolve }; };
+
+  it('an older empty snapshot completing late does not clear a newer Code 1 or silence its alarm', async () => {
+    const calls = [deferred(), deferred()];
+    let n = 0;
+    setWindow({ liveAlerts: () => calls[n++]!.p });
+    const older = pollLiveNow();
+    const newer = pollLiveNow();
+    calls[1]!.resolve({ own: [], branch_code1: [branchAlert] });
+    await newer;
+    expect(safetyState().branch).toHaveLength(1);
+    expect(alarmRinging()).toBe(true);
+    calls[0]!.resolve({ own: [], branch_code1: [] }); // the stale, empty snapshot arrives last
+    await older;
+    expect(safetyState().branch).toMatchObject([{ id: 'b1' }]);
+    expect(alarmRinging()).toBe(true);
+  });
+
+  it('in-order responses still apply promptly, including an authoritative closure', async () => {
+    const calls = [deferred(), deferred()];
+    let n = 0;
+    setWindow({ liveAlerts: () => calls[n++]!.p });
+    const first = pollLiveNow();
+    calls[0]!.resolve({ own: [], branch_code1: [branchAlert] });
+    await first;
+    expect(alarmRinging()).toBe(true);
+    const second = pollLiveNow();
+    calls[1]!.resolve({ own: [], branch_code1: [{ ...branchAlert, status: 'closed' }] });
+    await second;
+    expect(alarmRinging()).toBe(false);
+  });
+});

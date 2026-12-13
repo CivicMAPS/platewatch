@@ -34,7 +34,7 @@ overstays, permits and payment checks. This phase adds the map and location laye
 
 ### Owner decisions (12–13/12/2026), do not reopen
 
-These answer C1–C7 of the S0/S1 playback and Q1, Q4, Q6, Q9, Q10 and Q11 (§7).
+These answer C1–C7 of the S0/S1 playback and Q1, Q4, Q6, Q9–Q14 (§7).
 
 | # | Decision |
 |---|---|
@@ -52,6 +52,10 @@ These answer C1–C7 of the S0/S1 playback and Q1, Q4, Q6, Q9, Q10 and Q11 (§7)
 | D20 Isolation (Q9) | **Each council branch context gets its own PostgreSQL schema**, as the hosted build does (rebuild `apps/platewatch/HOST-INTEGRATION.md`, `apps/platewatch/server/host.ts`: schema `platewatch_<context id>`, the same PlateWatch migrations, its own council code and time zone per context). Identity sits in a shared control schema (§2.1). |
 | D21 Field device (Q10) | The testing handset runs **PlateWatch 1.6.0**, with web-only live updates. |
 | D22 S0 scope (Q11) | **Option (a): docs and an offline script.** S0 is `docs/LIVE-LOCATION.md`, the GeoJSON contract and an offline import script (modelled on `scripts/build-road-axes.mjs`) that validates the files and writes a conflict report. **No migration, no deploy, no UI, no handset change.** The conflict checks are pure TypeScript in `src/lib` with unit tests, so the later console review page reuses them unchanged. The server tables and the console review page move to S1 (with its migration and deploy) unless the owner says otherwise when the S1 plan is shared. The CoPP polygon files are expected in 1–2 working days. Until then, test with synthetic fixtures and the CoM axes, and don't wait for the files to open the S0 PR. When they arrive, report their format, attributes, zone and RPA identifiers and CRS against the contract **before** mapping them, and ask if anything doesn't fit. |
+| D23 Badge sign-in (Q12) | **Keep the rebuild rule:** sign-in with a badge number works only if the officer signed in with their email in the last 24 h; otherwise email is required. |
+| D24 On-shift state (Q13) | **Duty status replaces the roster** for soft Code 1 recipients and for D6 "on-shift handsets": only signed-on officers count. The `shifts` roster stays as the planning record. |
+| D25 Transition for 1.6.0 handsets (Q13) | **Keep accepting `X-Officer-Number`** on today's routes, with no signed-in session, until a web release ships sign-in. **Log each use**, and retire it once the logs show none for a period the owner sets, as for D15. |
+| D26 Live data move (Q14) | **Move the live data into `platewatch_<id>`**, leaving `public` empty and locked, so a connection that doesn't set its schema fails instead of reading a council's data. Conditions: (1) a database snapshot just before the move; (2) a rehearsal first on a restored copy of the live data, with row counts and checksums compared before and after and the server tests run against it; (3) the move uses `ALTER … SET SCHEMA` (no row copy) for tables, sequences and functions in one transaction, in a quiet window (handsets queue offline during the brief outage); (4) afterwards `public` stays empty, with the right to create in it revoked; (5) rollback is the reverse `SET SCHEMA` in one transaction, with the snapshot as the last resort; (6) **no deploy without the owner's explicit approval.** |
 
 ### 2.1 Tenancy model (S1 onward)
 
@@ -67,7 +71,7 @@ These answer C1–C7 of the S0/S1 playback and Q1, Q4, Q6, Q9, Q10 and Q11 (§7)
 - **Selecting a schema:** only from the signed-in officer's granted context, like the rebuild's `X-CivicMAPS-Context`. Nothing a handset sends in a body or header may choose a schema it isn't granted.
 - **Infringement-number checks:** `server/verify.ts` checks each statement's council against the context's council, not against one `PLATEWATCH_COUNCIL` for the whole server. Statements already signed must stay valid (tested).
 - **Safety:** Code 1, soft Code 1, the pulse gate, peer share and live positions are scoped by their schema. **Required S1 test:** a Code 1 in one context never reaches handsets or consoles in another, including two councils that both have a branch called `parking`.
-- **Moving the live deployment:** the field server keeps everything in `public` today. S1 includes a written plan: either map `public` as the first context in place (lower risk, no data move) or move it into `platewatch_<id>`, with a backup and rollback (Q14). **No deploy without the owner's explicit approval.**
+- **Moving the live deployment:** the field server keeps everything in `public` today. It moves into `platewatch_<id>` under the conditions of D26; S1 includes the written plan, rehearsal and rollback. **No deploy without the owner's explicit approval.**
 
 ## 3. Sources (read-only, never modify them)
 
@@ -217,7 +221,7 @@ If the rebuild's documents differ from the preview on any of these, **stop and a
 | Q9 | S0 | The server's council code defaults to `com`. Confirm the council code and naming for City of Port Phillip data in this phase. **Answered: D19, D20.** |
 | Q10 | S0 | Is the field device on 1.5.5 or 1.6.0? **Answered: D21.** |
 | Q11 | S0 | C1 asks for conflicts "flagged for review". Is S0 (a) `docs/LIVE-LOCATION.md` plus an offline import script that writes a conflict report, with the console review page and its tables in a later slice, or (b) also the server tables, a migration and a console review page (needs a deploy approval)? **Answered: D22.** |
-| Q12 | S1 | Does the rebuild rule that badge sign-in needs an email sign-in within the last 24 h apply? |
-| Q13 | S1 | Does the duty sign-on state replace the roster `shifts` table for routing soft Code 1 recipients and for D6 "on-shift handsets", or do both run side by side? During the transition, should handsets that still send `X-Officer-Number` with no signed-in session keep working until a web release ships sign-in (with a sunset like D15's)? |
-| Q14 | S1 | Live data move: map `public` as the first context in place, or move it into `platewatch_<id>` with a backup and rollback? |
+| Q12 | S1 | Does the rebuild rule that badge sign-in needs an email sign-in within the last 24 h apply? **Answered: D23.** |
+| Q13 | S1 | Does the duty sign-on state replace the roster `shifts` table for routing soft Code 1 recipients and for D6 "on-shift handsets", or do both run side by side? During the transition, should handsets that still send `X-Officer-Number` with no signed-in session keep working until a web release ships sign-in (with a sunset like D15's)? **Answered: D24, D25.** |
+| Q14 | S1 | Live data move: map `public` as the first context in place, or move it into `platewatch_<id>` with a backup and rollback? **Answered: D26.** |
 | Q15 | Later | The D15 retirement period: how many days with no calls before the old safety route names are retired? |

@@ -302,11 +302,20 @@ export function safetyInterruptsModal(): boolean {
 
 let alarmTimer: ReturnType<typeof setInterval> | null = null;
 
+// Polls overlap on slow connections (one every 5 s, no cancellation). Responses can complete out of
+// order, so only a response newer than the last one applied may replace the feed: an older, empty
+// snapshot must never clear a newer Code 1 or stop its alarm (main review P1, 11/12/2026).
+let liveRequestSeq = 0;
+let liveAppliedSeq = 0;
+
 async function pollLive(): Promise<void> {
   const live = host()?.liveAlerts;
   if (!live) return;
+  const seq = ++liveRequestSeq;
   try {
     const out = await live();
+    if (seq <= liveAppliedSeq) return; // superseded by a newer response already applied
+    liveAppliedSeq = seq;
     const patch: Partial<SafetyState> = { own: out.own, branch: out.branch_code1, lastLiveAt: Date.now() };
     const mine = state.code1 && out.own.find((a) => a.id === state.code1!.id);
     if (mine && !OPEN.has(mine.status)) patch.code1 = null;
@@ -356,4 +365,14 @@ export async function flushDeliveries(now: number): Promise<void> {
 export function resetSafety(): void {
   state = { deliveries: [], pending: null, code1: null, own: [], branch: [] };
   resolveAck = null;
+  liveRequestSeq = 0;
+  liveAppliedSeq = 0;
+  if (alarmTimer) clearInterval(alarmTimer);
+  alarmTimer = null;
+}
+export function pollLiveNow(): Promise<void> {
+  return pollLive();
+}
+export function alarmRinging(): boolean {
+  return alarmTimer !== null;
 }

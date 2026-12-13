@@ -5,8 +5,10 @@
  * - `1.1` validates against the 1.1 schema.
  * - `1.0` validates against the frozen 1.0 schema (the CivicMaps embedded contract).
  * - `1.0` that fails 1.0 but passes the 1.1 rules is a standalone record labelled 1.0 before the
- *   versions were split (PlateWatch 1.4–1.6). It is accepted as profile `1.0-standalone`. The
- *   record itself is never relabelled or rewritten: it is signed, and its hash must still match.
+ *   versions were split (PlateWatch 1.4–1.6). It is accepted as profile `1.0-standalone`, but only
+ *   where the caller allows it (`allowStandalone1_0`): the signed-bundle path that standalone
+ *   handsets use. Elsewhere 1.0 means strict 1.0. The record itself is never relabelled or
+ *   rewritten: it is signed, and its hash must still match.
  *
  * Nothing here allocates or signs a number; that stays with the issuing authority's verifier.
  */
@@ -20,17 +22,37 @@ const validate1_1 = ajv.compile(v1_1);
 
 export type HandoffProfile = '1.0' | '1.1' | '1.0-standalone';
 export type HandoffCheck = { ok: true; profile: HandoffProfile } | { ok: false; errors: string[] };
+export interface HandoffCheckOptions {
+  /** Accept standalone records labelled 1.0 that carry 1.1 fields. Only the signed-bundle path that standalone handsets use sets this. */
+  allowStandalone1_0?: boolean;
+}
 
-const messages = (errs: typeof validate1_0.errors): string[] => (errs ?? []).map((e) => `${e.instancePath || '/'} ${e.message ?? 'is invalid'}`);
+const messages = (errs: typeof validate1_0.errors): string[] =>
+  (errs ?? []).map((e) => `${e.instancePath || '/'} ${e.message ?? 'is invalid'}${e.params && 'additionalProperty' in e.params ? ` ${String(e.params.additionalProperty)}` : ''}`);
+/** a0, b0, a1, b1, …: the first few errors shown in a rejection then cover both checks. */
+const interleave = (a: string[], b: string[]): string[] => Array.from({ length: Math.max(a.length, b.length) }, (_, i) => [a[i], b[i]]).flat().filter((x): x is string => x !== undefined);
 
-export function checkHandoff(h: unknown): HandoffCheck {
+export function checkHandoff(h: unknown, options: HandoffCheckOptions = {}): HandoffCheck {
   const version = h && typeof h === 'object' ? (h as { schemaVersion?: unknown }).schemaVersion : undefined;
   if (version === '1.1') return validate1_1(h) ? { ok: true, profile: '1.1' } : { ok: false, errors: messages(validate1_1.errors) };
   if (version === '1.0') {
     if (validate1_0(h)) return { ok: true, profile: '1.0' };
+    const as1_0 = messages(validate1_0.errors);
+    if (!options.allowStandalone1_0) return { ok: false, errors: as1_0 };
     // A copy carries the 1.1 label for the check only; the signed record is left as it is.
     if (validate1_1({ ...(h as object), schemaVersion: '1.1' })) return { ok: true, profile: '1.0-standalone' };
-    return { ok: false, errors: messages(validate1_1.errors) };
+    // Report the record's own 1.0 errors first, labelled, with the standalone (1.1 rules) errors.
+    return { ok: false, errors: interleave(as1_0.map((m) => `as 1.0: ${m}`), messages(validate1_1.errors).map((m) => `as standalone 1.0 (1.1 rules): ${m}`)) };
   }
   return { ok: false, errors: [`/schemaVersion must be one of 1.0, 1.1 (got ${JSON.stringify(version ?? null)})`] };
+}
+
+/**
+ * The officer answered "Same position? (tyre/valve)" with No: the vehicle moved, so there is no
+ * overstay to issue. The client never opens the wizard on that answer; the verifier refuses it too,
+ * rather than trusting the client. A hand-off without a position check is not affected here.
+ */
+export function positionCheckFailed(h: unknown): boolean {
+  const pos = (h as { sighting?: { positionCheck?: { samePosition?: unknown } } } | null)?.sighting?.positionCheck;
+  return pos !== undefined && pos !== null && pos.samePosition !== true;
 }

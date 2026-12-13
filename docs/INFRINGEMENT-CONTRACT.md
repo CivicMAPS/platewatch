@@ -63,12 +63,25 @@ needs a new version (1.2 and on) and its own schema file; existing versions are 
 |---|---|---|---|
 | `1.1` | valid 1.1 | accepted | `1.1` |
 | `1.0` | valid 1.0 | accepted | `1.0` |
-| `1.0` | fails 1.0, valid under the 1.1 rules | accepted | `1.0-standalone` |
+| `1.0` | fails 1.0, valid under the 1.1 rules, **signed-bundle path only** | accepted | `1.0-standalone` |
+| `1.0` | fails 1.0, any other path (CivicMaps `confirmIssued`) | number **rejected** (`invalid_handoff`) | — |
 | `1.0` / `1.1` | anything else | number **rejected** (`invalid_handoff`); the statement is kept in the chain | — |
 | other / missing | — | number **rejected** | — |
 
+After a hand-off passes the contract, the verifier also refuses a position check answered "moved"
+(`sighting.positionCheck.samePosition` not `true`) with `position_check`. The schema allows
+`false`, but the client never opens the wizard on that answer, and the verifier does not trust the
+client. The number is rejected and the chain is kept, as for any business rule. A hand-off without a
+position check is not affected (whether a 1.1 overstay must carry one is an open owner decision).
+
+A rejection lists the first three schema errors. For a `1.0` record that fails both checks they are
+labelled `as 1.0:` (its own contract) and `as standalone 1.0 (1.1 rules):`, interleaved.
+
 `1.0-standalone` covers records that standalone PlateWatch built with 1.1 fields while still
-labelling them `1.0` (Nov–Dec 2026, before the split). They are signed and may already be queued on
+labelling them `1.0` (Nov–Dec 2026, before the split). The verifier accepts them only on the
+signed-bundle path (`POST /api/infringements/statements`), which standalone handsets use
+(`checkHandoff(h, { allowStandalone1_0: true })`). CivicMaps' embedded `confirmIssued` path only
+ever receives plain 1.0 from its own builder, so there 1.0 means strict 1.0. They are signed and may already be queued on
 handsets. They are **never relabelled or rewritten**: the check runs on a relabelled copy, and the
 record's signed hash must still match. The profile is stored on the `issued` event
 (`infringement_events.data.handoffContract`).

@@ -330,7 +330,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       commit(closing);
       const stored = (await db.query<{ record: unknown }>('select record from infringements where number = $1', [number])).rows[0]?.record;
       const issued = (await db.query<{ data: { handoffContract?: string } | null }>("select data from infringement_events where number = $1 and action = 'issued'", [number])).rows[0]?.data;
-      return { res: res.json, signedHash: (closing.statement as IssueStatement).recordHash, storedHash: stored ? await sha256Hex(canonical(stored)) : null, profile: issued?.handoffContract };
+      return { res: res.json, signedHash: (closing.statement as IssueStatement).recordHash, storedHash: stored ? await sha256Hex(canonical(stored)) : null, profile: issued?.handoffContract, body: { keyId: key.keyId, scanId: 's1', allocation, closing, record } };
     };
     const positionCheck = { samePosition: true, at: toLocalIso(t(8, 22)) };
     const embedded = handoff702();
@@ -350,6 +350,20 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const bad = await issueWith({ ...handoff702(), schemaVersion: '1.1', sighting: { ...(handoff702().sighting as object), unexpected: true } });
     expect(bad.res).toMatchObject({ status: 'rejected', rejection: { code: 'invalid_handoff' } });
     expect(bad.storedHash).toBe(bad.signedHash);
+    // Resending the same signed bundle gives the same answer; the chain is not moved twice.
+    expect((await call('POST', '/api/infringements/statements', { body: bad.body })).json).toMatchObject({ status: 'rejected', rejection: { code: 'invalid_handoff' } });
+
+    // Security review of #152, finding 1: "moved" validates against the schema, but is refused.
+    for (const label of ['1.1', '1.0'] as const) {
+      const moved = await issueWith({ ...handoff702(), schemaVersion: label, sighting: { ...(handoff702().sighting as object), positionCheck: { samePosition: false, at: toLocalIso(t(8, 22)) } } } as InfringementHandoff);
+      expect(moved.res, label).toMatchObject({ status: 'rejected', rejection: { code: 'position_check' } });
+      expect(moved.storedHash, label).toBe(moved.signedHash);
+    }
+
+    // Statements chained after the refusals are still accepted.
+    const after = await issueWith({ ...handoff702(), schemaVersion: '1.1', sighting: { ...(handoff702().sighting as object), positionCheck } });
+    expect(after.res).toMatchObject({ status: 'issued' });
+    expect(after.profile).toBe('1.1');
   });
 
   it('refuses a chain break and a tampered record outright; a skipped sequence or a chosen 702 variant rejects the number but keeps the chain', async () => {

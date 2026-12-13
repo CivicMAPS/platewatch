@@ -12,7 +12,10 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
-import { checkHandoff } from '../server/handoffContract';
+import { checkHandoff, positionCheckFailed } from '../server/handoffContract';
+
+/** The signed-bundle path (standalone handsets): standalone records labelled 1.0 are allowed. */
+const BUNDLE = { allowStandalone1_0: true } as const;
 import { assertHostAcceptsHandoff, minimumHandoffVersion, V1_1_ADDITIONS, v1_1FeaturesUsed } from '../src/lib/handoffContract';
 
 const SCHEMAS = new URL('../schemas/', import.meta.url);
@@ -99,8 +102,10 @@ describe('regression: the five standalone 1.0 payloads that failed the CivicMaps
       expect(strict1_0Errors(h)).toEqual(FAILURE[name]);
       // Already-signed records keep their label: accepted as a standalone 1.0 record, unchanged.
       const before = JSON.stringify(h);
-      expect(checkHandoff(h)).toEqual({ ok: true, profile: '1.0-standalone' });
+      expect(checkHandoff(h, BUNDLE)).toEqual({ ok: true, profile: '1.0-standalone' });
       expect(JSON.stringify(h)).toBe(before);
+      // Off the signed-bundle path, 1.0 means strict 1.0 (security review of #152, finding 2).
+      expect(checkHandoff(h)).toEqual({ ok: false, errors: FAILURE[name] });
       // New hand-offs with the same content are labelled 1.1 and validate as 1.1.
       expect(minimumHandoffVersion(h)).toBe('1.1');
       expect(checkHandoff({ ...h, schemaVersion: '1.1' })).toEqual({ ok: true, profile: '1.1' });
@@ -138,14 +143,15 @@ describe('1.1 payloads', () => {
     for (const v of variants) {
       expect(minimumHandoffVersion(v)).toBe('1.1');
       expect(strict1_0(v)).toBe(false);
-      expect(checkHandoff(v)).toEqual({ ok: true, profile: '1.0-standalone' });
+      expect(checkHandoff(v, BUNDLE)).toEqual({ ok: true, profile: '1.0-standalone' });
+      expect(checkHandoff(v).ok).toBe(false);
     }
   });
 });
 
 describe('rejections', () => {
   const [, base] = fixtures('embedded-1.0')[0]!;
-  const rejected = (h: unknown) => checkHandoff(h).ok;
+  const rejected = (h: unknown) => checkHandoff(h, BUNDLE).ok;
   it('an unknown or missing version', () => {
     expect(rejected({ ...base, schemaVersion: '1.2' })).toBe(false);
     expect(rejected({ ...base, schemaVersion: undefined })).toBe(false);
@@ -157,6 +163,21 @@ describe('rejections', () => {
   it('a 1.1-only evidence role that is still not allowed, and a 701 carrying a 702 variant', () => {
     expect(rejected({ ...base, evidence: [{ ...base.evidence[0], role: 'selfie' }] })).toBe(false);
     expect(rejected({ ...base, offence: { ...base.offence, suggestedCode: '701', internalVariant: 'no_payment', variantSource: 'derived' } })).toBe(false);
+  });
+  it('a 1.0-labelled record with a 1.1 field and an unknown property', () => {
+    const h = { ...base, sighting: { ...base.sighting, positionCheck: { samePosition: true, at: base.times.scanAt }, unexpected: 1 } };
+    expect(rejected(h)).toBe(false);
+    expect(checkHandoff(h).ok).toBe(false);
+  });
+  it('a 1.0 record that fails both checks reports its own 1.0 errors first, labelled (finding 3)', () => {
+    const h = { ...base, sighting: { ...base.sighting, unexpected: 1 } };
+    const r = checkHandoff(h, BUNDLE);
+    expect(r.ok).toBe(false);
+    const errors = r.ok ? [] : r.errors;
+    expect(errors[0]).toBe('as 1.0: /sighting must NOT have additional properties unexpected');
+    expect(errors[1]).toBe('as standalone 1.0 (1.1 rules): /sighting must NOT have additional properties unexpected');
+    // Without the standalone allowance only the 1.0 errors, unlabelled.
+    expect(checkHandoff(h)).toEqual({ ok: false, errors: ['/sighting must NOT have additional properties unexpected'] });
   });
   it('a malformed 1.1 addition', () => {
     expect(rejected({ ...base, schemaVersion: '1.1', sighting: { ...base.sighting, positionCheck: { samePosition: 'yes' } } })).toBe(false);
@@ -181,5 +202,20 @@ describe('host version gate (before the wizard allocates a number)', () => {
   });
   it('a lookup that fails counts as 1.0 only', async () => {
     await expect(assertHostAcceptsHandoff({ handoffVersions: async () => { throw new Error('offline'); } }, { schemaVersion: '1.1' })).rejects.toThrow(/accepts 1\.0\)/);
+  });
+});
+
+describe('position check (security review of #152, finding 1)', () => {
+  const [, base] = fixtures('embedded-1.0')[0]!;
+  const withPos = (positionCheck: unknown) => ({ ...base, schemaVersion: '1.1', sighting: { ...base.sighting, positionCheck } });
+  it('"moved" (samePosition false) validates against the schema but the verifier refuses it', () => {
+    const moved = withPos({ samePosition: false, at: base.times.scanAt });
+    expect(checkHandoff(moved)).toEqual({ ok: true, profile: '1.1' });
+    expect(positionCheckFailed(moved)).toBe(true);
+  });
+  it('"same", or no position check, is not refused here', () => {
+    expect(positionCheckFailed(withPos({ samePosition: true, at: base.times.scanAt }))).toBe(false);
+    expect(positionCheckFailed(base)).toBe(false);
+    expect(positionCheckFailed(null)).toBe(false);
   });
 });

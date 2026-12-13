@@ -22,7 +22,7 @@ import { timeFromFor, variantFor } from '../src/lib/issuance';
 import type { InfringementHandoff } from '../src/lib/infringement';
 import type { IssuedRecord, VoidReason } from '../src/lib/types';
 import type { Tx } from './db';
-import { checkHandoff } from './handoffContract';
+import { checkHandoff, positionCheckFailed } from './handoffContract';
 import { HttpError } from './http';
 
 export interface BundleIn {
@@ -173,8 +173,10 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
   await insertStatement(c, b.keyId, 'issue', number, z);
   const officer = a.statement.officer;
   if (r.number !== number) return reject(c, number, officer, new HttpError(422, 'invalid', 'Record number does not match the allocation.'), r);
-  const contract = checkHandoff(r.handoff);
+  // Standalone handsets sign bundles, so standalone records labelled 1.0 are accepted on this path.
+  const contract = checkHandoff(r.handoff, { allowStandalone1_0: true });
   if (!contract.ok) return reject(c, number, officer, new HttpError(422, 'invalid_handoff', `Hand-off payload does not validate against the schema: ${contract.errors.slice(0, 3).join('; ')}.`), r);
+  if (positionCheckFailed(r.handoff)) return reject(c, number, officer, new HttpError(422, 'position_check', 'The officer recorded that the vehicle had moved.'), r);
   const handoff = r.handoff as unknown as InfringementHandoff;
   if (r.offenceCode !== '701' && r.offenceCode !== '702') return reject(c, number, officer, new HttpError(422, 'invalid', 'Offence code must be 701 or 702.'), r);
   if (handoff.offence.decisionRule === 'time_first' && r.offenceCode !== handoff.offence.suggestedCode)

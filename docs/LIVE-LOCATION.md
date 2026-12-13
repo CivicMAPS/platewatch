@@ -1,7 +1,7 @@
 # Live location and map: contracts (WS4)
 
 The contracts for WS4, officer live location and the map interface. The decisions behind this
-document are in [`plans/WS4-live-location-map.md`](plans/WS4-live-location-map.md) (D1–D26). Where
+document are in [`plans/WS4-live-location-map.md`](plans/WS4-live-location-map.md) (D1–D28). Where
 the two differ, the workplan wins. Written in slice S0, which adds no UI, no handset change, no
 migration and no deploy (D22). Routes marked **planned** don't exist yet; each is built in the
 slice named.
@@ -42,11 +42,23 @@ hot-list routes and the 60 s watchdog are tested on both names until then.
 | `POST /api/code1/:id/location` | `POST /api/safety/code1/:id/location` | To verify in S1. |
 | `POST /api/code1/:id/cancel` | `POST /api/safety/code1/:id/cancel` | To verify in S1. |
 | `GET /api/alerts/live` | `GET /api/safety/alerts` | To verify in S1. |
-| `POST /api/alerts/soft-code1` | `POST /api/safety/hot-list-hits/:id/soft-code1` | **No.** PlateWatch sends the hit in the body (and creates it if the handset never reached the server); the rebuild names a hit that exists in the path, and refuses before the deadline. |
-| `POST /api/alerts/:id/receipt` | none | **No equivalent.** The rebuild has no handset receipt. |
-| `POST /api/console/alerts/:id` | `POST /api/safety/alerts/:id/actions` | **Differs.** Rebuild actions are `acknowledge`, `radio_ok`, `escalate`, `clear`, `cancel` with a row version. |
+| `POST /api/alerts/soft-code1` | `POST /api/safety/hot-list-hits/:id/soft-code1` | **No.** PlateWatch sends the hit in the body (and creates it if the handset never reached the server); the rebuild names a hit that exists in the path, and refuses before the deadline. The alias takes the rebuild's shape (D27). |
+| `POST /api/alerts/:id/receipt` | none: **PlateWatch extension** | **No equivalent.** Kept as a PlateWatch-only route for the CivicMAPS host: it is how the console sees which handsets silenced a branch Code 1 (D27). |
+| `POST /api/console/alerts/:id` | `POST /api/safety/alerts/:id/actions` | **Differs.** The alias takes the rebuild's `{ action, version, … }` (`acknowledge`, `radio_ok`, `escalate`, `clear`, `cancel`) with optimistic version checks. The console keeps its current route until it is moved over (D27). |
 
-The three rows that differ need an owner decision before S1 builds the aliases (§7).
+Every alias takes the **rebuild's request shape**, translated onto the existing handler; the old
+routes stay exactly as they are (D27). S1 adds the aliases; handsets don't move to them in S1.
+Before a later web-only release moves handsets, it must meet D27's conditions:
+
+- **A soft Code 1 is never lost.** The client sends the hit and retries it until accepted, before the
+  soft Code 1. A soft Code 1 refused because the hit is unknown is resent after the hit, never
+  dropped. The server watchdog stays as the backstop.
+- **Clock skew.** The "deadline not yet passed" refusal (409, 5 s tolerance) leads to a retry at the
+  deadline, not a failure. Tested with a handset clock 30 s fast.
+- **Hit IDs.** The rebuild requires UUIDs. S1 checks the handset's hit IDs, and the owner is asked
+  before any change to their format.
+- **Tests** cover Code 1 and soft Code 1 on both route names, including a hit not yet synced and
+  clock skew.
 
 ## 3. Privacy rules
 
@@ -160,10 +172,18 @@ A GeoJSON FeatureCollection (RFC 7946, WGS84 longitude/latitude) with a `civicma
 | Dataset | Geometry | Attributes (allowlist; **required** in bold) | Key two sources must agree on |
 |---|---|---|---|
 | `zones` | Polygon, MultiPolygon | **`zoneId`**, **`scheme`** (`patrol` or `rpa`), **`code`**, `displayName` | `zoneId`, which must be `<council>-<scheme>-<code>` (`copp-patrol-10`, `copp-rpa-25`), as in kerbside releases |
-| `segment-lines` | LineString, MultiLineString | **`segmentId`**, **`street`**, `fromStreet`, `toStreet`, `side` (`both`, `north`, `south`, `east`, `west`, `centre`, `odd`, `even`), `roadSegmentId` | `segmentId` and `side` (no side = `both`) |
+| `segment-lines` | LineString, MultiLineString | **`segmentId`**, `street` (absent or empty for an unnamed lane), `fromStreet`, `toStreet`, `side` (`both`, `north`, `south`, `east`, `west`, `centre`, `odd`, `even`), `roadSegmentId` | `segmentId` and `side` (no side = `both`) |
 
 `segmentId` is PlateWatch's segment ID (the `segment_id` column of the timed-segments template, for
 example `copp-rpa25-ashworth-street-from-bleakhouse-lane-to-philipson-street`).
+
+**Unnamed lanes (D28).** A segment line with no street name is accepted with the name stored
+**empty, never invented**, and listed as an `unnamed-segment` notice with its source IDs and from/to
+labels. A screen may build a label when it draws the lane ("Lane off <from street>", or "Unnamed
+lane" with no from street), but that label is never saved as the name or written into evidence,
+infringement or list location text. Location text for a record in an unnamed lane needs the
+officer's confirmation or a named list. A later naming source, rebuild
+`geo-data/com_assets_by_area.json`, falls under D10: where names disagree, flag, don't pick.
 
 ### 6.2 Validation (after the rebuild's GIS import)
 
@@ -191,6 +211,7 @@ Every valid feature from every file is compared. Nothing is merged or chosen.
 | `zone-boundary` | notice | A line's midpoint is within the tolerance of a zone edge (a boundary road), so its zone can't be checked. |
 | `missing-geometry` | notice | A segment in the list has no line from any source. |
 | `unknown-segment` | notice | A line names a segment the list doesn't have. |
+| `unnamed-segment` | notice | A line has no street name (D28). |
 
 ### 6.4 Resolving a point to a zone
 
@@ -214,9 +235,8 @@ reads files only: no database, server or network.
   `permit_area` become `copp-patrol-<n>` and `copp-rpa-<n>`).
 - `--com-axes public/geo/com-road-axes.json` (with `--council com`) reads the bundled City of
   Melbourne road reference as segment lines. **These are straight start→end axes, not street
-  lines** (D10), so they suit checks and tests, not side-of-street or corner detection (S3). Of
-  its 3,974 axes, 3,234 are valid; the other 740 have no street name and are reported
-  (`attribute-missing`).
+  lines** (D10), so they suit checks and tests, not side-of-street or corner detection (S3). All
+  3,974 axes are valid; 740 are unnamed lanes, listed as notices (D28).
 - `--tolerance-m` changes the 5 m tolerance.
 
 Tests: `tests/geometryImport.test.ts` (the contract and every check) and
@@ -234,11 +254,8 @@ Q12–Q14 are answered (D23–D26). Still open, from the workplan and from this 
 
 - **Q15** (later) The retirement periods for the old safety route names (D15) and for
   `X-Officer-Number` (D25).
-- **New, before S1:** the three safety routes whose shapes differ from the rebuild (§2): alias
-  `soft-code1` (body vs path), keep `receipt` PlateWatch-only, and map console actions onto
-  `/api/safety/alerts/:id/actions`?
-- **New, before S1:** should segment lines with no street name (laneways; 740 of the CoM axes) be
-  accepted, for example with a placeholder name, or stay rejected?
+- **Before a handset moves to the safety aliases:** if the handset's hit IDs are not UUIDs, how
+  the alias maps them (D27).
 - **New, before S4:** what a handset does when the realtime socket can't connect: re-read the feeds
   on a timer at the preview's intervals (8 s pulse, 30 s peers), or something else?
 - Each before its slice: Q7 (S2), Q2 and Q3 (S3), Q5 (S4), Q8 (S5).

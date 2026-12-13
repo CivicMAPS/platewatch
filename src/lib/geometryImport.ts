@@ -45,7 +45,8 @@ export const DATASET_RULES = {
   'segment-lines': {
     geometryTypes: ['LineString', 'MultiLineString'],
     properties: ['segmentId', 'street', 'fromStreet', 'toStreet', 'side', 'roadSegmentId'],
-    required: ['segmentId', 'street'],
+    // street may be absent or empty: unnamed lanes are accepted, stored empty, and reported (D28).
+    required: ['segmentId'],
   },
 } as const satisfies Record<GeometryDataset, { geometryTypes: readonly string[]; properties: readonly string[]; required: readonly string[] }>;
 
@@ -62,6 +63,7 @@ export type LineGeometry = { type: 'LineString'; coordinates: Position[] } | { t
 export interface ZoneProperties { zoneId: string; scheme: ZoneScheme; code: string; displayName?: string }
 export interface SegmentLineProperties {
   segmentId: string;
+  /** Empty for an unnamed lane (D28): never invented here or saved as a display label. */
   street: string;
   fromStreet?: string;
   toStreet?: string;
@@ -290,8 +292,9 @@ function zoneProperties(p: Record<string, unknown>, council: string): ZoneProper
 
 function segmentProperties(p: Record<string, unknown>): SegmentLineProperties {
   if (!validText(p.segmentId, 200)) throw new Invalid('attribute-invalid', 'segmentId must be trimmed text');
-  if (!validText(p.street)) throw new Invalid('attribute-invalid', 'street must be trimmed text');
-  const out: SegmentLineProperties = { segmentId: p.segmentId, street: p.street };
+  const unnamed = p.street === undefined || p.street === null || p.street === '';
+  if (!unnamed && !validText(p.street)) throw new Invalid('attribute-invalid', 'street must be trimmed text');
+  const out: SegmentLineProperties = { segmentId: p.segmentId, street: unnamed ? '' : (p.street as string) };
   for (const k of ['fromStreet', 'toStreet', 'roadSegmentId'] as const) {
     if (p[k] === undefined) continue;
     if (!validText(p[k])) throw new Invalid('attribute-invalid', `${k} must be trimmed text`);
@@ -407,10 +410,12 @@ export type FindingKind =
   /** Notice: a catalogue segment has no line from any source. */
   | 'missing-geometry'
   /** Notice: a line names a segment the catalogue doesn't have. */
-  | 'unknown-segment';
+  | 'unknown-segment'
+  /** Notice: a line has no street name (D28: accepted, stored empty, never given an invented name). */
+  | 'unnamed-segment';
 
 /** Conflicts need a person's decision (D10); notices are coverage information. */
-export const NOTICE_KINDS: readonly FindingKind[] = ['zone-boundary', 'missing-geometry', 'unknown-segment'];
+export const NOTICE_KINDS: readonly FindingKind[] = ['zone-boundary', 'missing-geometry', 'unknown-segment', 'unnamed-segment'];
 
 export interface FindingRef { file: string; sourceKind: SourceKind | null; featureId: string | null }
 export interface Finding {
@@ -499,14 +504,33 @@ function probeInside(x: Ring[], y: Ring[]): boolean {
       const v = r[i]!, w = r[i + 1]!;
       if (inPolygon(v, y) === 'inside' || inPolygon([(v[0] + w[0]) / 2, (v[1] + w[1]) / 2], y) === 'inside') return true;
     }
-  // Interior samples: midpoints of chords between every second vertex of the outer ring that fall inside x.
-  const shell = x[0]!;
-  for (let i = 0; i < shell.length - 1; i++) {
-    const v = shell[i]!, w = shell[(i + 2) % (shell.length - 1)]!;
-    const m: Position = [(v[0] + w[0]) / 2, (v[1] + w[1]) / 2];
-    if (inPolygon(m, x) === 'inside' && inPolygon(m, y) === 'inside') return true;
+  // With no crossing and no vertex or edge midpoint inside, the zones are disjoint, or one lies
+  // within the other (identical shapes included): a genuine interior point of x settles it.
+  const p = interiorPoint(x);
+  return p !== null && inPolygon(p, y) === 'inside';
+}
+
+/**
+ * A point strictly inside a polygon (outside its holes): scan horizontal lines between the ring
+ * vertices' heights and take the middle of the first span that is inside.
+ */
+export function interiorPoint(rings: Ring[]): Position | null {
+  const ys = [...new Set(rings[0]!.map((q) => q[1]))].sort((a, b) => a - b);
+  for (let k = 0; k < ys.length - 1; k++) {
+    const y = (ys[k]! + ys[k + 1]!) / 2;
+    const xs: number[] = [];
+    for (const r of rings)
+      for (let i = 0; i < r.length - 1; i++) {
+        const a = r[i]!, b = r[i + 1]!;
+        if (a[1] > y !== b[1] > y) xs.push(a[0] + ((y - a[1]) * (b[0] - a[0])) / (b[1] - a[1]));
+      }
+    xs.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      const m: Position = [(xs[i]! + xs[i + 1]!) / 2, y];
+      if (xs[i + 1]! > xs[i]! && inPolygon(m, rings) === 'inside') return m;
+    }
   }
-  return false;
+  return null;
 }
 
 /** The point half way along a line (along its first part for a MultiLineString's longest part). */
@@ -574,10 +598,19 @@ export function findConflicts(imports: readonly ValidatedImport[], opts: { toler
     if (refs.size) add({ kind: 'zone-overlap', dataset: 'zones', key: `${a.zoneId} + ${b.zoneId}`, refs: [...refs.values()], detail: `${a.zoneId} and ${b.zoneId} cover the same ground` });
   }
 
+  // Unnamed lines are listed, with their source IDs and from/to labels (D28).
+  for (const group of byKey.values()) {
+    const unnamed = group.filter((t): t is Tagged & { f: SegmentLineFeature } => t.f.dataset === 'segment-lines' && t.f.properties.street === '');
+    if (!unnamed.length) continue;
+    const p = unnamed[0]!.f.properties;
+    const ends = p.fromStreet || p.toStreet ? `, ${p.fromStreet ?? '?'} to ${p.toStreet ?? '?'}` : '';
+    add({ kind: 'unnamed-segment', dataset: 'segment-lines', key: featureKey(unnamed[0]!.f), refs: unnamed.map((t) => t.ref), detail: `${p.segmentId} has no street name${p.roadSegmentId ? ` (road segment ${p.roadSegmentId}${ends})` : ends ? ` (${ends.slice(2)})` : ''}` });
+  }
+
   const byName = new Map<string, (Tagged & { f: SegmentLineFeature })[]>();
   for (const t of lines) {
     const p = t.f.properties;
-    if (!p.fromStreet || !p.toStreet) continue;
+    if (!p.street || !p.fromStreet || !p.toStreet) continue;
     const k = `${segmentNameKey(p.street, p.fromStreet, p.toStreet)}|${p.side ?? 'both'}`;
     byName.set(k, [...(byName.get(k) ?? []), t]);
   }
@@ -588,7 +621,7 @@ export function findConflicts(imports: readonly ValidatedImport[], opts: { toler
     add({ kind: 'name-collision', dataset: 'segment-lines', key: ids.join(' + '), refs: group.flatMap((t) => byKey.get(`segment-lines\0${featureKey(t.f)}`)!.map((x) => x.ref)), detail: `${ids.length} segment IDs for ${p.street} between ${p.fromStreet} and ${p.toStreet}` });
   }
 
-  if (opts.catalogue) catalogueChecks(opts.catalogue, lines, zones, byKey, tol, add);
+  if (opts.catalogue) catalogueChecks(opts.catalogue, imports, tol, add);
   return findings;
 }
 
@@ -598,46 +631,56 @@ function attributeLabel(f: GeometryFeature): { compare: string; show: string } {
   const name = segmentNameKey(p.street, p.fromStreet ?? '', p.toStreet ?? '');
   return {
     compare: `${name}|${p.roadSegmentId ?? ''}`,
-    show: `${p.street} (${p.fromStreet ?? '?'} to ${p.toStreet ?? '?'})${p.roadSegmentId ? ` road segment ${p.roadSegmentId}` : ''}`,
+    show: `${p.street || '(no street name)'} (${p.fromStreet ?? '?'} to ${p.toStreet ?? '?'})${p.roadSegmentId ? ` road segment ${p.roadSegmentId}` : ''}`,
   };
 }
 
-function catalogueChecks(
-  catalogue: readonly CatalogueSegment[],
-  lines: (Tagged & { f: SegmentLineFeature })[],
-  zones: (Tagged & { f: ZoneFeature })[],
-  byKey: Map<string, Tagged[]>,
-  tol: number,
-  add: (f: Omit<Finding, 'severity'>) => void,
-) {
+/**
+ * Coverage and zone checks against the segment list. Every source's version of every line and zone
+ * is used, so the result doesn't depend on the order of the files: a finding names the versions
+ * that produced it.
+ */
+function catalogueChecks(catalogue: readonly CatalogueSegment[], imports: readonly ValidatedImport[], tol: number, add: (f: Omit<Finding, 'severity'>) => void) {
   const known = new Map(catalogue.map((s) => [s.segmentId, s]));
+  const lines: (Tagged & { f: SegmentLineFeature })[] = [];
+  const schemes = new Map<ZoneScheme, ZoneFeature[]>();
+  for (const imp of imports) for (const f of imp.features) {
+    if (f.dataset === 'segment-lines') lines.push({ f, ref: refOf(imp, f) });
+    else schemes.set(f.properties.scheme, [...(schemes.get(f.properties.scheme) ?? []), f]);
+  }
   const withLines = new Set(lines.map((t) => t.f.properties.segmentId));
   for (const s of catalogue)
     if (!withLines.has(s.segmentId))
       add({ kind: 'missing-geometry', dataset: 'segment-lines', key: s.segmentId, refs: [], detail: `No source has a line for ${s.street} (${s.fromStreet} to ${s.toStreet})` });
-  const schemes = new Map<ZoneScheme, ZoneFeature[]>();
-  for (const z of zones) schemes.set(z.f.properties.scheme, [...(schemes.get(z.f.properties.scheme) ?? []), z.f]);
+
+  // Group results by line key and outcome, so agreeing versions share one finding.
+  const grouped = new Map<string, { kind: FindingKind; key: string; detail: string; refs: FindingRef[] }>();
+  const note = (kind: FindingKind, key: string, detail: string, ref: FindingRef) => {
+    const k = `${kind}\0${key}\0${detail}`;
+    const g = grouped.get(k) ?? { kind, key, detail, refs: [] };
+    g.refs.push(ref);
+    grouped.set(k, g);
+  };
   for (const t of lines) {
     const p = t.f.properties;
-    const refs = byKey.get(`segment-lines\0${featureKey(t.f)}`)!.map((x) => x.ref);
+    const key = featureKey(t.f);
     const seg = known.get(p.segmentId);
-    if (!seg) { add({ kind: 'unknown-segment', dataset: 'segment-lines', key: featureKey(t.f), refs, detail: `${p.segmentId} is not in the segment list` }); continue; }
+    if (!seg) { note('unknown-segment', key, `${p.segmentId} is not in the segment list`, t.ref); continue; }
     const mid = lineMidpoint(t.f.geometry);
+    const label = `${p.street || p.segmentId} (${p.fromStreet ?? '?'} to ${p.toStreet ?? '?'})`;
     for (const [scheme, zs] of schemes) {
       const listedHere = seg.zoneIds.filter((id) => id.includes(`-${scheme}-`));
       if (listedHere.length === 0) continue;
-      const nearEdge = zs.some((z) => polylines(z.geometry).some((r) => distanceToPoints(toLatLng(mid), r.map(toLatLng)) <= tol));
-      const r = resolveZone(zs, toLatLng(mid));
-      const label = `${p.street} (${p.fromStreet ?? '?'} to ${p.toStreet ?? '?'})`;
-      if (nearEdge || r.outcome === 'boundary') {
-        add({ kind: 'zone-boundary', dataset: 'segment-lines', key: featureKey(t.f), refs, detail: `${label} runs along a ${scheme} zone edge; listed in ${listedHere.join(', ')}` });
-        continue;
-      }
-      if (r.outcome === 'resolved' && listedHere.includes(r.zone!.properties.zoneId)) continue;
-      const found = r.outcome === 'resolved' ? `lies in ${r.zone!.properties.zoneId}` : r.outcome === 'overlap' ? 'lies where two zones overlap' : `is outside every ${scheme} zone`;
-      add({ kind: 'zone-mismatch', dataset: 'segment-lines', key: featureKey(t.f), refs, detail: `${label} ${found}; the segment list gives ${listedHere.join(', ')}` });
+      // Every version of every zone: near any version's edge is a boundary; inside any version counts.
+      const nearEdge = zs.some((z) => inZone(mid, z.geometry) === 'boundary' || polylines(z.geometry).some((r) => distanceToPoints(toLatLng(mid), r.map(toLatLng)) <= tol));
+      if (nearEdge) { note('zone-boundary', key, `${label} runs along a ${scheme} zone edge; listed in ${listedHere.join(', ')}`, t.ref); continue; }
+      const inside = [...new Set(zs.filter((z) => inZone(mid, z.geometry) === 'inside').map((z) => z.properties.zoneId))].sort();
+      if (inside.length === 1 && listedHere.includes(inside[0]!)) continue;
+      const found = inside.length === 0 ? `is outside every ${scheme} zone` : inside.length === 1 ? `lies in ${inside[0]}` : `lies in more than one zone (${inside.join(', ')})`;
+      note('zone-mismatch', key, `${label} ${found}; the segment list gives ${listedHere.join(', ')}`, t.ref);
     }
   }
+  for (const g of grouped.values()) add({ kind: g.kind, dataset: 'segment-lines', key: g.key, refs: g.refs, detail: g.detail });
 }
 
 /* ───────────────────────────── Adapters ───────────────────────────── */
@@ -655,7 +698,8 @@ export function axesToImport(rows: readonly RoadAxisRow[], source: ImportSource,
       type: 'Feature',
       id: `${council}-${id}`,
       geometry: { type: 'LineString', coordinates: [[sLng, sLat], [eLng, eLat]] },
-      properties: { segmentId: `${council}-${id}`, street, roadSegmentId: id, ...(from.trim() ? { fromStreet: from.trim() } : {}), ...(to.trim() ? { toStreet: to.trim() } : {}) },
+      // The road reference has null for an unnamed lane: kept empty, never named here (D28).
+      properties: { segmentId: `${council}-${id}`, street: (street ?? '').trim(), roadSegmentId: id, ...(from?.trim() ? { fromStreet: from.trim() } : {}), ...(to?.trim() ? { toStreet: to.trim() } : {}) },
     })),
   };
 }

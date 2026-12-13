@@ -56,12 +56,14 @@ describe('geo:import', () => {
     expect(r.report!.issues.map((i) => i.code)).toEqual(['council-mismatch']);
   });
 
-  it('reads the bundled CoM road axes: named segments are valid, unnamed ones are reported', () => {
+  it('reads the bundled CoM road axes: all valid, unnamed lanes listed as notices (D28)', () => {
     const r = run('com', '--council', 'com', '--com-axes', 'public/geo/com-road-axes.json');
     const [file] = r.report!.files;
-    expect(file).toMatchObject({ file: 'com-road-axes.json', dataset: 'segment-lines', sourceKind: 'council-open-data', features: 3974, valid: 3234 });
-    expect(new Set(r.report!.issues.map((i) => i.code))).toEqual(new Set(['attribute-missing']));
+    expect(file).toMatchObject({ file: 'com-road-axes.json', dataset: 'segment-lines', sourceKind: 'council-open-data', features: 3974, valid: 3974 });
+    expect(r.report!.issues).toEqual([]);
     expect(r.report!.conflicts).toEqual([]);
+    expect(r.report!.notices.filter((n) => n.kind === 'unnamed-segment')).toHaveLength(740);
+    expect(r.status).toBe(0);
   });
 
   it('explains its usage', () => {

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { parseCsv } from '../src/lib/csv';
 import {
   axesToImport, buildReport, catalogueFromSegmentCsv, findConflicts, GEOMETRY_CONTRACT, lineMidpoint, reportMarkdown, resolveZone,
-  shapeGapM, validateGeometryImport, zonesOverlap, type CatalogueSegment, type SourceKind, type ZoneFeature, type ZoneGeometry,
+  shapeGapM, validateGeometryImport, zonesOverlap, type CatalogueSegment, type SourceKind, type ValidatedImport, type ZoneFeature, type ZoneGeometry,
 } from '../src/lib/geometryImport';
 import type { RoadAxisRow } from '../src/lib/segmentPosition';
 
@@ -124,6 +124,11 @@ describe('validateGeometryImport: features', () => {
     expect(lines(seg('s', 'copp-1', [at(0, 0), at(0, 0)]))).toEqual(['line-zero-length']);
     expect(lines(seg('s', 'copp-1', [at(0, 0), at(9, 0)], { side: 'up' }))).toEqual(['attribute-invalid']);
     expect(lines(seg('s', 'copp-1', [at(0, 0), at(9, 0)], { patrolZone: '13' }))).toEqual(['attribute-not-allowed']);
+    // Unnamed lanes are accepted with the name stored empty (D28); padded text is still invalid.
+    const lane = validate(collection('segment-lines', [seg('l', 'copp-lane', [at(0, 0), at(9, 0)], { street: undefined }), seg('m', 'copp-lane2', [at(0, 5), at(9, 5)], { street: '' })], 'council-open-data'));
+    expect(lane.issues).toEqual([]);
+    expect(lane.features.map((f) => f.properties)).toMatchObject([{ segmentId: 'copp-lane', street: '' }, { segmentId: 'copp-lane2', street: '' }]);
+    expect(lines(seg('s', 'copp-1', [at(0, 0), at(9, 0)], { street: ' Lane ' }))).toEqual(['attribute-invalid']);
     // Two sides of one segment are two keys; the same side twice is a duplicate.
     const both = validate(collection('segment-lines', [
       seg('n', 'copp-1', [at(0, 1), at(100, 1)], { side: 'north' }),
@@ -174,6 +179,11 @@ describe('geometry helpers', () => {
     expect(zonesOverlap(poly(box(0, 0, 100, 100)), poly(box(10, 10, 20, 20)))).toBe(true); // contained
     expect(zonesOverlap(poly(box(0, 4, 10, 6)), poly(box(4, 0, 6, 10)))).toBe(true); // a cross, no vertex inside
     expect(zonesOverlap(poly(box(0, 0, 10, 10)), poly(box(30, 30, 40, 40)))).toBe(false);
+    // Identical triangles: every vertex, edge midpoint and chord is on the other's boundary (Codex P2).
+    const tri: [number, number][] = [at(0, 0), at(20, 0), at(0, 20), at(0, 0)];
+    expect(zonesOverlap(poly(tri), poly([...tri]))).toBe(true);
+    // A zone with a hole and another zone filling exactly that hole don't overlap.
+    expect(zonesOverlap({ type: 'Polygon', coordinates: [box(0, 0, 30, 30), box(10, 10, 20, 20)] }, poly(box(10, 10, 20, 20)))).toBe(false);
   });
 
   it('finds the midpoint along a line', () => {
@@ -229,6 +239,17 @@ describe('findConflicts (D10: flag, never pick)', () => {
     ]);
   });
 
+  it('lists unnamed lanes as notices with their source IDs, and never names them', () => {
+    const f = findConflicts([
+      lines('council-open-data', 'open.geojson', seg('o-lane', 'copp-lane', [at(0, 0), at(50, 0)], { street: undefined, fromStreet: 'Clarendon Street', toStreet: undefined, roadSegmentId: '881' })),
+      lines('council-gis', 'gis.geojson', seg('g-lane', 'copp-lane', [at(0, 1), at(50, 1)], { street: undefined, fromStreet: 'Clarendon Street', toStreet: undefined, roadSegmentId: '881' }), seg('g-lane2', 'copp-lane2', [at(0, 30), at(50, 30)], { street: undefined, fromStreet: undefined, toStreet: undefined })),
+    ]);
+    expect(f.map((x) => [x.kind, x.severity, x.key, x.refs.map((r) => r.featureId), x.detail])).toEqual([
+      ['unnamed-segment', 'notice', 'copp-lane|both', ['o-lane', 'g-lane'], 'copp-lane has no street name (road segment 881, Clarendon Street to ?)'],
+      ['unnamed-segment', 'notice', 'copp-lane2|both', ['g-lane2'], 'copp-lane2 has no street name'],
+    ]);
+  });
+
   it('checks lines against the segment list and the zones', () => {
     const catalogue: CatalogueSegment[] = [
       { segmentId: 'copp-in', street: 'Ashworth Street', fromStreet: 'Bleakhouse Lane', toStreet: 'Philipson Street', zoneIds: ['copp-patrol-13'] },
@@ -256,6 +277,19 @@ describe('findConflicts (D10: flag, never pick)', () => {
   });
 });
 
+describe('findConflicts: order of the files', () => {
+  it('checks every source version against the segment list, whatever the file order (Codex P2)', () => {
+    const catalogue: CatalogueSegment[] = [{ segmentId: 'copp-a', street: 'Ashworth Street', fromStreet: 'Bleakhouse Lane', toStreet: 'Philipson Street', zoneIds: ['copp-patrol-13'] }];
+    const owner = validateGeometryImport(collection('zones', [zone('p13', '13', [box(0, 0, 100, 100)]), zone('p10', '10', [box(100, 0, 200, 100)])]), 'owner.geojson');
+    const open = validateGeometryImport(collection('segment-lines', [seg('o', 'copp-a', [at(10, 50), at(90, 50)])], 'council-open-data'), 'open.geojson');
+    const gis = validateGeometryImport(collection('segment-lines', [seg('g', 'copp-a', [at(110, 50), at(190, 50)])], 'council-gis'), 'gis.geojson');
+    const mismatch = (imports: ValidatedImport[]) => findConflicts(imports, { catalogue }).filter((f) => f.kind === 'zone-mismatch').map((f) => [f.detail, f.refs.map((r) => r.featureId)]);
+    const expected = [['Ashworth Street (Bleakhouse Lane to Philipson Street) lies in copp-patrol-10; the segment list gives copp-patrol-13', ['g']]];
+    expect(mismatch([owner, open, gis])).toEqual(expected);
+    expect(mismatch([owner, gis, open])).toEqual(expected);
+  });
+});
+
 describe('adapters', () => {
   it('reads the CoPP segment list CSV into a catalogue with zone IDs', () => {
     const rows = parseCsv(readFileSync('datasets/copp-road-segments-2026-12/copp-road-segments.csv', 'utf8'));
@@ -270,10 +304,12 @@ describe('adapters', () => {
     const rows: RoadAxisRow[] = [
       ['20567', 'Collins Street', 'Swanston Street', 'Russell Street', -37.8150, 144.9667, -37.8143, 144.9690],
       ['1', 'Lane', '', '', -37.81, 144.96, -37.81, 144.96],
+      ['20002', null as unknown as string, 'Flinders Lane', '', -37.8160, 144.9650, -37.8158, 144.9660],
     ];
     const v = validateGeometryImport(axesToImport(rows, { kind: 'council-open-data', name: 'CoM road reference' }), 'com.json', { council: 'com' });
-    expect(v.features).toHaveLength(1);
+    expect(v.features).toHaveLength(2);
     expect(v.features[0]).toMatchObject({ id: 'com-20567', properties: { segmentId: 'com-20567', roadSegmentId: '20567', fromStreet: 'Swanston Street' } });
+    expect(v.features[1]!.properties).toEqual({ segmentId: 'com-20002', street: '', roadSegmentId: '20002', fromStreet: 'Flinders Lane' });
     expect(v.issues).toMatchObject([{ featureId: 'com-1', code: 'line-zero-length' }]);
   });
 });

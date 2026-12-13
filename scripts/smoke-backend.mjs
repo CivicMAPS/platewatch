@@ -203,6 +203,17 @@ async function main() {
     await sleep(120);
   };
   /** Console pages redraw every few seconds: find and click in one step, retrying. */
+  /** Console sections sit in menus (Operational, Staff, Audit / review); Live is on its own. */
+  const MENU_OF = { devices: 'staff', roster: 'staff', infringements: 'operational', lists: 'operational', payments: 'operational', tags: 'operational', analytics: 'review' };
+  const openTab = async (p, key) => {
+    trace('openTab', key);
+    if (MENU_OF[key]) {
+      await p.waitForSelector(`[data-menu=${MENU_OF[key]}]`, { visible: true });
+      await p.click(`[data-menu=${MENU_OF[key]}]`);
+    }
+    await p.waitForSelector(`[data-tab=${key}]`, { visible: true });
+    await p.click(`[data-tab=${key}]`);
+  };
   const clickText = async (p, t, tags = 'button') => {
     trace('clickText', t);
     await focus(p);
@@ -265,7 +276,7 @@ async function main() {
 
   // 2. Console: supervisor approves the key.
   await consoleLogin(cons, 'S1');
-  await clickText(cons, 'Devices');
+  await openTab(cons, 'devices');
   await clickText(cons, 'Approve');
   await text(cons, 'Approved');
   await shot(cons, 'console-device-approved');
@@ -284,7 +295,7 @@ async function main() {
 
   // An assignment set in the roster becomes the handset's default area on sync.
   const areaForm = '[data-patrol-area=O4471]';
-  await clickText(cons, 'Roster');
+  await openTab(cons, 'roster');
   await cons.waitForSelector(`${areaForm} select`, { visible: true });
   await cons.select(`${areaForm} select`, 'patrol_zone');
   await type(cons, `${areaForm} input`, '10');
@@ -396,7 +407,7 @@ async function main() {
   });
   if (i1.infringement.offenceCode !== '702' || i1.infringement.internalVariant !== 'no_payment' || i1.infringement.variantSource !== 'derived') throw new Error(`server record ${JSON.stringify(i1.infringement)}`);
   if (i1.statements.map((s) => s.type).join() !== 'allocation,issue') throw new Error('statements missing');
-  await clickText(cons, 'Infringements');
+  await openTab(cons, 'infringements');
   await clickText(cons, `${n1.slice(0, 5)} ${n1.slice(5, 11)} ${n1.slice(11, 14)} ${n1.slice(14, 18)} ${n1.slice(18)}`, 'td');
   await text(cons, 'No valid payment');
   await focus(cons);
@@ -416,7 +427,7 @@ async function main() {
   await until('void request at the server', async () => (await consoleApi('GET', `/api/console/infringements/${n1}`, 'S1')).infringement.status === 'void_requested');
   await cons.reload();
   await cons.waitForSelector('nav.tabs', { visible: true });
-  await clickText(cons, 'Infringements');
+  await openTab(cons, 'infringements');
   await clickText(cons, `${n1.slice(0, 5)} ${n1.slice(5, 11)} ${n1.slice(11, 14)} ${n1.slice(14, 18)} ${n1.slice(18)}`, 'td');
   await clickText(cons, 'Approve void');
   await until('void approved', async () => (await consoleApi('GET', `/api/console/infringements/${n1}`, 'S1')).infringement.status === 'voided');
@@ -519,7 +530,7 @@ async function main() {
   await type(field2, '[data-testid=list-search]', 'Buckhurst');
   await field2.waitForSelector('[aria-label^="Scan FT Buckhurst St S P5"]', { visible: true, timeout: 45000 });
   await shot(field2, 'second-handset-lists');
-  await clickText(cons, 'Lists');
+  await openTab(cons, 'lists');
   await until('the imported pack in the console Lists', () => cons.evaluate(() => document.querySelector('main')?.innerText.includes('FT Buckhurst St S P5')));
   await shot(cons, 'console-lists');
   log('lists imported on one handset reach the second handset through the backend; the console lists them');
@@ -571,7 +582,7 @@ async function main() {
   await disp.setViewport({ width: 1366, height: 900 });
   await watch(disp, 'dispatch');
   await consoleLogin(disp, 'D1');
-  await clickText(disp, 'Paid sessions (test)');
+  await openTab(disp, 'payments');
   await disp.waitForSelector('main input', { visible: true });
   await disp.focus('main input');
 
@@ -588,7 +599,7 @@ async function main() {
   await until('soft Code 1 banner on the focused console', () => disp.evaluate(() => !!document.querySelector('.hot-banner[data-kind=soft_code1]')));
   if (!(await disp.evaluate(() => document.activeElement?.tagName === 'INPUT' && !!document.activeElement.closest('main'))))
     throw new Error('the console form lost its focus: the banner should appear without redrawing the form');
-  await clickText(disp, 'Live');
+  await openTab(disp, 'live');
   const soft = (await consoleApi('GET', '/api/console/alerts', 'D1')).alerts.find((x) => x.kind === 'soft_code1' && x.status === 'active');
   if (soft.recipients.staffIds.join() !== 'S1' || soft.recipients.fallback) throw new Error(`soft Code 1 should go to dispatch + team A supervisor S1: ${JSON.stringify(soft.recipients)}`);
   if ((await consoleApi('GET', '/api/console/alerts', 'S2')).alerts.find((x) => x.id === soft.id).forMe) throw new Error('team B supervisor should not get the banner');
@@ -628,7 +639,7 @@ async function main() {
   await shot(app, 'own-code1-banner');
   await clickText(disp, 'ACKNOWLEDGE');
   await until('Code 1 acknowledged', async () => (await consoleApi('GET', '/api/console/alerts', 'D1')).alerts.some((x) => x.kind === 'code1' && x.status === 'acknowledged'));
-  await clickText(cons, 'Live');
+  await openTab(cons, 'live');
   // An alert's detail opens whole: officer, location and life cycle, no script error (Codex review, PR 27).
   await clickText(cons, 'Open');
   await text(cons, 'Life cycle');
@@ -661,7 +672,7 @@ async function main() {
   const actions = detail.events.map((e) => e.action);
   for (const want of ['code1_raised', 'alarm_received', 'code1_acknowledged', 'code1_cleared']) if (!actions.includes(want)) throw new Error(`Code 1 life cycle missing ${want}: ${actions}`);
   if (!detail.receipts.some((r) => r.officerNumber === '5123')) throw new Error('receipt by officer 5123 not recorded');
-  await clickText(cons, 'Roster');
+  await openTab(cons, 'roster');
   await text(cons, 'Demo Officer B');
   await shot(cons, 'console-roster');
   log('officer answered late; Code 1 acknowledged by dispatch, cleared by the supervisor with an outcome; both handsets updated');
@@ -687,7 +698,7 @@ async function main() {
   // 10. Analytics: 702 split by the derived internal classification.
   const a = await consoleApi('GET', '/api/console/analytics/offences', 'S1');
   if (!a.byCode.some((x) => x.offence_code === '702' && x.variant === 'no_payment')) throw new Error('analytics missing the 702 split');
-  await clickText(cons, '701 / 702');
+  await openTab(cons, 'analytics');
   await text(cons, 'Offences issued');
   await shot(cons, 'console-analytics');
   log('702 analytics split by the derived internal classification');
@@ -696,7 +707,7 @@ async function main() {
   const dev = { Authorization: `Bearer ${DEVICE_TOKEN}`, 'X-Device-Key': 'smoke-tag-device', 'Content-Type': 'application/json' };
   const put = await fetch(`${ORIGIN}/api/tags/TAG777`, { method: 'PUT', headers: dev, body: JSON.stringify({ plate: 'TAG777', kind: 'emergency', createdAt: Date.now() - 60_000, sourceScanId: 'smoke' }) });
   if (!put.ok) throw new Error(`tag upload failed: ${put.status}`);
-  await clickText(cons, 'Tagged vehicles');
+  await openTab(cons, 'tags');
   await cons.waitForSelector('[data-testid=tag-remove]', { visible: true, timeout: 15000 });
   await cons.click('[data-testid=tag-remove]');
   await cons.select('[data-testid=tag-reason]', 'tagged_in_error');

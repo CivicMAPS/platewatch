@@ -195,6 +195,13 @@ function render(node) { $app.replaceChildren(node); }
 
 /* ───────────── Shell ───────────── */
 const TABS = [['live', 'Live'], ['infringements', 'Infringements'], ['posting', 'To post'], ['sightings', 'Sightings'], ['analytics', '701 / 702'], ['payments', 'Paid sessions (test)'], ['roster', 'Roster'], ['lists', 'Lists'], ['tags', 'Tagged vehicles'], ['devices', 'Devices'], ['duty', 'Duty'], ['accounts', 'Accounts'], ['audit', 'Audit']];
+/** Top bar: Live on its own (officer safety, one click), the rest in three menus. */
+const GROUPS = [
+  ['operational', 'Operational', ['infringements', 'posting', 'sightings', 'lists', 'tags', 'payments']],
+  ['staff', 'Staff', ['roster', 'duty', 'accounts', 'devices']],
+  ['review', 'Audit / review', ['analytics', 'audit']],
+];
+const TAB_LABEL = Object.fromEntries(TABS);
 const isLead = () => S.auth && S.auth.session && S.auth.role === 'compliance_lead';
 const ROLE_ACCOUNT = { OFFICER: 'Officer', DISPATCHER: 'Dispatch', TEAM_SUPERVISOR: 'Team supervisor', COMPLIANCE_LEAD: 'Compliance lead' };
 
@@ -308,11 +315,34 @@ function draw() {
       h('h1', {}, 'PlateWatch console'),
       h('span', { class: 'small' }, `Council ${S.auth.council || ''} · CommandMAPS stand-in`),
       h('div', { class: 'who' }, `${ROLE_LABEL[S.auth.role]} · ${S.auth.name}${S.auth.team ? ` · team ${S.auth.team}` : ''}`, h('button', { onclick: async () => { if (S.auth.session) await api('POST', '/api/auth/logout').catch(() => {}); sessionStorage.removeItem('pw-console'); location.reload(); } }, 'Sign out'))),
-    h('nav', { class: 'tabs', 'aria-label': 'Sections' }, TABS.filter(([k]) => (k !== 'audit' || isManager()) && (k !== 'accounts' || isLead())).map(([k, l]) =>
-      h('button', { 'aria-current': S.tab === k ? 'page' : null, onclick: () => { S.tab = k; S.selected = null; draw(); refresh(); } }, l, counts[k] ? h('span', { class: 'count' }, counts[k]) : null))),
+    nav(counts),
     banners(),
     h('main', {}, S.error ? h('div', { class: 'notice alert' }, S.error) : null, VIEWS[S.tab]())));
 }
+
+function go(k) { S.tab = k; S.selected = null; S.menu = null; draw(); refresh(); }
+function nav(counts) {
+  const allowed = (k) => (k !== 'audit' || isManager()) && (k !== 'accounts' || isLead());
+  const badge = (n) => (n ? h('span', { class: 'count' }, n) : null);
+  return h('nav', { class: 'tabs', 'aria-label': 'Sections' },
+    h('button', { 'data-tab': 'live', 'aria-current': S.tab === 'live' ? 'page' : null, onclick: () => go('live') }, 'Live', badge(counts.live)),
+    GROUPS.map(([g, label, keys]) => {
+      const items = keys.filter(allowed);
+      if (!items.length) return null;
+      const open = S.menu === g;
+      const here = items.includes(S.tab);
+      const total = items.reduce((n, k) => n + (Number(counts[k]) || 0), 0);
+      return h('div', { class: 'menu' },
+        h('button', { 'aria-haspopup': 'true', 'aria-expanded': open ? 'true' : 'false', 'aria-current': here ? 'page' : null, 'data-menu': g,
+          onclick: (e) => { e.stopPropagation(); S.menu = open ? null : g; draw(); } },
+          label, here ? h('span', { class: 'sub' }, TAB_LABEL[S.tab]) : null, badge(total), h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾')),
+        open ? h('div', { class: 'menu-list', role: 'menu' }, items.map((k) =>
+          h('button', { role: 'menuitem', 'data-tab': k, 'aria-current': S.tab === k ? 'page' : null, onclick: (e) => { e.stopPropagation(); go(k); } }, TAB_LABEL[k], badge(counts[k])))) : null);
+    }));
+}
+// A menu closes on a click elsewhere or Escape.
+document.addEventListener('click', () => { if (S.menu) { S.menu = null; draw(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.menu) { const g = S.menu; S.menu = null; draw(); document.querySelector(`[data-menu="${g}"]`)?.focus(); } });
 
 /* ───────────── Views ───────────── */
 const detailBox = h('div');

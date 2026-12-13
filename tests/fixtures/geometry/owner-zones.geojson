@@ -1,0 +1,159 @@
+{
+ "type": "FeatureCollection",
+ "civicmaps": {
+  "contract": "civicmaps.geometry_import",
+  "version": 1,
+  "dataset": "zones",
+  "council": "copp",
+  "source": {
+   "kind": "owner-polygons",
+   "name": "SYNTHETIC test fixture: owner polygon files (not council data)",
+   "referenceDate": "2026-12-13"
+  }
+ },
+ "features": [
+  {
+   "type": "Feature",
+   "id": "owner-13",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       144.95,
+       -37.845
+      ],
+      [
+       144.9568254,
+       -37.845
+      ],
+      [
+       144.9568254,
+       -37.8414068
+      ],
+      [
+       144.95,
+       -37.8414068
+      ],
+      [
+       144.95,
+       -37.845
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "zoneId": "copp-patrol-13",
+    "scheme": "patrol",
+    "code": "13",
+    "displayName": "Albert Park"
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "owner-10",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       144.9568254,
+       -37.845
+      ],
+      [
+       144.9636509,
+       -37.845
+      ],
+      [
+       144.9636509,
+       -37.8414068
+      ],
+      [
+       144.9568254,
+       -37.8414068
+      ],
+      [
+       144.9568254,
+       -37.845
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "zoneId": "copp-patrol-10",
+    "scheme": "patrol",
+    "code": "10",
+    "displayName": "South Melbourne"
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "owner-rpa25",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       144.9505688,
+       -37.8445508
+      ],
+      [
+       144.9534127,
+       -37.8445508
+      ],
+      [
+       144.9534127,
+       -37.8423051
+      ],
+      [
+       144.9505688,
+       -37.8423051
+      ],
+      [
+       144.9505688,
+       -37.8445508
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "zoneId": "copp-rpa-25",
+    "scheme": "rpa",
+    "code": "25",
+    "displayName": "RPA 25"
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "owner-bad",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       144.9636509,
+       -37.845
+      ],
+      [
+       144.9670636,
+       -37.845
+      ],
+      [
+       144.9670636,
+       -37.8414068
+      ],
+      [
+       144.9636509,
+       -37.8414068
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "zoneId": "copp-patrol-14",
+    "scheme": "patrol",
+    "code": "14"
+   }
+  }
+ ]
+}

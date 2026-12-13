@@ -45,10 +45,15 @@ function toast(msg) {
 }
 
 /* ───────────── API ───────────── */
+/** An account session (WS4 S1b) replaces the console token and the roster pick (legacy, D31). */
+function authHeaders() {
+  if (S.auth.session) return { 'X-PlateWatch-Session': S.auth.session, ...(S.auth.context ? { 'X-CivicMAPS-Context': S.auth.context } : {}) };
+  return { Authorization: `Bearer ${S.auth.token}`, ...(S.auth.staffId ? { 'X-Staff-Id': S.auth.staffId } : {}) };
+}
 async function api(method, path, body) {
   const res = await fetch(path, {
     method,
-    headers: { Authorization: `Bearer ${S.auth.token}`, ...(S.auth.staffId ? { 'X-Staff-Id': S.auth.staffId } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { ...authHeaders(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
@@ -57,7 +62,7 @@ async function api(method, path, body) {
   return data;
 }
 async function imageUrl(path) {
-  const res = await fetch(path, { headers: { Authorization: `Bearer ${S.auth.token}`, 'X-Staff-Id': S.auth.staffId } });
+  const res = await fetch(path, { headers: authHeaders() });
   if (!res.ok) return null;
   return URL.createObjectURL(await res.blob());
 }
@@ -68,7 +73,65 @@ function img(path, caption) {
 }
 
 /* ───────────── Login ───────────── */
-/** Step 1: console token. Step 2: who you are, from the roster (or bootstrap the first manager). */
+/** Account sign-in (WS4 S1b): email or badge number and password. */
+function accountLoginView(error) {
+  const who = h('input', { required: true, autocomplete: 'username', placeholder: 'Email or badge number' });
+  const pass = h('input', { type: 'password', required: true, autocomplete: 'current-password' });
+  return h('form', { class: 'card login', onsubmit: async (e) => {
+    e.preventDefault();
+    try {
+      const res = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identifier: who.value.trim(), password: pass.value }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
+      S.auth = { session: data.token, account: data.account, contexts: data.contexts };
+      afterAccountLogin(pass.value);
+    } catch (err) { S.auth = null; render(accountLoginView(err.message)); }
+  } },
+    h('h2', {}, 'PlateWatch console'),
+    error ? h('div', { class: 'notice alert' }, error) : null,
+    h('div', { class: 'stack' }, h('label', { class: 'f' }, 'Email or badge number', who), h('label', { class: 'f' }, 'Password', pass),
+      h('button', { class: 'btn primary', type: 'submit' }, 'Sign in'),
+      h('button', { class: 'btn', type: 'button', 'data-testid': 'legacy-login', onclick: () => render(loginView()) }, 'Use a console token (legacy)')));
+}
+
+async function afterAccountLogin(current) {
+  if (S.auth.account.mustChangePassword) return render(changePasswordView(current));
+  const list = S.auth.contexts || [];
+  if (!list.length) { S.auth = null; return render(accountLoginView('Your account has no context yet. Ask your compliance lead.')); }
+  if (list.length > 1 && !S.auth.context) return render(contextPickView());
+  S.auth.context = S.auth.context || list[0].id;
+  try {
+    const me = await api('GET', '/api/console/me');
+    Object.assign(S.auth, { role: me.role, name: me.name, team: me.team, branch: me.branch, council: me.council, radioEscalateSeconds: me.radioEscalateSeconds });
+    sessionStorage.setItem('pw-console', JSON.stringify(S.auth));
+    start();
+  } catch (err) { S.auth = null; render(accountLoginView(err.message)); }
+}
+
+function changePasswordView(current, error) {
+  const next = h('input', { type: 'password', required: true, minlength: 12, autocomplete: 'new-password' });
+  return h('form', { class: 'card login', onsubmit: async (e) => {
+    e.preventDefault();
+    try {
+      await api('POST', '/api/auth/change-password', { currentPassword: current, newPassword: next.value });
+      S.auth.account.mustChangePassword = false;
+      afterAccountLogin();
+    } catch (err) { render(changePasswordView(current, err.message)); }
+  } },
+    h('h2', {}, 'Choose your password'),
+    h('p', { class: 'muted small' }, 'At least 12 characters.'),
+    error ? h('div', { class: 'notice alert' }, error) : null,
+    h('div', { class: 'stack' }, h('label', { class: 'f' }, 'New password', next), h('button', { class: 'btn primary', type: 'submit' }, 'Save')));
+}
+
+function contextPickView() {
+  const pick = h('select', {}, S.auth.contexts.map((c) => h('option', { value: c.id }, `${c.councilName} · ${c.branchName}`)));
+  return h('form', { class: 'card login', onsubmit: (e) => { e.preventDefault(); S.auth.context = pick.value; afterAccountLogin(); } },
+    h('h2', {}, 'Where are you working?'),
+    h('div', { class: 'stack' }, h('label', { class: 'f' }, 'Council and branch', pick), h('button', { class: 'btn primary', type: 'submit' }, 'Continue')));
+}
+
+/** Legacy (D31): step 1 console token; step 2 who you are, from the roster (or bootstrap the first manager). */
 function loginView(error) {
   const token = h('input', { type: 'password', autocomplete: 'off', required: true });
   return h('form', { class: 'card login', onsubmit: async (e) => {
@@ -87,7 +150,8 @@ function loginView(error) {
     h('h2', {}, 'PlateWatch console'),
     h('p', { class: 'muted small' }, S.mode === 'oidc' ? 'Use a console access token issued by your identity provider.' : 'Development sign-in · CommandMAPS field-test console'),
     error ? h('div', { class: 'notice alert' }, error) : null,
-    h('div', { class: 'stack' }, h('label', { class: 'f' }, S.mode === 'oidc' ? 'OIDC access token' : 'Development console token', token), h('button', { class: 'btn primary', type: 'submit' }, 'Continue')));
+    h('div', { class: 'stack' }, h('label', { class: 'f' }, S.mode === 'oidc' ? 'OIDC access token' : 'Development console token', token), h('button', { class: 'btn primary', type: 'submit' }, 'Continue'),
+      S.accounts ? h('button', { class: 'btn', type: 'button', onclick: () => render(accountLoginView()) }, 'Sign in with an account') : null));
 }
 
 function pickView(dir, error) {
@@ -130,7 +194,16 @@ function bootstrapView(dir, error) {
 function render(node) { $app.replaceChildren(node); }
 
 /* ───────────── Shell ───────────── */
-const TABS = [['live', 'Live'], ['infringements', 'Infringements'], ['posting', 'To post'], ['sightings', 'Sightings'], ['analytics', '701 / 702'], ['payments', 'Paid sessions (test)'], ['roster', 'Roster'], ['lists', 'Lists'], ['tags', 'Tagged vehicles'], ['devices', 'Devices'], ['audit', 'Audit']];
+const TABS = [['live', 'Live'], ['infringements', 'Infringements'], ['posting', 'To post'], ['sightings', 'Sightings'], ['analytics', '701 / 702'], ['payments', 'Paid sessions (test)'], ['roster', 'Roster'], ['lists', 'Lists'], ['tags', 'Tagged vehicles'], ['devices', 'Devices'], ['duty', 'Duty'], ['accounts', 'Accounts'], ['audit', 'Audit']];
+/** Top bar: Live on its own (officer safety, one click), the rest in three menus. */
+const GROUPS = [
+  ['operational', 'Operational', ['infringements', 'posting', 'sightings', 'lists', 'tags', 'payments']],
+  ['staff', 'Staff', ['roster', 'duty', 'accounts', 'devices']],
+  ['review', 'Audit / review', ['analytics', 'audit']],
+];
+const TAB_LABEL = Object.fromEntries(TABS);
+const isLead = () => S.auth && S.auth.session && S.auth.role === 'compliance_lead';
+const ROLE_ACCOUNT = { OFFICER: 'Officer', DISPATCHER: 'Dispatch', TEAM_SUPERVISOR: 'Team supervisor', COMPLIANCE_LEAD: 'Compliance lead' };
 
 async function refresh() {
   try {
@@ -147,6 +220,8 @@ async function refresh() {
     if (S.tab === 'analytics') S.data.analytics = await api('GET', '/api/console/analytics/offences');
     if (S.tab === 'audit' && isManager()) S.data.audit = (await api('GET', '/api/console/audit')).audit;
     if (S.tab === 'roster') S.data.roster = await api('GET', '/api/console/staff');
+    if (S.tab === 'duty') S.data.duty = (await api('GET', '/api/console/duty')).staff;
+    if (S.tab === 'accounts' && isLead()) S.data.accounts = await api('GET', '/api/accounts');
     if (S.tab === 'live') {
       S.data.allAlerts = (await api('GET', '/api/console/alerts?scope=all')).alerts;
       S.data.hits = (await api('GET', '/api/console/hits')).hits;
@@ -239,18 +314,90 @@ function draw() {
     h('header', { class: 'topbar' },
       h('h1', {}, 'PlateWatch console'),
       h('span', { class: 'small' }, `Council ${S.auth.council || ''} · CommandMAPS stand-in`),
-      h('div', { class: 'who' }, `${ROLE_LABEL[S.auth.role]} · ${S.auth.name}${S.auth.team ? ` · team ${S.auth.team}` : ''}`, h('button', { onclick: () => { sessionStorage.removeItem('pw-console'); location.reload(); } }, 'Sign out'))),
-    h('nav', { class: 'tabs', 'aria-label': 'Sections' }, TABS.filter(([k]) => k !== 'audit' || isManager()).map(([k, l]) =>
-      h('button', { 'aria-current': S.tab === k ? 'page' : null, onclick: () => { S.tab = k; S.selected = null; draw(); refresh(); } }, l, counts[k] ? h('span', { class: 'count' }, counts[k]) : null))),
+      h('div', { class: 'who' }, `${ROLE_LABEL[S.auth.role]} · ${S.auth.name}${S.auth.team ? ` · team ${S.auth.team}` : ''}`, h('button', { onclick: async () => { if (S.auth.session) await api('POST', '/api/auth/logout').catch(() => {}); sessionStorage.removeItem('pw-console'); location.reload(); } }, 'Sign out'))),
+    nav(counts),
     banners(),
     h('main', {}, S.error ? h('div', { class: 'notice alert' }, S.error) : null, VIEWS[S.tab]())));
 }
+
+function go(k) { S.tab = k; S.selected = null; S.menu = null; draw(); refresh(); }
+function nav(counts) {
+  const allowed = (k) => (k !== 'audit' || isManager()) && (k !== 'accounts' || isLead());
+  const badge = (n) => (n ? h('span', { class: 'count' }, n) : null);
+  return h('nav', { class: 'tabs', 'aria-label': 'Sections' },
+    h('button', { 'data-tab': 'live', 'aria-current': S.tab === 'live' ? 'page' : null, onclick: () => go('live') }, 'Live', badge(counts.live)),
+    GROUPS.map(([g, label, keys]) => {
+      const items = keys.filter(allowed);
+      if (!items.length) return null;
+      const open = S.menu === g;
+      const here = items.includes(S.tab);
+      const total = items.reduce((n, k) => n + (Number(counts[k]) || 0), 0);
+      return h('div', { class: 'menu' },
+        h('button', { 'aria-haspopup': 'true', 'aria-expanded': open ? 'true' : 'false', 'aria-current': here ? 'page' : null, 'data-menu': g,
+          onclick: (e) => { e.stopPropagation(); S.menu = open ? null : g; draw(); } },
+          label, here ? h('span', { class: 'sub' }, TAB_LABEL[S.tab]) : null, badge(total), h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾')),
+        open ? h('div', { class: 'menu-list', role: 'menu' }, items.map((k) =>
+          h('button', { role: 'menuitem', 'data-tab': k, 'aria-current': S.tab === k ? 'page' : null, onclick: (e) => { e.stopPropagation(); go(k); } }, TAB_LABEL[k], badge(counts[k])))) : null);
+    }));
+}
+// A menu closes on a click elsewhere or Escape.
+document.addEventListener('click', () => { if (S.menu) { S.menu = null; draw(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.menu) { const g = S.menu; S.menu = null; draw(); document.querySelector(`[data-menu="${g}"]`)?.focus(); } });
 
 /* ───────────── Views ───────────── */
 const detailBox = h('div');
 function selectRow(kind, id) { S.selected = { kind, id }; draw(); loadDetail(); }
 
 const VIEWS = {
+  /** WS4 S1b: who is on duty. Staff without an account still count from the Roster's shifts (D35). */
+  duty() {
+    const rows = S.data.duty || [];
+    const act = async (id, on) => { try { await api('POST', `/api/duty/officers/${encodeURIComponent(id)}/${on ? 'sign-on' : 'sign-off'}`, {}); } catch (e) { toast(e.message); } refresh(); };
+    return h('section', { class: 'card' }, h('h2', {}, 'Duty'),
+      h('p', { class: 'muted small' }, 'Signed on now. Roster-only staff (no account) count from today’s shifts.'),
+      table(['Name', 'Role', 'Team', 'Status', ...(isManager() ? [''] : [])], rows.map((x) => [
+        x.name, ROLE_LABEL[x.role] || x.role, x.team || '—',
+        !x.hasAccount ? pill('inactive', 'Roster only') : x.dutyId ? pill('active', `On since ${clock(x.signedOnAt)}`) : pill('inactive', 'Off'),
+        ...(isManager() ? [x.hasAccount ? h('button', { class: 'btn', onclick: () => act(x.id, !x.dutyId) }, x.dutyId ? 'Sign off' : 'Sign on') : null] : []),
+      ])));
+  },
+  /** WS4 S1b: compliance leads manage accounts and grants (D18, D33). */
+  accounts() {
+    const d = S.data.accounts;
+    if (!d) return h('p', { class: 'muted' }, 'Loading…');
+    const ctxName = (id) => { const c = d.contexts.find((x) => x.id === id); return c ? `${c.councilName} · ${c.branchName}` : id; };
+    const shown = (title, temp) => alert(`${title}\n\nTemporary password: ${temp}\n\nGive it to the person; they must change it when they sign in.`);
+    const email = h('input', { type: 'email', required: true, placeholder: 'Email' });
+    const name = h('input', { required: true, placeholder: 'Name' });
+    const role = h('select', {}, ['OFFICER', 'DISPATCHER', 'TEAM_SUPERVISOR', 'COMPLIANCE_LEAD'].map((r) => h('option', { value: r }, ROLE_ACCOUNT[r])));
+    const badge = h('input', { placeholder: 'Badge number (officers)', inputmode: 'numeric' });
+    const team = h('input', { placeholder: 'Team' });
+    const ctx = h('select', {}, d.contexts.map((c) => h('option', { value: c.id }, `${c.councilName} · ${c.branchName}`)));
+    const create = async (e) => {
+      e.preventDefault();
+      const r = role.value;
+      try {
+        const out = await api('POST', '/api/accounts', { email: email.value, name: name.value, role: r.endsWith('_LEAD') || r === 'TEAM_SUPERVISOR' ? 'SUPERVISOR' : r, roleTier: r === 'TEAM_SUPERVISOR' || r === 'COMPLIANCE_LEAD' ? r : undefined, badgeNumber: badge.value, team: team.value, contextIds: [ctx.value] });
+        shown(`Account created for ${out.account.name}.`, out.temporaryPassword);
+      } catch (err) { toast(err.message); }
+      refresh();
+    };
+    const reset = async (a) => { try { shown(`Password reset for ${a.name}.`, (await api('POST', `/api/accounts/${a.id}/reset-password`)).temporaryPassword); } catch (e) { toast(e.message); } };
+    const setActive = async (a) => { try { await api('POST', `/api/accounts/${a.id}/active`, { active: !a.active }); } catch (e) { toast(e.message); } refresh(); };
+    const revoke = async (a, g) => { try { await api('POST', `/api/accounts/${a.id}/grants/${g.id}/revoke`); } catch (e) { toast(e.message); } refresh(); };
+    const grant = async (a, contextId) => { try { await api('POST', `/api/accounts/${a.id}/grants`, { contextId }); } catch (e) { toast(e.message); } refresh(); };
+    return h('div', { class: 'stack' },
+      h('section', { class: 'card' }, h('h2', {}, 'New account'),
+        h('form', { class: 'row', onsubmit: create }, email, name, role, badge, team, ctx, h('button', { class: 'btn primary', type: 'submit' }, 'Create'))),
+      h('section', { class: 'card' }, h('h2', {}, 'Accounts'),
+        table(['Name', 'Email', 'Badge', 'Role', 'Contexts', ''], d.accounts.map((a) => [
+          h('span', {}, a.name, a.active ? null : [' ', pill('inactive', 'Disabled')]), a.email, a.badgeNumber || '—',
+          ROLE_ACCOUNT[a.roleTier || a.role] || a.role,
+          h('div', {}, a.grants.map((g) => h('div', {}, ctxName(g.contextId), ' ', h('button', { class: 'btn', onclick: () => revoke(a, g) }, 'Remove'))),
+            d.contexts.filter((c) => !a.grants.some((g) => g.contextId === c.id)).map((c) => h('button', { class: 'btn', onclick: () => grant(a, c.id) }, `Add ${c.councilName} · ${c.branchName}`))),
+          h('div', {}, h('button', { class: 'btn', onclick: () => reset(a) }, 'Reset password'), ' ', h('button', { class: 'btn', onclick: () => setActive(a) }, a.active ? 'Disable' : 'Enable')),
+        ]))));
+  },
   live() {
     const rows = S.data.allAlerts || [];
     const hits = S.data.hits || [];
@@ -619,4 +766,5 @@ function start() {
 
 try { S.auth = JSON.parse(sessionStorage.getItem('pw-console') || 'null'); } catch { S.auth = null; }
 if (S.auth?.role) start(); else fetch('/api/auth/mode').then((res) => res.json()).then(({ mode }) => { S.mode = mode; })
-  .catch(() => {}).finally(() => { if (!S.auth) render(loginView()); });
+  .then(() => fetch('/api/auth/accounts')).then((res) => { S.accounts = res.ok; })
+  .catch(() => {}).finally(() => { if (!S.auth) render(S.accounts ? accountLoginView() : loginView()); });

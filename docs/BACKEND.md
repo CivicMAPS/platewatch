@@ -83,15 +83,16 @@ PostgreSQL. For a LAN `http://` address, build the app with
 | `PLATEWATCH_AUTH_MODE` | yes | — | `development` or `oidc` |
 | `PLATEWATCH_DEVICE_TOKEN` | development only (≥ 24 chars) | — | Bearer token handsets present |
 | `PLATEWATCH_CONSOLE_TOKEN` | development only (≥ 24 chars, ≠ device token) | — | Bearer token for the console |
-| `PLATEWATCH_COUNCIL` | no | `com` | Council code the I-N statements must name |
+| `PLATEWATCH_COUNCIL` | no | `com` | Council code for the first context of a new database, and for the data move (§4a). After that each context's council comes from the control schema |
 | `PLATEWATCH_CORS_ORIGINS` | no | `*` | Comma-separated origins (bearer tokens, no cookies) |
 | `PLATEWATCH_APP_DIR` | no | `./dist` if present | Built PWA served at `/` |
-| `PLATEWATCH_TIMEZONE` | no | `Australia/Melbourne` | Council day for shifts |
+| `PLATEWATCH_TIMEZONE` | no | `Australia/Melbourne` | Council day for shifts: the first council's time zone (§4a); after that each council's own |
 | `PLATEWATCH_DEFAULT_BRANCH` | no | `parking` | Branch for an officer not in the roster |
 | `PLATEWATCH_HOT_ACK_SECONDS` | no | `60` | Time to answer the hot-list pop-up before the soft Code 1 (min 10) |
 | `PLATEWATCH_WATCHDOG_GRACE_SECONDS` | no | `20` | Extra wait before the server raises a soft Code 1 the handset did not |
 | `PLATEWATCH_RADIO_ESCALATE_SECONDS` | no | `0` | Auto-escalate a soft Code 1 with no radio response (0 = manual) |
 | `PLATEWATCH_LIST_MODE` | no | `development` | How lists sync (WS5). `development`: every list both ways between all handsets. `enforcementmaps`: system lists only from the console (handsets read-only); each officer's own lists kept for that officer |
+| `PLATEWATCH_CONTROL_SCHEMA` | no | `platewatch_control` | Schema holding councils, branches and contexts (§4a) |
 | `PORT` | no | `8787` | Listen port |
 
 ### Authentication and storage
@@ -233,6 +234,75 @@ scan. The officer is never offered or shown "702e"; the wizard's offence chips r
 | `lists` | `id` | WS5: every shared list (`body` jsonb), `source` system / officer, `owner_officer`, `updated_at` (the list's own), `deleted_at`, `change_no` (`012_lists.sql`) |
 | `audit_log` | `id` | Console actions |
 
+## 4a. Tenancy: control schema and contexts (WS4 S1a)
+
+Every table above lives once per **context** (one council branch, e.g. `com` / `parking`), in that
+context's own schema `platewatch_<context id without hyphens>` (WS4 D19, D20). The shared control
+schema `platewatch_control` lists councils, branches, teams and contexts
+(`server/migrations/control/C001_tenancy.sql`); accounts, grants and sessions join it in S1b.
+
+- **One pool, one app, one watchdog per context.** Each pool fixes `search_path` to its context's
+  schema for the life of every connection (`server/tenancy.ts`), exactly as the CivicMAPS host does
+  when it embeds PlateWatch, so the same code runs standalone and hosted (D34). Migrations 001 onward
+  run in each context schema; the control schema has its own `C…` list.
+- **Front router** (`server/front.ts`). Until S1b, every request reaches the **legacy context** (the
+  one `contexts.legacy` marks: today's council branch, used by 1.6.0 handsets and the console). A
+  request whose `X-CivicMAPS-Context` header names any other context gets 403.
+- **Starting the server:**
+  - contexts registered → opens each;
+  - none, and `public` empty (a new database) → creates council `PLATEWATCH_COUNCIL`, branch
+    `PLATEWATCH_DEFAULT_BRANCH` and the legacy context, then opens it;
+  - none, and the data still in `public` (before the move) → serves `public` as before S1a, with a
+    warning, until the move runs.
+- **Photos** of the legacy context keep their keys; any other context's are stored under
+  `<context id>/`.
+
+### The data move (WS4 D26)
+
+```bash
+node dist-server/server.mjs move-data --dry-run     # what would move, row counts, checksums; changes nothing
+node dist-server/server.mjs move-data --apply       # move public → platewatch_<id>, register com / parking
+node dist-server/server.mjs move-data --rollback    # reverse the recorded move
+```
+
+Same connection settings as the server. Run with the service stopped, in a quiet window, after a
+manual snapshot, and **only with the owner's approval** (a rehearsal on a restored snapshot first).
+`--apply` moves every table (with its indexes, constraints, triggers and owned sequences), view,
+sequence, function and type from `public` with `ALTER … SET SCHEMA` in one transaction: no row is
+copied. It takes row counts and an order-independent checksum of every table, and every sequence's
+position, before and after inside that transaction, and aborts on any difference. It registers the
+context, records the move on it (`contexts.move_record`), and revokes `CREATE` on `public` from
+`PUBLIC` (already the default on PostgreSQL 15+; reported, not fatal, if the role does not own
+`public`). `--rollback` refuses if anything was created in the context schema after the move. Options:
+`--council`, `--council-name`, `--branch` (default `parking`), `--source` (default `public`),
+`--context`. The report holds names, counts and checksums only.
+
+## 4b. Accounts, sessions and duty (WS4 S1b)
+
+Control tables (`server/migrations/control/C002_identity.sql`): `accounts` (email, badge number
+unique per council, role `OFFICER` / `SUPERVISOR` / `DISPATCHER` and tier `TEAM_SUPERVISOR` /
+`COMPLIANCE_LEAD`, scrypt password hash), `context_grants`, `sessions` (token hash only),
+`audit_log`, `legacy_uses`. Per context: migration 018 links `staff` and `devices` to accounts (and
+adds `alerts.version` for S1c); 019 adds `duty_sessions`.
+
+- **Sign-in:** `POST /api/auth/login` `{ identifier: email | badge, password }` returns a session
+  token, sent as `X-PlateWatch-Session`; `X-CivicMAPS-Context` picks the context (optional with one
+  grant). A badge works only within 24 hours of an email sign-in (D23). Also `logout`, `session`,
+  `contexts`, `change-password`. A temporary password must be changed before anything else.
+- **Handsets** still send the device token and `X-Device-Key`; with a session the officer is the
+  account's badge number (never `X-Officer-Number`), and the session works only with the key it
+  signed in on. A Code 1 or soft Code 1 is never refused for an ended or missing session: it takes
+  the device path (D32).
+- **Console:** account sign-in, then the context; **Duty** tab for everyone, **Accounts** tab for
+  compliance leads (create, reset password, disable, grants). The token plus roster pick still works
+  in the legacy context (D31), each use counted.
+- **First compliance lead (D33):** `node dist-server/server.mjs create-account --council com
+  --email … --name …` (DTS, as an ECS task) prints a temporary password once.
+- **Duty:** `GET /api/duty/me`, `POST /api/duty/me/sign-on` / `sign-off`, supervisors
+  `POST /api/duty/officers/:staffId/sign-on` / `sign-off`. Signing off ends the session. Soft
+  Code 1 recipients: staff with an account count when on duty, staff without one from today's
+  shifts (D35).
+
 Infringement status: `allocated → issued → (paid | void_requested → voided | issued) | voided (by reissue)`,
 or `allocated → cancelled` (number consumed).
 
@@ -320,8 +390,10 @@ PLATEWATCH_TEST_DATABASE_URL=postgres://… npm run smoke:backend   # browser E2
 ```
 
 `smoke:backend` bootstraps the first supervisor with the console token, which only works on an empty
-roster: give it a freshly created database, not the one `test:server` just used (that run wipes the
-database before its tests and leaves its rows behind). Both smoke tests serve OpenStreetMap tiles from
+roster, so it resets the test database first (drops the `platewatch_*` schemas and `public`): the
+server then starts as on a new database (§4a). `tests/tenancy.test.ts` covers the control schema,
+the data move and its rollback, hosted mode and isolation between two councils, in schemas with
+random names, so it runs beside `test:server`. Both smoke tests serve OpenStreetMap tiles from
 a local fixture, so they need no access to a tile server.
 
 `smoke:backend` drives the whole life cycle in headless Chrome against the real server: key

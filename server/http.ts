@@ -89,7 +89,7 @@ export function applyCors(origins: readonly string[], req: IncomingMessage, res:
   if (!any && !origins.includes(origin)) return;
   res.setHeader('Access-Control-Allow-Origin', any ? '*' : origin);
   res.setHeader('Vary', 'Origin');
-  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Device-Key, X-Officer-Number, X-Content-SHA256, X-Staff-Id, X-PlateWatch-Session, X-CivicMAPS-Context');
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Device-Key, X-Officer-Number, X-Content-SHA256, X-Staff-Id, X-PlateWatch-Session, X-CivicMAPS-Context, Idempotency-Key');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
   res.setHeader('Access-Control-Max-Age', '600');
 }

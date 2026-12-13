@@ -201,6 +201,18 @@ the `officer_number` (no second roster).
   - a soft Code 1 for a hit that hasn't synced yet: 404, then accepted after the hit;
   - a handset clock 30 s fast: 409 before the deadline, accepted at it.
 
+**S1c as built (13/12/2026).** `server/safetyAliases.ts` serves the `/api/safety/*` routes in the
+rebuild's request and response shape, standalone only, on PlateWatch's rules in `server/safety.ts`
+(the console actions are one shared set). The owner's S1c answers (D37–D40) added to the plan above:
+`officer.id` is the linked account with `officerNumber` alongside (D37); **every alert the server
+makes now has a random UUID**, duplicates being stopped by migration **020** (one soft Code 1 per
+hit, one open Code 1 per hit), and an escalated Code 1 carries its hit (D38); the officer's CODE 1
+closes an open soft Code 1 as escalated, on both route names (D39); one open Code 1 per officer on
+`POST /api/safety/code1` (D40). Every alert change moves `alerts.version` (migration 018). The
+front router never refuses the alias raise paths for an ended session (D32). `Idempotency-Key` is
+allowed by CORS. Tests: `tests/safetyAliases.test.ts`, and the D32 case in `tests/identity.test.ts`.
+Open: BE-19 in docs/BACKEND.md §8 (own-alert and visibility rules).
+
 ## 7. The live data move (D26)
 
 1. **Script** (`scripts/move-public-to-context.ts`, run as a one-off ECS task):

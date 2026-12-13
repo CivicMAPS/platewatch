@@ -31,6 +31,7 @@ const URL_ = process.env.PLATEWATCH_TEST_DATABASE_URL;
 const DEVICE = 'device-token-for-tests-0123456789';
 const CONSOLE = 'console-token-for-tests-0123456789';
 const t = (h: number, m = 0, s = 0) => at(2026, 11, 21, h, m, s);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const SAFETY: SafetyConfig = { timeZone: 'Australia/Melbourne', defaultBranch: 'parking', hotAckSeconds: 60, watchdogGraceSeconds: 20, radioEscalateSeconds: 0 };
 
 const list = timed({
@@ -560,30 +561,33 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
 
   it("no acknowledgement: soft Code 1 to dispatch and the officer's own supervisor on shift; radio requested; no response → branch Code 1 with its life cycle", async () => {
     const out = await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h2', t(8, 40)), at: t(8, 41), location: { lat: -37.8128, lng: 144.9644, accuracyM: 5 } } });
-    expect(out.json).toEqual({ id: 'sc1-h2', status: 'raised' });
-    expect((await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h2', t(8, 40)) } })).json.id).toBe('sc1-h2'); // idempotent
-    const list = (staff: string) => call('GET', '/api/console/alerts', { staff }).then((r) => r.json.alerts.find((a: { id: string }) => a.id === 'sc1-h2'));
+    // Server-made alerts have UUIDs (D38); the soft Code 1 is one per hit, however often it is sent.
+    expect(out.json).toEqual({ id: expect.stringMatching(UUID), status: 'raised' });
+    const soft = out.json.id as string;
+    expect((await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h2', t(8, 40)) } })).json.id).toBe(soft); // idempotent
+    const list = (staff: string) => call('GET', '/api/console/alerts', { staff }).then((r) => r.json.alerts.find((a: { id: string }) => a.id === soft));
     expect(await list('S1')).toMatchObject({ kind: 'soft_code1', status: 'active', forMe: true, recipients: { staffIds: ['S1'], fallback: false } });
     expect(await list('D1')).toMatchObject({ forMe: true });
     expect(await list('S2')).toMatchObject({ forMe: false });
-    expect((await call('POST', '/api/console/alerts/sc1-h2/acknowledge', { staff: 'S2' })).status).toBe(403);
-    expect((await call('POST', '/api/console/alerts/sc1-h2/acknowledge', { staff: 'D1' })).json).toEqual({ status: 'radio_requested' });
-    const esc = await call('POST', '/api/console/alerts/sc1-h2/escalate', { staff: 'S1', body: { note: 'No answer on channel 2' } });
-    expect(esc.json).toEqual({ status: 'escalated', code1: 'c1-sc1-h2' });
+    expect((await call('POST', `/api/console/alerts/${soft}/acknowledge`, { staff: 'S2' })).status).toBe(403);
+    expect((await call('POST', `/api/console/alerts/${soft}/acknowledge`, { staff: 'D1' })).json).toEqual({ status: 'radio_requested' });
+    const esc = await call('POST', `/api/console/alerts/${soft}/escalate`, { staff: 'S1', body: { note: 'No answer on channel 2' } });
+    expect(esc.json).toEqual({ status: 'escalated', code1: expect.stringMatching(UUID) });
+    const c1 = esc.json.code1 as string;
     // Every handset in branch "parking" sees it (not only team A); the raising officer sees it as own.
     const other = await call('GET', '/api/alerts/live', asOfficer('5123'));
-    expect(other.json.branch_code1[0]).toMatchObject({ id: 'c1-sc1-h2', kind: 'code1', status: 'active', officerNumber: '4471', received: false, location: { lat: -37.8128 } });
+    expect(other.json.branch_code1[0]).toMatchObject({ id: c1, kind: 'code1', status: 'active', officerNumber: '4471', received: false, location: { lat: -37.8128 } });
     // The escalated Code 1 keeps the hot-list hit: branch handsets see the plate.
     expect(other.json.branch_code1[0].hit).toMatchObject({ plate: 'ZQF907' });
-    expect((await call('GET', '/api/alerts/live', asOfficer('4471'))).json.own.map((a: { id: string }) => a.id)).toContain('c1-sc1-h2');
-    await call('POST', '/api/alerts/c1-sc1-h2/receipt', asOfficer('5123'));
+    expect((await call('GET', '/api/alerts/live', asOfficer('4471'))).json.own.map((a: { id: string }) => a.id)).toContain(c1);
+    await call('POST', `/api/alerts/${c1}/receipt`, asOfficer('5123'));
     expect((await call('GET', '/api/alerts/live', asOfficer('5123'))).json.branch_code1[0].received).toBe(true);
-    await call('POST', '/api/code1/c1-sc1-h2/location', { body: { lat: -37.8131, lng: 144.9650, accuracyM: 6, at: t(8, 44) } });
-    expect((await call('POST', '/api/console/alerts/c1-sc1-h2/acknowledge', { staff: 'D1' })).json).toEqual({ status: 'acknowledged' });
-    expect((await call('POST', '/api/console/alerts/c1-sc1-h2/clear', { staff: 'S1', body: {} })).status).toBe(422);
-    expect((await call('POST', '/api/console/alerts/c1-sc1-h2/clear', { staff: 'S1', body: { outcome: 'Units attended, officer safe' } })).json).toEqual({ status: 'cleared' });
-    const d = await call('GET', '/api/console/alerts/c1-sc1-h2', { staff: 'CL1' });
-    expect(d.json.alert).toMatchObject({ status: 'cleared', outcome: 'Units attended, officer safe', escalatedFrom: 'sc1-h2', location: { lat: -37.8131 } });
+    await call('POST', `/api/code1/${c1}/location`, { body: { lat: -37.8131, lng: 144.9650, accuracyM: 6, at: t(8, 44) } });
+    expect((await call('POST', `/api/console/alerts/${c1}/acknowledge`, { staff: 'D1' })).json).toEqual({ status: 'acknowledged' });
+    expect((await call('POST', `/api/console/alerts/${c1}/clear`, { staff: 'S1', body: {} })).status).toBe(422);
+    expect((await call('POST', `/api/console/alerts/${c1}/clear`, { staff: 'S1', body: { outcome: 'Units attended, officer safe' } })).json).toEqual({ status: 'cleared' });
+    const d = await call('GET', `/api/console/alerts/${c1}`, { staff: 'CL1' });
+    expect(d.json.alert).toMatchObject({ status: 'cleared', outcome: 'Units attended, officer safe', escalatedFrom: soft, location: { lat: -37.8131 } });
     expect(d.json.receipts).toEqual([expect.objectContaining({ officerNumber: '5123' })]);
     expect(d.json.profile).toMatchObject({ plate: 'ZQF907' });
     expect(d.json.scanId).toBe('scan-h2');
@@ -594,24 +598,26 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
 
   it("own supervisor not on shift: every team supervisor on shift and the compliance lead; radio OK resolves", async () => {
     await call('POST', '/api/console/staff/S1/shift', { staff: 'S2', body: { day: '2026-11-21', on: false } });
-    await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h3', t(8, 50)) } });
-    const a = (await call('GET', '/api/console/alerts', { staff: 'CL1' })).json.alerts.find((x: { id: string }) => x.id === 'sc1-h3');
+    const soft = (await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h3', t(8, 50)) } })).json.id as string;
+    const a = (await call('GET', '/api/console/alerts', { staff: 'CL1' })).json.alerts.find((x: { id: string }) => x.id === soft);
     expect(a).toMatchObject({ forMe: true, recipients: { fallback: true, staffIds: ['S2', 'CL1'] } });
-    expect((await call('POST', '/api/console/alerts/sc1-h3/radio-ok', { staff: 'S2', body: { note: 'Officer answered, safe' } })).json).toEqual({ status: 'resolved' });
+    expect((await call('POST', `/api/console/alerts/${soft}/radio-ok`, { staff: 'S2', body: { note: 'Officer answered, safe' } })).json).toEqual({ status: 'resolved' });
     await call('POST', '/api/console/staff/S1/shift', { staff: 'S2', body: { day: '2026-11-21', on: true } });
   });
 
   it('watchdog raises the soft Code 1 when the handset could not, once, after the grace period', async () => {
     await call('POST', '/api/hot-hits', { body: { hit: hit('h4', t(8, 55)) } });
     expect((await runWatchdog(db, SAFETY, t(8, 56, 10))).softCode1).toEqual([]); // within deadline + grace
-    expect((await runWatchdog(db, SAFETY, t(8, 56, 30))).softCode1).toEqual(['sc1-h4']);
+    const raised = (await runWatchdog(db, SAFETY, t(8, 56, 30))).softCode1;
+    expect(raised).toEqual([expect.stringMatching(UUID)]);
+    const soft = raised[0]!;
     expect((await runWatchdog(db, SAFETY, t(8, 57))).softCode1).toEqual([]);
-    const a = (await call('GET', '/api/console/alerts', { staff: 'D1' })).json.alerts.find((x: { id: string }) => x.id === 'sc1-h4');
+    const a = (await call('GET', '/api/console/alerts', { staff: 'D1' })).json.alerts.find((x: { id: string }) => x.id === soft);
     expect(a).toMatchObject({ raisedBy: 'server_watchdog', status: 'active' });
     // A late SAFE & CLEAR shows on the open soft Code 1; dispatch still confirms by radio.
     await call('POST', '/api/hot-hits/h4/response', { body: { response: 'safe_clear', at: t(8, 57, 30) } });
-    expect((await call('GET', '/api/console/alerts', { staff: 'D1' })).json.alerts.find((x: { id: string }) => x.id === 'sc1-h4')).toMatchObject({ officerResponse: 'safe_clear', status: 'active' });
-    await call('POST', '/api/console/alerts/sc1-h4/radio-ok', { staff: 'D1' });
+    expect((await call('GET', '/api/console/alerts', { staff: 'D1' })).json.alerts.find((x: { id: string }) => x.id === soft)).toMatchObject({ officerResponse: 'safe_clear', status: 'active' });
+    await call('POST', `/api/console/alerts/${soft}/radio-ok`, { staff: 'D1' });
   });
 
   it('Confirmed sends interaction: stored, shown to consoles and logged; other answers are refused (owner 12/12/2026)', async () => {
@@ -619,7 +625,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await call('POST', '/api/hot-hits/h11/response', { body: { response: 'argued', at: t(10, 0, 20) } })).status).toBe(422);
     await call('POST', '/api/hot-hits/h11/response', { body: { response: 'interaction', note: 'Spoke with the driver', at: t(10, 0, 30) } });
     expect((await call('GET', '/api/console/hits', { staff: 'D1' })).json.hits.find((x: { id: string }) => x.id === 'h11')).toMatchObject({ response: 'interaction', note: 'Spoke with the driver' });
-    expect((await runWatchdog(db, SAFETY, t(10, 5))).softCode1).not.toContain('sc1-h11'); // answered: no soft Code 1
+    await runWatchdog(db, SAFETY, t(10, 5));
+    expect((await db.query("select count(*)::int as n from alerts where hit_id = 'h11'")).rows[0].n).toBe(0); // answered: no soft Code 1
   });
 
   it('CODE 1 is accepted from a handset with no officer number (hit and Code 1 take the officer the device is registered to)', async () => {
@@ -672,7 +679,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const stale = { id: 'h9', officer_number: '4471', device_key_id: key.keyId, lat: null, lng: null, accuracy_m: null }; // as the overdue query saw it
     await call('POST', '/api/hot-hits/h9/response', { body: { response: 'safe_clear', at: t(8, 2), officerNumber: '4471' } }); // answered meanwhile
     expect(await raiseOverdueSoftCode1(db, SAFETY, stale, t(9))).toEqual({ id: '', created: false });
-    expect((await call('GET', '/api/console/alerts?scope=all', { staff: 'D1' })).json.alerts.find((a: { id: string }) => a.id === 'sc1-h9')).toBeUndefined();
+    expect((await call('GET', '/api/console/alerts?scope=all', { staff: 'D1' })).json.alerts.find((a: { hitId: string }) => a.hitId === 'h9')).toBeUndefined();
   });
 
   it('a hit reported before the officer number was known takes the number of the officer who answers it', async () => {

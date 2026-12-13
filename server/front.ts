@@ -29,7 +29,8 @@ export interface FrontContext {
 }
 
 export const CONTEXT_HEADER = 'x-civicmaps-context';
-const CODE1 = /^\/api\/(code1(\/[^/]+\/location)?|alerts\/soft-code1)$/;
+/** Raising or following a Code 1 or soft Code 1, on the old and the /api/safety names (D27, D32). */
+const CODE1 = /^\/api\/(code1(\/[^/]+\/location)?|alerts\/soft-code1|safety\/code1(\/[^/]+\/location)?|safety\/hot-list-hits(\/[^/]+\/(soft-code1|response))?)$/;
 
 function refuse(res: ServerResponse, status: number, error: string, message: string): void {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });

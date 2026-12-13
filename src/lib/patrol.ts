@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import type { NoReadChoice, RegoCheck } from './regoCheck';
 import type { TextLine } from './nativeOcr';
+import type { AlertSpec, ButtonId, ConfirmSpec } from './patrolAlert';
 
 export type PatrolMode = 'walking' | 'vehicle';
 export type CaptureMode = 'single' | 'multi';
@@ -131,16 +132,36 @@ interface PatrolPlugin {
   /** `regoCheck`: what VIN opens on the "No plate read" alert (8 Dec item 4); no VIN button without it. */
   start(options:{mode:PatrolMode; captureMode:CaptureMode; zoom:number; presets:number[]; diagnostics:boolean; sos?:boolean; torch?:boolean; state?:string; regoCheck?:RegoCheck}):Promise<void>;
   stop():Promise<void>;
+  /** Pre-1.6.0 match beep; kept for older callers. */
   alert():Promise<void>;
+  /**
+   * 1.6.0 real-time alerts: the banner low on the screen, with the alarm sound (alarm channel, so it
+   * sounds on silent) at `volume` (0–100) and vibration. The shutter is off while it is open; the
+   * camera keeps reading. The answer comes back as `alertAnswer`.
+   */
+  showAlert(options:AlertSpec & {sound:boolean; vibrate:boolean; volume:number}):Promise<void>;
+  closeAlert():Promise<void>;
+  /** A brief confirmation card (valid permit tick, exempt, disability time); visual only. */
+  showConfirm(options:ConfirmSpec):Promise<void>;
+  /** Hide the camera screen for a result screen; the camera stays bound and stops reading. */
+  hidePanel():Promise<void>;
+  /** Back to the camera after a result screen: shown again and reading. */
+  showPanel():Promise<void>;
   release(options:{path:string}):Promise<void>;
   /** ML Kit text lines in a JPEG data URL, in image pixels. */
   readText(options:{image:string}):Promise<{lines:TextLine[]; width:number; height:number; durationMs:number}>;
   deviceStatus():Promise<DeviceStatus>;
   /** WS3 3.5: notifications and "Manage app if unused" ("on" = Android may remove permissions after months unused). */
-  permissionHealth(): Promise<{ camera: boolean; location: boolean; preciseLocation: boolean; notifications?: boolean; unusedAppRestrictions?: 'on' | 'off' | 'unavailable' }>;
+  /** `alarmsBlockedByDnd`: Do Not Disturb is on and blocks alarms, so alerts are silent (Android 15+ will not let the app lift it). */
+  permissionHealth(): Promise<{ camera: boolean; location: boolean; preciseLocation: boolean; notifications?: boolean; unusedAppRestrictions?: 'on' | 'off' | 'unavailable'; alarmsBlockedByDnd?: boolean }>;
   openAppSettings(): Promise<void>;
+  openDndSettings(): Promise<void>;
+  /** An in-app alarm or warning on the alarm channel at the officer's volume (0–100), with or without a patrol. */
+  alarm(options:{kind:'alarm'|'warn'; volume:number; vibrate:boolean}):Promise<void>;
   addListener(event:'sighting', handler:(s:Sighting)=>void):Promise<PluginListenerHandle>;
   addListener(event:'sos', handler:()=>void):Promise<PluginListenerHandle>;
+  /** The officer pressed a button on the real-time alert banner. */
+  addListener(event:'alertAnswer', handler:(a:{id:string; button:ButtonId})=>void):Promise<PluginListenerHandle>;
   /** The officer pressed the torch button: what was asked for and what the camera reports. */
   addListener(event:'torch', handler:(t:{requested:boolean; on:boolean})=>void):Promise<PluginListenerHandle>;
   addListener(event:'finished', handler:()=>void):Promise<PluginListenerHandle>;

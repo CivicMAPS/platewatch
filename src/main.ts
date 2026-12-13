@@ -10,6 +10,8 @@ import { officerNumber } from './lib/host';
 import { openInfringementWizard } from './ui/infringementWizard';
 import { startSafety } from './lib/safety';
 import { installHardwareSos } from './lib/hardwareSos';
+import { setAlarmOutput } from './lib/feedback';
+import { hasPatrol, patrol } from './lib/patrol';
 import { mountSafetyOverlay } from './ui/safetyOverlay';
 import { warmUpOcr } from './lib/ocr';
 import { installTimingSweep } from './lib/timingLife';
@@ -94,6 +96,8 @@ void loadOffenceTable();
 // Officer safety (owner 25/11/2026): hot-list pop-up, Code 1, branch alarms — above every screen.
 await startSafety(() => app.settings);
 void installHardwareSos();
+// Owner 12/12/2026: in-app alarms on the alarm channel at the officer's own volume.
+if (hasPatrol()) setAlarmOutput((kind, volume, vibrate) => patrol.alarm({ kind, volume, vibrate }));
 mountSafetyOverlay(app);
 
 // Ask the browser not to evict evidence under storage pressure.

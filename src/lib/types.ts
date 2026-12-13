@@ -839,6 +839,8 @@ export interface Settings {
   accuracyWarnMetres: number;
   vibrate: boolean;
   sound: boolean;
+  /** 1.6.0: alert sound volume, 0–100, set by the officer apart from vibration (owner 12/12/2026). */
+  alertVolume: number;
   /** Last camera zoom the officer chose; reused by the scan and patrol cameras. */
   cameraZoom: number;
   /** Record field diagnostics on this device (see src/lib/diagnostics.ts). */
@@ -875,6 +877,7 @@ export const DEFAULT_SETTINGS: Settings = {
   accuracyWarnMetres: 25,
   vibrate: true,
   sound: true,
+  alertVolume: 80,
   cameraZoom: 1,
   // On during the development field-test stage; turn the default off before production.
   diagnostics: true,

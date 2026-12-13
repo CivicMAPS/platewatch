@@ -143,6 +143,16 @@ public class PatrolCamera extends Plugin {
     private boolean cameraRetried;
     /** Each bind's own no-frames timer (PR #19 review): a rebind cancels the previous one. */
     private final android.os.Handler later = new android.os.Handler(android.os.Looper.getMainLooper());
+    /** 1.6.0 real-time alerts: the banner, the brief confirmation, and the camera screen hidden for a result screen. */
+    private LinearLayout alertCard, confirmCard;
+    private Button shutterButton;
+    private ToneGenerator alarmTone;
+    private volatile boolean panelHidden;
+    private Runnable confirmTimeout;
+    private final List<Runnable> alarmBeats = new ArrayList<>();
+    /** Alarm volume before the officer's alert volume was applied; -1 when not overridden. */
+    private int savedAlarmVolume = -1;
+    private Runnable alarmRestore;
     private Runnable frameCheck;
 
     /* ───────────── Lifecycle ───────────── */
@@ -156,10 +166,53 @@ public class PatrolCamera extends Plugin {
         // WS3 3.5 (OQ34-2): alerts need notifications; "Manage app if unused" (Android 11+) would
         // remove permissions and stop the app after months unused. "off" means the app is exempt.
         result.put("notifications", androidx.core.app.NotificationManagerCompat.from(getContext()).areNotificationsEnabled());
+        result.put("alarmsBlockedByDnd", alarmsBlockedByDnd());
         result.put("unusedAppRestrictions", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
                 ? (getContext().getPackageManager().isAutoRevokeWhitelisted() ? "off" : "on")
                 : "unavailable");
         call.resolve(result);
+    }
+
+    /**
+     * Do Not Disturb set to block alarms (total silence, or alarms not allowed): then the alarm
+     * channel is muted. Android 15+ does not let an app lift the officer's Do Not Disturb
+     * (apps targeting API 35+ only add their own rules, and the strictest wins), so this is shown
+     * in Settings → Device and at patrol start for the officer to allow alarms.
+     */
+    private boolean alarmsBlockedByDnd() {
+        try {
+            android.app.NotificationManager nm = (android.app.NotificationManager) getContext().getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm==null) return false;
+            int f = nm.getCurrentInterruptionFilter();
+            if (f==android.app.NotificationManager.INTERRUPTION_FILTER_NONE) return true;
+            if (f!=android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY) return false;
+            android.app.NotificationManager.Policy policy = Build.VERSION.SDK_INT>=30 ? nm.getConsolidatedNotificationPolicy() : nm.getNotificationPolicy();
+            return policy!=null && (policy.priorityCategories & android.app.NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS)==0;
+        } catch (RuntimeException e) { return false; }
+    }
+
+    @PluginMethod public void openDndSettings(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            android.content.Intent intent = new android.content.Intent("android.settings.ZEN_MODE_SETTINGS");
+            try { getActivity().startActivity(intent); }
+            catch (RuntimeException e) { getActivity().startActivity(new android.content.Intent(android.provider.Settings.ACTION_SOUND_SETTINGS)); }
+            call.resolve();
+        });
+    }
+
+    /**
+     * In-app alarms outside the banner (hot-list match, Code 1, segment alarm, warnings, the volume
+     * preview): the same alarm channel and officer volume as the banner, with or without a patrol.
+     */
+    @PluginMethod public void alarm(PluginCall call) {
+        boolean hot = !"warn".equals(call.getString("kind"));
+        int volume = Math.max(0, Math.min(100, call.getInt("volume", 80)));
+        boolean vibrate = Boolean.TRUE.equals(call.getBoolean("vibrate", true));
+        getActivity().runOnUiThread(() -> {
+            if (volume>0) playAlarm(hot, volume);
+            if (vibrate) vibrate(hot ? new long[]{0,500,150,500,150,800} : new long[]{0,200,100,200});
+            call.resolve();
+        });
     }
 
     private boolean isPermissionGranted(String permission) {
@@ -373,6 +426,9 @@ public class PatrolCamera extends Plugin {
         session=null;
         BackgroundSamples.patrolCamera=false;
         if(noReadDialog!=null){noReadDialog.dismiss();noReadDialog=null;}
+        stopAlarm();
+        if(confirmTimeout!=null){later.removeCallbacks(confirmTimeout);confirmTimeout=null;}
+        alertCard=null;confirmCard=null;shutterButton=null;panelHidden=false;
         if(diagnostics) emitStats();
         if(backCallback!=null){backCallback.remove();backCallback=null;}
         unwatchThermal();
@@ -388,7 +444,7 @@ public class PatrolCamera extends Plugin {
         badges.reset();
         notifyListeners("finished",new JSObject());
     }
-    @Override protected void handleOnDestroy(){finish();}
+    @Override protected void handleOnDestroy(){stopAlarm();finish();}
 
     /* ───────────── Screen ───────────── */
 
@@ -526,6 +582,7 @@ public class PatrolCamera extends Plugin {
         ring.setStroke((int)dp(5),0xFF9CA3AF);
         shutter.setBackground(ring);
         shutter.setOnClickListener(v -> shutterRequested = true);
+        shutterButton = shutter;
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams((int)dp(76),(int)dp(76));
         sp.setMargins((int)dp(16),0,(int)dp(16),0);
         row.addView(shutter,sp);
@@ -811,6 +868,8 @@ public class PatrolCamera extends Plugin {
         // 6.3: and not while an OCR run is in flight, so its completion lands in the window it started in.
         if (diagnostics && stats.canClose(SystemClock.elapsedRealtime(),STATS_INTERVAL_MS)) emitStats();
         framesSinceBind++;
+        // 1.6.0: a result screen is open over the patrol (camera kept bound for a quick return): no reads.
+        if (panelHidden) {frame.close();return;}
         boolean manual = shutterRequested;
         // Single mode reads nothing until the shutter is pressed: no continuous OCR load. Multi reads
         // are paced as the phone heats up (owner decision 2026-12-06); the shutter is never paced.
@@ -1218,6 +1277,273 @@ public class PatrolCamera extends Plugin {
         if (intent==null) intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(regoUrl));
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try { getContext().startActivity(intent); } catch (android.content.ActivityNotFoundException ignored) { /* no browser */ }
+    }
+
+    /* ───────────── Real-time alerts (1.6.0, owner 12/12/2026) ───────────── */
+
+    // CivicMAPS design system 2.0 tokens (src/styles/civicmaps/colors_and_type.css).
+    private static final int INK = 0xFF111827, MUTED = 0xFF4B5563, SURFACE = 0xFFFFFFFF, PRIMARY = 0xFF1B2A4A,
+        ALERT = 0xFFF59E0B, ALERT_TEXT = 0xFF78350F, EMERGENCY = 0xFFDC2626, ACTIVE = 0xFF16A34A, ACTIVE_STRONG = 0xFF166534,
+        PLATE_INK = 0xFF000000;
+
+    private TextView label(String text, float sp, int color, boolean bold) {
+        TextView t = new TextView(getContext());
+        t.setText(text);
+        t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    /** A number plate drawn as the object: white plate, black characters (as on the web screens). */
+    private TextView plateChip(String plate) {
+        TextView t = label(plate, 20, PLATE_INK, true);
+        t.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD));
+        t.setSingleLine(true);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.WHITE);
+        bg.setStroke((int)dp(2), PLATE_INK);
+        bg.setCornerRadius(dp(6));
+        t.setBackground(bg);
+        t.setPadding((int)dp(10),(int)dp(4),(int)dp(10),(int)dp(4));
+        return t;
+    }
+
+    private GradientDrawable cardBackground(int border) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(SURFACE);
+        bg.setStroke((int)dp(4), border);
+        bg.setCornerRadius(dp(12));
+        return bg;
+    }
+
+    private Button alertButton(String text, String style) {
+        Button b = new Button(getContext());
+        b.setAllCaps(false);
+        b.setText(text);
+        b.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16);
+        b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(8));
+        switch (style) {
+            case "emergency": bg.setColor(EMERGENCY); b.setTextColor(Color.WHITE); break;
+            case "primary": bg.setColor(PRIMARY); b.setTextColor(Color.WHITE); break;
+            default: bg.setColor(SURFACE); bg.setStroke((int)dp(2), PRIMARY); b.setTextColor(PRIMARY); break;
+        }
+        b.setBackground(bg);
+        b.setMinHeight((int)dp(56));
+        b.setPadding((int)dp(8),(int)dp(6),(int)dp(8),(int)dp(6));
+        return b;
+    }
+
+    /**
+     * The action banner, low on the screen above the camera controls. The run pauses for alerts until
+     * a button is pressed (the camera keeps reading, owner Q1); the shutter is off meanwhile.
+     */
+    @PluginMethod public void showAlert(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (panel==null || controls==null) { call.reject("Patrol not active"); return; }
+            removeAlertCard();
+            removeConfirmCard();
+            String id = call.getString("id","");
+            boolean hot = "hot".equals(call.getString("tone","alert"));
+            LinearLayout card = new LinearLayout(getContext());
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackground(cardBackground(ALERT));
+            card.setPadding((int)dp(14),(int)dp(12),(int)dp(14),(int)dp(12));
+            card.setClickable(true); // touches stay on the banner
+            card.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
+
+            LinearLayout head = new LinearLayout(getContext());
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            head.addView(plateChip(call.getString("plate","")), new LinearLayout.LayoutParams(-2,-2));
+            TextView title = label(call.getString("title",""), 18, INK, true);
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0,-2,1f);
+            tp.setMargins((int)dp(12),0,0,0);
+            head.addView(title, tp);
+            card.addView(head, new LinearLayout.LayoutParams(-1,-2));
+
+            String detail = call.getString("detail","");
+            if (detail!=null && !detail.isEmpty()) {
+                TextView d = label(detail, 15, hot ? ALERT_TEXT : MUTED, false);
+                d.setMaxLines(2);
+                d.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams dpm = new LinearLayout.LayoutParams(-1,-2);
+                dpm.setMargins(0,(int)dp(8),0,0);
+                card.addView(d, dpm);
+            }
+
+            LinearLayout row = new LinearLayout(getContext());
+            List<Button> buttons = new ArrayList<>();
+            JSArray list = call.getArray("buttons");
+            for (int i=0; list!=null && i<list.length(); i++) {
+                org.json.JSONObject o = list.optJSONObject(i);
+                if (o==null) continue;
+                String button = o.optString("id");
+                Button b = alertButton(o.optString("label"), o.optString("style","secondary"));
+                b.setOnClickListener(v -> {
+                    for (Button x : buttons) x.setEnabled(false); // one answer per alert
+                    stopAlarm();
+                    JSObject e = new JSObject();
+                    e.put("id", id);
+                    e.put("button", button);
+                    notifyListeners("alertAnswer", e);
+                });
+                buttons.add(b);
+                // Code 1 stays compact; the decision buttons share the rest of the row.
+                LinearLayout.LayoutParams bp = "emergency".equals(o.optString("style")) ? new LinearLayout.LayoutParams(-2,-2) : new LinearLayout.LayoutParams(0,-2,1f);
+                if (i>0) bp.setMargins((int)dp(8),0,0,0);
+                row.addView(b, bp);
+            }
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1,-2);
+            rp.setMargins(0,(int)dp(12),0,0);
+            card.addView(row, rp);
+
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1,-2);
+            cp.setMargins(0,0,0,(int)dp(10));
+            controls.addView(card, 0, cp);
+            alertCard = card;
+            if (shutterButton!=null) { shutterButton.setEnabled(false); shutterButton.setAlpha(0.35f); }
+            shutterRequested = false;
+
+            int volume = Math.max(0, Math.min(100, call.getInt("volume", 80)));
+            if (Boolean.TRUE.equals(call.getBoolean("sound", true)) && volume>0) playAlarm(hot, volume);
+            if (Boolean.TRUE.equals(call.getBoolean("vibrate", true)))
+                vibrate(hot ? new long[]{0,500,150,500,150,800} : new long[]{0,250,120,250});
+            card.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            card.announceForAccessibility(call.getString("plate","")+" "+call.getString("title",""));
+            call.resolve();
+        });
+    }
+
+    @PluginMethod public void closeAlert(PluginCall call) {
+        getActivity().runOnUiThread(() -> { removeAlertCard(); call.resolve(); });
+    }
+
+    /** Valid permit tick, exempt, disability time: visual only, gone after a moment (owner 12/12/2026). */
+    @PluginMethod public void showConfirm(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (panel==null || controls==null || alertCard!=null) { call.resolve(); return; }
+            removeConfirmCard();
+            LinearLayout card = new LinearLayout(getContext());
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setBackground(cardBackground(ACTIVE));
+            card.setPadding((int)dp(14),(int)dp(10),(int)dp(14),(int)dp(10));
+            TextView tick = label("✓", 24, ACTIVE_STRONG, true);
+            tick.setContentDescription("Confirmed");
+            card.addView(tick, new LinearLayout.LayoutParams(-2,-2));
+            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-2,-2);
+            pp.setMargins((int)dp(10),0,0,0);
+            card.addView(plateChip(call.getString("plate","")), pp);
+            TextView text = label(call.getString("text",""), 17, ACTIVE_STRONG, true);
+            LinearLayout.LayoutParams xp = new LinearLayout.LayoutParams(0,-2,1f);
+            xp.setMargins((int)dp(12),0,0,0);
+            card.addView(text, xp);
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1,-2);
+            cp.setMargins(0,0,0,(int)dp(10));
+            controls.addView(card, 0, cp);
+            confirmCard = card;
+            card.announceForAccessibility(call.getString("plate","")+" "+call.getString("text",""));
+            confirmTimeout = this::removeConfirmCard;
+            later.postDelayed(confirmTimeout, 1800);
+            call.resolve();
+        });
+    }
+
+    /** A result screen opens over the patrol: the camera stays bound (quick return) and stops reading. */
+    @PluginMethod public void hidePanel(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (panel==null) { call.reject("Patrol not active"); return; }
+            panelHidden = true;
+            shutterRequested = false;
+            panel.setVisibility(View.GONE);
+            if (backCallback!=null) backCallback.setEnabled(false); // Back belongs to the result screen
+            call.resolve();
+        });
+    }
+
+    @PluginMethod public void showPanel(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (panel==null) { call.reject("Patrol not active"); return; }
+            panelHidden = false;
+            panel.setVisibility(View.VISIBLE);
+            if (backCallback!=null) backCallback.setEnabled(true);
+            call.resolve();
+        });
+    }
+
+    private void removeAlertCard() {
+        stopAlarm();
+        if (alertCard!=null && controls!=null) controls.removeView(alertCard);
+        alertCard = null;
+        if (shutterButton!=null) { shutterButton.setEnabled(true); shutterButton.setAlpha(1f); }
+    }
+
+    private void removeConfirmCard() {
+        if (confirmTimeout!=null) { later.removeCallbacks(confirmTimeout); confirmTimeout = null; }
+        if (confirmCard!=null && controls!=null) controls.removeView(confirmCard);
+        confirmCard = null;
+    }
+
+    /**
+     * Alarm channel (owner Q6): heard on silent and through Do Not Disturb when it allows alarms.
+     * Independent volume (owner 12/12/2026, Samsung S26 Ultra): the officer's alert volume is its
+     * own setting, not the phone's alarm slider. The alarm stream is set to that share of its range
+     * while the beats play, then put back as it was.
+     * Hot list: four double beeps; other alerts: two. Stops when the banner is answered.
+     */
+    private void playAlarm(boolean hot, int volume) {
+        stopAlarm();
+        applyAlarmVolume(volume);
+        try { alarmTone = new ToneGenerator(AudioManager.STREAM_ALARM, ToneGenerator.MAX_VOLUME); }
+        catch (RuntimeException e) { alarmTone = null; restoreAlarmVolume(); return; } // no tone resources: vibration still runs
+        int beats = hot ? 4 : 2;
+        for (int i=0;i<beats;i++) {
+            Runnable r = () -> { if (alarmTone!=null) alarmTone.startTone(ToneGenerator.TONE_PROP_BEEP2, 400); };
+            alarmBeats.add(r);
+            later.postDelayed(r, i*700L);
+        }
+        alarmRestore = this::stopAlarm;
+        later.postDelayed(alarmRestore, beats*700L + 300);
+    }
+
+    private void stopAlarm() {
+        for (Runnable r : alarmBeats) later.removeCallbacks(r);
+        alarmBeats.clear();
+        if (alarmRestore!=null) { later.removeCallbacks(alarmRestore); alarmRestore = null; }
+        if (alarmTone!=null) { alarmTone.stopTone(); alarmTone.release(); alarmTone = null; }
+        restoreAlarmVolume();
+    }
+
+    private void applyAlarmVolume(int volume) {
+        AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+        if (am==null) return;
+        try {
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_ALARM);
+            int min = Build.VERSION.SDK_INT>=28 ? am.getStreamMinVolume(AudioManager.STREAM_ALARM) : 0;
+            int target = Math.max(Math.max(min,1), Math.round(max*volume/100f));
+            int now = am.getStreamVolume(AudioManager.STREAM_ALARM);
+            if (savedAlarmVolume<0) savedAlarmVolume = now;
+            if (now!=target) am.setStreamVolume(AudioManager.STREAM_ALARM, target, 0);
+        } catch (RuntimeException e) { savedAlarmVolume = -1; } // not allowed here: the phone's alarm volume plays
+    }
+
+    private void restoreAlarmVolume() {
+        if (savedAlarmVolume<0) return;
+        AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+        try { if (am!=null) am.setStreamVolume(AudioManager.STREAM_ALARM, savedAlarmVolume, 0); }
+        catch (RuntimeException ignored) { /* left at the alert volume */ }
+        savedAlarmVolume = -1;
+    }
+
+    private void vibrate(long[] pattern) {
+        android.os.Vibrator v = (android.os.Vibrator) getContext().getSystemService(Context.VIBRATOR_SERVICE);
+        if (v==null || !v.hasVibrator()) return;
+        // Alarm usage: still felt with the ringer on silent (owner Q6), like the alarm sound.
+        android.media.AudioAttributes alarm = new android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_ALARM).build();
+        if (Build.VERSION.SDK_INT>=26) v.vibrate(android.os.VibrationEffect.createWaveform(pattern,-1), alarm);
+        else v.vibrate(pattern,-1,alarm);
     }
 
     /* ───────────── Misc ───────────── */

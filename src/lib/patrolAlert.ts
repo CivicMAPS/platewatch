@@ -51,7 +51,8 @@ const disability = (d: Decision): boolean =>
 
 /**
  * What the run does with a plate read now. Officer safety first: hot list (exact, then look-alike),
- * then an expired permit, then an offence (701 / 702), then the brief confirmations.
+ * then an expired permit, then a permit zone with no permit counting here (728), then an offence
+ * (701 / 702), then the brief confirmations.
  */
 export function patrolVerdict({ decision: d, hotHits, offer }: VerdictInput): PatrolVerdict {
   if (hotHits.some((h) => h.strength === 'exact')) return { level: 'action', kind: 'hot' };
@@ -59,7 +60,8 @@ export function patrolVerdict({ decision: d, hotHits, offer }: VerdictInput): Pa
   const permits = permitHits(d);
   // A current permit outranks an expired one held for the same plate (the officer is not stopped).
   if (permits.some(expiredHere) && !permits.some(appliesHere)) return { level: 'action', kind: 'expired_permit' };
-  if (d.kind === 'permit_unconfirmed') return { level: 'action', kind: 'no_permit' };
+  // Permit zone in force: no permit at all, or none that counts here (another area, not yet valid, undated).
+  if (d.kind === 'permit_unconfirmed' || (d.kind === 'zone_permits' && !d.hits.some(appliesHere))) return { level: 'action', kind: 'no_permit' };
   if (offer) return { level: 'action', kind: 'offence', offer };
   if (permits.some(appliesHere)) return { level: 'confirm', kind: 'permit_valid' };
   if (d.kind === 'timed_exempt') return { level: 'confirm', kind: 'permit_valid' };
@@ -104,7 +106,7 @@ const firstLine = (s: string | undefined, max = 60) => {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
 
-export function alertSpec(id: string, plate: string, v: Extract<PatrolVerdict, { level: 'action' }>, hotHits: readonly HotHit[] = [], permitNo?: string): AlertSpec {
+export function alertSpec(id: string, plate: string, v: Extract<PatrolVerdict, { level: 'action' }>, hotHits: readonly HotHit[] = [], permitNo?: string, permitOnRecord = false): AlertSpec {
   switch (v.kind) {
     case 'hot': {
       const hit = hotHits.find((h) => h.strength === 'exact');
@@ -137,7 +139,7 @@ export function alertSpec(id: string, plate: string, v: Extract<PatrolVerdict, {
       return {
         id, plate, tone: 'alert',
         title: `${PERMIT_ZONE_CODE} · ${PERMIT_ZONE_LABEL}`,
-        detail: 'No permit on record. Check for a displayed or visitor permit',
+        detail: permitOnRecord ? 'Permit on record does not cover this zone now. Check the vehicle' : 'No permit on record. Check for a displayed or visitor permit',
         buttons: [
           { id: 'check_vehicle', label: 'Check vehicle', style: 'primary' },
           { id: 'dismiss_no_permit', label: 'Permit displayed — continue', style: 'secondary' },
@@ -168,6 +170,9 @@ export function timingStartedSpec(plate: string, restrictionCode: string): Confi
   const code = restrictionCode.trim();
   return { plate, text: code ? `Timing started · ${code}` : 'Timing started' };
 }
+
+/** A permit is held for the plate (one that does not count here, for a 728 alert). */
+export const permitOnRecord = (d: Decision): boolean => permitHits(d).length > 0;
 
 /** The first expired permit number behind a decision, for the banner. */
 export function expiredPermitNo(d: Decision): string | undefined {

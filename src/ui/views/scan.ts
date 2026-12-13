@@ -10,7 +10,7 @@ import { serialPayment } from '../../lib/paymentQueue';
 import { onPaymentRetrySaved } from '../../lib/paymentRetry';
 import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
 import { approve, capturePlace, classifySessions, lookupCheck, paymentRefs, primarySource, timingPayment, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
-import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../../lib/patrolAlert';
+import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, permitOnRecord, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../../lib/patrolAlert';
 import { PatrolAlerts } from '../../lib/patrolRun';
 import { awaitingReview, evidenceGeometry, rememberForReview, reviewed, stillToReview } from '../../lib/patrolReview';
 import { html, nothing, type TemplateResult } from 'lit-html';
@@ -394,6 +394,12 @@ export function scanView(params: Record<string, string>, app: App): View {
   let rtLists: { hot: HotList[]; allow: AllowList[] } | null = null;
   /** One check at a time per plate, so a second read sees the timing the first one started. */
   const rtChains = new Map<string, Promise<void>>();
+  /**
+   * Permit-zone plates the officer answered "Permit displayed" for in this app session (list id and
+   * plate key, with the day): a later pass is not stopped again that day (no alert fatigue).
+   */
+  const permitDisplayed = new Set<string>();
+  const displayedKey = (listId: string, plate: string, at: number) => `${listId}|${plateKey(plate)}|${new Date(at).toDateString()}`;
   /** A plate opened in the result screen from a patrol alert; the run resumes when its workflow ends. */
   let alertHandoff: { item: Queued; button: ButtonId } | null = null;
   const alerts = new PatrolAlerts<Queued>({
@@ -498,8 +504,12 @@ export function scanView(params: Record<string, string>, app: App): View {
     void logDiag('rt_check', { plate: plateKey(plate), listId: l.id, decision: d.kind, verdict: verdict.level, ...(verdict.level !== 'none' ? { kind: verdict.kind } : {}),
       ...(offer ? { code: offer.code } : {}), ...(lookup ? { payment: lookup.state } : {}), latencyMs: Date.now() - at });
     if (!nativeActive) return;
+    if (verdict.level === 'action' && verdict.kind === 'no_permit' && permitDisplayed.has(displayedKey(l.id, plate, at))) {
+      rt.note = 'Permit zone: permit displayed earlier today';
+      return;
+    }
     if (verdict.level === 'action') {
-      await alerts.raise(alertSpec(uid(), plate, verdict, res.hotHits, expiredPermitNo(d)), item);
+      await alerts.raise(alertSpec(uid(), plate, verdict, res.hotHits, expiredPermitNo(d), permitOnRecord(d)), item);
       return;
     }
     if (verdict.level === 'confirm') {
@@ -513,11 +523,12 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (d.kind !== 'timed_new' || l.type !== 'timed' || item.s.captureMode !== 'multi' || res.hotHits.length) return;
     if (settings().requireLocation && !item.meta.location) return;
     if (seenElsewhere(await getAllActiveObservations(), plateKey(plate), { listId: l.id, location: item.meta.timingLocation }, at).length) return;
-    if (nativeActive) await startTimingAtRead(item, l, d, lookup);
+    // The disability card (2 × time) already says the timing started; it is not replaced.
+    if (nativeActive) await startTimingAtRead(item, l, d, lookup, verdict.level === 'none');
   };
 
   /** Q4: record the first sighting and start its timing from the patrol frame, as the review would. */
-  const startTimingAtRead = async (item: Queued, l: TimedList, d: Extract<Decision, { kind: 'timed_new' }>, lookup: PaymentLookup | undefined) => {
+  const startTimingAtRead = async (item: Queued, l: TimedList, d: Extract<Decision, { kind: 'timed_new' }>, lookup: PaymentLookup | undefined, card = true) => {
     const rt = item.rt!;
     if (rt.auto) return;
     const response = await fetch(frameUrlFor(item.s));
@@ -545,7 +556,9 @@ export function scanView(params: Record<string, string>, app: App): View {
       ...(item.badge ? { badge: item.badge } : {}), decision: d }).catch(() => undefined);
     patrolRecords.push({ scanId, candidate: asCandidate(item) });
     void logDiag('timing_open', { plate, listId: l.id, observationId, scanId, restriction: obs.restrictionCode, limitMinutes: obs.limitMinutes, allowanceEndsAt: obs.allowanceEndsAt ?? null, windowEndsAt: obs.windowEndsAt, atRead: true });
-    if (nativeActive) void alerts.confirm(timingStartedSpec(plate, obs.restrictionCode));
+    // Shown only while this car is still the latest read: a slow evidence build must not put plate A's
+    // card over the car the officer is now looking at.
+    if (card && nativeActive && queue[queue.length - 1] === item) void alerts.confirm(timingStartedSpec(plate, obs.restrictionCode));
   };
 
   /** A timing started at the read for a capture the officer corrected or dismissed: closed, kept as evidence. */
@@ -591,6 +604,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (effect.then === 'open') return openFromAlert(item, button);
     // Q7 and offence Dismiss: the plate stays queued for its full review at the end of the run.
     item.rt.note = effect.note;
+    if (button === 'dismiss_no_permit') permitDisplayed.add(displayedKey(item.list.id, item.s.plate, item.s.at));
     // Owner 12/12/2026: Code 1 is the man-down / duress alarm. The patrol ends, like the SOS
     // button, so the red Code 1 banner is on screen; the queue goes to the review.
     if (effect.then === 'end') return void (await patrol.stop());

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate, newObservation, type Decision, type HotHit } from '../src/lib/engine';
 import { offenceFor } from '../src/lib/offence';
-import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../src/lib/patrolAlert';
+import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, permitOnRecord, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../src/lib/patrolAlert';
 import type { PermitZoneList } from '../src/lib/types';
 import { CONFIRMED_LABEL, HOT_DISMISS_LABEL } from '../src/lib/hotlist';
 import { allow, at, hot, timed } from './fixtures';
@@ -120,6 +120,24 @@ describe('permit zone in force (owner 14/12/2026)', () => {
     expect(spec.tone).toBe('alert');
     expect(spec.title).toBe('728 · Permit zone, no valid permit');
     expect(spec.buttons.map((b) => b.id)).toEqual(['check_vehicle', 'dismiss_no_permit']);
+  });
+
+  it('a permit for another area does not count here: the same alert, saying a permit is on record', () => {
+    const permits = allow(['RES001']);
+    permits.entries[0] = { ...permits.entries[0]!, validFrom: '2026-01-01', validTo: '2027-12-31', council: { code: 'copp' }, rpa: '4A', permitTypes: ['RPA'] };
+    const res = evaluate({ at: NOW, plate: 'RES001', list: zone, hotLists: [hot([])], allowLists: [permits], observations: [], flags: [] });
+    expect(res.decision.kind).toBe('zone_permits');
+    const verdict = patrolVerdict({ decision: res.decision, hotHits: [], offer: null });
+    expect(verdict).toEqual({ level: 'action', kind: 'no_permit' });
+    expect(permitOnRecord(res.decision)).toBe(true);
+    expect(alertSpec('z2', 'RES001', verdict as never, [], undefined, true).detail).toMatch(/does not cover this zone/);
+  });
+
+  it('a permit for this area is still the green tick', () => {
+    const permits = allow(['RES001']);
+    permits.entries[0] = { ...permits.entries[0]!, validFrom: '2026-01-01', validTo: '2027-12-31', council: { code: 'copp' }, rpa: '4B', permitTypes: ['RPA'] };
+    const res = evaluate({ at: NOW, plate: 'RES001', list: zone, hotLists: [hot([])], allowLists: [permits], observations: [], flags: [] });
+    expect(patrolVerdict({ decision: res.decision, hotHits: [], offer: null })).toEqual({ level: 'confirm', kind: 'permit_valid' });
   });
 
   it('a hot-list plate in the zone is still a hot-list alert first', () => {

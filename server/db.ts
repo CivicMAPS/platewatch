@@ -17,16 +17,21 @@ import migration014 from './migrations/014_infringement_photos.sql?raw';
 import migration015 from './migrations/015_infringement_service.sql?raw';
 import migration016 from './migrations/016_list_external_id.sql?raw';
 import migration017 from './migrations/017_hot_interaction.sql?raw';
+import migration018 from './migrations/018_accounts.sql?raw';
+import migration019 from './migrations/019_duty.sql?raw';
 
 export type Db = pg.Pool;
 export type Tx = pg.PoolClient;
 
+export interface Migration { id: string; sql: string }
+
 /**
- * Migrations bundled into the server (in order). The id is what `schema_migrations` records, so an
- * applied id is never renamed or renumbered (it would run again). The two 005 scripts are kept as
- * they are; every new migration takes the next unused number (docs/BACKEND.md, Migrations).
+ * Migrations bundled into the server (in order). They run in each context's schema. The id is what
+ * `schema_migrations` records, so an applied id is never renamed or renumbered (it would run again).
+ * The two 005 scripts are kept as they are; every new migration takes the next unused number
+ * (docs/BACKEND.md, Migrations).
  */
-const MIGRATIONS: { id: string; sql: string }[] = [
+export const MIGRATIONS: Migration[] = [
   { id: '001_init', sql: migration001 },
   { id: '002_safety', sql: migration002 },
   { id: '003_rejected', sql: migration003 },
@@ -45,6 +50,8 @@ const MIGRATIONS: { id: string; sql: string }[] = [
   { id: '015_infringement_service', sql: migration015 },
   { id: '016_list_external_id', sql: migration016 },
   { id: '017_hot_interaction', sql: migration017 },
+  { id: '018_accounts', sql: migration018 },
+  { id: '019_duty', sql: migration019 },
 ];
 
 /** The migration ids in the order they run (tests/migrations.test.ts). */
@@ -55,18 +62,30 @@ export const MIGRATION_IDS: readonly string[] = MIGRATIONS.map((m) => m.id);
  * the AWS deployment injects the RDS secret). With `ca` the connection uses TLS and verifies the
  * server against that CA bundle (Amazon RDS: rds-ca.pem in the image).
  */
-export function createPool(url: string | undefined, opts: { ca?: string } = {}): Db {
-  return new pg.Pool({ ...(url ? { connectionString: url } : {}), max: 10, ...(opts.ca ? { ssl: { ca: opts.ca, rejectUnauthorized: true } } : {}) });
+export function createPool(url: string | undefined, opts: { ca?: string; searchPath?: string; max?: number } = {}): Db {
+  if (opts.searchPath !== undefined && !/^[a-z_][a-z0-9_]{0,62}$/.test(opts.searchPath)) throw new Error('Invalid schema name.');
+  return new pg.Pool({
+    ...(url ? { connectionString: url } : {}),
+    max: opts.max ?? 10,
+    // A context's pool is fixed to its schema for the life of every connection (WS4 D20): no query
+    // sets it, so none can forget to. As the CivicMAPS host does (apps/platewatch/server/host.ts).
+    ...(opts.searchPath ? { options: `-c search_path=${opts.searchPath}` } : {}),
+    ...(opts.ca ? { ssl: { ca: opts.ca, rejectUnauthorized: true } } : {}),
+  });
 }
 
-export async function migrate(db: Db): Promise<string[]> {
+/**
+ * Apply the migrations not yet recorded in `schema_migrations`, in the pool's schema. Signature kept
+ * for the CivicMAPS host, which calls `migrate(db)` on its own context pool (WS4 D34).
+ */
+export async function migrate(db: Db, migrations: readonly Migration[] = MIGRATIONS): Promise<string[]> {
   const c = await db.connect();
   try {
     await c.query('select pg_advisory_lock(727101)');
     await c.query('create table if not exists schema_migrations (id text primary key, applied_at timestamptz not null default now())');
     const done = new Set((await c.query<{ id: string }>('select id from schema_migrations')).rows.map((r) => r.id));
     const applied: string[] = [];
-    for (const m of MIGRATIONS) {
+    for (const m of migrations) {
       if (done.has(m.id)) continue;
       await c.query('begin');
       try {

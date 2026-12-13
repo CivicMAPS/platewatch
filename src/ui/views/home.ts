@@ -1,6 +1,7 @@
 import { kerbIdLines, paymentLines, type IdLine } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { countDismissed, getAllObservations, getFlags, getLists } from '../../lib/db';
+import { awaitingReview } from '../../lib/patrolReview';
 import { permitListEntries } from '../../lib/permitList';
 import {
   categoryOptions, councilInUse, councilProvider, groupByZone, listHasOption, pickedRows, hasLoadingZone, permitZoneNow, patrolZones, SEARCH_CATEGORIES, searchHome, zoneKey, zoneLabel, zoneNames,
@@ -119,6 +120,8 @@ export function homeView(_p: Record<string, string>, app: App): View {
   /** WS3 3.3: officer lists from earlier days, kept for reuse. */
   let temporaryCount = 0;
   let today = { scans: 0, alerts: 0 };
+  /** Owner 13/12/2026: patrol plates whose review never happened (app closed), oldest list first. */
+  let toReview: { count: number; listId: string } | null = null;
   let loaded = false;
   let query = '';
   /** Field test 2026-12-07 item 5: tick boxes under the search (none = all four) and recent searches. */
@@ -167,6 +170,8 @@ export function homeView(_p: Record<string, string>, app: App): View {
     }
     const observations = await getAllObservations();
     active = observations.filter((o) => o.status === 'active');
+    const waiting = (await awaitingReview().catch(() => [])).filter((e) => active.some((o) => o.id === e.observationId && o.lastScanId === e.scanId)).sort((a, b) => a.at - b.at);
+    toReview = waiting.length ? { count: waiting.length, listId: waiting[0]!.listId } : null;
     dismissedCount = await countDismissed();
     // Today's scans plus the earlier scans of their timings (a timing can start before midnight), so a
     // 702 is judged on the timing's payment as on Alerts today; only today's scans are counted.
@@ -498,6 +503,12 @@ export function homeView(_p: Record<string, string>, app: App): View {
           `,
         })}
         ${page(html`
+          ${loaded && toReview
+            ? html`<section class="card mb-3 flex items-center gap-3 border-2 border-alert" data-testid="patrol-review-waiting">
+                <span class="min-w-0 flex-1 text-sm font-semibold">${toReview.count === 1 ? '1 plate' : `${toReview.count} plates`} from your last patrol to review</span>
+                <button type="button" class="btn-primary" data-testid="patrol-review-open" @click=${() => app.navigate(`/scan/${toReview!.listId}`)}>Review</button>
+              </section>`
+            : nothing}
           ${loaded ? todayCard() : nothing}
           ${!loaded
             ? html`<p class="text-neutral-600">Loading…</p>`

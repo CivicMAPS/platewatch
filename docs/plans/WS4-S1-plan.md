@@ -35,6 +35,17 @@ handset, the move to the new route names and sharing come in later web-only rele
 
 ## 2. How the code is organised: one app per context
 
+> **S1a as built (13/12/2026)** — differences from this plan, for the owner's review on the PR:
+> 1. The legacy context is the `contexts.legacy` flag (at most one), not a `PLATEWATCH_LEGACY_CONTEXT`
+>    variable: the move sets it, so the deployment needs no new setting.
+> 2. The move script is a server subcommand, `node dist-server/server.mjs move-data`
+>    (`server/moveData.ts`), so the one-off ECS task runs the image already deployed.
+> 3. Before the move, the S1a server serves the data in `public` as today (with a warning). Deploying
+>    S1a and moving the data are then separate steps: deploy, then move in the quiet window (§7).
+> 4. The local test moves a random schema (not `public`, which the server tests reset in parallel),
+>    then serves the moved data through the app instead of re-running all 63 server tests on it.
+> 5. Photos of a context other than the legacy one are stored under `<context id>/`.
+
 The rebuild's hosted build (`apps/platewatch/server/host.ts`) gives each context its own PostgreSQL
 pool, created with `search_path=platewatch_<id>`. S1 follows it:
 
@@ -194,11 +205,12 @@ the `officer_number` (no second roster).
    temporary instance, run the dry run, the move, the comparison and the server smoke against it,
    then delete the instance.
 4. **The live move (needs the owner's approval):**
+   0. (S1a as built) Deploy S1a first, with approval: it keeps serving `public` until the move.
    1. A quiet window.
    2. A manual RDS snapshot.
    3. Stop the server task, since handsets queue offline.
-   4. Run the move.
-   5. Deploy the S1 server.
+   4. Run the move (`move-data --dry-run`, then `--apply`, as a one-off task).
+   5. Start the server task: it now opens `com` / `parking`.
    6. Smoke: a handset sync, a test hot-list hit, a test Code 1 to the console.
    7. Rollback: the reverse move and the previous server image, with the snapshot as the last
       resort.

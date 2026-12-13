@@ -37,3 +37,9 @@ export function s3Photos(client: S3Client, bucket: string): PhotoStorage {
     },
   };
 }
+
+/** Storage seen through a key prefix: one context's photos kept apart from another's (WS4 S1a). */
+export function prefixedPhotos(inner: PhotoStorage, prefix: string): PhotoStorage {
+  if (!/^[0-9a-z-]+\/$/.test(prefix)) throw new Error('Invalid photo prefix.');
+  return { ...inner, put: (key, bytes, contentType) => inner.put(prefix + key, bytes, contentType), get: (key) => inner.get(prefix + key) };
+}

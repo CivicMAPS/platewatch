@@ -3,7 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate, newObservation, type Decision, type HotHit } from '../src/lib/engine';
 import { offenceFor } from '../src/lib/offence';
-import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, type ButtonId, type PatrolVerdict } from '../src/lib/patrolAlert';
+import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../src/lib/patrolAlert';
+import type { PermitZoneList } from '../src/lib/types';
 import { CONFIRMED_LABEL, HOT_DISMISS_LABEL } from '../src/lib/hotlist';
 import { allow, at, hot, timed } from './fixtures';
 
@@ -101,13 +102,54 @@ describe('patrolVerdict', () => {
   });
 });
 
+describe('permit zone in force (owner 14/12/2026)', () => {
+  const zone: PermitZoneList = {
+    type: 'permit_zone', id: 'zone-1', name: 'Smith Street residents', notes: '', createdAt: 0, updatedAt: 0,
+    councilCode: 'copp', rpa: '4B', segment: list.segment,
+  };
+  const zoneVerdict = (plate: string, allowPlates: string[] = []) => {
+    const res = evaluate({ at: NOW, plate, list: zone, hotLists: [hot([])], allowLists: [allow(allowPlates)], observations: [], flags: [] });
+    return { res, verdict: patrolVerdict({ decision: res.decision, hotHits: res.hotHits, offer: null }) };
+  };
+
+  it('no permit on record pauses the run at the car: 728, Check vehicle or Permit displayed', () => {
+    const { res, verdict } = zoneVerdict('NGV8YZ');
+    expect(res.decision.kind).toBe('permit_unconfirmed');
+    expect(verdict).toEqual({ level: 'action', kind: 'no_permit' });
+    const spec = alertSpec('z1', 'NGV8YZ', verdict as never);
+    expect(spec.tone).toBe('alert');
+    expect(spec.title).toBe('728 · Permit zone, no valid permit');
+    expect(spec.buttons.map((b) => b.id)).toEqual(['check_vehicle', 'dismiss_no_permit']);
+  });
+
+  it('a hot-list plate in the zone is still a hot-list alert first', () => {
+    const res = evaluate({ at: NOW, plate: 'ABC123', list: zone, hotLists: [hot(['ABC123'])], allowLists: [allow([])], observations: [], flags: [] });
+    expect(patrolVerdict({ decision: res.decision, hotHits: res.hotHits, offer: null })).toEqual({ level: 'action', kind: 'hot' });
+  });
+
+  it('a timed kerb that is a permit zone at this time alerts the same way', () => {
+    expect(patrolVerdict({ decision: { kind: 'permit_unconfirmed' }, hotHits: [], offer: null })).toEqual({ level: 'action', kind: 'no_permit' });
+  });
+
+  it('outside the zone hours nothing is shown', () => {
+    expect(patrolVerdict({ decision: { kind: 'timed_not_in_force', next: null }, hotHits: [], offer: null })).toEqual({ level: 'none' });
+  });
+});
+
+describe('timingStartedSpec', () => {
+  it('a timing started at the read is a brief card naming the restriction', () => {
+    expect(timingStartedSpec('XYZ789', '2P')).toEqual({ plate: 'XYZ789', text: 'Timing started · 2P' });
+    expect(timingStartedSpec('XYZ789', ' ').text).toBe('Timing started');
+  });
+});
+
 describe('answerEffect', () => {
   it('Code 1, hot-list Dismiss and Dismiss offence alert resume the run; the plate stays queued', () => {
-    for (const b of ['hot_dismiss', 'dismiss_offence'] as ButtonId[]) expect(answerEffect(b).then).toBe('resume');
+    for (const b of ['hot_dismiss', 'dismiss_offence', 'dismiss_no_permit'] as ButtonId[]) expect(answerEffect(b).then).toBe('resume');
     // Code 1 (man down / duress) ends the patrol so its banner is on screen.
     expect(answerEffect('code1')).toEqual({ then: 'end', note: 'Code 1 raised' });
   });
   it('Confirmed, Check plate, Issue infringement and the permit choices open the result screen', () => {
-    for (const b of ['confirmed', 'check', 'issue', 'check_permit', 'not_exempt'] as ButtonId[]) expect(answerEffect(b)).toEqual({ then: 'open' });
+    for (const b of ['confirmed', 'check', 'issue', 'check_permit', 'not_exempt', 'check_vehicle'] as ButtonId[]) expect(answerEffect(b)).toEqual({ then: 'open' });
   });
 });

@@ -10,7 +10,7 @@ import { serialPayment } from '../../lib/paymentQueue';
 import { onPaymentRetrySaved } from '../../lib/paymentRetry';
 import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
 import { approve, capturePlace, classifySessions, lookupCheck, paymentRefs, primarySource, timingPayment, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
-import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, type ButtonId, type PatrolVerdict } from '../../lib/patrolAlert';
+import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../../lib/patrolAlert';
 import { PatrolAlerts } from '../../lib/patrolRun';
 import { awaitingReview, evidenceGeometry, rememberForReview, reviewed, stillToReview } from '../../lib/patrolReview';
 import { html, nothing, type TemplateResult } from 'lit-html';
@@ -545,6 +545,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       ...(item.badge ? { badge: item.badge } : {}), decision: d }).catch(() => undefined);
     patrolRecords.push({ scanId, candidate: asCandidate(item) });
     void logDiag('timing_open', { plate, listId: l.id, observationId, scanId, restriction: obs.restrictionCode, limitMinutes: obs.limitMinutes, allowanceEndsAt: obs.allowanceEndsAt ?? null, windowEndsAt: obs.windowEndsAt, atRead: true });
+    if (nativeActive) void alerts.confirm(timingStartedSpec(plate, obs.restrictionCode));
   };
 
   /** A timing started at the read for a capture the officer corrected or dismissed: closed, kept as evidence. */

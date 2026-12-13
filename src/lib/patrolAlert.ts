@@ -9,9 +9,18 @@ import { offenceChipText, type OffenceOffer } from './offence';
 import { CONFIRMED_LABEL, HOT_DISMISS_LABEL } from './hotlist';
 
 /** Results that pause the run until the officer acts or decides. */
-export type ActionKind = 'hot' | 'hot_possible' | 'expired_permit' | 'offence';
+export type ActionKind = 'hot' | 'hot_possible' | 'expired_permit' | 'no_permit' | 'offence';
 /** Results shown as a brief confirmation; the plate is reviewed at the end of the run. */
 export type ConfirmKind = 'permit_valid' | 'exempt' | 'disability';
+
+/**
+ * Owner 14/12/2026: a permit zone in force (a PZ list, or a timed kerb that is a permit zone at this
+ * time) and no permit on record that counts here: the officer is stopped at the car, to check for a
+ * displayed or visitor permit, rather than finding out at the end of the run. Possible offence 728
+ * (Road Safety Road Rules 2017 r 185(1)). Alert only: issuing a 728 waits for the hand-off contract.
+ */
+export const PERMIT_ZONE_CODE = '728';
+export const PERMIT_ZONE_LABEL = 'Permit zone, no valid permit';
 
 export type PatrolVerdict =
   | { level: 'action'; kind: ActionKind; offer?: OffenceOffer }
@@ -50,6 +59,7 @@ export function patrolVerdict({ decision: d, hotHits, offer }: VerdictInput): Pa
   const permits = permitHits(d);
   // A current permit outranks an expired one held for the same plate (the officer is not stopped).
   if (permits.some(expiredHere) && !permits.some(appliesHere)) return { level: 'action', kind: 'expired_permit' };
+  if (d.kind === 'permit_unconfirmed') return { level: 'action', kind: 'no_permit' };
   if (offer) return { level: 'action', kind: 'offence', offer };
   if (permits.some(appliesHere)) return { level: 'confirm', kind: 'permit_valid' };
   if (d.kind === 'timed_exempt') return { level: 'confirm', kind: 'permit_valid' };
@@ -66,7 +76,7 @@ export function timingOf(d: Decision): Extract<Decision, { kind: 'timed_resighti
 
 /* ───────────── What the banner shows ───────────── */
 
-export type ButtonId = 'code1' | 'confirmed' | 'hot_dismiss' | 'check' | 'issue' | 'dismiss_offence' | 'check_permit' | 'not_exempt';
+export type ButtonId = 'code1' | 'confirmed' | 'hot_dismiss' | 'check' | 'issue' | 'dismiss_offence' | 'check_permit' | 'not_exempt' | 'check_vehicle' | 'dismiss_no_permit';
 export type ButtonStyle = 'emergency' | 'primary' | 'secondary';
 export interface AlertButton { id: ButtonId; label: string; style: ButtonStyle }
 
@@ -123,6 +133,16 @@ export function alertSpec(id: string, plate: string, v: Extract<PatrolVerdict, {
           { id: 'not_exempt', label: 'Not exempt here — continue', style: 'primary' },
         ],
       };
+    case 'no_permit':
+      return {
+        id, plate, tone: 'alert',
+        title: `${PERMIT_ZONE_CODE} · ${PERMIT_ZONE_LABEL}`,
+        detail: 'No permit on record. Check for a displayed or visitor permit',
+        buttons: [
+          { id: 'check_vehicle', label: 'Check vehicle', style: 'primary' },
+          { id: 'dismiss_no_permit', label: 'Permit displayed — continue', style: 'secondary' },
+        ],
+      };
     case 'offence':
       return {
         id, plate, tone: 'alert',
@@ -138,6 +158,15 @@ export function alertSpec(id: string, plate: string, v: Extract<PatrolVerdict, {
 
 export function confirmSpec(plate: string, kind: ConfirmKind): ConfirmSpec {
   return { plate, text: kind === 'permit_valid' ? 'Permit valid' : kind === 'disability' ? 'Disability · 2 × time' : 'Exempt' };
+}
+
+/**
+ * Owner 14/12/2026: a first sighting whose timing started at the read (no permit counting here, on a
+ * timed kerb) shows a brief card, so the officer knows the car is now being timed.
+ */
+export function timingStartedSpec(plate: string, restrictionCode: string): ConfirmSpec {
+  const code = restrictionCode.trim();
+  return { plate, text: code ? `Timing started · ${code}` : 'Timing started' };
 }
 
 /** The first expired permit number behind a decision, for the banner. */
@@ -161,11 +190,13 @@ export function answerEffect(button: ButtonId): AnswerEffect {
     case 'code1': return { then: 'end', note: 'Code 1 raised' };
     case 'hot_dismiss': return { then: 'resume', note: 'Hot list: SAFE & CLEAR' };
     case 'dismiss_offence': return { then: 'resume', note: 'Offence alert dismissed' };
+    case 'dismiss_no_permit': return { then: 'resume', note: 'Permit zone: permit displayed' };
     case 'confirmed':
     case 'check':
     case 'issue':
     case 'check_permit':
     case 'not_exempt':
+    case 'check_vehicle':
       return { then: 'open' };
   }
 }

@@ -18,7 +18,8 @@
  *   PORT                         default 8787
  *
  * `node server.mjs move-data --dry-run|--apply|--rollback` moves the data into its context's schema
- * (WS4 D26; server/moveCli.ts) instead of starting the server.
+ * (WS4 D26; server/moveCli.ts) instead of starting the server; `create-account` creates a council's
+ * first compliance lead (WS4 D33; server/accountCli.ts).
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -31,6 +32,8 @@ import { listMode } from './lists';
 import { createPool, migrate, type Db } from './db';
 import { createFront } from './front';
 import { moveDataCli } from './moveCli';
+import { createAccountCli } from './accountCli';
+import { createIdentity, type Identity } from './identity';
 import { prefixedPhotos } from './photoStorage';
 import { CONTROL_SCHEMA, openContext, openControl, resolveTenancy } from './tenancy';
 import { councilName } from '../src/lib/listIndex';
@@ -44,6 +47,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const env = process.env;
 
 if (process.argv[2] === 'move-data') process.exit(await moveDataCli(process.argv.slice(3), env));
+if (process.argv[2] === 'create-account') process.exit(await createAccountCli(process.argv.slice(3), env));
 
 function required(name: string, minLength = 1): string {
   const v = env[name]?.trim() ?? '';
@@ -138,27 +142,35 @@ const tenancy = await resolveTenancy(control, {
   branch: { key: safetyDefaults.defaultBranch, name: safetyDefaults.defaultBranch.charAt(0).toUpperCase() + safetyDefaults.defaultBranch.slice(1) },
 }, { controlSchema, newId: randomUUID });
 
-interface Opened { id: string; legacy: boolean; label: string; db: Db; council: string; safety: SafetyConfig }
+interface Opened { id: string; legacy: boolean; label: string; db: Db; council: string; councilId: string; branchKey: string; safety: SafetyConfig }
 const opened: Opened[] = [];
 if (tenancy.mode === 'unmoved') {
   console.warn(`[platewatch-server] data still in schema ${tenancy.source}: serving it there until the data move (WS4 D26, move-data).`);
   const db = createPool(databaseUrl, { ca: dbCa });
   const applied = await migrate(db);
   if (applied.length) console.log(`[platewatch-server] migrations applied: ${applied.join(', ')}`);
-  opened.push({ id: '', legacy: true, label: `${councilCode} (${tenancy.source})`, db, council: councilCode, safety: safetyDefaults });
+  opened.push({ id: '', legacy: true, label: `${councilCode} (${tenancy.source})`, db, council: councilCode, councilId: '', branchKey: safetyDefaults.defaultBranch, safety: safetyDefaults });
 } else {
   for (const c of tenancy.contexts) {
     const { db, applied } = await openContext(conn, c.schema);
     const label = `${c.councilCode}/${c.branchKey}`;
     if (applied.length) console.log(`[platewatch-server] ${label} migrations applied: ${applied.join(', ')}`);
-    opened.push({ id: c.id, legacy: c.legacy, label, db, council: c.councilCode, safety: { ...safetyDefaults, timeZone: c.timeZone } });
+    opened.push({ id: c.id, legacy: c.legacy, label, db, council: c.councilCode, councilId: c.councilId, branchKey: c.branchKey, safety: { ...safetyDefaults, timeZone: c.timeZone } });
   }
 }
+
+// Accounts, sessions and grants (WS4 S1b) need the contexts: not before the data move.
+const identity: Identity | undefined = tenancy.mode === 'contexts'
+  ? createIdentity({ ctl: control, contexts: opened.map((o) => ({ id: o.id, db: o.db, councilId: o.councilId, branchKey: o.branchKey, legacy: o.legacy })) })
+  : undefined;
 
 const front = createFront(opened.map((o) => ({
   id: o.id,
   legacy: o.legacy,
+  db: o.db,
+  councilId: o.councilId,
   handler: createApp(o.db, {
+    onDutySignOff: identity ? async ({ accountId, tokenHash }) => void (await identity.endSessions(tokenHash ? { tokenHash } : { accountId }, 'duty_sign_off')) : undefined,
     safety: o.safety,
     council: o.council,
     auth,
@@ -179,7 +191,7 @@ const front = createFront(opened.map((o) => ({
       ...(webUpdatesEnv ? { webUpdates: webUpdatesEnv === 'on' } : {}),
     },
   }),
-})));
+})), identity);
 
 // Raise the soft Code 1 for hits the handset could not report (and auto-escalate if configured), per context.
 for (const o of opened) {
@@ -190,6 +202,6 @@ const port = Number(env.PORT ?? 8787);
 const server = createServer((req, res) => void front(req, res));
 server.listen(port, () => console.log(`[platewatch-server] listening on :${port} (console /console/, contexts ${opened.map((o) => o.label).join(', ')})`));
 
-const stop = () => server.close(() => void Promise.all([control.end(), ...opened.map((o) => o.db.end())]).then(() => process.exit(0)));
+const stop = () => server.close(() => void (identity?.close() ?? Promise.resolve()).then(() => Promise.all([control.end(), ...opened.map((o) => o.db.end())])).then(() => process.exit(0)));
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);

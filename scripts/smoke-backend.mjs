@@ -217,6 +217,9 @@ async function main() {
   const consoleLogin = async (p, staffId) => {
     p.on('dialog', (d) => void d.accept(d.type() === 'prompt' ? (/Outcome/.test(d.message()) ? 'Units attended, officer safe' : 'Officer answered') : undefined));
     await p.goto(`${ORIGIN}/console/`);
+    // Accounts are on (WS4 S1b); the roster pick is the legacy path this smoke drives (D31).
+    await p.waitForSelector('[data-testid=legacy-login]', { visible: true });
+    await p.click('[data-testid=legacy-login]');
     await type(p, 'input[type=password]', CONSOLE_TOKEN);
     await p.click('button[type=submit]');
     await p.waitForSelector('select', { visible: true });

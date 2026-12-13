@@ -17,6 +17,8 @@ import migration014 from './migrations/014_infringement_photos.sql?raw';
 import migration015 from './migrations/015_infringement_service.sql?raw';
 import migration016 from './migrations/016_list_external_id.sql?raw';
 import migration017 from './migrations/017_hot_interaction.sql?raw';
+import migration018 from './migrations/018_accounts.sql?raw';
+import migration019 from './migrations/019_duty.sql?raw';
 
 export type Db = pg.Pool;
 export type Tx = pg.PoolClient;
@@ -43,6 +45,8 @@ export const MIGRATIONS: Migration[] = [
   { id: '015_infringement_service', sql: migration015 },
   { id: '016_list_external_id', sql: migration016 },
   { id: '017_hot_interaction', sql: migration017 },
+  { id: '018_accounts', sql: migration018 },
+  { id: '019_duty', sql: migration019 },
 ];
 
 /**

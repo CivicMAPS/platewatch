@@ -275,6 +275,32 @@ context, records the move on it (`contexts.move_record`), and revokes `CREATE` o
 `--council`, `--council-name`, `--branch` (default `parking`), `--source` (default `public`),
 `--context`. The report holds names, counts and checksums only.
 
+## 4b. Accounts, sessions and duty (WS4 S1b)
+
+Control tables (`server/migrations/control/C002_identity.sql`): `accounts` (email, badge number
+unique per council, role `OFFICER` / `SUPERVISOR` / `DISPATCHER` and tier `TEAM_SUPERVISOR` /
+`COMPLIANCE_LEAD`, scrypt password hash), `context_grants`, `sessions` (token hash only),
+`audit_log`, `legacy_uses`. Per context: migration 018 links `staff` and `devices` to accounts (and
+adds `alerts.version` for S1c); 019 adds `duty_sessions`.
+
+- **Sign-in:** `POST /api/auth/login` `{ identifier: email | badge, password }` returns a session
+  token, sent as `X-PlateWatch-Session`; `X-CivicMAPS-Context` picks the context (optional with one
+  grant). A badge works only within 24 hours of an email sign-in (D23). Also `logout`, `session`,
+  `contexts`, `change-password`. A temporary password must be changed before anything else.
+- **Handsets** still send the device token and `X-Device-Key`; with a session the officer is the
+  account's badge number (never `X-Officer-Number`), and the session works only with the key it
+  signed in on. A Code 1 or soft Code 1 is never refused for an ended or missing session: it takes
+  the device path (D32).
+- **Console:** account sign-in, then the context; **Duty** tab for everyone, **Accounts** tab for
+  compliance leads (create, reset password, disable, grants). The token plus roster pick still works
+  in the legacy context (D31), each use counted.
+- **First compliance lead (D33):** `node dist-server/server.mjs create-account --council com
+  --email … --name …` (DTS, as an ECS task) prints a temporary password once.
+- **Duty:** `GET /api/duty/me`, `POST /api/duty/me/sign-on` / `sign-off`, supervisors
+  `POST /api/duty/officers/:staffId/sign-on` / `sign-off`. Signing off ends the session. Soft
+  Code 1 recipients: staff with an account count when on duty, staff without one from today's
+  shifts (D35).
+
 Infringement status: `allocated → issued → (paid | void_requested → voided | issued) | voided (by reissue)`,
 or `allocated → cancelled` (number consumed).
 

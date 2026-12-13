@@ -1,0 +1,447 @@
+/**
+ * WS4 S1b: accounts, sign-in, sessions and grants (WS4-S1-plan.md §3–4; D13, D18, D23, D25,
+ * D31–D33, D36). Everything here lives in the control schema; a context's own data is touched only
+ * to link an account to that context's roster (`staff.account_id`, no second roster).
+ *
+ * Sessions are opaque tokens sent in `X-PlateWatch-Session` (PlateWatch uses no cookies); only
+ * their SHA-256 is stored. A session lasts until duty sign-off, 14 hours at most (D32).
+ */
+import { createHash, randomBytes } from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Db } from './db';
+import { HttpError, readBody, Router, send, str, type Ctx } from './http';
+import { hashPassword, passwordProblem, temporaryPassword, verifyOrBurn } from './passwords';
+import { staffRoleOf, type AccountRole, type Principal } from './principal';
+
+type Q = Pick<Db, 'query'>;
+
+export const SESSION_HEADER = 'x-platewatch-session';
+export const SESSION_HOURS = 14;
+const ROLES: readonly AccountRole[] = ['OFFICER', 'SUPERVISOR', 'DISPATCHER'];
+const TIERS = ['TEAM_SUPERVISOR', 'COMPLIANCE_LEAD'] as const;
+
+export interface IdentityContext { id: string; db: Db; councilId: string; branchKey: string; legacy: boolean }
+
+export interface Account {
+  id: string;
+  council_id: string;
+  email: string;
+  badge_number: string | null;
+  name: string;
+  role: AccountRole;
+  role_tier: string | null;
+  team: string | null;
+  password_hash: string;
+  must_change_password: boolean;
+  active: boolean;
+}
+
+export interface Resolved {
+  account: Account;
+  tokenHash: string;
+  deviceKeyId: string | null;
+  /** Context IDs the account holds a current grant for. */
+  grants: string[];
+}
+
+export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
+
+const accountView = (a: Account) => ({
+  id: a.id, email: a.email, badgeNumber: a.badge_number, name: a.name, role: a.role, roleTier: a.role_tier, team: a.team,
+  staffRole: staffRoleOf(a.role, a.role_tier), mustChangePassword: a.must_change_password, active: a.active,
+});
+
+export function principalFor(r: Resolved, contextId: string): Principal {
+  const a = r.account;
+  return {
+    userId: a.id, contextId, name: a.name, officerNumber: a.badge_number ?? '', role: a.role, roleTier: a.role_tier ?? undefined, team: a.team,
+    session: { tokenHash: r.tokenHash, deviceKeyId: r.deviceKeyId },
+  };
+}
+
+/** Write one row to the shared audit log. */
+export async function auditControl(q: Q, e: { councilId?: string | null; accountId?: string | null; actor: string; action: string; entity?: string; entityId?: string; data?: unknown }): Promise<void> {
+  await q.query('insert into audit_log (council_id, account_id, actor, action, entity, entity_id, data) values ($1,$2,$3,$4,$5,$6,$7)', [
+    e.councilId ?? null, e.accountId ?? null, e.actor, e.action, e.entity ?? '', e.entityId ?? '', e.data === undefined ? null : JSON.stringify(e.data),
+  ]);
+}
+
+/**
+ * Put an account on a context's roster, or bring its row up to date: the row already linked to it,
+ * else the unlinked row with its badge number as officer number (an officer already in the roster
+ * keeps their history), else a new row keyed by the account ID.
+ */
+export async function linkStaff(db: Q, a: Pick<Account, 'id' | 'name' | 'role' | 'role_tier' | 'team' | 'badge_number'>, branchKey: string): Promise<string> {
+  const role = staffRoleOf(a.role, a.role_tier);
+  const linked = await db.query<{ id: string }>(
+    'update staff set name = $2, role = $3, officer_number = $4, team = $5, branch = $6, active = true, updated_at = now() where account_id = $1 returning id',
+    [a.id, a.name, role, a.badge_number, a.team, branchKey],
+  );
+  if (linked.rows[0]) return linked.rows[0].id;
+  if (a.badge_number) {
+    const byBadge = await db.query<{ id: string }>(
+      'update staff set account_id = $1, name = $2, role = $3, team = $5, branch = $6, active = true, updated_at = now() where officer_number = $4 and account_id is null returning id',
+      [a.id, a.name, role, a.badge_number, a.team, branchKey],
+    );
+    if (byBadge.rows[0]) return byBadge.rows[0].id;
+  }
+  await db.query('insert into staff (id, name, role, officer_number, team, branch, account_id) values ($1,$2,$3,$4,$5,$6,$7)', [a.id, a.name, role, a.badge_number, a.team, branchKey, a.id]);
+  return a.id;
+}
+
+/** Sign-in attempts: 20 a minute per client address and per identifier (as the rebuild). */
+function throttle() {
+  const buckets = new Map<string, { start: number; count: number }>();
+  return (address: string, identifier: string, now: number) => {
+    for (const [k, b] of buckets) if (now - b.start >= 60_000) buckets.delete(k);
+    const keys = [`a:${address}`, `i:${digest(identifier.trim().toLowerCase())}`];
+    if (buckets.size + keys.length > 10_000) throw new HttpError(503, 'busy', 'Sign-in temporarily unavailable.');
+    const values = keys.map((k) => buckets.get(k) ?? buckets.set(k, { start: now, count: 0 }).get(k)!);
+    if (values.some((b) => b.count >= 20)) throw new HttpError(429, 'too_many', 'Too many sign-in attempts. Try again in a minute.');
+    for (const b of values) b.count++;
+  };
+}
+
+/** A route with its IDs replaced, for the legacy-use counts: /api/console/alerts/:id/acknowledge. */
+export function routeLabel(method: string, pathname: string): string {
+  const parts = pathname.split('/').map((s) => (s === '' || /^[a-z]+(-[a-z]+)*[0-9]?$/.test(s) && s.length <= 24 ? s : ':id'));
+  return `${method} ${parts.join('/')}`;
+}
+
+export interface IdentityOptions {
+  ctl: Db;
+  contexts: readonly IdentityContext[];
+  now?: () => number;
+  /** How often counted legacy uses are written (ms); 0 = only on flush(). */
+  flushEveryMs?: number;
+}
+
+export function createIdentity(o: IdentityOptions) {
+  const { ctl } = o;
+  const now = () => (o.now ? o.now() : Date.now());
+  const byId = new Map(o.contexts.map((c) => [c.id, c]));
+  const allow = throttle();
+  const r = new Router();
+
+  /* ───────────── sessions ───────────── */
+
+  async function grantsOf(q: Q, accountId: string): Promise<string[]> {
+    const rows = await q.query<{ context_id: string }>(
+      `select g.context_id from context_grants g join contexts x on x.id = g.context_id
+        where g.account_id = $1 and g.revoked_at is null and g.starts_at <= now() and (g.ends_at is null or g.ends_at > now()) and x.status = 'active'
+        order by x.legacy desc, g.created_at`,
+      [accountId],
+    );
+    return [...new Set(rows.rows.map((x) => x.context_id))].filter((id) => byId.has(id));
+  }
+
+  /** The live session for a token, or null (unknown, ended, expired, or the account disabled). */
+  async function resolve(token: string): Promise<Resolved | null> {
+    if (!/^[0-9a-f]{64}$/.test(token)) return null;
+    const tokenHash = digest(token);
+    const row = await ctl.query<Account & { device_key_id: string | null }>(
+      `select a.*, s.device_key_id from sessions s join accounts a on a.id = s.account_id
+        where s.token_hash = $1 and s.ended_at is null and s.expires_at > now() and a.active`,
+      [tokenHash],
+    );
+    const hit = row.rows[0];
+    if (!hit) return null;
+    const { device_key_id: deviceKeyId, ...account } = hit;
+    return { account, tokenHash, deviceKeyId, grants: await grantsOf(ctl, account.id) };
+  }
+
+  async function endSessions(where: { tokenHash?: string; accountId?: string; deviceKeyId?: string | null }, reason: string, exceptTokenHash?: string): Promise<number> {
+    const out = await ctl.query(
+      `update sessions set ended_at = now(), ended_reason = $4
+        where ended_at is null and ($1::text is null or token_hash = $1) and ($2::uuid is null or account_id = $2)
+          and ($3::text is null or device_key_id = $3) and ($5::text is null or token_hash <> $5)`,
+      [where.tokenHash ?? null, where.accountId ?? null, where.deviceKeyId ?? null, reason, exceptTokenHash ?? null],
+    );
+    return out.rowCount ?? 0;
+  }
+
+  async function linkEverywhere(a: Account): Promise<void> {
+    for (const id of await grantsOf(ctl, a.id)) {
+      const c = byId.get(id)!;
+      await linkStaff(c.db, a, c.branchKey);
+    }
+  }
+
+  async function unlink(accountId: string, contextIds: readonly string[]): Promise<void> {
+    for (const id of contextIds) await byId.get(id)?.db.query('update staff set active = false, updated_at = now() where account_id = $1', [accountId]);
+  }
+
+  /* ───────────── legacy-use counts (D36) ───────────── */
+
+  const pending = new Map<string, { kind: string; subject: string; contextId: string; route: string; officer: string; uses: number; first: number; last: number }>();
+  function countLegacy(kind: 'device' | 'console', subject: string, contextId: string, route: string, officer: string): void {
+    if (!subject || !contextId) return;
+    const key = JSON.stringify([kind, subject, contextId, route, officer]);
+    const t = now();
+    const p = pending.get(key);
+    if (p) { p.uses++; p.last = t; } else pending.set(key, { kind, subject: subject.slice(0, 64), contextId, route, officer: officer.slice(0, 12), uses: 1, first: t, last: t });
+  }
+  async function flush(): Promise<void> {
+    const rows = [...pending.values()];
+    pending.clear();
+    for (const p of rows) {
+      await ctl.query(
+        `insert into legacy_uses (kind, subject, context_id, route, officer_number, first_at, last_at, uses) values ($1,$2,$3,$4,$5,to_timestamp($6/1000.0),to_timestamp($7/1000.0),$8)
+         on conflict (kind, subject, context_id, route, officer_number)
+         do update set uses = legacy_uses.uses + excluded.uses, last_at = greatest(legacy_uses.last_at, excluded.last_at)`,
+        [p.kind, p.subject, p.contextId, p.route, p.officer, p.first, p.last, p.uses],
+      ).catch((e) => console.error('[legacy-uses]', (e as Error).message));
+    }
+  }
+  const timer = o.flushEveryMs === 0 ? null : setInterval(() => void flush(), o.flushEveryMs ?? 10_000);
+  timer?.unref();
+
+  /* ───────────── routes ───────────── */
+
+  const clientAddress = (c: Ctx) => c.req.socket.remoteAddress ?? 'unknown';
+  async function session(c: Ctx, opts: { allowPasswordChange?: boolean } = {}): Promise<Resolved> {
+    const s = await resolve(str(c.req.headers[SESSION_HEADER], 128));
+    if (!s) throw new HttpError(401, 'sign_in', 'Sign in to continue.');
+    if (s.account.must_change_password && !opts.allowPasswordChange) throw new HttpError(403, 'password_change_required', 'Change your temporary password first.');
+    return s;
+  }
+  async function lead(c: Ctx): Promise<Resolved> {
+    const s = await session(c);
+    if (staffRoleOf(s.account.role, s.account.role_tier) !== 'compliance_lead') throw new HttpError(403, 'forbidden', 'Only a compliance lead manages accounts.');
+    return s;
+  }
+  const actorOf = (a: Account) => `${a.name} (${a.id})`;
+  const contextView = async (ids: readonly string[]) => {
+    if (!ids.length) return [];
+    const rows = await ctl.query<{ id: string; council: string; councilName: string; branch: string; branchName: string; legacy: boolean }>(
+      `select x.id, c.code as council, c.name as "councilName", b.key as branch, b.name as "branchName", x.legacy
+         from contexts x join councils c on c.id = x.council_id join branches b on b.id = x.branch_id where x.id = any($1::uuid[])`,
+      [ids],
+    );
+    return ids.map((id) => rows.rows.find((x) => x.id === id)).filter(Boolean);
+  };
+
+  r.on('POST', '/api/auth/login', async (c) => {
+    const b = await c.body<{ identifier?: unknown; email?: unknown; password?: unknown }>();
+    const identifier = str(b.identifier ?? b.email, 200).trim();
+    const password = str(b.password, 256);
+    if (!identifier || !password) throw new HttpError(400, 'invalid', 'Email or badge number and password are required.');
+    allow(clientAddress(c), identifier, now());
+    const byEmail = identifier.includes('@');
+    // A badge number is unique within a council; the context header names the council when two share one.
+    const named = str(c.req.headers['x-civicmaps-context'], 64).trim().toLowerCase();
+    const council = named ? byId.get(named)?.councilId ?? null : null;
+    const found = byEmail
+      ? await ctl.query<Account>('select * from accounts where email = $1 and active', [identifier.toLowerCase()])
+      : /^\d{1,12}$/.test(identifier)
+        ? await ctl.query<Account>('select * from accounts where badge_number = $1 and active and ($2::uuid is null or council_id = $2) limit 2', [identifier, council])
+        : { rows: [] as Account[] };
+    const account = found.rows.length === 1 ? found.rows[0] : undefined;
+    const ok = await verifyOrBurn(password, account?.password_hash);
+    if (!account || !ok) {
+      if (account) await auditControl(ctl, { councilId: account.council_id, accountId: account.id, actor: actorOf(account), action: 'login.failed', data: { method: byEmail ? 'email' : 'badge' } });
+      throw new HttpError(401, 'sign_in', 'Email, badge number or password is incorrect.');
+    }
+    if (!byEmail) {
+      // D23: badge sign-in only within 24 hours of an email sign-in (database clock).
+      const fresh = await ctl.query<{ fresh: boolean }>("select coalesce(last_email_sign_in_at > now() - interval '24 hours', false) as fresh from accounts where id = $1", [account.id]);
+      if (!fresh.rows[0]?.fresh) {
+        await auditControl(ctl, { councilId: account.council_id, accountId: account.id, actor: actorOf(account), action: 'login.badge_refused' });
+        throw new HttpError(403, 'email_login_required', 'Sign in with your email first: badge sign-in works for 24 hours after it.');
+      }
+    }
+    const token = randomBytes(32).toString('hex');
+    const deviceKeyId = str(c.req.headers['x-device-key'], 64) || null;
+    await ctl.query(`insert into sessions (token_hash, account_id, device_key_id, method, expires_at) values ($1,$2,$3,$4, now() + make_interval(hours => $5))`, [
+      digest(token), account.id, deviceKeyId, byEmail ? 'email' : 'badge', SESSION_HOURS,
+    ]);
+    if (byEmail) await ctl.query('update accounts set last_email_sign_in_at = now() where id = $1', [account.id]);
+    await auditControl(ctl, { councilId: account.council_id, accountId: account.id, actor: actorOf(account), action: byEmail ? 'login.email' : 'login.badge', data: deviceKeyId ? { deviceKeyId } : undefined });
+    await linkEverywhere(account);
+    const grants = await grantsOf(ctl, account.id);
+    return { token, expiresInSeconds: SESSION_HOURS * 3600, account: accountView(account), contexts: await contextView(grants) };
+  });
+
+  /** Whether accounts are on (after the data move); the console offers account sign-in when they are. */
+  r.on('GET', '/api/auth/accounts', async () => ({ enabled: true }));
+
+  r.on('POST', '/api/auth/logout', async (c) => {
+    const s = await session(c, { allowPasswordChange: true });
+    await endSessions({ tokenHash: s.tokenHash }, 'sign_out');
+    await auditControl(ctl, { councilId: s.account.council_id, accountId: s.account.id, actor: actorOf(s.account), action: 'logout' });
+    return { ok: true };
+  });
+
+  r.on('GET', '/api/auth/session', async (c) => {
+    const s = await session(c, { allowPasswordChange: true });
+    return { account: accountView(s.account), contexts: await contextView(s.grants) };
+  });
+
+  r.on('GET', '/api/auth/contexts', async (c) => {
+    const s = await session(c, { allowPasswordChange: true });
+    return { contexts: await contextView(s.grants) };
+  });
+
+  r.on('POST', '/api/auth/change-password', async (c) => {
+    const s = await session(c, { allowPasswordChange: true });
+    const b = await c.body<{ currentPassword?: unknown; newPassword?: unknown }>();
+    allow(clientAddress(c), `password-change:${s.tokenHash}`, now());
+    const problem = passwordProblem(b.newPassword);
+    if (problem) throw new HttpError(422, 'password', problem);
+    if (b.newPassword === b.currentPassword) throw new HttpError(422, 'password', 'Choose a password different from the current one.');
+    if (!(await verifyOrBurn(str(b.currentPassword, 256), s.account.password_hash))) throw new HttpError(400, 'password', 'The current password is incorrect.');
+    await ctl.query('update accounts set password_hash = $2, must_change_password = false where id = $1', [s.account.id, await hashPassword(b.newPassword as string)]);
+    const ended = await endSessions({ accountId: s.account.id }, 'password_changed', s.tokenHash);
+    await auditControl(ctl, { councilId: s.account.council_id, accountId: s.account.id, actor: actorOf(s.account), action: 'password.changed', data: { endedSessions: ended } });
+    return { ok: true, endedSessions: ended };
+  });
+
+  /* ───────────── account management: compliance leads (D18) ───────────── */
+
+  const inCouncil = async (lead_: Resolved, id: string) => {
+    const a = (await ctl.query<Account>('select * from accounts where id = $1 and council_id = $2', [id, lead_.account.council_id])).rows[0];
+    if (!a) throw new HttpError(404, 'not_found', 'No such account in your council.');
+    return a;
+  };
+  const grantable = async (councilId: string, ids: unknown): Promise<string[]> => {
+    const list = Array.isArray(ids) ? ids.map((x) => str(x, 64).toLowerCase()).filter(Boolean) : [];
+    for (const id of list) if (byId.get(id)?.councilId !== councilId) throw new HttpError(422, 'context', 'A grant must name a context of your council.');
+    return [...new Set(list)];
+  };
+
+  r.on('GET', '/api/accounts', async (c) => {
+    const s = await lead(c);
+    const rows = await ctl.query<Account & { grants: { id: string; contextId: string; endsAt: string | null }[] | null; last_email_sign_in_at: Date | null }>(
+      `select a.*, (select json_agg(json_build_object('id', g.id, 'contextId', g.context_id, 'endsAt', g.ends_at) order by g.created_at)
+                      from context_grants g where g.account_id = a.id and g.revoked_at is null and (g.ends_at is null or g.ends_at > now())) as grants
+         from accounts a where a.council_id = $1 order by a.active desc, a.name`,
+      [s.account.council_id],
+    );
+    const contexts = await contextView([...byId.values()].filter((x) => x.councilId === s.account.council_id).map((x) => x.id));
+    return { accounts: rows.rows.map((a) => ({ ...accountView(a), lastEmailSignInAt: a.last_email_sign_in_at, grants: a.grants ?? [] })), contexts };
+  });
+
+  r.on('POST', '/api/accounts', async (c) => {
+    const s = await lead(c);
+    const b = await c.body<Record<string, unknown>>();
+    const email = str(b.email, 200).trim().toLowerCase();
+    const name = str(b.name, 120).trim();
+    const role = str(b.role, 20) as AccountRole;
+    const tier = role === 'SUPERVISOR' ? str(b.roleTier, 20) : '';
+    const badge = str(b.badgeNumber, 12).trim() || null;
+    const team = str(b.team, 40).trim() || null;
+    if (!/^[^@\s]+@[^@\s]+$/.test(email) || !name) throw new HttpError(422, 'invalid', 'Email and name are required.');
+    if (!ROLES.includes(role) || (role === 'SUPERVISOR' && !(TIERS as readonly string[]).includes(tier))) throw new HttpError(422, 'invalid', 'Choose a role (and a supervisor tier).');
+    if (role === 'OFFICER' && !badge) throw new HttpError(422, 'invalid', 'An officer needs a badge number.');
+    if (badge && !/^\d{1,12}$/.test(badge)) throw new HttpError(422, 'invalid', 'A badge number is 1 to 12 digits.');
+    const contexts = await grantable(s.account.council_id, b.contextIds);
+    if (!contexts.length) throw new HttpError(422, 'context', 'Choose at least one context.');
+    const temp = temporaryPassword();
+    const created = (await ctl.query<Account>(
+      `insert into accounts (council_id, email, badge_number, name, role, role_tier, team, password_hash, must_change_password, created_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,true,$9) returning *`,
+      [s.account.council_id, email, badge, name, role, tier || null, team, await hashPassword(temp), actorOf(s.account)],
+    )).rows[0]!;
+    for (const id of contexts) await ctl.query('insert into context_grants (account_id, context_id, granted_by) values ($1,$2,$3)', [created.id, id, actorOf(s.account)]);
+    await linkEverywhere(created);
+    await auditControl(ctl, { councilId: s.account.council_id, accountId: s.account.id, actor: actorOf(s.account), action: 'account.created', entity: 'account', entityId: created.id, data: { role, roleTier: tier || null, contexts } });
+    // Shown once to the compliance lead, who hands it over; it must be changed at the next sign-in (D33).
+    return { account: accountView(created), temporaryPassword: temp };
+  });
+
+  r.on('POST', '/api/accounts/:id/reset-password', async (c) => {
+    const s = await lead(c);
+    const a = await inCouncil(s, c.params.id!);
+    const temp = temporaryPassword();
+    await ctl.query('update accounts set password_hash = $2, must_change_password = true where id = $1', [a.id, await hashPassword(temp)]);
+    const ended = await endSessions({ accountId: a.id }, 'password_reset');
+    await auditControl(ctl, { councilId: a.council_id, accountId: s.account.id, actor: actorOf(s.account), action: 'password.reset', entity: 'account', entityId: a.id, data: { endedSessions: ended } });
+    return { temporaryPassword: temp };
+  });
+
+  r.on('POST', '/api/accounts/:id/active', async (c) => {
+    const s = await lead(c);
+    const a = await inCouncil(s, c.params.id!);
+    const { active } = await c.body<{ active?: unknown }>();
+    if (typeof active !== 'boolean') throw new HttpError(422, 'invalid', 'active must be true or false.');
+    if (!active && a.id === s.account.id) throw new HttpError(422, 'invalid', 'You cannot disable your own account.');
+    await ctl.query(active ? 'update accounts set active = true, disabled_at = null, disabled_by = null where id = $1' : 'update accounts set active = false, disabled_at = now(), disabled_by = $2 where id = $1', active ? [a.id] : [a.id, actorOf(s.account)]);
+    if (active) await linkEverywhere({ ...a, active: true });
+    else {
+      await endSessions({ accountId: a.id }, 'account_disabled');
+      await unlink(a.id, [...byId.keys()]);
+    }
+    await auditControl(ctl, { councilId: a.council_id, accountId: s.account.id, actor: actorOf(s.account), action: active ? 'account.enabled' : 'account.disabled', entity: 'account', entityId: a.id });
+    return { active };
+  });
+
+  r.on('POST', '/api/accounts/:id/grants', async (c) => {
+    const s = await lead(c);
+    const a = await inCouncil(s, c.params.id!);
+    const b = await c.body<{ contextId?: unknown; endsAt?: unknown }>();
+    const [contextId] = await grantable(a.council_id, [b.contextId]);
+    if (!contextId) throw new HttpError(422, 'context', 'Name a context.');
+    const endsAt = typeof b.endsAt === 'number' && b.endsAt > now() ? new Date(b.endsAt) : null;
+    const g = await ctl.query<{ id: string }>(
+      `insert into context_grants (account_id, context_id, ends_at, granted_by) values ($1,$2,$3,$4)
+       on conflict (account_id, context_id) where revoked_at is null do update set ends_at = excluded.ends_at returning id`,
+      [a.id, contextId, endsAt, actorOf(s.account)],
+    );
+    if (a.active) await linkStaff(byId.get(contextId)!.db, a, byId.get(contextId)!.branchKey);
+    await auditControl(ctl, { councilId: a.council_id, accountId: s.account.id, actor: actorOf(s.account), action: 'grant.given', entity: 'account', entityId: a.id, data: { contextId, endsAt } });
+    return { id: g.rows[0]!.id };
+  });
+
+  r.on('POST', '/api/accounts/:id/grants/:grantId/revoke', async (c) => {
+    const s = await lead(c);
+    const a = await inCouncil(s, c.params.id!);
+    const g = await ctl.query<{ context_id: string }>('update context_grants set revoked_at = now(), revoked_by = $3 where id = $1 and account_id = $2 and revoked_at is null returning context_id', [c.params.grantId, a.id, actorOf(s.account)]);
+    const contextId = g.rows[0]?.context_id;
+    if (!contextId) throw new HttpError(404, 'not_found', 'No such open grant.');
+    if (!(await grantsOf(ctl, a.id)).includes(contextId)) await unlink(a.id, [contextId]);
+    await auditControl(ctl, { councilId: a.council_id, accountId: s.account.id, actor: actorOf(s.account), action: 'grant.revoked', entity: 'account', entityId: a.id, data: { contextId } });
+    return { ok: true };
+  });
+
+  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    try {
+      const m = r.match(req.method ?? 'GET', url.pathname);
+      if (m === 'method') throw new HttpError(405, 'method', 'Method not allowed.');
+      if (!m) throw new HttpError(404, 'not_found', 'No such endpoint.');
+      let cached: Buffer | null = null;
+      const ctx: Ctx = {
+        req, res, url, params: m.params,
+        raw: async (limit) => (cached ??= await readBody(req, limit)),
+        body: async <T>() => {
+          const buf = (cached ??= await readBody(req, 64 * 1024));
+          if (!buf.length) return {} as T;
+          try { return JSON.parse(buf.toString('utf8')) as T; } catch { throw new HttpError(400, 'json', 'Body is not valid JSON.'); }
+        },
+      };
+      send(res, 200, (await m.handler(ctx)) ?? { ok: true });
+    } catch (e) {
+      if (e instanceof HttpError) return send(res, e.status, { error: e.code, message: e.message });
+      if ((e as { code?: string }).code === '23505') return send(res, 409, { error: 'conflict', message: 'An account with that email or badge number already exists.' });
+      if ((e as { status?: number }).status === 503) return send(res, 503, { error: 'busy', message: (e as Error).message });
+      console.error('[identity]', e);
+      return send(res, 500, { error: 'server', message: 'Internal error.' });
+    }
+  }
+
+  return {
+    handle,
+    resolve,
+    endSessions,
+    countLegacy,
+    flush,
+    audit: (e: Parameters<typeof auditControl>[1]) => auditControl(ctl, e),
+    /** Stop the legacy-use timer and write what is pending. */
+    async close() {
+      if (timer) clearInterval(timer);
+      await flush();
+    },
+  };
+}
+
+export type Identity = ReturnType<typeof createIdentity>;

@@ -118,6 +118,21 @@ the `officer_number` (no second roster).
 
 ## 4. Sign-in, sessions and choosing a context
 
+> **S1b as built (13/12/2026)** — for the owner's review on the PR:
+> 1. Sessions are opaque tokens in `X-PlateWatch-Session` (PlateWatch uses no cookies), SHA-256
+>    stored, 14 hours; a handset session is tied to the device key it signed in on. Sign-in takes
+>    `{ identifier, password }` (email or badge), as the rebuild does.
+> 2. Account management is `/api/accounts/*` on the control schema (compliance leads of the same
+>    council). An account must be granted at least one context when it is created.
+> 3. Each grant puts the account on that context's roster (`staff.account_id`): an unlinked roster
+>    row with the badge number as officer number is adopted, so an officer keeps their history.
+>    Revoking the grant or disabling the account deactivates the row.
+> 4. Legacy uses are counted per D36 (`legacy_uses`), written every 10 seconds.
+> 5. Duty is served standalone only; hosted, the host keeps duty (D34) and `/api/duty/*` answers 404.
+>    The host's own `principal` option (`createApp(db, { principal })`) is accepted: staff checks
+>    and the officer number come from it, as in the rebuild's vendored app.
+> 6. New passwords: 12 to 256 characters, as the rebuild checks new staff passwords.
+
 - `POST /api/auth/login` takes `{ email | badge, password }`.
   - Badge sign-in is refused unless `last_email_sign_in_at` is within 24 hours (D23).
   - On success it returns a session token and the account's current grants.

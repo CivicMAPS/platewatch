@@ -18,6 +18,8 @@ import { TAG_REMOVAL_REASONS } from '../src/lib/tagSync';
 import { officerDigits } from '../src/lib/inNumber';
 
 import { developmentAuth, type Auth } from './auth';
+import { ON_DUTY_SQL, registerDuty } from './duty';
+import { principalOf, staffRoleOf, type Principal } from './principal';
 import { registerLists, type ListMode } from './lists';
 import { registerReleases, type UpdateDefaults } from './releases';
 import type { PaymentProvider } from './paymentProvider';
@@ -52,6 +54,13 @@ export interface Config {
   releases?: PhotoStorage;
   /** The council's update defaults; a device's own device management (e.g. Intune) overrides them. */
   updateDefaults?: UpdateDefaults;
+  /**
+   * Hosted (WS4 D34): the CivicMAPS host's principal for this app. Standalone, the front router
+   * attaches the session's principal to each request instead.
+   */
+  principal?: Principal;
+  /** Duty sign-off ends the officer's handset session (D32): the identity service does it. */
+  onDutySignOff?: (e: { accountId: string; tokenHash?: string }) => Promise<void>;
 }
 
 const MB = 1024 * 1024;
@@ -64,16 +73,35 @@ export function createApp(db: Db, cfg: Config) {
   const r = new Router();
 
   const auth = cfg.auth ?? developmentAuth(cfg.deviceToken ?? '', cfg.consoleToken ?? '');
+  /** The signed-in account (standalone session) or the host's principal (hosted); none on the legacy paths. */
+  const principal = (c: Ctx): Principal | undefined => principalOf(c.req) ?? cfg.principal;
   const deviceAuth = async (c: Ctx) => {
-    const identity = await auth.authenticate(c, 'device');
     const keyId = str(c.req.headers['x-device-key'], 64) || null;
-    c.device = { keyId, officerNumber: identity?.officerNumber };
+    if (cfg.principal) {
+      // Hosted: the host authenticated the officer and the handset (EnforcementMAPS enrolment).
+      c.device = { keyId: keyId ?? cfg.principal.userId, officerNumber: cfg.principal.officerNumber };
+      return undefined;
+    }
+    // The device token (or OIDC device token) stays the transport credential, with or without a session.
+    const identity = await auth.authenticate(c, 'device');
+    const p = principalOf(c.req);
+    c.device = { keyId, officerNumber: p ? p.officerNumber : identity?.officerNumber };
     return identity;
   };
   const needDevice = async (c: Ctx): Promise<string> => {
     const identity = await deviceAuth(c);
     const keyId = c.device?.keyId;
     if (!keyId) throw new HttpError(400, 'device_key', 'X-Device-Key header required.');
+    const p = principalOf(c.req);
+    if (p) {
+      // The account signed in on this key (devices.account_id); a key moving between accounts is audited.
+      const moved = await db.query<{ before: string | null }>(
+        'with o as (select account_id from devices where key_id = $1) update devices set account_id = $2 where key_id = $1 and account_id is distinct from $2 returning (select account_id from o) as before',
+        [keyId, p.userId],
+      );
+      const before = moved.rows[0]?.before;
+      if (before) await db.query("insert into audit_log (actor, role, action, entity, entity_id, data) values ($1,'officer','device_account_changed','device',$2,$3)", [`${p.name} (${p.userId})`, keyId, JSON.stringify({ from: before, to: p.userId })]);
+    }
     if (identity) {
       const row = (await db.query('select 1 from devices where key_id = $1 and auth_subject = $2 and officer_number = $3', [keyId, identity.subject, identity.officerNumber])).rowCount;
       if (!row) throw new HttpError(403, 'device_key', 'This device key is not registered to your account.');
@@ -81,6 +109,17 @@ export function createApp(db: Db, cfg: Config) {
     return keyId;
   };
   const staffAuth = async (c: Ctx, roles: readonly StaffRole[] = CONSOLE_ROLES): Promise<NonNullable<Ctx['staff']>> => {
+    const p = principal(c);
+    if (p) {
+      const role = staffRoleOf(p.role, p.roleTier);
+      if (role === 'officer' && !roles.includes('officer')) throw new HttpError(403, 'forbidden', 'Officers use the handset, not the console.');
+      if (!roles.includes(role)) throw new HttpError(403, 'forbidden', `Only ${roles.join(' or ')} can do this.`);
+      if (cfg.principal) return (c.staff = { id: p.userId, name: p.name, role, team: p.team ?? null, branch: 'parking' });
+      // Standalone: the account's row in this context's roster (linked at sign-in and on grant).
+      const row = (await db.query<{ id: string; name: string; role: StaffRole; team: string | null; branch: string }>('select id, name, role, team, branch from staff where account_id = $1 and active', [p.userId])).rows[0];
+      if (!row) throw new HttpError(403, 'staff', 'Your account is not on this context\'s roster.');
+      return (c.staff = row);
+    }
     const identity = await auth.authenticate(c, 'console');
     const id = identity?.subject ?? str(c.req.headers['x-staff-id'], 64).trim();
     if (!id) throw new HttpError(400, 'staff', 'X-Staff-Id required: choose who you are from the roster.');
@@ -92,6 +131,9 @@ export function createApp(db: Db, cfg: Config) {
     return row;
   };
   const deviceOfficer = async (c: Ctx): Promise<string> => {
+    // With a session the officer is the signed-in account (D13), never a header.
+    const p = principal(c);
+    if (p) return p.officerNumber || 'unknown';
     const header = str(c.req.headers['x-officer-number'], 12).trim();
     if (auth.mode === 'development' && header) return header;
     const row = (await db.query<{ officer_number: string }>('select officer_number from devices where key_id = $1', [c.device?.keyId])).rows[0];
@@ -955,7 +997,7 @@ export function createApp(db: Db, cfg: Config) {
     await staffAuth(c);
     const day = c.url.searchParams.get('day') ?? today();
     const rows = await db.query(
-      `select s.*, exists (select 1 from shifts h where h.staff_id = s.id and h.day = $1) as on_shift from staff s order by s.branch, s.team nulls first, s.role, s.name`,
+      `select s.*, exists (select 1 from shifts h where h.staff_id = s.id and h.day = $1) as on_shift, s.account_id is not null as has_account, ${ON_DUTY_SQL} as on_duty from staff s order by s.branch, s.team nulls first, s.role, s.name`,
       [day],
     );
     return { day, staff: rows.rows.map((x) => ({ id: x.id, name: x.name, role: x.role, officerNumber: x.officer_number, team: x.team, branch: x.branch, active: x.active, onShift: x.on_shift, patrolArea: x.patrol_area })) };
@@ -1012,6 +1054,7 @@ export function createApp(db: Db, cfg: Config) {
   });
 
   registerSafety(r, db, cfg.safety, { now, needDevice, deviceOfficer, staffAuth, audit });
+  registerDuty(r, db, { hosted: !!cfg.principal, principal, deviceAuth, staffAuth, audit, onSignOff: cfg.onDutySignOff });
   registerLists(r, db, cfg.listMode ?? 'development', { needDevice, deviceOfficer, staffAuth, audit });
   registerReleases((m, p, h) => r.on(m, p, h), cfg.releases, cfg.updateDefaults ?? {}, now);
 
@@ -1046,7 +1089,7 @@ export function createApp(db: Db, cfg: Config) {
     if (!allowed) return;
     res.setHeader('Access-Control-Allow-Origin', cfg.corsOrigins.includes('*') ? '*' : origin);
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Device-Key, X-Officer-Number, X-Content-SHA256, X-Staff-Id');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Device-Key, X-Officer-Number, X-Content-SHA256, X-Staff-Id, X-PlateWatch-Session, X-CivicMAPS-Context');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
     res.setHeader('Access-Control-Max-Age', '600');
   }

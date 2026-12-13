@@ -15,6 +15,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { principalFor, routeLabel, SESSION_HEADER, type Identity } from './identity';
 import { attachPrincipal } from './principal';
 import type { Db } from './db';
+import { applyCors } from './http';
 
 export type RequestHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void> | void;
 
@@ -40,7 +41,13 @@ const header = (req: IncomingMessage, name: string) => {
   return ((Array.isArray(raw) ? raw[0] : raw) ?? '').trim();
 };
 
-export function createFront(contexts: readonly FrontContext[], identity?: Identity): RequestHandler {
+export interface FrontOptions {
+  /** The CORS policy the apps use, applied here to identity responses and to API preflights. */
+  corsOrigins?: readonly string[];
+}
+
+export function createFront(contexts: readonly FrontContext[], identity?: Identity, opts: FrontOptions = {}): RequestHandler {
+  const corsOrigins = opts.corsOrigins ?? ['*'];
   const legacy = contexts.find((c) => c.legacy);
   const byId = new Map(contexts.map((c) => [c.id, c]));
 
@@ -57,7 +64,15 @@ export function createFront(contexts: readonly FrontContext[], identity?: Identi
       const path = new URL(req.url ?? '/', 'http://localhost').pathname;
       const named = header(req, CONTEXT_HEADER).toLowerCase();
       const isCode1 = req.method === 'POST' && CODE1.test(path);
-      if (identity && (path.startsWith('/api/auth/') || path === '/api/accounts' || path.startsWith('/api/accounts/'))) return await identity.handle(req, res);
+      if (req.method === 'OPTIONS' && path.startsWith('/api/')) {
+        // A preflight carries no session or context: answer it here, the same for every route.
+        applyCors(corsOrigins, req, res);
+        return void res.writeHead(204).end();
+      }
+      if (identity && (path.startsWith('/api/auth/') || path === '/api/accounts' || path.startsWith('/api/accounts/'))) {
+        applyCors(corsOrigins, req, res);
+        return await identity.handle(req, res);
+      }
       if (req.method === 'OPTIONS') return legacy ? await legacy.handler(req, res) : void res.writeHead(204).end();
 
       const token = header(req, SESSION_HEADER);

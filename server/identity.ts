@@ -202,6 +202,8 @@ export function createIdentity(o: IdentityOptions) {
   async function session(c: Ctx, opts: { allowPasswordChange?: boolean } = {}): Promise<Resolved> {
     const s = await resolve(str(c.req.headers[SESSION_HEADER], 128));
     if (!s) throw new HttpError(401, 'sign_in', 'Sign in to continue.');
+    // A session made on a handset is bound to its device key, here as on every context route.
+    if (s.deviceKeyId && str(c.req.headers['x-device-key'], 64).trim() !== s.deviceKeyId) throw new HttpError(401, 'sign_in', 'Sign in to continue.');
     if (s.account.must_change_password && !opts.allowPasswordChange) throw new HttpError(403, 'password_change_required', 'Change your temporary password first.');
     return s;
   }

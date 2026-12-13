@@ -11,7 +11,7 @@ import { councilName } from '../src/lib/listIndex';
 import { buildEvidencePackage, handoffPhotoMeta, type PackagePhoto } from './evidencePackage';
 import { normalisePlate, plateKey } from '../src/lib/plate';
 import { tx, txChanges, type Db, type Tx } from './db';
-import { CONSOLE_ROLES, HttpError, MANAGER_ROLES, need, num, readBody, Router, send, STAFF_ROLES, str, type Ctx, type StaffRole } from './http';
+import { applyCors, CONSOLE_ROLES, HttpError, MANAGER_ROLES, need, num, readBody, Router, send, STAFF_ROLES, str, type Ctx, type StaffRole } from './http';
 import { councilDay, recordResponse, registerSafety, upsertHit, type SafetyConfig } from './safety';
 import { acceptBundle, recordInfringementEvent, VOID_REASONS, type BundleIn } from './verify';
 import { TAG_REMOVAL_REASONS } from '../src/lib/tagSync';
@@ -1082,22 +1082,10 @@ export function createApp(db: Db, cfg: Config) {
     }
   }
 
-  function cors(req: IncomingMessage, res: ServerResponse): void {
-    const origin = req.headers.origin;
-    if (!origin) return;
-    const allowed = cfg.corsOrigins.includes('*') || cfg.corsOrigins.includes(origin);
-    if (!allowed) return;
-    res.setHeader('Access-Control-Allow-Origin', cfg.corsOrigins.includes('*') ? '*' : origin);
-    res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Device-Key, X-Officer-Number, X-Content-SHA256, X-Staff-Id, X-PlateWatch-Session, X-CivicMAPS-Context');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
-    res.setHeader('Access-Control-Max-Age', '600');
-  }
-
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://localhost');
     try {
-      cors(req, res);
+      applyCors(cfg.corsOrigins, req, res);
       if (url.pathname.startsWith('/api/')) {
         if (req.method === 'OPTIONS') return send(res, 204, undefined);
         const m = r.match(req.method ?? 'GET', url.pathname);

@@ -164,6 +164,7 @@ const identity: Identity | undefined = tenancy.mode === 'contexts'
   ? createIdentity({ ctl: control, contexts: opened.map((o) => ({ id: o.id, db: o.db, councilId: o.councilId, branchKey: o.branchKey, legacy: o.legacy })) })
   : undefined;
 
+const corsOrigins = (env.PLATEWATCH_CORS_ORIGINS ?? '*').split(',').map((s) => s.trim()).filter(Boolean);
 const front = createFront(opened.map((o) => ({
   id: o.id,
   legacy: o.legacy,
@@ -177,7 +178,7 @@ const front = createFront(opened.map((o) => ({
     // The legacy context keeps today's photo keys; any other context's photos sit under its own prefix.
     photos: o.legacy ? photos : prefixedPhotos(photos, `${o.id}/`),
     payments: paymentMode === 'test' ? testPaymentProvider(o.db) : undefined,
-    corsOrigins: (env.PLATEWATCH_CORS_ORIGINS ?? '*').split(',').map((s) => s.trim()).filter(Boolean),
+    corsOrigins,
     appDir: existsSync(resolve(appDirCandidate, 'index.html')) ? appDirCandidate : undefined,
     consoleDir,
     tokensDir,
@@ -191,7 +192,7 @@ const front = createFront(opened.map((o) => ({
       ...(webUpdatesEnv ? { webUpdates: webUpdatesEnv === 'on' } : {}),
     },
   }),
-})), identity);
+})), identity, { corsOrigins });
 
 // Raise the soft Code 1 for hits the handset could not report (and auto-escalate if configured), per context.
 for (const o of opened) {

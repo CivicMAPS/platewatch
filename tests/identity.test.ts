@@ -93,7 +93,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     const front = createFront([
       { id: ctxA, legacy: true, db: dbA, handler: app(dbA, codeA) },
       { id: ctxB, legacy: false, db: dbB, handler: app(dbB, codeB) },
-    ], identity);
+    ], identity, { corsOrigins: ['https://console.example.test'] });
     server = createServer((req, res) => void front(req, res));
     await new Promise<void>((r) => server.listen(0, r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -125,6 +125,20 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     // The console works with the session alone: no console token, no roster pick.
     expect((await call('GET', '/api/console/alerts', { session: temps.lead })).status).toBe(200);
     expect((await dbA.query("select role from staff where account_id = $1", [made.accountId])).rows).toEqual([{ role: 'compliance_lead' }]);
+  });
+
+  it('identity routes follow the CORS policy, preflights included', async () => {
+    const pre = await fetch(`${base}/api/auth/login`, { method: 'OPTIONS', headers: { Origin: 'https://console.example.test', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type, x-platewatch-session' } });
+    expect(pre.status).toBe(204);
+    expect(pre.headers.get('access-control-allow-origin')).toBe('https://console.example.test');
+    expect(pre.headers.get('access-control-allow-headers')).toContain('X-PlateWatch-Session');
+    const res = await fetch(`${base}/api/auth/accounts`, { headers: { Origin: 'https://console.example.test' } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('access-control-allow-origin')).toBe('https://console.example.test');
+    const other = await fetch(`${base}/api/auth/accounts`, { headers: { Origin: 'https://elsewhere.example.test' } });
+    expect(other.headers.get('access-control-allow-origin')).toBeNull();
+    const ctxPre = await fetch(`${base}/api/alerts/live`, { method: 'OPTIONS', headers: { Origin: 'https://console.example.test', 'Access-Control-Request-Method': 'GET' } });
+    expect([ctxPre.status, ctxPre.headers.get('access-control-allow-origin')]).toEqual([204, 'https://console.example.test']);
   });
 
   it('wrong passwords and unknown accounts look the same', async () => {
@@ -167,6 +181,13 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect((await dbA.query('select account_id from devices where key_id = $1', [key.keyId])).rows[0].account_id).toBe(temps.officerId);
     // Another key with this session: refused.
     expect((await call('GET', '/api/devices/me', { token: DEVICE, session: temps.officer, headers: { 'X-Device-Key': 'f'.repeat(16) } })).status).toBe(401);
+    // The identity routes hold to the same binding: another key, or none, is refused before anything else.
+    expect((await call('GET', '/api/auth/session', { device: true, session: temps.officer })).status).toBe(200);
+    expect((await call('GET', '/api/auth/session', { session: temps.officer })).json).toMatchObject({ error: 'sign_in' });
+    expect((await call('GET', '/api/auth/contexts', { session: temps.officer, headers: { 'X-Device-Key': 'f'.repeat(16) } })).status).toBe(401);
+    expect((await call('POST', '/api/auth/change-password', { session: temps.officer, body: { currentPassword: temps.officerPassword, newPassword: 'not-from-here-0001' } })).status).toBe(401);
+    expect((await call('POST', '/api/auth/logout', { session: temps.officer })).status).toBe(401);
+    expect((await call('GET', '/api/devices/me', { device: true, session: temps.officer })).status).toBe(200);
     // Council B: not granted.
     expect((await call('GET', '/api/alerts/live', { device: true, session: temps.officer, context: ctxB })).status).toBe(403);
     expect((await ctl.query("select count(*)::int as n from audit_log where action = 'context.refused' and account_id = $1", [temps.officerId])).rows[0].n).toBe(1);

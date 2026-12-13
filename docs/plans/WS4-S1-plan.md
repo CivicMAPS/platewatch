@@ -1,8 +1,17 @@
 # WS4 S1 plan: tenancy, officer accounts, duty, safety aliases
 
-**Status: proposed, for the owner's review. No code until approved.** It builds D5, D13, D14,
-D15, D18–D20 and D23–D27 of [`WS4-live-location-map.md`](WS4-live-location-map.md). Open questions
-are in §9.
+**Status: the owner answered the plan's questions on 13/12/2026 (D29–D34).** It builds D5, D13,
+D14, D15, D18–D20 and D23–D34 of [`WS4-live-location-map.md`](WS4-live-location-map.md). Where this
+plan and the workplan differ, the workplan wins.
+
+**Delivery (D29):** three PRs and three deploys, each after the owner's approval.
+
+| PR | Contents | Sections |
+|---|---|---|
+| **S1a** | Tenancy: control schema, one app per context, the standalone/hosted split, the data move | §2, §3 (councils, branches, teams, contexts), §7 |
+| **S1b** | Identity and duty: accounts, sign-in, sessions, grants, duty, the legacy paths, console pages | §3 (accounts, grants, sessions), §4, §5 |
+| **S1c** | Safety aliases | §6 |
+| **S1d** | Geometry review tables and console page, after the CoPP files arrive | (D29) |
 
 ## 1. What S1 delivers
 
@@ -18,7 +27,8 @@ are in §9.
   logged.
 - **`/api/safety/*` aliases** in the rebuild's request shape (D27). The old routes are unchanged.
 - **Console pages** for compliance leads: accounts, grants and duty (D18).
-- **The geometry review tables and console page** (D22), reusing `src/lib/geometryImport.ts`.
+- **The same server standalone or hosted** in the rebuild (D34).
+- The geometry review tables and console page follow later in S1d (D29).
 
 There is **no handset change** in S1: 1.6.0 handsets keep working as they do today. Sign-in on the
 handset, the move to the new route names and sharing come in later web-only releases.
@@ -44,6 +54,27 @@ pool, created with `search_path=platewatch_<id>`. S1 follows it:
 - **Background jobs** (the soft Code 1 watchdog) run once per context app.
 - **The lock on `public`** (D26): after the move, `public` is empty and the right to create in it is
   revoked. Any connection without a context schema then fails with an error instead of reading data.
+
+### 2.1 Standalone and hosted (D34)
+
+The rebuild already embeds PlateWatch (`apps/platewatch/server/host.ts`). It opens a pool on
+`platewatch_<context id>`, runs `migrate(db)`, calls `createApp`, `txChanges`, `applyVerifiedIssue`
+and `send`, and passes in a CivicMAPS principal (user, context, role and tier, officer number, and
+staff with an `on_duty` flag). It answers `/api/code1`, `/api/alerts` and `/api/console/alerts` with
+"Use the CivicMAPS safety service".
+
+- **One interface** gives the app its principal (officer or staff member, context, role, on duty).
+  It has two implementations:
+  - **standalone:** PlateWatch's own accounts, sessions, grants and duty (§3–§5);
+  - **hosted:** the principal the host passes in, with PlateWatch's stand-in identity, duty and
+    safety aliases switched off.
+- **The exports the host uses keep their signatures.** The app-per-context design is already how the
+  host works.
+- **A hosted-mode test** builds a context the way `host.ts` does (pool on `platewatch_<id>`,
+  `migrate`, the host's extra tables, a principal with staff and `on_duty`). It runs core routes
+  through it in every slice, so no slice can break the embedding.
+- New migrations avoid the host's table names (`managed_lists`, `managed_issue_keys`,
+  `hosted_objects`).
 
 ## 3. Control schema `platewatch_control` (C001)
 
@@ -90,6 +121,13 @@ the `officer_number` (no second roster).
   and audited. With only one grant, the header may be left out. Nothing in a body or header can
   select a schema the session isn't granted.
 - **The officer comes from the session**, not from `X-Officer-Number` (D13).
+- **Session length (D32):** until duty sign-off, 14 hours at most. An expired or missing session
+  **never blocks a Code 1**: Code 1 from an approved device key always takes the device path below.
+- **Console (D31):** console staff sign in with accounts. Today's console token plus roster pick
+  (`X-Staff-Id`) keeps working in the legacy context, each use logged, until its sunset.
+- **First accounts and resets (D33):** a one-off server command, run by DTS as an ECS task, creates
+  the first compliance lead. Compliance leads reset an officer's password with a temporary password
+  that must be changed at the next sign-in. Every step is audited.
 - **Legacy, D25.** A device request with no session (a 1.6.0 handset) goes to the one configured
   legacy context (`PLATEWATCH_LEGACY_CONTEXT`, the context the live data moves into). It uses
   `X-Officer-Number` as today, and each use is written to the audit log with the device key, route
@@ -112,6 +150,7 @@ the `officer_number` (no second roster).
   still on the legacy path (D25) have no duty state, so during the transition they keep receiving
   Code 1 exactly as today.
 - **Signing off** ends the session's sharing and any pulse token. In S1 that is a hook; S4 fills it.
+- **Hosted (D34):** duty comes from the CivicMAPS principal (`on_duty`), not from `duty_sessions`.
 
 ## 6. Safety aliases (D27)
 
@@ -125,6 +164,7 @@ the `officer_number` (no second roster).
   - `POST /api/safety/alerts/:id/actions`, taking `{ action, version, … }` with an optimistic version
     check. `alerts` gains a `version` column in **migration 018**.
 - **`POST /api/alerts/:id/receipt`** stays PlateWatch-only and is documented as an extension.
+- **Standalone only (D34):** hosted, the rebuild answers these routes with its own safety service.
 - **Hit IDs (D27, condition 3):** handsets create them with `uid()` (`src/lib/db.ts`), which returns
   a version 4 UUID, either `crypto.randomUUID()` or the same format built from random bytes. They
   already meet the rebuild's UUID rule. **No ID change and no mapping is needed.** The alias
@@ -140,6 +180,8 @@ the `officer_number` (no second roster).
 1. **Script** (`scripts/move-public-to-context.ts`, run as a one-off ECS task):
    - **Dry run:** lists every table, sequence, view, function and type in `public`, with row counts
      and per-table checksums.
+   - **The first context is `com` / `parking`** (D30): City of Melbourne, as the server's council
+     code and every statement signed so far.
    - **Move:** one transaction that runs `ALTER … SET SCHEMA platewatch_<id>` on each object. No row
      is copied, and owned sequences move with their tables.
    - It creates the first council, branch and context rows, checks the counts and checksums again,
@@ -184,28 +226,20 @@ the `officer_number` (no second roster).
 - **Aliases:** Code 1 and the soft Code 1 path on both names, including a hit not yet synced and
   clock skew (§6).
 - **Data move:** the local move-and-rollback test (§7).
+- **Hosted mode:** the `host.ts`-style test (§2.1).
+- **Code 1 without a session:** an expired session still raises a Code 1 (D32).
 
-## 9. Questions for the owner before coding
+## 9. The owner's answers (13/12/2026)
 
-1. **One PR or three?** S1 is large. I recommend three PRs stacked on each other, each a draft with
-   CI green:
-   - **S1a, tenancy:** control schema, app per context, the move script and its tests.
-   - **S1b, identity and duty:** accounts, sign-in, duty, the legacy path and console pages.
-   - **S1c, safety aliases.**
+| Question | Decision |
+|---|---|
+| One PR or three? | Three PRs, three deploys (D29). |
+| Which council and branch is the live data? | `com` / `parking` (D30). |
+| Console sign-in | Accounts, with today's sign-in logged until its sunset (D31). |
+| Session length | Until duty sign-off, 14 h at most; never blocks a Code 1 (D32). |
+| First accounts and resets | A DTS command; temporary passwords (D33). |
+| Geometry review page | A small S1d after the CoPP files arrive (D29). |
+| Standalone and hosted (new) | Both, behind one interface, with a hosted-mode test (D34). |
 
-   They would deploy together, once, after approval.
-2. **Which council and branch is the live data?** The field server runs with `council: com` (City of
-   Melbourne) in `deploy/aws/cdk.json`. Is the live data **`com` / `parking`**? The CoPP data is
-   only in the repository so far.
-3. **Console sign-in:** today console staff present the console token and pick themselves from the
-   roster (`X-Staff-Id`). Should console staff move to accounts in S1? Should the current console
-   path keep working during the transition, logged and with a sunset like D25?
-4. **Session length:** the rebuild's sessions last **8 hours**. Should an officer's handset session
-   last 8 hours, or until sign-off with a longer maximum to cover a long shift?
-5. **First accounts and password resets:**
-   - Who creates the first compliance lead account? I propose a one-off server command run by DTS
-     at deploy.
-   - How does a compliance lead reset an officer's password? I propose a temporary password that
-     must be changed at the next sign-in.
-6. **Geometry review page:** D22 moves the review tables and console page into S1. Should they stay
-   in S1 (adding to its size), or come in a small S1d after the CoPP files arrive?
+Still open: the sunset periods (Q15) for the old safety route names, `X-Officer-Number` and the
+console's roster pick.

@@ -8,6 +8,7 @@
  */
 import type { HotHitPayload, HotHitResponse, PatrolAreaAssignment, SharedSighting } from './types';
 import type { InfringementHandoff, InfringementResult } from './infringement';
+import type { HostHandoffVersions } from './handoffContract';
 
 export interface HotHitAnswer {
   response: HotHitResponse;
@@ -76,9 +77,10 @@ export interface EnforcementMapsHost {
   startInfringement?(handoff: InfringementHandoff): Promise<InfringementResult>;
   /**
    * Hand-off contract versions this host's wizard and verifier accept (docs/INFRINGEMENT-CONTRACT.md).
-   * Absent: the host predates versioning and accepts 1.0 only.
+   * A list, or an async lookup. Absent (or a lookup that fails): the host predates versioning and
+   * accepts 1.0 only.
    */
-  handoffVersions?: readonly string[];
+  handoffVersions?: HostHandoffVersions;
 }
 
 declare global {

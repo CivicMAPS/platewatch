@@ -2825,7 +2825,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       if (disposed) return;
       handoffId = handoff.handoffId;
       // Before the wizard: no number is allocated for a hand-off the host would reject.
-      assertHostAcceptsHandoff(host(), handoff);
+      await assertHostAcceptsHandoff(host(), handoff);
       void logAudit('infringement_start', { ...ids, handoffId, offence: offer.code, basis: offer.basis, variant: offer.internalVariant, officerNumber: handoff.officerNumber, vehicle: handoffVehicle });
       stage = 'wizard';
       const startedAt = Date.now();

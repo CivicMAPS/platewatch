@@ -1,0 +1,12 @@
+{
+  "$comment": "Conditions a PlateWatch release waits for (owner review of workstream 1, 13/12/2026). While a gate's satisfiedBy is null, CI does not sign a release APK from main and fails a v* tag, and npm run android:release stops. Fill satisfiedBy only after the owner approves; see docs/INFRINGEMENT-CONTRACT.md.",
+  "gates": [
+    {
+      "id": "civicmaps-verifier-handoff-1.1",
+      "introducedBy": "bef902f (infringement hand-off contract 1.0 / 1.1)",
+      "requires": "TechCorp25/CivicMaps-rebuild main has the hosted verifier that accepts hand-off contract 1.1 and standalone records labelled 1.0 (docs/INFRINGEMENT-CONTRACT.md, adoption step 1).",
+      "why": "Almost every hand-off the current client builds is 1.1 (offence.decisionRule is set on every timed-list scan). A host that has not adopted 1.1 refuses them before the wizard, so a release before step 1 would stop issuing in the field.",
+      "satisfiedBy": null
+    }
+  ]
+}

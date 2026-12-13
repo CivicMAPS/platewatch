@@ -141,7 +141,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const dir = await call('GET', '/api/console/directory', { token: CONSOLE, device: false });
     expect(dir.json).toMatchObject({ bootstrap: false });
     expect(dir.json.staff.map((x: { id: string }) => x.id).sort()).toEqual(['CL1', 'D1', 'S1', 'S2']);
-    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits'] });
+    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1'] });
     // OQ30-8: the council's offence labels, for devices only.
     expect((await call('GET', '/api/offences', { token: 'wrong', device: false })).status).toBe(401);
     expect((await call('GET', '/api/offences')).json).toEqual({ offences: [{ code: '701', label: 'Overstay time limit' }] });

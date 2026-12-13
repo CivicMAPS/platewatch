@@ -1321,11 +1321,11 @@ async function main() {
   // WF-S31 with a mock EnforcementMAPS host: no payment found → 702 → Issue infringement → hand-off
   // sheet → the wizard (mocked) issues → PIN shown, timing closed, record locked.
   await page.goto(timedUrl.replace('#/list/', '#/scan/'));
+  // Owner review 13/12/2026: first a host from before hand-off versioning (declares nothing, so 1.0
+  // only). The 1.1 hand-off is refused before its wizard opens: no number is allocated.
   await page.evaluate(() => {
-    window.EnforcementMAPS = {
-      handoffVersions: ['1.0', '1.1'],
-      startInfringement: async (h) => { window.__handoff = h; return { status: 'issued', number: '04471261121001836393', offenceCode: h.offence.suggestedCode, issuedAt: Date.now(), sync: 'pending' }; },
-    };
+    window.__wizardOpened = 0;
+    window.EnforcementMAPS = { startInfringement: async () => { window.__wizardOpened += 1; return { status: 'cancelled' }; } };
   });
   await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 20000 });
   await page.click('[data-testid=shutter]');
@@ -1359,18 +1359,42 @@ async function main() {
   await page.waitForSelector('[data-testid=handoff-plate-match]', { visible: true });
   await shot('handoff-sheet');
   await page.click('[data-testid=handoff-start]');
+  await page.waitForFunction(() => /Infringement not started: the infringement service cannot take hand-off 1\.1 yet \(it accepts 1\.0\)\. No number was used/.test(document.querySelector('[data-testid=toast]')?.textContent ?? ''));
+  if (await page.evaluate(() => window.__wizardOpened)) throw new Error('the wizard opened for a hand-off its host cannot take');
+  if (await page.$('[data-testid=pin-issued]')) throw new Error('a number was shown for a refused hand-off');
+  await shot('handoff-refused-undeclared-host');
+  // The same sighting, once the host takes 1.1.
+  await page.evaluate(() => {
+    window.EnforcementMAPS = {
+      handoffVersions: ['1.0', '1.1'],
+      startInfringement: async (h) => { window.__handoff = h; return { status: 'issued', number: '04471261121001836393', offenceCode: h.offence.suggestedCode, issuedAt: Date.now(), sync: 'pending' }; },
+    };
+  });
+  await page.waitForSelector('[data-testid=issue-infringement]', { visible: true });
+  await page.click('[data-testid=issue-infringement]');
+  await page.waitForSelector('[data-testid=handoff-sheet]', { visible: true });
+  await page.select('#handoff-registrationType', 'private');
+  await type('#handoff-make', 'Holden');
+  await page.select('#handoff-bodyType', 'hatchback');
+  await type('#handoff-colour', 'White');
+  await type('[data-testid=handoff-plate-again]', 'NOPAY1');
+  await page.waitForSelector('[data-testid=handoff-plate-match]', { visible: true });
+  await page.click('[data-testid=handoff-start]');
   await page.waitForSelector('[data-testid=pin-issued]', { visible: true });
   await waitText('04471 261121 001 8363 93');
   const handoff = await page.evaluate(() => window.__handoff);
   if (!['1.0', '1.1'].includes(handoff.schemaVersion) || handoff.offence.suggestedCode !== '702' || handoff.offence.basis !== 'no_payment_found' || handoff.offence.internalVariant !== 'no_payment' || handoff.vehicle.registration !== 'NOPAY1' || handoff.vehicle.make !== 'Holden' || handoff.vehicle.type !== 'hatchback' || handoff.vehicle.colour !== 'White' || handoff.vehicle.registrationType !== 'private' || handoff.vehicle.registrationState !== 'VIC' || !handoff.vehicle.plateReentry?.matched || !/^[0-9a-f]{64}$/.test(handoff.evidence[0].sha256))
     throw new Error(`unexpected hand-off ${JSON.stringify(handoff).slice(0, 300)}`);
+  // Which 1.1 additions the current client sets on this sighting (timed list, manual payment check).
+  if (handoff.schemaVersion !== '1.1' || handoff.offence.decisionRule !== 'time_first' || handoff.payment?.method !== 'manual')
+    throw new Error(`expected a 1.1 hand-off with decisionRule and payment.method: ${JSON.stringify({ v: handoff.schemaVersion, rule: handoff.offence.decisionRule, method: handoff.payment?.method })}`);
   await shot('pin-issued');
   await page.evaluate(() => { delete window.EnforcementMAPS; });
   await click('view record');
   await page.waitForSelector('[data-testid=record-infringement]', { visible: true });
   await page.waitForSelector('[data-testid=record-locked]', { visible: true });
   if (!(await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => /Delete/.test(b.textContent))?.disabled))) throw new Error('Delete enabled on a record with an issued infringement');
-  log('issue infringement (mock EnforcementMAPS host): 702 → vehicle details + licence plate entered twice (mismatch flagged) → hand-off payload → PIN 04471 261121 001 8363 93 shown, timing closed, record locked');
+  log('issue infringement (mock EnforcementMAPS host): a host that declares no hand-off versions refuses the 1.1 hand-off before its wizard (no number) → host takes 1.1 → 702 → vehicle details + licence plate entered twice (mismatch flagged) → hand-off payload → PIN 04471 261121 001 8363 93 shown, timing closed, record locked');
 
   // Verify the same first sighting whose GPS fix was checked at capture.
   await page.goto(gpsRecordUrl);
@@ -1525,6 +1549,24 @@ async function main() {
   await page.reload();
   await page.waitForFunction(() => document.querySelector('[data-testid=record-state-value]')?.textContent.trim() === 'NSW');
   await checkContrast('[data-testid=record-state]', 'record-state');
+  // Owner review 13/12/2026: a host that declares 1.0 only refuses the 1.1 hand-off before its wizard.
+  await page.evaluate(() => {
+    window.__wizardOpened = 0;
+    window.EnforcementMAPS = { handoffVersions: ['1.0'], startInfringement: async () => { window.__wizardOpened += 1; return { status: 'cancelled' }; } };
+  });
+  await page.waitForSelector('[data-testid=record-issue-702]', { visible: true });
+  await page.click('[data-testid=record-issue-702]');
+  await page.waitForSelector('[data-testid=handoff-sheet]', { visible: true });
+  await page.select('#handoff-registrationType', 'private');
+  await type('#handoff-make', 'Holden');
+  await page.select('#handoff-bodyType', 'hatchback');
+  await type('#handoff-colour', 'White');
+  await type('[data-testid=handoff-plate-again]', 'CARD02');
+  await page.click('[data-testid=handoff-start]');
+  await page.waitForFunction(() => /Infringement not started: the infringement service cannot take hand-off 1\.1 yet \(it accepts 1\.0\)\. No number was used/.test(document.querySelector('[data-testid=toast]')?.textContent ?? ''));
+  if (await page.evaluate(() => window.__wizardOpened)) throw new Error('the wizard opened for a hand-off its 1.0-only host cannot take');
+  if (await page.$('[data-testid=record-locked]')) throw new Error('the record was locked by a refused hand-off');
+  await shot('handoff-refused-1.0-host');
   await page.evaluate(() => {
     window.EnforcementMAPS = {
       handoffVersions: ['1.0', '1.1'],
@@ -1549,6 +1591,8 @@ async function main() {
   if (recordedHandoff?.vehicle.registrationState !== 'NSW') throw new Error(`Record hand-off lost the officer's state: ${recordedHandoff?.vehicle.registrationState}`);
   if (recordedHandoff?.offence.suggestedCode !== '702' || recordedHandoff.offence.internalVariant !== 'expired_session'
     || !recordedHandoff.evidence.some((item) => item.role === 'payment_ticket')) throw new Error('Record hand-off lost the 702 payment evidence');
+  if (recordedHandoff.schemaVersion !== '1.1' || recordedHandoff.offence.decisionRule !== 'time_first')
+    throw new Error(`expected a 1.1 record hand-off with decisionRule: ${JSON.stringify({ v: recordedHandoff.schemaVersion, rule: recordedHandoff.offence.decisionRule })}`);
   await page.evaluate(() => { delete window.EnforcementMAPS; });
   await checkCard('CARD03', /OVERDUE[\s\S]*Expired[\s\S]*Re-scan for overstay/i);
   await page.click('[data-testid=record-rescan]');
@@ -1576,7 +1620,7 @@ async function main() {
     await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onerror = reject; });
     db.close();
   }, cardIds);
-  log('record cards cover no payment, unpaid ticket, overdue, paid to limit and paid-only manual checks; the card actions work');
+  log('record cards cover no payment, unpaid ticket, overdue, paid to limit and paid-only manual checks; the card actions work; a host that declares only hand-off 1.0 refuses the 1.1 hand-off before its wizard (no number)');
 
   // Bulk import: the timed-segments template and a CivicMAPS-preview kerbside file together.
   await page.goto(`${ORIGIN}/#/import`);

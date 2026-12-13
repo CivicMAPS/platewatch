@@ -27,7 +27,11 @@ const ajv = new Ajv2020({ allErrors: true, strict: false, validateFormats: false
 const strict1_0 = ajv.compile(v1_0);
 const strict1_0Errors = (h: unknown) => (strict1_0(h) ? [] : (strict1_0.errors ?? []).map((e) => `${e.instancePath} ${e.message}${e.params && 'additionalProperty' in e.params ? ` ${e.params.additionalProperty}` : ''}`));
 
-/** SHA-256 of apps/platewatch/schemas/platewatch-infringement-handoff.v1.schema.json in CivicMaps-rebuild baa741b. */
+/**
+ * SHA-256 of the 1.0 schema, pinned to TechCorp25/CivicMaps-rebuild baa741b0b58888a7898cc93a996610a5ee5abef1
+ * (apps/platewatch/schemas/platewatch-infringement-handoff.v1.schema.json). CivicMaps took that file
+ * from PlateWatch 3d54c390c2e3c0ae0e1614be993b51f5145a1368 unchanged: the hash is the same at both.
+ */
 const CIVICMAPS_1_0_SHA256 = '36008e501212354a24f2ce6ee56e248c11c40a87c06f8f5beb8bb7d65e37132b';
 
 describe('1.0 is frozen as the CivicMaps embedded contract', () => {
@@ -161,12 +165,21 @@ describe('rejections', () => {
 });
 
 describe('host version gate (before the wizard allocates a number)', () => {
-  it('a host that declares nothing accepts 1.0 only', () => {
-    expect(() => assertHostAcceptsHandoff({}, { schemaVersion: '1.0' })).not.toThrow();
-    expect(() => assertHostAcceptsHandoff({}, { schemaVersion: '1.1' })).toThrow(/cannot take hand-off 1\.1/);
-    expect(() => assertHostAcceptsHandoff(undefined, { schemaVersion: '1.1' })).toThrow();
+  it('a host that declares nothing accepts 1.0 only', async () => {
+    await expect(assertHostAcceptsHandoff({}, { schemaVersion: '1.0' })).resolves.toBeUndefined();
+    await expect(assertHostAcceptsHandoff({}, { schemaVersion: '1.1' })).rejects.toThrow(/cannot take hand-off 1\.1/);
+    await expect(assertHostAcceptsHandoff(undefined, { schemaVersion: '1.1' })).rejects.toThrow();
   });
-  it('a host that declares 1.1 accepts both', () => {
-    for (const v of ['1.0', '1.1']) expect(() => assertHostAcceptsHandoff({ handoffVersions: ['1.0', '1.1'] }, { schemaVersion: v })).not.toThrow();
+  it('a host that declares only 1.0 refuses 1.1', async () => {
+    await expect(assertHostAcceptsHandoff({ handoffVersions: ['1.0'] }, { schemaVersion: '1.1' })).rejects.toThrow(/accepts 1\.0\)/);
+  });
+  it('a host that declares 1.1 accepts both, as a list or a lookup', async () => {
+    for (const v of ['1.0', '1.1']) {
+      await expect(assertHostAcceptsHandoff({ handoffVersions: ['1.0', '1.1'] }, { schemaVersion: v })).resolves.toBeUndefined();
+      await expect(assertHostAcceptsHandoff({ handoffVersions: async () => ['1.0', '1.1'] }, { schemaVersion: v })).resolves.toBeUndefined();
+    }
+  });
+  it('a lookup that fails counts as 1.0 only', async () => {
+    await expect(assertHostAcceptsHandoff({ handoffVersions: async () => { throw new Error('offline'); } }, { schemaVersion: '1.1' })).rejects.toThrow(/accepts 1\.0\)/);
   });
 });

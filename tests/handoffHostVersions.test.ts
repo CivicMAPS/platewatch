@@ -1,0 +1,74 @@
+/**
+ * Owner review of workstream 1 (13/12/2026): a handset must not send a 1.1 hand-off to a service
+ * that only knows 1.0. The development backend host asks its server (/api/health features:
+ * handoff-1.1); the check runs before the wizard, so no number is allocated.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import 'fake-indexeddb/auto';
+import { assertHostAcceptsHandoff } from '../src/lib/handoffContract';
+import { host } from '../src/lib/host';
+import { DEFAULT_SETTINGS } from '../src/lib/types';
+
+// The development host is installed on window; device storage keeps the server's last answer.
+const store = new Map<string, string>();
+const g = globalThis as unknown as { window?: unknown; localStorage?: unknown };
+g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
+g.window ??= { addEventListener() {}, removeEventListener() {}, localStorage: g.localStorage };
+const { installBackend, serverHandoffVersions } = await import('../src/lib/backend');
+
+let backendUrl = '';
+installBackend(() => ({ ...DEFAULT_SETTINGS, backendUrl, backendToken: 'dev-token', officerNumber: '4471' }));
+
+/** A stub server; `features` is what its /api/health lists, `down` makes every request fail. */
+function stub(state: { features?: string[]; down?: boolean }) {
+  const calls: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+    const path = input.slice(backendUrl.length);
+    calls.push(path);
+    if (state.down) throw new TypeError('Failed to fetch');
+    if (path === '/api/health') return new Response(JSON.stringify({ ok: true, council: 'test', version: '1', ...(state.features ? { features: state.features } : {}) }), { status: 200 });
+    return new Response('{}', { status: 200 });
+  }));
+  return calls;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  store.delete('platewatch.backendHandoffVersions.v1');
+  vi.restoreAllMocks();
+});
+
+describe('development backend host: hand-off versions come from its server', () => {
+  it('a server from before 1.1 takes 1.0 only, and a 1.1 hand-off is refused before the wizard', async () => {
+    backendUrl = 'https://old-server.example';
+    stub({ features: ['tag-permits'] });
+    expect(await serverHandoffVersions()).toEqual(['1.0']);
+    await expect(assertHostAcceptsHandoff(host(), { schemaVersion: '1.1' })).rejects.toThrow(/cannot take hand-off 1\.1/);
+    await expect(assertHostAcceptsHandoff(host(), { schemaVersion: '1.0' })).resolves.toBeUndefined();
+  });
+
+  it('a server that lists handoff-1.1 takes both', async () => {
+    backendUrl = 'https://new-server.example';
+    stub({ features: ['tag-permits', 'handoff-1.1'] });
+    expect(await serverHandoffVersions()).toEqual(['1.0', '1.1']);
+    await expect(assertHostAcceptsHandoff(host(), { schemaVersion: '1.1' })).resolves.toBeUndefined();
+  });
+
+  it('offline: the server\'s last answer holds, so an officer can still issue', async () => {
+    backendUrl = 'https://field-server.example';
+    stub({ features: ['handoff-1.1'] });
+    expect(await serverHandoffVersions()).toEqual(['1.0', '1.1']);
+    expect(host()?.handoffVersions).toBe(serverHandoffVersions);
+    const later = Date.now() + 6 * 60_000;
+    vi.spyOn(Date, 'now').mockReturnValue(later);
+    stub({ down: true });
+    expect(await serverHandoffVersions()).toEqual(['1.0', '1.1']);
+    await expect(assertHostAcceptsHandoff(host(), { schemaVersion: '1.1' })).resolves.toBeUndefined();
+  });
+
+  it('offline and never heard from: 1.0 only', async () => {
+    backendUrl = 'https://unknown-server.example';
+    stub({ down: true });
+    expect(await serverHandoffVersions()).toEqual(['1.0']);
+  });
+});

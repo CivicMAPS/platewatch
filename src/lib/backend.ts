@@ -27,7 +27,7 @@ import { serialPayment } from './paymentQueue';
 import { recordedPaymentOffer } from './recordSummary';
 import { missingExpiredTicketPhoto } from './paymentLookup';
 import { flagPermit } from './permitList';
-import { HANDOFF_VERSIONS } from './handoffContract';
+import { HANDOFF_VERSIONS, UNDECLARED_HOST_VERSIONS, type HandoffVersion } from './handoffContract';
 import type { HotHitPayload, InfringementRecord, IssuedRecord, ServiceEvent, PatrolAreaAssignment, PaymentSession, PlateFlag, PlateList, ScanRecord, Settings, SharedSighting, VoidReason } from './types';
 
 export interface BackendState {
@@ -307,6 +307,34 @@ async function serverKeepsTagPermits(): Promise<boolean> {
   const ok = Array.isArray(h.features) && h.features.includes('tag-permits');
   tagPermitSupport = { scope, ok, at: Date.now() };
   return ok;
+}
+
+/**
+ * Hand-off contract versions the configured server accepts (its /api/health lists handoff-1.1),
+ * per server (docs/INFRINGEMENT-CONTRACT.md). The last answer is kept in device storage so an
+ * officer can still issue offline; a server never heard from, or one without the feature, takes
+ * 1.0 only. Asked again after 5 minutes, so a server updated during the shift is noticed.
+ */
+const HANDOFF_VERSIONS_CACHE = 'platewatch.backendHandoffVersions.v1';
+let handoffSupport: { scope: string; versions: readonly HandoffVersion[]; at: number } | undefined;
+export async function serverHandoffVersions(): Promise<readonly HandoffVersion[]> {
+  const scope = serverScope();
+  if (handoffSupport?.scope === scope && Date.now() - handoffSupport.at < 300_000) return handoffSupport.versions;
+  try {
+    const h = await request<{ features?: unknown }>('GET', '/api/health', { timeoutMs: 8000 });
+    const versions: readonly HandoffVersion[] = Array.isArray(h.features) && h.features.includes('handoff-1.1') ? HANDOFF_VERSIONS : UNDECLARED_HOST_VERSIONS as readonly HandoffVersion[];
+    handoffSupport = { scope, versions, at: Date.now() };
+    try { localStorage.setItem(HANDOFF_VERSIONS_CACHE, JSON.stringify({ scope, versions })); } catch { /* kept in memory only */ }
+    return versions;
+  } catch {
+    // Offline or unreachable: the server's last answer, else 1.0 only.
+    try {
+      const c = JSON.parse(localStorage.getItem(HANDOFF_VERSIONS_CACHE) ?? 'null') as { scope?: string; versions?: unknown } | null;
+      const known = c?.scope === scope && Array.isArray(c.versions) ? c.versions.filter((v): v is HandoffVersion => (HANDOFF_VERSIONS as readonly unknown[]).includes(v)) : [];
+      if (known.length) return known;
+    } catch { /* fall through */ }
+    return UNDECLARED_HOST_VERSIONS as readonly HandoffVersion[];
+  }
 }
 
 async function pushFlag(item: OutboxItem): Promise<boolean> {
@@ -1107,8 +1135,8 @@ export function installBackend(getSettings: () => Settings): void {
     async hotProfile(plate, entryId) {
       return request<HotProfile>('GET', `/api/hot-profile?${new URLSearchParams({ plate, entryId })}`, { timeoutMs: 8000 });
     },
-    // The development server validates with server/handoffContract.ts.
-    handoffVersions: HANDOFF_VERSIONS,
+    // Whatever the configured server says it accepts (an older server: 1.0 only).
+    handoffVersions: serverHandoffVersions,
     async startInfringement(handoff: InfringementHandoff) {
       if (!isConfigured()) throw new Error('No backend configured.');
       const scanId = String((handoff.sighting as { scanId?: string } | undefined)?.scanId ?? '');

@@ -47,9 +47,24 @@ export function minimumHandoffVersion(h: unknown): HandoffVersion {
   return v1_1FeaturesUsed(h).length ? '1.1' : '1.0';
 }
 
+/** How a host declares the versions it accepts: a fixed list, or asked when needed (the development backend asks its server). */
+export type HostHandoffVersions = readonly string[] | (() => Promise<readonly string[]>);
+
+/** The versions a host accepts. A host that declares nothing, or cannot say, accepts 1.0 only. */
+export async function hostHandoffVersions(host: { handoffVersions?: HostHandoffVersions } | undefined): Promise<readonly string[]> {
+  const declared = host?.handoffVersions;
+  if (!declared) return UNDECLARED_HOST_VERSIONS;
+  if (typeof declared !== 'function') return declared;
+  try {
+    return await declared();
+  } catch {
+    return UNDECLARED_HOST_VERSIONS;
+  }
+}
+
 /** Throws, before the wizard opens, when the host would reject this hand-off's version. */
-export function assertHostAcceptsHandoff(host: { handoffVersions?: readonly string[] } | undefined, handoff: { schemaVersion: string }): void {
-  const accepted = host?.handoffVersions ?? UNDECLARED_HOST_VERSIONS;
+export async function assertHostAcceptsHandoff(host: { handoffVersions?: HostHandoffVersions } | undefined, handoff: { schemaVersion: string }): Promise<void> {
+  const accepted = await hostHandoffVersions(host);
   if (accepted.includes(handoff.schemaVersion)) return;
-  throw new Error(`This EnforcementMAPS version cannot take hand-off ${handoff.schemaVersion} (it accepts ${accepted.join(', ') || 'none'}). Update EnforcementMAPS before issuing.`);
+  throw new Error(`the infringement service cannot take hand-off ${handoff.schemaVersion} yet (it accepts ${accepted.join(', ') || 'none'}). No number was used. It must be updated before issuing.`);
 }

@@ -4,37 +4,56 @@ Workstream 1 of the CivicMaps integration readiness review (13/12/2026): *infrin
 compatibility*. This document covers the payload PlateWatch passes to the Issue Infringement wizard
 (WF-S31). The wizard sends it back inside the signed issued record.
 
+> **Release gate.** No PlateWatch release containing this contract ships before CivicMaps has
+> adopted the 1.1 verifier (step 1 below). See [Release gate](#release-gate).
+
 ## Versions
 
 | Version | Schema | Status |
 |---|---|---|
-| 1.0 | `schemas/platewatch-infringement-handoff.v1.schema.json` | **Frozen.** Byte-identical to the copy CivicMaps embeds (CivicMaps-rebuild `baa741b`, `apps/platewatch/schemas/`, taken from PlateWatch `3d54c39`). Do not edit it. |
+| 1.0 | `schemas/platewatch-infringement-handoff.v1.schema.json` | **Frozen.** The contract CivicMaps embeds. Do not edit it. |
 | 1.1 | `schemas/platewatch-infringement-handoff.v1.1.schema.json` | Current. 1.0 plus the five additions below and nothing else. |
 
-1.1 adds:
+### Which commits the 1.0 file is pinned to
 
-| Path | Purpose |
-|---|---|
-| `offence.decisionRule` | Time-first offence decision (701 before 702) |
-| `payment.method` | Automatic lookup or the officer's own check (WF-S30 rev B) |
-| `payment.lastValidPayment` | Latest payment found for another area, segment or side (WF-S30 30i) |
-| `evidence[].role = "payment_ticket"` | Photo of an expired dashboard ticket (OQ30-3) |
-| `sighting.positionCheck` | "Same position? (tyre/valve)" answer on an overstay (field test 2026-12-07 1.4) |
+The test pins the 1.0 file by its SHA-256 `36008e501212354a24f2ce6ee56e248c11c40a87c06f8f5beb8bb7d65e37132b`.
+The two commit references describe the same bytes:
 
-The list is `V1_1_ADDITIONS` in `src/lib/handoffContract.ts`. A test removes these five additions
-from the 1.1 schema and checks that the result equals 1.0. Any other change to 1.1 fails it.
+- **PlateWatch `3d54c390c2e3c0ae0e1614be993b51f5145a1368`** (PR #10) is where the file came from.
+  CivicMaps-rebuild `apps/platewatch/HOST-INTEGRATION.md` names this commit as the source of the
+  embedded copy.
+- **CivicMaps-rebuild `baa741b0b58888a7898cc93a996610a5ee5abef1`** (main on 13/12/2026) is the commit
+  the check was made against. Its `apps/platewatch/schemas/platewatch-infringement-handoff.v1.schema.json`
+  has this hash.
 
-Any further change needs a new version (1.2 and on) and its own schema file. Existing versions are
-never edited.
+The hash is the same at both commits: the CivicMaps copy is still byte-identical to its source. The
+pin in `tests/handoffContract.test.ts` is the CivicMaps-rebuild `baa741b` file. With
+`CIVICMAPS_REBUILD_DIR` set, the test also compares bytes against that checkout.
+
+### What 1.1 adds
+
+| Path | Purpose | How often the current client sets it |
+|---|---|---|
+| `offence.decisionRule` | Time-first offence decision (701 before 702) | **On every new hand-off.** It is set whenever the scan has `meta.timingLocation`, and every scan on a timed list gets one (`src/ui/views/scan.ts`, scan metadata). Infringements are only offered on timed lists. Only scans captured before `timingLocation` existed lack it. |
+| `sighting.positionCheck` | "Same position? (tyre/valve)" (field test 2026-12-07 1.4) | **On every 701 from an overstay.** The builder refuses an overstay without it. Absent on a 702 at the first sighting. |
+| `payment.method` | Automatic lookup or the officer's own check (WF-S30 rev B) | **Whenever the hand-off carries a payment check made by the current client.** Lookups and manual checks both set it (`src/lib/paymentLookup.ts`). |
+| `payment.lastValidPayment` | Latest payment for another area, segment or side (WF-S30 30i) | Only when the lookup found payments elsewhere and none here. |
+| `evidence[].role = "payment_ticket"` | Photo of an expired dashboard ticket (OQ30-3) | Only for an expired ticket with its photo. |
+
+**In practice every hand-off from the current client is 1.1**, because of `decisionRule` alone.
+The browser smoke test checks this: the scan-screen 702 hand-off is 1.1 with `decisionRule` and
+`payment.method`, and the record-screen 702 hand-off is 1.1 with `decisionRule` and `payment_ticket`.
+Labelling payloads with the lowest version does not keep these at 1.0. It only matters for records
+captured before `timingLocation` existed.
+
+`V1_1_ADDITIONS` in `src/lib/handoffContract.ts` lists the five additions. A test removes them from
+1.1 and checks that what is left equals 1.0. Any other change to 1.1 fails it. A further change
+needs a new version (1.2 and on) and its own schema file; existing versions are never edited.
 
 ## Labelling (the builder)
 
 `buildHandoff` labels each payload with the **lowest version that describes it**
-(`minimumHandoffVersion`):
-
-- A payload that uses none of the 1.1 additions is labelled `1.0`. It validates against the frozen
-  CivicMaps schema.
-- Otherwise it is labelled `1.1`.
+(`minimumHandoffVersion`): `1.0` when it uses none of the additions, otherwise `1.1`.
 
 ## Acceptance (the verifier)
 
@@ -45,29 +64,86 @@ never edited.
 | `1.1` | valid 1.1 | accepted | `1.1` |
 | `1.0` | valid 1.0 | accepted | `1.0` |
 | `1.0` | fails 1.0, valid under the 1.1 rules | accepted | `1.0-standalone` |
-| `1.0` / `1.1` | anything else | number **rejected** (`invalid_handoff`), statement kept in the chain | — |
+| `1.0` / `1.1` | anything else | number **rejected** (`invalid_handoff`); the statement is kept in the chain | — |
 | other / missing | — | number **rejected** | — |
 
-`1.0-standalone` covers records that standalone PlateWatch 1.4–1.6 built with 1.1 fields but still
-labelled `1.0`, before the versions were split. They are signed and may already be queued on
+`1.0-standalone` covers records that standalone PlateWatch built with 1.1 fields while still
+labelling them `1.0` (Nov–Dec 2026, before the split). They are signed and may already be queued on
 handsets. They are **never relabelled or rewritten**: the check runs on a relabelled copy, and the
-record's signed hash must still match.
-
-The profile is stored on the `issued` event (`infringement_events.data.handoffContract`).
+record's signed hash must still match. The profile is stored on the `issued` event
+(`infringement_events.data.handoffContract`).
 
 ## Host version gate (before a number is allocated)
 
-The host declares what its wizard and verifier accept in `EnforcementMapsHost.handoffVersions`:
+A host declares the versions it accepts in `EnforcementMapsHost.handoffVersions`, as a list or an
+async lookup:
 
-- A host that declares nothing predates versioning and is treated as **1.0 only**. CivicMaps
-  embedded PlateWatch 1.0.0 is in this group.
-- The development backend host declares `['1.0', '1.1']`.
+- **No declaration, or a lookup that fails:** 1.0 only. CivicMaps embedded PlateWatch 1.0.0 is in
+  this group.
+- **The development backend host** asks its server. A server whose `/api/health` lists
+  `handoff-1.1` takes 1.0 and 1.1. Any other server takes 1.0 only, which includes the deployed
+  standalone server, 1.3.0. The last answer is kept per server on the device, so an officer can
+  still issue offline. A server never heard from takes 1.0 only.
 
 `assertHostAcceptsHandoff` runs on the scan and record screens after the payload is built and
-before the wizard opens. A payload the host cannot take is stopped there with a message ("Update
-EnforcementMAPS before issuing"). No infringement number is allocated or consumed. This addresses
-the review's finding that an officer could finish a newer workflow and only be rejected at
-confirmation.
+before the wizard opens. A payload the host cannot take is stopped there, with "the infringement
+service cannot take hand-off 1.1 yet … No number was used". No infringement number is allocated or
+consumed.
+
+The gate stops new issues; it does not make them work. Because every current hand-off is 1.1, an
+upgraded client paired with a 1.0-only host **cannot issue at all**. That is why the release gate
+below exists.
+
+## Release gate
+
+`release-gates.json` holds the gate `civicmaps-verifier-handoff-1.1`. While its `satisfiedBy` is
+`null`:
+
+- CI (`.github/workflows/android-apk.yml`) **fails a `v*` tag** before anything is published, and on
+  `main` builds the debug APK only. No release APK is signed and nothing is published for in-app
+  updates.
+- `npm run android:release` stops at `npm run release:gates`.
+- `tests/releaseGates.test.ts` checks the gate is recorded, the checker's rules, and that every
+  signing and publish step in the workflow depends on the gate step.
+
+**To close it** (owner approval required): once the CivicMaps-rebuild PR for step 1 is merged to
+its main, set:
+
+```json
+"satisfiedBy": { "pr": "https://github.com/TechCorp25/CivicMaps-rebuild/pull/<n>", "mergeCommit": "<40-character merge commit>", "approvedBy": "<owner>" }
+```
+
+The gate is conservative. The standalone PlateWatch server is its own verifier, and an updated
+standalone server accepts 1.1. The gate still holds every release until CivicMaps is ready, as the
+owner directed.
+
+## Records queued before step 1
+
+**On CivicMaps (EnforcementMAPS) handsets.** The embedded PlateWatch 1.0.0 builder (from `3d54c39`, as adapted in
+CivicMaps) never sets any of the five additions (none appear in CivicMaps-rebuild `apps/platewatch/src`). Its
+queued records are therefore plain 1.0. They pass CivicMaps' current verifier, and they pass the 1.1
+verifier as profile `1.0`. There are no `1.0-standalone` records in CivicMaps queues, and nothing
+needs to be done for them before or after step 1.
+
+**On standalone PlateWatch handsets.** Each queued bundle carries the server it was signed for
+(`StoredBundle.scope`, `src/lib/signer.ts`); signing keys are per server too. These bundles go only
+to that standalone PlateWatch server, never to CivicMaps' verifier:
+
+| Standalone server | Queued `1.0-standalone` record | New 1.1 hand-off from an upgraded client |
+|---|---|---|
+| Deployed 1.3.0 (`ffe8f20`, its 1.0 schema already has all five fields) | Accepted | Stopped before the wizard: 1.3.0 does not list `handoff-1.1`, so 1.0 only |
+| This change or later | Accepted as `1.0-standalone`, record unchanged | Accepted as `1.1` |
+
+Upgrading the client does not touch queued bundles. They are signed, kept as they are, and sent
+unchanged.
+
+**If a `1.0-standalone` record ever reached CivicMaps' current verifier** (only possible if a
+standalone queue were moved to CivicMaps, which nothing does): it fails schema validation. That is
+a business-rule failure, not a chain failure. The statement joins the chain, later statements from
+the handset continue, and the number is marked `rejected` (`invalid_handoff`) with the record kept.
+The number is consumed. It cannot be reissued, because reissue needs an issued infringement, so a
+new infringement would be needed. Step 1 removes this case, because the 1.1 verifier accepts these
+records.
 
 ## Authority
 
@@ -77,31 +153,40 @@ confirmation. Nothing in `src/lib/inNumber.ts`, `src/lib/signer.ts` or the chain
 
 ## Adopting it in CivicMaps (order matters)
 
-1. **Hosted verifier first.** Copy `schemas/platewatch-infringement-handoff.v1.1.schema.json` and
-   `server/handoffContract.ts` into `apps/platewatch`. In `server/verify.ts` (`applyVerifiedIssue`),
-   replace `validateHandoff(r.handoff)` with `checkHandoff(r.handoff).ok`. The 1.0 schema file is
-   already identical and does not change.
-2. Deploy the verifier. Payloads already queued (1.0 and standalone-labelled 1.0) stay valid.
+1. **Hosted verifier first.** In CivicMaps-rebuild `apps/platewatch`:
+   - Copy in `schemas/platewatch-infringement-handoff.v1.1.schema.json` and `server/handoffContract.ts`.
+   - In `server/verify.ts` (`applyVerifiedIssue`), replace `validateHandoff(r.handoff)` with
+     `checkHandoff(r.handoff)`, and record its profile on the `issued` event.
+   - The 1.0 schema file is already identical and does not change.
+2. Deploy that verifier. Queued records (plain 1.0) stay valid.
 3. **Then the hosts.** Set `handoffVersions: ['1.0', '1.1']` on the EnforcementMAPS host only where
    step 2 is live.
-4. Then ship the newer PlateWatch client. Until step 3, it keeps issuing 1.0 payloads to that host and
-   stops a 1.1 payload before allocation.
+4. **Close the release gate** (owner approval), then ship the newer PlateWatch client. Until step 3,
+   a host stops 1.1 payloads before allocation.
+
+For the standalone server: deploy this server before, or together with, any client that includes
+this change. An older server keeps upgraded clients at 1.0, so they cannot issue.
 
 ## Evidence
 
 | Check | Where |
 |---|---|
-| 1.0 schema is byte-identical to CivicMaps `baa741b` (SHA-256 `36008e50…`; also compared with a checkout when `CIVICMAPS_REBUILD_DIR` is set) | `tests/handoffContract.test.ts` |
+| 1.0 schema pinned by SHA-256 to CivicMaps-rebuild `baa741b` (same bytes as PlateWatch `3d54c39`); byte comparison with a checkout when `CIVICMAPS_REBUILD_DIR` is set | `tests/handoffContract.test.ts` |
 | 1.1 = 1.0 + exactly the five additions | `tests/handoffContract.test.ts` |
-| The five review failures are reproduced against 1.0 with the same errors, then accepted (`1.0-standalone` unchanged; `1.1` when relabelled) | `tests/fixtures/handoff/standalone-1.0/`, `tests/handoffContract.test.ts` |
+| The five review failures reproduced against 1.0 with the same errors, then accepted (`1.0-standalone` unchanged; `1.1` when relabelled) | `tests/fixtures/handoff/standalone-1.0/`, `tests/handoffContract.test.ts` |
 | Payloads from the CivicMaps embedded builder (captured from its own tests at `baa741b`) stay valid as `1.0` | `tests/fixtures/handoff/embedded-1.0/` |
-| Every addition, alone, needs 1.1; the detector agrees with the schema | `tests/handoffContract.test.ts` |
-| Signed issue of 1.0, standalone 1.0 and 1.1 records through the verifier; stored record hash = signed hash; invalid 1.1 rejected, chain kept | `tests/server.test.ts` (PostgreSQL) |
-| Builder labels 1.0 when no addition is used, 1.1 otherwise | `tests/infringement.test.ts` |
+| Signed issue of 1.0, standalone 1.0 and 1.1 records through the verifier; stored record hash = signed hash; invalid 1.1 rejected with the chain kept | `tests/server.test.ts` (PostgreSQL) |
+| Hosts that declare nothing, or only 1.0, refuse 1.1 before the wizard; a failing lookup counts as 1.0 | `tests/handoffContract.test.ts` |
+| The development host follows its server (`handoff-1.1`), keeps the answer offline, and takes 1.0 only from a server never heard from | `tests/handoffHostVersions.test.ts` |
+| In the app: a host that declares nothing (scan screen) and one that declares only 1.0 (record screen) refuse the 1.1 hand-off. The wizard is never opened, no number is shown, and the record is not locked. | `scripts/smoke-test.mjs` checks 35 and 39 |
+| Real hand-offs are 1.1 (`decisionRule` on both; `payment.method` / `payment_ticket`) | `scripts/smoke-test.mjs` checks 35 and 39 |
+| Release gate recorded, enforced in CI and `android:release` | `release-gates.json`, `tests/releaseGates.test.ts` |
 
 ## Not yet verified
 
-- The CivicMaps hosted verifier running this contract. CivicMaps was only read, not changed, so
-  this needs the adoption steps above and its own CI.
+- The CivicMaps hosted verifier running this contract (step 1 has not been merged in CivicMaps-rebuild).
 - Signed issue, confirmation, rejection and reissue end to end on an upgraded handset, including
-  bundles that were queued before the upgrade.
+  bundles queued before the upgrade.
+- `npm run smoke:backend` (browser, real backend). It stops at device-key approval, before any
+  infringement step, on this branch and on the baseline `ab564c1` alike. That failure is
+  pre-existing and unrelated to this change.

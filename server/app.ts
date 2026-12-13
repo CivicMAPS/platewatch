@@ -130,7 +130,8 @@ export function createApp(db: Db, cfg: Config) {
   r.on('GET', '/api/health', async () => {
     await db.query('select 1');
     // features: what handsets may rely on. tag-permits: PX2 tags and permit details on tags are kept.
-    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features: ['tag-permits'] };
+    // handoff-1.1: issued records with hand-off contract 1.1 are accepted (server/handoffContract.ts).
+    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features: ['tag-permits', 'handoff-1.1'] };
   });
 
   /* ─────────────────────────── Device API ─────────────────────────── */

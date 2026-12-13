@@ -561,7 +561,7 @@ export function recordView(params: Record<string, string>, app: App): View {
       });
       handoffId = payload.handoffId;
       // Before the wizard: no number is allocated for a hand-off the host would reject.
-      assertHostAcceptsHandoff(host(), payload);
+      await assertHostAcceptsHandoff(host(), payload);
       void logAudit('infringement_start', { ...ids, handoffId, observationId: current.timing.id, listId: current.sighting.listId, offence: current.offer.code, basis: current.offer.basis, variant: current.offer.internalVariant, officerNumber: payload.officerNumber, vehicle: entry.vehicle });
       stage = 'wizard';
       const startedAt = Date.now();

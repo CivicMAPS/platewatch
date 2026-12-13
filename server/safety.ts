@@ -180,8 +180,15 @@ export async function raiseAlert(
   const a = { ...input, id: input.id ?? randomUUID() };
   const sameHit = (await q.query<{ id: string }>(`select id from alerts where hit_id = $1 and kind = $2 and ${HIT_RULE} limit 1`, [a.hitId ?? null, a.kind])).rows[0];
   if (sameHit) return { id: sameHit.id, created: false };
-  const dup = (await q.query<{ id: string }>('select id from alerts where id = $1', [a.id])).rows[0];
-  if (dup) return { id: dup.id, created: false };
+  // A caller-named ID (a handset's Code 1 ID, a retry key) is the same alert only when it is the
+  // caller's own of the same kind: an ID that names someone else's alert never returns it, and the
+  // caller's emergency is raised under a fresh ID instead.
+  const dup = (await q.query<{ id: string; kind: string; officer_number: string; device_key_id: string | null }>('select id, kind, officer_number, device_key_id from alerts where id = $1', [a.id])).rows[0];
+  if (dup) {
+    const own = dup.kind === a.kind && dup.officer_number === a.officerNumber && (a.officerNumber !== 'unknown' || dup.device_key_id === (a.keyId ?? null));
+    if (own) return { id: dup.id, created: false };
+    a.id = randomUUID();
+  }
   const day = councilDay(a.now, cfg.timeZone);
   const r = await softCode1Recipients(q, a.officerNumber, day, cfg.defaultBranch);
   // A Code 1 goes to the whole branch: every console role and every officer handset.

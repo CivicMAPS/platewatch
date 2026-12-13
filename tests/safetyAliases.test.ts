@@ -241,6 +241,27 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
     }
   });
 
+  it("an Idempotency-Key naming someone else's alert neither returns it nor stops the caller's own Code 1", async () => {
+    const theirs = await call('POST', '/api/safety/code1', { officer: '5123', body: { note: 'Not for 4471' } }); // 5123's open Code 1
+    expect(theirs.json.alert.officerNumber).toBe('5123');
+    for (const open of (await live()).json.alerts.filter((x: { officerNumber: string; kind: string }) => x.officerNumber === '4471' && x.kind === 'code1')) {
+      expect((await call('POST', `/api/safety/code1/${open.id}/cancel`, { body: { reason: 'clear for test' } })).status).toBe(200);
+    }
+    const id = theirs.json.alert.id as string;
+    const mine = await call('POST', '/api/safety/code1', { headers: { 'Idempotency-Key': id }, body: {} });
+    expect([mine.status, mine.json.created, mine.json.alert.id === id]).toEqual([201, true, false]);
+    expect(mine.json.alert).toMatchObject({ officerNumber: '4471', status: 'active' });
+    // The same on the hit response path: a CODE 1 answer is raised, not replaced by the other alert.
+    const h = newHit();
+    await call('POST', '/api/safety/hot-list-hits', { body: h });
+    const answer = await call('POST', `/api/safety/hot-list-hits/${h.id}/response`, { headers: { 'Idempotency-Key': id }, body: { response: 'code1' } });
+    expect(answer.json.alert.id === id).toBe(false);
+    expect(answer.json.alert).toMatchObject({ officerNumber: '4471', kind: 'code1' });
+    for (const [who, a] of [['4471', mine.json.alert.id], ['4471', answer.json.alert.id], ['5123', id]]) {
+      expect((await call('POST', `/api/safety/code1/${a}/cancel`, { officer: who, body: { reason: 'test' } })).status).toBe(200);
+    }
+  });
+
   it("an officer's CODE 1 and a console escalation of the same soft Code 1 at once: no deadlock, one Code 1", async () => {
     const h = newHit();
     await call('POST', '/api/safety/hot-list-hits', { body: h });

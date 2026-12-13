@@ -13,6 +13,7 @@
  * The handset pushes the soft Code 1 at its deadline; the watchdog raises it here as well if the
  * handset could not (lost signal, damaged), after a grace period.
  */
+import { ON_DUTY_SQL } from './duty';
 import { plateKey, normalisePlate } from '../src/lib/plate';
 import { tx, type Db, type Tx } from './db';
 import { HttpError, need, num, str, type Ctx, type Router, type StaffRole } from './http';
@@ -49,14 +50,15 @@ export async function officerOf(q: Q, officerNumber: string): Promise<{ id: stri
 }
 
 /**
- * Soft Code 1 recipients: dispatch, plus the officer's own team supervisor when on shift today;
+ * Soft Code 1 recipients: dispatch, plus the officer's own team supervisor when on shift (on duty);
  * otherwise every team supervisor of the branch on shift today and the compliance lead.
  */
 export async function softCode1Recipients(q: Q, officerNumber: string, day: string, defaultBranch: string): Promise<Recipients & { officer: Awaited<ReturnType<typeof officerOf>> }> {
   const officer = await officerOf(q, officerNumber);
   const branch = officer?.branch ?? defaultBranch;
   const onShift = (extra: string, params: unknown[]) =>
-    q.query<{ id: string }>(`select s.id from staff s join shifts h on h.staff_id = s.id and h.day = $1 where s.active and s.branch = $2 ${extra}`, [day, branch, ...params]);
+    // D24, D35: on duty for staff with an account; today's roster for staff without one.
+    q.query<{ id: string }>(`select s.id from staff s where s.active and s.branch = $2 and ${ON_DUTY_SQL} ${extra}`, [day, branch, ...params]);
   if (officer?.team) {
     const own = await onShift("and s.role = 'team_supervisor' and s.team = $3", [officer.team]);
     if (own.rows.length) return { officer, roles: ['dispatch'], staffIds: own.rows.map((r) => r.id), fallback: false, branch, reason: `Team ${officer.team} supervisor on shift` };

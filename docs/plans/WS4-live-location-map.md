@@ -34,7 +34,7 @@ overstays, permits and payment checks. This phase adds the map and location laye
 
 ### Owner decisions (12–13/12/2026), do not reopen
 
-These answer C1–C7 of the S0/S1 playback, Q1, Q4, Q6, Q9–Q14 (§7), two questions raised in S0 (D27, D28) and the S1 plan's questions (D29–D34).
+These answer C1–C7 of the S0/S1 playback, Q1, Q4, Q6, Q9–Q14 (§7), two questions raised in S0 (D27, D28) and the S1 plan's questions (D29–D34), and two S1b questions (D35, D36, 13/12/2026).
 
 | # | Decision |
 |---|---|
@@ -64,6 +64,8 @@ These answer C1–C7 of the S0/S1 playback, Q1, Q4, Q6, Q9–Q14 (§7), two ques
 | D32 Handset session length | A handset session lasts **until duty sign-off, 14 hours at most**. An expired or missing session **never blocks a Code 1**: the D25-style device path stays for Code 1. |
 | D33 First accounts and resets | A **one-off server command**, run by DTS (ECS task), creates the first compliance lead. Compliance leads reset an officer's password with a **temporary password that must be changed at the next sign-in**. Every step audited. (Standalone build only: hosted, accounts belong to CivicMAPS identity.) |
 | D34 Standalone and hosted | The same server runs **standalone** (PlateWatch accounts, sign-in, duty, safety routes) or **hosted** in the rebuild (`apps/platewatch/server/host.ts`: CivicMAPS supplies the principal, context, schema, duty and safety service; PlateWatch's stand-in is off). Identity, sessions and context sit behind one interface with both implementations. The exports the host uses (`createApp`, `migrate`, `txChanges`, `applyVerifiedIssue`, `send`) keep their signatures, and **a test runs the app the way `host.ts` does**, so no slice can break the embedding. New migrations avoid the host's own table names (`managed_lists`, `managed_issue_keys`, `hosted_objects`). |
+| D35 Duty transition | Soft Code 1 recipients and "on shift": **a staff member with an account counts only when signed on duty; one without an account still counts from today's shifts roster** (the console roster pick), until the legacy sunset (Q15). Mirrors D25: legacy users keep today's behaviour. |
+| D36 Legacy-use log | Each legacy use (D25 `X-Officer-Number` from a 1.6.0 handset; D31 console roster pick) is **counted, not logged per request**: one row per device key (or staff ID), route and officer number, with first seen, last seen and a use count; a new row when the officer number changes. |
 
 ### 2.1 Tenancy model (S1 onward)
 

@@ -81,6 +81,19 @@ export function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   });
 }
 
+/** The configured CORS policy (PLATEWATCH_CORS_ORIGINS): one place for the apps and the front router. */
+export function applyCors(origins: readonly string[], req: IncomingMessage, res: ServerResponse): void {
+  const origin = req.headers.origin;
+  if (!origin) return;
+  const any = origins.includes('*');
+  if (!any && !origins.includes(origin)) return;
+  res.setHeader('Access-Control-Allow-Origin', any ? '*' : origin);
+  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Device-Key, X-Officer-Number, X-Content-SHA256, X-Staff-Id, X-PlateWatch-Session, X-CivicMAPS-Context');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+  res.setHeader('Access-Control-Max-Age', '600');
+}
+
 export function send(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   if (res.headersSent) return;
   if (Buffer.isBuffer(body)) {

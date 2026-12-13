@@ -78,7 +78,7 @@ describe('front router', () => {
     const get = (h: Record<string, string> = {}) => fetch(`${base}/api/health`, { headers: h }).then(async (r) => [r.status, await r.text()]);
     expect(await get()).toEqual([200, 'A']);
     expect(await get({ 'X-CivicMAPS-Context': a.toUpperCase() })).toEqual([200, 'A']);
-    expect(await get({ 'X-CivicMAPS-Context': b })).toEqual([403, JSON.stringify({ error: 'This context is not available to you.' })]);
+    expect(await get({ 'X-CivicMAPS-Context': b })).toEqual([403, JSON.stringify({ error: 'context', message: 'This context is not available to you.' })]);
     expect((await get({ 'X-CivicMAPS-Context': 'nonsense' }))[0]).toBe(403);
   });
 

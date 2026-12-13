@@ -8,10 +8,11 @@
  * same code against the same tables.
  */
 import controlC001 from './migrations/control/C001_tenancy.sql?raw';
+import controlC002 from './migrations/control/C002_identity.sql?raw';
 import { createPool, migrate, type Db, type Migration } from './db';
 
 export const CONTROL_SCHEMA = 'platewatch_control';
-export const CONTROL_MIGRATIONS: Migration[] = [{ id: 'C001_tenancy', sql: controlC001 }];
+export const CONTROL_MIGRATIONS: Migration[] = [{ id: 'C001_tenancy', sql: controlC001 }, { id: 'C002_identity', sql: controlC002 }];
 /** Advisory lock held while the first context is created or the data moves (migrations use 727101). */
 export const TENANCY_LOCK = 727103;
 

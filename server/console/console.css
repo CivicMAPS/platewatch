@@ -15,6 +15,14 @@ button, input, select, textarea { font: inherit; }
 nav.tabs { display: flex; gap: 4px; padding: 0 20px; background: var(--civic-primary); flex-wrap: wrap; }
 nav.tabs button { background: transparent; color: rgba(255,255,255,.8); border: 0; border-bottom: 3px solid transparent; padding: 10px 12px; cursor: pointer; font-weight: 600; min-height: 44px; }
 nav.tabs button[aria-current="page"] { color: #fff; border-bottom-color: var(--status-alert); }
+nav.tabs .menu { position: relative; }
+nav.tabs .caret { margin-left: 6px; font-size: 11px; opacity: .8; }
+nav.tabs .sub { margin-left: 6px; font-weight: 500; opacity: .85; }
+nav.tabs .sub::before { content: '· '; }
+nav.tabs .menu-list { position: absolute; top: 100%; left: 0; z-index: 20; min-width: 200px; display: flex; flex-direction: column; background: #fff; border: 1px solid var(--civic-border, #d0d5dd); border-radius: 8px; box-shadow: 0 8px 24px rgba(16,24,40,.16); padding: 4px; }
+nav.tabs .menu-list button { color: var(--civic-text, #1d2939); text-align: left; border-bottom: 0; border-left: 3px solid transparent; border-radius: 4px; min-height: 40px; }
+nav.tabs .menu-list button:hover, nav.tabs .menu-list button:focus-visible { background: rgba(16,24,40,.06); }
+nav.tabs .menu-list button[aria-current="page"] { border-left-color: var(--status-alert); color: var(--civic-text, #1d2939); }
 nav.tabs .count { display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 6px; border-radius: 10px; background: var(--status-alert); color: var(--status-alert-text); font-size: 12px; text-align: center; }
 
 main { padding: 16px 20px 40px; max-width: 1280px; margin: 0 auto; }

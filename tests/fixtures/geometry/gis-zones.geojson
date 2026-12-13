@@ -1,0 +1,90 @@
+{
+ "type": "FeatureCollection",
+ "civicmaps": {
+  "contract": "civicmaps.geometry_import",
+  "version": 1,
+  "dataset": "zones",
+  "council": "copp",
+  "source": {
+   "kind": "council-gis",
+   "name": "SYNTHETIC test fixture: council GIS export (not council data)",
+   "referenceDate": "2026-12-13"
+  }
+ },
+ "features": [
+  {
+   "type": "Feature",
+   "id": "gis-13",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       144.95,
+       -37.845
+      ],
+      [
+       144.9571098,
+       -37.845
+      ],
+      [
+       144.9571098,
+       -37.8414068
+      ],
+      [
+       144.95,
+       -37.8414068
+      ],
+      [
+       144.95,
+       -37.845
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "zoneId": "copp-patrol-13",
+    "scheme": "patrol",
+    "code": "13",
+    "displayName": "Albert Park"
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "gis-10",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       144.9568368,
+       -37.845
+      ],
+      [
+       144.9636509,
+       -37.845
+      ],
+      [
+       144.9636509,
+       -37.8414068
+      ],
+      [
+       144.9568368,
+       -37.8414068
+      ],
+      [
+       144.9568368,
+       -37.845
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "zoneId": "copp-patrol-10",
+    "scheme": "patrol",
+    "code": "10",
+    "displayName": "South Melbourne"
+   }
+  }
+ ]
+}

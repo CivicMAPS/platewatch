@@ -12,6 +12,7 @@ import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '
 import { approve, capturePlace, classifySessions, lookupCheck, paymentRefs, primarySource, timingPayment, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
 import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, type ButtonId, type PatrolVerdict } from '../../lib/patrolAlert';
 import { PatrolAlerts } from '../../lib/patrolRun';
+import { awaitingReview, evidenceGeometry, rememberForReview, reviewed, stillToReview } from '../../lib/patrolReview';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { CameraController, CameraError, fileToCanvas, type CameraCapabilities } from '../../lib/camera';
@@ -331,7 +332,8 @@ export function scanView(params: Record<string, string>, app: App): View {
   let confirmError: { title: string; body?: string; field?: 'plate' } | null = null;
   const listeners: PluginListenerHandle[] = [];
   /** Patrol captures awaiting review; `variants` are other readings of the same plate seen after it. */
-  type Queued = {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; variantFrames:Required<PlateVariant>[]; badge?:string; lastAt?:number; lastLocation?:GeoFix|null; rt?:Rt};
+  /** `photo`: brought back after the app was closed (owner 13/12/2026): reviewed from the saved evidence photo, no native frame. */
+  type Queued = {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; variantFrames:Required<PlateVariant>[]; badge?:string; lastAt?:number; lastLocation?:GeoFix|null; rt?:Rt; photo?:{image:Blob; frameHeight:number}};
   /** 1.6.0 (owner 12/12/2026): a timing started at the read (Q4), shown or voided at review. */
   type AutoTiming = { scanId: string; observationId: string; plate: string; decision: Extract<Decision, { kind: 'timed_new' }> };
   /** What the real-time check found for a capture, and what the officer did on the banner. */
@@ -536,12 +538,17 @@ export function scanView(params: Record<string, string>, app: App): View {
     const payment = timingPaymentFromScans([scan], scanId);
     await saveScan(scan, payment ? { ...obs, payment } : obs);
     rt.auto = { scanId, observationId, plate, decision: d };
+    // Owner 13/12/2026: kept until the plate is reviewed, so a closed app brings it back on the next start.
+    await rememberForReview({ scanId, observationId, listId: l.id, plate, raw: item.s.raw || plate, at: item.s.at, box: plateBox,
+      frameWidth: frame.width, frameHeight: frame.height, ...(item.s.state ? { state: item.s.state } : {}), ...(item.s.stateSource ? { stateSource: item.s.stateSource } : {}),
+      ...(item.badge ? { badge: item.badge } : {}), decision: d }).catch(() => undefined);
     patrolRecords.push({ scanId, candidate: asCandidate(item) });
     void logDiag('timing_open', { plate, listId: l.id, observationId, scanId, restriction: obs.restrictionCode, limitMinutes: obs.limitMinutes, allowanceEndsAt: obs.allowanceEndsAt ?? null, windowEndsAt: obs.windowEndsAt, atRead: true });
   };
 
   /** A timing started at the read for a capture the officer corrected or dismissed: closed, kept as evidence. */
   const voidAutoTiming = async (auto: AutoTiming, why: string) => {
+    await reviewed(auto.scanId).catch(() => undefined);
     const [scan, obs] = await Promise.all([getScan(auto.scanId), getObservation(auto.observationId)]);
     // Seen again since (a later sighting belongs to this timing): left for the officer.
     if (!scan || !obs || obs.status !== 'active' || obs.lastScanId !== auto.scanId) return;
@@ -555,6 +562,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (hot.some((h) => h.entries.some((e) => comparePlates(plate, e.plate) !== 'none'))) return false;
     const [saved, observation] = await Promise.all([getScan(auto.scanId), getObservation(auto.observationId)]);
     if (!saved || !observation || observation.status !== 'active') return false;
+    await reviewed(auto.scanId).catch(() => undefined);
     captureId = saved.id;
     evidence = { image: saved.image, thumb: saved.thumb, sha256: saved.sha256 };
     result = await elsewhereOf({ plate, observation, decision: auto.decision, hotHits: [], comparison: null, saved, possibleFirsts: new Map(), hotScanIds: {} });
@@ -628,6 +636,31 @@ export function scanView(params: Record<string, string>, app: App): View {
     await alerts.resume();
   };
 
+  /**
+   * Owner 13/12/2026: timings started at the read whose plate was never reviewed (the app was closed
+   * with the review open) are reviewed now, from the saved photo, oldest first. One already worked
+   * since (seen again, closed) is dropped.
+   */
+  const restoreUnreviewed = async (): Promise<Queued[]> => {
+    if (nativeActive || queue.length) return [];
+    const out: Queued[] = [];
+    for (const e of (await awaitingReview()).sort((a, b) => a.at - b.at)) {
+      const [scan, obs, l] = await Promise.all([getScan(e.scanId), getObservation(e.observationId), getList(e.listId)]);
+      if (!scan || !l || !stillToReview(e, scan, obs) || !(scan.image instanceof Blob) || !scan.image.size) { await reviewed(e.scanId); continue; }
+      const bmp = await createImageBitmap(scan.image);
+      const g = evidenceGeometry(e, bmp.width);
+      bmp.close();
+      out.push({
+        s: { plate: e.plate, raw: e.raw, at: e.at, path: '', ...g.box, ...(e.state ? { state: e.state } : {}), ...(e.stateSource ? { stateSource: e.stateSource } : {}), manual: false, captureMode: 'multi' },
+        meta: scan.meta, list: l, variants: [], variantFrames: [], ...(e.badge ? { badge: e.badge } : {}),
+        rt: { auto: { scanId: e.scanId, observationId: e.observationId, plate: e.plate, decision: e.decision }, note: 'Not reviewed before the app closed' },
+        photo: { image: scan.image, frameHeight: g.frameHeight },
+      });
+    }
+    if (out.length) void logDiag('review_restored', { count: out.length, plates: out.map((q) => q.s.plate) });
+    return out;
+  };
+
   const reviewNext = async () => {
     // Owner decision 2026-12-06: a plate dismissed this session is not offered again near where it was dismissed.
     // Officer safety (PR #19 review): a hot-list plate is never suppressed, including one listed
@@ -636,7 +669,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     while (queue[0] && !hotNow.has(plateKey(queue[0].s.plate)) && sessionDismissed.suppresses(queue[0].s.plate, queue[0].meta.location)) {
       const skipped = queue.shift()!;
       void logDiag('suppressed', { stage: 'review', plate: skipped.s.plate });
-      void patrol.release({path:skipped.s.path});
+      if (skipped.rt?.auto) void voidAutoTiming(skipped.rt.auto, 'suppressed');
+      if (skipped.s.path) void patrol.release({path:skipped.s.path});
       for (const v of skipped.variantFrames) void patrol.release({path:v.path});
     }
     const item = queue[0];
@@ -644,16 +678,23 @@ export function scanView(params: Record<string, string>, app: App): View {
     try {
       await openItem(item);
       queue.shift();
-      await patrol.release({path:item.s.path});
+      if (item.s.path) await patrol.release({path:item.s.path});
     } catch (e) { phase = 'no_camera'; cameraMessage = (e as Error).message; }
     app.update();
   };
 
   /** Load a patrol capture into the review screen: end-of-run review, or opened from a patrol alert. */
   const openItem = async (item: Queued) => {
-      const response = await fetch(frameUrlFor(item.s));
-      if (!response.ok) throw new Error('Capture unavailable');
-      const frame = await fileToCanvas(await response.blob());
+      let frame: HTMLCanvasElement;
+      if (item.photo) {
+        // The saved evidence photo without its data bar, so a corrected plate's new photo is not stamped twice.
+        const full = await fileToCanvas(item.photo.image);
+        frame = cropCanvas(full, { x: 0, y: 0, width: full.width, height: Math.min(full.height, item.photo.frameHeight) });
+      } else {
+        const response = await fetch(frameUrlFor(item.s));
+        if (!response.ok) throw new Error('Capture unavailable');
+        frame = await fileToCanvas(await response.blob());
+      }
       const crop = cropCanvas(frame,reviewRect(item.s,frame));
       variantCrops = [];
       for (const v of item.variantFrames) {
@@ -3319,7 +3360,13 @@ export function scanView(params: Record<string, string>, app: App): View {
       // Started before the camera so a slow or failed camera start cannot skip it.
       sampler = window.setInterval(() => sampleBeat.tick(Date.now()), 5_000);
       sampleBeat.tick(Date.now());
-      await startCamera();
+      // Owner 13/12/2026: plates from a patrol whose review never happened (app closed) come first.
+      const restored = await restoreUnreviewed().catch(() => [] as Queued[]);
+      if (restored.length && !disposed) {
+        queue.push(...restored);
+        app.toast(`${restored.length === 1 ? '1 plate' : `${restored.length} plates`} from your last patrol to review`, 'info');
+        await reviewNext();
+      } else await startCamera();
       clock = window.setInterval(() => {
         if (phase === 'live') app.update();
       }, 1000);

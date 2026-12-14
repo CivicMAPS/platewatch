@@ -10,7 +10,7 @@
  */
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
-import { getAllActiveObservations, getList, getLists, getScan, getSettings } from '../../lib/db';
+import { getAllActiveObservations, getList, getLists, getObservation, getScan, getSettings } from '../../lib/db';
 import { geo } from '../../lib/geo';
 import type { ZoneFeature } from '../../lib/geometryImport';
 import { googleMapsConfigured, historyMapId, loadGoogleMaps, onMapsAuthFailure } from '../../lib/googleMaps';
@@ -58,6 +58,7 @@ function pinElement(p: Pin): HTMLElement {
   el.className = `block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[p.state]}`;
   el.dataset.testid = 'timing-pin';
   el.dataset.state = p.state;
+  el.dataset.patrolPin = p.id;
   return el;
 }
 
@@ -138,13 +139,18 @@ export function mapView(_params: Record<string, string>, app: App): View {
       const pts = pointsFor(l);
       return pts && pts.length >= 2 ? [{ id: l.id, name: autoSegmentName(l.segment), points: orderAlong(pts), status: segmentStatus(l, now), zone: { patrolZone: l.patrolZone, patrolZoneName: l.patrolZoneName, rpa: l.rpa } }] : [];
     });
-    pins = (await Promise.all(observations.map(async (o) => {
+    const nextPins = (await Promise.all(observations.map(async (o) => {
       const s = pinState(o, now, leadMinutes);
-      if (!s) return null;
+      if (!s || !listsById.has(o.listId)) return null;
       const loc = (await getScan(o.firstScanId))?.meta.location;
       return loc ? { observation: o, id: o.id, plate: o.plate, at: { lat: loc.latitude, lng: loc.longitude }, state: s } : null;
     }))).filter((p): p is Pin => !!p);
-    if (choice && (!listsById.has(choice.listId) || (choice.pinId && !pins.some(p => p.id === choice?.pinId)))) closeWork();
+    pins = nextPins;
+    updateTimings(Date.now());
+    if (choice && !listsById.has(choice.listId)) closeWork();
+    if (disposed) return;
+    drawGoogle();
+    app.update();
     // D17: the council's zone file, when it has been loaded; otherwise zones stay dark.
     try {
       const response = await fetch(`${import.meta.env.BASE_URL}geo/zones.json`, { signal: AbortSignal.timeout(10000) });
@@ -289,6 +295,24 @@ export function mapView(_params: Record<string, string>, app: App): View {
     </fieldset>` : nothing}`;
   }
 
+  // Keep markers and the open panel in sync without reading IndexedDB every second.
+  function updateTimings(now: number) {
+    let changed = false;
+    pins = pins.filter(pin => {
+      const state = pinState(pin.observation, now, leadMinutes);
+      if (state !== pin.state) changed = true;
+      if (!state) return false;
+      pin.state = state;
+      return true;
+    });
+    const selected = choice;
+    if (selected?.pinId && !pins.some(p => p.id === selected.pinId && p.observation.listId === selected.listId)) {
+      closeWork();
+      changed = true;
+    }
+    return changed;
+  }
+
   function closeWork() {
     choice = null;
     candidates = [];
@@ -303,7 +327,13 @@ export function mapView(_params: Record<string, string>, app: App): View {
   }
 
   function choosePin(pin: Pin) {
-    const nearby = nearbyPins(pins, pin.at, 8);
+    // A 44px touch target can cover very different distances as the map zooms.
+    const dots = Array.from(document.querySelectorAll<HTMLElement>('[data-patrol-pin]'), el => {
+      const rect = el.getBoundingClientRect();
+      return { id: el.dataset.patrolPin!, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    });
+    const nearby = nearbyPins(dots, pin.id);
+    if (!nearby.length) return;
     if (nearby.length === 1) return selectWork(pin.observation.listId, pin.id);
     layersOpen = false;
     selectedZone = null;
@@ -315,9 +345,12 @@ export function mapView(_params: Record<string, string>, app: App): View {
   const canScan = (list: TimedList): boolean => !isPlaceholderList(list) && listPermissions(list, policyContext()).locked !== 'expired';
 
   async function openWork(id: string, scan: boolean) {
-    const list = await getList(id);
-    if (disposed || choice?.listId !== id) return;
-    if (list?.type !== 'timed' || (scan && !canScan(list))) {
+    const selected = choice;
+    if (selected?.listId !== id) return;
+    const [list, observation] = await Promise.all([getList(id), selected.pinId ? getObservation(selected.pinId) : undefined]);
+    if (disposed || selected !== choice) return;
+    const stale = selected.pinId && (observation?.status !== 'active' || observation.listId !== id || Date.now() >= observation.windowEndsAt);
+    if (stale || list?.type !== 'timed' || (scan && !canScan(list))) {
       closeWork();
       await load();
       return;
@@ -336,7 +369,8 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const now = Date.now();
     const pin = pins.find(p => p.id === choice?.pinId);
     const summary = pin && timingSummary(pin.observation, now, leadMinutes);
-    const options = candidates.length ? pins.filter(p => candidates.includes(p.id) && timingSummary(p.observation, now, leadMinutes)) : [];
+    const options = candidates.map(id => pins.find(p => p.id === id))
+      .filter((p): p is Pin => !!p && !!timingSummary(p.observation, now, leadMinutes));
     if ((!list && !options.length) || (choice?.pinId && !summary)) return nothing;
     return html`<section data-testid="map-work" aria-label="Patrol details"
       class="absolute inset-x-3 bottom-24 z-30 max-h-[50%] max-w-md overflow-auto rounded-xl border border-neutral-200 bg-surface p-3 text-sm shadow-lg">
@@ -382,7 +416,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       { id: 'own', fix, selected: true, marker: html`<span data-testid="own-marker" class="pointer-events-none block h-6 w-6 rounded-full border-4 border-pending ring-2 ring-white shadow"></span>` },
       ...(layers.timings ? pins.filter((x) => near(x.at)).map((x) => ({
         id: x.id, fix: { ...fix!, latitude: x.at.lat, longitude: x.at.lng },
-        marker: html`<button class="grid h-11 w-11 place-items-center" aria-label=${`${x.plate} · ${PIN_LABELS[x.state]}`} @click=${() => choosePin(x)}><span class="block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[x.state]}" data-testid="timing-pin" data-state=${x.state} title=${`${x.plate} · ${PIN_LABELS[x.state]}`}></span></button>`,
+        marker: html`<button class="grid h-11 w-11 place-items-center" aria-label=${`${x.plate} · ${PIN_LABELS[x.state]}`} @click=${() => choosePin(x)}><span class="block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[x.state]}" data-testid="timing-pin" data-patrol-pin=${x.id} data-state=${x.state} title=${`${x.plate} · ${PIN_LABELS[x.state]}`}></span></button>`,
       })) : []),
     ];
     const lines: LocationLine[] = layers.segments ? segments.filter((s) => lineWithin(s.points, p, OFFLINE_REACH_M)).map((s) => {
@@ -438,8 +472,11 @@ export function mapView(_params: Record<string, string>, app: App): View {
       unsubGeo = geo.subscribe(updatePosition);
       startWatch();
       clock = window.setInterval(() => {
-        if (position.live && !patrolPosition(geo.state, Date.now()).live) updatePosition();
-        else if (choice || candidates.length) app.update();
+        const now = Date.now();
+        const changed = updateTimings(now);
+        if (changed) drawGoogle();
+        if (position.live && !patrolPosition(geo.state, now).live) updatePosition();
+        else if (changed || choice || candidates.length) app.update();
       }, 1000);
       unsubAuth = onMapsAuthFailure(() => { clearGoogle(); state = 'fallback'; app.update(); });
       window.addEventListener('online', startGoogle);

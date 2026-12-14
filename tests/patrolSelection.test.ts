@@ -2,10 +2,9 @@ import { expect, it } from 'vitest';
 import { nearbyPins, timingSummary } from '../src/lib/patrolSelection';
 
 it('keeps adjacent and coincident timings reachable in nearest order', () => {
-  const at = { lat: -37.9, lng: 145 };
-  const pins = [0.0002, 0, 0, 0.001].map((dy, id) => ({ id, at: { ...at, lat: at.lat + dy } }));
-  expect(nearbyPins(pins, at).map(p => p.id)).toEqual([1, 2, 0]);
-  expect(nearbyPins(pins, at, 5).map(p => p.id)).toEqual([1, 2]);
+  const pins = [42, 0, 0, 44, -10].map((x, id) => ({ id: String(id), x, y: 0 }));
+  expect(nearbyPins(pins, '1').map(p => p.id)).toEqual(['1', '2', '4', '0']);
+  expect(nearbyPins(pins, 'missing')).toEqual([]);
 });
 
 it('never counts down payment-only or closed observations', () => {

@@ -99,8 +99,33 @@ try {
   await page.waitForSelector('[data-testid=map-open-list]');
   assert.equal(await page.$('[data-testid=map-scan]'), null);
   assert.match(await page.$eval(panel, el => el.textContent), /second/i);
+  await page.click('[aria-label="Close patrol details"]');
+  await page.click('[data-testid=timing-pin]');
+  await page.waitForSelector(panel);
+  await page.evaluate(() => [...document.querySelectorAll('[data-testid=map-work] button')].find(el => el.textContent.includes('ABC123')).click());
+  await page.waitForSelector('[data-testid=map-scan]');
+  await page.click('[data-testid=map-scan]');
+  await page.waitForFunction(() => location.hash === '#/scan/first?from=map');
+  await page.waitForSelector('[aria-label="Back"]');
+  await page.click('[aria-label="Back"]');
+  await page.waitForSelector('[data-testid=map-scan]');
+  assert.match(await page.$eval(panel, el => el.textContent), /ABC123/);
+  // Another workflow closes the timing while its preview is still open.
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    indexedDB.open('platewatch').onsuccess = ({ target }) => {
+      const tx = target.result.transaction('observations', 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      const store = tx.objectStore('observations');
+      store.get('first').onsuccess = e => store.put({ ...e.target.result, status: 'dismissed' });
+    };
+  }));
+  await page.click('[data-testid=map-scan]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid=timing-pin]').length === 1);
+  assert.equal(await page.$(panel), null);
+  assert.equal(await page.evaluate(() => location.hash), '#/map');
   assert.deepEqual(errors, []);
-  console.log('Passed patrol zone change, inspection, layers, denied GPS, retry and return home');
+  console.log('Passed patrol zones, layers, GPS recovery, pin selection, list and scan return, and stale timing checks');
 } finally {
   await browser.close();
 }

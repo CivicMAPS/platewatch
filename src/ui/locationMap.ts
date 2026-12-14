@@ -184,7 +184,7 @@ export function locationMap(update: () => void) {
       const { tiles, markers, tileSize, paths, polygons, pointAt } = mapLayout(pins, width, height, frame, lines, areas);
       const loaded = tiles.some((tile) => status.get(tile.url) === 'loaded');
       const failed = tiles.some((tile) => status.get(tile.url) === 'failed');
-      return html`<section class=${bare ? 'relative flex h-full min-w-0 flex-col' : `card min-w-0 self-start ${fill ? 'flex h-full flex-col' : ''}`} data-testid=${testId}>
+      return html`<section class=${bare ? 'relative flex h-full min-w-0 flex-col bg-surface' : `card min-w-0 self-start ${fill ? 'flex h-full flex-col' : ''}`} data-testid=${testId}>
         ${bare ? nothing : html`<h2 class="section-title">${title}</h2>`}
         <div ${ref(attach)} @contextmenu=${(event: MouseEvent) => {
           if (!inspectAt || !pointAt) return;
@@ -213,7 +213,7 @@ export function locationMap(update: () => void) {
           </svg>` : nothing}
           ${repeat(markers, ({ pin }) => pin.id, ({ pin, left, top }) => html`<div
             class="absolute -translate-x-1/2 -translate-y-1/2 ${bare && pin.id === 'own' ? 'pointer-events-none z-10' : pin.selected ? 'z-10' : ''}" ${position(left, top)}>${pin.marker}</div>`)}
-          <span class="pointer-events-none absolute ${bare ? 'bottom-2 left-3' : 'top-1 right-1'} rounded bg-surface px-1 text-xs text-neutral-700" aria-hidden="true">↑ N</span>
+          <span class="pointer-events-none absolute ${bare ? 'top-1/2 left-3' : 'top-1 right-1'} rounded bg-surface px-1 text-xs text-neutral-700" aria-hidden="true">↑ N</span>
           ${overlay ?? nothing}
         </div>
         <div class="${bare ? 'px-3 py-1' : 'mt-2'} flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-xs text-neutral-600">

@@ -53,6 +53,7 @@ try {
     if (back.getBoundingClientRect().top < 44 || document.querySelector("[data-testid=map-gps]").getBoundingClientRect().top < 44) return false;
     const own = document.querySelector('[data-testid=own-marker]');
     return north.getBoundingClientRect().top > back.getBoundingClientRect().bottom
+      && north.getBoundingClientRect().bottom < document.querySelector('[data-testid=map-duress]').getBoundingClientRect().top
       && Number(getComputedStyle(own.parentElement).zIndex) > 0;
   }), 'Keep north clear of navigation and the officer ring above timing dots');
   await page.click(zone);

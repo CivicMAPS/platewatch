@@ -162,6 +162,16 @@ try {
   await page.click("[data-testid=list-map]");
   await page.waitForSelector(panel);
   assert.match(await page.$eval(panel, el => el.textContent), /second/i);
+  // The original list query must not replace a selected timing on Back.
+  await page.click('[aria-label="Close patrol details"]');
+  await page.click('[data-testid=timing-pin]');
+  await page.waitForSelector('[data-testid=map-open-list]');
+  assert.match(await page.$eval(panel, el => el.textContent), /XYZ456/);
+  await page.click('[data-testid=map-open-list]');
+  await page.waitForSelector('[data-testid=scan-disabled]');
+  await page.click('[aria-label="Back"]');
+  await page.waitForSelector('[data-testid=map-open-list]');
+  assert.match(await page.$eval(panel, el => el.textContent), /XYZ456/);
   // Isolated standalone build, with no backend configured.
   await page.click('[data-testid=map-duress]');
   await page.waitForSelector('[data-testid=code1-own][data-status=unavailable]');

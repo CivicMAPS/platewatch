@@ -99,7 +99,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
   const saved = returns.get(app);
   const restored = saved && saved.key === history.state?.patrolKey && saved.owner === owner() ? saved : undefined;
   returns.delete(app);
-  let requested = new URLSearchParams(location.hash.split('?')[1]).get('list');
+  let requested = restored ? null : new URLSearchParams(location.hash.split('?')[1]).get('list');
   let focus: LatLng | undefined = restored?.focus;
   let zones: ZoneFeature[] = [];
   let directory = new Map<string, ZoneDetail>();

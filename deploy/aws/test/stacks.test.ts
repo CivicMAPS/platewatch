@@ -76,3 +76,12 @@ test('release CI role: GitHub OIDC on main and v* tags only, in both subject for
     'repo:CivicMAPS@272728341/platewatch@1464882755:ref:refs/tags/v*',
   ]);
 });
+
+test('one-off commands (create-context, create-account): a run-task line for the server container, plus cluster and service', () => {
+  const outputs = t.findOutputs('*');
+  for (const k of ['ClusterName', 'ServiceName', 'RunTaskCommand']) assert.ok(outputs[k], `${k} output`);
+  const task = Object.values(t.findResources('AWS::ECS::TaskDefinition'))[0] as { Properties: { ContainerDefinitions: { Name: string }[] } };
+  assert.equal(task.Properties.ContainerDefinitions[0]!.Name, 'web');
+  const line = JSON.stringify(outputs.RunTaskCommand!.Value);
+  for (const part of ['aws ecs run-task', '--launch-type FARGATE', 'assignPublicIp=ENABLED', '\\"name\\":\\"web\\"', 'dist-server/server.mjs']) assert.ok(line.includes(part), part);
+});

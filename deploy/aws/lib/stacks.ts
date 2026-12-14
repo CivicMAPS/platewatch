@@ -240,6 +240,17 @@ export class AppStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'ReleaseBucket', { value: releases.bucketName, description: 'Android releases (APKs, web bundles, latest.json)' });
     new cdk.CfnOutput(this, 'ReleaseCiRoleArn', { value: releaseCi.roleArn, description: 'GitHub repository variable AWS_RELEASE_ROLE_ARN' });
     new cdk.CfnOutput(this, 'ListMode', { value: props.listMode, description: 'PLATEWATCH_LIST_MODE: change with -c listMode=enforcementmaps' });
+    // One-off server commands (create-context, list-contexts, create-account, move-data) run as a task
+    // of the server's own definition, in its subnets and security group (so RDS lets it in).
+    const runTask = [
+      `aws ecs run-task --region ${this.region} --cluster ${cluster.clusterName} --launch-type FARGATE`,
+      `--task-definition ${service.taskDefinition.family}`,
+      `--network-configuration "awsvpcConfiguration={subnets=[${vpc.publicSubnets.map((x) => x.subnetId).join(',')}],securityGroups=[${service.service.connections.securityGroups.map((g) => g.securityGroupId).join(',')}],assignPublicIp=ENABLED}"`,
+      `--overrides '{"containerOverrides":[{"name":"web","command":["node","dist-server/server.mjs","list-contexts"]}]}'`,
+    ].join(' ');
+    new cdk.CfnOutput(this, 'ClusterName', { value: cluster.clusterName });
+    new cdk.CfnOutput(this, 'ServiceName', { value: service.service.serviceName, description: 'Restart: aws ecs update-service --cluster <ClusterName> --service <ServiceName> --force-new-deployment' });
+    new cdk.CfnOutput(this, 'RunTaskCommand', { value: runTask, description: 'One-off server command (replace list-contexts with create-context, create-account …); see deploy/aws/README.md' });
     new cdk.CfnOutput(this, 'LogGroupHint', { value: 'CloudWatch Logs → log groups containing "PlateWatchApp-Server"' });
   }
 }

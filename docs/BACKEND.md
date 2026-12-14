@@ -303,6 +303,34 @@ adds `alerts.version` for S1c); 019 adds `duty_sessions`.
   Code 1 recipients: staff with an account count when on duty, staff without one from today's
   shifts (D35).
 
+## 4c. Adding a council branch, and which lists it takes
+
+- **`create-context --council <code>`** (`server/contextCli.ts`; DTS, as an ECS task, see
+  `deploy/aws/README.md` → Adding a council): registers the council (name from
+  `src/lib/listIndex.ts` or `--council-name`; `--time-zone`, default `Australia/Melbourne`), its
+  branch (`--branch`, default `parking`) and the context, under the tenancy lock, then creates the
+  context's schema and runs every migration in it. It never changes another context or which one
+  is legacy. A second run (or two at once) reports the existing context and changes nothing.
+  `--dry-run` prints what it would make. It refuses while no context exists (start the server, or
+  run `move-data --apply`, first). Audited in the control `audit_log` as `context.created`.
+- **`list-contexts`** prints every active context (id, schema, council, branch, legacy).
+- **Restart** the server after `create-context`: contexts open at start. Then `create-account
+  --council <code>` makes the council's first compliance lead, who grants the rest (§4b).
+- **Council guard on `POST /api/console/lists/publish`** (`src/lib/listCouncil.ts`): a list names
+  its council by a timed kerb's display ID (`copp-230493`) or extent ID with a known council code
+  (`copp-…:west:all`), a permit zone's `councilCode`, or every allow-list permit's `council.code`
+  (`stonnington` reads as `cos`); hot lists and unmarked lists name none. With
+  `PLATEWATCH_LIST_MODE=enforcementmaps`, a batch holding any list for another council than the
+  context's is refused, 422 `council` with `details { council, count, lists[≤20] }`, and nothing is
+  written. In `development` (one shared field-test context) it is published and the answer carries
+  `warning` with the same details (audited as `otherCouncil`). `checkOnly: true` validates a batch
+  and writes nothing; the console checks every batch of a file before it publishes the first.
+  `GET /api/console/lists` returns `council`. Handset `PUT /api/lists/:id` is not guarded (an
+  outbox retry would never clear); officer lists stay with their officer.
+- **Handsets** reach a context other than the legacy one only with an account session
+  (`X-PlateWatch-Session`, §4b). The app does not send one yet, so a non-legacy context's lists
+  reach handsets once it does.
+
 Infringement status: `allocated → issued → (paid | void_requested → voided | issued) | voided (by reissue)`,
 or `allocated → cancelled` (number consumed).
 

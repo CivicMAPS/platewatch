@@ -10,6 +10,8 @@
  * Every write takes one advisory lock, so change numbers commit in order and a handset's cursor never
  * passes a change still being written (as `txChanges` does for infringements).
  */
+import { foreignLists } from '../src/lib/listCouncil';
+import { councilName } from '../src/lib/listIndex';
 import { tx, type Db, type Tx } from './db';
 import { HttpError, MANAGER_ROLES, num, str, type Ctx, type Router, type StaffRole } from './http';
 
@@ -63,6 +65,8 @@ export function registerLists(
     deviceOfficer: (c: Ctx) => Promise<string>;
     staffAuth: (c: Ctx, roles?: readonly StaffRole[]) => Promise<NonNullable<Ctx['staff']>>;
     audit: (c: Ctx, action: string, entity: string, id: string, data?: unknown) => Promise<unknown>;
+    /** The context's council: published lists naming another council are refused. */
+    council?: string;
   },
 ): void {
   const change = <T>(fn: (q: Tx) => Promise<T>) => tx(db, async (q) => {
@@ -143,6 +147,7 @@ export function registerLists(
     );
     return {
       mode,
+      council: deps.council ?? null,
       lists: rows.map((l) => ({ id: l.id, type: l.type, source: l.source, ownerOfficer: l.owner_officer, name: l.name, entries: l.entries, updatedAt: l.updated_at.getTime(), updatedBy: l.updated_by })),
     };
   });
@@ -150,12 +155,28 @@ export function registerLists(
   /** Publish system lists (e.g. from a PlateWatch backup file) to every handset. The console's version wins. */
   r.on('POST', '/api/console/lists/publish', async (c) => {
     const s = await deps.staffAuth(c, MANAGER_ROLES);
-    const b = await c.body<{ lists?: unknown[]; from?: string; addOnly?: boolean }>();
+    const b = await c.body<{ lists?: unknown[]; from?: string; addOnly?: boolean; checkOnly?: boolean }>();
     if (!Array.isArray(b.lists) || !b.lists.length) throw new HttpError(400, 'lists', 'No lists to publish.');
     if (b.lists.length > 2000) throw new HttpError(413, 'lists', 'Publish at most 2000 lists at a time.');
     const from = str(b.from, 200).trim() || 'CommandMAPS console';
     const at = Date.now();
     const lists = b.lists.map((l) => validList(l, (l as { id?: unknown })?.id as string));
+    // Each context is one council branch: in EnforcementMAPS mode a list naming another council never
+    // reaches its handsets. Development mode (one shared field-test context) publishes it with a warning.
+    const foreign = deps.council ? foreignLists(lists, deps.council) : [];
+    const council = deps.council ?? null;
+    if (foreign.length && mode === 'enforcementmaps') {
+      const first = foreign[0]!;
+      throw new HttpError(422, 'council',
+        `${foreign.length} of these lists belong to another council (e.g. "${first.name || first.id}": ${first.councils.join(', ')}). `
+        + `This console publishes to ${councilName(council!)} (${council}). Nothing was published.`,
+        { council, count: foreign.length, lists: foreign.slice(0, 20) });
+    }
+    const warning = foreign.length
+      ? { council, count: foreign.length, lists: foreign.slice(0, 20), message: `${foreign.length} list${foreign.length === 1 ? '' : 's'} belong to another council. Development mode publishes them to every handset; EnforcementMAPS mode refuses them.` }
+      : undefined;
+    // The console checks every batch of a file before it publishes the first, so a refusal publishes nothing.
+    if (b.checkOnly === true) return { checked: lists.length, council, ...(warning ? { warning } : {}) };
     const published = await change(async (q) => {
       let count = 0;
       for (const l of lists) {
@@ -174,8 +195,8 @@ export function registerLists(
       }
       return count;
     });
-    await deps.audit(c, 'lists_published', 'list', lists.map((l) => l.id).join(',').slice(0, 200), { count: published, from });
-    return { published };
+    await deps.audit(c, 'lists_published', 'list', lists.map((l) => l.id).join(',').slice(0, 200), { count: published, from, ...(warning ? { otherCouncil: warning.count } : {}) });
+    return warning ? { published, warning } : { published };
   });
 
   r.on('POST', '/api/console/lists/:id/delete', async (c) => {

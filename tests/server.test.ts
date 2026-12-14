@@ -875,6 +875,39 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       }
     });
 
+    it('council guard (CoPP setup): EnforcementMAPS refuses another council\'s lists; development publishes them with a warning', async () => {
+      const seed = JSON.parse(readFileSync(new URL('../datasets/dev-seed/platewatch-dev-seed.backup.json', import.meta.url), 'utf8')) as { lists: { id: string; type: string; externalId?: string }[] };
+      const copp = seed.lists.find((l) => l.type === 'timed' && l.externalId?.startsWith('copp-'))!;
+      const com = { ...copp, id: 'com-guard-kerb', displayId: 'com-20567', externalId: 'com-20567:north:all', name: 'Guard test kerb' };
+      // Development (the shared field-test context): published, with a warning naming the CoPP kerb.
+      const dev = await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [copp], from: 'guard.json' } });
+      expect(dev.json).toMatchObject({ published: 1, warning: { council: 'com', count: 1, lists: [{ id: copp.id, councils: ['copp'] }] } });
+      expect((await call('GET', '/api/console/lists', { staff: sup })).json.council).toBe('com');
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
+      const enforce = createServer((req, res) => void handler(req, res));
+      await new Promise<void>((r) => enforce.listen(0, r));
+      const root = base;
+      base = `http://127.0.0.1:${(enforce.address() as AddressInfo).port}`;
+      try {
+        const count = async () => (await call('GET', '/api/console/lists', { staff: sup })).json.lists.length as number;
+        const before = await count();
+        // A CoPP kerb in a City of Melbourne context: refused, and nothing in the batch is written.
+        const refused = await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [com, { ...copp, id: 'copp-guard-2' }] } });
+        expect(refused.status).toBe(422);
+        expect(refused.json).toMatchObject({ error: 'council', details: { council: 'com', count: 1, lists: [{ id: 'copp-guard-2', councils: ['copp'] }] } });
+        expect(refused.json.message).toContain('City of Melbourne');
+        expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [{ ...copp, id: 'copp-guard-3' }], checkOnly: true } })).status).toBe(422);
+        expect(await count()).toBe(before);
+        // A check-only pass of matching lists writes nothing; the publish then takes them.
+        expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [com], checkOnly: true } })).json).toEqual({ checked: 1, council: 'com' });
+        expect(await count()).toBe(before);
+        expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [com, hot('hot-guard', t(11))] } })).json).toEqual({ published: 2 });
+      } finally {
+        base = root;
+        await new Promise((r) => enforce.close(r));
+      }
+    });
+
     it('tags reach every handset: new, re-confirmed and removed, in change order', async () => {
       const before = (await call('GET', '/api/tags?after=0')).json.cursor;
       await call('PUT', '/api/tags/SHR001', { body: { plate: 'SHR001', kind: 'emergency', createdAt: t(8), confirmedDay: '2026-11-21' } });

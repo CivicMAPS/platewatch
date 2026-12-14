@@ -14,6 +14,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { createApp } from '../server/app';
 import { createPool, migrate, MIGRATIONS, type Db } from '../server/db';
 import { createFront } from '../server/front';
+import { createContextCli, listContextsCli } from '../server/contextCli';
 import { moveDataCli } from '../server/moveCli';
 import { checks, inventory, moveData, rollbackMove } from '../server/moveData';
 import { runWatchdog, type SafetyConfig } from '../server/safety';
@@ -85,6 +86,12 @@ describe('front router', () => {
   it('move-data needs exactly one mode', async () => {
     expect(await moveDataCli([], {})).toBe(2);
     expect(await moveDataCli(['--apply', '--rollback'], {})).toBe(2);
+  });
+
+  it('create-context checks its options before connecting', async () => {
+    for (const argv of [[], ['--council', 'X'], ['--council', 'copp', '--branch', 'Bad Key'], ['--council', 'copp', '--time-zone', 'Mars/Olympus']]) {
+      expect(await createContextCli(argv, {}, () => undefined)).toBe(2);
+    }
   });
 
   it('names a context schema from its id', () => {
@@ -225,6 +232,48 @@ describe.runIf(!!URL_)('tenancy (PostgreSQL)', () => {
     await app.close();
     expect((await admin.query(`select count(*)::int as n from "${schema}".alerts`)).rows[0].n).toBe(1);
     expect((await admin.query(`select count(*)::int as n from "${schema}".devices`)).rows[0].n).toBe(1);
+  });
+
+  it('create-context adds a council branch beside the legacy context, once; list-contexts shows both (CoPP setup)', async () => {
+    const { name, ctl } = await control();
+    const env = { DATABASE_URL: URL_, PLATEWATCH_CONTROL_SCHEMA: name };
+    const out: string[] = [];
+    const log = (x: string) => void out.push(x);
+    // Nothing registered yet: refused, nothing created.
+    expect(await createContextCli(['--council', 'copp'], env, log)).toBe(1);
+    expect(await listContexts(ctl)).toEqual([]);
+    const legacyCode = `c${hex()}`;
+    const source = `pw_src_${hex()}`;
+    dropLater.push(source);
+    await admin.query(`create schema "${source}"`);
+    await resolveTenancy(ctl, { council: council(legacyCode), branch: PARKING }, { source, controlSchema: name, newId: randomUUID });
+    const [legacy] = await listContexts(ctl);
+    dropLater.push(legacy!.schema);
+    // Dry run: says what it would make, makes nothing.
+    expect(await createContextCli(['--council', 'copp', '--dry-run'], env, log)).toBe(0);
+    expect(JSON.parse(out.pop()!)).toMatchObject({ dryRun: true, wouldCreate: { council: { code: 'copp', name: 'City of Port Phillip', timeZone: 'Australia/Melbourne' }, branch: { key: 'parking' } } });
+    expect(await listContexts(ctl)).toHaveLength(1);
+    // Two runs at once: one context, the other run reports it.
+    const codes = await Promise.all([1, 2].map(() => createContextCli(['--council', 'COPP'], env, log)));
+    expect(codes).toEqual([0, 0]);
+    const reports = out.splice(0).map((x) => JSON.parse(x));
+    expect(reports.filter((r) => r.created)).toHaveLength(1);
+    const made = reports.find((r) => r.created);
+    expect(made).toMatchObject({ council: 'copp', councilName: 'City of Port Phillip', branch: 'parking', legacy: false, createdCouncil: true, createdBranch: true, migrationsApplied: MIGRATIONS.map((m) => m.id) });
+    expect(made.next[1]).toContain('create-account --council copp');
+    dropLater.push(made.schema);
+    expect(made.schema).toBe(schemaFor(made.contextId));
+    // Again later: nothing changes.
+    expect(await createContextCli(['--council', 'copp'], env, log)).toBe(0);
+    expect(JSON.parse(out.pop()!)).toMatchObject({ created: false, contextId: made.contextId });
+    const all = await listContexts(ctl);
+    expect(all.map((c) => [c.councilCode, c.legacy])).toEqual([[legacyCode, true], ['copp', false]]);
+    // The new schema serves PlateWatch on its own; the legacy context is untouched.
+    const db = keep((await openContext({ url: URL_ }, made.schema)).db);
+    expect((await db.query('select count(*)::int as n from lists')).rows[0].n).toBe(0);
+    expect((await ctl.query(`select action, data->>'council' as council from audit_log where entity_id = $1`, [made.contextId])).rows).toEqual([{ action: 'context.created', council: 'copp' }]);
+    expect(await listContextsCli(env, log)).toBe(0);
+    expect(JSON.parse(out.pop()!).map((c: { council: string }) => c.council)).toEqual([legacyCode, 'copp']);
   });
 
   it("isolation: a Code 1 in one council's context never reaches another council's branch", async () => {

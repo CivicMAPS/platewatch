@@ -44,8 +44,9 @@ export function zoneState(zoneId: string, ids: { assigned?: string | null; selec
 export function assignedZoneId(zones: readonly ZoneFeature[], area: { type: 'patrol_zone' | 'rpa'; value: string } | null | undefined): string | null {
   if (!area?.value) return null;
   const scheme = area.type === 'rpa' ? 'rpa' : 'patrol';
-  const want = norm(area.value);
-  return zones.find((z) => z.properties.scheme === scheme && norm(z.properties.code) === want)?.id ?? null;
+  const key = scheme === 'rpa' ? rpaCode : norm; // the server stores an RPA as "25"; a zone file may say "RPA-25"
+  const want = key(area.value);
+  return zones.find((z) => z.properties.scheme === scheme && key(z.properties.code) === want)?.id ?? null;
 }
 
 const norm = (s: string) => s.trim().toUpperCase().replace(/\s+/g, '');

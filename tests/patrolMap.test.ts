@@ -54,6 +54,8 @@ describe('zones (D42, D43)', () => {
   it("finds the officer's assigned zone from the patrol area (zone or RPA), and the zone they stand in", () => {
     expect(assignedZoneId(zones, { type: 'patrol_zone', value: ' 10 ' })).toBe('z10');
     expect(assignedZoneId(zones, { type: 'rpa', value: 'rpa-25' })).toBe('r25');
+    expect(assignedZoneId(zones, { type: 'rpa', value: '25' })).toBe('r25'); // as the server stores it
+    expect(assignedZoneId(zones, { type: 'patrol_zone', value: '25' })).toBeNull();
     expect(assignedZoneId(zones, { type: 'patrol_zone', value: 'RPA-25' })).toBeNull(); // wrong scheme
     expect(assignedZoneId(zones, null)).toBeNull();
     expect(currentZoneId(zones, here(50, 50))).toBe('z10');

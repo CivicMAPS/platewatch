@@ -16,10 +16,9 @@ import type { ZoneFeature } from '../../lib/geometryImport';
 import { googleMapsConfigured, historyMapId, loadGoogleMaps, onMapsAuthFailure } from '../../lib/googleMaps';
 import { host } from '../../lib/host';
 import { loadRoadReference, pointsFor } from '../../lib/kerbPositions';
-import { zoneKey } from '../../lib/listIndex';
 import {
-  accuracyRadius, assignedZoneId, currentZoneId, frameAround, headingLabel, lineWithin, orderAlong, PIN_CLASSES, PIN_LABELS, pinState, SEGMENT_STYLES,
-  segmentStatus, usableHeading, within, ZONE_STYLES, zoneName, zonePaths, zonesFromFile, zoneState, zoneStatus, type PinState, type SegmentStatus,
+  accuracyRadius, assignedZoneId, currentZoneId, frameAround, headingLabel, inZone, lineWithin, orderAlong, PIN_CLASSES, PIN_LABELS, pinState, SEGMENT_STYLES,
+  segmentStatus, usableHeading, within, ZONE_STYLES, zoneName, zonePaths, zonesFromFile, zoneState, zoneStatus, type PinState, type SegmentStatus, type ZoneMembership,
 } from '../../lib/patrolMap';
 import { autoSegmentName } from '../../lib/displayText';
 import type { LatLng } from '../../lib/segmentPosition';
@@ -34,7 +33,7 @@ const TYPE_LABEL: Record<MapType, string> = { roadmap: 'Standard', satellite: 'S
 /** Offline, lines and pins further than this from the officer are left out (the frame is ~200 m). */
 const OFFLINE_REACH_M = 400;
 
-interface Segment { id: string; name: string; points: LatLng[]; status: SegmentStatus; zone: string }
+interface Segment { id: string; name: string; points: LatLng[]; status: SegmentStatus; zone: ZoneMembership }
 interface Pin { id: string; plate: string; at: LatLng; state: PinState }
 
 /** A design-system colour (CSS variable) as Google Maps needs it. */
@@ -98,7 +97,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const timed = lists.filter((l): l is TimedList => l.type === 'timed');
     segments = timed.flatMap((l) => {
       const pts = pointsFor(l);
-      return pts && pts.length >= 2 ? [{ id: l.id, name: autoSegmentName(l.segment), points: orderAlong(pts), status: segmentStatus(l, now), zone: zoneKey(l) }] : [];
+      return pts && pts.length >= 2 ? [{ id: l.id, name: autoSegmentName(l.segment), points: orderAlong(pts), status: segmentStatus(l, now), zone: { patrolZone: l.patrolZone, patrolZoneName: l.patrolZoneName, rpa: l.rpa } }] : [];
     });
     pins = (await Promise.all(observations.map(async (o) => {
       const s = pinState(o, now, leadMinutes);
@@ -238,14 +237,14 @@ export function mapView(_params: Record<string, string>, app: App): View {
   function zonePanel(): TemplateResult | typeof nothing {
     const z = zones.find((x) => x.id === selectedZone);
     if (!z) return nothing;
-    const inZone = segments.filter((s) => s.zone && s.zone.toUpperCase() === z.properties.code.toUpperCase());
+    const inThisZone = segments.filter((s) => inZone(s.zone, z));
     return html`<section class="absolute inset-x-3 top-3 z-30 max-h-[45%] overflow-auto rounded-xl border border-neutral-200 bg-surface shadow-lg" data-testid="zone-panel" aria-label=${`Zone ${zoneName(z)}`}>
       <header class="flex items-center justify-between gap-2 bg-secondary px-3 py-2 text-white">
         <h2 class="truncate text-base font-bold">${zoneName(z)}</h2>
         <button type="button" class="btn-chrome px-2" aria-label="Close zone" @click=${() => { selectedZone = null; drawGoogle(); app.update(); }}>${icon('x')}</button>
       </header>
       <ul class="divide-y divide-neutral-200 text-sm">
-        ${inZone.length ? inZone.map((s) => html`<li class="px-3 py-2">${s.name}</li>`) : html`<li class="px-3 py-2 text-neutral-600">No segments in this zone on this device.</li>`}
+        ${inThisZone.length ? inThisZone.map((s) => html`<li class="px-3 py-2">${s.name}</li>`) : html`<li class="px-3 py-2 text-neutral-600">No segments in this zone on this device.</li>`}
       </ul>
     </section>`;
   }
@@ -276,7 +275,12 @@ export function mapView(_params: Record<string, string>, app: App): View {
   return {
     async mount() {
       unsubGeo = geo.subscribe((s) => {
-        if (s.status === 'fix') { fix = s.fix; drawOwn(); app.update(); }
+        if (s.status === 'fix') {
+          const before = current();
+          fix = s.fix;
+          if (current() !== before) drawGoogle(); else drawOwn(); // the zone they stand in changed: restyle the zones
+          app.update();
+        }
         else if (s.status === 'denied' || s.status === 'error') { geoNote = 'Location is off. Turn on location to see your position.'; app.update(); }
         else if (s.status === 'unsupported') { geoNote = 'This device cannot give a position.'; app.update(); }
       });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GEOMETRY_CONTRACT } from '../src/lib/geometryImport';
 import {
-  accuracyRadius, assignedZoneId, currentZoneId, frameAround, headingLabel, orderAlong, PIN_CLASSES, pinState, segmentStatus,
+  accuracyRadius, assignedZoneId, currentZoneId, frameAround, headingLabel, inZone, orderAlong, PIN_CLASSES, pinState, segmentStatus,
   lineWithin, usableHeading, within, ZONE_STYLES, zonePaths, zonesFromFile, zoneState, zoneStatus,
 } from '../src/lib/patrolMap';
 import { at, r2P, timed } from './fixtures';
@@ -60,6 +60,17 @@ describe('zones (D42, D43)', () => {
     expect(currentZoneId(zones, here(100, 50))).toBeNull(); // on the shared edge: no guess
     expect(currentZoneId(zones, here(500, 500))).toBeNull();
     expect(currentZoneId([], here(50, 50))).toBeNull();
+  });
+
+  it('matches a list to an RPA by its RPA and to a patrol zone by its patrol zone', () => {
+    const [z10, , r25] = zones;
+    expect(inZone({ patrolZone: '10' }, z10!)).toBe(true);
+    expect(inZone({ patrolZoneName: 'South Melbourne' }, z10!)).toBe(true);
+    expect(inZone({ patrolZone: '25', rpa: '10' }, z10!)).toBe(false); // the RPA is not the patrol zone
+    expect(inZone({ rpa: '25' }, r25!)).toBe(true);
+    expect(inZone({ rpa: 'RPA 25' }, r25!)).toBe(true);
+    expect(inZone({ patrolZone: 'RPA-25' }, r25!)).toBe(false); // a patrol zone with the same code is not the RPA
+    expect(inZone({}, r25!)).toBe(false);
   });
 
   it('resolves within one scheme: an RPA inside a patrol zone is not an overlap', () => {

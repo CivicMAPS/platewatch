@@ -49,6 +49,20 @@ export function assignedZoneId(zones: readonly ZoneFeature[], area: { type: 'pat
 }
 
 const norm = (s: string) => s.trim().toUpperCase().replace(/\s+/g, '');
+/** An RPA code without its prefix: "RPA-25", "rpa 25" and "25" are one area. */
+const rpaCode = (s: string) => norm(s).replace(/^RPA[-_]?/, '');
+
+/** A list's zone membership, as kept on the device. */
+export type ZoneMembership = { patrolZone?: string; patrolZoneName?: string; rpa?: string };
+
+/** Whether a list belongs to a zone: by its RPA for an RPA polygon, by its patrol zone otherwise. */
+export function inZone(l: ZoneMembership, z: ZoneFeature): boolean {
+  if (z.properties.scheme === 'rpa') return !!l.rpa?.trim() && rpaCode(l.rpa) === rpaCode(z.properties.code);
+  const code = norm(z.properties.code);
+  const name = z.properties.displayName ? norm(z.properties.displayName) : null;
+  if (l.patrolZone?.trim()) return norm(l.patrolZone) === code;
+  return !!l.patrolZoneName?.trim() && (norm(l.patrolZoneName) === code || norm(l.patrolZoneName) === name);
+}
 
 /**
  * The zone of one scheme the officer stands in, or null on a boundary, in an overlap or outside

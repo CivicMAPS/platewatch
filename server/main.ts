@@ -18,8 +18,9 @@
  *   PORT                         default 8787
  *
  * `node server.mjs move-data --dry-run|--apply|--rollback` moves the data into its context's schema
- * (WS4 D26; server/moveCli.ts) instead of starting the server; `create-account` creates a council's
- * first compliance lead (WS4 D33; server/accountCli.ts).
+ * (WS4 D26; server/moveCli.ts) instead of starting the server; `create-context` adds a council
+ * branch and its context, `list-contexts` lists them (server/contextCli.ts); `create-account` creates
+ * a council's first compliance lead (WS4 D33; server/accountCli.ts).
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -33,6 +34,7 @@ import { createPool, migrate, type Db } from './db';
 import { createFront } from './front';
 import { moveDataCli } from './moveCli';
 import { createAccountCli } from './accountCli';
+import { createContextCli, listContextsCli } from './contextCli';
 import { createIdentity, type Identity } from './identity';
 import { prefixedPhotos } from './photoStorage';
 import { CONTROL_SCHEMA, openContext, openControl, resolveTenancy } from './tenancy';
@@ -48,6 +50,8 @@ const env = process.env;
 
 if (process.argv[2] === 'move-data') process.exit(await moveDataCli(process.argv.slice(3), env));
 if (process.argv[2] === 'create-account') process.exit(await createAccountCli(process.argv.slice(3), env));
+if (process.argv[2] === 'create-context') process.exit(await createContextCli(process.argv.slice(3), env));
+if (process.argv[2] === 'list-contexts') process.exit(await listContextsCli(env));
 
 function required(name: string, minLength = 1): string {
   const v = env[name]?.trim() ?? '';

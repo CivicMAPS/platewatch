@@ -79,6 +79,42 @@ Switch without touching anything else: `npx cdk deploy PlateWatchApp -c listMode
 (the service rolls; handsets pick the mode up on their next sync). Lists already on the server
 stay; in `enforcementmaps` an officer sees the system lists and their own.
 
+## Adding a council (City of Port Phillip)
+
+Each council branch is a **context** with its own schema, so CoPP data never mixes with City of
+Melbourne data (docs/BACKEND.md §4c). The server opens contexts when it starts.
+
+> **Handsets.** Handsets up to the current release send no account session, so they reach only
+> the **legacy context** (the first council, `com` here). Lists published in a CoPP context reach
+> handsets once the app signs officers in to their context (WS4 S1b, handset side), or on a
+> separate deployment whose first council is `copp` (`-c council=copp`, its own domain).
+> Until then, CoPP field testing publishes into the development server as before; the console
+> warns that the lists name another council.
+
+The stack prints `RunTaskCommand` (a one-off task of the server's own definition, in its subnets
+and security group), `ClusterName` and `ServiceName`. With the new image deployed:
+
+```bash
+# 1. Register CoPP (council, parking branch, context schema and migrations). Safe to run twice.
+#    Use RunTaskCommand with this override:
+--overrides '{"containerOverrides":[{"name":"web","command":["node","dist-server/server.mjs","create-context","--council","copp","--council-name","City of Port Phillip"]}]}'
+#    The task log (CloudWatch, stream prefix platewatch) prints the context id and schema.
+
+# 2. Restart so the server opens it.
+aws ecs update-service --cluster <ClusterName> --service <ServiceName> --force-new-deployment
+
+# 3. The first CoPP compliance lead (prints a temporary password once, in the task log).
+--overrides '{"containerOverrides":[{"name":"web","command":["node","dist-server/server.mjs","create-account","--council","copp","--email","<email>","--name","<name>"]}]}'
+
+# 4. Check: list-contexts (the RunTaskCommand as printed) shows com (legacy) and copp.
+```
+
+Then sign in to the console with that account (not the console token: the token reaches the legacy
+context only), choose **City of Port Phillip · Parking**, and **Lists → Publish** the CoPP system
+lists file. The Lists page names the council a publish reaches. With `listMode=enforcementmaps` a
+list naming another council is refused and nothing in the file is published; in `development` it
+is published with a warning you confirm.
+
 ## Settings
 
 `cdk.json` context (or `-c key=value` on deploy):

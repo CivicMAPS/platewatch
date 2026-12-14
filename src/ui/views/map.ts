@@ -92,7 +92,19 @@ export function mapView(_params: Record<string, string>, app: App): View {
   const assigned = () => assignedZoneId(zones, host()?.patrolArea);
   const current = () => currentZoneId(zones, position.live ? here() : null, zones.find((z) => z.id === assigned())?.properties.scheme ?? 'patrol');
 
+  let loading = false;
+  let zoneNote = 'loading';
   async function load() {
+    if (loading || disposed) return;
+    loading = true;
+    try {
+      await refresh();
+    } finally {
+      loading = false;
+    }
+  }
+
+  async function refresh() {
     const [lists, observations, settings] = await Promise.all([getLists(), getAllActiveObservations(), getSettings(), loadRoadReference()]);
     leadMinutes = settings.alarmLeadMinutes ?? 15;
     const now = Date.now();
@@ -108,7 +120,16 @@ export function mapView(_params: Record<string, string>, app: App): View {
       return loc ? { id: o.id, plate: o.plate, at: { lat: loc.latitude, lng: loc.longitude }, state: s } : null;
     }))).filter((p): p is Pin => !!p);
     // D17: the council's zone file, when it has been loaded; otherwise zones stay dark.
-    zones = await fetch(`${import.meta.env.BASE_URL}geo/zones.json`).then((r) => (r.ok ? r.json() : null)).then((j) => zonesFromFile(j)).catch(() => []);
+    try {
+      const response = await fetch(`${import.meta.env.BASE_URL}geo/zones.json`, { signal: AbortSignal.timeout(10000) });
+      if (!response.ok) throw new Error('No zone file');
+      const data = await response.json();
+      zones = zonesFromFile(data);
+      zoneNote = zones.length ? '' : 'not loaded · invalid or empty file';
+    } catch (error) {
+      zoneNote = zones.length ? 'last loaded' : error instanceof SyntaxError ? 'not loaded · invalid file' : 'not loaded';
+    }
+    if (!zones.some((z) => z.id === selectedZone)) selectedZone = null;
     if (!disposed) { drawGoogle(); app.update(); }
   }
 
@@ -159,7 +180,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       const s = ZONE_STYLES[zoneState(z.id, ids)];
       const colour = cssColour('--civic-secondary', '#0E7C86');
       const poly = new google.maps.Polygon({ map: gmap, paths: zonePaths(z), strokeColor: colour, fillColor: colour, ...s, clickable: true });
-      poly.addListener('click', () => { selectedZone = selectedZone === z.id ? null : z.id; drawGoogle(); app.update(); });
+      poly.addListener('click', () => { layersOpen = false; selectedZone = selectedZone === z.id ? null : z.id; drawGoogle(); app.update(); });
       drawn.push({ remove: () => poly.setMap(null) });
     }
     if (layers.segments) for (const seg of segments) {
@@ -223,15 +244,19 @@ export function mapView(_params: Record<string, string>, app: App): View {
       <button type="button" class=${`${btn} ${follow ? 'ring-2 ring-pending' : ''}`} aria-label=${follow ? 'Following your position' : 'Recentre on your position'}
         aria-pressed=${follow} ?disabled=${!fix} data-testid="map-recentre" @click=${recentre}>${icon('locate')}</button>
       ${online ? html`<button type="button" class=${btn} aria-label=${`Map type: ${TYPE_LABEL[mapType]}`} data-testid="map-type" @click=${cycleType}>${icon(mapType === 'roadmap' ? 'map' : 'globe')}</button>` : nothing}
-      <button type="button" class=${btn} aria-label="Layers" aria-expanded=${layersOpen} data-testid="map-layers" @click=${() => { layersOpen = !layersOpen; app.update(); }}>${icon('layers')}</button>
+      <button type="button" class=${btn} aria-label="Layers" aria-expanded=${layersOpen} data-testid="map-layers" @click=${() => { layersOpen = !layersOpen; selectedZone = null; drawGoogle(); app.update(); }}>${icon('layers')}</button>
     </div>
     ${layersOpen ? html`<fieldset class="absolute right-3 bottom-24 z-30 w-56 rounded-xl border border-neutral-200 bg-surface p-3 shadow-lg" data-testid="layers-panel">
       <legend class="sr-only">Layers</legend>
       ${([['segments', 'Segment lines'], ['timings', 'Timings'], ['zones', 'Zones']] as const).map(([k, label]) => {
-        const none = k === 'zones' && !zones.length;
+        const none = k === 'zones' && (!zones.length || !online);
+        const note = k === 'zones'
+          ? !zones.length || online ? zoneNote : 'outlines unavailable offline'
+          : k === 'segments' ? (!segments.length ? 'no mapped lists' : '')
+          : !pins.length ? 'no located timings' : '';
         return html`<label class="flex min-h-11 items-center gap-3 text-sm ${none ? 'text-neutral-500' : ''}">
           <input type="checkbox" class="h-5 w-5" .checked=${layers[k] && !none} ?disabled=${none} @change=${() => toggleLayer(k)} />
-          ${label}${none ? html` <span class="text-xs">· not loaded</span>` : nothing}</label>`;
+          ${label}${note ? html` <span class="text-xs">· ${note}</span>` : nothing}</label>`;
       })}
     </fieldset>` : nothing}`;
   }
@@ -305,8 +330,15 @@ export function mapView(_params: Record<string, string>, app: App): View {
     });
   }
 
+  function resume() {
+    if (document.hidden) return;
+    updatePosition();
+    void load();
+  }
+
   return {
     async mount() {
+      document.addEventListener('visibilitychange', resume);
       unsubGeo = geo.subscribe(updatePosition);
       startWatch();
       clock = window.setInterval(() => {
@@ -322,6 +354,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     },
     unmount() {
       disposed = true;
+      document.removeEventListener('visibilitychange', resume);
       unsubGeo?.();
       unsubAuth?.();
       if (geoStarted) geo.stop();

@@ -7,7 +7,11 @@
       "introducedBy": "bef902f (infringement hand-off contract 1.0 / 1.1)",
       "requires": "TechCorp25/CivicMaps-rebuild main has the hosted verifier that accepts hand-off contract 1.1 and standalone records labelled 1.0 (docs/INFRINGEMENT-CONTRACT.md, adoption step 1).",
       "why": "Almost every hand-off the current client builds is 1.1 (offence.decisionRule is set on every timed-list scan). A host that has not adopted 1.1 refuses them before the wizard, so a release before step 1 would stop issuing in the field.",
-      "satisfiedBy": null
+      "satisfiedBy": {
+        "pr": "https://github.com/TechCorp25/CivicMaps-rebuild/pull/152",
+        "mergeCommit": "0cdcdfba49db13c8addf6cbb17d37c5c5c463561",
+        "approvedBy": "owner, 14/12/2026"
+      }
     },
     {
       "id": "standalone-server-handoff-1.1",

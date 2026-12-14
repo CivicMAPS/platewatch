@@ -49,8 +49,15 @@ describe('release gate: CivicMaps verifier adoption of hand-off 1.1', () => {
   });
 
   it('the repository checker agrees with the file', () => {
+    // --offline: once the server gate is recorded, a test run must not depend on the live server.
+    // The live check runs in the CI gate step and in npm run android:release.
     const open = gatesFile.gates.some((g) => !g.satisfiedBy);
-    expect(spawnSync(process.execPath, [new URL('scripts/check-release-gates.mjs', root).pathname], { encoding: 'utf8' }).status).toBe(open ? 1 : 0);
+    expect(spawnSync(process.execPath, [new URL('scripts/check-release-gates.mjs', root).pathname, '--offline'], { encoding: 'utf8' }).status).toBe(open ? 1 : 0);
+  });
+
+  // Runs until the server gate is recorded (T3); after that the live answer depends on the network.
+  it.runIf(gatesFile.gates.some((g) => g.id === SERVER_GATE && !g.satisfiedBy))('the live repository checker refuses while the server gate is open', () => {
+    expect(spawnSync(process.execPath, [new URL('scripts/check-release-gates.mjs', root).pathname], { encoding: 'utf8' }).status).toBe(1);
   });
 
   it('CI signs and publishes only when the gate step passed; a tag fails while it is open', () => {

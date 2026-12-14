@@ -135,6 +135,13 @@ try {
   await page.click("[data-testid=list-map]");
   await page.waitForSelector(panel);
   assert.match(await page.$eval(panel, el => el.textContent), /second/i);
+  // Isolated standalone build, with no backend configured.
+  await page.click('[data-testid=map-duress]');
+  await page.waitForSelector('[data-testid=code1-own][data-status=unavailable]');
+  assert.equal(await page.$eval('[data-testid=map-duress]', el => el.disabled), true);
+  page.once('dialog', d => void d.accept('test'));
+  await page.click('[data-testid=code1-cancel]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid=map-duress]').disabled);
   assert.deepEqual(errors, []);
   console.log('Passed patrol zones, layers, GPS recovery, pin selection, list and scan return, and stale timing checks');
 } finally {

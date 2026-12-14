@@ -179,7 +179,9 @@ export function mountSafetyOverlay(app: App): void {
       ${ownSoft.map((a) => html`<div class="rounded-b-md border-2 border-alert bg-alert-bg px-3 py-2 text-sm text-alert-text shadow" role="status" data-testid="soft-code1-own" data-status=${a.status}>
           <strong>Soft Code 1 open.</strong> ${a.status === 'radio_requested' ? `${a.acknowledgedBy ?? 'Dispatch'} is calling you on the radio — answer now.` : 'Dispatch and your supervisor have been alerted — answer the radio.'}</div>`)}
       ${branchOpen.map((a) => html`<div class="rounded-b-md bg-emergency px-3 py-2 text-sm text-white shadow" role="status" data-testid="code1-branch-banner">
-          <strong>CODE 1</strong> · ${a.officerName ?? 'officer'} <span class="font-plate">${a.officerNumber}</span> · ${where(a.location)} · ${mapLink(a.location)}${a.acknowledgedBy ? ` · dispatch: ${a.acknowledgedBy}` : ''}</div>`)}
+          <strong>CODE 1</strong> · ${a.officerName ?? 'officer'} <span class="font-plate">${a.officerNumber}</span> · ${where(a.location)} · ${mapLink(a.location)}
+          ${a.location ? html`<button class="min-h-11 px-2 underline" @click=${() => app.navigate(`/map?incident=${encodeURIComponent(a.id)}`)}>Patrol map</button>` : nothing}
+          ${a.acknowledgedBy ? ` · dispatch: ${a.acknowledgedBy}` : ''}</div>`)}
     </div>`;
   };
 

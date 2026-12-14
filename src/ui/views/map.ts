@@ -12,6 +12,7 @@ import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { getAllActiveObservations, getList, getLists, getObservation, getScan, getSettings } from '../../lib/db';
 import { backendState, onBackendChange } from '../../lib/backend';
+import { escalatedCode1, onSafetyChange, raiseCode1, safetyState } from '../../lib/safety';
 import { geo } from '../../lib/geo';
 import type { ZoneFeature } from '../../lib/geometryImport';
 import { googleMapsConfigured, historyMapId, loadGoogleMaps, onMapsAuthFailure } from '../../lib/googleMaps';
@@ -100,6 +101,16 @@ export function mapView(_params: Record<string, string>, app: App): View {
   let leadMinutes = 15;
   let state: 'loading' | 'ready' | 'fallback' = 'fallback';
   let disposed = false;
+  let unsubSafety: (() => void) | undefined;
+  const incidentId = new URLSearchParams(location.hash.split('?')[1]).get('incident');
+  const beacons = () => safetyState().branch.flatMap(a => {
+    const loc = a.location;
+    if (a.kind !== 'code1' || !['active', 'radio_requested', 'acknowledged'].includes(a.status)
+      || !loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lng) || Math.abs(loc.lat) > 90 || Math.abs(loc.lng) > 180) return [];
+    return [{ id: a.id, at: { lat: loc.lat, lng: loc.lng }, label: `Code 1 · Officer #${a.officerNumber} · ${loc.at ? formatClock(loc.at) : 'time unknown'}` }];
+  });
+  const incident = () => beacons().find(a => a.id === incidentId);
+  const beaconStyle = 'block rounded-full border-2 border-white bg-emergency px-2 py-1 text-xs font-bold text-white shadow-lg';
   let unsubGeo: (() => void) | undefined;
   let unsubBackend: (() => void) | undefined;
   let unsubAuth: (() => void) | undefined;
@@ -194,7 +205,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       canvasHost.value?.append(canvas);
       const p = here() ?? { lat: -37.8456, lng: 144.9589 };
       gmap = new lib.Map(canvas, {
-        center: focus || (!follow && restored?.center) || p, zoom: restored?.zoom ?? 17, mapId: historyMapId, mapTypeId: mapType, gestureHandling: 'greedy', disableDefaultUI: true, clickableIcons: false,
+        center: (!follow && incident()?.at) || focus || (!follow && restored?.center) || p, zoom: restored?.zoom ?? 17, mapId: historyMapId, mapTypeId: mapType, gestureHandling: 'greedy', disableDefaultUI: true, clickableIcons: false,
       });
       gmap.addListener('dragstart', () => { if (follow) { follow = false; app.update(); } });
       state = 'ready';
@@ -245,6 +256,13 @@ export function mapView(_params: Record<string, string>, app: App): View {
       m.addEventListener('gmp-click', () => choosePin(p));
       drawn.push({ remove: () => { googleDots.delete(p.id); m.map = null; } });
     }
+    for (const a of beacons()) {
+      const el = document.createElement('span');
+      el.className = beaconStyle;
+      el.textContent = a.label;
+      const marker = new lib.AdvancedMarkerElement({ map: gmap, position: a.at, title: a.label, content: el, zIndex: 100 });
+      drawn.push({ remove: () => { marker.map = null; } });
+    }
     drawOwn();
   }
 
@@ -287,6 +305,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
   }
 
   function controls(online: boolean): TemplateResult {
+    const active = !!safetyState().code1 || !!escalatedCode1().length;
     const zs = zoneStatus(zones, position.live ? assigned() : null, current());
     const pill = zs.kind === 'none' ? nothing : html`<div role="status" data-testid="zone-status"
       class="pointer-events-auto flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs font-bold uppercase tracking-wider shadow-lg
@@ -294,6 +313,11 @@ export function mapView(_params: Record<string, string>, app: App): View {
       ${icon(zs.kind === 'assigned' ? 'check' : 'zone', 'h-4 w-4')}<span class="truncate">${zs.label}</span></div>`;
     const btn = 'pointer-events-auto inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-primary-light/60 bg-primary-dark text-white shadow-lg disabled:opacity-50';
     return html`<div class="pointer-events-none absolute inset-x-3 bottom-8 z-20 flex items-center justify-end gap-2.5">
+      <button type="button" class="pointer-events-auto mr-auto h-12 shrink-0 rounded-xl bg-emergency px-3 text-xs font-extrabold text-white shadow-lg"
+        aria-label="Raise Code 1" data-testid="map-duress" ?disabled=${active}
+        @click=${() => { if (!safetyState().code1 && !escalatedCode1().length) void raiseCode1({ cause: 'duress' }); }}>
+        ${active ? 'CODE 1' : 'DURESS'}
+      </button>
       ${pill}
       <button type="button" class=${`${btn} ${follow ? 'ring-2 ring-pending' : ''}`} aria-label=${follow ? 'Following your position' : 'Recentre on your position'}
         aria-pressed=${follow} ?disabled=${!fix} data-testid="map-recentre" @click=${recentre}>${icon('locate')}</button>
@@ -444,7 +468,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
   /* ── Offline street map ── */
 
   function offlineMap(): TemplateResult {
-    const p = focus ?? here();
+    const p = (!follow ? incident()?.at : undefined) ?? focus ?? here();
     if (!p) return html`<p class="grid h-full place-items-center p-6 text-center text-sm text-neutral-600" data-testid="map-waiting">Waiting for a map centre</p>`;
     const near = (q: LatLng) => within(q, p, OFFLINE_REACH_M);
     const ids = { assigned: assigned(), current: current(), selected: selectedZone };
@@ -457,6 +481,10 @@ export function mapView(_params: Record<string, string>, app: App): View {
       ...(fix && near(here()!) ? [{ id: 'own', fix, selected: true, radiusM: position.live ? accuracyRadius(fix.accuracy) : 0,
         marker: html`${heading === null ? nothing : html`<svg class="absolute -inset-2 h-10 w-10" viewBox="0 0 40 40"
           style=${`transform:rotate(${heading}deg)`} aria-hidden="true" data-testid="heading-wedge"><path d="M20 0 L26 9 L14 9 Z" fill="var(--status-pending)"/></svg>`}<span data-testid="own-marker" class="pointer-events-none block h-6 w-6 rounded-full border-4 border-pending ring-2 ring-white shadow"></span>` }] : []),
+      ...beacons().filter(a => near(a.at)).map(a => ({
+        id: 'incident-' + a.id, fix: { latitude: a.at.lat, longitude: a.at.lng }, selected: true,
+        marker: html`<span class=${beaconStyle}>${a.label}</span>`,
+      })),
       ...(layers.timings ? pins.filter((x) => near(x.at)).map((x) => ({
         id: x.id, fix: { latitude: x.at.lat, longitude: x.at.lng },
         marker: html`<button class="grid h-11 w-11 place-items-center" aria-label=${`${x.plate} · ${PIN_LABELS[x.state]}`} @click=${() => choosePin(x)}><span class="block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[x.state]}" data-testid="timing-pin" data-patrol-pin=${x.id} data-state=${x.state} title=${`${x.plate} · ${PIN_LABELS[x.state]}`}></span></button>`,
@@ -518,6 +546,14 @@ export function mapView(_params: Record<string, string>, app: App): View {
         remote = backendState().remoteChanges;
         void load();
       });
+      if (incident()) follow = false;
+      unsubSafety = onSafetyChange(() => {
+        if (disposed) return;
+        const target = incident();
+        if (!follow && target) gmap?.panTo(target.at);
+        drawGoogle();
+        app.update();
+      });
       unsubGeo = geo.subscribe(updatePosition);
       startWatch();
       clock = window.setInterval(() => {
@@ -539,6 +575,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       disposed = true;
       document.removeEventListener('visibilitychange', resume);
       unsubBackend?.();
+      unsubSafety?.();
       unsubGeo?.();
       unsubAuth?.();
       if (geoStarted) geo.stop();

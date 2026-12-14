@@ -93,7 +93,11 @@ function mapLayout(pins: readonly LocationPin[], width: number, height: number, 
   }).join(' ');
   const paths = lines.map(line => ({ line, d: path(line.points) }));
   const polygons = areas.map(area => ({ area, d: area.rings.map(r => path(r) + ' Z').join(' ') }));
-  return { tiles, markers, tileSize, paths, polygons };
+  const pointAt = (x: number, y: number) => ({
+    lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * (top + y) / worldSize))) * 180 / Math.PI,
+    lng: ((left + x) / worldSize * 360 + 360) % 360 - 180,
+  });
+  return { tiles, markers, tileSize, paths, polygons, pointAt };
 }
 
 interface MapOptions {
@@ -107,6 +111,7 @@ interface MapOptions {
   action?: TemplateResult;
   frame?: readonly { lat: number; lng: number }[];
   areas?: LocationArea[];
+  inspectAt?: (point: { lat: number; lng: number }) => void;
   lines?: readonly LocationLine[];
   /** Drawn over the map, under nothing (the patrol map's controls). */
   overlay?: TemplateResult;
@@ -175,13 +180,18 @@ export function locationMap(update: () => void) {
       for (const u of offline.values()) URL.revokeObjectURL(u);
       offline.clear();
     },
-    render({ title, testId, label, pins, interactive, fill, summary, action, frame, lines, areas, overlay, bare }: MapOptions) {
-      const { tiles, markers, tileSize, paths, polygons } = mapLayout(pins, width, height, frame, lines, areas);
+    render({ title, testId, label, pins, interactive, fill, summary, action, frame, lines, areas, inspectAt, overlay, bare }: MapOptions) {
+      const { tiles, markers, tileSize, paths, polygons, pointAt } = mapLayout(pins, width, height, frame, lines, areas);
       const loaded = tiles.some((tile) => status.get(tile.url) === 'loaded');
       const failed = tiles.some((tile) => status.get(tile.url) === 'failed');
       return html`<section class=${bare ? 'relative flex h-full min-w-0 flex-col' : `card min-w-0 self-start ${fill ? 'flex h-full flex-col' : ''}`} data-testid=${testId}>
         ${bare ? nothing : html`<h2 class="section-title">${title}</h2>`}
-        <div ${ref(attach)} class="scan-location-plot relative overflow-hidden bg-surface-raised ${bare ? 'min-h-0 flex-1' : `rounded-md border border-neutral-200 ${fill ? 'min-h-0 flex-1' : 'h-52 md:h-72'}`}" role=${interactive ? 'group' : 'img'} aria-label=${label}>
+        <div ${ref(attach)} @contextmenu=${(event: MouseEvent) => {
+          if (!inspectAt || !pointAt) return;
+          event.preventDefault();
+          const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+          inspectAt(pointAt(event.clientX - rect.left, event.clientY - rect.top));
+        }} class="scan-location-plot relative overflow-hidden bg-surface-raised ${bare ? 'min-h-0 flex-1' : `rounded-md border border-neutral-200 ${fill ? 'min-h-0 flex-1' : 'h-52 md:h-72'}`}" role=${interactive ? 'group' : 'img'} aria-label=${label}>
           ${repeat(tiles, (tile) => `${retryCount}:${tile.key}`, (tile) => html`<img src=${offline.get(tile.url) ?? tile.url} width="256" height="256" alt="" draggable="false" referrerpolicy="origin"
             class="pointer-events-none absolute max-w-none ${status.get(tile.url) === 'loaded' ? '' : 'invisible'}"
             ${position(tile.left, tile.top, tileSize)}

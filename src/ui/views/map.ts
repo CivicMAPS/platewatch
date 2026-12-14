@@ -27,7 +27,7 @@ import {
 } from '../../lib/patrolMap';
 import { autoSegmentName } from '../../lib/displayText';
 import { planReturns } from '../../lib/patrolRoute';
-import { formatDistance, type LatLng } from '../../lib/segmentPosition';
+import { distanceToPoints, formatDistance, type LatLng } from '../../lib/segmentPosition';
 import { nearbyPins, timingSummary } from '../../lib/patrolSelection';
 import { listPermissions, policyContext } from '../../lib/listPolicy';
 import { isPlaceholderList } from '../../lib/restrictionReport';
@@ -89,6 +89,7 @@ interface PatrolReturn {
   follow: boolean;
   mapType: MapType;
   center?: LatLng;
+  focus?: LatLng;
   zoom?: number;
 }
 const returns = new WeakMap<App, PatrolReturn>();
@@ -99,7 +100,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
   const restored = saved && saved.key === history.state?.patrolKey && saved.owner === owner() ? saved : undefined;
   returns.delete(app);
   let requested = new URLSearchParams(location.hash.split('?')[1]).get('list');
-  let focus: LatLng | undefined;
+  let focus: LatLng | undefined = restored?.focus;
   let zones: ZoneFeature[] = [];
   let directory = new Map<string, ZoneDetail>();
   const zoneColour = (z: ZoneFeature) => directory.get(z.properties.zoneId)?.colour;
@@ -267,6 +268,9 @@ export function mapView(_params: Record<string, string>, app: App): View {
       const p = here() ?? { lat: -37.8456, lng: 144.9589 };
       gmap = new lib.Map(canvas, {
         center: (!follow && incident()?.at) || focus || (!follow && restored?.center) || p, zoom: restored?.zoom ?? 17, mapId: historyMapId, mapTypeId: mapType, gestureHandling: 'greedy', disableDefaultUI: true, clickableIcons: false,
+      });
+      gmap.addListener('contextmenu', (event: google.maps.MapMouseEvent) => {
+        if (event.latLng) inspectAt(event.latLng.toJSON());
       });
       gmap.addListener('dragstart', () => { if (follow) { follow = false; if (nearbyMode.has(app)) drawGoogle(); app.update(); } });
       state = 'ready';
@@ -455,7 +459,9 @@ export function mapView(_params: Record<string, string>, app: App): View {
 
   function focusList(listId: string) {
     const points = segments.find(s => s.id === listId)?.points;
-    focus = points?.[Math.floor(points.length / 2)] ?? pins.find(p => p.observation.listId === listId)?.at;
+    const a = points?.[Math.floor((points.length - 1) / 2)];
+    const b = points?.[Math.floor(points.length / 2)];
+    focus = a && b ? { lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 } : pins.find(p => p.observation.listId === listId)?.at;
     if (focus) {
       follow = false;
       layers.segments = true;
@@ -471,6 +477,14 @@ export function mapView(_params: Record<string, string>, app: App): View {
     candidates = [];
     choice = { listId, pinId };
     app.update();
+  }
+
+  function inspectAt(point: LatLng) {
+    if (!layers.timings) return;
+    const hits = pins.map(pin => ({ pin, d: distanceToPoints(point, [pin.at]) }))
+      .filter(hit => hit.d <= 40).sort((a, b) => a.d - b.d);
+    const nearest = hits[0]?.pin;
+    if (nearest) choosePin(nearest);
   }
 
   function choosePin(pin: Pin) {
@@ -505,7 +519,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     }
     const key = crypto.randomUUID();
     returns.set(app, {
-      key, owner: owner(), choice, layers, follow, mapType,
+      key, owner: owner(), choice, layers, follow, mapType, focus,
       center: gmap?.getCenter?.()?.toJSON(), zoom: gmap?.getZoom(),
     });
     history.replaceState({ ...history.state, patrolKey: key }, '');
@@ -605,7 +619,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     if (route) lines.push({ id: 'timing-route', points: route.path, color: 'var(--civic-accent)', weight: 4 });
     return offline.render({
       title: 'Map', testId: 'offline-patrol-map', label: 'Street map around your position, north up', fill: true, bare: true,
-      interactive: true, pins: mapPins, frame: route && follow ? [...frameAround(p), ...route.path] : frameAround(p), lines, areas,
+      interactive: true, inspectAt, pins: mapPins, frame: route && follow ? [...frameAround(p), ...route.path] : frameAround(p), lines, areas,
     });
   }
 
@@ -630,6 +644,19 @@ export function mapView(_params: Record<string, string>, app: App): View {
 
   function navigation() {
     const z = zones.find((item) => item.id === current());
+    const assignment = zones.find(item => item.id === assigned());
+    const point = position.live ? here() : null;
+    const distances = point && !z ? zones.filter(item => item.properties.scheme === (assignment?.properties.scheme ?? 'patrol'))
+      .map(item => ({ item, metres: Math.min(...zonePaths(item).map(ring => distanceToPoints(point, ring))) }))
+      .sort((a, b) => a.metres - b.metres) : [];
+    const distanceLabels: string[] = [];
+    const appendDistance = (item: ZoneFeature) => {
+      if (!point) return;
+      const metres = Math.min(...zonePaths(item).map(ring => distanceToPoints(point, ring)));
+      distanceLabels.push(`${Math.round(metres)} m from ${zoneName(item)}`);
+    };
+    if (assignment && assignment !== z) appendDistance(assignment);
+    if (distances[0] && distances[0].item !== assignment) appendDistance(distances[0].item);
     const local = nearby();
     const nearest = local?.nearest;
     return patrolControls({
@@ -641,7 +668,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       } : undefined,
       zone: z && zoneName(z),
       assigned: !!z && z.id === assigned(),
-      status: position.label,
+      status: [position.label, ...distanceLabels].join(' · '),
       retry: geo.state.status === 'denied' || (geo.state.status === 'error' && geoStarted)
         ? () => { if (geoStarted) geo.stop(); startWatch(); } : undefined,
       navigate: (path) => app.navigate(path),

@@ -17,6 +17,7 @@ export interface LocationPin {
 
 /** A line drawn on the street map (the patrol map's segment lines, WS4 S2). */
 export interface LocationLine {
+  select?: () => void;
   id: string;
   points: readonly { lat: number; lng: number }[];
   color: string;
@@ -173,11 +174,14 @@ export function locationMap(update: () => void) {
             class="pointer-events-none absolute max-w-none ${status.get(tile.url) === 'loaded' ? '' : 'invisible'}"
             ${position(tile.left, tile.top, tileSize)}
             @load=${() => mark(tile.url, 'loaded')} @error=${() => void fallback(tile.url)} />`)}
-          ${paths.length ? html`<svg class="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="street-map-lines">
-            ${paths.map(({ line, d }) => svg`<path d=${d} fill="none" stroke=${line.color} stroke-width=${line.weight} stroke-opacity=${line.opacity ?? 1} stroke-linecap="round" stroke-linejoin="round" data-line-id=${line.id}><title>${line.label ?? ''}</title></path>`)}
+          ${paths.length ? html`<svg class="pointer-events-none absolute inset-0 h-full w-full" aria-hidden=${interactive ? "false" : "true"} data-testid="street-map-lines">
+            ${paths.map(({ line, d }) => svg`<path d=${d} fill="none" stroke=${line.color} stroke-width=${line.weight} stroke-opacity=${line.opacity ?? 1} stroke-linecap="round" stroke-linejoin="round" data-line-id=${line.id}><title>${line.label ?? ''}</title></path>
+            ${line.select ? svg`<path d=${d} fill="none" stroke="transparent" stroke-width="24" class="pointer-events-auto cursor-pointer"
+              role="button" tabindex="0" aria-label=${line.label} @click=${line.select}
+              @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); line.select?.(); } }} />` : nothing}`)}
           </svg>` : nothing}
           ${repeat(markers, ({ pin }) => pin.id, ({ pin, left, top }) => html`<div
-            class="absolute -translate-x-1/2 -translate-y-1/2 ${pin.selected ? 'z-10' : ''}" ${position(left, top)}>${pin.marker}</div>`)}
+            class="absolute -translate-x-1/2 -translate-y-1/2 ${bare && pin.id === 'own' ? 'pointer-events-none z-10' : pin.selected ? 'z-10' : ''}" ${position(left, top)}>${pin.marker}</div>`)}
           <span class="pointer-events-none absolute ${bare ? 'bottom-2 left-3' : 'top-1 right-1'} rounded bg-surface px-1 text-xs text-neutral-700" aria-hidden="true">↑ N</span>
           ${overlay ?? nothing}
         </div>

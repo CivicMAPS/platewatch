@@ -1988,7 +1988,7 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /* Camera chrome stays dark: it sits over the live image (functional, not brand — assessment D1). */
   const topBar = (): TemplateResult => html`<div class="absolute inset-x-0 top-0 z-20 flex items-center gap-2 bg-gradient-to-b from-black/80 to-transparent px-3 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-6">
-    <button type="button" class="btn min-h-11 px-2 text-white hover:bg-white/10" aria-label="Back" @click=${() => app.navigate(`/list/${listId}`)}>${icon('back', 'h-6 w-6')}</button>
+    <button type="button" class="btn min-h-11 px-2 text-white hover:bg-white/10" aria-label="Back" @click=${() => location.hash.endsWith('?from=map') ? app.back('/map') : app.navigate(`/list/${listId}`)}>${icon('back', 'h-6 w-6')}</button>
     <div class="min-w-0 flex-1">
       <p class="truncate font-bold text-white">${list?.name ?? ''}</p>
       <p class="truncate text-xs text-white/80">${list?.type === 'timed' || list?.type === 'permit_zone' ? segmentLabel(list) : list?.type === 'hot' ? 'Hot list scan' : 'Allow list check'}</p>
@@ -2940,7 +2940,7 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   const resultPanel = (): TemplateResult => {
     const r = result!;
-    return html`${header({ title: 'Result', subtitle: list?.name, back: mustAcknowledge(r) ? undefined : () => app.navigate(`/list/${listId}`), actions: html`<span class="pr-2">${plateBadge(r.plate, 'md')}</span>` })}
+    return html`${header({ title: 'Result', subtitle: list?.name, back: mustAcknowledge(r) ? undefined : () => location.hash.endsWith('?from=map') ? app.back('/map') : app.navigate(`/list/${listId}`), actions: html`<span class="pr-2">${plateBadge(r.plate, 'md')}</span>` })}
       <div class="mx-auto max-w-xl px-4 pt-4 pb-32">
       <div class="grid gap-4">
         ${r.hotHits.length ? hotAlert(r.hotHits) : nothing}
@@ -3286,7 +3286,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     });
   };
 
-  const noCameraPanel = (): TemplateResult => html`${header({ title: list?.name ?? 'Scan', subtitle: 'Live camera unavailable', back: () => app.navigate(`/list/${listId}`) })}
+  const noCameraPanel = (): TemplateResult => html`${header({ title: list?.name ?? 'Scan', subtitle: 'Live camera unavailable', back: () => location.hash.endsWith('?from=map') ? app.back('/map') : app.navigate(`/list/${listId}`) })}
     <div class="mx-auto max-w-xl px-4 pt-4 pb-16">
     ${banner('alert', 'Live camera unavailable', cameraMessage)}
     <div class="card mt-4">

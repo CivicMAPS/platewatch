@@ -4,9 +4,8 @@
 - deploying `main` for field testing;
 - tagging the new release once the release gates are closed.
 
-**The owner has not yet answered §7 Q1 (rehearsal or staging first).** It must be answered before
-step P5. Every AWS action runs only on the owner's instruction. Nothing in this document has been
-done yet. The executing agent's checklist is
+**The owner chose option A (rehearsal on a restored snapshot) on 14/12/2026.** Run R1–R4 (§3) and
+pass all four before P5. Nothing in this document has been done yet. The executing agent's checklist is
 [`HANDOFF-field-test-release-1.6.2.md`](HANDOFF-field-test-release-1.6.2.md).
 
 | | |
@@ -116,7 +115,7 @@ HTTPS load balancer.
 | B. A staging stack (`-c stage=staging`, zone `staging.platewatch.civicmaps.com.au`) | Everything in A, plus a handset smoke before production | An infrastructure PR first: stage-prefixed stacks, own tokens and bucket. It holds production personal data, so it needs the same controls and must be deleted after use. |
 | C. Straight to production | Nothing in advance | The fallback is the image rollback in §2, which keeps the migrated schema. |
 
-The owner's choice is §7 Q1. **If A:**
+**The owner chose A on 14/12/2026.** Run R1–R4 before P5; stop and report if any fails:
 
 | # | Step | Pass when |
 |---|---|---|
@@ -129,11 +128,11 @@ The owner's choice is §7 Q1. **If A:**
 
 | # | Step | Approval |
 |---|---|---|
-| P1 | CI green on `3f1e16a` (test and apk: green on 14/12/2026). §3 done as chosen. | §7 Q1 |
+| P1 | CI green on `3f1e16a` (test and apk: green on 14/12/2026). R1–R4 passed. | Option A chosen 14/12/2026 |
 | P2 | Pick a quiet window and tell the field testers that sync may pause for a few minutes (handsets queue offline) | Owner approved the deploy on 14/12/2026 |
 | P3 | Note the current ECS task definition revision. Take a manual RDS snapshot `pre-3f1e16a-<yyyymmdd>`. | Covered by the deploy approval |
 | P4 | In a clean checkout of `3f1e16a`, run `cd deploy/aws && npm ci && npx cdk diff PlateWatchApp`. Expect only the image asset (and its task definition) to change. **Stop if anything else changes.** | — |
-| P5 | `npx cdk deploy PlateWatchApp`. CDK builds the image from the checkout, so the tree must be clean. | **Owner instruction** |
+| P5 | `npx cdk deploy PlateWatchApp`. CDK builds the image from the checkout, so the tree must be clean. | Owner approved the deploy on 14/12/2026; only after R1–R4 and P1–P4 pass |
 | P6 | Watch the rollout: the new task becomes healthy and the old one drains. The log matches §2 Forward, with no errors. | — |
 | P7 | `curl https://platewatch.civicmaps.com.au/api/health` shows `"version":"1.6.2"` and `"handoff-1.1"` in features | — |
 | P8 | Handset smoke checks (§5) on one test handset and the console | — |
@@ -194,7 +193,7 @@ The owner's choice is §7 Q1. **If A:**
 
 ## 7. Open
 
-1. **Rehearsal or staging before P5:** A, B or C (§3). A is recommended.
+1. ~~Rehearsal or staging before P5~~ **Decided 14/12/2026: option A** (§3, R1–R4).
 2. **BE-19** (#55): own-alert actions and console visibility differ from the rebuild. This does not
    block field testing.
 3. **Q15:** sunset periods for the legacy paths. Unchanged by this plan.

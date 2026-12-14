@@ -18,8 +18,8 @@ accepts hand-off contract 1.1.
 - **Deploy** the standalone server from `main` for field testing.
 - **Tag** `main` with the new release once the gates are closed.
 
-**Not yet decided; ask the owner before P5:** which pre-deploy check to run (deploy plan §3,
-options A, B or C). A, a rehearsal on a restored snapshot, is recommended.
+- **Pre-deploy check: option A**, a rehearsal on a restored snapshot (deploy plan §3, R1–R4).
+  Chosen by the owner on 14/12/2026.
 
 **Not approved, do not do:**
 - the WS4 data move (`move-data --apply`, deploy plan P11);
@@ -72,7 +72,8 @@ Branch from `main`. One PR, no behaviour change:
 
 ### T2. Deploy the server (deploy plan P1–P8)
 
-- Get the owner's §3 choice. If A, run R1–R4 first.
+- Run R1–R4 first (option A, chosen 14/12/2026). All four must pass; if any fails, stop, delete the
+  temporary instance and report to the owner. Do not go on to P5.
 - Then run P1–P8 exactly.
 - **Deploy `main` as it is after T1.** T1 changes no `server/` file, so the server is the one this
   plan describes. If anything else has landed in `server/` since `3f1e16a`, stop and re-check plan

@@ -22,6 +22,16 @@ describe(dir, () => {
         expect(lists.every((l) => l.source?.origin === 'system')).toBe(true);
       });
 
+      it('preserves explicit no-permit decisions when filling gaps', () => {
+        for (const l of lists) {
+          if (l.type === 'timed' && l.noPermitRestrictions) expect(l.rpa, l.name).toBeUndefined();
+        }
+        if (council === 'copp') {
+          const ruskin = lists.filter(l => l.name.includes('Ruskin St') && l.type === 'timed' && l.noPermitRestrictions);
+          expect(ruskin).toHaveLength(4);
+        }
+      });
+
       it('holds kerbs only: no permits, plates, records or tags', () => {
         const raw = JSON.parse(text);
         expect(lists.every((l) => l.type === 'timed' || l.type === 'permit_zone')).toBe(true);

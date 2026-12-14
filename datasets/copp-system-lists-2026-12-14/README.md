@@ -79,7 +79,7 @@ area, suburb, asset ID or patrol zone.
 | **Added**: Patrol 6 / RPA 1 (73), Patrol 5 / RPA 7 (34), field capture 9 Dec (8: Lorne St, Beatrice St, Roy St, St Kilda Rd W) | 115 |
 | **Replaced** by newer files: Gladstone St North's three PayStay kerbs; Wellington St S, now a permit zone (field capture 9 Dec) | 4 |
 | **Kept as held** where a file differs (mostly signs officers entered on the handset) | 31 |
-| **Gaps filled**: Rosamond St asset IDs 228955 / 228956, Cobden St RPA 1, Wellington St suburb and zone, Ruskin St ×4 RPA 17 | 8 |
+| **Gaps filled**: Rosamond St asset IDs 228955 / 228956, Cobden St RPA 1, Wellington St suburb and zone | 4 |
 | **Not added**: RPA-25 v4 whole-street placeholders already held as part kerbs | 103 |
 | **Not added**: other placeholders already held at another granularity | 4 |
 | **Not added**: *FT* field-test kerbs (representative signs) | 7 |
@@ -116,8 +116,8 @@ same plate and area, for 236 published.
 
 1. **Vautier St, Elwood**: both kerbs (the 2P and the PZ) are on the west side after a handset edit
    on 4 Dec. The street runs north–south, so one is probably east. The test allows this pair only.
-2. **Ruskin St ×4**: they were edited on the handset with no permit area, and RPA 17 was filled from
-   Patrol 16.
+2. **Ruskin St ×4**: the handset explicitly records no residential permit restrictions. Keep the area empty
+   unless field verification overrides that decision and clears the flag. Patrol 16 lists RPA 17.
 3. **Whiteman St (City Rd–Cecil St E, City Rd–Clarendon St W)**: the permit area `3q` was read as
    **32**.
 4. **Spray St permit zone** (officer, `228789`): the street was typed `spray` and was set to Spray

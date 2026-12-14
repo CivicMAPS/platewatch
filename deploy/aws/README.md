@@ -1,6 +1,6 @@
 ---
 title: PlateWatch backend on AWS (field testing)
-status: Ready to deploy — synthesised and tested here (07/12/2026, WS5); not yet deployed
+status: Field deployment recorded 14/12/2026 in release-gates.json. Verify live health before release.
 region: ap-southeast-2 (Sydney)
 domain: platewatch.civicmaps.com.au (delegated subdomain)
 stacks: [PlateWatchDns, PlateWatchApp]

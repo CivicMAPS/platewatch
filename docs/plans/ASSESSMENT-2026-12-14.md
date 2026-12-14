@@ -36,3 +36,14 @@ Start A and B together. C depends on A's preservation rules. D and E can proceed
 - Run the root build, database suite, both browser suites and deployment checks from the assessment. Compare results by suite and explain changes to skips. Run Gradle testDebugUnitTest and assembleDebug with the CI SDK. Test low storage, process loss, camera, alarm volume restoration, Bluetooth printing and offline restart on representative handsets.
 - Pilot with synthetic cases on a limited device group. Track missing evidence, unresolved restore conflicts, oldest pending upload, unrecovered patrol items and stale posting attempts. Require zero unexplained evidence mismatches or lost review items before widening rollout.
 - If a mismatch appears, stop expansion and pause destructive maintenance. Preserve the database and outbox, compare against the server and recover from verified copies under records-owner supervision. Revert only to a build compatible with the stored schema. Exercise that rollback on a copy before release.
+
+## Implementation record · PR 64
+
+The waves above describe the original plan. The changes are grouped on one branch at the owner's request.
+
+- F01–F03 and F07. Local destructive operations refuse protected records. Remote list removal preserves issued history while hiding the deleted list. Connected devices retain queued sightings through disconnect. Merge rejects collisions with protected history as a unit. Restore treats historical scans, timings, tags and events as local archives. Review the council, device and newer server edits before explicitly sending all records. Lists and pending sign reports retain their existing sync behaviour. A backup does not transfer a signing identity.
+- F04–F06. Permit intake checks calendar validity. Posting checks the queue's existing eligibility rules under the row lock. Escalate mail sent before a void to the supervisor for reconciliation. Patrol review markers commit with the timing.
+- F08. Diagnostic pruning runs at startup and periodically. Records inventory for approval includes IndexedDB history, diagnostics and exports, PostgreSQL observations, scans, events, notices and audit tables, local or versioned S3 photos, service logs and seven-day CDK database backups. The records owner must specify the clock, expiry, hold authority, disposal evidence and recovery exceptions for each class. No automatic server deletion is authorized by this plan.
+- F09–F12. Publication uses conditional object writes. On a conflict check the current manifest and build number before retrying. OCR files share a content digest. CI checks both browser builds and the infrastructure package. Node support and deployment notes are aligned.
+
+Field acceptance still requires hardware checks, live compatibility confirmation, policy approval and a pilot. Merging code does not complete these operational controls.

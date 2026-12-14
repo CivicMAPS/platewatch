@@ -455,6 +455,7 @@ export function createApp(db: Db, cfg: Config) {
       if (!x) throw new HttpError(404, 'not_found', 'No such infringement.');
       if (x.service?.method !== 'post') throw new HttpError(409, 'state', 'This notice is not to be posted.');
       if (x.posted_at) return { status: 'posted', duplicate: true };
+      if (!['issued', 'void_requested'].includes(x.status)) throw new HttpError(409, 'state', 'Notice no longer eligible for posting. Check the refreshed queue.');
       await q.query("update infringements set posted_at = now(), posted_by = $2, updated_at = now(), change_no = nextval('change_seq') where number = $1", [c.params.number, s.name]);
       await recordInfringementEvent(q, c.params.number!, { actor: s.name, role: s.role, action: 'posted', from: x.status, to: x.status, reason: null });
       return { status: 'posted' };

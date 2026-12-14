@@ -58,8 +58,47 @@ jobs:
           path: smoke-screenshots/
           if-no-files-found: ignore
 
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: platewatch_test
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build && npm run server:build
+      - run: CHROME_PATH=$(which google-chrome || which chromium) npm run smoke:backend
+        env:
+          PLATEWATCH_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/platewatch_test
+
+  infrastructure:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy/aws
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: deploy/aws/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run synth
+
   apk:
-    needs: test
+    needs: [test, backend, infrastructure]
     runs-on: ubuntu-latest
     # id-token: the release signing role in AWS (OIDC), no stored AWS keys or keystore secrets.
     permissions:
@@ -176,7 +215,16 @@ jobs:
           VERSION=$(node -p "require('./package.json').version")
           aws s3 cp "$APK" "s3://$BUCKET/apk/$APK_SHA.apk" --content-type application/vnd.android.package-archive
           aws s3 cp "$WEB" "s3://$BUCKET/web/$WEB_SHA.zip" --content-type application/zip
-          aws s3 cp "s3://$BUCKET/latest.json" "$RUNNER_TEMP/prev.json" || echo '{}' > "$RUNNER_TEMP/prev.json"
+          PREV="$RUNNER_TEMP/prev.json"
+          if ETAG=$(aws s3api get-object --bucket "$BUCKET" --key latest.json --query ETag --output text "$PREV" 2>"$RUNNER_TEMP/read.err"); then
+            CONDITION=(--if-match "$ETAG")
+          elif grep -q '(NoSuchKey)' "$RUNNER_TEMP/read.err"; then
+            PREV=-
+            CONDITION=(--if-none-match '*')
+          else
+            cat "$RUNNER_TEMP/read.err" >&2
+            exit 1
+          fi
           jq -n --arg commit "$PLATEWATCH_BUILD_SHA" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --arg version "$VERSION" --argjson code "$GITHUB_RUN_NUMBER" \
             --arg apkSha "$APK_SHA" --argjson apkSize "$(stat -c%s "$APK")" --arg signer "$RELEASE_SIGNER_SHA256" \
@@ -184,9 +232,9 @@ jobs:
             '{commit: $commit, publishedAt: $at,
               apk: {version: $version, versionCode: $code, sha256: $apkSha, size: $apkSize, key: ("apk/" + $apkSha + ".apk"), signerSha256: $signer},
               web: {build: $code, sha256: $webSha, size: $webSize, key: ("web/" + $webSha + ".zip"), nativeHash: $native}}' > "$RUNNER_TEMP/release.json"
-          node scripts/release-manifest.mjs "$RUNNER_TEMP/prev.json" "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/latest.json"
+          node scripts/release-manifest.mjs "$PREV" "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/latest.json"
           cat "$RUNNER_TEMP/latest.json"
-          aws s3 cp "$RUNNER_TEMP/latest.json" "s3://$BUCKET/latest.json" --content-type application/json --cache-control no-store
+          aws s3api put-object --bucket "$BUCKET" --key latest.json --body "$RUNNER_TEMP/latest.json" "${CONDITION[@]}" --content-type application/json --cache-control no-store
       - name: Name artifacts
         run: |
           STAMP=$(date -u +%Y-%m-%dT%H-%M-%SZ)

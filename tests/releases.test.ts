@@ -90,6 +90,13 @@ describe('release manifest (scripts/release-manifest.mjs)', () => {
   const apk = (code: number, c: string) => ({ version: '1.5.0', versionCode: code, sha256: sha(c), size: 9, key: `apk/${sha(c)}.apk`, signerSha256: sha('b') });
   const web = (build: number, c: string, nativeHash: string) => ({ build, sha256: sha(c), size: 2, key: `web/${sha(c)}.zip`, nativeHash });
 
+  it('rejects damaged history and late publishing jobs', () => {
+    const release = { commit: 'abc', publishedAt: 't', apk: apk(10, '1'), web: web(10, '2', 'aa'.repeat(8)) };
+    expect(() => nextManifest({}, release)).toThrow(/Invalid previous/);
+    expect(() => nextManifest(release, release)).toThrow(/increase/);
+    expect(() => nextManifest(release, { ...release, web: web(9, '3', 'bb'.repeat(8)) })).toThrow(/increase/);
+  });
+
   it('the first release offers its APK and bundle', () => {
     const m = nextManifest(null, { commit: 'abc', publishedAt: 't', apk: apk(10, '1'), web: web(10, '2', 'aa'.repeat(8)) });
     expect(parseManifest(m).apk?.versionCode).toBe(10);

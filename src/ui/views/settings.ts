@@ -1,7 +1,7 @@
 import { html, nothing } from 'lit-html';
 import { PLATE_STATE_CODES } from '../../lib/plate';
 import { createRef, ref } from 'lit-html/directives/ref.js';
-import { createBackup, restoreBackup, restoreSummary } from '../../lib/backup';
+import { createBackup, readBackup, restoreParsed, restoreSummary } from '../../lib/backup';
 import { parseImportFile } from '../../lib/importer';
 import { manualPermitFlag, observedPermitKeys } from '../../lib/permitList';
 import { countDismissed, enqueueAll, purgeScansOlderThan, putPermitFlags } from '../../lib/db';
@@ -247,9 +247,12 @@ export function settingsView(_p: Record<string, string>, app: App): View {
         return app.toast('Permit files import in CommandMAPS. Add one from Add list → Disability & PX2.', 'error');
       return importPermitsCsv(file);
     }
+    let data;
+    try { data = await readBackup(file); }
+    catch (e) { return app.toast((e as Error).message, 'error'); }
     const merge = await app.confirm({
       title: 'Import backup',
-      body: 'Merge keeps existing lists and adds/updates from the file.\nReplace deletes everything on this device first.',
+      body: `File contains ${data.lists.length} lists, ${data.scans.length} scans and ${data.observations.length} timings. Merge adds or updates matching IDs. Replace clears existing lists and scans. Restored history and tags are local only. Verify the destination and reconcile before using Send everything. Lists and pending sign reports sync automatically.`,
       confirmLabel: 'Merge',
       cancelLabel: 'Replace…',
     });
@@ -265,7 +268,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     busy = true;
     app.update();
     try {
-      const r = await restoreBackup(file, merge);
+      const r = await restoreParsed(data, merge);
       app.toast(restoreSummary(r), 'success');
     } catch (e) {
       app.toast(`Import failed: ${(e as Error).message}`, 'error');
@@ -428,7 +431,9 @@ export function settingsView(_p: Record<string, string>, app: App): View {
         <span class="font-medium">Council plate history (all officers)</span>
         <input type="checkbox" class="h-6 w-6 accent-primary" data-testid="shared-history" .checked=${s.sharedHistory} @change=${(e: Event) => void app.updateSettings({ sharedHistory: (e.target as HTMLInputElement).checked })} />
       </label>
-      <button type="button" class="btn-ghost" ?disabled=${!b.configured} @click=${async () => { const n = await enqueueAll(); app.toast(`${n} record(s) queued.`, 'info'); void syncNow(); }}>Send every record on this device</button>
+      <button type="button" class="btn-ghost" ?disabled=${!b.configured} @click=${async () => { const destination = app.settings.backendUrl;
+        if (!await app.confirm({ title: 'Send all records?', body: `Confirm that this device and any restored records belong to ${destination}. Check for newer server edits before sending.`, confirmLabel: 'Send all' }) || destination !== app.settings.backendUrl) return;
+        const n = await enqueueAll(); app.toast(`${n} record(s) queued.`, 'info'); void syncNow(); }}>Send every record on this device</button>
     </section>`;
   };
 

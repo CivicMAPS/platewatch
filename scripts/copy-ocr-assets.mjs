@@ -4,7 +4,7 @@
  * traineddata) from node_modules into public/ocr so the app runs fully
  * offline, never touches a CDN, and stays compatible with a strict CSP.
  *
- * Output layout (served from /ocr/):
+ * Output layout (served from /ocr/<digest>/):
  *   ocr/worker.min.js
  *   ocr/core/tesseract-core-{lstm,simd-lstm,relaxedsimd-lstm}.wasm.js
  *   ocr/lang/eng.traineddata
@@ -13,7 +13,8 @@
  * silently strips ".gz" assets to their decompressed name, which would break a
  * gzip langPath inside the APK. One uncompressed file works for web and APK.
  */
-import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -38,36 +39,23 @@ const files = [
 const modelSrc = join(langDir, '4.0.0_best_int', 'eng.traineddata.gz');
 const modelDest = join(out, 'lang', 'eng.traineddata');
 
-async function sameFile(a, b) {
-  try {
-    const [sa, sb] = await Promise.all([stat(a), stat(b)]);
-    return sa.size === sb.size && sb.mtimeMs >= sa.mtimeMs;
-  } catch {
-    return false;
-  }
-}
-
-let copied = 0;
-for (const [src, dest] of files) {
+const assets = await Promise.all(files.map(async ([src, dest]) => [dest.slice(out.length + 1), await readFile(src)]));
+assets.push([modelDest.slice(out.length + 1), gunzipSync(await readFile(modelSrc))]);
+const hash = createHash('sha256');
+for (const [name, bytes] of assets) hash.update(name).update(createHash('sha256').update(bytes).digest());
+const digest = hash.digest('hex');
+await rm(out, { recursive: true, force: true });
+for (const [name, bytes] of assets) {
+  const dest = join(out, digest, name);
   await mkdir(dirname(dest), { recursive: true });
-  if (await sameFile(src, dest)) continue;
-  await copyFile(src, dest);
-  copied += 1;
-}
-
-await mkdir(dirname(modelDest), { recursive: true });
-await rm(join(out, 'lang', 'eng.traineddata.gz'), { force: true });
-const modelStat = await stat(modelDest).catch(() => null);
-if (!modelStat || modelStat.mtimeMs < (await stat(modelSrc)).mtimeMs) {
-  await writeFile(modelDest, gunzipSync(await readFile(modelSrc)));
-  copied += 1;
+  await writeFile(dest, bytes);
 }
 
 const tesseractVersion = require('tesseract.js/package.json').version;
 const coreVersion = require('tesseract.js-core/package.json').version;
 await writeFile(
   join(out, 'VERSION.json'),
-  JSON.stringify({ tesseract: tesseractVersion, core: coreVersion, lang: 'eng 4.0.0_best_int' }, null, 2) + '\n',
+  JSON.stringify({ digest, tesseract: tesseractVersion, core: coreVersion, lang: 'eng 4.0.0_best_int' }, null, 2) + '\n',
 );
 
-console.log(`[ocr:assets] ${copied} file(s) copied → public/ocr (tesseract.js ${tesseractVersion}, core ${coreVersion})`);
+console.log(`[ocr:assets] ${assets.length} file(s) copied → public/ocr (tesseract.js ${tesseractVersion}, core ${coreVersion})`);

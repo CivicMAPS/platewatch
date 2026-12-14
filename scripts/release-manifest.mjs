@@ -16,6 +16,10 @@ import { readFileSync } from 'node:fs';
  * @param {{ commit: string, publishedAt: string, apk: any, web: any }} next this release
  */
 export function nextManifest(prev, next) {
+  if (prev !== null && (!prev?.apk || !prev?.web?.nativeHash || !Number.isSafeInteger(prev.web.build))) {
+    throw new Error('Invalid previous manifest');
+  }
+  if (prev && next.web.build <= prev.web.build) throw new Error('Release build must increase');
   const nativeChanged = !prev?.apk || !prev?.web || prev.web.nativeHash !== next.web.nativeHash;
   return {
     schema: 1,
@@ -30,7 +34,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const [prevPath, nextPath] = process.argv.slice(2);
   let prev = null;
   if (prevPath && prevPath !== '-') {
-    try { prev = JSON.parse(readFileSync(prevPath, 'utf8')); } catch { prev = null; }
+    prev = JSON.parse(readFileSync(prevPath, 'utf8'));
+    if (!prev) throw new Error('Missing previous manifest');
   }
   console.log(JSON.stringify(nextManifest(prev, JSON.parse(readFileSync(nextPath, 'utf8'))), null, 2));
 }

@@ -403,6 +403,10 @@ export interface RestoreCounts { lists: number; scans: number; dismissed: number
 
 export async function restoreBackup(file: Blob | string, merge: boolean): Promise<RestoreCounts> {
   const data = await readBackup(typeof file === 'string' ? new Blob([file]) : file);
+  return restoreParsed(data, merge);
+}
+
+export async function restoreParsed(data: ParsedBackup, merge: boolean): Promise<RestoreCounts> {
   await replaceAll({ ...data, merge });
   return { lists: data.lists.length, scans: data.scans.length, dismissed: data.dismissed?.length ?? 0, tags: data.flags?.length ?? 0 };
 }

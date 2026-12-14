@@ -11,20 +11,21 @@ it('requires target approval and ties live reads to one requester and duty sessi
   const log = vi.fn(async () => {});
   const feed = new LocationConsent('one', log, () => true, () => now);
   feed.publish(a, point);
-  await feed.request(b, a);
-  await feed.answer(a, b, 'standby');
+  const id = await feed.request(b, a);
+  await feed.answer(a, b, id, 'standby');
+  expect(await feed.read(b, a, id)).toBeNull();
+  await expect(feed.answer(c, b, id, 'approve')).rejects.toThrow();
+  await feed.answer(a, b, id, 'approve');
   expect(await feed.read(b, a)).toBeNull();
-  await expect(feed.answer(c, b, 'approve')).rejects.toThrow();
-  await feed.answer(a, b, 'approve');
-  expect(await feed.read(b, a)).toEqual(point);
-  expect(await feed.read(c, a)).toBeNull();
-  expect(await feed.read({ ...b, duty: 'next' }, a)).toBeNull();
+  expect(await feed.read(b, a, id)).toEqual(point);
+  expect(await feed.read(c, a, id)).toBeNull();
+  expect(await feed.read({ ...b, duty: 'next' }, a, id)).toBeNull();
   now = 200000;
   feed.publish(a, { ...point, at: now });
-  await feed.request(b, a);
-  expect((await feed.read(b, a))?.at).toBe(now);
+  expect(await feed.request(b, a)).toBe(id);
+  expect((await feed.read(b, a, id))?.at).toBe(now);
   now = 300000;
-  expect(await feed.read(b, a)).toBeNull();
+  expect(await feed.read(b, a, id)).toBeNull();
   expect(JSON.stringify(log.mock.calls)).not.toContain('lat');
 });
 
@@ -55,4 +56,17 @@ it('fails closed if duty changes during audit or the audit fails', async () => {
 
 it('schedules three reminders and declines after a minute of grace', () => {
   expect([0, 5, 10, 15, 16].map(n => pulsePhase(0, n * 60000))).toEqual(['pending', 'reminder1', 'reminder2', 'grace', 'declined']);
+});
+
+it('does not apply a delayed response or old read to a replacement pulse', async () => {
+  const feed = new LocationConsent('one', async () => {}, () => true, () => 0);
+  feed.publish(a, point);
+  const old = await feed.request(b, a);
+  await feed.answer(a, b, old, 'decline');
+  const current = await feed.request(b, a);
+  await expect(feed.answer(a, b, old, 'approve')).rejects.toThrow('No pending request');
+  expect(await feed.read(b, a, current)).toBeNull();
+  await feed.answer(a, b, current, 'approve');
+  expect(await feed.read(b, a, old)).toBeNull();
+  expect(await feed.read(b, a, current)).toEqual(point);
 });

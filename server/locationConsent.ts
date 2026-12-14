@@ -14,7 +14,7 @@ const key = (m: DutyMember) => JSON.stringify([m.context, m.account, m.duty]);
 const pair = (viewer: DutyMember, target: DutyMember) => JSON.stringify([key(viewer), key(target)]);
 type Point = { lat: number; lng: number; at: number };
 type Reply = 'approve' | 'decline' | 'standby';
-type Pulse = { viewer: string; target: string; requested: number; approved?: number; standby?: boolean };
+type Pulse = { requestId: string; viewer: string; target: string; requested: number; approved?: number; standby?: boolean };
 type Log = (event: { action: string; context: string; caller: string; subject: string }) => Promise<void>;
 
 export function pulsePhase(requested: number, now: number) {
@@ -66,27 +66,32 @@ export class LocationConsent {
     await this.log('pulse.request', viewer, target);
     const id = pair(viewer, target);
     this.expire();
-    if (this.pulses.has(id)) return;
-    this.pulses.set(id, { viewer: key(viewer), target: key(target), requested: this.now() });
+    const current = this.pulses.get(id);
+    if (current) return current.requestId;
+    const requestId = crypto.randomUUID();
+    this.pulses.set(id, { requestId, viewer: key(viewer), target: key(target), requested: this.now() });
+    return requestId;
   }
 
-  async answer(target: DutyMember, viewer: DutyMember, reply: Reply) {
+  async answer(target: DutyMember, viewer: DutyMember, requestId: string, reply: Reply) {
     const id = pair(viewer, target);
     const pending = this.pulses.get(id);
     await this.log('pulse.' + reply, target, viewer);
     this.expire();
-    if (!pending || pending !== this.pulses.get(id) || pending.approved !== undefined) throw new Error('No pending request');
+    if (!pending || pending.requestId !== requestId || pending !== this.pulses.get(id) || pending.approved !== undefined) throw new Error('No pending request');
     if (reply === 'decline') this.pulses.delete(id);
     else if (reply === 'standby') pending.standby = true;
     else if (reply === 'approve') pending.approved = this.now();
   }
 
-  async read(viewer: DutyMember, target: DutyMember) {
+  async read(viewer: DutyMember, target: DutyMember, requestId?: string) {
     await this.log('position.read', viewer, target);
     this.expire();
     const subject = key(target);
     const grant = this.pulses.get(pair(viewer, target));
-    if (key(viewer) !== subject && !this.audiences.get(subject)?.has(key(viewer)) && grant?.approved === undefined) return null;
+    if (requestId !== undefined) {
+      if (grant?.approved === undefined || grant.requestId !== requestId) return null;
+    } else if (key(viewer) !== subject && !this.audiences.get(subject)?.has(key(viewer))) return null;
     const point = this.points.get(subject);
     return point ? { ...point } : null;
   }

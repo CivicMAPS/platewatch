@@ -248,6 +248,34 @@ Tests: `tests/geometryImport.test.ts` (the contract and every check) and
 Before mapping them onto this contract, report their format, attributes, zone and RPA identifiers
 and coordinate system against it, and ask the owner about anything that doesn't fit (D22).
 
+## 6a. The handset map (S2, D42–D45)
+
+`#/map`, from the Map button in the Home header. The pure rules are in `src/lib/patrolMap.ts`
+(unit tests in `tests/patrolMap.test.ts`); the screen is `src/ui/views/map.ts`.
+
+| Layer | Source | How it is drawn |
+|---|---|---|
+| Zones | `geo/zones.json`, a file in the §6 contract (dataset `zones`) | **Dark until the council's zone file is loaded** (owner, 14/12/2026). A file that fails the contract shows no zones. Solid outlines in Operations Teal (D42); fill per D43: own assigned zone outline only (5 px), selected 0.18, the zone the officer is in 0.10, others 0.06. Tapping a zone opens its panel (name and the kerbs on the device in that zone). |
+| Own position | GPS | Dot with a heading wedge, accuracy circle capped at 60 m (4f.2); the compass dial while a heading is known (D44). |
+| Segment lines | The device's timed lists, placed by `kerbPositions` (bay points, the council road axes, or geocoded cross streets) | By live status: restriction in force (blue), permit zone in force (teal), not in force (grey). |
+| Timing pins | Open timings, at the first sighting's GPS position | Teal running; amber inside the alarm lead time (Settings → Alarms, the segment alarm's heads-up); red outline with a white centre once the allowance has passed (D45). Solid red is Code 1 only. |
+
+Bottom controls: zone status (only once zones are loaded), recentre and follow, map type (Google
+only: Standard, Satellite, Hybrid) and layers. The segment alarm (timer alerts) is app-wide and
+shows over the map.
+
+Offline, or when Google Maps can't load, the map draws on the offline street map (the zone packs
+from Settings → Offline street maps), about 200 m around the officer, with segment lines and pins
+within 400 m.
+
+The map uses `VITE_GOOGLE_MAPS_MAP_ID` (Advanced Markers need a map ID). With a map ID, Google
+ignores styles set in code, so the preview's operational style (no POIs, transit or road icons)
+belongs in that map ID's cloud style.
+
+**When the zone files arrive:** the contract has no zone colour attribute, so every zone is Operations
+Teal for now; add a colour attribute to the contract if the files carry one. The zone panel's
+boundary table (4b.4, D42) needs boundary data the contract does not yet hold.
+
 ## 7. Open questions
 
 Q12–Q14 are answered (D23–D26). Still open, from the workplan and from this document:
@@ -258,4 +286,4 @@ Q12–Q14 are answered (D23–D26). Still open, from the workplan and from this 
   the alias maps them (D27).
 - **New, before S4:** what a handset does when the realtime socket can't connect: re-read the feeds
   on a timer at the preview's intervals (8 s pulse, 30 s peers), or something else?
-- Each before its slice: Q7 (S2), Q2 and Q3 (S3), Q5 (S4), Q8 (S5).
+- Each before its slice: Q2 and Q3 (S3), Q5 (S4), Q8 (S5). Q7 (S2) is answered (D42–D45).

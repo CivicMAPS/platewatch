@@ -1,4 +1,4 @@
-import { html, nothing, type TemplateResult } from 'lit-html';
+import { html, nothing, svg, type TemplateResult } from 'lit-html';
 import { ref } from 'lit-html/directives/ref.js';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { cachedTile, MAX_STREET_MAP_ZOOM } from '../lib/tilePack';
@@ -15,14 +15,29 @@ export interface LocationPin {
   selected?: boolean;
 }
 
-function mapLayout(pins: readonly LocationPin[], width: number, height: number) {
+/** A line drawn on the street map (the patrol map's segment lines, WS4 S2). */
+export interface LocationLine {
+  id: string;
+  points: readonly { lat: number; lng: number }[];
+  color: string;
+  weight: number;
+  opacity?: number;
+  label?: string;
+}
+
+const project = (latitude: number, longitude: number) => {
+  const lat = Math.max(-85.05112878, Math.min(85.05112878, latitude)) * Math.PI / 180;
+  return { x: ((longitude + 180) / 360 + 1) % 1, y: (1 - Math.asinh(Math.tan(lat)) / Math.PI) / 2 };
+};
+
+/** Pins are fitted into view; `frame` points widen the fit without being drawn (S2: ~200 m around the officer). */
+function mapLayout(pins: readonly LocationPin[], width: number, height: number, frame: readonly { lat: number; lng: number }[] = [], lines: readonly LocationLine[] = []) {
   const tiles = [];
-  if (!width || !height || !pins.length) return { tiles: [], markers: [] };
-  const points = pins.map((pin) => {
-    const lat = Math.max(-85.05112878, Math.min(85.05112878, pin.fix.latitude)) * Math.PI / 180;
-    const x = ((pin.fix.longitude + 180) / 360 + 1) % 1;
-    return { pin, x, y: (1 - Math.asinh(Math.tan(lat)) / Math.PI) / 2 };
-  });
+  if (!width || !height || !pins.length) return { tiles: [], markers: [], paths: [] };
+  const points: { pin: LocationPin | null; x: number; y: number }[] = [
+    ...pins.map((pin) => ({ pin, ...project(pin.fix.latitude, pin.fix.longitude) })),
+    ...frame.map((f) => ({ pin: null, ...project(f.lat, f.lng) })),
+  ];
   // Start just past the largest longitude gap so scans across the date line fit together.
   const xs = points.map(({ x }) => x).sort((a, b) => a - b);
   let west = xs[0]!;
@@ -56,8 +71,17 @@ function mapLayout(pins: readonly LocationPin[], width: number, height: number) 
       tiles.push({ key: `${zoom}/${x}/${y}`, url: `${TILE_ORIGIN}/${zoom}/${wrappedX}/${y}.png`, left: x * tileSize - left, top: y * tileSize - top });
     }
   }
-  const markers = points.map(({ pin, x, y }) => ({ pin, left: x * worldSize - left, top: y * worldSize - top }));
-  return { tiles, markers, tileSize };
+  const markers = points.flatMap(({ pin, x, y }) => (pin ? [{ pin, left: x * worldSize - left, top: y * worldSize - top }] : []));
+  // Lines use the same projection; x is unwrapped next to the fitted west edge.
+  const paths = lines.map((line) => ({
+    line,
+    d: line.points.map((p, i) => {
+      let { x, y } = project(p.lat, p.lng);
+      if (x < west - 0.5) x += 1;
+      return `${i ? 'L' : 'M'}${(x * worldSize - left).toFixed(1)} ${(y * worldSize - top).toFixed(1)}`;
+    }).join(' '),
+  }));
+  return { tiles, markers, tileSize, paths };
 }
 
 interface MapOptions {
@@ -69,6 +93,12 @@ interface MapOptions {
   fill?: boolean;
   summary?: TemplateResult;
   action?: TemplateResult;
+  frame?: readonly { lat: number; lng: number }[];
+  lines?: readonly LocationLine[];
+  /** Drawn over the map, under nothing (the patrol map's controls). */
+  overlay?: TemplateResult;
+  /** The whole screen is the map (S2): no card, no title, no border. */
+  bare?: boolean;
 }
 
 function position(left: number, top: number, size?: number) {
@@ -132,28 +162,32 @@ export function locationMap(update: () => void) {
       for (const u of offline.values()) URL.revokeObjectURL(u);
       offline.clear();
     },
-    render({ title, testId, label, pins, interactive, fill, summary, action }: MapOptions) {
-      const { tiles, markers, tileSize } = mapLayout(pins, width, height);
+    render({ title, testId, label, pins, interactive, fill, summary, action, frame, lines, overlay, bare }: MapOptions) {
+      const { tiles, markers, tileSize, paths } = mapLayout(pins, width, height, frame, lines);
       const loaded = tiles.some((tile) => status.get(tile.url) === 'loaded');
       const failed = tiles.some((tile) => status.get(tile.url) === 'failed');
-      return html`<section class="card min-w-0 self-start ${fill ? 'flex h-full flex-col' : ''}" data-testid=${testId}>
-        <h2 class="section-title">${title}</h2>
-        <div ${ref(attach)} class="scan-location-plot relative overflow-hidden rounded-md border border-neutral-200 bg-surface-raised ${fill ? 'min-h-0 flex-1' : 'h-52 md:h-72'}" role=${interactive ? 'group' : 'img'} aria-label=${label}>
+      return html`<section class=${bare ? 'relative flex h-full min-w-0 flex-col' : `card min-w-0 self-start ${fill ? 'flex h-full flex-col' : ''}`} data-testid=${testId}>
+        ${bare ? nothing : html`<h2 class="section-title">${title}</h2>`}
+        <div ${ref(attach)} class="scan-location-plot relative overflow-hidden bg-surface-raised ${bare ? 'min-h-0 flex-1' : `rounded-md border border-neutral-200 ${fill ? 'min-h-0 flex-1' : 'h-52 md:h-72'}`}" role=${interactive ? 'group' : 'img'} aria-label=${label}>
           ${repeat(tiles, (tile) => `${retryCount}:${tile.key}`, (tile) => html`<img src=${offline.get(tile.url) ?? tile.url} width="256" height="256" alt="" draggable="false" referrerpolicy="origin"
             class="pointer-events-none absolute max-w-none ${status.get(tile.url) === 'loaded' ? '' : 'invisible'}"
             ${position(tile.left, tile.top, tileSize)}
             @load=${() => mark(tile.url, 'loaded')} @error=${() => void fallback(tile.url)} />`)}
+          ${paths.length ? html`<svg class="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" data-testid="street-map-lines">
+            ${paths.map(({ line, d }) => svg`<path d=${d} fill="none" stroke=${line.color} stroke-width=${line.weight} stroke-opacity=${line.opacity ?? 1} stroke-linecap="round" stroke-linejoin="round" data-line-id=${line.id}><title>${line.label ?? ''}</title></path>`)}
+          </svg>` : nothing}
           ${repeat(markers, ({ pin }) => pin.id, ({ pin, left, top }) => html`<div
             class="absolute -translate-x-1/2 -translate-y-1/2 ${pin.selected ? 'z-10' : ''}" ${position(left, top)}>${pin.marker}</div>`)}
           <span class="pointer-events-none absolute top-1 right-1 rounded bg-surface px-1 text-xs text-neutral-700" aria-hidden="true">↑ N</span>
+          ${overlay ?? nothing}
         </div>
-        <div class="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-xs text-neutral-600">
+        <div class="${bare ? 'px-3 py-1' : 'mt-2'} flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-xs text-neutral-600">
           ${loaded ? html`<a class="link" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>` : nothing}
           ${summary ?? nothing}
           ${action ?? nothing}
         </div>
-        ${failed ? html`<p class="mt-2 text-xs text-neutral-600" role="status">${loaded ? 'Some streets are unavailable' : 'Street map unavailable'} · ${interactive ? 'GPS pins shown' : 'GPS position shown'}</p>`
-          : loaded ? nothing : html`<p class="mt-2 text-xs text-neutral-600" role="status">Loading street map…</p>`}
+        ${failed ? html`<p class="${bare ? 'px-3 pb-1' : 'mt-2'} text-xs text-neutral-600" role="status">${loaded ? 'Some streets are unavailable' : 'Street map unavailable'} · ${interactive ? 'GPS pins shown' : 'GPS position shown'}</p>`
+          : loaded ? nothing : html`<p class="${bare ? 'px-3 pb-1' : 'mt-2'} text-xs text-neutral-600" role="status">Loading street map…</p>`}
       </section>`;
     },
   };

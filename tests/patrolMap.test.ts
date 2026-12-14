@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GEOMETRY_CONTRACT } from '../src/lib/geometryImport';
 import {
-  accuracyRadius, assignedZoneId, currentZoneId, frameAround, headingLabel, inZone, orderAlong, PIN_CLASSES, pinState, segmentStatus,
+  accuracyRadius, patrolPosition, assignedZoneId, currentZoneId, frameAround, headingLabel, inZone, orderAlong, PIN_CLASSES, pinState, segmentStatus,
   lineWithin, usableHeading, within, ZONE_STYLES, zonePaths, zonesFromFile, zoneState, zoneStatus,
 } from '../src/lib/patrolMap';
 import { at, r2P, timed } from './fixtures';
@@ -170,5 +170,21 @@ describe('offline frame', () => {
     expect(lineWithin([here(600, 0), here(1000, 0)], here(0, 0), 400)).toBe(false); // the nearest point is the end
     expect(lineWithin([here(100, 0)], here(0, 0), 400)).toBe(true);
     expect(lineWithin([], here(0, 0), 400)).toBe(false);
+  });
+});
+
+describe('patrol location status', () => {
+  it('distinguishes last known and future points from live positions', () => {
+    const fix = { latitude: LAT0, longitude: LNG0, accuracy: 4.2, altitude: null, altitudeAccuracy: null, speed: null, heading: null, timestamp: 1000 };
+    const state = { status: 'fix', fix } as const;
+    expect(patrolPosition(state, 16000)).toEqual({ live: true, label: 'GPS ±5 m' });
+    expect(patrolPosition(state, 16001).live).toBe(false);
+    expect(patrolPosition(state, 999).live).toBe(false);
+  });
+
+  it('never treats a failed or pending watch as live', () => {
+    for (const status of ['searching', 'denied', 'error', 'unsupported'] as const) {
+      expect(patrolPosition({ status, message: '' }, 0).live).toBe(false);
+    }
   });
 });

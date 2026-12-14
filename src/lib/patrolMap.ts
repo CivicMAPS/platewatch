@@ -12,6 +12,7 @@
  * - Timing pins (4f.4, D45): teal while running, amber once inside the officer's alarm lead time,
  *   a red outline with a white centre once the allowance has passed. Solid red is Code 1 only.
  */
+import { FRESH_MS } from './geo';
 import { resolveZone, validateGeometryImport, type Position, type ZoneFeature } from './geometryImport';
 import { permitZoneInForce, restrictionInForce } from './restriction';
 import type { LatLng } from './segmentPosition';
@@ -230,4 +231,21 @@ export function lineWithin(points: readonly LatLng[], centre: LatLng, metres: nu
     if (Math.hypot(ax + t * dx, ay + t * dy) <= metres) return true;
   }
   return false;
+}
+
+/** A cached point can frame the map, but must not imply current zone membership. */
+export function patrolPosition(state: import('./geo').GeoState, now: number) {
+  switch (state.status) {
+    case 'fix': {
+      const age = now - state.fix.timestamp;
+      if (age >= 0 && age <= FRESH_MS) {
+        return { live: true, label: `GPS ±${Math.ceil(state.fix.accuracy)} m` };
+      }
+      return { live: false, label: 'Last known position · waiting for GPS' };
+    }
+    case 'denied': return { live: false, label: 'Allow location access, then retry' };
+    case 'unsupported': return { live: false, label: 'Location unavailable on this device' };
+    case 'error': return { live: false, label: 'GPS unavailable' };
+    default: return { live: false, label: 'Finding your position…' };
+  }
 }

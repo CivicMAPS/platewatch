@@ -50,10 +50,14 @@ export function assignedZoneId(zones: readonly ZoneFeature[], area: { type: 'pat
 
 const norm = (s: string) => s.trim().toUpperCase().replace(/\s+/g, '');
 
-/** The zone the officer stands in, or null on a boundary, in an overlap or outside every zone. */
-export function currentZoneId(zones: readonly ZoneFeature[], here: LatLng | null): string | null {
+/**
+ * The zone of one scheme the officer stands in, or null on a boundary, in an overlap or outside
+ * every zone. Resolved within the scheme: an RPA inside a patrol zone is allowed by the contract
+ * and is not an overlap.
+ */
+export function currentZoneId(zones: readonly ZoneFeature[], here: LatLng | null, scheme: ZoneFeature['properties']['scheme'] = 'patrol'): string | null {
   if (!here || !zones.length) return null;
-  const r = resolveZone(zones, here);
+  const r = resolveZone(zones.filter((z) => z.properties.scheme === scheme), here);
   return r.outcome === 'resolved' ? r.zone!.id : null;
 }
 
@@ -195,4 +199,20 @@ export function frameAround(p: LatLng, metres = 200): [LatLng, LatLng] {
 export function within(p: LatLng, centre: LatLng, metres: number): boolean {
   const k = Math.cos((centre.lat * Math.PI) / 180);
   return Math.hypot((p.lat - centre.lat) * 111_320, (p.lng - centre.lng) * 111_320 * k) <= metres;
+}
+
+/** Whether any part of a line passes within `metres` of a point, not only its stored vertices. */
+export function lineWithin(points: readonly LatLng[], centre: LatLng, metres: number): boolean {
+  const k = Math.cos((centre.lat * Math.PI) / 180);
+  const xy = points.map((q) => [(q.lng - centre.lng) * 111_320 * k, (q.lat - centre.lat) * 111_320] as const);
+  if (xy.length === 1) return Math.hypot(xy[0]![0], xy[0]![1]) <= metres;
+  for (let i = 1; i < xy.length; i++) {
+    const [ax, ay] = xy[i - 1]!;
+    const [bx, by] = xy[i]!;
+    const dx = bx - ax, dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+    if (Math.hypot(ax + t * dx, ay + t * dy) <= metres) return true;
+  }
+  return false;
 }

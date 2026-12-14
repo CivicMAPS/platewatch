@@ -18,7 +18,7 @@ import { host } from '../../lib/host';
 import { loadRoadReference, pointsFor } from '../../lib/kerbPositions';
 import { zoneKey } from '../../lib/listIndex';
 import {
-  accuracyRadius, assignedZoneId, currentZoneId, frameAround, headingLabel, orderAlong, PIN_CLASSES, PIN_LABELS, pinState, SEGMENT_STYLES,
+  accuracyRadius, assignedZoneId, currentZoneId, frameAround, headingLabel, lineWithin, orderAlong, PIN_CLASSES, PIN_LABELS, pinState, SEGMENT_STYLES,
   segmentStatus, usableHeading, within, ZONE_STYLES, zoneName, zonePaths, zonesFromFile, zoneState, zoneStatus, type PinState, type SegmentStatus,
 } from '../../lib/patrolMap';
 import { autoSegmentName } from '../../lib/displayText';
@@ -89,7 +89,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
 
   const here = (): LatLng | null => (fix ? { lat: fix.latitude, lng: fix.longitude } : null);
   const assigned = () => assignedZoneId(zones, host()?.patrolArea);
-  const current = () => currentZoneId(zones, here());
+  const current = () => currentZoneId(zones, here(), zones.find((z) => z.id === assigned())?.properties.scheme ?? 'patrol');
 
   async function load() {
     const [lists, observations, settings] = await Promise.all([getLists(), getAllActiveObservations(), getSettings(), loadRoadReference()]);
@@ -263,7 +263,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
         marker: html`<span class="block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[x.state]}" data-testid="timing-pin" data-state=${x.state} title=${`${x.plate} · ${PIN_LABELS[x.state]}`}></span>`,
       })) : []),
     ];
-    const lines: LocationLine[] = layers.segments ? segments.filter((s) => s.points.some(near)).map((s) => {
+    const lines: LocationLine[] = layers.segments ? segments.filter((s) => lineWithin(s.points, p, OFFLINE_REACH_M)).map((s) => {
       const st = SEGMENT_STYLES[s.status];
       return { id: s.id, points: s.points, color: `var(${st.token})`, weight: st.weight, opacity: st.opacity, label: `${s.name} · ${st.label}` };
     }) : [];

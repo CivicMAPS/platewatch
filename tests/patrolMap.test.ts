@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GEOMETRY_CONTRACT } from '../src/lib/geometryImport';
 import {
   accuracyRadius, assignedZoneId, currentZoneId, frameAround, headingLabel, orderAlong, PIN_CLASSES, pinState, segmentStatus,
-  usableHeading, within, ZONE_STYLES, zonePaths, zonesFromFile, zoneState, zoneStatus,
+  lineWithin, usableHeading, within, ZONE_STYLES, zonePaths, zonesFromFile, zoneState, zoneStatus,
 } from '../src/lib/patrolMap';
 import { at, r2P, timed } from './fixtures';
 
@@ -60,6 +60,19 @@ describe('zones (D42, D43)', () => {
     expect(currentZoneId(zones, here(100, 50))).toBeNull(); // on the shared edge: no guess
     expect(currentZoneId(zones, here(500, 500))).toBeNull();
     expect(currentZoneId([], here(50, 50))).toBeNull();
+  });
+
+  it('resolves within one scheme: an RPA inside a patrol zone is not an overlap', () => {
+    const nested = zonesFromFile(file([
+      zone('z10', '10', [box(0, 0, 200, 200)]),
+      zone('r25', 'RPA-25', [box(50, 50, 150, 150)], 'rpa'),
+    ]), 'copp');
+    expect(nested).toHaveLength(2);
+    expect(currentZoneId(nested, here(100, 100))).toBe('z10');
+    expect(currentZoneId(nested, here(100, 100), 'patrol')).toBe('z10');
+    expect(currentZoneId(nested, here(100, 100), 'rpa')).toBe('r25');
+    expect(currentZoneId(nested, here(20, 20), 'rpa')).toBeNull();
+    expect(zoneStatus(nested, assignedZoneId(nested, { type: 'patrol_zone', value: '10' }), currentZoneId(nested, here(100, 100)))).toEqual({ kind: 'assigned', label: 'Assigned zone' });
   });
 
   it('the zone pill: nothing with no zones; assigned, in another zone, or out of the assigned one', () => {
@@ -134,5 +147,15 @@ describe('offline frame', () => {
     expect((ne.lat - sw.lat) / M_LAT).toBeCloseTo(400, 0);
     expect(within(here(150, 0), here(0, 0), 200)).toBe(true);
     expect(within(here(250, 0), here(0, 0), 200)).toBe(false);
+  });
+
+  it('keeps a long line that passes the officer even when both ends are far away', () => {
+    const line = [here(-1000, 50), here(1000, 50)];
+    expect(line.some((q) => within(q, here(0, 0), 400))).toBe(false);
+    expect(lineWithin(line, here(0, 0), 400)).toBe(true);
+    expect(lineWithin([here(-1000, 500), here(1000, 500)], here(0, 0), 400)).toBe(false);
+    expect(lineWithin([here(600, 0), here(1000, 0)], here(0, 0), 400)).toBe(false); // the nearest point is the end
+    expect(lineWithin([here(100, 0)], here(0, 0), 400)).toBe(true);
+    expect(lineWithin([], here(0, 0), 400)).toBe(false);
   });
 });

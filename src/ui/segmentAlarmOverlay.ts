@@ -35,10 +35,10 @@ export function mountSegmentAlarmOverlay(app: App): void {
       <p class="text-lg text-neutral-800" data-testid="segment-alarm-detail">${a.detail}</p>
       ${a.time ? html`<p class="text-xl font-bold text-neutral-900" data-testid="segment-alarm-time">${a.time}</p>` : nothing}
       ${waiting ? html`<p class="text-sm text-neutral-600" data-testid="segment-alarm-waiting">${waiting} more segment${waiting === 1 ? '' : 's'} due after this one</p>` : nothing}
-      <button class="btn-secondary mt-2 min-h-11 w-full" data-testid="alarm-map" @click=${async () => {
+      <button class="btn-secondary mt-2 min-h-11 w-full text-balance" data-testid="alarm-map" @click=${async () => {
         await answerAlarm(e.key, 'confirm');
         app.navigate(`/map?list=${encodeURIComponent(e.listId)}`);
-      }}>Confirm and show on map</button>
+      }}>Confirm &amp; open map</button>
       <div class="mt-3 grid grid-cols-2 gap-3">
         <button type="button" class="btn-secondary min-h-14 gap-2 text-lg whitespace-nowrap" data-testid="alarm-snooze" aria-label="Snooze 5 minutes" @click=${() => void answerAlarm(e.key, 'snooze')}>${icon('bell', 'h-6 w-6')}5\u00a0min</button>
         <button type="button" class="btn-primary min-h-14 text-lg" data-testid="alarm-confirm" @click=${() => void answerAlarm(e.key, 'confirm')}>Confirm</button>

@@ -1321,6 +1321,18 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     await expect(backend.serveInfringement(voided)).rejects.toThrow(/voided/);
     expect(backend.canServe({ status: 'issued', sync: 'rejected' })).toBe(false);
     expect(backend.canServe({ status: 'void_requested', sync: 'synced' })).toBe(true);
+    // A service queued before the handset learns the notice was voided is refused once, then kept
+    // as refused: it is not retried on every sync (found by smoke:backend, #52).
+    const late = await issue('sLate', 'post');
+    await drain(['infringement']);
+    await fetch(`${base}/api/infringements/${late}/void-request`, { method: 'POST', headers: devHeaders, body: JSON.stringify({ reason: 'officer_error' }) });
+    await fetch(`${base}/api/console/infringements/${late}/void-decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
+    expect((await backend.serveInfringement(late))?.method).toBe('post');
+    const lateJob = async () => (await getOutbox()).find((it) => it.kind === 'service' && it.id.endsWith(`|${late}`));
+    for (let k = 0; k < 5 && (await lateJob())?.rejected !== true; k++) await backend.syncNow();
+    await backend.syncNow();
+    await backend.syncNow();
+    expect(await lateJob()).toMatchObject({ rejected: true, attempts: 1, lastError: expect.stringMatching(/voided/) });
 
     // The A4 evidence package, built from what the backend holds now.
     const pkg = await fetch(`${base}/api/console/infringements/${affixed}/package.pdf`, { headers: staff });

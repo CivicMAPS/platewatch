@@ -286,7 +286,10 @@ async function pushOutbox(): Promise<void> {
         : await pushEvidence(it.id, it.queuedAt);
       if (done) await removeOutbox(it.key, it.queuedAt);
     } catch (e) {
-      await markOutboxFailed(it.key, it.queuedAt, (e as Error).message);
+      // A service the server refuses because the notice is voided or cancelled can never be sent:
+      // keep it on the device as refused instead of retrying it on every sync.
+      const final = it.kind === 'service' && e instanceof BackendError && e.code === 'state';
+      await markOutboxFailed(it.key, it.queuedAt, (e as Error).message, final);
     }
   }
   if (chainError) throw chainError;

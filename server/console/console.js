@@ -568,6 +568,8 @@ const VIEWS = {
       h('p', { class: 'muted small' }, d.mode === 'enforcementmaps'
         ? 'EnforcementMAPS mode: the lists published here reach every handset, read-only. Officers\' own lists are kept for each officer.'
         : 'Development mode: every list syncs both ways between all handsets; the latest edit wins. Lists published here reach every handset too.'),
+      sup ? h('p', { class: 'small', 'data-testid': 'lists-target' }, 'Publishing to ', h('strong', {}, publishTarget(d.council)),
+        '. Lists that belong to another council are refused: sign in to that council\'s context to publish them.') : null,
       sup ? h('div', { class: 'row' }, file,
         h('button', { class: 'btn primary', 'data-testid': 'lists-publish', onclick: () => publishLists(file) }, 'Publish to all handsets')) : null,
       table(['List', 'Type', 'Source', 'Entries', 'Updated', 'By', ''], d.lists.map((l) => [
@@ -598,6 +600,14 @@ async function removeTag(key) {
   } catch (e) { toast(e.message); }
 }
 
+/** The council and branch a publish reaches: the signed-in context, else the server's council. */
+function publishTarget(council) {
+  const ctx = S.auth && S.auth.contexts && S.auth.contexts.find((c) => c.id === S.auth.context);
+  if (ctx) return `${ctx.councilName} · ${ctx.branchName} (${ctx.council})`;
+  const code = council || (S.auth && S.auth.council) || '';
+  return code ? `council ${code} handsets` : 'this server\'s handsets';
+}
+
 /** WS5: publish the lists in a PlateWatch backup (Settings → Export backup) or a JSON array of lists. */
 async function publishLists(input) {
   const f = input.files && input.files[0];
@@ -607,6 +617,13 @@ async function publishLists(input) {
     const lists = Array.isArray(data) ? data : Array.isArray(data.lists) ? data.lists : [];
     if (!lists.length) throw new Error('No lists in this file.');
     const addOnly = data.schema === 'platewatch.melbourne_system_lists.v1';
+    // Check the whole file first (valid lists, this context's council), so a refused batch publishes nothing.
+    let otherCouncil = 0;
+    for (let i = 0; i < lists.length; i += 200) {
+      const chk = await api('POST', '/api/console/lists/publish', { lists: lists.slice(i, i + 200), from: f.name, checkOnly: true });
+      otherCouncil += chk.warning ? chk.warning.count : 0;
+    }
+    if (otherCouncil && !confirm(`${otherCouncil} of these lists belong to another council than ${publishTarget(S.data.lists && S.data.lists.council)}. Development mode publishes them to every handset on this server. Publish anyway?`)) return;
     let published = 0;
     for (let i = 0; i < lists.length; i += 200) published += (await api('POST', '/api/console/lists/publish', { lists: lists.slice(i, i + 200), from: f.name, ...(addOnly ? { addOnly } : {}) })).published;
     toast(`${published} list${published === 1 ? '' : 's'} published to every handset.${addOnly ? ` ${lists.length - published} already held.` : ''}`);

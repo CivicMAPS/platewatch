@@ -1,0 +1,200 @@
+{
+ "kerbs": {
+  "export": 1342,
+  "final": 1457,
+  "added": 115,
+  "updated": 4,
+  "conflictsKept": 31,
+  "notAdded": 2,
+  "sameSegmentGroups": 1
+ },
+ "permits": {
+  "export": 169,
+  "final": 236,
+  "added": 92,
+  "notAdded": 17,
+  "areaChanged": 1,
+  "permitOnTwoPlates": 0
+ },
+ "tags": {
+  "export": 23,
+  "final": 25,
+  "added": 2
+ },
+ "files": {
+  "01_Roads/01-timed-segments.gladstone-updated.csv": {
+   "drafts": 10,
+   "added": 0,
+   "updated": 3,
+   "same": 0,
+   "keptHeld": 0,
+   "notAdded": 0
+  },
+  "01_Roads/PlateWatch_CoPP_Field_Capture_Updated_2026-12-09.csv": {
+   "drafts": 10,
+   "added": 8,
+   "updated": 1,
+   "same": 0,
+   "keptHeld": 0,
+   "notAdded": 0
+  },
+  "01_Roads/PlateWatch_CoPP_Patrol_16_Timed_Segments.csv": {
+   "drafts": 489,
+   "added": 0,
+   "updated": 0,
+   "same": 479,
+   "keptHeld": 10,
+   "notAdded": 0
+  },
+  "01_Roads/PlateWatch_CoPP_Patrol_15_Timed_Segments.csv": {
+   "drafts": 239,
+   "added": 0,
+   "updated": 0,
+   "same": 235,
+   "keptHeld": 4,
+   "notAdded": 0
+  },
+  "01_Roads/PlateWatch_COPP-RPA-9_Timed_Segments.csv": {
+   "drafts": 139,
+   "added": 0,
+   "updated": 0,
+   "same": 136,
+   "keptHeld": 3,
+   "notAdded": 0
+  },
+  "01_Roads/PlateWatch_Patrol_6_RPA_1_Timed_Segments.csv": {
+   "drafts": 74,
+   "added": 73,
+   "updated": 0,
+   "same": 0,
+   "keptHeld": 1,
+   "notAdded": 0
+  },
+  "01_Roads/PlateWatch_Patrol_5_RPA_7_Timed_Segments.csv": {
+   "drafts": 34,
+   "added": 34,
+   "updated": 0,
+   "same": 0,
+   "keptHeld": 0,
+   "notAdded": 0
+  },
+  "01_Roads/PlateWatch_CoPP_Patrol_Area_10_Timed_Segments.csv": {
+   "drafts": 96,
+   "added": 0,
+   "updated": 0,
+   "same": 95,
+   "keptHeld": 0,
+   "notAdded": 0
+  },
+  "01_Roads/PlateWatch_RPA-13_Marlborough_Street_Segments.csv": {
+   "drafts": 2,
+   "added": 0,
+   "updated": 0,
+   "same": 2,
+   "keptHeld": 0,
+   "notAdded": 0
+  },
+  "01_Roads/PlateWatch_RPA-16_Vautier_Street_Segments.csv": {
+   "drafts": 2,
+   "added": 0,
+   "updated": 0,
+   "same": 1,
+   "keptHeld": 1,
+   "notAdded": 0
+  },
+  "01_Roads/COPP-RPA-25_Street_Segments.csv": {
+   "drafts": 218,
+   "added": 0,
+   "updated": 0,
+   "same": 115,
+   "keptHeld": 0,
+   "notAdded": 0
+  },
+  "01_Roads/gladstone-street-boundary-to-montague.timed-segments.csv": {
+   "drafts": 3,
+   "added": 0,
+   "updated": 0,
+   "same": 0,
+   "keptHeld": 3,
+   "notAdded": 0
+  },
+  "05_Combined_exports/PlateWatch_01_Road_Segments_Import.csv": {
+   "drafts": 457,
+   "added": 0,
+   "updated": 0,
+   "same": 456,
+   "keptHeld": 1,
+   "notAdded": 0
+  },
+  "05_Combined_exports/PlateWatch_Full_Cleaned_Lists_2026-12-08.json": {
+   "drafts": 453,
+   "added": 0,
+   "updated": 0,
+   "same": 444,
+   "keptHeld": 7,
+   "notAdded": 0
+  },
+  "06_Alternate_formats/PlateWatch_Patrol_6_RPA_1.release.json": {
+   "drafts": 74,
+   "added": 0,
+   "updated": 0,
+   "same": 73,
+   "keptHeld": 1,
+   "notAdded": 0
+  },
+  "06_Alternate_formats/PlateWatch_Patrol_5_RPA_7.release.json": {
+   "drafts": 34,
+   "added": 0,
+   "updated": 0,
+   "same": 34,
+   "keptHeld": 0,
+   "notAdded": 0
+  },
+  "06_Alternate_formats/PlateWatch_CoPP_Paid_Only_2026-12-09.backup.json": {
+   "drafts": 3,
+   "added": 0,
+   "updated": 0,
+   "same": 3,
+   "keptHeld": 0,
+   "notAdded": 0
+  },
+  "07_Earlier_standalone/PlateWatch_Timed_Segments.csv": {
+   "drafts": 347,
+   "added": 0,
+   "updated": 0,
+   "same": 345,
+   "keptHeld": 0,
+   "notAdded": 2
+  },
+  "07_Earlier_standalone/PlateWatch_Timed_Segments_Cleaned.csv": {
+   "drafts": 347,
+   "added": 0,
+   "updated": 0,
+   "same": 347,
+   "keptHeld": 0,
+   "notAdded": 0
+  }
+ },
+ "notImported": [
+  [
+   "04_Review/*",
+   "Review records (README: do not import as permissions; RPA kerbs need sign verification)."
+  ],
+  [
+   "06_Alternate_formats/copp-gladstone-street-boundary-to-montague.segment.release(1).json",
+   "Rejected by the app importer (136 schema errors); the same kerb is in 01 gladstone-updated."
+  ],
+  [
+   "06_Alternate_formats/CoPP10_CoPP-RPA32_Gladstone_Street_PayStay_v1.3.json",
+   "Not a list format (PayStay summary of Gladstone St, Boundary–Montague, also in 01)."
+  ],
+  [
+   "08_Zone_records/lookup_source_index.json, source_inventory.csv, parking_permit_sticker_observations.json",
+   "Evidence indexes (photo references), no permits beyond those in the zone records and photographed cards."
+  ],
+  [
+   "08_Zone_records/other_permit_observations.json: address_only_lookups",
+   "No plate or permit number."
+  ]
+ ]
+}

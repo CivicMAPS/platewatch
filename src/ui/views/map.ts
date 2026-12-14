@@ -81,6 +81,8 @@ export function mapView(_params: Record<string, string>, app: App): View {
   const saved = returns.get(app);
   const restored = saved && saved.key === history.state?.patrolKey && saved.owner === owner() ? saved : undefined;
   returns.delete(app);
+  let requested = new URLSearchParams(location.hash.split('?')[1]).get('list');
+  let focus: LatLng | undefined;
   let zones: ZoneFeature[] = [];
   let segments: Segment[] = [];
   let pins: Pin[] = [];
@@ -157,6 +159,11 @@ export function mapView(_params: Record<string, string>, app: App): View {
     listsById = nextLists;
     segments = nextSegments;
     pins = nextPins;
+    if (requested) {
+      if (listsById.has(requested)) focusList(requested);
+      else app.toast('List no longer available', 'info');
+      requested = null;
+    }
     updateTimings(Date.now());
     if (choice && !listsById.has(choice.listId)) closeWork();
     drawGoogle();
@@ -187,7 +194,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       canvasHost.value?.append(canvas);
       const p = here() ?? { lat: -37.8456, lng: 144.9589 };
       gmap = new lib.Map(canvas, {
-        center: (!follow && restored?.center) || p, zoom: restored?.zoom ?? 17, mapId: historyMapId, mapTypeId: mapType, gestureHandling: 'greedy', disableDefaultUI: true, clickableIcons: false,
+        center: focus || (!follow && restored?.center) || p, zoom: restored?.zoom ?? 17, mapId: historyMapId, mapTypeId: mapType, gestureHandling: 'greedy', disableDefaultUI: true, clickableIcons: false,
       });
       gmap.addListener('dragstart', () => { if (follow) { follow = false; app.update(); } });
       state = 'ready';
@@ -258,6 +265,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
   /* ── Controls ── */
 
   const recentre = () => {
+    focus = undefined;
     follow = true;
     const p = here();
     if (gmap && p) { gmap.panTo(p); if ((gmap.getZoom() ?? 0) < 16) gmap.setZoom(17); }
@@ -330,6 +338,18 @@ export function mapView(_params: Record<string, string>, app: App): View {
     candidates = [];
   }
 
+  function focusList(listId: string) {
+    const points = segments.find(s => s.id === listId)?.points;
+    focus = points?.[Math.floor(points.length / 2)] ?? pins.find(p => p.observation.listId === listId)?.at;
+    if (focus) {
+      follow = false;
+      layers.segments = true;
+      gmap?.panTo(focus);
+    }
+    selectWork(listId);
+    drawGoogle();
+  }
+
   function selectWork(listId: string, pinId?: string) {
     layersOpen = false;
     selectedZone = null;
@@ -394,6 +414,8 @@ export function mapView(_params: Record<string, string>, app: App): View {
       ${options.map(p => html`<button class="block min-h-11 w-full border-t border-neutral-200 text-left"
         @click=${() => selectWork(p.observation.listId, p.id)}>${p.plate} · ${listsById.get(p.observation.listId)?.name} · ${timingSummary(p.observation, now, leadMinutes)}</button>`)}
       ${list ? html`<p>${SEGMENT_STYLES[segmentStatus(list, now)].label}</p>
+        ${!pin && !segments.some(s => s.id === list.id) && !pins.some(p => p.observation.listId === list.id)
+          ? html`<p role="status">No mapped location for this list.</p>` : nothing}
         ${pin ? html`<p class="mt-2 font-bold">${pin.plate} · ${summary}</p>
           <p>${pin.observation.restrictionCode} · First seen ${formatClock(pin.observation.startedAt)}
           ${pin.observation.paymentOnly ? nothing : html` · Allowance ends ${formatClock(pin.observation.allowanceEndsAt)}`}</p>` : nothing}
@@ -414,7 +436,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
         <button type="button" class="btn-chrome px-2" aria-label="Close zone" @click=${() => { selectedZone = null; drawGoogle(); app.update(); }}>${icon('x')}</button>
       </header>
       <ul class="divide-y divide-neutral-200 text-sm">
-        ${inThisZone.length ? inThisZone.map((s) => html`<li class="px-3 py-2">${s.name}</li>`) : html`<li class="px-3 py-2 text-neutral-600">No segments in this zone on this device.</li>`}
+        ${inThisZone.length ? inThisZone.map((s) => html`<li><button class="min-h-11 w-full px-3 text-left" @click=${() => focusList(s.id)}>${s.name}</button></li>`) : html`<li class="px-3 py-2 text-neutral-600">No segments in this zone on this device.</li>`}
       </ul>
     </section>`;
   }
@@ -422,13 +444,13 @@ export function mapView(_params: Record<string, string>, app: App): View {
   /* ── Offline street map ── */
 
   function offlineMap(): TemplateResult {
-    const p = here();
-    if (!p || !fix) return html`<p class="grid h-full place-items-center p-6 text-center text-sm text-neutral-600" data-testid="map-waiting">Waiting for a map centre</p>`;
+    const p = focus ?? here();
+    if (!p) return html`<p class="grid h-full place-items-center p-6 text-center text-sm text-neutral-600" data-testid="map-waiting">Waiting for a map centre</p>`;
     const near = (q: LatLng) => within(q, p, OFFLINE_REACH_M);
     const mapPins: LocationPin[] = [
-      { id: 'own', fix, selected: true, marker: html`<span data-testid="own-marker" class="pointer-events-none block h-6 w-6 rounded-full border-4 border-pending ring-2 ring-white shadow"></span>` },
+      ...(fix && near(here()!) ? [{ id: 'own', fix, selected: true, marker: html`<span data-testid="own-marker" class="pointer-events-none block h-6 w-6 rounded-full border-4 border-pending ring-2 ring-white shadow"></span>` }] : []),
       ...(layers.timings ? pins.filter((x) => near(x.at)).map((x) => ({
-        id: x.id, fix: { ...fix!, latitude: x.at.lat, longitude: x.at.lng },
+        id: x.id, fix: { latitude: x.at.lat, longitude: x.at.lng },
         marker: html`<button class="grid h-11 w-11 place-items-center" aria-label=${`${x.plate} · ${PIN_LABELS[x.state]}`} @click=${() => choosePin(x)}><span class="block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[x.state]}" data-testid="timing-pin" data-patrol-pin=${x.id} data-state=${x.state} title=${`${x.plate} · ${PIN_LABELS[x.state]}`}></span></button>`,
       })) : []),
     ];

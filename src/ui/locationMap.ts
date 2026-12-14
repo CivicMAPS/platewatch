@@ -10,7 +10,7 @@ const TILE_ORIGIN = import.meta.env.VITE_PLATEWATCH_MAP_TILE_ORIGIN;
 
 export interface LocationPin {
   id: string;
-  fix: GeoFix;
+  fix: Pick<GeoFix, 'latitude' | 'longitude'>;
   marker: TemplateResult;
   selected?: boolean;
 }
@@ -34,7 +34,7 @@ const project = (latitude: number, longitude: number) => {
 /** Pins are fitted into view; `frame` points widen the fit without being drawn (S2: ~200 m around the officer). */
 function mapLayout(pins: readonly LocationPin[], width: number, height: number, frame: readonly { lat: number; lng: number }[] = [], lines: readonly LocationLine[] = []) {
   const tiles = [];
-  if (!width || !height || !pins.length) return { tiles: [], markers: [], paths: [] };
+  if (!width || !height || (!pins.length && !frame.length)) return { tiles: [], markers: [], paths: [] };
   const points: { pin: LocationPin | null; x: number; y: number }[] = [
     ...pins.map((pin) => ({ pin, ...project(pin.fix.latitude, pin.fix.longitude) })),
     ...frame.map((f) => ({ pin: null, ...project(f.lat, f.lng) })),

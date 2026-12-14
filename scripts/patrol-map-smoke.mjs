@@ -124,6 +124,11 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('[data-testid=timing-pin]').length === 1);
   assert.equal(await page.$(panel), null);
   assert.equal(await page.evaluate(() => location.hash), '#/map');
+  await page.evaluate(() => { location.hash = "#/list/second"; });
+  await page.waitForSelector("[data-testid=list-map]");
+  await page.click("[data-testid=list-map]");
+  await page.waitForSelector(panel);
+  assert.match(await page.$eval(panel, el => el.textContent), /second/i);
   assert.deepEqual(errors, []);
   console.log('Passed patrol zones, layers, GPS recovery, pin selection, list and scan return, and stale timing checks');
 } finally {

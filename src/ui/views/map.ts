@@ -87,6 +87,7 @@ interface PatrolReturn {
   choice: { listId: string; pinId?: string };
   layers: { zones: boolean; timings: boolean; segments: boolean };
   follow: boolean;
+  planning: boolean;
   mapType: MapType;
   focus?: LatLng;
   zoom?: number;
@@ -118,12 +119,13 @@ export function mapView(_params: Record<string, string>, app: App): View {
   let layers = restored?.layers ?? { zones: true, segments: true, timings: true };
   let layersOpen = false;
   let leadMinutes = 15;
-  let planning = false;
+  let planning = restored?.planning ?? false;
+  let workLoaded = false;
   let route: ReturnType<typeof planReturns<Pin>> | undefined;
 
   function replan() {
     const origin = here();
-    route = planning && origin && position.live ? planReturns(origin, pins, Date.now(), leadMinutes) : undefined;
+    route = workLoaded && planning && origin && position.live ? planReturns(origin, pins, Date.now(), leadMinutes) : undefined;
     if (route && !route.ordered.length) {
       planning = false;
       route = undefined;
@@ -223,6 +225,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     listsById = nextLists;
     segments = nextSegments;
     pins = nextPins;
+    workLoaded = true;
     if (requested) {
       if (listsById.has(requested)) focusList(requested);
       else app.toast('List no longer available', 'info');
@@ -546,7 +549,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     }
     const key = crypto.randomUUID();
     returns.set(app, {
-      key, owner: owner(), choice, layers, follow, mapType,
+      key, owner: owner(), choice, layers, follow, planning, mapType,
       // A pan after opening a list supersedes its original focus, including on offline return.
       focus: currentFocus(),
       zoom: gmap?.getZoom(),

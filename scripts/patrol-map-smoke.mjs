@@ -112,7 +112,17 @@ try {
   assert.deepEqual(await page.$$eval('[data-testid=timing-pin]', pins =>
     pins.map(pin => pin.parentElement.textContent.trim()).sort()), ['1', '2']);
   await page.evaluate(() => window.moveFix(144.95));
+  await page.click('[data-testid=next-return]');
+  await page.click('[data-testid=map-open-list]');
+  await page.waitForFunction(() => location.hash.endsWith('?from=map'));
+  await page.waitForSelector('[aria-label="Back"]');
+  await page.click('[aria-label="Back"]');
+  await page.waitForSelector('[data-testid=map-open-list]');
+  await page.click('[aria-label="Close patrol details"]');
+  assert.ok(await page.$('[data-line-id=timing-route]'), 'Rebuild active returns after opening a stop');
+  await page.waitForSelector('[data-testid=next-return]');
   await page.click('[aria-label="Timing returns"] button:last-child');
+  await page.click('[data-testid=map-recentre]');
   await page.click('[data-testid=timing-pin]', { button: 'right' });
   await page.waitForSelector('[data-testid=map-work]');
   await page.click('[aria-label="Close patrol details"]');

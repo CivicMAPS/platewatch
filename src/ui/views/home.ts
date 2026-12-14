@@ -10,6 +10,7 @@ import {
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../../lib/recentSearches';
 import { betweenText, compareSegments, controlColour, controlLine, recentSearchLabel, restrictionColour, restrictionLine, segmentName, sideCode, type SignColour } from '../../lib/displayText';
 import { geo } from '../../lib/geo';
+import { nearbyMode, nearbyRadius, nearbyWork } from '../../lib/patrolProximity';
 import { loadRoadReference, placeUnknownKerbs, pointsFor } from '../../lib/kerbPositions';
 import { formatDistance, nearestFirst, type LatLng } from '../../lib/segmentPosition';
 import { isPlaceholderList } from '../../lib/restrictionReport';
@@ -475,7 +476,11 @@ export function homeView(_p: Record<string, string>, app: App): View {
       const scope = lists.filter((list) => zone ? (list.type === 'timed' || list.type === 'permit_zone') && zoneKey(list) === zone
         : rpa ? rpasByList.get(list.id)?.includes(rpa) : !!q || unassigned.has(list.id));
       const shown = (l: PlateList) => !showOnly.size || (showOnly.has('pz') && permitZoneNow(l, now)) || (showOnly.has('lz') && hasLoadingZone(l));
-      const kinded = scope.filter(shown);
+      const nearby = nearbyMode.has(app);
+      const local = nearby && !q && geo.state.status === 'fix'
+        ? nearbyWork(kerbs, pointsFor, geo.state.fix, now, app.settings.accuracyWarnMetres) : null;
+      const filter = local && scope.some(l => local.ids.has(l.id) && shown(l)) ? local : null;
+      const kinded = scope.filter(l => shown(l) && (!filter || (l.type !== 'timed' && l.type !== 'permit_zone') || filter.ids.has(l.id)));
       const timedAll = lists.filter((list): list is TimedList => list.type === 'timed');
       // Council in use (owner): Settings, then the loaded lists' council, then GPS.
       const council = councilInUse(app.settings.council, timedAll, geo.bestRecent());
@@ -511,6 +516,13 @@ export function homeView(_p: Record<string, string>, app: App): View {
               </section>`
             : nothing}
           ${loaded ? todayCard() : nothing}
+          ${loaded && kerbs.length ? html`<button type="button" data-testid="home-nearby" class="btn-secondary mb-2 min-h-11 w-full"
+            aria-pressed=${nearby} @click=${() => {
+              if (nearby) nearbyMode.delete(app); else nearbyMode.add(app);
+              app.update();
+            }}>${nearby ? filter ? 'Clear nearby filter' : 'Nearby paused · Clear filter' : `Nearby · ${nearbyRadius} m`}</button>` : nothing}
+          ${filter?.unique && kinded.includes(filter.unique) ? html`<button class="btn-primary mb-2 min-h-11 w-full"
+            @click=${() => app.navigate(`/list/${filter.unique!.id}`)}>Near you · ${filter.unique.name}</button>` : nothing}
           ${!loaded
             ? html`<p class="text-neutral-600">Loading…</p>`
             : lists.length === 0

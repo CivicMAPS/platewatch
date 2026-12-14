@@ -380,7 +380,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
           title: l.name,
           subtitle: LIST_TYPE_META[l.type].label,
           back: () => location.hash.endsWith('?from=map') ? app.back('/map') : app.navigate('/'),
-          actions: html`${l.type === 'timed' ? html`<button class="btn-chrome" aria-label="Show on map" data-testid="list-map" @click=${() => app.navigate(`/map?list=${encodeURIComponent(l.id)}`)}>${icon('map')}</button>` : nothing}
+          actions: html`${l.type === 'timed' || l.type === 'permit_zone' ? html`<button class="btn-chrome" aria-label="Show on map" data-testid="list-map" @click=${() => app.navigate(`/map?list=${encodeURIComponent(l.id)}`)}>${icon('map')}</button>` : nothing}
           ${perm.edit ? html`<button type="button" class="btn-chrome" aria-label="Edit list" data-testid="edit-list" @click=${() => app.navigate(`/list/${l.id}/edit`)}>${icon('edit')}</button>` : nothing}`,
         })}
         ${page(html`

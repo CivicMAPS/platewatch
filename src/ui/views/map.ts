@@ -13,6 +13,8 @@ import { createRef, ref } from 'lit-html/directives/ref.js';
 import { getAllActiveObservations, getList, getLists, getObservation, getScan, getSettings } from '../../lib/db';
 import { backendState, onBackendChange } from '../../lib/backend';
 import { escalatedCode1, onSafetyChange, raiseCode1, safetyState } from '../../lib/safety';
+import { nearbyMode, nearbyRadius, nearbyWork } from '../../lib/patrolProximity';
+import { periodInForce } from '../../lib/restriction';
 import { geo } from '../../lib/geo';
 import type { ZoneFeature } from '../../lib/geometryImport';
 import { googleMapsConfigured, historyMapId, loadGoogleMaps, onMapsAuthFailure } from '../../lib/googleMaps';
@@ -28,7 +30,7 @@ import { nearbyPins, timingSummary } from '../../lib/patrolSelection';
 import { listPermissions, policyContext } from '../../lib/listPolicy';
 import { isPlaceholderList } from '../../lib/restrictionReport';
 import { formatClock } from '../../lib/time';
-import type { GeoFix, Observation, TimedList } from '../../lib/types';
+import type { GeoFix, Observation, PermitZoneList, TimedList } from '../../lib/types';
 import type { App, View } from '../app';
 import { patrolControls } from '../patrolControls';
 import { icon } from '../components';
@@ -39,6 +41,18 @@ const NEXT_TYPE: Record<MapType, MapType> = { roadmap: 'satellite', satellite: '
 const TYPE_LABEL: Record<MapType, string> = { roadmap: 'Standard', satellite: 'Satellite', hybrid: 'Hybrid' };
 /** Offline, lines and pins further than this from the officer are left out (the frame is ~200 m). */
 const OFFLINE_REACH_M = 400;
+
+type Kerb = TimedList | PermitZoneList;
+function kerbStatus(list: Kerb, now: number): SegmentStatus {
+  if (list.type === 'timed') return segmentStatus(list, now);
+  return !list.schedule?.length || periodInForce(list.schedule, now) ? 'permit_zone' : 'not_in_force';
+}
+
+function paymentLabel(list?: Kerb) {
+  const p = list?.type === 'timed' ? list.payment : undefined;
+  return [p?.parkingArea && 'PA ' + p.parkingArea, p?.easyPark?.length ? 'EasyPark ' + p.easyPark.join(', ') : '',
+    p?.payStay?.length ? 'PayStay ' + p.payStay.map(z => z.zone).join(', ') : ''].filter(Boolean).join(' · ');
+}
 
 interface Segment { id: string; name: string; points: LatLng[]; status: SegmentStatus; zone: ZoneMembership }
 interface Pin { observation: Observation; id: string; plate: string; at: LatLng; state: PinState }
@@ -87,7 +101,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
   let zones: ZoneFeature[] = [];
   let segments: Segment[] = [];
   let pins: Pin[] = [];
-  let listsById = new Map<string, TimedList>();
+  let listsById = new Map<string, Kerb>();
   let choice: { listId: string; pinId?: string } | null = restored?.choice ?? null;
   let candidates: string[] = [];
   let fix: GeoFix | null = null;
@@ -133,6 +147,12 @@ export function mapView(_params: Record<string, string>, app: App): View {
   const assigned = () => assignedZoneId(zones, host()?.patrolArea);
   const current = () => currentZoneId(zones, position.live ? here() : null, zones.find((z) => z.id === assigned())?.properties.scheme ?? 'patrol');
 
+  const nearby = () => nearbyWork(segments, s => s.points, fix, Date.now(), app.settings.accuracyWarnMetres);
+  function visibleSegments() {
+    const ids = nearbyMode.has(app) && follow ? nearby()?.ids : null;
+    return ids?.size ? segments.filter(s => ids.has(s.id)) : segments;
+  }
+
   let loading = false;
   let reloadPending = false;
   let zoneNote = 'loading';
@@ -154,11 +174,11 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const [lists, observations, settings] = await Promise.all([getLists(), getAllActiveObservations(), getSettings(), loadRoadReference()]);
     leadMinutes = settings.alarmLeadMinutes ?? 15;
     const now = Date.now();
-    const timed = lists.filter((l): l is TimedList => l.type === 'timed');
+    const timed = lists.filter((l): l is Kerb => l.type === 'timed' || l.type === 'permit_zone');
     const nextLists = new Map(timed.map(l => [l.id, l]));
     const nextSegments = timed.flatMap((l) => {
       const pts = pointsFor(l);
-      return pts && pts.length >= 2 ? [{ id: l.id, name: autoSegmentName(l.segment), points: orderAlong(pts), status: segmentStatus(l, now), zone: { patrolZone: l.patrolZone, patrolZoneName: l.patrolZoneName, rpa: l.rpa } }] : [];
+      return pts && pts.length >= 2 ? [{ id: l.id, name: autoSegmentName(l.segment), points: orderAlong(pts), status: kerbStatus(l, now), zone: { patrolZone: l.patrolZone, patrolZoneName: l.patrolZoneName, rpa: l.rpa } }] : [];
     });
     const nextPins = (await Promise.all(observations.map(async (o) => {
       const s = pinState(o, now, leadMinutes);
@@ -207,7 +227,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       gmap = new lib.Map(canvas, {
         center: (!follow && incident()?.at) || focus || (!follow && restored?.center) || p, zoom: restored?.zoom ?? 17, mapId: historyMapId, mapTypeId: mapType, gestureHandling: 'greedy', disableDefaultUI: true, clickableIcons: false,
       });
-      gmap.addListener('dragstart', () => { if (follow) { follow = false; app.update(); } });
+      gmap.addListener('dragstart', () => { if (follow) { follow = false; if (nearbyMode.has(app)) drawGoogle(); app.update(); } });
       state = 'ready';
       drawGoogle();
       app.update();
@@ -243,7 +263,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       poly.addListener('click', () => { closeWork(); layersOpen = false; selectedZone = selectedZone === z.id ? null : z.id; drawGoogle(); app.update(); });
       drawn.push({ remove: () => poly.setMap(null) });
     }
-    if (layers.segments) for (const seg of segments) {
+    if (layers.segments) for (const seg of visibleSegments()) {
       const st = SEGMENT_STYLES[seg.status];
       const line = new google.maps.Polyline({ map: gmap, path: seg.points, strokeColor: cssColour(st.token, '#64748B'), strokeWeight: st.weight, strokeOpacity: st.opacity, clickable: true, zIndex: 5 });
       line.addListener('click', () => selectWork(seg.id));
@@ -286,6 +306,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     focus = undefined;
     follow = true;
     const p = here();
+    if (nearbyMode.has(app)) drawGoogle();
     if (gmap && p) { gmap.panTo(p); if ((gmap.getZoom() ?? 0) < 16) gmap.setZoom(17); }
     app.update();
   };
@@ -326,6 +347,12 @@ export function mapView(_params: Record<string, string>, app: App): View {
     </div>
     ${layersOpen ? html`<fieldset class="absolute right-3 bottom-24 z-30 w-56 rounded-xl border border-neutral-200 bg-surface p-3 shadow-lg" data-testid="layers-panel">
       <legend class="sr-only">Layers</legend>
+      <label class="flex min-h-11 items-center gap-3 text-sm"><input class="h-5 w-5" type="checkbox"
+        .checked=${nearbyMode.has(app)} @change=${() => {
+          if (nearbyMode.has(app)) nearbyMode.delete(app); else nearbyMode.add(app);
+          drawGoogle(); app.update();
+        }} />Nearby lines · ${nearbyRadius} m</label>
+      ${nearbyMode.has(app) && (!follow || !nearby()?.ids.size) ? html`<p class="text-xs">Showing all lines until following near mapped work with good GPS.</p>` : nothing}
       ${([['segments', 'Segment lines'], ['timings', 'Timings'], ['zones', 'Zones']] as const).map(([k, label]) => {
         const none = k === 'zones' && !zones.length;
         const note = k === 'zones'
@@ -398,7 +425,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     app.update();
   }
 
-  const canScan = (list: TimedList): boolean => !isPlaceholderList(list) && listPermissions(list, policyContext()).locked !== 'expired';
+  const canScan = (list: Kerb): boolean => !isPlaceholderList(list) && listPermissions(list, policyContext()).locked !== 'expired';
 
   async function openWork(id: string, scan: boolean) {
     const selected = choice;
@@ -406,7 +433,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const [list, observation] = await Promise.all([getList(id), selected.pinId ? getObservation(selected.pinId) : undefined]);
     if (disposed || selected !== choice) return;
     const stale = selected.pinId && (observation?.status !== 'active' || observation.listId !== id || Date.now() >= observation.windowEndsAt);
-    if (stale || list?.type !== 'timed' || (scan && !canScan(list))) {
+    if (stale || !list || (list.type !== 'timed' && list.type !== 'permit_zone') || (scan && !canScan(list))) {
       closeWork();
       app.update();
       await load();
@@ -437,7 +464,8 @@ export function mapView(_params: Record<string, string>, app: App): View {
       </div>
       ${options.map(p => html`<button class="block min-h-11 w-full border-t border-neutral-200 text-left"
         @click=${() => selectWork(p.observation.listId, p.id)}>${p.plate} · ${listsById.get(p.observation.listId)?.name} · ${timingSummary(p.observation, now, leadMinutes)}</button>`)}
-      ${list ? html`<p>${SEGMENT_STYLES[segmentStatus(list, now)].label}</p>
+      ${list ? html`<p>${SEGMENT_STYLES[kerbStatus(list, now)].label}</p>
+        ${paymentLabel(list) ? html`<p>${paymentLabel(list)}</p>` : nothing}
         ${!pin && !segments.some(s => s.id === list.id) && !pins.some(p => p.observation.listId === list.id)
           ? html`<p role="status">No mapped location for this list.</p>` : nothing}
         ${pin ? html`<p class="mt-2 font-bold">${pin.plate} · ${summary}</p>
@@ -490,7 +518,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
         marker: html`<button class="grid h-11 w-11 place-items-center" aria-label=${`${x.plate} · ${PIN_LABELS[x.state]}`} @click=${() => choosePin(x)}><span class="block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[x.state]}" data-testid="timing-pin" data-patrol-pin=${x.id} data-state=${x.state} title=${`${x.plate} · ${PIN_LABELS[x.state]}`}></span></button>`,
       })) : []),
     ];
-    const lines: LocationLine[] = layers.segments ? segments.filter((s) => lineWithin(s.points, p, OFFLINE_REACH_M)).map((s) => {
+    const lines: LocationLine[] = layers.segments ? visibleSegments().filter((s) => lineWithin(s.points, p, OFFLINE_REACH_M)).map((s) => {
       const st = SEGMENT_STYLES[s.status];
       return { id: s.id, select: () => selectWork(s.id), points: s.points, color: `var(${st.token})`, weight: st.weight, opacity: st.opacity, label: `${s.name} · ${st.label}` };
     }) : [];
@@ -514,13 +542,21 @@ export function mapView(_params: Record<string, string>, app: App): View {
       circle?.setMap(null);
       circle = undefined;
     }
-    if (current() !== before) drawGoogle(); else drawOwn();
+    if (current() !== before || nearbyMode.has(app)) drawGoogle(); else drawOwn();
     app.update();
   }
 
   function navigation() {
     const z = zones.find((item) => item.id === current());
+    const local = nearby();
+    const nearest = local?.nearest;
     return patrolControls({
+      street: nearest && !layersOpen && !selectedZone && !choice && !candidates.length ? {
+        name: nearest.item.name || 'Unnamed segment',
+        detail: local?.unique ? paymentLabel(listsById.get(nearest.item.id)) : 'Confirm street and side',
+        distance: Math.round(nearest.metres),
+        open: () => focusList(nearest.item.id),
+      } : undefined,
       zone: z && zoneName(z),
       assigned: !!z && z.id === assigned(),
       status: position.label,

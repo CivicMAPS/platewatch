@@ -2,6 +2,7 @@ import { html, nothing } from 'lit-html';
 import { icon } from './components';
 
 export function patrolControls(options: {
+  street?: { name: string; detail: string; distance: number; open: () => void };
   zone?: string;
   assigned: boolean;
   status: string;
@@ -23,6 +24,12 @@ export function patrolControls(options: {
         <span role="status" data-testid="map-gps">${options.status}</span>
         ${options.retry ? html`<button class="min-h-11 underline" @click=${options.retry}>Retry</button>` : nothing}
       </div>
+      ${options.street ? html`<button class="max-w-full rounded-lg border border-primary-light bg-primary-dark px-3 py-2 text-left text-white shadow-lg"
+        data-testid="patrol-street" @click=${options.street.open}>
+        <span class="block text-accent">Nearest · ${options.street.distance} m</span>
+        <span class="block truncate">${options.street.name}</span>
+        <span class="block truncate">${options.street.detail}</span>
+      </button>` : nothing}
     </div>
     <nav class="absolute right-3 top-3 z-20 flex flex-col gap-2" aria-label="Map navigation">
       <button class=${button} aria-label="Back to Home" @click=${() => options.navigate('/') }>${icon('back')}</button>

@@ -11,11 +11,22 @@ const TILE_ORIGIN = import.meta.env.VITE_PLATEWATCH_MAP_TILE_ORIGIN;
 export interface LocationPin {
   id: string;
   fix: Pick<GeoFix, 'latitude' | 'longitude'>;
+  radiusM?: number;
   marker: TemplateResult;
   selected?: boolean;
 }
 
 /** A line drawn on the street map (the patrol map's segment lines, WS4 S2). */
+export interface LocationArea {
+  id: string;
+  label: string;
+  rings: { lat: number; lng: number }[][];
+  fillOpacity: number;
+  strokeWeight: number;
+  strokeOpacity: number;
+  select: () => void;
+}
+
 export interface LocationLine {
   select?: () => void;
   id: string;
@@ -32,9 +43,9 @@ const project = (latitude: number, longitude: number) => {
 };
 
 /** Pins are fitted into view; `frame` points widen the fit without being drawn (S2: ~200 m around the officer). */
-function mapLayout(pins: readonly LocationPin[], width: number, height: number, frame: readonly { lat: number; lng: number }[] = [], lines: readonly LocationLine[] = []) {
+function mapLayout(pins: readonly LocationPin[], width: number, height: number, frame: readonly { lat: number; lng: number }[] = [], lines: readonly LocationLine[] = [], areas: LocationArea[] = []) {
   const tiles = [];
-  if (!width || !height || (!pins.length && !frame.length)) return { tiles: [], markers: [], paths: [] };
+  if (!width || !height || (!pins.length && !frame.length)) return { tiles: [], markers: [], paths: [], polygons: [] };
   const points: { pin: LocationPin | null; x: number; y: number }[] = [
     ...pins.map((pin) => ({ pin, ...project(pin.fix.latitude, pin.fix.longitude) })),
     ...frame.map((f) => ({ pin: null, ...project(f.lat, f.lng) })),
@@ -72,17 +83,16 @@ function mapLayout(pins: readonly LocationPin[], width: number, height: number, 
       tiles.push({ key: `${zoom}/${x}/${y}`, url: `${TILE_ORIGIN}/${zoom}/${wrappedX}/${y}.png`, left: x * tileSize - left, top: y * tileSize - top });
     }
   }
-  const markers = points.flatMap(({ pin, x, y }) => (pin ? [{ pin, left: x * worldSize - left, top: y * worldSize - top }] : []));
+  const markers = points.flatMap(({ pin, x, y }) => (pin ? [{ pin, radius: (pin.radiusM ?? 0) * worldSize / (40075017 * Math.cos(pin.fix.latitude * Math.PI / 180)), left: x * worldSize - left, top: y * worldSize - top }] : []));
   // Lines use the same projection; x is unwrapped next to the fitted west edge.
-  const paths = lines.map((line) => ({
-    line,
-    d: line.points.map((p, i) => {
-      let { x, y } = project(p.lat, p.lng);
-      if (x < west - 0.5) x += 1;
-      return `${i ? 'L' : 'M'}${(x * worldSize - left).toFixed(1)} ${(y * worldSize - top).toFixed(1)}`;
-    }).join(' '),
-  }));
-  return { tiles, markers, tileSize, paths };
+  const path = (points: LocationLine['points']) => points.map((p, i) => {
+    let { x, y } = project(p.lat, p.lng);
+    if (x < west - 0.5) x += 1;
+    return `${i ? 'L' : 'M'}${(x * worldSize - left).toFixed(1)} ${(y * worldSize - top).toFixed(1)}`;
+  }).join(' ');
+  const paths = lines.map(line => ({ line, d: path(line.points) }));
+  const polygons = areas.map(area => ({ area, d: area.rings.map(r => path(r) + ' Z').join(' ') }));
+  return { tiles, markers, tileSize, paths, polygons };
 }
 
 interface MapOptions {
@@ -95,6 +105,7 @@ interface MapOptions {
   summary?: TemplateResult;
   action?: TemplateResult;
   frame?: readonly { lat: number; lng: number }[];
+  areas?: LocationArea[];
   lines?: readonly LocationLine[];
   /** Drawn over the map, under nothing (the patrol map's controls). */
   overlay?: TemplateResult;
@@ -163,8 +174,8 @@ export function locationMap(update: () => void) {
       for (const u of offline.values()) URL.revokeObjectURL(u);
       offline.clear();
     },
-    render({ title, testId, label, pins, interactive, fill, summary, action, frame, lines, overlay, bare }: MapOptions) {
-      const { tiles, markers, tileSize, paths } = mapLayout(pins, width, height, frame, lines);
+    render({ title, testId, label, pins, interactive, fill, summary, action, frame, lines, areas, overlay, bare }: MapOptions) {
+      const { tiles, markers, tileSize, paths, polygons } = mapLayout(pins, width, height, frame, lines, areas);
       const loaded = tiles.some((tile) => status.get(tile.url) === 'loaded');
       const failed = tiles.some((tile) => status.get(tile.url) === 'failed');
       return html`<section class=${bare ? 'relative flex h-full min-w-0 flex-col' : `card min-w-0 self-start ${fill ? 'flex h-full flex-col' : ''}`} data-testid=${testId}>
@@ -174,6 +185,15 @@ export function locationMap(update: () => void) {
             class="pointer-events-none absolute max-w-none ${status.get(tile.url) === 'loaded' ? '' : 'invisible'}"
             ${position(tile.left, tile.top, tileSize)}
             @load=${() => mark(tile.url, 'loaded')} @error=${() => void fallback(tile.url)} />`)}
+          ${polygons.length || markers.some(m => m.radius) ? html`<svg class="pointer-events-none absolute inset-0 h-full w-full">
+            ${polygons.map(({ area, d }) => svg`<path data-zone=${area.id} d=${d} fill-rule="evenodd"
+              fill="var(--civic-secondary)" fill-opacity=${area.fillOpacity} stroke="var(--civic-secondary)"
+              stroke-opacity=${area.strokeOpacity} stroke-width=${area.strokeWeight} class="pointer-events-auto cursor-pointer"
+              role="button" tabindex="0" aria-label=${area.label} @click=${area.select}
+              @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); area.select(); } }} />`)}
+            ${markers.map(m => m.radius ? svg`<circle data-testid="accuracy-circle" cx=${m.left} cy=${m.top} r=${m.radius}
+              fill="var(--status-pending)" fill-opacity="0.12" stroke="var(--status-pending)" stroke-opacity="0.4" />` : nothing)}
+          </svg>` : nothing}
           ${paths.length ? html`<svg class="pointer-events-none absolute inset-0 h-full w-full" aria-hidden=${interactive ? "false" : "true"} data-testid="street-map-lines">
             ${paths.map(({ line, d }) => svg`<path d=${d} fill="none" stroke=${line.color} stroke-width=${line.weight} stroke-opacity=${line.opacity ?? 1} stroke-linecap="round" stroke-linejoin="round" data-line-id=${line.id}><title>${line.label ?? ''}</title></path>
             ${line.select ? svg`<path d=${d} fill="none" stroke="transparent" stroke-width="24" class="pointer-events-auto cursor-pointer"

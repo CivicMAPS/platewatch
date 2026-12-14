@@ -49,7 +49,13 @@ try {
   assert.match(await page.$eval('[data-testid=zone-panel]', el => el.textContent), /Test zone 10/);
   await page.click('[data-testid=map-layers]');
   assert.equal(await page.$('[data-testid=zone-panel]'), null);
-  assert.match(await page.$eval('[data-testid=layers-panel]', el => el.textContent), /unavailable offline/);
+  await page.waitForSelector('[data-testid=accuracy-circle]');
+  await page.waitForSelector('[data-testid=heading-wedge]');
+  assert.equal((await page.$$('[data-zone]')).length, 2);
+  const toggle = '[data-testid=layers-panel] label:last-child input';
+  await page.click(toggle);
+  assert.equal((await page.$$('[data-zone]')).length, 0);
+  await page.click(toggle);
   await page.click('[data-testid=map-layers]');
   await page.evaluate(() => window.deny());
   await page.waitForSelector('[data-testid=map-waiting]');

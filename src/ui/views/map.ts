@@ -303,9 +303,9 @@ export function mapView(_params: Record<string, string>, app: App): View {
     ${layersOpen ? html`<fieldset class="absolute right-3 bottom-24 z-30 w-56 rounded-xl border border-neutral-200 bg-surface p-3 shadow-lg" data-testid="layers-panel">
       <legend class="sr-only">Layers</legend>
       ${([['segments', 'Segment lines'], ['timings', 'Timings'], ['zones', 'Zones']] as const).map(([k, label]) => {
-        const none = k === 'zones' && (!zones.length || !online);
+        const none = k === 'zones' && !zones.length;
         const note = k === 'zones'
-          ? !zones.length || online ? zoneNote : 'outlines unavailable offline'
+          ? zoneNote
           : k === 'segments' ? (!segments.length ? 'no mapped lists' : '')
           : !pins.length ? 'no located timings' : '';
         return html`<label class="flex min-h-11 items-center gap-3 text-sm ${none ? 'text-neutral-500' : ''}">
@@ -447,8 +447,16 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const p = focus ?? here();
     if (!p) return html`<p class="grid h-full place-items-center p-6 text-center text-sm text-neutral-600" data-testid="map-waiting">Waiting for a map centre</p>`;
     const near = (q: LatLng) => within(q, p, OFFLINE_REACH_M);
+    const ids = { assigned: assigned(), current: current(), selected: selectedZone };
+    const areas = layers.zones ? zones.map(z => ({
+      id: z.id, label: zoneName(z), rings: zonePaths(z), ...ZONE_STYLES[zoneState(z.id, ids)],
+      select: () => { closeWork(); layersOpen = false; selectedZone = selectedZone === z.id ? null : z.id; app.update(); },
+    })).sort((a, b) => a.zIndex - b.zIndex) : [];
+    const heading = position.live ? usableHeading(fix?.heading) : null;
     const mapPins: LocationPin[] = [
-      ...(fix && near(here()!) ? [{ id: 'own', fix, selected: true, marker: html`<span data-testid="own-marker" class="pointer-events-none block h-6 w-6 rounded-full border-4 border-pending ring-2 ring-white shadow"></span>` }] : []),
+      ...(fix && near(here()!) ? [{ id: 'own', fix, selected: true, radiusM: position.live ? accuracyRadius(fix.accuracy) : 0,
+        marker: html`${heading === null ? nothing : html`<svg class="absolute -inset-2 h-10 w-10" viewBox="0 0 40 40"
+          style=${`transform:rotate(${heading}deg)`} aria-hidden="true" data-testid="heading-wedge"><path d="M20 0 L26 9 L14 9 Z" fill="var(--status-pending)"/></svg>`}<span data-testid="own-marker" class="pointer-events-none block h-6 w-6 rounded-full border-4 border-pending ring-2 ring-white shadow"></span>` }] : []),
       ...(layers.timings ? pins.filter((x) => near(x.at)).map((x) => ({
         id: x.id, fix: { latitude: x.at.lat, longitude: x.at.lng },
         marker: html`<button class="grid h-11 w-11 place-items-center" aria-label=${`${x.plate} · ${PIN_LABELS[x.state]}`} @click=${() => choosePin(x)}><span class="block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[x.state]}" data-testid="timing-pin" data-patrol-pin=${x.id} data-state=${x.state} title=${`${x.plate} · ${PIN_LABELS[x.state]}`}></span></button>`,
@@ -460,7 +468,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     }) : [];
     return offline.render({
       title: 'Map', testId: 'offline-patrol-map', label: 'Street map around your position, north up', fill: true, bare: true,
-      interactive: true, pins: mapPins, frame: frameAround(p), lines,
+      interactive: true, pins: mapPins, frame: frameAround(p), lines, areas,
     });
   }
 

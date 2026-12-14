@@ -4,14 +4,24 @@
  * dismissal, a valid permit or a disability time extension shows a brief confirmation only, and the
  * plate stays queued for end-of-run review. Pure: no storage, no UI.
  */
+import { plateKey } from './plate';
 import type { Decision, HotHit, PermitHit } from './engine';
 import { offenceChipText, type OffenceOffer } from './offence';
 import { CONFIRMED_LABEL, HOT_DISMISS_LABEL } from './hotlist';
 
 /** Results that pause the run until the officer acts or decides. */
-export type ActionKind = 'hot' | 'hot_possible' | 'expired_permit' | 'offence';
+export type ActionKind = 'hot' | 'hot_possible' | 'expired_permit' | 'no_permit' | 'offence';
 /** Results shown as a brief confirmation; the plate is reviewed at the end of the run. */
 export type ConfirmKind = 'permit_valid' | 'exempt' | 'disability';
+
+/**
+ * Owner 14/12/2026: a permit zone in force (a PZ list, or a timed kerb that is a permit zone at this
+ * time) and no permit on record that counts here: the officer is stopped at the car, to check for a
+ * displayed or visitor permit, rather than finding out at the end of the run. Possible offence 728
+ * (Road Safety Road Rules 2017 r 185(1)). Alert only: issuing a 728 waits for the hand-off contract.
+ */
+export const PERMIT_ZONE_CODE = '728';
+export const PERMIT_ZONE_LABEL = 'Permit zone, no valid permit';
 
 export type PatrolVerdict =
   | { level: 'action'; kind: ActionKind; offer?: OffenceOffer }
@@ -42,7 +52,8 @@ const disability = (d: Decision): boolean =>
 
 /**
  * What the run does with a plate read now. Officer safety first: hot list (exact, then look-alike),
- * then an expired permit, then an offence (701 / 702), then the brief confirmations.
+ * then an expired permit, then a permit zone with no permit counting here (728), then an offence
+ * (701 / 702), then the brief confirmations.
  */
 export function patrolVerdict({ decision: d, hotHits, offer }: VerdictInput): PatrolVerdict {
   if (hotHits.some((h) => h.strength === 'exact')) return { level: 'action', kind: 'hot' };
@@ -50,6 +61,8 @@ export function patrolVerdict({ decision: d, hotHits, offer }: VerdictInput): Pa
   const permits = permitHits(d);
   // A current permit outranks an expired one held for the same plate (the officer is not stopped).
   if (permits.some(expiredHere) && !permits.some(appliesHere)) return { level: 'action', kind: 'expired_permit' };
+  // Permit zone in force: no permit at all, or none that counts here (another area, not yet valid, undated).
+  if (d.kind === 'permit_unconfirmed' || (d.kind === 'zone_permits' && !d.hits.some(appliesHere))) return { level: 'action', kind: 'no_permit' };
   if (offer) return { level: 'action', kind: 'offence', offer };
   if (permits.some(appliesHere)) return { level: 'confirm', kind: 'permit_valid' };
   if (d.kind === 'timed_exempt') return { level: 'confirm', kind: 'permit_valid' };
@@ -66,7 +79,7 @@ export function timingOf(d: Decision): Extract<Decision, { kind: 'timed_resighti
 
 /* ───────────── What the banner shows ───────────── */
 
-export type ButtonId = 'code1' | 'confirmed' | 'hot_dismiss' | 'check' | 'issue' | 'dismiss_offence' | 'check_permit' | 'not_exempt';
+export type ButtonId = 'code1' | 'confirmed' | 'hot_dismiss' | 'check' | 'issue' | 'dismiss_offence' | 'check_permit' | 'not_exempt' | 'check_vehicle' | 'dismiss_no_permit';
 export type ButtonStyle = 'emergency' | 'primary' | 'secondary';
 export interface AlertButton { id: ButtonId; label: string; style: ButtonStyle }
 
@@ -94,7 +107,7 @@ const firstLine = (s: string | undefined, max = 60) => {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
 
-export function alertSpec(id: string, plate: string, v: Extract<PatrolVerdict, { level: 'action' }>, hotHits: readonly HotHit[] = [], permitNo?: string): AlertSpec {
+export function alertSpec(id: string, plate: string, v: Extract<PatrolVerdict, { level: 'action' }>, hotHits: readonly HotHit[] = [], permitNo?: string, permitOnRecord = false): AlertSpec {
   switch (v.kind) {
     case 'hot': {
       const hit = hotHits.find((h) => h.strength === 'exact');
@@ -123,6 +136,16 @@ export function alertSpec(id: string, plate: string, v: Extract<PatrolVerdict, {
           { id: 'not_exempt', label: 'Not exempt here — continue', style: 'primary' },
         ],
       };
+    case 'no_permit':
+      return {
+        id, plate, tone: 'alert',
+        title: `${PERMIT_ZONE_CODE} · ${PERMIT_ZONE_LABEL}`,
+        detail: permitOnRecord ? 'Permit on record does not cover this zone now. Check the vehicle' : 'No permit on record. Check for a displayed or visitor permit',
+        buttons: [
+          { id: 'check_vehicle', label: 'Check vehicle', style: 'primary' },
+          { id: 'dismiss_no_permit', label: 'Permit displayed — continue', style: 'secondary' },
+        ],
+      };
     case 'offence':
       return {
         id, plate, tone: 'alert',
@@ -139,6 +162,43 @@ export function alertSpec(id: string, plate: string, v: Extract<PatrolVerdict, {
 export function confirmSpec(plate: string, kind: ConfirmKind): ConfirmSpec {
   return { plate, text: kind === 'permit_valid' ? 'Permit valid' : kind === 'disability' ? 'Disability · 2 × time' : 'Exempt' };
 }
+
+/**
+ * Owner 14/12/2026: a first sighting whose timing started at the read (no permit counting here, on a
+ * timed kerb) shows a brief card, so the officer knows the car is now being timed.
+ */
+export function timingStartedSpec(plate: string, restrictionCode: string): ConfirmSpec {
+  const code = restrictionCode.trim();
+  return { plate, text: code ? `Timing started · ${code}` : 'Timing started' };
+}
+
+/**
+ * Permit-zone plates the officer answered "Permit displayed — continue" for (owner 14/12/2026): a
+ * later pass that day on the same list is not stopped again. One per app session, so it survives
+ * leaving and reopening the scan screen (as `sessionDismissed`); a new day starts afresh.
+ */
+export class PermitDisplayedToday {
+  private readonly seen = new Set<string>();
+  private day = '';
+  private static dayOf(at: number): string { return new Date(at).toDateString(); }
+  private roll(at: number): string {
+    const day = PermitDisplayedToday.dayOf(at);
+    if (day !== this.day) { this.seen.clear(); this.day = day; }
+    return day;
+  }
+  add(listId: string, plate: string, at: number): void {
+    const day = this.roll(at);
+    this.seen.add(`${listId}|${plateKey(plate)}|${day}`);
+  }
+  has(listId: string, plate: string, at: number): boolean {
+    return this.seen.has(`${listId}|${plateKey(plate)}|${PermitDisplayedToday.dayOf(at)}`);
+  }
+}
+
+export const sessionPermitDisplayed = new PermitDisplayedToday();
+
+/** A permit is held for the plate (one that does not count here, for a 728 alert). */
+export const permitOnRecord = (d: Decision): boolean => permitHits(d).length > 0;
 
 /** The first expired permit number behind a decision, for the banner. */
 export function expiredPermitNo(d: Decision): string | undefined {
@@ -161,11 +221,13 @@ export function answerEffect(button: ButtonId): AnswerEffect {
     case 'code1': return { then: 'end', note: 'Code 1 raised' };
     case 'hot_dismiss': return { then: 'resume', note: 'Hot list: SAFE & CLEAR' };
     case 'dismiss_offence': return { then: 'resume', note: 'Offence alert dismissed' };
+    case 'dismiss_no_permit': return { then: 'resume', note: 'Permit zone: permit displayed' };
     case 'confirmed':
     case 'check':
     case 'issue':
     case 'check_permit':
     case 'not_exempt':
+    case 'check_vehicle':
       return { then: 'open' };
   }
 }

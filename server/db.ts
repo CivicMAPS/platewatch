@@ -19,6 +19,7 @@ import migration016 from './migrations/016_list_external_id.sql?raw';
 import migration017 from './migrations/017_hot_interaction.sql?raw';
 import migration018 from './migrations/018_accounts.sql?raw';
 import migration019 from './migrations/019_duty.sql?raw';
+import migration020 from './migrations/020_alert_hit_rules.sql?raw';
 
 export type Db = pg.Pool;
 export type Tx = pg.PoolClient;
@@ -52,6 +53,7 @@ export const MIGRATIONS: Migration[] = [
   { id: '017_hot_interaction', sql: migration017 },
   { id: '018_accounts', sql: migration018 },
   { id: '019_duty', sql: migration019 },
+  { id: '020_alert_hit_rules', sql: migration020 },
 ];
 
 /** The migration ids in the order they run (tests/migrations.test.ts). */

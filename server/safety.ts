@@ -13,6 +13,7 @@
  * The handset pushes the soft Code 1 at its deadline; the watchdog raises it here as well if the
  * handset could not (lost signal, damaged), after a grace period.
  */
+import { randomUUID } from 'node:crypto';
 import { ON_DUTY_SQL } from './duty';
 import { plateKey, normalisePlate } from '../src/lib/plate';
 import { tx, type Db, type Tx } from './db';
@@ -30,7 +31,7 @@ export interface SafetyConfig {
 }
 
 type Q = Pick<Tx, 'query'>;
-type Location = { lat: number; lng: number; accuracyM?: number } | null;
+export type Location = { lat: number; lng: number; accuracyM?: number } | null;
 
 export interface Recipients {
   roles: StaffRole[];
@@ -75,11 +76,11 @@ export async function softCode1Recipients(q: Q, officerNumber: string, day: stri
   };
 }
 
-async function event(q: Q, alertId: string, actor: string, role: string, action: string, note?: string | null): Promise<void> {
+export async function event(q: Q, alertId: string, actor: string, role: string, action: string, note?: string | null): Promise<void> {
   await q.query('insert into alert_events (alert_id, actor, role, action, note) values ($1,$2,$3,$4,$5)', [alertId, actor, role, action, note ?? null]);
 }
 
-const loc = (v: unknown): Location => {
+export const loc = (v: unknown): Location => {
   const l = v as { lat?: unknown; lng?: unknown; accuracyM?: unknown } | null | undefined;
   const lat = num(l?.lat);
   const lng = num(l?.lng);
@@ -129,32 +130,82 @@ export async function recordResponse(q: Q, hitId: string, r: { response: string;
   const open = (await q.query<{ id: string }>("select id from alerts where hit_id = $1 and kind = 'soft_code1' and status in ('active', 'radio_requested')", [hitId])).rows[0];
   if (open) {
     await event(q, open.id, 'handset', 'officer', `officer_${r.response}`, r.note ?? null);
-    await q.query("update alerts set updated_at = now(), change_no = nextval('change_seq'), data = data || $2 where id = $1", [open.id, JSON.stringify({ officerResponse: r.response, officerResponseAt: r.at })]);
+    await q.query("update alerts set version = version + 1, updated_at = now(), change_no = nextval('change_seq'), data = data || $2 where id = $1", [open.id, JSON.stringify({ officerResponse: r.response, officerResponseAt: r.at })]);
   }
 }
+
+/**
+ * Raise one alert, idempotently. A new alert gets a random UUID (D38) unless the caller names one
+ * (a handset's own Code 1 ID). Duplicates are prevented by the database, not by the ID (migration
+ * 020): one soft Code 1 per hit, and one open Code 1 per hit. The handset, the watchdog, the
+ * officer's CODE 1 and a console escalation converge however they race; a CODE 1 pressed after the
+ * hit's Code 1 closed is a new alarm.
+ */
+/**
+ * The officer answered CODE 1 to a hit (D39): record the answer, raise the Code 1 for the hit, and
+ * close an open soft Code 1 for the same hit as escalated to it, so dispatch cannot escalate it into
+ * a second Code 1. The soft Code 1 is locked first, as a console escalating it locks it.
+ */
+export async function officerCode1ForHit(
+  q: Q,
+  cfg: SafetyConfig,
+  o: { hitId: string; officer: string; keyId: string | null; at: number; now: number; location: Location; id?: string; note?: string },
+): Promise<{ id: string; created: boolean }> {
+  // Lock order: the hit, then its soft Code 1. The hit is locked FOR NO KEY UPDATE, which still
+  // serialises the answer paths but never blocks the key-share lock a new Code 1's foreign key takes
+  // on it: a console escalation (soft Code 1 locked, then a Code 1 for the hit) cannot deadlock this.
+  await q.query('select 1 from hot_hits where id = $1 for no key update', [o.hitId]);
+  const soft = (await q.query<{ id: string }>("select id from alerts where hit_id = $1 and kind = 'soft_code1' and status in ('active', 'radio_requested') for update", [o.hitId])).rows[0];
+  await recordResponse(q, o.hitId, { response: 'code1', at: o.at, officer: o.officer, note: o.note });
+  const out = await raiseAlert(q, cfg, { id: o.id, kind: 'code1', hitId: o.hitId, cause: 'hot_list_code1', raisedBy: 'officer', officerNumber: o.officer, keyId: o.keyId, at: o.at, location: o.location, now: o.now });
+  if (soft) {
+    await q.query(
+      `update alerts set version = version + 1, status = 'escalated', escalated_to = $2, outcome = 'Officer answered CODE 1', closed_by = $3, closed_at = now(), updated_at = now(), change_no = nextval('change_seq')
+       where id = $1`,
+      [soft.id, out.id, `officer ${o.officer}`],
+    );
+    await event(q, soft.id, o.officer, 'officer', 'escalated_to_code1', 'Officer answered CODE 1');
+  }
+  return out;
+}
+
+/** Which existing alert for the same hit is "the same alarm" (the partial unique indexes of migration 020). */
+const HIT_RULE = "(kind = 'soft_code1' or status in ('active', 'radio_requested', 'acknowledged'))";
 
 export async function raiseAlert(
   q: Q,
   cfg: SafetyConfig,
-  a: { id: string; kind: 'soft_code1' | 'code1'; hitId?: string | null; escalatedFrom?: string | null; cause: string; raisedBy: string; officerNumber: string; keyId?: string | null; at: number; location: Location; now: number },
+  input: { id?: string; kind: 'soft_code1' | 'code1'; hitId?: string | null; escalatedFrom?: string | null; cause: string; raisedBy: string; officerNumber: string; keyId?: string | null; at: number; location: Location; now: number },
 ): Promise<{ id: string; created: boolean }> {
-  if (a.hitId) {
-    const existing = (await q.query<{ id: string }>('select id from alerts where hit_id = $1 and kind = $2', [a.hitId, a.kind])).rows[0];
-    if (existing) return { id: existing.id, created: false };
+  const a = { ...input, id: input.id ?? randomUUID() };
+  const sameHit = (await q.query<{ id: string }>(`select id from alerts where hit_id = $1 and kind = $2 and ${HIT_RULE} limit 1`, [a.hitId ?? null, a.kind])).rows[0];
+  if (sameHit) return { id: sameHit.id, created: false };
+  // A caller-named ID (a handset's Code 1 ID, a retry key) is the same alert only when it is the
+  // caller's own of the same kind: an ID that names someone else's alert never returns it, and the
+  // caller's emergency is raised under a fresh ID instead.
+  const dup = (await q.query<{ id: string; kind: string; officer_number: string; device_key_id: string | null }>('select id, kind, officer_number, device_key_id from alerts where id = $1', [a.id])).rows[0];
+  if (dup) {
+    const own = dup.kind === a.kind && dup.officer_number === a.officerNumber && (a.officerNumber !== 'unknown' || dup.device_key_id === (a.keyId ?? null));
+    if (own) return { id: dup.id, created: false };
+    a.id = randomUUID();
   }
-  const dup = (await q.query<{ id: string }>('select id from alerts where id = $1', [a.id])).rows[0];
-  if (dup) return { id: dup.id, created: false };
   const day = councilDay(a.now, cfg.timeZone);
   const r = await softCode1Recipients(q, a.officerNumber, day, cfg.defaultBranch);
   // A Code 1 goes to the whole branch: every console role and every officer handset.
   const recipients: Recipients =
     a.kind === 'code1' ? { roles: ['dispatch', 'team_supervisor', 'compliance_lead'], staffIds: [], fallback: false, branch: r.branch, reason: `Code 1: all staff and officers of branch ${r.branch}` } : { roles: r.roles, staffIds: r.staffIds, fallback: r.fallback, branch: r.branch, reason: r.reason };
-  await q.query(
+  const inserted = await q.query(
     `insert into alerts (id, kind, hit_id, escalated_from, cause, raised_by, officer_number, officer_name, team, branch, device_key_id, lat, lng, accuracy_m, location_at, raised_at, recipients, status)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'active')`,
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'active') on conflict do nothing`,
     [a.id, a.kind, a.hitId ?? null, a.escalatedFrom ?? null, a.cause, a.raisedBy, a.officerNumber, r.officer?.name ?? null, r.officer?.team ?? null, r.branch, a.keyId ?? null,
       a.location?.lat ?? null, a.location?.lng ?? null, a.location?.accuracyM ?? null, a.location ? new Date(a.at) : null, new Date(a.at), JSON.stringify(recipients)],
   );
+  if (!inserted.rowCount) {
+    // Raised meanwhile by a concurrent request (the same ID, or the same hit and kind): that one stands.
+    const other = (await q.query<{ id: string }>(`select id from alerts where id = $1 or (hit_id = $2 and kind = $3 and ${HIT_RULE}) limit 1`, [a.id, a.hitId ?? null, a.kind])).rows[0];
+    if (!other) throw new HttpError(409, 'conflict', 'This alert conflicts with another record.');
+    return { id: other.id, created: false };
+  }
   if (a.location) await q.query('insert into alert_locations (alert_id, at, lat, lng, accuracy_m) values ($1,$2,$3,$4,$5)', [a.id, new Date(a.at), a.location.lat, a.location.lng, a.location.accuracyM ?? null]);
   await event(q, a.id, a.raisedBy, a.raisedBy === 'handset' || a.raisedBy === 'officer' ? 'officer' : a.raisedBy === 'server_watchdog' ? 'system' : 'staff', `${a.kind}_raised`, a.cause);
   return { id: a.id, created: true };
@@ -173,9 +224,9 @@ export async function raiseOverdueSoftCode1(
   now: number,
 ): Promise<{ id: string; created: boolean }> {
   return tx(db, async (q) => {
-    const cur = (await q.query<{ response: string | null }>('select response from hot_hits where id = $1 for update', [h.id])).rows[0];
+    const cur = (await q.query<{ response: string | null }>('select response from hot_hits where id = $1 for no key update', [h.id])).rows[0];
     if (!cur || cur.response) return { id: '', created: false };
-    return raiseAlert(q, cfg, { id: `sc1-${h.id}`, kind: 'soft_code1', hitId: h.id, cause: 'hot_list_timeout', raisedBy: 'server_watchdog', officerNumber: h.officer_number, keyId: h.device_key_id, at: now, location: h.lat === null ? null : { lat: h.lat, lng: h.lng!, accuracyM: h.accuracy_m ?? undefined }, now });
+    return raiseAlert(q, cfg, { kind: 'soft_code1', hitId: h.id, cause: 'hot_list_timeout', raisedBy: 'server_watchdog', officerNumber: h.officer_number, keyId: h.device_key_id, at: now, location: h.lat === null ? null : { lat: h.lat, lng: h.lng!, accuracyM: h.accuracy_m ?? undefined }, now });
   });
 }
 
@@ -208,11 +259,10 @@ async function escalate(q: Q, cfg: SafetyConfig, softId: string, by: { actor: st
   )).rows[0];
   if (!s) throw new HttpError(404, 'not_found', 'No such soft Code 1.');
   if (!['active', 'radio_requested'].includes(s.status)) throw new HttpError(409, 'state', `Soft Code 1 is ${s.status}.`);
-  // The hot-list hit stays on the soft Code 1 and is read through escalated_from (ALERT_HIT), so an
-  // officer's own CODE 1 for the same hit is never merged into this one (alerts_hit_kind index).
-  const code1Id = `c1-${softId}`;
-  await raiseAlert(q, cfg, { id: code1Id, kind: 'code1', escalatedFrom: softId, cause: 'no_radio_response', raisedBy: by.actor, officerNumber: s.officer_number, keyId: s.device_key_id, at: by.now, location: s.lat === null ? null : { lat: s.lat, lng: s.lng!, accuracyM: s.accuracy_m ?? undefined }, now: by.now });
-  await q.query("update alerts set status = 'escalated', escalated_to = $2, closed_by = $3, closed_at = now(), updated_at = now(), change_no = nextval('change_seq') where id = $1", [softId, code1Id, by.actor]);
+  // The Code 1 carries the hit (D38), so the officer's own open CODE 1 for the same match and this
+  // escalation converge on one Code 1 (migration 020), in either order.
+  const { id: code1Id } = await raiseAlert(q, cfg, { kind: 'code1', hitId: s.hit_id, escalatedFrom: softId, cause: 'no_radio_response', raisedBy: by.actor, officerNumber: s.officer_number, keyId: s.device_key_id, at: by.now, location: s.lat === null ? null : { lat: s.lat, lng: s.lng!, accuracyM: s.accuracy_m ?? undefined }, now: by.now });
+  await q.query("update alerts set version = version + 1, status = 'escalated', escalated_to = $2, closed_by = $3, closed_at = now(), updated_at = now(), change_no = nextval('change_seq') where id = $1", [softId, code1Id, by.actor]);
   await event(q, softId, by.actor, by.role, 'escalated_to_code1', by.note ?? 'No radio response');
   return code1Id;
 }
@@ -220,7 +270,7 @@ async function escalate(q: Q, cfg: SafetyConfig, softId: string, by: { actor: st
 /** The alert's hot-list hit: its own, or the soft Code 1's it was escalated from. */
 const ALERT_HIT = `coalesce(a.hit_id, (select s.hit_id from alerts s where s.id = a.escalated_from))`;
 
-const ALERT_COLS = `a.*, ${ALERT_HIT} as resolved_hit_id, (select json_build_object('lat', l.lat, 'lng', l.lng, 'accuracyM', l.accuracy_m, 'at', (extract(epoch from l.at) * 1000)::bigint) from alert_locations l where l.alert_id = a.id order by l.id desc limit 1) as last_location,
+export const ALERT_COLS = `a.*, ${ALERT_HIT} as resolved_hit_id, (select json_build_object('lat', l.lat, 'lng', l.lng, 'accuracyM', l.accuracy_m, 'at', (extract(epoch from l.at) * 1000)::bigint) from alert_locations l where l.alert_id = a.id order by l.id desc limit 1) as last_location,
   (select row_to_json(h) from (select plate, entry, response, responded_at, note, at from hot_hits where id = ${ALERT_HIT}) h) as hit`;
 
 const ms = (d: Date | null | undefined) => (d ? d.getTime() : null);
@@ -237,7 +287,65 @@ export function alertJson(a: Record<string, any>) {
   };
 }
 
-const OPEN = "a.status in ('active', 'radio_requested', 'acknowledged')";
+export const OPEN = "a.status in ('active', 'radio_requested', 'acknowledged')";
+
+export type AlertAction = 'acknowledge' | 'radio_ok' | 'escalate' | 'clear' | 'cancel';
+export type AlertRow = { kind: string; status: string; recipients: Recipients };
+type Staff = NonNullable<Ctx['staff']>;
+type ActionFn = (q: Q, a: AlertRow, s: Staff, b: Record<string, unknown>, id: string) => Promise<Record<string, unknown>>;
+
+/**
+ * The console's alert actions: one rule set for the console's routes and the /api/safety alias
+ * (D27). The caller has locked the alert row.
+ */
+export function alertActions(cfg: SafetyConfig, now: () => number): Record<AlertAction, ActionFn> {
+  return {
+    /** Soft Code 1: acknowledging requests the officer's radio response. Code 1: dispatch has it. */
+    acknowledge: async (q, a, s, _b, id) => {
+      if (a.kind === 'soft_code1') {
+        if (s.role !== 'dispatch' && !a.recipients.staffIds.includes(s.id)) throw new HttpError(403, 'forbidden', 'Only dispatch or the designated supervisors acknowledge this soft Code 1.');
+        if (a.status !== 'active') throw new HttpError(409, 'state', `Already ${a.status}.`);
+        await q.query("update alerts set version = version + 1, status = 'radio_requested', acknowledged_by = $2, acknowledged_at = now(), updated_at = now(), change_no = nextval('change_seq') where id = $1", [id, `${s.name} (${s.id})`]);
+        await event(q, id, s.id, s.role, 'acknowledged_radio_requested');
+        return { status: 'radio_requested' };
+      }
+      if (a.status !== 'active') throw new HttpError(409, 'state', `Already ${a.status}.`);
+      await q.query("update alerts set version = version + 1, status = 'acknowledged', acknowledged_by = $2, acknowledged_at = now(), updated_at = now(), change_no = nextval('change_seq') where id = $1", [id, `${s.name} (${s.id})`]);
+      await event(q, id, s.id, s.role, 'code1_acknowledged');
+      return { status: 'acknowledged' };
+    },
+    radio_ok: async (q, a, s, b, id) => {
+      if (a.kind !== 'soft_code1') throw new HttpError(409, 'state', 'Only a soft Code 1 is resolved by radio.');
+      if (s.role !== 'dispatch' && !a.recipients.staffIds.includes(s.id)) throw new HttpError(403, 'forbidden', 'Only dispatch or the designated supervisors resolve this soft Code 1.');
+      if (!['active', 'radio_requested'].includes(a.status)) throw new HttpError(409, 'state', `Already ${a.status}.`);
+      await q.query("update alerts set version = version + 1, status = 'resolved', outcome = $2, closed_by = $3, closed_at = now(), acknowledged_by = coalesce(acknowledged_by, $3), acknowledged_at = coalesce(acknowledged_at, now()), updated_at = now(), change_no = nextval('change_seq') where id = $1", [id, `Radio response received: officer OK${str(b.note, 300) ? ` — ${str(b.note, 300)}` : ''}`, `${s.name} (${s.id})`]);
+      await event(q, id, s.id, s.role, 'radio_ok', str(b.note, 300));
+      return { status: 'resolved' };
+    },
+    escalate: async (q, a, s, b, id) => {
+      if (a.kind !== 'soft_code1') throw new HttpError(409, 'state', 'Only a soft Code 1 escalates.');
+      if (s.role !== 'dispatch' && !a.recipients.staffIds.includes(s.id)) throw new HttpError(403, 'forbidden', 'Only dispatch or the designated supervisors escalate this soft Code 1.');
+      const code1 = await escalate(q, cfg, id, { actor: s.id, role: s.role, note: str(b.note, 300) || 'No radio response', now: now() });
+      return { status: 'escalated', code1 };
+    },
+    clear: async (q, a, s, b, id) => {
+      if (a.kind !== 'code1') throw new HttpError(409, 'state', 'Only a Code 1 is cleared.');
+      if (!['active', 'acknowledged'].includes(a.status)) throw new HttpError(409, 'state', `Already ${a.status}.`);
+      const outcome = need(str(b.outcome, 500).trim(), 'outcome');
+      await q.query("update alerts set version = version + 1, status = 'cleared', outcome = $2, closed_by = $3, closed_at = now(), acknowledged_by = coalesce(acknowledged_by, $3), acknowledged_at = coalesce(acknowledged_at, now()), updated_at = now(), change_no = nextval('change_seq') where id = $1", [id, outcome, `${s.name} (${s.id})`]);
+      await event(q, id, s.id, s.role, 'code1_cleared', outcome);
+      return { status: 'cleared' };
+    },
+    cancel: async (q, a, s, b, id) => {
+      if (a.kind !== 'code1') throw new HttpError(409, 'state', 'Only a Code 1 is cancelled.');
+      if (!['active', 'acknowledged'].includes(a.status)) throw new HttpError(409, 'state', `Already ${a.status}.`);
+      const reason = need(str(b.reason, 300).trim(), 'reason');
+      await q.query("update alerts set version = version + 1, status = 'cancelled', outcome = $2, closed_by = $3, closed_at = now(), updated_at = now(), change_no = nextval('change_seq') where id = $1", [id, `Raised in error: ${reason}`, `${s.name} (${s.id})`]);
+      await event(q, id, s.id, s.role, 'code1_cancelled', reason);
+      return { status: 'cancelled' };
+    },
+  };
+}
 
 /** Device and console routes for the safety flow. */
 export function registerSafety(
@@ -282,9 +390,9 @@ export function registerSafety(
     return tx(db, async (q) => {
       const hitId = await upsertHit(q, keyId, b.hit ?? {}, cfg);
       // Locked like the watchdog's check: an answer recorded meanwhile wins, never an alarm for it.
-      const hit = (await q.query<{ officer_number: string; response: string | null }>('select officer_number, response from hot_hits where id = $1 for update', [hitId])).rows[0]!;
+      const hit = (await q.query<{ officer_number: string; response: string | null }>('select officer_number, response from hot_hits where id = $1 for no key update', [hitId])).rows[0]!;
       if (hit.response) return { id: null, status: 'not_needed', response: hit.response };
-      const out = await raiseAlert(q, cfg, { id: `sc1-${hitId}`, kind: 'soft_code1', hitId, cause: 'hot_list_timeout', raisedBy: 'handset', officerNumber: hit.officer_number, keyId, at: num(b.at) ?? now, location: loc(b.location), now });
+      const out = await raiseAlert(q, cfg, { kind: 'soft_code1', hitId, cause: 'hot_list_timeout', raisedBy: 'handset', officerNumber: hit.officer_number, keyId, at: num(b.at) ?? now, location: loc(b.location), now });
       return { id: out.id, status: 'raised' };
     });
   });
@@ -298,9 +406,12 @@ export function registerSafety(
     const hitOfficer = c.req.headers['x-officer-number'] ? '' : str(b.hit?.officerNumber, 12).trim();
     const officer = hitOfficer || (await h.deviceOfficer(c));
     return tx(db, async (q) => {
+      const id = need(str(b.id, 64), 'id');
+      const at = num(b.at) ?? now;
       const hitId = b.hit ? await upsertHit(q, keyId, b.hit, cfg) : null;
-      if (hitId) await recordResponse(q, hitId, { response: 'code1', at: num(b.at) ?? now, officer });
-      const out = await raiseAlert(q, cfg, { id: need(str(b.id, 64), 'id'), kind: 'code1', hitId, cause: hitId ? 'hot_list_code1' : str(b.cause, 40) || 'officer_duress', raisedBy: 'officer', officerNumber: officer, keyId, at: num(b.at) ?? now, location: loc(b.location), now });
+      const out = hitId
+        ? await officerCode1ForHit(q, cfg, { id, hitId, officer, keyId, at, now, location: loc(b.location) })
+        : await raiseAlert(q, cfg, { id, kind: 'code1', cause: str(b.cause, 40) || 'officer_duress', raisedBy: 'officer', officerNumber: officer, keyId, at, location: loc(b.location), now });
       return { id: out.id, status: 'raised' };
     });
   });
@@ -313,7 +424,7 @@ export function registerSafety(
     const a = (await db.query<{ status: string }>("select status from alerts where id = $1 and kind = 'code1'", [c.params.id])).rows[0];
     if (!a) throw new HttpError(404, 'not_found', 'No such Code 1.');
     await db.query('insert into alert_locations (alert_id, at, lat, lng, accuracy_m) values ($1,$2,$3,$4,$5)', [c.params.id, new Date(at), l.lat, l.lng, l.accuracyM ?? null]);
-    await db.query("update alerts set updated_at = now(), change_no = nextval('change_seq') where id = $1", [c.params.id]);
+    await db.query("update alerts set version = version + 1, updated_at = now(), change_no = nextval('change_seq') where id = $1", [c.params.id]);
     return { status: a.status };
   });
 
@@ -326,7 +437,7 @@ export function registerSafety(
       if (!a) throw new HttpError(404, 'not_found', 'No such Code 1.');
       if (a.officer_number !== officer) throw new HttpError(403, 'forbidden', 'Only the officer who raised it can cancel from the handset.');
       if (!['active', 'acknowledged'].includes(a.status)) return { status: a.status };
-      await q.query("update alerts set status = 'cancelled', outcome = $2, closed_by = $3, closed_at = now(), updated_at = now(), change_no = nextval('change_seq') where id = $1", [c.params.id, `Raised in error: ${str(b.reason, 300) || 'no reason given'}`, `officer ${officer}`]);
+      await q.query("update alerts set version = version + 1, status = 'cancelled', outcome = $2, closed_by = $3, closed_at = now(), updated_at = now(), change_no = nextval('change_seq') where id = $1", [c.params.id, `Raised in error: ${str(b.reason, 300) || 'no reason given'}`, `officer ${officer}`]);
       await event(q, c.params.id!, officer, 'officer', 'code1_cancelled', str(b.reason, 300));
       return { status: 'cancelled' };
     });
@@ -415,67 +526,24 @@ export function registerSafety(
     };
   });
 
-  const act = (path: string, roles: readonly StaffRole[], fn: (q: Q, a: { kind: string; status: string; recipients: Recipients }, s: NonNullable<Ctx['staff']>, body: Record<string, unknown>, id: string) => Promise<unknown>) =>
+  const act = (path: string, action: AlertAction) =>
     r.on('POST', `/api/console/alerts/:id/${path}`, async (c) => {
-      const s = await h.staffAuth(c, roles);
+      const s = await h.staffAuth(c, CONSOLE);
       const body = await c.body<Record<string, unknown>>();
       const out = await tx(db, async (q) => {
-        const a = (await q.query<{ kind: string; status: string; recipients: Recipients }>('select kind, status, recipients from alerts where id = $1 for update', [c.params.id])).rows[0];
+        const a = (await q.query<AlertRow>('select kind, status, recipients from alerts where id = $1 for update', [c.params.id])).rows[0];
         if (!a) throw new HttpError(404, 'not_found', 'No such alert.');
-        return fn(q, a, s, body, c.params.id!);
+        return actions[action](q, a, s, body, c.params.id!);
       });
       await h.audit(c, `alert_${path}`, 'alert', c.params.id!, body);
       return out;
     });
-
-  /** Soft Code 1: acknowledging requests the officer's radio response. Code 1: dispatch has it. */
-  act('acknowledge', CONSOLE, async (q, a, s, _b, id) => {
-    if (a.kind === 'soft_code1') {
-      if (s.role !== 'dispatch' && !a.recipients.staffIds.includes(s.id)) throw new HttpError(403, 'forbidden', 'Only dispatch or the designated supervisors acknowledge this soft Code 1.');
-      if (a.status !== 'active') throw new HttpError(409, 'state', `Already ${a.status}.`);
-      await q.query("update alerts set status = 'radio_requested', acknowledged_by = $2, acknowledged_at = now(), updated_at = now(), change_no = nextval('change_seq') where id = $1", [id, `${s.name} (${s.id})`]);
-      await event(q, id, s.id, s.role, 'acknowledged_radio_requested');
-      return { status: 'radio_requested' };
-    }
-    if (a.status !== 'active') throw new HttpError(409, 'state', `Already ${a.status}.`);
-    await q.query("update alerts set status = 'acknowledged', acknowledged_by = $2, acknowledged_at = now(), updated_at = now(), change_no = nextval('change_seq') where id = $1", [id, `${s.name} (${s.id})`]);
-    await event(q, id, s.id, s.role, 'code1_acknowledged');
-    return { status: 'acknowledged' };
-  });
-
-  act('radio-ok', CONSOLE, async (q, a, s, b, id) => {
-    if (a.kind !== 'soft_code1') throw new HttpError(409, 'state', 'Only a soft Code 1 is resolved by radio.');
-    if (s.role !== 'dispatch' && !a.recipients.staffIds.includes(s.id)) throw new HttpError(403, 'forbidden', 'Only dispatch or the designated supervisors resolve this soft Code 1.');
-    if (!['active', 'radio_requested'].includes(a.status)) throw new HttpError(409, 'state', `Already ${a.status}.`);
-    await q.query("update alerts set status = 'resolved', outcome = $2, closed_by = $3, closed_at = now(), acknowledged_by = coalesce(acknowledged_by, $3), acknowledged_at = coalesce(acknowledged_at, now()), updated_at = now(), change_no = nextval('change_seq') where id = $1", [id, `Radio response received: officer OK${str(b.note, 300) ? ` — ${str(b.note, 300)}` : ''}`, `${s.name} (${s.id})`]);
-    await event(q, id, s.id, s.role, 'radio_ok', str(b.note, 300));
-    return { status: 'resolved' };
-  });
-
-  act('escalate', CONSOLE, async (q, a, s, b, id) => {
-    if (a.kind !== 'soft_code1') throw new HttpError(409, 'state', 'Only a soft Code 1 escalates.');
-    if (s.role !== 'dispatch' && !a.recipients.staffIds.includes(s.id)) throw new HttpError(403, 'forbidden', 'Only dispatch or the designated supervisors escalate this soft Code 1.');
-    const code1 = await escalate(q, cfg, id, { actor: s.id, role: s.role, note: str(b.note, 300) || 'No radio response', now: h.now() });
-    return { status: 'escalated', code1 };
-  });
-
-  act('clear', CONSOLE, async (q, a, s, b, id) => {
-    if (a.kind !== 'code1') throw new HttpError(409, 'state', 'Only a Code 1 is cleared.');
-    if (!['active', 'acknowledged'].includes(a.status)) throw new HttpError(409, 'state', `Already ${a.status}.`);
-    const outcome = need(str(b.outcome, 500).trim(), 'outcome');
-    await q.query("update alerts set status = 'cleared', outcome = $2, closed_by = $3, closed_at = now(), acknowledged_by = coalesce(acknowledged_by, $3), acknowledged_at = coalesce(acknowledged_at, now()), updated_at = now(), change_no = nextval('change_seq') where id = $1", [id, outcome, `${s.name} (${s.id})`]);
-    await event(q, id, s.id, s.role, 'code1_cleared', outcome);
-    return { status: 'cleared' };
-  });
-
-  act('cancel', CONSOLE, async (q, a, s, b, id) => {
-    if (a.kind !== 'code1') throw new HttpError(409, 'state', 'Only a Code 1 is cancelled.');
-    if (!['active', 'acknowledged'].includes(a.status)) throw new HttpError(409, 'state', `Already ${a.status}.`);
-    const reason = need(str(b.reason, 300).trim(), 'reason');
-    await q.query("update alerts set status = 'cancelled', outcome = $2, closed_by = $3, closed_at = now(), updated_at = now(), change_no = nextval('change_seq') where id = $1", [id, `Raised in error: ${reason}`, `${s.name} (${s.id})`]);
-    await event(q, id, s.id, s.role, 'code1_cancelled', reason);
-    return { status: 'cancelled' };
-  });
+  const actions = alertActions(cfg, h.now);
+  act('acknowledge', 'acknowledge');
+  act('radio-ok', 'radio_ok');
+  act('escalate', 'escalate');
+  act('clear', 'clear');
+  act('cancel', 'cancel');
 
   r.on('GET', '/api/console/hits', async (c) => {
     await h.staffAuth(c, CONSOLE);

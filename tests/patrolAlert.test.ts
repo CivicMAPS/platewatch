@@ -3,7 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate, newObservation, type Decision, type HotHit } from '../src/lib/engine';
 import { offenceFor } from '../src/lib/offence';
-import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, type ButtonId, type PatrolVerdict } from '../src/lib/patrolAlert';
+import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, PermitDisplayedToday, permitOnRecord, sessionPermitDisplayed, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../src/lib/patrolAlert';
+import type { PermitZoneList } from '../src/lib/types';
 import { CONFIRMED_LABEL, HOT_DISMISS_LABEL } from '../src/lib/hotlist';
 import { allow, at, hot, timed } from './fixtures';
 
@@ -101,13 +102,95 @@ describe('patrolVerdict', () => {
   });
 });
 
+describe('permit zone in force (owner 14/12/2026)', () => {
+  const zone: PermitZoneList = {
+    type: 'permit_zone', id: 'zone-1', name: 'Smith Street residents', notes: '', createdAt: 0, updatedAt: 0,
+    councilCode: 'copp', rpa: '4B', segment: list.segment,
+  };
+  const zoneVerdict = (plate: string, allowPlates: string[] = []) => {
+    const res = evaluate({ at: NOW, plate, list: zone, hotLists: [hot([])], allowLists: [allow(allowPlates)], observations: [], flags: [] });
+    return { res, verdict: patrolVerdict({ decision: res.decision, hotHits: res.hotHits, offer: null }) };
+  };
+
+  it('no permit on record pauses the run at the car: 728, Check vehicle or Permit displayed', () => {
+    const { res, verdict } = zoneVerdict('NGV8YZ');
+    expect(res.decision.kind).toBe('permit_unconfirmed');
+    expect(verdict).toEqual({ level: 'action', kind: 'no_permit' });
+    const spec = alertSpec('z1', 'NGV8YZ', verdict as never);
+    expect(spec.tone).toBe('alert');
+    expect(spec.title).toBe('728 · Permit zone, no valid permit');
+    expect(spec.buttons.map((b) => b.id)).toEqual(['check_vehicle', 'dismiss_no_permit']);
+  });
+
+  it('a permit for another area does not count here: the same alert, saying a permit is on record', () => {
+    const permits = allow(['RES001']);
+    permits.entries[0] = { ...permits.entries[0]!, validFrom: '2026-01-01', validTo: '2027-12-31', council: { code: 'copp' }, rpa: '4A', permitTypes: ['RPA'] };
+    const res = evaluate({ at: NOW, plate: 'RES001', list: zone, hotLists: [hot([])], allowLists: [permits], observations: [], flags: [] });
+    expect(res.decision.kind).toBe('zone_permits');
+    const verdict = patrolVerdict({ decision: res.decision, hotHits: [], offer: null });
+    expect(verdict).toEqual({ level: 'action', kind: 'no_permit' });
+    expect(permitOnRecord(res.decision)).toBe(true);
+    expect(alertSpec('z2', 'RES001', verdict as never, [], undefined, true).detail).toMatch(/does not cover this zone/);
+  });
+
+  it('a permit for this area is still the green tick', () => {
+    const permits = allow(['RES001']);
+    permits.entries[0] = { ...permits.entries[0]!, validFrom: '2026-01-01', validTo: '2027-12-31', council: { code: 'copp' }, rpa: '4B', permitTypes: ['RPA'] };
+    const res = evaluate({ at: NOW, plate: 'RES001', list: zone, hotLists: [hot([])], allowLists: [permits], observations: [], flags: [] });
+    expect(patrolVerdict({ decision: res.decision, hotHits: [], offer: null })).toEqual({ level: 'confirm', kind: 'permit_valid' });
+  });
+
+  it('a hot-list plate in the zone is still a hot-list alert first', () => {
+    const res = evaluate({ at: NOW, plate: 'ABC123', list: zone, hotLists: [hot(['ABC123'])], allowLists: [allow([])], observations: [], flags: [] });
+    expect(patrolVerdict({ decision: res.decision, hotHits: res.hotHits, offer: null })).toEqual({ level: 'action', kind: 'hot' });
+  });
+
+  it('a timed kerb that is a permit zone at this time alerts the same way', () => {
+    expect(patrolVerdict({ decision: { kind: 'permit_unconfirmed' }, hotHits: [], offer: null })).toEqual({ level: 'action', kind: 'no_permit' });
+  });
+
+  it('outside the zone hours nothing is shown', () => {
+    expect(patrolVerdict({ decision: { kind: 'timed_not_in_force', next: null }, hotHits: [], offer: null })).toEqual({ level: 'none' });
+  });
+});
+
+describe('PermitDisplayedToday', () => {
+  it('remembers a displayed permit for that list and plate, that day only', () => {
+    const p = new PermitDisplayedToday();
+    p.add('zone-1', 'ngv 8yz', NOW);
+    expect(p.has('zone-1', 'NGV8YZ', NOW + 3_600_000)).toBe(true);
+    expect(p.has('zone-2', 'NGV8YZ', NOW)).toBe(false);
+    expect(p.has('zone-1', 'NGV8Y7', NOW)).toBe(false);
+    expect(p.has('zone-1', 'NGV8YZ', at(2026, 12, 15, 9))).toBe(false);
+  });
+
+  it('a new day starts afresh', () => {
+    const p = new PermitDisplayedToday();
+    p.add('zone-1', 'AAA111', NOW);
+    p.add('zone-1', 'BBB222', at(2026, 12, 15, 9));
+    expect(p.has('zone-1', 'AAA111', NOW)).toBe(false);
+    expect(p.has('zone-1', 'BBB222', at(2026, 12, 15, 10))).toBe(true);
+  });
+
+  it('one store for the app session, outside the scan screen', () => {
+    expect(sessionPermitDisplayed).toBeInstanceOf(PermitDisplayedToday);
+  });
+});
+
+describe('timingStartedSpec', () => {
+  it('a timing started at the read is a brief card naming the restriction', () => {
+    expect(timingStartedSpec('XYZ789', '2P')).toEqual({ plate: 'XYZ789', text: 'Timing started · 2P' });
+    expect(timingStartedSpec('XYZ789', ' ').text).toBe('Timing started');
+  });
+});
+
 describe('answerEffect', () => {
   it('Code 1, hot-list Dismiss and Dismiss offence alert resume the run; the plate stays queued', () => {
-    for (const b of ['hot_dismiss', 'dismiss_offence'] as ButtonId[]) expect(answerEffect(b).then).toBe('resume');
+    for (const b of ['hot_dismiss', 'dismiss_offence', 'dismiss_no_permit'] as ButtonId[]) expect(answerEffect(b).then).toBe('resume');
     // Code 1 (man down / duress) ends the patrol so its banner is on screen.
     expect(answerEffect('code1')).toEqual({ then: 'end', note: 'Code 1 raised' });
   });
   it('Confirmed, Check plate, Issue infringement and the permit choices open the result screen', () => {
-    for (const b of ['confirmed', 'check', 'issue', 'check_permit', 'not_exempt'] as ButtonId[]) expect(answerEffect(b)).toEqual({ then: 'open' });
+    for (const b of ['confirmed', 'check', 'issue', 'check_permit', 'not_exempt', 'check_vehicle'] as ButtonId[]) expect(answerEffect(b)).toEqual({ then: 'open' });
   });
 });

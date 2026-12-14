@@ -1,5 +1,7 @@
 # WS4: Officer live location and map interface
 
+For the v1.6.2 comparison and proposed implementation sequence, see the [map assessment](../MAP-PARITY-ASSESSMENT.md) and [workplan](MAP-PARITY.md).
+
 Status: **workplan, ready to start.** Prepared 11/12/2026 from owner answers given in session.
 Branch: `workstream/live-location-map` (from `main` @ `8e4828a`, PlateWatch v1.4.0).
 

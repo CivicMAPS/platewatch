@@ -178,7 +178,7 @@ export function locationMap(update: () => void) {
           </svg>` : nothing}
           ${repeat(markers, ({ pin }) => pin.id, ({ pin, left, top }) => html`<div
             class="absolute -translate-x-1/2 -translate-y-1/2 ${pin.selected ? 'z-10' : ''}" ${position(left, top)}>${pin.marker}</div>`)}
-          <span class="pointer-events-none absolute top-1 right-1 rounded bg-surface px-1 text-xs text-neutral-700" aria-hidden="true">↑ N</span>
+          <span class="pointer-events-none absolute ${bare ? 'bottom-2 left-3' : 'top-1 right-1'} rounded bg-surface px-1 text-xs text-neutral-700" aria-hidden="true">↑ N</span>
           ${overlay ?? nothing}
         </div>
         <div class="${bare ? 'px-3 py-1' : 'mt-2'} flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-xs text-neutral-600">

@@ -22,7 +22,7 @@ import { googleMapsConfigured, historyMapId, loadGoogleMaps, onMapsAuthFailure }
 import { host } from '../../lib/host';
 import { loadRoadReference, pointsFor } from '../../lib/kerbPositions';
 import {
-  accuracyRadius, patrolPosition, assignedZoneId, currentZoneId, frameAround, headingLabel, inZone, lineWithin, orderAlong, PIN_CLASSES, PIN_LABELS, pinState, SEGMENT_STYLES,
+  accuracyRadius, patrolFocus, patrolPosition, assignedZoneId, currentZoneId, frameAround, headingLabel, inZone, lineWithin, orderAlong, PIN_CLASSES, PIN_LABELS, pinState, SEGMENT_STYLES,
   segmentStatus, usableHeading, within, ZONE_STYLES, zoneName, zonePaths, zonesFromFile, zoneState, zoneStatus, type PinState, type SegmentStatus, type ZoneMembership,
 } from '../../lib/patrolMap';
 import { autoSegmentName } from '../../lib/displayText';
@@ -267,7 +267,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       canvasHost.value?.append(canvas);
       const p = here() ?? { lat: -37.8456, lng: 144.9589 };
       gmap = new lib.Map(canvas, {
-        center: (!follow && incident()?.at) || focus || (!follow && restored?.center) || p, zoom: restored?.zoom ?? 17, mapId: historyMapId, mapTypeId: mapType, gestureHandling: 'greedy', disableDefaultUI: true, clickableIcons: false,
+        center: patrolFocus(follow, focus, incident()?.at) ?? (follow ? undefined : restored?.center) ?? p, zoom: restored?.zoom ?? 17, mapId: historyMapId, mapTypeId: mapType, gestureHandling: 'greedy', disableDefaultUI: true, clickableIcons: false,
       });
       gmap.addListener('contextmenu', (event: google.maps.MapMouseEvent) => {
         if (event.latLng) inspectAt(event.latLng.toJSON());
@@ -614,7 +614,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
   /* ── Offline street map ── */
 
   function offlineMap(): TemplateResult {
-    const p = (!follow ? incident()?.at : undefined) ?? focus ?? here();
+    const p = patrolFocus(follow, focus, incident()?.at) ?? here();
     if (!p) return html`<p class="grid h-full place-items-center p-6 text-center text-sm text-neutral-600" data-testid="map-waiting">Waiting for a map centre</p>`;
     const near = (q: LatLng) => within(q, p, OFFLINE_REACH_M);
     const ids = { assigned: assigned(), current: current(), selected: selectedZone };
@@ -716,11 +716,11 @@ export function mapView(_params: Record<string, string>, app: App): View {
         remote = backendState().remoteChanges;
         void load();
       });
-      if (incident()) follow = false;
+      if (!restored && incident()) follow = false;
       unsubSafety = onSafetyChange(() => {
         if (disposed) return;
         const target = incident();
-        if (!follow && target) gmap?.panTo(target.at);
+        if (!follow && !focus && target) gmap?.panTo(target.at);
         drawGoogle();
         app.update();
       });

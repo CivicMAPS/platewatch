@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GEOMETRY_CONTRACT } from '../src/lib/geometryImport';
 import {
-  accuracyRadius, patrolPosition, assignedZoneId, currentZoneId, frameAround, headingLabel, inZone, orderAlong, PIN_CLASSES, pinState, segmentStatus,
+  accuracyRadius, patrolFocus, patrolPosition, assignedZoneId, currentZoneId, frameAround, headingLabel, inZone, orderAlong, PIN_CLASSES, pinState, segmentStatus,
   lineWithin, usableHeading, within, ZONE_STYLES, zonePaths, zonesFromFile, zoneState, zoneStatus,
 } from '../src/lib/patrolMap';
 import { at, r2P, timed } from './fixtures';
@@ -187,4 +187,16 @@ describe('patrol location status', () => {
       expect(patrolPosition({ status, message: '' }, 0).live).toBe(false);
     }
   });
+});
+
+it('lets work beyond the incident frame take focus until recentring', () => {
+  const alert = here(0, 0);
+  const stop = here(800, 0);
+  expect(patrolFocus(false, undefined, alert)).toEqual(alert);
+  expect(within(stop, alert, 400)).toBe(false);
+  const centre = patrolFocus(false, stop, alert);
+  expect(centre).toEqual(stop);
+  expect(within(stop, centre!, 400)).toBe(true);
+  expect(patrolFocus(false, stop, here(10, 0))).toEqual(stop);
+  expect(patrolFocus(true, undefined, alert)).toBeUndefined();
 });

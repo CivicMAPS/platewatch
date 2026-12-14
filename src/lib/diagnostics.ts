@@ -34,6 +34,7 @@ function db(): Promise<IDBPDatabase> {
 
 export function configureDiagnostics(on: boolean): void {
   enabled = on;
+  void pruneDiagnostics().catch(error => console.warn('[diagnostics]', error));
 }
 
 export function diagnosticsEnabled(): boolean {
@@ -76,9 +77,9 @@ export async function countDiagnostics(): Promise<number> {
 /** Delete the oldest events beyond `max`. */
 export async function pruneDiagnostics(max = MAX_EVENTS): Promise<void> {
   const d = await db();
-  const excess = (await d.count('events')) - max;
-  if (excess <= 0) return;
   const tx = d.transaction('events', 'readwrite');
+  const excess = (await tx.store.count()) - max;
+  if (excess <= 0) return;
   let cursor = await tx.store.openCursor();
   for (let i = 0; i < excess && cursor; i++) {
     await cursor.delete();

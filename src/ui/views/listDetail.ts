@@ -147,7 +147,8 @@ export function listDetailView(params: Record<string, string>, app: App): View {
       danger: true,
     });
     if (!ok || !listPermissions(list, policy).delete) return;
-    await deleteList(list.id);
+    try { await deleteList(list.id); }
+    catch (e) { return app.toast((e as Error).message, 'error'); }
     app.toast('List deleted.', 'success');
     app.navigate('/', true);
   };

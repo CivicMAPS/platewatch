@@ -15,7 +15,7 @@ const statusListeners = new Set<(s: OcrStatus) => void>();
 const PLATE_WHITELIST = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
 function asset(path: string): string {
-  return new URL(path, document.baseURI).href;
+  return new URL(path.replace(/^ocr\//, `ocr/${__OCR_DIGEST__}/`), document.baseURI).href;
 }
 
 export function onOcrStatus(fn: (s: OcrStatus) => void): () => void {
@@ -31,6 +31,7 @@ function getWorker(): Promise<Worker> {
     gzip: false, // see scripts/copy-ocr-assets.mjs
     workerBlobURL: false,
     cacheMethod: 'write',
+    cachePath: __OCR_DIGEST__,
     logger: (m: { status: string; progress: number }) => {
       for (const fn of statusListeners) fn({ status: m.status, progress: m.progress });
     },

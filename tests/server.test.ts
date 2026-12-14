@@ -1308,6 +1308,16 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     expect(await queue()).not.toContain(posted);
     expect((await detail(posted)).service).toMatchObject({ method: 'post', postedBy: expect.any(String) });
 
+    const stale = await issue('sStale', 'post');
+    await drain(['infringement']);
+    await backend.serveInfringement(stale);
+    await drain(['service']);
+    expect(await queue()).toContain(stale);
+    await fetch(`${base}/api/infringements/${stale}/void-request`, { method: 'POST', headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': dev.keyId, 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: 'officer_error' }) });
+    await fetch(`${base}/api/console/infringements/${stale}/void-decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
+    expect((await fetch(`${base}/api/console/infringements/${stale}/posted`, { method: 'POST', headers: staff })).status).toBe(409);
+    expect((await detail(stale)).service.postedAt).toBeFalsy();
+
     // A voided notice is not served: refused by the server and by the handset (Codex review, PR 27).
     const voided = await issue('sVoid', 'affix');
     await drain(['infringement']);

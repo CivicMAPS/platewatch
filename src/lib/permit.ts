@@ -97,6 +97,8 @@ export function permitTypesOf(e: Pick<AllowEntry, 'permitNo' | 'permitTypes'>): 
  * the grace period (two business days), then it has expired. `inGrace`: past valid-to, in grace.
  */
 export function permitValidity(e: Pick<AllowEntry, 'validFrom' | 'validTo'>, at: number): { status: 'valid' | 'expired'; notYetValid: boolean; inGrace?: boolean } {
+  if ((e.validFrom && !validPermitDate(e.validFrom)) || (e.validTo && !validPermitDate(e.validTo)) ||
+      (e.validFrom && e.validTo && e.validFrom > e.validTo)) return { status: 'expired', notYetValid: false };
   const today = localDateString(at);
   if (e.validFrom && today < e.validFrom) return { status: 'expired', notYetValid: true };
   if (e.validTo && today > e.validTo) {
@@ -153,7 +155,7 @@ export function validatePermitRecord(r: unknown, path = ''): string[] {
     if ((parts.types.includes('RPA') || parts.types.includes('CS')) && (typeof r.parkingAreaCode !== 'string' || !r.parkingAreaCode)) errs.push(`${p('parkingAreaCode')} is required for an area permit`);
   }
   if (r.parkingAreaCode !== undefined && (typeof r.parkingAreaCode !== 'string' || !/^\d{1,2}[A-Z]?$/.test(r.parkingAreaCode))) errs.push(`${p('parkingAreaCode')} must be like 7, 4B or 15A`);
-  for (const k of ['validFrom', 'validTo'] as const) if (typeof r[k] !== 'string' || !DATE.test(r[k] as string)) errs.push(`${p(k)} must be YYYY-MM-DD`);
+  for (const k of ['validFrom', 'validTo'] as const) if (typeof r[k] !== 'string' || !validPermitDate(r[k] as string)) errs.push(`${p(k)} must be YYYY-MM-DD`);
   if (typeof r.validFrom === 'string' && typeof r.validTo === 'string' && r.validTo < r.validFrom) errs.push(`${p('validTo')} is before validFrom`);
   const ad = r.address;
   if (!isObj(ad) || typeof ad.streetNumber !== 'string' || !ad.streetNumber.trim() || typeof ad.street !== 'string' || !ad.street.trim()) errs.push(`${p('address')} needs streetNumber and street`);

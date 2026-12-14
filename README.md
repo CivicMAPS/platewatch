@@ -2,7 +2,7 @@
 
 ---
 title: PlateWatch
-version: 1.0.0
+version: 1.6.2
 platforms: [Android APK (Capacitor 8), PWA (Chrome/Android, any HTTPS host)]
 stack: [TypeScript, Vite 8, lit-html, Tailwind CSS 4 (local build) on CivicMAPS Design System 2.0.0-rc tokens, Lucide icons, Tesseract.js 7 (on-device WASM), IndexedDB, piexifjs]
 ---
@@ -141,6 +141,8 @@ in Chrome on Android → ⋮ → *Install app*. `dist/_headers` carries the CSP 
 headers for Cloudflare Pages / Netlify; replicate them on other hosts.
 
 ## Develop
+
+Use Node 22.12+ on the 22.x line (CI), Node 24 or Node 26+. Install dependencies separately in deploy/aws for infrastructure checks.
 
 ```bash
 npm ci

@@ -402,17 +402,8 @@ export function recordView(params: Record<string, string>, app: App): View {
       danger: true,
     });
     if (!ok) return;
-    if (observation) {
-      const remaining = timeline.filter((t) => t.id !== scan!.id);
-      if (isAnchor || remaining.length === 0) {
-        await putObservation({ ...observation, status: 'reset', closedAt: Date.now() });
-      } else if (observation.lastScanId === scan.id) {
-        await putObservation({ ...observation, lastScanId: remaining[remaining.length - 1]!.id, scanCount: remaining.length });
-      } else {
-        await putObservation({ ...observation, scanCount: remaining.length });
-      }
-    }
-    await deleteScan(scan.id);
+    try { await deleteScan(scan.id); }
+    catch (e) { return app.toast((e as Error).message, 'error'); }
     app.toast('Record deleted.', 'success');
     app.navigate(`/list/${scan.listId}`, true);
   };

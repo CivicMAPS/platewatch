@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { existsSync, readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
@@ -107,6 +108,7 @@ function cspPlugin(): Plugin {
 export default defineConfig({
   base: './',
   define: {
+    __OCR_DIGEST__: JSON.stringify(existsSync('public/ocr/VERSION.json') ? JSON.parse(readFileSync('public/ocr/VERSION.json', 'utf8')).digest ?? '' : ''),
     __APP_VERSION__: JSON.stringify(pkg.version),
     // Which build is on the phone (6 Dec 2026: a stale APK could not be told from a new one;
     // 8 Dec 2026: the branch too, as the commit alone did not say where it came from).

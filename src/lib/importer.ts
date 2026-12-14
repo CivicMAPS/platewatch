@@ -803,7 +803,7 @@ function allowFromCsv(file: string, table: string[][], out: ImportResult): void 
     }
     const validFrom = isoDate(row.valid_from ?? '');
     const validTo = isoDate(row.valid_to ?? '');
-    if (validFrom === null || validTo === null) {
+    if (validFrom === null || validTo === null || (validFrom && validTo && validFrom > validTo)) {
       out.issues.push({ file, row: line, message: 'valid_from / valid_to must be YYYY-MM-DD or DD/MM/YYYY.' });
       continue;
     }

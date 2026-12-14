@@ -622,3 +622,51 @@ describe('state correction across a timing (PR 26 review)', () => {
     await expect(updateTimingSightings('t3', 'ABC123', nsw)).rejects.toThrow('locked');
   });
 });
+
+describe('evidence lifecycle', () => {
+  it('protects the whole timing from purge, deletion and backup rollback', async () => {
+    const { deleteScan, replaceAll } = await import('../src/lib/db');
+    const list = timed();
+    await putList(list);
+    const t = at(2026, 1, 1, 9);
+    const first = scan('first', list.id, t, 'case');
+    const last = scan('last', list.id, t + 8000000, 'case');
+    const obs = newObservation({ id: 'case', list, plate: first.plate, scanId: first.id, at: t,
+      instance: { restriction: r2P(), start: t, end: t + 14400000 } });
+    await saveScan(first, obs);
+    await saveScan({ ...last, infringement: { status: 'issued', sync: 'pending', pinSource: 'device',
+      handoffId: 'h', number: '04471261121001836393', offenceCode: '701', offenceOverridden: false,
+      timeFrom: t, timeTo: last.createdAt, officerNumber: '4471' } },
+      { ...obs, status: 'issued', lastScanId: last.id, closedAt: last.createdAt });
+    await expect(deleteList(list.id)).rejects.toThrow(/Issued evidence/);
+    await expect(deleteScan(first.id)).rejects.toThrow(/Issued evidence/);
+    for (const merge of [true, false]) {
+      await expect(replaceAll({ lists: [], scans: [last], observations: [obs], merge })).rejects.toThrow(/Issued evidence/);
+    }
+    expect(await purgeScansOlderThan(30, t + 40 * 86400000)).toBe(0);
+    expect((await getScan(first.id))?.sha256).toBe(first.sha256);
+    expect((await getScan(last.id))?.infringement?.status).toBe('issued');
+    expect((await getObservations(list.id))[0]?.status).toBe('issued');
+  });
+
+  it('retains unsent records across disconnect until acknowledged', async () => {
+    const { saveSettings, getSettings } = await import('../src/lib/db');
+    const settings = await getSettings();
+    await saveSettings({ ...settings, backendUrl: 'https://example.test' });
+    await saveScan(scan('old', 'list', 1));
+    await saveSettings(settings);
+    expect(await purgeScansOlderThan(1)).toBe(0);
+    for (const job of await getOutbox()) await removeOutbox(job.key, job.queuedAt);
+    expect(await purgeScansOlderThan(1)).toBe(1);
+  });
+});
+
+it('aborts the patrol marker if the subsequent scan cannot be cloned', async () => {
+  const { awaitingReview } = await import('../src/lib/patrolReview');
+  const marker = { scanId: 'bad' } as import('../src/lib/patrolReview').PatrolReviewEntry;
+  const bad = { ...scan('bad', 'list', 1), uncloneable: () => undefined };
+  await expect(saveScan(bad, undefined, [], marker)).rejects.toThrow();
+  expect(await awaitingReview()).toEqual([]);
+  expect(await getScan('bad')).toBeUndefined();
+  expect(await getOutbox()).toEqual([]);
+});

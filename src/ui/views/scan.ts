@@ -12,7 +12,7 @@ import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '
 import { approve, capturePlace, classifySessions, lookupCheck, paymentRefs, primarySource, timingPayment, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
 import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, permitOnRecord, sessionPermitDisplayed, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../../lib/patrolAlert';
 import { PatrolAlerts } from '../../lib/patrolRun';
-import { awaitingReview, evidenceGeometry, rememberForReview, reviewed, stillToReview } from '../../lib/patrolReview';
+import { awaitingReview, evidenceGeometry, reviewed, stillToReview } from '../../lib/patrolReview';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { CameraController, CameraError, fileToCanvas, type CameraCapabilities } from '../../lib/camera';
@@ -542,12 +542,15 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (lookup) scan = { ...scan, ...withLookup(scan, lookup, capturePlace(item.meta), officerNumber(settings().officerNumber)) };
     const obs = newObservation({ id: observationId, list: l, plate, scanId, at: item.s.at, instance: d.instance, concession: d.concession });
     const payment = timingPaymentFromScans([scan], scanId);
-    await saveScan(scan, payment ? { ...obs, payment } : obs);
-    rt.auto = { scanId, observationId, plate, decision: d };
-    // Owner 13/12/2026: kept until the plate is reviewed, so a closed app brings it back on the next start.
-    await rememberForReview({ scanId, observationId, listId: l.id, plate, raw: item.s.raw || plate, at: item.s.at, box: plateBox,
+    try {
+      await saveScan(scan, payment ? { ...obs, payment } : obs, [], { scanId, observationId, listId: l.id, plate, raw: item.s.raw || plate, at: item.s.at, box: plateBox,
       frameWidth: frame.width, frameHeight: frame.height, ...(item.s.state ? { state: item.s.state } : {}), ...(item.s.stateSource ? { stateSource: item.s.stateSource } : {}),
-      ...(item.badge ? { badge: item.badge } : {}), decision: d }).catch(() => undefined);
+      ...(item.badge ? { badge: item.badge } : {}), decision: d });
+    } catch {
+      app.toast('Timing could not be saved. Review this plate manually.', 'error');
+      return;
+    }
+    rt.auto = { scanId, observationId, plate, decision: d };
     patrolRecords.push({ scanId, candidate: asCandidate(item) });
     void logDiag('timing_open', { plate, listId: l.id, observationId, scanId, restriction: obs.restrictionCode, limitMinutes: obs.limitMinutes, allowanceEndsAt: obs.allowanceEndsAt ?? null, windowEndsAt: obs.windowEndsAt, atRead: true });
     // Shown only while this car is still the latest read: a slow evidence build must not put plate A's

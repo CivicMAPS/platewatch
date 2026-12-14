@@ -228,15 +228,27 @@ async function pushOutbox(): Promise<void> {
   for (const it of items) {
     if (it.kind === 'scan') {
       const s = await getScan(it.id);
-      if (s) batch.scans.push(await scanJson(s));
+      if (!s) {
+        await markOutboxFailed(it.key, it.queuedAt, 'Missing local record. Reconcile with the server.', true);
+        continue;
+      }
+      batch.scans.push(await scanJson(s));
       batched.push(it);
     } else if (it.kind === 'observation') {
       const o = await getObservation(it.id);
-      if (o) batch.observations.push(o);
+      if (!o) {
+        await markOutboxFailed(it.key, it.queuedAt, 'Missing local record. Reconcile with the server.', true);
+        continue;
+      }
+      batch.observations.push(o);
       batched.push(it);
     } else if (it.kind === 'hotEvent') {
       const e = await getHotEvent(it.id);
-      if (e) batch.hotEvents.push(e);
+      if (!e) {
+        await markOutboxFailed(it.key, it.queuedAt, 'Missing local record. Reconcile with the server.', true);
+        continue;
+      }
+      batch.hotEvents.push(e);
       batched.push(it);
     }
     if (batched.length >= 50) await flushBatch();
@@ -886,6 +898,8 @@ export function syncNow(): Promise<void> {
       await pullLists().catch(notThere);
       if (await retryWaitingDeletions()) bumpRemote();
       if (pushError) throw pushError;
+      const missing = (await getOutbox()).filter(it => it.rejected && it.lastError?.startsWith('Missing local record'));
+      if (missing.length) throw new Error(`${missing.length} queued records are missing. Reconcile with the server.`);
       const lastSyncAt = Date.now();
       await putKv(LAST_KEY(), lastSyncAt);
       setState({ lastSyncAt, lastError: undefined });

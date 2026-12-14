@@ -150,3 +150,12 @@ describe('no timed restrictions on the segment (owner 11/12/2026)', () => {
     expect(d).toMatchObject({ kind: 'timed_not_in_force', next: null });
   });
 });
+
+it('checks calendar dates before treating a permit as current', async () => {
+  const { validatePermitRecord, validPermitDate } = await import('../src/lib/permit');
+  expect(validPermitDate('2028-02-29')).toBe(true);
+  for (const validTo of ['2026-02-29', '2026-02-30', '2026-13-01']) {
+    expect(validatePermitRecord({ validTo })).toContain('validTo must be YYYY-MM-DD');
+    expect(permitValidity({ validFrom: '', validTo }, at(2026, 1, 1)).status).toBe('expired');
+  }
+});

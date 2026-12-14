@@ -1,4 +1,4 @@
-# Deploy plan: standalone PlateWatch server from main (`3f1e16a`, v1.6.2)
+# Deploy plan: standalone PlateWatch server from main (`e3342b8`, v1.6.2)
 
 **Status (14/12/2026):** the owner has approved two things:
 - deploying `main` for field testing;
@@ -10,13 +10,13 @@ pass all four before P5. Nothing in this document has been done yet. The executi
 
 | | |
 |---|---|
-| **Target** | `main` at `3f1e16ae93d627020dd20ee2a2f34efa2e52c08b` (package 1.6.2). If `main` moves before the deploy, re-check §1 and §2 against the new commit: list any new `server/` files and migrations. |
+| **Target** | The server code of `main` at `e3342b816ead3be0f45842ec6c24444bd276d94f` (package 1.6.2; retargeted from `3f1e16a` on 14/12/2026 after #58). Deploy `main` as it is after the release-prep PRs (handoff T1, T1b), which change no `server/`, `deploy/` or migration file. If any other `server/`, `deploy/` or migration change lands first, stop and re-check §1 and §2 against the new commit. |
 | **Live today** | `https://platewatch.civicmaps.com.au` reports version 1.5.5 and features `["tag-permits"]`. Its `/console/console.js` is byte-identical to `3d808cd` (#45), so the live server is `3d808cd`, with migrations up to `017_hot_interaction`. |
 | **Why** | Release gate `standalone-server-handoff-1.1` (`release-gates.json`) needs a deployed server that lists `handoff-1.1`. Every new hand-off from a 1.6.2 client is 1.1, and the live server would refuse every one of them. |
 | **Already done** | The CivicMaps hosted verifier: TechCorp25/CivicMaps-rebuild#152, merged as `0cdcdfba49db13c8addf6cbb17d37c5c5c463561`, with CI green. Its `server/handoffContract.ts` is identical to this commit's. |
 | **Not in this plan** | The WS4 data move (D26). It has its own approval, rehearsal and window; see §4, P11. Field testing does not need it. |
 
-## 1. What changes on the server (`3d808cd` → `3f1e16a`)
+## 1. What changes on the server (`3d808cd` → `e3342b8`)
 
 | Change | Source | Effect before the data move | Effect after the data move |
 |---|---|---|---|
@@ -28,6 +28,7 @@ pass all four before P5. Nothing in this document has been done yet. The executi
 | `/api/safety/*` aliases in the rebuild's request shape | #55 (S1c) | **Active**, standalone only. No 1.6.x client calls them; the old routes are unchanged. | Same |
 | Alert IDs (D38) | #55 | Every alert the server creates gets a random UUID, replacing `sc1-<hit>` and `c1-sc1-<hit>`. Older alerts keep their IDs. Migration 020 now stops duplicate alarms. | Same |
 | Officer CODE 1 closes an open soft Code 1 for the same hit (D39); a repeat duress press returns the open Code 1 (D40) | #55 | Active | Same |
+| Own-alert and console-visibility rules (BE-19, D41) | #58 | **Active**, on the old and the alias routes. The officer an alert is about cannot acknowledge, resolve, escalate or clear it from the console (403 `own_alert`); they may cancel their own Code 1 as raised in error. Dispatch sees every alert; a supervisor or compliance lead sees every Code 1, alerts about themselves and the soft Code 1s addressed to them. **Supervisors see fewer alerts than on 1.5.5: tell them before the deploy.** No migration (`staff.officer_number` exists since 002). | Same |
 | Migrations 018, 019, 020 | #50, #55 | Run in `public` | Moved with the data |
 
 The client changes up to 1.6.2 (#53, #56, #57) are client-only. **A 1.6.2 handset needs no server
@@ -111,7 +112,7 @@ HTTPS load balancer.
 
 | Option | What it proves | Cost |
 |---|---|---|
-| **A. Rehearsal on a restored snapshot** (recommended for this field-test deploy) | 018–020 and C001/C002 apply cleanly to a copy of the live data, and the 1.5.5 image starts on the migrated copy. | A temporary RDS instance restored from the latest automated snapshot. Run the `3f1e16a` image as a one-off ECS task against it, then the `3d808cd` image, reading the logs. Then delete the instance. No infrastructure code. |
+| **A. Rehearsal on a restored snapshot** (recommended for this field-test deploy) | 018–020 and C001/C002 apply cleanly to a copy of the live data, and the 1.5.5 image starts on the migrated copy. | A temporary RDS instance restored from the latest automated snapshot. Run the target image as a one-off ECS task against it, then the `3d808cd` image, reading the logs. Then delete the instance. No infrastructure code. |
 | B. A staging stack (`-c stage=staging`, zone `staging.platewatch.civicmaps.com.au`) | Everything in A, plus a handset smoke before production | An infrastructure PR first: stage-prefixed stacks, own tokens and bucket. It holds production personal data, so it needs the same controls and must be deleted after use. |
 | C. Straight to production | Nothing in advance | The fallback is the image rollback in §2, which keeps the migrated schema. |
 
@@ -120,7 +121,7 @@ HTTPS load balancer.
 | # | Step | Pass when |
 |---|---|---|
 | R1 | Restore the latest automated snapshot to a temporary instance in the same VPC and isolated subnets | Available |
-| R2 | Run a one-off task from the `3f1e16a` image against it, with the server command and a 3-minute timeout | The log shows C001, C002 and `018_accounts, 019_duty, 020_alert_hit_rules` applied, the `public` warning, and `listening`. No errors. |
+| R2 | Run a one-off task from the target image (built from the commit you will deploy) against it, with the server command and a 3-minute timeout | The log shows C001, C002 and `018_accounts, 019_duty, 020_alert_hit_rules` applied, the `public` warning, and `listening`. No errors. |
 | R3 | Run a one-off task from the current (`3d808cd`) image against the same instance | It starts; no migration errors |
 | R4 | Delete the temporary instance | Gone |
 
@@ -128,15 +129,15 @@ HTTPS load balancer.
 
 | # | Step | Approval |
 |---|---|---|
-| P1 | CI green on `3f1e16a` (test and apk: green on 14/12/2026). R1–R4 passed. | Option A chosen 14/12/2026 |
+| P1 | CI green (test and apk) on the commit to deploy: `main` after T1 and T1b. R1–R4 passed. | Option A chosen 14/12/2026 |
 | P2 | Pick a quiet window and tell the field testers that sync may pause for a few minutes (handsets queue offline) | Owner approved the deploy on 14/12/2026 |
-| P3 | Note the current ECS task definition revision. Take a manual RDS snapshot `pre-3f1e16a-<yyyymmdd>`. | Covered by the deploy approval |
-| P4 | In a clean checkout of `3f1e16a`, run `cd deploy/aws && npm ci && npx cdk diff PlateWatchApp`. Expect only the image asset (and its task definition) to change. **Stop if anything else changes.** | — |
+| P3 | Note the current ECS task definition revision. Take a manual RDS snapshot `pre-<short commit>-<yyyymmdd>`. | Covered by the deploy approval |
+| P4 | In a clean checkout of the commit to deploy, run `cd deploy/aws && npm ci && npx cdk diff PlateWatchApp`. Expect only the image asset (and its task definition) to change. **Stop if anything else changes.** | — |
 | P5 | `npx cdk deploy PlateWatchApp`. CDK builds the image from the checkout, so the tree must be clean. | Owner approved the deploy on 14/12/2026; only after R1–R4 and P1–P4 pass |
 | P6 | Watch the rollout: the new task becomes healthy and the old one drains. The log matches §2 Forward, with no errors. | — |
 | P7 | `curl https://platewatch.civicmaps.com.au/api/health` shows `"version":"1.6.2"` and `"handoff-1.1"` in features | — |
 | P8 | Handset smoke checks (§5) on one test handset and the console | — |
-| P9 | Close `standalone-server-handoff-1.1`: `satisfiedBy: { "version": "1.6.2", "commit": "3f1e16ae93d627020dd20ee2a2f34efa2e52c08b", "approvedBy": … }`. `npm run release:gates` must then pass. The CivicMaps gate is closed at the same time (handoff doc). | Owner |
+| P9 | Close `standalone-server-handoff-1.1`: `satisfiedBy: { "version": "1.6.2", "commit": "<the full commit deployed in P5>", "approvedBy": … }`. `npm run release:gates` must then pass. The CivicMaps gate was closed earlier, in handoff T1. | Owner |
 | P10 | Tag `v1.6.2` on the commit that closes the gates. CI signs, checks the signer, and publishes for in-app updates. | Owner approved tagging on 14/12/2026 |
 | P11 | The data move: **not part of field testing.** It needs its own window and approval (`WS4-S1-plan.md` §7, `BACKEND.md` §4a). After it: `create-account` for the first compliance lead, then the §5 after-move checks. | Owner, each step |
 
@@ -152,7 +153,7 @@ HTTPS load balancer.
 
 **Set-up:**
 - One test handset on the current release APK (v1.6.1).
-- One on a build of `3f1e16a`: the CI debug APK from `main`, or the PWA. Releases are gated until P10.
+- One on a build of the deployed commit: the CI debug APK from `main`, or the PWA. Releases are gated until P10.
 - A synthetic officer number and plate, and a test hot list.
 - Void or cancel every test infringement afterwards.
 
@@ -174,14 +175,17 @@ HTTPS load balancer.
 9. **Soft Code 1:** leave a hit unanswered past `hotAckSeconds`. The soft Code 1 reaches the on-shift supervisor. If the officer then presses CODE 1, the soft Code 1 closes as escalated (D39) and only one Code 1 appears.
 10. **Repeat duress:** press CODE 1 twice. One open Code 1 remains (D40).
 11. **Console:** sign-in with the token plus roster pick still works. Acknowledge and resolve a test alert.
-12. **App updates:** the manifest still serves v1.6.1 until P10, then v1.6.2.
+12. **Safety rules (BE-19, #58):**
+    - a supervisor with an officer number raises a test Code 1 from a handset; from the console they get 403 `own_alert` on acknowledge or resolve, and can cancel it as raised in error with a reason; dispatch can act on it;
+    - a supervisor who is not a recipient does not see another team's soft Code 1 (list or detail); dispatch does.
+13. **App updates:** the manifest still serves v1.6.1 until P10, then v1.6.2.
 
 **After the data move (P11), in addition:**
 
-13. Checks 1–12 pass again, served from `com` / `parking`. The `public` warning is gone.
-14. `create-account` creates the first compliance lead. They sign in to the console, see Accounts, and create a test officer.
-15. **Duty:** sign on and sign off from the console. A soft Code 1 reaches only signed-on supervisors and dispatch.
-16. A 1.6.x handset with no session still syncs and raises a Code 1 on the legacy path, and the use is counted in `legacy_uses`.
+14. Checks 1–13 pass again, served from `com` / `parking`. The `public` warning is gone.
+15. `create-account` creates the first compliance lead. They sign in to the console, see Accounts, and create a test officer.
+16. **Duty:** sign on and sign off from the console. A soft Code 1 reaches only signed-on supervisors and dispatch.
+17. A 1.6.x handset with no session still syncs and raises a Code 1 on the legacy path, and the use is counted in `legacy_uses`.
 
 ## 6. Risks
 
@@ -194,10 +198,11 @@ HTTPS load balancer.
 ## 7. Open
 
 1. ~~Rehearsal or staging before P5~~ **Decided 14/12/2026: option A** (§3, R1–R4).
-2. **BE-19** (#55): own-alert actions and console visibility differ from the rebuild. This does not
-   block field testing.
+2. ~~BE-19~~ **Answered (owner, 13/12/2026, D41) and built in #58** (merged as `e3342b8`). In this
+   deploy; check 12 in §5.
 3. **Q15:** sunset periods for the legacy paths. Unchanged by this plan.
 4. **The data move (P11):** when, after field testing starts.
-5. **Two documentation fixes:**
-   - `android/app/build.gradle` has `versionName "1.6.0"` while the package is 1.6.2. The handoff doc fixes this before P10.
-   - `docs/BACKEND.md` §Migrations says the next migration is `018_`; it is now `021_`.
+5. **Release prep (handoff T1, T1b):**
+   - `android/app/build.gradle` has `versionName "1.6.0"` while the package is 1.6.2. T1 fixes this before P10.
+   - #52: `npm run smoke:backend` times out on stale text. T1b fixes it and runs the full backend flow before the deploy.
+   - (`docs/BACKEND.md` §Migrations already says the next migration is `021_`.)

@@ -6,7 +6,7 @@ const browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH
 try {
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
-  await page.setViewport({ width: 360, height: 800 });
+  await page.setViewport(process.argv.includes('--landscape') ? { width: 800, height: 360 } : { width: 360, height: 800 });
   const cdp = await page.createCDPSession();
   await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 44, bottom: 24 } });
   await page.evaluateOnNewDocument(() => {
@@ -16,13 +16,18 @@ try {
       properties: { zoneId: 'copp-patrol-' + code, scheme: 'patrol', code, displayName: 'Test zone ' + code },
     });
     const fetch = window.fetch.bind(window);
-    window.fetch = (url, opts) => String(url).endsWith('geo/zones.json') ? Response.json({
+    window.fetch = async (url, opts) => String(url).endsWith('geo/zones.json') ? Response.json({
       type: 'FeatureCollection',
       civicmaps: { contract: 'civicmaps.geometry_import', version: 1, dataset: 'zones', council: 'copp', source: { kind: 'owner-polygons', name: 'Synthetic' } },
       features: [feature('10',144.9,145), feature('11',145,145.1)],
+    }) : String(url).endsWith('geo/zone-directory.json') ? Response.json({
+      version: 1, source: 'Synthetic', council: 'copp', zones: [{
+        zoneId: 'copp-patrol-10', colour: '#1a7a6d', lanes: ['Test Lane'], streets: ['First St'],
+        boundaries: [{ compass: 'N', street: 'Boundary St', between: 'First to Second', included: false }],
+      }],
     }) : fetch(url, opts);
     navigator.geolocation.watchPosition = (success, failure) => {
-      window.moveFix = longitude => success({ coords: { latitude: -37.9, longitude, accuracy: 4, heading: 90 }, timestamp: Date.now() });
+      window.moveFix = (longitude, accuracy = 4, age = 0) => success({ coords: { latitude: -37.9, longitude, accuracy, heading: 90 }, timestamp: Date.now() - age });
       window.deny = () => failure({ code: 1, PERMISSION_DENIED: 1 });
       queueMicrotask(() => window.moveFix(144.95));
       return 1;
@@ -30,7 +35,15 @@ try {
   });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(process.argv[2] || 'http://localhost:4174/#/map');
+  const preview = new URL(process.argv[2] || 'http://localhost:4174/#/map');
+  assert.ok(['localhost', '127.0.0.1'].includes(preview.hostname));
+  await page.setRequestInterception(true);
+  page.on('request', req => {
+    const url = new URL(req.url());
+    if (['data:', 'blob:'].includes(url.protocol) || (url.origin === preview.origin && req.method() === 'GET')) void req.continue();
+    else void req.abort();
+  });
+  await page.goto(preview.href);
   const zone = '[data-testid=current-zone]';
   await page.waitForSelector(zone);
   assert.ok(await page.evaluate(() => {
@@ -40,16 +53,24 @@ try {
     if (back.getBoundingClientRect().top < 44 || document.querySelector("[data-testid=map-gps]").getBoundingClientRect().top < 44) return false;
     const own = document.querySelector('[data-testid=own-marker]');
     return north.getBoundingClientRect().top > back.getBoundingClientRect().bottom
+      && north.getBoundingClientRect().bottom < document.querySelector('[data-testid=map-duress]').getBoundingClientRect().top
       && Number(getComputedStyle(own.parentElement).zIndex) > 0;
   }), 'Keep north clear of navigation and the officer ring above timing dots');
   await page.click(zone);
   await page.waitForSelector('[data-testid=zone-panel]');
+  await page.waitForFunction(() => document.querySelector('[data-testid=zone-panel]')?.textContent.includes('Excluded'));
   await page.evaluate(() => window.moveFix(145.05));
   assert.match(await page.$eval(zone, el => el.textContent), /Test zone 11/);
   assert.match(await page.$eval('[data-testid=zone-panel]', el => el.textContent), /Test zone 10/);
   await page.click('[data-testid=map-layers]');
   assert.equal(await page.$('[data-testid=zone-panel]'), null);
-  assert.match(await page.$eval('[data-testid=layers-panel]', el => el.textContent), /unavailable offline/);
+  await page.waitForSelector('[data-testid=accuracy-circle]');
+  await page.waitForSelector('[data-testid=heading-wedge]');
+  assert.equal((await page.$$('[data-zone]')).length, 2);
+  const toggle = '[data-testid=layers-panel] label:last-child input';
+  await page.click(toggle);
+  assert.equal((await page.$$('[data-zone]')).length, 0);
+  await page.click(toggle);
   await page.click('[data-testid=map-layers]');
   await page.evaluate(() => window.deny());
   await page.waitForSelector('[data-testid=map-waiting]');
@@ -80,6 +101,31 @@ try {
   await page.click('[data-testid=header-map]');
   await page.waitForSelector('[data-testid=timing-pin]');
   await page.waitForFunction(() => { const r = document.querySelector("[data-testid=timing-pin]").getBoundingClientRect(); return document.elementFromPoint(r.x + 8,r.y + 8)?.closest("button"); });
+  await page.click('[data-testid=map-layers]');
+  await page.waitForSelector("[data-testid=plan-returns]");
+  await page.click('[data-testid=plan-returns]');
+  await page.waitForSelector('[data-testid=next-return]');
+  await page.waitForSelector('[data-line-id=timing-route]');
+  // Move roughly 880 m away. Planned stops stay visible beyond the 400 m local cutoff.
+  await page.evaluate(() => window.moveFix(144.96));
+  await page.waitForFunction(() => /8\d\d m/.test(document.querySelector('[data-testid=next-return]').textContent));
+  assert.deepEqual(await page.$$eval('[data-testid=timing-pin]', pins =>
+    pins.map(pin => pin.parentElement.textContent.trim()).sort()), ['1', '2']);
+  await page.evaluate(() => window.moveFix(144.95));
+  await page.click('[data-testid=next-return]');
+  await page.click('[data-testid=map-open-list]');
+  await page.waitForFunction(() => location.hash.endsWith('?from=map'));
+  await page.waitForSelector('[aria-label="Back"]');
+  await page.click('[aria-label="Back"]');
+  await page.waitForSelector('[data-testid=map-open-list]');
+  await page.click('[aria-label="Close patrol details"]');
+  assert.ok(await page.$('[data-line-id=timing-route]'), 'Rebuild active returns after opening a stop');
+  await page.waitForSelector('[data-testid=next-return]');
+  await page.click('[aria-label="Timing returns"] button:last-child');
+  await page.click('[data-testid=map-recentre]');
+  await page.click('[data-testid=timing-pin]', { button: 'right' });
+  await page.waitForSelector('[data-testid=map-work]');
+  await page.click('[aria-label="Close patrol details"]');
   await page.click('[data-testid=timing-pin]');
   const panel = '[data-testid=map-work]';
   await page.waitForSelector(panel);
@@ -124,6 +170,46 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('[data-testid=timing-pin]').length === 1);
   assert.equal(await page.$(panel), null);
   assert.equal(await page.evaluate(() => location.hash), '#/map');
+  await page.click('[data-testid=timing-pin]');
+  await page.click('[data-testid=timing-pin]');
+  await page.waitForFunction(() => location.hash === '#/list/second?from=map');
+  await page.evaluate(() => { location.hash = "#/list/second"; });
+  await page.waitForSelector("[data-testid=list-map]");
+  await page.click("[data-testid=list-map]");
+  await page.waitForSelector(panel);
+  assert.match(await page.$eval(panel, el => el.textContent), /second/i);
+  // The original list query must not replace a selected timing on Back.
+  await page.click('[aria-label="Close patrol details"]');
+  await page.click('[data-testid=timing-pin]');
+  await page.waitForSelector('[data-testid=map-open-list]');
+  assert.match(await page.$eval(panel, el => el.textContent), /XYZ456/);
+  await page.click('[data-testid=map-open-list]');
+  await page.waitForSelector('[data-testid=scan-disabled]');
+  await page.click('[aria-label="Back"]');
+  await page.waitForSelector('[data-testid=map-open-list]');
+  assert.match(await page.$eval(panel, el => el.textContent), /XYZ456/);
+  // Isolated standalone build, with no backend configured.
+  await page.click('[data-testid=map-duress]');
+  await page.waitForSelector('[data-testid=code1-own][data-status=unavailable]');
+  assert.equal(await page.$eval('[data-testid=map-duress]', el => el.disabled), true);
+  page.once('dialog', d => void d.accept('test'));
+  await page.click('[data-testid=code1-cancel]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid=map-duress]').disabled);
+  await page.evaluate(() => { location.hash = '#/'; });
+  const nearby = '[data-testid=home-nearby]';
+  await page.waitForSelector(nearby);
+  await page.click(nearby);
+  const nearbyLabel = () => page.$eval(nearby, el => el.textContent.trim());
+  assert.equal(await nearbyLabel(), 'Clear nearby filter');
+  await page.evaluate(() => window.moveFix(144.95, 500));
+  assert.match(await nearbyLabel(), /paused/);
+  await page.evaluate(() => window.moveFix(144.95, 4, 14500));
+  assert.equal(await nearbyLabel(), 'Clear nearby filter');
+  await page.waitForFunction(() => document.querySelector('[data-testid=home-nearby]').textContent.includes('paused'), { timeout: 2500 });
+  await page.evaluate(() => window.moveFix(144.95));
+  assert.equal(await nearbyLabel(), 'Clear nearby filter');
+  await page.evaluate(() => window.deny());
+  assert.match(await nearbyLabel(), /paused/);
   assert.deepEqual(errors, []);
   console.log('Passed patrol zones, layers, GPS recovery, pin selection, list and scan return, and stale timing checks');
 } finally {

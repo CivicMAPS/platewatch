@@ -249,3 +249,8 @@ export function patrolPosition(state: import('./geo').GeoState, now: number) {
     default: return { live: false, label: 'Finding your position…' };
   }
 }
+
+/** Resolve a manual map centre before filtering the offline frame or creating a Google map. */
+export function patrolFocus(follow: boolean, work?: LatLng, incident?: LatLng): LatLng | undefined {
+  return follow ? undefined : work ?? incident;
+}

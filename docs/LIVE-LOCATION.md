@@ -6,6 +6,8 @@ the two differ, the workplan wins. Written in slice S0, which adds no UI, no han
 migration and no deploy (D22). Routes marked **planned** don't exist yet; each is built in the
 slice named.
 
+**Implementation status for S4.** `server/locationConsent.ts` models named sharing and pair-specific pulse approval in memory. It exposes no endpoint and receives no handset positions. Before connecting it, derive each member from authenticated duty and branch records, enforce grants on every operation, bind durable audit and clear state on revocation. The model alone provides no scheduling, cross-process consistency, directory or transport. Background sharing remains gated by Q5.
+
 Sources (read-only): the preview `CivicMAPS/CivicMaps-preview` @ `e53ec8c` (`civicmaps/`) and the
 rebuild `TechCorp25/CivicMaps-rebuild` @ `baa741b`. PlateWatch follows the rebuild's names where they
 exist (D2) and keeps every route the field handsets already call (D15).

@@ -94,7 +94,11 @@ try {
   assert.equal(await page.$('[data-testid=map-scan]'), null);
   await page.click('[data-testid=map-open-list]');
   await page.waitForSelector('[data-testid=scan-disabled]');
-  assert.equal(await page.evaluate(() => location.hash), '#/list/second');
+  assert.equal(await page.evaluate(() => location.hash), '#/list/second?from=map');
+  await page.click('[aria-label="Back"]');
+  await page.waitForSelector('[data-testid=map-open-list]');
+  assert.equal(await page.$('[data-testid=map-scan]'), null);
+  assert.match(await page.$eval(panel, el => el.textContent), /second/i);
   assert.deepEqual(errors, []);
   console.log('Passed patrol zone change, inspection, layers, denied GPS, retry and return home');
 } finally {

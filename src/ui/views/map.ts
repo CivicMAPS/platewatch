@@ -61,20 +61,37 @@ function pinElement(p: Pin): HTMLElement {
   return el;
 }
 
+// Keep coordinates in memory only. A history entry contains only a random lookup key.
+interface PatrolReturn {
+  key: string;
+  owner: string;
+  choice: { listId: string; pinId?: string };
+  layers: { zones: boolean; timings: boolean; segments: boolean };
+  follow: boolean;
+  mapType: MapType;
+  center?: LatLng;
+  zoom?: number;
+}
+const returns = new WeakMap<App, PatrolReturn>();
+
 export function mapView(_params: Record<string, string>, app: App): View {
+  const owner = () => JSON.stringify([app.settings.backendUrl, host()?.officerNumber ?? app.settings.officerNumber, host()?.patrolArea]);
+  const saved = returns.get(app);
+  const restored = saved && saved.key === history.state?.patrolKey && saved.owner === owner() ? saved : undefined;
+  returns.delete(app);
   let zones: ZoneFeature[] = [];
   let segments: Segment[] = [];
   let pins: Pin[] = [];
   let listsById = new Map<string, TimedList>();
-  let choice: { listId: string; pinId?: string } | null = null;
+  let choice: { listId: string; pinId?: string } | null = restored?.choice ?? null;
   let candidates: string[] = [];
   let fix: GeoFix | null = null;
   let position = patrolPosition(geo.state, Date.now());
   let clock: number | undefined;
   let selectedZone: string | null = null;
-  let follow = true;
-  let mapType: MapType = 'roadmap';
-  let layers = { zones: true, segments: true, timings: true };
+  let follow = restored?.follow ?? true;
+  let mapType: MapType = restored?.mapType ?? 'roadmap';
+  let layers = restored?.layers ?? { zones: true, segments: true, timings: true };
   let layersOpen = false;
   let leadMinutes = 15;
   let state: 'loading' | 'ready' | 'fallback' = 'fallback';
@@ -127,6 +144,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       const loc = (await getScan(o.firstScanId))?.meta.location;
       return loc ? { observation: o, id: o.id, plate: o.plate, at: { lat: loc.latitude, lng: loc.longitude }, state: s } : null;
     }))).filter((p): p is Pin => !!p);
+    if (choice && (!listsById.has(choice.listId) || (choice.pinId && !pins.some(p => p.id === choice?.pinId)))) closeWork();
     // D17: the council's zone file, when it has been loaded; otherwise zones stay dark.
     try {
       const response = await fetch(`${import.meta.env.BASE_URL}geo/zones.json`, { signal: AbortSignal.timeout(10000) });
@@ -153,7 +171,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       canvasHost.value?.append(canvas);
       const p = here() ?? { lat: -37.8456, lng: 144.9589 };
       gmap = new lib.Map(canvas, {
-        center: p, zoom: 17, mapId: historyMapId, mapTypeId: mapType, gestureHandling: 'greedy', disableDefaultUI: true, clickableIcons: false,
+        center: (!follow && restored?.center) || p, zoom: restored?.zoom ?? 17, mapId: historyMapId, mapTypeId: mapType, gestureHandling: 'greedy', disableDefaultUI: true, clickableIcons: false,
       });
       gmap.addListener('dragstart', () => { if (follow) { follow = false; app.update(); } });
       state = 'ready';
@@ -304,7 +322,13 @@ export function mapView(_params: Record<string, string>, app: App): View {
       await load();
       return;
     }
-    app.navigate(`/${scan ? 'scan' : 'list'}/${id}`);
+    const key = crypto.randomUUID();
+    returns.set(app, {
+      key, owner: owner(), choice, layers, follow, mapType,
+      center: gmap?.getCenter?.()?.toJSON(), zoom: gmap?.getZoom(),
+    });
+    history.replaceState({ ...history.state, patrolKey: key }, '');
+    app.navigate(`/${scan ? 'scan' : 'list'}/${id}?from=map`);
   }
 
   function workPanel() {

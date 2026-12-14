@@ -379,7 +379,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
       return html`${header({
           title: l.name,
           subtitle: LIST_TYPE_META[l.type].label,
-          back: () => app.navigate('/'),
+          back: () => location.hash.endsWith('?from=map') ? app.back('/map') : app.navigate('/'),
           actions: perm.edit ? html`<button type="button" class="btn-chrome" aria-label="Edit list" data-testid="edit-list" @click=${() => app.navigate(`/list/${l.id}/edit`)}>${icon('edit')}</button>` : nothing,
         })}
         ${page(html`

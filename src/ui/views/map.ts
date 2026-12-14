@@ -11,6 +11,7 @@
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { getAllActiveObservations, getList, getLists, getObservation, getScan, getSettings } from '../../lib/db';
+import { backendState, onBackendChange } from '../../lib/backend';
 import { geo } from '../../lib/geo';
 import type { ZoneFeature } from '../../lib/geometryImport';
 import { googleMapsConfigured, historyMapId, loadGoogleMaps, onMapsAuthFailure } from '../../lib/googleMaps';
@@ -98,10 +99,12 @@ export function mapView(_params: Record<string, string>, app: App): View {
   let state: 'loading' | 'ready' | 'fallback' = 'fallback';
   let disposed = false;
   let unsubGeo: (() => void) | undefined;
+  let unsubBackend: (() => void) | undefined;
   let unsubAuth: (() => void) | undefined;
   let geoStarted = false;
   let timer: number | undefined;
 
+  const googleDots = new Map<string, HTMLElement>();
   const canvasHost = createRef<HTMLDivElement>();
   const canvas = document.createElement('div');
   canvas.className = 'h-full w-full';
@@ -118,12 +121,17 @@ export function mapView(_params: Record<string, string>, app: App): View {
   const current = () => currentZoneId(zones, position.live ? here() : null, zones.find((z) => z.id === assigned())?.properties.scheme ?? 'patrol');
 
   let loading = false;
+  let reloadPending = false;
   let zoneNote = 'loading';
   async function load() {
-    if (loading || disposed) return;
+    if (disposed) return;
+    if (loading) { reloadPending = true; return; }
     loading = true;
     try {
-      await refresh();
+      do {
+        reloadPending = false;
+        await refresh();
+      } while (reloadPending && !disposed);
     } finally {
       loading = false;
     }
@@ -134,21 +142,23 @@ export function mapView(_params: Record<string, string>, app: App): View {
     leadMinutes = settings.alarmLeadMinutes ?? 15;
     const now = Date.now();
     const timed = lists.filter((l): l is TimedList => l.type === 'timed');
-    listsById = new Map(timed.map(l => [l.id, l]));
-    segments = timed.flatMap((l) => {
+    const nextLists = new Map(timed.map(l => [l.id, l]));
+    const nextSegments = timed.flatMap((l) => {
       const pts = pointsFor(l);
       return pts && pts.length >= 2 ? [{ id: l.id, name: autoSegmentName(l.segment), points: orderAlong(pts), status: segmentStatus(l, now), zone: { patrolZone: l.patrolZone, patrolZoneName: l.patrolZoneName, rpa: l.rpa } }] : [];
     });
     const nextPins = (await Promise.all(observations.map(async (o) => {
       const s = pinState(o, now, leadMinutes);
-      if (!s || !listsById.has(o.listId)) return null;
+      if (!s || !nextLists.has(o.listId)) return null;
       const loc = (await getScan(o.firstScanId))?.meta.location;
       return loc ? { observation: o, id: o.id, plate: o.plate, at: { lat: loc.latitude, lng: loc.longitude }, state: s } : null;
     }))).filter((p): p is Pin => !!p);
+    if (disposed || reloadPending) return;
+    listsById = nextLists;
+    segments = nextSegments;
     pins = nextPins;
     updateTimings(Date.now());
     if (choice && !listsById.has(choice.listId)) closeWork();
-    if (disposed) return;
     drawGoogle();
     app.update();
     // D17: the council's zone file, when it has been loaded; otherwise zones stay dark.
@@ -222,9 +232,11 @@ export function mapView(_params: Record<string, string>, app: App): View {
       drawn.push({ remove: () => line.setMap(null) });
     }
     if (layers.timings) for (const p of pins) {
-      const m = new lib.AdvancedMarkerElement({ map: gmap, position: p.at, gmpClickable: true, title: `${p.plate} · ${PIN_LABELS[p.state]}`, content: pinElement(p), zIndex: p.state === 'lapsed' ? 30 : 20 });
+      const dot = pinElement(p);
+      googleDots.set(p.id, dot);
+      const m = new lib.AdvancedMarkerElement({ map: gmap, position: p.at, gmpClickable: true, title: `${p.plate} · ${PIN_LABELS[p.state]}`, content: dot, zIndex: p.state === 'lapsed' ? 30 : 20 });
       m.addEventListener('gmp-click', () => choosePin(p));
-      drawn.push({ remove: () => { m.map = null; } });
+      drawn.push({ remove: () => { googleDots.delete(p.id); m.map = null; } });
     }
     drawOwn();
   }
@@ -328,13 +340,13 @@ export function mapView(_params: Record<string, string>, app: App): View {
 
   function choosePin(pin: Pin) {
     // A 44px touch target can cover very different distances as the map zooms.
-    const dots = Array.from(document.querySelectorAll<HTMLElement>('[data-patrol-pin]'), el => {
+    const markers = gmap ? [...googleDots.values()] : [...document.querySelectorAll<HTMLElement>('[data-patrol-pin]')];
+    const dots = markers.filter(el => el.isConnected).map(el => {
       const rect = el.getBoundingClientRect();
       return { id: el.dataset.patrolPin!, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     });
     const nearby = nearbyPins(dots, pin.id);
-    if (!nearby.length) return;
-    if (nearby.length === 1) return selectWork(pin.observation.listId, pin.id);
+    if (nearby.length <= 1) return selectWork(pin.observation.listId, pin.id);
     layersOpen = false;
     selectedZone = null;
     choice = null;
@@ -352,6 +364,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const stale = selected.pinId && (observation?.status !== 'active' || observation.listId !== id || Date.now() >= observation.windowEndsAt);
     if (stale || list?.type !== 'timed' || (scan && !canScan(list))) {
       closeWork();
+      app.update();
       await load();
       return;
     }
@@ -469,6 +482,12 @@ export function mapView(_params: Record<string, string>, app: App): View {
   return {
     async mount() {
       document.addEventListener('visibilitychange', resume);
+      let remote = backendState().remoteChanges;
+      unsubBackend = onBackendChange(() => {
+        if (remote === backendState().remoteChanges) return;
+        remote = backendState().remoteChanges;
+        void load();
+      });
       unsubGeo = geo.subscribe(updatePosition);
       startWatch();
       clock = window.setInterval(() => {
@@ -489,6 +508,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     unmount() {
       disposed = true;
       document.removeEventListener('visibilitychange', resume);
+      unsubBackend?.();
       unsubGeo?.();
       unsubAuth?.();
       if (geoStarted) geo.stop();

@@ -106,6 +106,12 @@ try {
   await page.click('[data-testid=plan-returns]');
   await page.waitForSelector('[data-testid=next-return]');
   await page.waitForSelector('[data-line-id=timing-route]');
+  // Move roughly 880 m away. Planned stops stay visible beyond the 400 m local cutoff.
+  await page.evaluate(() => window.moveFix(144.96));
+  await page.waitForFunction(() => /8\d\d m/.test(document.querySelector('[data-testid=next-return]').textContent));
+  assert.deepEqual(await page.$$eval('[data-testid=timing-pin]', pins =>
+    pins.map(pin => pin.parentElement.textContent.trim()).sort()), ['1', '2']);
+  await page.evaluate(() => window.moveFix(144.95));
   await page.click('[aria-label="Timing returns"] button:last-child');
   await page.click('[data-testid=timing-pin]', { button: 'right' });
   await page.waitForSelector('[data-testid=map-work]');

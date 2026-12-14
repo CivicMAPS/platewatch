@@ -624,6 +624,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       select: () => { closeWork(); layersOpen = false; selectedZone = selectedZone === z.id ? null : z.id; app.update(); },
     })).sort((a, b) => a.zIndex - b.zIndex) : [];
     const heading = position.live ? usableHeading(fix?.heading) : null;
+    const stopOrder = new Map(route?.ordered.map((stop, index) => [stop.id, index + 1]));
     const mapPins: LocationPin[] = [
       ...(fix && near(here()!) ? [{ id: 'own', fix, selected: true, radiusM: position.live ? accuracyRadius(fix.accuracy) : 0,
         marker: html`${heading === null ? nothing : html`<svg class="absolute -inset-2 h-10 w-10" viewBox="0 0 40 40"
@@ -632,10 +633,10 @@ export function mapView(_params: Record<string, string>, app: App): View {
         id: 'incident-' + a.id, fix: { latitude: a.at.lat, longitude: a.at.lng }, selected: true,
         marker: html`<span class=${beaconStyle}>${a.label}</span>`,
       })),
-      ...(layers.timings ? pins.filter((x) => near(x.at)).map((x) => ({
+      ...(layers.timings ? pins.filter((x) => near(x.at) || (follow && stopOrder.has(x.id))).map((x) => ({
         id: x.id, fix: { latitude: x.at.lat, longitude: x.at.lng },
         marker: html`<button class="grid h-11 w-11 place-items-center" aria-label=${`${x.plate} · ${PIN_LABELS[x.state]}`} @click=${() => choosePin(x)}><span class="block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[x.state]} ${choice?.pinId === x.id ? 'scale-125 ring-2 ring-primary-dark' : ''}" data-testid="timing-pin" data-patrol-pin=${x.id} data-state=${x.state} title=${`${x.plate} · ${PIN_LABELS[x.state]}`}></span>
-          ${route?.ordered.some(stop => stop.id === x.id) ? html`<span class="absolute top-0 right-0 rounded-full bg-primary-dark px-1 text-xs text-white">${route.ordered.findIndex(stop => stop.id === x.id) + 1}</span>` : nothing}</button>`,
+          ${stopOrder.has(x.id) ? html`<span class="absolute top-0 right-0 rounded-full bg-primary-dark px-1 text-xs text-white">${stopOrder.get(x.id)}</span>` : nothing}</button>`,
       })) : []),
     ];
     const lines: LocationLine[] = layers.segments ? visibleSegments().filter((s) => lineWithin(s.points, p, OFFLINE_REACH_M)).map((s) => {

@@ -137,6 +137,8 @@ async function main() {
   });
   await browser.defaultBrowserContext().overridePermissions(ORIGIN, ['geolocation', 'camera']);
   const problems = [];
+  // Requests the server is expected to refuse once, by path (see the step that adds each).
+  const expectedRefusals = new Set();
   // Map tiles come from a local fixture, as in smoke-test.mjs: no dependency on a public tile server.
   const tile = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#ebeddc"/></svg>').toString('base64');
   const watch = async (p, name) => {
@@ -151,9 +153,15 @@ async function main() {
     }));
     p.on('console', (m) => {
       const t = m.text();
+      // Accounts start only after the data move (WS4 S1b): until then the console's probe of the
+      // sign-in mode answers 404 and the console offers the token login, as this smoke expects.
+      if (/status of 404/.test(t) && m.location()?.url?.endsWith('/api/auth/mode')) return;
+      const path = m.location()?.url?.replace(ORIGIN, '');
+      if (/status of 409/.test(t) && path && expectedRefusals.has(path)) { expectedRefusals.delete(path); return; }
       if (m.type() === 'error' || /Content Security Policy|Refused to/i.test(t)) problems.push(`[${name} console.${m.type()}] ${t}`);
     });
     p.on('pageerror', (e) => problems.push(`[${name} pageerror] ${e.message}`));
+    p.on('response', (r) => { if (r.status() >= 400) trace(`${name} HTTP ${r.status()} ${r.request().method()} ${r.url().replace(ORIGIN, '')}`); });
   };
   // WS4 item 4: a short timing (the pack's P5 kerbs) is already inside the pre-expiry alarm's lead, so
   // its full-screen alarm can open at any moment over the flow under test. The officer confirms it and
@@ -207,12 +215,17 @@ async function main() {
   const MENU_OF = { devices: 'staff', roster: 'staff', infringements: 'operational', lists: 'operational', payments: 'operational', tags: 'operational', analytics: 'review' };
   const openTab = async (p, key) => {
     trace('openTab', key);
-    if (MENU_OF[key]) {
-      await p.waitForSelector(`[data-menu=${MENU_OF[key]}]`, { visible: true });
-      await p.click(`[data-menu=${MENU_OF[key]}]`);
-    }
-    await p.waitForSelector(`[data-tab=${key}]`, { visible: true });
-    await p.click(`[data-tab=${key}]`);
+    await focus(p);
+    // The console redraws its top bar on every poll, so a handle found by waitForSelector can be
+    // replaced before Puppeteer clicks it ("Node is detached"). Find and click in one step instead.
+    const clickNow = (sel, what) => until(what, () => p.evaluate((s) => {
+      const el = document.querySelector(s);
+      if (!el || el.disabled) return false;
+      el.click();
+      return true;
+    }, sel), 20000);
+    if (MENU_OF[key]) await clickNow(`[data-menu=${MENU_OF[key]}]`, `the ${MENU_OF[key]} menu`);
+    await clickNow(`[data-tab=${key}]`, `the ${key} tab`);
   };
   const clickText = async (p, t, tags = 'button') => {
     trace('clickText', t);
@@ -227,12 +240,16 @@ async function main() {
   };
   const consoleLogin = async (p, staffId) => {
     p.on('dialog', (d) => void d.accept(d.type() === 'prompt' ? (/Outcome/.test(d.message()) ? 'Units attended, officer safe' : 'Officer answered') : undefined));
+    trace('consoleLogin', staffId);
+    await focus(p);
     await p.goto(`${ORIGIN}/console/`);
     // Accounts are on (WS4 S1b); the roster pick is the legacy path this smoke drives (D31).
     await p.waitForSelector('[data-testid=legacy-login]', { visible: true });
+    trace('legacy login');
     await p.click('[data-testid=legacy-login]');
     await type(p, 'input[type=password]', CONSOLE_TOKEN);
     await p.click('button[type=submit]');
+    trace('roster pick');
     await p.waitForSelector('select', { visible: true });
     await p.select('select', staffId);
     await p.click('button[type=submit]');
@@ -270,7 +287,7 @@ async function main() {
   const refused = problems.splice(beforeWrongToken).filter((x) => !/^\[app console\.error\] Failed to load resource: the server responded with a status of 401/.test(x));
   problems.push(...refused);
   if (!/waiting for approval/.test(await app.$eval('[data-testid=backend-test-result]', (e) => e.textContent))) throw new Error('device key should be pending');
-  await text(app, 'Device key awaiting approval');
+  await text(app, 'Awaiting approval');
   await shot(app, 'device-pending');
   log('device signing key registered with the backend: awaiting approval');
 
@@ -444,6 +461,9 @@ async function main() {
   await app.waitForSelector('[data-testid=offence-offer][data-code="702"]', { visible: true });
   await handoffAndWizard('PWT703');
   const n2 = await wizardIssue('wizard2');
+  // This notice is voided by its reissue below. Its service (post) may still be queued then: the
+  // server refuses it once (409 state) and the handset keeps it as refused, not retrying it (#52).
+  expectedRefusals.add(`/api/infringements/${n2}/service`);
   const i2 = await until('second infringement accepted', async () => {
     const d = await consoleApi('GET', `/api/console/infringements/${n2}`, 'S1');
     return d.infringement.status === 'issued' ? d : null;
@@ -584,7 +604,12 @@ async function main() {
   await consoleLogin(disp, 'D1');
   await openTab(disp, 'payments');
   await disp.waitForSelector('main input', { visible: true });
-  await disp.focus('main input');
+  // bringToFront is asynchronous: a focus() before the page has the focus does not stick, and the
+  // console then (rightly) redraws as if no one were typing. Wait until the field really has it.
+  await until('the console form to have the focus', async () => {
+    await disp.focus('main input');
+    return disp.evaluate(() => document.hasFocus() && document.activeElement?.tagName === 'INPUT' && !!document.activeElement.closest('main'));
+  }, 10000);
 
   // 8c. No answer: the handset raises the soft Code 1 at the deadline (10 s in this test).
   await scanOn('FT Munro St P10', 'PWH801');
@@ -602,7 +627,8 @@ async function main() {
   await openTab(disp, 'live');
   const soft = (await consoleApi('GET', '/api/console/alerts', 'D1')).alerts.find((x) => x.kind === 'soft_code1' && x.status === 'active');
   if (soft.recipients.staffIds.join() !== 'S1' || soft.recipients.fallback) throw new Error(`soft Code 1 should go to dispatch + team A supervisor S1: ${JSON.stringify(soft.recipients)}`);
-  if ((await consoleApi('GET', '/api/console/alerts', 'S2')).alerts.find((x) => x.id === soft.id).forMe) throw new Error('team B supervisor should not get the banner');
+  // BE-19 (D41, #58): a supervisor sees only the soft Code 1s addressed to them, so team B's does not see it at all.
+  if ((await consoleApi('GET', '/api/console/alerts', 'S2')).alerts.some((x) => x.id === soft.id)) throw new Error('team B supervisor should not see team A\'s soft Code 1');
   await shot(disp, 'console-soft-code1');
   log('no answer in time: handset raised the soft Code 1 → amber banner for dispatch and the team A supervisor on shift only');
 

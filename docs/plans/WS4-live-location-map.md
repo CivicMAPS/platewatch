@@ -34,7 +34,7 @@ overstays, permits and payment checks. This phase adds the map and location laye
 
 ### Owner decisions (12–13/12/2026), do not reopen
 
-These answer C1–C7 of the S0/S1 playback, Q1, Q4, Q6, Q9–Q14 (§7), two questions raised in S0 (D27, D28) and the S1 plan's questions (D29–D34), two S1b questions (D35, D36, 13/12/2026) four S1c questions (D37–D40, 13/12/2026) and BE-19 (D41, 13/12/2026).
+These answer C1–C7 of the S0/S1 playback, Q1, Q4, Q6, Q9–Q14 (§7), two questions raised in S0 (D27, D28) and the S1 plan's questions (D29–D34), two S1b questions (D35, D36, 13/12/2026) four S1c questions (D37–D40, 13/12/2026) BE-19 (D41, 13/12/2026) Q7 (D42–D45, 14/12/2026) and the S2 zone data (D46, 14/12/2026).
 
 | # | Decision |
 |---|---|
@@ -71,6 +71,11 @@ These answer C1–C7 of the S0/S1 playback, Q1, Q4, Q6, Q9–Q14 (§7), two ques
 | D39 Officer CODE 1 supersedes the soft Code 1 | When the officer answers CODE 1 to a hit with an open soft Code 1, **the soft Code 1 closes as escalated, pointing at the Code 1**, on both the old and the new routes (the rebuild's rule): one alarm per incident, and dispatch cannot escalate it into a second Code 1 (owner, 13/12/2026). |
 | D40 Repeat duress | `POST /api/safety/code1` keeps **one open Code 1 per officer**: a repeat press while one is open returns it (200, logged as a repeat); a new Code 1 is raised only after it closes. The old `/api/code1` is unchanged (owner, 13/12/2026). |
 | D41 Own alerts and console visibility (BE-19) | Adopt the rebuild's two rules on both route names. (1) The officer an alert is about never acknowledges, resolves, escalates or clears it from the console, even with a console role (a supervisor on patrol); they may only cancel their own Code 1 as raised in error, with a reason. (2) Dispatch sees every alert; a supervisor or compliance lead sees every Code 1, alerts about themselves and the soft Code 1s addressed to them, open and recently closed (owner, 13/12/2026). |
+| D42 Zone boundaries (Q7, OQ4-1) | Zone outlines are solid. Shared or split boundaries are listed in the zone info panel's boundary table, not drawn as dashed lines (owner, 14/12/2026). |
+| D43 Zone fill (Q7, OQ4-2) | Follow the preview's officer maps (`PatrolMapView`, mobile `PatrolMap`), not the console's values or the design tokens: own assigned zone outline only (no fill, 5 px stroke, opacity 1); selected zone 0.18 fill, 4 px, 0.95; zone the officer is in 0.10 fill, 3 px, 0.95; other zones 0.06 fill, 2 px, 0.9. The gap from the tokens (0.12 / 0.25) is a note for the rebuild's design system (owner, 14/12/2026). |
+| D44 Heading (Q7, OQ4-3, OQ4-5) | The officer's own marker has the heading wedge and an accuracy circle capped at 60 m (4f.2), **and** the map shows the preview's compass dial (a needle turned to the heading, with N/NE/… beneath) while a heading is known. No service-request markers; the rebuild's `Compass.tsx` stub is not ported (owner, 14/12/2026). |
+| D45 Red is Code 1 only (Q7, OQ4-4) | Solid red on the map means Code 1 only. A lapsed timing pin is drawn with a red outline and a white centre, not solid red (owner, 14/12/2026). |
+| D46 S2 before the zone files | Build S2 now with zones dark: the zone layer and panel are built and tested against the S0 contract with sample data, and show no zones until the council's zone file is loaded (with S1d). The map ships with segment lines, the officer's position and compass, timing pins and the offline fallback (owner, 14/12/2026). |
 
 ### 2.1 Tenancy model (S1 onward)
 
@@ -231,7 +236,7 @@ If the rebuild's documents differ from the preview on any of these, **stop and a
 | Q4 | S0 | Websocket push, as in the preview, or HTTP polling (preview intervals: 8 s pulse, 30 s peers)? The current AWS ALB supports both. **Answered: D16.** |
 | Q5 | S4 | Should sharing continue while the app is in the background or the screen is locked (a native foreground service, with Android's persistent notification)? Should it run only while on shift? |
 | Q6 | S1 | Which roles and branches should the stand-in accounts start with? Should the existing `staff` roles (`officer`, `team_supervisor`, `dispatch`, `compliance_lead`) be kept? Who can create accounts in the console? **Answered: D18.** |
-| Q7 | S2 | WF-S4 has open questions OQ4-1 to OQ4-5: dashed boundaries, opacity tokens, heading arrow on the web, SR colours, the Compass stub. Follow the code or the design profile? |
+| Q7 | S2 | WF-S4 has open questions OQ4-1 to OQ4-5: dashed boundaries, opacity tokens, heading arrow on the web, SR colours, the Compass stub. Follow the code or the design profile? **Answered: D42–D45.** |
 | Q8 | S5 | Code 21 route bar: where do Code 21 jobs come from in PlateWatch, given dispatch is out of scope? Should it only show if a job exists? |
 | Q9 | S0 | The server's council code defaults to `com`. Confirm the council code and naming for City of Port Phillip data in this phase. **Answered: D19, D20.** |
 | Q10 | S0 | Is the field device on 1.5.5 or 1.6.0? **Answered: D21.** |

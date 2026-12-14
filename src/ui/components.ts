@@ -2,6 +2,10 @@ import { notices } from './notices';
 import { html, nothing, svg, type TemplateResult } from 'lit-html';
 import {
   Activity,
+  Globe,
+  Layers,
+  LocateFixed,
+  Map as MapGlyph,
   Archive,
   Ban,
   Bell,
@@ -90,6 +94,10 @@ const ICONS = {
   filter: SlidersHorizontal,
   zone: Hexagon,
   house: House,
+  map: MapGlyph,
+  layers: Layers,
+  locate: LocateFixed,
+  globe: Globe,
 } as const satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

@@ -1,0 +1,324 @@
+/**
+ * The patrol map (WS4 S2, D2, D4, WF-S4 4a/4b/4f, D42–D45). What each layer looks like is decided
+ * in src/lib/patrolMap.ts; this view draws it with Google Maps when online, or on the offline
+ * street map (Settings → Offline street maps) when there is no network or no Google tiles.
+ *
+ * Layers: zones (dark until the council's zone file is loaded), the officer's own position with a
+ * heading wedge and an accuracy circle, the compass dial, segment lines by live status, and timing
+ * pins. Bottom controls: zone status, recentre (follow), map type and layers. The segment alarm
+ * overlay (timer alerts) is app-wide and shows over this screen as anywhere else.
+ */
+import { html, nothing, type TemplateResult } from 'lit-html';
+import { createRef, ref } from 'lit-html/directives/ref.js';
+import { getAllActiveObservations, getLists, getScan, getSettings } from '../../lib/db';
+import { geo } from '../../lib/geo';
+import type { ZoneFeature } from '../../lib/geometryImport';
+import { googleMapsConfigured, historyMapId, loadGoogleMaps, onMapsAuthFailure } from '../../lib/googleMaps';
+import { host } from '../../lib/host';
+import { loadRoadReference, pointsFor } from '../../lib/kerbPositions';
+import { zoneKey } from '../../lib/listIndex';
+import {
+  accuracyRadius, assignedZoneId, currentZoneId, frameAround, headingLabel, orderAlong, PIN_CLASSES, PIN_LABELS, pinState, SEGMENT_STYLES,
+  segmentStatus, usableHeading, within, ZONE_STYLES, zoneName, zonePaths, zonesFromFile, zoneState, zoneStatus, type PinState, type SegmentStatus,
+} from '../../lib/patrolMap';
+import { autoSegmentName } from '../../lib/displayText';
+import type { LatLng } from '../../lib/segmentPosition';
+import type { GeoFix, TimedList } from '../../lib/types';
+import type { App, View } from '../app';
+import { header, icon } from '../components';
+import { locationMap, type LocationLine, type LocationPin } from '../locationMap';
+
+type MapType = 'roadmap' | 'satellite' | 'hybrid';
+const NEXT_TYPE: Record<MapType, MapType> = { roadmap: 'satellite', satellite: 'hybrid', hybrid: 'roadmap' };
+const TYPE_LABEL: Record<MapType, string> = { roadmap: 'Standard', satellite: 'Satellite', hybrid: 'Hybrid' };
+/** Offline, lines and pins further than this from the officer are left out (the frame is ~200 m). */
+const OFFLINE_REACH_M = 400;
+
+interface Segment { id: string; name: string; points: LatLng[]; status: SegmentStatus; zone: string }
+interface Pin { id: string; plate: string; at: LatLng; state: PinState }
+
+/** A design-system colour (CSS variable) as Google Maps needs it. */
+const cssColour = (token: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(token).trim() || fallback;
+
+function ownMarkerElement(heading: number | null): HTMLElement {
+  const el = document.createElement('div');
+  el.className = 'relative h-10 w-10';
+  el.dataset.testid = 'own-marker';
+  el.innerHTML = `${heading === null ? '' : `<svg class="absolute inset-0 h-10 w-10" viewBox="0 0 40 40" style="transform: rotate(${heading}deg)" aria-hidden="true"><path d="M20 2 L27 17 L13 17 Z" fill="var(--status-pending)" fill-opacity="0.85"/></svg>`}
+    <span class="absolute top-1/2 left-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-pending shadow"></span>`;
+  return el;
+}
+
+function pinElement(p: Pin): HTMLElement {
+  const el = document.createElement('span');
+  el.className = `block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[p.state]}`;
+  el.dataset.testid = 'timing-pin';
+  el.dataset.state = p.state;
+  return el;
+}
+
+export function mapView(_params: Record<string, string>, app: App): View {
+  let zones: ZoneFeature[] = [];
+  let segments: Segment[] = [];
+  let pins: Pin[] = [];
+  let fix: GeoFix | null = null;
+  let geoNote = 'Finding your position…';
+  let selectedZone: string | null = null;
+  let follow = true;
+  let mapType: MapType = 'roadmap';
+  let layers = { zones: true, segments: true, timings: true };
+  let layersOpen = false;
+  let leadMinutes = 15;
+  let state: 'loading' | 'ready' | 'fallback' = 'fallback';
+  let disposed = false;
+  let unsubGeo: (() => void) | undefined;
+  let unsubAuth: (() => void) | undefined;
+  let geoStarted = false;
+  let timer: number | undefined;
+
+  const canvasHost = createRef<HTMLDivElement>();
+  const canvas = document.createElement('div');
+  canvas.className = 'h-full w-full';
+  canvas.dataset.testid = 'google-patrol-map';
+  const offline = locationMap(() => app.update());
+  let gmap: google.maps.Map | undefined;
+  let lib: Awaited<ReturnType<typeof loadGoogleMaps>> | undefined;
+  let own: google.maps.marker.AdvancedMarkerElement | undefined;
+  let circle: google.maps.Circle | undefined;
+  let drawn: { remove(): void }[] = [];
+
+  const here = (): LatLng | null => (fix ? { lat: fix.latitude, lng: fix.longitude } : null);
+  const assigned = () => assignedZoneId(zones, host()?.patrolArea);
+  const current = () => currentZoneId(zones, here());
+
+  async function load() {
+    const [lists, observations, settings] = await Promise.all([getLists(), getAllActiveObservations(), getSettings(), loadRoadReference()]);
+    leadMinutes = settings.alarmLeadMinutes ?? 15;
+    const now = Date.now();
+    const timed = lists.filter((l): l is TimedList => l.type === 'timed');
+    segments = timed.flatMap((l) => {
+      const pts = pointsFor(l);
+      return pts && pts.length >= 2 ? [{ id: l.id, name: autoSegmentName(l.segment), points: orderAlong(pts), status: segmentStatus(l, now), zone: zoneKey(l) }] : [];
+    });
+    pins = (await Promise.all(observations.map(async (o) => {
+      const s = pinState(o, now, leadMinutes);
+      if (!s) return null;
+      const loc = (await getScan(o.firstScanId))?.meta.location;
+      return loc ? { id: o.id, plate: o.plate, at: { lat: loc.latitude, lng: loc.longitude }, state: s } : null;
+    }))).filter((p): p is Pin => !!p);
+    // D17: the council's zone file, when it has been loaded; otherwise zones stay dark.
+    zones = await fetch(`${import.meta.env.BASE_URL}geo/zones.json`).then((r) => (r.ok ? r.json() : null)).then((j) => zonesFromFile(j)).catch(() => []);
+    if (!disposed) { drawGoogle(); app.update(); }
+  }
+
+  /* ── Google Maps ── */
+
+  async function startGoogle() {
+    if (disposed || gmap || !navigator.onLine || !googleMapsConfigured) return;
+    state = 'loading';
+    app.update();
+    try {
+      lib = await loadGoogleMaps();
+      if (disposed || !navigator.onLine) return;
+      canvasHost.value?.append(canvas);
+      const p = here() ?? { lat: -37.8456, lng: 144.9589 };
+      gmap = new lib.Map(canvas, {
+        center: p, zoom: 17, mapId: historyMapId, mapTypeId: mapType, gestureHandling: 'greedy', disableDefaultUI: true, clickableIcons: false,
+      });
+      gmap.addListener('dragstart', () => { if (follow) { follow = false; app.update(); } });
+      state = 'ready';
+      drawGoogle();
+      app.update();
+    } catch {
+      clearGoogle();
+      state = 'fallback';
+      app.update();
+    }
+  }
+
+  function clearGoogle() {
+    for (const d of drawn) d.remove();
+    drawn = [];
+    if (own) own.map = null;
+    circle?.setMap(null);
+    own = undefined;
+    circle = undefined;
+    gmap = undefined;
+    canvas.replaceChildren();
+    canvas.remove();
+  }
+
+  /** Redraw zones, lines and pins (they change on load, on a tap and once a minute). */
+  function drawGoogle() {
+    if (!gmap || !lib) return;
+    for (const d of drawn) d.remove();
+    drawn = [];
+    const ids = { assigned: assigned(), selected: selectedZone, current: current() };
+    if (layers.zones) for (const z of zones) {
+      const s = ZONE_STYLES[zoneState(z.id, ids)];
+      const colour = cssColour('--civic-secondary', '#0E7C86');
+      const poly = new google.maps.Polygon({ map: gmap, paths: zonePaths(z), strokeColor: colour, fillColor: colour, ...s, clickable: true });
+      poly.addListener('click', () => { selectedZone = selectedZone === z.id ? null : z.id; drawGoogle(); app.update(); });
+      drawn.push({ remove: () => poly.setMap(null) });
+    }
+    if (layers.segments) for (const seg of segments) {
+      const st = SEGMENT_STYLES[seg.status];
+      const line = new google.maps.Polyline({ map: gmap, path: seg.points, strokeColor: cssColour(st.token, '#64748B'), strokeWeight: st.weight, strokeOpacity: st.opacity, clickable: false, zIndex: 5 });
+      drawn.push({ remove: () => line.setMap(null) });
+    }
+    if (layers.timings) for (const p of pins) {
+      const m = new lib.AdvancedMarkerElement({ map: gmap, position: p.at, title: `${p.plate} · ${PIN_LABELS[p.state]}`, content: pinElement(p), zIndex: p.state === 'lapsed' ? 30 : 20 });
+      drawn.push({ remove: () => { m.map = null; } });
+    }
+    drawOwn();
+  }
+
+  function drawOwn() {
+    if (!gmap || !lib) return;
+    const p = here();
+    if (!p) return;
+    const heading = usableHeading(fix?.heading);
+    if (!own) own = new lib.AdvancedMarkerElement({ map: gmap, position: p, title: 'Your position', zIndex: 50, content: ownMarkerElement(heading) });
+    else { own.position = p; own.content = ownMarkerElement(heading); }
+    const radius = accuracyRadius(fix?.accuracy);
+    const colour = cssColour('--status-pending', '#2563EB');
+    if (!circle) circle = new google.maps.Circle({ map: gmap, center: p, radius, strokeColor: colour, strokeOpacity: 0.4, strokeWeight: 1, fillColor: colour, fillOpacity: 0.12, clickable: false });
+    else { circle.setCenter(p); circle.setRadius(radius); }
+    if (follow) gmap.panTo(p);
+  }
+
+  /* ── Controls ── */
+
+  const recentre = () => {
+    follow = true;
+    const p = here();
+    if (gmap && p) { gmap.panTo(p); if ((gmap.getZoom() ?? 0) < 16) gmap.setZoom(17); }
+    app.update();
+  };
+  const cycleType = () => { mapType = NEXT_TYPE[mapType]; gmap?.setMapTypeId(mapType); app.update(); };
+  const toggleLayer = (k: keyof typeof layers) => { layers = { ...layers, [k]: !layers[k] }; drawGoogle(); app.update(); };
+
+  function compass(): TemplateResult | typeof nothing {
+    const heading = usableHeading(fix?.heading);
+    if (heading === null) return nothing;
+    return html`<div class="pointer-events-none absolute top-3 right-3 z-20 flex h-14 w-14 flex-col items-center justify-center rounded-full border border-primary-light/60 bg-primary-dark shadow-lg"
+      role="img" aria-label=${`Heading ${headingLabel(heading)}`} data-testid="compass">
+      <svg class="h-8 w-8" viewBox="0 0 24 24" style=${`transform: rotate(${heading}deg)`} aria-hidden="true">
+        <path d="M12 2 L15 11 L12 9 L9 11 Z" fill="var(--status-pending)" /><path d="M12 22 L9 13 L12 15 L15 13 Z" fill="var(--civic-neutral-500)" />
+      </svg>
+      <span class="text-[10px] font-bold leading-none tracking-wider text-white/80">${headingLabel(heading)}</span>
+    </div>`;
+  }
+
+  function controls(online: boolean): TemplateResult {
+    const zs = zoneStatus(zones, assigned(), current());
+    const pill = zs.kind === 'none' ? nothing : html`<div role="status" data-testid="zone-status"
+      class="pointer-events-auto flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs font-bold uppercase tracking-wider shadow-lg
+        ${zs.kind === 'assigned' ? 'border-active bg-active-bg text-active-strong' : zs.kind === 'in' ? 'border-secondary bg-surface text-secondary' : 'border-alert bg-alert-bg text-alert-strong'}">
+      ${icon(zs.kind === 'assigned' ? 'check' : 'zone', 'h-4 w-4')}<span class="truncate">${zs.label}</span></div>`;
+    const btn = 'pointer-events-auto inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-primary-light/60 bg-primary-dark text-white shadow-lg disabled:opacity-50';
+    return html`<div class="pointer-events-none absolute inset-x-3 bottom-3 z-20 flex items-center justify-end gap-2.5">
+      ${pill}
+      <button type="button" class=${`${btn} ${follow ? 'ring-2 ring-pending' : ''}`} aria-label=${follow ? 'Following your position' : 'Recentre on your position'}
+        aria-pressed=${follow} ?disabled=${!fix} data-testid="map-recentre" @click=${recentre}>${icon('locate')}</button>
+      ${online ? html`<button type="button" class=${btn} aria-label=${`Map type: ${TYPE_LABEL[mapType]}`} data-testid="map-type" @click=${cycleType}>${icon(mapType === 'roadmap' ? 'map' : 'globe')}</button>` : nothing}
+      <button type="button" class=${btn} aria-label="Layers" aria-expanded=${layersOpen} data-testid="map-layers" @click=${() => { layersOpen = !layersOpen; app.update(); }}>${icon('layers')}</button>
+    </div>
+    ${layersOpen ? html`<fieldset class="absolute right-3 bottom-20 z-30 w-56 rounded-xl border border-neutral-200 bg-surface p-3 shadow-lg" data-testid="layers-panel">
+      <legend class="sr-only">Layers</legend>
+      ${([['segments', 'Segment lines'], ['timings', 'Timings'], ['zones', 'Zones']] as const).map(([k, label]) => {
+        const none = k === 'zones' && !zones.length;
+        return html`<label class="flex min-h-11 items-center gap-3 text-sm ${none ? 'text-neutral-500' : ''}">
+          <input type="checkbox" class="h-5 w-5" .checked=${layers[k] && !none} ?disabled=${none} @change=${() => toggleLayer(k)} />
+          ${label}${none ? html` <span class="text-xs">· not loaded</span>` : nothing}</label>`;
+      })}
+    </fieldset>` : nothing}`;
+  }
+
+  function zonePanel(): TemplateResult | typeof nothing {
+    const z = zones.find((x) => x.id === selectedZone);
+    if (!z) return nothing;
+    const inZone = segments.filter((s) => s.zone && s.zone.toUpperCase() === z.properties.code.toUpperCase());
+    return html`<section class="absolute inset-x-3 top-3 z-30 max-h-[45%] overflow-auto rounded-xl border border-neutral-200 bg-surface shadow-lg" data-testid="zone-panel" aria-label=${`Zone ${zoneName(z)}`}>
+      <header class="flex items-center justify-between gap-2 bg-secondary px-3 py-2 text-white">
+        <h2 class="truncate text-base font-bold">${zoneName(z)}</h2>
+        <button type="button" class="btn-chrome px-2" aria-label="Close zone" @click=${() => { selectedZone = null; drawGoogle(); app.update(); }}>${icon('x')}</button>
+      </header>
+      <ul class="divide-y divide-neutral-200 text-sm">
+        ${inZone.length ? inZone.map((s) => html`<li class="px-3 py-2">${s.name}</li>`) : html`<li class="px-3 py-2 text-neutral-600">No segments in this zone on this device.</li>`}
+      </ul>
+    </section>`;
+  }
+
+  /* ── Offline street map ── */
+
+  function offlineMap(): TemplateResult {
+    const p = here();
+    if (!p || !fix) return html`<p class="grid h-full place-items-center p-6 text-center text-sm text-neutral-600" role="status" data-testid="map-waiting">${geoNote}</p>`;
+    const near = (q: LatLng) => within(q, p, OFFLINE_REACH_M);
+    const mapPins: LocationPin[] = [
+      { id: 'own', fix, marker: html`<span data-testid="own-marker" class="block h-4 w-4 rounded-full border-2 border-white bg-pending shadow"></span>` },
+      ...(layers.timings ? pins.filter((x) => near(x.at)).map((x) => ({
+        id: x.id, fix: { ...fix!, latitude: x.at.lat, longitude: x.at.lng },
+        marker: html`<span class="block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[x.state]}" data-testid="timing-pin" data-state=${x.state} title=${`${x.plate} · ${PIN_LABELS[x.state]}`}></span>`,
+      })) : []),
+    ];
+    const lines: LocationLine[] = layers.segments ? segments.filter((s) => s.points.some(near)).map((s) => {
+      const st = SEGMENT_STYLES[s.status];
+      return { id: s.id, points: s.points, color: `var(${st.token})`, weight: st.weight, opacity: st.opacity, label: `${s.name} · ${st.label}` };
+    }) : [];
+    return offline.render({
+      title: 'Map', testId: 'offline-patrol-map', label: 'Street map around your position, north up', fill: true, bare: true,
+      pins: mapPins, frame: frameAround(p), lines, overlay: html`${compass()}${controls(false)}`,
+    });
+  }
+
+  return {
+    async mount() {
+      unsubGeo = geo.subscribe((s) => {
+        if (s.status === 'fix') { fix = s.fix; drawOwn(); app.update(); }
+        else if (s.status === 'denied' || s.status === 'error') { geoNote = 'Location is off. Turn on location to see your position.'; app.update(); }
+        else if (s.status === 'unsupported') { geoNote = 'This device cannot give a position.'; app.update(); }
+      });
+      if (!geo.watching) { geo.start(); geoStarted = true; }
+      unsubAuth = onMapsAuthFailure(() => { clearGoogle(); state = 'fallback'; app.update(); });
+      window.addEventListener('online', startGoogle);
+      window.addEventListener('offline', goOffline);
+      // Live status and pin states move with the clock.
+      timer = window.setInterval(() => void load(), 60_000);
+      await load();
+      void startGoogle();
+    },
+    unmount() {
+      disposed = true;
+      unsubGeo?.();
+      unsubAuth?.();
+      if (geoStarted) geo.stop();
+      window.removeEventListener('online', startGoogle);
+      window.removeEventListener('offline', goOffline);
+      clearInterval(timer);
+      offline.close();
+      clearGoogle();
+    },
+    render() {
+      const online = state !== 'fallback';
+      return html`<div class="flex h-dvh flex-col">
+        ${header({ title: 'Map', back: () => app.navigate('/') })}
+        <main class="relative min-h-0 flex-1 overflow-hidden" data-testid="patrol-map">
+          ${online
+            ? html`<div class="h-full" role="region" aria-label="Google Maps patrol map" ${ref(canvasHost)}></div>
+                ${state === 'loading' ? html`<p class="absolute inset-0 grid place-items-center text-sm text-neutral-600" role="status">Loading Google Maps…</p>` : nothing}
+                ${compass()}${controls(true)}`
+            : offlineMap()}
+          ${zonePanel()}
+        </main>
+      </div>`;
+    },
+  };
+
+  function goOffline() {
+    clearGoogle();
+    state = 'fallback';
+    app.update();
+  }
+}

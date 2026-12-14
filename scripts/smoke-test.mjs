@@ -59,10 +59,29 @@ function googleMapsFixture() {
       if (zoomControl !== undefined) this.canvas.dataset.zoomControl = String(zoomControl);
     }
     fitBounds(bounds) { this.canvas.dataset.fittedPins = String(bounds.points.length); }
+    addListener() { return { remove() {} }; }
+    panTo(p) { this.canvas.dataset.centre = `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`; }
+    getZoom() { return 17; }
+    setZoom() {}
+    setMapTypeId(type) { this.canvas.dataset.mapType = type; }
   }
+  // Shapes (the patrol map's zones, segment lines and accuracy circle): counted on the canvas.
+  const shape = (kind) => class {
+    constructor(o) { this.map = null; this.setMap(o.map); if (o.radius !== undefined) this.setRadius(o.radius); }
+    setMap(map) {
+      const count = (m, d) => { if (m) m.canvas.dataset[kind] = String(Number(m.canvas.dataset[kind] ?? 0) + d); };
+      count(this.map, -1);
+      this.map = map;
+      count(map, 1);
+    }
+    addListener() { return { remove() {} }; }
+    setCenter() {}
+    setRadius(r) { if (this.map) this.map.canvas.dataset.accuracyRadius = String(r); }
+  };
   class Marker extends HTMLElement {
-    constructor({ map, title }) {
+    constructor({ map, title, content }) {
       super();
+      if (content) this.append(content);
       this.style.display = 'inline-block';
       this.setAttribute('role', 'button');
       this.setAttribute('aria-label', title);
@@ -73,9 +92,10 @@ function googleMapsFixture() {
       if (map) map.canvas.append(this);
       else this.remove();
     }
+    set content(el) { this.replaceChildren(el); }
   }
   customElements.define('fixture-map-marker', Marker);
-  window.google = { maps: { LatLngBounds, importLibrary: async (name) => name === 'maps' ? { Map } : { AdvancedMarkerElement: Marker } } };
+  window.google = { maps: { LatLngBounds, Polygon: shape('polygons'), Polyline: shape('polylines'), Circle: shape('circles'), importLibrary: async (name) => name === 'maps' ? { Map } : { AdvancedMarkerElement: Marker } } };
   window.plateWatchGoogleMapsReady();
 }
 
@@ -2065,6 +2085,31 @@ async function main() {
   else await waitText('OpenStreetMap contributors');
   log('S35 history and GPS pins survive an offline reload and the online map recovers');
 
+  // WS4 S2: the patrol map. Your position with an accuracy circle (Google) or on the offline street
+  // map; controls; layers with zones dark until the council's zone file is loaded (14/12/2026).
+  await page.setGeolocation(GPS);
+  await page.goto(`${ORIGIN}/#/`);
+  await page.click('[data-testid=header-map]');
+  await page.waitForSelector('[data-testid=patrol-map]', { visible: true });
+  if (usingGoogle) {
+    await page.waitForSelector('[data-testid=google-patrol-map] [data-testid=own-marker]', { visible: true });
+    await page.waitForFunction(() => document.querySelector('[data-testid=google-patrol-map]')?.dataset.accuracyRadius === '4');
+    await page.click('[data-testid=map-type]');
+    if (await page.$eval('[data-testid=google-patrol-map]', (c) => c.dataset.mapType) !== 'satellite') throw new Error('Map type did not change');
+  } else {
+    await page.waitForSelector('[data-testid=offline-patrol-map] [data-testid=own-marker]', { visible: true });
+    if (await page.$('[data-testid=map-type]')) throw new Error('Map type is for Google Maps only');
+  }
+  if (await page.$('[data-testid=zone-status]')) throw new Error('No zone pill while no zones are loaded');
+  await page.click('[data-testid=map-layers]');
+  await page.waitForSelector('[data-testid=layers-panel]', { visible: true });
+  await waitText('not loaded');
+  await shot('patrol-map');
+  await page.setGeolocation({ ...GPS, accuracy: 250 });
+  if (usingGoogle) await page.waitForFunction(() => document.querySelector('[data-testid=google-patrol-map]')?.dataset.accuracyRadius === '60');
+  await page.setGeolocation(GPS);
+  log('patrol map: own position (accuracy circle capped at 60 m), recentre, map type online, layers with zones dark until loaded');
+
   await page.removeScriptToEvaluateOnNewDocument(alarmAnswerer.identifier);
   // Field test 2026-12-07 item 4: the pre-expiry segment alarm rings in the browser build (the
   // Android app rings natively). One segment due now; one whose timings expire after the
@@ -2169,7 +2214,7 @@ async function main() {
     const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const routes = ['/', '/new', '/new/timed', '/list/smoke-elsewhere', '/list/smoke-elsewhere/edit', '/list/smoke-elsewhere/report',
       `/record/${scanId}`, '/text', '/dismissed', '/temporary', '/tags', '/alerts', '/history', `/history/day/${today}`,
-      '/plate/ELS001', '/plate/ELS001/scans', '/plate/ELS001/lists', '/import', '/settings',
+      '/plate/ELS001', '/plate/ELS001/scans', '/plate/ELS001/lists', '/import', '/settings', '/map',
       ...['display', 'alarm', 'updates', 'patrol', 'alerts', 'printer', 'device', 'connection', 'data', 'diagnostics', 'maps'].map((p) => `/settings/${p}`)];
     await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     const overflow = [];

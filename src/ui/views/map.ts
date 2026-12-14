@@ -560,7 +560,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       .filter((p): p is Pin => !!p && !!timingSummary(p.observation, now, leadMinutes));
     if ((!list && !options.length) || (choice?.pinId && !summary)) return nothing;
     return html`<section data-testid="map-work" aria-label="Patrol details"
-      class="absolute inset-x-3 bottom-24 z-30 max-h-[50%] max-w-md overflow-auto rounded-xl border border-neutral-200 bg-surface p-3 text-sm shadow-lg">
+      class="absolute inset-x-3 bottom-24 z-30 max-h-[50%] max-w-md landscape:max-w-[45vw] overflow-auto rounded-xl border border-neutral-200 bg-surface p-3 text-sm shadow-lg">
       <div class="flex items-center justify-between gap-2">
         <h2 class="font-bold">${list ? autoSegmentName(list.segment) || list.name : 'Choose a timing'}</h2>
         <button class="h-11 w-11 shrink-0" aria-label="Close patrol details" @click=${() => { closeWork(); app.update(); }}>${icon('x')}</button>

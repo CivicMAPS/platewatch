@@ -12,7 +12,7 @@ export function patrolControls(options: {
 }) {
   const button = 'grid h-12 w-12 place-items-center rounded-full border border-primary-light bg-primary-dark text-white shadow-lg';
   return html`
-    <div class="absolute left-3 right-20 top-3 z-20 flex max-w-md flex-col items-start gap-2 font-mono text-xs font-bold">
+    <div class="pointer-events-none [&>*]:pointer-events-auto absolute left-3 right-20 top-3 z-20 flex max-w-md flex-col items-start gap-2 font-mono text-xs font-bold">
       ${options.zone ? html`<button class="flex min-h-11 max-w-full items-center gap-2 rounded-lg border border-primary-light bg-primary-dark px-3 uppercase text-white shadow-lg"
         @click=${options.inspect} data-testid="current-zone">
         <span class="truncate">${options.zone}</span>

@@ -6,7 +6,7 @@ const browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH
 try {
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
-  await page.setViewport({ width: 360, height: 800 });
+  await page.setViewport(process.argv.includes('--landscape') ? { width: 800, height: 360 } : { width: 360, height: 800 });
   const cdp = await page.createCDPSession();
   await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 44, bottom: 24 } });
   await page.evaluateOnNewDocument(() => {

@@ -58,6 +58,43 @@ try {
   await page.waitForSelector(zone);
   await page.click('[aria-label="Back to Home"]');
   await page.waitForSelector('[data-testid=header-map]');
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    indexedDB.open('platewatch').onsuccess = ({ target }) => {
+      const tx = target.result.transaction(['lists', 'observations', 'scans'], 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      const now = Date.now();
+      for (const id of ['first', 'second']) {
+        const plate = id === 'first' ? 'ABC123' : 'XYZ456';
+        const restrictions = id === 'first' ? [{ id: 'r', code: '2P', limitMinutes: 120, graceMinutes: 0, allDay: true, days: [0,1,2,3,4,5,6] }] : [];
+        const lat = id === 'first' ? -37.9002 : -37.8998;
+        tx.objectStore('lists').put({ id, name: id, type: 'timed', createdAt: now, updatedAt: now, notes: '',
+          segment: { street: id, fromStreet: 'A', toStreet: 'B', side: 'both', suburb: 'Test' },
+          bayPoints: [{ lat, lng: 144.9495 }, { lat, lng: 144.9505 }], restrictions, allowListIds: [] });
+        tx.objectStore('observations').put({ id, plate, listId: id, firstScanId: id, lastScanId: id, status: 'active',
+          startedAt: now, allowanceEndsAt: now + 7200000, windowEndsAt: now + 9000000, restrictionCode: '2P', scanCount: 1 });
+        tx.objectStore('scans').put({ id, plate, outcome: 'recorded', scannedAt: now, listId: id, meta: { location: { latitude: -37.9, longitude: 144.95 } } });
+      }
+    };
+  }));
+  await page.click('[data-testid=header-map]');
+  await page.waitForSelector('[data-testid=timing-pin]');
+  await page.waitForFunction(() => { const r = document.querySelector("[data-testid=timing-pin]").getBoundingClientRect(); return document.elementFromPoint(r.x + 8,r.y + 8)?.closest("button"); });
+  await page.click('[data-testid=timing-pin]');
+  const panel = '[data-testid=map-work]';
+  await page.waitForSelector(panel);
+  assert.match(await page.$eval(panel, el => el.textContent), /Choose a timing/);
+  await page.evaluate(() => [...document.querySelectorAll('[data-testid=map-work] button')].find(el => el.textContent.includes('ABC123')).click());
+  await page.waitForSelector('[data-testid=map-scan]');
+  assert.match(await page.$eval(panel, el => el.textContent), /Allowance ends/);
+  await page.click('[aria-label="Close patrol details"]');
+  await page.$eval('path[role=button]:last-child', el => el.focus());
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-testid=map-open-list]');
+  assert.equal(await page.$('[data-testid=map-scan]'), null);
+  await page.click('[data-testid=map-open-list]');
+  await page.waitForSelector('[data-testid=scan-disabled]');
+  assert.equal(await page.evaluate(() => location.hash), '#/list/second');
   assert.deepEqual(errors, []);
   console.log('Passed patrol zone change, inspection, layers, denied GPS, retry and return home');
 } finally {

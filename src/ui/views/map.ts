@@ -325,6 +325,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
         dot.textContent = String(order + 1);
         dot.className = 'grid h-7 w-7 place-items-center rounded-full border-2 border-accent bg-primary-dark text-xs font-bold text-white';
       }
+      highlight(dot, choice?.pinId === p.id);
       googleDots.set(p.id, dot);
       const m = new lib.AdvancedMarkerElement({ map: gmap, position: p.at, gmpClickable: true, title: `${p.plate} · ${PIN_LABELS[p.state]}`, content: dot, zIndex: p.state === 'lapsed' ? 30 : 20 });
       m.addEventListener('gmp-click', () => choosePin(p));
@@ -452,7 +453,17 @@ export function mapView(_params: Record<string, string>, app: App): View {
     return changed;
   }
 
+  let lastTap: { id: string; at: number } | undefined;
+  function highlight(dot: HTMLElement, selected: boolean) {
+    for (const token of ['scale-125', 'ring-2', 'ring-primary-dark']) dot.classList.toggle(token, selected);
+  }
+  function resetTap() {
+    lastTap = undefined;
+    for (const dot of googleDots.values()) highlight(dot, false);
+  }
+
   function closeWork() {
+    resetTap();
     choice = null;
     candidates = [];
   }
@@ -475,6 +486,9 @@ export function mapView(_params: Record<string, string>, app: App): View {
     layersOpen = false;
     selectedZone = null;
     candidates = [];
+    resetTap();
+    const dot = pinId && googleDots.get(pinId);
+    if (dot) highlight(dot, true);
     choice = { listId, pinId };
     app.update();
   }
@@ -484,10 +498,10 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const hits = pins.map(pin => ({ pin, d: distanceToPoints(point, [pin.at]) }))
       .filter(hit => hit.d <= 40).sort((a, b) => a.d - b.d);
     const nearest = hits[0]?.pin;
-    if (nearest) choosePin(nearest);
+    if (nearest) choosePin(nearest, false);
   }
 
-  function choosePin(pin: Pin) {
+  function choosePin(pin: Pin, tap = true) {
     // A 44px touch target can cover very different distances as the map zooms.
     const markers = gmap ? [...googleDots.values()] : [...document.querySelectorAll<HTMLElement>('[data-patrol-pin]')];
     const dots = markers.filter(el => el.isConnected).map(el => {
@@ -495,7 +509,18 @@ export function mapView(_params: Record<string, string>, app: App): View {
       return { id: el.dataset.patrolPin!, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     });
     const nearby = nearbyPins(dots, pin.id);
-    if (nearby.length <= 1) return selectWork(pin.observation.listId, pin.id);
+    if (nearby.length <= 1) {
+      const at = performance.now();
+      if (tap && lastTap?.id === pin.id && choice?.pinId === pin.id && at - lastTap.at < 350) {
+        lastTap = undefined;
+        void openWork(pin.observation.listId, false);
+        return;
+      }
+      selectWork(pin.observation.listId, pin.id);
+      if (tap) lastTap = { id: pin.id, at };
+      return;
+    }
+    resetTap();
     layersOpen = false;
     selectedZone = null;
     choice = null;
@@ -608,7 +633,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       })),
       ...(layers.timings ? pins.filter((x) => near(x.at)).map((x) => ({
         id: x.id, fix: { latitude: x.at.lat, longitude: x.at.lng },
-        marker: html`<button class="grid h-11 w-11 place-items-center" aria-label=${`${x.plate} · ${PIN_LABELS[x.state]}`} @click=${() => choosePin(x)}><span class="block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[x.state]}" data-testid="timing-pin" data-patrol-pin=${x.id} data-state=${x.state} title=${`${x.plate} · ${PIN_LABELS[x.state]}`}></span>
+        marker: html`<button class="grid h-11 w-11 place-items-center" aria-label=${`${x.plate} · ${PIN_LABELS[x.state]}`} @click=${() => choosePin(x)}><span class="block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[x.state]} ${choice?.pinId === x.id ? 'scale-125 ring-2 ring-primary-dark' : ''}" data-testid="timing-pin" data-patrol-pin=${x.id} data-state=${x.state} title=${`${x.plate} · ${PIN_LABELS[x.state]}`}></span>
           ${route?.ordered.some(stop => stop.id === x.id) ? html`<span class="absolute top-0 right-0 rounded-full bg-primary-dark px-1 text-xs text-white">${route.ordered.findIndex(stop => stop.id === x.id) + 1}</span>` : nothing}</button>`,
       })) : []),
     ];

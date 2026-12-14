@@ -35,7 +35,15 @@ try {
   });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(process.argv[2] || 'http://localhost:4174/#/map');
+  const preview = new URL(process.argv[2] || 'http://localhost:4174/#/map');
+  assert.ok(['localhost', '127.0.0.1'].includes(preview.hostname));
+  await page.setRequestInterception(true);
+  page.on('request', req => {
+    const url = new URL(req.url());
+    if (['data:', 'blob:'].includes(url.protocol) || (url.origin === preview.origin && req.method() === 'GET')) void req.continue();
+    else void req.abort();
+  });
+  await page.goto(preview.href);
   const zone = '[data-testid=current-zone]';
   await page.waitForSelector(zone);
   assert.ok(await page.evaluate(() => {
@@ -145,6 +153,9 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('[data-testid=timing-pin]').length === 1);
   assert.equal(await page.$(panel), null);
   assert.equal(await page.evaluate(() => location.hash), '#/map');
+  await page.click('[data-testid=timing-pin]');
+  await page.click('[data-testid=timing-pin]');
+  await page.waitForFunction(() => location.hash === '#/list/second?from=map');
   await page.evaluate(() => { location.hash = "#/list/second"; });
   await page.waitForSelector("[data-testid=list-map]");
   await page.click("[data-testid=list-map]");

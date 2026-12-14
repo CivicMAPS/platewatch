@@ -200,3 +200,10 @@ it('lets work beyond the incident frame take focus until recentring', () => {
   expect(patrolFocus(false, stop, here(10, 0))).toEqual(stop);
   expect(patrolFocus(true, undefined, alert)).toBeUndefined();
 });
+
+it('keeps a panned centre on return and releases it when following GPS', () => {
+  const panned = here(800, 0);
+  const initial = here(0, 0);
+  expect(patrolFocus(false, panned, initial)).toEqual(panned);
+  expect(patrolFocus(true, panned, initial)).toBeUndefined();
+});

@@ -88,7 +88,6 @@ interface PatrolReturn {
   layers: { zones: boolean; timings: boolean; segments: boolean };
   follow: boolean;
   mapType: MapType;
-  center?: LatLng;
   focus?: LatLng;
   zoom?: number;
 }
@@ -267,7 +266,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       canvasHost.value?.append(canvas);
       const p = here() ?? { lat: -37.8456, lng: 144.9589 };
       gmap = new lib.Map(canvas, {
-        center: patrolFocus(follow, focus, incident()?.at) ?? (follow ? undefined : restored?.center) ?? p, zoom: restored?.zoom ?? 17, mapId: historyMapId, mapTypeId: mapType, gestureHandling: 'greedy', disableDefaultUI: true, clickableIcons: false,
+        center: patrolFocus(follow, focus, incident()?.at) ?? p, zoom: restored?.zoom ?? 17, mapId: historyMapId, mapTypeId: mapType, gestureHandling: 'greedy', disableDefaultUI: true, clickableIcons: false,
       });
       gmap.addListener('contextmenu', (event: google.maps.MapMouseEvent) => {
         if (event.latLng) inspectAt(event.latLng.toJSON());
@@ -544,8 +543,10 @@ export function mapView(_params: Record<string, string>, app: App): View {
     }
     const key = crypto.randomUUID();
     returns.set(app, {
-      key, owner: owner(), choice, layers, follow, mapType, focus,
-      center: gmap?.getCenter?.()?.toJSON(), zoom: gmap?.getZoom(),
+      key, owner: owner(), choice, layers, follow, mapType,
+      // A pan after opening a list supersedes its original focus, including on offline return.
+      focus: patrolFocus(follow, gmap?.getCenter?.()?.toJSON() ?? focus),
+      zoom: gmap?.getZoom(),
     });
     history.replaceState({ ...history.state, patrolKey: key }, '');
     app.navigate(`/${scan ? 'scan' : 'list'}/${id}?from=map`);

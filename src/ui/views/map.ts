@@ -283,7 +283,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     if (!p || !fix) return html`<p class="grid h-full place-items-center p-6 text-center text-sm text-neutral-600" data-testid="map-waiting">Waiting for a map centre</p>`;
     const near = (q: LatLng) => within(q, p, OFFLINE_REACH_M);
     const mapPins: LocationPin[] = [
-      { id: 'own', fix, marker: html`<span data-testid="own-marker" class="block h-4 w-4 rounded-full border-2 border-white bg-pending shadow"></span>` },
+      { id: 'own', fix, selected: true, marker: html`<span data-testid="own-marker" class="pointer-events-none block h-6 w-6 rounded-full border-4 border-pending ring-2 ring-white shadow"></span>` },
       ...(layers.timings ? pins.filter((x) => near(x.at)).map((x) => ({
         id: x.id, fix: { ...fix!, latitude: x.at.lat, longitude: x.at.lng },
         marker: html`<span class="block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[x.state]}" data-testid="timing-pin" data-state=${x.state} title=${`${x.plate} · ${PIN_LABELS[x.state]}`}></span>`,

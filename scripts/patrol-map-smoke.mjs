@@ -31,6 +31,13 @@ try {
   await page.goto(process.argv[2] || 'http://localhost:4174/#/map');
   const zone = '[data-testid=current-zone]';
   await page.waitForSelector(zone);
+  assert.ok(await page.evaluate(() => {
+    const north = [...document.querySelectorAll('span')].find(el => el.textContent === '↑ N');
+    const back = document.querySelector('[aria-label="Back to Home"]');
+    const own = document.querySelector('[data-testid=own-marker]');
+    return north.getBoundingClientRect().top > back.getBoundingClientRect().bottom
+      && Number(getComputedStyle(own.parentElement).zIndex) > 0;
+  }), 'Keep north clear of navigation and the officer ring above timing dots');
   await page.click(zone);
   await page.waitForSelector('[data-testid=zone-panel]');
   await page.evaluate(() => window.moveFix(145.05));

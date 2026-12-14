@@ -211,7 +211,7 @@ closes an open soft Code 1 as escalated, on both route names (D39); one open Cod
 `POST /api/safety/code1` (D40). Every alert change moves `alerts.version` (migration 018). The
 front router never refuses the alias raise paths for an ended session (D32). `Idempotency-Key` is
 allowed by CORS. Tests: `tests/safetyAliases.test.ts`, and the D32 case in `tests/identity.test.ts`.
-Open: BE-19 in docs/BACKEND.md §8 (own-alert and visibility rules).
+BE-19 (own-alert and visibility rules) answered 13/12/2026 as D41: the rebuild's rules, on both route names.
 
 ## 7. The live data move (D26)
 

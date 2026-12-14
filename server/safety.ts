@@ -290,8 +290,24 @@ export function alertJson(a: Record<string, any>) {
 export const OPEN = "a.status in ('active', 'radio_requested', 'acknowledged')";
 
 export type AlertAction = 'acknowledge' | 'radio_ok' | 'escalate' | 'clear' | 'cancel';
-export type AlertRow = { kind: string; status: string; recipients: Recipients };
+export type AlertRow = { kind: string; status: string; recipients: Recipients; officer_number: string };
 type Staff = NonNullable<Ctx['staff']>;
+
+/**
+ * BE-19 (owner, 13/12/2026), as in the rebuild: the officer an alert is about never acknowledges,
+ * resolves, escalates or clears it from the console, even when they hold a console role (a
+ * supervisor on patrol), so a coerced officer cannot make the alarm go away. They may only cancel
+ * a Code 1 of theirs as raised in error, with a reason.
+ */
+export const ownAlert = (s: Staff, a: { officer_number: string }): boolean => !!s.officerNumber && s.officerNumber === a.officer_number;
+
+/**
+ * BE-19, as in the rebuild: dispatch sees every alert; a supervisor or compliance lead sees every
+ * Code 1, alerts about themselves, and the soft Code 1s addressed to them. $1 staff ID, $2 their
+ * officer number, $3 whether they are dispatch.
+ */
+export const consoleSeesSql = (staffId: string, officer: string, dispatch: string) =>
+  `(${dispatch} or a.kind = 'code1' or a.officer_number = ${officer} or coalesce(a.recipients->'staffIds', '[]'::jsonb) ? ${staffId})`;
 type ActionFn = (q: Q, a: AlertRow, s: Staff, b: Record<string, unknown>, id: string) => Promise<Record<string, unknown>>;
 
 /**
@@ -299,7 +315,7 @@ type ActionFn = (q: Q, a: AlertRow, s: Staff, b: Record<string, unknown>, id: st
  * (D27). The caller has locked the alert row.
  */
 export function alertActions(cfg: SafetyConfig, now: () => number): Record<AlertAction, ActionFn> {
-  return {
+  const actions: Record<AlertAction, ActionFn> = {
     /** Soft Code 1: acknowledging requests the officer's radio response. Code 1: dispatch has it. */
     acknowledge: async (q, a, s, _b, id) => {
       if (a.kind === 'soft_code1') {
@@ -345,6 +361,16 @@ export function alertActions(cfg: SafetyConfig, now: () => number): Record<Alert
       return { status: 'cancelled' };
     },
   };
+  const guarded = {} as Record<AlertAction, ActionFn>;
+  for (const [name, fn] of Object.entries(actions) as [AlertAction, ActionFn][]) {
+    guarded[name] = (q, a, s, b, id) => {
+      if (ownAlert(s, a) && !(a.kind === 'code1' && name === 'cancel')) {
+        throw new HttpError(403, 'own_alert', 'Your own alert is actioned by dispatch or another supervisor; you may only cancel a Code 1 you raised in error.');
+      }
+      return fn(q, a, s, b, id);
+    };
+  }
+  return guarded;
 }
 
 /** Device and console routes for the safety flow. */
@@ -493,7 +519,10 @@ export function registerSafety(
   r.on('GET', '/api/console/alerts', async (c) => {
     const s = await h.staffAuth(c, CONSOLE);
     const all = c.url.searchParams.get('scope') === 'all';
-    const rows = await db.query(`select ${ALERT_COLS} from alerts a ${all ? '' : `where ${OPEN}`} order by (a.kind = 'code1') desc, a.raised_at desc limit 200`);
+    const rows = await db.query(
+      `select ${ALERT_COLS} from alerts a where ${consoleSeesSql('$1', '$2', '$3')} ${all ? '' : `and ${OPEN}`} order by (a.kind = 'code1') desc, a.raised_at desc limit 200`,
+      [s.id, s.officerNumber, s.role === 'dispatch'],
+    );
     return {
       alerts: rows.rows.map((a) => {
         const j = alertJson(a);
@@ -505,8 +534,8 @@ export function registerSafety(
   });
 
   r.on('GET', '/api/console/alerts/:id', async (c) => {
-    await h.staffAuth(c, CONSOLE);
-    const a = (await db.query(`select ${ALERT_COLS} from alerts a where a.id = $1`, [c.params.id])).rows[0];
+    const s = await h.staffAuth(c, CONSOLE);
+    const a = (await db.query(`select ${ALERT_COLS} from alerts a where a.id = $4 and ${consoleSeesSql('$1', '$2', '$3')}`, [s.id, s.officerNumber, s.role === 'dispatch', c.params.id])).rows[0];
     if (!a) throw new HttpError(404, 'not_found', 'No such alert.');
     const [events, trail, receipts, recips] = await Promise.all([
       db.query('select at, actor, role, action, note from alert_events where alert_id = $1 order by id', [c.params.id]),
@@ -531,7 +560,7 @@ export function registerSafety(
       const s = await h.staffAuth(c, CONSOLE);
       const body = await c.body<Record<string, unknown>>();
       const out = await tx(db, async (q) => {
-        const a = (await q.query<AlertRow>('select kind, status, recipients from alerts where id = $1 for update', [c.params.id])).rows[0];
+        const a = (await q.query<AlertRow>('select kind, status, recipients, officer_number from alerts where id = $1 for update', [c.params.id])).rows[0];
         if (!a) throw new HttpError(404, 'not_found', 'No such alert.');
         return actions[action](q, a, s, body, c.params.id!);
       });

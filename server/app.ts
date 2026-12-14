@@ -109,22 +109,23 @@ export function createApp(db: Db, cfg: Config) {
     }
     return keyId;
   };
+  const STAFF_COLS = "id, name, role, team, branch, nullif(trim(officer_number), '') as \"officerNumber\"";
   const staffAuth = async (c: Ctx, roles: readonly StaffRole[] = CONSOLE_ROLES): Promise<NonNullable<Ctx['staff']>> => {
     const p = principal(c);
     if (p) {
       const role = staffRoleOf(p.role, p.roleTier);
       if (role === 'officer' && !roles.includes('officer')) throw new HttpError(403, 'forbidden', 'Officers use the handset, not the console.');
       if (!roles.includes(role)) throw new HttpError(403, 'forbidden', `Only ${roles.join(' or ')} can do this.`);
-      if (cfg.principal) return (c.staff = { id: p.userId, name: p.name, role, team: p.team ?? null, branch: 'parking' });
+      if (cfg.principal) return (c.staff = { id: p.userId, name: p.name, role, team: p.team ?? null, branch: 'parking', officerNumber: p.officerNumber || null });
       // Standalone: the account's row in this context's roster (linked at sign-in and on grant).
-      const row = (await db.query<{ id: string; name: string; role: StaffRole; team: string | null; branch: string }>('select id, name, role, team, branch from staff where account_id = $1 and active', [p.userId])).rows[0];
+      const row = (await db.query<NonNullable<Ctx['staff']>>(`select ${STAFF_COLS} from staff where account_id = $1 and active`, [p.userId])).rows[0];
       if (!row) throw new HttpError(403, 'staff', 'Your account is not on this context\'s roster.');
       return (c.staff = row);
     }
     const identity = await auth.authenticate(c, 'console');
     const id = identity?.subject ?? str(c.req.headers['x-staff-id'], 64).trim();
     if (!id) throw new HttpError(400, 'staff', 'X-Staff-Id required: choose who you are from the roster.');
-    const row = (await db.query<{ id: string; name: string; role: StaffRole; team: string | null; branch: string }>('select id, name, role, team, branch from staff where id = $1 and active', [id])).rows[0];
+    const row = (await db.query<NonNullable<Ctx['staff']>>(`select ${STAFF_COLS} from staff where id = $1 and active`, [id])).rows[0];
     if (!row) throw new HttpError(401, 'staff', 'Not an active staff member in the roster.');
     if (row.role === 'officer') throw new HttpError(403, 'forbidden', 'Officers use the handset, not the console.');
     if (!roles.includes(row.role)) throw new HttpError(403, 'forbidden', `Only ${roles.join(' or ')} can do this.`);

@@ -67,12 +67,15 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
       { id: 'D1', name: 'Dispatcher Kim', role: 'dispatch' },
       { id: 'O4471', name: 'Officer 4471', role: 'officer', officerNumber: '4471', team: 'A' },
       { id: 'O5123', name: 'Officer 5123', role: 'officer', officerNumber: '5123', team: 'A' },
+      // A supervisor on patrol: a console role and a handset of their own (BE-19).
+      { id: 'S9', name: 'Sgt Patrol', role: 'team_supervisor', team: 'B', officerNumber: '9901' },
     ];
     for (const [i, st] of roster.entries()) expect((await call('POST', '/api/console/staff', i ? { staff: 'S1', body: st } : { consoleToken: true, body: st })).status).toBe(200);
     await call('POST', '/api/console/staff/S1/shift', { staff: 'S1', body: { day: '2026-11-21', on: true } });
+    await call('POST', '/api/console/staff/S9/shift', { staff: 'S1', body: { day: '2026-11-21', on: true } });
     await db.query("update staff set account_id = $1 where id = 'O4471'", [accountOf4471]);
     // Two handsets with an officer number, and two registered without one ("unknown").
-    for (const officer of ['4471', '5123', 'anonA', 'anonB']) {
+    for (const officer of ['4471', '5123', '9901', 'anonA', 'anonB']) {
       const key = await generateSigningKey();
       keys[officer] = key.keyId;
       const anonymous = officer.startsWith('anon');
@@ -262,6 +265,51 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
     }
   });
 
+  it('BE-19: a supervisor on patrol cannot action an alert about themselves, only cancel their own Code 1 as raised in error', async () => {
+    const h = newHit();
+    await call('POST', '/api/safety/hot-list-hits', { officer: '9901', body: h });
+    clock += 60_000;
+    const soft = (await call('POST', `/api/safety/hot-list-hits/${h.id}/soft-code1`, { officer: '9901', body: {} })).json.alert;
+    expect(soft.recipients).toMatchObject({ fallback: false }); // addressed to S9: their own team's supervisor on shift
+    const seen = (await consoleFeed('S9')).json.alerts.find((a: { id: string }) => a.id === soft.id);
+    expect(seen).toMatchObject({ kind: 'soft_code1', actions: [] });
+    for (const action of ['acknowledge', 'radio_ok', 'escalate']) {
+      expect((await act(soft.id, 'S9', { action, version: soft.version })).json).toMatchObject({ error: 'own_alert' });
+    }
+    expect((await call('POST', `/api/console/alerts/${soft.id}/acknowledge`, { staff: 'S9' })).status).toBe(403); // the old route too
+    expect((await act(soft.id, 'D1', { action: 'radio_ok', version: soft.version })).status).toBe(200); // dispatch closes it
+    // Their own duress Code 1: shown with cancel only; clearing it is for dispatch or another supervisor.
+    const c1 = (await call('POST', '/api/safety/code1', { officer: '9901', body: {} })).json.alert;
+    expect((await consoleFeed('S9')).json.alerts.find((a: { id: string }) => a.id === c1.id)).toMatchObject({ actions: ['cancel'] });
+    expect((await consoleFeed('S1')).json.alerts.find((a: { id: string }) => a.id === c1.id).actions).toEqual(['acknowledge', 'clear', 'cancel']);
+    for (const action of ['acknowledge', 'clear']) expect((await act(c1.id, 'S9', { action, version: 1, outcome: 'x' })).status).toBe(403);
+    expect((await call('POST', `/api/console/alerts/${c1.id}/clear`, { staff: 'S9', body: { outcome: 'x' } })).status).toBe(403);
+    expect((await act(c1.id, 'S9', { action: 'cancel', version: 1, reason: 'Pocket press' })).json.alert).toMatchObject({ status: 'cancelled' });
+  });
+
+  it('BE-19: a supervisor sees every Code 1, their own alerts and the soft Code 1s addressed to them; dispatch sees all', async () => {
+    const h = newHit();
+    await call('POST', '/api/safety/hot-list-hits', { body: h }); // officer 4471, team A: addressed to S1
+    clock += 60_000;
+    const soft = (await call('POST', `/api/safety/hot-list-hits/${h.id}/soft-code1`, { body: {} })).json.alert.id as string;
+    const c1 = (await call('POST', '/api/safety/code1', { officer: '5123', body: {} })).json.alert.id as string;
+    const ids = async (staff: string) => (await consoleFeed(staff)).json.alerts.map((a: { id: string }) => a.id);
+    expect(await ids('S1')).toEqual(expect.arrayContaining([soft, c1]));
+    expect(await ids('D1')).toEqual(expect.arrayContaining([soft, c1]));
+    expect(await ids('S9')).toContain(c1);
+    expect(await ids('S9')).not.toContain(soft);
+    expect((await act(soft, 'S9', { action: 'acknowledge', version: 1 })).status).toBe(403);
+    // Closed: still only on the consoles that could see it.
+    expect((await act(soft, 'S1', { action: 'radio_ok', version: 1 })).status).toBe(200);
+    expect((await consoleFeed('S9')).json.recent.map((a: { id: string }) => a.id)).not.toContain(soft);
+    expect((await consoleFeed('S1')).json.recent.map((a: { id: string }) => a.id)).toContain(soft);
+    // The old console list follows the same rule.
+    const old = async (staff: string) => (await call('GET', '/api/console/alerts?scope=all', { staff })).json.alerts.map((a: { id: string }) => a.id);
+    expect(await old('S9')).not.toContain(soft);
+    expect(await old('D1')).toContain(soft);
+    expect((await call('POST', `/api/safety/code1/${c1}/cancel`, { officer: '5123', body: { reason: 'test' } })).status).toBe(200);
+  });
+
   it("an officer's CODE 1 and a console escalation of the same soft Code 1 at once: no deadlock, one Code 1", async () => {
     const h = newHit();
     await call('POST', '/api/safety/hot-list-hits', { body: h });
@@ -271,7 +319,7 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
     const consoleSide = await db.connect();
     try {
       await consoleSide.query('begin');
-      const row = (await consoleSide.query('select kind, status, recipients from alerts where id = $1 for update', [soft])).rows[0];
+      const row = (await consoleSide.query('select kind, status, recipients, officer_number from alerts where id = $1 for update', [soft])).rows[0];
       // ... while the officer's CODE 1 takes the hit and waits for the soft Code 1.
       const officerSide = tx(db, (q) => officerCode1ForHit(q, SAFETY, { hitId: h.id, officer: '4471', keyId: keys['4471']!, at: clock, now: clock, location: null }));
       for (let i = 0; i < 50 && !(await db.query("select 1 from pg_stat_activity where wait_event_type = 'Lock' and query like '%from alerts where hit_id%'")).rowCount; i++) await new Promise((r) => setTimeout(r, 20));

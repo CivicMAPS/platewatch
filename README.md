@@ -158,6 +158,25 @@ PLATEWATCH_TEST_DATABASE_URL=postgres://… npm run test:server    # API tests a
 PLATEWATCH_TEST_DATABASE_URL=postgres://… npm run smoke:backend  # browser E2E: handset + console
 ```
 
+### Patrol map
+
+Select a line or timing to inspect local work. Tap a single pin twice to open its list or choose a timing where pins overlap. Use Layers to switch to the fixed offline view, show nearby lines or plan approximate timing returns. Home shares the optional nearby filter. Scan selection stays manual. Route lines show straight-line distances only.
+
+The optional `public/geo/zone-directory.json` companion supplies details for reviewed `public/geo/zones.json` polygons. Match the council and `civicmaps.source.name` exactly and use unique zone IDs from those polygons. An invalid directory leaves details unavailable. The example below is synthetic. See the [workplan](docs/plans/MAP-PARITY.md) for activation and verification gates.
+
+```json
+{
+  "version": 1, "source": "Synthetic", "council": "copp",
+  "zones": [{
+    "zoneId": "copp-patrol-10", "colour": "#1a7a6d",
+    "streets": ["First St"], "lanes": ["Test Lane"],
+    "boundaries": [
+      {"compass": "N", "street": "Boundary St", "between": "First to Second", "included": false}
+    ]
+  }]
+}
+```
+
 ### Scan maps
 
 Set `VITE_GOOGLE_MAPS_API_KEY` in the ignored `.env.local` for web and local Android builds,

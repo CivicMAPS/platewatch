@@ -2,7 +2,24 @@
 
 14 December 2026 · [Assessment and evidence A–L](../MAP-PARITY-ASSESSMENT.md) · [WS4](WS4-live-location-map.md) · [Location contracts](../LIVE-LOCATION.md)
 
-This is a proposed breakdown of WS4 S2–S6 into reviewable changes. Existing owner decisions govern. The branch contains planning only. Start with **01**, using the released map as the baseline. An officer should be able to identify their street, inspect work, act and come back without losing position. Keep safety controls and alarms available throughout.
+This is a proposed breakdown of WS4 S2–S6 into reviewable changes. Existing owner decisions govern. The released map is the baseline for **01**. An officer should be able to identify their street, inspect work, act and come back without losing position. Keep safety controls and alarms available throughout.
+
+## Implementation checkpoint · [draft #69](https://github.com/CivicMAPS/platewatch/pull/69)
+
+The checklists below describe acceptance criteria. The table records what can be exercised now and what still needs verification or a decision.
+
+| Phase | Available for review | Remaining work |
+|---|---|---|
+| 01–02 | Patrol layout, line and timing selection, overlap chooser, highlighted pin, second tap within 350 ms, context menu within 40 m, list and scan return, focus from lists and confirmed alarms | Verify touch gestures on Android, accessibility and simultaneous interruptions. A long press depends on the platform emitting a context menu. |
+| 03 | Fixed offline frame, heading and accuracy, zone polygons, manual fallback and retry | Exercise live SDK authentication failure, missing tiles, partial packs and reconnection on device. |
+| 04 | Zone details, boundary inclusion, street and lane counts and device work | S1d review of sources, versioning, shared edges, stale data and real geometry before activation. |
+| 05 | Optional 100 m filter and nearest work using current accuracy warning and fresh GPS | Confirm Q2/Q3, qualify walking and driving traces and retain manual Scan selection until then. |
+| 06–07 | Unit-tested consent rules in server/locationConsent.ts | Confirm route names and Q5. Connect authenticated duties, directory, grants, audit, expiry, change notifications, handset consent and multi-device tests. No live peer positions yet. |
+| 08 | Map Duress and branch incident focus reuse the Code 1 lifecycle | Isolated two-device tests for delivery, withdrawal, reconnect and safety priority. Never test against live dispatch. |
+| 09 | Local returns prioritise the earliest allowance per list within the alarm lead, then nearest stops. Distances are straight-line estimates. | Confirm Q8, Code 2 transitions, Code 21 source, priority policy and navigation contract before adding jobs or ETA. |
+| 10 | Production build, unit and PostgreSQL suites, Chromium regression and focused synthetic smoke | Complete the device matrix, battery and accessibility checks and obtain owner acceptance before release. |
+
+For the focused check, build without a Maps key or connected backend. Serve the build with `npx vite preview --port 4191 --strictPort` and run `node scripts/patrol-map-smoke.mjs http://localhost:4191/#/map` in another shell. The script supplies synthetic polygons, GPS and timings, restricts network requests to local reads and checks the unavailable Duress path.
 
 ## Sequence and dependencies
 

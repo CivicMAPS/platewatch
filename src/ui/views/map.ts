@@ -16,6 +16,7 @@ import { escalatedCode1, onSafetyChange, raiseCode1, safetyState } from '../../l
 import { nearbyMode, nearbyRadius, nearbyWork } from '../../lib/patrolProximity';
 import { periodInForce } from '../../lib/restriction';
 import { geo } from '../../lib/geo';
+import { zoneDirectory, type ZoneDetail } from '../../lib/zoneDirectory';
 import type { ZoneFeature } from '../../lib/geometryImport';
 import { googleMapsConfigured, historyMapId, loadGoogleMaps, onMapsAuthFailure } from '../../lib/googleMaps';
 import { host } from '../../lib/host';
@@ -100,6 +101,9 @@ export function mapView(_params: Record<string, string>, app: App): View {
   let requested = new URLSearchParams(location.hash.split('?')[1]).get('list');
   let focus: LatLng | undefined;
   let zones: ZoneFeature[] = [];
+  let directory = new Map<string, ZoneDetail>();
+  const zoneColour = (z: ZoneFeature) => directory.get(z.properties.zoneId)?.colour;
+  let streetMode = false;
   let segments: Segment[] = [];
   let pins: Pin[] = [];
   let listsById = new Map<string, Kerb>();
@@ -234,7 +238,14 @@ export function mapView(_params: Record<string, string>, app: App): View {
       const response = await fetch(`${import.meta.env.BASE_URL}geo/zones.json`, { signal: AbortSignal.timeout(10000) });
       if (!response.ok) throw new Error('No zone file');
       const data = await response.json();
-      zones = zonesFromFile(data);
+      zones = zonesFromFile(data, settings.council || undefined);
+      directory.clear();
+      if (zones.length) {
+        const detail = await fetch(`${import.meta.env.BASE_URL}geo/zone-directory.json`, { signal: AbortSignal.timeout(4000) })
+          .then(r => r.ok ? r.json() : null).catch(() => null);
+        if (disposed) return;
+        directory = zoneDirectory(detail, data.civicmaps.council, data.civicmaps.source.name, zones);
+      }
       zoneNote = zones.length ? '' : 'not loaded · invalid or empty file';
     } catch (error) {
       zoneNote = zones.length ? 'last loaded' : error instanceof SyntaxError ? 'not loaded · invalid file' : 'not loaded';
@@ -246,12 +257,12 @@ export function mapView(_params: Record<string, string>, app: App): View {
   /* ── Google Maps ── */
 
   async function startGoogle() {
-    if (disposed || gmap || !navigator.onLine || !googleMapsConfigured) return;
+    if (streetMode || disposed || gmap || !navigator.onLine || !googleMapsConfigured) return;
     state = 'loading';
     app.update();
     try {
       lib = await loadGoogleMaps();
-      if (disposed || !navigator.onLine) return;
+      if (streetMode || disposed || !navigator.onLine) return;
       canvasHost.value?.append(canvas);
       const p = here() ?? { lat: -37.8456, lng: 144.9589 };
       gmap = new lib.Map(canvas, {
@@ -288,7 +299,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const ids = { assigned: assigned(), selected: selectedZone, current: current() };
     if (layers.zones) for (const z of zones) {
       const s = ZONE_STYLES[zoneState(z.id, ids)];
-      const colour = cssColour('--civic-secondary', '#0E7C86');
+      const colour = zoneColour(z) ?? cssColour('--civic-secondary', '#0E7C86');
       const poly = new google.maps.Polygon({ map: gmap, paths: zonePaths(z), strokeColor: colour, fillColor: colour, ...s, clickable: true });
       poly.addListener('click', () => { closeWork(); layersOpen = false; selectedZone = selectedZone === z.id ? null : z.id; drawGoogle(); app.update(); });
       drawn.push({ remove: () => poly.setMap(null) });
@@ -384,8 +395,13 @@ export function mapView(_params: Record<string, string>, app: App): View {
       ${online ? html`<button type="button" class=${btn} aria-label=${`Map type: ${TYPE_LABEL[mapType]}`} data-testid="map-type" @click=${cycleType}>${icon(mapType === 'roadmap' ? 'map' : 'globe')}</button>` : nothing}
       <button type="button" class=${btn} aria-label="Layers" aria-expanded=${layersOpen} data-testid="map-layers" @click=${() => { closeWork(); layersOpen = !layersOpen; selectedZone = null; drawGoogle(); app.update(); }}>${icon('layers')}</button>
     </div>
-    ${layersOpen ? html`<fieldset class="absolute right-3 bottom-24 z-30 w-56 rounded-xl border border-neutral-200 bg-surface p-3 shadow-lg" data-testid="layers-panel">
+    ${layersOpen ? html`<fieldset class="absolute right-3 bottom-24 z-30 max-h-[52%] w-56 overflow-auto rounded-xl border border-neutral-200 bg-surface p-3 shadow-lg" data-testid="layers-panel">
       <legend class="sr-only">Layers</legend>
+      ${googleMapsConfigured && navigator.onLine ? html`<button class="btn-secondary min-h-11 w-full" @click=${() => {
+        streetMode = online;
+        layersOpen = false;
+        if (streetMode) goOffline(); else void startGoogle();
+      }}>${online ? 'Use street map' : 'Retry Google Maps'}</button>` : nothing}
       <label class="flex min-h-11 items-center gap-3 text-sm"><input class="h-5 w-5" type="checkbox"
         .checked=${nearbyMode.has(app)} @change=${() => {
           if (nearbyMode.has(app)) nearbyMode.delete(app); else nearbyMode.add(app);
@@ -529,12 +545,27 @@ export function mapView(_params: Record<string, string>, app: App): View {
   function zonePanel(): TemplateResult | typeof nothing {
     const z = zones.find((x) => x.id === selectedZone);
     if (!z) return nothing;
-    const inThisZone = segments.filter((s) => inZone(s.zone, z));
+    const detail = directory.get(z.properties.zoneId);
+    const inThisZone = [...listsById.values()].filter(l => inZone(l, z));
     return html`<section class="absolute left-3 right-20 bottom-24 z-30 max-w-sm max-h-[45%] overflow-auto rounded-xl border border-neutral-200 bg-surface shadow-lg" data-testid="zone-panel" aria-label=${`Zone ${zoneName(z)}`}>
       <header class="flex items-center justify-between gap-2 bg-secondary px-3 py-2 text-white">
         <h2 class="truncate text-base font-bold">${zoneName(z)}</h2>
         <button type="button" class="btn-chrome px-2" aria-label="Close zone" @click=${() => { selectedZone = null; drawGoogle(); app.update(); }}>${icon('x')}</button>
       </header>
+      <div class="grid gap-2 px-3 py-2 text-sm">
+        <span class="font-bold">${[assigned() === z.id && 'Assigned', current() === z.id && 'Current'].filter(Boolean).join(' · ')}</span>
+        ${detail ? html`<details open>
+          <summary class="cursor-pointer font-bold">Boundaries (${detail.boundaries.length})</summary>
+          <table class="w-full text-left text-xs"><tbody>
+            ${detail.boundaries.map(b => html`<tr class="border-b border-neutral-200">
+              <th class="pr-2">${b.compass}</th><td class="py-2">${b.street}<br/>${b.between}</td>
+              <td>${b.included ? 'Included' : 'Excluded'}</td></tr>`)}
+          </tbody></table></details>
+          <details><summary class="cursor-pointer font-bold">Streets (${detail.streets.length}) and lanes (${detail.lanes.length})</summary>
+          <ul>${detail.streets.map(name => html`<li>${name}</li>`)}${detail.lanes.map(name => html`<li>Lane · ${name}</li>`)}</ul></details>`
+          : html`<p>Boundary and street directory unavailable.</p>`}
+        <strong>On this device (${inThisZone.length})</strong>
+      </div>
       <ul class="divide-y divide-neutral-200 text-sm">
         ${inThisZone.length ? inThisZone.map((s) => html`<li><button class="min-h-11 w-full px-3 text-left" @click=${() => focusList(s.id)}>${s.name}</button></li>`) : html`<li class="px-3 py-2 text-neutral-600">No segments in this zone on this device.</li>`}
       </ul>
@@ -549,7 +580,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const near = (q: LatLng) => within(q, p, OFFLINE_REACH_M);
     const ids = { assigned: assigned(), current: current(), selected: selectedZone };
     const areas = layers.zones ? zones.map(z => ({
-      id: z.id, label: zoneName(z), rings: zonePaths(z), ...ZONE_STYLES[zoneState(z.id, ids)],
+      id: z.id, label: zoneName(z), colour: zoneColour(z), rings: zonePaths(z), ...ZONE_STYLES[zoneState(z.id, ids)],
       select: () => { closeWork(); layersOpen = false; selectedZone = selectedZone === z.id ? null : z.id; app.update(); },
     })).sort((a, b) => a.zIndex - b.zIndex) : [];
     const heading = position.live ? usableHeading(fix?.heading) : null;

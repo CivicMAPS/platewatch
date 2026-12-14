@@ -18,6 +18,7 @@ export interface LocationPin {
 
 /** A line drawn on the street map (the patrol map's segment lines, WS4 S2). */
 export interface LocationArea {
+  colour?: string;
   id: string;
   label: string;
   rings: { lat: number; lng: number }[][];
@@ -187,7 +188,7 @@ export function locationMap(update: () => void) {
             @load=${() => mark(tile.url, 'loaded')} @error=${() => void fallback(tile.url)} />`)}
           ${polygons.length || markers.some(m => m.radius) ? html`<svg class="pointer-events-none absolute inset-0 h-full w-full">
             ${polygons.map(({ area, d }) => svg`<path data-zone=${area.id} d=${d} fill-rule="evenodd"
-              fill="var(--civic-secondary)" fill-opacity=${area.fillOpacity} stroke="var(--civic-secondary)"
+              fill=${area.colour ?? 'var(--civic-secondary)'} fill-opacity=${area.fillOpacity} stroke=${area.colour ?? 'var(--civic-secondary)'}
               stroke-opacity=${area.strokeOpacity} stroke-width=${area.strokeWeight} class="pointer-events-auto cursor-pointer"
               role="button" tabindex="0" aria-label=${area.label} @click=${area.select}
               @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); area.select(); } }} />`)}

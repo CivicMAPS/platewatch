@@ -16,10 +16,15 @@ try {
       properties: { zoneId: 'copp-patrol-' + code, scheme: 'patrol', code, displayName: 'Test zone ' + code },
     });
     const fetch = window.fetch.bind(window);
-    window.fetch = (url, opts) => String(url).endsWith('geo/zones.json') ? Response.json({
+    window.fetch = async (url, opts) => String(url).endsWith('geo/zones.json') ? Response.json({
       type: 'FeatureCollection',
       civicmaps: { contract: 'civicmaps.geometry_import', version: 1, dataset: 'zones', council: 'copp', source: { kind: 'owner-polygons', name: 'Synthetic' } },
       features: [feature('10',144.9,145), feature('11',145,145.1)],
+    }) : String(url).endsWith('geo/zone-directory.json') ? Response.json({
+      version: 1, source: 'Synthetic', council: 'copp', zones: [{
+        zoneId: 'copp-patrol-10', colour: '#1a7a6d', lanes: ['Test Lane'], streets: ['First St'],
+        boundaries: [{ compass: 'N', street: 'Boundary St', between: 'First to Second', included: false }],
+      }],
     }) : fetch(url, opts);
     navigator.geolocation.watchPosition = (success, failure) => {
       window.moveFix = longitude => success({ coords: { latitude: -37.9, longitude, accuracy: 4, heading: 90 }, timestamp: Date.now() });
@@ -44,6 +49,7 @@ try {
   }), 'Keep north clear of navigation and the officer ring above timing dots');
   await page.click(zone);
   await page.waitForSelector('[data-testid=zone-panel]');
+  await page.waitForFunction(() => document.querySelector('[data-testid=zone-panel]')?.textContent.includes('Excluded'));
   await page.evaluate(() => window.moveFix(145.05));
   assert.match(await page.$eval(zone, el => el.textContent), /Test zone 11/);
   assert.match(await page.$eval('[data-testid=zone-panel]', el => el.textContent), /Test zone 10/);

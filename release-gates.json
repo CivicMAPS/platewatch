@@ -21,7 +21,12 @@
       "introducedBy": "owner review 2 of workstream 1 (13/12/2026)",
       "requires": "The deployed standalone PlateWatch server is a release that advertises handoff-1.1 on /api/health (this branch or later). Checked live by the release checker.",
       "why": "On 13/12/2026 the deployed server (1.5.5) lists only tag-permits. Every new hand-off is 1.1, so a client released before the server would refuse every issue against it.",
-      "satisfiedBy": null
+      "satisfiedBy": {
+        "version": "1.6.2",
+        "commit": "036e4da17cb305f38aafe32397062ac8cc268749",
+        "deployed": "14/12/2026 (docs/plans/DEPLOY-standalone-server.md section 8)",
+        "approvedBy": "owner, 14/12/2026"
+      }
     }
   ]
 }

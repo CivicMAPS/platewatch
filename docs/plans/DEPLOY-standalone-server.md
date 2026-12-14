@@ -5,8 +5,13 @@
 - tagging the new release once the release gates are closed.
 
 **The owner chose option A (rehearsal on a restored snapshot) on 14/12/2026.** Run R1–R4 (§3) and
-pass all four before P5. Nothing in this document has been done yet. The executing agent's checklist is
+pass all four before P5. The executing agent's checklist is
 [`HANDOFF-field-test-release-1.6.2.md`](HANDOFF-field-test-release-1.6.2.md).
+
+**Deployed 14/12/2026, 06:15–06:18 UTC:** `main` at `036e4da17cb305f38aafe32397062ac8cc268749`
+(server code unchanged since `e3342b8`; #60–#62 changed only the client, scripts and tests). R1–R4
+and P1–P7 passed; P8 waits for the handsets. The commands, results and how it was run (from AWS
+CodeBuild, because no machine with Docker was available) are in §8.
 
 | | |
 |---|---|
@@ -58,7 +63,8 @@ rolled back and the server stops. The health check then fails and ECS restores t
 
 **Expected start-up log:**
 - `migrations applied: 018_accounts, 019_duty, 020_alert_hit_rules`;
-- C001 and C002 applied in the control schema;
+- C001 and C002 applied in the control schema. **These are not logged** (`openControl` in
+  `server/tenancy.ts` discards the applied list); check `platewatch_control.schema_migrations`;
 - the warning `data still in schema public`.
 
 **The old image tolerates the migrated schema.** This matters during the rollout (the old task keeps
@@ -202,7 +208,35 @@ HTTPS load balancer.
    deploy; check 12 in §5.
 3. **Q15:** sunset periods for the legacy paths. Unchanged by this plan.
 4. **The data move (P11):** when, after field testing starts.
-5. **Release prep (handoff T1, T1b):**
-   - `android/app/build.gradle` has `versionName "1.6.0"` while the package is 1.6.2. T1 fixes this before P10.
-   - #52: `npm run smoke:backend` times out on stale text. T1b fixes it and runs the full backend flow before the deploy.
-   - (`docs/BACKEND.md` §Migrations already says the next migration is `021_`.)
+5. ~~Release prep (handoff T1, T1b)~~ **Done:** #61 (`b205e87`) and #62 (`036e4da`, fixes #52).
+
+## 8. Deploy log, 14/12/2026
+
+Agent-run (Claude Code) on the owner's approvals of 14/12/2026 (deploy `main`; option A; "we need to
+complete this another way" when no desktop terminal was available). All AWS calls in account
+597663815195, `ap-southeast-2`.
+
+**How it was run.** `cdk deploy` builds the image with Docker. Neither the agent's container nor the
+owner had Docker, so a temporary CodeBuild project (`platewatch-deploy`, Amazon Linux standard 5.0,
+privileged, Node 22) ran the CDK commands from a `git archive` zip of the commit. Its service role
+`PlateWatchDeployBuild` could only write its own logs, read the zip, and assume the account's CDK
+bootstrap roles. The project, the role and the zip were deleted after P7; the build logs stay in
+CloudWatch log group `/aws/codebuild/platewatch-deploy`.
+
+| Step | What was done | Result |
+|---|---|---|
+| P4 | Build `14b97867-5004-4448-83a6-ca81bed29c72`: `cdk diff PlateWatchApp`, then `cdk deploy --method=prepare-change-set` (publishes the image, executes nothing) | `PlateWatchDns`: no differences. `PlateWatchApp`: task definition replaced and service updated. The whole template differs from the live one in one value: the image, `154e07b6…` → `99af8578c597fe7a99b0257f1c25faae9e307251b6a351c00121ea9a39ece615`. Change set deleted after inspection |
+| R1 | Restored `rds:platewatchapp-databaseb269d8bb-kykygonsyfp8-2026-12-13-18-50` to `platewatch-rehearsal-036e4da` (same subnet group and security group, no public access) | Available |
+| R2 | One-off Fargate task, image `99af8578…`, live task configuration with `PGHOST` pointed at the copy | `data still in schema public` warning; `migrations applied: 018_accounts, 019_duty, 020_alert_hit_rules`; `listening`. A read-only query on the copy: `platewatch_control.schema_migrations` = `C001_tenancy`, `C002_identity`; `public` latest = `020_alert_hit_rules` |
+| R3 | One-off task, live image `154e07b6…` (`3d808cd`), against the migrated copy | `listening`; no errors |
+| R4 | Deleted the instance (no final snapshot) and the two rehearsal task definitions | Gone |
+| P1 | CI on `036e4da` (test, apk) | Green on #62 before merge |
+| P2 | Quiet window | Synthetic field-test data only; no field testers active |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:10`; manual snapshot `pre-036e4da-20261214` | Available before P5 |
+| P5 | Build `916aa50b-a0ac-460c-a359-2a63498bce59`: `cdk deploy PlateWatchApp --exclusively`, after a check that the image is the rehearsed `99af8578…` | Stack `UPDATE_COMPLETE`; service on task definition `:11` |
+| P6 | Rollout | New task `88f1bbc2…` healthy, old task drained; its log matches §2 Forward, with no errors |
+| P7 | `GET /api/health` | `{"ok":true,"council":"com","version":"1.6.2","features":["tag-permits","handoff-1.1"]}`; `/console/` and `/` 200 |
+| P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets |
+
+**Rollback.** Set the service back to task definition `:10` (the old image runs on the migrated
+schema, R3), or restore `pre-036e4da-20261214` as §2 describes.

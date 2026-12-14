@@ -282,7 +282,10 @@ export function mapView(_params: Record<string, string>, app: App): View {
     }
   }
 
+  const currentFocus = () => patrolFocus(follow, gmap?.getCenter?.()?.toJSON() ?? focus);
+
   function clearGoogle() {
+    if (!disposed && gmap) focus = currentFocus();
     for (const d of drawn) d.remove();
     drawn = [];
     if (own) own.map = null;
@@ -545,7 +548,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     returns.set(app, {
       key, owner: owner(), choice, layers, follow, mapType,
       // A pan after opening a list supersedes its original focus, including on offline return.
-      focus: patrolFocus(follow, gmap?.getCenter?.()?.toJSON() ?? focus),
+      focus: currentFocus(),
       zoom: gmap?.getZoom(),
     });
     history.replaceState({ ...history.state, patrolKey: key }, '');

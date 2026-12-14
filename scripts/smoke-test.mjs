@@ -52,6 +52,7 @@ function googleMapsFixture() {
   class Map {
     constructor(canvas, options) {
       this.canvas = canvas;
+      this.center = options.center;
       this.setOptions(options);
     }
     setOptions({ gestureHandling, zoomControl }) {
@@ -59,8 +60,12 @@ function googleMapsFixture() {
       if (zoomControl !== undefined) this.canvas.dataset.zoomControl = String(zoomControl);
     }
     fitBounds(bounds) { this.canvas.dataset.fittedPins = String(bounds.points.length); }
-    addListener() { return { remove() {} }; }
-    panTo(p) { this.canvas.dataset.centre = `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`; }
+    addListener(event, callback) {
+      if (event === 'dragstart') this.canvas.simulatePan = point => { callback(); this.center = point; };
+      return { remove() {} };
+    }
+    getCenter() { return { toJSON: () => this.center }; }
+    panTo(p) { this.center = p; this.canvas.dataset.centre = `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`; }
     getZoom() { return 17; }
     setZoom() {}
     setMapTypeId(type) { this.canvas.dataset.mapType = type; }
@@ -2108,6 +2113,16 @@ async function main() {
   await page.setGeolocation({ ...GPS, accuracy: 250 });
   if (usingGoogle) await page.waitForFunction(() => document.querySelector('[data-testid=google-patrol-map]')?.dataset.accuracyRadius === '60');
   await page.setGeolocation(GPS);
+  if (usingGoogle) {
+    await page.$eval('[data-testid=google-patrol-map]', canvas => canvas.simulatePan({ lat: -37.83, lng: 144.96 }));
+    await page.click('[data-testid=layers-panel] button');
+    await page.waitForSelector('[data-testid=offline-patrol-map]');
+    if (await page.$('[data-testid=offline-patrol-map] [data-testid=own-marker]')) {
+      throw new Error('Street map lost the panned centre and returned to the distant officer');
+    }
+    await page.click('[data-testid=map-recentre]');
+    await page.waitForSelector('[data-testid=offline-patrol-map] [data-testid=own-marker]');
+  }
   log('patrol map: own position (accuracy circle capped at 60 m), recentre, map type online, layers with zones dark until loaded');
 
   await page.removeScriptToEvaluateOnNewDocument(alarmAnswerer.identifier);

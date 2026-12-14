@@ -17,14 +17,15 @@ import { googleMapsConfigured, historyMapId, loadGoogleMaps, onMapsAuthFailure }
 import { host } from '../../lib/host';
 import { loadRoadReference, pointsFor } from '../../lib/kerbPositions';
 import {
-  accuracyRadius, assignedZoneId, currentZoneId, frameAround, headingLabel, inZone, lineWithin, orderAlong, PIN_CLASSES, PIN_LABELS, pinState, SEGMENT_STYLES,
+  accuracyRadius, patrolPosition, assignedZoneId, currentZoneId, frameAround, headingLabel, inZone, lineWithin, orderAlong, PIN_CLASSES, PIN_LABELS, pinState, SEGMENT_STYLES,
   segmentStatus, usableHeading, within, ZONE_STYLES, zoneName, zonePaths, zonesFromFile, zoneState, zoneStatus, type PinState, type SegmentStatus, type ZoneMembership,
 } from '../../lib/patrolMap';
 import { autoSegmentName } from '../../lib/displayText';
 import type { LatLng } from '../../lib/segmentPosition';
 import type { GeoFix, TimedList } from '../../lib/types';
 import type { App, View } from '../app';
-import { header, icon } from '../components';
+import { patrolControls } from '../patrolControls';
+import { icon } from '../components';
 import { locationMap, type LocationLine, type LocationPin } from '../locationMap';
 
 type MapType = 'roadmap' | 'satellite' | 'hybrid';
@@ -61,7 +62,8 @@ export function mapView(_params: Record<string, string>, app: App): View {
   let segments: Segment[] = [];
   let pins: Pin[] = [];
   let fix: GeoFix | null = null;
-  let geoNote = 'Finding your position…';
+  let position = patrolPosition(geo.state, Date.now());
+  let clock: number | undefined;
   let selectedZone: string | null = null;
   let follow = true;
   let mapType: MapType = 'roadmap';
@@ -88,7 +90,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
 
   const here = (): LatLng | null => (fix ? { lat: fix.latitude, lng: fix.longitude } : null);
   const assigned = () => assignedZoneId(zones, host()?.patrolArea);
-  const current = () => currentZoneId(zones, here(), zones.find((z) => z.id === assigned())?.properties.scheme ?? 'patrol');
+  const current = () => currentZoneId(zones, position.live ? here() : null, zones.find((z) => z.id === assigned())?.properties.scheme ?? 'patrol');
 
   async function load() {
     const [lists, observations, settings] = await Promise.all([getLists(), getAllActiveObservations(), getSettings(), loadRoadReference()]);
@@ -176,14 +178,14 @@ export function mapView(_params: Record<string, string>, app: App): View {
     if (!gmap || !lib) return;
     const p = here();
     if (!p) return;
-    const heading = usableHeading(fix?.heading);
+    const heading = usableHeading(position.live ? fix?.heading : null);
     if (!own) own = new lib.AdvancedMarkerElement({ map: gmap, position: p, title: 'Your position', zIndex: 50, content: ownMarkerElement(heading) });
     else { own.position = p; own.content = ownMarkerElement(heading); }
     const radius = accuracyRadius(fix?.accuracy);
     const colour = cssColour('--status-pending', '#2563EB');
     if (!circle) circle = new google.maps.Circle({ map: gmap, center: p, radius, strokeColor: colour, strokeOpacity: 0.4, strokeWeight: 1, fillColor: colour, fillOpacity: 0.12, clickable: false });
     else { circle.setCenter(p); circle.setRadius(radius); }
-    if (follow) gmap.panTo(p);
+    if (follow && position.live) gmap.panTo(p);
   }
 
   /* ── Controls ── */
@@ -198,9 +200,9 @@ export function mapView(_params: Record<string, string>, app: App): View {
   const toggleLayer = (k: keyof typeof layers) => { layers = { ...layers, [k]: !layers[k] }; drawGoogle(); app.update(); };
 
   function compass(): TemplateResult | typeof nothing {
-    const heading = usableHeading(fix?.heading);
+    const heading = usableHeading(position.live ? fix?.heading : null);
     if (heading === null) return nothing;
-    return html`<div class="pointer-events-none absolute top-3 right-3 z-20 flex h-14 w-14 flex-col items-center justify-center rounded-full border border-primary-light/60 bg-primary-dark shadow-lg"
+    return html`<div class="pointer-events-none absolute top-32 right-3 z-20 flex h-14 w-14 flex-col items-center justify-center rounded-full border border-primary-light/60 bg-primary-dark shadow-lg"
       role="img" aria-label=${`Heading ${headingLabel(heading)}`} data-testid="compass">
       <svg class="h-8 w-8" viewBox="0 0 24 24" style=${`transform: rotate(${heading}deg)`} aria-hidden="true">
         <path d="M12 2 L15 11 L12 9 L9 11 Z" fill="var(--status-pending)" /><path d="M12 22 L9 13 L12 15 L15 13 Z" fill="var(--civic-neutral-500)" />
@@ -210,20 +212,20 @@ export function mapView(_params: Record<string, string>, app: App): View {
   }
 
   function controls(online: boolean): TemplateResult {
-    const zs = zoneStatus(zones, assigned(), current());
+    const zs = zoneStatus(zones, position.live ? assigned() : null, current());
     const pill = zs.kind === 'none' ? nothing : html`<div role="status" data-testid="zone-status"
       class="pointer-events-auto flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs font-bold uppercase tracking-wider shadow-lg
         ${zs.kind === 'assigned' ? 'border-active bg-active-bg text-active-strong' : zs.kind === 'in' ? 'border-secondary bg-surface text-secondary' : 'border-alert bg-alert-bg text-alert-strong'}">
       ${icon(zs.kind === 'assigned' ? 'check' : 'zone', 'h-4 w-4')}<span class="truncate">${zs.label}</span></div>`;
     const btn = 'pointer-events-auto inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-primary-light/60 bg-primary-dark text-white shadow-lg disabled:opacity-50';
-    return html`<div class="pointer-events-none absolute inset-x-3 bottom-3 z-20 flex items-center justify-end gap-2.5">
+    return html`<div class="pointer-events-none absolute inset-x-3 bottom-8 z-20 flex items-center justify-end gap-2.5">
       ${pill}
       <button type="button" class=${`${btn} ${follow ? 'ring-2 ring-pending' : ''}`} aria-label=${follow ? 'Following your position' : 'Recentre on your position'}
         aria-pressed=${follow} ?disabled=${!fix} data-testid="map-recentre" @click=${recentre}>${icon('locate')}</button>
       ${online ? html`<button type="button" class=${btn} aria-label=${`Map type: ${TYPE_LABEL[mapType]}`} data-testid="map-type" @click=${cycleType}>${icon(mapType === 'roadmap' ? 'map' : 'globe')}</button>` : nothing}
       <button type="button" class=${btn} aria-label="Layers" aria-expanded=${layersOpen} data-testid="map-layers" @click=${() => { layersOpen = !layersOpen; app.update(); }}>${icon('layers')}</button>
     </div>
-    ${layersOpen ? html`<fieldset class="absolute right-3 bottom-20 z-30 w-56 rounded-xl border border-neutral-200 bg-surface p-3 shadow-lg" data-testid="layers-panel">
+    ${layersOpen ? html`<fieldset class="absolute right-3 bottom-24 z-30 w-56 rounded-xl border border-neutral-200 bg-surface p-3 shadow-lg" data-testid="layers-panel">
       <legend class="sr-only">Layers</legend>
       ${([['segments', 'Segment lines'], ['timings', 'Timings'], ['zones', 'Zones']] as const).map(([k, label]) => {
         const none = k === 'zones' && !zones.length;
@@ -238,7 +240,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const z = zones.find((x) => x.id === selectedZone);
     if (!z) return nothing;
     const inThisZone = segments.filter((s) => inZone(s.zone, z));
-    return html`<section class="absolute inset-x-3 top-3 z-30 max-h-[45%] overflow-auto rounded-xl border border-neutral-200 bg-surface shadow-lg" data-testid="zone-panel" aria-label=${`Zone ${zoneName(z)}`}>
+    return html`<section class="absolute left-3 right-20 bottom-24 z-30 max-w-sm max-h-[45%] overflow-auto rounded-xl border border-neutral-200 bg-surface shadow-lg" data-testid="zone-panel" aria-label=${`Zone ${zoneName(z)}`}>
       <header class="flex items-center justify-between gap-2 bg-secondary px-3 py-2 text-white">
         <h2 class="truncate text-base font-bold">${zoneName(z)}</h2>
         <button type="button" class="btn-chrome px-2" aria-label="Close zone" @click=${() => { selectedZone = null; drawGoogle(); app.update(); }}>${icon('x')}</button>
@@ -253,7 +255,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
 
   function offlineMap(): TemplateResult {
     const p = here();
-    if (!p || !fix) return html`<p class="grid h-full place-items-center p-6 text-center text-sm text-neutral-600" role="status" data-testid="map-waiting">${geoNote}</p>`;
+    if (!p || !fix) return html`<p class="grid h-full place-items-center p-6 text-center text-sm text-neutral-600" data-testid="map-waiting">Waiting for a map centre</p>`;
     const near = (q: LatLng) => within(q, p, OFFLINE_REACH_M);
     const mapPins: LocationPin[] = [
       { id: 'own', fix, marker: html`<span data-testid="own-marker" class="block h-4 w-4 rounded-full border-2 border-white bg-pending shadow"></span>` },
@@ -268,23 +270,48 @@ export function mapView(_params: Record<string, string>, app: App): View {
     }) : [];
     return offline.render({
       title: 'Map', testId: 'offline-patrol-map', label: 'Street map around your position, north up', fill: true, bare: true,
-      pins: mapPins, frame: frameAround(p), lines, overlay: html`${compass()}${controls(false)}`,
+      pins: mapPins, frame: frameAround(p), lines,
+    });
+  }
+
+  function startWatch() {
+    if (!geo.watching) { geo.start(); geoStarted = geo.watching; }
+  }
+
+  function updatePosition() {
+    const before = current();
+    position = patrolPosition(geo.state, Date.now());
+    fix = geo.state.status === 'fix' ? geo.state.fix : null;
+    if (!fix) {
+      if (own) own.map = null;
+      own = undefined;
+      circle?.setMap(null);
+      circle = undefined;
+    }
+    if (current() !== before) drawGoogle(); else drawOwn();
+    app.update();
+  }
+
+  function navigation() {
+    const z = zones.find((item) => item.id === current());
+    return patrolControls({
+      zone: z && zoneName(z),
+      assigned: !!z && z.id === assigned(),
+      status: position.label,
+      retry: geo.state.status === 'denied' || (geo.state.status === 'error' && geoStarted)
+        ? () => { if (geoStarted) geo.stop(); startWatch(); } : undefined,
+      navigate: (path) => app.navigate(path),
+      inspect: () => { selectedZone = z?.id ?? null; layersOpen = false; drawGoogle(); app.update(); },
     });
   }
 
   return {
     async mount() {
-      unsubGeo = geo.subscribe((s) => {
-        if (s.status === 'fix') {
-          const before = current();
-          fix = s.fix;
-          if (current() !== before) drawGoogle(); else drawOwn(); // the zone they stand in changed: restyle the zones
-          app.update();
-        }
-        else if (s.status === 'denied' || s.status === 'error') { geoNote = 'Location is off. Turn on location to see your position.'; app.update(); }
-        else if (s.status === 'unsupported') { geoNote = 'This device cannot give a position.'; app.update(); }
-      });
-      if (!geo.watching) { geo.start(); geoStarted = true; }
+      unsubGeo = geo.subscribe(updatePosition);
+      startWatch();
+      clock = window.setInterval(() => {
+        if (position.live && !patrolPosition(geo.state, Date.now()).live) updatePosition();
+      }, 1000);
       unsubAuth = onMapsAuthFailure(() => { clearGoogle(); state = 'fallback'; app.update(); });
       window.addEventListener('online', startGoogle);
       window.addEventListener('offline', goOffline);
@@ -301,19 +328,20 @@ export function mapView(_params: Record<string, string>, app: App): View {
       window.removeEventListener('online', startGoogle);
       window.removeEventListener('offline', goOffline);
       clearInterval(timer);
+      clearInterval(clock);
       offline.close();
       clearGoogle();
     },
     render() {
       const online = state !== 'fallback';
       return html`<div class="flex h-dvh flex-col">
-        ${header({ title: 'Map', back: () => app.navigate('/') })}
         <main class="relative min-h-0 flex-1 overflow-hidden" data-testid="patrol-map">
           ${online
             ? html`<div class="h-full" role="region" aria-label="Google Maps patrol map" ${ref(canvasHost)}></div>
                 ${state === 'loading' ? html`<p class="absolute inset-0 grid place-items-center text-sm text-neutral-600" role="status">Loading Google Maps…</p>` : nothing}
-                ${compass()}${controls(true)}`
+                `
             : offlineMap()}
+          ${navigation()}${compass()}${controls(online)}
           ${zonePanel()}
         </main>
       </div>`;

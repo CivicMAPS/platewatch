@@ -7,6 +7,8 @@ try {
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
   await page.setViewport({ width: 360, height: 800 });
+  const cdp = await page.createCDPSession();
+  await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 44, bottom: 24 } });
   await page.evaluateOnNewDocument(() => {
     const feature = (code, x, right) => ({
       type: 'Feature', id: 'z' + code,
@@ -34,6 +36,8 @@ try {
   assert.ok(await page.evaluate(() => {
     const north = [...document.querySelectorAll('span')].find(el => el.textContent === '↑ N');
     const back = document.querySelector('[aria-label="Back to Home"]');
+    if (document.querySelector("[data-testid=patrol-map]").getBoundingClientRect().bottom > innerHeight - 24) return false;
+    if (back.getBoundingClientRect().top < 44 || document.querySelector("[data-testid=map-gps]").getBoundingClientRect().top < 44) return false;
     const own = document.querySelector('[data-testid=own-marker]');
     return north.getBoundingClientRect().top > back.getBoundingClientRect().bottom
       && Number(getComputedStyle(own.parentElement).zIndex) > 0;

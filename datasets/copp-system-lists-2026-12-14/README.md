@@ -9,7 +9,7 @@ unchanged.
 
 | File | What it holds |
 |---|---|
-| [`copp-kerbs.system-lists.json`](copp-kerbs.system-lists.json) | 1,454 City of Port Phillip kerbs: 1,448 timed, 6 permit zones (`platewatch.backup` v2) |
+| [`copp-kerbs.system-lists.json`](copp-kerbs.system-lists.json) | 1,454 City of Port Phillip kerbs: 1,447 timed, 7 permit zones (`platewatch.backup` v2) |
 | [`mbcc-kerbs.system-lists.json`](mbcc-kerbs.system-lists.json) | 3 Maribyrnong kerbs from officer field lists (`platewatch.backup` v2) |
 | [`kerb-decisions.csv`](kerb-decisions.csv) | Every kerb decision: added, replaced, kept, filled or left out, with the source file and reason |
 | [`consolidation-summary.json`](consolidation-summary.json) | Counts per source file, and the files not imported |
@@ -100,6 +100,9 @@ same plate and area, for 236 published.
     `copp-230550`, `copp-230493`.
 - **Names.** One convention: `E Docker St · Ormond Rd to Ormond Esp`, with `· Part N` from the extent
   ID where a kerb is split. Names already in that style were kept.
+- **Permit-only periods.** Docker, Goldsmith and Vautier keep their timed signs with separate
+  untimed permit controls. North Charnwood is an all-day permit zone. Verify east Goldsmith
+  (Gordon to Byron) before field use. Its handset area 15 conflicts with the weekend note for 17.
 - **Sign notes.** RPA sign notes were written in one form (`Except COPP-RPA-16 permits`,
   `COPP-RPA-9 permit holders only`), and an end time of 00:00 became 24:00.
 - **Patrol zones.** Patrol zone names were corrected where the name and number disagreed.

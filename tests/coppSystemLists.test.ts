@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { parseBackup } from '../src/lib/backup';
 import { segmentKey } from '../src/lib/importer';
 import { councilOf } from '../src/lib/listIndex';
-import { validateRestriction } from '../src/lib/restriction';
+import { permitZoneInForce, restrictionInForce, validateRestriction } from '../src/lib/restriction';
 import type { PermitZoneList, TimedList } from '../src/lib/types';
 
 /** System kerb lists of 14 Dec 2026 (datasets/copp-system-lists-2026-12-14/README.md). */
@@ -30,6 +30,21 @@ describe(dir, () => {
           const ruskin = lists.filter(l => l.name.includes('Ruskin St') && l.type === 'timed' && l.noPermitRestrictions);
           expect(ruskin).toHaveLength(4);
         }
+      });
+
+      it('keeps permit-only periods out of the timing engine', () => {
+        const timed = lists.filter((l): l is TimedList => l.type === 'timed');
+        expect(timed.flatMap(l => l.restrictions).some(r => r.code === 'PZ')).toBe(false);
+        if (council !== 'copp') return;
+        const mixed = timed.filter(l => l.untimedControls?.some(c => c.control === 'permit_zone'));
+        expect(mixed).toHaveLength(3);
+        const night = new Date(2026, 11, 14, 19).getTime();
+        for (const l of mixed) {
+          expect(permitZoneInForce(l, night)).toBe(true);
+          expect(restrictionInForce(l, night)).toBeFalsy();
+          expect(restrictionInForce(l, new Date(2026, 11, 14, 12).getTime())).toBeTruthy();
+        }
+        expect(lists.find(l => l.name.startsWith('N Charnwood Rd · Charnwood Gr to Crimea'))?.type).toBe('permit_zone');
       });
 
       it('holds kerbs only: no permits, plates, records or tags', () => {

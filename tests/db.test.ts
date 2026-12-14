@@ -660,3 +660,13 @@ describe('evidence lifecycle', () => {
     expect(await purgeScansOlderThan(1)).toBe(1);
   });
 });
+
+it('aborts the patrol marker if the subsequent scan cannot be cloned', async () => {
+  const { awaitingReview } = await import('../src/lib/patrolReview');
+  const marker = { scanId: 'bad' } as import('../src/lib/patrolReview').PatrolReviewEntry;
+  const bad = { ...scan('bad', 'list', 1), uncloneable: () => undefined };
+  await expect(saveScan(bad, undefined, [], marker)).rejects.toThrow();
+  expect(await awaitingReview()).toEqual([]);
+  expect(await getScan('bad')).toBeUndefined();
+  expect(await getOutbox()).toEqual([]);
+});

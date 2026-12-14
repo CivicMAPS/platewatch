@@ -237,9 +237,36 @@ export async function applyRemoteList(list: PlateList): Promise<boolean> {
 
 /** Standalone handsets queue every edit too. Only a configured destination makes
  * those generic jobs a delivery obligation. Photo jobs always carry a destination. */
-function protection(rows: ScanRecord[], timings: Observation[], jobs: OutboxItem[], settings: unknown) {
+type EvidenceRow = Pick<ScanRecord, 'id' | 'observationId' | 'infringement' | 'infringementHistory'>;
+
+// Bound peak memory when checking a large capture history on a handset.
+async function evidenceRows(store: { getAll(range: IDBKeyRange | undefined, count: number): Promise<ScanRecord[]> }): Promise<EvidenceRow[]> {
+  const rows: EvidenceRow[] = [];
+  let range: IDBKeyRange | undefined;
+  for (;;) {
+    const page = await store.getAll(range, 100);
+    for (const { id, observationId, infringement, infringementHistory } of page) {
+      rows.push({ id, observationId, infringement, infringementHistory });
+    }
+    if (page.length < 100) return rows;
+    range = IDBKeyRange.lowerBound(page[page.length - 1]!.id, true);
+  }
+}
+
+async function protection(rows: EvidenceRow[], timings: Observation[], jobs: OutboxItem[],
+  kv: { get(key: string): Promise<unknown>; getAll(range: IDBKeyRange): Promise<unknown[]> }) {
+  const settings = await kv.get('deliveryRequired') || await kv.get('settings');
   const connected = settings === true || !!(settings as Settings | undefined)?.backendUrl?.trim();
   const scans = new Set<string>();
+  // The signed bundle can commit before the scan is marked issued, including
+  // typed sightings with no evidence upload job.
+  const bundles = await kv.getAll(IDBKeyRange.bound('inBundle:', 'inBundle:\uffff')) as import('./signer').StoredBundle[];
+  for (const bundle of bundles) {
+    if (!bundle.record) continue;
+    scans.add(bundle.scanId);
+    const evidence = bundle.record.handoff?.evidence;
+    if (Array.isArray(evidence)) for (const item of evidence) if (item?.scanId) scans.add(item.scanId);
+  }
   const observations = new Set(timings.filter(o => o.status === 'issued').map(o => o.id));
   for (const job of jobs) {
     if (job.kind === 'evidence') scans.add(job.id.slice(job.id.lastIndexOf('|') + 1));
@@ -292,7 +319,7 @@ async function removeList(id: string, how: 'local' | { remoteAt: number }): Prom
     const o = await observations.get(oid);
     if (o) timings.push(o);
   }
-  const guard = protection(rows, timings, await outbox.getAll(), await tx.objectStore('kv').get('deliveryRequired') || await tx.objectStore('kv').get('settings'));
+  const guard = await protection(rows, timings, await outbox.getAll(), tx.objectStore('kv'));
   const protectedList = rows.some(s => guard.scans.has(s.id)) || timings.some(o => guard.observations.has(o.id));
   if (how === 'local' && protectedList) throw new Error(protectedMessage);
   if (how !== 'local') {
@@ -471,15 +498,22 @@ export async function expireObservations(ids: readonly string[], at: number): Pr
 export async function saveScan(scan: ScanRecord, observation?: Observation, alsoQueue: readonly { kind: OutboxKind; id: string }[] = [], review?: PatrolReviewEntry): Promise<void> {
   const d = await db();
   const tx = d.transaction(['scans', 'observations', 'outbox', 'kv'], 'readwrite');
-  if (review) await tx.objectStore('kv').put(review, 'patrolReview:' + scan.id);
-  await tx.objectStore('scans').put(scan);
-  await queue(tx.objectStore('outbox'), 'scan', scan.id);
-  if (observation) {
-    await tx.objectStore('observations').put(observation);
-    await queue(tx.objectStore('outbox'), 'observation', observation.id);
+  try {
+    if (review) await tx.objectStore('kv').put(review, 'patrolReview:' + scan.id);
+    await tx.objectStore('scans').put(scan);
+    await queue(tx.objectStore('outbox'), 'scan', scan.id);
+    if (observation) {
+      await tx.objectStore('observations').put(observation);
+      await queue(tx.objectStore('outbox'), 'observation', observation.id);
+    }
+    for (const it of alsoQueue) await queue(tx.objectStore('outbox'), it.kind, it.id);
+    await tx.done;
+  } catch (e) {
+    // Synchronous clone errors do not abort an IndexedDB transaction by themselves.
+    try { tx.abort(); } catch { /* already aborted */ }
+    await tx.done.catch(() => undefined);
+    throw e;
   }
-  for (const it of alsoQueue) await queue(tx.objectStore('outbox'), it.kind, it.id);
-  await tx.done;
   queued();
 }
 
@@ -587,7 +621,7 @@ export async function deleteScan(id: string): Promise<void> {
   if (!row) return;
   const obs = row.observationId ? await tx.objectStore('observations').get(row.observationId) : undefined;
   const rows = row.observationId ? await scans.index('by-observation').getAll(row.observationId) : [row];
-  const guard = protection(rows, obs ? [obs] : [], await jobs.getAll(), await tx.objectStore('kv').get('deliveryRequired') || await tx.objectStore('kv').get('settings'));
+  const guard = await protection(rows, obs ? [obs] : [], await jobs.getAll(), tx.objectStore('kv'));
   if (guard.scans.has(id)) throw new Error(protectedMessage);
   if (obs) {
     const remaining = rows.filter(s => s.id !== id).sort((a,b) => a.meta.capturedAt - b.meta.capturedAt);
@@ -614,7 +648,7 @@ export async function purgeScansOlderThan(days: number, now = Date.now()): Promi
   const tx = d.transaction(['scans', 'observations', 'dismissed', 'outbox', 'kv'], 'readwrite');
   const jobs = tx.objectStore('outbox');
   const timings = await tx.objectStore('observations').getAll();
-  const guard = protection(await tx.objectStore('scans').getAll(), timings, await jobs.getAll(), await tx.objectStore('kv').get('deliveryRequired') || await tx.objectStore('kv').get('settings'));
+  const guard = await protection(await evidenceRows(tx.objectStore('scans')), timings, await jobs.getAll(), tx.objectStore('kv'));
   let n = 0;
   for (const store of ['scans', 'dismissed'] as const) {
     let cursor = await tx.objectStore(store).index('by-created').openCursor(IDBKeyRange.upperBound(cutoff, true));
@@ -990,7 +1024,7 @@ export async function replaceAll(data: {
   const d = await db();
   const tx = d.transaction(['lists', 'scans', 'observations', 'dismissed', 'flags', 'hotEvents', 'kv', 'outbox'], 'readwrite');
   const jobs = await tx.objectStore('outbox').getAll();
-  const guard = protection(await tx.objectStore('scans').getAll(), await tx.objectStore('observations').getAll(), jobs, await tx.objectStore('kv').get('deliveryRequired') || await tx.objectStore('kv').get('settings'));
+  const guard = await protection(await evidenceRows(tx.objectStore('scans')), await tx.objectStore('observations').getAll(), jobs, tx.objectStore('kv'));
   if (guard.connected && data.merge) {
     const pending = new Set(jobs.map(j => j.key));
     if (data.flags?.some(f => pending.has('flag:' + f.key)) ||
@@ -1000,60 +1034,74 @@ export async function replaceAll(data: {
   if (!data.merge && (guard.scans.size || guard.observations.size || (guard.connected && jobs.length))) throw new Error(protectedMessage);
   if (data.merge && (data.scans.some(s => guard.scans.has(s.id) || (s.observationId && guard.observations.has(s.observationId))) ||
     data.observations.some(o => guard.observations.has(o.id)))) throw new Error(protectedMessage);
-  if (!data.merge) {
-    for (const job of jobs) if (['scan', 'observation', 'list'].includes(job.kind) ||
-      (data.flags && job.kind === 'flag') || (data.hotEvents && job.kind === 'hotEvent')) await tx.objectStore('outbox').delete(job.key);
-  }
-  if (data.restrictionReports) {
-    const reports = tx.objectStore('kv');
-    const outbox = tx.objectStore('outbox');
+  try {
     if (!data.merge) {
-      const stillPending = new Set(data.restrictionReports.filter((row) => row.pending).map(({ report }) => RESTRICTION_REPORT_PREFIX + report.id));
-      for (const key of await outbox.getAllKeys(reportKeys())) {
-        if (!stillPending.has(key)) await outbox.delete(key);
+      for (const job of jobs) if (['scan', 'observation', 'list'].includes(job.kind) ||
+        (data.flags && job.kind === 'flag') || (data.hotEvents && job.kind === 'hotEvent')) await tx.objectStore('outbox').delete(job.key);
+    }
+    if (data.merge && !guard.connected) {
+      // An archive must not inherit the queue entry of an overwritten local row.
+      const archiveJobs = [
+        ...data.scans.map(s => 'scan:' + s.id), ...data.observations.map(o => 'observation:' + o.id),
+        ...(data.hotEvents ?? []).map(e => 'hotEvent:' + e.id), ...(data.flags ?? []).map(f => 'flag:' + f.key),
+      ];
+      for (const key of archiveJobs) await tx.objectStore('outbox').delete(key);
+    }
+    if (data.restrictionReports) {
+      const reports = tx.objectStore('kv');
+      const outbox = tx.objectStore('outbox');
+      if (!data.merge) {
+        const stillPending = new Set(data.restrictionReports.filter((row) => row.pending).map(({ report }) => RESTRICTION_REPORT_PREFIX + report.id));
+        for (const key of await outbox.getAllKeys(reportKeys())) {
+          if (!stillPending.has(key)) await outbox.delete(key);
+        }
+        for (const key of await reports.getAllKeys(reportKeys())) await reports.delete(key);
       }
-      for (const key of await reports.getAllKeys(reportKeys())) await reports.delete(key);
+      for (const { report, pending } of data.restrictionReports) {
+        const key = RESTRICTION_REPORT_PREFIX + report.id;
+        if (data.merge && await reports.getKey(key)) continue;
+        await reports.put(report, key);
+        if (pending) await queue(outbox, 'restrictionReport', report.id);
+      }
     }
-    for (const { report, pending } of data.restrictionReports) {
-      const key = RESTRICTION_REPORT_PREFIX + report.id;
-      if (data.merge && await reports.getKey(key)) continue;
-      await reports.put(report, key);
-      if (pending) await queue(outbox, 'restrictionReport', report.id);
+    if (data.hotEvents) {
+      if (!data.merge) await tx.objectStore('hotEvents').clear();
+      for (const e of data.hotEvents) await tx.objectStore('hotEvents').put(e);
     }
+    if (data.flags) {
+      if (!data.merge) await tx.objectStore('flags').clear();
+      for (const f of data.flags) await tx.objectStore('flags').put(f);
+    }
+    if (!data.merge) {
+      await tx.objectStore('lists').clear();
+      await tx.objectStore('scans').clear();
+      await tx.objectStore('observations').clear();
+      if (data.dismissed) await tx.objectStore('dismissed').clear();
+    }
+    for (const x of data.dismissed ?? []) await tx.objectStore('dismissed').put(x);
+    // WS5: the restore may drop or roll back lists and tags the backend holds, and lists that do not go
+    // up (system lists in EnforcementMAPS mode) would stay that way: the next sync fetches every list,
+    // and every tag and tag removal, again.
+    const prefixes = [
+      ...(!data.merge || data.lists.length ? [LIST_CURSOR_PREFIX] : []),
+      ...(data.flags ? TAG_CURSOR_NAMES.map((name) => `${name}:`) : []),
+    ];
+    for (const prefix of prefixes) {
+      const kv = tx.objectStore('kv');
+      for (const key of await kv.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`))) await kv.delete(key);
+    }
+    for (const l of data.lists) {
+      await tx.objectStore('lists').put(l);
+      // WS5: restored lists go to the backend too (last edit wins there, by each list's updatedAt).
+      await queue(tx.objectStore('outbox'), 'list', l.id);
+    }
+    for (const o of data.observations) await tx.objectStore('observations').put(o);
+    for (const s of data.scans) await tx.objectStore('scans').put(s);
+    await tx.done;
+  } catch (error) {
+    try { tx.abort(); } catch { /* already aborted */ }
+    await tx.done.catch(() => undefined);
+    throw error;
   }
-  if (data.hotEvents) {
-    if (!data.merge) await tx.objectStore('hotEvents').clear();
-    for (const e of data.hotEvents) await tx.objectStore('hotEvents').put(e);
-  }
-  if (data.flags) {
-    if (!data.merge) await tx.objectStore('flags').clear();
-    for (const f of data.flags) await tx.objectStore('flags').put(f);
-  }
-  if (!data.merge) {
-    await tx.objectStore('lists').clear();
-    await tx.objectStore('scans').clear();
-    await tx.objectStore('observations').clear();
-    if (data.dismissed) await tx.objectStore('dismissed').clear();
-  }
-  for (const x of data.dismissed ?? []) await tx.objectStore('dismissed').put(x);
-  // WS5: the restore may drop or roll back lists and tags the backend holds, and lists that do not go
-  // up (system lists in EnforcementMAPS mode) would stay that way: the next sync fetches every list,
-  // and every tag and tag removal, again.
-  const prefixes = [
-    ...(!data.merge || data.lists.length ? [LIST_CURSOR_PREFIX] : []),
-    ...(data.flags ? TAG_CURSOR_NAMES.map((name) => `${name}:`) : []),
-  ];
-  for (const prefix of prefixes) {
-    const kv = tx.objectStore('kv');
-    for (const key of await kv.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`))) await kv.delete(key);
-  }
-  for (const l of data.lists) {
-    await tx.objectStore('lists').put(l);
-    // WS5: restored lists go to the backend too (last edit wins there, by each list's updatedAt).
-    await queue(tx.objectStore('outbox'), 'list', l.id);
-  }
-  for (const o of data.observations) await tx.objectStore('observations').put(o);
-  for (const s of data.scans) await tx.objectStore('scans').put(s);
-  await tx.done;
   if (data.lists.length || data.restrictionReports?.some((row) => row.pending)) queued();
 }

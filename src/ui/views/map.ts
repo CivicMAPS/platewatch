@@ -25,7 +25,8 @@ import {
   segmentStatus, usableHeading, within, ZONE_STYLES, zoneName, zonePaths, zonesFromFile, zoneState, zoneStatus, type PinState, type SegmentStatus, type ZoneMembership,
 } from '../../lib/patrolMap';
 import { autoSegmentName } from '../../lib/displayText';
-import type { LatLng } from '../../lib/segmentPosition';
+import { planReturns } from '../../lib/patrolRoute';
+import { formatDistance, type LatLng } from '../../lib/segmentPosition';
 import { nearbyPins, timingSummary } from '../../lib/patrolSelection';
 import { listPermissions, policyContext } from '../../lib/listPolicy';
 import { isPlaceholderList } from '../../lib/restrictionReport';
@@ -113,6 +114,34 @@ export function mapView(_params: Record<string, string>, app: App): View {
   let layers = restored?.layers ?? { zones: true, segments: true, timings: true };
   let layersOpen = false;
   let leadMinutes = 15;
+  let planning = false;
+  let route: ReturnType<typeof planReturns<Pin>> | undefined;
+
+  function replan() {
+    const origin = here();
+    route = planning && origin && position.live ? planReturns(origin, pins, Date.now(), leadMinutes) : undefined;
+    if (route && !route.ordered.length) {
+      planning = false;
+      route = undefined;
+    }
+  }
+
+  function routeBar() {
+    if (!planning || layersOpen || choice || selectedZone || candidates.length) return nothing;
+    const next = route?.ordered[0];
+    return html`<section aria-label="Timing returns" class="absolute inset-x-3 bottom-24 z-20 mx-auto flex max-w-md items-center gap-2 rounded-xl bg-primary-dark px-3 py-2 text-xs text-white shadow-lg">
+      ${next && route ? html`<button class="min-h-11 min-w-0 flex-1 text-left" data-testid="next-return" @click=${() => {
+        follow = false;
+        focus = next.at;
+        gmap?.panTo(next.at);
+        selectWork(next.observation.listId, next.id);
+      }}>
+        <strong class="block truncate">Next · ${listsById.get(next.observation.listId)?.name}</strong>
+        ${route.ordered.length} stops · ${formatDistance(route.metres)} straight line
+      </button>` : html`<span class="flex-1">Waiting for current GPS</span>`}
+      <button class="min-h-11 px-2 font-bold underline" @click=${() => { planning = false; replan(); drawGoogle(); app.update(); }}>Clear</button>
+    </section>`;
+  }
   let state: 'loading' | 'ready' | 'fallback' = 'fallback';
   let disposed = false;
   let unsubSafety: (() => void) | undefined;
@@ -196,6 +225,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       requested = null;
     }
     updateTimings(Date.now());
+    replan();
     if (choice && !listsById.has(choice.listId)) closeWork();
     drawGoogle();
     app.update();
@@ -269,8 +299,17 @@ export function mapView(_params: Record<string, string>, app: App): View {
       line.addListener('click', () => selectWork(seg.id));
       drawn.push({ remove: () => line.setMap(null) });
     }
+    if (route) {
+      const line = new google.maps.Polyline({ map: gmap, path: route.path, strokeColor: cssColour('--civic-accent', '#D4A843'), strokeWeight: 4, clickable: false, zIndex: 6 });
+      drawn.push({ remove: () => line.setMap(null) });
+    }
     if (layers.timings) for (const p of pins) {
       const dot = pinElement(p);
+      const order = route?.ordered.findIndex(stop => stop.id === p.id) ?? -1;
+      if (order >= 0) {
+        dot.textContent = String(order + 1);
+        dot.className = 'grid h-7 w-7 place-items-center rounded-full border-2 border-accent bg-primary-dark text-xs font-bold text-white';
+      }
       googleDots.set(p.id, dot);
       const m = new lib.AdvancedMarkerElement({ map: gmap, position: p.at, gmpClickable: true, title: `${p.plate} · ${PIN_LABELS[p.state]}`, content: dot, zIndex: p.state === 'lapsed' ? 30 : 20 });
       m.addEventListener('gmp-click', () => choosePin(p));
@@ -363,6 +402,15 @@ export function mapView(_params: Record<string, string>, app: App): View {
           <input type="checkbox" class="h-5 w-5" .checked=${layers[k] && !none} ?disabled=${none} @change=${() => toggleLayer(k)} />
           ${label}${note ? html` <span class="text-xs">· ${note}</span>` : nothing}</label>`;
       })}
+      ${pins.length ? html`<button class="btn-secondary min-h-11 w-full" data-testid="plan-returns"
+        ?disabled=${!position.live} @click=${() => {
+          planning = true;
+          replan();
+          if (!route) { app.toast('No eligible timing returns', 'info'); return; }
+          layers.timings = true;
+          layersOpen = false;
+          drawGoogle(); app.update();
+        }}>Plan timing returns</button>` : nothing}
     </fieldset>` : nothing}`;
   }
 
@@ -515,16 +563,18 @@ export function mapView(_params: Record<string, string>, app: App): View {
       })),
       ...(layers.timings ? pins.filter((x) => near(x.at)).map((x) => ({
         id: x.id, fix: { latitude: x.at.lat, longitude: x.at.lng },
-        marker: html`<button class="grid h-11 w-11 place-items-center" aria-label=${`${x.plate} · ${PIN_LABELS[x.state]}`} @click=${() => choosePin(x)}><span class="block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[x.state]}" data-testid="timing-pin" data-patrol-pin=${x.id} data-state=${x.state} title=${`${x.plate} · ${PIN_LABELS[x.state]}`}></span></button>`,
+        marker: html`<button class="grid h-11 w-11 place-items-center" aria-label=${`${x.plate} · ${PIN_LABELS[x.state]}`} @click=${() => choosePin(x)}><span class="block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[x.state]}" data-testid="timing-pin" data-patrol-pin=${x.id} data-state=${x.state} title=${`${x.plate} · ${PIN_LABELS[x.state]}`}></span>
+          ${route?.ordered.some(stop => stop.id === x.id) ? html`<span class="absolute top-0 right-0 rounded-full bg-primary-dark px-1 text-xs text-white">${route.ordered.findIndex(stop => stop.id === x.id) + 1}</span>` : nothing}</button>`,
       })) : []),
     ];
     const lines: LocationLine[] = layers.segments ? visibleSegments().filter((s) => lineWithin(s.points, p, OFFLINE_REACH_M)).map((s) => {
       const st = SEGMENT_STYLES[s.status];
       return { id: s.id, select: () => selectWork(s.id), points: s.points, color: `var(${st.token})`, weight: st.weight, opacity: st.opacity, label: `${s.name} · ${st.label}` };
     }) : [];
+    if (route) lines.push({ id: 'timing-route', points: route.path, color: 'var(--civic-accent)', weight: 4 });
     return offline.render({
       title: 'Map', testId: 'offline-patrol-map', label: 'Street map around your position, north up', fill: true, bare: true,
-      interactive: true, pins: mapPins, frame: frameAround(p), lines, areas,
+      interactive: true, pins: mapPins, frame: route && follow ? [...frameAround(p), ...route.path] : frameAround(p), lines, areas,
     });
   }
 
@@ -542,7 +592,8 @@ export function mapView(_params: Record<string, string>, app: App): View {
       circle?.setMap(null);
       circle = undefined;
     }
-    if (current() !== before || nearbyMode.has(app)) drawGoogle(); else drawOwn();
+    replan();
+    if (planning || current() !== before || nearbyMode.has(app)) drawGoogle(); else drawOwn();
     app.update();
   }
 
@@ -595,7 +646,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       clock = window.setInterval(() => {
         const now = Date.now();
         const changed = updateTimings(now);
-        if (changed) drawGoogle();
+        if (changed) { replan(); drawGoogle(); }
         if (position.live && !patrolPosition(geo.state, now).live) updatePosition();
         else if (changed || choice || candidates.length) app.update();
       }, 1000);
@@ -632,7 +683,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
                 `
             : offlineMap()}
           ${navigation()}${compass()}${controls(online)}
-          ${zonePanel()}${workPanel()}
+          ${routeBar()}${zonePanel()}${workPanel()}
         </main>
       </div>`;
     },

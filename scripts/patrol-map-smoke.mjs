@@ -86,6 +86,11 @@ try {
   await page.click('[data-testid=header-map]');
   await page.waitForSelector('[data-testid=timing-pin]');
   await page.waitForFunction(() => { const r = document.querySelector("[data-testid=timing-pin]").getBoundingClientRect(); return document.elementFromPoint(r.x + 8,r.y + 8)?.closest("button"); });
+  await page.click('[data-testid=map-layers]');
+  await page.click('[data-testid=plan-returns]');
+  await page.waitForSelector('[data-testid=next-return]');
+  await page.waitForSelector('[data-line-id=timing-route]');
+  await page.click('[aria-label="Timing returns"] button:last-child');
   await page.click('[data-testid=timing-pin]');
   const panel = '[data-testid=map-work]';
   await page.waitForSelector(panel);

@@ -9,7 +9,7 @@ import {
 } from '../../lib/listIndex';
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../../lib/recentSearches';
 import { betweenText, compareSegments, controlColour, controlLine, recentSearchLabel, restrictionColour, restrictionLine, segmentName, sideCode, type SignColour } from '../../lib/displayText';
-import { geo } from '../../lib/geo';
+import { FRESH_MS, geo } from '../../lib/geo';
 import { nearbyMode, nearbyRadius, nearbyWork } from '../../lib/patrolProximity';
 import { loadRoadReference, placeUnknownKerbs, pointsFor } from '../../lib/kerbPositions';
 import { formatDistance, nearestFirst, type LatLng } from '../../lib/segmentPosition';
@@ -137,6 +137,15 @@ export function homeView(_p: Record<string, string>, app: App): View {
   let recent = recentSearches();
   let previewId: string | undefined;
   let timer: number | undefined;
+  let nearbyExpiry: number | undefined;
+  function scheduleNearbyExpiry() {
+    clearTimeout(nearbyExpiry);
+    if (!nearbyMode.has(app) || geo.state.status !== 'fix') return;
+    const age = Date.now() - geo.state.fix.timestamp;
+    if (age >= 0 && age <= FRESH_MS) {
+      nearbyExpiry = window.setTimeout(() => app.update(), FRESH_MS - age + 1);
+    }
+  }
   let manualArea: { assignment: string; zone: string | null; rpa: string | null } | undefined;
   /**
    * Owner 11/12/2026: the filters sit in menus under the search (Filter, PEA, RPA) instead of tick
@@ -441,10 +450,17 @@ export function homeView(_p: Record<string, string>, app: App): View {
       });
       // Nearest first (owner 11/12/2026): keep a position while Home is open.
       unsubGeo = geo.subscribe((st) => {
-        if (st.status !== 'fix') return;
+        scheduleNearbyExpiry();
+        const nearby = nearbyMode.has(app);
+        if (st.status !== 'fix') {
+          if (nearby) app.update();
+          return;
+        }
         const p = { lat: st.fix.latitude, lng: st.fix.longitude };
         const moved = !here || Math.hypot((p.lat - here.lat) * 111_320, (p.lng - here.lng) * 111_320 * Math.cos((p.lat * Math.PI) / 180)) >= 25;
-        if (moved) { here = p; app.update(); }
+        // Throttle row ordering only. Small movements and accuracy changes affect proximity.
+        if (moved) here = p;
+        if (moved || nearby) app.update();
       });
       if (!geo.watching) { geo.start(); geoStarted = true; }
       void loadRoadReference().then(() => app.update());
@@ -457,6 +473,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
       if (geoStarted) { geo.stop(); geoStarted = false; }
       unsubscribe?.();
       clearInterval(timer);
+      clearTimeout(nearbyExpiry);
     },
     render() {
       const now = Date.now();
@@ -519,6 +536,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
           ${loaded && kerbs.length ? html`<button type="button" data-testid="home-nearby" class="btn-secondary mb-2 min-h-11 w-full"
             aria-pressed=${nearby} @click=${() => {
               if (nearby) nearbyMode.delete(app); else nearbyMode.add(app);
+              scheduleNearbyExpiry();
               app.update();
             }}>${nearby ? filter ? 'Clear nearby filter' : 'Nearby paused · Clear filter' : `Nearby · ${nearbyRadius} m`}</button>` : nothing}
           ${filter?.unique && kinded.includes(filter.unique) ? html`<button class="btn-primary mb-2 min-h-11 w-full"

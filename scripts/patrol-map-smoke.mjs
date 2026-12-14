@@ -27,7 +27,7 @@ try {
       }],
     }) : fetch(url, opts);
     navigator.geolocation.watchPosition = (success, failure) => {
-      window.moveFix = longitude => success({ coords: { latitude: -37.9, longitude, accuracy: 4, heading: 90 }, timestamp: Date.now() });
+      window.moveFix = (longitude, accuracy = 4, age = 0) => success({ coords: { latitude: -37.9, longitude, accuracy, heading: 90 }, timestamp: Date.now() - age });
       window.deny = () => failure({ code: 1, PERMISSION_DENIED: 1 });
       queueMicrotask(() => window.moveFix(144.95));
       return 1;
@@ -195,6 +195,21 @@ try {
   page.once('dialog', d => void d.accept('test'));
   await page.click('[data-testid=code1-cancel]');
   await page.waitForFunction(() => !document.querySelector('[data-testid=map-duress]').disabled);
+  await page.evaluate(() => { location.hash = '#/'; });
+  const nearby = '[data-testid=home-nearby]';
+  await page.waitForSelector(nearby);
+  await page.click(nearby);
+  const nearbyLabel = () => page.$eval(nearby, el => el.textContent.trim());
+  assert.equal(await nearbyLabel(), 'Clear nearby filter');
+  await page.evaluate(() => window.moveFix(144.95, 500));
+  assert.match(await nearbyLabel(), /paused/);
+  await page.evaluate(() => window.moveFix(144.95, 4, 14500));
+  assert.equal(await nearbyLabel(), 'Clear nearby filter');
+  await page.waitForFunction(() => document.querySelector('[data-testid=home-nearby]').textContent.includes('paused'), { timeout: 2500 });
+  await page.evaluate(() => window.moveFix(144.95));
+  assert.equal(await nearbyLabel(), 'Clear nearby filter');
+  await page.evaluate(() => window.deny());
+  assert.match(await nearbyLabel(), /paused/);
   assert.deepEqual(errors, []);
   console.log('Passed patrol zones, layers, GPS recovery, pin selection, list and scan return, and stale timing checks');
 } finally {

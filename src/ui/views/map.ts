@@ -11,7 +11,7 @@
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { createRef, ref } from 'lit-html/directives/ref.js';
-import { getAllActiveObservations, getList, getLists, getObservation, getScan, getSettings } from '../../lib/db';
+import { getAllActiveObservations, getList, getLists, getScan, getSettings } from '../../lib/db';
 import { backendState, onBackendChange } from '../../lib/backend';
 import { escalatedCode1, onSafetyChange, raiseCode1, safetyState } from '../../lib/safety';
 import { nearbyMode, nearbyRadius, nearbyWork } from '../../lib/patrolProximity';
@@ -25,16 +25,17 @@ import { host } from '../../lib/host';
 import { loadRoadReference, pointsFor } from '../../lib/kerbPositions';
 import {
   accuracyRadius, patrolFocus, patrolPosition, assignedZoneId, currentZoneId, frameAround, inZone, lineWithin, orderAlong, PIN_CLASSES, PIN_LABELS, pinState, SEGMENT_STYLES,
-  segmentStatus, within, ZONE_STYLES, zoneName, zonePaths, zonesFromFile, zoneState, zoneStatus, type PinState, type SegmentStatus, type ZoneMembership,
+  segmentStatus, within, ZONE_STYLES, zoneName, zonePaths, zonesFromFile, zoneState, zoneStatus, type SegmentStatus, type ZoneMembership,
 } from '../../lib/patrolMap';
 import { autoSegmentName } from '../../lib/displayText';
 import { planReturns } from '../../lib/patrolRoute';
+import { pinStops, segmentPins, type SegmentPin, type Timing } from '../../lib/patrolPins';
 import { distanceToPoints, formatDistance, type LatLng } from '../../lib/segmentPosition';
-import { nearbyPins, timingSummary } from '../../lib/patrolSelection';
+import { nearbyPins } from '../../lib/patrolSelection';
 import { listPermissions, policyContext } from '../../lib/listPolicy';
 import { isPlaceholderList } from '../../lib/restrictionReport';
 import { formatClock, formatUntil } from '../../lib/time';
-import type { GeoFix, Observation, PermitZoneList, TimedList } from '../../lib/types';
+import type { GeoFix, PermitZoneList, TimedList } from '../../lib/types';
 import type { App, View } from '../app';
 import { patrolCompass } from '../patrolCompass';
 import { patrolControls } from '../patrolControls';
@@ -60,7 +61,8 @@ function paymentLabel(list?: Kerb) {
 }
 
 interface Segment { id: string; name: string; points: LatLng[]; status: SegmentStatus; zone: ZoneMembership }
-interface Pin { observation: Observation; id: string; plate: string; at: LatLng; state: PinState }
+/** A route stop: one open timing, placed at its segment's pin. */
+type Stop = ReturnType<typeof pinStops>[number];
 
 /** A design-system colour (CSS variable) as Google Maps needs it. */
 const cssColour = (token: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(token).trim() || fallback;
@@ -74,12 +76,12 @@ function ownMarkerElement(): HTMLElement {
   return el;
 }
 
-function pinElement(p: Pin): HTMLElement {
+function pinElement(p: SegmentPin): HTMLElement {
   const el = document.createElement('span');
   el.className = `block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[p.state]}`;
   el.dataset.testid = 'timing-pin';
   el.dataset.state = p.state;
-  el.dataset.patrolPin = p.id;
+  el.dataset.patrolPin = p.listId;
   return el;
 }
 
@@ -109,7 +111,9 @@ export function mapView(_params: Record<string, string>, app: App): View {
   const zoneColour = (z: ZoneFeature) => directory.get(z.properties.zoneId)?.colour;
   let streetMode = false;
   let segments: Segment[] = [];
-  let pins: Pin[] = [];
+  /** Open timings, and one pin per segment drawn from them (owner, 15/12/2026). */
+  let timings: Timing[] = [];
+  let pins: SegmentPin[] = [];
   let listsById = new Map<string, Kerb>();
   let choice: { listId: string; pinId?: string } | null = restored?.choice ?? null;
   let candidates: string[] = [];
@@ -125,35 +129,35 @@ export function mapView(_params: Record<string, string>, app: App): View {
   let planning = restored?.planning ?? false;
   let showStops = false;
   let workLoaded = false;
-  let route: ReturnType<typeof planReturns<Pin>> | undefined;
+  let route: ReturnType<typeof planReturns<Stop>> | undefined;
 
   function replan() {
     const origin = here();
-    route = workLoaded && planning && origin && position.live ? planReturns(origin, pins, Date.now(), leadMinutes) : undefined;
+    route = workLoaded && planning && origin && position.live ? planReturns(origin, pinStops(pins), Date.now(), leadMinutes) : undefined;
     if (route && !route.ordered.length) {
       planning = false;
       route = undefined;
     }
   }
 
-  function inspectReturn(stop: Pin) {
+  function inspectReturn(stop: Stop) {
     showStops = false;
     follow = false;
     focus = stop.at;
     gmap?.panTo(stop.at);
-    selectWork(stop.observation.listId, stop.id);
+    selectWork(stop.listId, stop.listId);
   }
 
   function routeBar() {
     if (!planning || layersOpen || choice || selectedZone || candidates.length) return nothing;
     const plan = route;
     const next = plan?.ordered[0];
-    const name = (stop: Pin) => listsById.get(stop.observation.listId)?.name;
+    const name = (stop: Stop) => listsById.get(stop.listId)?.name;
     const now = Date.now();
     const distance = (metres: number) => metres < 10 ? 'Under 10 m' : formatDistance(metres);
-    const due = (stop: Pin) => {
+    const due = (stop: Stop) => {
       const time = formatUntil(stop.observation.allowanceEndsAt, now);
-      return stop.state === 'lapsed' ? `Elapsed at ${time}` : `Due ${time}`;
+      return pinState(stop.observation, now, leadMinutes) === 'lapsed' ? `Elapsed at ${time}` : `Due ${time}`;
     };
     const count = plan?.ordered.length;
     const toggle = () => { showStops = !showStops; app.update(); };
@@ -223,6 +227,15 @@ export function mapView(_params: Record<string, string>, app: App): View {
   let drawn: { remove(): void }[] = [];
 
   const here = (): LatLng | null => (fix ? { lat: fix.latitude, lng: fix.longitude } : null);
+  const segmentLines = () => new Map(segments.map(seg => [seg.id, seg.points]));
+  const segmentLabel = (listId: string) => {
+    const list = listsById.get(listId);
+    return list ? autoSegmentName(list.segment) || list.name : 'Segment';
+  };
+  const pinTitle = (p: SegmentPin) => `${segmentLabel(p.listId)} · ${PIN_LABELS[p.state]}`;
+  const scanTimes = (p: SegmentPin) => p.firstScanAt === p.lastScanAt
+    ? `Scanned ${formatClock(p.firstScanAt)}`
+    : `First scan ${formatClock(p.firstScanAt)} · Last scan ${formatClock(p.lastScanAt)}`;
   const assigned = () => assignedZoneId(zones, host()?.patrolArea);
   const current = () => currentZoneId(zones, position.live ? here() : null, zones.find((z) => z.id === assigned())?.properties.scheme ?? 'patrol');
 
@@ -259,16 +272,22 @@ export function mapView(_params: Record<string, string>, app: App): View {
       const pts = pointsFor(l);
       return pts && pts.length >= 2 ? [{ id: l.id, name: autoSegmentName(l.segment), points: orderAlong(pts), status: kerbStatus(l, now), zone: { patrolZone: l.patrolZone, patrolZoneName: l.patrolZoneName, rpa: l.rpa } }] : [];
     });
-    const nextPins = (await Promise.all(observations.map(async (o) => {
-      const s = pinState(o, now, leadMinutes);
-      if (!s || !nextLists.has(o.listId)) return null;
-      const loc = (await getScan(o.firstScanId))?.meta.location;
-      return loc ? { observation: o, id: o.id, plate: o.plate, at: { lat: loc.latitude, lng: loc.longitude }, state: s } : null;
-    }))).filter((p): p is Pin => !!p);
+    const nextTimings = (await Promise.all(observations.map(async (o): Promise<Timing | null> => {
+      if (!pinState(o, now, leadMinutes) || !nextLists.has(o.listId)) return null;
+      const [first, last] = await Promise.all([getScan(o.firstScanId), o.lastScanId === o.firstScanId ? undefined : getScan(o.lastScanId)]);
+      const loc = first?.meta?.location;
+      const lastScan = last ?? first;
+      return {
+        observation: o,
+        at: loc ? { lat: loc.latitude, lng: loc.longitude } : null,
+        lastScanAt: lastScan?.meta?.capturedAt ?? lastScan?.createdAt ?? o.startedAt,
+      };
+    }))).filter((t): t is Timing => !!t);
     if (disposed || reloadPending) return;
     listsById = nextLists;
     segments = nextSegments;
-    pins = nextPins;
+    timings = nextTimings;
+    pins = segmentPins(timings, segmentLines(), now, leadMinutes);
     workLoaded = true;
     if (requested) {
       if (listsById.has(requested)) focusList(requested);
@@ -365,19 +384,19 @@ export function mapView(_params: Record<string, string>, app: App): View {
       line.addListener('click', () => selectWork(seg.id));
       drawn.push({ remove: () => line.setMap(null) });
     }
-    const stopOrder = new Map(route?.ordered.map((stop, index) => [stop.id, index]));
+    const stopOrder = new Map(route?.ordered.map((stop, index) => [stop.listId, index]));
     if (layers.timings) for (const p of pins) {
       const dot = pinElement(p);
-      const order = stopOrder.get(p.id) ?? -1;
+      const order = stopOrder.get(p.listId) ?? -1;
       if (order >= 0) {
         dot.textContent = String(order + 1);
         dot.className = 'grid h-7 w-7 place-items-center rounded-full border-2 border-accent bg-primary-dark text-xs font-bold text-white';
       }
-      highlight(dot, choice?.pinId === p.id);
-      googleDots.set(p.id, dot);
-      const m = new lib.AdvancedMarkerElement({ map: gmap, position: p.at, gmpClickable: true, title: `${p.plate} · ${PIN_LABELS[p.state]}`, content: dot, zIndex: order >= 0 ? 40 : p.state === 'lapsed' ? 30 : 20 });
+      highlight(dot, choice?.pinId === p.listId);
+      googleDots.set(p.listId, dot);
+      const m = new lib.AdvancedMarkerElement({ map: gmap, position: p.at, gmpClickable: true, title: pinTitle(p), content: dot, zIndex: order >= 0 ? 40 : p.state === 'lapsed' ? 30 : 20 });
       m.addEventListener('gmp-click', () => choosePin(p));
-      drawn.push({ remove: () => { googleDots.delete(p.id); m.map = null; } });
+      drawn.push({ remove: () => { googleDots.delete(p.listId); m.map = null; } });
     }
     for (const a of beacons()) {
       const el = document.createElement('span');
@@ -482,16 +501,11 @@ export function mapView(_params: Record<string, string>, app: App): View {
 
   // Keep markers and the open panel in sync without reading IndexedDB every second.
   function updateTimings(now: number) {
-    let changed = false;
-    pins = pins.filter(pin => {
-      const state = pinState(pin.observation, now, leadMinutes);
-      if (state !== pin.state) changed = true;
-      if (!state) return false;
-      pin.state = state;
-      return true;
-    });
+    const before = pins.map(p => `${p.listId}:${p.state}`).join();
+    pins = segmentPins(timings, segmentLines(), now, leadMinutes);
+    let changed = pins.map(p => `${p.listId}:${p.state}`).join() !== before;
     const selected = choice;
-    if (selected?.pinId && !pins.some(p => p.id === selected.pinId && p.observation.listId === selected.listId)) {
+    if (selected?.pinId && !pins.some(p => p.listId === selected.pinId)) {
       closeWork();
       changed = true;
     }
@@ -517,7 +531,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const points = segments.find(s => s.id === listId)?.points;
     const a = points?.[Math.floor((points.length - 1) / 2)];
     const b = points?.[Math.floor(points.length / 2)];
-    focus = a && b ? { lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 } : pins.find(p => p.observation.listId === listId)?.at;
+    focus = a && b ? { lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 } : pins.find(p => p.listId === listId)?.at;
     if (focus) {
       follow = false;
       layers.segments = true;
@@ -546,23 +560,23 @@ export function mapView(_params: Record<string, string>, app: App): View {
     if (nearest) choosePin(nearest, false);
   }
 
-  function choosePin(pin: Pin, tap = true) {
+  function choosePin(pin: SegmentPin, tap = true) {
     // A 44px touch target can cover very different distances as the map zooms.
     const markers = gmap ? [...googleDots.values()] : [...document.querySelectorAll<HTMLElement>('[data-patrol-pin]')];
     const dots = markers.filter(el => el.isConnected).map(el => {
       const rect = el.getBoundingClientRect();
       return { id: el.dataset.patrolPin!, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     });
-    const nearby = nearbyPins(dots, pin.id);
+    const nearby = nearbyPins(dots, pin.listId);
     if (nearby.length <= 1) {
       const at = performance.now();
-      if (tap && lastTap?.id === pin.id && choice?.pinId === pin.id && at - lastTap.at < 350) {
+      if (tap && lastTap?.id === pin.listId && choice?.pinId === pin.listId && at - lastTap.at < 350) {
         lastTap = undefined;
-        void openWork(pin.observation.listId, false);
+        void openWork(pin.listId, false);
         return;
       }
-      selectWork(pin.observation.listId, pin.id);
-      if (tap) lastTap = { id: pin.id, at };
+      selectWork(pin.listId, pin.listId);
+      if (tap) lastTap = { id: pin.listId, at };
       return;
     }
     resetTap();
@@ -578,9 +592,10 @@ export function mapView(_params: Record<string, string>, app: App): View {
   async function openWork(id: string, scan: boolean) {
     const selected = choice;
     if (selected?.listId !== id) return;
-    const [list, observation] = await Promise.all([getList(id), selected.pinId ? getObservation(selected.pinId) : undefined]);
+    const [list, open] = await Promise.all([getList(id), selected.pinId ? getAllActiveObservations() : undefined]);
     if (disposed || selected !== choice) return;
-    const stale = selected.pinId && (observation?.status !== 'active' || observation.listId !== id || Date.now() >= observation.windowEndsAt);
+    // Another workflow may have closed the segment's last timing while its popup was open.
+    const stale = selected.pinId && !open?.some(o => o.listId === id && pinState(o, Date.now(), leadMinutes));
     if (stale || !list || (list.type !== 'timed' && list.type !== 'permit_zone') || (scan && !canScan(list))) {
       closeWork();
       app.update();
@@ -601,26 +616,35 @@ export function mapView(_params: Record<string, string>, app: App): View {
   function workPanel() {
     const list = choice && listsById.get(choice.listId);
     const now = Date.now();
-    const pin = pins.find(p => p.id === choice?.pinId);
-    const summary = pin && timingSummary(pin.observation, now, leadMinutes);
-    const options = candidates.map(id => pins.find(p => p.id === id))
-      .filter((p): p is Pin => !!p && !!timingSummary(p.observation, now, leadMinutes));
-    if ((!list && !options.length) || (choice?.pinId && !summary)) return nothing;
-    return html`<section data-testid="map-work" aria-label="Patrol details"
-      class="absolute inset-x-3 bottom-24 z-30 max-h-[50%] max-w-md landscape:max-w-[45vw] overflow-auto rounded-xl border border-neutral-200 bg-surface p-3 text-sm shadow-lg">
+    const pin = choice?.pinId ? pins.find(p => p.listId === choice?.pinId) : undefined;
+    const options = candidates.map(id => pins.find(p => p.listId === id)).filter((p): p is SegmentPin => !!p);
+    if ((!list && !options.length) || (choice?.pinId && !pin)) return nothing;
+    const panel = 'absolute inset-x-3 bottom-24 z-30 max-h-[50%] max-w-md landscape:max-w-[45vw] overflow-auto rounded-xl border border-neutral-200 bg-surface text-sm shadow-lg';
+    const close = html`<button class="h-11 w-11 shrink-0" aria-label="Close patrol details" @click=${() => { closeWork(); app.update(); }}>${icon('x')}</button>`;
+    // A segment pin: its first and last scan; the popup itself opens the list (owner, 15/12/2026).
+    if (pin && list) return html`<section data-testid="map-work" aria-label="Patrol details" class=${panel}>
+      <div class="flex items-stretch">
+        <button class="flex min-h-11 min-w-0 flex-1 items-center gap-3 p-3 text-left" data-testid="map-open-list" @click=${() => openWork(list.id, false)}>
+          <span class="block h-4 w-4 shrink-0 rounded-full border-[3px] shadow ${PIN_CLASSES[pin.state]}" aria-hidden="true"></span>
+          <span class="min-w-0 flex-1"><strong class="block break-words">${segmentLabel(list.id)}</strong>
+            <span class="block" data-testid="pin-scan-times">${pin.firstScanAt === pin.lastScanAt ? scanTimes(pin)
+              : html`<span class="block">First scan ${formatClock(pin.firstScanAt)}</span><span class="block">Last scan ${formatClock(pin.lastScanAt)}</span>`}</span></span>
+          ${icon('chevron', 'h-5 w-5 shrink-0')}
+        </button>
+        ${close}
+      </div>
+    </section>`;
+    return html`<section data-testid="map-work" aria-label="Patrol details" class=${`${panel} p-3`}>
       <div class="flex items-center justify-between gap-2">
-        <h2 class="font-bold">${list ? autoSegmentName(list.segment) || list.name : 'Choose a timing'}</h2>
-        <button class="h-11 w-11 shrink-0" aria-label="Close patrol details" @click=${() => { closeWork(); app.update(); }}>${icon('x')}</button>
+        <h2 class="font-bold">${list ? segmentLabel(list.id) : 'Choose a segment'}</h2>
+        ${close}
       </div>
       ${options.map(p => html`<button class="block min-h-11 w-full border-t border-neutral-200 text-left"
-        @click=${() => selectWork(p.observation.listId, p.id)}>${p.plate} · ${listsById.get(p.observation.listId)?.name} · ${timingSummary(p.observation, now, leadMinutes)}</button>`)}
+        @click=${() => selectWork(p.listId, p.listId)}><strong>${segmentLabel(p.listId)}</strong> · ${scanTimes(p)}</button>`)}
       ${list ? html`<p>${SEGMENT_STYLES[kerbStatus(list, now)].label}</p>
         ${paymentLabel(list) ? html`<p>${paymentLabel(list)}</p>` : nothing}
-        ${!pin && !segments.some(s => s.id === list.id) && !pins.some(p => p.observation.listId === list.id)
+        ${!segments.some(s => s.id === list.id) && !pins.some(p => p.listId === list.id)
           ? html`<p role="status">No mapped location for this list.</p>` : nothing}
-        ${pin ? html`<p class="mt-2 font-bold">${pin.plate} · ${summary}</p>
-          <p>${pin.observation.restrictionCode} · First seen ${formatClock(pin.observation.startedAt)}
-          ${pin.observation.paymentOnly ? nothing : html` · Allowance ends ${formatClock(pin.observation.allowanceEndsAt)}`}</p>` : nothing}
         <div class="mt-3 flex gap-2">
           <button class="btn-secondary min-h-11 flex-1" data-testid="map-open-list" @click=${() => openWork(list.id, false)}>Open list</button>
           ${canScan(list) ? html`<button class="btn-primary min-h-11 flex-1" data-testid="map-scan" @click=${() => openWork(list.id, true)}>Scan</button>` : nothing}
@@ -669,7 +693,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       id: z.id, label: zoneName(z), colour: zoneColour(z), rings: zonePaths(z), ...ZONE_STYLES[zoneState(z.id, ids)],
       select: () => { closeWork(); layersOpen = false; selectedZone = selectedZone === z.id ? null : z.id; app.update(); },
     })).sort((a, b) => a.zIndex - b.zIndex) : [];
-    const stopOrder = new Map(route?.ordered.map((stop, index) => [stop.id, index + 1]));
+    const stopOrder = new Map(route?.ordered.map((stop, index) => [stop.listId, index + 1]));
     const mapPins: LocationPin[] = [
       ...(fix && near(here()!) ? [{ id: 'own', fix, selected: true, radiusM: position.live ? accuracyRadius(fix.accuracy) : 0,
         marker: html`<svg ${ref(compass.marker)} class="absolute -inset-2 h-10 w-10" viewBox="0 0 40 40" aria-hidden="true" data-testid="heading-wedge"><path d="M20 0 L26 9 L14 9 Z" fill="var(--status-pending)"/></svg><span data-testid="own-marker" class="pointer-events-none block h-6 w-6 rounded-full border-4 border-pending ring-2 ring-white shadow"></span>` }] : []),
@@ -677,10 +701,10 @@ export function mapView(_params: Record<string, string>, app: App): View {
         id: 'incident-' + a.id, fix: { latitude: a.at.lat, longitude: a.at.lng }, selected: true,
         marker: html`<span class=${beaconStyle}>${a.label}</span>`,
       })),
-      ...(layers.timings ? pins.filter((x) => near(x.at) || (follow && stopOrder.has(x.id))).map((x) => ({
-        id: x.id, fix: { latitude: x.at.lat, longitude: x.at.lng },
-        marker: html`<button class="grid h-11 w-11 place-items-center" aria-label=${`${x.plate} · ${PIN_LABELS[x.state]}`} @click=${() => choosePin(x)}><span class="block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[x.state]} ${choice?.pinId === x.id ? 'scale-125 ring-2 ring-primary-dark' : ''}" data-testid="timing-pin" data-patrol-pin=${x.id} data-state=${x.state} title=${`${x.plate} · ${PIN_LABELS[x.state]}`}></span>
-          ${stopOrder.has(x.id) ? html`<span class="absolute top-0 right-0 rounded-full bg-primary-dark px-1 text-xs text-white">${stopOrder.get(x.id)}</span>` : nothing}</button>`,
+      ...(layers.timings ? pins.filter((x) => near(x.at) || (follow && stopOrder.has(x.listId))).map((x) => ({
+        id: 'pin-' + x.listId, fix: { latitude: x.at.lat, longitude: x.at.lng },
+        marker: html`<button class="grid h-11 w-11 place-items-center" aria-label=${pinTitle(x)} @click=${() => choosePin(x)}><span class="block h-4 w-4 rounded-full border-[3px] shadow ${PIN_CLASSES[x.state]} ${choice?.pinId === x.listId ? 'scale-125 ring-2 ring-primary-dark' : ''}" data-testid="timing-pin" data-patrol-pin=${x.listId} data-state=${x.state} title=${pinTitle(x)}></span>
+          ${stopOrder.has(x.listId) ? html`<span class="absolute top-0 right-0 rounded-full bg-primary-dark px-1 text-xs text-white">${stopOrder.get(x.listId)}</span>` : nothing}</button>`,
       })) : []),
     ];
     const lines: LocationLine[] = layers.segments ? visibleSegments().filter((s) => lineWithin(s.points, p, OFFLINE_REACH_M)).map((s) => {

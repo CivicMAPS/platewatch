@@ -178,13 +178,17 @@ try {
   await page.click('[data-testid=timing-pin]', { button: 'right' });
   await page.waitForSelector('[data-testid=map-work]');
   await page.click('[aria-label="Close patrol details"]');
+  // One pin per segment (owner, 15/12/2026): the popup shows its first and last scan and opens the list.
+  assert.equal((await page.$$('[data-testid=timing-pin]')).length, 2);
   await page.click('[data-testid=timing-pin]');
   const panel = '[data-testid=map-work]';
   await page.waitForSelector(panel);
-  assert.match(await page.$eval(panel, el => el.textContent), /Choose a timing/);
-  await page.evaluate(() => [...document.querySelectorAll('[data-testid=map-work] button')].find(el => el.textContent.includes('ABC123')).click());
-  await page.waitForSelector('[data-testid=map-scan]');
-  assert.match(await page.$eval(panel, el => el.textContent), /Allowance ends/);
+  assert.match(await page.$eval(panel, el => el.textContent), /Choose a segment/);
+  await page.evaluate(() => [...document.querySelectorAll('[data-testid=map-work] button')].find(el => el.textContent.includes('FIRST')).click());
+  await page.waitForSelector('[data-testid=pin-scan-times]');
+  assert.match(await page.$eval('[data-testid=pin-scan-times]', el => el.textContent), /^Scanned \d\d:\d\d:\d\d$/);
+  assert.doesNotMatch(await page.$eval(panel, el => el.textContent), /ABC123/);
+  assert.equal(await page.$('[data-testid=map-scan]'), null);
   await page.click('[aria-label="Close patrol details"]');
   await page.$eval('path[role=button]:last-child', el => el.focus());
   await page.keyboard.press('Enter');
@@ -200,14 +204,14 @@ try {
   await page.click('[aria-label="Close patrol details"]');
   await page.click('[data-testid=timing-pin]');
   await page.waitForSelector(panel);
-  await page.evaluate(() => [...document.querySelectorAll('[data-testid=map-work] button')].find(el => el.textContent.includes('ABC123')).click());
-  await page.waitForSelector('[data-testid=map-scan]');
-  await page.click('[data-testid=map-scan]');
-  await page.waitForFunction(() => location.hash === '#/scan/first?from=map');
+  await page.evaluate(() => [...document.querySelectorAll('[data-testid=map-work] button')].find(el => el.textContent.includes('FIRST')).click());
+  await page.waitForSelector('[data-testid=pin-scan-times]');
+  await page.click('[data-testid=map-open-list]');
+  await page.waitForFunction(() => location.hash === '#/list/first?from=map');
   await page.waitForSelector('[aria-label="Back"]');
   await page.click('[aria-label="Back"]');
-  await page.waitForSelector('[data-testid=map-scan]');
-  assert.match(await page.$eval(panel, el => el.textContent), /ABC123/);
+  await page.waitForSelector('[data-testid=pin-scan-times]');
+  assert.match(await page.$eval(panel, el => el.textContent), /FIRST/);
   // Another workflow closes the timing while its preview is still open.
   await page.evaluate(() => new Promise((resolve, reject) => {
     indexedDB.open('platewatch').onsuccess = ({ target }) => {
@@ -218,7 +222,7 @@ try {
       store.get('first').onsuccess = e => store.put({ ...e.target.result, status: 'dismissed' });
     };
   }));
-  await page.click('[data-testid=map-scan]');
+  await page.click('[data-testid=map-open-list]');
   await page.waitForFunction(() => document.querySelectorAll('[data-testid=timing-pin]').length === 1);
   assert.equal(await page.$(panel), null);
   assert.equal(await page.evaluate(() => location.hash), '#/map');
@@ -233,13 +237,13 @@ try {
   // The original list query must not replace a selected timing on Back.
   await page.click('[aria-label="Close patrol details"]');
   await page.click('[data-testid=timing-pin]');
-  await page.waitForSelector('[data-testid=map-open-list]');
-  assert.match(await page.$eval(panel, el => el.textContent), /XYZ456/);
+  await page.waitForSelector('[data-testid=pin-scan-times]');
+  assert.match(await page.$eval(panel, el => el.textContent), /SECOND/);
   await page.click('[data-testid=map-open-list]');
   await page.waitForSelector('[data-testid=scan-disabled]');
   await page.click('[aria-label="Back"]');
-  await page.waitForSelector('[data-testid=map-open-list]');
-  assert.match(await page.$eval(panel, el => el.textContent), /XYZ456/);
+  await page.waitForSelector('[data-testid=pin-scan-times]');
+  assert.match(await page.$eval(panel, el => el.textContent), /SECOND/);
   // Isolated standalone build, with no backend configured.
   await page.click('[data-testid=map-duress]');
   await page.waitForSelector('[data-testid=code1-own][data-status=unavailable]');

@@ -34,6 +34,14 @@ export async function pairedPrinters(): Promise<PairedPrinter[]> {
 export const chosenPrinter = (): Promise<PairedPrinter | undefined> => getKv<PairedPrinter>(PRINTER_KEY);
 export const choosePrinter = (p: PairedPrinter | null): Promise<void> => (p ? putKv(PRINTER_KEY, { name: p.name, address: p.address }) : deleteKv(PRINTER_KEY));
 
+/** Conservative fallback for serial-number-only Bluetooth names. Never assume four-inch media. */
+export function printerWidthDots(name: string): number {
+  const model = name.toUpperCase().replace(/[\s_-]/g, '');
+  if (/ZQ(?:630|520|521)(?!\d)/.test(model)) return 832;
+  if (/ZQ(?:320|620|510|511)(?!\d)/.test(model)) return 576;
+  return 384;
+}
+
 /** The council's penalty / payment / review / court wording for the notice, once supplied. */
 export const noticeTerms = (): Promise<string | undefined> => getKv<string>(TERMS_KEY);
 
@@ -41,6 +49,6 @@ export async function printNotice(record: IssuedRecord, council: string, method?
   if (!canPrint()) throw new Error('Printing needs the PlateWatch Android app and a paired Zebra printer.');
   const p = await chosenPrinter();
   if (!p) throw new Error('Choose the Zebra printer in Settings first.');
-  const data = noticeZpl(record, { councilName: councilName(council), terms: await noticeTerms(), method, ...extra });
+  const data = noticeZpl(record, { councilName: councilName(council), terms: await noticeTerms(), method, ...extra, widthDots: Math.min(extra.widthDots ?? printerWidthDots(p.name), printerWidthDots(p.name)) });
   await zebra.print({ address: p.address, data });
 }

@@ -4,4 +4,5 @@
     <string name="title_activity_main">PlateWatch</string>
     <string name="package_name">au.com.civicmaps.platewatch</string>
     <string name="custom_url_scheme">au.com.civicmaps.platewatch</string>
+    <string name="mc_printer_profile">Fallback Zebra model for unidentified printers (ZQ310, ZQ320, ZQ511, ZQ521, ZQ610, ZQ620, ZQ630)</string>
 </resources>

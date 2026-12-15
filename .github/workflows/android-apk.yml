@@ -171,7 +171,7 @@ jobs:
         run: ./gradlew testDebugUnitTest --no-daemon
       - name: Build debug APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew :app:testDebugUnitTest assembleDebug --no-daemon
       - name: AWS credentials for release signing (OIDC role, main or a v* tag)
         if: env.SIGN_RELEASE == 'true' && steps.gate.outputs.ok == 'true'
         uses: aws-actions/configure-aws-credentials@v4

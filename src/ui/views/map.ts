@@ -68,7 +68,7 @@ function ownMarkerElement(): HTMLElement {
   const el = document.createElement('div');
   el.className = 'relative h-10 w-10';
   el.dataset.testid = 'own-marker';
-  el.innerHTML = `<svg class="absolute inset-0 h-10 w-10" viewBox="0 0 40 40" style="display:none" aria-hidden="true"><path d="M20 2 L27 17 L13 17 Z" fill="var(--status-pending)" fill-opacity="0.85"/></svg>
+  el.innerHTML = `<svg class="absolute inset-0 h-10 w-10" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 2 L27 17 L13 17 Z" fill="var(--status-pending)" fill-opacity="0.85"/></svg>
     <span class="absolute top-1/2 left-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-pending shadow"></span>`;
   return el;
 }

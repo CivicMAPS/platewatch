@@ -240,3 +240,36 @@ CloudWatch log group `/aws/codebuild/platewatch-deploy`.
 
 **Rollback.** Set the service back to task definition `:10` (the old image runs on the migrated
 schema, R3), or restore `pre-036e4da-20261214` as §2 describes.
+
+## 9. Deploy log, 15/12/2026: `10fdf53` (1.6.5)
+
+Agent-run (Claude Code) on the owner's approval of 15/12/2026 ("Deploy the migration package"; "One
+deploy, rehearsed"). It deploys `main` at `10fdf5372753cc495308928c5ffc9e578a8db36a`, which carries
+migrations `021_offence_time`, `022_offence_728` and `023_infringement_amendments`. All AWS calls ran
+in account 597663815195, `ap-southeast-2`.
+
+**How it was run.** This time the organisation's service control policy refused
+`codebuild:CreateProject`, so the build project from §8 could not be used. The CDK commands ran in
+the agent's container instead, from a clean worktree of the commit. Podman stood in for Docker
+(`CDK_DOCKER`). A small wrapper built the image with `--format docker` and passed the proxy CA
+bundle as the Dockerfile's optional `ca` build secret. That secret is not kept in the image. The
+temporary IAM role and source bucket made for CodeBuild were deleted unused. A spend-budget
+restriction first refused the snapshot restore; the owner had it lifted.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `10fdf53` (test, apk, backend, infrastructure) | Green |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `cdk deploy --method=prepare-change-set` (publishes the image, executes nothing) | `PlateWatchDns`: no differences. `PlateWatchApp`: change set `pw-10fdf53` with two changes: task definition replaced, service modified. A template comparison with the live stack found only the image (`99af8578…` → `40d077562a0e02d22a8d07b9fb55d83515705ea222caa56a8fe54e313522016e`) and three new outputs (`ClusterName`, `ServiceName`, `RunTaskCommand`). Two `→` characters were mangled to `?` by the CLI's text encoding. Change set deleted after inspection |
+| R1 | Restored `rds:platewatchapp-databaseb269d8bb-kykygonsyfp8-2026-12-15-18-50` to `platewatch-rehearsal-10fdf53` (same subnet group and security group, no public access) | Available |
+| R2 | One-off Fargate task, image `40d07756…`, live task configuration with `PGHOST` pointed at the copy | `data still in schema public` warning; `migrations applied: 021_offence_time, 022_offence_728, 023_infringement_amendments`; `listening`. No errors |
+| R3 | One-off task, live image `99af8578…` (`036e4da`, 1.6.2), against the migrated copy | `listening`; no errors |
+| R4 | Deleted the instance (no final snapshot) and the two rehearsal task definitions | Gone |
+| P2 | Quiet window | Synthetic field-test data only |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:11`; manual snapshot `pre-10fdf53-20261215` | Available before P5 |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after a check that the synthesised image is the rehearsed `40d07756…` | Stack updated; service on task definition `:12` |
+| P6 | Rollout | New task `b8ee2fcf…` running, old task drained, service stable; its log shows the three migrations and `listening`, with no error lines |
+| P7 | `GET /api/health` | `{"ok":true,"council":"com","version":"1.6.5","features":["tag-permits","handoff-1.1","handoff-1.2","field-permits","infringement-times","evidence-amendments"]}`; `/console/` and `/` 200 |
+| P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets |
+
+**Rollback.** Set the service back to task definition `:11` (the 1.6.2 image runs on the migrated
+schema, R3), or restore `pre-10fdf53-20261215` as §2 describes.

@@ -51,6 +51,11 @@ export interface Config {
   offences?: { code: string; label: string }[];
   now?: () => number;
   safety: SafetyConfig;
+  /**
+   * Test issue mode (owner 15/12/2026; PLATEWATCH_TEST_ISSUES=on): handsets may issue and print
+   * test infringements against this server, each marked TEST - NOT A VALID NOTICE. Off by default.
+   */
+  testIssues?: boolean;
   /** WS5: how lists sync (PLATEWATCH_LIST_MODE). Development unless set to enforcementmaps. */
   listMode?: ListMode;
   /** Published app releases for in-app updates (owner 10/12/2026): latest.json, apk/, web/. */
@@ -181,7 +186,9 @@ export function createApp(db: Db, cfg: Config) {
     // handoff-1.2: and 1.2, which adds offence 728 (permit zone, no valid permit; owner 15/12/2026).
     // field-permits: permits added at the vehicle keep their details (number, dates, types, area).
     // evidence-amendments: signed photo and note changes after the issue (server/amendments.ts).
-    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times', 'evidence-amendments'] };
+    // test-issues: a test server; handsets issue and print test notices against it (owner 15/12/2026).
+    const features = ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times', 'evidence-amendments', ...(cfg.testIssues ? ['test-issues'] : [])];
+    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features };
   });
 
   /* ─────────────────────────── Device API ─────────────────────────── */
@@ -968,7 +975,7 @@ export function createApp(db: Db, cfg: Config) {
       .map((e) => ({ at: (e.at as Date).toISOString(), actor: String(e.actor), role: String(e.actor_role), action: String(e.action), from: (e.from_status as string | null) ?? null, to: (e.to_status as string | null) ?? null, reason: (e.reason as string | null) ?? null }));
 
     const pdf = await buildEvidencePackage({
-      councilName: councilName(cfg.council), timeZone: cfg.safety.timeZone, generatedAt: new Date(now()).toISOString(), generatedBy: `${staff.name} (${staff.role})`,
+      councilName: councilName(cfg.council), timeZone: cfg.safety.timeZone, test: !!cfg.testIssues, generatedAt: new Date(now()).toISOString(), generatedBy: `${staff.name} (${staff.role})`,
       infringement: {
         number: x.number, status: x.status, plate: x.plate ?? '', offenceCode: x.offence_code ?? '', timeFrom: iso(x.time_from), offenceAt: iso(x.offence_at), timeTo: iso(x.time_to), issuedAt: iso(x.issued_at),
         officerNumber: x.officer_number ?? '', reissueOf: x.reissue_of, reissuedBy: x.reissued_by, voidRequest: x.void_request, paidAt: iso(x.paid_at),

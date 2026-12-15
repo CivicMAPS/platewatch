@@ -10,7 +10,7 @@
  *   `window.EnforcementMAPS` so hot-list alerts reach the console and Issue infringement works
  *   end to end (the wizard runs on the device; the I-N is allocated and signed here, offline-safe).
  */
-import { requireTestBackend, isTestBackend, checkService } from './noticeApproval';
+import { requireTestBackend, isTestBackend, checkService, testIssueAllowed, TEST_ISSUES_FEATURE } from './noticeApproval';
 import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
 import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
@@ -374,6 +374,30 @@ export async function serverHandoffVersions(): Promise<readonly HandoffVersion[]
       if (known.length) return known;
     } catch { /* fall through */ }
     return UNDECLARED_HOST_VERSIONS as readonly HandoffVersion[];
+  }
+}
+
+/**
+ * Whether the configured server is in test issue mode (its /api/health lists test-issues; owner
+ * 15/12/2026). Asked afresh each time, so a server switched to live is noticed at once; offline, the
+ * server's last answer, kept in device storage so a test issue can still be made without signal.
+ */
+const TEST_ISSUES_CACHE = 'platewatch.backendTestIssues.v1';
+export async function serverTestMode(): Promise<boolean> {
+  const scope = serverScope();
+  if (!scope) return false;
+  try {
+    const h = await request<{ features?: unknown }>('GET', '/api/health', { timeoutMs: 5000 });
+    const on = Array.isArray(h.features) && h.features.includes(TEST_ISSUES_FEATURE);
+    if (scope === serverScope()) try { localStorage.setItem(TEST_ISSUES_CACHE, JSON.stringify({ scope, on })); } catch { /* not kept */ }
+    return on;
+  } catch {
+    try {
+      const c = JSON.parse(localStorage.getItem(TEST_ISSUES_CACHE) ?? 'null') as { scope?: string; on?: unknown } | null;
+      return c?.scope === scope && c.on === true;
+    } catch {
+      return false;
+    }
   }
 }
 
@@ -833,10 +857,12 @@ export async function serveInfringement(number: string, resume = false): Promise
     return e;
   }
   if (!serviceFlow) return null;
-  const e = await serviceFlow({ record, council: await council(), allowStreet: isTestBackend(scope), resume });
+  // A test notice is marked as not valid, so it may be printed on the street (owner 15/12/2026).
+  const test = record.test === true;
+  const e = await serviceFlow({ record, council: await council(), allowStreet: testIssueAllowed(scope, test), resume });
   if (e) {
     if (scope !== serverScope() || e.number !== number) throw new Error(OTHER_BACKEND_SERVE);
-    checkService(scope, e.method, e.prints);
+    checkService(scope, e.method, e.prints, test);
     await recordService(e);
   }
   return e;
@@ -1061,7 +1087,9 @@ async function runIssueWizard(args: WizardArgs): Promise<{ result: InfringementR
   if (!wizard) throw new Error('The issue wizard is not available.');
   const officer = args.handoff.officerNumber;
   const issueScope = serverScope();
-  requireTestBackend(issueScope);
+  // A loopback test server, or one in test issue mode: every notice issued is a test notice.
+  const testServer = isTestBackend(issueScope) || (await serverTestMode());
+  requireTestBackend(issueScope, testServer);
   const authority = await council();
   if (issueScope !== serverScope()) throw new Error('The test backend changed before allocation.');
   const b = await allocateNumber({ officer, council: authority, scanId: args.scanId });
@@ -1091,7 +1119,7 @@ async function runIssueWizard(args: WizardArgs): Promise<{ result: InfringementR
       }
       if (issueScope !== serverScope()) throw new Error('The test backend changed before signing.');
       const issuedAt = Date.now();
-      const record = buildIssuedRecord({ number: b.number, handoff: args.handoff, values: outcome.values, issuedAt: toLocalIso(issuedAt), council: authority, ...(args.reissueOf ? { reissueOf: args.reissueOf, reissueReason: args.reissueReason } : {}) });
+      const record = buildIssuedRecord({ number: b.number, handoff: args.handoff, values: outcome.values, issuedAt: toLocalIso(issuedAt), council: authority, test: testServer, ...(args.reissueOf ? { reissueOf: args.reissueOf, reissueReason: args.reissueReason } : {}) });
       const signed = await closeNumber(b.number, record, issuedAt);
       if (!args.reissueOf) await storeSignedIssue(signed, false);
       requestSync(100);

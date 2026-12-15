@@ -135,6 +135,8 @@ export function buildIssuedRecord(args: {
   reissueReason?: VoidReason;
   /** The issuing council (e.g. com): its penalty is resolved now and signed with the record. */
   council?: string;
+  /** Issued against a test server: the notice is marked as not valid (owner 15/12/2026). */
+  test?: boolean;
 }): IssuedRecord {
   const { handoff: h, values: v } = args;
   const variant = variantFor(h, v.offenceCode);
@@ -158,6 +160,7 @@ export function buildIssuedRecord(args: {
     ...(args.reissueReason ? { reissueReason: args.reissueReason } : {}),
     ...(penalty ? { penalty: { ...penalty, council: args.council! } } : {}),
     ...(args.council ? { dueDate: dueDate(args.issuedAt) } : {}),
+    ...(args.test ? { test: true as const } : {}),
   };
 }
 

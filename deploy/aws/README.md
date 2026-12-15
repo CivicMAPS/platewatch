@@ -129,6 +129,7 @@ is published with a warning you confirm.
 | `radioEscalateSeconds` | `0` | Auto-escalate to Code 1 with no radio response (0 = manual) |
 | `listMode` | `development` | List sharing, above |
 | `sharedHistory` | `off` | `on`: officers see every officer's sightings of a plate (WS3 4.2) |
+| `testIssues` | `off` (`on` in `cdk.json`) | `on`: a test server. The signed app issues and prints test notices against it, each marked TEST - NOT A VALID NOTICE (owner 15/12/2026). Set `off` when live issuance is approved |
 
 ## Update, inspect, remove
 

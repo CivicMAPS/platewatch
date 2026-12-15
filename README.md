@@ -2,7 +2,7 @@
 
 ---
 title: PlateWatch
-version: 1.6.5
+version: 1.6.6
 platforms: [Android APK (Capacitor 8), PWA (Chrome/Android, any HTTPS host)]
 stack: [TypeScript, Vite 8, lit-html, Tailwind CSS 4 (local build) on CivicMAPS Design System 2.0.0-rc tokens, Lucide icons, Tesseract.js 7 (on-device WASM), IndexedDB, piexifjs]
 ---

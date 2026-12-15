@@ -8,6 +8,7 @@
     "hotAckSeconds": 60,
     "radioEscalateSeconds": 0,
     "listMode": "development",
-    "sharedHistory": "off"
+    "sharedHistory": "off",
+    "testIssues": "on"
   }
 }

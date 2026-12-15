@@ -19,6 +19,8 @@ import type { IssuedRecord } from './types';
 /** The council's lead-in until it sets its own (Settings, Notice wording). A line break is kept. */
 export const NOTICE_LEAD_IN_DEFAULT = 'NOTICE to the owner:\nIt is alleged that you committed the following offence:';
 /** The council's payment, review and court wording until it sets its own (owner's example, 15/12/2026). */
+/** Under TEST, at the top and the bottom of a test notice (owner 15/12/2026). */
+export const NOTICE_TEST_MARK = 'NOT A VALID NOTICE';
 export const NOTICE_TERMS_PENDING = 'For payment, review or court election, refer to the approved council instructions.';
 
 export interface NoticeOptions {
@@ -242,6 +244,16 @@ export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
       gap(90);
     }
   }
+  // A test notice (owner 15/12/2026): marked at the top and the bottom, so neither end of the
+  // printout can be mistaken for a real infringement.
+  const testMark = () => {
+    centred('TEST', compact ? F : F2);
+    centred(NOTICE_TEST_MARK, compact ? D : F);
+  };
+  if (r.test) {
+    testMark();
+    gap(10);
+  }
   // Plain stock: the council's name stands in for the preprinted letterhead.
   if (!stock.branding) centred(o.councilName, F);
   gap(10);
@@ -286,6 +298,10 @@ export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
   body.push(`^FO${barcodeX},${y}^BY${module}^BCN,${height},${compact ? 'N' : 'Y'},N,N,N^FD>;${r.number}^FS`);
   y += height + (compact ? 20 : 44);
   if (!stock.statutory) para(o.terms?.trim() || NOTICE_TERMS_PENDING, TEXT);
+  if (r.test) {
+    gap(12);
+    testMark();
+  }
   gap(40 + stock.footer);
   if (y > (stock.length || 32000)) throw new Error('Notice exceeds the printable region. Check length and footer clearance.');
 

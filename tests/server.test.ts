@@ -1016,6 +1016,21 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       }
     });
 
+    it('test issue mode (owner 15/12/2026): health lists test-issues only when it is on', async () => {
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, testIssues: true });
+      const testServer = createServer((req, res) => void handler(req, res));
+      await new Promise<void>((r) => testServer.listen(0, r));
+      const root = base;
+      base = `http://127.0.0.1:${(testServer.address() as AddressInfo).port}`;
+      try {
+        expect((await call('GET', '/api/health', { device: false })).json.features).toContain('test-issues');
+      } finally {
+        base = root;
+        await new Promise((r) => testServer.close(r));
+      }
+      expect((await call('GET', '/api/health', { device: false })).json.features).not.toContain('test-issues');
+    });
+
     it('council guard (CoPP setup): EnforcementMAPS refuses another council\'s lists; development publishes them with a warning', async () => {
       const seed = JSON.parse(readFileSync(new URL('../datasets/dev-seed/platewatch-dev-seed.backup.json', import.meta.url), 'utf8')) as { lists: { id: string; type: string; externalId?: string }[] };
       const copp = seed.lists.find((l) => l.type === 'timed' && l.externalId?.startsWith('copp-'))!;

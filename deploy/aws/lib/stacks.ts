@@ -59,6 +59,8 @@ export interface AppStackProps extends cdk.StackProps {
   listMode: 'development' | 'enforcementmaps';
   /** PLATEWATCH_SHARED_HISTORY: every officer's sightings of a plate (WS3 4.2); off by default. */
   sharedHistory: boolean;
+  /** PLATEWATCH_TEST_ISSUES: a test server; handsets issue and print notices marked TEST (owner 15/12/2026). */
+  testIssues: boolean;
   /** GitHub repository allowed to publish signed releases (owner/name). */
   releaseRepo: string;
   /**
@@ -204,6 +206,7 @@ export class AppStack extends cdk.Stack {
           PLATEWATCH_AUTH_MODE: 'development',
           PLATEWATCH_LIST_MODE: props.listMode,
           PLATEWATCH_SHARED_HISTORY: props.sharedHistory ? 'on' : 'off',
+          PLATEWATCH_TEST_ISSUES: props.testIssues ? 'on' : 'off',
           // Photos in S3 with the task role's credentials (no keys in the environment).
           PLATEWATCH_PHOTO_STORAGE: 's3',
           S3_REGION: this.region,
@@ -239,6 +242,7 @@ export class AppStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'PhotoBucket', { value: photos.bucketName, description: 'Evidence photos (kept if the stack is destroyed)' });
     new cdk.CfnOutput(this, 'ReleaseBucket', { value: releases.bucketName, description: 'Android releases (APKs, web bundles, latest.json)' });
     new cdk.CfnOutput(this, 'ReleaseCiRoleArn', { value: releaseCi.roleArn, description: 'GitHub repository variable AWS_RELEASE_ROLE_ARN' });
+    new cdk.CfnOutput(this, 'TestIssues', { value: props.testIssues ? 'on' : 'off', description: 'PLATEWATCH_TEST_ISSUES: on while live issuance is not approved; change with -c testIssues=off' });
     new cdk.CfnOutput(this, 'ListMode', { value: props.listMode, description: 'PLATEWATCH_LIST_MODE: change with -c listMode=enforcementmaps' });
     // One-off server commands (create-context, list-contexts, create-account, move-data) run as a task
     // of the server's own definition, in its subnets and security group (so RDS lets it in).

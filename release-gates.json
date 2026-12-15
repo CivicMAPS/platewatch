@@ -46,6 +46,8 @@
     {
       "id": "zq310-field-validation",
       "kind": "notice-approval",
+      "blocks": "live-issuance",
+      "why": "Owner 15/12/2026: field testing is not held up. While this gate is open a tagged release still builds, is signed and is published for field testing, but the app refuses every live issue: issuing and street service work only against an isolated loopback test server (src/lib/noticeApproval.ts, requireTestBackend). Closing the gate is the decision to allow live issuance, which also needs that check changed.",
       "requires": "Council-approved wording matrix and calibrated stock, production integration review, and at least 20 consecutive verified physical test notices (docs/ZQ310-PRINT-VALIDATION.md).",
       "satisfiedBy": null
     }

@@ -15,6 +15,13 @@
  *   and, unless --offline, the live server must list the feature now. A server that cannot be
  *   reached keeps the gate open.
  *
+ * - "notice-approval": council-approved wording and stock and 20 consecutive verified physical
+ *   notices (docs/ZQ310-PRINT-VALIDATION.md).
+ *
+ * A gate with "blocks": "live-issuance" (owner 15/12/2026) does not hold up a release while it is
+ * open: the app itself refuses live issues until it is closed (src/lib/noticeApproval.ts). It is
+ * reported, and a record that closes it is still checked in full. Any other gate blocks the release.
+ *
  *   node scripts/check-release-gates.mjs [--offline] [release-gates.json]
  */
 import { readFileSync } from 'node:fs';
@@ -35,6 +42,11 @@ const notes = [];
 for (const g of gates) {
   const s = g.satisfiedBy;
   const kind = g.kind ?? 'civicmaps-pr';
+  if (g.blocks !== undefined && g.blocks !== 'release' && g.blocks !== 'live-issuance') {
+    problems.push(`${g.id}: unknown "blocks" ${JSON.stringify(g.blocks)} (release or live-issuance).`);
+    continue;
+  }
+  if (!s && g.blocks === 'live-issuance') { notes.push(`${g.id}: open. Live issuance stays blocked in the app; the release is not held up.`); continue; }
   if (!s) { problems.push(`${g.id}: open. Requires: ${g.requires}`); continue; }
   if (!String(s.approvedBy ?? '').trim()) problems.push(`${g.id}: satisfiedBy.approvedBy is required.`);
   if (kind === 'civicmaps-pr') {

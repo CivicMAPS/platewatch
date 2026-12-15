@@ -11,10 +11,11 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { isTestBackend, requireTestBackend } from '../src/lib/noticeApproval';
 
 const root = new URL('../', import.meta.url);
 const read = (p: string) => readFileSync(new URL(p, root), 'utf8');
-const gatesFile = JSON.parse(read('release-gates.json')) as { gates: { id: string; satisfiedBy: unknown }[] };
+const gatesFile = JSON.parse(read('release-gates.json')) as { gates: { id: string; satisfiedBy: unknown; blocks?: string }[] };
 const check = (gates: unknown) => {
   const dir = mkdtempSync(join(tmpdir(), 'platewatch-gates-'));
   const file = join(dir, 'release-gates.json');
@@ -51,7 +52,7 @@ describe('release gate: CivicMaps verifier adoption of hand-off 1.1', () => {
   it('the repository checker agrees with the file', () => {
     // --offline: once the server gate is recorded, a test run must not depend on the live server.
     // The live check runs in the CI gate step and in npm run android:release.
-    const open = gatesFile.gates.some((g) => !g.satisfiedBy);
+    const open = gatesFile.gates.some((g) => !g.satisfiedBy && g.blocks !== 'live-issuance');
     expect(spawnSync(process.execPath, [new URL('scripts/check-release-gates.mjs', root).pathname, '--offline'], { encoding: 'utf8' }).status).toBe(open ? 1 : 0);
   });
 
@@ -138,4 +139,34 @@ it('uses the web version for the Android release and lockfile', () => {
   expect(lock.version).toBe(version);
   expect(lock.packages[''].version).toBe(version);
   expect(readFileSync('android/app/build.gradle', 'utf8').match(/^\s*versionName "([^"]+)"/m)?.[1]).toBe(version);
+});
+
+describe('the ZQ310 gate blocks live issuance, not field-test releases (owner 15/12/2026)', () => {
+  const zq = (satisfiedBy: unknown, blocks: unknown = 'live-issuance') => ({ id: 'zq310-field-validation', kind: 'notice-approval', blocks, requires: 'x', satisfiedBy });
+  const record = { approvedBy: 'owner', matrixRevision: '1', stockRevision: '2', commit: 'a'.repeat(40), consecutive: 20, evidence: 'report' };
+
+  it('is recorded as blocking live issuance', () => {
+    expect(gatesFile.gates.find((g) => g.id === 'zq310-field-validation')?.blocks).toBe('live-issuance');
+  });
+
+  it('while open it does not hold up a release, but any other open gate still does', () => {
+    expect(check({ gates: [zq(null)] })).toBe(0);
+    expect(check({ gates: [zq(null), { id: GATE, requires: 'x', satisfiedBy: null }] })).toBe(1);
+    // Without "blocks" (or "release") it holds up the release as before.
+    expect(check({ gates: [zq(null, 'release')] })).toBe(1);
+    expect(check({ gates: [{ ...zq(null), blocks: undefined }] })).toBe(1);
+  });
+
+  it('a record that closes it is still checked in full, and an unknown "blocks" is refused', () => {
+    expect(check({ gates: [zq({ ...record, consecutive: 19 })] })).toBe(1);
+    expect(check({ gates: [zq(record)] })).toBe(0);
+    expect(check({ gates: [zq(null, 'nothing')] })).toBe(1);
+  });
+
+  it('while it is open the app refuses every live issue: only an isolated loopback test server', () => {
+    if (gatesFile.gates.find((g) => g.id === 'zq310-field-validation')?.satisfiedBy) return;
+    expect(() => requireTestBackend('https://platewatch.civicmaps.com.au')).toThrow(/Live issue is blocked/);
+    expect(isTestBackend('https://platewatch.civicmaps.com.au')).toBe(false);
+    expect(isTestBackend('http://127.0.0.1:8787')).toBe(true);
+  });
 });

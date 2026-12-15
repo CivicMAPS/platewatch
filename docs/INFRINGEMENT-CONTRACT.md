@@ -166,6 +166,10 @@ below exists.
 | `civicmaps-verifier-handoff-1.1` | `civicmaps-pr` | The CivicMaps-rebuild verifier PR (adoption step 1) is merged, and the owner records it |
 | `standalone-server-handoff-1.1` | `server-feature` | A standalone PlateWatch server release that lists `handoff-1.1` is deployed at `https://platewatch.civicmaps.com.au`, the owner records it, **and** the live `/api/health` lists `handoff-1.1` when the checker runs |
 
+Later gates follow the same pattern: `standalone-server-infringement-times` (a `server-feature` gate, closed when 1.6.5 was deployed on 15/12/2026) and `zq310-field-validation` (`notice-approval`).
+
+**Live issuance versus release (owner, 15/12/2026).** A gate marked `"blocks": "live-issuance"` does not hold up a release while it is open. `zq310-field-validation` is marked this way: tagged releases still build, are signed and are published for field testing. The app refuses every live issue until the gate closes: issuing and street service work only against an isolated loopback test server (`src/lib/noticeApproval.ts`, `requireTestBackend`). A record that closes the gate is still checked in full. Closing it is the decision to allow live issuance, and that check changes with it. Every other gate blocks the release, as before.
+
 The second gate exists because every new hand-off is 1.1 and the deployed standalone server (1.5.5)
 does not list `handoff-1.1`. A client released before that server is upgraded would refuse every
 issue against it. The checker asks the live server each time it runs; a server that does not list

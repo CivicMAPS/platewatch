@@ -18,7 +18,7 @@
  * so the handset's later statements, already chained onto it, are not refused as chain breaks.
  */
 import { canonical, GENESIS_HASH, numberFor, officerDigits, sha256Hex, verifyStatement, type AllocationStatement, type IssueStatement, type Signed } from '../src/lib/inNumber';
-import { legacyTimeFromFor, noticeTimesFor, variantFor } from '../src/lib/issuance';
+import { offenceLocked, legacyTimeFromFor, noticeTimesFor, variantFor } from '../src/lib/issuance';
 import type { InfringementHandoff } from '../src/lib/infringement';
 import type { IssuedRecord, VoidReason } from '../src/lib/types';
 import type { Tx } from './db';
@@ -179,8 +179,10 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
   const position = positionCheckRefusal(r.handoff, { offenceCode: r.offenceCode, profile: contract.profile });
   if (position) return reject(c, number, officer, new HttpError(422, 'position_check', position), r);
   const handoff = r.handoff as unknown as InfringementHandoff;
-  if (r.offenceCode !== '701' && r.offenceCode !== '702') return reject(c, number, officer, new HttpError(422, 'invalid', 'Offence code must be 701 or 702.'), r);
-  if (handoff.offence.decisionRule === 'time_first' && r.offenceCode !== handoff.offence.suggestedCode)
+  if (r.offenceCode !== '701' && r.offenceCode !== '702' && r.offenceCode !== '728') return reject(c, number, officer, new HttpError(422, 'invalid', 'Offence code must be 701, 702 or 728.'), r);
+  // 728 (permit zone, no valid permit) exists from hand-off contract 1.2 (owner 15/12/2026).
+  if (r.offenceCode === '728' && contract.profile !== '1.2') return reject(c, number, officer, new HttpError(422, 'invalid', 'Offence 728 needs hand-off contract 1.2.'), r);
+  if (offenceLocked(handoff, r.offenceCode) && r.offenceCode !== handoff.offence.suggestedCode)
     return reject(c, number, officer, new HttpError(422, 'offence_decision', 'The offence must match the sighting decision.'), r);
   const timesRefusal = r.offenceAt === undefined
     ? Date.parse(r.issuedAt) < Date.parse(LEGACY_TIMES_UNTIL) ? legacyTimesRefusal(handoff, r) : { code: 'offence_time', message: 'An offence time is required. Update PlateWatch on this handset.' }
@@ -229,7 +231,7 @@ function timesRefusalFor(h: InfringementHandoff, r: IssuedRecord): { code: strin
   if (!same(r.timeFrom, want.timeFrom)) return { code: 'time_from', message: `Time from must be the first sighting ${want.timeFrom}.` };
   if (!same(r.offenceAt, want.offenceAt)) return { code: 'offence_time', message: `Offence time must be ${want.offenceAt}.` };
   if (r.offenceCode === '701' && !same(r.timeTo, r.issuedAt)) return { code: 'time_to', message: 'Time to must be the issue time for an overstay.' };
-  if (r.offenceCode === '702' && r.timeTo !== undefined) return { code: 'time_to', message: 'Time to applies to overstay (701) only.' };
+  if (r.offenceCode !== '701' && r.timeTo !== undefined) return { code: 'time_to', message: 'Time to applies to overstay (701) only.' };
   return null;
 }
 
@@ -242,6 +244,7 @@ export const LEGACY_TIMES_UNTIL = '2027-02-01T00:00:00+11:00';
 
 /** Records signed before 15/12/2026 (no offence time): the rule they were issued under. */
 function legacyTimesRefusal(h: InfringementHandoff, r: IssuedRecord): { code: string; message: string } | null {
+  if (r.offenceCode === '728') return { code: 'offence_time', message: '728 requires the observation time.' };
   const lockedFrom = legacyTimeFromFor(h, r.offenceCode);
   if (!same(r.timeFrom, lockedFrom)) return { code: 'time_from', message: `Time from must be the locked ${lockedFrom}.` };
   if (!(r.timeTo !== undefined && Date.parse(r.timeTo) >= Date.parse(r.timeFrom))) return { code: 'time_to', message: 'Time to is before time from.' };

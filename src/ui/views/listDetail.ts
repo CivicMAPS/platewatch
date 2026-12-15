@@ -61,7 +61,7 @@ export function outcomeChip(o: ScanRecord['outcome'], scan?: Pick<ScanRecord, 'a
       : statusPill(OUTCOME_STATUS[o].kind, OUTCOME_STATUS[o].text);
   const dismissal = scan?.alertDismissal;
   return dismissal
-    ? html`${main}<span data-testid="dismissal-chip">${statusPill('dismissed', `Dismissed · ${DISMISS_LABEL[dismissal.reason]}`)}</span>`
+    ? html`${main}<span data-testid="dismissal-chip">${statusPill('dismissed', `${dismissal.reason === 'warning' ? 'Warning' : 'Dismissed'} · ${dismissal.offenceCode ? `${dismissal.offenceCode} · ` : ''}${DISMISS_LABEL[dismissal.reason]}`)}</span>`
     : scan?.flagCheck
       ? html`${main}${statusPill(scan.flagCheck.result === 'confirmed' ? 'reviewed' : 'not_on_list', scan.flagCheck.result === 'confirmed' ? FLAG_LABEL[scan.flagCheck.kind] : 'Tag removed')}`
       : main;

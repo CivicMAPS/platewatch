@@ -56,7 +56,8 @@ describe('field test 2026-12-07 item 3: OCR parser accuracy', () => {
     expect(reviewReadings('IPJ50D', ['IPJ50D'], 'VIC', 'IPJ50D')).toEqual({ plate: '1PJ5OD', candidates: ['1PJ5OD', 'IPJ50D'] });
     // A reading that clean-up changed before the state was known is found again in the raw text.
     expect(reviewReadings('1OY3HW', ['1OY3HW'], 'VIC', '1OY3HW')).toEqual({ plate: '1OY3HW', candidates: ['1OY3HW'] });
-    expect(reviewReadings('7DD2DS', ['7DD2DS'], 'VIC', 'TDD2DS').plate).toBe('7DD2DS');
+    // Field test 15/12/2026 (02a): T or 7 leading a VIC 1AB2CD plate is its 1 (7AB2CD is not issued).
+    expect(reviewReadings('7DD2DS', ['7DD2DS'], 'VIC', 'TDD2DS').plate).toBe('1DD2DS');
     // Patrol: the native reading is already fixed; the raw read stays a variant.
     expect(reviewReadings('ZEN393', ['ZEN393', '2EN393'], 'VIC', 'VIC 2EN393')).toEqual({ plate: 'ZEN393', candidates: ['ZEN393', '2EN393'] });
     expect(reviewReadings('2EN393', ['2EN393'], 'VIC', 'VIC 2EN393').plate).toBe('ZEN393');

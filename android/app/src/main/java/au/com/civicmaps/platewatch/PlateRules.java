@@ -192,10 +192,22 @@ final class PlateRules {
         if (formats==null) return null;
         String p = normalise(reading);
         if (!p.matches(".*\\d.*") || !p.matches(".*[A-Z].*") || badgeWord(p)) return null;
-        for (String f:formats) if (fitState(p,f,new StringBuilder())==0) return null;
+        // Field test 15/12/2026: a VIC reading that fits as read can still be outside the issued series.
+        for (String f:formats) if (fitState(p,f,new StringBuilder())==0) return issuedSeries(p,state);
         Set<String> outs = new HashSet<>();
         for (String f:formats) { StringBuilder out = new StringBuilder(); if (fitState(p,f,out)>=0) outs.add(out.toString()); }
-        return outs.size()==1 ? outs.iterator().next() : null;
+        if (outs.size()!=1) return null;
+        String out = outs.iterator().next();
+        String series = issuedSeries(out,state);
+        return series!=null ? series : out;
+    }
+
+    /**
+     * See issuedSeries in src/lib/plate.ts (phase 02a): a VIC 7AB2CD reading is the leading 1 misread
+     * (VIC general issue runs 1AA1AA to 2AGxx in December 2026). Null when nothing changes.
+     */
+    static String issuedSeries(String plate,String state) {
+        return state!=null && "VIC".equalsIgnoreCase(state) && plate.matches("7[A-Z]{2}\\d[A-Z]{2}") ? "1"+plate.substring(1) : null;
     }
 
     /**

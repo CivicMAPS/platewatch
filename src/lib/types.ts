@@ -538,7 +538,7 @@ export interface IssuedRecord {
   number: string;
   handoffId: string;
   handoff: Record<string, unknown>;
-  offenceCode: '701' | '702';
+  offenceCode: '701' | '702' | '728';
   offenceOverridden: boolean;
   internalVariant?: 'no_payment' | 'expired_session' | 'unknown';
   /**
@@ -664,7 +664,10 @@ export interface ScanRecord {
    */
   timingHeld?: true;
   /** Overstay alert dismissed by the officer after checking the vehicle. */
-  alertDismissal?: { reason: DismissReason; at: number };
+  /** `offenceCode`: the offence alert dismissed (DRTV or a warning, owner 15/12/2026). */
+  alertDismissal?: { reason: DismissReason; at: number; offenceCode?: '701' | '702' | '728' };
+  /** Owner 15/12/2026: an official warning recorded instead of an infringement. */
+  warning?: OfficialWarning;
   /**
    * Field test 2026-12-07 1.4: on an overstay, "Same position? (tyre/valve)" answered before the
    * infringement wizard. Only `same` continues to it.
@@ -678,6 +681,28 @@ export interface ScanRecord {
   expiredPermit?: { permitNo?: string; listName: string; validTo?: string };
   /** Why the scan started no clock: the permit the officer accepted, or an earlier dismissal. */
   exemption?: { by: 'permit'; permitNo: string; listName: string; status: string } | { by: 'dismissed_earlier'; reason: DismissReason };
+  /**
+   * Owner 15/12/2026: the permit displayed in the vehicle was added at this scan (src/lib/fieldPermit.ts).
+   * `photo`: the officer's photo of it (bytes kept on the device under kv `infPhoto:<id>`, hash here);
+   * `read`: what text recognition filled in and what the officer changed; `plateOnPermit`: whether
+   * the scanned plate was read on the permit.
+   */
+  fieldPermit?: {
+    permitNo: string;
+    addedAt: number;
+    photo?: EvidencePhoto;
+    read: { filled: string[]; changed: string[] };
+    plateOnPermit: 'match' | 'similar' | 'other' | 'not_found' | 'not_read';
+  };
+  /** Owner 15/12/2026: a valid permit that applies here was recorded at the read, with no review screen. */
+  recordedAtRead?: true;
+  /**
+   * Field test 15/12/2026: accepted without a review screen because the read scored at or above the
+   * officer's threshold (src/lib/reviewConfidence.ts). `superseded`: a permit recorded at the read
+   * that went back to review when later frames read the plate differently (the review's record replaces it).
+   */
+  reviewAuto?: { confidence: number; threshold: number; at: number; reasons: string[] };
+  supersededAtReview?: true;
   amendmentResult?: string;
   amendmentMatches?: string[];
   id: string;
@@ -746,7 +771,27 @@ export interface DismissedCapture {
 export type ObservationStatus = 'active' | 'expired' | 'reset' | 'dismissed' | 'issued';
 
 /** Why an officer dismissed an overstay alert after checking the vehicle. */
-export type DismissReason = 'ticket_displayed' | 'disability_permit' | 'permit_displayed' | 'emergency_vehicle';
+export type DismissReason = 'ticket_displayed' | 'disability_permit' | 'permit_displayed' | 'emergency_vehicle' | 'driver_returned' | 'warning';
+
+/**
+ * Owner 15/12/2026: an official warning recorded for an offence instead of an infringement. Kept on
+ * the scan (vehicle record history, synced with it) and listed for the plate (kv `warnings:<key>`),
+ * so later scans of the vehicle show it.
+ */
+export interface OfficialWarning {
+  offenceCode: '701' | '702' | '728';
+  /** When the offence applied from (the offer's time from). */
+  timeFrom: number;
+  at: number;
+  officerNumber: string;
+}
+
+/** A warning listed for a plate: the scan it is recorded on. */
+export interface PlateWarning extends OfficialWarning {
+  scanId: string;
+  plate: string;
+  listId: string;
+}
 
 /**
  * A plate tagged after a disability-permit or emergency-services dismissal, or a disability / PX2
@@ -767,6 +812,10 @@ export interface FlagPermit {
   state?: string;
   /** Last day the permit is valid ("YYYY-MM-DD"); after it the permit no longer applies. */
   expires?: string;
+  /** Permit added at the vehicle (src/lib/fieldPermit.ts): first day it is valid ("YYYY-MM-DD"). */
+  validFrom?: string;
+  /** Permit added at the vehicle: its types (from the number when it follows a council format). */
+  types?: PermitType[];
 }
 
 /**
@@ -849,6 +898,11 @@ export interface Settings {
   retentionDays: number;
   /** Require a GPS fix before a scan can be checked. */
   requireLocation: boolean;
+  /**
+   * Field test 15/12/2026: patrol reads scoring at or above this read confidence (percent) skip the
+   * end-of-patrol review (0 = every read is reviewed). See src/lib/reviewConfidence.ts.
+   */
+  autoReviewThreshold: number;
   /** Warn when the GPS accuracy radius exceeds this many metres. */
   accuracyWarnMetres: number;
   vibrate: boolean;
@@ -888,6 +942,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   retentionDays: 0,
   requireLocation: false,
+  autoReviewThreshold: 90,
   accuracyWarnMetres: 25,
   vibrate: true,
   sound: true,

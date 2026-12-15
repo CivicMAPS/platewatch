@@ -95,6 +95,10 @@ public class PatrolCamera extends Plugin {
     private final Set<String> variantsReported = new HashSet<>();
     /** Variants found while confirming a capture: reported just after its sighting, so the web layer can attach them. */
     private final List<JSObject> pendingVariants = new ArrayList<>();
+    /** Phase 02b (field test 15/12/2026): every frame's reading of each car, counted (ReadVotes). */
+    private final ReadVotes votes = new ReadVotes();
+    /** A captured car in view reports its counts at most this often, unless its leading reading changes. */
+    private static final long VOTE_REPORT_GAP_MS = 500;
     /** Badge or model text (NISSAN, HILUX, FORD): the vehicle's make, tied to one vehicle. */
     private final BadgeTracker badges = new BadgeTracker();
     private static final long BADGE_WINDOW_WALKING_MS = 4_000, BADGE_WINDOW_VEHICLE_MS = 1_500;
@@ -114,6 +118,13 @@ public class PatrolCamera extends Plugin {
     private boolean torchOn;
     private final List<Float> presets = new ArrayList<>();
     private float zoomMin = 1f, zoomMax = 1f, initialZoom = 1f, currentZoom = 1f;
+    /**
+     * Display rotation (Surface.ROTATION_*) the preview and analysis were bound for; -1 when
+     * unbound. Field test 15/12/2026: binding kept the portrait viewport and target rotation after
+     * the officer turned the phone, so landscape captures were cut to a portrait crop and saved
+     * sideways. A change of rotation now binds again (rebindForRotation).
+     */
+    private int boundRotation = -1;
     private boolean zoomReady, multi = true, diagnostics, shutterRequested;
     private String patrolMode = "walking";
     /** State of the patrol area (field test 2026-12-08 item 2): the state format fix applies to every reading. */
@@ -332,12 +343,25 @@ public class PatrolCamera extends Plugin {
         later.postDelayed(() -> finishWait.accept(false),CAMERA_RELEASE_WAIT_MS);
     }
 
+    /** The display's rotation now (Surface.ROTATION_*). */
+    private int displayRotation() {
+        return panel!=null && panel.getDisplay()!=null ? panel.getDisplay().getRotation() : Surface.ROTATION_0;
+    }
+
     /** Bind preview and analysis to the back camera, then watch for frames (camera retry). */
     private void bindCamera(String current,boolean vehicle) {
         var main = ContextCompat.getMainExecutor(getContext());
+        if (camera!=null) {
+            camera.getCameraInfo().getZoomState().removeObservers(getActivity());
+            camera.getCameraInfo().getCameraState().removeObservers(getActivity());
+        }
         provider.unbindAll();
         framesSinceBind = 0;
-        feed = new Preview.Builder().build();
+        // Both use cases for the display's rotation now: frames are upright as the officer holds
+        // the phone, and the viewport crop matches the preview in portrait and landscape.
+        int rotation = displayRotation();
+        boundRotation = rotation;
+        feed = new Preview.Builder().setTargetRotation(rotation).build();
         feed.setSurfaceProvider(((PreviewView)panel.getChildAt(0)).getSurfaceProvider());
         // Field test item 2: the legacy target resolution let CameraX pick a square
         // 2736x2736 buffer. Ask for the camera's own 16:9 stream (2560x1440, as the
@@ -346,7 +370,7 @@ public class PatrolCamera extends Plugin {
             .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
             .setResolutionStrategy(new ResolutionStrategy(new Size(2560,1440),ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
             .build();
-        analysis = new ImageAnalysis.Builder().setResolutionSelector(native169)
+        analysis = new ImageAnalysis.Builder().setResolutionSelector(native169).setTargetRotation(rotation)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build();
         analysis.setAnalyzer(main,frame -> analyze(frame,current,vehicle));
         // One ViewPort for both use cases: each analysis frame then carries a crop
@@ -374,6 +398,31 @@ public class PatrolCamera extends Plugin {
         later.postDelayed(frameCheck,CAMERA_RETRY_MS);
     }
 
+    /**
+     * The officer turned the phone during a patrol: bind preview and analysis again for the new
+     * rotation, keeping the zoom. Reported as a `camera` event (rotated, from and to in degrees).
+     */
+    private void rebindForRotation() {
+        String current = session;
+        int to = displayRotation();
+        if (current==null || provider==null || camera==null || boundRotation<0 || to==boundRotation) return;
+        ZoomState zoom = camera.getCameraInfo().getZoomState().getValue();
+        if (zoom!=null) initialZoom = zoom.getZoomRatio();
+        int from = boundRotation;
+        boolean vehicle = "vehicle".equals(patrolMode);
+        try {
+            bindCamera(current,vehicle);
+        } catch(Exception ex) {
+            retryCamera(current,vehicle,"rotation");
+            return;
+        }
+        // Frame and crop sizes are measured again for the stats window.
+        frameWidth = frameHeight = cropWidth = cropHeight = ocrWidth = ocrHeight = 0;
+        JSObject e = new JSObject();
+        e.put("rotated",true); e.put("fromRotation",from*90); e.put("toRotation",to*90);
+        notifyListeners("camera",e);
+    }
+
     /** One retry per patrol; a second failure ends the patrol so the officer is not left on a dead screen. */
     private void retryCamera(String current,boolean vehicle,String reason) {
         if (!current.equals(session) || provider==null) return;
@@ -383,10 +432,6 @@ public class PatrolCamera extends Plugin {
             return;
         }
         cameraRetried = true;
-        if (camera!=null) {
-            camera.getCameraInfo().getZoomState().removeObservers(getActivity());
-            camera.getCameraInfo().getCameraState().removeObservers(getActivity());
-        }
         JSObject e = new JSObject();
         e.put("retry",true); e.put("reason",reason);
         notifyListeners("camera",e);
@@ -435,12 +480,13 @@ public class PatrolCamera extends Plugin {
         if(frameCheck!=null){later.removeCallbacks(frameCheck);frameCheck=null;}
         if(camera!=null){camera.getCameraInfo().getZoomState().removeObservers(getActivity());camera.getCameraInfo().getCameraState().removeObservers(getActivity());}
         if(provider!=null)provider.unbindAll();
+        boundRotation=-1;
         camera=null;feed=null;analysis=null;guide=null;flash=null;topBar=null;controls=null;sliderRow=null;slider=null;
         zoomLabel=null;status=null;zoomButton=null;modeButton=null;torchButton=null;explainer=null;explainerText=null;
         if(reader!=null)reader.close();
         if(tone!=null){tone.release();tone=null;}
         ((ViewGroup)panel.getParent()).removeView(panel);
-        panel=null;lastSeen.clear();emitted.clear();recent.clear();variantsReported.clear();pendingVariants.clear();shutterRequested=false;
+        panel=null;lastSeen.clear();emitted.clear();recent.clear();variantsReported.clear();pendingVariants.clear();votes.clear();shutterRequested=false;
         badges.reset();
         notifyListeners("finished",new JSObject());
     }
@@ -588,7 +634,7 @@ public class PatrolCamera extends Plugin {
         row.addView(shutter,sp);
 
         modeButton = button("","Capture mode. Tap to switch between Multi and Single.");
-        modeButton.setOnClickListener(v -> { multi = !multi; emitted.clear(); lastSeen.clear(); recent.clear(); variantsReported.clear(); badges.reset(); showStatus(); });
+        modeButton.setOnClickListener(v -> { multi = !multi; emitted.clear(); lastSeen.clear(); recent.clear(); variantsReported.clear(); votes.clear(); badges.reset(); showStatus(); });
         row.addView(modeButton,new LinearLayout.LayoutParams(0,-2,1f));
         controls.addView(row,new LinearLayout.LayoutParams(-1,-2));
         panel.addView(controls,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
@@ -602,9 +648,11 @@ public class PatrolCamera extends Plugin {
             controls.setPadding(bars.left+pad,pad,bars.right+pad,bars.bottom+pad);
             return insets;
         });
-        // Rotation keeps this activity (configChanges), so re-fit the guide and the focus region.
+        // Rotation keeps this activity (configChanges), so re-fit the guide and the focus region,
+        // and bind the camera again for the new rotation once the layout has settled.
         panel.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
             if (r-l!=or-ol || b-t!=ob-ot) { fitGuide(r-l,b-t); applyPlateFocus(); }
+            if (boundRotation>=0 && displayRotation()!=boundRotation) panel.post(this::rebindForRotation);
         });
         showStatus();
     }
@@ -820,6 +868,19 @@ public class PatrolCamera extends Plugin {
         return false;
     }
 
+    /** Phase 02b: a captured car's reading counts to the web layer ("votes" event), when due. */
+    private void reportVotes(ReadVotes.Car car,long now) {
+        if (!votes.reportDue(car,now,VOTE_REPORT_GAP_MS)) return;
+        JSObject event = new JSObject();
+        event.put("plate",car.captured);
+        event.put("leader",car.leader());
+        event.put("frames",car.frames());
+        JSObject counts = new JSObject();
+        for (Map.Entry<String,Integer> c:car.votes().entrySet()) counts.put(c.getKey(),c.getValue());
+        event.put("votes",counts);
+        notifyListeners("votes",event);
+    }
+
     /** Drop stale entries so the maps stay small on a long patrol. */
     private void prune(long now) {
         if (lastSeen.size()<200 && recent.size()<200) return;
@@ -928,7 +989,8 @@ public class PatrolCamera extends Plugin {
                 if (!PlateRules.autoCapture(plate)) {notPlate++;continue;}
                 plateLines++;
                 if (!seen.add(plate)) continue;
-                if (recentlyCaptured(plate,now,vehicle,frame,rotation,visible,shifted(box,read.left,read.top))) continue;
+                ReadVotes.Car car = votes.add(plate,now,vehicle ? VARIANT_WINDOW_VEHICLE_MS : VARIANT_WINDOW_WALKING_MS);
+                if (recentlyCaptured(plate,now,vehicle,frame,rotation,visible,shifted(box,read.left,read.top))) { reportVotes(car,now); continue; }
                 Long previous = lastSeen.put(plate,now);
                 // A plate must be read in two frames close together before it is captured. At an
                 // angle consecutive reads often differ by one character (8/0, V/Y): an earlier
@@ -941,17 +1003,23 @@ public class PatrolCamera extends Plugin {
                 }
                 if (agreeing==null) {emitted.remove(plate);continue;}
                 if (emitted.contains(plate) || emitted.contains(agreeing)) continue;
-                emitted.add(plate); emitted.add(agreeing);
-                recent.put(plate,now);
-                if (!agreeing.equals(plate) && variantsReported.add(plate+"|"+agreeing)) {
+                // Phase 02b: the reading most frames of this car agree on (this frame's on a tie);
+                // every other reading counted for it is offered at review.
+                String capture = car.captureReading(plate);
+                emitted.add(plate); emitted.add(agreeing); emitted.add(capture);
+                recent.put(capture,now);
+                for (String other:car.votes().keySet()) {
+                    if (other.equals(capture) || !variantsReported.add(capture+"|"+other)) continue;
                     variants++;
                     JSObject v = new JSObject();
-                    v.put("plate",plate); v.put("variant",agreeing);
+                    v.put("plate",capture); v.put("variant",other);
                     pendingVariants.add(v);
                 }
-                if (!emitSighting(frame,rotation,at,plate,rawText(line),shifted(box,read.left,read.top),visible,false,badgeFor(plate,now,vehicle),regState,now)) {finish();break;}
+                if (!emitSighting(frame,rotation,at,capture,rawText(line),shifted(box,read.left,read.top),visible,false,badgeFor(capture,now,vehicle),regState,now)) {finish();break;}
+                car.captured = capture;
                 for (JSObject v:pendingVariants) notifyListeners("variant",v);
                 pendingVariants.clear();
+                reportVotes(car,now);
             }
         }).addOnFailureListener(e -> {
             if (manual && current.equals(session)) captureManual(frame,rotation,at,null,visible,read,vehicle,SystemClock.elapsedRealtime());
@@ -1376,6 +1444,11 @@ public class PatrolCamera extends Plugin {
             LinearLayout row = new LinearLayout(getContext());
             List<Button> buttons = new ArrayList<>();
             JSArray list = call.getArray("buttons");
+            // Owner 15/12/2026: four answers (Issue, Official warning, DRTV, Dismiss) go in two rows of two.
+            int perRow = list!=null && list.length()>=4 ? 2 : Integer.MAX_VALUE;
+            LinearLayout rows = new LinearLayout(getContext());
+            rows.setOrientation(LinearLayout.VERTICAL);
+            int inRow = 0;
             for (int i=0; list!=null && i<list.length(); i++) {
                 org.json.JSONObject o = list.optJSONObject(i);
                 if (o==null) continue;
@@ -1392,12 +1465,23 @@ public class PatrolCamera extends Plugin {
                 buttons.add(b);
                 // Code 1 stays compact; the decision buttons share the rest of the row.
                 LinearLayout.LayoutParams bp = "emergency".equals(o.optString("style")) ? new LinearLayout.LayoutParams(-2,-2) : new LinearLayout.LayoutParams(0,-2,1f);
-                if (i>0) bp.setMargins((int)dp(8),0,0,0);
+                if (inRow==perRow) {
+                    LinearLayout.LayoutParams rowp = new LinearLayout.LayoutParams(-1,-2);
+                    if (rows.getChildCount()>0) rowp.setMargins(0,(int)dp(8),0,0);
+                    rows.addView(row, rowp);
+                    row = new LinearLayout(getContext());
+                    inRow = 0;
+                }
+                if (inRow>0) bp.setMargins((int)dp(8),0,0,0);
                 row.addView(b, bp);
+                inRow++;
             }
+            LinearLayout.LayoutParams lastp = new LinearLayout.LayoutParams(-1,-2);
+            if (rows.getChildCount()>0) lastp.setMargins(0,(int)dp(8),0,0);
+            rows.addView(row, lastp);
             LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1,-2);
             rp.setMargins(0,(int)dp(12),0,0);
-            card.addView(row, rp);
+            card.addView(rows, rp);
 
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1,-2);
             cp.setMargins(0,0,0,(int)dp(10));

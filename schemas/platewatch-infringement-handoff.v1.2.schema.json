@@ -1,0 +1,700 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://civicmaps.example/schemas/platewatch-infringement-handoff.v1.2.json",
+  "title": "PlateWatch infringement hand-off 1.2",
+  "$comment": "1.2 = 1.1 plus offence 728 (permit zone, no valid permit; owner 15/12/2026): offence.suggestedCode 728, offence.basis no_valid_permit, offence.spaceType permit_zone, offence.permitCheck, and sighting.observationId null (a permit-zone check starts no timing). 701 and 702 hand-offs are unchanged and stay 1.1. 1.0 and 1.1 are frozen. See docs/INFRINGEMENT-CONTRACT.md.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "handoffId",
+    "source",
+    "officerNumber",
+    "location",
+    "vehicle",
+    "offence",
+    "times",
+    "evidence",
+    "sighting"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": "1.2"
+    },
+    "handoffId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "source": {
+      "const": "platewatch"
+    },
+    "officerNumber": {
+      "type": "string"
+    },
+    "device": {
+      "type": "string"
+    },
+    "location": {
+      "type": "object",
+      "required": [
+        "listId",
+        "street",
+        "fromStreet",
+        "toStreet",
+        "side"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "listId": {
+          "type": "string"
+        },
+        "displayId": {
+          "type": "string",
+          "examples": [
+            "com-20055"
+          ]
+        },
+        "externalId": {
+          "type": "string",
+          "examples": [
+            "com-20055:south:bay-58-bay-72"
+          ]
+        },
+        "street": {
+          "type": "string"
+        },
+        "fromStreet": {
+          "type": "string"
+        },
+        "toStreet": {
+          "type": "string"
+        },
+        "side": {
+          "enum": [
+            "both",
+            "north",
+            "south",
+            "east",
+            "west",
+            "centre",
+            "odd",
+            "even"
+          ]
+        },
+        "suburb": {
+          "type": "string"
+        },
+        "parkingArea": {
+          "type": "string"
+        },
+        "easyPark": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "payStay": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "patrolZone": {
+          "type": "string"
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "accuracyM": {
+          "type": "number"
+        }
+      }
+    },
+    "vehicle": {
+      "type": "object",
+      "required": [
+        "registration",
+        "registrationType",
+        "make",
+        "type",
+        "colour",
+        "plateReentry"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "registration": {
+          "type": "string",
+          "pattern": "^[A-Z0-9]{1,10}$"
+        },
+        "registrationState": {
+          "enum": [
+            "VIC",
+            "NSW",
+            "QLD",
+            "SA",
+            "WA",
+            "TAS",
+            "ACT",
+            "NT"
+          ],
+          "default": "VIC"
+        },
+        "ocrText": {
+          "type": "string"
+        },
+        "corrected": {
+          "type": "boolean"
+        },
+        "plateCheckedOnVehicle": {
+          "type": "boolean"
+        },
+        "lookalike": {
+          "type": "object",
+          "required": [
+            "readAs",
+            "candidatePlate",
+            "source",
+            "choice",
+            "decidedAt"
+          ],
+          "properties": {
+            "readAs": {
+              "type": "string"
+            },
+            "candidatePlate": {
+              "type": "string"
+            },
+            "source": {
+              "enum": [
+                "timed",
+                "hot",
+                "allow"
+              ]
+            },
+            "choice": {
+              "enum": [
+                "same",
+                "different",
+                "hot_confirmed",
+                "not_hot",
+                "permit_plate",
+                "not_permit"
+              ]
+            },
+            "decidedAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        },
+        "registrationType": {
+          "type": "string",
+          "description": "Vehicle details structure (owner direction 23/11/2026): Licence plate (registration), Registration type, Make, Type, Colour"
+        },
+        "make": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "description": "Body type"
+        },
+        "colour": {
+          "type": "string"
+        },
+        "plateReentry": {
+          "type": "object",
+          "required": [
+            "second",
+            "matched",
+            "at"
+          ],
+          "additionalProperties": false,
+          "description": "Second entry of the licence plate, made after the other vehicle details and checked against the first (owner direction 23/11/2026). Issue is blocked unless matched.",
+          "properties": {
+            "second": {
+              "type": "string",
+              "pattern": "^[A-Z0-9]{1,10}$"
+            },
+            "matched": {
+              "const": true
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      }
+    },
+    "offence": {
+      "type": "object",
+      "required": [
+        "suggestedCode",
+        "basis"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "decisionRule": {
+          "const": "time_first"
+        },
+        "suggestedCode": {
+          "enum": [
+            "701",
+            "702",
+            "728"
+          ]
+        },
+        "paidToGraceMinutes": {
+          "const": 5
+        },
+        "basis": {
+          "enum": [
+            "allowance_exceeded",
+            "paid_to_passed",
+            "no_payment_found",
+            "no_valid_permit"
+          ]
+        },
+        "restrictionCode": {
+          "type": "string",
+          "examples": [
+            "2P"
+          ]
+        },
+        "spaceType": {
+          "enum": [
+            "timed",
+            "meter",
+            "ticket",
+            "meter_all_day",
+            "ticket_all_day",
+            "permit_zone"
+          ]
+        },
+        "limitMinutes": {
+          "type": "integer"
+        },
+        "graceMinutes": {
+          "type": "integer"
+        },
+        "concession": {
+          "enum": [
+            "disability"
+          ]
+        },
+        "internalVariant": {
+          "description": "Internal 702 classification (City of Melbourne 702 / 702e analytics split, owner 25/11/2026). Derived by PlateWatch from the payment check, never chosen by the officer, never printed on the notice or sent to the customer or Fines Victoria. Present only when suggestedCode is 702.",
+          "enum": [
+            "no_payment",
+            "expired_session",
+            "unknown"
+          ]
+        },
+        "variantSource": {
+          "const": "derived"
+        },
+        "variantBasis": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "paidFrom": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "paidTo": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "checkedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "shortfallMinutes": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Scan time − paid to, whole minutes (expired sessions)."
+            }
+          }
+        },
+        "permitCheck": {
+          "type": "object",
+          "description": "728 only: the permit check at the vehicle. permitsOnRecord: permits held for the plate (none counting here). checkedAt: when the officer checked the vehicle for a displayed permit.",
+          "required": [
+            "permitsOnRecord",
+            "checkedAt"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "permitsOnRecord": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "checkedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "zone": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "councilCode": {
+                  "type": "string"
+                },
+                "rpa": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "suggestedCode": {
+                "const": "701"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "internalVariant"
+                  ]
+                },
+                {
+                  "required": [
+                    "variantSource"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "suggestedCode": {
+                "const": "702"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "internalVariant",
+              "variantSource"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "suggestedCode": {
+                "const": "728"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "permitCheck"
+            ],
+            "properties": {
+              "basis": {
+                "const": "no_valid_permit"
+              },
+              "spaceType": {
+                "const": "permit_zone"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "internalVariant"
+                  ]
+                },
+                {
+                  "required": [
+                    "variantSource"
+                  ]
+                },
+                {
+                  "required": [
+                    "decisionRule"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "permitCheck"
+              ]
+            },
+            "properties": {
+              "basis": {
+                "not": {
+                  "const": "no_valid_permit"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "times": {
+      "type": "object",
+      "required": [
+        "timeFrom",
+        "timeTo"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "timeFrom": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Locked"
+        },
+        "timeTo": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Default; officer may edit"
+        },
+        "firstSightingAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "scanAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "payment": {
+      "type": "object",
+      "required": [
+        "status",
+        "source",
+        "checkedAt",
+        "checkedBy"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "paid",
+            "not_found"
+          ]
+        },
+        "source": {
+          "enum": [
+            "easypark",
+            "paystay",
+            "meter",
+            "ticket",
+            "other"
+          ]
+        },
+        "sourceRef": {
+          "type": "string"
+        },
+        "paidFrom": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "paidTo": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "ticketNo": {
+          "type": "string"
+        },
+        "checkedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "checkedBy": {
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "lookup",
+            "manual"
+          ],
+          "description": "How the result was obtained: the automatic provider lookup or the officer's own check (WF-S30 rev B). Absent on older hand-offs (manual)."
+        },
+        "lastValidPayment": {
+          "type": "object",
+          "description": "Only payments for another parking area, segment or side were found: the latest of them, as evidence (WF-S30 30i).",
+          "required": [
+            "source",
+            "sourceRef",
+            "paidFrom",
+            "paidTo"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "enum": [
+                "easypark",
+                "paystay",
+                "meter",
+                "ticket",
+                "other"
+              ]
+            },
+            "sourceRef": {
+              "type": "string"
+            },
+            "segmentId": {
+              "type": "string"
+            },
+            "side": {
+              "type": "string"
+            },
+            "paidFrom": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "paidTo": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "scanId",
+          "role",
+          "capturedAt",
+          "sha256",
+          "mime"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "scanId": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "first_sighting",
+              "current_scan",
+              "resighting",
+              "payment_ticket"
+            ]
+          },
+          "capturedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "mime": {
+            "const": "image/jpeg"
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lng": {
+            "type": "number"
+          },
+          "accuracyM": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "notesTemplate": {
+      "type": "string"
+    },
+    "sighting": {
+      "type": "object",
+      "required": [
+        "observationId",
+        "scanId"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "observationId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The timing this sighting belongs to; null for a permit-zone check (728), which starts none."
+        },
+        "scanId": {
+          "type": "string"
+        },
+        "scanCount": {
+          "type": "integer"
+        },
+        "alertDismissal": {
+          "type": "object",
+          "description": "Present if an overstay alert was dismissed and later re-raised (S32)"
+        },
+        "positionCheck": {
+          "type": "object",
+          "description": "Field test 2026-12-07 1.4: the officer's answer to \"Same position? (tyre/valve)\" on the overstay. Required for an overstay; only true reaches the wizard.",
+          "required": [
+            "samePosition",
+            "at"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "samePosition": {
+              "type": "boolean"
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "offence": {
+            "properties": {
+              "suggestedCode": {
+                "enum": [
+                  "701",
+                  "702"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "sighting": {
+            "properties": {
+              "observationId": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

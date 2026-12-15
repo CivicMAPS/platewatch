@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyDismissal, confirmFlag, disabilityBlocked, DISMISS_REASONS, dismissReasonsFor, FLAG_MESSAGE } from '../src/lib/dismissal';
+import { applyDismissal, confirmFlag, disabilityBlocked, DISMISS_REASONS, dismissReasonsFor, FLAG_MESSAGE, offenceDismissedScan, warningBlocked, warningText } from '../src/lib/dismissal';
 import { disabilityDoubles, evaluate, newObservation } from '../src/lib/engine';
 import type { Observation, ScanRecord } from '../src/lib/types';
 import { at, r2P, timed } from './fixtures';
@@ -18,6 +18,8 @@ describe('dismissing an overstay alert', () => {
       ['disability_permit', 'disability', false],
       ['permit_displayed', 'permit', false],
       ['emergency_vehicle', 'emergency', false],
+      ['driver_returned', null, false],
+      ['warning', null, false],
     ]);
   });
 
@@ -138,5 +140,38 @@ describe('reasons offered (review 30/11/2026)', () => {
   });
   it('statutory restriction: emergency vehicle only', () => {
     expect(r({ paid: true, overstay: false, statutory: true })).toEqual(['emergency_vehicle']);
+  });
+});
+
+describe('DRTV and official warning (owner 15/12/2026)', () => {
+  const r = (ctx: Parameters<typeof dismissReasonsFor>[0]) => dismissReasonsFor(ctx).map((x) => x.reason);
+  it('offered on an offence only, statutory restrictions included', () => {
+    expect(r({ paid: false, overstay: true, statutory: false, offence: true })).toEqual(['disability_permit', 'permit_displayed', 'emergency_vehicle', 'driver_returned', 'warning']);
+    expect(r({ paid: true, overstay: false, statutory: true, offence: true })).toEqual(['emergency_vehicle', 'driver_returned', 'warning']);
+    expect(r({ paid: true, overstay: false, statutory: false })).not.toContain('warning');
+  });
+  it('a permit-zone offence (728) offers DRTV and a warning only', () => {
+    expect(r({ paid: false, overstay: false, statutory: false, offence: true, permitZone: true })).toEqual(['driver_returned', 'warning']);
+  });
+  it('closes the timing as dismissed with the offence code; a warning is kept on the scan', () => {
+    const offence = { code: '701' as const, timeFrom: MON_0900 + 2 * 3600_000, officerNumber: '4471' };
+    const drtv = applyDismissal({ scan, observation: obs, reason: 'driver_returned', at: MON_1130, offence });
+    expect(drtv.observation).toMatchObject({ status: 'dismissed', dismissReason: 'driver_returned', closedAt: MON_1130 });
+    expect(drtv.scan.alertDismissal).toEqual({ reason: 'driver_returned', at: MON_1130, offenceCode: '701' });
+    expect(drtv.scan.warning).toBeUndefined();
+    expect(drtv.flag).toBeUndefined();
+    const warned = applyDismissal({ scan, observation: obs, reason: 'warning', at: MON_1130, offence });
+    expect(warned.scan.warning).toEqual({ offenceCode: '701', timeFrom: offence.timeFrom, at: MON_1130, officerNumber: '4471' });
+    expect(warned.observation.status).toBe('dismissed');
+  });
+  it('a permit-zone scan with no timing keeps the warning too', () => {
+    const s = offenceDismissedScan({ ...scan, outcome: 'permit_unconfirmed' } as ScanRecord, 'warning', MON_1130, { code: '728', timeFrom: MON_1130, officerNumber: '4471' });
+    expect(s.warning?.offenceCode).toBe('728');
+    expect(s.alertDismissal?.offenceCode).toBe('728');
+  });
+  it('a warning needs the officer number', () => {
+    expect(warningBlocked('')).toMatch(/officer number/);
+    expect(warningBlocked(' 4471 ')).toBeNull();
+    expect(warningText({ offenceCode: '702', at: MON_1130 }, () => '16/11/2026')).toBe('Official warning · 702 · 16/11/2026');
   });
 });

@@ -20,11 +20,11 @@ import { createPool, migrate, txChanges, type Db } from '../server/db';
 import { acceptBundle } from '../server/verify';
 import { newObservation } from '../src/lib/engine';
 import { allocate, canonical, generateSigningKey, GENESIS_HASH, sha256Hex, signStatement, type IssueStatement, type Signed, type AllocationStatement } from '../src/lib/inNumber';
-import { buildHandoff, type InfringementHandoff } from '../src/lib/infringement';
+import { buildHandoff, buildPermitZoneHandoff, type InfringementHandoff } from '../src/lib/infringement';
 import { buildIssuedRecord, type WizardValues } from '../src/lib/issuance';
 import { offenceFor } from '../src/lib/offence';
 import { toLocalIso } from '../src/lib/time';
-import type { IssuedRecord, Observation, ScanRecord } from '../src/lib/types';
+import type { IssuedRecord, Observation, PermitZoneList, ScanRecord } from '../src/lib/types';
 import { at, r2P, timed } from './fixtures';
 
 const URL_ = process.env.PLATEWATCH_TEST_DATABASE_URL;
@@ -142,7 +142,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const dir = await call('GET', '/api/console/directory', { token: CONSOLE, device: false });
     expect(dir.json).toMatchObject({ bootstrap: false });
     expect(dir.json.staff.map((x: { id: string }) => x.id).sort()).toEqual(['CL1', 'D1', 'S1', 'S2']);
-    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1', 'infringement-times'] });
+    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times'] });
     // OQ30-8: the council's offence labels, for devices only.
     expect((await call('GET', '/api/offences', { token: 'wrong', device: false })).status).toBe(401);
     expect((await call('GET', '/api/offences')).json).toEqual({ offences: [{ code: '701', label: 'Overstay time limit' }] });
@@ -189,7 +189,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
 
   it('known-vehicle tags sync; a supervisor removes one with a reason; handsets pull the removal (WS3 4.3)', async () => {
     const tag = { plate: 'TAG001', kind: 'disability', createdAt: t(8), sourceScanId: 'st1', confirmedDay: '2026-11-21' };
-    expect((await call('PUT', '/api/tags/TAG001', { body: tag })).json).toEqual({ key: 'TAG001', removed: false, permits: true });
+    expect((await call('PUT', '/api/tags/TAG001', { body: tag })).json).toEqual({ key: 'TAG001', removed: false, permits: true, fieldPermits: true });
     const listed = await call('GET', '/api/console/tags', { staff: sup });
     expect(listed.json.tags).toContainEqual(expect.objectContaining({ key: 'TAG001', kind: 'disability', removedAt: null }));
     expect(listed.json.reasons).toMatchObject({ permit_invalid: 'Permit no longer valid', vehicle_sold: 'Vehicle sold / plate transferred', tagged_in_error: 'Tagged in error', other: 'Other' });
@@ -202,8 +202,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(pulled.json.removals.map((x: { key: string }) => x.key)).toContain('TAG001');
     expect((await call('GET', `/api/tags/removals?since=${pulled.json.cursor}`)).json.removals).toEqual([]);
     // An older copy of the tag from another handset stays removed; a new tag made later brings it back.
-    expect((await call('PUT', '/api/tags/TAG001', { body: tag })).json).toEqual({ key: 'TAG001', removed: true, permits: true });
-    expect((await call('PUT', '/api/tags/TAG001', { body: { ...tag, createdAt: Date.now() + 60_000 } })).json).toEqual({ key: 'TAG001', removed: false, permits: true });
+    expect((await call('PUT', '/api/tags/TAG001', { body: tag })).json).toEqual({ key: 'TAG001', removed: true, permits: true, fieldPermits: true });
+    expect((await call('PUT', '/api/tags/TAG001', { body: { ...tag, createdAt: Date.now() + 60_000 } })).json).toEqual({ key: 'TAG001', removed: false, permits: true, fieldPermits: true });
     // Not confirmed at a vehicle check on a handset.
     expect((await call('POST', '/api/tags/TAG001/remove', { body: { reason: 'bogus' } })).status).toBe(400);
     expect((await call('POST', '/api/tags/TAG001/remove', { body: { reason: 'not_confirmed', at: Date.now() + 120_000 } })).json).toEqual({ key: 'TAG001', removed: true });
@@ -212,8 +212,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
 
   it('resident-permit tags sync with their place; other kinds keep none (owner direction 30/11/2026)', async () => {
     const tag = { plate: 'PMT001', kind: 'permit', createdAt: t(9), sourceScanId: 'sp1', confirmedDay: '2026-11-30', where: { council: 'copp', rpa: '25', junk: 1 } };
-    expect((await call('PUT', '/api/tags/PMT001', { body: tag })).json).toEqual({ key: 'PMT001', removed: false, permits: true });
-    expect((await call('PUT', '/api/tags/DIS001', { body: { ...tag, plate: 'DIS001', kind: 'disability' } })).json).toEqual({ key: 'DIS001', removed: false, permits: true });
+    expect((await call('PUT', '/api/tags/PMT001', { body: tag })).json).toEqual({ key: 'PMT001', removed: false, permits: true, fieldPermits: true });
+    expect((await call('PUT', '/api/tags/DIS001', { body: { ...tag, plate: 'DIS001', kind: 'disability' } })).json).toEqual({ key: 'DIS001', removed: false, permits: true, fieldPermits: true });
     expect((await call('PUT', '/api/tags/VIP001', { body: { ...tag, plate: 'VIP001', kind: 'vip' } })).status).toBe(400);
     const tags = (await call('GET', '/api/console/tags', { staff: sup })).json.tags as { key: string; where: unknown }[];
     expect(tags.find((x) => x.key === 'PMT001')).toMatchObject({ kind: 'permit', where: { council: 'copp', rpa: '25' } });
@@ -222,10 +222,10 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
 
   it('disability and PX2 permits added on a handset sync with their details (owner direction 09/12/2026)', async () => {
     const px2 = { plate: 'NSWPX2', kind: 'px2', createdAt: t(10), sourceScanId: '', confirmedDay: '', source: 'manual', permit: { number: 'MPS-778812', state: 'nsw', expires: '2027-06-30', junk: 1 } };
-    expect((await call('PUT', '/api/tags/NSWPX2', { body: px2 })).json).toEqual({ key: 'NSWPX2', removed: false, permits: true });
+    expect((await call('PUT', '/api/tags/NSWPX2', { body: px2 })).json).toEqual({ key: 'NSWPX2', removed: false, permits: true, fieldPermits: true });
     // Details are kept for disability and PX2 permits only; a bad state or date is dropped.
-    expect((await call('PUT', '/api/tags/EMR002', { body: { ...px2, plate: 'EMR002', kind: 'emergency' } })).json).toEqual({ key: 'EMR002', removed: false, permits: true });
-    expect((await call('PUT', '/api/tags/DIS002', { body: { ...px2, plate: 'DIS002', kind: 'disability', permit: { state: 'ZZ', expires: 'soon' } } })).json).toEqual({ key: 'DIS002', removed: false, permits: true });
+    expect((await call('PUT', '/api/tags/EMR002', { body: { ...px2, plate: 'EMR002', kind: 'emergency' } })).json).toEqual({ key: 'EMR002', removed: false, permits: true, fieldPermits: true });
+    expect((await call('PUT', '/api/tags/DIS002', { body: { ...px2, plate: 'DIS002', kind: 'disability', permit: { state: 'ZZ', expires: 'soon' } } })).json).toEqual({ key: 'DIS002', removed: false, permits: true, fieldPermits: true });
     // A handset from before PX2 (no kinds=px2) would read PX2 as a full exemption: it never gets one.
     const legacy = (await call('GET', '/api/tags?after=0')).json.tags as { key: string; kind: string }[];
     expect(legacy.find((x) => x.key === 'NSWPX2')).toBeUndefined();
@@ -275,10 +275,10 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const after = await call('GET', `/api/tags/removals?after=${before.json.receiptCursor}`);
     expect(after.json.removals).toEqual([{ key: 'OFFTAG', removedAt: t(9) }]);
     const tag = { kind: 'disability', createdAt: t(8), sourceScanId: 'offline-old' };
-    expect((await call('PUT', path, { body: tag })).json).toEqual({ key: 'OFFTAG', removed: true, permits: true });
+    expect((await call('PUT', path, { body: tag })).json).toEqual({ key: 'OFFTAG', removed: true, permits: true, fieldPermits: true });
     expect((await call('PUT', path, { body: { ...tag, createdAt: t(10), sourceScanId: 'on-site-new' } })).json)
-      .toEqual({ key: 'OFFTAG', removed: false, permits: true });
-    expect((await call('PUT', path, { body: tag })).json).toEqual({ key: 'OFFTAG', removed: true, permits: true });
+      .toEqual({ key: 'OFFTAG', removed: false, permits: true, fieldPermits: true });
+    expect((await call('PUT', path, { body: tag })).json).toEqual({ key: 'OFFTAG', removed: true, permits: true, fieldPermits: true });
     const consoleTags = await call('GET', '/api/console/tags', { staff: sup });
     expect(consoleTags.json.tags.find((row: { key: string }) => row.key === 'OFFTAG')).toMatchObject({
       sourceScanId: 'on-site-new', removedAt: null,
@@ -429,6 +429,52 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(missing.res).toMatchObject({ status: 'rejected', rejection: { code: 'position_check' } });
     expect(missing.sameRecord).toBe(true);
     expect((await issue701(withoutCheck('1.0'))).res).toMatchObject({ status: 'issued' });
+  });
+
+  it('728 under hand-off contract 1.2 (owner 15/12/2026): issued and stored; refused under 1.1 or as another code', async () => {
+    const zone: PermitZoneList = {
+      type: 'permit_zone', id: 'pz-7', name: 'Smith St PZ', notes: '', createdAt: 0, updatedAt: 0,
+      segment: { street: 'Smith Street', fromStreet: 'A St', toStreet: 'B St', side: 'north', suburb: 'Fitzroy' }, councilCode: 'com', rpa: '7',
+    };
+    const pz = scan('s728', t(8, 30), { listId: zone.id, observationId: null, outcome: 'permit_unconfirmed' });
+    const h728 = buildPermitZoneHandoff({ handoffId: crypto.randomUUID(), list: zone, zone: { councilCode: 'com', rpa: '7' }, scan: pz, permitsOnRecord: 0, checkedAt: t(8, 31), officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'QXS987', at: t(8, 32) } });
+    expect(h728.schemaVersion).toBe('1.2');
+    const issue = async (handoff: InfringementHandoff, code: '701' | '702' | '728') => {
+      const { number, allocation } = await nextAllocation(t(8, 33));
+      commit(allocation);
+      const record = buildIssuedRecord({ number, handoff, values: { ...values('701'), offenceCode: code }, issuedAt: toLocalIso(t(8, 34)) });
+      const closing = await close(number, allocation.hash, record, t(8, 34));
+      const res = await call('POST', '/api/infringements/statements', { body: { keyId: key.keyId, scanId: 's728', allocation, closing, record } });
+      commit(closing);
+      return { number, res: res.json };
+    };
+    const ok = await issue(h728, '728');
+    expect(ok.res).toMatchObject({ status: 'issued' });
+    const row = (await db.query<{ offence_code: string; internal_variant: string | null; time_from: Date; time_to: Date | null; offence_at: Date }>('select offence_code, internal_variant, time_from, time_to, offence_at from infringements where number = $1', [ok.number])).rows[0]!;
+    expect(row).toMatchObject({ offence_code: '728', internal_variant: null, time_to: null });
+    expect(row.offence_at.getTime()).toBe(t(8, 30));
+    expect(row.time_from.getTime()).toBe(t(8, 30));
+    const profile = (await db.query<{ data: { handoffContract?: string } }>("select data from infringement_events where number = $1 and action = 'issued'", [ok.number])).rows[0]?.data.handoffContract;
+    expect(profile).toBe('1.2');
+    expect((await issue({ ...h728, schemaVersion: '1.1' } as InfringementHandoff, '728')).res).toMatchObject({ status: 'rejected', rejection: { code: 'invalid_handoff' } });
+    // A 728 cannot become a timing offence (a 701 also lacks the overstay position check)...
+    expect((await issue(h728, '702')).res).toMatchObject({ status: 'rejected', rejection: { code: 'offence_decision' } });
+    expect((await issue(h728, '701')).res).toMatchObject({ status: 'rejected', rejection: { code: 'position_check' } });
+    // ...and a 701 / 702 hand-off cannot be issued as 728.
+    expect((await issue(handoff702(), '728')).res).toMatchObject({ status: 'rejected', rejection: { code: 'invalid' } });
+  });
+
+  it('permits added at the vehicle keep their details; a permit-displayed tag from a dismissal keeps none (owner 15/12/2026)', async () => {
+    const field = { plate: 'FLD001', kind: 'permit', createdAt: t(9), sourceScanId: 's1', confirmedDay: '', source: 'manual', where: { council: 'com', rpa: '7' },
+      permit: { number: 'RPA-2026-0789', expires: '2027-03-31', validFrom: '2026-04-01', types: ['RPA', 'ZZ'], junk: 1 } };
+    expect((await call('PUT', '/api/tags/FLD001', { body: field })).json).toEqual({ key: 'FLD001', removed: false, permits: true, fieldPermits: true });
+    expect((await call('PUT', '/api/tags/PMT009', { body: { ...field, plate: 'PMT009', source: undefined } })).status).toBe(200);
+    const pulled = (await call('GET', '/api/tags?after=0&kinds=px2')).json.tags as { key: string; permit?: unknown; source?: string; where?: unknown }[];
+    expect(pulled.find((x) => x.key === 'FLD001')).toMatchObject({ kind: 'permit', source: 'manual', where: { council: 'com', rpa: '7' }, permit: { number: 'RPA-2026-0789', expires: '2027-03-31', validFrom: '2026-04-01', types: ['RPA'] } });
+    expect(pulled.find((x) => x.key === 'PMT009')?.permit).toBeUndefined();
+    expect(pulled.find((x) => x.key === 'PMT009')?.source).toBeUndefined();
+    const listed = (await call('GET', '/api/console/tags', { staff: sup })).json.tags as { key: string }[];
+    expect(listed.find((x) => x.key === 'FLD001')).toMatchObject({ kind: 'permit', source: 'manual', permit: { number: 'RPA-2026-0789' } });
   });
 
   it('refuses a chain break and a tampered record outright; a skipped sequence or a chosen 702 variant rejects the number but keeps the chain', async () => {
@@ -749,7 +795,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   it('sync stores scans and timings; evidence must match the SHA-256 recorded at capture', async () => {
     const bytes = Buffer.from('jpeg-bytes-for-test');
     const sha = createHash('sha256').update(bytes).digest('hex');
-    const { image: _i, thumb: _t, ...s } = scan('s9', t(9, 5), { sha256: sha, outcome: 'hot_sighting', plate: 'ZQF907', key: 'ZQF907' });
+    const { image: _i, thumb: _t, ...s } = scan('s9', t(9, 5), { sha256: sha, warning: { offenceCode: '728', at: t(9, 5), timeFrom: t(9, 5), officerNumber: '4471' }, outcome: 'hot_sighting', plate: 'ZQF907', key: 'ZQF907' });
     const res = await call('POST', '/api/sync', { body: { scans: [{ ...s, thumbJpegBase64: bytes.toString('base64') }], observations: [obs702], hotEvents: [] } });
     expect(res.json).toMatchObject({ accepted: { scans: ['s9'], observations: ['o1'] }, rejected: [] });
     expect((await call('PUT', '/api/evidence/s9', { raw: Buffer.from('other'), headers: { 'X-Content-SHA256': sha, 'Content-Type': 'image/jpeg' } })).json).toMatchObject({ error: 'sha256' });
@@ -762,7 +808,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const collision = await call('POST', '/api/sync', { body: { scans: [{ ...s, sha256: 'b'.repeat(64) }] } });
     expect(collision.json.rejected).toMatchObject([{ kind: 'scan', id: 's9' }]);
     const feed = await call('GET', '/api/console/scans', { staff: 'D1' });
-    expect(feed.json.scans[0]).toMatchObject({ id: 's9', plate: 'ZQF907', hasThumb: true, hasEvidence: true });
+    expect(feed.json.scans[0]).toMatchObject({ id: 's9', plate: 'ZQF907', hasThumb: true, hasEvidence: true, warning: s.warning });
   });
 
   it('payment lookup finds a paid session testers created', async () => {
@@ -789,7 +835,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   it('analytics split 702 by the derived internal classification; the console never shows "702e" as a code', async () => {
     const a = await call('GET', '/api/console/analytics/offences', { staff: sup });
     const codes = a.json.byCode as { offence_code: string; variant: string; n: number }[];
-    expect(codes.every((x) => x.offence_code === '701' || x.offence_code === '702')).toBe(true);
+    expect(codes.every((x) => ['701', '702', '728'].includes(x.offence_code))).toBe(true);
     expect(codes.find((x) => x.offence_code === '702' && x.variant === 'no_payment')?.n).toBeGreaterThan(0);
   });
 

@@ -169,7 +169,8 @@ describe('the location on the notice (owner 15/12/2026)', () => {
       parkingArea: '442', easyPark: ['7514', '7515'], payStay: ['20055'] })).toEqual([
       'Street: Little Bourke Street', 'Side: South', 'Between: Swanston Street and Elizabeth Street',
       'Parking no.: EP 7514 / EP 7515 / PS 20055 / PA 442']);
-    expect(locationLines({ street: 'Collins St', side: 'both', fromStreet: '', toStreet: '' })).toEqual(['Street: Collins St']);
+    expect(locationLines({ street: 'Collins St', side: 'both', fromStreet: '', toStreet: '' })).toEqual(['Street: Collins St', 'Side: Both sides']);
+    expect(locationLines({ street: 'Collins St' })).toEqual(['Street: Collins St']);
   });
 
   it.each([384, 576, 832])('never splits a location line at %i dots: a long line takes a smaller font', (width) => {
@@ -190,8 +191,13 @@ describe('the location on the notice (owner 15/12/2026)', () => {
     expect(fields(384)).toContain('Street: Collins St');
   });
 
-  it('refuses a location line too long for any font rather than splitting it', () => {
-    const huge = { ...record, handoff: { ...record.handoff, location: { street: 'W'.repeat(70), side: 'east' } } } as IssuedRecord;
-    expect(() => noticeZpl(huge, { councilName: 'C', widthDots: 384 })).toThrow(/one line/);
+  it('a line too long for any fixed font is condensed, never split or refused (the notice is signed)', () => {
+    const huge = { ...record, handoff: { ...record.handoff, location: { street: 'W'.repeat(70), side: 'both',
+      easyPark: ['7514', '7515', '7516'], payStay: ['20055'], parkingArea: '442' } } } as IssuedRecord;
+    const z = noticeZpl(huge, { councilName: 'C', widthDots: 384 });
+    const street = z.split('\n').find((l) => l.includes(`Street: ${'W'.repeat(70)}`))!;
+    expect(street).toMatch(/\^A0N,18,4\^FB352,1,0,L/);
+    expect(z).toContain('Side: Both sides');
+    expect(z).toContain('Parking no.: EP 7514 / EP 7515 / EP 7516 / PS 20055 / PA 442');
   });
 });

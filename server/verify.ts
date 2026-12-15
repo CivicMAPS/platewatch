@@ -182,7 +182,9 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
   if (r.offenceCode !== '701' && r.offenceCode !== '702') return reject(c, number, officer, new HttpError(422, 'invalid', 'Offence code must be 701 or 702.'), r);
   if (handoff.offence.decisionRule === 'time_first' && r.offenceCode !== handoff.offence.suggestedCode)
     return reject(c, number, officer, new HttpError(422, 'offence_decision', 'The offence must match the sighting decision.'), r);
-  const timesRefusal = r.offenceAt === undefined ? legacyTimesRefusal(handoff, r) : timesRefusalFor(handoff, r);
+  const timesRefusal = r.offenceAt === undefined
+    ? Date.parse(r.issuedAt) < Date.parse(LEGACY_TIMES_UNTIL) ? legacyTimesRefusal(handoff, r) : { code: 'offence_time', message: 'An offence time is required. Update PlateWatch on this handset.' }
+    : timesRefusalFor(handoff, r);
   if (timesRefusal) return reject(c, number, officer, new HttpError(422, timesRefusal.code, timesRefusal.message), r);
   const variant = variantFor(handoff, r.offenceCode) ?? null;
   if ((r.internalVariant ?? null) !== variant) return reject(c, number, officer, new HttpError(422, 'variant', `The internal 702 classification is derived (${variant ?? 'none'}), not chosen.`), r);
@@ -230,6 +232,13 @@ function timesRefusalFor(h: InfringementHandoff, r: IssuedRecord): { code: strin
   if (r.offenceCode === '702' && r.timeTo !== undefined) return { code: 'time_to', message: 'Time to applies to overstay (701) only.' };
   return null;
 }
+
+/**
+ * Records without an offence time were signed under the rule before 15/12/2026, by handsets on 1.6.2
+ * or earlier. They are accepted only if issued before this date, which leaves time for every handset
+ * to update and its offline queue to drain; later ones must carry the four times.
+ */
+export const LEGACY_TIMES_UNTIL = '2027-02-01T00:00:00+11:00';
 
 /** Records signed before 15/12/2026 (no offence time): the rule they were issued under. */
 function legacyTimesRefusal(h: InfringementHandoff, r: IssuedRecord): { code: string; message: string } | null {

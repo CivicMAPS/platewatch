@@ -247,6 +247,7 @@ export function applyInfringementResult(args: { scan: ScanRecord; observation: O
   const { scan, observation, handoff, result } = args;
   if (!result.number) return { scan, observation };
   const suggested = handoff.offence.suggestedCode;
+  const code = result.offenceCode === '701' || result.offenceCode === '702' ? result.offenceCode : suggested;
   const record: InfringementRecord = {
     status: result.status === 'issued' ? 'issued' : 'cancelled',
     sync: result.sync ?? 'pending',
@@ -256,11 +257,14 @@ export function applyInfringementResult(args: { scan: ScanRecord; observation: O
     offenceCode: result.offenceCode ?? suggested,
     offenceOverridden: (result.offenceCode ?? suggested) !== suggested,
     // A host that returns no times: derive them from the hand-off by the same rule as the wizard.
-    timeFrom: result.timeFrom ?? Date.parse(timeFromFor(handoff)),
-    offenceAt: result.offenceAt ?? Date.parse(offenceAtFor(handoff, result.offenceCode === '701' || result.offenceCode === '702' ? result.offenceCode : suggested)),
-    ...(result.timeTo !== undefined
-      ? { timeTo: result.timeTo }
-      : (result.offenceCode ?? suggested) === '701' && result.issuedAt !== undefined ? { timeTo: result.issuedAt } : {}),
+    // A result with times is kept as signed: one issued before 15/12/2026 has no offence time.
+    ...(result.timeFrom !== undefined
+      ? { timeFrom: result.timeFrom, ...(result.offenceAt !== undefined ? { offenceAt: result.offenceAt } : {}), ...(result.timeTo !== undefined ? { timeTo: result.timeTo } : {}) }
+      : {
+          timeFrom: Date.parse(timeFromFor(handoff)),
+          offenceAt: Date.parse(offenceAtFor(handoff, code)),
+          ...(result.timeTo !== undefined ? { timeTo: result.timeTo } : code === '701' && result.issuedAt !== undefined ? { timeTo: result.issuedAt } : {}),
+        }),
     ...(result.issuedAt !== undefined ? { issuedAt: result.issuedAt } : {}),
     officerNumber: handoff.officerNumber,
     ...((result.offenceCode ?? suggested) === '702' ? { internalVariant: variantFor(handoff, '702') } : {}),

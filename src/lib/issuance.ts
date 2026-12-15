@@ -15,6 +15,7 @@
  *   payment check on record (e.g. the officer changed 701 to 702 in an unpaid space) → `unknown`.
  * - Fewer than 3 evidence images needs an override reason (8d-ii.1 / 8d-ii.2).
  */
+import { toLocalIso } from './time';
 import type { InfringementHandoff } from './infringement';
 import type { EvidencePhoto, IssuedRecord, ServiceMethod, VoidReason } from './types';
 
@@ -47,15 +48,9 @@ export function legacyTimeFromFor(h: HandoffLike, code: '701' | '702'): string {
   return String(h.times.firstSightingAt ?? h.times.timeFrom);
 }
 
-const isoAt = (iso: string, ms: number): string => {
-  // Keep the offset written in the hand-off (the officer's local time) when moving a time.
-  const off = /([+-]\d{2}:\d{2}|Z)$/.exec(iso)?.[1] ?? 'Z';
-  if (off === 'Z') return new Date(ms).toISOString();
-  const sign = off[0] === '-' ? -1 : 1;
-  const mins = sign * (Number(off.slice(1, 3)) * 60 + Number(off.slice(4, 6)));
-  const local = new Date(ms + mins * 60_000).toISOString().replace('Z', '');
-  return `${local}${off}`;
-};
+// A moved time (first sighting + limit) in local time with the offset that applies at that
+// moment, so a daylight-saving change between the two is shown correctly (as issuedAt is).
+const isoAt = (ms: number): string => toLocalIso(ms);
 const later = (a: string, b: string): string => (Date.parse(b) > Date.parse(a) ? b : a);
 
 /** Time from (ISO): the first sighting. Hand-offs without one fall back to the basis time. */
@@ -70,7 +65,7 @@ export function offenceAtFor(h: HandoffLike, code: '701' | '702'): string {
   if (code === '701') {
     const limit = Number((h.offence as Record<string, unknown>).limitMinutes);
     // Without a limit on the hand-off there is no allowance to expire: use when it was observed.
-    return Number.isFinite(limit) && limit > 0 ? isoAt(from, Date.parse(from) + limit * 60_000) : later(from, seenAt);
+    return Number.isFinite(limit) && limit > 0 ? isoAt(Date.parse(from) + limit * 60_000) : later(from, seenAt);
   }
   const p = payment(h);
   if (p?.paidTo && Date.parse(p.paidTo) <= Date.parse(seenAt)) return later(from, p.paidTo);

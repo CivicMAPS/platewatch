@@ -67,7 +67,7 @@ function printable(s: string): string {
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const strs = (v: unknown) => (Array.isArray(v) ? v.map(str).filter(Boolean) : []);
-const SIDE_LABEL: Record<string, string> = { north: 'North', south: 'South', east: 'East', west: 'West', centre: 'Centre', odd: 'Odd numbers', even: 'Even numbers' };
+const SIDE_LABEL: Record<string, string> = { north: 'North', south: 'South', east: 'East', west: 'West', centre: 'Centre', odd: 'Odd numbers', even: 'Even numbers', both: 'Both sides' };
 
 /**
  * The location as four separate lines (owner 15/12/2026), each printed whole: street, side of
@@ -78,7 +78,7 @@ export function locationLines(loc: Record<string, unknown>, short = false): stri
   // Short form, used only when a line would not otherwise fit: Street → St, Road → Rd (displayText).
   const name = (v: unknown) => (short ? abbrevStreet(str(v)) : str(v));
   const from = name(loc.fromStreet), to = name(loc.toStreet);
-  const side = SIDE_LABEL[str(loc.side)];
+  const side = SIDE_LABEL[str(loc.side)] ?? str(loc.side);
   const numbers = [...strs(loc.easyPark).map((n) => `EP ${n}`), ...strs(loc.payStay).map((n) => `PS ${n}`),
     ...(str(loc.parkingArea) ? [`PA ${str(loc.parkingArea)}`] : [])];
   return [
@@ -141,20 +141,31 @@ export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
    * Lines that never wrap (owner 15/12/2026: street, side, between streets and the parking numbers
    * each stay whole on their own line). All take one font: the full F font when the longest fits,
    * then the smaller D font, then the narrow A font. Failing that, street types are shortened
-   * (Street → St); a line too long even then is refused rather than split or cut.
+   * (Street → St). A line that still does not fit is condensed in the scalable font so that it
+   * prints whole: the notice is already signed, so it must always print.
    */
   const FONTS = [['FN,26,13', 16, 26], ['DN,18,10', 12, 18], ['AN,18,5', 6, 18]] as const;
   const fontFor = (ts: string[]) => {
     const longest = Math.max(0, ...ts.map((t) => t.length));
     return FONTS.find(([, w]) => longest * w <= stock.content);
   };
-  const wholeLines = (...choices: string[][]) => {
-    const fitting = choices.map((ls) => ls.map(printable)).map((ts) => ({ ts, font: fontFor(ts) })).find((c) => c.font);
-    if (!fitting) throw new Error('A location line is too long to print on one line.');
-    const font = fitting.font!;
-    for (const t of fitting.ts) {
-      body.push(`^FO${left},${y}^A${font[0]}^FH^FD${zplText(t)}^FS`);
-      y += font[2] + 6;
+  const wholeLines = (full: string[], short: string[]) => {
+    const fitting = [full, short].map((ls) => ls.map(printable)).map((ts) => ({ ts, font: fontFor(ts) })).find((c) => c.font);
+    if (fitting) {
+      const [font, , h] = fitting.font!;
+      for (const t of fitting.ts) {
+        body.push(`^FO${left},${y}^A${font}^FH^FD${zplText(t)}^FS`);
+        y += h + 6;
+      }
+      return;
+    }
+    // Scalable font 0, one line in a field block the width of the paper: a glyph is at most about
+    // the width given, so `width` dots a character keeps the longest line within the paper.
+    const ts = short.map(printable);
+    const width = Math.max(1, Math.floor(stock.content / Math.max(...ts.map((t) => t.length))));
+    for (const t of ts) {
+      body.push(`^FO${left},${y}^A0N,18,${width}^FB${stock.content},1,0,L^FH^FD${zplText(t)}^FS`);
+      y += 24;
     }
   };
   const gap = (n = 10) => (y += n);

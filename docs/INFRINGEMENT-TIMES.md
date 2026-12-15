@@ -34,7 +34,7 @@ Worked example, from the owner: a vehicle is marked at 12:00 in a 2-hour space, 
 - The issued record gains `offenceAt`, and `timeTo` is present only on a 701.
 - The server stores the offence time in `infringements.offence_at` (migration `021_offence_time`).
 - The printed notice shows **Time from**, **Offence time**, and **Time to** (701 only), in place of the earlier "Observed from … to …". The synthetic ZQ310 samples in `docs/zq310/` were regenerated: a notice is now 88 dots (about 11 mm) longer.
-- The location prints as four separate whole lines (owner, 15/12/2026): **Street**, **Side**, **Between** and **Parking no.** (EP EasyPark area, PS PayStay zone, PA parking area). A line is never split or carried onto the next line: all four take the largest font in which the longest fits (F, then D, then the narrow A font). Only if a line still does not fit are street types shortened (Street to St, Road to Rd, as the kerb display standard does); a line too long even then is refused rather than cut.
+- The location prints as four separate whole lines (owner, 15/12/2026): **Street**, **Side**, **Between** and **Parking no.** (EP EasyPark area, PS PayStay zone, PA parking area). A line is never split or carried onto the next line: all four take the largest font in which the longest fits (F, then D, then the narrow A font). Only if a line still does not fit are street types shortened (Street to St, Road to Rd, as the kerb display standard does). A line that still does not fit is condensed in the printer's scalable font so that it prints whole: the notice is already signed, so it must always print.
 - The console and the evidence package show all four times.
 
 ### Records issued before this change
@@ -43,7 +43,9 @@ Before this change:
 - for a 702 on an expired paid session, time from was the paid to;
 - the officer entered time to.
 
-Records signed that way have no `offenceAt`. Handsets may still hold some in their offline queue. The server accepts them under the rule they were signed with, and stores no offence time. The console marks them "issued before 15/12/2026". Their notices print as they did before.
+Records signed that way have no `offenceAt`. Handsets may still hold some in their offline queue. The server accepts them under the rule they were signed with, and stores no offence time. The console marks them "issued before 15/12/2026". Their notices print as they did before. The handset shows them as signed and does not work out an offence time for them.
+
+The server accepts the earlier rule only for records issued before **1 February 2027** (`LEGACY_TIMES_UNTIL` in `server/verify.ts`). That leaves time for every handset to update and for its offline queue to drain. A later record without an offence time is refused ("Update PlateWatch on this handset"). The owner can move this date.
 
 ## The hand-off contract is unchanged
 
@@ -56,3 +58,5 @@ The hand-off (contract 1.0 and 1.1) already carries everything needed: `times.fi
 - **Statutory, on-the-spot offences** (for example No Stopping): offence time = time from, with no time to. PlateWatch issues only 701 and 702. The EnforcementMAPS field form in CivicMaps applies this rule separately.
 - **In-ground sensors**: the offence time would be the sensor's arrival time plus the limit. No sensor feed exists yet.
 - **Precision**: times are stored to the second and printed to the minute (`dd/mm/yyyy hh:mm`).
+- **Daylight saving**: an offence time worked out by adding the limit is written in the local time in force at that moment, so a 701 across the change prints the right clock time.
+- **On the handset**: the scan screen and the start sheet show the same offence time the notice will carry. For a 702 with no payment found, that is the time of the payment check.

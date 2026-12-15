@@ -14,7 +14,7 @@
  *   one result before a 702 or an infringement (30j, OQ30-13 / OQ30-15).
  */
 import { effectivePayment, PAID_TO_GRACE_MINUTES } from './offence';
-import type { Observation, PaymentAreas, PaymentCheck, PaymentElsewhere, PaymentLookup, PaymentSource, PaymentSession, CaptureMeta } from './types';
+import type { Observation, PaymentAreas, PaymentCheck, PaymentElsewhere, PaymentLookup, PaymentSource, PaymentSession, CaptureMeta, TimingPayment } from './types';
 
 export type { PaymentSession } from './types';
 
@@ -142,20 +142,19 @@ export function checksDisagree(a: Pick<PaymentCheck, 'status' | 'paidTo'>, b: Pi
 }
 
 /** The payment carried on the timing from a result, for `offenceFor` (time first, then payment). */
-export function timingPayment(check: Pick<PaymentCheck, 'status' | 'paidTo'>): { status: 'paid' | 'not_found'; paidTo?: number } {
-  return check.status === 'paid' ? { status: 'paid', ...(check.paidTo !== undefined ? { paidTo: check.paidTo } : {}) } : { status: 'not_found' };
+export function timingPayment(check: Pick<PaymentCheck, 'status' | 'paidTo'> & { checkedAt?: number }): TimingPayment {
+  return check.status === 'paid' ? { status: 'paid', ...(check.paidTo !== undefined ? { paidTo: check.paidTo } : {}) } : { status: 'not_found', ...(check.checkedAt !== undefined ? { checkedAt: check.checkedAt } : {}) };
 }
 
 /**
  * The timing's payment after a later scan's result: a later paid to (top-up) replaces it; a result
  * with nothing found never erases a session an earlier scan found (the history stays on the records).
  */
-export function mergeTimingPayment(
-  prev: { status: 'paid' | 'not_found'; paidTo?: number } | undefined,
-  next: { status: 'paid' | 'not_found'; paidTo?: number },
-): { status: 'paid' | 'not_found'; paidTo?: number } {
+export function mergeTimingPayment(prev: TimingPayment | undefined, next: TimingPayment): TimingPayment {
   if (!prev) return next;
   if (next.status === 'paid') return prev.status === 'paid' && (prev.paidTo ?? 0) >= (next.paidTo ?? 0) ? prev : next;
+  // Nothing found again: keep the latest check time, the one an infringement from this scan carries.
+  if (prev.status === 'not_found' && prev.paidTo === undefined && next.checkedAt !== undefined) return next;
   return prev;
 }
 
@@ -200,11 +199,11 @@ export function approve(scan: PaymentFields, method: 'lookup' | 'manual', by: st
  * disagree (30j) a first scan carries none, so no 702 is offered until the officer approves one.
  */
 export function timingPaymentAfter(
-  prev: { status: 'paid' | 'not_found'; paidTo?: number } | undefined,
+  prev: TimingPayment | undefined,
   scan: Pick<PaymentFields, 'payment' | 'paymentConflict'>,
   at: number,
   first: boolean,
-): { status: 'paid' | 'not_found'; paidTo?: number } | undefined {
+): TimingPayment | undefined {
   if (scan.paymentConflict) return first ? undefined : prev;
   if (!scan.payment) return prev;
   return first ? effectivePayment(scan.payment, at) : mergeTimingPayment(prev, timingPayment(scan.payment));

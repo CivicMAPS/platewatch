@@ -350,6 +350,10 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const old = (await call('GET', `/api/console/infringements/${legacy.number}`, { staff: sup })).json.infringement;
     expect(old.offenceAt).toBeNull();
     expect(Date.parse(old.timeTo)).toBe(t(8, 25));
+    // The earlier rule closes once handsets have updated: a record without an offence time issued
+    // after the cut-off is refused (review, 15/12/2026).
+    const late = await issueWith(({ offenceAt: _drop, ...r }) => ({ ...r, timeTo: toLocalIso(t(8, 25)), issuedAt: '2027-02-02T08:26:00.000+11:00' }));
+    expect(late.json).toMatchObject({ status: 'rejected', rejection: { code: 'offence_time' } });
   });
 
   it('hand-off contract: issues 1.0, standalone records labelled 1.0, and 1.1; stores the signed record unchanged; rejects an invalid 1.1', async () => {

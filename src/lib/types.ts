@@ -799,6 +799,9 @@ export interface PlateFlag {
  * starts at the first sighting and lasts until the restriction period that
  * was in force at that moment ends (or the officer resets it).
  */
+/** A timing's payment state. `checkedAt` is set when no payment was found: when that was observed. */
+export type TimingPayment = { status: 'paid' | 'not_found'; paidTo?: number; checkedAt?: number };
+
 export interface Observation {
   paymentOnly?: boolean;
   timingLocation?: TimingLocation;
@@ -832,7 +835,8 @@ export interface Observation {
   /** A valid FS permit in a paid foreshore space: no payment required (no payment check, never 702); time limits apply. */
   paymentWaived?: 'foreshore' | 'ticket';
   /** Payment check result carried forward from the first scan so a re-scan can compare (WF-S30). */
-  payment?: { status: 'paid' | 'not_found'; paidTo?: number };
+  /** `checkedAt`: when no payment was found (epoch ms), the minute non-payment was observed. */
+  payment?: TimingPayment;
   /**
    * Disability permit displayed: the allowance is twice the signed time (timed and paid + timed
    * spaces). `limitMinutes` / `allowanceEndsAt` hold the doubled values; this keeps the signed one.

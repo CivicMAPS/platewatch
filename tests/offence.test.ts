@@ -123,3 +123,15 @@ describe('review of 2026-12-07: a foreshore or ticket waiver accepted while the 
     expect(offenceFor({ ...plain, payment: notFound } as never, t0 + 60_000)?.code).toBe('702');
   });
 });
+
+describe('702 offence time on the handset matches the notice (review, 15/12/2026)', () => {
+  const t0 = Date.parse('2026-12-15T10:00:00+11:00');
+  const timing = { startedAt: t0, limitMinutes: 120, graceMinutes: 0 };
+  it('no payment found: when the check observed it, never before the first sighting', () => {
+    expect(offenceFor({ ...timing, payment: { status: 'not_found', checkedAt: t0 + 7 * 60_000 } }, t0 + 8 * 60_000)?.offenceAt).toBe(t0 + 7 * 60_000);
+    expect(offenceFor({ ...timing, payment: { status: 'not_found' } }, t0 + 8 * 60_000)?.offenceAt).toBe(t0 + 8 * 60_000);
+  });
+  it('a session that had expired before the first sighting: the first sighting', () => {
+    expect(offenceFor({ ...timing, payment: { status: 'not_found', paidTo: t0 - 30 * 60_000 } }, t0 + 5 * 60_000)?.offenceAt).toBe(t0);
+  });
+});

@@ -22,7 +22,7 @@
  *
  * Disability permit displayed (concession) → no payment required: 701 after 2 × allowance, never 702.
  */
-import type { Observation, PaymentCheck } from './types';
+import type { Observation, PaymentCheck, TimingPayment } from './types';
 
 export const PAID_TO_GRACE_MINUTES = 5;
 
@@ -101,7 +101,10 @@ export function offenceFor(o: Timing, at: number): OffenceOffer | null {
   if (o.concession || o.paymentWaived || !o.payment) return null;
   const variant = deriveInternalVariant(o.payment);
   if (o.payment.status === 'not_found') {
-    return { code: '702', basis: 'no_payment_found', timeFrom: o.startedAt, offenceAt: o.startedAt, reachedAt: o.startedAt, internalVariant: variant, variantSource: 'derived' };
+    // Offence time, as the hand-off and notice derive it: a session that had already expired, its
+    // paid to (never before the first sighting); otherwise when non-payment was observed (the check).
+    const offenceAt = Math.max(o.startedAt, o.payment.paidTo ?? o.payment.checkedAt ?? at);
+    return { code: '702', basis: 'no_payment_found', timeFrom: o.startedAt, offenceAt, reachedAt: o.startedAt, internalVariant: variant, variantSource: 'derived' };
   }
   if (o.payment.paidTo !== undefined) {
     const graceEnds = o.payment.paidTo + PAID_TO_GRACE_MINUTES * 60_000;
@@ -121,8 +124,8 @@ export function shortfallMinutes(paidTo: number | undefined, scanAt: number): nu
  * payment (702 at the first scan). The expired paid to is kept, so the derived internal
  * classification is `expired_session` (702e) — a valid session existed (handoff 25/11/2026).
  */
-export function effectivePayment(check: Pick<PaymentCheck, 'status' | 'paidTo'>, scanAt: number): { status: 'paid' | 'not_found'; paidTo?: number } {
-  if (check.status === 'not_found') return { status: 'not_found' };
+export function effectivePayment(check: Pick<PaymentCheck, 'status' | 'paidTo'> & { checkedAt?: number }, scanAt: number): TimingPayment {
+  if (check.status === 'not_found') return { status: 'not_found', ...(check.checkedAt !== undefined ? { checkedAt: check.checkedAt } : {}) };
   if (check.paidTo !== undefined && scanAt >= check.paidTo + PAID_TO_GRACE_MINUTES * 60_000) return { status: 'not_found', paidTo: check.paidTo };
   return { status: 'paid', paidTo: check.paidTo };
 }

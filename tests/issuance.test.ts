@@ -70,6 +70,12 @@ describe('four infringement times, never interchangeable (owner, 15/12/2026)', (
     expect(noticeTimesFor(x, '702', at('08:26'))).toEqual({ timeFrom: at('08:20'), offenceAt: at('08:21') });
   });
 
+  it('701 across the end of daylight saving: the offence time is in the local time then in force', () => {
+    // Melbourne, Sunday 5 April 2026: 03:00 AEDT becomes 02:00 AEST.
+    const x = timed('2026-04-05T01:30:00.000+11:00', '2026-04-05T03:00:00.000+10:00', { suggestedCode: '701', basis: 'allowance_exceeded', limitMinutes: 120, graceMinutes: 0 });
+    expect(offenceAtFor(x, '701')).toBe('2026-04-05T02:30:00.000+10:00');
+  });
+
   it('time from is the first sighting whatever the basis', () => {
     const x = timed(at('08:20'), at('09:40'), { suggestedCode: '702', basis: 'paid_to_passed' }, { status: 'paid', paidTo: at('09:00') });
     expect(timeFromFor(x)).toBe(at('08:20'));

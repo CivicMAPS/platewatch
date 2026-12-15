@@ -9,6 +9,7 @@ import android.bluetooth.BluetoothSocket;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.SystemClock;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -19,6 +20,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
@@ -97,6 +100,36 @@ public class ZebraPrinter extends Plugin {
         call.resolve(out);
     }
 
+    /**
+     * Read the language on the same connection as the label. SGD returns a quoted value;
+     * some firmware does not append a newline. Never send the label on timeout or a
+     * non-ZPL response, and never silently change a shared printer's persistent settings.
+     */
+    private static String readLanguage(BluetoothSocket socket, OutputStream out)
+            throws IOException, InterruptedException {
+        InputStream in = socket.getInputStream();
+        out.write("! U1 getvar \"device.languages\"\r\n".getBytes(StandardCharsets.US_ASCII));
+        out.flush();
+        ByteArrayOutputStream response = new ByteArrayOutputStream();
+        long deadline = SystemClock.elapsedRealtime() + 4000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (in.available() == 0) {
+                Thread.sleep(25);
+                continue;
+            }
+            int b = in.read();
+            if (b < 0) break;
+            if (response.size() >= 128) return "";
+            response.write(b);
+            String value = response.toString("US-ASCII").trim();
+            if (value.length() >= 2 && value.charAt(0) == '"' && value.charAt(value.length() - 1) == '"') {
+                return value.substring(1, value.length() - 1);
+            }
+            if ((b == '\r' || b == '\n') && !value.isEmpty()) return value;
+        }
+        return "";
+    }
+
     @SuppressLint("MissingPermission")
     private void doPrint(PluginCall call) {
         String address = call.getString("address");
@@ -123,6 +156,14 @@ public class ZebraPrinter extends Plugin {
                 socket = d.createRfcommSocketToServiceRecord(SPP);
                 socket.connect();
                 OutputStream out = socket.getOutputStream();
+                String language = readLanguage(socket, out);
+                if (!"zpl".equalsIgnoreCase(language) && !"hybrid_xml_zpl".equalsIgnoreCase(language)
+                    && !"epl_zpl".equalsIgnoreCase(language)) {
+                    call.reject("Notice not sent: printer ZPL mode could not be verified. "
+                        + "Use Zebra Printer Setup Utility to select ZPL, then retry. "
+                        + (language.isEmpty() ? "No language response." : "Current language: " + language));
+                    return;
+                }
                 out.write(data.getBytes(StandardCharsets.US_ASCII));
                 out.flush();
                 // Let the printer take the whole label before the link closes.

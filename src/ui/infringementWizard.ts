@@ -10,8 +10,8 @@ import { evidenceCount, issueProblems, MIN_EVIDENCE_IMAGES, offenceAtFor, offenc
 import { offenceChipText, type OffenceCode } from '../lib/offence';
 import type { WizardOutcome } from '../lib/backend';
 import { banner, plateBadge } from './components';
-import { addEvidencePhoto, discardEvidencePhotos, EVIDENCE_ROLES, evidencePhotoBlob, PHOTO_ROLE_LABEL } from '../lib/evidencePhotos';
-import type { EvidencePhoto, EvidencePhotoRole, ServiceMethod } from '../lib/types';
+import { addEvidencePhoto, discardEvidencePhotos, evidencePhotoBlob } from '../lib/evidencePhotos';
+import type { EvidencePhoto, ServiceMethod } from '../lib/types';
 
 const STEPS = ['Location & vehicle', 'Evidence & notes', 'Offence & time', 'Service', 'Review & issue'] as const;
 
@@ -49,7 +49,6 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
   // Photos carried over (a reissue) belong to the original record: never discarded here.
   const carried = new Set((args.initial?.photos ?? []).map((p) => p.id));
   const thumbs = new Map<string, string>();
-  let photoRole: EvidencePhotoRole = 'vehicle';
   let photoBusy = false;
   let photoError = '';
 
@@ -70,7 +69,6 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
     };
     const photos = () => v.photos ?? [];
     const count = () => evidenceCount(h, photos());
-    const nextRole = (): EvidencePhotoRole => EVIDENCE_ROLES.find((r) => !photos().some((p) => p.role === r) && r !== 'tyre_valve' && r !== 'other') ?? 'other';
     const addPhotos = async (files: FileList | null, source: 'camera' | 'upload') => {
       if (!files?.length) return;
       photoBusy = true;
@@ -78,11 +76,10 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
       draw();
       for (const f of Array.from(files)) {
         try {
-          const p = await addEvidencePhoto(f, photoRole, source);
+          const p = await addEvidencePhoto(f, 'other', source) // officers don't tag photos (owner, 15/12/2026);
           if (closed) { void discardEvidencePhotos([p.id]); continue; }
           thumbs.set(p.id, URL.createObjectURL(f));
           v = { ...v, photos: [...photos(), p] };
-          photoRole = nextRole();
         } catch (e) {
           photoError = (e as Error).message;
         }
@@ -140,11 +137,7 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
         return html`<p class="font-semibold text-neutral-900">Evidence <span class="font-plate" data-testid="wiz-evidence-count">${count()}/${MIN_EVIDENCE_IMAGES}</span></p>
           <ul class="mt-1 grid gap-1 text-sm">${ev.map((e) => html`<li><span class="font-semibold">${ROLE[e.role] ?? e.role}</span> · <span class="font-plate">${stamp(e.capturedAt)}</span> · SHA-256 <span class="font-plate">${e.sha256.slice(0, 12)}…</span></li>`)}</ul>
           <section class="mt-3 rounded-lg border border-neutral-200 p-3" aria-label="Add photos" data-testid="wiz-photos">
-            <p class="field-label">Add a photo of</p>
-            <div class="flex flex-wrap gap-2" role="group" aria-label="What the photo shows">${EVIDENCE_ROLES.map(
-              (r) => html`<button type="button" class="chip-button" aria-pressed=${photoRole === r} data-testid=${`wiz-photo-role-${r}`} @click=${() => { photoRole = r; draw(); }}>${PHOTO_ROLE_LABEL[r]}</button>`,
-            )}</div>
-            <div class="mt-3 grid grid-cols-2 gap-2">
+            <div class="grid grid-cols-2 gap-2">
               <label class="btn-primary cursor-pointer text-center ${photoBusy ? 'pointer-events-none opacity-60' : ''}">Take photo
                 <input type="file" accept="image/*" capture="environment" class="sr-only" data-testid="wiz-photo-camera" @change=${(e: Event) => { const i = e.target as HTMLInputElement; void addPhotos(i.files, 'camera').then(() => { i.value = ''; }); }} /></label>
               <label class="btn-secondary cursor-pointer text-center ${photoBusy ? 'pointer-events-none opacity-60' : ''}">Upload
@@ -155,8 +148,8 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
             ${photos().length
               ? html`<ul class="mt-3 grid grid-cols-2 gap-2" data-testid="wiz-photo-list">${photos().map(
                   (p) => html`<li class="rounded-md border border-neutral-200 p-1 text-xs" data-testid="wiz-photo">
-                    ${thumbs.get(p.id) ? html`<img src=${thumbs.get(p.id)!} alt=${PHOTO_ROLE_LABEL[p.role]} class="aspect-[4/3] w-full rounded object-cover" />` : nothing}
-                    <p class="mt-1 font-semibold">${PHOTO_ROLE_LABEL[p.role]} · ${p.source === 'camera' ? 'camera' : 'uploaded'}</p>
+                    ${thumbs.get(p.id) ? html`<img src=${thumbs.get(p.id)!} alt="" class="aspect-[4/3] w-full rounded object-cover" />` : nothing}
+                    <p class="mt-1 font-semibold">${p.source === 'camera' ? 'Camera' : 'Uploaded'}</p>
                     <p class="font-plate">${stamp(p.capturedAt)}${p.location ? ` · ±${p.location.accuracyM} m` : p.source === 'camera' ? ' · no GPS' : ''}</p>
                     <p class="font-plate text-neutral-600">SHA-256 ${p.sha256.slice(0, 12)}…</p>
                     ${carried.has(p.id) ? nothing : html`<button type="button" class="btn-ghost mt-1 w-full" data-testid="wiz-photo-remove" @click=${() => removePhoto(p)}>Remove</button>`}

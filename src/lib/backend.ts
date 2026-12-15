@@ -21,7 +21,7 @@ import { applyInfringementResult, openPermitSighting, type InfringementHandoff, 
 import { logAudit } from './audit';
 import { buildIssuedRecord, type WizardValues } from './issuance';
 import { evidencePhotoBlob } from './evidencePhotos';
-import { allocateNumber, closeNumber, deviceKey, getBundle, holdWizard, ifAbandoned, raisePoolFloors, setSigningScope, evidenceJob, infringementPhotoJob, parseEvidenceJob, type StoredBundle } from './signer';
+import { allocateNumber, amendmentJob, closeNumber, deviceKey, getAmendments, getBundle, holdWizard, ifAbandoned, raisePoolFloors, setAmendmentResult, setSigningScope, evidenceJob, infringementPhotoJob, parseEvidenceJob, type StoredBundle } from './signer';
 import { policyContext, setBackendListMode } from './listPolicy';
 import { toLocalIso } from './time';
 import { serialPayment } from './paymentQueue';
@@ -293,6 +293,12 @@ async function pushOutbox(): Promise<void> {
     await pushInfringements(items.filter((it) => it.kind === 'infringement'));
   } catch (e) {
     chainError = e;
+  }
+  // Evidence amendments after the issues they change, and before the photos they add.
+  try {
+    await pushAmendments(items.filter((it) => it.kind === 'amendment'));
+  } catch (e) {
+    chainError ??= e;
   }
   // Issue-wizard photos last: the photo of an affixed notice needs its service sent first.
   for (const it of [...items].sort((a, b) => Number(a.kind === 'infringementPhoto') - Number(b.kind === 'infringementPhoto'))) {
@@ -689,6 +695,44 @@ async function pushStatement(b: StoredBundle, withClosing: boolean): Promise<voi
   else if (withClosing) await updateScanInfringement(b.scanId, b.number, (r) => ({ ...r, sync: 'synced' }));
 }
 
+const AMENDMENTS_WAIT = 'The server must be updated before changes to issued evidence are sent; they wait on this device.';
+
+/**
+ * Evidence amendments (owner 15/12/2026; src/lib/evidenceAmend.ts), per number in the order they were
+ * signed: each chains onto the one before, so a number stops at its first failure and the rest wait.
+ * One refused on a business rule is kept in the server's chain and marked refused here.
+ */
+async function pushAmendments(items: OutboxItem[]): Promise<void> {
+  if (!items.length) return;
+  if (!(await serverTagFeatures()).includes('evidence-amendments')) {
+    for (const it of items) await markOutboxFailed(it.key, it.queuedAt, AMENDMENTS_WAIT);
+    return;
+  }
+  const byNumber = new Map<string, OutboxItem[]>();
+  for (const it of items) {
+    const number = it.id.slice(0, it.id.indexOf('|'));
+    byNumber.set(number, [...(byNumber.get(number) ?? []), it]);
+  }
+  let failure: unknown = null;
+  for (const [number, queued] of byNumber) {
+    const list = await getAmendments(number);
+    for (const stored of list) {
+      const it = queued.find((q) => q.id === amendmentJob(number, stored.amendment.id));
+      if (!it) continue;
+      try {
+        const out = await request<{ status: 'accepted' | 'refused'; refusal?: string }>('POST', `/api/infringements/${encodeURIComponent(number)}/amendments`, { json: { amendment: stored.amendment, signed: stored.signed } });
+        await setAmendmentResult(number, stored.amendment.id, out.status === 'refused' ? out.refusal ?? 'Refused by the backend.' : null);
+        await removeOutbox(it.key, it.queuedAt);
+      } catch (e) {
+        await markOutboxFailed(it.key, it.queuedAt, (e as Error).message);
+        failure ??= e;
+        break; // later amendments on this number chain onto this one
+      }
+    }
+  }
+  if (failure) throw failure;
+}
+
 async function pushVoidRequest(number: string): Promise<void> {
   const b = await getBundle(number);
   const scan = b ? await getScan(b.scanId) : undefined;
@@ -712,8 +756,11 @@ async function pushInfringementPhoto(jobId: string): Promise<boolean> {
   const b = await getBundle(number);
   const service = await getService(number);
   const affix = service?.affixPhoto?.id === photoId ? service.affixPhoto : undefined;
-  const photo = b?.record?.photos?.find((p) => p.id === photoId) ?? affix;
+  // A photo added after the issue: its amendment goes first, and a refused one is never uploaded.
+  const added = (await getAmendments(number)).find((a) => a.amendment.kind === 'photo_added' && a.amendment.photo.id === photoId);
+  const photo = b?.record?.photos?.find((p) => p.id === photoId) ?? affix ?? (added?.amendment.kind === 'photo_added' ? added.amendment.photo : undefined);
   if (!b || !photo) return true;
+  if (added && added.sync?.state !== 'accepted') return added.sync?.state === 'refused';
   // The photo of an affixed notice is listed by the service, which goes first.
   const outbox = await getOutbox();
   if (affix && outbox.some((it) => it.kind === 'service' && it.id.endsWith(`|${number}`))) return false;

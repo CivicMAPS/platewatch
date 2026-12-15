@@ -74,6 +74,10 @@ export interface PackageInput {
   deviceKeyId: string;
   statements: PackageStatement[];
   events: { at: string; actor: string; role: string; action: string; from: string | null; to: string | null; reason: string | null }[];
+  /** Notes the officer added after the issue (owner 15/12/2026): for prosecutions and review only. */
+  laterNotes?: { at: string; by: string; text: string }[];
+  /** Photos removed after the issue: kept by the backend, listed in the audit trail, not printed. */
+  removedPhotos?: { title: string; sha256: string; at: string; by: string; reason: string }[];
 }
 
 /** Whether the bytes the backend holds are the photo taken on the device. */
@@ -280,7 +284,7 @@ export async function buildEvidencePackage(p: PackageInput): Promise<Uint8Array>
     ['6', 'Payment check'],
     ['7', 'Service of the notice'],
     ['8', 'Signed statements and chain check'],
-    ['9', 'Audit trail'],
+    ['9', 'Audit trail (including photographs removed after the issue)'],
   ]) d.text(`${k}.  ${s}`, { x: 10 });
   d.y -= 12;
   d.text(
@@ -373,6 +377,12 @@ export async function buildEvidencePackage(p: PackageInput): Promise<Uint8Array>
   const T5 = '5. Officer notes';
   d.newPage(T5);
   d.text(r.notes || 'No notes.', { flow: T5 });
+  for (const note of p.laterNotes ?? []) {
+    d.y -= 8;
+    d.ensure(40, T5);
+    d.text(`Added after the issue - ${at(note.at)} - officer ${note.by}`, { font: d.bold });
+    d.text(note.text, { flow: T5 });
+  }
   if (r.evidenceOverride) {
     d.y -= 8;
     d.rows(T5, [['Fewer than three photos', r.evidenceOverride.reason]]);
@@ -438,6 +448,16 @@ export async function buildEvidencePackage(p: PackageInput): Promise<Uint8Array>
     d.ensure(30, T9);
     d.text(`${at(e.at)}  ${e.action.replace(/_/g, ' ')}`, { font: d.bold });
     d.text(`${e.actor} (${e.role})${e.from || e.to ? ` - ${e.from ?? '-'} -> ${e.to ?? '-'}` : ''}${e.reason ? ` - ${e.reason}` : ''}`, { x: 14, color: MUTED });
+  }
+  if (p.removedPhotos?.length) {
+    d.heading('Photographs removed after the issue', T9);
+    d.text('Removed by the issuing officer; each image is kept by the backend with the hash below and is not shown to the customer.', { size: 9, color: MUTED });
+    for (const ph of p.removedPhotos) {
+      d.ensure(44, T9);
+      d.text(`${ph.title} - removed ${at(ph.at)} by officer ${ph.by}`, { font: d.bold });
+      d.text(`Reason: ${ph.reason}`, { x: 14 });
+      d.text(`SHA-256 ${ph.sha256}`, { x: 14, size: 8, font: d.mono, color: MUTED });
+    }
   }
 
   // Footer on every page, with the page count.

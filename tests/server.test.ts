@@ -19,7 +19,8 @@ import { raiseOverdueSoftCode1, runWatchdog, type SafetyConfig } from '../server
 import { createPool, migrate, txChanges, type Db } from '../server/db';
 import { acceptBundle } from '../server/verify';
 import { newObservation } from '../src/lib/engine';
-import { allocate, canonical, generateSigningKey, GENESIS_HASH, sha256Hex, signStatement, type IssueStatement, type Signed, type AllocationStatement } from '../src/lib/inNumber';
+import { allocate, canonical, generateSigningKey, GENESIS_HASH, sha256Hex, signStatement, type AmendStatement, type IssueStatement, type Signed, type AllocationStatement } from '../src/lib/inNumber';
+import { issuedPhotos, type Amendment, type AmendmentChange } from '../src/lib/evidenceAmend';
 import { buildHandoff, buildPermitZoneHandoff, type InfringementHandoff } from '../src/lib/infringement';
 import { buildIssuedRecord, type WizardValues } from '../src/lib/issuance';
 import { offenceFor } from '../src/lib/offence';
@@ -142,7 +143,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const dir = await call('GET', '/api/console/directory', { token: CONSOLE, device: false });
     expect(dir.json).toMatchObject({ bootstrap: false });
     expect(dir.json.staff.map((x: { id: string }) => x.id).sort()).toEqual(['CL1', 'D1', 'S1', 'S2']);
-    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times'] });
+    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times', 'evidence-amendments'] });
     // OQ30-8: the council's offence labels, for devices only.
     expect((await call('GET', '/api/offences', { token: 'wrong', device: false })).status).toBe(401);
     expect((await call('GET', '/api/offences')).json).toEqual({ offences: [{ code: '701', label: 'Overstay time limit' }] });
@@ -577,6 +578,65 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(o.json.infringement).toMatchObject({ status: 'voided', reissuedBy: replacement });
     expect(o.json.events.map((e: { action: string }) => e.action)).toContain('voided_by_reissue');
     expect((await call('GET', `/api/console/infringements/${replacement}`, { staff: sup })).json.infringement).toMatchObject({ status: 'issued', reissueOf: original });
+  });
+
+  it('evidence amendments (owner 15/12/2026): signed, chained per number, at least three photos kept, removed photos marked not dropped', async () => {
+    const number = await issue702();
+    const record = (await db.query<{ record: IssuedRecord }>('select record from infringements where number = $1', [number])).rows[0]!.record;
+    const issueHash = (await db.query<{ hash: string }>("select hash from statements where number = $1 and type = 'issue'", [number])).rows[0]!.hash;
+    let prev = issueHash;
+    const sign = async (change: AmendmentChange, opts: { prev?: string; tamper?: (a: Amendment) => Amendment } = {}) => {
+      const amendment = { ...change, id: crypto.randomUUID(), number, officerNumber: '4471', at: toLocalIso(t(8, 40)) } as Amendment;
+      const statement: AmendStatement = { v: 1, type: 'amend', number, keyId: key.keyId, amendmentHash: await sha256Hex(canonical(amendment)), timestamp: toLocalIso(t(8, 40)), prevHash: opts.prev ?? prev };
+      return { amendment: opts.tamper ? opts.tamper(amendment) : amendment, signed: await signStatement(key.privateKey, statement) };
+    };
+    const send = (body: unknown) => call('POST', `/api/infringements/${number}/amendments`, { body });
+
+    const note = await sign({ kind: 'note', text: 'Driver said the meter was broken; it was working when tested.' });
+    const r1 = await send(note);
+    expect(r1.json).toMatchObject({ seq: 1, status: 'accepted' });
+    expect((await send(note)).json).toEqual(r1.json); // a re-send gets the same answer
+    prev = note.signed.hash;
+
+    // Signed then changed, or chained onto the wrong statement: refused outright, not in the chain.
+    expect((await send(await sign({ kind: 'note', text: 'x' }, { tamper: (a) => ({ ...a, text: 'y' }) as Amendment }))).json.error).toBe('amendment_hash');
+    expect((await send(await sign({ kind: 'note', text: 'x' }, { prev: issueHash }))).status).toBe(409);
+
+    // The record's own photos (scan evidence, the issue was made with an override) are all that is kept: removal refused, but chained.
+    const kept = issuedPhotos(record);
+    expect(kept.length).toBeLessThanOrEqual(3);
+    const removeFirst = await sign({ kind: 'photo_removed', photoId: kept[0]!.id, reason: 'Blurred' });
+    expect((await send(removeFirst)).json).toMatchObject({ seq: 2, status: 'refused', refusal: expect.stringMatching(/At least 3/) });
+    prev = removeFirst.signed.hash;
+
+    // Add photos until there are four, then remove one.
+    const bytes = (n: number) => Buffer.from(`photo-${n}-${number}`);
+    for (let n = kept.length; n < 4; n++) {
+      const b = bytes(n);
+      const photo = { id: `later-${n}`, role: 'vehicle' as const, capturedAt: toLocalIso(t(8, 41)), sha256: createHash('sha256').update(b).digest('hex'), source: 'camera' as const, mime: 'image/jpeg', bytes: b.length };
+      const add = await sign({ kind: 'photo_added', photo });
+      expect((await send(add)).json.status).toBe('accepted');
+      prev = add.signed.hash;
+      const up = await call('PUT', `/api/infringements/${number}/photos/${photo.id}`, { raw: b, headers: { 'Content-Type': 'image/jpeg', 'X-Content-SHA256': photo.sha256 } });
+      expect(up.status, JSON.stringify(up.json)).toBe(200);
+    }
+    const remove = await sign({ kind: 'photo_removed', photoId: kept[0]!.id, reason: 'Blurred' });
+    expect((await send(remove)).json.status).toBe('accepted');
+
+    const detail = (await call('GET', `/api/console/infringements/${number}`, { staff: sup })).json;
+    expect(detail.notesAfterIssue).toEqual([expect.objectContaining({ by: '4471', text: expect.stringMatching(/meter was broken/) })]);
+    expect(detail.amendments.map((a: { kind: string; refusal: string | null }) => [a.kind, !!a.refusal])).toEqual([['note', false], ['photo_removed', true], ...Array(4 - kept.length).fill(['photo_added', false]), ['photo_removed', false]]);
+    const removedRow = [...detail.evidence, ...detail.photos].find((p: { removed: unknown }) => p.removed);
+    expect(removedRow.removed).toMatchObject({ by: '4471', reason: 'Blurred' });
+    expect(detail.photos.filter((p: { addedAfterIssue?: boolean; uploaded: boolean }) => p.addedAfterIssue && p.uploaded)).toHaveLength(4 - kept.length);
+    expect(detail.events.map((e: { action: string }) => e.action)).toEqual(expect.arrayContaining(['note_added', 'photo_removed_refused', 'photo_added', 'photo_removed']));
+
+    const pdf = await fetch(`${base}/api/console/infringements/${number}/package.pdf`, { headers: { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': sup } });
+    expect(pdf.status).toBe(200);
+
+    // A voided number takes no more changes (the reissue replaces it); still chained, refused.
+    await issue702({ reissueOf: number });
+    expect((await send(await sign({ kind: 'note', text: 'late' }, { prev: remove.signed.hash }))).json).toMatchObject({ status: 'refused', refusal: expect.stringMatching(/voided/) });
   });
 
   it('simulated customer payment closes the life cycle', async () => {
@@ -1155,6 +1215,35 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     expect((await getScan('sR'))?.infringement).toMatchObject({ number: n.number, status: 'issued', offenceCode: '702' });
     expect((await getObservation('oR'))?.status).toBe('issued');
     expect(await backend.reconcileIssued()).toBe(0);
+  });
+
+  it('evidence amendments sync from the handset in signing order; a photo added later uploads after its amendment', async () => {
+    const { closeDb, getOutbox, saveScan } = await import('../src/lib/db');
+    await closeDb();
+    await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
+    const backend = await import('../src/lib/backend');
+    const signer = await import('../src/lib/signer');
+    const { addEvidencePhoto } = await import('../src/lib/evidencePhotos');
+    const staff = { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1', 'Content-Type': 'application/json' };
+    backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '6001' }) as never);
+    const dev = await backend.registerDevice();
+    await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
+    const o = newObservation({ id: 'oA', list, plate: 'QXS987', scanId: 'sA', at: t(8, 20, 5), instance: { restriction: list.restrictions[0]!, start: t(7), end: t(22) } });
+    await saveScan(scan('sA', t(8, 20, 5), { observationId: 'oA' }), o);
+    const n = await signer.allocateNumber({ officer: '6001', council: 'com', scanId: 'sA' });
+    const record = buildIssuedRecord({ number: n.number, handoff: handoff(), values: { offenceCode: '702', notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x' }, issuedAt: toLocalIso(t(8, 26)) });
+    await signer.closeNumber(n.number, record);
+    await backend.reconcileIssued();
+    // Signed offline, before the issue itself reached the backend.
+    await signer.signAmendment(n.number, '6001', { kind: 'note', text: 'Checked the sign again: in force.' });
+    const photo = await addEvidencePhoto(new File([new Uint8Array([1, 2, 3, 4])], 'p.jpg', { type: 'image/jpeg' }), 'signage', 'upload');
+    await signer.signAmendment(n.number, '6001', { kind: 'photo_added', photo });
+    await backend.syncNow();
+    expect((await getOutbox()).filter((it) => it.kind === 'amendment' || it.kind === 'infringementPhoto')).toEqual([]);
+    expect((await signer.getAmendments(n.number)).map((a) => a.sync)).toEqual([{ state: 'accepted' }, { state: 'accepted' }]);
+    const detail = await (await fetch(`${base}/api/console/infringements/${n.number}`, { headers: staff })).json();
+    expect(detail.notesAfterIssue).toEqual([expect.objectContaining({ text: 'Checked the sign again: in force.' })]);
+    expect(detail.photos).toEqual([expect.objectContaining({ id: photo.id, addedAfterIssue: true, uploaded: true, removed: null })]);
   });
 
   it('a statement refused outright stops only the signing chain: evidence still uploads and updates are still pulled', async () => {

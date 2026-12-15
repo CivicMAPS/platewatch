@@ -46,7 +46,24 @@ export interface IssueStatement {
   prevHash: string;
 }
 
-export type Statement = AllocationStatement | IssueStatement;
+/**
+ * A change to an issued infringement's evidence (photo added or removed, note), owner 15/12/2026.
+ * Chained per infringement, not in the key's number chain: the first signs over the issue
+ * statement's hash, each later one over the amendment before it (src/lib/evidenceAmend.ts).
+ */
+export interface AmendStatement {
+  v: 1;
+  type: 'amend';
+  number: string;
+  keyId: string;
+  /** SHA-256 of the canonical amendment. */
+  amendmentHash: string;
+  timestamp: string;
+  /** The issue statement's hash for the first amendment, else the previous amendment's. */
+  prevHash: string;
+}
+
+export type Statement = AllocationStatement | IssueStatement | AmendStatement;
 
 export interface Signed<S extends Statement = Statement> {
   statement: S;

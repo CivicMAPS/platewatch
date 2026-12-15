@@ -32,6 +32,7 @@ import { textReaderView } from './ui/views/textReader';
 import { tagsView } from './ui/views/tags';
 import { hotLogView } from './ui/views/hotLog';
 import { alertsView, dayView, historyView, plateView } from './ui/views/history';
+import { issuedListView, issuedPackageView } from './ui/views/issued';
 import { mapView } from './ui/views/map';
 import { reportRestrictionsView } from './ui/views/reportRestrictions';
 import { temporaryListsView } from './ui/views/temporaryLists';
@@ -58,6 +59,9 @@ const app = new App(root)
   .route('/hotlog/:entryId', hotLogView)
   .route('/alerts', alertsView)
   .route('/map', mapView)
+  .route('/issued', issuedListView)
+  .route('/issued/:number', issuedPackageView)
+  .route('/issued/:number/:screen', issuedPackageView)
   .route('/history', historyView)
   .route('/history/:day', dayView)
   .route('/history/day/:day', dayView)

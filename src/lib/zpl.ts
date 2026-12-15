@@ -91,7 +91,7 @@ export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
     const h = compact ? (small ? 18 : 26) : size;
     const font = compact ? (small ? 'DN,18,10' : 'FN,26,13') : `0N,${size},${bold ? Math.round(size * 1.05) : size}`;
     const cols = Math.floor((width - left * 2) / (compact ? (small ? 12 : 16) : size * 0.55));
-    for (const line of wrap(asciiText(s), cols)) {
+    for (const line of wrap(asciiText(s.replace(/\s+/g, ' ')), cols)) {
       body.push(`^FO${left},${y}^A${font}^FH^FD${zplText(line)}^FS`);
       y += h + 6;
     }

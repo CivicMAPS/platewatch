@@ -27,7 +27,7 @@ try {
       }],
     }) : fetch(url, opts);
     navigator.geolocation.watchPosition = (success, failure) => {
-      window.moveFix = (longitude, accuracy = 4, age = 0) => success({ coords: { latitude: -37.9, longitude, accuracy, heading: 90 }, timestamp: Date.now() - age });
+      window.moveFix = (longitude, accuracy = 4, age = 0, heading = 90) => success({ coords: { latitude: -37.9, longitude, accuracy, heading }, timestamp: Date.now() - age });
       window.deny = () => failure({ code: 1, PERMISSION_DENIED: 1 });
       queueMicrotask(() => window.moveFix(144.95));
       return 1;
@@ -47,8 +47,8 @@ try {
   const zone = '[data-testid=current-zone]';
   await page.waitForSelector(zone);
   assert.ok(await page.evaluate(() => {
-    const north = [...document.querySelectorAll('span')].find(el => el.textContent === '↑ N');
-    const back = document.querySelector('[aria-label="Back to Home"]');
+    const north = document.querySelector('[data-testid=compass]');
+    const back = document.querySelector('[aria-label="Settings"]');
     if (document.querySelector("[data-testid=patrol-map]").getBoundingClientRect().bottom > innerHeight - 24) return false;
     if (back.getBoundingClientRect().top < 44 || document.querySelector("[data-testid=map-gps]").getBoundingClientRect().top < 44) return false;
     const own = document.querySelector('[data-testid=own-marker]');
@@ -56,6 +56,13 @@ try {
       && north.getBoundingClientRect().bottom < document.querySelector('[data-testid=map-duress]').getBoundingClientRect().top
       && Number(getComputedStyle(own.parentElement).zIndex) > 0;
   }), 'Keep north clear of navigation and the officer ring above timing dots');
+  const dial = '[data-testid=compass]';
+  await page.waitForSelector('[aria-label="GPS course E"]');
+  await page.evaluate(() => window.moveFix(144.95, 3, 0, null));
+  await page.waitForSelector('[aria-label="North up, GPS heading unavailable"]');
+  assert.equal(await page.$('[data-testid=heading-wedge]'), null);
+  await page.evaluate(() => window.moveFix(144.95, 3, 0, 0));
+  await page.waitForSelector('[aria-label="GPS course N"]');
   await page.click(zone);
   await page.waitForSelector('[data-testid=zone-panel]');
   await page.waitForFunction(() => document.querySelector('[data-testid=zone-panel]')?.textContent.includes('Excluded'));
@@ -75,6 +82,7 @@ try {
   await page.evaluate(() => window.deny());
   await page.waitForSelector('[data-testid=map-waiting]');
   assert.equal(await page.$(zone), null);
+  assert.match(await page.$eval(dial, el => el.textContent), /North up/);
   await page.click('[data-testid=map-gps] + button');
   await page.waitForSelector(zone);
   await page.click('[aria-label="Back to Home"]');
@@ -104,8 +112,21 @@ try {
   await page.click('[data-testid=map-layers]');
   await page.waitForSelector("[data-testid=plan-returns]");
   await page.click('[data-testid=plan-returns]');
+  await page.waitForSelector('[data-testid=return-stop]');
+  assert.equal(await page.$('[data-line-id=timing-route]'), null);
+  assert.equal((await page.$$('[data-testid=return-stop]')).length, 2);
+  const how = '[aria-label="Timing returns"] summary';
+  await page.click(how);
+  assert.match(await page.$eval('[aria-label="Timing returns"] details[open]', el => el.innerText), /earliest return/);
+  await page.click(how);
+  assert.match(await page.$eval('[aria-label="Timing returns"]', el => el.textContent), /from previous stop/);
+  assert.ok(await page.evaluate(() => {
+    const panel = document.querySelector('[aria-label="Timing returns"]');
+    return panel.scrollWidth <= panel.clientWidth &&
+      panel.getBoundingClientRect().bottom < document.querySelector('[data-testid=map-duress]').getBoundingClientRect().top;
+  }));
+  await page.click('[data-testid=return-list]');
   await page.waitForSelector('[data-testid=next-return]');
-  await page.waitForSelector('[data-line-id=timing-route]');
   // Move roughly 880 m away. Planned stops stay visible beyond the 400 m local cutoff.
   await page.evaluate(() => window.moveFix(144.96));
   await page.waitForFunction(() => /8\d\d m/.test(document.querySelector('[data-testid=next-return]').textContent));
@@ -119,9 +140,14 @@ try {
   await page.click('[aria-label="Back"]');
   await page.waitForSelector('[data-testid=map-open-list]');
   await page.click('[aria-label="Close patrol details"]');
-  assert.ok(await page.$('[data-line-id=timing-route]'), 'Rebuild active returns after opening a stop');
+  assert.equal(await page.$('[data-line-id=timing-route]'), null);
   await page.waitForSelector('[data-testid=next-return]');
-  await page.click('[aria-label="Timing returns"] button:last-child');
+  await page.click('[data-testid=return-list]');
+  await page.click('li:nth-child(2) [data-testid=return-stop]');
+  await page.waitForSelector('[data-testid=map-work]');
+  await page.click('[aria-label="Close patrol details"]');
+  await page.click('[data-testid=clear-returns]');
+  await page.waitForSelector('[data-testid=next-return]', { hidden: true });
   await page.click('[data-testid=map-recentre]');
   await page.click('[data-testid=timing-pin]', { button: 'right' });
   await page.waitForSelector('[data-testid=map-work]');

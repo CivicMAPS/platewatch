@@ -65,3 +65,20 @@ only (`analysisRotation` 90 in every export), so a phone turned to landscape kep
 cropped, and saved sideways. The camera now sets the target rotation at bind and rebinds when the
 display rotation changes (zoom kept, a `camera` event with `rotated: true` logged). This is native
 code: it ships in the next APK, not over the air.
+
+## Dismissing an offence: DRTV and official warning (owner 15/12/2026)
+
+Wherever an offence is offered (701 overstay, 702 no payment, 728 permit zone), **Dismiss offence
+alert** offers two more reasons, statutory restrictions included (officer discretion, not an
+exemption). For 728 they are the only reasons: a displayed permit is added at the vehicle.
+
+- **DRTV · driver returned to vehicle:** no infringement; a running timing closes as dismissed (not
+  re-alerted this restriction period). The scan keeps the reason and the offence code.
+- **Official warning:** no infringement; the timing closes; the scan keeps `warning` (offence code,
+  time from, time, officer number) and the plate's warnings are listed in kv
+  `warning:<plate key>:<scan id>`. A warning needs the officer number (Settings or the host).
+  The vehicle's later results show *Previous official warning · 728 · dd/mm/yyyy* (last three), and
+  history shows *Warning · 701 · Official warning*. Warnings reach the server with the scan data.
+
+The patrol offence banner has four answers in two rows: Issue infringement, Official warning, DRTV,
+Dismiss alert. Warning and DRTV open the result screen and record it there; Next resumes the run.

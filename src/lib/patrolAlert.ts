@@ -107,7 +107,7 @@ export function timingOf(d: Decision): Extract<Decision, { kind: 'timed_resighti
 
 /* ───────────── What the banner shows ───────────── */
 
-export type ButtonId = 'code1' | 'confirmed' | 'hot_dismiss' | 'check' | 'issue' | 'dismiss_offence' | 'check_permit' | 'not_exempt' | 'check_vehicle' | 'dismiss_no_permit';
+export type ButtonId = 'code1' | 'confirmed' | 'hot_dismiss' | 'check' | 'issue' | 'dismiss_offence' | 'check_permit' | 'not_exempt' | 'check_vehicle' | 'dismiss_no_permit' | 'drtv' | 'warning';
 export type ButtonStyle = 'emergency' | 'primary' | 'secondary';
 export interface AlertButton { id: ButtonId; label: string; style: ButtonStyle }
 
@@ -179,9 +179,12 @@ export function alertSpec(id: string, plate: string, v: Extract<PatrolVerdict, {
         id, plate, tone: 'alert',
         title: offenceChipText(v.offer!),
         detail: '',
+        // Owner 15/12/2026: DRTV and an official warning straight from the banner (two rows of two).
         buttons: [
           { id: 'issue', label: 'Issue infringement', style: 'primary' },
-          { id: 'dismiss_offence', label: 'Dismiss offence alert', style: 'secondary' },
+          { id: 'warning', label: 'Official warning', style: 'secondary' },
+          { id: 'drtv', label: 'DRTV', style: 'secondary' },
+          { id: 'dismiss_offence', label: 'Dismiss alert', style: 'secondary' },
         ],
       };
   }
@@ -256,6 +259,9 @@ export function answerEffect(button: ButtonId): AnswerEffect {
     case 'check_permit':
     case 'not_exempt':
     case 'check_vehicle':
+    // Owner 15/12/2026: recorded on the result screen (the warning is logged against the officer).
+    case 'drtv':
+    case 'warning':
       return { then: 'open' };
   }
 }

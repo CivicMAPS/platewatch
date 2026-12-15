@@ -39,9 +39,12 @@ import {
   saveDismissed,
   saveScan,
   uid,
+  getPlateWarnings,
+  putKvsAndQueue,
+  WARNING_KV,
 } from '../../lib/db';
 import { disabilityDoubles, evaluate, findPermits, isDisabilityOnlyRestriction, isStatutoryRestriction, kerbPermitZone, newObservation, resighting, seenElsewhere, timingLocation, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
-import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, dismissReasonsFor, FLAG_CONFIRM_HINT, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT, PX2_DISABILITY_SPACE_TEXT } from '../../lib/dismissal';
+import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, dismissReasonsFor, OFFENCE_DISMISS_REASONS, offenceDismissedScan, warningBlocked, warningText, FLAG_CONFIRM_HINT, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT, PX2_DISABILITY_SPACE_TEXT } from '../../lib/dismissal';
 import { areaId, graceEnd, parseArea, PERMIT_TYPE_LABEL, permitTypesOf } from '../../lib/permit';
 import { feedback, unlockAudio } from '../../lib/feedback';
 import { accuracyTone, formatLatLng, FRESH_MS, geo, type GeoState } from '../../lib/geo';
@@ -59,7 +62,7 @@ import { logAudit } from '../../lib/audit';
 import { tooEarlyEvent, tooEarlyRemainingMs, tooEarlyTitle } from '../../lib/tooEarly';
 import { timingsAtShutter } from '../../lib/timingLife';
 import { carLink, dedupSighting, mergeReadState, distanceM, nearInTimeAndPlace, sameCarRecord, sessionDismissed, typedMerge, type DedupCandidate, type PatrolRecord } from '../../lib/sightingDedup';
-import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentLookup, PaymentSource, PermitZoneList, PlateFlag, VehicleDetails } from '../../lib/types';
+import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentLookup, PaymentSource, PermitZoneList, PlateFlag, VehicleDetails, PlateWarning } from '../../lib/types';
 import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, permitZoneOffer, type OffenceOffer, allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
 import { CONFIRMED_LABEL, HOT_DISMISS_LABEL, responseLabel } from '../../lib/hotlist';
 import { currentOfficer, openHotAlert, raiseCode1, respond } from '../../lib/safety';
@@ -405,6 +408,24 @@ export function scanView(params: Record<string, string>, app: App): View {
   // Field test 15/12/2026: captures accepted without a review screen this run, and those whose
   // reason for review is already logged.
   let autoAccepted = 0;
+  /** Owner 15/12/2026: official warnings on record for each plate shown on a result (plate key → warnings). */
+  const plateWarnings = new Map<string, PlateWarning[] | 'loading'>();
+  const priorWarnings = (r: ResultState): PlateWarning[] => {
+    const key = plateKey(r.plate);
+    const got = plateWarnings.get(key);
+    if (got === undefined) {
+      plateWarnings.set(key, 'loading');
+      void getPlateWarnings(key).then((w) => { plateWarnings.set(key, w); app.update(); }, () => plateWarnings.delete(key));
+      return [];
+    }
+    return got === 'loading' ? [] : got.filter((w) => w.scanId !== r.saved?.id);
+  };
+  const warningsNote = (r: ResultState): TemplateResult | typeof nothing => {
+    const ws = priorWarnings(r);
+    if (!ws.length) return nothing;
+    return banner('alert', ws.length === 1 ? 'Previous official warning' : `${ws.length} previous official warnings`,
+      ws.slice(-3).map((w) => warningText(w, (ms) => formatIsoDate(localDateString(ms)))).join(' · '), 'prior-warnings');
+  };
   /**
    * Field test 15/12/2026 ("3 screens for each review"): in the end-of-run review a result that needs
    * nothing from the officer moves on to the next plate by itself after ADVANCE_MS, unless they stay.
@@ -775,6 +796,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     } else if (button === 'not_exempt') {
       if (result.decision.kind === 'timed_permit') await declinePermit();
       else if (result.decision.kind === 'zone_permits') await finishZoneCheck();
+    } else if (button === 'drtv' || button === 'warning') {
+      // Owner 15/12/2026: recorded straight from the banner; the result shows it, Next resumes the run.
+      await dismissOffence(button === 'drtv' ? 'driver_returned' : 'warning');
     }
     app.update();
   };
@@ -1127,6 +1151,8 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   const resetToLive = () => {
     cancelAdvance();
+    // Warnings are read again for the next result (one may have been recorded on this one).
+    plateWarnings.clear();
     fromPatrol = false;
     reviewing = null;
     suggestions = [];
@@ -2003,6 +2029,45 @@ export function scanView(params: Record<string, string>, app: App): View {
     const zone = kerbPermitZone(l);
     return { ...(zone.councilCode ? { council: zone.councilCode } : {}), ...(zone.rpa ? { rpa: zone.rpa } : {}), street: l.segment.street };
   };
+
+  /**
+   * Owner 15/12/2026: an offence alert (701, 702 or 728) dismissed because the driver returned to the
+   * vehicle (DRTV), or with an official warning instead of an infringement. No infringement; a timing
+   * closes as dismissed (not re-alerted this period). A warning is kept on the scan (the vehicle's
+   * record history, synced with the scan) and listed for the plate, so later scans show it.
+   */
+  const dismissOffence = (reason: DismissReason) =>
+    saveDecision(async (r) => {
+      const d = r.decision;
+      if (!r.saved || r.dismissedReason) return r;
+      const offer = currentOffer(r);
+      if (!offer) return r;
+      const officer = officerNumber(settings().officerNumber);
+      const blocked = reason === 'warning' ? warningBlocked(officer) : null;
+      if (blocked) { app.toast(blocked, 'error'); return r; }
+      dismissOpen = false;
+      const now = Date.now();
+      const offence = { code: offer.code, timeFrom: offer.timeFrom, officerNumber: officer };
+      const obs = d.kind === 'permit_unconfirmed' ? undefined : r.comparison?.observation ?? (d.kind === 'timed_resighting' ? d.observation : d.kind === 'timed_new' ? r.observation : undefined);
+      let next: ResultState;
+      if (obs && list?.type === 'timed') {
+        const out = applyDismissal({ scan: r.saved, observation: obs, reason, at: now, offence });
+        await dismissOverstay(out);
+        next = { ...r, saved: out.scan, comparison: r.comparison ? { ...r.comparison, observation: out.observation, current: out.scan } : null,
+          observation: d.kind === 'timed_new' ? out.observation : r.observation, dismissedReason: reason };
+      } else {
+        const saved = offenceDismissedScan(r.saved, reason, now, offence);
+        await saveScan(saved);
+        next = { ...r, saved, dismissedReason: reason };
+      }
+      const saved = next.saved!;
+      if (saved.warning) {
+        const entry: PlateWarning = { ...saved.warning, scanId: saved.id, plate: saved.plate, listId: saved.listId };
+        await putKvsAndQueue([[`${WARNING_KV}${plateKey(saved.plate)}:${saved.id}`, entry]]);
+      }
+      void logDiag(reason === 'warning' ? 'warning_recorded' : 'drtv', { plate: saved.plate, code: offer.code, scanId: saved.id, listId: saved.listId });
+      return next;
+    });
 
   /**
    * Dismiss with a reason (owner direction 30/11/2026): an overstay, a no-payment result, or a first
@@ -3262,6 +3327,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     return html`<div class="mt-3 grid gap-2">
       <button type="button" class="btn-primary w-full" data-testid="field-permit-add" ?disabled=${phase === 'saving'} @click=${() => openPermitForm()}>${icon('camera')} Add displayed permit</button>
       ${offer ? issueButton(offer) : nothing}
+      ${offer && !r.dismissedReason
+        ? html`<button type="button" class="btn-secondary w-full" data-testid="dismiss-permit-zone" ?disabled=${phase === 'saving'} @click=${() => { dismissOpen = true; app.update(); }}>${icon('x')} Dismiss offence alert</button>`
+        : nothing}
     </div>`;
   };
 
@@ -3426,6 +3494,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         ${r.hotHits.length ? hotAlert(r.hotHits) : nothing}
         ${r.hotHits.some((h) => h.strength === 'exact') ? hotAckPanel(r) : nothing}
         ${r.dismissedReason ? dismissedBanner(r.dismissedReason) : nothing}
+        ${warningsNote(r)}
         ${elsewhereBanner(r)}
         ${decisionPanel(r)}
         ${linkedNote(r)}
@@ -3649,7 +3718,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     return banner(
       'active',
       `Offence alert dismissed · ${DISMISS_LABEL[reason]}`,
-      [reason === 'disability_permit' && result?.comparison ? `Allowance doubled to ${formatMinutes(result.comparison.observation.limitMinutes)} · ends ${formatClock(result.comparison.observation.allowanceEndsAt)} · no payment required` : '', flag ? 'Plate tagged from tomorrow' : ''].filter(Boolean).join(' · ') || undefined,
+      [reason === 'disability_permit' && result?.comparison ? `Allowance doubled to ${formatMinutes(result.comparison.observation.limitMinutes)} · ends ${formatClock(result.comparison.observation.allowanceEndsAt)} · no payment required` : '', flag ? 'Plate tagged from tomorrow' : '',
+        reason === 'warning' && result?.saved?.warning ? `${result.saved.warning.offenceCode} warning recorded · officer ${result.saved.warning.officerNumber} · saved to the vehicle's history` : '',
+        reason === 'driver_returned' && result?.saved?.alertDismissal?.offenceCode ? `${result.saved.alertDismissal.offenceCode} not issued · timing closed` : ''].filter(Boolean).join(' · ') || undefined,
       'alert-dismissed',
     );
   };
@@ -3755,21 +3826,28 @@ export function scanView(params: Record<string, string>, app: App): View {
     const statutory = isStatutoryRestriction(code) || isStatutoryRestriction(description);
     // Ticket displayed only where payment is required.
     const overstay = d.kind === 'timed_resighting' && d.overstay;
-    const reasons = dismissReasonsFor({ paid: isPaidSpace(), overstay, statutory });
+    const offer = currentOffer(r);
+    const permitZone = d.kind === 'permit_unconfirmed';
+    const reasons = dismissReasonsFor({ paid: isPaidSpace(), overstay, statutory, offence: !!offer, permitZone });
+    const warningOff = warningBlocked(officerNumber(settings().officerNumber));
     const blocked = held
       ? (disabilityDoubles(held.code, held.description) ? null : isDisabilityOnlyRestriction(held.code, held.description) ? 'disability_only' : 'not_eligible')
       : obs && r.saved ? disabilityBlocked(obs, r.saved.meta.capturedAt, description) : null;
     return decisionSheet({
       testid: 'dismiss-sheet',
-      pill: overstay ? statusPill('overstay') : statusPill('verify', held ? 'Not timed yet' : 'No payment'),
-      title: overstay ? 'Dismiss offence alert' : 'Dismiss',
+      pill: overstay || permitZone ? statusPill('overstay', offer ? `${offer.code} eligible` : undefined) : statusPill('verify', held ? 'Not timed yet' : 'No payment'),
+      title: overstay || offer ? 'Dismiss offence alert' : 'Dismiss',
       onClose: () => { dismissOpen = false; app.update(); },
       body: html`<p>Choose a reason.</p>
-        ${statutory ? html`<p class="mt-2 text-alert-strong"><span class="font-plate">${code}</span> statutory: permits do not exempt.</p>` : nothing}`,
+        ${statutory && !permitZone ? html`<p class="mt-2 text-alert-strong"><span class="font-plate">${code}</span> statutory: permits do not exempt.</p>` : nothing}`,
       actions: html`${reasons.map((x) => {
+        const offence = OFFENCE_DISMISS_REASONS.includes(x.reason);
         const off = x.reason === 'disability_permit' && blocked;
-        return html`<button type="button" class="btn-secondary h-auto flex-col items-start gap-0 text-left" data-testid=${`dismiss-${x.reason}`} ?disabled=${!!off} @click=${() => void dismissAlert(x.reason)}>
-          <span>${x.label}</span><span class="text-sm font-normal text-neutral-600">${off ? DISABILITY_BLOCKED_TEXT[blocked] : x.hint}</span>
+        const noOfficer = x.reason === 'warning' && warningOff;
+        const hint = off ? DISABILITY_BLOCKED_TEXT[blocked] : noOfficer ? warningOff : offence && offer ? `${offer.code} · ${x.hint}` : x.hint;
+        return html`<button type="button" class="btn-secondary h-auto flex-col items-start gap-0 text-left" data-testid=${`dismiss-${x.reason}`} ?disabled=${!!off || !!noOfficer}
+          @click=${() => void (offence ? dismissOffence(x.reason) : dismissAlert(x.reason))}>
+          <span>${x.label}</span><span class="text-sm font-normal text-neutral-600">${hint}</span>
         </button>`;
       })}
         <button type="button" class="btn-ghost" @click=${() => { dismissOpen = false; app.update(); }}>Cancel</button>`,

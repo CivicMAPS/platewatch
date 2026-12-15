@@ -44,10 +44,18 @@ readings (which carry no frame counts) fixed 1 more plate of 71 (27 against 26 r
 | 02c O/Q evidence | Covered by 02b's counts in the `record` diagnostic: no glyph rule until the next export shows how O/Q splits across frames | Next export shows O/Q vote splits |
 | 02d Calibration rerun | Re-score the next export with `reviewConfidence`; adjust weights only with evidence | Report: share auto-accepted, corrected reads above the level (must stay 0) |
 
+## 01h · DRTV and official warning (owner 15/12/2026)
+
+| Item | Status | Acceptance |
+|---|---|---|
+| Dismiss reasons *DRTV · driver returned to vehicle* and *Official warning* on 701, 702 and 728 | Done | Unit tests (dismissal, patrolAlert); smoke 07 (728 DRTV, warning, warning shown at the next scan) |
+| Patrol offence banner: Issue, Official warning, DRTV, Dismiss (native two rows) | Done, native not built | patrolAlert tests; smoke 59 banner buttons; handset check |
+| CommandMAPS console view of warnings | Not started | Warnings are in the synced scan data; console display to be agreed |
+
 ## 03 · Field qualification
 
 1. CI: Vitest, PostgreSQL suite, both browser suites, Gradle `testDebugUnitTest` and `assembleDebug`.
-2. Handset: portrait and landscape patrol (walking and vehicle), rotate mid-run, check the saved
+2. Handset: offence banner with four answers fits and records DRTV and a warning; portrait and landscape patrol (walking and vehicle), rotate mid-run, check the saved
    photo is upright and uncropped; open the full photo, zoom and turn; run a 30+ plate patrol with
    the level at 90 and record accepted, reviewed and corrected counts; tap a reading chip; let a
    quiet result advance and press Stay on another.

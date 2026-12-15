@@ -479,7 +479,8 @@ async function main() {
     ['RESIDENT PARKING PERMIT', 'RPA-2026-0777', 'AREA 12', 'REGO XYZ777', 'VALID TO 31/12/2027'].forEach((line, i) => g.fillText(line, 60, 130 + i * 160));
     return c.toDataURL('image/png').split(',')[1];
   }), 'base64'));
-  for (const plate of ['RES001', 'XYZ777', 'QQQ111']) {
+  let warnedAt = 0;
+  for (const plate of ['RES001', 'XYZ777', 'QQQ111', 'QQQ222', 'QQQ222']) {
     await page.waitForSelector('[data-testid=shutter]:not([disabled])');
     await page.click('[data-testid=shutter]');
     await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
@@ -515,9 +516,37 @@ async function main() {
       if (tag?.kind !== 'permit' || tag.source !== 'manual' || tag.permit?.number !== 'RPA-2026-0777' || tag.permit?.expires !== '2027-12-31' || tag.where?.rpa !== '12')
         throw new Error(`permit added at the vehicle not kept as a tag: ${JSON.stringify(tag)}`);
       await page.click('[data-testid=next-scan]');
-    } else {
+    } else if (plate === 'QQQ111') {
       await page.waitForSelector('[data-testid=result-zone-unconfirmed]');
       await page.waitForSelector('[data-testid=field-permit-add]', { visible: true });
+      // Owner 15/12/2026: dismiss the 728 alert. No officer number yet: a warning cannot be recorded.
+      await page.click('[data-testid=dismiss-permit-zone]');
+      await page.waitForSelector('[data-testid=dismiss-sheet]', { visible: true });
+      if (await page.$('[data-testid=dismiss-permit_displayed]')) throw new Error('728 dismissal offered a permit reason (added at the vehicle instead)');
+      if (!(await page.$eval('[data-testid=dismiss-warning]', (b) => b.disabled))) throw new Error('Official warning enabled without an officer number');
+      await page.click('[data-testid=dismiss-driver_returned]');
+      await page.waitForSelector('[data-testid=alert-dismissed]', { visible: true });
+      const drtv = await page.$eval('[data-testid=alert-dismissed]', (e) => e.textContent.replace(/\s+/g, ' '));
+      if (!/DRTV/.test(drtv) || !/728 not issued/.test(drtv)) throw new Error(`DRTV banner: ${drtv}`);
+      await page.click('[data-testid=next-scan]');
+    } else if (!warnedAt) {
+      // An official warning with the officer number from the host; saved to the vehicle's history.
+      await page.waitForSelector('[data-testid=result-zone-unconfirmed]');
+      await page.evaluate(() => { window.EnforcementMAPS = { officerNumber: '9001' }; });
+      await page.click('[data-testid=dismiss-permit-zone]');
+      await page.waitForSelector('[data-testid=dismiss-warning]:not([disabled])', { visible: true });
+      await page.click('[data-testid=dismiss-warning]');
+      await page.waitForSelector('[data-testid=alert-dismissed]', { visible: true });
+      const warned = await page.$eval('[data-testid=alert-dismissed]', (e) => e.textContent.replace(/\s+/g, ' '));
+      if (!/Official warning/.test(warned) || !/728 warning recorded · officer 9001/.test(warned)) throw new Error(`warning banner: ${warned}`);
+      await page.evaluate(() => { delete window.EnforcementMAPS; });
+      warnedAt = Date.now();
+      await page.click('[data-testid=next-scan]');
+    } else {
+      // The next scan of that vehicle shows the warning on record.
+      await page.waitForSelector('[data-testid=prior-warnings]', { visible: true });
+      const prior = await page.$eval('[data-testid=prior-warnings]', (e) => e.textContent.replace(/\s+/g, ' '));
+      if (!/Previous official warning/.test(prior) || !/Official warning · 728 · \d{2}\/\d{2}\/\d{4}/.test(prior)) throw new Error(`prior warning: ${prior}`);
       await page.click('[data-testid=next-scan]');
     }
   }
@@ -532,7 +561,7 @@ async function main() {
   await waitText('Recent scan records');
   await waitText('Permit unconfirmed');
   await waitText('Permit valid');
-  log('permit zone: valid permit recorded with no pop-up; displayed permit photographed, read on the device, added and counted at the next scan; unconfirmed otherwise');
+  log('permit zone: valid permit recorded with no pop-up; displayed permit photographed, read on the device, added and counted at the next scan; unconfirmed otherwise; 728 dismissed as DRTV, and as an official warning shown at the vehicle\'s next scan');
 
   // Hot list
   await page.goto(`${ORIGIN}/#/new/hot`);
@@ -2428,7 +2457,7 @@ async function main() {
     await waitCalls('closeAlert', 1);
     await waitCalls('showAlert', 2);
     const offence = (await calls('showAlert'))[1];
-    if (offence.plate !== 'KZX417' || !/^701 · /.test(offence.title) || offence.buttons.map((b) => b.id).join() !== 'issue,dismiss_offence') throw new Error(`overstay banner: ${JSON.stringify(offence)}`);
+    if (offence.plate !== 'KZX417' || !/^701 · /.test(offence.title) || offence.buttons.map((b) => b.id).join() !== 'issue,warning,drtv,dismiss_offence') throw new Error(`overstay banner: ${JSON.stringify(offence)}`);
     const hotAnswers = await p2.evaluate(() => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('hotEvents').objectStore('hotEvents').getAll().onsuccess = (ev) => res(ev.target.result.filter((x) => x.kind === 'acknowledged' && x.officerNumber === '4471' && x.response === 'safe_clear').length); };
     }));

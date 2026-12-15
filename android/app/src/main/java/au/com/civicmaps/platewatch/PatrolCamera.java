@@ -1444,6 +1444,11 @@ public class PatrolCamera extends Plugin {
             LinearLayout row = new LinearLayout(getContext());
             List<Button> buttons = new ArrayList<>();
             JSArray list = call.getArray("buttons");
+            // Owner 15/12/2026: four answers (Issue, Official warning, DRTV, Dismiss) go in two rows of two.
+            int perRow = list!=null && list.length()>=4 ? 2 : Integer.MAX_VALUE;
+            LinearLayout rows = new LinearLayout(getContext());
+            rows.setOrientation(LinearLayout.VERTICAL);
+            int inRow = 0;
             for (int i=0; list!=null && i<list.length(); i++) {
                 org.json.JSONObject o = list.optJSONObject(i);
                 if (o==null) continue;
@@ -1460,12 +1465,23 @@ public class PatrolCamera extends Plugin {
                 buttons.add(b);
                 // Code 1 stays compact; the decision buttons share the rest of the row.
                 LinearLayout.LayoutParams bp = "emergency".equals(o.optString("style")) ? new LinearLayout.LayoutParams(-2,-2) : new LinearLayout.LayoutParams(0,-2,1f);
-                if (i>0) bp.setMargins((int)dp(8),0,0,0);
+                if (inRow==perRow) {
+                    LinearLayout.LayoutParams rowp = new LinearLayout.LayoutParams(-1,-2);
+                    if (rows.getChildCount()>0) rowp.setMargins(0,(int)dp(8),0,0);
+                    rows.addView(row, rowp);
+                    row = new LinearLayout(getContext());
+                    inRow = 0;
+                }
+                if (inRow>0) bp.setMargins((int)dp(8),0,0,0);
                 row.addView(b, bp);
+                inRow++;
             }
+            LinearLayout.LayoutParams lastp = new LinearLayout.LayoutParams(-1,-2);
+            if (rows.getChildCount()>0) lastp.setMargins(0,(int)dp(8),0,0);
+            rows.addView(row, lastp);
             LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1,-2);
             rp.setMargins(0,(int)dp(12),0,0);
-            card.addView(row, rp);
+            card.addView(rows, rp);
 
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1,-2);
             cp.setMargins(0,0,0,(int)dp(10));

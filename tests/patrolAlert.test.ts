@@ -58,7 +58,7 @@ describe('patrolVerdict', () => {
     expect(verdict).toMatchObject({ level: 'action', kind: 'offence', offer: { code: '701' } });
     const spec = alertSpec('a3', 'XYZ789', verdict as never);
     expect(spec.title.startsWith('701 · ')).toBe(true);
-    expect(spec.buttons.map((b) => b.id)).toEqual(['issue', 'dismiss_offence']);
+    expect(spec.buttons.map((b) => b.id)).toEqual(['issue', 'warning', 'drtv', 'dismiss_offence']);
   });
 
   it('no valid payment within the allowance is a 702; the officer never sees 702e', () => {
@@ -187,6 +187,8 @@ describe('timingStartedSpec', () => {
 describe('answerEffect', () => {
   it('Code 1, hot-list Dismiss and Dismiss offence alert resume the run; the plate stays queued', () => {
     for (const b of ['hot_dismiss', 'dismiss_offence', 'dismiss_no_permit'] as ButtonId[]) expect(answerEffect(b).then).toBe('resume');
+    // Owner 15/12/2026: DRTV and a warning are recorded on the result screen.
+    for (const b of ['drtv', 'warning'] as ButtonId[]) expect(answerEffect(b).then).toBe('open');
     // Code 1 (man down / duress) ends the patrol so its banner is on screen.
     expect(answerEffect('code1')).toEqual({ then: 'end', note: 'Code 1 raised' });
   });

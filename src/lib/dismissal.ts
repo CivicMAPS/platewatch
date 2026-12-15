@@ -14,26 +14,37 @@
  */
 import { disabilityDoubles, isDisabilityOnlyRestriction, withDisabilityConcession, type PermitScope } from './engine';
 import { localDateString } from './time';
-import type { DismissReason, Observation, PlateFlag, PlateFlagKind, ScanRecord } from './types';
+import type { DismissReason, Observation, OfficialWarning, PlateFlag, PlateFlagKind, ScanRecord } from './types';
 import { plateKey } from './plate';
 
 /**
  * Dismissal reasons (owner direction 30/11/2026), offered on an overstay, on a no-payment result
  * and before a timing starts. `paidOnly`: only where payment is required.
  */
-export const DISMISS_REASONS: readonly { reason: DismissReason; label: string; hint: string; flag?: PlateFlagKind; paidOnly?: boolean }[] = [
+export const DISMISS_REASONS: readonly { reason: DismissReason; label: string; hint: string; flag?: PlateFlagKind; paidOnly?: boolean; offenceOnly?: boolean }[] = [
   { reason: 'ticket_displayed', label: 'Ticket displayed', hint: 'A paid ticket on the vehicle: no payment offence; the timed sighting continues. No tag.', paidOnly: true },
   { reason: 'disability_permit', label: 'Disability permit displayed', hint: 'Allowance doubled; timing continues. Plate is tagged: from tomorrow each scan asks you to check for a displayed permit.', flag: 'disability' },
   { reason: 'permit_displayed', label: 'Permit displayed', hint: 'A resident permit displayed on the vehicle (not every permit is digital yet). No timer. Plate is tagged: from tomorrow each scan asks you to check for the permit.', flag: 'permit' },
   { reason: 'emergency_vehicle', label: 'Police / emergency vehicle', hint: 'No timer. Plate is tagged: from tomorrow each scan asks you to check the vehicle.', flag: 'emergency' },
+  // Owner 15/12/2026: on an offence alert (701, 702 or 728) only.
+  { reason: 'driver_returned', label: 'DRTV · driver returned to vehicle', hint: 'The driver returned before the infringement was issued. No infringement; the timing closes. No tag.', offenceOnly: true },
+  { reason: 'warning', label: 'Official warning', hint: 'An official warning for this offence, no infringement issued. Saved to the vehicle\'s record history; the timing closes.', offenceOnly: true },
 ];
+
+/** Reasons that need an offence on the scan (DRTV, official warning). */
+export const OFFENCE_DISMISS_REASONS: readonly DismissReason[] = DISMISS_REASONS.filter((r) => r.offenceOnly).map((r) => r.reason);
 
 /**
  * The reasons offered: in a statutory restriction only an emergency vehicle; "Ticket displayed" only
  * where payment is required and never for an overstay (a ticket does not lift the time limit).
+ * Owner 15/12/2026: DRTV and an official warning wherever an offence is offered (`offence`),
+ * statutory restrictions included (officer discretion, not an exemption). A permit-zone offence
+ * (728, `permitZone`) offers those two only: a displayed permit is added at the vehicle instead.
  */
-export function dismissReasonsFor(ctx: { paid: boolean; overstay: boolean; statutory: boolean }) {
-  return DISMISS_REASONS.filter((x) => (!ctx.statutory || x.reason === 'emergency_vehicle') && (!x.paidOnly || (ctx.paid && !ctx.overstay)));
+export function dismissReasonsFor(ctx: { paid: boolean; overstay: boolean; statutory: boolean; offence?: boolean; permitZone?: boolean }) {
+  return DISMISS_REASONS.filter((x) => x.offenceOnly
+    ? !!ctx.offence
+    : !ctx.permitZone && (!ctx.statutory || x.reason === 'emergency_vehicle') && (!x.paidOnly || (ctx.paid && !ctx.overstay)));
 }
 
 export const DISMISS_LABEL: Record<DismissReason, string> = Object.fromEntries(DISMISS_REASONS.map((r) => [r.reason, r.label])) as Record<DismissReason, string>;
@@ -94,7 +105,7 @@ export const DISABILITY_BLOCKED_TEXT: Record<NonNullable<ReturnType<typeof disab
  * - Emergency vehicle / permit displayed: the timing closes as dismissed, so the plate is not
  *   re-alerted this restriction period.
  */
-export function applyDismissal(args: { scan: ScanRecord; observation: Observation; reason: DismissReason; at: number; where?: PlateFlag['where'] }): {
+export function applyDismissal(args: { scan: ScanRecord; observation: Observation; reason: DismissReason; at: number; where?: PlateFlag['where']; offence?: OffenceDismissal }): {
   scan: ScanRecord;
   observation: Observation;
   flag?: PlateFlag;
@@ -102,7 +113,7 @@ export function applyDismissal(args: { scan: ScanRecord; observation: Observatio
   const { scan, observation, reason, at } = args;
   const kind = DISMISS_REASONS.find((r) => r.reason === reason)?.flag;
   return {
-    scan: { ...scan, alertDismissal: { reason, at } },
+    scan: args.offence ? offenceDismissedScan(scan, reason, at, args.offence) : { ...scan, alertDismissal: { reason, at } },
     observation:
       reason === 'disability_permit'
         ? withDisabilityConcession(observation)
@@ -115,6 +126,35 @@ export function applyDismissal(args: { scan: ScanRecord; observation: Observatio
           ...(kind === 'permit' && args.where ? { where: args.where } : {}) } }
       : {}),
   };
+}
+
+/** The offence dismissed with DRTV or a warning: its code, time from, and who dismissed it. */
+export interface OffenceDismissal {
+  code: OfficialWarning['offenceCode'];
+  timeFrom: number;
+  officerNumber: string;
+}
+
+/**
+ * The scan after an offence alert was dismissed with DRTV or an official warning (owner 15/12/2026):
+ * the reason with the offence code, and for a warning the warning itself.
+ */
+export function offenceDismissedScan(scan: ScanRecord, reason: DismissReason, at: number, offence: OffenceDismissal): ScanRecord {
+  return {
+    ...scan,
+    alertDismissal: { reason, at, offenceCode: offence.code },
+    ...(reason === 'warning' ? { warning: { offenceCode: offence.code, timeFrom: offence.timeFrom, at, officerNumber: offence.officerNumber } } : {}),
+  };
+}
+
+/** Why a warning cannot be recorded, or null: it is logged against the officer. */
+export function warningBlocked(officerNumber: string): string | null {
+  return officerNumber.trim() ? null : 'Set your officer number in Settings to record a warning.';
+}
+
+/** "Official warning · 701 · 12/12/2026", for the vehicle's later scans. */
+export function warningText(w: Pick<OfficialWarning, 'offenceCode' | 'at'>, date: (ms: number) => string): string {
+  return `Official warning · ${w.offenceCode} · ${date(w.at)}`;
 }
 
 /** Tag after the officer confirmed the vehicle on a later day. */

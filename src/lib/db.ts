@@ -7,6 +7,7 @@ import type { RestrictionReport } from './restrictionReport';
 import {
   DEFAULT_SETTINGS,
   type AllowList,
+  type PlateWarning,
   type DismissedCapture,
   type HotList,
   type HotListEvent,
@@ -988,6 +989,14 @@ export async function getKv<T>(key: string): Promise<T | undefined> {
 /** Every kv value whose key starts with `prefix`. */
 export async function getKvsByPrefix<T>(prefix: string): Promise<T[]> {
   return (await (await db()).getAll('kv', IDBKeyRange.bound(prefix, `${prefix}\uffff`))) as T[];
+}
+
+/** Owner 15/12/2026: official warnings listed per plate, `warning:<plate key>:<scan id>` (see PlateWarning). */
+export const WARNING_KV = 'warning:';
+
+/** The official warnings recorded for a plate (any list), oldest first. */
+export async function getPlateWarnings(key: string): Promise<PlateWarning[]> {
+  return (await getKvsByPrefix<PlateWarning>(`${WARNING_KV}${key}:`)).sort((a, b) => a.at - b.at);
 }
 
 export async function putKv(key: string, value: unknown): Promise<void> {

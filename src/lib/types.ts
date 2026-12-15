@@ -654,7 +654,10 @@ export interface ScanRecord {
    */
   timingHeld?: true;
   /** Overstay alert dismissed by the officer after checking the vehicle. */
-  alertDismissal?: { reason: DismissReason; at: number };
+  /** `offenceCode`: the offence alert dismissed (DRTV or a warning, owner 15/12/2026). */
+  alertDismissal?: { reason: DismissReason; at: number; offenceCode?: '701' | '702' | '728' };
+  /** Owner 15/12/2026: an official warning recorded instead of an infringement. */
+  warning?: OfficialWarning;
   /**
    * Field test 2026-12-07 1.4: on an overstay, "Same position? (tyre/valve)" answered before the
    * infringement wizard. Only `same` continues to it.
@@ -758,7 +761,27 @@ export interface DismissedCapture {
 export type ObservationStatus = 'active' | 'expired' | 'reset' | 'dismissed' | 'issued';
 
 /** Why an officer dismissed an overstay alert after checking the vehicle. */
-export type DismissReason = 'ticket_displayed' | 'disability_permit' | 'permit_displayed' | 'emergency_vehicle';
+export type DismissReason = 'ticket_displayed' | 'disability_permit' | 'permit_displayed' | 'emergency_vehicle' | 'driver_returned' | 'warning';
+
+/**
+ * Owner 15/12/2026: an official warning recorded for an offence instead of an infringement. Kept on
+ * the scan (vehicle record history, synced with it) and listed for the plate (kv `warnings:<key>`),
+ * so later scans of the vehicle show it.
+ */
+export interface OfficialWarning {
+  offenceCode: '701' | '702' | '728';
+  /** When the offence applied from (the offer's time from). */
+  timeFrom: number;
+  at: number;
+  officerNumber: string;
+}
+
+/** A warning listed for a plate: the scan it is recorded on. */
+export interface PlateWarning extends OfficialWarning {
+  scanId: string;
+  plate: string;
+  listId: string;
+}
 
 /**
  * A plate tagged after a disability-permit or emergency-services dismissal, or a disability / PX2

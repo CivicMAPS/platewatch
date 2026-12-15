@@ -78,6 +78,15 @@ try {
   assert.match(await page.$eval(dial, el => el.textContent), /W 270°/);
   await page.evaluate(() => window.orient(90, true, 90));
   await page.waitForSelector('[aria-label="GPS course E, 90 degrees"]');
+  // A WebKit magnetic reading of 348 degrees is approximately true north in Port Phillip.
+  await page.evaluate(() => {
+    const sample = new DeviceOrientationEvent('deviceorientation', { beta: 0, gamma: 0 });
+    Object.defineProperties(sample, { webkitCompassHeading: { value: 348 }, webkitCompassAccuracy: { value: 5 } });
+    window.dispatchEvent(sample);
+  });
+  await page.waitForFunction(() => /^Facing · true north N,/.test(document.querySelector('[data-testid=compass]').ariaLabel));
+  // With no more orientation events, the old bearing must not outlive the sensor.
+  await page.waitForSelector('[aria-label="GPS course E, 90 degrees"]');
   await page.evaluate(() => window.moveFix(144.95, 3, 0, 0));
   await page.waitForSelector('[aria-label="GPS course N, 0 degrees"]');
   await page.click(zone);

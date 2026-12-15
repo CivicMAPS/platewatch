@@ -6,6 +6,9 @@ import type { GeoFix } from '../lib/types';
 
 type Permission = { requestPermission?: (absolute?: boolean) => Promise<string> };
 
+// Re-entering Map from a list should not require a second tap. Never persist readings.
+let enabledThisPage = false;
+
 /** Local to the visible map. Sensor ticks update only the dial and own marker. */
 export function patrolCompass(notice: (message: string) => void) {
   let dial: HTMLButtonElement | undefined;
@@ -98,16 +101,27 @@ export function patrolCompass(notice: (message: string) => void) {
     listening = false;
     reset();
   }
-  let granted = !permission?.requestPermission;
+  let granted = enabledThisPage || !permission?.requestPermission;
   const visibility = () => { if (document.hidden) stop(); else if (granted) listen(); };
   async function explain() {
     if (!granted && permission?.requestPermission) {
       try { granted = await permission.requestPermission(true) === 'granted'; } catch { granted = false; }
       if (closed) return;
       if (!granted) return notice('Compass permission denied. GPS shows travel direction only.');
+      enabledThisPage = true;
       listen();
       draw();
       return;
+    }
+    if (permission?.requestPermission && azimuth === null && enabledThisPage) {
+      // A platform setting may have changed since permission was first granted.
+      try {
+        if (await permission.requestPermission(true) !== 'granted') {
+          enabledThisPage = granted = false;
+          stop();
+        }
+      } catch { /* Preserve GPS fallback if the platform refuses the request. */ }
+      if (closed) return;
     }
     const source = reading()?.source;
     notice(source === 'GPS' ? 'GPS shows travel, not facing. Hold the phone level for compass readings.'

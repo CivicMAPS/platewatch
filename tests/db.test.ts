@@ -670,3 +670,19 @@ it('aborts the patrol marker if the subsequent scan cannot be cloned', async () 
   expect(await getScan('bad')).toBeUndefined();
   expect(await getOutbox()).toEqual([]);
 });
+
+it('holds provisional permit sync until the review marker is retired atomically', async () => {
+  const { awaitingReview } = await import('../src/lib/patrolReview');
+  const row = { ...scan('p1', 'l', 1), outcome: 'permit_valid', recordedAtRead: true } as const;
+  await saveScan(row, undefined, [], { scanId: row.id, listId: row.listId, observationId: null, permit: true,
+    plate: row.plate, raw: row.plate, at: 1, frameWidth: 100, frameHeight: 80, box: { x: 1, y: 1, width: 50, height: 40 } });
+  await closeDb();
+  expect(await awaitingReview()).toHaveLength(1);
+  expect(await getOutbox()).toEqual([]);
+  const { deleteScan } = await import('../src/lib/db');
+  await expect(deleteScan(row.id)).rejects.toThrow(/pending uploads/);
+  await expect(deleteList(row.listId)).rejects.toThrow(/pending uploads/);
+  await saveScan({ ...row, reviewAuto: { confidence: 100, threshold: 90, at: 2, reasons: [] } });
+  expect(await awaitingReview()).toEqual([]);
+  expect(await getOutbox()).toMatchObject([{ key: 'scan:p1' }]);
+});

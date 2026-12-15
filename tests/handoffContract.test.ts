@@ -1,5 +1,5 @@
 /**
- * Infringement hand-off contract 1.0 / 1.1 (docs/INFRINGEMENT-CONTRACT.md).
+ * Infringement hand-off contract 1.0 / 1.1 / 1.2 (docs/INFRINGEMENT-CONTRACT.md).
  *
  * Fixtures (tests/fixtures/handoff):
  * - embedded-1.0: payloads from the CivicMaps embedded builder (CivicMaps-rebuild baa741b,
@@ -16,7 +16,8 @@ import { checkHandoff, positionCheckRefusal } from '../server/handoffContract';
 
 /** The signed-bundle path (standalone handsets): standalone records labelled 1.0 are allowed. */
 const BUNDLE = { allowStandalone1_0: true } as const;
-import { assertHostAcceptsHandoff, minimumHandoffVersion, V1_1_ADDITIONS, v1_1FeaturesUsed } from '../src/lib/handoffContract';
+import { assertHostAcceptsHandoff, minimumHandoffVersion, V1_1_ADDITIONS, v1_1FeaturesUsed, V1_2_ADDITIONS, v1_2FeaturesUsed } from '../src/lib/handoffContract';
+import { handoffVersionsFromFeatures } from '../src/lib/backend';
 
 const SCHEMAS = new URL('../schemas/', import.meta.url);
 const FIXTURES = new URL('./fixtures/handoff/', import.meta.url);
@@ -153,7 +154,7 @@ describe('rejections', () => {
   const [, base] = fixtures('embedded-1.0')[0]!;
   const rejected = (h: unknown) => checkHandoff(h, BUNDLE).ok;
   it('an unknown or missing version', () => {
-    expect(rejected({ ...base, schemaVersion: '1.2' })).toBe(false);
+    expect(rejected({ ...base, schemaVersion: '1.3' })).toBe(false);
     expect(rejected({ ...base, schemaVersion: undefined })).toBe(false);
     expect(rejected(null)).toBe(false);
   });
@@ -230,5 +231,96 @@ describe('position check (security review of #152 finding 1; owner decision 13/1
     expect(refusal(v1_1(), '702', '1.1')).toBeNull();
     expect(refusal(base, '701', '1.0')).toBeNull();
     expect(refusal(null, '701', '1.1')).toMatch(/needs the position check/);
+  });
+});
+
+describe('1.2 is 1.1 plus exactly offence 728 (owner 15/12/2026)', () => {
+  const v1_2 = JSON.parse(raw('platewatch-infringement-handoff.v1.2.schema.json').toString('utf8'));
+
+  it('removing the 728 additions from 1.2 gives 1.1', () => {
+    const s = structuredClone(v1_2);
+    s.$comment = v1_1.$comment;
+    s.$id = v1_1.$id;
+    s.title = v1_1.title;
+    s.properties.schemaVersion = { const: '1.1' };
+    const o = s.properties.offence;
+    o.properties.suggestedCode.enum = o.properties.suggestedCode.enum.filter((c: string) => c !== '728');
+    o.properties.basis.enum = o.properties.basis.enum.filter((c: string) => c !== 'no_valid_permit');
+    o.properties.spaceType.enum = o.properties.spaceType.enum.filter((c: string) => c !== 'permit_zone');
+    delete o.properties.permitCheck;
+    o.allOf = o.allOf.slice(0, -1);
+    s.properties.sighting.properties.observationId = { type: 'string' };
+    delete s.allOf;
+    expect(s).toEqual(v1_1);
+  });
+
+  it('lists the five additions', () => {
+    expect(V1_2_ADDITIONS.map((a) => a.path)).toEqual([
+      '/offence/suggestedCode=728', '/offence/basis=no_valid_permit', '/offence/spaceType=permit_zone', '/offence/permitCheck', '/sighting/observationId=null',
+    ]);
+  });
+
+  it('every 1.0 and 1.1 payload is still valid relabelled 1.2, and keeps its own label', () => {
+    const all = [...fixtures('embedded-1.0').map(([, h]) => h), json(new URL('v1.1/all-additions.json', FIXTURES))];
+    for (const h of all) {
+      expect(checkHandoff({ ...h, schemaVersion: '1.2' })).toEqual({ ok: true, profile: '1.2' });
+      expect(minimumHandoffVersion(h)).not.toBe('1.2');
+    }
+  });
+
+  describe('a 728 hand-off', () => {
+    const [, base] = fixtures('embedded-1.0')[0]!;
+    const h728 = {
+      ...base,
+      schemaVersion: '1.2',
+      offence: { suggestedCode: '728', basis: 'no_valid_permit', restrictionCode: 'PZ', spaceType: 'permit_zone', permitCheck: { permitsOnRecord: 0, checkedAt: base.times.scanAt, zone: { councilCode: 'com', rpa: '7' } } },
+      times: { timeFrom: base.times.scanAt, timeTo: base.times.scanAt, scanAt: base.times.scanAt },
+      sighting: { observationId: null, scanId: base.sighting.scanId, scanCount: 1 },
+    };
+    delete (h728 as Record<string, unknown>).payment;
+
+    it('validates as 1.2 and is labelled 1.2', () => {
+      expect(checkHandoff(h728)).toEqual({ ok: true, profile: '1.2' });
+      expect(minimumHandoffVersion({ ...h728, schemaVersion: undefined })).toBe('1.2');
+      expect(v1_2FeaturesUsed(h728)).toEqual(V1_2_ADDITIONS.map((a) => a.path));
+    });
+
+    it('is refused under 1.1 and 1.0', () => {
+      expect(checkHandoff({ ...h728, schemaVersion: '1.1' }).ok).toBe(false);
+      expect(checkHandoff({ ...h728, schemaVersion: '1.0' }, BUNDLE).ok).toBe(false);
+    });
+
+    it('needs its permit check, the 728 basis and space, and no 702 classification or time-first rule', () => {
+      const { permitCheck: _p, ...noCheck } = h728.offence;
+      expect(checkHandoff({ ...h728, offence: noCheck }).ok).toBe(false);
+      expect(checkHandoff({ ...h728, offence: { ...h728.offence, basis: 'allowance_exceeded' } }).ok).toBe(false);
+      expect(checkHandoff({ ...h728, offence: { ...h728.offence, spaceType: 'timed' } }).ok).toBe(false);
+      expect(checkHandoff({ ...h728, offence: { ...h728.offence, internalVariant: 'no_payment', variantSource: 'derived' } }).ok).toBe(false);
+      expect(checkHandoff({ ...h728, offence: { ...h728.offence, decisionRule: 'time_first' } }).ok).toBe(false);
+    });
+
+    it('701 and 702 still need a timing; only 728 carries the permit check', () => {
+      expect(checkHandoff({ ...base, schemaVersion: '1.2', sighting: { ...base.sighting, observationId: null } }).ok).toBe(false);
+      expect(checkHandoff({ ...base, schemaVersion: '1.2', offence: { ...base.offence, permitCheck: h728.offence.permitCheck } }).ok).toBe(false);
+      expect(checkHandoff({ ...base, schemaVersion: '1.2', offence: { ...base.offence, basis: 'no_valid_permit' } }).ok).toBe(false);
+    });
+
+    it('a host that has not adopted 1.2 stops it before the wizard; one that has takes it', async () => {
+      await expect(assertHostAcceptsHandoff({ handoffVersions: ['1.0', '1.1'] }, h728)).rejects.toThrow(/cannot take hand-off 1\.2/);
+      await expect(assertHostAcceptsHandoff({ handoffVersions: ['1.0', '1.1', '1.2'] }, h728)).resolves.toBeUndefined();
+    });
+
+    it('the verifier asks no position check of a 728, and still asks it of a 1.2 overstay', () => {
+      expect(positionCheckRefusal(h728, { offenceCode: '728', profile: '1.2' })).toBeNull();
+      expect(positionCheckRefusal({ ...base, schemaVersion: '1.2' }, { offenceCode: '701', profile: '1.2' })).toMatch(/1\.2 overstay/);
+    });
+  });
+});
+
+describe('hand-off versions a server advertises', () => {
+  it('handoff-1.2 → 1.0, 1.1 and 1.2; handoff-1.1 → 1.0 and 1.1; none → 1.0', () => {
+    expect(handoffVersionsFromFeatures(['tag-permits', 'handoff-1.1', 'handoff-1.2'])).toEqual(['1.0', '1.1', '1.2']);
+    expect(handoffVersionsFromFeatures(['tag-permits', 'handoff-1.1'])).toEqual(['1.0', '1.1']);
+    expect(handoffVersionsFromFeatures(undefined)).toEqual(['1.0']);
   });
 });

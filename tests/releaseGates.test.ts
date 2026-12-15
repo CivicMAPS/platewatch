@@ -131,3 +131,11 @@ it('requires documented council revisions and twenty consecutive physical succes
   expect(gate(20, '')).toBe(1);
   expect(gate(20)).toBe(0);
 });
+
+it('uses the web version for the Android release and lockfile', () => {
+  const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
+  const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+  expect(lock.version).toBe(version);
+  expect(lock.packages[''].version).toBe(version);
+  expect(readFileSync('android/app/build.gradle', 'utf8').match(/^\s*versionName "([^"]+)"/m)?.[1]).toBe(version);
+});

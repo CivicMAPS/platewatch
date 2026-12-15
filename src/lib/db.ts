@@ -7,6 +7,7 @@ import type { RestrictionReport } from './restrictionReport';
 import {
   DEFAULT_SETTINGS,
   type AllowList,
+  type PlateWarning,
   type DismissedCapture,
   type HotList,
   type HotListEvent,
@@ -258,6 +259,10 @@ async function protection(rows: EvidenceRow[], timings: Observation[], jobs: Out
   const settings = await kv.get('deliveryRequired') || await kv.get('settings');
   const connected = settings === true || !!(settings as Settings | undefined)?.backendUrl?.trim();
   const scans = new Set<string>();
+  // Provisional permits have no outbox job until the patrol review finishes.
+  const pendingReviews = await kv.getAll(IDBKeyRange.bound('patrolReview:', 'patrolReview:\uffff')) as PatrolReviewEntry[];
+  const pendingPermits = new Set(pendingReviews.filter(e => e.observationId === null).map(e => e.scanId));
+  for (const id of pendingPermits) scans.add(id);
   // The signed bundle can commit before the scan is marked issued, including
   // typed sightings with no evidence upload job.
   const bundles = await kv.getAll(IDBKeyRange.bound('inBundle:', 'inBundle:\uffff')) as import('./signer').StoredBundle[];
@@ -282,7 +287,7 @@ async function protection(rows: EvidenceRow[], timings: Observation[], jobs: Out
     scans.add(o.lastScanId);
   }
   for (const row of rows) if (row.observationId && observations.has(row.observationId)) scans.add(row.id);
-  return { scans, observations, connected };
+  return { scans, observations, connected, pendingPermits };
 }
 
 const protectedMessage = 'Issued evidence or pending uploads must be preserved. Sync pending records and keep issued records on this device.';
@@ -331,7 +336,7 @@ async function removeList(id: string, how: 'local' | { remoteAt: number }): Prom
         if (await outbox.getKey(`observation:${o.id}`)) return true;
         for (const s of await scans.index('by-observation').getAll(o.id)) ids.add(s.id);
       }
-      for (const s of ids) if (await outbox.getKey(`scan:${s}`)) return true;
+      for (const s of ids) if (guard.pendingPermits.has(s) || await outbox.getKey(`scan:${s}`)) return true;
       // A scan already sent may still have its photo to upload (evidence job "<scope>|<scanId>").
       for (const item of await outbox.getAll()) {
         if (item.kind === 'evidence' && ids.has(item.id.slice(item.id.lastIndexOf('|') + 1))) return true;
@@ -499,9 +504,13 @@ export async function saveScan(scan: ScanRecord, observation?: Observation, also
   const d = await db();
   const tx = d.transaction(['scans', 'observations', 'outbox', 'kv'], 'readwrite');
   try {
-    if (review) await tx.objectStore('kv').put(review, 'patrolReview:' + scan.id);
+    const reviewKey = 'patrolReview:' + scan.id;
+    if (review) await tx.objectStore('kv').put(review, reviewKey);
+    else if (scan.reviewAuto || scan.supersededAtReview) await tx.objectStore('kv').delete(reviewKey);
     await tx.objectStore('scans').put(scan);
-    await queue(tx.objectStore('outbox'), 'scan', scan.id);
+    // A provisional permit must survive a restart but cannot be published until
+    // late frame votes are settled and review accepts or supersedes it.
+    if (review?.observationId !== null) await queue(tx.objectStore('outbox'), 'scan', scan.id);
     if (observation) {
       await tx.objectStore('observations').put(observation);
       await queue(tx.objectStore('outbox'), 'observation', observation.id);
@@ -988,6 +997,14 @@ export async function getKv<T>(key: string): Promise<T | undefined> {
 /** Every kv value whose key starts with `prefix`. */
 export async function getKvsByPrefix<T>(prefix: string): Promise<T[]> {
   return (await (await db()).getAll('kv', IDBKeyRange.bound(prefix, `${prefix}\uffff`))) as T[];
+}
+
+/** Owner 15/12/2026: official warnings listed per plate, `warning:<plate key>:<scan id>` (see PlateWarning). */
+export const WARNING_KV = 'warning:';
+
+/** The official warnings recorded for a plate (any list), oldest first. */
+export async function getPlateWarnings(key: string): Promise<PlateWarning[]> {
+  return (await getKvsByPrefix<PlateWarning>(`${WARNING_KV}${key}:`)).sort((a, b) => a.at - b.at);
 }
 
 export async function putKv(key: string, value: unknown): Promise<void> {

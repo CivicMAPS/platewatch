@@ -158,8 +158,11 @@ export function recogniseText(image: HTMLCanvasElement): Promise<TextOcrResult> 
       tessedit_char_whitelist: '',
       tessedit_pageseg_mode: PSM.AUTO,
       preserve_interword_spaces: '1',
+      // A canvas carries no resolution: without one Tesseract estimates it and reports that as a
+      // console error (a photographed permit, 15/12/2026). Set for this read only.
+      user_defined_dpi: '300',
     });
-    const { data } = await worker.recognize(image);
+    const { data } = await worker.recognize(image).finally(() => worker.setParameters({ user_defined_dpi: '0' }));
     return {
       text: (data.text ?? '').replace(/\n{3,}/g, '\n\n').trim(),
       confidence: Math.round(data.confidence ?? 0),

@@ -1,4 +1,4 @@
-import { patrol, hasPatrol, frameUrlFor, variantCheck, type PlateVariant, type Sighting } from '../../lib/patrol';
+import { patrol, hasPatrol, frameUrlFor, variantCheck, votedReadings, type PlateVariant, type Sighting } from '../../lib/patrol';
 import { markListUsed } from '../../lib/recentLists';
 import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
 import { defaultListName } from '../../lib/importer';
@@ -10,9 +10,9 @@ import { serialPayment } from '../../lib/paymentQueue';
 import { onPaymentRetrySaved } from '../../lib/paymentRetry';
 import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
 import { approve, capturePlace, classifySessions, lookupCheck, paymentRefs, primarySource, timingPayment, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
-import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, permitOnRecord, sessionPermitDisplayed, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../../lib/patrolAlert';
+import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, outrightPermit, PERMIT_RECORDED_TEXT, patrolVerdict, permitOnRecord, sessionPermitDisplayed, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../../lib/patrolAlert';
 import { PatrolAlerts } from '../../lib/patrolRun';
-import { awaitingReview, evidenceGeometry, reviewed, stillToReview } from '../../lib/patrolReview';
+import { canRecordAtRead, awaitingReview, evidenceGeometry, reviewed, stillToReview } from '../../lib/patrolReview';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { CameraController, CameraError, fileToCanvas, type CameraCapabilities } from '../../lib/camera';
@@ -24,6 +24,7 @@ import {
   expireObservations,
   getActiveObservations,
   getAllActiveObservations,
+  getFlag,
   getFlags,
   getAllObservations,
   putFlag,
@@ -38,15 +39,18 @@ import {
   saveDismissed,
   saveScan,
   uid,
+  getPlateWarnings,
+  putKvsAndQueue,
+  WARNING_KV,
 } from '../../lib/db';
-import { disabilityDoubles, evaluate, isDisabilityOnlyRestriction, isStatutoryRestriction, kerbPermitZone, newObservation, resighting, seenElsewhere, timingLocation, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
-import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, dismissReasonsFor, FLAG_CONFIRM_HINT, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT, PX2_DISABILITY_SPACE_TEXT } from '../../lib/dismissal';
+import { disabilityDoubles, evaluate, findPermits, isDisabilityOnlyRestriction, isStatutoryRestriction, kerbPermitZone, newObservation, resighting, seenElsewhere, timingLocation, type Decision, type HotHit, type PermitHit } from '../../lib/engine';
+import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, dismissReasonsFor, OFFENCE_DISMISS_REASONS, offenceDismissedScan, warningBlocked, warningText, FLAG_CONFIRM_HINT, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT, PX2_DISABILITY_SPACE_TEXT } from '../../lib/dismissal';
 import { areaId, graceEnd, parseArea, PERMIT_TYPE_LABEL, permitTypesOf } from '../../lib/permit';
 import { feedback, unlockAudio } from '../../lib/feedback';
 import { accuracyTone, formatLatLng, FRESH_MS, geo, type GeoState } from '../../lib/geo';
 import { cropCanvas, mapCoverRect, padRect, reviewRect } from '../../lib/image';
-import { onOcrStatus, recognisePlate, warmUpOcr, type OcrStatus, type PlateOcrResult } from '../../lib/ocr';
-import { comparePlates, isValidPlate, normalisePlate, plateKey, PLATE_STATE_CODES, plateTokens, reviewReadings } from '../../lib/plate';
+import { onOcrStatus, recognisePlate, recogniseText, warmUpOcr, type OcrStatus, type PlateOcrResult } from '../../lib/ocr';
+import { comparePlates, isValidPlate, normalisePlate, plateKey, PLATE_STATE_CODES, plateTokens, reviewReadings, vicSeriesFix } from '../../lib/plate';
 import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
@@ -58,8 +62,8 @@ import { logAudit } from '../../lib/audit';
 import { tooEarlyEvent, tooEarlyRemainingMs, tooEarlyTitle } from '../../lib/tooEarly';
 import { timingsAtShutter } from '../../lib/timingLife';
 import { carLink, dedupSighting, mergeReadState, distanceM, nearInTimeAndPlace, sameCarRecord, sessionDismissed, typedMerge, type DedupCandidate, type PatrolRecord } from '../../lib/sightingDedup';
-import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentLookup, PaymentSource, PlateFlag, VehicleDetails } from '../../lib/types';
-import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, type OffenceOffer, allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
+import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentLookup, PaymentSource, PermitZoneList, PlateFlag, VehicleDetails, PlateWarning } from '../../lib/types';
+import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, permitZoneOffer, type OffenceOffer, allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
 import { CONFIRMED_LABEL, HOT_DISMISS_LABEL, responseLabel } from '../../lib/hotlist';
 import { currentOfficer, openHotAlert, raiseCode1, respond } from '../../lib/safety';
 import { host, officerNumber } from '../../lib/host';
@@ -67,7 +71,11 @@ import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, handoffVehicl
 import { comboField } from '../comboField';
 import { areaStateOf, inheritVehicle, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
-import { applyInfringementResult, notAttached, buildHandoff, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
+import { applyInfringementResult, applyPermitZoneResult, notAttached, buildHandoff, buildPermitZoneHandoff, openPermitSighting, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
+import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
+import { applyPermitRead, editFieldPermit, emptyFieldPermitForm, fieldPermitSheet, type FieldPermitForm, type FieldPermitPreview } from '../fieldPermitSheet';
+import { addEvidencePhoto } from '../../lib/evidencePhotos';
+import { resizeCanvas } from '../../lib/image';
 import { assertHostAcceptsHandoff } from '../../lib/handoffContract';
 import { backendState, isConfigured as backendConfigured, onBackendChange, paymentSessions, queueEvidence } from '../../lib/backend';
 import { firstLookalike, hotLookalikes, logChoice, permitLookalikes, sameVehicleLink, type HotLookalike, type PermitLookalike } from '../../lib/lookalike';
@@ -98,6 +106,8 @@ import {
   UrlBag,
   type StatusKind,
 } from '../components';
+import { evidenceViewer } from '../evidenceViewer';
+import { clearsThreshold, PERMIT_CONFIDENCE_FLOOR, readConfidence, type ReadConfidence } from '../../lib/reviewConfidence';
 import { segmentLabel } from './home';
 import { isEmptyManualCapture, noReadEvent, regoCheckFor } from '../../lib/regoCheck';
 
@@ -181,6 +191,40 @@ export function scanView(params: Record<string, string>, app: App): View {
   let pending: PendingCapture | null = null;
   let cropUrl = '';
   let frameUrl = '';
+  // Field test 15/12/2026: the officer opens the whole captured frame to confirm a plate.
+  const viewer = evidenceViewer(() => app.update());
+  let fullUrl = '';
+  let fullFor: HTMLCanvasElement | null = null;
+  const dropFullFrame = () => {
+    if (fullUrl) URL.revokeObjectURL(fullUrl);
+    fullUrl = '';
+    fullFor = null;
+  };
+  /** Open the whole frame of the capture under review (the photo itself for a camera-app capture). */
+  const openFullFrame = async (description: string) => {
+    if (frameUrl) {
+      viewer.open(frameUrl, description);
+      return;
+    }
+    const frame = pending?.frame;
+    if (!frame) return;
+    if (fullFor !== frame) {
+      dropFullFrame();
+      const blob = await new Promise<Blob | null>((resolve) => frame.toBlob(resolve, 'image/jpeg', 0.92));
+      if (!blob || pending?.frame !== frame) return;
+      fullUrl = URL.createObjectURL(blob);
+      fullFor = frame;
+    }
+    viewer.open(fullUrl, description);
+    void logDiag('full_frame_opened', { width: frame.width, height: frame.height });
+  };
+  /** A capture image the officer can tap to see the whole photo, zoom and turn it. */
+  const viewable = (image: TemplateResult, open: () => void, testId = 'open-full-frame') => html`<button type="button"
+      class="group relative block w-full cursor-zoom-in rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2"
+      data-testid=${testId} aria-label="Open full photo" @click=${open}>
+      ${image}
+      <span class="pointer-events-none absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-xs font-semibold text-white">${icon('search', 'h-3.5 w-3.5')} Full photo</span>
+    </button>`;
   let ocr: PlateOcrResult | null = null;
   let ocrStatus: OcrStatus | null = null;
   let ocrError = '';
@@ -221,6 +265,8 @@ export function scanView(params: Record<string, string>, app: App): View {
   let lookupFor: string | null = null;
   let manualOpen = false;
   let topUp: { open: boolean; paidTo: string; endsTomorrow: boolean; error: string } = { open: false, paidTo: '', endsTomorrow: false, error: '' };
+  /** Owner 15/12/2026: adding the permit displayed in the vehicle (permit zone, none on record). */
+  let permitForm: FieldPermitForm | null = null;
   /** Issue infringement hand-off sheet (WF-S31 31a), with the vehicle details and second plate entry. */
   let handoffOffer: OffenceOffer | null = null;
   /** 1.4: "Same position? (tyre/valve)" asked for this offer before the hand-off. */
@@ -334,7 +380,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   const listeners: PluginListenerHandle[] = [];
   /** Patrol captures awaiting review; `variants` are other readings of the same plate seen after it. */
   /** `photo`: brought back after the app was closed (owner 13/12/2026): reviewed from the saved evidence photo, no native frame. */
-  type Queued = {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; variantFrames:Required<PlateVariant>[]; badge?:string; lastAt?:number; lastLocation?:GeoFix|null; rt?:Rt; photo?:{image:Blob; frameHeight:number}};
+  type Queued = {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; variantFrames:Required<PlateVariant>[]; votes?:Record<string, number>; badge?:string; lastAt?:number; lastLocation?:GeoFix|null; rt?:Rt; photo?:{image:Blob; frameHeight:number}};
   /** 1.6.0 (owner 12/12/2026): a timing started at the read (Q4), shown or voided at review. */
   type AutoTiming = { scanId: string; observationId: string; plate: string; decision: Extract<Decision, { kind: 'timed_new' }> };
   /** What the real-time check found for a capture, and what the officer did on the banner. */
@@ -346,6 +392,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     /** Q3: no payment answer within 5 s, so no 702 at the read. */
     paymentOffline?: boolean;
     auto?: AutoTiming;
+    /** Owner 15/12/2026: a valid permit that applies here was recorded at the read; nothing to review. */
+    permit?: { scanId: string };
     /** Hot-list hits reported when the banner opened, with the officer's answer (never asked twice). */
     hot?: { entryId: string; answered: Promise<HotListEvent[]>; scanId: string }[];
   };
@@ -357,6 +405,35 @@ export function scanView(params: Record<string, string>, app: App): View {
   /** The patrol capture under review (2.2), and the records made from this patrol's captures. */
   let reviewing: Queued | null = null;
   const patrolRecords: PatrolRecord[] = [];
+  // Field test 15/12/2026: captures accepted without a review screen this run, and those whose
+  // reason for review is already logged.
+  let autoAccepted = 0;
+  /** Owner 15/12/2026: official warnings on record for each plate shown on a result (plate key → warnings). */
+  const plateWarnings = new Map<string, PlateWarning[] | 'loading'>();
+  const priorWarnings = (r: ResultState): PlateWarning[] => {
+    const key = plateKey(r.plate);
+    const got = plateWarnings.get(key);
+    if (got === undefined) {
+      plateWarnings.set(key, 'loading');
+      void getPlateWarnings(key).then((w) => { plateWarnings.set(key, w); app.update(); }, () => plateWarnings.delete(key));
+      return [];
+    }
+    return got === 'loading' ? [] : got.filter((w) => w.scanId !== r.saved?.id);
+  };
+  const warningsNote = (r: ResultState): TemplateResult | typeof nothing => {
+    const ws = priorWarnings(r);
+    if (!ws.length) return nothing;
+    return banner('alert', ws.length === 1 ? 'Previous official warning' : `${ws.length} previous official warnings`,
+      ws.slice(-3).map((w) => warningText(w, (ms) => formatIsoDate(localDateString(ms)))).join(' · '), 'prior-warnings');
+  };
+  /**
+   * Field test 15/12/2026 ("3 screens for each review"): in the end-of-run review a result that needs
+   * nothing from the officer moves on to the next plate by itself after ADVANCE_MS, unless they stay.
+   */
+  let advance: { scanId: string; due: number; timer: number } | null = null;
+  const ADVANCE_MS = 2500;
+  const advanceStayed = new Set<string>();
+  const autoReviewLogged = new WeakSet<Queued>();
   /**
    * One car, one queue entry: fold `dropped` into `kept` (its readings become variants, its badge and
    * state fill gaps) and release its frame. The window rolls from the latest repeat.
@@ -424,6 +501,10 @@ export function scanView(params: Record<string, string>, app: App): View {
     }
     alerts.forget((q) => q.rt === d);
     if (d.hot?.length) kept.rt.hot = [...(kept.rt.hot ?? []), ...d.hot];
+    if (d.permit && !kept.rt.permit) kept.rt.permit = d.permit;
+    else if (d.permit && d.permit.scanId !== kept.rt.permit?.scanId) {
+      void retirePermitAtRead(dropped.s.plate, d).catch(() => { /* durable entry remains for review */ });
+    }
     if (d.auto && d.auto.scanId !== kept.rt.auto?.scanId) void voidAutoTiming(d.auto, 'merged');
   };
 
@@ -477,7 +558,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     const timed = l.type === 'timed';
     const [observations, flags] = await Promise.all([
       timed ? getAllObservations().then((os) => timingsAtShutter(os, at).observations) : Promise.resolve([] as Observation[]),
-      timed ? getFlags() : Promise.resolve([] as PlateFlag[]),
+      // Permit zones too: permits added at the vehicle are held as tags (src/lib/fieldPermit.ts).
+      timed || l.type === 'permit_zone' ? getFlags() : Promise.resolve([] as PlateFlag[]),
     ]);
     const res = evaluate({ at, plate, list: l, hotLists: lists.hot, allowLists: lists.allow, observations, flags });
     if (l.type === 'hot' && res.decision.kind === 'hot_match' && !res.hotHits.some((h) => h.list.id === l.id)) res.decision = { kind: 'hot_none' };
@@ -507,6 +589,21 @@ export function scanView(params: Record<string, string>, app: App): View {
       return;
     }
     if (verdict.level === 'confirm') {
+      // Owner 15/12/2026: a valid permit that applies here is recorded now, with no review screen.
+      const hit = verdict.kind === 'permit_valid' && !res.hotHits.length && (l.type === 'timed' || l.type === 'permit_zone')
+        ? outrightPermit(d, (h) => rpAddressMatchAt(h, item.meta.location, item.meta.locationAgeMs, l)?.status === 'at_address')
+        : null;
+      if (hit && (l.type === 'timed' || l.type === 'permit_zone')) {
+        const recorded = await recordPermitAtRead(item, l, d, hit).catch((e: unknown) => {
+          void logDiag('rt_error', { plate: plateKey(plate), stage: 'permit_at_read', error: (e as Error).message });
+          return false;
+        });
+        if (recorded) {
+          rt.note = PERMIT_RECORDED_TEXT;
+          void alerts.confirm({ plate, text: PERMIT_RECORDED_TEXT });
+          return;
+        }
+      }
       const c = confirmSpec(plate, verdict.kind);
       rt.note = c.text;
       void alerts.confirm(c);
@@ -515,7 +612,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     // Not when the review would hold it (PR #46 review): no GPS fix with "Require GPS fix" on, or a
     // timing still running on another segment ("Seen elsewhere" waits for the officer's Confirm).
     if (d.kind !== 'timed_new' || l.type !== 'timed' || item.s.captureMode !== 'multi' || res.hotHits.length) return;
-    if (settings().requireLocation && !item.meta.location) return;
+    if (!canRecordAtRead(settings().requireLocation, item.meta.location)) return;
     if (seenElsewhere(await getAllActiveObservations(), plateKey(plate), { listId: l.id, location: item.meta.timingLocation }, at).length) return;
     // The disability card (2 × time) already says the timing started; it is not replaced.
     if (nativeActive) await startTimingAtRead(item, l, d, lookup, verdict.level === 'none');
@@ -556,6 +653,75 @@ export function scanView(params: Record<string, string>, app: App): View {
     // Shown only while this car is still the latest read: a slow evidence build must not put plate A's
     // card over the car the officer is now looking at.
     if (card && nativeActive && queue[queue.length - 1] === item) void alerts.confirm(timingStartedSpec(plate, obs.restrictionCode));
+  };
+
+  /**
+   * Owner 15/12/2026: a valid permit that applies here (outrightPermit), recorded from the patrol
+   * frame as the review would record it ("Exempt here"), so the plate needs no review screen.
+   */
+  const recordPermitAtRead = async (item: Queued, l: TimedList | PermitZoneList, d: Decision, hit: PermitHit): Promise<boolean> => {
+    const rt = item.rt!;
+    if (!canRecordAtRead(settings().requireLocation, item.meta.location)) return false;
+    if (rt.permit) return true;
+    if (rt.auto) return false;
+    const confidence = confidenceOf(item);
+    if (!clearsThreshold(confidence, permitGate())) {
+      void logDiag('permit_at_read_held', { plate: item.s.plate, confidence: confidence.score, reasons: confidence.reasons });
+      return false;
+    }
+    const response = await fetch(frameUrlFor(item.s));
+    if (!response.ok) return false;
+    const frame = await fileToCanvas(await response.blob());
+    const plateBox = { x: item.s.x, y: item.s.y, width: item.s.width, height: item.s.height };
+    const plate = item.s.plate;
+    const ev = await buildEvidence({ frame, crop: cropCanvas(frame, reviewRect(item.s, frame)), meta: item.meta, plateBox }, plate, l, __APP_VERSION__);
+    const read = vehicleRead(makeFromText(item.badge ?? ''), vehicleColour(frame, plateBox), item.s.state ?? '', item.s.stateSource);
+    const address = d.kind === 'timed_permit' ? rpAddressMatchAt(hit, item.meta.location, item.meta.locationAgeMs, l) : null;
+    const scan: ScanRecord = {
+      id: uid(), listId: l.id, observationId: null, plate, key: plateKey(plate), ocrText: item.s.raw || plate, ocrPlate: plate,
+      ocrEngine: 'patrol', ocrConfidence: null, corrected: false, outcome: 'permit_valid', meta: item.meta,
+      image: ev.image, thumb: ev.thumb, sha256: ev.sha256, createdAt: Date.now(), ...(read ? { vehicleRead: read } : {}),
+      exemption: permitExemption(hit, address), recordedAtRead: true,
+    };
+    await saveScan(scan, undefined, [], {
+      scanId: scan.id, observationId: null, permit: true, listId: l.id, plate,
+      raw: scan.ocrText, at: item.s.at, box: plateBox, frameWidth: frame.width, frameHeight: frame.height,
+      state: item.s.state, stateSource: item.s.stateSource, badge: item.badge,
+    });
+    rt.permit = { scanId: scan.id };
+    patrolRecords.push({ scanId: scan.id, candidate: asCandidate(item) });
+    void logDiag('permit_at_read', { plate, listId: l.id, scanId: scan.id, permitNo: hit.entry.permitNo, basis: hit.basis ?? null, permitList: hit.list.id });
+    return true;
+  };
+
+  /** Field test 15/12/2026: how sure the patrol read is (src/lib/reviewConfidence.ts). */
+  const confidenceOf = (q: Queued) => readConfidence({ plate: q.s.plate, raw: q.s.raw, variants: q.variants, state: q.s.state });
+  /**
+   * The confidence a valid permit needs to be recorded with no review: the officer's threshold, and
+   * never below the calibrated 80 even with automatic review off (a misread matching another car's
+   * permit must not be exempted unseen, 15/12/2026).
+   */
+  const permitGate = () => Math.max(PERMIT_CONFIDENCE_FLOOR, settings().autoReviewThreshold);
+  /**
+   * Why a queued capture still needs the officer, or null when it can be accepted without a review
+   * screen: a timing started at the read or a permit recorded at the read, read with confidence.
+   */
+  const needsReview = (q: Queued, hot: readonly HotList[], gate: number): string | null => {
+    if (q.photo) return 'restored';
+    if (!q.rt?.auto && !q.rt?.permit) return 'no_record_at_read';
+    if (hot.some((h) => h.entries.some((e) => comparePlates(q.s.plate, e.plate) !== 'none'))) return 'hot';
+    if (q.rt.hotHits?.length) return 'hot';
+    if (q.rt.verdict?.level === 'action') return 'action';
+    const c = confidenceOf(q);
+    return clearsThreshold(c, gate) ? null : 'confidence';
+  };
+
+  /** Accepted without a review screen: noted on the scan for audit, and marked reviewed. */
+  const markAutoReviewed = async (scanId: string, c: ReadConfidence, gate: number) => {
+    const scan = await getScan(scanId);
+    if (!scan) return false;
+    await saveScan({ ...scan, reviewAuto: { confidence: c.score, threshold: gate, at: Date.now(), reasons: c.reasons } });
+    return true;
   };
 
   /** A timing started at the read for a capture the officer corrected or dismissed: closed, kept as evidence. */
@@ -639,6 +805,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     } else if (button === 'not_exempt') {
       if (result.decision.kind === 'timed_permit') await declinePermit();
       else if (result.decision.kind === 'zone_permits') await finishZoneCheck();
+    } else if (button === 'drtv' || button === 'warning') {
+      // Owner 15/12/2026: recorded straight from the banner; the result shows it, Next resumes the run.
+      await dismissOffence(button === 'drtv' ? 'driver_returned' : 'warning');
     }
     app.update();
   };
@@ -658,7 +827,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (nativeActive || queue.length) return [];
     const out: Queued[] = [];
     for (const e of (await awaitingReview()).sort((a, b) => a.at - b.at)) {
-      const [scan, obs, l] = await Promise.all([getScan(e.scanId), getObservation(e.observationId), getList(e.listId)]);
+      const [scan, obs, l] = await Promise.all([getScan(e.scanId), e.observationId === null ? undefined : getObservation(e.observationId), getList(e.listId)]);
       if (!scan || !l || !stillToReview(e, scan, obs) || !(scan.image instanceof Blob) || !scan.image.size) { await reviewed(e.scanId); continue; }
       const bmp = await createImageBitmap(scan.image);
       const g = evidenceGeometry(e, bmp.width);
@@ -666,7 +835,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       out.push({
         s: { plate: e.plate, raw: e.raw, at: e.at, path: '', ...g.box, ...(e.state ? { state: e.state } : {}), ...(e.stateSource ? { stateSource: e.stateSource } : {}), manual: false, captureMode: 'multi' },
         meta: scan.meta, list: l, variants: [], variantFrames: [], ...(e.badge ? { badge: e.badge } : {}),
-        rt: { auto: { scanId: e.scanId, observationId: e.observationId, plate: e.plate, decision: e.decision }, note: 'Not reviewed before the app closed' },
+        rt: { ...(e.observationId === null ? { permit: { scanId: e.scanId } }
+          : { auto: { scanId: e.scanId, observationId: e.observationId, plate: e.plate, decision: e.decision } }), note: 'Not reviewed before the app closed' },
         photo: { image: scan.image, frameHeight: g.frameHeight },
       });
     }
@@ -678,11 +848,50 @@ export function scanView(params: Record<string, string>, app: App): View {
     // Owner decision 2026-12-06: a plate dismissed this session is not offered again near where it was dismissed.
     // Officer safety (PR #19 review): a hot-list plate is never suppressed, including one listed
     // since the patrol started or one that only looks like a dismissed plate.
-    const hotNow = new Set((await getHotLists().catch(() => [] as HotList[])).flatMap(h => h.entries.map(e => plateKey(e.plate))));
+    const hotLists = await getHotLists().catch(() => [] as HotList[]);
+    const hotNow = new Set(hotLists.flatMap(h => h.entries.map(e => plateKey(e.plate))));
+    // Owner 15/12/2026: a valid permit recorded at the read, or a timing started at the read, needs no
+    // review screen when the read is confident (src/lib/reviewConfidence.ts). Hot-list plates and
+    // look-alikes, offences and doubtful reads stay for the officer.
+    const threshold = settings().autoReviewThreshold;
+    const accepted: string[] = [];
+    for (let i = queue.length - 1; i >= 0; i--) {
+      const q = queue[i]!;
+      const kind = q.rt?.permit ? 'permit' : q.rt?.auto ? 'timing' : null;
+      if (!kind) continue;
+      const gate = kind === 'permit' ? permitGate() : threshold;
+      if (kind === 'timing' && threshold <= 0) continue;
+      const why = needsReview(q, hotLists, gate);
+      const c = confidenceOf(q);
+      if (why) {
+        if (!autoReviewLogged.has(q)) {
+          autoReviewLogged.add(q);
+          void logDiag('review_kept', { plate: q.s.plate, kind, why, confidence: c.score, reasons: c.reasons, gate });
+        }
+        continue;
+      }
+      const scanId = q.rt!.permit?.scanId ?? q.rt!.auto!.scanId;
+      if (kind === 'timing') {
+        // The timing must still be the one started at this read (not merged, closed or seen since).
+        const obs = await getObservation(q.rt!.auto!.observationId).catch(() => undefined);
+        if (!obs || obs.status !== 'active') continue;
+      }
+      if (!await markAutoReviewed(scanId, c, gate).catch(() => false)) continue;
+      queue.splice(i, 1);
+      accepted.push(q.s.plate);
+      void logDiag('review_auto', { plate: q.s.plate, kind, scanId, confidence: c.score, reasons: c.reasons, gate });
+      if (q.s.path) void patrol.release({path:q.s.path});
+      for (const v of q.variantFrames) void patrol.release({path:v.path});
+    }
+    if (accepted.length) {
+      autoAccepted += accepted.length;
+      app.toast(`${accepted.length} confident ${accepted.length === 1 ? 'read' : 'reads'} accepted without review`, 'success');
+    }
     while (queue[0] && !hotNow.has(plateKey(queue[0].s.plate)) && sessionDismissed.suppresses(queue[0].s.plate, queue[0].meta.location)) {
       const skipped = queue.shift()!;
       void logDiag('suppressed', { stage: 'review', plate: skipped.s.plate });
       if (skipped.rt?.auto) void voidAutoTiming(skipped.rt.auto, 'suppressed');
+      if (skipped.rt?.permit) await retirePermitAtRead(skipped.s.plate, skipped.rt);
       if (skipped.s.path) void patrol.release({path:skipped.s.path});
       for (const v of skipped.variantFrames) void patrol.release({path:v.path});
     }
@@ -745,6 +954,18 @@ export function scanView(params: Record<string, string>, app: App): View {
         if (shown.plate !== item.s.plate) void logDiag('state_format', { state: item.s.state ?? '', read: item.s.plate, plate: shown.plate, patrol: true });
         ocr = { ...ocr, ...shown };
         plateInput = ocr.plate;
+        if (item.votes) {
+          const voted = votedReadings(ocr.plate, ocr.candidates, item.votes);
+          if (voted.plate !== ocr.plate) void logDiag('vote_leader', { read: ocr.plate, plate: voted.plate, votes: item.votes });
+          ocr = { ...ocr, ...voted };
+          plateInput = ocr.plate;
+        }
+        const series = vicSeriesFix(ocr.plate, item.s.state);
+        if (series) {
+          void logDiag('vic_series_fix', { read: ocr.plate, plate: series });
+          ocr = { ...ocr, plate: series, candidates: [...new Set([series, ...ocr.candidates])] };
+          plateInput = series;
+        }
       }
       fromPatrol = true;
       reviewing = item;
@@ -757,6 +978,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   const beginPatrol = async (mode:'walking'|'vehicle') => {
     if (nativeActive || !list) return;
     nativeActive = true;
+    autoAccepted = 0;
     // Owner 12/12/2026: Android 15+ will not let the app lift Do Not Disturb, so the officer is told
     // before the run when it blocks alarms (the banner then only vibrates).
     const health = settings().sound ? await patrol.permissionHealth().catch(() => null) : null;
@@ -828,6 +1050,13 @@ export function scanView(params: Record<string, string>, app: App): View {
           else void patrol.release({path:v.path});
         }
       }));
+      // Phase 02b: frame counts for a captured car, kept for its review (latest report wins).
+      listeners.push(await patrol.addListener('votes', v => {
+        const item = [...queue].reverse().find(q => q.s.plate === v.plate);
+        if (!item) return;
+        item.votes = { ...v.votes };
+        for (const r of Object.keys(v.votes)) if (r !== item.s.plate && !item.variants.includes(r)) item.variants.push(r);
+      }));
       listeners.push(await patrol.addListener('badge', b => {
         void logDiag('badge', { mode, plate: b.plate, badge: b.badge });
         // Badge read just after the capture: the make of the latest capture of that plate.
@@ -863,7 +1092,9 @@ export function scanView(params: Record<string, string>, app: App): View {
       }));
       listeners.push(await patrol.addListener('finished',async () => {
         nativeActive=false;
-        void logDiag('patrol_end', { mode, queued: queue.length, alertsWaiting: alerts.pending });
+        void logDiag('patrol_end', { mode, queued: queue.length, alertsWaiting: alerts.pending, permitsRecorded: queue.filter((q) => q.rt?.permit).length,
+          timingsAtRead: queue.filter((q) => q.rt?.auto).length, autoReviewThreshold: settings().autoReviewThreshold,
+          confidence: queue.map((q) => confidenceOf(q).score) });
         await Promise.all(listeners.splice(0).map(h => h.remove()));
         alerts.reset();
         rtLists = null;
@@ -892,7 +1123,48 @@ export function scanView(params: Record<string, string>, app: App): View {
     }
   };
 
+  /** Decisions that, with no offer, hot hit, open question or sheet, need nothing from the officer. */
+  const QUIET_DECISIONS = new Set<Decision['kind']>(['timed_new', 'timed_exempt', 'timed_flag_exempt', 'timed_not_in_force', 'timed_resighting', 'timed_dismissed', 'allow_member', 'allow_none', 'hot_none']);
+  /** A patrol review result the officer has nothing to do on (see `advance`). */
+  const quietResult = (r: ResultState | null): r is ResultState & { saved: ScanRecord } =>
+    !!r?.saved && phase === 'result' && fromPatrol && !!reviewing && !nativeActive && queue.length > 0 &&
+    QUIET_DECISIONS.has(r.decision.kind) && !r.hotHits.length && !openDecision(r) && !currentOffer(r) &&
+    lookupFor === null && !needsLookup(r) && (!r.elsewhere?.length || !!r.elsewhereConfirmed) &&
+    !r.saved.infringement && !dismissOpen && !manualOpen && !permitForm && !handoffOffer && !positionAsk &&
+    !topUp.open && !vehicleDraft && !editing && !viewer.isOpen() && !app.modalOpen() && !advanceStayed.has(r.saved.id);
+  const cancelAdvance = () => {
+    if (advance) window.clearTimeout(advance.timer);
+    advance = null;
+  };
+  /** Called on each render: start, keep or drop the move to the next plate. */
+  const syncAdvance = () => {
+    const r = result;
+    if (!quietResult(r)) return void cancelAdvance();
+    if (advance?.scanId === r.saved.id) return;
+    cancelAdvance();
+    const scanId = r.saved.id;
+    advance = {
+      scanId, due: Date.now() + ADVANCE_MS,
+      timer: window.setTimeout(() => {
+        const now = result;
+        advance = null;
+        if (!quietResult(now) || now.saved.id !== scanId) return void app.update();
+        void logDiag('review_advanced', { plate: now.plate, decision: now.decision.kind, scanId });
+        resetToLive();
+      }, ADVANCE_MS),
+    };
+    app.update();
+  };
+  const stayOnResult = () => {
+    if (advance) advanceStayed.add(advance.scanId);
+    cancelAdvance();
+    app.update();
+  };
+
   const resetToLive = () => {
+    cancelAdvance();
+    // Warnings are read again for the next result (one may have been recorded on this one).
+    plateWarnings.clear();
     fromPatrol = false;
     reviewing = null;
     suggestions = [];
@@ -914,6 +1186,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     manualOpen = false;
     topUp = { open: false, paidTo: '', endsTomorrow: false, error: '' };
     handoffOffer = null;
+    closePermitForm();
     autoTiming = false;
     handoffVehicle = { ...EMPTY_VEHICLE };
     handoffFromScan = [];
@@ -929,6 +1202,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     evidence = null;
     cropUrl = '';
     variantCrops = [];
+    viewer.close();
+    dropFullFrame();
     stateChoice = null;
     frameUrl = '';
     urls.revokeAll();
@@ -1113,7 +1388,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     // OCR accuracy in the field: what was read against what the officer confirmed.
     const vc = fromPatrol && ocr ? variantCheck(ocr.candidates, plate) : undefined;
     void logDiag('record', { listId: targetListId, observationId, engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '', stateSource: read?.stateSource ?? null,
-      ...(vc ? { variantsShown: vc.shown, variantChoice: vc.choice } : {}) });
+      ...(fromPatrol && reviewing ? { captureScore: confidenceOf(reviewing).score, captureCorrected: normalisePlate(reviewing.s.plate) !== plate } : {}),
+      ...(vc ? { variantsShown: vc.shown, variantChoice: vc.choice } : {}), ...(fromPatrol && reviewing?.votes ? { votes: reviewing.votes } : {}) });
     return {
       id: extra.id ?? (captureId ??= uid()),
       listId: targetListId,
@@ -1193,6 +1469,18 @@ export function scanView(params: Record<string, string>, app: App): View {
    * Patrol review: discard the capture from the intended list. It is kept, with its evidence
    * frame and metadata, in the global Dismissed list (Home → Dismissed) and starts no timing.
    */
+  // Late variants can send a recorded exemption back to review. Keep the
+  // evidence but sync the superseded outcome for both Check and Dismiss.
+  const retirePermitAtRead = async (plate: string, rt: Rt | undefined = fromPatrol ? reviewing?.rt : undefined) => {
+    if (!rt?.permit) return;
+    const { scanId } = rt.permit;
+    const prior = await getScan(scanId);
+    if (prior) await saveScan({ ...prior, outcome: 'reviewed', supersededAtReview: true });
+    rt.permit = undefined;
+    if (!prior) await reviewed(scanId);
+    void logDiag('permit_at_read_superseded', { plate, read: prior?.plate ?? '', scanId, same: !!prior && plateKey(prior.plate) === plateKey(plate) });
+  };
+
   const dismiss = async () => {
     if (!pending || !list || phase !== 'confirm') return;
     const plate = normalisePlate(plateInput);
@@ -1223,6 +1511,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         sha256: ev.sha256,
         createdAt: Date.now(),
       });
+      await retirePermitAtRead(plate);
       // 1.6.0 Q4: a capture dismissed at review leaves no timing started at the read.
       const auto = fromPatrol ? reviewing?.rt?.auto : undefined;
       if (auto) {
@@ -1278,6 +1567,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       list = l;
       // 1.6.0 Q4: the timing started at the read stands when the plate is confirmed as read; a
       // corrected plate (or a hot-list plate) closes it and is checked afresh.
+      await retirePermitAtRead(plate);
       const auto = fromPatrol ? reviewing?.rt?.auto : undefined;
       if (auto) {
         reviewing!.rt!.auto = undefined;
@@ -1300,7 +1590,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         // Running timings, dismissed ones (an alert dismissed earlier this period exempts), and
         // timings the sweep closed after the shutter (still running when this was captured).
         l.type === 'timed' ? getAllObservations().then((os) => timingsAtShutter(os, at)) : Promise.resolve({ observations: [] as Observation[], stored: new Map() }),
-        l.type === 'timed' ? getFlags() : Promise.resolve([]),
+        l.type === 'timed' || l.type === 'permit_zone' ? getFlags() : Promise.resolve([]),
       ]);
       const observations = shutter.observations;
       closedSinceShutter = shutter.stored;
@@ -1395,9 +1685,19 @@ export function scanView(params: Record<string, string>, app: App): View {
         app.update();
         return;
       }
+      // Owner 15/12/2026: a valid permit that applies here is recorded now; no permit pop-up.
+      const outright = !res.hotHits.length && (l.type === 'timed' || l.type === 'permit_zone') && (d.kind === 'timed_permit' || d.kind === 'zone_permits')
+        ? outrightPermit(d, (h) => rpAddressMatch(h)?.status === 'at_address')
+        : null;
+      let decided: Decision = d;
       // A timed kerb that is a permit zone at this time ("PZ at all other times") is checked like a
       // permit zone: no timer.
-      if (l.type === 'timed' && d.kind !== 'zone_permits' && d.kind !== 'permit_unconfirmed') {
+      if (outright) {
+        saved = await makeRecord(plate, l.id, 'permit_valid', null, { exemption: permitExemption(outright, d.kind === 'timed_permit' ? rpAddressMatch(outright) : null) });
+        await saveScan(saved);
+        decided = { kind: 'timed_exempt', hit: outright };
+        void logDiag('permit_auto', { plate, listId: l.id, scanId: saved.id, permitNo: outright.entry.permitNo, basis: outright.basis ?? null, permitList: outright.list.id });
+      } else if (l.type === 'timed' && d.kind !== 'zone_permits' && d.kind !== 'permit_unconfirmed') {
         const applied = await applyTimed(plate, l, at, d);
         if (applied.saved) saved = applied.saved;
         ({ comparison, possibleFirsts } = applied);
@@ -1411,8 +1711,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       dismissOpen = false;
       if (fromPatrol && reviewing && saved) patrolRecords.push({ scanId: saved.id, candidate: { ...asCandidate(reviewing), plate } });
 
-      const observation = saved?.observationId && d.kind === 'timed_new' ? await getObservation(saved.observationId) : undefined;
-      result = await elsewhereOf({ plate, observation, decision: d, hotHits: res.hotHits, comparison, saved, possibleFirsts, hotScanIds });
+      const observation = saved?.observationId && decided.kind === 'timed_new' ? await getObservation(saved.observationId) : undefined;
+      result = await elsewhereOf({ plate, observation, decision: decided, hotHits: res.hotHits, comparison, saved, possibleFirsts, hotScanIds });
       phase = 'result';
       manualOpen = false;
       void autoLookup();
@@ -1428,8 +1728,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       }
       const s = settings();
       if (res.hotHits.length) feedback('alarm', s);
-      else if (d.kind === 'timed_resighting') feedback(d.overstay ? 'warn' : 'info', s);
-      else if (d.kind === 'timed_possible' || d.kind === 'timed_permit' || d.kind === 'zone_permits' || d.kind === 'permit_unconfirmed' || d.kind === 'timed_flag_check') feedback('warn', s);
+      else if (decided.kind === 'timed_resighting') feedback(decided.overstay ? 'warn' : 'info', s);
+      else if (decided.kind === 'timed_possible' || decided.kind === 'timed_permit' || decided.kind === 'zone_permits' || decided.kind === 'permit_unconfirmed' || decided.kind === 'timed_flag_check') feedback('warn', s);
       else feedback('ok', s);
     } catch (e) {
       console.error(e);
@@ -1645,12 +1945,14 @@ export function scanView(params: Record<string, string>, app: App): View {
    * A resident permit (RP) applies outside its registered address only (owner direction
    * 9/12/2026): the scan's GPS fix is matched to the address point. Null when not an RP hit.
    */
-  const rpAddressMatch = (hit: PermitHit): AddressMatch | null => {
+  const rpAddressMatch = (hit: PermitHit): AddressMatch | null =>
+    rpAddressMatchAt(hit, pending?.meta.location, pending?.meta.locationAgeMs, list);
+
+  /** As rpAddressMatch, for a capture not open on the screen (a patrol read). */
+  const rpAddressMatchAt = (hit: PermitHit, location: GeoFix | null | undefined, age: number | null | undefined, l: PlateList | null | undefined): AddressMatch | null => {
     if (hit.validity !== 'valid' || hit.scope !== 'applies' || hit.basis !== 'RP') return null;
     const address = hit.entry.address;
-    const location = pending?.meta.location;
-    const age = pending?.meta.locationAgeMs;
-    const segmentId = melbourneRoadSegment(list);
+    const segmentId = melbourneRoadSegment(l ?? null);
     const council = hit.entry.council?.code.toLowerCase();
     if (!address?.location && address && segmentId && melbourneAddresses && (!council || council === 'com')) {
       return matchMelbourneAddress(melbourneAddresses, address, segmentId, location, age);
@@ -1658,9 +1960,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     return addressMatch(address?.location, location, age);
   };
 
-  /** `addressCheck`: the officer dismissed on a timed kerb, where an RP is checked against its address. */
-  const permitExemption = (hit: PermitHit, addressCheck = false): NonNullable<ScanRecord['exemption']> => {
-    const m = addressCheck ? rpAddressMatch(hit) : null;
+  /** `m`: the RP address match, where an RP is checked against its address (a timed kerb). */
+  const permitExemption = (hit: PermitHit, m: AddressMatch | null = null): NonNullable<ScanRecord['exemption']> => {
     const address = m ? (m.status === 'at_address' ? ` · address auto ${m.distanceM} m ±${m.accuracyM} m${m.source ? ' · Melbourne street address directory' : ''}` : ` · address visual (${m.reason})`) : '';
     if (m) void logDiag('permit_address', { status: m.status, ...(m.status === 'confirm' ? { reason: m.reason } : {}), distanceM: m.distanceM ?? null, accuracyM: m.accuracyM ?? null });
     return {
@@ -1693,7 +1994,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   const acceptPermit = (hit: PermitHit) =>
     decide((r, l, at) => {
       const next: Decision = { kind: 'timed_exempt', hit };
-      return continueTiming(r, l, at, next, { exemption: permitExemption(hit, true) });
+      return continueTiming(r, l, at, next, { exemption: permitExemption(hit, rpAddressMatch(hit)) });
     });
 
   /**
@@ -1745,6 +2046,45 @@ export function scanView(params: Record<string, string>, app: App): View {
     const zone = kerbPermitZone(l);
     return { ...(zone.councilCode ? { council: zone.councilCode } : {}), ...(zone.rpa ? { rpa: zone.rpa } : {}), street: l.segment.street };
   };
+
+  /**
+   * Owner 15/12/2026: an offence alert (701, 702 or 728) dismissed because the driver returned to the
+   * vehicle (DRTV), or with an official warning instead of an infringement. No infringement; a timing
+   * closes as dismissed (not re-alerted this period). A warning is kept on the scan (the vehicle's
+   * record history, synced with the scan) and listed for the plate, so later scans show it.
+   */
+  const dismissOffence = (reason: DismissReason) =>
+    saveDecision(async (r) => {
+      const d = r.decision;
+      if (!r.saved || r.dismissedReason) return r;
+      const offer = currentOffer(r);
+      if (!offer) return r;
+      const officer = officerNumber(settings().officerNumber);
+      const blocked = reason === 'warning' ? warningBlocked(officer) : null;
+      if (blocked) { app.toast(blocked, 'error'); return r; }
+      dismissOpen = false;
+      const now = Date.now();
+      const offence = { code: offer.code, timeFrom: offer.timeFrom, officerNumber: officer };
+      const obs = d.kind === 'permit_unconfirmed' ? undefined : r.comparison?.observation ?? (d.kind === 'timed_resighting' ? d.observation : d.kind === 'timed_new' ? r.observation : undefined);
+      let next: ResultState;
+      if (obs && list?.type === 'timed') {
+        const out = applyDismissal({ scan: r.saved, observation: obs, reason, at: now, offence });
+        await dismissOverstay(out);
+        next = { ...r, saved: out.scan, comparison: r.comparison ? { ...r.comparison, observation: out.observation, current: out.scan } : null,
+          observation: d.kind === 'timed_new' ? out.observation : r.observation, dismissedReason: reason };
+      } else {
+        const saved = offenceDismissedScan(r.saved, reason, now, offence);
+        await saveScan(saved);
+        next = { ...r, saved, dismissedReason: reason };
+      }
+      const saved = next.saved!;
+      if (saved.warning) {
+        const entry: PlateWarning = { ...saved.warning, scanId: saved.id, plate: saved.plate, listId: saved.listId };
+        await putKvsAndQueue([[`${WARNING_KV}${plateKey(saved.plate)}:${saved.id}`, entry]]);
+      }
+      void logDiag(reason === 'warning' ? 'warning_recorded' : 'drtv', { plate: saved.plate, code: offer.code, scanId: saved.id, listId: saved.listId });
+      return next;
+    });
 
   /**
    * Dismiss with a reason (owner direction 30/11/2026): an overstay, a no-payment result, or a first
@@ -2161,7 +2501,7 @@ export function scanView(params: Record<string, string>, app: App): View {
             (x) => html`<div class="mt-3 rounded-md border border-alert-border bg-alert-bg p-3" data-testid="hot-lookalike-item">
               <div class="grid grid-cols-2 gap-3">
                 <div><p class="text-xs font-semibold text-neutral-700">This scan</p>
-                  ${cropUrl || frameUrl ? html`<img src=${cropUrl || frameUrl} alt="This scan" class="mt-1 aspect-[3/1] w-full rounded-md bg-black object-contain" />` : nothing}
+                  ${cropUrl || frameUrl ? viewable(html`<img src=${cropUrl || frameUrl} alt="This scan" class="mt-1 aspect-[3/1] w-full rounded-md bg-black object-contain" />`, () => void openFullFrame('Whole frame of this scan')) : nothing}
                   <div class="mt-1">${plateBadge(read, 'md')}</div></div>
                 <div><p class="text-xs font-semibold text-neutral-700">Hot list</p>
                   <p class="mt-1 flex aspect-[3/1] items-center justify-center rounded-md border border-dashed border-neutral-300 text-xs text-neutral-600">No image held</p>
@@ -2216,19 +2556,20 @@ export function scanView(params: Record<string, string>, app: App): View {
         subtitle: list?.name,
         back: busy ? undefined : () => (fromPatrol ? void dismiss() : resetToLive()),
         actions: fromPatrol
-          ? html`<span class="px-2 text-sm text-white/90" data-testid="review-remaining">${queue.length ? `${queue.length} more to review` : 'Last capture'}</span>`
+          ? html`<span class="px-2 text-sm text-white/90" data-testid="review-remaining">${queue.length ? `${queue.length} more to review` : 'Last capture'}${autoAccepted ? ` · ${autoAccepted} accepted` : ''}</span>`
           : nothing,
       })}
       <div class="mx-auto max-w-xl px-4 pt-4 pb-28">
         ${fromPatrol && reviewing?.rt?.note ? html`<p class="mb-3 rounded-md border border-neutral-200 bg-surface px-3 py-2 text-sm font-semibold" data-testid="patrol-note">On patrol: ${reviewing.rt.note}</p>` : nothing}
       ${variantCrops.length && cropUrl
         ? html`<div class="grid grid-cols-1 gap-2 sm:grid-cols-2" role="group" aria-label="Readings and their frames" data-testid="variant-frames">
-            ${[{plate: ocr?.candidates[0] ?? plateInput, url: cropUrl}, ...variantCrops].map((v) => html`<figure>
-              <img src=${v.url} alt=${`Frame read as ${v.plate}`} class="w-full rounded-md border border-neutral-200 bg-black object-contain max-h-40" />
+            ${[{plate: ocr?.candidates[0] ?? plateInput, url: cropUrl}, ...variantCrops].map((v, i) => html`<figure>
+              ${viewable(html`<img src=${v.url} alt=${`Frame read as ${v.plate}`} class="w-full rounded-md border border-neutral-200 bg-black object-contain max-h-40" />`,
+                () => (i === 0 ? void openFullFrame(`Whole frame read as ${v.plate}`) : viewer.open(v.url, `Frame read as ${v.plate}`)), i === 0 ? 'open-full-frame' : 'open-variant-frame')}
               <figcaption class="mt-1 text-center font-plate text-sm font-bold">${v.plate}</figcaption></figure>`)}
           </div>`
         : cropUrl || frameUrl
-        ? html`<img src=${cropUrl || frameUrl} alt="Captured plate" class="w-full rounded-md border border-neutral-200 bg-black object-contain ${frameUrl ? 'max-h-64' : 'max-h-40'}" />`
+        ? viewable(html`<img src=${cropUrl || frameUrl} alt="Captured plate" class="w-full rounded-md border border-neutral-200 bg-black object-contain ${frameUrl ? 'max-h-64' : 'max-h-40'}" />`, () => void openFullFrame('Whole captured frame'))
         : nothing}
       ${suggestions.length
         ? nearMatchSheet({
@@ -2261,9 +2602,19 @@ export function scanView(params: Record<string, string>, app: App): View {
               ${ocr.candidates.length > 1
                 ? html`<div class="mt-2 flex flex-wrap gap-2" role="group" aria-label="Other readings">
                     ${ocr.candidates.map(
-                      (c) => html`<button type="button" class="chip-button font-plate" aria-pressed=${plateInput === c} @click=${() => { plateInput = c; logPlateCorrection(c); if (confirmError?.field === 'plate') confirmError = null; app.update(); }}>${c}</button>`,
+                      // Field test 15/12/2026: in the patrol review one tap picks the reading and checks it.
+                      (c) => html`<button type="button" class="chip-button font-plate" data-testid="reading-chip" aria-pressed=${plateInput === c}
+                        aria-label=${fromPatrol ? `Check ${c}` : c} ?disabled=${busy}
+                        @click=${() => {
+                          plateInput = c;
+                          logPlateCorrection(c);
+                          if (confirmError?.field === 'plate') confirmError = null;
+                          if (fromPatrol && !block) void check();
+                          else app.update();
+                        }}>${fromPatrol ? html`${icon('check', 'h-3.5 w-3.5')} ` : nothing}${c}</button>`,
                     )}
-                  </div>`
+                  </div>
+                  ${fromPatrol ? html`<p class="mt-1 text-xs text-neutral-600">Tap the right reading to check it.</p>` : nothing}`
                 : nothing}`
           : html`<p class="mt-2 text-xs text-neutral-600">${ocrError || 'Manual entry'}</p>`}
         ${stateField()}
@@ -2450,7 +2801,9 @@ export function scanView(params: Record<string, string>, app: App): View {
         );
       }
       case 'permit_unconfirmed':
-        return statusCard('verify', '', 'Check displayed permit.', 'result-zone-unconfirmed', 'Permit unconfirmed');
+        return statusCard('verify', '', html`<p>No valid permit on record for this zone. Check the vehicle for a displayed permit.</p>
+          ${r.saved?.fieldPermit ? html`<p class="mt-1 text-sm text-neutral-700" data-testid="field-permit-not-here">Permit <span class="font-plate">${r.saved.fieldPermit.permitNo}</span> added: it does not cover this zone now.</p>` : nothing}
+          ${unconfirmedActions(r)}`, 'result-zone-unconfirmed', 'Permit unconfirmed');
       case 'zone_permits':
       case 'timed_permit':
         return statusCard('verify', '', 'Verify permit.', 'result-permit', 'Permit on record');
@@ -2525,7 +2878,7 @@ export function scanView(params: Record<string, string>, app: App): View {
           <p class="mt-1 text-sm text-neutral-800">Compare and choose.</p>
           <figure class="mt-3">
             <figcaption class="mb-1 text-xs font-semibold text-neutral-700">This scan</figcaption>
-            ${here ? html`<img src=${here} alt="This scan" class="aspect-[3/1] w-full rounded-md border border-neutral-200 bg-black object-contain" />` : nothing}
+            ${here ? viewable(html`<img src=${here} alt="This scan" class="aspect-[3/1] w-full rounded-md border border-neutral-200 bg-black object-contain" />`, () => void openFullFrame('Whole frame of this scan')) : nothing}
             <div class="mt-1 flex items-center justify-between gap-2">${plateBadge(r.plate, 'md')}<span class="font-plate text-xs text-neutral-700">${pending ? formatClock(pending.meta.capturedAt) : ''}</span></div>
           </figure>
           <ul class="mt-3 grid gap-3">
@@ -2533,7 +2886,7 @@ export function scanView(params: Record<string, string>, app: App): View {
               const s = r.possibleFirsts.get(o.id);
               return html`<li class="rounded-md border border-neutral-200 bg-surface p-3" data-testid="possible-candidate">
                 <p class="mb-1 text-xs font-semibold text-neutral-700">Scan 1 of timing</p>
-                ${s ? html`<img src=${urls.get(s.thumb)} alt="Scan 1 of ${o.plate}" class="aspect-[3/1] w-full rounded-md border border-neutral-200 bg-black object-contain" />` : nothing}
+                ${s ? viewable(html`<img src=${urls.get(s.thumb)} alt="Scan 1 of ${o.plate}" class="aspect-[3/1] w-full rounded-md border border-neutral-200 bg-black object-contain" />`, () => viewer.open(urls.get(s.image), `Scan 1 of ${o.plate}`), 'open-scan1-photo') : nothing}
                 <div class="mt-1 flex flex-wrap items-center justify-between gap-2">
                   ${plateBadge(o.plate, 'md')}
                   <span class="text-xs text-neutral-700">First seen <span class="font-plate">${formatClock(o.startedAt)}</span> · ${formatDuration((pending?.meta.capturedAt ?? Date.now()) - o.startedAt)} ago</span>
@@ -2715,9 +3068,10 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /** The offer the current result supports now, for the hand-off (re-checked at Start). */
   const currentOffer = (r = result): OffenceOffer | null => {
-    const o = r ? offerTiming(r) : undefined;
-    if (!r || !o || !pending) return null;
-    if (closedByDismissal(r)) return null;
+    if (!r || !pending || closedByDismissal(r)) return null;
+    if (r.decision.kind === 'permit_unconfirmed') return r.saved && openPermitSighting(r.saved) ? permitZoneOffer(r.saved.meta.capturedAt) : null;
+    const o = offerTiming(r);
+    if (!o) return null;
     return offerAt(r, o, pending.meta.capturedAt);
   };
 
@@ -2838,6 +3192,7 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /** 31a.4 Start: build the pre-fill and open the EnforcementMAPS wizard; store the result back. */
   const startInfringement = async () => {
+    if (handoffOffer?.code === '728') return startPermitZoneInfringement();
     const start = host()?.startInfringement;
     const r = result;
     const offer = handoffOffer;
@@ -2911,6 +3266,216 @@ export function scanView(params: Record<string, string>, app: App): View {
     app.update();
   };
 
+  /** The permit zone a list is checked as: a PZ list, or a timed kerb that is a PZ at this time. */
+  const permitZoneOf = (l: PlateList | null | undefined): PermitZoneList | null =>
+    l?.type === 'permit_zone' ? l : l?.type === 'timed' ? kerbPermitZone(l) : null;
+
+  /**
+   * 728 (owner 15/12/2026; hand-off contract 1.2): the permit-zone check had no permit counting here
+   * and the officer checked the vehicle. No timing: the record is the scan itself.
+   */
+  const startPermitZoneInfringement = async () => {
+    const start = host()?.startInfringement;
+    const r = result;
+    const offer = handoffOffer;
+    const l = list;
+    const zone = permitZoneOf(l);
+    if (!start || !r?.saved || closedByDismissal(r) || offer?.code !== '728' || !l || !zone || (l.type !== 'permit_zone' && l.type !== 'timed') || phase !== 'result') {
+      const missing = Object.entries({ host: !start, sighting: !r?.saved, offer: offer?.code !== '728', list: !zone, phase: phase !== 'result' }).filter(([, m]) => m).map(([k]) => k);
+      void logAudit('infringement_error', { view: 'scan', plate: r?.saved?.plate, scanId: r?.saved?.id, stage: 'prepare', message: 'not ready', missing, phase });
+      return;
+    }
+    const shown = r.saved;
+    phase = 'saving';
+    handoffOffer = null;
+    app.update();
+    const ids = { view: 'scan', plate: shown.plate, scanId: shown.id, listId: l.id };
+    let handoffId: string | undefined;
+    let issuedNumber: string | undefined;
+    let stage: 'prepare' | 'wizard' | 'store' = 'prepare';
+    try {
+      const scan = await getScan(shown.id);
+      if (!scan || scan.key !== shown.key || !openPermitSighting(scan))
+        throw new Error('The sighting changed. Review it again.');
+      // Permits held for the plate (none counting here), including any added at the vehicle since.
+      const [allow, flags] = await Promise.all([getAllowLists(), getFlags()]);
+      const held = findPermits(scan.plate, zone, [...allow, ...fieldPermitList(flags)], scan.meta.capturedAt);
+      if (held.some((h) => h.validity === 'valid' && !h.notYetValid && h.scope === 'applies')) throw new Error('A valid permit for this zone is now held for this plate. Check the vehicle again.');
+      const handoff = buildPermitZoneHandoff({
+        handoffId: crypto.randomUUID(), list: l, zone: { councilCode: zone.councilCode, rpa: zone.rpa }, scan, permitsOnRecord: held.length, checkedAt: Date.now(),
+        officerNumber: officerNumber(settings().officerNumber), device: navigator.userAgent,
+        vehicle: handoffVehicle, plateSecondEntry: { plate: plateSecond, at: Date.now() },
+      });
+      if (disposed) return;
+      handoffId = handoff.handoffId;
+      // Before the wizard: a host that has not adopted contract 1.2 stops here, no number used.
+      await assertHostAcceptsHandoff(host(), handoff);
+      void logAudit('infringement_start', { ...ids, handoffId, offence: '728', basis: 'no_valid_permit', officerNumber: handoff.officerNumber, vehicle: handoffVehicle });
+      stage = 'wizard';
+      const startedAt = Date.now();
+      const res = await start(handoff);
+      void logAudit('infringement_result', { ...ids, handoffId, status: res.status, number: res.number, offenceCode: res.offenceCode, offenceOverridden: !!res.offenceCode && res.offenceCode !== '728', sync: res.sync, ms: Date.now() - startedAt });
+      issuedNumber = res.number;
+      stage = 'store';
+      const scanNow = await getScan(shown.id);
+      if (!scanNow || scanNow.key !== shown.key) {
+        if (res.number) throw new Error(notAttached(res.number));
+      } else {
+        const base = result && result.hotScanIds === r.hotScanIds ? result : r;
+        const out = scanNow.infringement?.number && scanNow.infringement.number === res.number ? scanNow : applyPermitZoneResult(scanNow, handoff, res);
+        if (out !== scanNow) await saveScan(out);
+        result = { ...base, saved: out };
+      }
+    } catch (e) {
+      void logAudit('infringement_error', { ...ids, handoffId, number: issuedNumber, stage, message: (e as Error).message });
+      app.toast(`${stage === 'store' ? 'Infringement result not saved to this sighting' : 'Infringement not started'}: ${(e as Error).message}`, 'error');
+    }
+    phase = 'result';
+    app.update();
+  };
+
+  /* ───────────── Permit displayed in the vehicle (owner 15/12/2026) ───────────── */
+
+  /** Add displayed permit, and 728 when the vehicle has none: on a permit-zone check with no permit counting here. */
+  const unconfirmedActions = (r: ResultState): TemplateResult | typeof nothing => {
+    if (!r.saved || r.saved.infringement?.status === 'issued') return nothing;
+    const offer = currentOffer(r);
+    return html`<div class="mt-3 grid gap-2">
+      <button type="button" class="btn-primary w-full" data-testid="field-permit-add" ?disabled=${phase === 'saving'} @click=${() => openPermitForm()}>${icon('camera')} Add displayed permit</button>
+      ${offer ? issueButton(offer) : nothing}
+      ${offer && !r.dismissedReason
+        ? html`<button type="button" class="btn-secondary w-full" data-testid="dismiss-permit-zone" ?disabled=${phase === 'saving'} @click=${() => { dismissOpen = true; app.update(); }}>${icon('x')} Dismiss offence alert</button>`
+        : nothing}
+    </div>`;
+  };
+
+  const closePermitForm = () => {
+    if (permitForm?.photo) URL.revokeObjectURL(permitForm.photo.url);
+    permitForm = null;
+  };
+
+  const openPermitForm = () => {
+    const r = result;
+    const zone = permitZoneOf(list);
+    if (!r?.saved || !zone) return;
+    closePermitForm();
+    permitForm = emptyFieldPermitForm(r.saved.plate, { councilCode: zone.councilCode, rpa: zone.rpa });
+    void logDiag('field_permit_open', { plate: r.saved.plate, listId: list?.id ?? null, scanId: r.saved.id });
+    app.update();
+  };
+
+  let ocrUnsub: (() => void) | null = null;
+  /** The photographed permit, read on the device; the officer checks what it fills in. */
+  const readPermitPhoto = async (file: File) => {
+    const f = permitForm;
+    if (!f || f.reading) return;
+    if (f.photo) URL.revokeObjectURL(f.photo.url);
+    permitForm = { ...f, photo: { file, url: URL.createObjectURL(file) }, reading: true, status: undefined, error: '' };
+    app.update();
+    ocrUnsub?.();
+    ocrUnsub = onOcrStatus((st) => {
+      if (permitForm?.reading) { permitForm = { ...permitForm, status: st.progress < 1 ? `${st.status} ${Math.round(st.progress * 100)}%` : 'Reading the permit…' }; app.update(); }
+    });
+    const startedAt = Date.now();
+    try {
+      const canvas = resizeCanvas(await fileToCanvas(file), 2400);
+      const r = await recogniseText(canvas);
+      const read = readPermitText(r.text, permitForm?.input.plate ?? '');
+      if (permitForm) permitForm = applyPermitRead(permitForm, read);
+      void logDiag('field_permit_read', { plate: permitForm?.input.plate ?? '', ms: Date.now() - startedAt, chars: r.text.length, confidence: r.confidence,
+        found: ['permitNo', 'area', 'validFrom', 'validTo'].filter((k) => !!read[k as keyof typeof read]), plateOnPermit: read.plate });
+      if (!r.text.trim()) app.toast('No text found on the photo. Retake it closer, or fill in the form.', 'warn');
+    } catch (e) {
+      app.toast(`The permit could not be read: ${(e as Error).message}. Fill in the form.`, 'warn');
+    } finally {
+      ocrUnsub?.();
+      ocrUnsub = null;
+      if (permitForm) permitForm = { ...permitForm, reading: false, status: undefined };
+      app.update();
+    }
+  };
+
+  /** What the permit as entered means here, before it is saved. */
+  const permitPreview = (f: FieldPermitForm): FieldPermitPreview => {
+    const zone = permitZoneOf(list);
+    const r = result;
+    if (!zone || !r?.saved) return { kind: 'incomplete', why: 'This kerb is not a permit zone now.' };
+    const at = r.saved.meta.capturedAt;
+    const err = fieldPermitError(f.input, localDateString(Date.now()));
+    if (err) return { kind: 'incomplete', why: err };
+    const flag = fieldPermitFlag(f.input, Date.now(), r.saved.id);
+    const hit = findPermits(r.saved.plate, zone, fieldPermitList([flag]), at)[0];
+    if (hit && hit.validity === 'valid' && !hit.notYetValid && hit.scope === 'applies') return { kind: 'applies' };
+    const why = !hit ? 'This permit does not cover this zone.'
+      : hit.notYetValid ? 'This permit has not started yet: the vehicle stays unconfirmed here.'
+        : hit.scope === 'other_area' ? `This permit is for another ${zone.rpa ? `area than ${zone.rpa}` : 'zone'} or council: the vehicle stays unconfirmed here.`
+          : 'This permit does not cover this zone: the vehicle stays unconfirmed here.';
+    return { kind: 'not_here', why };
+  };
+
+  /** Save the permit (kept, sent to CommandMAPS) and decide the scan again with it held. */
+  const saveFieldPermit = async () => {
+    const f = permitForm;
+    const r = result;
+    const zone = permitZoneOf(list);
+    if (!f || f.saving || f.reading || !r?.saved || !zone) return;
+    const today = localDateString(Date.now());
+    const err = fieldPermitError(f.input, today);
+    if (err) { permitForm = { ...f, error: err }; app.update(); return; }
+    if (f.read?.plate === 'other') {
+      permitForm = { ...f, error: `The permit shows ${f.read.otherPlates.join(', ')}, not ${f.input.plate}. A permit for another vehicle cannot be added to this one.` };
+      app.update();
+      return;
+    }
+    const plate = f.input.plate;
+    const blocked = fieldPermitBlockedBy(await getFlag(plateKey(plate)));
+    if (blocked) {
+      permitForm = { ...f, error: `${plate} is tagged as ${FLAG_LABEL[blocked].toLowerCase()}. That tag is changed in CommandMAPS; this permit cannot be added on the handset.` };
+      app.update();
+      return;
+    }
+    permitForm = { ...f, saving: true, error: '' };
+    app.update();
+    try {
+      const at = Date.now();
+      const photo = f.photo ? await addEvidencePhoto(f.photo.file, 'other', 'camera', at) : undefined;
+      const flag = fieldPermitFlag(f.input, at, r.saved.id);
+      const hit = findPermits(r.saved.plate, zone, fieldPermitList([flag]), r.saved.meta.capturedAt)
+        .find((h) => h.validity === 'valid' && !h.notYetValid && h.scope === 'applies');
+      const fresh = (await getScan(r.saved.id)) ?? r.saved;
+      if (fresh.infringement && fresh.infringement.status !== 'cancelled') throw new Error('This scan has an issued notice. Review the record.');
+      await putFlag(flag);
+      const fieldPermit: NonNullable<ScanRecord['fieldPermit']> = {
+        permitNo: flag.permit!.number!, addedAt: at, ...(photo ? { photo } : {}),
+        read: { filled: [...f.filled], changed: [...f.changed] }, plateOnPermit: f.read?.plate ?? 'not_read',
+      };
+      const saved: ScanRecord = hit
+        ? { ...fresh, outcome: 'permit_valid', exemption: permitExemption(hit), fieldPermit }
+        : { ...fresh, fieldPermit };
+      await saveScan(saved);
+      void logDiag('field_permit_saved', { plate, listId: list?.id ?? null, scanId: saved.id, permitNo: fieldPermit.permitNo, types: flag.permit?.types ?? [], appliesHere: !!hit,
+        filled: fieldPermit.read.filled, changed: fieldPermit.read.changed, plateOnPermit: fieldPermit.plateOnPermit, photo: !!photo });
+      result = { ...r, saved, ...(hit && saved.outcome === 'permit_valid' ? { decision: { kind: 'timed_exempt', hit } } : {}) };
+      closePermitForm();
+      app.toast(hit ? 'Permit added · recorded as valid here.' : 'Permit added. It does not cover this zone: the vehicle stays unconfirmed.', hit ? 'success' : 'warn');
+      feedback(hit ? 'ok' : 'warn', settings());
+    } catch (e) {
+      if (permitForm) permitForm = { ...permitForm, error: `Not saved: ${(e as Error).message}` };
+    } finally {
+      if (permitForm) permitForm = { ...permitForm, saving: false };
+      app.update();
+    }
+  };
+
+  const fieldPermitSheetView = (f: FieldPermitForm) => fieldPermitSheet({
+    form: f,
+    preview: permitPreview(f),
+    onPhoto: (file) => void readPermitPhoto(file),
+    onEdit: (patch) => { if (permitForm) { permitForm = editFieldPermit(permitForm, patch); app.update(); } },
+    onSave: () => void saveFieldPermit(),
+    onCancel: () => { closePermitForm(); app.update(); },
+  });
+
   const handoffSheet = (offer: OffenceOffer) => infringementHandoffSheet({
     first: result?.saved?.plate ?? '', offer, handoffVehicle, plateSecond, fromScan: handoffFromScan,
     onVehicle: (patch) => {
@@ -2946,6 +3511,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         ${r.hotHits.length ? hotAlert(r.hotHits) : nothing}
         ${r.hotHits.some((h) => h.strength === 'exact') ? hotAckPanel(r) : nothing}
         ${r.dismissedReason ? dismissedBanner(r.dismissedReason) : nothing}
+        ${warningsNote(r)}
         ${elsewhereBanner(r)}
         ${decisionPanel(r)}
         ${linkedNote(r)}
@@ -2956,13 +3522,23 @@ export function scanView(params: Record<string, string>, app: App): View {
           : nothing}
       </div>
       <div class="fixed inset-x-0 bottom-0 z-30 border-t border-neutral-200 bg-surface px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] shadow-lg">
-        <button type="button" class="btn-primary mx-auto flex w-full max-w-xl py-4 text-md" data-testid="next-scan" ?disabled=${phase === 'saving' || openDecision(r)} @click=${resetToLive}>
-          ${icon('camera', 'h-6 w-6', 1.75)} Next scan
-        </button>
+        ${advance && advance.scanId === r.saved?.id
+          ? html`<div class="mx-auto grid w-full max-w-xl grid-cols-[1fr_auto] gap-3">
+              <button type="button" class="btn-primary flex py-4 text-md" data-testid="next-scan" @click=${resetToLive}>
+                ${icon('camera', 'h-6 w-6', 1.75)} <span data-testid="advance-countdown">Next plate now</span>
+              </button>
+              <button type="button" class="btn-secondary py-4" data-testid="advance-stay" @click=${stayOnResult}>Stay</button>
+            </div>
+            <div class="advance-bar mx-auto mt-2 h-1 w-full max-w-xl overflow-hidden rounded bg-neutral-200" aria-hidden="true"><div class="advance-fill h-full bg-primary"></div></div>
+            <p class="sr-only" role="status">Moving to the next plate in ${Math.round(ADVANCE_MS / 1000)} seconds</p>`
+          : html`<button type="button" class="btn-primary mx-auto flex w-full max-w-xl py-4 text-md" data-testid="next-scan" ?disabled=${phase === 'saving' || openDecision(r)} @click=${resetToLive}>
+              ${icon('camera', 'h-6 w-6', 1.75)} ${fromPatrol && reviewing && queue.length ? 'Next plate' : 'Next scan'}
+            </button>`}
       </div>
       ${r.decision.kind === 'timed_flag_check' ? flagSheet(r.decision) : nothing}
       ${r.decision.kind === 'timed_permit' || r.decision.kind === 'zone_permits' ? permitSheet(r.decision) : nothing}
       ${dismissOpen ? dismissSheet(r) : nothing}
+      ${permitForm ? fieldPermitSheetView(permitForm) : nothing}
       ${handoffOffer ? handoffSheet(handoffOffer) : nothing}
       ${positionAsk ? positionSheet(positionAsk) : nothing}
     </div>`;
@@ -3159,7 +3735,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     return banner(
       'active',
       `Offence alert dismissed · ${DISMISS_LABEL[reason]}`,
-      [reason === 'disability_permit' && result?.comparison ? `Allowance doubled to ${formatMinutes(result.comparison.observation.limitMinutes)} · ends ${formatClock(result.comparison.observation.allowanceEndsAt)} · no payment required` : '', flag ? 'Plate tagged from tomorrow' : ''].filter(Boolean).join(' · ') || undefined,
+      [reason === 'disability_permit' && result?.comparison ? `Allowance doubled to ${formatMinutes(result.comparison.observation.limitMinutes)} · ends ${formatClock(result.comparison.observation.allowanceEndsAt)} · no payment required` : '', flag ? 'Plate tagged from tomorrow' : '',
+        reason === 'warning' && result?.saved?.warning ? `${result.saved.warning.offenceCode} warning recorded · officer ${result.saved.warning.officerNumber} · saved to the vehicle's history` : '',
+        reason === 'driver_returned' && result?.saved?.alertDismissal?.offenceCode ? `${result.saved.alertDismissal.offenceCode} not issued · timing closed` : ''].filter(Boolean).join(' · ') || undefined,
       'alert-dismissed',
     );
   };
@@ -3265,21 +3843,28 @@ export function scanView(params: Record<string, string>, app: App): View {
     const statutory = isStatutoryRestriction(code) || isStatutoryRestriction(description);
     // Ticket displayed only where payment is required.
     const overstay = d.kind === 'timed_resighting' && d.overstay;
-    const reasons = dismissReasonsFor({ paid: isPaidSpace(), overstay, statutory });
+    const offer = currentOffer(r);
+    const permitZone = d.kind === 'permit_unconfirmed';
+    const reasons = dismissReasonsFor({ paid: isPaidSpace(), overstay, statutory, offence: !!offer, permitZone });
+    const warningOff = warningBlocked(officerNumber(settings().officerNumber));
     const blocked = held
       ? (disabilityDoubles(held.code, held.description) ? null : isDisabilityOnlyRestriction(held.code, held.description) ? 'disability_only' : 'not_eligible')
       : obs && r.saved ? disabilityBlocked(obs, r.saved.meta.capturedAt, description) : null;
     return decisionSheet({
       testid: 'dismiss-sheet',
-      pill: overstay ? statusPill('overstay') : statusPill('verify', held ? 'Not timed yet' : 'No payment'),
-      title: overstay ? 'Dismiss offence alert' : 'Dismiss',
+      pill: overstay || permitZone ? statusPill('overstay', offer ? `${offer.code} eligible` : undefined) : statusPill('verify', held ? 'Not timed yet' : 'No payment'),
+      title: overstay || offer ? 'Dismiss offence alert' : 'Dismiss',
       onClose: () => { dismissOpen = false; app.update(); },
       body: html`<p>Choose a reason.</p>
-        ${statutory ? html`<p class="mt-2 text-alert-strong"><span class="font-plate">${code}</span> statutory: permits do not exempt.</p>` : nothing}`,
+        ${statutory && !permitZone ? html`<p class="mt-2 text-alert-strong"><span class="font-plate">${code}</span> statutory: permits do not exempt.</p>` : nothing}`,
       actions: html`${reasons.map((x) => {
+        const offence = OFFENCE_DISMISS_REASONS.includes(x.reason);
         const off = x.reason === 'disability_permit' && blocked;
-        return html`<button type="button" class="btn-secondary h-auto flex-col items-start gap-0 text-left" data-testid=${`dismiss-${x.reason}`} ?disabled=${!!off} @click=${() => void dismissAlert(x.reason)}>
-          <span>${x.label}</span><span class="text-sm font-normal text-neutral-600">${off ? DISABILITY_BLOCKED_TEXT[blocked] : x.hint}</span>
+        const noOfficer = x.reason === 'warning' && warningOff;
+        const hint = off ? DISABILITY_BLOCKED_TEXT[blocked] : noOfficer ? warningOff : offence && offer ? `${offer.code} · ${x.hint}` : x.hint;
+        return html`<button type="button" class="btn-secondary h-auto flex-col items-start gap-0 text-left" data-testid=${`dismiss-${x.reason}`} ?disabled=${!!off || !!noOfficer}
+          @click=${() => void (offence ? dismissOffence(x.reason) : dismissAlert(x.reason))}>
+          <span>${x.label}</span><span class="text-sm font-normal text-neutral-600">${hint}</span>
         </button>`;
       })}
         <button type="button" class="btn-ghost" @click=${() => { dismissOpen = false; app.update(); }}>Cancel</button>`,
@@ -3403,6 +3988,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       urls.revokeAll();
     },
     render() {
+      queueMicrotask(syncAdvance);
       return html`
         <input ${ref(fileRef)} type="file" accept="image/*" capture="environment" class="hidden"
           @change=${(e: Event) => {
@@ -3415,6 +4001,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         ${phase === 'confirm' || (phase === 'saving' && !result) ? confirmPanel() : nothing}
         ${phase === 'result' || (phase === 'saving' && result) ? resultPanel() : nothing}
         ${phase === 'no_camera' ? noCameraPanel() : nothing}
+        ${viewer.render()}
       `;
     },
   };

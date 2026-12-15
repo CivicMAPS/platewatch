@@ -236,6 +236,11 @@ export class App {
       </section>`;
   }
 
+  /** Whether a confirmation sheet is waiting for the officer. */
+  modalOpen(): boolean {
+    return !!this.confirmReq;
+  }
+
   confirm(opts: { title: string; body: string; confirmLabel?: string; cancelLabel?: string; danger?: boolean; status?: TemplateResult }): Promise<boolean> {
     this.confirmReq?.resolve(false);
     return new Promise((resolve) => {

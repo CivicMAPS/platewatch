@@ -23,8 +23,8 @@ import { googleMapsConfigured, historyMapId, loadGoogleMaps, onMapsAuthFailure }
 import { host } from '../../lib/host';
 import { loadRoadReference, pointsFor } from '../../lib/kerbPositions';
 import {
-  accuracyRadius, patrolFocus, patrolPosition, assignedZoneId, currentZoneId, frameAround, headingLabel, inZone, lineWithin, orderAlong, PIN_CLASSES, PIN_LABELS, pinState, SEGMENT_STYLES,
-  segmentStatus, usableHeading, within, ZONE_STYLES, zoneName, zonePaths, zonesFromFile, zoneState, zoneStatus, type PinState, type SegmentStatus, type ZoneMembership,
+  accuracyRadius, patrolFocus, patrolPosition, assignedZoneId, currentZoneId, frameAround, inZone, lineWithin, orderAlong, PIN_CLASSES, PIN_LABELS, pinState, SEGMENT_STYLES,
+  segmentStatus, within, ZONE_STYLES, zoneName, zonePaths, zonesFromFile, zoneState, zoneStatus, type PinState, type SegmentStatus, type ZoneMembership,
 } from '../../lib/patrolMap';
 import { autoSegmentName } from '../../lib/displayText';
 import { planReturns } from '../../lib/patrolRoute';
@@ -35,6 +35,7 @@ import { isPlaceholderList } from '../../lib/restrictionReport';
 import { formatClock, formatUntil } from '../../lib/time';
 import type { GeoFix, Observation, PermitZoneList, TimedList } from '../../lib/types';
 import type { App, View } from '../app';
+import { patrolCompass } from '../patrolCompass';
 import { patrolControls } from '../patrolControls';
 import { icon } from '../components';
 import { locationMap, type LocationLine, type LocationPin } from '../locationMap';
@@ -63,11 +64,11 @@ interface Pin { observation: Observation; id: string; plate: string; at: LatLng;
 /** A design-system colour (CSS variable) as Google Maps needs it. */
 const cssColour = (token: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(token).trim() || fallback;
 
-function ownMarkerElement(heading: number | null): HTMLElement {
+function ownMarkerElement(): HTMLElement {
   const el = document.createElement('div');
   el.className = 'relative h-10 w-10';
   el.dataset.testid = 'own-marker';
-  el.innerHTML = `${heading === null ? '' : `<svg class="absolute inset-0 h-10 w-10" viewBox="0 0 40 40" style="transform: rotate(${heading}deg)" aria-hidden="true"><path d="M20 2 L27 17 L13 17 Z" fill="var(--status-pending)" fill-opacity="0.85"/></svg>`}
+  el.innerHTML = `<svg class="absolute inset-0 h-10 w-10" viewBox="0 0 40 40" style="display:none" aria-hidden="true"><path d="M20 2 L27 17 L13 17 Z" fill="var(--status-pending)" fill-opacity="0.85"/></svg>
     <span class="absolute top-1/2 left-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-pending shadow"></span>`;
   return el;
 }
@@ -337,6 +338,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     if (own) own.map = null;
     circle?.setMap(null);
     own = undefined;
+    compass.googleMarker();
     circle = undefined;
     gmap = undefined;
     canvas.replaceChildren();
@@ -390,9 +392,11 @@ export function mapView(_params: Record<string, string>, app: App): View {
     if (!gmap || !lib) return;
     const p = here();
     if (!p) return;
-    const heading = usableHeading(position.live ? fix?.heading : null);
-    if (!own) own = new lib.AdvancedMarkerElement({ map: gmap, position: p, title: 'Your position', zIndex: 50, content: ownMarkerElement(heading) });
-    else { own.position = p; own.content = ownMarkerElement(heading); }
+    if (!own) {
+      const content = ownMarkerElement();
+      compass.googleMarker(content.querySelector('svg')!);
+      own = new lib.AdvancedMarkerElement({ map: gmap, position: p, title: 'Your position', zIndex: 50, content });
+    } else own.position = p;
     const radius = accuracyRadius(fix?.accuracy);
     const colour = cssColour('--status-pending', '#2563EB');
     if (!circle) circle = new google.maps.Circle({ map: gmap, center: p, radius, strokeColor: colour, strokeOpacity: 0.4, strokeWeight: 1, fillColor: colour, fillOpacity: 0.12, clickable: false });
@@ -417,18 +421,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     drawGoogle(); app.update();
   };
 
-  function compass(): TemplateResult | typeof nothing {
-    const heading = usableHeading(position.live ? fix?.heading : null);
-    // A position fix can be precise while GPS has no direction of travel.
-    const label = heading === null ? 'North up' : headingLabel(heading);
-    return html`<div class="pointer-events-none absolute top-32 right-3 z-20 flex h-14 w-14 flex-col items-center justify-center rounded-full border border-primary-light/60 bg-primary-dark shadow-lg"
-      role="img" aria-label=${heading === null ? 'North up, GPS heading unavailable' : `GPS course ${label}`} data-testid="compass">
-      ${heading === null ? html`<span aria-hidden="true" class="text-xl font-bold leading-none text-accent">↑</span>` : html`<svg class="h-8 w-8" viewBox="0 0 24 24" style=${`transform: rotate(${heading}deg)`} aria-hidden="true">
-        <path d="M12 2 L15 11 L12 9 L9 11 Z" fill="var(--status-pending)" /><path d="M12 22 L9 13 L12 15 L15 13 Z" fill="var(--civic-neutral-500)" />
-      </svg>`}
-      <span class="text-[10px] font-bold leading-none text-white">${label}</span>
-    </div>`;
-  }
+  const compass = patrolCompass(message => app.toast(message));
 
   function controls(online: boolean): TemplateResult {
     const active = !!safetyState().code1 || !!escalatedCode1().length;
@@ -675,12 +668,10 @@ export function mapView(_params: Record<string, string>, app: App): View {
       id: z.id, label: zoneName(z), colour: zoneColour(z), rings: zonePaths(z), ...ZONE_STYLES[zoneState(z.id, ids)],
       select: () => { closeWork(); layersOpen = false; selectedZone = selectedZone === z.id ? null : z.id; app.update(); },
     })).sort((a, b) => a.zIndex - b.zIndex) : [];
-    const heading = position.live ? usableHeading(fix?.heading) : null;
     const stopOrder = new Map(route?.ordered.map((stop, index) => [stop.id, index + 1]));
     const mapPins: LocationPin[] = [
       ...(fix && near(here()!) ? [{ id: 'own', fix, selected: true, radiusM: position.live ? accuracyRadius(fix.accuracy) : 0,
-        marker: html`${heading === null ? nothing : html`<svg class="absolute -inset-2 h-10 w-10" viewBox="0 0 40 40"
-          style=${`transform:rotate(${heading}deg)`} aria-hidden="true" data-testid="heading-wedge"><path d="M20 0 L26 9 L14 9 Z" fill="var(--status-pending)"/></svg>`}<span data-testid="own-marker" class="pointer-events-none block h-6 w-6 rounded-full border-4 border-pending ring-2 ring-white shadow"></span>` }] : []),
+        marker: html`<svg ${ref(compass.marker)} class="absolute -inset-2 h-10 w-10" viewBox="0 0 40 40" aria-hidden="true" data-testid="heading-wedge"><path d="M20 0 L26 9 L14 9 Z" fill="var(--status-pending)"/></svg><span data-testid="own-marker" class="pointer-events-none block h-6 w-6 rounded-full border-4 border-pending ring-2 ring-white shadow"></span>` }] : []),
       ...beacons().filter(a => near(a.at)).map(a => ({
         id: 'incident-' + a.id, fix: { latitude: a.at.lat, longitude: a.at.lng }, selected: true,
         marker: html`<span class=${beaconStyle}>${a.label}</span>`,
@@ -710,9 +701,11 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const previousRoute = route;
     position = patrolPosition(geo.state, Date.now());
     fix = geo.state.status === 'fix' ? geo.state.fix : null;
+    compass.position(position.live ? fix : null);
     if (!fix) {
       if (own) own.map = null;
       own = undefined;
+      compass.googleMarker();
       circle?.setMap(null);
       circle = undefined;
     }
@@ -781,6 +774,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
         drawGoogle();
         app.update();
       });
+      compass.start();
       unsubGeo = geo.subscribe(updatePosition);
       startWatch();
       clock = window.setInterval(() => {
@@ -803,6 +797,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       document.removeEventListener('visibilitychange', resume);
       unsubBackend?.();
       unsubSafety?.();
+      compass.close();
       unsubGeo?.();
       unsubAuth?.();
       if (geoStarted) geo.stop();
@@ -822,7 +817,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
                 ${state === 'loading' ? html`<p class="absolute inset-0 grid place-items-center text-sm text-neutral-600" role="status">Loading Google Maps…</p>` : nothing}
                 `
             : offlineMap()}
-          ${navigation()}${compass()}${controls(online)}
+          ${navigation()}${compass.button()}${controls(online)}
           ${routeBar()}${zonePanel()}${workPanel()}
         </main>
       </div>`;

@@ -17,7 +17,7 @@ import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
-import { applyInfringementResult, type InfringementHandoff, type InfringementResult } from './infringement';
+import { applyInfringementResult, openPermitSighting, type InfringementHandoff, type InfringementResult } from './infringement';
 import { logAudit } from './audit';
 import { buildIssuedRecord, type WizardValues } from './issuance';
 import { evidencePhotoBlob } from './evidencePhotos';
@@ -1023,6 +1023,14 @@ async function runIssueWizard(args: WizardArgs): Promise<{ result: InfringementR
       return { result: { status: 'cancelled', number: b.number } };
     }
     return await serialPayment(async () => {
+      if (!args.reissueOf && args.handoff.offence.suggestedCode === '728') {
+        const scan = await getScan(args.scanId);
+        if (!scan || !openPermitSighting(scan)) {
+          await closeNumber(b.number, null);
+          requestSync(100);
+          throw new Error('Permit sighting changed while the wizard was open. Review it before issuing.');
+        }
+      }
       if (!args.reissueOf && !(await wizardPaymentIsCurrent(args.handoff, args.scanId, outcome.values.offenceCode))) {
         await closeNumber(b.number, null);
         requestSync(100);

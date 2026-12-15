@@ -219,6 +219,11 @@ describe('728 at a permit-zone check (owner 15/12/2026, hand-off contract 1.2)',
     expect(() => buildPermitZoneHandoff({ ...args, plateSecondEntry: { plate: 'QXS988', at: 1 } })).toThrow(/do not match/);
   });
 
+  it.each(['driver_returned', 'warning'] as const)('blocks a 728 after %s even when the outcome is unchanged', reason => {
+    const scan = { ...pz, alertDismissal: { reason, at: t(14, 45) } };
+    expect(() => buildPermitZoneHandoff({ ...args, scan })).toThrow(/permit-zone check/);
+  });
+
   it('the issued number is stored on the scan; there is no timing to close', () => {
     const out = applyPermitZoneResult(pz, h, { status: 'issued', number: '12345260101001000017', issuedAt: t(14, 50) });
     expect(out.infringement).toMatchObject({ status: 'issued', number: '12345260101001000017', offenceCode: '728', offenceOverridden: false, timeFrom: t(14, 41, 19), offenceAt: t(14, 41, 19) });

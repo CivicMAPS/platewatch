@@ -71,7 +71,7 @@ import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, handoffVehicl
 import { comboField } from '../comboField';
 import { areaStateOf, inheritVehicle, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
-import { applyInfringementResult, applyPermitZoneResult, notAttached, buildHandoff, buildPermitZoneHandoff, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
+import { applyInfringementResult, applyPermitZoneResult, notAttached, buildHandoff, buildPermitZoneHandoff, openPermitSighting, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
 import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
 import { applyPermitRead, editFieldPermit, emptyFieldPermitForm, fieldPermitSheet, type FieldPermitForm, type FieldPermitPreview } from '../fieldPermitSheet';
 import { addEvidencePhoto } from '../../lib/evidencePhotos';
@@ -3058,11 +3058,10 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /** The offer the current result supports now, for the hand-off (re-checked at Start). */
   const currentOffer = (r = result): OffenceOffer | null => {
-    // Owner 15/12/2026: 728 at a permit-zone check with no permit counting here.
-    if (r?.decision.kind === 'permit_unconfirmed') return r.saved?.outcome === 'permit_unconfirmed' && pending ? permitZoneOffer(r.saved.meta.capturedAt) : null;
-    const o = r ? offerTiming(r) : undefined;
-    if (!r || !o || !pending) return null;
-    if (closedByDismissal(r)) return null;
+    if (!r || !pending || closedByDismissal(r)) return null;
+    if (r.decision.kind === 'permit_unconfirmed') return r.saved && openPermitSighting(r.saved) ? permitZoneOffer(r.saved.meta.capturedAt) : null;
+    const o = offerTiming(r);
+    if (!o) return null;
     return offerAt(r, o, pending.meta.capturedAt);
   };
 
@@ -3271,7 +3270,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const offer = handoffOffer;
     const l = list;
     const zone = permitZoneOf(l);
-    if (!start || !r?.saved || offer?.code !== '728' || !l || !zone || (l.type !== 'permit_zone' && l.type !== 'timed') || phase !== 'result') {
+    if (!start || !r?.saved || closedByDismissal(r) || offer?.code !== '728' || !l || !zone || (l.type !== 'permit_zone' && l.type !== 'timed') || phase !== 'result') {
       const missing = Object.entries({ host: !start, sighting: !r?.saved, offer: offer?.code !== '728', list: !zone, phase: phase !== 'result' }).filter(([, m]) => m).map(([k]) => k);
       void logAudit('infringement_error', { view: 'scan', plate: r?.saved?.plate, scanId: r?.saved?.id, stage: 'prepare', message: 'not ready', missing, phase });
       return;
@@ -3286,7 +3285,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     let stage: 'prepare' | 'wizard' | 'store' = 'prepare';
     try {
       const scan = await getScan(shown.id);
-      if (!scan || scan.key !== shown.key || scan.outcome !== 'permit_unconfirmed' || (scan.infringement && scan.infringement.status !== 'cancelled'))
+      if (!scan || scan.key !== shown.key || !openPermitSighting(scan))
         throw new Error('The sighting changed. Review it again.');
       // Permits held for the plate (none counting here), including any added at the vehicle since.
       const [allow, flags] = await Promise.all([getAllowLists(), getFlags()]);

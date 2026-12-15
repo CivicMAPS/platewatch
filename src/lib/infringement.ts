@@ -234,6 +234,11 @@ export function buildHandoff(args: {
   return { schemaVersion: minimumHandoffVersion(body), ...body };
 }
 
+export function openPermitSighting(scan: ScanRecord): boolean {
+  return scan.outcome === 'permit_unconfirmed' && !scan.alertDismissal && !scan.warning &&
+    (!scan.infringement || scan.infringement.status === 'cancelled');
+}
+
 /**
  * 728 at a permit-zone check (owner 15/12/2026; hand-off contract 1.2): the pre-fill for the wizard.
  * The offence is at the scan, so time from and time to are the scan time; there is no timing
@@ -254,7 +259,7 @@ export function buildPermitZoneHandoff(args: {
   plateSecondEntry: { plate: string; at: number };
 }): InfringementHandoff {
   if (plateReentry(args.scan.plate, args.plateSecondEntry.plate) !== 'match') throw new Error('The licence plate entries do not match.');
-  if (args.scan.outcome !== 'permit_unconfirmed') throw new Error('Only a permit-zone check with no valid permit can become a 728.');
+  if (!openPermitSighting(args.scan)) throw new Error('Only a permit-zone check with no valid permit can become a 728.');
   if (args.scan.captureMethod === 'typed') throw new Error('Capture a photo before issuing an infringement.');
   const { list: l, scan } = args;
   const segment = scan.meta.segment ?? l.segment;

@@ -485,6 +485,9 @@ async function main() {
     await page.click('[data-testid=shutter]');
     await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
     await type('[data-testid=plate-input]', plate);
+    if (plate.startsWith('QQQ')) await page.evaluate(() => {
+      window.EnforcementMAPS = { handoffVersions: ['1.2'], startInfringement: async () => ({ status: 'cancelled' }) };
+    });
     await page.click('[data-testid=check]');
     if (plate === 'RES001') {
       await page.waitForSelector('[data-testid=result-exempt]');
@@ -526,23 +529,27 @@ async function main() {
       if (!(await page.$eval('[data-testid=dismiss-warning]', (b) => b.disabled))) throw new Error('Official warning enabled without an officer number');
       await page.click('[data-testid=dismiss-driver_returned]');
       await page.waitForSelector('[data-testid=alert-dismissed]', { visible: true });
+      if (await page.$('[data-testid=issue-infringement]')) throw new Error('Dismissed 728 still offers issuance');
       const drtv = await page.$eval('[data-testid=alert-dismissed]', (e) => e.textContent.replace(/\s+/g, ' '));
       if (!/DRTV/.test(drtv) || !/728 not issued/.test(drtv)) throw new Error(`DRTV banner: ${drtv}`);
       await page.click('[data-testid=next-scan]');
     } else if (!warnedAt) {
       // An official warning with the officer number from the host; saved to the vehicle's history.
       await page.waitForSelector('[data-testid=result-zone-unconfirmed]');
-      await page.evaluate(() => { window.EnforcementMAPS = { officerNumber: '9001' }; });
+      await page.evaluate(() => { window.EnforcementMAPS.officerNumber = '9001'; });
       await page.click('[data-testid=dismiss-permit-zone]');
       await page.waitForSelector('[data-testid=dismiss-warning]:not([disabled])', { visible: true });
       await page.click('[data-testid=dismiss-warning]');
       await page.waitForSelector('[data-testid=alert-dismissed]', { visible: true });
+      if (await page.$('[data-testid=issue-infringement]')) throw new Error('Dismissed 728 still offers issuance');
       const warned = await page.$eval('[data-testid=alert-dismissed]', (e) => e.textContent.replace(/\s+/g, ' '));
       if (!/Official warning/.test(warned) || !/728 warning recorded · officer 9001/.test(warned)) throw new Error(`warning banner: ${warned}`);
       await page.evaluate(() => { delete window.EnforcementMAPS; });
       warnedAt = Date.now();
       await page.click('[data-testid=next-scan]');
     } else {
+      await page.waitForSelector('[data-testid=issue-infringement]', { visible: true });
+      await page.evaluate(() => { delete window.EnforcementMAPS; });
       // The next scan of that vehicle shows the warning on record.
       await page.waitForSelector('[data-testid=prior-warnings]', { visible: true });
       const prior = await page.$eval('[data-testid=prior-warnings]', (e) => e.textContent.replace(/\s+/g, ' '));

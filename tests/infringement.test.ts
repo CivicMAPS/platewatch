@@ -161,6 +161,15 @@ describe('infringement hand-off payload (WF-S31, requirements §10)', () => {
     const o = applyInfringementResult({ scan: current, observation: obs, handoff, result: { status: 'issued', number: '04471261121001836393', offenceCode: '702', issuedAt: 1 } });
     expect(o.scan.infringement?.offenceOverridden).toBe(true);
   });
+
+  it("keeps a result's times as signed: one issued before 15/12/2026 gets no offence time (review)", () => {
+    const legacy = applyInfringementResult({ scan: current, observation: obs, handoff, result: { status: 'issued', number: '04471261121001836393', issuedAt: t(10, 45), offenceCode: '701', timeFrom: t(10, 0), timeTo: t(10, 44) } });
+    expect(legacy.scan.infringement).toMatchObject({ timeFrom: t(10, 0), timeTo: t(10, 44) });
+    expect(legacy.scan.infringement?.offenceAt).toBeUndefined();
+    const host = applyInfringementResult({ scan: current, observation: obs, handoff, result: { status: 'issued', number: '04471261121001836393', issuedAt: t(10, 45), offenceCode: '701' } });
+    expect(host.scan.infringement?.offenceAt).toEqual(expect.any(Number));
+    expect(host.scan.infringement?.timeTo).toBe(t(10, 45));
+  });
 });
 
 describe('result that cannot be attached (PR 26 review)', () => {

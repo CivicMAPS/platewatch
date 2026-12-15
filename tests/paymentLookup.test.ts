@@ -130,7 +130,7 @@ describe('automatic payment lookup (WF-S30 rev B)', () => {
     const s2 = { id: 's2', meta: meta(t(10)), ...lk, ...withManual(lk, manual, place) };
     expect(s2.paymentConflict).toBe(true);
     const ok = { ...s2, ...approve(s2, 'manual', '4471', t(10, 6)) };
-    expect(timingPaymentFromScans([ok, s1], 's1')).toEqual({ status: 'not_found' });
+    expect(timingPaymentFromScans([ok, s1], 's1')).toEqual({ status: 'not_found', checkedAt: expect.any(Number) });
     const timing = { startedAt: t(8), limitMinutes: 240, graceMinutes: 0, payment: timingPaymentFromScans([s1, ok], 's1') };
     expect(offenceFor(timing, t(10))?.code).toBe('702');
   });

@@ -438,8 +438,12 @@ export interface InfringementRecord {
   number: string;
   offenceCode: string;
   offenceOverridden: boolean;
+  /** Epoch ms: first sighting (records before 15/12/2026: their own time from). */
   timeFrom: number;
-  timeTo: number;
+  /** Epoch ms: offence time. Absent on records issued before 15/12/2026. */
+  offenceAt?: number;
+  /** Epoch ms: overstay (701) only, the same as the issue time. Older records: as entered. */
+  timeTo?: number;
   issuedAt?: number;
   officerNumber: string;
   /** Derived internal 702 classification (702 / 702e, owner 25/11/2026); never shown as a code. */
@@ -537,9 +541,15 @@ export interface IssuedRecord {
   offenceCode: '701' | '702';
   offenceOverridden: boolean;
   internalVariant?: 'no_payment' | 'expired_session' | 'unknown';
-  /** ISO 8601 with offset. */
+  /**
+   * ISO 8601 with offset. Four times, never interchangeable (docs/INFRINGEMENT-TIMES.md):
+   * time from = first sighting; offence time; time to = finalised and printed, 701 only;
+   * issued = finalised and printed. Records without `offenceAt` were issued before 15/12/2026,
+   * when time from could be the paid to and time to was entered by the officer.
+   */
   timeFrom: string;
-  timeTo: string;
+  offenceAt?: string;
+  timeTo?: string;
   issuedAt: string;
   notes: string;
   evidenceOverride?: { reason: string };
@@ -789,6 +799,9 @@ export interface PlateFlag {
  * starts at the first sighting and lasts until the restriction period that
  * was in force at that moment ends (or the officer resets it).
  */
+/** A timing's payment state. `checkedAt` is set when no payment was found: when that was observed. */
+export type TimingPayment = { status: 'paid' | 'not_found'; paidTo?: number; checkedAt?: number };
+
 export interface Observation {
   paymentOnly?: boolean;
   timingLocation?: TimingLocation;
@@ -822,7 +835,8 @@ export interface Observation {
   /** A valid FS permit in a paid foreshore space: no payment required (no payment check, never 702); time limits apply. */
   paymentWaived?: 'foreshore' | 'ticket';
   /** Payment check result carried forward from the first scan so a re-scan can compare (WF-S30). */
-  payment?: { status: 'paid' | 'not_found'; paidTo?: number };
+  /** `checkedAt`: when no payment was found (epoch ms), the minute non-payment was observed. */
+  payment?: TimingPayment;
   /**
    * Disability permit displayed: the allowance is twice the signed time (timed and paid + timed
    * spaces). `limitMinutes` / `allowanceEndsAt` hold the doubled values; this keeps the signed one.

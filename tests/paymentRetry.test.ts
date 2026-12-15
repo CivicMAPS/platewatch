@@ -63,7 +63,7 @@ describe('payment lookup retry (OQ30-12)', () => {
     const s = await getScan('r1');
     expect(s?.paymentLookup?.state).toBe('not_found');
     expect(s?.payment).toMatchObject({ status: 'not_found', method: 'lookup' });
-    expect((await getObservation('retry-obs'))?.payment).toEqual({ status: 'not_found' });
+    expect((await getObservation('retry-obs'))?.payment).toEqual({ status: 'not_found', checkedAt: expect.any(Number) });
     // Answered once: not retried again.
     expect(await retryUncheckedLookups(deps(async () => []))).toBe(0);
   });

@@ -31,6 +31,11 @@ import { flagPermit } from './permitList';
 import { HANDOFF_VERSIONS, UNDECLARED_HOST_VERSIONS, type HandoffVersion } from './handoffContract';
 import type { HotHitPayload, InfringementRecord, IssuedRecord, ServiceEvent, PatrolAreaAssignment, PaymentSession, PlateFlag, PlateList, ScanRecord, Settings, SharedSighting, VoidReason } from './types';
 
+
+/** Epoch-ms times of an issued record (`offenceAt` and `timeTo` only when the record has them). */
+function recordTimes(r: Pick<IssuedRecord, 'timeFrom' | 'offenceAt' | 'timeTo'>): { timeFrom: number; offenceAt?: number; timeTo?: number } {
+  return { timeFrom: Date.parse(r.timeFrom), ...(r.offenceAt ? { offenceAt: Date.parse(r.offenceAt) } : {}), ...(r.timeTo ? { timeTo: Date.parse(r.timeTo) } : {}) };
+}
 export interface BackendState {
   configured: boolean;
   device?: { keyId: string; status: 'pending' | 'approved' | 'revoked' | 'unregistered'; council?: string; hotAckSeconds?: number };
@@ -635,7 +640,7 @@ async function storeSignedIssue(b: StoredBundle, repairEvidence = true): Promise
   if (cur && cur.number !== r.reissueOf && cur.status !== 'cancelled') return false;
   const handoff = r.handoff as InfringementHandoff;
   const obs = scan.observationId ? await getObservation(scan.observationId) : undefined;
-  const result: InfringementResult = { status: 'issued', number: b.number, offenceCode: r.offenceCode, timeFrom: Date.parse(r.timeFrom), timeTo: Date.parse(r.timeTo), issuedAt: Date.parse(r.issuedAt), sync: 'pending' };
+  const result: InfringementResult = { status: 'issued', number: b.number, offenceCode: r.offenceCode, ...recordTimes(r), issuedAt: Date.parse(r.issuedAt), sync: 'pending' };
   const out = applyInfringementResult({ scan, observation: obs ?? ({} as never), handoff, result });
   const reissued = !!cur && cur.number === r.reissueOf;
   const next: ScanRecord = !cur
@@ -1009,13 +1014,13 @@ async function runIssueWizard(args: WizardArgs): Promise<{ result: InfringementR
       }
       if (issueScope !== serverScope()) throw new Error('The test backend changed before signing.');
       const issuedAt = Date.now();
-      const record = buildIssuedRecord({ number: b.number, handoff: args.handoff, values: outcome.values, issuedAt: toLocalIso(issuedAt), toIso: toLocalIso, ...(args.reissueOf ? { reissueOf: args.reissueOf, reissueReason: args.reissueReason } : {}) });
+      const record = buildIssuedRecord({ number: b.number, handoff: args.handoff, values: outcome.values, issuedAt: toLocalIso(issuedAt), ...(args.reissueOf ? { reissueOf: args.reissueOf, reissueReason: args.reissueReason } : {}) });
       const signed = await closeNumber(b.number, record, issuedAt);
       if (!args.reissueOf) await storeSignedIssue(signed, false);
       requestSync(100);
       return {
         record,
-        result: { status: 'issued', number: b.number, offenceCode: record.offenceCode, timeFrom: Date.parse(record.timeFrom), timeTo: Date.parse(record.timeTo), issuedAt, sync: 'pending' },
+        result: { status: 'issued', number: b.number, offenceCode: record.offenceCode, ...recordTimes(record), issuedAt, sync: 'pending' },
       };
     });
   } finally {
@@ -1043,7 +1048,7 @@ export async function reissue(scan: ScanRecord, reason: VoidReason): Promise<Sca
   const { result } = await runIssueWizard({
     handoff,
     scanId: scan.id,
-    initial: { offenceCode: orig.record.offenceCode, notes: orig.record.notes, vehicle: orig.record.vehicle, evidenceOverride: orig.record.evidenceOverride?.reason, timeTo: Date.parse(orig.record.timeTo), ...(orig.record.photos?.length ? { photos: orig.record.photos } : {}), ...(orig.record.service ? { service: orig.record.service } : {}) },
+    initial: { offenceCode: orig.record.offenceCode, notes: orig.record.notes, vehicle: orig.record.vehicle, evidenceOverride: orig.record.evidenceOverride?.reason, ...(orig.record.photos?.length ? { photos: orig.record.photos } : {}), ...(orig.record.service ? { service: orig.record.service } : {}) },
     reissueOf: cur.number,
     reissueReason: reason,
   });
@@ -1053,7 +1058,7 @@ export async function reissue(scan: ScanRecord, reason: VoidReason): Promise<Sca
   const fresh: InfringementRecord = {
     status: result.status === 'issued' ? 'issued' : 'cancelled', sync: known?.sync ?? 'pending', pinSource: 'device', handoffId: handoff.handoffId, number: result.number!,
     offenceCode: result.offenceCode ?? orig.record.offenceCode, offenceOverridden: (result.offenceCode ?? orig.record.offenceCode) !== handoff.offence.suggestedCode,
-    timeFrom: result.timeFrom ?? Date.parse(orig.record.timeFrom), timeTo: result.timeTo ?? Date.parse(orig.record.timeTo), ...(result.issuedAt ? { issuedAt: result.issuedAt } : {}),
+    ...(result.timeFrom !== undefined ? { timeFrom: result.timeFrom, ...(result.offenceAt !== undefined ? { offenceAt: result.offenceAt } : {}), ...(result.timeTo !== undefined ? { timeTo: result.timeTo } : {}) } : recordTimes(orig.record)), ...(result.issuedAt ? { issuedAt: result.issuedAt } : {}),
     officerNumber: handoff.officerNumber, reissueOf: cur.number,
   };
   const next: ScanRecord =

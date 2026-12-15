@@ -222,7 +222,7 @@ scan. The officer is never offered or shown "702e"; the wizard's offence chips r
 | `statements` | `hash` | Every signed statement, unique per `(key_id, prev_hash)` (no forks) |
 | `chain_heads` | `key_id` | Last accepted statement per key |
 | `pools` | `(officer, day)` | Last accepted sequence |
-| `infringements` | `number` | Status, offence, `internal_variant`, `variant_source`, shortfall, times, location, full issued record, reissue links, void request, `change_no` |
+| `infringements` | `number` | Status, offence, `internal_variant`, `variant_source`, shortfall, times (`time_from`, `offence_at`, `time_to` for 701 only, `issued_at`: [INFRINGEMENT-TIMES.md](INFRINGEMENT-TIMES.md)), location, full issued record, reissue links, void request, `change_no` |
 | `infringement_events` | `id` | Life-cycle audit: allocated, issued, cancelled, void_requested, void_approved / rejected, voided_by_reissue, rejected (business rule; statements kept in the chain), payment_recorded |
 | `scans` / `evidence` | `id` / `scan_id` | Scan metadata (+ thumbnail) / evidence JPEG, SHA-256 checked against the capture hash |
 | `observations`, `hot_events` | `id` | Timings and hot-list entry-log events |

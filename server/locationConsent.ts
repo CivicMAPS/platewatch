@@ -27,7 +27,10 @@ export function pulsePhase(requested: number, now: number) {
 /** Fail closed on restart. No point, bearer token or raw request enters the audit record. */
 export class LocationConsent {
   private readonly points = new Map<string, Point>();
-  private readonly audiences = new Map<string, Set<string>>();
+  private readonly visible = new Set<string>();
+  private readonly audiences = new Map<string, { started: number; recipients: Set<string> }>();
+  // Stop/sign-off can race the asynchronous request audit, before a pulse exists.
+  private readonly requesting = new Set<{ viewer: string; target: string }>();
   private readonly pulses = new Map<string, Pulse>();
 
   constructor(private readonly context: string, private readonly audit: Log,
@@ -56,32 +59,88 @@ export class LocationConsent {
     if (!previous || previous.at < point.at) this.points.set(key(member), { lat: point.lat, lng: point.lng, at: point.at });
   }
 
+  /** Session-scoped only. The transport must resolve the current branch before calling. */
+  setVisible(member: DutyMember, enabled: boolean) {
+    this.check(member, member);
+    if (enabled === true) this.visible.add(key(member));
+    else this.visible.delete(key(member));
+  }
+
   share(member: DutyMember, recipients: DutyMember[]) {
     this.check(member, member);
-    for (const recipient of recipients) this.check(member, recipient);
-    this.audiences.set(key(member), new Set(recipients.map(key)));
+    const id = key(member);
+    for (const recipient of recipients) {
+      this.check(member, recipient);
+      if (recipient.account === member.account) throw new Error('Choose another officer');
+    }
+    if (!recipients.length) {
+      this.audiences.delete(id);
+      return;
+    }
+    const started = this.audiences.get(id)?.started ?? this.now();
+    this.audiences.set(id, { started, recipients: new Set(recipients.map(key)) });
+  }
+
+  sharedSince(viewer: DutyMember, target: DutyMember) {
+    this.check(viewer, target);
+    const share = this.audiences.get(key(target));
+    return share?.recipients.has(key(viewer)) ? share.started : null;
+  }
+
+  /** Stop all outgoing visibility without ending the viewer's incoming shares. */
+  stop(member: DutyMember) {
+    const id = key(member);
+    this.points.delete(id);
+    this.visible.delete(id);
+    this.audiences.delete(id);
+    for (const r of this.requesting) if (r.target === id) this.requesting.delete(r);
+    for (const [k, p] of this.pulses) if (p.target === id) this.pulses.delete(k);
   }
 
   async request(viewer: DutyMember, target: DutyMember) {
-    await this.log('pulse.request', viewer, target);
+    if (viewer.account === target.account) throw new Error('Choose another officer');
+    const attempt = { viewer: key(viewer), target: key(target) };
+    this.requesting.add(attempt);
+    try {
+      await this.log('pulse.request', viewer, target);
+      if (!this.requesting.has(attempt)) throw new Error('Request cancelled');
+    } finally {
+      this.requesting.delete(attempt);
+    }
     const id = pair(viewer, target);
     this.expire();
     const current = this.pulses.get(id);
     if (current) return current.requestId;
     const requestId = crypto.randomUUID();
-    this.pulses.set(id, { requestId, viewer: key(viewer), target: key(target), requested: this.now() });
+    this.pulses.set(id, { requestId, ...attempt, requested: this.now() });
     return requestId;
   }
 
   async answer(target: DutyMember, viewer: DutyMember, requestId: string, reply: Reply) {
     const id = pair(viewer, target);
     const pending = this.pulses.get(id);
+    if (reply !== 'approve' && reply !== 'decline' && reply !== 'standby') throw new Error('Invalid response');
     await this.log('pulse.' + reply, target, viewer);
     this.expire();
     if (!pending || pending.requestId !== requestId || pending !== this.pulses.get(id) || pending.approved !== undefined) throw new Error('No pending request');
     if (reply === 'decline') this.pulses.delete(id);
     else if (reply === 'standby') pending.standby = true;
     else if (reply === 'approve') pending.approved = this.now();
+  }
+
+  /** Only the two participants may inspect a request. No coordinates in status responses. */
+  pulseStatus(caller: DutyMember, peer: DutyMember, requestId: string) {
+    this.check(caller, peer);
+    this.expire();
+    const pulse = [this.pulses.get(pair(caller, peer)), this.pulses.get(pair(peer, caller))]
+      .find(p => p?.requestId === requestId);
+    if (!pulse) return null;
+    return {
+      incoming: pulse.target === key(caller),
+      standby: pulse.approved === undefined && !!pulse.standby,
+      phase: pulse.approved === undefined ? pulsePhase(pulse.requested, this.now()) : 'approved',
+      expiresAt: pulse.approved === undefined ? pulse.requested + 16 * MINUTE : pulse.approved + lifetime,
+    };
   }
 
   async read(viewer: DutyMember, target: DutyMember, requestId?: string) {
@@ -91,7 +150,7 @@ export class LocationConsent {
     const grant = this.pulses.get(pair(viewer, target));
     if (requestId !== undefined) {
       if (grant?.approved === undefined || grant.requestId !== requestId) return null;
-    } else if (key(viewer) !== subject && !this.audiences.get(subject)?.has(key(viewer))) return null;
+    } else if (key(viewer) !== subject && !this.visible.has(subject) && !this.audiences.get(subject)?.recipients.has(key(viewer))) return null;
     const point = this.points.get(subject);
     return point ? { ...point } : null;
   }
@@ -108,9 +167,12 @@ export class LocationConsent {
 
   clear(member: DutyMember) {
     const id = key(member);
-    this.points.delete(id);
-    this.audiences.delete(id);
-    for (const recipients of this.audiences.values()) recipients.delete(id);
-    for (const [k, p] of this.pulses) if (p.viewer === id || p.target === id) this.pulses.delete(k);
+    this.stop(member);
+    for (const [sender, share] of this.audiences) {
+      share.recipients.delete(id);
+      if (!share.recipients.size) this.audiences.delete(sender);
+    }
+    for (const r of this.requesting) if (r.viewer === id) this.requesting.delete(r);
+    for (const [k, p] of this.pulses) if (p.viewer === id) this.pulses.delete(k);
   }
 }

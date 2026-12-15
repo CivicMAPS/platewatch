@@ -135,6 +135,21 @@ export function createIdentity(o: IdentityOptions) {
     return [...new Set(rows.rows.map((x) => x.context_id))].filter((id) => byId.has(id));
   }
 
+  /** Duty alone can outlive a temporary grant. Check the control schema on each lookup. */
+  async function locationAccess(contextId: string) {
+    const context = byId.get(contextId);
+    if (!context) throw new HttpError(403, 'context', 'Unknown duty context.');
+    const { rows } = await ctl.query<{ account_id: string }>(
+      `select g.account_id from context_grants g
+         join accounts a on a.id = g.account_id and a.active and a.council_id = $2
+         join contexts x on x.id = g.context_id and x.status = 'active'
+        where g.context_id = $1 and g.revoked_at is null and g.starts_at <= now()
+          and (g.ends_at is null or g.ends_at > now())`,
+      [contextId, context.councilId],
+    );
+    return { branch: context.branchKey, accounts: rows.map(row => row.account_id) };
+  }
+
   /** The live session for a token, or null (unknown, ended, expired, or the account disabled). */
   async function resolve(token: string): Promise<Resolved | null> {
     if (!/^[0-9a-f]{64}$/.test(token)) return null;
@@ -434,6 +449,7 @@ export function createIdentity(o: IdentityOptions) {
   return {
     handle,
     resolve,
+    locationAccess,
     endSessions,
     countLegacy,
     flush,

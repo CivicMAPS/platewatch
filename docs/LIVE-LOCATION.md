@@ -6,7 +6,17 @@ the two differ, the workplan wins. Written in slice S0, which adds no UI, no han
 migration and no deploy (D22). Routes marked **planned** don't exist yet; each is built in the
 slice named.
 
-**Implementation status for S4.** `server/locationConsent.ts` models named sharing and pair-specific pulse approval in memory. It exposes no endpoint and receives no handset positions. Before connecting it, derive each member from authenticated duty and branch records, enforce grants on every operation, bind durable audit and clear state on revocation. The model alone provides no scheduling, cross-process consistency, directory or transport. Background sharing remains gated by Q5.
+**Phases 06–07 in progress.** The standalone duty API now offers a provisional
+`GET /api/duty/peers` directory. See [backend access rules](BACKEND.md#4b-accounts-sessions-and-duty-ws4-s1b).
+The handset does not send coordinates to this feature. The in-memory model in
+`server/locationConsent.ts` supports session-only branch opt-in, named audiences, share start times,
+outgoing stop, and pair-specific pulse status and reads. Stopping clears the sender's point and
+outgoing permissions. Duty cleanup also removes incoming access.
+
+Before exposing position or consent operations, resolve both parties from current grants, branch
+and duty on every call. Wire durable audit, revocation and sign-off cleanup, reminder delivery,
+cross-process consistency and change-only signals. Remembering the officer's preference across
+sessions remains pending. Background sharing remains gated by Q5.
 
 Sources (read-only): the preview `CivicMAPS/CivicMaps-preview` @ `e53ec8c` (`civicmaps/`) and the
 rebuild `TechCorp25/CivicMaps-rebuild` @ `baa741b`. PlateWatch follows the rebuild's names where they

@@ -303,6 +303,13 @@ adds `alerts.version` for S1c); 019 adds `duty_sessions`.
   Code 1 recipients: staff with an account count when on duty, staff without one from today's
   shifts (D35).
 
+- **Peer directory (standalone, provisional)** — `GET /api/duty/peers` returns
+  `{ peers: [{ id, name, officerNumber }] }` with the context's staff IDs. On-duty supervisors
+  and dispatch can use their console sessions. Officers need a device token and a session bound
+  to an approved handset linked to their account. The caller and listed officers must be active,
+  on duty, in the configured branch and currently granted the context. The caller is omitted.
+  A listing conveys no location permission. See [live location](LIVE-LOCATION.md).
+
 ## 4c. Adding a council branch, and which lists it takes
 
 - **`create-context --council <code>`** (`server/contextCli.ts`; DTS, as an ECS task, see

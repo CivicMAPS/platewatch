@@ -88,6 +88,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     identity = createIdentity({ ctl, flushEveryMs: 0, contexts: contexts.map((x) => ({ id: x.id, db: x.id === ctxA ? dbA : dbB, councilId: x.councilId, branchKey: x.branchKey, legacy: x.legacy })) });
     const app = (db: Db, council: string) => createApp(db, {
       council, deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY,
+      locationAccess: identity.locationAccess,
       onDutySignOff: async ({ accountId, tokenHash }) => void (await identity.endSessions(tokenHash ? { tokenHash } : { accountId }, 'duty_sign_off')),
     });
     const front = createFront([
@@ -221,9 +222,36 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect((await call('POST', '/api/duty/officers/S-legacy/sign-on', { session: temps.sup })).status).toBe(422);
   });
 
+  it('limits the peer directory to current grants, branch, duty and approved handsets', async () => {
+    const path = '/api/duty/peers';
+    const peers = () => call('GET', path, { session: temps.sup });
+    const handset = () => call('GET', path, { device: true, session: temps.officer });
+    expect((await call('GET', path, { device: true, headers: { 'X-Officer-Number': '4471' } })).status).toBe(401);
+    expect((await call('GET', path, { session: temps.sup, context: ctxB })).status).toBe(403);
+    expect((await call('GET', path, { session: temps.lead })).status).toBe(403);
+    expect((await handset()).json).toEqual({ peers: [] });
+    const visible = { peers: [{ id: temps.officerId, name: 'Officer 4471', officerNumber: '4471' }] };
+    expect((await peers()).json).toEqual(visible);
+    try {
+      await dbA.query("update devices set status = 'revoked' where key_id = $1", [key.keyId]);
+      expect((await handset()).status).toBe(403);
+      await dbA.query("update staff set branch = 'other' where account_id = $1", [temps.officerId]);
+      expect((await peers()).json).toEqual({ peers: [] });
+      await dbA.query("update staff set branch = 'parking' where account_id = $1", [temps.officerId]);
+      await ctl.query('update context_grants set ends_at = now() where account_id = $1', [temps.officerId]);
+      expect((await peers()).json).toEqual({ peers: [] });
+    } finally {
+      await dbA.query("update devices set status = 'approved' where key_id = $1", [key.keyId]);
+      await dbA.query("update staff set branch = 'parking' where account_id = $1", [temps.officerId]);
+      await ctl.query('update context_grants set ends_at = null where account_id = $1', [temps.officerId]);
+    }
+    expect((await peers()).json).toEqual(visible);
+  });
+
   it('signing off ends the handset session (D32), and a Code 1 still gets through on the device path', async () => {
     expect((await call('POST', '/api/duty/me/sign-off', { device: true, session: temps.officer })).json.status).toBe('off');
     expect((await call('GET', '/api/alerts/live', { device: true, session: temps.officer })).status).toBe(401);
+    expect((await call('GET', '/api/duty/peers', { session: temps.sup })).json).toEqual({ peers: [] });
     const c1 = await call('POST', '/api/code1', { device: true, session: temps.officer, context: ctxA, body: { id: 'c1-after-sign-off', at: Date.now() } });
     expect(c1.status, JSON.stringify(c1.json)).toBe(200);
     // Device path: the number the key registered with.

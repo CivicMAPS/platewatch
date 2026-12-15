@@ -50,7 +50,13 @@ readings (which carry no frame counts) fixed 1 more plate of 71 (27 against 26 r
 |---|---|---|
 | Dismiss reasons *DRTV · driver returned to vehicle* and *Official warning* on 701, 702 and 728 | Done | Unit tests (dismissal, patrolAlert); smoke 07 (728 DRTV, warning, warning shown at the next scan) |
 | Patrol offence banner: Issue, Official warning, DRTV, Dismiss (native two rows) | Done, native not built | patrolAlert tests; smoke 59 banner buttons; handset check |
-| CommandMAPS console view of warnings | Not started | Warnings are in the synced scan data; console display to be agreed |
+| CommandMAPS console view of warnings | Implemented | Sightings shows the warning code, time and officer with the synced scan |
+
+## Calibration and release candidate 1.6.5
+
+Run `node scripts/patrol-calibration.mjs export.json 90` locally on a new diagnostics export. The report separates automatic records from reviewed outcomes and counts original reads corrected at or above the selected threshold. Missing scores are reported separately. O and Q totals count votes containing each letter. An automatic read has no independent correction label. A zero result with no reviewed examples above the threshold provides no accuracy evidence. Keep raw exports off GitHub.
+
+The 728 hand-off keeps both scan timestamps. On the issued notice time from and offence time equal the observation time. Time to is absent. Apply migration 022 after 021 (offence time). Confirm server health advertises infringement-times, handoff-1.2 and field-permits before handset rollout. Keep the existing ZQ310 approval and release gates in force.
 
 ## 03 · Field qualification
 

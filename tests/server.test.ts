@@ -450,8 +450,9 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     };
     const ok = await issue(h728, '728');
     expect(ok.res).toMatchObject({ status: 'issued' });
-    const row = (await db.query<{ offence_code: string; internal_variant: string | null; time_from: Date; time_to: Date }>('select offence_code, internal_variant, time_from, time_to from infringements where number = $1', [ok.number])).rows[0]!;
-    expect(row).toMatchObject({ offence_code: '728', internal_variant: null });
+    const row = (await db.query<{ offence_code: string; internal_variant: string | null; time_from: Date; time_to: Date | null; offence_at: Date }>('select offence_code, internal_variant, time_from, time_to, offence_at from infringements where number = $1', [ok.number])).rows[0]!;
+    expect(row).toMatchObject({ offence_code: '728', internal_variant: null, time_to: null });
+    expect(row.offence_at.getTime()).toBe(t(8, 30));
     expect(row.time_from.getTime()).toBe(t(8, 30));
     const profile = (await db.query<{ data: { handoffContract?: string } }>("select data from infringement_events where number = $1 and action = 'issued'", [ok.number])).rows[0]?.data.handoffContract;
     expect(profile).toBe('1.2');

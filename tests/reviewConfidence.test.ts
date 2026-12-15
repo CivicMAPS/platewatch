@@ -99,3 +99,13 @@ describe('votedReadings (phase 02b)', () => {
     expect(votedReadings('1QV6HR', ['1QV6HR', '1OV6HR'], undefined)).toEqual({ plate: '1QV6HR', candidates: ['1QV6HR', '1OV6HR'] });
   });
 });
+
+it('counts original capture errors separately from automatic and unscored records', async () => {
+  // @ts-expect-error Plain Node reporting script.
+  const { calibration } = await import('../scripts/patrol-calibration.mjs');
+  const record = { kind: 'record', engine: 'patrol', captureCorrected: true, captureScore: 90 };
+  const report = calibration([{ kind: 'review_auto' }, { ...record, votes: { ABC12Q: 4, ABC12O: 2 } },
+    { ...record, captureScore: 89 }, { ...record, captureScore: undefined }, { ...record, engine: 'typed' }]);
+  expect(report).toEqual({ threshold: 90, automatic: 1, automaticShare: 0.25, reviewed: 2, above: 1, correctedAbove: 1, missing: 1, oVotes: 2, qVotes: 4 });
+  expect(JSON.stringify(report)).not.toContain('ABC12');
+});

@@ -221,7 +221,8 @@ describe('728 at a permit-zone check (owner 15/12/2026, hand-off contract 1.2)',
 
   it('the issued number is stored on the scan; there is no timing to close', () => {
     const out = applyPermitZoneResult(pz, h, { status: 'issued', number: '12345260101001000017', issuedAt: t(14, 50) });
-    expect(out.infringement).toMatchObject({ status: 'issued', number: '12345260101001000017', offenceCode: '728', offenceOverridden: false, timeFrom: t(14, 41, 19) });
+    expect(out.infringement).toMatchObject({ status: 'issued', number: '12345260101001000017', offenceCode: '728', offenceOverridden: false, timeFrom: t(14, 41, 19), offenceAt: t(14, 41, 19) });
+    expect(out.infringement?.timeTo).toBeUndefined();
     expect(out.infringement?.internalVariant).toBeUndefined();
     expect(applyPermitZoneResult(pz, h, { status: 'cancelled' })).toBe(pz);
   });

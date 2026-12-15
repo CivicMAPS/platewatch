@@ -1376,6 +1376,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     // OCR accuracy in the field: what was read against what the officer confirmed.
     const vc = fromPatrol && ocr ? variantCheck(ocr.candidates, plate) : undefined;
     void logDiag('record', { listId: targetListId, observationId, engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '', stateSource: read?.stateSource ?? null,
+      ...(fromPatrol && reviewing ? { captureScore: confidenceOf(reviewing).score, captureCorrected: normalisePlate(reviewing.s.plate) !== plate } : {}),
       ...(vc ? { variantsShown: vc.shown, variantChoice: vc.choice } : {}), ...(fromPatrol && reviewing?.votes ? { votes: reviewing.votes } : {}) });
     return {
       id: extra.id ?? (captureId ??= uid()),

@@ -891,7 +891,7 @@ export function createApp(db: Db, cfg: Config) {
       });
     }
     const photoRows = new Map((await db.query<{ photo_id: string; bytes: Buffer | null; storage_key: string | null; mime: string }>('select photo_id, bytes, storage_key, mime from infringement_photos where number = $1', [x.number])).rows.map((p) => [p.photo_id, p]));
-    const ROLE: Record<string, string> = { vehicle: 'Vehicle', plate: 'Number plate', signage: 'Signage', tyre_valve: 'Tyre valve', context: 'Position in the space', notice_affixed: 'Notice on the windscreen', other: 'Other' };
+    const ROLE: Record<string, string> = { vehicle: 'Vehicle', plate: 'Number plate', signage: 'Signage', tyre_valve: 'Tyre valve', context: 'Position in the space', notice_affixed: 'Notice on the windscreen', other: 'Photo' };
     const service = x.service as (Record<string, unknown> & { method: ServiceMethod; servedAt: string; affixPhoto?: EvidencePhoto }) | null;
     for (const ph of [...(record.photos ?? []), ...(service?.affixPhoto ? [service.affixPhoto] : [])]) {
       photos.push({

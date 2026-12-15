@@ -173,6 +173,23 @@ export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
     body.push(`^FO${left},${y}^GB${stock.content},3,3^FS`);
     y += 14;
   };
+  /**
+   * Label and value on one line, the value in a column to the right (owner's test print,
+   * 15/12/2026: "Rego: TX0449" / "Make: TOYOTA" / "Type: Wagon" / "State: VIC", one to a line).
+   * A label and its value share one ^FO y, so a reader of the label sees them as one line.
+   */
+  const rows = (pairs: [string, string][]) => {
+    // The value column starts one character past the longest label in the block.
+    const labelDots = (Math.max(...pairs.map(([l]) => l.length)) + 2) * 16;
+    const cols = Math.floor((stock.content - labelDots) / 16);
+    for (const [label, value] of pairs) {
+      body.push(`^FO${left},${y}^AFN,26,13^FH^FD${zplText(printable(`${label}:`))}^FS`);
+      for (const line of wrap(printable(value || '-'), cols)) {
+        body.push(`^FO${left + labelDots},${y}^AFN,26,13^FH^FD${zplText(line)}^FS`);
+        y += 32;
+      }
+    }
+  };
   const field = (label: string, value: string) => {
     text(label.toUpperCase(), 20);
     text(value || '-', compact && label === 'Infringement number' ? 22 : 28);
@@ -216,7 +233,10 @@ export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
   text('LOCATION', 20);
   wholeLines(locationLines(loc), locationLines(loc, true));
   gap(4);
-  field('Vehicle', [reg, v.registrationState, v.make, v.type, v.colour, v.registrationType, v.model].filter(Boolean).join(' / '));
+  // Owner's test print order; colour, registration type and model follow on their own rows when known.
+  rows([['Rego', reg], ...([['Make', v.make], ['Type', v.type], ['State', v.registrationState], ['Colour', v.colour], ['Reg type', v.registrationType], ['Model', v.model]] as const)
+    .filter(([, value]) => value).map(([label, value]): [string, string] => [label, String(value)])]);
+  gap(4);
   field('Issuing officer', String(r.officerNumber));
   if (method) field('Service method', SERVICE_LABEL[method]);
   rule();

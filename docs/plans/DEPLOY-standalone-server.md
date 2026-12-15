@@ -273,3 +273,35 @@ restriction first refused the snapshot restore; the owner had it lifted.
 
 **Rollback.** Set the service back to task definition `:11` (the 1.6.2 image runs on the migrated
 schema, R3), or restore `pre-10fdf53-20261215` as §2 describes.
+
+## 10. Deploy log, 15/12/2026: `52d25cc` (1.6.6)
+
+Agent-run (Claude Code) on the owner's approval of 15/12/2026 ("Approved to proceed", after the
+owner chose server test mode so the signed release can test scan to print end to end). It deploys
+`main` at `52d25ccb7f80ef2ab6bef0aafaf31b6a65fb672c`: #85 (server test issue mode,
+`PLATEWATCH_TEST_ISSUES=on`, 1.6.6) and #86 (a time-of-day fix to the map smoke test). There is no
+migration. It was run as in §9: CDK from a clean worktree, Podman for Docker.
+
+**Paused once.** The first candidate, `bbb871d` (#85 only), failed main's `backend` CI at
+22:10 UTC: the map smoke's 2P fixtures run past local midnight after 22:00 and are rightly left
+out of the return plan (timings end at midnight, owner 11/12/2026). Its change set was deleted
+unexecuted; #86 fixed the test and the deploy restarted from `52d25cc`.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `52d25cc` (test, apk, backend, infrastructure) | Green |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `--method=prepare-change-set` (`pw-52d25cc`) | `PlateWatchDns`: no differences. `PlateWatchApp`: task definition replaced (image `40d07756…` → `afc4a248773bf6d2e6a25643b75b50d5d03cff7581426f1dd6ecb3455ded887d`, new `PLATEWATCH_TEST_ISSUES=on`), service modified, new output `TestIssues`. Change set deleted after inspection |
+| R1 | Restored `rds:platewatchapp-databaseb269d8bb-kykygonsyfp8-2026-12-15-18-50` to `platewatch-rehearsal-52d25cc` | Available |
+| R2 | One-off task, image `afc4a248…`, live configuration with `PGHOST` pointed at the copy and test issues on | `migrations applied: 021_offence_time, 022_offence_728, 023_infringement_amendments` (the snapshot predates the 1.6.5 deploy; live already has them, 1.6.6 adds none); `listening`. No errors |
+| R3 | One-off task, live image `40d07756…` (1.6.5), against the same copy | `listening`; no errors |
+| R4 | Deleted the instance (no final snapshot) and both rehearsal task definitions | Gone |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:12`; manual snapshot `pre-52d25cc-20261215` | Available before P5 |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the synthesised image is the rehearsed `afc4a248…` | Stack updated; `TestIssues = on` |
+| P6 | Rollout | The AWS sign-in expired straight after P5, so the ECS rollout and the new task's log were not read. From outside: 12 of 12 health requests answered by 1.6.6 |
+| P7 | `GET /api/health` | `{"ok":true,"council":"com","version":"1.6.6",…,"features":["tag-permits","handoff-1.1","handoff-1.2","field-permits","infringement-times","evidence-amendments","test-issues"]}`; `/` and `/console/` 200; `release:gates` (live): all 4 satisfied |
+| P8 | Handset smoke checks (§5), now including issue and print of a test notice | **Open:** needs the owner's handsets and the signed `v1.6.6` |
+
+**Tag.** `v1.6.6` on `52d25cc` (owner).
+
+**Rollback.** Set the service back to task definition `:12` (1.6.5; R3), or restore
+`pre-52d25cc-20261215`. To end test issue mode without a rollback, deploy with `-c testIssues=off`.

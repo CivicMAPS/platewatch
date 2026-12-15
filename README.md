@@ -162,6 +162,8 @@ PLATEWATCH_TEST_DATABASE_URL=postgres://… npm run smoke:backend  # browser E2E
 
 Select a line or timing to inspect local work. Tap a single pin twice to open its list or choose a timing where pins overlap. Use Layers to switch to the fixed offline view, show nearby lines or plan approximate timing returns. Home shares the optional nearby filter. Scan selection stays manual. Route lines show straight-line distances only.
 
+The standalone server has an on-duty [peer directory](docs/LIVE-LOCATION.md). Live peer markers and location requests are still in development.
+
 The optional `public/geo/zone-directory.json` companion supplies details for reviewed `public/geo/zones.json` polygons. Match the council and `civicmaps.source.name` exactly and use unique zone IDs from those polygons. An invalid directory leaves details unavailable. The example below is synthetic. See the [workplan](docs/plans/MAP-PARITY.md) for activation and verification gates.
 
 ```json

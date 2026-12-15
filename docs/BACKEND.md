@@ -194,6 +194,41 @@ recordHash = SHA-256(canonical(issued record))
   `change_no` values commit in order and a handset's `/api/updates` cursor never passes a change
   that is still being written.
 
+### Evidence amendments after the issue (owner 15/12/2026)
+
+The legally required details are locked in the signed record. Correcting one (street segment,
+between streets, offence, vehicle) is a **reissue**: the original is voided and linked, and a new
+number is issued. What the issuing officer may still change is the evidence around the
+infringement. See [EVIDENCE-PACKAGE.md](EVIDENCE-PACKAGE.md).
+
+```text
+amend statement (signed with the device key)
+{ v: 1, type: "amend", number, keyId, amendmentHash, timestamp, prevHash }
+amendmentHash = SHA-256(canonical(amendment))
+amendment = { id, number, officerNumber, at } + one of
+  { kind: "photo_added", photo }              photo: as in the issue record (id, role, sha256, mime, …)
+  { kind: "photo_removed", photoId, reason }  photoId: a wizard photo's id or "scan:<scanId>:<role>"
+  { kind: "note", text }
+```
+
+- **Chained per infringement**, not in the key's number chain. The first amendment signs over the
+  issue statement's hash; each later one signs over the amendment before it. Amendments therefore
+  never hold up, or wait for, other numbers.
+- `server/amendments.ts` refuses an amendment outright when any of these fail: the key is approved
+  and is the issuing key, the signature, the amendment matches its hash, or the chain. The
+  business rules are checked against the amendments already accepted:
+  - the number is issued, void requested or paid;
+  - at least three photos stay;
+  - a removal gives a reason.
+
+  An amendment that breaks a business rule is **kept in the chain**, marked `refusal` and has no
+  effect.
+- Nothing is deleted. A removed photo keeps its bytes. The console detail lists it with
+  `removed: { at, by, reason }`. The PDF package leaves it out of the photographs and lists it in the
+  audit trail with its hash.
+- Notes (at issue and later) are for prosecutions and review only. They appear in the PDF package
+  and the console, never on the notice or in anything the customer receives.
+
 ## 3. Offence rules on the device (25/11/2026)
 
 Time first, then payment (`src/lib/offence.ts`):
@@ -350,7 +385,7 @@ or `allocated → cancelled` (number consumed).
   migration: it would run a second time against a database that already has its changes.
 - **Two scripts share the number 005**, `005_paid_session_place` and `005_portable_boundaries`. Both
   are applied under those ids and keep them. They run in that order (also their file-name order).
-- **Every new migration takes the next unused number** (the next is `021_`). Numbers are not reused.
+- **Every new migration takes the next unused number** (the next is `024_`). Numbers are not reused.
 - `001_init` to `004_hit_responder` have the same ids in the CivicMaps embedded backend
   (CivicMaps-rebuild `apps/platewatch/server/migrations`). Reconcile `005`–`017` with the tables
   CivicMaps creates outside those four before running them against a hosted schema.
@@ -382,6 +417,7 @@ Errors: `{ error: <code>, message, details? }`.
 | POST | `/api/infringements/:number/void-request` | issuing device | `{ reason, note?, requestedAt, officerNumber }` |
 | PUT | `/api/evidence/:scanId` | device | JPEG body, `X-Content-SHA256` |
 | PUT | `/api/infringements/:number/photos/:photoId` | issuing device | Issue-wizard or affixed-notice photo; bytes must hash to the SHA-256 in the signed record or the service |
+| POST | `/api/infringements/:number/amendments` | issuing device | `{ amendment, signed }` → `{ id, seq, status: accepted\|refused, refusal? }` (idempotent); photo or note change after the issue (§2) |
 | POST | `/api/infringements/:number/service` | issuing device | `{ method: hand\|affix\|post, servedAt, prints, printedAt?, location?, affixPhoto?, driverDescription?, changeReason? }`, once per infringement |
 | PUT | `/api/tags/:key` · POST `/api/tags/:key/remove` · GET `/api/tags/removals?since=` | device | Known-vehicle tags (`disability`, `px2`, `emergency`, `permit`; disability / PX2 carry `permit: { number, state, expires }` and `source: manual` when added from the permit list): upsert (`removed: true` if CommandMAPS removed it after this tag was made), removal on the handset (`not_confirmed`), removals since the cursor (WS3 4.3) |
 | PUT | `/api/lists/:id` | device | WS5: `{ list }` or `{ deleted: { at } }` → `{ status: applied }`, or `{ status: stale, current }` when the backend has a later edit. EnforcementMAPS mode: 403 `system_list` for a system list, `not_yours` for another officer's |
@@ -398,7 +434,7 @@ Errors: `{ error: <code>, message, details? }`.
 | POST | `/api/console/staff/:id/patrol-area` | managers | Set `{ patrolArea: { type, value } }` or clear with `{ patrolArea: null }`. The type is `patrol_zone` or `rpa`. |
 | GET | `/api/console/summary` · `/alerts` · `/alerts/:id` · `/hits` | staff | Live counts, banners (`forMe`), alert detail with trail, receipts, profile; hits feed |
 | POST | `/api/console/alerts/:id/acknowledge` · `/radio-ok` · `/escalate` · `/clear` · `/cancel` | dispatch / recipients / staff | Soft Code 1: request radio, resolve, escalate. Code 1: acknowledge, clear with an outcome, cancel as raised in error |
-| GET | `/api/console/infringements` · `/:number` | staff | List; detail with events, statements, evidence |
+| GET | `/api/console/infringements` · `/:number` | staff | List; detail with events, statements, evidence, amendments, notes added after the issue and removed photos (marked) |
 | POST | `/api/console/infringements/:number/void-decision` | supervisor | `{ approve, note? }` |
 | POST | `/api/console/infringements/:number/payment` | staff | Simulated customer payment |
 | GET | `/api/console/infringements/:number/photos/:photoId` | staff | Photo added at issue or service |

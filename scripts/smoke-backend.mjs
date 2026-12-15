@@ -11,7 +11,7 @@
  * field-test pack → 702 with no payment → issue through the four-step wizard (I-N signed on the
  * device) → server accepts → console shows 702 / internal no_payment with the evidence image →
  * void requested on the device → supervisor approves → device shows Voided → second 702 → reissue
- * (no approval; original voided) → hot-list sighting acknowledged → amber banner in the console,
+ * (no approval; original voided) → the officer's evidence package (note, photo added and removed) → hot-list sighting acknowledged → amber banner in the console,
  * dispatch and coordinator acknowledge → device sees both → paid session from the test provider
  * looked up on the device → no offence.
  */
@@ -510,6 +510,50 @@ async function main() {
   await text(app, 'Earlier numbers on this sighting');
   await shot(app, 'record-reissued');
   log(`void + reissue without approval: ${n3} replaces ${n2}, which the backend voided`);
+
+  // 7b. The officer's own infringements and the evidence package on screen (owner 15/12/2026):
+  // the voided original is listed, linked to its reissue; legally required details are locked; a
+  // note and a photo are added and a photo removed (at least three stay), each signed and sent.
+  await app.goto(`${ORIGIN}/#/issued`);
+  await app.waitForSelector(`[data-testid=issued-item][data-number="${n3}"]`, { visible: true });
+  const states = await app.$$eval('[data-testid=issued-item]', (els) => Object.fromEntries(els.map((e) => [e.dataset.number, e.querySelector('[data-testid=issued-state]').textContent.trim()])));
+  if (states[n3] !== 'Issued' || states[n2] !== 'Voided' || states[n1] !== 'Voided') throw new Error(`issued list ${JSON.stringify(states)}`);
+  await shot(app, 'issued-list');
+  await tap(app, `[data-testid=issued-item][data-number="${n3}"]`);
+  await app.waitForSelector('[data-testid=package-notice]', { visible: true });
+  const notice = await app.$eval('[data-testid=package-notice]', (e) => e.innerText);
+  if (!notice.includes(`${n3.slice(0, 5)} ${n3.slice(5, 11)}`)) throw new Error(`notice copy without the number: ${notice}`);
+  await shot(app, 'package-notice');
+  await tap(app, '[data-testid=package-tab-offence]');
+  await text(app, 'Silver');
+  await shot(app, 'package-offence');
+  await tap(app, '[data-testid=package-tab-notes]');
+  await type(app, '[data-testid=package-note-text]', 'Driver returned after service and disputed the sign.');
+  await tap(app, '[data-testid=package-note-add]');
+  await app.waitForSelector('[data-testid=package-note]', { visible: true });
+  await tap(app, '[data-testid=package-tab-photos]');
+  const kept = async () => (await app.$$('[data-testid=package-photo]')).length;
+  for (let guard = 0; (await kept()) < 4 && guard < 4; guard++) {
+    const before = await kept();
+    await (await app.$('[data-testid=package-photo-upload]')).uploadFile(join(root, 'public/brand/paystay.png'));
+    await app.waitForFunction((n) => document.querySelectorAll('[data-testid=package-photo]').length > n, { timeout: 15000 }, before);
+  }
+  const keptBefore = await kept();
+  await tap(app, '[data-testid=package-photo-remove]');
+  await type(app, '[data-testid=package-remove-reason]', 'Duplicate of the plate photo');
+  await tap(app, '[data-testid=package-remove-go]');
+  await app.waitForSelector('[data-testid=package-photo-removed]', { visible: true });
+  if ((await kept()) !== keptBefore - 1) throw new Error('photo not removed');
+  await shot(app, 'package-photos');
+  await deviceSync();
+  await until('evidence amendments at the server', async () => {
+    const d = await consoleApi('GET', `/api/console/infringements/${n3}`, 'S1');
+    const accepted = d.amendments.filter((a) => !a.refusal).map((a) => a.kind);
+    const removed = [...d.evidence, ...d.photos].filter((x) => x.removed).length;
+    return d.notesAfterIssue.length === 1 && accepted.includes('note') && accepted.includes('photo_removed') && removed === 1
+      && d.photos.filter((x) => x.addedAfterIssue).every((x) => x.uploaded);
+  });
+  log(`evidence package on the handset: ${n3} with its printed copy, locked details, a note, a photo added and one removed (kept, marked); the voided ${n2} listed and linked`);
 
   // 8a. Hot-list hit → blocking pop-up → SAFE & CLEAR with a note → logged for every officer.
   await scanOn('FT Munro St P10', 'PWH801');

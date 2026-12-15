@@ -22,7 +22,8 @@ import { todaySummary } from '../../lib/history';
 import type { App, View } from '../app';
 import { canImportOnDevice, creatableListTypes, isActiveList, policyContext, temporaryLists } from '../../lib/listPolicy';
 import { backendState, onBackendChange } from '../../lib/backend';
-import { host } from '../../lib/host';
+import { host, officerNumber } from '../../lib/host';
+import { issuedByOfficer, issuedSince } from '../../lib/issuedList';
 import { emptyState, header, icon, inlineItems, LIST_TYPE_META, page, statusPill, typeChip, type IconName } from '../components';
 
 export function segmentLabel(l: Pick<TimedList, 'segment'>): string {
@@ -121,6 +122,8 @@ export function homeView(_p: Record<string, string>, app: App): View {
   /** WS3 3.3: officer lists from earlier days, kept for reuse. */
   let temporaryCount = 0;
   let today = { scans: 0, alerts: 0 };
+  /** Infringements this officer issued today (owner 15/12/2026: the officer's own list). */
+  let issuedToday = 0;
   /** Owner 13/12/2026: patrol plates whose review never happened (app closed), oldest list first. */
   let toReview: { count: number; listId: string } | null = null;
   let loaded = false;
@@ -189,6 +192,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
     const obsIds = [...new Set(todays.map((s) => s.observationId).filter((x): x is string => !!x))];
     const earlier = (await Promise.all(obsIds.map((id) => getScansForObservation(id)))).flat().filter((s) => !todays.some((t) => t.id === s.id));
     today = todaySummary([...todays, ...earlier], Date.now());
+    issuedToday = issuedSince(issuedByOfficer([...todays, ...earlier], officerNumber(app.settings.officerNumber)), new Date().setHours(0, 0, 0, 0));
     loaded = true;
     app.update();
   };
@@ -426,9 +430,10 @@ export function homeView(_p: Record<string, string>, app: App): View {
       <h2 class="font-semibold text-neutral-900">Today</h2>
       <a class="link text-sm" href="#/history" data-testid="history-link">${icon('clock', 'h-4 w-4 inline')} Scan history</a>
     </div>
-    <div class="mt-2 grid grid-cols-2 gap-2">
+    <div class="mt-2 grid grid-cols-3 gap-2">
       <a href="#/history/today" class="rounded-md border border-neutral-200 p-3" data-testid="today-scans"><span class="block font-plate text-2xl font-bold">${today.scans}</span><span class="text-sm text-neutral-700">scan${today.scans === 1 ? '' : 's'} · view →</span></a>
       <a href="#/alerts" class="rounded-md border p-3 ${today.alerts ? 'border-2 border-alert' : 'border-neutral-200'}" data-testid="today-alerts"><span class="block font-plate text-2xl font-bold">${today.alerts}</span><span class="text-sm text-neutral-700">alert${today.alerts === 1 ? '' : 's'} · view →</span></a>
+      <a href="#/issued" class="rounded-md border border-neutral-200 p-3" data-testid="today-issued"><span class="block font-plate text-2xl font-bold">${issuedToday}</span><span class="text-sm text-neutral-700">issued · view →</span></a>
     </div>
   </section>`;
 

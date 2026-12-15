@@ -33,7 +33,7 @@ export const LIST_CURSOR_PREFIX = 'backendListCursor:';
 export const TAG_CURSOR_NAMES = ['backendTagCursor', 'backendTagReceiptCursor', 'backendTagChangeCursor', 'backendTagChangeCursorPx2'] as const;
 
 /** What the backend sync sends (DB v7). The payload is read at send time, so one row per record. */
-export type OutboxKind = 'scan' | 'observation' | 'hotEvent' | 'infringement' | 'voidRequest' | 'evidence' | 'infringementPhoto' | 'service' | 'restrictionReport' | 'flag' | 'list';
+export type OutboxKind = 'scan' | 'observation' | 'hotEvent' | 'infringement' | 'voidRequest' | 'evidence' | 'infringementPhoto' | 'service' | 'restrictionReport' | 'flag' | 'list' | 'amendment';
 export interface OutboxItem {
   /** `${kind}:${id}` — a newer change to the same record replaces the row. */
   key: string;

@@ -14,6 +14,8 @@ import { tx, txChanges, type Db, type Tx } from './db';
 import { applyCors, CONSOLE_ROLES, HttpError, MANAGER_ROLES, need, num, readBody, Router, send, STAFF_ROLES, str, type Ctx, type StaffRole } from './http';
 import { councilDay, recordResponse, registerSafety, upsertHit, type SafetyConfig } from './safety';
 import { acceptBundle, recordInfringementEvent, VOID_REASONS, type BundleIn } from './verify';
+import { acceptAmendment, acceptedAmendments, type AmendmentIn } from './amendments';
+import { applyAmendments, scanPhotoId } from '../src/lib/evidenceAmend';
 import { TAG_REMOVAL_REASONS } from '../src/lib/tagSync';
 import { officerDigits } from '../src/lib/inNumber';
 
@@ -178,7 +180,8 @@ export function createApp(db: Db, cfg: Config) {
     // handoff-1.1: issued records with hand-off contract 1.1 are accepted (server/handoffContract.ts).
     // handoff-1.2: and 1.2, which adds offence 728 (permit zone, no valid permit; owner 15/12/2026).
     // field-permits: permits added at the vehicle keep their details (number, dates, types, area).
-    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times'] };
+    // evidence-amendments: signed photo and note changes after the issue (server/amendments.ts).
+    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times', 'evidence-amendments'] };
   });
 
   /* ─────────────────────────── Device API ─────────────────────────── */
@@ -339,6 +342,18 @@ export function createApp(db: Db, cfg: Config) {
     });
   });
 
+  /**
+   * A signed change to an issued infringement's evidence (owner 15/12/2026): a photo added or
+   * removed, or a note for the prosecutions and review teams. Issuing device only (server/amendments.ts).
+   */
+  r.on('POST', '/api/infringements/:number/amendments', async (c) => {
+    const keyId = await needDevice(c);
+    const b = await c.body<AmendmentIn>();
+    const out = await txChanges(db, (q) => acceptAmendment(q, c.params.number!, keyId, b));
+    await touchDevice(keyId);
+    return out;
+  });
+
   r.on('PUT', '/api/evidence/:scanId', async (c) => {
     const keyId = await needDevice(c);
     const want = str(c.req.headers['x-content-sha256'], 64);
@@ -379,8 +394,10 @@ export function createApp(db: Db, cfg: Config) {
     if (!inf) throw new HttpError(404, 'not_found', 'No such infringement.');
     if (inf.key_id !== keyId) throw new HttpError(403, 'forbidden', 'Only the issuing device can upload its photos.');
     if (!inf.record) throw new HttpError(409, 'not_issued', 'Sync the issue before its photos.');
-    const photo = inf.record.photos?.find((p) => p.id === c.params.photoId) ?? (inf.service?.affixPhoto?.id === c.params.photoId ? inf.service!.affixPhoto : undefined);
-    if (!photo) throw new HttpError(404, 'not_found', 'That photo is not on the signed record or the service.');
+    const added = (await acceptedAmendments(db, c.params.number!)).flatMap((a) => (a.kind === 'photo_added' ? [a.photo] : []));
+    const photo = inf.record.photos?.find((p) => p.id === c.params.photoId) ?? (inf.service?.affixPhoto?.id === c.params.photoId ? inf.service!.affixPhoto : undefined)
+      ?? added.find((p) => p.id === c.params.photoId);
+    if (!photo) throw new HttpError(404, 'not_found', 'That photo is not on the signed record, the service or an accepted amendment.');
     if (photo.sha256 !== got) throw new HttpError(422, 'sha256', 'Photo does not match the SHA-256 in the signed record.');
     const mime = PHOTO_MIMES.includes(String(photo.mime)) ? String(photo.mime) : 'application/octet-stream';
     const storageKey = cfg.photos ? `infphoto-${got}` : null;
@@ -764,12 +781,19 @@ export function createApp(db: Db, cfg: Config) {
     const photos = (x.record as { photos?: Record<string, unknown>[] } | null)?.photos ?? [];
     const gotPhotos = new Set((await db.query<{ photo_id: string }>('select photo_id from infringement_photos where number = $1', [c.params.number])).rows.map((p) => p.photo_id));
     const service = x.service as { affixPhoto?: { id: string } } | null;
+    // Evidence changes after the issue: a removed photo stays listed, marked, and is never shown to the customer.
+    const amendments = (await db.query<{ seq: number; amendment: Record<string, unknown>; refusal: string | null; received_at: Date }>('select seq, amendment, refusal, received_at from infringement_amendments where number = $1 order by seq', [c.params.number])).rows;
+    const pkg = record ? applyAmendments(record as unknown as IssuedRecord, await acceptedAmendments(db, c.params.number!)) : null;
+    const removedOf = (id: string) => pkg?.photos.find((p) => p.id === id)?.removed ?? null;
     return {
-      photos: photos.map((p) => ({ ...p, uploaded: gotPhotos.has(String(p.id)) })),
+      photos: [...photos, ...(pkg?.photos.filter((p) => p.origin === 'added').map((p) => ({ ...p.photo, addedAt: p.addedAt, addedAfterIssue: true })) ?? [])]
+        .map((p) => ({ ...p, uploaded: gotPhotos.has(String(p.id)), removed: removedOf(String(p.id)) })),
+      notesAfterIssue: pkg?.notes ?? [],
+      amendments: amendments.map((a) => ({ seq: a.seq, ...a.amendment, refusal: a.refusal, receivedAt: iso(a.received_at) })),
       service: service ? { ...service, ...(service.affixPhoto ? { affixPhoto: { ...service.affixPhoto, uploaded: gotPhotos.has(service.affixPhoto.id) } } : {}), postedAt: iso(x.posted_at as Date | null), postedBy: x.posted_by ?? null } : null,
       infringement: { ...infJson(x), notes: record?.notes ?? null, vehicle: record?.vehicle ?? null, evidenceOverride: record?.evidenceOverride ?? null },
       // The scan image is uploaded per scan; a ticket photo (OQ30-3) is held on the handset and listed by hash only.
-      evidence: evidence.map((e) => ({ ...e, uploaded: e.role === 'payment_ticket' ? false : have.has(e.scanId) })),
+      evidence: evidence.map((e) => ({ ...e, uploaded: e.role === 'payment_ticket' ? false : have.has(e.scanId), removed: removedOf(scanPhotoId(e.scanId, e.role)) })),
       events: events.rows.map((e) => ({ ...e, at: iso(e.at as Date) })),
       statements: stmts.rows.map((s) => ({ type: s.type, hash: s.hash, prevHash: s.prev_hash, receivedAt: iso(s.received_at as Date), statement: s.statement })),
     };
@@ -878,9 +902,17 @@ export function createApp(db: Db, cfg: Config) {
       : issueScan ? [issueScan] : [];
     const scanById = new Map(scans.map((s) => [s.id, s]));
 
+    const pkg = applyAmendments(record, await acceptedAmendments(db, x.number));
+    const removed = new Map(pkg.photos.filter((ph) => ph.removed).map((ph) => [ph.id, ph]));
+    const removedPhotos: { title: string; sha256: string; at: string; by: string; reason: string }[] = [];
     const photos: PackagePhoto[] = [];
     const EV_ROLE: Record<string, string> = { first_sighting: 'First sighting', current_scan: 'Scan at issue', payment_ticket: 'Payment ticket' };
     for (const e of ((record.handoff as { evidence?: { scanId: string; role: string; capturedAt?: string; sha256: string }[] }).evidence ?? [])) {
+      const gone = removed.get(scanPhotoId(e.scanId, e.role))?.removed;
+      if (gone) {
+        removedPhotos.push({ title: EV_ROLE[e.role] ?? e.role, sha256: e.sha256, ...gone });
+        continue;
+      }
       const sc = scanById.get(e.scanId) ?? (await db.query<ScanRow>('select id, captured_at, lat, lng, accuracy_m, sha256, outcome, observation_id from scans where id = $1', [e.scanId])).rows[0];
       const row = e.role === 'payment_ticket' ? undefined : (await db.query<{ bytes: Buffer | null; storage_key: string | null; mime: string }>('select bytes, storage_key, mime from evidence where scan_id = $1', [e.scanId])).rows[0];
       photos.push({
@@ -893,9 +925,16 @@ export function createApp(db: Db, cfg: Config) {
     const photoRows = new Map((await db.query<{ photo_id: string; bytes: Buffer | null; storage_key: string | null; mime: string }>('select photo_id, bytes, storage_key, mime from infringement_photos where number = $1', [x.number])).rows.map((p) => [p.photo_id, p]));
     const ROLE: Record<string, string> = { vehicle: 'Vehicle', plate: 'Number plate', signage: 'Signage', tyre_valve: 'Tyre valve', context: 'Position in the space', notice_affixed: 'Notice on the windscreen', other: 'Photo' };
     const service = x.service as (Record<string, unknown> & { method: ServiceMethod; servedAt: string; affixPhoto?: EvidencePhoto }) | null;
-    for (const ph of [...(record.photos ?? []), ...(service?.affixPhoto ? [service.affixPhoto] : [])]) {
+    const later = new Set(pkg.photos.filter((ph) => ph.origin === 'added').map((ph) => ph.id));
+    for (const ph of [...(record.photos ?? []), ...(service?.affixPhoto ? [service.affixPhoto] : []), ...pkg.photos.flatMap((q) => (q.origin === 'added' && q.photo ? [q.photo] : []))]) {
+      const title = `${ROLE[ph.role] ?? ph.role} (added ${later.has(ph.id) ? 'after the issue' : `at ${ph.role === 'notice_affixed' ? 'service' : 'issue'}`})`;
+      const gone = removed.get(ph.id)?.removed;
+      if (gone) {
+        removedPhotos.push({ title, sha256: ph.sha256, ...gone });
+        continue;
+      }
       photos.push({
-        title: `${ROLE[ph.role] ?? ph.role} (added at ${ph.role === 'notice_affixed' ? 'service' : 'issue'})`, capturedAt: ph.capturedAt,
+        title, capturedAt: ph.capturedAt,
         timeSource: ph.timeSource === 'shutter' ? 'shutter' : 'added', addedAt: ph.addedAt ?? null,
         source: ph.source === 'upload' ? `uploaded file${ph.fileTime ? `, file time ${ph.fileTime}` : ''}` : 'device camera',
         location: ph.location ?? null, sha256: ph.sha256, mime: ph.mime, bytes: await bytesOf(photoRows.get(ph.id)),
@@ -914,6 +953,17 @@ export function createApp(db: Db, cfg: Config) {
       ...(st.type === 'issue' ? { recordHashMatches: st.statement.recordHash === recordHash } : {}),
       prevKnown: st.prev_hash === GENESIS_HASH || st.prev_held,
     })));
+    // Amendments are chained per infringement onto the issue statement (server/amendments.ts).
+    const amends = (await db.query<{ hash: string; prev_hash: string; received_at: Date; statement: Record<string, unknown>; signature: string; kind: string; refusal: string | null; prev_held: boolean }>(
+      `select a.hash, a.prev_hash, a.received_at, a.statement, a.signature, a.kind, a.refusal,
+              exists (select 1 from statements s where s.hash = a.prev_hash and s.number = a.number and s.type = 'issue')
+              or exists (select 1 from infringement_amendments p where p.hash = a.prev_hash and p.number = a.number) as prev_held
+         from infringement_amendments a where a.number = $1 order by a.seq`, [x.number])).rows;
+    statements.push(...await Promise.all(amends.map(async (a) => ({
+      type: `amend - ${a.kind.replace(/_/g, ' ')}${a.refusal ? ' (refused, no effect)' : ''}`, hash: a.hash, prevHash: a.prev_hash, receivedAt: a.received_at.toISOString(),
+      signatureValid: dev ? await verifyStatement(dev.public_jwk, { statement: a.statement as never, signature: a.signature }).catch(() => false) : false,
+      prevKnown: a.prev_held,
+    }))));
     const events = (await db.query('select at, actor, actor_role, action, from_status, to_status, reason from infringement_events where number = $1 order by id', [x.number])).rows
       .map((e) => ({ at: (e.at as Date).toISOString(), actor: String(e.actor), role: String(e.actor_role), action: String(e.action), from: (e.from_status as string | null) ?? null, to: (e.to_status as string | null) ?? null, reason: (e.reason as string | null) ?? null }));
 
@@ -930,6 +980,8 @@ export function createApp(db: Db, cfg: Config) {
       deviceKeyId: x.key_id,
       statements,
       events,
+      laterNotes: pkg.notes,
+      removedPhotos,
     });
     await audit(c, 'evidence_package', 'infringement', x.number);
     send(c.res, 200, Buffer.from(pdf), { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="infringement-${x.number}.pdf"`, 'Cache-Control': 'no-store' });

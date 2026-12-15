@@ -4,7 +4,8 @@
  * Allocation works offline; the backend verifies when the statements arrive (`docs/BACKEND.md`).
  */
 import { getKv, putKv, putKvsAndQueue } from './db';
-import { allocate, generateSigningKey, GENESIS_HASH, type AllocationStatement, type IssueStatement, signStatement, sha256Hex, canonical } from './inNumber';
+import { allocate, generateSigningKey, GENESIS_HASH, type AllocationStatement, type AmendStatement, type IssueStatement, type Signed, signStatement, sha256Hex, canonical } from './inNumber';
+import type { Amendment, AmendmentChange } from './evidenceAmend';
 import { toLocalIso } from './time';
 import type { IssueBundle, IssuedRecord } from './types';
 import { crossContext, lockManager } from './locks';
@@ -221,6 +222,62 @@ export async function ifAbandoned(n: string, recover: () => Promise<unknown>): P
     if (!lock) return false;
     await recover();
     return true;
+  });
+}
+
+/**
+ * Evidence amendments on an issued infringement (owner 15/12/2026; src/lib/evidenceAmend.ts), kept
+ * on the device under kv `inAmend:<number>` oldest first, each with its signed statement.
+ */
+export interface StoredAmendment {
+  amendment: Amendment;
+  signed: Signed<AmendStatement>;
+  scope?: string;
+  /** Set once the backend answered: accepted, or refused on a business rule (kept in its chain, no effect). */
+  sync?: { state: 'accepted' } | { state: 'refused'; refusal: string };
+}
+const amendKey = (n: string) => `inAmend:${n}`;
+/** Outbox id of an amendment: "<number>|<amendment id>". */
+export const amendmentJob = (number: string, id: string) => `${number}|${id}`;
+
+export async function getAmendments(number: string): Promise<StoredAmendment[]> {
+  return (await getKv<StoredAmendment[]>(amendKey(number))) ?? [];
+}
+
+/** Record the backend's answer to one amendment. */
+export function setAmendmentResult(number: string, id: string, refusal: string | null): Promise<void> {
+  return exclusive(async () => {
+    const list = await getAmendments(number);
+    await putKv(amendKey(number), list.map((a) => (a.amendment.id === id ? { ...a, sync: refusal ? { state: 'refused' as const, refusal } : { state: 'accepted' as const } } : a)));
+  });
+}
+
+/**
+ * Sign one change to an issued infringement with this device's key, chained onto the last amendment
+ * (or the issue statement), and queue it with its photo upload in the same transaction. Only the
+ * device that issued the number can amend it.
+ */
+export function signAmendment(number: string, officerNumber: string, change: AmendmentChange, now = Date.now()): Promise<StoredAmendment> {
+  return exclusive(async () => {
+    const b = await getBundle(number);
+    if (!b?.closing || (b.closing.statement as { type?: string }).type !== 'issue') throw new Error(`${number} was not issued on this handset.`);
+    const sc = scope();
+    const k = await deviceKey(sc);
+    if (b.keyId !== k.keyId) throw new Error(`${number} was issued for another backend; switch back to it to change its evidence.`);
+    const list = await getAmendments(number);
+    const amendment = { ...change, id: crypto.randomUUID(), number, officerNumber, at: toLocalIso(now) } as Amendment;
+    const statement: AmendStatement = {
+      v: 1, type: 'amend', number, keyId: k.keyId,
+      amendmentHash: await sha256Hex(canonical(amendment)),
+      timestamp: toLocalIso(now),
+      prevHash: list.at(-1)?.signed.hash ?? b.closing.hash,
+    };
+    const stored: StoredAmendment = { amendment, signed: await signStatement(k.privateKey, statement), ...(sc ? { scope: sc } : {}) };
+    await putKvsAndQueue([[amendKey(number), [...list, stored]]], [
+      { kind: 'amendment', id: amendmentJob(number, amendment.id) },
+      ...(amendment.kind === 'photo_added' ? [{ kind: 'infringementPhoto' as const, id: infringementPhotoJob(sc, number, amendment.photo.id) }] : []),
+    ]);
+    return stored;
   });
 }
 

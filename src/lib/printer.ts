@@ -74,10 +74,17 @@ export const saveStock = (stock: Stationery) => putKv('stock:' + stock.council, 
 export const noticeTerms = () => getKv<string>(TERMS_KEY);
 
 type Outcome = 'started' | 'failed' | 'uncertain' | 'transmitted' | 'confirmed' | 'unconfirmed';
-interface Attempt { id: string; at: string; outcome: Outcome; readyAfter?: boolean }
+interface Attempt { id: string; at: string; outcome: Outcome; readyAfter?: boolean; /** The label sent, for a notice (the package's printed copy). */ zpl?: string }
 const historyKey = (r: IssuedRecord) => 'printLog:' + r.handoffId + ':' + r.number;
 const history = async (key: string) => (await getKv<Attempt[]>(key)) ?? [];
 export const lastPrint = (p: PairedPrinter) => getKv<Attempt>('lastPrint:' + p.address);
+
+/** The label of the last notice the officer confirmed printed (else the last one sent), if any. */
+export async function printedLabel(record: IssuedRecord): Promise<{ zpl: string; at: string; confirmed: boolean } | undefined> {
+  const log = (await history(historyKey(record))).filter((a) => a.zpl);
+  const last = log.filter((a) => a.outcome === 'confirmed').at(-1) ?? log.at(-1);
+  return last?.zpl ? { zpl: last.zpl, at: last.at, confirmed: last.outcome === 'confirmed' } : undefined;
+}
 
 export async function copies(record: IssuedRecord) {
   const log = await history(historyKey(record));
@@ -95,8 +102,9 @@ async function transmit(council: string, sample: Sample | undefined, record?: Is
     const key = record ? historyKey(record) : 'printerSamples:' + p.address;
     const id = crypto.randomUUID();
     const log = await history(key);
+    let label: string | undefined;
     const track = async (outcome: Outcome, readyAfter?: boolean) => {
-      const event = { id, at: toLocalIso(Date.now()), outcome, readyAfter };
+      const event = { id, at: toLocalIso(Date.now()), outcome, readyAfter, ...(record && label ? { zpl: label } : {}) };
       log.push(event);
       await putKvsAndQueue([[key, record ? log : log.slice(-100)], ['lastPrint:' + p.address, event]]);
       void logDiag('printer_job', { outcome, readyAfter, sample: !!sample });
@@ -114,6 +122,7 @@ async function transmit(council: string, sample: Sample | undefined, record?: Is
       const data = sample ? sampleLabel(sample, stock, width) : noticeZpl(record!, {
         stock, method, councilName: councilName(council), widthDots: width, terms: await noticeTerms(), test: 'workflow',
       });
+      label = data;
       sent = true;
       const result = await zebra.print({ address: p.address, data, width, media: stock.sensor });
       readyAfter = result.readyAfter;

@@ -141,11 +141,9 @@ try {
   await page.waitForSelector('[data-testid=return-stop]');
   assert.equal(await page.$('[data-line-id=timing-route]'), null);
   assert.equal((await page.$$('[data-testid=return-stop]')).length, 2);
-  const how = '[aria-label="Timing returns"] summary';
-  await page.click(how);
-  assert.match(await page.$eval('[aria-label="Timing returns"] details[open]', el => el.innerText), /earliest return/);
-  await page.click(how);
-  assert.match(await page.$eval('[aria-label="Timing returns"]', el => el.textContent), /from previous stop/);
+  // Bare panel: mode switch, stop names and times; no explanatory text.
+  assert.equal(await page.$('[aria-label="Timing returns"] details'), null);
+  assert.match(await page.$eval('[data-testid=return-list]', el => el.textContent), /2 returns · ≈/);
   assert.ok(await page.evaluate(() => {
     const panel = document.querySelector('[aria-label="Timing returns"]');
     return panel.scrollWidth <= panel.clientWidth &&
@@ -155,7 +153,7 @@ try {
   await page.waitForSelector('[data-testid=next-return]');
   // Move roughly 880 m away. Planned stops stay visible beyond the 400 m local cutoff.
   await page.evaluate(() => window.moveFix(144.96));
-  await page.waitForFunction(() => /8\d\d m/.test(document.querySelector('[data-testid=next-return]').textContent));
+  await page.waitForFunction(() => Number(document.querySelector('[data-testid=return-list]').dataset.metres) > 800);
   assert.deepEqual(await page.$$eval('[data-testid=timing-pin]', pins =>
     pins.map(pin => pin.parentElement.textContent.trim()).sort()), ['1', '2']);
   await page.evaluate(() => window.moveFix(144.95));
@@ -285,13 +283,13 @@ try {
   await page.click('[data-testid=map-layers]');
   await page.waitForSelector('[data-testid=plan-returns]:not([disabled])');
   await page.click('[data-testid=plan-returns]');
-  await page.waitForSelector('[data-testid=route-summary]');
-  assert.equal(await page.$eval('[data-testid=route-mode-walking]', el => el.getAttribute('aria-pressed')), 'true');
-  assert.match(await page.$eval('[data-testid=route-summary]', el => el.textContent), /walking, allows for hills/);
   await page.waitForSelector('[data-line-id=timing-route]');
-  assert.match(await page.$eval('[aria-label="Timing returns"]', el => el.textContent), /\d+ min/);
+  assert.equal(await page.$eval('[data-testid=route-mode-walking]', el => el.getAttribute('aria-pressed')), 'true');
+  const walking = await page.$eval('[data-testid=return-list]', el => el.textContent);
+  assert.match(walking, /returns? · (\d+|under 1) min/); // no ≈: streets loaded
   await page.click('[data-testid=route-mode-vehicle]');
-  await page.waitForFunction(() => /driving/.test(document.querySelector('[data-testid=route-summary]').textContent));
+  await page.waitForFunction(() => document.querySelector('[data-testid=route-mode-vehicle]').getAttribute('aria-pressed') === 'true');
+  await page.waitForSelector('[data-line-id=timing-route]');
   assert.equal(await page.evaluate(() => localStorage.getItem('platewatch.routeMode')), 'vehicle');
   await page.click('[data-testid=route-mode-walking]');
   await page.click('[data-testid=clear-returns]');

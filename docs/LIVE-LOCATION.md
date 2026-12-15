@@ -322,7 +322,7 @@ pure TypeScript with unit tests (`tests/routePlanner.test.ts`, `tests/routeGraph
 | Street network | `src/lib/routeGraph.ts`, `public/geo/route-graph.json` | Nodes with heights, and edges flagged for walking, driving and one-way. Vehicles keep to one-way rules; walkers don't. Routes are worked out on the handset; nothing is sent to a server. |
 | Order | `src/lib/routeOptimise.ts` | Minimises (check time − allowance end) summed over stops, plus the time to finish the round, plus a large penalty for a stop reached after its restriction ends. Arriving early means waiting. A greedy start is improved with or-opt and 2-opt moves. |
 
-Without `geo/route-graph.json` (as now), the plan uses straight lines padded by 30 % and says so.
+Without `geo/route-graph.json` (as now), the plan uses straight lines padded by 30 %; the total is shown with ≈. The panel carries no other text: the mode switch, then each stop's name and check time (owner, 15/12/2026).
 With it, the route is drawn along the streets and the times follow them.
 
 **Building the street network:** `npm run geo:route-graph -- --streets <extract> --council copp`.

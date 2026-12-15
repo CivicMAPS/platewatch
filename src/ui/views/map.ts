@@ -32,7 +32,7 @@ import { routePlanner, type ReturnPlan } from '../../lib/patrolRoute';
 import { loadRouteGraph } from '../../lib/routeGraph';
 import type { TravelMode } from '../../lib/routeCost';
 import { pinStops, pinsChanged, segmentPins, type SegmentPin, type Timing } from '../../lib/patrolPins';
-import { distanceToPoints, formatDistance, type LatLng } from '../../lib/segmentPosition';
+import { distanceToPoints, type LatLng } from '../../lib/segmentPosition';
 import { nearbyPins } from '../../lib/patrolSelection';
 import { listPermissions, policyContext } from '../../lib/listPolicy';
 import { isPlaceholderList } from '../../lib/restrictionReport';
@@ -137,7 +137,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
   // Walking or vehicle (owner, 15/12/2026): kept on this device between patrols.
   let travelMode: TravelMode = localStorage.getItem(MODE_KEY) === 'vehicle' ? 'vehicle' : 'walking';
   let planner = routePlanner(null);
-  let streetsNote = 'loading';
+  let streetsTried = false;
 
   function replan() {
     const origin = here();
@@ -170,63 +170,41 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const plan = route;
     const next = plan?.ordered[0];
     const name = (stop: Stop) => listsById.get(stop.listId)?.name;
-    const now = Date.now();
-    const distance = (metres: number) => metres < 10 ? 'Under 10 m' : formatDistance(metres);
-    const check = (stop: Stop, index: number) => {
-      if (plan!.missed.has(stop.id)) return 'After its restriction ends';
-      const at = plan!.check[index]!;
-      return stop.observation.allowanceEndsAt > now && at <= stop.observation.allowanceEndsAt + 30_000
-        ? `Due ${formatUntil(stop.observation.allowanceEndsAt, now)} · wait for it` : `Check ${formatUntil(at, now)}`;
-    };
-    const how = plan && !plan.streets ? 'straight line' : travelMode === 'walking' ? (plan?.hills ? 'walking, allows for hills' : 'walking') : 'driving';
+    // Check time only; ≈ marks a straight-line estimate (no street network loaded).
+    const at = (stop: Stop, index: number) => plan!.missed.has(stop.id) ? 'Too late' : formatUntil(plan!.check[index]!, Date.now());
     const count = plan?.ordered.length;
     const toggle = () => { showStops = !showStops; app.update(); };
     const modeButton = (mode: TravelMode, label: string, glyph: 'walking' | 'vehicle') => html`<button type="button"
       class="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg px-2 text-xs font-bold ${travelMode === mode ? 'bg-white text-primary-dark' : 'text-white'}"
       aria-pressed=${travelMode === mode} data-testid=${`route-mode-${mode}`} @click=${() => setMode(mode)}>${icon(glyph, 'h-4 w-4')} ${label}</button>`;
+    const stopRow = (stop: Stop, index: number) => html`
+      <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full border-2 border-accent bg-primary-dark text-xs font-bold text-white">${index + 1}</span>
+      <strong class="min-w-0 flex-1 break-words">${name(stop)}</strong>
+      <span class="shrink-0 text-xs font-bold">${at(stop, index)}</span>`;
     return html`<section aria-label="Timing returns"
       class="absolute inset-x-3 bottom-24 z-30 mx-auto max-h-[55%] max-w-md overflow-auto rounded-xl bg-surface text-sm shadow-lg landscape:mx-0 landscape:max-w-[55%]">
       <div class="sticky top-0 bg-primary-dark px-3 text-white">
         <div class="flex items-center gap-2">
           ${next && plan ? html`<button class="min-h-11 min-w-0 flex-1 text-left font-bold" data-testid="return-list"
-            aria-expanded=${showStops} @click=${toggle}>
-            ${showStops ? 'Hide' : 'View'} ${count} ${count === 1 ? 'return' : 'returns'} · ${minutes(plan.totalSeconds)} ${showStops ? '▾' : '▴'}
-          </button>` : html`<span class="flex-1">Waiting for current GPS</span>`}
+            data-metres=${Math.round(plan.metres)} aria-expanded=${showStops} @click=${toggle}>
+            ${count} ${count === 1 ? 'return' : 'returns'} · ${plan.streets ? '' : '≈'}${minutes(plan.totalSeconds)} ${showStops ? '▾' : '▴'}
+          </button>` : html`<span class="flex-1">Waiting for GPS</span>`}
           <button class="min-h-11 px-2 text-xs font-bold underline" data-testid="clear-returns"
-            @click=${() => { planning = false; showStops = false; replan(); drawGoogle(); app.update(); }}>Clear plan</button>
+            @click=${() => { planning = false; showStops = false; replan(); drawGoogle(); app.update(); }}>Clear</button>
         </div>
         <div class="flex gap-1 pb-2" role="group" aria-label="Travel mode">
           ${modeButton('walking', 'Walking', 'walking')}${modeButton('vehicle', 'Vehicle', 'vehicle')}
         </div>
       </div>
       ${next && plan ? showStops ? html`
-        <details class="px-3 text-xs">
-          <summary class="min-h-11 cursor-pointer py-3 font-bold" data-testid="route-summary">${distance(plan.metres)} ${how} · How it works</summary>
-          <p class="pb-2">Tap a stop to see it on the map. Each timed list appears once, at its earliest return.
-            The order gets you to each kerb as soon after its allowance ends as it can, then finishes the round quickly.
-            Arriving early means waiting for the allowance to end.</p>
-          <p class="pb-3">${plan.streets
-            ? travelMode === 'walking'
-              ? plan.hills ? 'Times follow the streets and allow for hills: climbs are slower, gentle descents a little faster.' : 'Times follow the streets. No height data is loaded, so hills are not allowed for.'
-              : 'Times follow the streets and one-way rules, plus time to park at each stop.'
-            : `Street data ${streetsNote}: distances are straight-line estimates.`}
-            The plan updates as you move and timings close.</p>
-        </details>
         <ol>${repeat(plan.ordered, stop => stop.id, (stop, index) => html`
-          <li class="border-t border-neutral-200">
+          <li class="border-t border-neutral-200 first:border-t-0">
             <button class="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left" data-testid="return-stop"
-              @click=${() => inspectReturn(stop)}>
-              <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full border-2 border-accent bg-primary-dark text-xs font-bold text-white">${index + 1}</span>
-              <span class="min-w-0 break-words"><strong class="block">${name(stop)}</strong>
-                <span class="text-xs">${index === 0 ? 'Next · ' : ''}${check(stop, index)} · ${distance(plan.legs[index]!)}, ${minutes(plan.seconds[index]!)} ${index ? 'from previous stop' : 'from you'}</span>
-              </span>
-            </button>
+              @click=${() => inspectReturn(stop)}>${stopRow(stop, index)}</button>
           </li>`)}
         </ol>` : html`
-        <button class="block min-h-11 w-full px-3 py-2 text-left" data-testid="next-return" @click=${() => inspectReturn(next)}>
-          <strong class="block break-words">Next · ${name(next)}</strong>
-          <span class="text-xs">${check(next, 0)} · ${distance(plan.legs[0]!)}, ${minutes(plan.seconds[0]!)} ${plan.streets ? 'from you' : 'straight line from you'}</span>
-        </button>` : nothing}
+        <button class="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left" data-testid="next-return"
+          @click=${() => inspectReturn(next)}>${stopRow(next, 0)}</button>` : nothing}
     </section>`;
   }
   let state: 'loading' | 'ready' | 'fallback' = 'fallback';
@@ -327,7 +305,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       else app.toast('List no longer available', 'info');
       requested = null;
     }
-    if (!planner.graph && streetsNote === 'loading') await loadStreets(settings.council || undefined);
+    if (!planner.graph && !streetsTried) await loadStreets(settings.council || undefined);
     if (disposed || reloadPending) return;
     updateTimings(Date.now());
     replan();
@@ -357,14 +335,14 @@ export function mapView(_params: Record<string, string>, app: App): View {
 
   /** The council's street network for the route planner (src/lib/routeGraph.ts); without it, straight lines. */
   async function loadStreets(council?: string) {
+    streetsTried = true;
     try {
       const response = await fetch(`${import.meta.env.BASE_URL}geo/route-graph.json`, { signal: AbortSignal.timeout(15000) });
       if (!response.ok) throw new Error('No street network');
       const check = loadRouteGraph(await response.json(), council);
-      if (check.graph) { planner = routePlanner(check.graph); streetsNote = ''; }
-      else streetsNote = 'not loaded · invalid file';
+      if (check.graph) planner = routePlanner(check.graph);
     } catch {
-      streetsNote = 'not loaded';
+      // No network file: the planner keeps to straight lines.
     }
   }
 

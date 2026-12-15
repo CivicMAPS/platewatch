@@ -67,7 +67,7 @@ public class ZebraPrinter extends Plugin {
     @PermissionCallback
     private void afterPermission(PluginCall call) {
         if (needsPermission()) {
-            call.reject("Bluetooth permission is needed to print. Allow Nearby devices for PlateWatch.");
+            call.reject("Bluetooth permission is needed to print. Allow Nearby devices for PlateWatch.", "NOT_SENT");
             return;
         }
         if (!"listPaired".equals(call.getMethodName())) doPrint(call);

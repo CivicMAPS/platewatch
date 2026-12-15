@@ -268,12 +268,25 @@ export function stateFormatFix(reading: string, state: string | undefined): stri
   const folded = foldAccents(reading).replace(/[^A-Za-z0-9]/g, '');
   const p = folded.toUpperCase();
   if (!/\d/.test(p) || !/[A-Z]/.test(p) || isBadgeWord(p)) return null;
-  if (formats.some((f) => fitStateFormat(p, f)?.fixes === 0)) return null;
+  // Field test 15/12/2026: a VIC reading that fits as read can still be outside the issued series.
+  if (formats.some((f) => fitStateFormat(p, f)?.fixes === 0)) return issuedSeries(p, state);
   const tries = [p];
   if (/[A-Z]/.test(folded)) for (let i = 0; i < folded.length; i++) if (/[a-z]/.test(folded[i]!)) tries.push(p.slice(0, i) + p.slice(i + 1));
   const outs = new Set<string>();
   for (const t of tries) for (const f of formats) { const fit = fitStateFormat(t, f); if (fit) outs.add(fit.out); }
-  return outs.size === 1 ? [...outs][0]! : null;
+  if (outs.size !== 1) return null;
+  const out = [...outs][0]!;
+  return issuedSeries(out, state) ?? out;
+}
+
+/**
+ * Field test 15/12/2026 (phase 02a): VIC general issue runs 1AA·1AA to 2AG·xx (December 2026), so a
+ * VIC 7AB·2CD reading (the patrol reader's 7 or T for the leading 1: 7NW7LM, 7WY3NC, 7BR7XX, 7AH5IK,
+ * 7CE5VN, all confirmed as 1…) is read as 1AB·2CD. Null when nothing changes. Mirrored in
+ * PlateRules.issuedSeries.
+ */
+function issuedSeries(plate: string, state: string | undefined): string | null {
+  return (state ?? '').toUpperCase() === 'VIC' && /^7[A-Z]{2}\d[A-Z]{2}$/.test(plate) ? '1' + plate.slice(1) : null;
 }
 
 /**

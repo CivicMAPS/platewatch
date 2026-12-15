@@ -497,6 +497,19 @@ async function main() {
       await page.waitForSelector('[data-testid=result-zone-unconfirmed]');
       // No EnforcementMAPS host in the development build: Add displayed permit only, no Issue (IR-3).
       if (await page.$('[data-testid=issue-infringement]')) throw new Error('Issue offered without an infringement host');
+      // A previous cancelled wizard is not an issued infringement.
+      await page.evaluate(() => new Promise((resolve, reject) => {
+        indexedDB.open('platewatch').onsuccess = e => {
+          const tx = e.target.result.transaction('scans', 'readwrite');
+          const store = tx.objectStore('scans');
+          store.getAll().onsuccess = ev => {
+            const scan = ev.target.result.find(x => x.plate === 'XYZ777' && x.outcome === 'permit_unconfirmed');
+            if (!scan) return reject(new Error('Missing permit-zone sighting'));
+            store.put({ ...scan, infringement: { status: 'cancelled', number: '12345260101001000017', offenceCode: '728' } });
+          };
+          tx.oncomplete = () => resolve();
+        };
+      }));
       await page.click('[data-testid=field-permit-add]');
       await page.waitForSelector('[data-testid=field-permit-sheet]', { visible: true });
       await (await page.$('[data-testid=fp-photo]')).uploadFile(permitPhoto);
@@ -2425,6 +2438,7 @@ async function main() {
           for (const list of ev.target.result.filter(l => l.type === 'allow')) {
             const permit = list.entries.find(entry => entry.plate === 'RES001');
             if (permit) tx.objectStore('lists').put({ ...list, entries: [...list.entries,
+              { ...permit, id: 'smoke-restored', plate: 'HBC327', key: 'HBC327' },
               { ...permit, id: 'smoke-doubtful', plate: 'HTD453', key: 'HTD453' }] });
           }
         };
@@ -2504,6 +2518,9 @@ async function main() {
     await p2.waitForFunction(() => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.some((x) => x.plate === 'RES001' && x.outcome === 'permit_valid' && x.recordedAtRead)); };
     }), { timeout: 20000, polling: 500 });
+    await sight('HBC327');
+    await p2.waitForFunction(() => window.__patrol.calls.some(c => c.method === 'showConfirm' && c.options.plate === 'HBC327'));
+    await p2.evaluate(() => window.__patrol.emit('variant', { plate: 'HBC327', variant: 'HBC328' }));
     await sight('MWD552');
     await p2.waitForFunction(() => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) => res(ev.target.result.some((o) => o.plate === 'MWD552' && o.status === 'active')); };
@@ -2546,7 +2563,7 @@ async function main() {
     const note = await p2.$eval('[data-testid=patrol-note]', (e) => e.textContent.trim());
     const remaining = await p2.$eval('[data-testid=review-remaining]', (e) => e.textContent.trim());
     if (note !== 'On patrol: Hot list: SAFE & CLEAR') throw new Error(`review note: ${note}`);
-    if (remaining !== '1 more to review · 2 accepted') throw new Error(`review queue after the run: ${remaining}`);
+    if (remaining !== '2 more to review · 2 accepted') throw new Error(`review queue after the run: ${remaining}`);
     const autoReviewed = await p2.evaluate(() => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.filter((x) => x.reviewAuto).map((x) => `${x.plate}:${x.reviewAuto.confidence}`).sort().join()); };
     }));
@@ -2557,15 +2574,19 @@ async function main() {
     const kvKeys = () => p2.evaluate(() => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('kv').objectStore('kv').getAllKeys().onsuccess = (ev) => res(ev.target.result.filter((k) => String(k).startsWith('patrolReview:'))); };
     }));
-    if ((await kvKeys()).length !== 1) throw new Error(`patrol plates noted for review: ${JSON.stringify(await kvKeys())}`);
+    if ((await kvKeys()).length !== 2) throw new Error(`patrol plates noted for review: ${JSON.stringify(await kvKeys())}`);
     await p2.goto(`${ORIGIN}/#/`);
     await p2.reload({ waitUntil: 'networkidle0' });
     await p2.waitForSelector('[data-testid=patrol-review-waiting]', { visible: true, timeout: 15000 });
     const waiting = await p2.$eval('[data-testid=patrol-review-waiting]', (e) => e.textContent.replace(/\s+/g, ' ').trim());
-    if (!waiting.startsWith('1 plate from your last patrol to review')) throw new Error(`home review card: ${waiting}`);
+    if (!waiting.startsWith('2 plates from your last patrol to review')) throw new Error(`home review card: ${waiting}`);
     await p2.screenshot({ path: join(shots, 'patrol-review-waiting.png') });
     await p2.click('[data-testid=patrol-review-open]');
     await p2.waitForSelector('[data-testid=patrol-note]', { visible: true, timeout: 20000 });
+    await waitPlate('HBC327');
+    await p2.click('[data-testid=dismiss]');
+    await waitPlate('MWD552');
+    if ((await kvKeys()).length !== 1) throw new Error('Restored permit did not retire independently of the timing');
     const restoredPlate = await p2.$eval('[data-testid=plate-input]', (e) => e.value);
     const restoredNote = await p2.$eval('[data-testid=patrol-note]', (e) => e.textContent.trim());
     if (restoredPlate !== 'MWD552' || restoredNote !== 'On patrol: Not reviewed before the app closed') throw new Error(`restored review: ${restoredPlate} · ${restoredNote}`);

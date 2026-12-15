@@ -18,3 +18,18 @@ describe('patrol plates to review after the app was closed', () => {
     expect(evidenceGeometry(entry, 720)).toEqual({ scale: 0.5, frameHeight: 1280, box: { x: 200, y: 500, width: 150, height: 50 } });
   });
 });
+
+it('holds both permits and timings for a required GPS fix', async () => {
+  const { canRecordAtRead } = await import('../src/lib/patrolReview');
+  expect(canRecordAtRead(true, null)).toBe(false);
+  expect(canRecordAtRead(false, null)).toBe(true);
+  expect(canRecordAtRead(true, { latitude: 0, longitude: 0 })).toBe(true);
+});
+
+it('recovers an unresolved permit without a timing only until review', () => {
+  const permit = { ...entry, observationId: null, permit: true } as const;
+  const scan = { id: 's1', recordedAtRead: true } as const;
+  expect(stillToReview(permit, scan, undefined)).toBe(true);
+  expect(stillToReview(permit, { ...scan, supersededAtReview: true }, undefined)).toBe(false);
+  expect(stillToReview(permit, { ...scan, reviewAuto: { confidence: 100, threshold: 90, at: 1, reasons: [] } }, undefined)).toBe(false);
+});

@@ -10,9 +10,8 @@ import type { Observation, ScanRecord } from './types';
 
 const PREFIX = 'patrolReview:';
 
-export interface PatrolReviewEntry {
+interface ReviewCapture {
   scanId: string;
-  observationId: string;
   listId: string;
   plate: string;
   /** The reading as made (before the plate rules' clean-up). */
@@ -26,7 +25,15 @@ export interface PatrolReviewEntry {
   state?: string;
   stateSource?: 'ocr' | 'inferred' | 'officer';
   badge?: string;
-  decision: Extract<Decision, { kind: 'timed_new' }>;
+}
+
+export type PatrolReviewEntry = ReviewCapture & (
+  | { observationId: string; decision: Extract<Decision, { kind: 'timed_new' }> }
+  | { observationId: null; permit: true }
+);
+
+export function canRecordAtRead(requireLocation: boolean, location: unknown): boolean {
+  return !requireLocation || !!location;
 }
 
 export const rememberForReview = (e: PatrolReviewEntry): Promise<void> => putKv(PREFIX + e.scanId, e);
@@ -39,8 +46,10 @@ export const awaitingReview = (): Promise<PatrolReviewEntry[]> => getKvsByPrefix
  * Still to review: its timing is still running and nothing has been recorded against it since
  * (a later sighting means the officer has already worked the plate).
  */
-export function stillToReview(e: PatrolReviewEntry, scan: Pick<ScanRecord, 'id'> | undefined, obs: Pick<Observation, 'status' | 'lastScanId'> | undefined): boolean {
-  return !!scan && !!obs && obs.status === 'active' && obs.lastScanId === e.scanId;
+export function stillToReview(e: PatrolReviewEntry, scan: Pick<ScanRecord, 'id' | 'recordedAtRead' | 'reviewAuto' | 'supersededAtReview'> | undefined, obs: Pick<Observation, 'status' | 'lastScanId'> | undefined): boolean {
+  if (!scan || scan.id !== e.scanId) return false;
+  if (e.observationId === null) return !!scan.recordedAtRead && !scan.reviewAuto && !scan.supersededAtReview;
+  return !!obs && obs.status === 'active' && obs.lastScanId === e.scanId;
 }
 
 /** Where the plate sits in the saved evidence photo: the frame resized, with the data bar below it. */

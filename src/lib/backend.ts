@@ -239,6 +239,8 @@ async function pushOutbox(): Promise<void> {
         await markOutboxFailed(it.key, it.queuedAt, 'Missing local record. Reconcile with the server.', true);
         continue;
       }
+      // Send everything can also enqueue a permit that is still awaiting review.
+      if (s.recordedAtRead && !s.reviewAuto && !s.supersededAtReview && await getKv('patrolReview:' + s.id)) continue;
       batch.scans.push(await scanJson(s));
       batched.push(it);
     } else if (it.kind === 'observation') {

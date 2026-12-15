@@ -12,7 +12,7 @@ import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '
 import { approve, capturePlace, classifySessions, lookupCheck, paymentRefs, primarySource, timingPayment, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
 import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, outrightPermit, PERMIT_RECORDED_TEXT, patrolVerdict, permitOnRecord, sessionPermitDisplayed, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../../lib/patrolAlert';
 import { PatrolAlerts } from '../../lib/patrolRun';
-import { awaitingReview, evidenceGeometry, reviewed, stillToReview } from '../../lib/patrolReview';
+import { canRecordAtRead, awaitingReview, evidenceGeometry, reviewed, stillToReview } from '../../lib/patrolReview';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { CameraController, CameraError, fileToCanvas, type CameraCapabilities } from '../../lib/camera';
@@ -502,6 +502,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     alerts.forget((q) => q.rt === d);
     if (d.hot?.length) kept.rt.hot = [...(kept.rt.hot ?? []), ...d.hot];
     if (d.permit && !kept.rt.permit) kept.rt.permit = d.permit;
+    else if (d.permit && d.permit.scanId !== kept.rt.permit?.scanId) {
+      void retirePermitAtRead(dropped.s.plate, d).catch(() => { /* durable entry remains for review */ });
+    }
     if (d.auto && d.auto.scanId !== kept.rt.auto?.scanId) void voidAutoTiming(d.auto, 'merged');
   };
 
@@ -609,7 +612,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     // Not when the review would hold it (PR #46 review): no GPS fix with "Require GPS fix" on, or a
     // timing still running on another segment ("Seen elsewhere" waits for the officer's Confirm).
     if (d.kind !== 'timed_new' || l.type !== 'timed' || item.s.captureMode !== 'multi' || res.hotHits.length) return;
-    if (settings().requireLocation && !item.meta.location) return;
+    if (!canRecordAtRead(settings().requireLocation, item.meta.location)) return;
     if (seenElsewhere(await getAllActiveObservations(), plateKey(plate), { listId: l.id, location: item.meta.timingLocation }, at).length) return;
     // The disability card (2 × time) already says the timing started; it is not replaced.
     if (nativeActive) await startTimingAtRead(item, l, d, lookup, verdict.level === 'none');
@@ -658,6 +661,7 @@ export function scanView(params: Record<string, string>, app: App): View {
    */
   const recordPermitAtRead = async (item: Queued, l: TimedList | PermitZoneList, d: Decision, hit: PermitHit): Promise<boolean> => {
     const rt = item.rt!;
+    if (!canRecordAtRead(settings().requireLocation, item.meta.location)) return false;
     if (rt.permit) return true;
     if (rt.auto) return false;
     const confidence = confidenceOf(item);
@@ -679,7 +683,11 @@ export function scanView(params: Record<string, string>, app: App): View {
       image: ev.image, thumb: ev.thumb, sha256: ev.sha256, createdAt: Date.now(), ...(read ? { vehicleRead: read } : {}),
       exemption: permitExemption(hit, address), recordedAtRead: true,
     };
-    await saveScan(scan);
+    await saveScan(scan, undefined, [], {
+      scanId: scan.id, observationId: null, permit: true, listId: l.id, plate,
+      raw: scan.ocrText, at: item.s.at, box: plateBox, frameWidth: frame.width, frameHeight: frame.height,
+      state: item.s.state, stateSource: item.s.stateSource, badge: item.badge,
+    });
     rt.permit = { scanId: scan.id };
     patrolRecords.push({ scanId: scan.id, candidate: asCandidate(item) });
     void logDiag('permit_at_read', { plate, listId: l.id, scanId: scan.id, permitNo: hit.entry.permitNo, basis: hit.basis ?? null, permitList: hit.list.id });
@@ -710,9 +718,10 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /** Accepted without a review screen: noted on the scan for audit, and marked reviewed. */
   const markAutoReviewed = async (scanId: string, c: ReadConfidence, gate: number) => {
-    await reviewed(scanId).catch(() => undefined);
-    const scan = await getScan(scanId).catch(() => undefined);
-    if (scan) await saveScan({ ...scan, reviewAuto: { confidence: c.score, threshold: gate, at: Date.now(), reasons: c.reasons } }).catch(() => undefined);
+    const scan = await getScan(scanId);
+    if (!scan) return false;
+    await saveScan({ ...scan, reviewAuto: { confidence: c.score, threshold: gate, at: Date.now(), reasons: c.reasons } });
+    return true;
   };
 
   /** A timing started at the read for a capture the officer corrected or dismissed: closed, kept as evidence. */
@@ -818,7 +827,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (nativeActive || queue.length) return [];
     const out: Queued[] = [];
     for (const e of (await awaitingReview()).sort((a, b) => a.at - b.at)) {
-      const [scan, obs, l] = await Promise.all([getScan(e.scanId), getObservation(e.observationId), getList(e.listId)]);
+      const [scan, obs, l] = await Promise.all([getScan(e.scanId), e.observationId === null ? undefined : getObservation(e.observationId), getList(e.listId)]);
       if (!scan || !l || !stillToReview(e, scan, obs) || !(scan.image instanceof Blob) || !scan.image.size) { await reviewed(e.scanId); continue; }
       const bmp = await createImageBitmap(scan.image);
       const g = evidenceGeometry(e, bmp.width);
@@ -826,7 +835,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       out.push({
         s: { plate: e.plate, raw: e.raw, at: e.at, path: '', ...g.box, ...(e.state ? { state: e.state } : {}), ...(e.stateSource ? { stateSource: e.stateSource } : {}), manual: false, captureMode: 'multi' },
         meta: scan.meta, list: l, variants: [], variantFrames: [], ...(e.badge ? { badge: e.badge } : {}),
-        rt: { auto: { scanId: e.scanId, observationId: e.observationId, plate: e.plate, decision: e.decision }, note: 'Not reviewed before the app closed' },
+        rt: { ...(e.observationId === null ? { permit: { scanId: e.scanId } }
+          : { auto: { scanId: e.scanId, observationId: e.observationId, plate: e.plate, decision: e.decision } }), note: 'Not reviewed before the app closed' },
         photo: { image: scan.image, frameHeight: g.frameHeight },
       });
     }
@@ -866,9 +876,9 @@ export function scanView(params: Record<string, string>, app: App): View {
         const obs = await getObservation(q.rt!.auto!.observationId).catch(() => undefined);
         if (!obs || obs.status !== 'active') continue;
       }
+      if (!await markAutoReviewed(scanId, c, gate).catch(() => false)) continue;
       queue.splice(i, 1);
       accepted.push(q.s.plate);
-      await markAutoReviewed(scanId, c, gate);
       void logDiag('review_auto', { plate: q.s.plate, kind, scanId, confidence: c.score, reasons: c.reasons, gate });
       if (q.s.path) void patrol.release({path:q.s.path});
       for (const v of q.variantFrames) void patrol.release({path:v.path});
@@ -881,6 +891,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       const skipped = queue.shift()!;
       void logDiag('suppressed', { stage: 'review', plate: skipped.s.plate });
       if (skipped.rt?.auto) void voidAutoTiming(skipped.rt.auto, 'suppressed');
+      if (skipped.rt?.permit) await retirePermitAtRead(skipped.s.plate, skipped.rt);
       if (skipped.s.path) void patrol.release({path:skipped.s.path});
       for (const v of skipped.variantFrames) void patrol.release({path:v.path});
     }
@@ -1460,14 +1471,13 @@ export function scanView(params: Record<string, string>, app: App): View {
    */
   // Late variants can send a recorded exemption back to review. Keep the
   // evidence but sync the superseded outcome for both Check and Dismiss.
-  const retirePermitAtRead = async (plate: string) => {
-    const rt = fromPatrol ? reviewing?.rt : undefined;
+  const retirePermitAtRead = async (plate: string, rt: Rt | undefined = fromPatrol ? reviewing?.rt : undefined) => {
     if (!rt?.permit) return;
     const { scanId } = rt.permit;
     const prior = await getScan(scanId);
     if (prior) await saveScan({ ...prior, outcome: 'reviewed', supersededAtReview: true });
     rt.permit = undefined;
-    await reviewed(scanId).catch(() => undefined);
+    if (!prior) await reviewed(scanId);
     void logDiag('permit_at_read_superseded', { plate, read: prior?.plate ?? '', scanId, same: !!prior && plateKey(prior.plate) === plateKey(plate) });
   };
 
@@ -3430,15 +3440,16 @@ export function scanView(params: Record<string, string>, app: App): View {
       const at = Date.now();
       const photo = f.photo ? await addEvidencePhoto(f.photo.file, 'other', 'camera', at) : undefined;
       const flag = fieldPermitFlag(f.input, at, r.saved.id);
-      await putFlag(flag);
       const hit = findPermits(r.saved.plate, zone, fieldPermitList([flag]), r.saved.meta.capturedAt)
         .find((h) => h.validity === 'valid' && !h.notYetValid && h.scope === 'applies');
       const fresh = (await getScan(r.saved.id)) ?? r.saved;
+      if (fresh.infringement && fresh.infringement.status !== 'cancelled') throw new Error('This scan has an issued notice. Review the record.');
+      await putFlag(flag);
       const fieldPermit: NonNullable<ScanRecord['fieldPermit']> = {
         permitNo: flag.permit!.number!, addedAt: at, ...(photo ? { photo } : {}),
         read: { filled: [...f.filled], changed: [...f.changed] }, plateOnPermit: f.read?.plate ?? 'not_read',
       };
-      const saved: ScanRecord = hit && !fresh.infringement
+      const saved: ScanRecord = hit
         ? { ...fresh, outcome: 'permit_valid', exemption: permitExemption(hit), fieldPermit }
         : { ...fresh, fieldPermit };
       await saveScan(saved);

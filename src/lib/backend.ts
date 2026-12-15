@@ -1,3 +1,4 @@
+import { requireTestBackend } from './noticeApproval';
 /**
  * PlateWatch backend client (development and field testing, docs/BACKEND.md).
  *
@@ -757,6 +758,7 @@ export async function serveInfringement(number: string, resume = false): Promise
     return e;
   }
   if (!serviceFlow) return null;
+  requireTestBackend(serverScope());
   const e = await serviceFlow({ record, council: await council(), resume });
   if (e) await recordService(e);
   return e;
@@ -935,7 +937,7 @@ export function setInfringementWizard(fn: WizardFn): void {
 let installed = false;
 
 /** Council the device's numbers are for (from the backend registration). */
-async function council(): Promise<string> {
+export async function council(): Promise<string> {
   return (await getKv<{ council?: string }>(DEVICE_KEY()))?.council ?? 'com';
 }
 
@@ -980,11 +982,16 @@ async function runWizard(args: WizardArgs): Promise<{ result: InfringementResult
 async function runIssueWizard(args: WizardArgs): Promise<{ result: InfringementResult; record?: ReturnType<typeof buildIssuedRecord> }> {
   if (!wizard) throw new Error('The issue wizard is not available.');
   const officer = args.handoff.officerNumber;
-  const b = await allocateNumber({ officer, council: await council(), scanId: args.scanId });
+  const issueScope = serverScope();
+  requireTestBackend(issueScope);
+  const authority = await council();
+  if (issueScope !== serverScope()) throw new Error("The test backend changed before allocation.");
+  const b = await allocateNumber({ officer, council: authority, scanId: args.scanId });
   void logAudit('infringement_number', { handoffId: args.handoff.handoffId, scanId: args.scanId, number: b.number, officerNumber: officer, ...(args.reissueOf ? { reissueOf: args.reissueOf } : {}) });
   const release = await holdWizard(b.number);
   try {
     const outcome = await wizard({ handoff: args.handoff, number: b.number, initial: args.initial, reissueOf: args.reissueOf });
+    if (issueScope !== serverScope()) throw new Error("The test backend changed during issue.");
     if (outcome.action === 'cancel') {
       await closeNumber(b.number, null);
       requestSync(100);
@@ -996,6 +1003,7 @@ async function runIssueWizard(args: WizardArgs): Promise<{ result: InfringementR
         requestSync(100);
         throw new Error('Payment changed while the wizard was open. Review the current sighting before issuing.');
       }
+      if (issueScope !== serverScope()) throw new Error('The test backend changed before signing.');
       const issuedAt = Date.now();
       const record = buildIssuedRecord({ number: b.number, handoff: args.handoff, values: outcome.values, issuedAt: toLocalIso(issuedAt), toIso: toLocalIso, ...(args.reissueOf ? { reissueOf: args.reissueOf, reissueReason: args.reissueReason } : {}) });
       const signed = await closeNumber(b.number, record, issuedAt);

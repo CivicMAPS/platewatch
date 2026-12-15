@@ -122,3 +122,12 @@ describe('release gate: standalone server advertises handoff-1.1', () => {
     expect((await checkAsync({ gates: [{ id: 'x', kind: 'nonsense', satisfiedBy: { approvedBy: 'owner' } }] })).code).toBe(1);
   });
 });
+
+it('requires documented council revisions and twenty consecutive physical successes', () => {
+  expect(gatesFile.gates.some(g => g.id === 'zq310-field-validation')).toBe(true);
+  const gate = (consecutive: number, evidence = 'report') => check({ gates: [{ id: 'zq310-field-validation', kind: 'notice-approval',
+    satisfiedBy: { approvedBy: 'owner', matrixRevision: '1', stockRevision: '2', commit: 'a'.repeat(40), consecutive, evidence } }] });
+  expect(gate(19)).toBe(1);
+  expect(gate(20, '')).toBe(1);
+  expect(gate(20)).toBe(0);
+});

@@ -6,6 +6,10 @@ const browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH
 try {
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
+  // Timings end at local midnight (owner, 11/12/2026), so the 2P fixtures below would fall out of the
+  // return plan when the run starts after 22:00. Run the page in a zone where it is about midday now.
+  const offset = 12 - new Date().getUTCHours();
+  await page.emulateTimezone(offset >= 0 ? `Etc/GMT-${offset}` : `Etc/GMT+${-offset}`);
   await page.setViewport(process.argv.includes('--landscape') ? { width: 800, height: 360 } : { width: 360, height: 800 });
   const cdp = await page.createCDPSession();
   await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 44, bottom: 24 } });

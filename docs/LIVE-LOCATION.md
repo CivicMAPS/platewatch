@@ -8,15 +8,22 @@ slice named.
 
 **Phases 06–07 in progress.** The standalone duty API now offers a provisional
 `GET /api/duty/peers` directory. See [backend access rules](BACKEND.md#4b-accounts-sessions-and-duty-ws4-s1b).
-The handset does not send coordinates to this feature. The in-memory model in
-`server/locationConsent.ts` supports session-only branch opt-in, named audiences, share start times,
-outgoing stop, and pair-specific pulse status and reads. Stopping clears the sender's point and
-outgoing permissions. Duty cleanup also removes incoming access.
+The handset sends no coordinates to this feature. The compass uses local sensor data only.
 
-Before exposing position or consent operations, resolve both parties from current grants, branch
-and duty on every call. Wire durable audit, revocation and sign-off cleanup, reminder delivery,
-cross-process consistency and change-only signals. Remembering the officer's preference across
-sessions remains pending. Background sharing remains gated by Q5.
+**Internal service in draft [#75](https://github.com/CivicMAPS/platewatch/pull/75).** The standalone
+identity layer supplies one `DutyLocations` instance per context. The peer directory returns only staff
+IDs, names and officer numbers. Internal operations resolve the caller's session, device binding,
+active grants, branch and duty. Named sharing and location publishing are limited to officers.
+Supervisors and dispatch can request a pulse. Each request, answer and position read writes a
+control audit record without coordinates or request tokens, then checks both participants again.
+The request list contains only the caller's incoming and outgoing requests. Sign-out clears the
+account's in-process state. Expired points and pulse grants are pruned on access and every ten seconds.
+
+These operations have no public transport. The existing directory is the only peer route.
+Before activation, confirm route names and Q5. Complete authenticated handset and console flows,
+durable grant and request storage, cross-instance revocation and session expiry, reminder delivery,
+change-only notifications, multi-device testing and field acceptance. Do not expose the in-memory
+service directly from a route. The caller must pass the existing device or staff authentication first.
 
 Sources (read-only): the preview `CivicMAPS/CivicMaps-preview` @ `e53ec8c` (`civicmaps/`) and the
 rebuild `TechCorp25/CivicMaps-rebuild` @ `baa741b`. PlateWatch follows the rebuild's names where they

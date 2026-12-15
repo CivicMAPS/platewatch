@@ -160,7 +160,17 @@ PLATEWATCH_TEST_DATABASE_URL=postgres://… npm run smoke:backend  # browser E2E
 
 ### Patrol map
 
-Select a line or timing to inspect local work. Tap a single pin twice to open its list or choose a timing where pins overlap. Use Layers to switch to the fixed offline view, show nearby lines or plan approximate timing returns. Home shares the optional nearby filter. Scan selection stays manual. The compass shows GPS direction of travel when available and “North up” when the device has no course.
+Select a line or timing to inspect local work. Tap a single pin twice to open its list or choose a timing where pins overlap. Use Layers to switch to the fixed offline view, show nearby lines or plan approximate timing returns. Home shares the optional nearby filter. Scan selection stays manual.
+
+The map stays north up. Tap **Enable** on the compass if prompted. Hold the phone roughly level, with its top edge pointing the way you face. The gold needle and the wedge at your position show the same bearing. Tap the dial for guidance. Metal, magnetic cases and vehicle mounts can affect the reading.
+
+| Dial label | Meaning |
+|---|---|
+| True | Handset bearing corrected locally for magnetic variation using the World Magnetic Model and a fresh position. |
+| Mag | Magnetic handset bearing without a usable correction. |
+| Device | Absolute handset bearing from a provider whose north reference is unspecified. |
+| GPS | Direction of travel. Turning the phone in place will not change GPS course. |
+| North up | No usable direction. The map remains oriented north. |
 
 Choose **Layers → Plan timing returns** to see one numbered stop per list with a located, active timing. Payment-only checks are excluded. The earliest allowance end represents each list. Overdue returns and those within the alarm lead time come first, in time order. Remaining stops follow nearest-first from the previous stop. Distances are straight-line estimates. Tap a stop to inspect it, or use **Clear plan** to remove the numbers without changing timings or alarms.
 

@@ -253,6 +253,31 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect((await peers()).json).toEqual(visible);
   });
 
+  it('binds live reads to audited approval, current grants and the correct context', async () => {
+    const officer = principalFor((await identity.resolve(temps.officer))!, ctxA);
+    const supervisor = principalFor((await identity.resolve(temps.sup))!, ctxA);
+    const feed = identity.locationsFor(ctxA)!;
+    const point = { lat: -37.9, lng: 144.95, at: Date.now() };
+    await expect(identity.locationsFor(ctxB)!.publish(officer, point)).rejects.toThrow();
+    await expect(feed.publish(supervisor, point)).rejects.toThrow();
+    await expect(feed.share(officer, [temps.supId])).rejects.toThrow();
+    await feed.publish(officer, point);
+    expect(await feed.read(supervisor, temps.officerId)).toBeNull();
+    const pulse = await feed.request(supervisor, temps.officerId);
+    await feed.answer(officer, temps.supId, pulse, 'approve');
+    expect(await feed.read(supervisor, temps.officerId, pulse)).toEqual(point);
+    const audit = await ctl.query("select action, data from audit_log where entity = 'location' and account_id = $1", [temps.supId]);
+    expect(audit.rows.map(row => row.action).sort()).toEqual(['position.read', 'position.read', 'pulse.request']);
+    for (const row of audit.rows) expect(row.data).toEqual({ contextId: ctxA });
+    try {
+      await ctl.query('update context_grants set ends_at = now() where account_id = $1', [temps.officerId]);
+      await expect(feed.read(supervisor, temps.officerId, pulse)).rejects.toThrow();
+    } finally {
+      await ctl.query('update context_grants set ends_at = null where account_id = $1', [temps.officerId]);
+    }
+    expect(await feed.read(supervisor, temps.officerId, pulse)).toBeNull();
+  });
+
   it('signing off ends the handset session (D32), and a Code 1 still gets through on the device path', async () => {
     const prior = principalFor((await identity.resolve(temps.officer))!, ctxA);
     expect((await call('POST', '/api/duty/me/sign-off', { device: true, session: temps.officer })).json.status).toBe('off');

@@ -8,6 +8,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { DutyLocations } from './dutyLocations';
 import type { Db } from './db';
 import { HttpError, readBody, Router, send, str, type Ctx } from './http';
 import { hashPassword, passwordProblem, temporaryPassword, verifyOrBurn } from './passwords';
@@ -177,6 +178,13 @@ export function createIdentity(o: IdentityOptions) {
     return { self, members };
   }
 
+  const locations = new Map(o.contexts.map(context => [
+    context.id, new DutyLocations(context.id, locationAccess, event => auditControl(ctl, {
+      councilId: context.councilId, accountId: event.caller, actor: event.caller, action: event.action,
+      entity: 'location', entityId: event.subject, data: { contextId: event.context },
+    }), now),
+  ]));
+
   /** The live session for a token, or null (unknown, ended, expired, or the account disabled). */
   async function resolve(token: string): Promise<Resolved | null> {
     if (!/^[0-9a-f]{64}$/.test(token)) return null;
@@ -196,9 +204,12 @@ export function createIdentity(o: IdentityOptions) {
     const out = await ctl.query(
       `update sessions set ended_at = now(), ended_reason = $4
         where ended_at is null and ($1::text is null or token_hash = $1) and ($2::uuid is null or account_id = $2)
-          and ($3::text is null or device_key_id = $3) and ($5::text is null or token_hash <> $5)`,
+          and ($3::text is null or device_key_id = $3) and ($5::text is null or token_hash <> $5) returning account_id`,
       [where.tokenHash ?? null, where.accountId ?? null, where.deviceKeyId ?? null, reason, exceptTokenHash ?? null],
     );
+    for (const { account_id } of out.rows) {
+      for (const service of locations.values()) service.clear(account_id);
+    }
     return out.rowCount ?? 0;
   }
 
@@ -442,7 +453,10 @@ export function createIdentity(o: IdentityOptions) {
     const g = await ctl.query<{ context_id: string }>('update context_grants set revoked_at = now(), revoked_by = $3 where id = $1 and account_id = $2 and revoked_at is null returning context_id', [c.params.grantId, a.id, actorOf(s.account)]);
     const contextId = g.rows[0]?.context_id;
     if (!contextId) throw new HttpError(404, 'not_found', 'No such open grant.');
-    if (!(await grantsOf(ctl, a.id)).includes(contextId)) await unlink(a.id, [contextId]);
+    if (!(await grantsOf(ctl, a.id)).includes(contextId)) {
+      locations.get(contextId)?.clear(a.id);
+      await unlink(a.id, [contextId]);
+    }
     await auditControl(ctl, { councilId: a.council_id, accountId: s.account.id, actor: actorOf(s.account), action: 'grant.revoked', entity: 'account', entityId: a.id, data: { contextId } });
     return { ok: true };
   });
@@ -477,6 +491,7 @@ export function createIdentity(o: IdentityOptions) {
     handle,
     resolve,
     locationAccess,
+    locationsFor: (contextId: string) => locations.get(contextId),
     endSessions,
     countLegacy,
     flush,

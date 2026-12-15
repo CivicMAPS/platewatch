@@ -10,6 +10,7 @@
  *   `window.EnforcementMAPS` so hot-list alerts reach the console and Issue infringement works
  *   end to end (the wizard runs on the device; the I-N is allocated and signed here, offline-safe).
  */
+import { requireTestBackend, isTestBackend, checkService } from './noticeApproval';
 import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
 import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
@@ -706,7 +707,7 @@ async function pushInfringementPhoto(jobId: string): Promise<boolean> {
 
 /* ───────────── Service of the notice (owner 09/12/2026) ───────────── */
 
-export type ServiceFn = (args: { record: IssuedRecord; council: string; resume?: boolean }) => Promise<ServiceEvent | null>;
+export type ServiceFn = (args: { record: IssuedRecord; council: string; allowStreet: boolean; resume?: boolean }) => Promise<ServiceEvent | null>;
 let serviceFlow: ServiceFn | null = null;
 export function setServiceFlow(fn: ServiceFn): void {
   serviceFlow = fn;
@@ -749,16 +750,21 @@ export async function serveInfringement(number: string, resume = false): Promise
   const scan = await getScan(b!.scanId);
   const inf = scan?.infringement?.number === number ? scan.infringement : scan?.infringementHistory?.find((r) => r.number === number);
   if (inf && !canServe(inf)) throw new Error(inf.sync === 'rejected' ? 'The server refused this notice: it cannot be served.' : `This notice is ${inf.status}: it cannot be served.`);
+  const scope = serverScope();
   // Printed with this backend's council and queued for it: only the backend that holds the issue (Codex review, PR 27).
-  if (b!.keyId !== (await deviceKey()).keyId) throw new Error(OTHER_BACKEND_SERVE);
+  if (b!.keyId !== (await deviceKey()).keyId || scope !== serverScope()) throw new Error(OTHER_BACKEND_SERVE);
   if (record.service.method === 'post') {
     const e: ServiceEvent = { number, method: 'post', servedAt: toLocalIso(Date.now()), prints: 0 };
     await recordService(e);
     return e;
   }
   if (!serviceFlow) return null;
-  const e = await serviceFlow({ record, council: await council(), resume });
-  if (e) await recordService(e);
+  const e = await serviceFlow({ record, council: await council(), allowStreet: isTestBackend(scope), resume });
+  if (e) {
+    if (scope !== serverScope() || e.number !== number) throw new Error(OTHER_BACKEND_SERVE);
+    checkService(scope, e.method, e.prints);
+    await recordService(e);
+  }
   return e;
 }
 
@@ -935,7 +941,7 @@ export function setInfringementWizard(fn: WizardFn): void {
 let installed = false;
 
 /** Council the device's numbers are for (from the backend registration). */
-async function council(): Promise<string> {
+export async function council(): Promise<string> {
   return (await getKv<{ council?: string }>(DEVICE_KEY()))?.council ?? 'com';
 }
 
@@ -980,11 +986,16 @@ async function runWizard(args: WizardArgs): Promise<{ result: InfringementResult
 async function runIssueWizard(args: WizardArgs): Promise<{ result: InfringementResult; record?: ReturnType<typeof buildIssuedRecord> }> {
   if (!wizard) throw new Error('The issue wizard is not available.');
   const officer = args.handoff.officerNumber;
-  const b = await allocateNumber({ officer, council: await council(), scanId: args.scanId });
+  const issueScope = serverScope();
+  requireTestBackend(issueScope);
+  const authority = await council();
+  if (issueScope !== serverScope()) throw new Error('The test backend changed before allocation.');
+  const b = await allocateNumber({ officer, council: authority, scanId: args.scanId });
   void logAudit('infringement_number', { handoffId: args.handoff.handoffId, scanId: args.scanId, number: b.number, officerNumber: officer, ...(args.reissueOf ? { reissueOf: args.reissueOf } : {}) });
   const release = await holdWizard(b.number);
   try {
     const outcome = await wizard({ handoff: args.handoff, number: b.number, initial: args.initial, reissueOf: args.reissueOf });
+    if (issueScope !== serverScope()) throw new Error('The test backend changed during issue.');
     if (outcome.action === 'cancel') {
       await closeNumber(b.number, null);
       requestSync(100);
@@ -996,6 +1007,7 @@ async function runIssueWizard(args: WizardArgs): Promise<{ result: InfringementR
         requestSync(100);
         throw new Error('Payment changed while the wizard was open. Review the current sighting before issuing.');
       }
+      if (issueScope !== serverScope()) throw new Error('The test backend changed before signing.');
       const issuedAt = Date.now();
       const record = buildIssuedRecord({ number: b.number, handoff: args.handoff, values: outcome.values, issuedAt: toLocalIso(issuedAt), toIso: toLocalIso, ...(args.reissueOf ? { reissueOf: args.reissueOf, reissueReason: args.reissueReason } : {}) });
       const signed = await closeNumber(b.number, record, issuedAt);

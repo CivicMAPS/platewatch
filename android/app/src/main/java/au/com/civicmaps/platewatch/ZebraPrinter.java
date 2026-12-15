@@ -19,12 +19,10 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.*;
+import android.content.RestrictionsManager;
 
 /**
  * Prints the street notice on a paired Zebra ZQ printer (owner 09/12/2026). The web layer builds the
@@ -54,7 +52,7 @@ public class ZebraPrinter extends Plugin {
             requestPermissionForAlias("bluetooth", call, "afterPermission");
             return;
         }
-        doList(call);
+        safeList(call);
     }
 
     @PluginMethod
@@ -69,11 +67,11 @@ public class ZebraPrinter extends Plugin {
     @PermissionCallback
     private void afterPermission(PluginCall call) {
         if (needsPermission()) {
-            call.reject("Bluetooth permission is needed to print. Allow Nearby devices for PlateWatch.");
+            call.reject("Bluetooth permission is needed to print. Allow Nearby devices for PlateWatch.", "NOT_SENT");
             return;
         }
-        if ("print".equals(call.getMethodName())) doPrint(call);
-        else doList(call);
+        if (!"listPaired".equals(call.getMethodName())) doPrint(call);
+        else safeList(call);
     }
 
     @SuppressLint("MissingPermission")
@@ -97,48 +95,97 @@ public class ZebraPrinter extends Plugin {
         call.resolve(out);
     }
 
+    private void safeList(PluginCall call) {
+        try { doList(call); }
+        catch (SecurityException denied) { call.reject("Allow Nearby devices in Android settings."); }
+    }
+
+    @PluginMethod
+    public void inspect(PluginCall call) { print(call); }
+
+    private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
+
+    private class Guard implements AutoCloseable {
+        final BluetoothSocket socket;
+        ScheduledFuture<?> timeout;
+
+        Guard(BluetoothSocket socket) {
+            this.socket = socket;
+            arm(12);
+        }
+
+        void arm(int seconds) {
+            if (timeout != null) timeout.cancel(false);
+            timeout = timer.schedule(this::abort, seconds, TimeUnit.SECONDS);
+        }
+
+        void abort() {
+            try { socket.close(); } catch (IOException ignored) {}
+        }
+
+        public void close() {
+            timeout.cancel(false);
+            abort();
+        }
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        io.execute(timer::shutdown);
+        io.shutdown();
+        super.handleOnDestroy();
+    }
+
     @SuppressLint("MissingPermission")
     private void doPrint(PluginCall call) {
-        String address = call.getString("address");
-        String data = call.getString("data");
-        if (address == null || data == null) {
-            call.reject("address and data are required");
-            return;
-        }
-        BluetoothAdapter a = adapter();
-        if (a == null || !a.isEnabled()) {
-            call.reject("Bluetooth is off. Turn it on to print.");
-            return;
-        }
         io.execute(() -> {
-            BluetoothSocket socket = null;
+            ZebraProtocol session = null;
             try {
-                BluetoothDevice d = a.getRemoteDevice(address);
-                // PlateWatch never starts discovery. Cancelling one another app started speeds up the
-                // connection, but from Android 12 it needs BLUETOOTH_SCAN, which this app does not ask for.
+                BluetoothAdapter a = adapter();
+                if (a == null || !a.isEnabled()) {
+                    call.reject("Turn on Bluetooth before printing.", "NOT_SENT");
+                    return;
+                }
+                BluetoothDevice d = a.getRemoteDevice(call.getString("address", ""));
+                if (d.getBondState() != BluetoothDevice.BOND_BONDED) {
+                    call.reject("Pair the Zebra printer in Android settings.", "NOT_SENT");
+                    return;
+                }
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S
                     || getContext().checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED) {
                     a.cancelDiscovery();
                 }
-                socket = d.createRfcommSocketToServiceRecord(SPP);
-                socket.connect();
-                OutputStream out = socket.getOutputStream();
-                out.write(data.getBytes(StandardCharsets.US_ASCII));
-                out.flush();
-                // Let the printer take the whole label before the link closes.
-                Thread.sleep(800);
-                call.resolve();
-            } catch (IOException | IllegalArgumentException e) {
-                call.reject("Could not reach the printer: is it on, charged and in range? (" + e.getMessage() + ")");
-            } catch (SecurityException e) {
-                call.reject("Bluetooth permission is needed to print. Allow Nearby devices for PlateWatch in Android settings.");
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                call.reject("Printing was interrupted.");
-            } finally {
-                if (socket != null) {
-                    try { socket.close(); } catch (IOException ignored) { }
+                try (Guard guard = new Guard(d.createRfcommSocketToServiceRecord(SPP))) {
+                    guard.socket.connect();
+                    session = new ZebraProtocol(guard.socket.getInputStream(), guard.socket.getOutputStream(), () -> guard.arm(5));
+                    boolean inspect = "inspect".equals(call.getMethodName());
+                    RestrictionsManager rm = (RestrictionsManager)getContext().getSystemService(Context.RESTRICTIONS_SERVICE);
+                    String manual = rm == null ? "" : rm.getApplicationRestrictions().getString("printer_profile", "");
+                    ZebraProtocol.Profile p = session.inspect(manual, inspect);
+                    JSObject result = new JSObject();
+                    if (!inspect) {
+                        boolean ready = session.print(p, call.getInt("width", 0), call.getString("media"), call.getString("data", ""));
+                        result.put("readyAfter", ready);
+                    } else {
+                        result.put("language", p.language);
+                        result.put("model", p.model);
+                        result.put("firmware", p.firmware);
+                        result.put("battery", p.battery);
+                        result.put("media", p.media);
+                        result.put("dpm", p.dpm);
+                        result.put("maximum", p.maximum);
+                        result.put("manual", p.manual ? manual : "");
+                        result.put("width", p.width);
+                        result.put("ready", p.ready);
+                    }
+                    call.resolve(result);
                 }
+            } catch (IOException | RuntimeException e) {
+                if (session != null && session.attempted)
+                    call.reject("Print outcome uncertain. Check the paper and queue before any reprint.", "UNCERTAIN");
+                else call.reject(e instanceof IllegalArgumentException ? e.getMessage()
+                    : e instanceof SecurityException ? "Allow Nearby devices in Android settings."
+                    : "Printer unavailable or no complete reply. Check range, power, media, cover and ZPL mode.", "NOT_SENT");
             }
         });
     }

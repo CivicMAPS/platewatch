@@ -17,7 +17,7 @@ try {
     });
     Object.defineProperty(DeviceOrientationEvent, "requestPermission", { value: async () => "granted" });
     const fetch = window.fetch.bind(window);
-    window.fetch = async (url, opts) => String(url).endsWith('geo/zones.json') ? Response.json({
+    window.fetch = async (url, opts) => String(url).endsWith('geo/route-graph.json') && window.routeGraph ? Response.json(window.routeGraph) : String(url).endsWith('geo/zones.json') ? Response.json({
       type: 'FeatureCollection',
       civicmaps: { contract: 'civicmaps.geometry_import', version: 1, dataset: 'zones', council: 'copp', source: { kind: 'owner-polygons', name: 'Synthetic' } },
       features: [feature('10',144.9,145), feature('11',145,145.1)],
@@ -266,8 +266,37 @@ try {
   assert.equal(await nearbyLabel(), 'Clear nearby filter');
   await page.evaluate(() => window.deny());
   assert.match(await nearbyLabel(), /paused/);
+  // Route planner (owner, 15/12/2026): walking and vehicle over a loaded street network.
+  await page.evaluate(() => {
+    const node = (lat, lng, z) => [lat, lng, z];
+    window.routeGraph = {
+      civicmaps: { contract: 'platewatch.route_graph', version: 1, council: '', builtAt: '2026-12-15', source: { streets: 'Synthetic', elevation: 'Synthetic' } },
+      nodes: [node(-37.9, 144.9495, 0), node(-37.9, 144.9505, 0), node(-37.8998, 144.9495, 2), node(-37.8998, 144.9505, 2)],
+      edges: [[0, 1, 3, 25, 0], [2, 3, 3, 25, 1], [0, 2, 3, 25, -1], [1, 3, 3, 25, -1]],
+      names: ['First St', 'Second St'],
+    };
+    localStorage.removeItem('platewatch.routeMode');
+    location.hash = '#/';
+  });
+  await page.waitForSelector('[data-testid=header-map]');
+  await page.click('[data-testid=header-map]');
+  await page.waitForSelector('[data-testid=timing-pin]');
+  await page.evaluate(() => window.moveFix(144.95));
+  await page.click('[data-testid=map-layers]');
+  await page.waitForSelector('[data-testid=plan-returns]:not([disabled])');
+  await page.click('[data-testid=plan-returns]');
+  await page.waitForSelector('[data-testid=route-summary]');
+  assert.equal(await page.$eval('[data-testid=route-mode-walking]', el => el.getAttribute('aria-pressed')), 'true');
+  assert.match(await page.$eval('[data-testid=route-summary]', el => el.textContent), /walking, allows for hills/);
+  await page.waitForSelector('[data-line-id=timing-route]');
+  assert.match(await page.$eval('[aria-label="Timing returns"]', el => el.textContent), /\d+ min/);
+  await page.click('[data-testid=route-mode-vehicle]');
+  await page.waitForFunction(() => /driving/.test(document.querySelector('[data-testid=route-summary]').textContent));
+  assert.equal(await page.evaluate(() => localStorage.getItem('platewatch.routeMode')), 'vehicle');
+  await page.click('[data-testid=route-mode-walking]');
+  await page.click('[data-testid=clear-returns]');
   assert.deepEqual(errors, []);
-  console.log('Passed patrol zones, layers, GPS recovery, pin selection, list and scan return, and stale timing checks');
+  console.log('Passed patrol zones, layers, GPS recovery, pin selection, list and scan return, stale timing and route planner checks');
 } finally {
   await browser.close();
 }

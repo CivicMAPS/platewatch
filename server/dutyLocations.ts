@@ -19,6 +19,8 @@ export class DutyLocations {
     this.feed = new LocationConsent(context, audit, m => this.active.get(m.account)?.duty === m.duty, now);
   }
 
+  expire() { this.feed.expire(); }
+
   clear(account: string) {
     const member = this.active.get(account);
     if (member) this.feed.clear(member);
@@ -74,6 +76,11 @@ export class DutyLocations {
     const { self } = await this.roster(p);
     if (!self.officer) throw refused();
     this.feed.publish(self, point);
+  }
+
+  async requests(p: Principal) {
+    const { self, members } = await this.roster(p);
+    return this.feed.requests(self, members);
   }
 
   async request(p: Principal, staffId: string) {

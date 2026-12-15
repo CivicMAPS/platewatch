@@ -129,15 +129,31 @@ export class LocationConsent {
     else if (reply === 'approve') pending.approved = this.now();
   }
 
+  /** Find only this duty session's requests. Resolve staff IDs from the current roster. */
+  requests(caller: DutyMember, peers: readonly (DutyMember & { id: string })[]) {
+    this.check(caller, caller);
+    this.expire();
+    const self = key(caller);
+    const ids = new Map(peers.filter(m => this.allowed(m)).map(m => [key(m), m.id]));
+    return [...this.pulses.values()].flatMap(pulse => {
+      if (pulse.viewer !== self && pulse.target !== self) return [];
+      const peerId = ids.get(pulse.viewer === self ? pulse.target : pulse.viewer);
+      return peerId ? [{ peerId, requestId: pulse.requestId, ...this.status(pulse, self) }] : [];
+    });
+  }
+
   /** Only the two participants may inspect a request. No coordinates in status responses. */
   pulseStatus(caller: DutyMember, peer: DutyMember, requestId: string) {
     this.check(caller, peer);
     this.expire();
     const pulse = [this.pulses.get(pair(caller, peer)), this.pulses.get(pair(peer, caller))]
       .find(p => p?.requestId === requestId);
-    if (!pulse) return null;
+    return pulse ? this.status(pulse, key(caller)) : null;
+  }
+
+  private status(pulse: Pulse, caller: string) {
     return {
-      incoming: pulse.target === key(caller),
+      incoming: pulse.target === caller,
       standby: pulse.approved === undefined && !!pulse.standby,
       phase: pulse.approved === undefined ? pulsePhase(pulse.requested, this.now()) : 'approved',
       expiresAt: pulse.approved === undefined ? pulse.requested + 16 * MINUTE : pulse.approved + lifetime,

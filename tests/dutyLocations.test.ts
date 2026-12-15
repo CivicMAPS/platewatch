@@ -49,3 +49,20 @@ it('rechecks both participants after audit before disclosing a position', async 
     await expect(feed.read(b, 'a')).rejects.toThrow();
   }
 });
+
+it('shows only participant requests and removes stopped grants from both views', async () => {
+  const { feed, a, b, c } = fixture();
+  const id = await feed.request(a, 'b');
+  await feed.answer(b, 'a', id, 'standby');
+  expect(await feed.requests(c)).toEqual([]);
+  expect(await feed.requests(b)).toEqual([{
+    peerId: 'a', requestId: id, incoming: true, standby: true, phase: 'pending', expiresAt: 961000,
+  }]);
+  await feed.answer(b, 'a', id, 'approve');
+  expect(await feed.requests(a)).toEqual([{
+    peerId: 'b', requestId: id, incoming: false, standby: false, phase: 'approved', expiresAt: 301000,
+  }]);
+  await feed.share(b, []);
+  expect(await feed.requests(a)).toEqual([]);
+  expect(await feed.requests(b)).toEqual([]);
+});

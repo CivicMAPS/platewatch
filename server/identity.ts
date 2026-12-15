@@ -185,6 +185,12 @@ export function createIdentity(o: IdentityOptions) {
     }), now),
   ]));
 
+  // Remove expired records even when no subsequent request arrives.
+  const expiry = setInterval(() => {
+    for (const service of locations.values()) service.expire();
+  }, 10_000);
+  expiry.unref();
+
   /** The live session for a token, or null (unknown, ended, expired, or the account disabled). */
   async function resolve(token: string): Promise<Resolved | null> {
     if (!/^[0-9a-f]{64}$/.test(token)) return null;
@@ -498,6 +504,7 @@ export function createIdentity(o: IdentityOptions) {
     audit: (e: Parameters<typeof auditControl>[1]) => auditControl(ctl, e),
     /** Stop the legacy-use timer and write what is pending. */
     async close() {
+      clearInterval(expiry);
       if (timer) clearInterval(timer);
       await flush();
     },

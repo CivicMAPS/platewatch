@@ -150,6 +150,7 @@ npm run dev          # http://localhost:5173 (copies OCR assets first)
 npm test             # unit tests: engine, restrictions, plates, storage, backup, corrections
 npm run build        # typecheck + production build (CSP applied)
 npm run smoke        # E2E in headless Chrome: fake camera + GPS, production CSP
+npm run smoke:map    # default build without Maps key, portrait and landscape patrol checks
 
 # Backend (docs/BACKEND.md): PostgreSQL + Node
 cp .env.example .env && npm run server                 # app at :8787/, console at :8787/console/

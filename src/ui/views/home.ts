@@ -180,7 +180,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
     }
     const observations = await getAllObservations();
     active = observations.filter((o) => o.status === 'active');
-    const waiting = (await awaitingReview().catch(() => [])).filter((e) => active.some((o) => o.id === e.observationId && o.lastScanId === e.scanId)).sort((a, b) => a.at - b.at);
+    const waiting = (await awaitingReview().catch(() => [])).filter((e) => e.observationId === null || active.some((o) => o.id === e.observationId && o.lastScanId === e.scanId)).sort((a, b) => a.at - b.at);
     toReview = waiting.length ? { count: waiting.length, listId: waiting[0]!.listId } : null;
     dismissedCount = await countDismissed();
     // Today's scans plus the earlier scans of their timings (a timing can start before midnight), so a

@@ -74,3 +74,13 @@ export function segmentPins(timings: readonly Timing[], lines: ReadonlyMap<strin
 export function pinStops(pins: readonly SegmentPin[]) {
   return pins.flatMap(pin => pin.timings.map(t => ({ id: t.observation.id, at: pin.at, observation: t.observation, listId: pin.listId })));
 }
+
+/** On clock ticks the same Timing objects are regrouped. Losing a member can move the pin
+ * or change the return stop even when another timing keeps the segment the same colour. */
+export function pinsChanged(before: readonly SegmentPin[], after: readonly SegmentPin[]): boolean {
+  return before.length !== after.length || before.some((pin, i) => {
+    const next = after[i]!;
+    return pin.listId !== next.listId || pin.state !== next.state ||
+      pin.timings.length !== next.timings.length || pin.timings.some((t, j) => t !== next.timings[j]);
+  });
+}

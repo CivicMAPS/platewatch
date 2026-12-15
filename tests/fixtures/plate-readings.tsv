@@ -105,3 +105,11 @@ UFH308	UFH308	yes	VIC
 1RZ4JO	1RZ4JO	yes	VIC
 1TK3WY	1TK3WY	yes	VIC
 ALLPACE	ALLPACE	no	VIC
+# Field test 15/12/2026 (phase 02a): VIC 7AB2CD is outside the issued series (1AA1AA to 2AGxx); the 7,
+# or a T read as 7, is the leading 1. Not for other states.
+7NW7LM	1NW7LM	yes	VIC
+7WY3NC	1WY3NC	yes	VIC
+TBR7XX	1BR7XX	yes	VIC
+7AH5IK	1AH5IK	yes	VIC
+7NW7LM	7NW7LM	yes	NSW
+2AG1AA	2AG1AA	yes	VIC

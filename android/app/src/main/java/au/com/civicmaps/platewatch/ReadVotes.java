@@ -1,0 +1,112 @@
+package au.com.civicmaps.platewatch;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Field test 15/12/2026, phase 02b (docs/plans/FIELD-TEST-2026-12-15.md): the readings of one car,
+ * counted frame by frame. The patrol reader captures when two frames agree (exactly or as
+ * variants), and the later frame's reading became the plate; the officer corrected 31 of 57 reads
+ * that had another reading. Here every frame's reading of the car is counted, before and after the
+ * capture: the capture takes the reading most frames agree on, and later frames report their
+ * counts ("votes" event) so the review offers the reading most frames saw.
+ *
+ * Readings of one car are those PlateRules.variant relates to a reading already counted for it,
+ * within `windowMs` of its last read. Pure Java (no Android), tested in ReadVotesTest.
+ */
+final class ReadVotes {
+    static final class Car {
+        private final LinkedHashMap<String,Integer> counts = new LinkedHashMap<>();
+        private final Map<String,Long> lastAt = new HashMap<>();
+        private long last;
+        /** The plate captured for this car, once captured. */
+        String captured;
+        private String reported = "";
+        private String reportedLeader = "";
+        private long reportedAt;
+
+        /** The reading most frames agree on; ties go to the most recent, then the first read. */
+        String leader() {
+            String best = null; int bestCount = -1; long bestAt = -1;
+            for (Map.Entry<String,Integer> e:counts.entrySet()) {
+                int n = e.getValue(); long at = lastAt.get(e.getKey());
+                if (n>bestCount || (n==bestCount && at>bestAt)) { best = e.getKey(); bestCount = n; bestAt = at; }
+            }
+            return best;
+        }
+
+        /** Frames that read `reading` for this car. */
+        int count(String reading) { Integer n = counts.get(reading); return n==null ? 0 : n; }
+
+        /** Frames read for this car. */
+        int frames() { int n = 0; for (int c:counts.values()) n += c; return n; }
+
+        /** The counts, in first-read order. */
+        Map<String,Integer> votes() { return Collections.unmodifiableMap(new LinkedHashMap<>(counts)); }
+
+        /**
+         * The plate to capture when `reading` is the frame that completes the agreement: the leader
+         * when more frames read it than `reading`, else `reading` (the current frame, as before).
+         */
+        String captureReading(String reading) {
+            String lead = leader();
+            return lead!=null && count(lead)>count(reading) ? lead : reading;
+        }
+    }
+
+    private final List<Car> cars = new ArrayList<>();
+
+    /** Count one frame's reading. Returns the car it belongs to. */
+    Car add(String reading,long now,long windowMs) {
+        prune(now,windowMs);
+        Car car = carOf(reading);
+        if (car==null) { car = new Car(); cars.add(car); }
+        car.counts.merge(reading,1,Integer::sum);
+        car.lastAt.put(reading,now);
+        car.last = now;
+        return car;
+    }
+
+    /** The car `reading` belongs to (an exact or variant reading already counted), or null. */
+    Car carOf(String reading) {
+        for (Car car:cars) {
+            if (car.counts.containsKey(reading)) return car;
+        }
+        for (Car car:cars) {
+            for (String r:car.counts.keySet()) if (PlateRules.variant(r,reading)) return car;
+        }
+        return null;
+    }
+
+    /** Forget cars not read for `windowMs`. */
+    void prune(long now,long windowMs) {
+        for (Iterator<Car> it = cars.iterator(); it.hasNext();) if (now-it.next().last>windowMs) it.remove();
+    }
+
+    void clear() { cars.clear(); }
+
+    int size() { return cars.size(); }
+
+    /**
+     * Whether a captured car's counts are worth reporting now: they changed since the last report,
+     * and either the leader changed or `minGapMs` has passed (a car in view for seconds reports a
+     * few times, not every frame). Marks them reported when it returns true.
+     */
+    boolean reportDue(Car car,long now,long minGapMs) {
+        if (car.captured==null) return false;
+        String signature = car.counts.toString();
+        if (signature.equals(car.reported)) return false;
+        String lead = car.leader();
+        boolean first = car.reported.isEmpty();
+        if (!first && lead.equals(car.reportedLeader) && now-car.reportedAt<minGapMs) return false;
+        car.reported = signature;
+        car.reportedLeader = lead;
+        car.reportedAt = now;
+        return true;
+    }
+}

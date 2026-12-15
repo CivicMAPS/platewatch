@@ -1,6 +1,6 @@
 {
   "name": "platewatch",
-  "version": "1.6.2",
+  "version": "1.6.5",
   "description": "PlateWatch — offline-first number plate scanning for timed parking, allow lists and hot lists (PWA + Android APK), with an optional PostgreSQL backend for field testing.",
   "scripts": {
     "ocr:assets": "node scripts/copy-ocr-assets.mjs",
@@ -17,6 +17,7 @@
     "server": "npm run server:build && node --env-file-if-exists=.env dist-server/server.mjs",
     "test:server": "node scripts/require-env.mjs PLATEWATCH_TEST_DATABASE_URL && vitest run tests/server.test.ts",
     "smoke:backend": "node scripts/smoke-backend.mjs",
+    "smoke:map": "node scripts/check-patrol-map.mjs",
     "android:sync": "npm run build && npx cap sync android",
     "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug",
     "release:gates": "node scripts/check-release-gates.mjs",

@@ -1,4 +1,4 @@
-# Infringement hand-off contract (1.0 and 1.1)
+# Infringement hand-off contract (1.0, 1.1 and 1.2)
 
 Workstream 1 of the CivicMaps integration readiness review (13/12/2026): *infringement contract
 compatibility*. This document covers the payload PlateWatch passes to the Issue Infringement wizard
@@ -18,7 +18,8 @@ compatibility*. This document covers the payload PlateWatch passes to the Issue 
 | Version | Schema | Status |
 |---|---|---|
 | 1.0 | `schemas/platewatch-infringement-handoff.v1.schema.json` | **Frozen.** The contract CivicMaps embeds. Do not edit it. |
-| 1.1 | `schemas/platewatch-infringement-handoff.v1.1.schema.json` | Current. 1.0 plus the five additions below and nothing else. |
+| 1.1 | `schemas/platewatch-infringement-handoff.v1.1.schema.json` | **Frozen.** 1.0 plus the five additions below and nothing else. Every 701 and 702 hand-off. |
+| 1.2 | `schemas/platewatch-infringement-handoff.v1.2.schema.json` | Current (owner 15/12/2026). 1.1 plus offence 728 and nothing else. Only 728 hand-offs use it. |
 
 ### Which commits the 1.0 file is pinned to
 
@@ -56,10 +57,34 @@ captured before `timingLocation` existed.
 1.1 and checks that what is left equals 1.0. Any other change to 1.1 fails it. A further change
 needs a new version (1.2 and on) and its own schema file; existing versions are never edited.
 
+### What 1.2 adds (owner 15/12/2026)
+
+Offence **728**: parked in a permit zone without a valid permit (Road Safety Road Rules 2017
+r 185(1)). It is offered on a permit-zone check (a permit-zone list, or a timed kerb that is a permit
+zone at the time) when no permit held for the plate counts there and the officer has checked the
+vehicle for a displayed permit (`src/lib/infringement.ts` → `buildPermitZoneHandoff`).
+
+| Path | Purpose |
+|---|---|
+| `offence.suggestedCode = 728` | The offence. The wizard offers 728 only, and a 701 or 702 hand-off can never be issued as 728 (`offenceLocked`, client and verifier). |
+| `offence.basis = no_valid_permit` | Why: no permit counting here. |
+| `offence.spaceType = permit_zone` | Where. |
+| `offence.permitCheck` | `permitsOnRecord` (held for the plate, none counting here), `checkedAt` (the officer's vehicle check), `zone` (council and area). Required for 728, refused on any other code. |
+| `sighting.observationId = null` | A permit-zone check starts no timing. 701 and 702 still require a timing. |
+
+A 728 has no timing and no payment: time from and time to are the scan; there is no 702
+classification and no position check. `V1_2_ADDITIONS` in `src/lib/handoffContract.ts` lists them; a
+test removes them from 1.2 and checks that what is left equals 1.1, as for 1.1 and 1.0.
+
+The verifier (`server/verify.ts`) accepts offence 728 only from a hand-off that validates as 1.2.
+The standalone server lists `handoff-1.2` on `/api/health`, and migration `022_offence_728` adds 728
+to the `infringements.offence_code` check.
+
 ## Labelling (the builder)
 
 `buildHandoff` labels each payload with the **lowest version that describes it**
-(`minimumHandoffVersion`): `1.0` when it uses none of the additions, otherwise `1.1`.
+(`minimumHandoffVersion`): `1.0` when it uses none of the additions, `1.2` when it uses a 1.2 addition
+(a 728), otherwise `1.1`.
 
 ## Acceptance (the verifier)
 
@@ -178,6 +203,25 @@ records without asking the server; releases never use it.
 The first gate is conservative. The standalone server is its own verifier, and an updated standalone
 server accepts 1.1. The gate still holds every release until CivicMaps is ready, as the owner
 directed.
+
+### 1.2 needs no new release gate (field testing, owner 15/12/2026)
+
+The 1.1 gates exist because *every* hand-off became 1.1, so a host without 1.1 would have stopped all
+issuing. 1.2 is different: only a 728 uses it, and 728 could not be issued at all before. 701 and 702
+stay 1.1. A host that has not adopted 1.2 therefore loses nothing: the host version gate stops a 728
+before its wizard opens, with "the infringement service cannot take hand-off 1.2 yet … No number was
+used". No release gate is added, so field testing in standalone PlateWatch is not held up. The order
+for a field test:
+
+1. Deploy the standalone server from this release. Its migrations add 728; its `/api/health` then
+   lists `handoff-1.2` and `field-permits`.
+2. Release the client (APK or in-app web update). The existing gates are already satisfied.
+3. Handsets learn the server's versions from `/api/health` (asked again every 5 minutes) and can
+   issue 728. Before step 1 they keep issuing 701 and 702, and a 728 is stopped with no number used.
+
+Inside EnforcementMAPS a 728 issues once CivicMaps-rebuild declares `1.2` in
+`EnforcementMapsHost.handoffVersions` and its verifier accepts it. Until then the embedded app shows
+the same message and uses no number.
 
 ## Records queued before step 1
 

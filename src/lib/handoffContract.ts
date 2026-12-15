@@ -4,6 +4,9 @@
  * 1.0 is frozen: `schemas/platewatch-infringement-handoff.v1.schema.json` is byte-identical to the
  * copy CivicMaps embeds (PlateWatch 3d54c39) and is never edited again.
  * 1.1 (`…v1.1.schema.json`) is 1.0 plus the fields listed in V1_1_ADDITIONS.
+ * 1.2 (`…v1.2.schema.json`, owner 15/12/2026) is 1.1 plus offence 728 (permit zone, no valid
+ * permit): the values listed in V1_2_ADDITIONS. Only a 728 hand-off uses them, so 701 and 702 stay
+ * 1.1 and a host that has not adopted 1.2 loses nothing: a 728 is stopped before its wizard opens.
  *
  * A hand-off is labelled with the lowest version that describes it, so one that uses none of the
  * 1.1 fields still validates against a host that only knows 1.0. Hosts say which versions they
@@ -15,7 +18,7 @@
  * with `server/handoffContract.ts`.
  */
 
-export const HANDOFF_VERSIONS = ['1.0', '1.1'] as const;
+export const HANDOFF_VERSIONS = ['1.0', '1.1', '1.2'] as const;
 export type HandoffVersion = (typeof HANDOFF_VERSIONS)[number];
 
 /** Versions accepted by a host that does not declare any (CivicMaps embedded PlateWatch 1.0.0). */
@@ -42,8 +45,23 @@ export function v1_1FeaturesUsed(h: unknown): string[] {
   return V1_1_ADDITIONS.filter((a) => a.present(h)).map((a) => a.path);
 }
 
+/** What 1.2 adds to 1.1: offence 728 at a permit-zone check (owner 15/12/2026). */
+export const V1_2_ADDITIONS: readonly { path: string; why: string; present(h: unknown): boolean }[] = [
+  { path: '/offence/suggestedCode=728', why: 'Parked in a permit zone without a valid permit (Road Safety Road Rules 2017 r 185(1)).', present: (h) => obj(obj(h)?.offence)?.suggestedCode === '728' },
+  { path: '/offence/basis=no_valid_permit', why: 'No permit counting here; the vehicle checked for a displayed permit.', present: (h) => obj(obj(h)?.offence)?.basis === 'no_valid_permit' },
+  { path: '/offence/spaceType=permit_zone', why: 'The space is a permit zone (or a timed kerb that is one at the time).', present: (h) => obj(obj(h)?.offence)?.spaceType === 'permit_zone' },
+  { path: '/offence/permitCheck', why: 'Permits held for the plate and when the vehicle was checked.', present: (h) => obj(obj(h)?.offence)?.permitCheck !== undefined },
+  { path: '/sighting/observationId=null', why: 'A permit-zone check starts no timing.', present: (h) => { const s = obj(obj(h)?.sighting); return !!s && 'observationId' in s && s.observationId === null; } },
+];
+
+/** The 1.2 additions a hand-off uses (their paths). */
+export function v1_2FeaturesUsed(h: unknown): string[] {
+  return V1_2_ADDITIONS.filter((a) => a.present(h)).map((a) => a.path);
+}
+
 /** The lowest contract version that describes this hand-off. */
 export function minimumHandoffVersion(h: unknown): HandoffVersion {
+  if (v1_2FeaturesUsed(h).length) return '1.2';
   return v1_1FeaturesUsed(h).length ? '1.1' : '1.0';
 }
 

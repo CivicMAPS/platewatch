@@ -26,15 +26,23 @@ import type { Observation, PaymentCheck, TimingPayment } from './types';
 
 export const PAID_TO_GRACE_MINUTES = 5;
 
-export type OffenceCode = '701' | '702';
-export type OffenceBasis = 'allowance_exceeded' | 'paid_to_passed' | 'no_payment_found';
+/**
+ * 728 (owner 15/12/2026): parked in a permit zone without a valid permit (Road Safety Road Rules
+ * 2017 r 185(1)). Offered on a permit-zone check with no permit counting here, once the officer has
+ * checked the vehicle for a displayed permit. Issued under hand-off contract 1.2 only.
+ */
+export type OffenceCode = '701' | '702' | '728';
+export type OffenceBasis = 'allowance_exceeded' | 'paid_to_passed' | 'no_payment_found' | 'no_valid_permit';
 /** Internal 702 classification (702 / 702e). `unknown` only for infringements issued without a payment check. */
 export type InternalVariant = 'no_payment' | 'expired_session' | 'unknown';
 
 export const OFFENCE_LABEL: Record<OffenceCode, string> = {
   '701': 'Parked longer than indicated',
   '702': 'Failed to pay / obey payment instructions',
+  '728': 'Parked in a permit zone without a valid permit',
 };
+
+export const isOffenceCode = (v: unknown): v is OffenceCode => v === '701' || v === '702' || v === '728';
 
 /**
  * OQ30-8 (owner 29/11/2026): offence labels come from the council's offence table in EnforcementMAPS
@@ -43,7 +51,7 @@ export const OFFENCE_LABEL: Record<OffenceCode, string> = {
 let councilLabels: Partial<Record<OffenceCode, string>> = {};
 export function setCouncilOffenceLabels(rows: readonly { code: string; label: string }[]): void {
   const next: Partial<Record<OffenceCode, string>> = {};
-  for (const r of rows) if ((r.code === '701' || r.code === '702') && typeof r.label === 'string' && r.label.trim()) next[r.code] = r.label.trim().slice(0, 120);
+  for (const r of rows) if (isOffenceCode(r.code) && typeof r.label === 'string' && r.label.trim()) next[r.code] = r.label.trim().slice(0, 120);
   councilLabels = next;
 }
 export const offenceLabel = (code: OffenceCode): string => councilLabels[code] ?? OFFENCE_LABEL[code];
@@ -51,6 +59,7 @@ export const offenceLabel = (code: OffenceCode): string => councilLabels[code] ?
 /** What the officer sees on the offence chip: the code and a plain description, never "702e". */
 export function offenceChipText(o: Pick<OffenceOffer, 'code' | 'internalVariant'>): string {
   if (o.code === '701') return `701 · ${offenceLabel('701')}`;
+  if (o.code === '728') return `728 · ${offenceLabel('728')}`;
   return o.internalVariant === 'expired_session' ? '702 · Paid session expired' : '702 · No valid payment';
 }
 
@@ -111,6 +120,14 @@ export function offenceFor(o: Timing, at: number): OffenceOffer | null {
     if (at >= graceEnds) return { code: '702', basis: 'paid_to_passed', timeFrom: o.payment.paidTo, offenceAt: Math.max(o.startedAt, o.payment.paidTo), reachedAt: graceEnds, internalVariant: 'expired_session', variantSource: 'derived' };
   }
   return null;
+}
+
+/**
+ * 728 at a permit-zone check (owner 15/12/2026): no permit counting here, the vehicle checked. The
+ * offence is at the scan: time from and time to are both the scan time. No timing, no payment.
+ */
+export function permitZoneOffer(scanAt: number): OffenceOffer {
+  return { code: '728', basis: 'no_valid_permit', timeFrom: scanAt, offenceAt: scanAt, reachedAt: scanAt };
 }
 
 /** Shortfall for 702e analytics: scan time − paid to, in whole minutes (null without a paid to). */

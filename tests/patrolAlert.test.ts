@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate, newObservation, type Decision, type HotHit } from '../src/lib/engine';
 import { offenceFor } from '../src/lib/offence';
-import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, patrolVerdict, PermitDisplayedToday, permitOnRecord, sessionPermitDisplayed, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../src/lib/patrolAlert';
+import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, outrightPermit, PERMIT_RECORDED_TEXT, patrolVerdict, PermitDisplayedToday, permitOnRecord, sessionPermitDisplayed, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../src/lib/patrolAlert';
 import type { PermitZoneList } from '../src/lib/types';
 import { CONFIRMED_LABEL, HOT_DISMISS_LABEL } from '../src/lib/hotlist';
 import { allow, at, hot, timed } from './fixtures';
@@ -58,7 +58,7 @@ describe('patrolVerdict', () => {
     expect(verdict).toMatchObject({ level: 'action', kind: 'offence', offer: { code: '701' } });
     const spec = alertSpec('a3', 'XYZ789', verdict as never);
     expect(spec.title.startsWith('701 · ')).toBe(true);
-    expect(spec.buttons.map((b) => b.id)).toEqual(['issue', 'dismiss_offence']);
+    expect(spec.buttons.map((b) => b.id)).toEqual(['issue', 'warning', 'drtv', 'dismiss_offence']);
   });
 
   it('no valid payment within the allowance is a 702; the officer never sees 702e', () => {
@@ -187,10 +187,50 @@ describe('timingStartedSpec', () => {
 describe('answerEffect', () => {
   it('Code 1, hot-list Dismiss and Dismiss offence alert resume the run; the plate stays queued', () => {
     for (const b of ['hot_dismiss', 'dismiss_offence', 'dismiss_no_permit'] as ButtonId[]) expect(answerEffect(b).then).toBe('resume');
+    // Owner 15/12/2026: DRTV and a warning are recorded on the result screen.
+    for (const b of ['drtv', 'warning'] as ButtonId[]) expect(answerEffect(b).then).toBe('open');
     // Code 1 (man down / duress) ends the patrol so its banner is on screen.
     expect(answerEffect('code1')).toEqual({ then: 'end', note: 'Code 1 raised' });
   });
   it('Confirmed, Check plate, Issue infringement and the permit choices open the result screen', () => {
     for (const b of ['confirmed', 'check', 'issue', 'check_permit', 'not_exempt', 'check_vehicle'] as ButtonId[]) expect(answerEffect(b)).toEqual({ then: 'open' });
+  });
+});
+
+describe('outrightPermit: a valid permit recorded with no review screen (owner 15/12/2026)', () => {
+  const permitHit = (patch: Partial<import('../src/lib/engine').PermitHit> = {}) => ({
+    list: allow(['ABC123']), entry: allow(['ABC123']).entries[0]!, validity: 'valid' as const, notYetValid: false, scope: 'applies' as const, linked: true, ...patch,
+  });
+  const zonePermits = (...hits: ReturnType<typeof permitHit>[]): Decision => ({ kind: 'zone_permits', hits });
+  const timedPermit = (...hits: ReturnType<typeof permitHit>[]): Decision => ({ kind: 'timed_permit', hits, then: { kind: 'timed_new', instance: { restriction: list.restrictions[0]!, start: 0, end: 1 } } as Decision });
+
+  it('a valid permit that applies here is recorded; the first one that does is chosen', () => {
+    const expired = permitHit({ validity: 'expired' });
+    const valid = permitHit();
+    expect(outrightPermit(zonePermits(expired, valid))).toBe(valid);
+    expect(outrightPermit(timedPermit(valid))).toBe(valid);
+  });
+
+  it('the officer still checks: expired, not started, in its grace days, another area, payment only, unknown scope', () => {
+    for (const h of [permitHit({ validity: 'expired' }), permitHit({ notYetValid: true }), permitHit({ inGrace: true }), permitHit({ scope: 'other_area' }), permitHit({ scope: 'payment_only' }), permitHit({ scope: 'unknown' }), permitHit({ validity: 'unverified' })])
+      expect(outrightPermit(zonePermits(h))).toBeNull();
+  });
+
+  it('a resident permit on a timed kerb only when the GPS fix matches its address', () => {
+    const rp = permitHit({ basis: 'RP' });
+    expect(outrightPermit(timedPermit(rp))).toBeNull();
+    expect(outrightPermit(timedPermit(rp), () => true)).toBe(rp);
+    // In a permit zone the address is not checked.
+    expect(outrightPermit(zonePermits(rp))).toBe(rp);
+  });
+
+  it('never for a known-vehicle check or any other decision', () => {
+    const flag = { key: 'ABC123', plate: 'ABC123', kind: 'disability' as const, createdAt: 0, sourceScanId: '', confirmedDay: '' };
+    expect(outrightPermit({ kind: 'timed_flag_check', flag, then: zonePermits(permitHit()), confirmed: zonePermits(permitHit()) })).toBeNull();
+    expect(outrightPermit({ kind: 'permit_unconfirmed' })).toBeNull();
+  });
+
+  it('the brief card says it was recorded', () => {
+    expect(PERMIT_RECORDED_TEXT).toBe('Permit valid · recorded');
   });
 });

@@ -477,7 +477,10 @@ const VIEWS = {
     const rows = S.data.scans || [];
     return h('section', { class: 'card' }, h('h2', {}, 'Scans synced from handsets'),
       rows.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Captured'), h('th', {}, 'Plate'), h('th', {}, 'Outcome'), h('th', {}, 'Officer'), h('th', {}, 'Location'), h('th', {}, 'Payment'), h('th', {}, 'Evidence'))),
-        h('tbody', {}, rows.map((x) => h('tr', {}, h('td', { class: 'mono small' }, stamp(x.capturedAt)), h('td', {}, plate(x.plate)), h('td', {}, x.outcome), h('td', { class: 'mono' }, x.officerNumber || '—'),
+        h('tbody', {}, rows.map((x) => h('tr', {}, h('td', { class: 'mono small' }, stamp(x.capturedAt)), h('td', {}, plate(x.plate)), h('td', {}, x.outcome,
+            x.warning && ['701', '702', '728'].includes(x.warning.offenceCode) && Number.isFinite(x.warning.at)
+              ? h('div', { class: 'small' }, `Official warning · ${x.warning.offenceCode} · ${stamp(x.warning.at)} · Officer ${x.warning.officerNumber || '—'}`)
+              : null), h('td', { class: 'mono' }, x.officerNumber || '—'),
           h('td', { class: 'small' }, where(x.location), ' ', mapLink(x.location)),
           h('td', { class: 'small' }, x.payment ? `${x.payment.status === 'paid' ? 'Paid' : 'Not found'} · ${x.payment.source}${x.payment.paidTo ? ` to ${clock(x.payment.paidTo)}` : ''}` : '—'),
           h('td', { class: 'small' }, x.hasEvidence ? 'Uploaded' : x.hasThumb ? 'Thumbnail' : '—')))))
@@ -539,8 +542,11 @@ const VIEWS = {
     const KIND = { disability: 'Disability permit', px2: 'PX2 permit', emergency: 'Emergency services', permit: 'Resident permit' };
     // A permit tag applies only where its permit does: show the council and area, or the street.
     // A disability / PX2 permit added on a handset: its number, issuing state and expiry.
-    const place = (t) => (t.where ? [t.where.council, t.where.rpa ? `RPA ${t.where.rpa}` : '', t.where.rpa ? '' : t.where.street].filter(Boolean).join(' ')
-      : [t.permit && t.permit.state, t.permit && t.permit.number, t.permit && t.permit.expires ? `exp ${t.permit.expires}` : '', t.source === 'manual' ? 'added on handset' : ''].filter(Boolean).join(' · '));
+    // A permit added at the vehicle (owner 15/12/2026): where it applies, then its number and dates.
+    const details = (t) => [t.permit && t.permit.state, t.permit && t.permit.number, t.permit && t.permit.validFrom ? `from ${t.permit.validFrom}` : '', t.permit && t.permit.expires ? `exp ${t.permit.expires}` : ''];
+    const place = (t) => (t.where
+      ? [[t.where.council, t.where.rpa ? `RPA ${t.where.rpa}` : '', t.where.rpa ? '' : t.where.street].filter(Boolean).join(' '), ...(t.source === 'manual' ? [...details(t), 'added at the vehicle'] : [])].filter(Boolean).join(' · ')
+      : [...details(t), t.source === 'manual' ? 'added on handset' : ''].filter(Boolean).join(' · '));
     const DEVICE_REASON = { not_confirmed: 'Not confirmed at a vehicle check', removed_on_device: 'Removed on the handset (development)' };
     const f = S.tagForm;
     const form = (t) => h('div', { class: 'stack', 'data-testid': 'tag-remove-form' },

@@ -12,7 +12,10 @@ import { normalisePlate, plateKey } from './plate';
 import { localDateString } from './time';
 import { REGISTRATION_STATES } from './vehicle';
 import { validPermitDate } from './permit';
-import type { FlagPermit, ManualPermitKind, PlateFlag } from './types';
+import type { FlagPermit, ManualPermitKind, PermitType, PlateFlag } from './types';
+
+/** Permit types a tag's permit details may name (permits added at the vehicle). */
+const PERMIT_TYPES: readonly PermitType[] = ['RPA', 'RSP', 'RP', 'FS', 'CS'];
 
 export const MANUAL_PERMIT_KINDS: readonly { kind: ManualPermitKind; label: string; hint: string }[] = [
   { kind: 'disability', label: 'Disability permit', hint: 'Double time in timed spaces; prescribed time in disability spaces.' },
@@ -93,10 +96,15 @@ export function flagPermit(v: unknown): { permit?: FlagPermit } {
   const number = text(src.number, 40);
   const state = text(src.state, 3).toUpperCase();
   const expires = text(src.expires, 10);
+  const validFrom = text(src.validFrom, 10);
+  // A permit added at the vehicle (src/lib/fieldPermit.ts) also carries its start and types.
+  const types = Array.isArray(src.types) ? [...new Set(src.types.filter((t): t is PermitType => typeof t === 'string' && (PERMIT_TYPES as readonly string[]).includes(t)))] : [];
   const permit: FlagPermit = {
     ...(number ? { number } : {}),
     ...((PERMIT_STATES as readonly string[]).includes(state) ? { state } : {}),
     ...(/^\d{4}-\d{2}-\d{2}$/.test(expires) ? { expires } : {}),
+    ...(/^\d{4}-\d{2}-\d{2}$/.test(validFrom) ? { validFrom } : {}),
+    ...(types.length ? { types } : {}),
   };
   return Object.keys(permit).length ? { permit } : {};
 }

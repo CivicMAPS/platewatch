@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lineMiddle, pinStops, segmentPins, type Timing } from '../src/lib/patrolPins';
+import { lineMiddle, pinStops, pinsChanged, segmentPins, type Timing } from '../src/lib/patrolPins';
 import type { Observation } from '../src/lib/types';
 
 const MIN = 60_000;
@@ -64,6 +64,21 @@ describe('one pin per segment (owner, 15/12/2026)', () => {
     const stops = pinStops(segmentPins([timing(obs('a', 'kerb', -60, 60)), timing(obs('b', 'kerb', -60, 20))], new Map([['kerb', line]]), now, 15));
     expect(stops.map(s => s.id).sort()).toEqual(['a', 'b']);
     expect(new Set(stops.map(s => JSON.stringify(s.at))).size).toBe(1);
+  });
+
+  it('refreshes the route when the first of two lapsed timings expires without changing colour', () => {
+    const timings = [
+      timing(obs('a', 'kerb', -200, -80, { windowEndsAt: now + MIN }), { lat: -37.8, lng: 144.8 }),
+      timing(obs('b', 'kerb', -180, -60)),
+    ];
+    const at = (time: number) => segmentPins(timings, new Map(), time, 15);
+    const before = at(now);
+    expect(pinsChanged(before, at(now + 1))).toBe(false);
+    const after = at(now + MIN);
+    expect(after[0]!.state).toBe(before[0]!.state);
+    expect(after[0]!.at).not.toEqual(before[0]!.at);
+    expect(pinsChanged(before, after)).toBe(true);
+    expect(pinStops(after).map(s => s.id)).toEqual(['b']);
   });
 
   it('finds the middle of a line', () => {

@@ -12,6 +12,7 @@ import { permitStreet } from './streetName';
 import { localDateString, timingWindowEnd } from './time';
 import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateFlagKind, PlateList, ScanRecord, StreetSegment, TimedList, TimingLocation } from './types';
 import { parseArea, permitTypesOf, permitValidity, validPermitDate } from './permit';
+import { fieldPermitList, isFieldPermit } from './fieldPermit';
 
 export interface HotHit {
   list: HotList;
@@ -102,7 +103,10 @@ export interface EngineInput {
   /** Observations for `list` (timed lists only); any status. */
   observations: readonly Observation[];
   timingLocation?: TimingLocation;
-  /** Plate record tags (disability / emergency vehicles). */
+  /**
+   * Plate record tags (disability / emergency vehicles), and permits added at the vehicle: pass
+   * them for permit zones too, where only the permits count.
+   */
   flags?: readonly PlateFlag[];
 }
 
@@ -358,6 +362,8 @@ function decideTimed(input: EngineInput, list: TimedList, expireIds: Set<string>
  * or, for a tag recorded without an area, the same street.
  */
 export function flagApplies(flag: PlateFlag, list: TimedList, at?: number): boolean {
+  // A permit added at the vehicle is a permit held for the plate (fieldPermitList), not a vehicle check.
+  if (isFieldPermit(flag)) return false;
   // A permit past its expiry date (entered on the permit list) no longer applies.
   if (at !== undefined && flag.permit?.expires && flag.permit.expires < localDateString(at)) return false;
   if (flag.kind !== 'permit') return true;
@@ -472,7 +478,10 @@ function decideTiming(input: EngineInput, list: TimedList, expireIds: Set<string
   return { kind: 'timed_new', instance };
 }
 
-export function evaluate(input: EngineInput): EngineResult {
+export function evaluate(raw: EngineInput): EngineResult {
+  // Permits added at the vehicle (owner 15/12/2026) are checked like the council's permits.
+  const field = fieldPermitList(raw.flags);
+  const input: EngineInput = field.length ? { ...raw, allowLists: [...raw.allowLists, ...field] } : raw;
   const { at, list } = input;
   const current = list.type === 'timed' ? restrictionInForce(list, at) : null;
   const expireIds = new Set(

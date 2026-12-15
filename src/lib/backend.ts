@@ -22,6 +22,7 @@ import { logAudit } from './audit';
 import { buildIssuedRecord, type WizardValues } from './issuance';
 import { evidencePhotoBlob } from './evidencePhotos';
 import { allocateNumber, amendmentJob, closeNumber, deviceKey, getAmendments, getBundle, holdWizard, ifAbandoned, raisePoolFloors, setAmendmentResult, setSigningScope, evidenceJob, infringementPhotoJob, parseEvidenceJob, type StoredBundle } from './signer';
+import { reissueEvidence } from './evidenceAmend';
 import { policyContext, setBackendListMode } from './listPolicy';
 import { toLocalIso } from './time';
 import { serialPayment } from './paymentQueue';
@@ -719,6 +720,9 @@ async function pushAmendments(items: OutboxItem[]): Promise<void> {
     for (const stored of list) {
       const it = queued.find((q) => q.id === amendmentJob(number, stored.amendment.id));
       if (!it) continue;
+      // Signed for another backend (Codex review, PR 79): left queued for that backend, as the photo uploads are.
+      // The rest of this number's chain is that backend's too.
+      if ((stored.scope ?? '') !== serverScope()) break;
       try {
         const out = await request<{ status: 'accepted' | 'refused'; refusal?: string }>('POST', `/api/infringements/${encodeURIComponent(number)}/amendments`, { json: { amendment: stored.amendment, signed: stored.signed } });
         await setAmendmentResult(number, stored.amendment.id, out.status === 'refused' ? out.refusal ?? 'Refused by the backend.' : null);
@@ -1117,11 +1121,14 @@ export async function reissue(scan: ScanRecord, reason: VoidReason): Promise<Sca
   if (!orig?.record) throw new Error('The original issue record is not on this device.');
   // The replacement is signed with the configured backend's key: only the original's backend accepts it.
   if (orig.keyId !== (await deviceKey()).keyId) throw new Error(OTHER_BACKEND);
-  const handoff = { ...(orig.record.handoff as InfringementHandoff), handoffId: crypto.randomUUID() };
+  // Start from the evidence as amended since the issue (Codex review, PR 79): removed photos stay out, added ones come in.
+  const amended = reissueEvidence(orig.record, (await getAmendments(cur.number)).filter((a) => a.sync?.state !== 'refused').map((a) => a.amendment));
+  const original = orig.record.handoff as InfringementHandoff;
+  const handoff = { ...original, handoffId: crypto.randomUUID(), ...(Array.isArray(original.evidence) ? { evidence: amended.evidence as InfringementHandoff['evidence'] } : {}) };
   const { result } = await runIssueWizard({
     handoff,
     scanId: scan.id,
-    initial: { offenceCode: orig.record.offenceCode, notes: orig.record.notes, vehicle: orig.record.vehicle, evidenceOverride: orig.record.evidenceOverride?.reason, ...(orig.record.photos?.length ? { photos: orig.record.photos } : {}), ...(orig.record.service ? { service: orig.record.service } : {}) },
+    initial: { offenceCode: orig.record.offenceCode, notes: orig.record.notes, vehicle: orig.record.vehicle, evidenceOverride: orig.record.evidenceOverride?.reason, ...(amended.photos.length ? { photos: amended.photos } : {}), ...(orig.record.service ? { service: orig.record.service } : {}) },
     reissueOf: cur.number,
     reissueReason: reason,
   });

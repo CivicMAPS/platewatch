@@ -1244,6 +1244,20 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const detail = await (await fetch(`${base}/api/console/infringements/${n.number}`, { headers: staff })).json();
     expect(detail.notesAfterIssue).toEqual([expect.objectContaining({ text: 'Checked the sign again: in force.' })]);
     expect(detail.photos).toEqual([expect.objectContaining({ id: photo.id, addedAfterIssue: true, uploaded: true, removed: null })]);
+
+    // Codex review, PR 79: an amendment signed for this backend is never sent to another one.
+    await signer.signAmendment(n.number, '6001', { kind: 'note', text: 'Second note.' });
+    const other = base.replace('127.0.0.1', 'localhost'); // the same server under another backend address
+    backend.installBackend(() => ({ backendUrl: other, backendToken: DEVICE, officerNumber: '6001' }) as never);
+    const dev2 = await backend.registerDevice();
+    await fetch(`${base}/api/console/devices/${dev2.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
+    await backend.syncNow();
+    expect((await getOutbox()).filter((it) => it.kind === 'amendment')).toEqual([expect.objectContaining({ attempts: 0 })]);
+    expect((await signer.getAmendments(n.number)).at(-1)?.sync).toBeUndefined();
+    backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '6001' }) as never);
+    await backend.syncNow();
+    expect((await getOutbox()).filter((it) => it.kind === 'amendment')).toEqual([]);
+    expect((await signer.getAmendments(n.number)).at(-1)?.sync).toEqual({ state: 'accepted' });
   });
 
   it('a statement refused outright stops only the signing chain: evidence still uploads and updates are still pulled', async () => {

@@ -99,6 +99,22 @@ export function applyAmendments(record: Pick<IssuedRecord, 'handoff' | 'photos'>
 
 export const keptPhotos = (state: PackageState) => state.photos.filter((p) => !p.removed);
 
+/**
+ * The evidence a reissue starts from (Codex review, PR 79): the original's scan evidence and wizard
+ * photos as amended. Photos removed after the issue stay out, photos added since come in. Pass only
+ * the amendments that were not refused. The affixed-notice photo belongs to the original's service
+ * and is not carried.
+ */
+export function reissueEvidence(record: Pick<IssuedRecord, 'handoff' | 'photos'>, amendments: readonly Amendment[]): { evidence: ScanEvidence[]; photos: EvidencePhoto[] } {
+  const state = applyAmendments(record, amendments);
+  const removed = new Set(state.photos.filter((p) => p.removed).map((p) => p.id));
+  const evidence = Array.isArray((record.handoff as { evidence?: unknown }).evidence) ? (record.handoff as { evidence: ScanEvidence[] }).evidence : [];
+  return {
+    evidence: evidence.filter((e) => !e.scanId || !removed.has(scanPhotoId(e.scanId, e.role ?? 'scan'))),
+    photos: keptPhotos(state).filter((p) => p.origin !== 'scan' && p.photo).map((p) => p.photo!),
+  };
+}
+
 /** Roles an officer may give a photo added after the issue. */
 export const AMEND_ROLES: readonly EvidencePhotoRole[] = ['vehicle', 'plate', 'signage', 'context', 'tyre_valve', 'other'];
 

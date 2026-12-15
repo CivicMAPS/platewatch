@@ -8,6 +8,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { DutyLocations } from './dutyLocations';
 import type { Db } from './db';
 import { HttpError, readBody, Router, send, str, type Ctx } from './http';
 import { hashPassword, passwordProblem, temporaryPassword, verifyOrBurn } from './passwords';
@@ -136,7 +137,11 @@ export function createIdentity(o: IdentityOptions) {
   }
 
   /** Duty alone can outlive a temporary grant. Check the control schema on each lookup. */
-  async function locationAccess(contextId: string) {
+  async function locationAccess(p: Principal) {
+    const { contextId, session } = p;
+    if (!session || (p.role === 'OFFICER' && !session.deviceKeyId)) {
+      throw new HttpError(403, 'session', 'A current location session is required.');
+    }
     const context = byId.get(contextId);
     if (!context) throw new HttpError(403, 'context', 'Unknown duty context.');
     const { rows } = await ctl.query<{ account_id: string }>(
@@ -147,8 +152,44 @@ export function createIdentity(o: IdentityOptions) {
           and (g.ends_at is null or g.ends_at > now())`,
       [contextId, context.councilId],
     );
-    return { branch: context.branchKey, accounts: rows.map(row => row.account_id) };
+    const { rows: staff } = await context.db.query<{
+      id: string; name: string; officerNumber: string | null; account: string; duty: string; officer: boolean;
+    }>(
+      `select s.id, s.name, s.officer_number as "officerNumber", s.account_id as account,
+              d.id as duty, s.role = 'officer' as officer
+         from staff s join duty_sessions d on d.staff_id = s.id and d.status = 'on'
+        where s.active and s.branch = $1 and s.account_id = any($2::uuid[])
+          and ($3::text is null or exists (
+            select 1 from devices where key_id = $3 and account_id = $4 and status = 'approved'
+          ))
+        order by s.name, s.id`,
+      [context.branchKey, rows.map(row => row.account_id), session.deviceKeyId, p.userId],
+    );
+    // A retained principal must not outlive logout, device relinking or a role change.
+    const current = await ctl.query(
+      `select 1 from sessions s join accounts a on a.id = s.account_id
+        where s.token_hash = $1 and s.account_id = $2 and s.ended_at is null and s.expires_at > now()
+          and s.device_key_id is not distinct from $3 and a.active and a.role = $4 and not a.must_change_password`,
+      [session.tokenHash, p.userId, session.deviceKeyId, p.role],
+    );
+    const members = staff.map(row => ({ ...row, context: contextId }));
+    const self = members.find(row => row.account === p.userId);
+    if (!current.rowCount || !self) throw new HttpError(403, 'duty', 'Active duty and current access required.');
+    return { self, members };
   }
+
+  const locations = new Map(o.contexts.map(context => [
+    context.id, new DutyLocations(context.id, locationAccess, event => auditControl(ctl, {
+      councilId: context.councilId, accountId: event.caller, actor: event.caller, action: event.action,
+      entity: 'location', entityId: event.subject, data: { contextId: event.context },
+    }), now),
+  ]));
+
+  // Remove expired records even when no subsequent request arrives.
+  const expiry = setInterval(() => {
+    for (const service of locations.values()) service.expire();
+  }, 10_000);
+  expiry.unref();
 
   /** The live session for a token, or null (unknown, ended, expired, or the account disabled). */
   async function resolve(token: string): Promise<Resolved | null> {
@@ -169,9 +210,12 @@ export function createIdentity(o: IdentityOptions) {
     const out = await ctl.query(
       `update sessions set ended_at = now(), ended_reason = $4
         where ended_at is null and ($1::text is null or token_hash = $1) and ($2::uuid is null or account_id = $2)
-          and ($3::text is null or device_key_id = $3) and ($5::text is null or token_hash <> $5)`,
+          and ($3::text is null or device_key_id = $3) and ($5::text is null or token_hash <> $5) returning account_id`,
       [where.tokenHash ?? null, where.accountId ?? null, where.deviceKeyId ?? null, reason, exceptTokenHash ?? null],
     );
+    for (const { account_id } of out.rows) {
+      for (const service of locations.values()) service.clear(account_id);
+    }
     return out.rowCount ?? 0;
   }
 
@@ -415,7 +459,10 @@ export function createIdentity(o: IdentityOptions) {
     const g = await ctl.query<{ context_id: string }>('update context_grants set revoked_at = now(), revoked_by = $3 where id = $1 and account_id = $2 and revoked_at is null returning context_id', [c.params.grantId, a.id, actorOf(s.account)]);
     const contextId = g.rows[0]?.context_id;
     if (!contextId) throw new HttpError(404, 'not_found', 'No such open grant.');
-    if (!(await grantsOf(ctl, a.id)).includes(contextId)) await unlink(a.id, [contextId]);
+    if (!(await grantsOf(ctl, a.id)).includes(contextId)) {
+      locations.get(contextId)?.clear(a.id);
+      await unlink(a.id, [contextId]);
+    }
     await auditControl(ctl, { councilId: a.council_id, accountId: s.account.id, actor: actorOf(s.account), action: 'grant.revoked', entity: 'account', entityId: a.id, data: { contextId } });
     return { ok: true };
   });
@@ -450,12 +497,14 @@ export function createIdentity(o: IdentityOptions) {
     handle,
     resolve,
     locationAccess,
+    locationsFor: (contextId: string) => locations.get(contextId),
     endSessions,
     countLegacy,
     flush,
     audit: (e: Parameters<typeof auditControl>[1]) => auditControl(ctl, e),
     /** Stop the legacy-use timer and write what is pending. */
     async close() {
+      clearInterval(expiry);
       if (timer) clearInterval(timer);
       await flush();
     },

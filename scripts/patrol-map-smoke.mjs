@@ -15,6 +15,7 @@ try {
       geometry: { type: 'Polygon', coordinates: [[[x,-38],[right,-38],[right,-37.8],[x,-37.8],[x,-38]]] },
       properties: { zoneId: 'copp-patrol-' + code, scheme: 'patrol', code, displayName: 'Test zone ' + code },
     });
+    Object.defineProperty(DeviceOrientationEvent, "requestPermission", { value: async () => "granted" });
     const fetch = window.fetch.bind(window);
     window.fetch = async (url, opts) => String(url).endsWith('geo/zones.json') ? Response.json({
       type: 'FeatureCollection',
@@ -57,12 +58,37 @@ try {
       && Number(getComputedStyle(own.parentElement).zIndex) > 0;
   }), 'Keep north clear of navigation and the officer ring above timing dots');
   const dial = '[data-testid=compass]';
-  await page.waitForSelector('[aria-label="GPS course E"]');
+  await page.waitForSelector('[aria-label="GPS course E, 90 degrees"]');
   await page.evaluate(() => window.moveFix(144.95, 3, 0, null));
-  await page.waitForSelector('[aria-label="North up, GPS heading unavailable"]');
-  assert.equal(await page.$('[data-testid=heading-wedge]'), null);
+  await page.waitForSelector('[aria-label="North up, heading unavailable"]');
+  await page.waitForSelector('[data-testid=heading-wedge]', { hidden: true });
+  await page.click(dial);
+  // A relative yaw is arbitrary. An absolute sensor works even without GPS course.
+  await page.evaluate(() => {
+    window.orient = (alpha, absolute, beta = 0) => window.dispatchEvent(new DeviceOrientationEvent(
+      absolute ? 'deviceorientationabsolute' : 'deviceorientation', { absolute, alpha, beta, gamma: 0 }));
+    window.orient(90, false);
+  });
+  assert.match(await page.$eval(dial, el => el.textContent), /North up/);
+  await page.evaluate(() => window.orient(90, true));
+  await page.waitForSelector('[aria-label="Device heading W, 270 degrees"]');
+  assert.equal(await page.$eval('[data-testid=compass-needle]', el => el.getAttribute('transform')), 'rotate(270 26 25)');
+  assert.equal(await page.$eval('[data-testid=heading-wedge]', el => el.style.transform), 'rotate(270deg)');
+  await page.evaluate(() => window.moveFix(144.95));
+  assert.match(await page.$eval(dial, el => el.textContent), /W 270°/);
+  await page.evaluate(() => window.orient(90, true, 90));
+  await page.waitForSelector('[aria-label="GPS course E, 90 degrees"]');
+  // A WebKit magnetic reading of 348 degrees is approximately true north in Port Phillip.
+  await page.evaluate(() => {
+    const sample = new DeviceOrientationEvent('deviceorientation', { beta: 0, gamma: 0 });
+    Object.defineProperties(sample, { webkitCompassHeading: { value: 348 }, webkitCompassAccuracy: { value: 5 } });
+    window.dispatchEvent(sample);
+  });
+  await page.waitForFunction(() => /^Facing · true north N,/.test(document.querySelector('[data-testid=compass]').ariaLabel));
+  // With no more orientation events, the old bearing must not outlive the sensor.
+  await page.waitForSelector('[aria-label="GPS course E, 90 degrees"]');
   await page.evaluate(() => window.moveFix(144.95, 3, 0, 0));
-  await page.waitForSelector('[aria-label="GPS course N"]');
+  await page.waitForSelector('[aria-label="GPS course N, 0 degrees"]');
   await page.click(zone);
   await page.waitForSelector('[data-testid=zone-panel]');
   await page.waitForFunction(() => document.querySelector('[data-testid=zone-panel]')?.textContent.includes('Excluded'));

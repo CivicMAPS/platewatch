@@ -15,7 +15,7 @@ const pair = (viewer: DutyMember, target: DutyMember) => JSON.stringify([key(vie
 type Point = { lat: number; lng: number; at: number };
 type Reply = 'approve' | 'decline' | 'standby';
 type Pulse = { requestId: string; viewer: string; target: string; requested: number; approved?: number; standby?: boolean };
-type Log = (event: { action: string; context: string; caller: string; subject: string }) => Promise<void>;
+export type LocationAudit = (event: { action: string; context: string; caller: string; subject: string }) => Promise<void>;
 
 export function pulsePhase(requested: number, now: number) {
   const age = now - requested;
@@ -33,7 +33,7 @@ export class LocationConsent {
   private readonly requesting = new Set<{ viewer: string; target: string }>();
   private readonly pulses = new Map<string, Pulse>();
 
-  constructor(private readonly context: string, private readonly audit: Log,
+  constructor(private readonly context: string, private readonly audit: LocationAudit,
     private readonly active: (member: DutyMember) => boolean, private readonly now = Date.now) {}
 
   private allowed(m: DutyMember) {
@@ -44,9 +44,10 @@ export class LocationConsent {
     if (!this.allowed(caller) || !this.allowed(subject)) throw new Error('Current duty in the same context required');
   }
 
-  private async log(action: string, caller: DutyMember, subject: DutyMember) {
+  private async log(action: string, caller: DutyMember, subject: DutyMember, recheck?: () => Promise<void>) {
     this.check(caller, subject);
     await this.audit({ action, context: this.context, caller: caller.account, subject: subject.account });
+    await recheck?.();
     this.check(caller, subject);
   }
 
@@ -97,12 +98,12 @@ export class LocationConsent {
     for (const [k, p] of this.pulses) if (p.target === id) this.pulses.delete(k);
   }
 
-  async request(viewer: DutyMember, target: DutyMember) {
+  async request(viewer: DutyMember, target: DutyMember, recheck?: () => Promise<void>) {
     if (viewer.account === target.account) throw new Error('Choose another officer');
     const attempt = { viewer: key(viewer), target: key(target) };
     this.requesting.add(attempt);
     try {
-      await this.log('pulse.request', viewer, target);
+      await this.log('pulse.request', viewer, target, recheck);
       if (!this.requesting.has(attempt)) throw new Error('Request cancelled');
     } finally {
       this.requesting.delete(attempt);
@@ -116,16 +117,29 @@ export class LocationConsent {
     return requestId;
   }
 
-  async answer(target: DutyMember, viewer: DutyMember, requestId: string, reply: Reply) {
+  async answer(target: DutyMember, viewer: DutyMember, requestId: string, reply: Reply, recheck?: () => Promise<void>) {
     const id = pair(viewer, target);
     const pending = this.pulses.get(id);
     if (reply !== 'approve' && reply !== 'decline' && reply !== 'standby') throw new Error('Invalid response');
-    await this.log('pulse.' + reply, target, viewer);
+    await this.log('pulse.' + reply, target, viewer, recheck);
     this.expire();
     if (!pending || pending.requestId !== requestId || pending !== this.pulses.get(id) || pending.approved !== undefined) throw new Error('No pending request');
     if (reply === 'decline') this.pulses.delete(id);
     else if (reply === 'standby') pending.standby = true;
     else if (reply === 'approve') pending.approved = this.now();
+  }
+
+  /** Find only this duty session's requests. Resolve staff IDs from the current roster. */
+  requests(caller: DutyMember, peers: readonly (DutyMember & { id: string })[]) {
+    this.check(caller, caller);
+    this.expire();
+    const self = key(caller);
+    const ids = new Map(peers.filter(m => this.allowed(m)).map(m => [key(m), m.id]));
+    return [...this.pulses.values()].flatMap(pulse => {
+      if (pulse.viewer !== self && pulse.target !== self) return [];
+      const peerId = ids.get(pulse.viewer === self ? pulse.target : pulse.viewer);
+      return peerId ? [{ peerId, requestId: pulse.requestId, ...this.status(pulse, self) }] : [];
+    });
   }
 
   /** Only the two participants may inspect a request. No coordinates in status responses. */
@@ -134,17 +148,20 @@ export class LocationConsent {
     this.expire();
     const pulse = [this.pulses.get(pair(caller, peer)), this.pulses.get(pair(peer, caller))]
       .find(p => p?.requestId === requestId);
-    if (!pulse) return null;
+    return pulse ? this.status(pulse, key(caller)) : null;
+  }
+
+  private status(pulse: Pulse, caller: string) {
     return {
-      incoming: pulse.target === key(caller),
+      incoming: pulse.target === caller,
       standby: pulse.approved === undefined && !!pulse.standby,
       phase: pulse.approved === undefined ? pulsePhase(pulse.requested, this.now()) : 'approved',
       expiresAt: pulse.approved === undefined ? pulse.requested + 16 * MINUTE : pulse.approved + lifetime,
     };
   }
 
-  async read(viewer: DutyMember, target: DutyMember, requestId?: string) {
-    await this.log('position.read', viewer, target);
+  async read(viewer: DutyMember, target: DutyMember, requestId?: string, recheck?: () => Promise<void>) {
+    await this.log('position.read', viewer, target, recheck);
     this.expire();
     const subject = key(target);
     const grant = this.pulses.get(pair(viewer, target));

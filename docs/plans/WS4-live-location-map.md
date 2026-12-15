@@ -78,6 +78,8 @@ These answer C1–C7 of the S0/S1 playback, Q1, Q4, Q6, Q9–Q14 (§7), two ques
 | D44 Heading (Q7, OQ4-3, OQ4-5) | The officer's own marker has the heading wedge and an accuracy circle capped at 60 m (4f.2), **and** the map shows the preview's compass dial (a needle turned to the heading, with N/NE/… beneath) while a heading is known. No service-request markers; the rebuild's `Compass.tsx` stub is not ported (owner, 14/12/2026). |
 | D45 Red is Code 1 only (Q7, OQ4-4) | Solid red on the map means Code 1 only. A lapsed timing pin is drawn with a red outline and a white centre, not solid red (owner, 14/12/2026). |
 | D46 S2 before the zone files | Build S2 now with zones dark: the zone layer and panel are built and tested against the S0 contract with sample data, and show no zones until the council's zone file is loaded (with S1d). The map ships with segment lines, the officer's position and compass, timing pins and the offline fallback (owner, 14/12/2026). |
+| D47 Foreground sharing (Q5, 15 Dec 2026) | Ordinary sharing requires active duty, explicit consent and the visible patrol map. Stop on hide, lock, map exit, context change or duty end. Never auto-resume. Code 1 is independent. |
+| D48 Development routes (15 Dec 2026) | Adopt the proposed duty and location pulse names in LIVE-LOCATION.md and `/api/duty/peer-share` for named sharing. Keep live sharing disabled during development. |
 
 ### 2.1 Tenancy model (S1 onward)
 
@@ -200,7 +202,7 @@ If the rebuild's documents differ from the preview on any of these, **stop and a
 - Server:
   - In-memory live positions with a TTL, plus the database tables pulse and share need.
   - The privacy gate, enforced **on the server**, and audit logging.
-- Native: decide background behaviour before building it (§7 Q5).
+- D47 excludes background sharing. No foreground service is required for this scope.
 
 **S5. Safety on the map (D6)**
 - A manual **DURESS** button with the Code 1 emergency modal; while active it shows "CODE 1 ACTIVE — TAP TO CLEAR" (4f.7).
@@ -236,7 +238,7 @@ If the rebuild's documents differ from the preview on any of these, **stop and a
 | Q2 | S3 | How far should the neighbour radius reach (metres or number of adjacent segments)? Should it change between walking and vehicle patrol? |
 | Q3 | S3 | Above what GPS accuracy should the filter turn off, and should it follow the existing Scanning "warn when worse than" setting? |
 | Q4 | S0 | Websocket push, as in the preview, or HTTP polling (preview intervals: 8 s pulse, 30 s peers)? The current AWS ALB supports both. **Answered: D16.** |
-| Q5 | S4 | Should sharing continue while the app is in the background or the screen is locked (a native foreground service, with Android's persistent notification)? Should it run only while on shift? |
+| Q5 | S4 | **Answered in D47.** On duty and foreground only. Stop when leaving Map. |
 | Q6 | S1 | Which roles and branches should the stand-in accounts start with? Should the existing `staff` roles (`officer`, `team_supervisor`, `dispatch`, `compliance_lead`) be kept? Who can create accounts in the console? **Answered: D18.** |
 | Q7 | S2 | WF-S4 has open questions OQ4-1 to OQ4-5: dashed boundaries, opacity tokens, heading arrow on the web, SR colours, the Compass stub. Follow the code or the design profile? **Answered: D42–D45.** |
 | Q8 | S5 | Code 21 route bar: where do Code 21 jobs come from in PlateWatch, given dispatch is out of scope? Should it only show if a job exists? |

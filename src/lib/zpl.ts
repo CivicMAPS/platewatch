@@ -8,6 +8,7 @@
  * made-up amount.
  */
 import { layout, type Stationery } from './stationery';
+import { abbrevStreet } from './displayText';
 import { formatInfringementNumber } from './infringement';
 import { SERVICE_LABEL } from './issuance';
 import { offenceLabel } from './offence';
@@ -57,6 +58,37 @@ export function zplText(s: string): string {
     .replace(/~/g, '_7E');
 }
 
+/** Notice text in the printer's resident ASCII font: typographic quotes and dashes made plain. */
+function printable(s: string): string {
+  const normalized = s.replace(/\s+/g, ' ').trim().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-');
+  if (/[^ -~]/.test(normalized)) throw new Error('Unsupported notice character. Check council wording and printer font.');
+  return normalized;
+}
+
+const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+const strs = (v: unknown) => (Array.isArray(v) ? v.map(str).filter(Boolean) : []);
+const SIDE_LABEL: Record<string, string> = { north: 'North', south: 'South', east: 'East', west: 'West', centre: 'Centre', odd: 'Odd numbers', even: 'Even numbers' };
+
+/**
+ * The location as four separate lines (owner 15/12/2026), each printed whole: street, side of
+ * street, between streets, and the parking numbers (EP EasyPark area, PS PayStay zone, PA parking
+ * area). A line with nothing to say is left out.
+ */
+export function locationLines(loc: Record<string, unknown>, short = false): string[] {
+  // Short form, used only when a line would not otherwise fit: Street → St, Road → Rd (displayText).
+  const name = (v: unknown) => (short ? abbrevStreet(str(v)) : str(v));
+  const from = name(loc.fromStreet), to = name(loc.toStreet);
+  const side = SIDE_LABEL[str(loc.side)];
+  const numbers = [...strs(loc.easyPark).map((n) => `EP ${n}`), ...strs(loc.payStay).map((n) => `PS ${n}`),
+    ...(str(loc.parkingArea) ? [`PA ${str(loc.parkingArea)}`] : [])];
+  return [
+    `Street: ${name(loc.street) || '-'}`,
+    ...(side ? [`Side: ${side}`] : []),
+    ...(from || to ? [`Between: ${from && to ? `${from} and ${to}` : from || to}`] : []),
+    ...(numbers.length ? [`Parking no.: ${numbers.join(' / ')}`] : []),
+  ];
+}
+
 /** Greedy word wrap to `width` characters. */
 export function wrap(s: string, width: number): string[] {
   const out: string[] = [];
@@ -100,11 +132,29 @@ export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
     const h = small ? 18 : 26;
     const font = small ? 'DN,18,10' : 'FN,26,13';
     const cols = Math.floor(stock.content / (small ? 12 : 16));
-    const normalized = s.replace(/\s+/g, ' ').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-');
-    if (/[^ -~]/.test(normalized)) throw new Error('Unsupported notice character. Check council wording and printer font.');
-    for (const line of wrap(normalized, cols)) {
+    for (const line of wrap(printable(s), cols)) {
       body.push(`^FO${left},${y}^A${font}^FH^FD${zplText(line)}^FS`);
       y += h + 6;
+    }
+  };
+  /**
+   * Lines that never wrap (owner 15/12/2026: street, side, between streets and the parking numbers
+   * each stay whole on their own line). All take one font: the full F font when the longest fits,
+   * then the smaller D font, then the narrow A font. Failing that, street types are shortened
+   * (Street → St); a line too long even then is refused rather than split or cut.
+   */
+  const FONTS = [['FN,26,13', 16, 26], ['DN,18,10', 12, 18], ['AN,18,5', 6, 18]] as const;
+  const fontFor = (ts: string[]) => {
+    const longest = Math.max(0, ...ts.map((t) => t.length));
+    return FONTS.find(([, w]) => longest * w <= stock.content);
+  };
+  const wholeLines = (...choices: string[][]) => {
+    const fitting = choices.map((ls) => ls.map(printable)).map((ts) => ({ ts, font: fontFor(ts) })).find((c) => c.font);
+    if (!fitting) throw new Error('A location line is too long to print on one line.');
+    const font = fitting.font!;
+    for (const t of fitting.ts) {
+      body.push(`^FO${left},${y}^A${font[0]}^FH^FD${zplText(t)}^FS`);
+      y += font[2] + 6;
     }
   };
   const gap = (n = 10) => (y += n);
@@ -152,7 +202,9 @@ export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
     field('Offence time', noticeTime(r.offenceAt));
     if (r.timeTo) field('Time to', noticeTime(r.timeTo));
   } else field('Observed', `from ${noticeTime(r.timeFrom)} to ${noticeTime(r.timeTo ?? r.issuedAt)}`); // issued before 15/12/2026
-  field('Location', [loc.street, loc.fromStreet && loc.toStreet ? `between ${loc.fromStreet} and ${loc.toStreet}` : loc.fromStreet || loc.toStreet, loc.side ? `(${loc.side} side)` : ''].filter(Boolean).join(' '));
+  text('LOCATION', 20);
+  wholeLines(locationLines(loc), locationLines(loc, true));
+  gap(4);
   field('Vehicle', [reg, v.registrationState, v.make, v.type, v.colour, v.registrationType, v.model].filter(Boolean).join(' / '));
   field('Issuing officer', String(r.officerNumber));
   if (method) field('Service method', SERVICE_LABEL[method]);

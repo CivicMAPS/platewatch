@@ -1,4 +1,4 @@
-^XA^CI0^PW384^LL2118^LH0,0^PON^LS0^LT0
+^XA^CI0^PW384^LL1894^LH0,0^PON^LS0^LT0
 ^FO186,36^GB26,2,2^FS
 ^FO16,24^AFN,26,13^FH^FDTEST PRINT^FS
 ^FO16,56^ADN,18,10^FH^FDNOT A VALID INFRINGEMENT^FS
@@ -21,49 +21,43 @@
 ^FO16,598^ADN,18,10^FH^FDTIME TO^FS
 ^FO16,622^AFN,26,13^FH^FD01/01/2026 11:01^FS
 ^FO16,658^ADN,18,10^FH^FDLOCATION^FS
-^FO16,682^AFN,26,13^FH^FDSynthetic very long^FS
-^FO16,714^AFN,26,13^FH^FDdemonstration^FS
-^FO16,746^AFN,26,13^FH^FDboulevard^FS
-^FO16,778^AFN,26,13^FH^FDWWWWWWWWWWWWWWWWWWWWWW^FS
-^FO16,810^AFN,26,13^FH^FDWWWWWWWWWWWWWWWWWWWWWW^FS
-^FO16,842^AFN,26,13^FH^FDWWWWWWWWWWWWWWWWWWWWWW^FS
-^FO16,874^AFN,26,13^FH^FDWWWWWWWWWWWWWW between^FS
-^FO16,906^AFN,26,13^FH^FDFirst Test Road and^FS
-^FO16,938^AFN,26,13^FH^FDSecond Test Road (east^FS
-^FO16,970^AFN,26,13^FH^FDside)^FS
-^FO16,1006^ADN,18,10^FH^FDVEHICLE^FS
-^FO16,1030^AFN,26,13^FH^FDTEST / VIC / sedan /^FS
-^FO16,1062^AFN,26,13^FH^FDBlue^FS
-^FO16,1098^ADN,18,10^FH^FDISSUING OFFICER^FS
-^FO16,1122^AFN,26,13^FH^FDTEST^FS
-^FO16,1158^ADN,18,10^FH^FDSERVICE METHOD^FS
-^FO16,1182^AFN,26,13^FH^FDAffix to the vehicle^FS
-^FO16,1218^GB352,3,3^FS
-^FO16,1232^AFN,26,13^FH^FDSynthetic wrapping and^FS
-^FO16,1264^AFN,26,13^FH^FDalignment sample only.^FS
-^FO16,1296^AFN,26,13^FH^FDSynthetic wrapping and^FS
-^FO16,1328^AFN,26,13^FH^FDalignment sample only.^FS
-^FO16,1360^AFN,26,13^FH^FDSynthetic wrapping and^FS
-^FO16,1392^AFN,26,13^FH^FDalignment sample only.^FS
-^FO16,1424^AFN,26,13^FH^FDSynthetic wrapping and^FS
-^FO16,1456^AFN,26,13^FH^FDalignment sample only.^FS
-^FO16,1488^AFN,26,13^FH^FDSynthetic wrapping and^FS
-^FO16,1520^AFN,26,13^FH^FDalignment sample only.^FS
-^FO16,1552^AFN,26,13^FH^FDSynthetic wrapping and^FS
-^FO16,1584^AFN,26,13^FH^FDalignment sample only.^FS
-^FO16,1616^AFN,26,13^FH^FDSynthetic wrapping and^FS
-^FO16,1648^AFN,26,13^FH^FDalignment sample only.^FS
-^FO16,1680^AFN,26,13^FH^FDSynthetic wrapping and^FS
-^FO16,1712^AFN,26,13^FH^FDalignment sample only.^FS
-^FO16,1744^AFN,26,13^FH^FDSynthetic wrapping and^FS
-^FO16,1776^AFN,26,13^FH^FDalignment sample only.^FS
-^FO16,1808^AFN,26,13^FH^FDSynthetic wrapping and^FS
-^FO16,1840^AFN,26,13^FH^FDalignment sample only.^FS
-^FO16,1872^AFN,26,13^FH^FDSynthetic wrapping and^FS
-^FO16,1904^AFN,26,13^FH^FDalignment sample only.^FS
-^FO16,1936^AFN,26,13^FH^FDSynthetic wrapping and^FS
-^FO16,1968^AFN,26,13^FH^FDalignment sample only.^FS
-^FO16,2006^ADN,18,10^FH^FDKeep this notice. Quote the^FS
-^FO16,2030^ADN,18,10^FH^FDinfringement number in any^FS
-^FO16,2054^ADN,18,10^FH^FDcontact with the council.^FS
+^FO16,682^AAN,18,5^FH^FDStreet: Synthetic very long demonstration boulevard WWWWWW^FS
+^FO16,706^AAN,18,5^FH^FDSide: East^FS
+^FO16,730^AAN,18,5^FH^FDBetween: First Test Road and Second Test Road^FS
+^FO16,754^AAN,18,5^FH^FDParking no.: EP 7514 / EP 7515 / PS 20055 / PA 442^FS
+^FO16,782^ADN,18,10^FH^FDVEHICLE^FS
+^FO16,806^AFN,26,13^FH^FDTEST / VIC / sedan /^FS
+^FO16,838^AFN,26,13^FH^FDBlue^FS
+^FO16,874^ADN,18,10^FH^FDISSUING OFFICER^FS
+^FO16,898^AFN,26,13^FH^FDTEST^FS
+^FO16,934^ADN,18,10^FH^FDSERVICE METHOD^FS
+^FO16,958^AFN,26,13^FH^FDAffix to the vehicle^FS
+^FO16,994^GB352,3,3^FS
+^FO16,1008^AFN,26,13^FH^FDSynthetic wrapping and^FS
+^FO16,1040^AFN,26,13^FH^FDalignment sample only.^FS
+^FO16,1072^AFN,26,13^FH^FDSynthetic wrapping and^FS
+^FO16,1104^AFN,26,13^FH^FDalignment sample only.^FS
+^FO16,1136^AFN,26,13^FH^FDSynthetic wrapping and^FS
+^FO16,1168^AFN,26,13^FH^FDalignment sample only.^FS
+^FO16,1200^AFN,26,13^FH^FDSynthetic wrapping and^FS
+^FO16,1232^AFN,26,13^FH^FDalignment sample only.^FS
+^FO16,1264^AFN,26,13^FH^FDSynthetic wrapping and^FS
+^FO16,1296^AFN,26,13^FH^FDalignment sample only.^FS
+^FO16,1328^AFN,26,13^FH^FDSynthetic wrapping and^FS
+^FO16,1360^AFN,26,13^FH^FDalignment sample only.^FS
+^FO16,1392^AFN,26,13^FH^FDSynthetic wrapping and^FS
+^FO16,1424^AFN,26,13^FH^FDalignment sample only.^FS
+^FO16,1456^AFN,26,13^FH^FDSynthetic wrapping and^FS
+^FO16,1488^AFN,26,13^FH^FDalignment sample only.^FS
+^FO16,1520^AFN,26,13^FH^FDSynthetic wrapping and^FS
+^FO16,1552^AFN,26,13^FH^FDalignment sample only.^FS
+^FO16,1584^AFN,26,13^FH^FDSynthetic wrapping and^FS
+^FO16,1616^AFN,26,13^FH^FDalignment sample only.^FS
+^FO16,1648^AFN,26,13^FH^FDSynthetic wrapping and^FS
+^FO16,1680^AFN,26,13^FH^FDalignment sample only.^FS
+^FO16,1712^AFN,26,13^FH^FDSynthetic wrapping and^FS
+^FO16,1744^AFN,26,13^FH^FDalignment sample only.^FS
+^FO16,1782^ADN,18,10^FH^FDKeep this notice. Quote the^FS
+^FO16,1806^ADN,18,10^FH^FDinfringement number in any^FS
+^FO16,1830^ADN,18,10^FH^FDcontact with the council.^FS
 ^PQ1^XZ

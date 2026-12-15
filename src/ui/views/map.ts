@@ -29,7 +29,7 @@ import {
 } from '../../lib/patrolMap';
 import { autoSegmentName } from '../../lib/displayText';
 import { planReturns } from '../../lib/patrolRoute';
-import { pinStops, segmentPins, type SegmentPin, type Timing } from '../../lib/patrolPins';
+import { pinStops, pinsChanged, segmentPins, type SegmentPin, type Timing } from '../../lib/patrolPins';
 import { distanceToPoints, formatDistance, type LatLng } from '../../lib/segmentPosition';
 import { nearbyPins } from '../../lib/patrolSelection';
 import { listPermissions, policyContext } from '../../lib/listPolicy';
@@ -501,9 +501,9 @@ export function mapView(_params: Record<string, string>, app: App): View {
 
   // Keep markers and the open panel in sync without reading IndexedDB every second.
   function updateTimings(now: number) {
-    const before = pins.map(p => `${p.listId}:${p.state}`).join();
+    const before = pins;
     pins = segmentPins(timings, segmentLines(), now, leadMinutes);
-    let changed = pins.map(p => `${p.listId}:${p.state}`).join() !== before;
+    let changed = pinsChanged(before, pins);
     const selected = choice;
     if (selected?.pinId && !pins.some(p => p.listId === selected.pinId)) {
       closeWork();

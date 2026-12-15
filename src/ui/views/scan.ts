@@ -1142,6 +1142,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         resetToLive();
       }, ADVANCE_MS),
     };
+    app.update();
   };
   const stayOnResult = () => {
     if (advance) advanceStayed.add(advance.scanId);
@@ -1457,6 +1458,19 @@ export function scanView(params: Record<string, string>, app: App): View {
    * Patrol review: discard the capture from the intended list. It is kept, with its evidence
    * frame and metadata, in the global Dismissed list (Home → Dismissed) and starts no timing.
    */
+  // Late variants can send a recorded exemption back to review. Keep the
+  // evidence but sync the superseded outcome for both Check and Dismiss.
+  const retirePermitAtRead = async (plate: string) => {
+    const rt = fromPatrol ? reviewing?.rt : undefined;
+    if (!rt?.permit) return;
+    const { scanId } = rt.permit;
+    const prior = await getScan(scanId);
+    if (prior) await saveScan({ ...prior, outcome: 'reviewed', supersededAtReview: true });
+    rt.permit = undefined;
+    await reviewed(scanId).catch(() => undefined);
+    void logDiag('permit_at_read_superseded', { plate, read: prior?.plate ?? '', scanId, same: !!prior && plateKey(prior.plate) === plateKey(plate) });
+  };
+
   const dismiss = async () => {
     if (!pending || !list || phase !== 'confirm') return;
     const plate = normalisePlate(plateInput);
@@ -1487,6 +1501,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         sha256: ev.sha256,
         createdAt: Date.now(),
       });
+      await retirePermitAtRead(plate);
       // 1.6.0 Q4: a capture dismissed at review leaves no timing started at the read.
       const auto = fromPatrol ? reviewing?.rt?.auto : undefined;
       if (auto) {
@@ -1542,16 +1557,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       list = l;
       // 1.6.0 Q4: the timing started at the read stands when the plate is confirmed as read; a
       // corrected plate (or a hot-list plate) closes it and is checked afresh.
-      const atRead = fromPatrol ? reviewing?.rt?.permit : undefined;
-      if (atRead) {
-        // Kept for review (a doubtful read or a hot look-alike): the record made at the read is
-        // superseded; this check records the plate as confirmed (again exempt when it is the same plate).
-        reviewing!.rt!.permit = undefined;
-        const prior = await getScan(atRead.scanId).catch(() => undefined);
-        if (prior) await saveScan({ ...prior, outcome: 'reviewed', supersededAtReview: true });
-        await reviewed(atRead.scanId).catch(() => undefined);
-        void logDiag('permit_at_read_superseded', { plate, read: prior?.plate ?? '', scanId: atRead.scanId, same: !!prior && plateKey(prior.plate) === plateKey(plate) });
-      }
+      await retirePermitAtRead(plate);
       const auto = fromPatrol ? reviewing?.rt?.auto : undefined;
       if (auto) {
         reviewing!.rt!.auto = undefined;

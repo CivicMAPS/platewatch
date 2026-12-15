@@ -2414,6 +2414,13 @@ async function main() {
         const tx = d.transaction(['kv', 'lists', 'observations'], 'readwrite');
         let old;
         tx.objectStore('kv').get('settings').onsuccess = (ev) => { old = ev.target.result; tx.objectStore('kv').put({ ...old, officerNumber: '4471' }, 'settings'); };
+        tx.objectStore('lists').getAll().onsuccess = (ev) => {
+          for (const list of ev.target.result.filter(l => l.type === 'allow')) {
+            const permit = list.entries.find(entry => entry.plate === 'RES001');
+            if (permit) tx.objectStore('lists').put({ ...list, entries: [...list.entries,
+              { ...permit, id: 'smoke-doubtful', plate: 'HTD453', key: 'HTD453' }] });
+          }
+        };
         tx.objectStore('lists').get(listId).onsuccess = (ev) => {
           const r = ev.target.result.restrictions[0];
           const startedAt = Date.now() - (r.limitMinutes + r.graceMinutes + 30) * 60_000;
@@ -2440,6 +2447,13 @@ async function main() {
       g.fillStyle = '#000'; g.font = 'bold 90px monospace'; g.fillText(plate, 465, 395);
       window.__patrol.emit('sighting', { plate, raw: plate, at: Date.now(), path: c.toDataURL('image/jpeg', 0.8), x: 440, y: 300, width: 400, height: 120, captureMode: 'multi', manual: false, zoom: 1 });
     }, plate);
+
+    // A quiet timing and an initially confident permit both need manual review.
+    await sight('QVN358');
+    await waitCalls('showConfirm', 1);
+    await sight('HTD453');
+    await waitCalls('showConfirm', 2);
+    await p2.evaluate(() => window.__patrol.emit('variant', { plate: 'HTD453', variant: 'HTD463' }));
 
     // Hot list: the run pauses on the banner (Code 1, Confirmed, Dismiss) with sound, volume and vibration.
     await sight('BAD999');
@@ -2476,8 +2490,8 @@ async function main() {
     await waitCalls('showPanel', 1);
     // A valid permit: a green tick only. A plain first sighting: its timing starts at the read (Q4).
     await sight('RES001');
-    await waitCalls('showConfirm', 1);
-    const [tick] = await calls('showConfirm');
+    await p2.waitForFunction(() => window.__patrol.calls.some(c => c.method === 'showConfirm' && c.options.plate === 'RES001'));
+    const tick = (await calls('showConfirm')).find(c => c.plate === 'RES001');
     if (tick.plate !== 'RES001' || tick.text !== 'Permit valid · recorded') throw new Error(`permit confirmation: ${JSON.stringify(tick)}`);
     // Owner 15/12/2026: recorded at the read; it is not in the review at the end of the run.
     await p2.waitForFunction(() => new Promise((res) => {
@@ -2500,6 +2514,27 @@ async function main() {
     // End of run: the hot-list plate is still reviewed for its parking result; the overstay worked
     // from its banner has left the queue.
     await p2.evaluate(() => window.__patrol.emit('finished', {}));
+    const waitPlate = plate => p2.waitForFunction(p => document.querySelector('[data-testid=plate-input]')?.value === p, { timeout: 15000 }, plate);
+    await waitPlate('QVN358');
+    await p2.click('[data-testid=check]');
+    await p2.waitForSelector('[data-testid=advance-stay]', { visible: true, timeout: 5000 });
+    await p2.click('[data-testid=advance-stay]');
+    await sleep(3000);
+    await p2.click('[data-testid=next-scan]');
+    await waitPlate('HTD453');
+    await p2.click('[data-testid=dismiss]');
+    await waitPlate('BAD999');
+    const retired = await p2.evaluate(() => new Promise(resolve => {
+      indexedDB.open('platewatch').onsuccess = e => {
+        const tx = e.target.result.transaction(['scans', 'outbox']);
+        tx.objectStore('scans').getAll().onsuccess = ev => {
+          const prior = ev.target.result.find(x => x.plate === 'HTD453' && x.recordedAtRead);
+          if (!prior?.supersededAtReview || prior.outcome !== 'reviewed') return resolve(false);
+          tx.objectStore('outbox').get('scan:' + prior.id).onsuccess = sent => resolve(!!sent.target.result);
+        };
+      };
+    }));
+    if (!retired) throw new Error('Dismissed permit still active or not queued for sync');
     await p2.waitForSelector('[data-testid=patrol-note]', { visible: true, timeout: 20000 });
     const note = await p2.$eval('[data-testid=patrol-note]', (e) => e.textContent.trim());
     const remaining = await p2.$eval('[data-testid=review-remaining]', (e) => e.textContent.trim());

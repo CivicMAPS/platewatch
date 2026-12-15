@@ -20,7 +20,7 @@ The request list contains only the caller's incoming and outgoing requests. Sign
 account's in-process state. Expired points and pulse grants are pruned on access and every ten seconds.
 
 These operations have no public transport. The existing directory is the only peer route.
-Before activation, confirm route names and Q5. Complete authenticated handset and console flows,
+D47 and D48 settle foreground behaviour and route names for development. Before activation, complete authenticated handset and console flows,
 durable grant and request storage, cross-instance revocation and session expiry, reminder delivery,
 change-only notifications, multi-device testing and field acceptance. Do not expose the in-memory
 service directly from a route. The caller must pass the existing device or staff authentication first.
@@ -37,11 +37,11 @@ exist (D2) and keeps every route the field handsets already call (D15).
 | Operating context (D19, D20) | none | `X-CivicMAPS-Context: <binding>`, `/api/auth/contexts` | Same header and route, **planned**. Selects the per-context schema, only among the officer's grants (§4). | S1 |
 | Duty (D14) | `POST /api/officer/me/status/off-duty` | `GET /api/duty/me`, `POST /api/duty/me/sign-on`, `/sign-off`; supervisor `POST /api/duty/officers/:officerId/sign-on`, `/sign-off` | Same names, **planned**. Signing off ends sharing and any pulse token. Duty status, not the roster, decides soft Code 1 recipients and on-shift handsets (D24). | S1 |
 | Accounts (D18) | admin pages | identity and officer management | Console pages for compliance leads, **planned**, extending `staff` (no second roster). | S1 |
-| Own live position | `POST`/`DELETE /api/officer/me/location` | none | **Proposed:** `POST`/`DELETE /api/duty/me/location`. Name to confirm with the S4 plan. | S4 |
-| Share toggle | `GET`/`PUT /api/officer/me/share-location` | none | **Proposed:** `GET`/`PUT /api/duty/me/share-location`. | S4 |
-| Peers on the map | `GET /api/officer/patrols/active` | none | **Proposed:** `GET /api/duty/live-positions` (privacy gate on the server, §3). | S4 |
-| Location pulse (D11, D12) | `/api/location-pulse/*` (alias `/api/location-tokens`) | `POST /api/requests/:id/location-share-requests`, `GET /api/duty/me/location-share-requests`, `POST /api/location-share-requests/:id/consent`, `GET /api/location-share-requests/:id/point` | Rebuild names with the **preview's behaviour** (D11): a live position for 5 min, standby reminders, automatic decline. With no dispatch job to hang it on (D1), the request is made against the officer, not a service request: **proposed** `POST /api/duty/officers/:officerId/location-share-requests`. Requesters: console supervisors, console dispatch, officer handsets; the target's approval is always needed (D12). | S4 |
-| Peer share | `/api/peer-share/*` (`/branch-officers`, `/start`, `/stop`, `/my-active-share`, `/incoming`) | none | **To name with the S4 plan** (owner to confirm). | S4 |
+| Own live position | `POST`/`DELETE /api/officer/me/location` | none | **Development contract:** `POST`/`DELETE /api/duty/me/location`. | S4 |
+| Share toggle | `GET`/`PUT /api/officer/me/share-location` | none | **Development contract:** `GET`/`PUT /api/duty/me/share-location`. | S4 |
+| Peers on the map | `GET /api/officer/patrols/active` | none | **Development contract:** `GET /api/duty/live-positions` (privacy gate on the server, §3). | S4 |
+| Location pulse (D11, D12) | `/api/location-pulse/*` (alias `/api/location-tokens`) | `POST /api/requests/:id/location-share-requests`, `GET /api/duty/me/location-share-requests`, `POST /api/location-share-requests/:id/consent`, `GET /api/location-share-requests/:id/point` | Rebuild names with the **preview's behaviour** (D11): a live position for 5 min, standby reminders, automatic decline. With no dispatch job to hang it on (D1), the request is made against the officer, not a service request: **development contract** `POST /api/duty/officers/:officerId/location-share-requests`. Requesters: console supervisors, console dispatch, officer handsets; the target's approval is always needed (D12). | S4 |
+| Peer share | `/api/peer-share/*` (`/branch-officers`, `/start`, `/stop`, `/my-active-share`, `/incoming`) | none | **Development contract** at `/api/duty/peer-share` for named sharing. The existing picker uses `GET /api/duty/peers`. | S4 |
 | Code 1, hot list, alerts | `/api/code1/*` | `/api/safety/*` | Existing routes kept; `/api/safety/*` aliases added (§2). | S1 |
 | Realtime (D16) | websocket with payloads, plus polling | `GET /api/realtime` (websocket), `POST /api/realtime/ticket` | Rebuild contract (§5), **planned**. | S4 |
 | Zones and segment lines (D10, D17) | `GET /api/admin/patrol-zones` | `/api/gis/datasets`, `/api/gis/imports`, `/:id/preview`, `/activate`, `/retire` | S0: the offline contract and import (§6). Server tables and the console review page: S1 (D22). | S0, S1 |
@@ -79,6 +79,20 @@ Before a later web-only release moves handsets, it must meet D27's conditions:
 - **Tests** cover Code 1 and soft Code 1 on both route names, including a hit not yet synced and
   clock skew.
 
+### Foreground operation (D47–D48)
+
+`src/lib/locationSharing.ts` defines the development paths, including
+`GET /api/duty/me/location-share-requests`, `POST /api/location-share-requests/:id/consent`
+and `GET /api/location-share-requests/:id/point`. These names do not enable public routes.
+The map owns one sharing lifecycle. A future authenticated transport must supply the active
+duty cancellation signal, publish only under explicit consent, honour abort and revoke the
+specific grant on stop. The lifecycle has no active transport today.
+
+Leave Map, hide or lock the app, lose duty or context, or stop manually to end ordinary sharing.
+Returning to Map requires fresh consent. Never queue fixes offline. A disconnect or killed process
+can prevent delivery of a stop request, so server expiry and revocation remain mandatory.
+This lifecycle must never stop or suppress Code 1.
+
 ## 3. Privacy rules
 
 Carried over from the preview (workplan §4), with the owner's decisions. The gate runs **on the
@@ -86,7 +100,7 @@ server**; a handset or console never filters positions itself.
 
 1. **A position is stored, but who sees it is gated.** A viewer sees an officer's live position only
    if (a) the viewer is that officer; (b) the officer has **Share live location** on (off by
-   default, remembered per officer); or (c) the viewer holds an unexpired, approved pulse token for
+   default, limited to the current visible map visit); or (c) the viewer holds an unexpired, approved pulse token for
    that officer.
 2. **Location pulse (D11, D12).** Console supervisors, console dispatch and officer handsets may ask.
    The target officer must approve. Approval gives that requester alone the **live** position for 5
@@ -96,7 +110,7 @@ server**; a handset or console never filters positions itself.
 3. **Peer share.** The officer picks recipients from the same branch and runs a share with a
    stopwatch; recipients see it under incoming shares; the officer can stop it at any time.
 4. **Positions expire** after 5 minutes by default (`LIVE_POSITION_TTL_SECONDS`). The handset re-sends
-   every 20 s while sharing and clears when sharing stops, the screen closes or the officer signs out.
+   every 20 s while sharing on duty with Map visible. D47 governs stopping and revocation.
 5. **Duress / Code 1 makes the officer visible to the branch for the life of the incident.** Duress
    pins always carry `Officer #number`.
 6. **Signing off duty ends sharing** (D14), and with it any pulse token.

@@ -14,7 +14,7 @@ The checklists below describe acceptance criteria. The table records what can be
 | 03 | Fixed offline frame, heading and accuracy, zone polygons, manual fallback and retry | Exercise live SDK authentication failure, missing tiles, partial packs and reconnection on device. |
 | 04 | Zone details, boundary inclusion, street and lane counts and device work | S1d review of sources, versioning, shared edges, stale data and real geometry before activation. |
 | 05 | Optional 100 m filter and nearest work using current accuracy warning and fresh GPS | Confirm Q2/Q3, qualify walking and driving traces and retain manual Scan selection until then. |
-| 06–07 | Duty directory and internal service for audited shares, request status, approvals, expiry and reads | Confirm route names and Q5. Complete shared persistence, revocation, change notifications, handset consent and multi-device tests. No live peer positions yet. |
+| 06–07 | Duty directory and internal service for audited shares, request status, approvals, expiry and reads | D47–D48 adopted. Complete shared persistence, revocation, change notifications, handset consent and multi-device tests. No live peer positions yet. |
 | 08 | Map Duress and branch incident focus reuse the Code 1 lifecycle | Isolated two-device tests for delivery, withdrawal, reconnect and safety priority. Never test against live dispatch. |
 | 09 | Local returns prioritise the earliest allowance per list within the alarm lead, then nearest stops. Distances are straight-line estimates. | Confirm Q8, Code 2 transitions, Code 21 source, priority policy and navigation contract before adding jobs or ETA. |
 | 10 | Production build, unit and PostgreSQL suites, Chromium regression and focused synthetic smoke | Complete the device matrix, battery and accessibility checks and obtain owner acceptance before release. |
@@ -47,7 +47,7 @@ cost before release. Synthetic browser tests do not establish field accuracy.
 | 03 · S2 | Offline and online interaction consistency | B D F L | 01–02 |
 | 04 · S1d/S2 | Zone detail and reviewed geometry | C D E | 01 for UI. Data activation separately gated |
 | 05 · S3 | Street card, position filter and scan defaults | C E | 01–02, validated geometry where available, Q2/Q3 for automated filtering |
-| 06 · S4 | Duty, visibility, branch shares and peer positions | H | S1 identity/duty, Q5 and reviewed contracts |
+| 06 · S4 | Duty, visibility, branch shares and peer positions | H | S1 identity/duty and D47–D48 |
 | 07 · S4 | Consent requests, countdowns and expiry | I | 06 |
 | 08 · S5 | Duress and incident visibility | J | 01, existing safety service, duty and scoped updates from 06 for live recipients |
 | 09 · S5 | Code 2 and route bar | K | 02, Q8 and status/routing contracts |
@@ -103,8 +103,8 @@ Numbers give a review order. Start council data preparation beside 01. Prototype
 
 ### 06–07 · Location and consent
 
-- [ ] Reuse server/identity.ts, duty.ts and tenancy.ts. Confirm proposed endpoint names in LIVE-LOCATION.md. Enforce grants, active duty and branch scope on the server. Implement opted-in visibility, same-branch directory, named recipients, elapsed stopwatch, stop and incoming markers with freshness. Keep ordinary visibility off by default. A visible UI layer is never an authorisation check.
-- [ ] Refresh at 20 s while sharing, expire positions after five minutes by default and clear on stop, screen close, sign-out and duty end per WS4. Resolve Q5 before background or lock-screen broadcasting. Use D16 change-only socket signals and authenticated REST reads. Clear local peer state on lost access and resync after reconnect.
+- [ ] Reuse server/identity.ts, duty.ts and tenancy.ts. Use the D48 development names in LIVE-LOCATION.md. Enforce grants, active duty and branch scope on the server. Implement opted-in visibility, same-branch directory, named recipients, elapsed stopwatch, stop and incoming markers with freshness. Keep ordinary visibility off by default. A visible UI layer is never an authorisation check.
+- [ ] Refresh at 20 s while sharing, expire positions after five minutes by default and clear on stop, screen close, sign-out and duty end per WS4. Apply D47. Stop when Map is hidden or closed and require fresh consent on return. Use D16 change-only socket signals and authenticated REST reads. Clear local peer state on lost access and resync after reconnect.
 - [ ] Support requesting a fresh point from a peer, incoming banner across screens, accept/standby/decline and sender feedback. Require target approval even for supervisors and dispatch. Three five-minute reminders then 60 s grace and auto-decline. One non-transferable live grant per pair for five minutes, with countdown. Audit requests, responses and every read.
 
 **Pass** with requester, target, unrelated colleague and second context. Test revoked grants, simultaneous requests, token replay by another user, sign-off, reconnect, expiry and stopped shares. Verify no coordinates, names or records on the socket and no residual unauthorised markers.

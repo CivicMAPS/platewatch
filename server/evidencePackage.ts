@@ -57,6 +57,8 @@ export interface PackageInput {
     plate: string;
     offenceCode: string;
     timeFrom: string | null;
+    /** Absent or null for records issued before 15/12/2026. */
+    offenceAt?: string | null;
     timeTo: string | null;
     issuedAt: string | null;
     officerNumber: string;
@@ -293,9 +295,11 @@ export async function buildEvidencePackage(p: PackageInput): Promise<Uint8Array>
     ['Offence', `${r.offenceCode} - ${offenceLabel(r.offenceCode)}`],
     ['Suggested by PlateWatch', offence?.suggestedCode ? `${offence.suggestedCode}${r.offenceOverridden ? ' (the officer changed it; the change is recorded)' : ''}` : '-'],
     ['Basis', String(offence?.basis ?? '-').replace(/_/g, ' ')],
-    ['Time from (locked)', at(r.timeFrom)],
-    ['Time to', at(r.timeTo)],
-    ['Issued', at(r.issuedAt)],
+    ['Time from (first seen)', at(r.timeFrom)],
+    ...(r.offenceAt
+      ? ([['Offence time', at(r.offenceAt)], ...(r.timeTo ? [['Time to', at(r.timeTo)]] : [])] as [string, string][])
+      : ([['Time to (entered by the officer; issued before 15/12/2026)', at(r.timeTo ?? '')]] as [string, string][])),
+    ['Issued (finalised and printed)', at(r.issuedAt)],
     ['Street', String(loc.street ?? '-')],
     ['Between', [loc.fromStreet, loc.toStreet].filter(Boolean).join(' and ') || '-'],
     ['Side of street', String(loc.side ?? '-')],

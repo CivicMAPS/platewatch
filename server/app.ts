@@ -60,6 +60,7 @@ export interface Config {
    * attaches the session's principal to each request instead.
    */
   principal?: Principal;
+  locationAccess?: import('./identity').Identity['locationAccess'];
   /** Duty sign-off ends the officer's handset session (D32): the identity service does it. */
   onDutySignOff?: (e: { accountId: string; tokenHash?: string }) => Promise<void>;
 }
@@ -177,7 +178,7 @@ export function createApp(db: Db, cfg: Config) {
     // handoff-1.1: issued records with hand-off contract 1.1 are accepted (server/handoffContract.ts).
     // handoff-1.2: and 1.2, which adds offence 728 (permit zone, no valid permit; owner 15/12/2026).
     // field-permits: permits added at the vehicle keep their details (number, dates, types, area).
-    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits'] };
+    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times'] };
   });
 
   /* ─────────────────────────── Device API ─────────────────────────── */
@@ -740,7 +741,7 @@ export function createApp(db: Db, cfg: Config) {
   const infJson = (x: Record<string, unknown>) => ({
     number: x.number, status: x.status, scanId: x.scan_id, officerNumber: x.officer_number, plate: x.plate, offenceCode: x.offence_code,
     internalVariant: x.internal_variant, variantSource: x.variant_source, shortfallMinutes: x.shortfall_minutes,
-    timeFrom: iso(x.time_from as Date | null), timeTo: iso(x.time_to as Date | null), issuedAt: iso(x.issued_at as Date | null), allocatedAt: iso(x.allocated_at as Date),
+    timeFrom: iso(x.time_from as Date | null), offenceAt: iso(x.offence_at as Date | null), timeTo: iso(x.time_to as Date | null), issuedAt: iso(x.issued_at as Date | null), allocatedAt: iso(x.allocated_at as Date),
     location: x.location, reissueOf: x.reissue_of, reissuedBy: x.reissued_by, voidRequest: x.void_request, paidAt: iso(x.paid_at as Date | null), updatedAt: iso(x.updated_at as Date), rejection: x.rejection ?? null,
   });
 
@@ -827,11 +828,11 @@ export function createApp(db: Db, cfg: Config) {
     await staffAuth(c);
     const limit = Math.min(500, Number(c.url.searchParams.get('limit')) || 100);
     const rows = await db.query(
-      `select s.id, s.plate, s.outcome, s.captured_at, s.officer_number, s.list_id, s.lat, s.lng, s.accuracy_m, (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, (e.scan_id is not null) as has_evidence, s.data->'payment' as payment
+      `select s.id, s.plate, s.outcome, s.captured_at, s.officer_number, s.list_id, s.lat, s.lng, s.accuracy_m, (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, (e.scan_id is not null) as has_evidence, s.data->'payment' as payment, s.data->'warning' as warning
        from scans s left join evidence e on e.scan_id = s.id order by s.captured_at desc limit $1`,
       [limit],
     );
-    return { scans: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment })) };
+    return { scans: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning })) };
   });
 
   r.on('GET', '/api/console/scans/:id/thumb', async (c) => {
@@ -919,7 +920,7 @@ export function createApp(db: Db, cfg: Config) {
     const pdf = await buildEvidencePackage({
       councilName: councilName(cfg.council), timeZone: cfg.safety.timeZone, generatedAt: new Date(now()).toISOString(), generatedBy: `${staff.name} (${staff.role})`,
       infringement: {
-        number: x.number, status: x.status, plate: x.plate ?? '', offenceCode: x.offence_code ?? '', timeFrom: iso(x.time_from), timeTo: iso(x.time_to), issuedAt: iso(x.issued_at),
+        number: x.number, status: x.status, plate: x.plate ?? '', offenceCode: x.offence_code ?? '', timeFrom: iso(x.time_from), offenceAt: iso(x.offence_at), timeTo: iso(x.time_to), issuedAt: iso(x.issued_at),
         officerNumber: x.officer_number ?? '', reissueOf: x.reissue_of, reissuedBy: x.reissued_by, voidRequest: x.void_request, paidAt: iso(x.paid_at),
       },
       record,
@@ -1072,7 +1073,7 @@ export function createApp(db: Db, cfg: Config) {
   registerSafety(r, db, cfg.safety, { now, needDevice, deviceOfficer, staffAuth, audit });
   // The rebuild-shaped /api/safety/* routes (D27); hosted, CivicMAPS answers them itself (D34).
   if (!cfg.principal) registerSafetyAliases(r, db, cfg.safety, { now, needDevice, deviceOfficer, staffAuth, audit });
-  registerDuty(r, db, { hosted: !!cfg.principal, principal, deviceAuth, staffAuth, audit, onSignOff: cfg.onDutySignOff });
+  registerDuty(r, db, { locationAccess: cfg.locationAccess, hosted: !!cfg.principal, principal, deviceAuth, staffAuth, audit, onSignOff: cfg.onDutySignOff });
   registerLists(r, db, cfg.listMode ?? 'development', { needDevice, deviceOfficer, staffAuth, audit, council: cfg.council });
   registerReleases((m, p, h) => r.on(m, p, h), cfg.releases, cfg.updateDefaults ?? {}, now);
 

@@ -18,7 +18,7 @@ const record = {
 
 const input = (photos: PackageInput['photos']): PackageInput => ({
   councilName: 'City of Melbourne', generatedAt: '2026-12-09T00:00:00.000Z', generatedBy: 'S1 (supervisor)',
-  infringement: { number: record.number, status: 'issued', plate: 'ABC123', offenceCode: '702', timeFrom: record.timeFrom, timeTo: record.timeTo, issuedAt: record.issuedAt, officerNumber: '4471' },
+  infringement: { number: record.number, status: 'issued', plate: 'ABC123', offenceCode: '702', timeFrom: record.timeFrom, timeTo: record.timeTo ?? null, issuedAt: record.issuedAt, officerNumber: '4471' },
   record,
   sightings: [{ id: 's1', capturedAt: '2026-12-08T21:20:05.000Z', lat: -37.81, lng: 144.96, accuracyM: 4, sha256: 'a'.repeat(64), outcome: 'hot_sighting', isIssueScan: true }],
   photos,

@@ -175,6 +175,7 @@ const front = createFront(opened.map((o) => ({
   db: o.db,
   councilId: o.councilId,
   handler: createApp(o.db, {
+    locationAccess: identity?.locationAccess,
     onDutySignOff: identity ? async ({ accountId, tokenHash }) => void (await identity.endSessions(tokenHash ? { tokenHash } : { accountId }, 'duty_sign_off')) : undefined,
     safety: o.safety,
     council: o.council,

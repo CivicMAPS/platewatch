@@ -1,3 +1,4 @@
+import { printerControls } from '../printerControls';
 import { html, nothing } from 'lit-html';
 import { PLATE_STATE_CODES } from '../../lib/plate';
 import { createRef, ref } from 'lit-html/directives/ref.js';
@@ -80,6 +81,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
   let backendTest: { tone: 'active' | 'pending' | 'alert'; text: string } | null = null;
   let diagCount = 0;
   /** Zebra printer for the street notice (owner 09/12/2026). */
+  const controls = printerControls(() => app.update());
   let printer: PairedPrinter | undefined;
   let printers: PairedPrinter[] | null = null;
   let printerError = '';
@@ -584,14 +586,16 @@ export function settingsView(_p: Record<string, string>, app: App): View {
           ${printers && !printers.length ? html`<p class="text-xs text-neutral-700">No paired printers. Pair a Zebra ZQ in Android Bluetooth settings.</p>` : nothing}
           ${printers?.length
             ? html`<ul class="grid gap-2" data-testid="printer-list">${printers.map(
-                (p) => html`<li><button type="button" class="chip-button w-full justify-start" aria-pressed=${printer?.address === p.address} @click=${async () => {
+                (p) => html`<li><button type="button" class="chip-button w-full justify-start" ?disabled=${controls.busy()} aria-pressed=${printer?.address === p.address} @click=${async () => {
                   await choosePrinter(p);
                   printer = p;
+                  await controls.load(p);
                   app.update();
                 }}>${p.name} <span class="ml-2 font-plate text-xs text-neutral-600">${p.address}</span></button></li>`,
               )}</ul>`
             : nothing}
-          ${printer ? html`<button type="button" class="btn-ghost" data-testid="printer-forget" @click=${async () => { await choosePrinter(null); printer = undefined; app.update(); }}>Forget printer</button>` : nothing}
+          ${printer ? controls.view(printer) : nothing}
+          ${printer ? html`<button type="button" class="btn-ghost" data-testid="printer-forget" ?disabled=${controls.busy()} @click=${async () => { await choosePrinter(null); printer = undefined; app.update(); }}>Forget printer</button>` : nothing}
           ${printerError ? banner('alert', 'Printers not listed', printerError) : nothing}`
         : html`<p class="text-xs text-neutral-600">Printing needs the Android app.</p>`}
     </section>`,
@@ -685,6 +689,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       await refresh();
       void maps.load();
       printer = await chosenPrinter();
+      if (printer && canPrint()) await controls.load(printer);
       updatePolicy = await currentUpdatePolicy();
       unsubManaged = await onManagedConfigChange(async () => {
         updatePolicy = await currentUpdatePolicy();

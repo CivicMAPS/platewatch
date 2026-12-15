@@ -13,7 +13,7 @@ import { createAccountCli } from '../server/accountCli';
 import { createApp } from '../server/app';
 import type { Db } from '../server/db';
 import { createFront } from '../server/front';
-import { createIdentity, routeLabel, type Identity } from '../server/identity';
+import { createIdentity, principalFor, routeLabel, type Identity } from '../server/identity';
 import { councilDay, softCode1Recipients, type SafetyConfig } from '../server/safety';
 import { insertContext, listContexts, openContext, openControl } from '../server/tenancy';
 import { generateSigningKey } from '../src/lib/inNumber';
@@ -88,6 +88,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     identity = createIdentity({ ctl, flushEveryMs: 0, contexts: contexts.map((x) => ({ id: x.id, db: x.id === ctxA ? dbA : dbB, councilId: x.councilId, branchKey: x.branchKey, legacy: x.legacy })) });
     const app = (db: Db, council: string) => createApp(db, {
       council, deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY,
+      locationAccess: identity.locationAccess,
       onDutySignOff: async ({ accountId, tokenHash }) => void (await identity.endSessions(tokenHash ? { tokenHash } : { accountId }, 'duty_sign_off')),
     });
     const front = createFront([
@@ -221,9 +222,68 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect((await call('POST', '/api/duty/officers/S-legacy/sign-on', { session: temps.sup })).status).toBe(422);
   });
 
+  it('limits the peer directory to current grants, branch, duty and approved handsets', async () => {
+    const principal = principalFor((await identity.resolve(temps.officer))!, ctxA);
+    const { self } = await identity.locationAccess(principal);
+    expect(self).toMatchObject({ account: temps.officerId, context: ctxA, duty: expect.any(String) });
+    await expect(identity.locationAccess({ ...principal, userId: temps.supId })).rejects.toThrow();
+    await expect(identity.locationAccess({ ...principal, contextId: ctxB })).rejects.toThrow();
+    const path = '/api/duty/peers';
+    const peers = () => call('GET', path, { session: temps.sup });
+    const handset = () => call('GET', path, { device: true, session: temps.officer });
+    expect((await call('GET', path, { device: true, headers: { 'X-Officer-Number': '4471' } })).status).toBe(401);
+    expect((await call('GET', path, { session: temps.sup, context: ctxB })).status).toBe(403);
+    expect((await call('GET', path, { session: temps.lead })).status).toBe(403);
+    expect((await handset()).json).toEqual({ peers: [] });
+    const visible = { peers: [{ id: temps.officerId, name: 'Officer 4471', officerNumber: '4471' }] };
+    expect((await peers()).json).toEqual(visible);
+    try {
+      await dbA.query("update devices set status = 'revoked' where key_id = $1", [key.keyId]);
+      expect((await handset()).status).toBe(403);
+      await dbA.query("update staff set branch = 'other' where account_id = $1", [temps.officerId]);
+      expect((await peers()).json).toEqual({ peers: [] });
+      await dbA.query("update staff set branch = 'parking' where account_id = $1", [temps.officerId]);
+      await ctl.query('update context_grants set ends_at = now() where account_id = $1', [temps.officerId]);
+      expect((await peers()).json).toEqual({ peers: [] });
+    } finally {
+      await dbA.query("update devices set status = 'approved' where key_id = $1", [key.keyId]);
+      await dbA.query("update staff set branch = 'parking' where account_id = $1", [temps.officerId]);
+      await ctl.query('update context_grants set ends_at = null where account_id = $1', [temps.officerId]);
+    }
+    expect((await peers()).json).toEqual(visible);
+  });
+
+  it('binds live reads to audited approval, current grants and the correct context', async () => {
+    const officer = principalFor((await identity.resolve(temps.officer))!, ctxA);
+    const supervisor = principalFor((await identity.resolve(temps.sup))!, ctxA);
+    const feed = identity.locationsFor(ctxA)!;
+    const point = { lat: -37.9, lng: 144.95, at: Date.now() };
+    await expect(identity.locationsFor(ctxB)!.publish(officer, point)).rejects.toThrow();
+    await expect(feed.publish(supervisor, point)).rejects.toThrow();
+    await expect(feed.share(officer, [temps.supId])).rejects.toThrow();
+    await feed.publish(officer, point);
+    expect(await feed.read(supervisor, temps.officerId)).toBeNull();
+    const pulse = await feed.request(supervisor, temps.officerId);
+    await feed.answer(officer, temps.supId, pulse, 'approve');
+    expect(await feed.read(supervisor, temps.officerId, pulse)).toEqual(point);
+    const audit = await ctl.query("select action, data from audit_log where entity = 'location' and account_id = $1", [temps.supId]);
+    expect(audit.rows.map(row => row.action).sort()).toEqual(['position.read', 'position.read', 'pulse.request']);
+    for (const row of audit.rows) expect(row.data).toEqual({ contextId: ctxA });
+    try {
+      await ctl.query('update context_grants set ends_at = now() where account_id = $1', [temps.officerId]);
+      await expect(feed.read(supervisor, temps.officerId, pulse)).rejects.toThrow();
+    } finally {
+      await ctl.query('update context_grants set ends_at = null where account_id = $1', [temps.officerId]);
+    }
+    expect(await feed.read(supervisor, temps.officerId, pulse)).toBeNull();
+  });
+
   it('signing off ends the handset session (D32), and a Code 1 still gets through on the device path', async () => {
+    const prior = principalFor((await identity.resolve(temps.officer))!, ctxA);
     expect((await call('POST', '/api/duty/me/sign-off', { device: true, session: temps.officer })).json.status).toBe('off');
+    await expect(identity.locationAccess(prior)).rejects.toThrow();
     expect((await call('GET', '/api/alerts/live', { device: true, session: temps.officer })).status).toBe(401);
+    expect((await call('GET', '/api/duty/peers', { session: temps.sup })).json).toEqual({ peers: [] });
     const c1 = await call('POST', '/api/code1', { device: true, session: temps.officer, context: ctxA, body: { id: 'c1-after-sign-off', at: Date.now() } });
     expect(c1.status, JSON.stringify(c1.json)).toBe(200);
     // Device path: the number the key registered with.

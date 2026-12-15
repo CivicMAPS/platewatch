@@ -24,7 +24,7 @@ import { buildHandoff, buildPermitZoneHandoff, type InfringementHandoff } from '
 import { buildIssuedRecord, type WizardValues } from '../src/lib/issuance';
 import { offenceFor } from '../src/lib/offence';
 import { toLocalIso } from '../src/lib/time';
-import type { Observation, PermitZoneList, ScanRecord } from '../src/lib/types';
+import type { IssuedRecord, Observation, PermitZoneList, ScanRecord } from '../src/lib/types';
 import { at, r2P, timed } from './fixtures';
 
 const URL_ = process.env.PLATEWATCH_TEST_DATABASE_URL;
@@ -87,14 +87,14 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   const obs702: Observation = { ...newObservation({ id: 'o1', list, plate: 'QXS987', scanId: 's1', at: t(8, 20, 5), instance: { restriction: list.restrictions[0]!, start: t(7), end: t(22) } }), payment: { status: 'not_found' } };
   const handoff702 = (): InfringementHandoff =>
     buildHandoff({ handoffId: crypto.randomUUID(), list, observation: obs702, scan: first, offer: offenceFor(obs702, t(8, 20, 5))!, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'QXS987', at: t(8, 22) } });
-  const values = (code: '701' | '702', timeTo = t(8, 25)): WizardValues => ({ offenceCode: code, timeTo, notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'Vehicle drove off after one photo' });
+  const values = (code: '701' | '702'): WizardValues => ({ offenceCode: code, notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'Vehicle drove off after one photo' });
 
   /** Allocate + issue one 702 and return its number. */
   const issue702 = async (opts: { reissueOf?: string } = {}) => {
     const now = t(8, 24);
     const { number, allocation } = await nextAllocation(now);
     commit(allocation);
-    const record = buildIssuedRecord({ number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso, ...(opts.reissueOf ? { reissueOf: opts.reissueOf, reissueReason: 'incorrect_vehicle_details' as const } : {}) });
+    const record = buildIssuedRecord({ number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 26)), ...(opts.reissueOf ? { reissueOf: opts.reissueOf, reissueReason: 'incorrect_vehicle_details' as const } : {}) });
     const closing = await close(number, allocation.hash, record, t(8, 26));
     const res = await call('POST', '/api/infringements/statements', { body: { keyId: key.keyId, scanId: 's1', allocation, closing, record } });
     expect(res.status, JSON.stringify(res.json)).toBe(200);
@@ -142,7 +142,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const dir = await call('GET', '/api/console/directory', { token: CONSOLE, device: false });
     expect(dir.json).toMatchObject({ bootstrap: false });
     expect(dir.json.staff.map((x: { id: string }) => x.id).sort()).toEqual(['CL1', 'D1', 'S1', 'S2']);
-    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits'] });
+    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times'] });
     // OQ30-8: the council's offence labels, for devices only.
     expect((await call('GET', '/api/offences', { token: 'wrong', device: false })).status).toBe(401);
     expect((await call('GET', '/api/offences')).json).toEqual({ offences: [{ code: '701', label: 'Overstay time limit' }] });
@@ -291,7 +291,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const bundle = { keyId: key.keyId, scanId: 's1', allocation };
     await expect(txChanges(db, (q) => acceptBundle(q, bundle, { ...opts, oidcOfficer: '5123' })))
       .rejects.toMatchObject({ code: 'officer_mismatch' });
-    const record = buildIssuedRecord({ number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso });
+    const record = buildIssuedRecord({ number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 26)) });
     for (const wrong of [{ ...record, officerNumber: '5123' }, { ...record, handoff: { ...record.handoff, officerNumber: '5123' } }]) {
       const closing = await signStatement(key.privateKey, {
         v: 1, type: 'issue', number, keyId: key.keyId, allocationHash: allocation.hash, recordHash: await sha256Hex(canonical(wrong)),
@@ -310,7 +310,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     commit(allocation);
     // Idempotent re-send.
     expect((await call('POST', '/api/infringements/statements', { body: { keyId: key.keyId, scanId: 's1', allocation } })).json).toEqual({ number, status: 'allocated' });
-    const record = buildIssuedRecord({ number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso });
+    const record = buildIssuedRecord({ number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 26)) });
     expect(record.internalVariant).toBe('no_payment');
     const closing = await close(number, allocation.hash, record, t(8, 26));
     const res = await call('POST', '/api/infringements/statements', { body: { keyId: key.keyId, scanId: 's1', allocation, closing, record } });
@@ -321,11 +321,46 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(detail.json.statements.map((s: { type: string }) => s.type)).toEqual(['allocation', 'issue']);
   });
 
+  it('four infringement times (owner 15/12/2026): re-derived from the hand-off; records signed under the earlier rule still accepted', async () => {
+    const post = (body: Record<string, unknown>) => call('POST', '/api/infringements/statements', { body: { keyId: key.keyId, scanId: 's1', ...body } });
+    const issueWith = async (edit: (r: IssuedRecord) => IssuedRecord) => {
+      const { number, allocation } = await nextAllocation(t(8, 24));
+      await post({ allocation });
+      commit(allocation);
+      const record = edit(buildIssuedRecord({ number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 26)) }));
+      const closing = await close(number, allocation.hash, record, t(8, 26));
+      const res = await post({ allocation, closing, record });
+      commit(closing);
+      return { number, json: res.json };
+    };
+    // 702, no payment: time from = first sighting, offence time = the payment check, no time to.
+    const ok = await issueWith((r) => r);
+    expect(ok.json).toMatchObject({ status: 'issued' });
+    const detail = (await call('GET', `/api/console/infringements/${ok.number}`, { staff: sup })).json.infringement;
+    expect(Date.parse(detail.timeFrom)).toBe(t(8, 20, 5));
+    expect(Date.parse(detail.offenceAt)).toBe(t(8, 21));
+    expect(detail.timeTo).toBeNull();
+    // Honestly signed but with the wrong times: the number is refused, the chain kept.
+    expect((await issueWith((r) => ({ ...r, offenceAt: toLocalIso(t(8, 20, 5)) }))).json).toMatchObject({ status: 'rejected', rejection: { code: 'offence_time' } });
+    expect((await issueWith((r) => ({ ...r, timeTo: toLocalIso(t(8, 25)) }))).json).toMatchObject({ status: 'rejected', rejection: { code: 'time_to' } });
+    expect((await issueWith((r) => ({ ...r, timeFrom: toLocalIso(t(8, 21)) }))).json).toMatchObject({ status: 'rejected', rejection: { code: 'time_from' } });
+    // A record queued on a handset before the change: no offence time, time to entered by the officer.
+    const legacy = await issueWith(({ offenceAt: _drop, ...r }) => ({ ...r, timeTo: toLocalIso(t(8, 25)) }));
+    expect(legacy.json).toMatchObject({ status: 'issued' });
+    const old = (await call('GET', `/api/console/infringements/${legacy.number}`, { staff: sup })).json.infringement;
+    expect(old.offenceAt).toBeNull();
+    expect(Date.parse(old.timeTo)).toBe(t(8, 25));
+    // The earlier rule closes once handsets have updated: a record without an offence time issued
+    // after the cut-off is refused (review, 15/12/2026).
+    const late = await issueWith(({ offenceAt: _drop, ...r }) => ({ ...r, timeTo: toLocalIso(t(8, 25)), issuedAt: '2027-02-02T08:26:00.000+11:00' }));
+    expect(late.json).toMatchObject({ status: 'rejected', rejection: { code: 'offence_time' } });
+  });
+
   it('hand-off contract: issues 1.0, standalone records labelled 1.0, and 1.1; stores the signed record unchanged; rejects an invalid 1.1', async () => {
     const issueWith = async (handoff: InfringementHandoff) => {
       const { number, allocation } = await nextAllocation(t(8, 24));
       commit(allocation);
-      const record = buildIssuedRecord({ number, handoff, values: values('702'), issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso });
+      const record = buildIssuedRecord({ number, handoff, values: values('702'), issuedAt: toLocalIso(t(8, 26)) });
       const closing = await close(number, allocation.hash, record, t(8, 26));
       const res = await call('POST', '/api/infringements/statements', { body: { keyId: key.keyId, scanId: 's1', allocation, closing, record } });
       commit(closing);
@@ -382,7 +417,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const issue701 = async (handoff: InfringementHandoff) => {
       const { number, allocation } = await nextAllocation(t(10, 43));
       commit(allocation);
-      const record = buildIssuedRecord({ number, handoff, values: values('701', t(10, 44)), issuedAt: toLocalIso(t(10, 45)), toIso: toLocalIso });
+      const record = buildIssuedRecord({ number, handoff, values: values('701'), issuedAt: toLocalIso(t(10, 45)) });
       const closing = await close(number, allocation.hash, record, t(10, 45));
       const res = await call('POST', '/api/infringements/statements', { body: { keyId: key.keyId, scanId: 's701', allocation, closing, record } });
       commit(closing);
@@ -407,7 +442,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const issue = async (handoff: InfringementHandoff, code: '701' | '702' | '728') => {
       const { number, allocation } = await nextAllocation(t(8, 33));
       commit(allocation);
-      const record = buildIssuedRecord({ number, handoff, values: { ...values('701', t(8, 30)), offenceCode: code }, issuedAt: toLocalIso(t(8, 34)), toIso: toLocalIso });
+      const record = buildIssuedRecord({ number, handoff, values: { ...values('701'), offenceCode: code }, issuedAt: toLocalIso(t(8, 34)) });
       const closing = await close(number, allocation.hash, record, t(8, 34));
       const res = await call('POST', '/api/infringements/statements', { body: { keyId: key.keyId, scanId: 's728', allocation, closing, record } });
       commit(closing);
@@ -453,7 +488,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const { number, allocation } = await nextAllocation(t(8, 30));
     expect((await post({ allocation })).status).toBe(200);
     commit(allocation);
-    const record = buildIssuedRecord({ number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 31)), toIso: toLocalIso });
+    const record = buildIssuedRecord({ number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 31)) });
     const closing = await close(number, allocation.hash, record, t(8, 31));
     // A record that is not the signed one: refused outright (the handset resends what it holds).
     expect((await post({ allocation, closing, record: { ...record, notes: 'changed after signing' } })).json).toMatchObject({ error: 'record_hash' });
@@ -464,7 +499,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const n2 = await nextAllocation(t(8, 32));
     await post({ allocation: n2.allocation });
     commit(n2.allocation);
-    const chosen = { ...buildIssuedRecord({ number: n2.number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 33)), toIso: toLocalIso }), internalVariant: 'expired_session' as const };
+    const chosen = { ...buildIssuedRecord({ number: n2.number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 33)) }), internalVariant: 'expired_session' as const };
     const c2 = await close(n2.number, n2.allocation.hash, chosen, t(8, 33));
     expect((await post({ allocation: n2.allocation, closing: c2, record: chosen })).json).toMatchObject({ number: n2.number, status: 'rejected', rejection: { code: 'variant' } });
     commit(c2);
@@ -514,7 +549,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await call('POST', '/api/devices/register', { ...asC, body: { publicJwk: keyC.publicJwk, label: 'other handset', officerNumber: '7777' } });
     await call('POST', `/api/console/devices/${keyC.keyId}/decision`, { staff: sup, body: { approve: true } });
     const alloc = await allocate({ privateKey: keyC.privateKey, keyId: keyC.keyId, council: 'com', officer: '7777', sequence: 1, prevHash: GENESIS_HASH, now: t(8, 24), timestamp: toLocalIso(t(8, 24)) });
-    const record = buildIssuedRecord({ number: alloc.number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso, reissueOf: original, reissueReason: 'officer_error' });
+    const record = buildIssuedRecord({ number: alloc.number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 26)), reissueOf: original, reissueReason: 'officer_error' });
     const st: IssueStatement = { v: 1, type: 'issue', number: alloc.number, keyId: keyC.keyId, allocationHash: alloc.allocation.hash, recordHash: await sha256Hex(canonical(record)), timestamp: toLocalIso(t(8, 26)), prevHash: alloc.allocation.hash };
     const closing = await signStatement(keyC.privateKey, st);
     const res = await call('POST', '/api/infringements/statements', { ...asC, body: { keyId: keyC.keyId, scanId: 's1', allocation: alloc.allocation, closing, record } });
@@ -759,7 +794,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   it('sync stores scans and timings; evidence must match the SHA-256 recorded at capture', async () => {
     const bytes = Buffer.from('jpeg-bytes-for-test');
     const sha = createHash('sha256').update(bytes).digest('hex');
-    const { image: _i, thumb: _t, ...s } = scan('s9', t(9, 5), { sha256: sha, outcome: 'hot_sighting', plate: 'ZQF907', key: 'ZQF907' });
+    const { image: _i, thumb: _t, ...s } = scan('s9', t(9, 5), { sha256: sha, warning: { offenceCode: '728', at: t(9, 5), timeFrom: t(9, 5), officerNumber: '4471' }, outcome: 'hot_sighting', plate: 'ZQF907', key: 'ZQF907' });
     const res = await call('POST', '/api/sync', { body: { scans: [{ ...s, thumbJpegBase64: bytes.toString('base64') }], observations: [obs702], hotEvents: [] } });
     expect(res.json).toMatchObject({ accepted: { scans: ['s9'], observations: ['o1'] }, rejected: [] });
     expect((await call('PUT', '/api/evidence/s9', { raw: Buffer.from('other'), headers: { 'X-Content-SHA256': sha, 'Content-Type': 'image/jpeg' } })).json).toMatchObject({ error: 'sha256' });
@@ -772,7 +807,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const collision = await call('POST', '/api/sync', { body: { scans: [{ ...s, sha256: 'b'.repeat(64) }] } });
     expect(collision.json.rejected).toMatchObject([{ kind: 'scan', id: 's9' }]);
     const feed = await call('GET', '/api/console/scans', { staff: 'D1' });
-    expect(feed.json.scans[0]).toMatchObject({ id: 's9', plate: 'ZQF907', hasThumb: true, hasEvidence: true });
+    expect(feed.json.scans[0]).toMatchObject({ id: 's9', plate: 'ZQF907', hasThumb: true, hasEvidence: true, warning: s.warning });
   });
 
   it('payment lookup finds a paid session testers created', async () => {
@@ -1034,7 +1069,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const a = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sA', now: Date.now() - 120_000 });
     // B: allocated and issued afterwards (its allocation chains on A's).
     const b = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sB' });
-    const record = buildIssuedRecord({ number: b.number, handoff: handoff(), values: { offenceCode: '702', timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x' }, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso });
+    const record = buildIssuedRecord({ number: b.number, handoff: handoff(), values: { offenceCode: '702', notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x' }, issuedAt: toLocalIso(t(8, 26)) });
     await signer.closeNumber(b.number, record);
 
     await backend.syncNow();
@@ -1065,7 +1100,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const a = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sA2' });
     const b = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sB' });
     await signer.closeNumber(a.number, null);
-    const record = buildIssuedRecord({ number: b.number, handoff: handoff(), values: { offenceCode: '702', timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x' }, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso });
+    const record = buildIssuedRecord({ number: b.number, handoff: handoff(), values: { offenceCode: '702', notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x' }, issuedAt: toLocalIso(t(8, 26)) });
     await signer.closeNumber(b.number, record);
     await backend.syncNow();
     expect(backend.backendState().lastError).toBeUndefined();
@@ -1111,7 +1146,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const o = newObservation({ id: 'oR', list, plate: 'QXS987', scanId: 'sR', at: t(8, 20, 5), instance: { restriction: list.restrictions[0]!, start: t(7), end: t(22) } });
     await saveScan(scan('sR', t(8, 20, 5), { observationId: 'oR' }), o);
     const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sR' });
-    const record = buildIssuedRecord({ number: n.number, handoff: handoff(), values: { offenceCode: '702', timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x' }, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso });
+    const record = buildIssuedRecord({ number: n.number, handoff: handoff(), values: { offenceCode: '702', notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x' }, issuedAt: toLocalIso(t(8, 26)) });
     await signer.closeNumber(n.number, record);
     // The app closed here: the issue is signed and queued, the scan and timing were never updated.
     expect((await getScan('sR'))?.infringement).toBeUndefined();
@@ -1165,16 +1200,16 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const backend = await import('../src/lib/backend');
     const signer = await import('../src/lib/signer');
     backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '5123' }) as never);
-    const inf = (number: string, status: 'cancelled' | 'issued') => ({ status, sync: 'pending' as const, pinSource: 'device' as const, handoffId: 'h0', number, offenceCode: '702' as const, offenceOverridden: false, timeFrom: 0, timeTo: 0, officerNumber: '5123' });
-    const values = { offenceCode: '702' as const, timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x' };
+    const inf = (number: string, status: 'cancelled' | 'issued') => ({ status, sync: 'pending' as const, pinSource: 'device' as const, handoffId: 'h0', number, offenceCode: '702' as const, offenceOverridden: false, timeFrom: 0, officerNumber: '5123' });
+    const values = { offenceCode: '702' as const, notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x' };
     // Scan C: the wizard was cancelled (number X), started again, and the second number's issue was signed.
     await saveScan({ ...scan('sC', t(8, 20, 5)), observationId: null, infringement: inf('05123000000000000001', 'cancelled') });
     const y = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sC' });
-    await signer.closeNumber(y.number, buildIssuedRecord({ number: y.number, handoff: handoff(), values, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso }));
+    await signer.closeNumber(y.number, buildIssuedRecord({ number: y.number, handoff: handoff(), values, issuedAt: toLocalIso(t(8, 26)) }));
     // Scan D: already shows another issued infringement; a stray signed issue must not displace it.
     await saveScan({ ...scan('sD', t(8, 20, 5)), observationId: null, infringement: inf('05123000000000000002', 'issued') });
     const z = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sD' });
-    await signer.closeNumber(z.number, buildIssuedRecord({ number: z.number, handoff: handoff(), values, issuedAt: toLocalIso(t(8, 27)), toIso: toLocalIso }));
+    await signer.closeNumber(z.number, buildIssuedRecord({ number: z.number, handoff: handoff(), values, issuedAt: toLocalIso(t(8, 27)) }));
     expect(await backend.reconcileIssued()).toBe(1);
     const c = await getScan('sC');
     expect(c?.infringement).toMatchObject({ number: y.number, status: 'issued' });
@@ -1216,9 +1251,9 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const settings = { backendUrl: base, backendToken: DEVICE, officerNumber: '5123' };
     backend.installBackend(() => settings as never);
     const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sI' });
-    const record = buildIssuedRecord({ number: n.number, handoff: handoff(), values: { offenceCode: '702', timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', service: { method: 'post' } }, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso });
+    const record = buildIssuedRecord({ number: n.number, handoff: handoff(), values: { offenceCode: '702', notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', service: { method: 'post' } }, issuedAt: toLocalIso(t(8, 26)) });
     await signer.closeNumber(n.number, record);
-    const issued = { ...scan('sI', t(8, 20, 5)), observationId: null, infringement: { status: 'issued' as const, sync: 'pending' as const, pinSource: 'device' as const, handoffId: 'h', number: n.number, offenceCode: '702' as const, offenceOverridden: false, timeFrom: 0, timeTo: 0, officerNumber: '5123' } };
+    const issued = { ...scan('sI', t(8, 20, 5)), observationId: null, infringement: { status: 'issued' as const, sync: 'pending' as const, pinSource: 'device' as const, handoffId: 'h', number: n.number, offenceCode: '702' as const, offenceOverridden: false, timeFrom: 0, officerNumber: '5123' } };
     await saveScan(issued);
     settings.backendUrl = base.replace('127.0.0.1', 'localhost'); // now another backend
     await expect(backend.reissue(issued, 'officer_error')).rejects.toThrow(/another backend/);
@@ -1242,10 +1277,10 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const backend = await import('../src/lib/backend');
     const signer = await import('../src/lib/signer');
     backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '5123' }) as never);
-    const values = { offenceCode: '702' as const, timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', service: { method: 'hand' as const } };
+    const values = { offenceCode: '702' as const, notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', service: { method: 'hand' as const } };
     const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sRe' });
-    await signer.closeNumber(n.number, buildIssuedRecord({ number: n.number, handoff: handoff(), values, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso }));
-    const issued = { ...scan('sRe', t(8, 20, 5)), observationId: null, infringement: { status: 'issued' as const, sync: 'synced' as const, pinSource: 'device' as const, handoffId: 'h', number: n.number, offenceCode: '702' as const, offenceOverridden: false, timeFrom: 0, timeTo: 0, officerNumber: '5123' } };
+    await signer.closeNumber(n.number, buildIssuedRecord({ number: n.number, handoff: handoff(), values, issuedAt: toLocalIso(t(8, 26)) }));
+    const issued = { ...scan('sRe', t(8, 20, 5)), observationId: null, infringement: { status: 'issued' as const, sync: 'synced' as const, pinSource: 'device' as const, handoffId: 'h', number: n.number, offenceCode: '702' as const, offenceOverridden: false, timeFrom: 0, officerNumber: '5123' } };
     await saveScan(issued);
     backend.setInfringementWizard(async () => ({ action: 'issue', values }));
     let seenAtService: string | undefined;
@@ -1304,8 +1339,8 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
 
     const p = await photos.addEvidencePhoto(new Blob(['tyre valve at twelve'], { type: 'image/jpeg' }), 'tyre_valve', 'upload');
     const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sPhoto' });
-    const values = { offenceCode: '702' as const, timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', photos: [p] };
-    await signer.closeNumber(n.number, buildIssuedRecord({ number: n.number, handoff: handoff(), values, issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso }));
+    const values = { offenceCode: '702' as const, notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', photos: [p] };
+    await signer.closeNumber(n.number, buildIssuedRecord({ number: n.number, handoff: handoff(), values, issuedAt: toLocalIso(t(8, 26)) }));
     // Signing the issue queued the photo's upload in the same transaction (Codex review, PR 27).
     expect((await (await import('../src/lib/db')).getOutbox()).filter((x) => x.kind === 'infringementPhoto').map((x) => x.id)).toEqual([`${base}|${n.number}|${p.id}`]);
     // A sync already under way (started before the queueing) is joined; the next one sends the photo.
@@ -1338,10 +1373,10 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const dev = await backend.registerDevice();
     await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
     await backend.syncNow();
-    const values = (method: 'affix' | 'post') => ({ offenceCode: '702' as const, timeTo: t(8, 25), notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', service: { method } });
+    const values = (method: 'affix' | 'post') => ({ offenceCode: '702' as const, notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', service: { method } });
     const issue = async (scanId: string, method: 'affix' | 'post') => {
       const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId });
-      await signer.closeNumber(n.number, buildIssuedRecord({ number: n.number, handoff: handoff(), values: values(method), issuedAt: toLocalIso(t(8, 26)), toIso: toLocalIso }));
+      await signer.closeNumber(n.number, buildIssuedRecord({ number: n.number, handoff: handoff(), values: values(method), issuedAt: toLocalIso(t(8, 26)) }));
       return n.number;
     };
     const detail = async (n: string) => (await (await fetch(`${base}/api/console/infringements/${n}`, { headers: staff })).json());
@@ -1405,7 +1440,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const refused = await (await serviceCall(voided, { method: 'post', servedAt: toLocalIso(t(9, 0)), prints: 0, changeReason: 'x' })).json();
     expect(refused).toMatchObject({ error: 'state', message: expect.stringMatching(/voided/) });
     const { saveScan } = await import('../src/lib/db');
-    await saveScan({ ...scan('sVoid', t(8, 20, 5)), observationId: null, infringement: { status: 'voided', sync: 'synced', pinSource: 'device', handoffId: 'h0', number: voided, offenceCode: '702', offenceOverridden: false, timeFrom: 0, timeTo: 0, officerNumber: '5123' } });
+    await saveScan({ ...scan('sVoid', t(8, 20, 5)), observationId: null, infringement: { status: 'voided', sync: 'synced', pinSource: 'device', handoffId: 'h0', number: voided, offenceCode: '702', offenceOverridden: false, timeFrom: 0, officerNumber: '5123' } });
     await expect(backend.serveInfringement(voided)).rejects.toThrow(/voided/);
     expect(backend.canServe({ status: 'issued', sync: 'rejected' })).toBe(false);
     expect(backend.canServe({ status: 'void_requested', sync: 'synced' })).toBe(true);
@@ -1495,7 +1530,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const retry = () => retryUncheckedLookups({ officer: () => '5123', online: () => true, sessions: async () => [
       { source: 'easypark', sourceRef: '7514', paidFrom: capturedAt - 60_000, paidTo: capturedAt + 60_000 },
     ] });
-    const outcome = { action: 'issue' as const, values: { offenceCode: '702' as const, timeTo: capturedAt, notes: 'Test', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'test' } };
+    const outcome = { action: 'issue' as const, values: { offenceCode: '702' as const, notes: 'Test', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'test' } };
     vi.stubGlobal('window', {});
     try {
       backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '5123' }) as never);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Release gates (release-gates.json). Exits 1 while any gate is open, so a release is not signed or
- * published. Two kinds:
+ * published. Gate types include:
  *
  * - "civicmaps-pr" (default): closed by recording the merged CivicMaps-rebuild pull request, after
  *   the owner approves:
@@ -40,6 +40,10 @@ for (const g of gates) {
   if (kind === 'civicmaps-pr') {
     if (!/^https:\/\/github\.com\/TechCorp25\/CivicMaps-rebuild\/pull\/\d+$/i.test(s.pr ?? '')) problems.push(`${g.id}: satisfiedBy.pr must be a TechCorp25/CivicMaps-rebuild pull request URL.`);
     if (!COMMIT.test(s.mergeCommit ?? '')) problems.push(`${g.id}: satisfiedBy.mergeCommit must be a full 40-character commit hash.`);
+  } else if (kind === 'notice-approval') {
+    if (!Number.isSafeInteger(s.consecutive) || s.consecutive < 20 || !COMMIT.test(s.commit ?? '')
+        || !['evidence', 'stockRevision', 'matrixRevision'].every(k => typeof s[k] === 'string' && s[k].trim()))
+      problems.push(`${g.id}: require a tested commit, evidence, approved revisions and 20 consecutive physical successes.`);
   } else if (kind === 'server-feature') {
     if (!String(s.version ?? '').trim()) problems.push(`${g.id}: satisfiedBy.version is required.`);
     if (!COMMIT.test(s.commit ?? '')) problems.push(`${g.id}: satisfiedBy.commit must be the full 40-character commit deployed.`);

@@ -14,7 +14,7 @@ import { OFFENCE_LABEL, PAID_TO_GRACE_MINUTES, shortfallMinutes, type InternalVa
 import { formatClock, formatDuration, toLocalIso } from './time';
 import type { InfringementRecord, LookalikeLink, Observation, PaymentCheck, PermitZoneList, ScanRecord, TimedList, VehicleDetails } from './types';
 import { plateReentry } from './vehicle';
-import { variantFor } from './issuance';
+import { offenceAtFor, timeFromFor, variantFor } from './issuance';
 import { normalisePlate } from './plate';
 import { expiredSessionEvidence, missingExpiredTicketPhoto, type PaymentEvidence } from './paymentLookup';
 import { minimumHandoffVersion, type HandoffVersion } from './handoffContract';
@@ -39,6 +39,7 @@ export interface InfringementResult {
   number?: string;
   offenceCode?: string;
   timeFrom?: number;
+  offenceAt?: number;
   timeTo?: number;
   issuedAt?: number;
   sync?: 'pending' | 'synced' | 'rejected';
@@ -329,7 +330,7 @@ export function buildPermitZoneHandoff(args: {
 /** The wizard's result as the record kept on the scan (shared by timed offences and 728). */
 export function infringementRecordOf(handoff: InfringementHandoff, result: InfringementResult & { number: string }): InfringementRecord {
   const suggested = handoff.offence.suggestedCode;
-  const code = result.offenceCode ?? suggested;
+  const code = result.offenceCode === '701' || result.offenceCode === '702' || result.offenceCode === '728' ? result.offenceCode : suggested;
   return {
     status: result.status === 'issued' ? 'issued' : 'cancelled',
     sync: result.sync ?? 'pending',
@@ -338,8 +339,15 @@ export function infringementRecordOf(handoff: InfringementHandoff, result: Infri
     number: result.number,
     offenceCode: code,
     offenceOverridden: code !== suggested,
-    timeFrom: result.timeFrom ?? Date.parse(handoff.times.timeFrom),
-    timeTo: result.timeTo ?? Date.parse(handoff.times.timeTo),
+    // A host that returns no times: derive them from the hand-off by the same rule as the wizard.
+    // A result with times is kept as signed: one issued before 15/12/2026 has no offence time.
+    ...(result.timeFrom !== undefined
+      ? { timeFrom: result.timeFrom, ...(result.offenceAt !== undefined ? { offenceAt: result.offenceAt } : {}), ...(result.timeTo !== undefined ? { timeTo: result.timeTo } : {}) }
+      : {
+          timeFrom: Date.parse(timeFromFor(handoff)),
+          offenceAt: Date.parse(offenceAtFor(handoff, code)),
+          ...(result.timeTo !== undefined ? { timeTo: result.timeTo } : code === '701' && result.issuedAt !== undefined ? { timeTo: result.issuedAt } : {}),
+        }),
     ...(result.issuedAt !== undefined ? { issuedAt: result.issuedAt } : {}),
     officerNumber: handoff.officerNumber,
     ...(code === '702' ? { internalVariant: variantFor(handoff, '702') } : {}),

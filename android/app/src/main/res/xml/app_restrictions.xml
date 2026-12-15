@@ -16,4 +16,5 @@
         android:title="@string/mc_web_updates_title"
         android:description="@string/mc_web_updates_description"
         android:defaultValue="true" />
+    <restriction android:key="printer_profile" android:restrictionType="string" android:title="@string/mc_printer_profile" android:defaultValue="" />
 </restrictions>

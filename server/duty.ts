@@ -9,6 +9,7 @@ import type { Principal } from './principal';
 
 interface Helpers {
   hosted: boolean;
+  locationAccess?: import('./identity').Identity['locationAccess'];
   principal: (c: Ctx) => Principal | undefined;
   deviceAuth: (c: Ctx) => Promise<unknown>;
   staffAuth: (c: Ctx, roles?: readonly StaffRole[]) => Promise<NonNullable<Ctx['staff']>>;
@@ -59,6 +60,26 @@ export function registerDuty(r: Router, db: Db, h: Helpers): void {
     if (up.rows[0]) await h.audit(c, 'duty_sign_off', 'staff', staffId, { by });
     return up.rows[0] ?? (await latest(staffId));
   }
+
+  // The directory is a picker only. A directory entry never grants a position read.
+  r.on('GET', '/api/duty/peers', async (c) => {
+    notHosted();
+    if (!h.locationAccess) throw new HttpError(404, 'not_found', 'Location directory unavailable.');
+    const p = h.principal(c);
+    if (!p?.session) throw new HttpError(401, 'sign_in', 'Sign in to view duty peers.');
+    if (p.role === 'OFFICER') {
+      await h.deviceAuth(c);
+      if (!p.session.deviceKeyId || p.session.deviceKeyId !== c.device?.keyId) {
+        throw new HttpError(403, 'device_key', 'Use your signed-in handset.');
+      }
+    } else {
+      await h.staffAuth(c);
+    }
+    const { self, members } = await h.locationAccess(p);
+    // Never serialize internal account IDs or duty handles into the picker.
+    return { peers: members.filter(row => row.officer && row.account !== self.account)
+      .map(({ id, name, officerNumber }) => ({ id, name, officerNumber })) };
+  });
 
   r.on('GET', '/api/duty/me', async (c) => view(await latest((await me(c)).staffId)));
   r.on('POST', '/api/duty/me/sign-on', async (c) => {

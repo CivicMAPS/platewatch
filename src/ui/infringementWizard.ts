@@ -6,7 +6,7 @@
  */
 import { html, nothing, render, type TemplateResult } from 'lit-html';
 import { formatInfringementNumber, type InfringementHandoff } from '../lib/infringement';
-import { evidenceCount, issueProblems, MIN_EVIDENCE_IMAGES, offenceChoices, SERVICE_LABEL, timeFromFor, variantFor, type WizardValues } from '../lib/issuance';
+import { evidenceCount, issueProblems, MIN_EVIDENCE_IMAGES, offenceAtFor, offenceChoices, SERVICE_LABEL, timeFromFor, variantFor, type WizardValues } from '../lib/issuance';
 import { offenceChipText, type OffenceCode } from '../lib/offence';
 import type { WizardOutcome } from '../lib/backend';
 import { banner, plateBadge } from './components';
@@ -22,11 +22,6 @@ const SERVICE_HELP: Record<ServiceMethod, string> = {
 };
 
 const pad = (n: number) => String(n).padStart(2, '0');
-const toInput = (ms: number) => {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-};
-const fromInput = (v: string) => (v ? new Date(v).getTime() : NaN);
 const stamp = (iso: string | number) => {
   const d = new Date(iso);
   return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -45,7 +40,6 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
   let overrideOn = !!args.initial?.evidenceOverride;
   let v: WizardValues = {
     offenceCode: args.initial?.offenceCode ?? h.offence.suggestedCode,
-    timeTo: args.initial?.timeTo ?? Date.parse(h.times.timeTo),
     notes: args.initial?.notes ?? String((h as { notesTemplate?: string }).notesTemplate ?? ''),
     vehicle: { registrationType: veh.registrationType ?? '', make: veh.make ?? '', type: veh.type ?? '', colour: veh.colour ?? '', registrationState: veh.registrationState ?? 'VIC', ...(args.initial?.vehicle ?? {}) },
     evidenceOverride: args.initial?.evidenceOverride ?? '',
@@ -120,7 +114,8 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
       <input class="field" data-testid=${testid} .value=${String(v.vehicle[key] ?? '')} @input=${(e: Event) => setVehicle(key, (e.target as HTMLInputElement).value)} /></label>`;
 
     const problems = () => [...issueProblems(h, { ...v, evidenceOverride: overrideOn ? v.evidenceOverride : '' }), ...(v.service ? [] : ['Choose how the notice is served: hand, affix or post.'])];
-    const timeFrom = () => timeFromFor(h, v.offenceCode);
+    const timeFrom = () => timeFromFor(h);
+    const offenceAt = () => offenceAtFor(h, v.offenceCode);
     const chip = (code: OffenceCode) => offenceChipText({ code, internalVariant: variantFor(h, code) === 'expired_session' ? 'expired_session' : 'no_payment' });
 
     const body = (): TemplateResult => {
@@ -185,9 +180,10 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
           ${pay ? html`<p class="mt-2 text-xs text-neutral-700">Payment check: ${pay.status === 'paid' ? 'paid session' : 'no payment found'} (${pay.source}${pay.sourceRef ? ` ${pay.sourceRef}` : ''})${pay.paidTo ? html`, paid to <span class="font-plate">${stamp(pay.paidTo)}</span>` : nothing}.</p>` : nothing}
           <dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
             ${row('Time from (locked)', html`<span class="font-plate" data-testid="wiz-time-from">${stamp(timeFrom())}</span>`)}
+            ${row('Offence time (locked)', html`<span class="font-plate" data-testid="wiz-offence-at">${stamp(offenceAt())}</span>`)}
+            ${row(v.offenceCode === '701' ? 'Time to and issue time' : 'Issue time', 'captured when the notice is finalised')}
           </dl>
-          <label class="mt-2 block"><span class="field-label">Time to</span><input type="datetime-local" step="1" class="field font-plate" data-testid="wiz-time-to" .value=${toInput(v.timeTo)} @input=${(e: Event) => set({ timeTo: fromInput((e.target as HTMLInputElement).value) })} /></label>
-          <p class="mt-1 text-sm text-neutral-700">Issuance time — captured at issue.</p>`;
+          <p class="mt-1 text-sm text-neutral-700">Time from is when the vehicle was first seen. ${v.offenceCode === '701' ? 'Offence time is when the time allowance expired.' : 'Offence time is when payment expired or non-payment was observed.'}</p>`;
       if (step === 3)
         return html`<p class="field-label">How will the notice be served?</p>
           <div class="grid gap-2" role="group" aria-label="Service">${(['hand', 'affix', 'post'] as const).map(
@@ -206,8 +202,9 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
           ${row('Vehicle', `${veh.registration} · ${v.vehicle.registrationState} · ${v.vehicle.make} ${v.vehicle.type} · ${v.vehicle.colour}`)}
           ${row('Offence', html`<span class="font-plate">${chip(v.offenceCode)}</span>`)}
           ${row('Time from', html`<span class="font-plate">${stamp(timeFrom())}</span> (locked)`)}
-          ${row('Time to', html`<span class="font-plate">${Number.isFinite(v.timeTo) ? stamp(v.timeTo) : '—'}</span>`)}
-          ${row('Issuance time', 'captured at issue')}
+          ${row('Offence time', html`<span class="font-plate">${stamp(offenceAt())}</span> (locked)`)}
+          ${v.offenceCode === '701' ? row('Time to', 'the issue time') : nothing}
+          ${row('Issue time', 'captured when the notice is finalised')}
           ${row('Evidence', `${count()} image(s)${photos().length ? ` (${photos().length} added here)` : ''}${overrideOn && v.evidenceOverride ? ` · override: ${v.evidenceOverride}` : ''}`)}
           ${row('Notes', v.notes || '—')}
           ${row('Service', v.service ? `${SERVICE_LABEL[v.service.method]}${v.service.method === 'hand' && v.service.driverDescription?.trim() ? ` · driver: ${v.service.driverDescription.trim()}` : ''}` : '—')}

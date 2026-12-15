@@ -477,7 +477,10 @@ const VIEWS = {
     const rows = S.data.scans || [];
     return h('section', { class: 'card' }, h('h2', {}, 'Scans synced from handsets'),
       rows.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Captured'), h('th', {}, 'Plate'), h('th', {}, 'Outcome'), h('th', {}, 'Officer'), h('th', {}, 'Location'), h('th', {}, 'Payment'), h('th', {}, 'Evidence'))),
-        h('tbody', {}, rows.map((x) => h('tr', {}, h('td', { class: 'mono small' }, stamp(x.capturedAt)), h('td', {}, plate(x.plate)), h('td', {}, x.outcome), h('td', { class: 'mono' }, x.officerNumber || '—'),
+        h('tbody', {}, rows.map((x) => h('tr', {}, h('td', { class: 'mono small' }, stamp(x.capturedAt)), h('td', {}, plate(x.plate)), h('td', {}, x.outcome,
+            x.warning && ['701', '702', '728'].includes(x.warning.offenceCode) && Number.isFinite(x.warning.at)
+              ? h('div', { class: 'small' }, `Official warning · ${x.warning.offenceCode} · ${stamp(x.warning.at)} · Officer ${x.warning.officerNumber || '—'}`)
+              : null), h('td', { class: 'mono' }, x.officerNumber || '—'),
           h('td', { class: 'small' }, where(x.location), ' ', mapLink(x.location)),
           h('td', { class: 'small' }, x.payment ? `${x.payment.status === 'paid' ? 'Paid' : 'Not found'} · ${x.payment.source}${x.payment.paidTo ? ` to ${clock(x.payment.paidTo)}` : ''}` : '—'),
           h('td', { class: 'small' }, x.hasEvidence ? 'Uploaded' : x.hasThumb ? 'Thumbnail' : '—')))))
@@ -692,7 +695,8 @@ async function loadDetail() {
           h('dt', {}, 'Offence'), h('dd', { class: 'mono' }, x.offenceCode || '—'),
           h('dt', {}, 'Internal (analytics only)'), h('dd', {}, x.offenceCode === '702' ? `${VARIANT_LABEL[x.internalVariant || '']} · ${x.variantSource || ''}${x.shortfallMinutes !== null && x.shortfallMinutes !== undefined ? ` · shortfall ${x.shortfallMinutes} min` : ''}` : '—'),
           h('dt', {}, 'Time from'), h('dd', { class: 'mono' }, stamp(x.timeFrom)),
-          h('dt', {}, 'Time to'), h('dd', { class: 'mono' }, stamp(x.timeTo)),
+          h('dt', {}, 'Offence time'), h('dd', { class: 'mono' }, x.offenceAt ? stamp(x.offenceAt) : 'not recorded (issued before 15/12/2026)'),
+          h('dt', {}, 'Time to'), h('dd', { class: 'mono' }, x.timeTo ? stamp(x.timeTo) : 'not applicable'),
           h('dt', {}, 'Issued'), h('dd', { class: 'mono' }, stamp(x.issuedAt)),
           h('dt', {}, 'Officer'), h('dd', { class: 'mono' }, x.officerNumber),
           h('dt', {}, 'Location'), h('dd', {}, x.location ? `${x.location.street}, ${x.location.fromStreet} – ${x.location.toStreet} (${x.location.side})${x.location.displayId ? ` · ${x.location.displayId}` : ''}` : '—'),

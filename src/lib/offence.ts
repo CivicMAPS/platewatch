@@ -22,7 +22,7 @@
  *
  * Disability permit displayed (concession) → no payment required: 701 after 2 × allowance, never 702.
  */
-import type { Observation, PaymentCheck } from './types';
+import type { Observation, PaymentCheck, TimingPayment } from './types';
 
 export const PAID_TO_GRACE_MINUTES = 5;
 
@@ -66,9 +66,18 @@ export function offenceChipText(o: Pick<OffenceOffer, 'code' | 'internalVariant'
 export interface OffenceOffer {
   code: OffenceCode;
   basis: OffenceBasis;
-  /** Epoch ms: the wizard's locked time-from. */
+  /**
+   * Epoch ms: the hand-off's basis time (contract 1.0/1.1 `times.timeFrom`): the first sighting, or
+   * the paid to for a paid session that ran out. Not the notice's time from: see `noticeTimesFor`.
+   */
   timeFrom: number;
-  /** When the offence became available. */
+  /**
+   * Epoch ms: the offence time (owner, 15/12/2026). 701: the minute the time allowance expired
+   * (first sighting + limit, without grace). 702: the minute the paid session expired, or the
+   * minute non-payment was observed. Never before the first sighting.
+   */
+  offenceAt: number;
+  /** When the offence became available (after any grace). */
   reachedAt: number;
   /** 702 only: derived internal classification (702 vs 702e). Never chosen by the officer. */
   internalVariant?: Exclude<InternalVariant, 'unknown'>;
@@ -96,16 +105,19 @@ export const paidBeyondAllowance = (o: Pick<Observation, 'startedAt' | 'limitMin
 /** The offence the scan at `at` supports for a timing, or null. Time first, then payment. */
 export function offenceFor(o: Timing, at: number): OffenceOffer | null {
   const allowanceAt = o.startedAt + (o.limitMinutes + o.graceMinutes) * 60_000;
-  if (!o.paymentOnly && at >= allowanceAt) return { code: '701', basis: 'allowance_exceeded', timeFrom: o.startedAt, reachedAt: allowanceAt };
+  if (!o.paymentOnly && at >= allowanceAt) return { code: '701', basis: 'allowance_exceeded', timeFrom: o.startedAt, offenceAt: o.startedAt + o.limitMinutes * 60_000, reachedAt: allowanceAt };
   // Disability permit (2 × allowance) or FS permit in a foreshore space: no payment required.
   if (o.concession || o.paymentWaived || !o.payment) return null;
   const variant = deriveInternalVariant(o.payment);
   if (o.payment.status === 'not_found') {
-    return { code: '702', basis: 'no_payment_found', timeFrom: o.startedAt, reachedAt: o.startedAt, internalVariant: variant, variantSource: 'derived' };
+    // Offence time, as the hand-off and notice derive it: a session that had already expired, its
+    // paid to (never before the first sighting); otherwise when non-payment was observed (the check).
+    const offenceAt = Math.max(o.startedAt, o.payment.paidTo ?? o.payment.checkedAt ?? at);
+    return { code: '702', basis: 'no_payment_found', timeFrom: o.startedAt, offenceAt, reachedAt: o.startedAt, internalVariant: variant, variantSource: 'derived' };
   }
   if (o.payment.paidTo !== undefined) {
     const graceEnds = o.payment.paidTo + PAID_TO_GRACE_MINUTES * 60_000;
-    if (at >= graceEnds) return { code: '702', basis: 'paid_to_passed', timeFrom: o.payment.paidTo, reachedAt: graceEnds, internalVariant: 'expired_session', variantSource: 'derived' };
+    if (at >= graceEnds) return { code: '702', basis: 'paid_to_passed', timeFrom: o.payment.paidTo, offenceAt: Math.max(o.startedAt, o.payment.paidTo), reachedAt: graceEnds, internalVariant: 'expired_session', variantSource: 'derived' };
   }
   return null;
 }
@@ -115,7 +127,7 @@ export function offenceFor(o: Timing, at: number): OffenceOffer | null {
  * offence is at the scan: time from and time to are both the scan time. No timing, no payment.
  */
 export function permitZoneOffer(scanAt: number): OffenceOffer {
-  return { code: '728', basis: 'no_valid_permit', timeFrom: scanAt, reachedAt: scanAt };
+  return { code: '728', basis: 'no_valid_permit', timeFrom: scanAt, offenceAt: scanAt, reachedAt: scanAt };
 }
 
 /** Shortfall for 702e analytics: scan time − paid to, in whole minutes (null without a paid to). */
@@ -129,8 +141,8 @@ export function shortfallMinutes(paidTo: number | undefined, scanAt: number): nu
  * payment (702 at the first scan). The expired paid to is kept, so the derived internal
  * classification is `expired_session` (702e) — a valid session existed (handoff 25/11/2026).
  */
-export function effectivePayment(check: Pick<PaymentCheck, 'status' | 'paidTo'>, scanAt: number): { status: 'paid' | 'not_found'; paidTo?: number } {
-  if (check.status === 'not_found') return { status: 'not_found' };
+export function effectivePayment(check: Pick<PaymentCheck, 'status' | 'paidTo'> & { checkedAt?: number }, scanAt: number): TimingPayment {
+  if (check.status === 'not_found') return { status: 'not_found', ...(check.checkedAt !== undefined ? { checkedAt: check.checkedAt } : {}) };
   if (check.paidTo !== undefined && scanAt >= check.paidTo + PAID_TO_GRACE_MINUTES * 60_000) return { status: 'not_found', paidTo: check.paidTo };
   return { status: 'paid', paidTo: check.paidTo };
 }

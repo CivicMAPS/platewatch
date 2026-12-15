@@ -70,3 +70,67 @@ it('does not apply a delayed response or old read to a replacement pulse', async
   expect(await feed.read(b, a, old)).toBeNull();
   expect(await feed.read(b, a, current)).toEqual(point);
 });
+
+it('separates branch opt-in from the named audience and stops outgoing access immediately', async () => {
+  let now = 0;
+  const feed = new LocationConsent('one', async () => {}, () => true, () => now);
+  feed.publish(a, point);
+  expect(await feed.read(b, a)).toBeNull();
+  feed.setVisible(a, true);
+  expect(await feed.read(b, a)).toEqual(point);
+  await expect(feed.read({ ...b, context: 'two' }, a)).rejects.toThrow();
+  feed.share(a, [b]);
+  feed.share(b, [a]);
+  feed.setVisible(a, false);
+  expect(await feed.read(c, a)).toBeNull();
+  expect(feed.sharedSince(c, a)).toBeNull();
+  now = 20000;
+  feed.share(a, [b, c]);
+  expect(feed.sharedSince(b, a)).toBe(0);
+  const id = await feed.request(c, a);
+  await feed.answer(a, c, id, 'approve');
+  const reading = feed.read(b, a);
+  feed.stop(a);
+  expect(await reading).toBeNull();
+  expect(await feed.read(a, a)).toBeNull();
+  expect(feed.sharedSince(a, b)).toBe(0);
+  feed.publish(a, { ...point, at: now });
+  expect(await feed.read(c, a, id)).toBeNull();
+  expect(await feed.read(b, a)).toBeNull();
+  feed.share(a, [b]);
+  expect(feed.sharedSince(b, a)).toBe(now);
+  feed.clear(b);
+  expect(feed.sharedSince(b, a)).toBeNull();
+  expect(feed.sharedSince(a, b)).toBeNull();
+});
+
+it('coalesces concurrent requests and scopes standby and expiry to the pair', async () => {
+  let now = 0;
+  const feed = new LocationConsent('one', async () => {}, () => true, () => now);
+  await expect(feed.request(a, a)).rejects.toThrow();
+  expect(() => feed.share(a, [a])).toThrow();
+  const [id, duplicate] = await Promise.all([feed.request(b, a), feed.request(b, a)]);
+  expect(duplicate).toBe(id);
+  await feed.answer(a, b, id, 'standby');
+  now = 900000;
+  expect(feed.pulseStatus(a, b, id)).toEqual({ incoming: true, standby: true, phase: 'grace', expiresAt: 960000 });
+  expect(feed.pulseStatus(c, a, id)).toBeNull();
+  await feed.answer(a, b, id, 'approve');
+  expect(feed.pulseStatus(b, a, id)).toEqual({ incoming: false, standby: false, phase: 'approved', expiresAt: 1200000 });
+  now = 1200000;
+  expect(feed.pulseStatus(a, b, id)).toBeNull();
+  const next = await feed.request(b, a);
+  now += 960000;
+  expect(feed.pulseStatus(b, a, next)).toBeNull();
+  await expect(feed.answer(a, b, next, 'approve')).rejects.toThrow();
+});
+
+it('cannot recreate a request after stop or sign-off during audit', async () => {
+  const feed = new LocationConsent('one', async () => {}, () => true, () => 0);
+  const stopped = feed.request(b, a);
+  feed.stop(a);
+  await expect(stopped).rejects.toThrow('Request cancelled');
+  const signedOff = feed.request(b, a);
+  feed.clear(b);
+  await expect(signedOff).rejects.toThrow('Request cancelled');
+});

@@ -27,6 +27,22 @@
         "deployed": "14/12/2026 (docs/plans/DEPLOY-standalone-server.md section 8)",
         "approvedBy": "owner, 14/12/2026"
       }
+    },
+    {
+      "id": "standalone-server-infringement-times",
+      "kind": "server-feature",
+      "server": "https://platewatch.civicmaps.com.au",
+      "feature": "infringement-times",
+      "introducedBy": "owner direction 15/12/2026 (docs/INFRINGEMENT-TIMES.md)",
+      "requires": "The deployed standalone PlateWatch server advertises infringement-times on /api/health (this change or later). Checked live by the release checker.",
+      "why": "A client with this change records offence time and leaves time to off a 702. The deployed 1.6.2 server checks the earlier rule, so it would reject every 702 from such a client (and every 702 on an expired paid session). The server accepts both rules, so it is deployed first.",
+      "satisfiedBy": null
+    },
+    {
+      "id": "zq310-field-validation",
+      "kind": "notice-approval",
+      "requires": "Council-approved wording matrix and calibrated stock, production integration review, and at least 20 consecutive verified physical test notices (docs/ZQ310-PRINT-VALIDATION.md).",
+      "satisfiedBy": null
     }
   ]
 }

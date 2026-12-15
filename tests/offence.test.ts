@@ -10,7 +10,7 @@ const base = { startedAt: t(8, 20, 5), limitMinutes: 120, graceMinutes: 0 };
 describe('701 / 702 decision table (WF-S30, owner 25/11/2026: time first, then payment)', () => {
   it('timed, not paid: 701 after the allowance, nothing before', () => {
     expect(offenceFor(base, t(10, 0))).toBeNull();
-    expect(offenceFor(base, t(10, 41, 7))).toMatchObject({ code: '701', basis: 'allowance_exceeded', timeFrom: t(8, 20, 5) });
+    expect(offenceFor(base, t(10, 41, 7))).toMatchObject({ code: '701', basis: 'allowance_exceeded', timeFrom: t(8, 20, 5), offenceAt: t(8, 20, 5) + base.limitMinutes * 60_000 });
     expect(offenceFor(base, t(10, 41, 7))?.internalVariant).toBeUndefined();
   });
 
@@ -26,10 +26,10 @@ describe('701 / 702 decision table (WF-S30, owner 25/11/2026: time first, then p
     }
   });
 
-  it('within allowance, paid to + 5 min grace passed → 702, derived internal expired_session (702e); time from = paid to', () => {
+  it('within allowance, paid to + 5 min grace passed → 702, derived internal expired_session (702e); offence time = paid to', () => {
     const o = { ...base, limitMinutes: 300, payment: { status: 'paid' as const, paidTo: t(12, 15) } };
     expect(offenceFor(o, t(12, 19, 59))).toBeNull();
-    expect(offenceFor(o, t(12, 20, 30))).toEqual({ code: '702', basis: 'paid_to_passed', timeFrom: t(12, 15), reachedAt: t(12, 20), internalVariant: 'expired_session', variantSource: 'derived' });
+    expect(offenceFor(o, t(12, 20, 30))).toEqual({ code: '702', basis: 'paid_to_passed', timeFrom: t(12, 15), offenceAt: t(12, 15), reachedAt: t(12, 20), internalVariant: 'expired_session', variantSource: 'derived' });
   });
 
   it('within allowance, no payment found → 702 at the first scan, derived internal no_payment; later past the allowance → 701', () => {
@@ -121,5 +121,17 @@ describe('review of 2026-12-07: a foreshore or ticket waiver accepted while the 
     // Without the waiver the same timing is a 702.
     const plain = newObservation({ id: 'p', list: l, plate: 'FS1', scanId: 's', at: t0, instance });
     expect(offenceFor({ ...plain, payment: notFound } as never, t0 + 60_000)?.code).toBe('702');
+  });
+});
+
+describe('702 offence time on the handset matches the notice (review, 15/12/2026)', () => {
+  const t0 = Date.parse('2026-12-15T10:00:00+11:00');
+  const timing = { startedAt: t0, limitMinutes: 120, graceMinutes: 0 };
+  it('no payment found: when the check observed it, never before the first sighting', () => {
+    expect(offenceFor({ ...timing, payment: { status: 'not_found', checkedAt: t0 + 7 * 60_000 } }, t0 + 8 * 60_000)?.offenceAt).toBe(t0 + 7 * 60_000);
+    expect(offenceFor({ ...timing, payment: { status: 'not_found' } }, t0 + 8 * 60_000)?.offenceAt).toBe(t0 + 8 * 60_000);
+  });
+  it('a session that had expired before the first sighting: the first sighting', () => {
+    expect(offenceFor({ ...timing, payment: { status: 'not_found', paidTo: t0 - 30 * 60_000 } }, t0 + 5 * 60_000)?.offenceAt).toBe(t0);
   });
 });

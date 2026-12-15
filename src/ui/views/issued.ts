@@ -292,14 +292,15 @@ export function issuedPackageView(params: Record<string, string>, app: App): Vie
 
   return {
     async mount() {
-      await load();
       // A sync answers amendments and may change the status (Codex review, PR 79): reload when one ends.
+      // Subscribed before the first load awaits, so an unmount during it always removes the listener (PR 81).
       let wasSyncing = backendState().syncing;
       unsubBackend = onBackendChange(() => {
         const syncing = backendState().syncing;
         if (wasSyncing && !syncing) void load();
         wasSyncing = syncing;
       });
+      await load();
     },
     unmount() {
       unsubBackend?.();

@@ -7,6 +7,7 @@
  * wording: until the council supplies it the notice says so plainly (NOTICE_TERMS_PENDING), never a
  * made-up amount.
  */
+import { layout, type Stationery } from './stationery';
 import { formatInfringementNumber } from './infringement';
 import { SERVICE_LABEL } from './issuance';
 import { offenceLabel } from './offence';
@@ -16,6 +17,8 @@ export const NOTICE_TERMS_PENDING = 'Penalty amount and how to pay, request a re
 
 export interface NoticeOptions {
   councilName: string;
+  stock?: Stationery;
+  test?: 'calibration' | 'representative' | 'stress' | 'workflow';
   /** Penalty and payment / review / court wording from the council; NOTICE_TERMS_PENDING until supplied. */
   terms?: string;
   /** Print width in dots (832 = 104 mm at 203 dpi). */
@@ -78,31 +81,39 @@ export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
   const width = o.widthDots ?? 832;
   if (!Number.isInteger(width) || width < 384 || width > 832) throw new Error('Unsupported print width.');
   const compact = width <= 576;
-  const left = compact ? 16 : 24;
+  const margin = compact ? 16 : 24;
   const header = o.preprintedHeaderDots ?? 0;
   const footer = o.preprintedFooterDots ?? 0;
   if (![header, footer].every(n => Number.isInteger(n) && n >= 0 && n <= 4000)) throw new Error('Invalid stationery clearance.');
+  const stock: Stationery = o.stock ?? {
+    council: '', id: 'legacy', revision: 1, mediaMm: Math.ceil(width / 8), content: width - margin * 2,
+    orientation: 'N', header, footer, x: 0, y: 0, sensor: 'continuous', length: 0, tear: 0, quiet: 20,
+    branding: !!header, statutory: false, fields: 'all', overflow: 'reject',
+  };
+  const { left, top, module, barcodeX } = layout(stock, width);
   const body: string[] = [];
-  let y = Math.max(24, header);
-  const text = (s: string, size = 26, bold = false) => {
+  let y = top;
+  const text = (s: string, size = 26) => {
     // D: 18x10 + 2-dot gap; F: 26x13 + 3-dot gap (Zebra font matrices).
     // Use the smaller D font for labels and the full formatted infringement number.
     const small = size <= 22;
-    const h = compact ? (small ? 18 : 26) : size;
-    const font = compact ? (small ? 'DN,18,10' : 'FN,26,13') : `0N,${size},${bold ? Math.round(size * 1.05) : size}`;
-    const cols = Math.floor((width - left * 2) / (compact ? (small ? 12 : 16) : size * 0.55));
-    for (const line of wrap(asciiText(s.replace(/\s+/g, ' ')), cols)) {
+    const h = small ? 18 : 26;
+    const font = small ? 'DN,18,10' : 'FN,26,13';
+    const cols = Math.floor(stock.content / (small ? 12 : 16));
+    const normalized = s.replace(/\s+/g, ' ').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-');
+    if (/[^ -~]/.test(normalized)) throw new Error('Unsupported notice character. Check council wording and printer font.');
+    for (const line of wrap(normalized, cols)) {
       body.push(`^FO${left},${y}^A${font}^FH^FD${zplText(line)}^FS`);
       y += h + 6;
     }
   };
   const gap = (n = 10) => (y += n);
   const rule = () => {
-    body.push(`^FO${left},${y}^GB${width - left * 2},3,3^FS`);
+    body.push(`^FO${left},${y}^GB${stock.content},3,3^FS`);
     y += 14;
   };
   const field = (label: string, value: string) => {
-    text(label.toUpperCase(), 20, true);
+    text(label.toUpperCase(), 20);
     text(value || '-', compact && label === 'Infringement number' ? 22 : 28);
     gap(4);
   };
@@ -112,35 +123,44 @@ export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
   const reg = String(v.registration ?? (r.handoff.vehicle as Record<string, unknown> | undefined)?.registration ?? '');
   const method = o.method ?? r.service?.method;
 
-  if (!header) {
-    text(o.councilName, 34, true);
-    text('PARKING INFRINGEMENT NOTICE', 30, true);
+  if (o.test) {
+    // Draw the em dash, unavailable in Zebra's resident ASCII font.
+    body.push(`^FO${left + 170},${y + 12}^GB26,2,2^FS`);
+    text('TEST PRINT');
+    text('NOT A VALID INFRINGEMENT', 20);
+    if (o.test === 'calibration') {
+      text('10 mm square', 20);
+      body.push(`^FO${left},${y}^GB80,80,2^FS`, `^FO${left + stock.content - 3},${y}^GB3,80,3^FS`);
+      gap(90);
+    }
+  }
+  if (!stock.branding) {
+    text(o.councilName, 34);
+    text('PARKING INFRINGEMENT NOTICE', 30);
   }
   rule();
   field('Infringement number', formatInfringementNumber(r.number));
-  const digits = r.number.replace(/\D/g, '');
-  if (compact) {
-    // 20 numeric digits in Code 128 automatic packing: 145 modules at 2 dots,
-    // plus two 20-dot quiet zones, fits 384 dots. Text is printed above separately.
-    if (!/^\d{20}$/.test(digits)) throw new Error('A 20-digit infringement number is required for compact printing.');
-    body.push(`^FO${left + 20},${y}^BY2^BCN,70,N,N,N,A^FD${digits}^FS`);
-    y += 84;
-  } else {
-    body.push(`^FO${left},${y}^BY3^BCN,90,Y,N,N^FD${digits}^FS`);
-    y += 90 + 40;
-  }
+  if (!/^\d{20}$/.test(r.number)) throw new Error('A 20-digit infringement number is required.');
+  const height = compact ? 70 : 90;
+  body.push(`^FO${barcodeX},${y}^BY${module}^BCN,${height},${compact ? 'N' : 'Y'},N,N,N^FD>;${r.number}^FS`);
+  y += height + (compact ? 14 : 40);
   field('Date and time of issue', noticeTime(r.issuedAt));
   field('Offence', `${r.offenceCode} - ${offenceLabel(r.offenceCode)}`);
   field('Observed', `from ${noticeTime(r.timeFrom)} to ${noticeTime(r.timeTo)}`);
-  field('Location', [loc.street, loc.fromStreet && loc.toStreet ? `between ${loc.fromStreet} and ${loc.toStreet}` : '', loc.side ? `(${loc.side} side)` : ''].filter(Boolean).join(' '));
-  field('Vehicle', [reg, v.registrationState, v.make, v.type, v.colour].filter(Boolean).join(' / '));
+  field('Location', [loc.street, loc.fromStreet && loc.toStreet ? `between ${loc.fromStreet} and ${loc.toStreet}` : loc.fromStreet || loc.toStreet, loc.side ? `(${loc.side} side)` : ''].filter(Boolean).join(' '));
+  field('Vehicle', [reg, v.registrationState, v.make, v.type, v.colour, v.registrationType, v.model].filter(Boolean).join(' / '));
   field('Issuing officer', String(r.officerNumber));
-  if (method) field('Served', SERVICE_LABEL[method]);
+  if (method) field('Service method', SERVICE_LABEL[method]);
   rule();
-  text(o.terms?.trim() || NOTICE_TERMS_PENDING, 24);
+  if (!stock.statutory) {
+    const terms = o.terms?.trim();
+    if (terms) text(terms);
+    else for (const line of NOTICE_TERMS_PENDING.split(/(?=TO BE CONFIRMED)/)) text(line);
+  }
   gap(6);
   text('Keep this notice. Quote the infringement number in any contact with the council.', 22);
-  gap(40 + footer);
+  gap(40 + stock.footer);
+  if (y > (stock.length || 32000)) throw new Error('Notice exceeds the printable region. Check length and footer clearance.');
 
-  return `^XA^CI0^PW${width}^LL${y}^LH0,0\n${body.join('\n')}\n^PQ1^XZ\n`;
+  return `^XA^CI0^PW${width}^LL${stock.length || y}^LH0,0^PO${stock.orientation}^LS0^LT0\n${body.join('\n')}\n^PQ1^XZ\n`;
 }

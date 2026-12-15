@@ -23,7 +23,7 @@ describe('the street notice for Zebra ZQ printers (owner 09/12/2026)', () => {
     expect(z.startsWith('^XA')).toBe(true);
     expect(z.trimEnd().endsWith('^XZ')).toBe(true);
     expect(z.match(/\^XA/g)).toHaveLength(1);
-    expect(z).toContain('^BCN,90,Y,N,N^FD20260120912345000017^FS');
+    expect(z).toContain('^BCN,90,Y,N,N,N^FD>;20260120912345000017^FS');
     expect(z).toContain('20260 120912 345 0000 17');
     expect(z).toContain('City of Melbourne');
     expect(z).toContain('701 - ');
@@ -68,7 +68,7 @@ describe('compact Zebra notice', () => {
       terms: 'Example only. Long location and terms with wide characters WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.' });
     expect(z).toContain('^PW' + width);
     expect(z).toContain('20260 120912 345 0000 17');
-    expect(z).toContain('^BY2^BCN,70,N,N,N,A^FD20260120912345000017^FS');
+    expect(z).toContain('^BY2^BCN,70,N,N,N,N^FD>;20260120912345000017^FS');
     const length = Number(/\^LL(\d+)/.exec(z)![1]);
     const fields: string[] = [];
     for (const line of z.split('\n')) {
@@ -78,8 +78,8 @@ describe('compact Zebra notice', () => {
       expect(x).toBeGreaterThanOrEqual(16);
       const font = /\^A([DF])N,(\d+),\d+\^FH\^FD(.*?)\^FS/.exec(line);
       if (font) {
-        const value = font[3].replace(/_[0-9A-F]{2}/g, 'X');
-        fields.push(font[3]);
+        const value = font[3]!.replace(/_[0-9A-F]{2}/g, 'X');
+        fields.push(font[3]!);
         expect(x + value.length * (font[1] === 'D' ? 12 : 16)).toBeLessThanOrEqual(width - 16);
         expect(y + Number(font[2])).toBeLessThanOrEqual(length);
       }
@@ -111,5 +111,51 @@ describe('compact Zebra notice', () => {
     expect(() => noticeZpl(record, { councilName: 'C', widthDots: 383 })).toThrow();
     expect(() => noticeZpl(record, { councilName: 'C', preprintedHeaderDots: -1 })).toThrow();
     expect(() => noticeZpl({ ...record, number: '123' }, { councilName: 'C', widthDots: 384 })).toThrow();
+  });
+});
+
+import { developmentStock } from '../src/lib/stationery';
+import { sampleLabel } from '../src/lib/printFixture';
+import { SERVICE_LABEL } from '../src/lib/issuance';
+
+describe('measured stationery', () => {
+  const stock = developmentStock('test');
+  it.each([384,576,832])('packs ten complete pairs at %i dots with 10X quiet zones', widthDots => {
+    const z = noticeZpl({ ...record, number: '00001234567890123456' }, { councilName: 'Test', widthDots });
+    const m = /\^FO(\d+),\d+\^BY(\d)\^BCN,\d+,[YN],N,N,N\^FD>;(\d+)\^FS/.exec(z)!;
+    expect(m[3]).toBe('00001234567890123456');
+    const x = Number(m[1]), unit = Number(m[2]);
+    expect(x).toBeGreaterThanOrEqual(10 * unit);
+    expect(x + (11 * 12 + 13 + 10) * unit).toBeLessThanOrEqual(widthDots);
+  });
+
+  it('rejects overflow, invalid characters, and encroachment on quiet zones', () => {
+    expect(() => sampleLabel('stress', { ...stock, length: 900 }, 384)).toThrow(/footer/);
+    expect(() => sampleLabel('representative', { ...stock, quiet: 32 }, 384)).toThrow(/quiet/);
+    expect(() => sampleLabel('representative', { ...stock, x: 17 }, 384)).toThrow(/dimensions/);
+    expect(() => noticeZpl(record, { councilName: '车' })).toThrow(/character/);
+    expect(() => noticeZpl({ ...record, number: 'X' + record.number }, { councilName: 'A' })).toThrow(/20-digit/);
+  });
+
+  it('reserves fixed regions and preserves material text and control escapes', () => {
+    const z = noticeZpl(record, { councilName: 'C', widthDots: 384,
+      stock: { ...stock, header: 120, footer: 100, length: 2400, branding: true }, terms: '^XZ~JA_' + 'W'.repeat(121) });
+    expect(z).toContain('^LL2400');
+    expect(z).toContain('_5EXZ_7EJA_5F');
+    expect(z.match(/\^XZ/g)).toHaveLength(1);
+    expect(z.match(/W{2,}/g)?.join('')).toEqual('W'.repeat(121));
+    for (const m of z.matchAll(/\^FO\d+,(\d+)/g)) {
+      expect(Number(m[1])).toBeGreaterThanOrEqual(120);
+      expect(Number(m[1]) + 70).toBeLessThanOrEqual(2300);
+    }
+  });
+  it.each(['hand','affix','post'] as const)('includes %s', method => {
+    expect(noticeZpl(record, { councilName: 'C', method, widthDots: 384 })).toContain(SERVICE_LABEL[method]);
+  });
+  it.each(['calibration','representative','stress'] as const)('marks %s as synthetic', test => {
+    const z = sampleLabel(test, stock, 384);
+    expect(z).toContain('TEST PRINT');
+    expect(z).toContain('NOT A VALID INFRINGEMENT');
+    if (test === 'calibration') expect(z).toContain('^GB80,80,2');
   });
 });

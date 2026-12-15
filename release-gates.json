@@ -36,7 +36,12 @@
       "introducedBy": "owner direction 15/12/2026 (docs/INFRINGEMENT-TIMES.md)",
       "requires": "The deployed standalone PlateWatch server advertises infringement-times on /api/health (this change or later). Checked live by the release checker.",
       "why": "A client with this change records offence time and leaves time to off a 702. The deployed 1.6.2 server checks the earlier rule, so it would reject every 702 from such a client (and every 702 on an expired paid session). The server accepts both rules, so it is deployed first.",
-      "satisfiedBy": null
+      "satisfiedBy": {
+        "version": "1.6.5",
+        "commit": "10fdf5372753cc495308928c5ffc9e578a8db36a",
+        "deployed": "15/12/2026 (docs/plans/DEPLOY-standalone-server.md section 9)",
+        "approvedBy": "owner, 15/12/2026"
+      }
     },
     {
       "id": "zq310-field-validation",

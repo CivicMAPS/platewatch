@@ -561,6 +561,13 @@ export interface IssuedRecord {
   officerNumber: string;
   reissueOf?: string;
   reissueReason?: VoidReason;
+  /**
+   * The penalty resolved at issue (owner 15/12/2026; src/lib/offenceCatalogue.ts), signed with the
+   * record and printed as is: never recalculated for a reprint. Absent on records issued before it.
+   */
+  penalty?: { cents: number; units: number; register: string; council: string };
+  /** yyyy-mm-dd: the issue date plus 28 days. */
+  dueDate?: string;
 }
 
 /** Where the officer checked payment (WF-S30). */

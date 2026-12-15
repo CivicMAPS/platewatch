@@ -6,7 +6,7 @@ import { createBackup, readBackup, restoreParsed, restoreSummary } from '../../l
 import { parseImportFile } from '../../lib/importer';
 import { manualPermitFlag, observedPermitKeys } from '../../lib/permitList';
 import { countDismissed, enqueueAll, purgeScansOlderThan, putPermitFlags } from '../../lib/db';
-import { BackendError, backendSettingsChanged, backendState, holdSync, onBackendChange, registerDevice, syncNow, testConnection } from '../../lib/backend';
+import { BackendError, backendSettingsChanged, backendState, council, holdSync, onBackendChange, registerDevice, syncNow, testConnection } from '../../lib/backend';
 import { clearDiagnostics, countDiagnostics, diagnosticsExport } from '../../lib/diagnostics';
 import { auditExport, auditTrailEnabled } from '../../lib/audit';
 import { saveFile } from '../../lib/files';
@@ -21,7 +21,8 @@ import { banner, header, icon, page, spinner, statusPill } from '../components';
 import { offlineMaps } from '../offlineMaps';
 import { LEAD_MAX_MIN, LEAD_MIN_MIN, leadMinutes } from '../../lib/segmentAlarm';
 import { councilName } from '../../lib/listIndex';
-import { canPrint, choosePrinter, chosenPrinter, pairedPrinters, type PairedPrinter } from '../../lib/printer';
+import { canPrint, choosePrinter, chosenPrinter, noticeWording, pairedPrinters, saveNoticeWording, type NoticeWording, type PairedPrinter } from '../../lib/printer';
+import { NOTICE_LEAD_IN_DEFAULT, NOTICE_TERMS_PENDING } from '../../lib/zpl';
 import { UPDATE_STEP_TEXT, applyStagedUpdate, checkForUpdates, installApk, InstallNotAllowed, onUpdateStatus, openInstallSettings, updateStatus } from '../../lib/appUpdate';
 import { currentUpdatePolicy, describeUpdatePolicy, isAndroidApp, onManagedConfigChange, type UpdatePolicy } from '../../lib/updatePolicy';
 import { alarmPermissions, openAlarmSettings } from '../../lib/segmentAlarmRuntime';
@@ -85,6 +86,9 @@ export function settingsView(_p: Record<string, string>, app: App): View {
   let printer: PairedPrinter | undefined;
   let printers: PairedPrinter[] | null = null;
   let printerError = '';
+  /** The notice wording of the device's council (owner 15/12/2026: a council setting). */
+  let wordingCouncil = '';
+  let wording: NoticeWording = {};
   /** Owner 10/12/2026: APK and live updates, in app or by device management (Intune). */
   let updatePolicy: UpdatePolicy | undefined;
   let unsubUpdates: (() => void) | undefined;
@@ -456,6 +460,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       case 'patrol': return [s.officerNumber || 'No officer number', s.defaultState, s.council ? councilName(s.council) : 'Council automatic'].join(' · ');
       case 'alerts': return `Sound ${s.sound ? `${s.alertVolume}%` : 'off'} · vibration ${s.vibrate ? 'on' : 'off'}`;
       case 'printer': return printer ? printer.name : 'None chosen';
+      case 'wording': return wording.leadIn || wording.terms ? 'Council wording' : 'Default wording';
       case 'device': return deviceNeedsAttention() ? 'Needs attention' : 'All permissions OK';
       case 'connection': return !b.configured ? 'Not connected' : b.device?.status === 'approved' ? `Approved${b.lastSyncAt ? ` · synced ${formatStamp(b.lastSyncAt)}` : ''}` : 'Awaiting approval';
       case 'data': return s.retentionDays ? `Keep scans ${s.retentionDays} days` : 'Keep all scans';
@@ -678,6 +683,26 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     </section>`,
 
     maps: () => maps.render(),
+
+    wording: () => {
+      const area = (label: string, key: keyof NoticeWording, fallback: string) => html`<label class="block">
+        <span class="field-label">${label}</span>
+        <textarea class="field min-h-24" data-testid=${`wording-${key}`} placeholder=${fallback} .value=${wording[key] ?? ''}
+          @input=${(e: Event) => (wording = { ...wording, [key]: (e.target as HTMLTextAreaElement).value })}></textarea>
+      </label>`;
+      return html`<section class="card grid gap-3" data-testid="notice-wording">
+        <p class="text-sm">Council: <strong>${councilName(wordingCouncil)}</strong></p>
+        ${area('Lead-in', 'leadIn', NOTICE_LEAD_IN_DEFAULT)}
+        ${area('Payment, review and court', 'terms', NOTICE_TERMS_PENDING)}
+        <p class="text-xs text-neutral-600">Blank prints the default.</p>
+        <button type="button" class="btn-primary" data-testid="wording-save" @click=${async () => {
+          await saveNoticeWording(wordingCouncil, wording);
+          wording = await noticeWording(wordingCouncil);
+          app.toast('Notice wording saved.', 'success');
+          app.update();
+        }}>Save</button>
+      </section>`;
+    },
   };
   return {
     async mount() {
@@ -690,6 +715,8 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       void maps.load();
       printer = await chosenPrinter();
       if (printer && canPrint()) await controls.load(printer);
+      wordingCouncil = await council();
+      wording = await noticeWording(wordingCouncil);
       updatePolicy = await currentUpdatePolicy();
       unsubManaged = await onManagedConfigChange(async () => {
         updatePolicy = await currentUpdatePolicy();
@@ -730,7 +757,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
  * lead time and app updates; everything with an operational effect sits under Administration (DTS),
  * to go behind a DTS admin password (unlocked for now) and, in time, into EnforcementMAPS' settings.
  */
-type SettingsPageId = 'display' | 'alarm' | 'updates' | 'patrol' | 'alerts' | 'printer' | 'device' | 'connection' | 'data' | 'diagnostics' | 'maps';
+type SettingsPageId = 'display' | 'alarm' | 'updates' | 'patrol' | 'alerts' | 'printer' | 'wording' | 'device' | 'connection' | 'data' | 'diagnostics' | 'maps';
 const SETTINGS_PAGES: readonly { id: SettingsPageId; title: string; admin: boolean }[] = [
   { id: 'display', title: 'Display', admin: false },
   { id: 'alarm', title: 'Segment alarm', admin: false },
@@ -739,6 +766,8 @@ const SETTINGS_PAGES: readonly { id: SettingsPageId; title: string; admin: boole
   { id: 'alerts', title: 'Alert sound & vibration', admin: false },
   { id: 'patrol', title: 'Officer & patrol', admin: true },
   { id: 'printer', title: 'Printer', admin: true },
+  // Owner 15/12/2026: the notice's lead-in and payment, review and court wording are council settings.
+  { id: 'wording', title: 'Notice wording', admin: true },
   { id: 'device', title: 'Device', admin: true },
   { id: 'connection', title: 'Connection', admin: true },
   { id: 'data', title: 'Data & backup', admin: true },

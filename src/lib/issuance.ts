@@ -16,6 +16,7 @@
  * - Fewer than 3 evidence images needs an override reason (8d-ii.1 / 8d-ii.2).
  */
 import { toLocalIso } from './time';
+import { dueDate, penaltyFor } from './offenceCatalogue';
 import type { InfringementHandoff } from './infringement';
 import type { OffenceCode } from './offence';
 import type { EvidencePhoto, IssuedRecord, ServiceMethod, VoidReason } from './types';
@@ -132,9 +133,12 @@ export function buildIssuedRecord(args: {
   issuedAt: string;
   reissueOf?: string;
   reissueReason?: VoidReason;
+  /** The issuing council (e.g. com): its penalty is resolved now and signed with the record. */
+  council?: string;
 }): IssuedRecord {
   const { handoff: h, values: v } = args;
   const variant = variantFor(h, v.offenceCode);
+  const penalty = args.council ? penaltyFor(v.offenceCode, args.council, args.issuedAt) : undefined;
   return {
     number: args.number,
     handoffId: h.handoffId,
@@ -152,6 +156,8 @@ export function buildIssuedRecord(args: {
     officerNumber: h.officerNumber,
     ...(args.reissueOf ? { reissueOf: args.reissueOf } : {}),
     ...(args.reissueReason ? { reissueReason: args.reissueReason } : {}),
+    ...(penalty ? { penalty: { ...penalty, council: args.council! } } : {}),
+    ...(args.council ? { dueDate: dueDate(args.issuedAt) } : {}),
   };
 }
 

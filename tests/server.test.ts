@@ -95,7 +95,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const now = t(8, 24);
     const { number, allocation } = await nextAllocation(now);
     commit(allocation);
-    const record = buildIssuedRecord({ number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 26)), ...(opts.reissueOf ? { reissueOf: opts.reissueOf, reissueReason: 'incorrect_vehicle_details' as const } : {}) });
+    const record = buildIssuedRecord({ number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 26)), council: 'com', ...(opts.reissueOf ? { reissueOf: opts.reissueOf, reissueReason: 'incorrect_vehicle_details' as const } : {}) });
     const closing = await close(number, allocation.hash, record, t(8, 26));
     const res = await call('POST', '/api/infringements/statements', { body: { keyId: key.keyId, scanId: 's1', allocation, closing, record } });
     expect(res.status, JSON.stringify(res.json)).toBe(200);

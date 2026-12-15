@@ -1,70 +1,121 @@
 import { readFileSync } from 'node:fs';
-import { SERVICE_LABEL } from '../src/lib/issuance';
 import { sampleLabel } from '../src/lib/printFixture';
 import { developmentStock } from '../src/lib/stationery';
 import { describe, expect, it } from 'vitest';
-import { NOTICE_TERMS_PENDING, locationLines, noticeTime, noticeZpl, wrap, zplText } from '../src/lib/zpl';
+import { zplCopy } from '../src/lib/noticeCopy';
+import { NOTICE_LEAD_IN_DEFAULT, NOTICE_TERMS_PENDING, locationLines, noticeClock, noticeDate, noticeTime, noticeZpl, wrap, zplText } from '../src/lib/zpl';
 import type { IssuedRecord } from '../src/lib/types';
 
-/** Label/value rows: fields that share a ^FO y, joined left to right ("Rego: ABC123"). */
-const rows = (z: string) => {
-  const byY = new Map<number, { x: number; t: string }[]>();
-  for (const m of z.matchAll(/\^FO(\d+),(\d+)[^\n]*?\^FD([^^]*)\^FS/g)) {
-    const y = Number(m[2]);
-    byY.set(y, [...(byY.get(y) ?? []), { x: Number(m[1]), t: m[3] ?? '' }]);
-  }
-  return [...byY.entries()].sort((a, b) => a[0] - b[0]).map(([, fs]) => fs.sort((a, b) => a.x - b.x).map((f) => f.t).join(' '));
-};
-const VEHICLE_ROWS = ['Rego: ABC123', 'Make: Toyota', 'Type: sedan', 'State: VIC', 'Colour: White'];
-const vehicleRows = (z: string) => rows(z).filter((r) => /^(Rego|Make|Type|State|Colour|Reg type|Model):/.test(r));
+/** The notice as read back line by line (label and value at one height read as one line). */
+const lines = (z: string) => zplCopy(z).flatMap((l) => (l.kind === 'text' ? [l.text] : []));
+const VEHICLE_ROWS = ['Rego: TEST01', 'Make: FORD', 'Type: Ute', 'State: VIC'];
+const vehicleRows = (z: string) => lines(z).filter((r) => /^(Rego|Make|Type|State|Colour|Reg type|Model):/.test(r));
 
+/** The owner's populated example (PlateWatch_Infringement_Populated_Example_58mm, 15/12/2026). */
 const record = {
   number: '20260120912345000017',
   handoffId: 'h',
-  handoff: { location: { street: 'Collins St', fromStreet: 'Swanston St', toStreet: 'Elizabeth St', side: 'north', parkingArea: '442', easyPark: ['7514'], payStay: ['20055'] }, vehicle: { registration: 'ABC123' } },
+  handoff: { location: { street: 'Rosamond Street', suburb: 'Prahran', fromStreet: 'Chapel St', toStreet: 'Izett St', side: 'north', parkingArea: '442', easyPark: ['7514'], payStay: ['20055'] }, vehicle: { registration: 'TEST01' } },
   offenceCode: '701',
   offenceOverridden: false,
-  timeFrom: '2026-12-09T08:20:05.000+11:00',
-  timeTo: '2026-12-09T10:41:07.000+11:00',
-  issuedAt: '2026-12-09T10:42:30.000+11:00',
+  timeFrom: '2026-12-15T08:59:05.000+11:00',
+  offenceAt: '2026-12-15T11:28:00.000+11:00',
+  timeTo: '2026-12-15T11:31:20.000+11:00',
+  issuedAt: '2026-12-15T11:31:20.000+11:00',
   notes: '',
-  vehicle: { registration: 'ABC123', registrationState: 'VIC', make: 'Toyota', type: 'sedan', colour: 'White' },
-  officerNumber: '4471',
+  vehicle: { registration: 'TEST01', registrationState: 'VIC', make: 'FORD', type: 'ute', colour: 'White', registrationType: 'Passenger', model: 'Ranger' },
+  officerNumber: '629',
   service: { method: 'affix' },
+  penalty: { cents: 10500, units: 0.5, register: 'VIC-2026-27', council: 'copp' },
+  dueDate: '2027-01-12',
 } as unknown as IssuedRecord;
 
-describe('the street notice for Zebra ZQ printers (owner 09/12/2026)', () => {
-  it('one label: the number as text and as a Code 128 barcode, the offence, place, vehicle and times', () => {
-    const z = noticeZpl(record, { councilName: 'City of Melbourne' });
-    expect(z.startsWith('^XA')).toBe(true);
-    expect(z.trimEnd().endsWith('^XZ')).toBe(true);
-    expect(z.match(/\^XA/g)).toHaveLength(1);
-    expect(z).toContain('^BCN,90,Y,N,N,N^FD>;20260120912345000017^FS');
-    expect(z).toContain('20260 120912 345 0000 17');
-    expect(z).toContain('City of Melbourne');
-    expect(z).toContain('701 - ');
-    const lines = [...z.matchAll(/\^FD([^^]*)\^FS/g)].map((m) => m[1]);
-    for (const l of ['Street: Collins St', 'Side: North', 'Between: Swanston St and Elizabeth St', 'Parking no.: EP 7514 / PS 20055 / PA 442'])
-      expect(lines).toContain(l);
-    // Owner's test print (15/12/2026): rego and state, like every vehicle detail, on separate lines.
-    expect(vehicleRows(z)).toEqual(VEHICLE_ROWS);
-    expect(z).not.toContain(' / VIC');
-    expect(z).toContain('from 09/12/2026 08:20 to 09/12/2026 10:41');
-    expect(z).toContain('09/12/2026 10:42');
-    expect(z).toContain('Affix to the vehicle');
+describe('the notice layout (owner populated example, 15/12/2026)', () => {
+  it('prints the decided fields in the example order at 58 mm', () => {
+    const z = noticeZpl(record, { councilName: 'City of Port Phillip', widthDots: 384 });
+    expect(lines(z)).toEqual([
+      'City of Port Phillip',
+      'INFRINGEMENT NOTICE', 'ROAD SAFETY', 'ROAD RULES 2017',
+      // The full number is too long for the value column on 58 mm: it goes whole on the next line.
+      'Infringement No:', '20260 120912 345 0000 17',
+      'Issue Date: 15/12/26', 'Issue Time: 11:31 am', 'Officer ID: 629',
+      'NOTICE to the owner:', 'It is alleged that you', 'committed the following', 'offence:',
+      '701 Parking for longer', 'than indicated',
+      'Section: RR-205(1)',
+      'Offence Date: 15/12/26', 'Offence Time: 11:28 am', 'Time From: 08:59 am', 'Time To: 11:31 am',
+      'Location:', 'ROSAMOND STREET', 'PRAHRAN',
+      ...VEHICLE_ROWS,
+      'Penalty: $105.00', 'Due Date: 12/01/27',
+      'For payment, review or court', 'election, refer to the', 'approved council', 'instructions.',
+    ]);
   });
 
-  it('never invents a penalty: the council wording, or plainly "to be confirmed"', () => {
-    expect(noticeZpl(record, { councilName: 'C' })).toContain('TO BE CONFIRMED by the council');
-    const z = noticeZpl(record, { councilName: 'C', terms: 'Penalty $99.00. Pay online within 21 days.' });
-    expect(z).toContain('Penalty $99.00.');
-    expect(z).not.toContain('TO BE CONFIRMED');
+  it('the barcode comes after the due date and before the council wording', () => {
+    const z = noticeZpl(record, { councilName: 'C', widthDots: 384 });
+    const at = (needle: string) => z.indexOf(needle);
+    expect(at('^BCN')).toBeGreaterThan(at('Due Date:'));
+    expect(at('^BCN')).toBeLessThan(at('For payment'));
+    expect(z).toContain('^BY2^BCN,70,N,N,N,N^FD>;20260120912345000017^FS');
+  });
+
+  it('drops what the owner removed: service method, colour, registration type, model, side, between streets, parking numbers', () => {
+    const all = lines(noticeZpl(record, { councilName: 'C', widthDots: 576 })).join('\n');
+    for (const gone of ['Affix', 'Service', 'White', 'Colour', 'Passenger', 'Ranger', 'Side', 'Between', 'Chapel', 'EP 7514', 'PS 20055', 'Keep this notice'])
+      expect(all).not.toContain(gone);
+  });
+
+  it('the offence prints its code without a leading zero, the official wording and the section', () => {
+    const z702 = lines(noticeZpl({ ...record, offenceCode: '702', timeTo: undefined }, { councilName: 'C', widthDots: 832 }));
+    expect(z702.join(' ')).toContain('702 Parked-fail to pay fee and obey instructions on sign, meter, ticket or ticket-vending machine');
+    expect(z702).toContain('Section: RR-207(2)');
+    expect(z702.some((l) => l.startsWith('Time To'))).toBe(false);
+    const z728 = lines(noticeZpl({ ...record, offenceCode: '728', timeTo: undefined }, { councilName: 'C', widthDots: 832 }));
+    expect(z728).toContain('728 Stopped in a permit zone');
+    expect(z728).toContain('Section: RR-185(1)');
+  });
+
+  it('prints the penalty and due date signed with the record, and none when the record has none', () => {
+    const z = lines(noticeZpl({ ...record, penalty: { ...record.penalty!, cents: 12500 }, dueDate: '2027-02-01' }, { councilName: 'C', widthDots: 384 }));
+    expect(z).toContain('Penalty: $125.00');
+    expect(z).toContain('Due Date: 01/02/27');
+    const { penalty: _p, dueDate: _d, ...before } = record;
+    const old = lines(noticeZpl(before as IssuedRecord, { councilName: 'C', widthDots: 384 }));
+    expect(old.some((l) => /^(Penalty|Due Date):/.test(l))).toBe(false);
+  });
+
+  it('a time on another day than the offence carries its date; a record from before 15/12/2026 prints from and to', () => {
+    const z = lines(noticeZpl({ ...record, timeFrom: '2026-12-14T17:40:00+11:00' }, { councilName: 'C', widthDots: 576 }));
+    expect(z).toContain('Time From: 14/12/26 05:40 pm');
+    const { offenceAt: _o, ...legacy } = record;
+    const l = lines(noticeZpl(legacy as IssuedRecord, { councilName: 'C', widthDots: 576 }));
+    expect(l).toContain('Offence Date: 15/12/26');
+    expect(l.some((x) => x.startsWith('Offence Time'))).toBe(false);
+    expect(l).toContain('Time From: 08:59 am');
+    expect(l).toContain('Time To: 11:31 am');
+  });
+
+  it('the lead-in and the payment, review and court wording are the council\'s', () => {
+    const z = lines(noticeZpl(record, { councilName: 'C', widthDots: 832, leadIn: 'To the owner:\nYou are alleged to have committed:', terms: 'Pay online within 28 days.' }));
+    expect(z).toContain('To the owner:');
+    expect(z).toContain('You are alleged to have committed:');
+    expect(z).toContain('Pay online within 28 days.');
+    expect(z.join(' ')).not.toContain('NOTICE to the owner');
+    expect(z.join(' ')).not.toContain('approved council instructions');
+    expect(NOTICE_LEAD_IN_DEFAULT).toMatch(/^NOTICE to the owner:\n/);
     expect(NOTICE_TERMS_PENDING).toMatch(/court/);
   });
 
-  it('the label length follows the content and the served method can differ from the signed one', () => {
-    const z = noticeZpl(record, { councilName: 'C', method: 'hand' });
-    expect(z).toContain('Hand to the driver');
+  it('dates and times as the example: dd/mm/yy and a two-digit 12-hour clock', () => {
+    expect(noticeDate('2026-12-15T11:31:00+11:00')).toBe('15/12/26');
+    expect(noticeClock('2026-12-15T08:59:00+11:00')).toBe('08:59 am');
+    expect(noticeClock('2026-12-15T00:05:00+11:00')).toBe('12:05 am');
+    expect(noticeClock('2026-12-15T12:30:00+11:00')).toBe('12:30 pm');
+    expect(noticeClock('2026-12-15T23:59:00+11:00')).toBe('11:59 pm');
+    expect(noticeTime('2026-12-09T10:42:30.000+11:00')).toBe('09/12/2026 10:42');
+  });
+
+  it('the label length follows the content', () => {
+    const z = noticeZpl(record, { councilName: 'C' });
     const ll = Number(/\^LL(\d+)/.exec(z)![1]);
     const lastY = Math.max(...[...z.matchAll(/\^FO\d+,(\d+)/g)].map((m) => Number(m[1])));
     expect(ll).toBeGreaterThan(lastY);
@@ -76,52 +127,54 @@ describe('the street notice for Zebra ZQ printers (owner 09/12/2026)', () => {
     expect(zplText('车')).toBe('?');
     expect(wrap('one two three four', 9)).toEqual(['one two', 'three', 'four']);
     expect(wrap('abcdefghijkl', 5)).toEqual(['abcde', 'fghij', 'kl']);
-    expect(noticeTime('2026-12-09T10:42:30.000+11:00')).toBe('09/12/2026 10:42');
   });
 });
 
 describe('compact Zebra notice', () => {
-  it.each([384, 576])('keeps fields, rules and numeric barcode within %i dots', (width) => {
+  it.each([384, 576, 832])('keeps every field and the numeric barcode within %i dots', (width) => {
     const z = noticeZpl(record, { councilName: 'City of Port Phillip', widthDots: width,
-      terms: 'Example only. Long location and terms with wide characters WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.' });
+      terms: 'Example only. Long terms with wide characters WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.' });
     expect(z).toContain('^PW' + width);
-    expect(z).toContain('20260 120912 345 0000 17');
-    expect(z).toContain('^BY2^BCN,70,N,N,N,N^FD>;20260120912345000017^FS');
+    const margin = width <= 576 ? 16 : 24;
     const length = Number(/\^LL(\d+)/.exec(z)![1]);
-    const fields: string[] = [];
     for (const line of z.split('\n')) {
       const origin = /\^FO(\d+),(\d+)/.exec(line);
       if (!origin) continue;
       const x = Number(origin[1]), y = Number(origin[2]);
-      expect(x).toBeGreaterThanOrEqual(16);
-      const font = /\^A([ADF])N,(\d+),\d+\^FH\^FD(.*?)\^FS/.exec(line);
+      expect(x).toBeGreaterThanOrEqual(margin);
+      const font = /\^A([ADF])N,(\d+),(\d+)(?:\^FB\d+,1,0,[LC])?\^FH\^FD(.*?)\^FS/.exec(line);
       if (font) {
-        const value = font[3]!.replace(/_[0-9A-F]{2}/g, 'X');
-        fields.push(font[3]!);
-        expect(x + value.length * ({ A: 6, D: 12, F: 16 } as const)[font[1] as 'A' | 'D' | 'F']).toBeLessThanOrEqual(width - 16);
+        const value = font[4]!.replace(/_[0-9A-F]{2}/g, 'X');
+        const per = ({ A: 6, D: 12, F: 16 } as const)[font[1] as 'A' | 'D' | 'F'] * (Number(font[2]) / ({ A: 18, D: 18, F: 26 } as const)[font[1] as 'A' | 'D' | 'F']);
+        expect(x + value.length * per).toBeLessThanOrEqual(width - margin);
         expect(y + Number(font[2])).toBeLessThanOrEqual(length);
       }
-      const rule = /\^GB(\d+),3,3/.exec(line);
-      if (rule) expect(x + Number(rule[1])).toBeLessThanOrEqual(width - 16);
       if (line.includes('^BCN')) {
-        expect(x - 20).toBeGreaterThanOrEqual(0);
-        expect(x + 145 * 2 + 20).toBeLessThanOrEqual(width);
-        expect(y + 70).toBeLessThanOrEqual(length);
+        const unit = width <= 576 ? 2 : 3;
+        expect(x - 10 * unit).toBeGreaterThanOrEqual(0);
+        expect(x + 145 * unit + 10 * unit).toBeLessThanOrEqual(width);
       }
     }
-    for (const l of ['Street: Collins St', 'Side: North', 'Between: Swanston St and Elizabeth St', 'Parking no.: EP 7514 / PS 20055 / PA 442'])
-      expect(fields).toContain(l);
-    const all = fields.join(' ');
     expect(vehicleRows(z)).toEqual(VEHICLE_ROWS);
-    expect(all).toContain('from 09/12/2026 08:20 to 09/12/2026 10:41');
+    expect(lines(z)).toContain('ROSAMOND STREET');
   });
 
-  it('reserves measured stationery space without repeating the preprinted heading', () => {
+  it('on 104 mm the full infringement number fits beside its label', () => {
+    expect(lines(noticeZpl(record, { councilName: 'C', widthDots: 832 }))).toContain('Infringement No: 20260 120912 345 0000 17');
+  });
+
+  it('a long make goes whole on the next line rather than splitting', () => {
+    const z = lines(noticeZpl({ ...record, vehicle: { ...record.vehicle, make: 'MERCEDES-BENZ' } }, { councilName: 'C', widthDots: 384 }));
+    expect(z).toContain('Make:');
+    expect(z[z.indexOf('Make:') + 1]).toBe('MERCEDES-BENZ');
+  });
+
+  it('reserves measured stationery space without repeating the preprinted letterhead', () => {
     const z = noticeZpl(record, { councilName: 'City of Port Phillip', widthDots: 384,
       preprintedHeaderDots: 160, preprintedFooterDots: 120 });
-    expect(z).toContain('^FO16,160^GB352,3,3');
+    expect(Math.min(...[...z.matchAll(/\^FO\d+,(\d+)/g)].map((m) => Number(m[1])))).toBeGreaterThanOrEqual(160);
     expect(z).not.toContain('City of Port Phillip');
-    expect(z).not.toContain('PARKING INFRINGEMENT NOTICE');
+    expect(z).toContain('INFRINGEMENT NOTICE');
     const withoutFooter = noticeZpl(record, { councilName: 'City of Port Phillip', widthDots: 384, preprintedHeaderDots: 160 });
     expect(Number(/\^LL(\d+)/.exec(z)![1]) - Number(/\^LL(\d+)/.exec(withoutFooter)![1])).toBe(120);
   });
@@ -133,10 +186,9 @@ describe('compact Zebra notice', () => {
   });
 });
 
-
 describe('measured stationery', () => {
   const stock = developmentStock('test');
-  it.each([384,576,832])('packs ten complete pairs at %i dots with 10X quiet zones', widthDots => {
+  it.each([384, 576, 832])('packs ten complete pairs at %i dots with 10X quiet zones', (widthDots) => {
     const z = noticeZpl({ ...record, number: '00001234567890123456' }, { councilName: 'Test', widthDots });
     const m = /\^FO(\d+),\d+\^BY(\d)\^BCN,\d+,[YN],N,N,N\^FD>;(\d+)\^FS/.exec(z)!;
     expect(m[3]).toBe('00001234567890123456');
@@ -165,10 +217,13 @@ describe('measured stationery', () => {
       expect(Number(m[1]) + 70).toBeLessThanOrEqual(2300);
     }
   });
-  it.each(['hand','affix','post'] as const)('includes %s', method => {
-    expect(noticeZpl(record, { councilName: 'C', method, widthDots: 384 })).toContain(SERVICE_LABEL[method]);
+
+  it('a statutory stock prints no council wording (its footer is preprinted)', () => {
+    const z = noticeZpl(record, { councilName: 'C', widthDots: 384, stock: { ...stock, statutory: true } });
+    expect(z).not.toContain('For payment');
   });
-  it.each(['calibration','representative','stress'] as const)('marks %s as synthetic', test => {
+
+  it.each(['calibration', 'representative', 'stress'] as const)('marks %s as synthetic', (test) => {
     const z = sampleLabel(test, stock, 384);
     expect(z).toBe(readFileSync(new URL(`../docs/zq310/${test}.zpl`, import.meta.url), 'utf8'));
     expect(z).toContain('TEST PRINT');
@@ -177,50 +232,33 @@ describe('measured stationery', () => {
   });
 });
 
-describe('the vehicle on the notice (owner test print 15/12/2026)', () => {
-  it('one label/value row each, the value column clear of the longest label', () => {
-    const z = noticeZpl({ ...record, vehicle: { ...record.vehicle, registrationType: 'Passenger', model: 'Corolla' } }, { councilName: 'C', widthDots: 384 });
-    expect(vehicleRows(z)).toEqual([...VEHICLE_ROWS, 'Reg type: Passenger', 'Model: Corolla']);
-    const valueX = Number(/\^FO(\d+),\d+\^AFN,26,13\^FH\^FDABC123\^FS/.exec(z)![1]);
-    expect(valueX).toBeGreaterThanOrEqual(16 + 'Reg type:'.length * 16);
-  });
-});
-
 describe('the location on the notice (owner 15/12/2026)', () => {
-  it('street, side, between streets and parking numbers are each one whole line', () => {
-    expect(locationLines({ street: 'Little Bourke Street', side: 'south', fromStreet: 'Swanston Street', toStreet: 'Elizabeth Street',
-      parkingArea: '442', easyPark: ['7514', '7515'], payStay: ['20055'] })).toEqual([
-      'Street: Little Bourke Street', 'Side: South', 'Between: Swanston Street and Elizabeth Street',
-      'Parking no.: EP 7514 / EP 7515 / PS 20055 / PA 442']);
-    expect(locationLines({ street: 'Collins St', side: 'both', fromStreet: '', toStreet: '' })).toEqual(['Street: Collins St', 'Side: Both sides']);
-    expect(locationLines({ street: 'Collins St' })).toEqual(['Street: Collins St']);
+  it('street and suburb only, each a whole line in capitals', () => {
+    expect(locationLines({ street: 'Little Bourke Street', suburb: 'Melbourne', side: 'south', fromStreet: 'Swanston Street', easyPark: ['7514'] }))
+      .toEqual(['LITTLE BOURKE STREET', 'MELBOURNE']);
+    expect(locationLines({ street: 'Collins St' })).toEqual(['COLLINS ST']);
+    expect(locationLines({})).toEqual(['-']);
   });
 
-  it.each([384, 576, 832])('never splits a location line at %i dots: a long line takes a smaller font', (width) => {
-    const long = { ...record, handoff: { ...record.handoff, location: { street: 'Sir Rupert Hamer Memorial Boulevard West',
-      fromStreet: 'Little Lonsdale Street', toStreet: 'Queen Victoria Street', side: 'east', easyPark: ['7514'], payStay: ['20055'], parkingArea: '442' } } } as IssuedRecord;
-    const z = noticeZpl(long, { councilName: 'C', widthDots: width });
-    const fields = [...z.matchAll(/\^FD([^^]*)\^FS/g)].map((m) => m[1]);
-    for (const l of locationLines(long.handoff.location as Record<string, unknown>)) expect(fields).toContain(l);
+  it.each([384, 576, 832])('never splits a location line at %i dots: a long street takes a smaller font', (width) => {
+    const long = { ...record, handoff: { ...record.handoff, location: { street: 'Sir Rupert Hamer Memorial Boulevard West', suburb: 'Melbourne' } } } as IssuedRecord;
+    const z = lines(noticeZpl(long, { councilName: 'C', widthDots: width }));
+    for (const l of locationLines(long.handoff.location as Record<string, unknown>)) expect(z).toContain(l);
   });
 
   it('shortens street types only when a line would not otherwise fit', () => {
-    const wide = { ...record, handoff: { ...record.handoff, location: { street: 'Collins Street', side: 'east',
-      fromStreet: 'Little Lonsdale Street', toStreet: 'Wellington Parade South' } } } as IssuedRecord;
-    const fields = (w: number) => [...noticeZpl(wide, { councilName: 'C', widthDots: w }).matchAll(/\^FD([^^]*)\^FS/g)].map((m) => m[1]);
-    expect(fields(576)).toContain('Between: Little Lonsdale Street and Wellington Parade South');
-    expect(fields(576)).toContain('Street: Collins Street');
-    expect(fields(384)).toContain('Between: Little Lonsdale St and Wellington Pde South');
-    expect(fields(384)).toContain('Street: Collins St');
+    const wide = { ...record, handoff: { ...record.handoff, location: { street: 'Little Wellington Parade South Service Road East Melbourne Street', suburb: 'East Melbourne' } } } as IssuedRecord;
+    expect(lines(noticeZpl(wide, { councilName: 'C', widthDots: 832 }))).toContain('LITTLE WELLINGTON PARADE SOUTH SERVICE ROAD EAST MELBOURNE STREET');
+    const [short] = locationLines(wide.handoff.location as Record<string, unknown>, true);
+    expect(short).toMatch(/ ST$/);
+    expect(lines(noticeZpl(wide, { councilName: 'C', widthDots: 384 }))).toContain(short);
   });
 
   it('a line too long for any fixed font is condensed, never split or refused (the notice is signed)', () => {
-    const huge = { ...record, handoff: { ...record.handoff, location: { street: 'W'.repeat(70), side: 'both',
-      easyPark: ['7514', '7515', '7516'], payStay: ['20055'], parkingArea: '442' } } } as IssuedRecord;
+    const huge = { ...record, handoff: { ...record.handoff, location: { street: 'W'.repeat(70), suburb: 'Prahran' } } } as IssuedRecord;
     const z = noticeZpl(huge, { councilName: 'C', widthDots: 384 });
-    const street = z.split('\n').find((l) => l.includes(`Street: ${'W'.repeat(70)}`))!;
-    expect(street).toMatch(/\^A0N,18,4\^FB352,1,0,L/);
-    expect(z).toContain('Side: Both sides');
-    expect(z).toContain('Parking no.: EP 7514 / EP 7515 / EP 7516 / PS 20055 / PA 442');
+    const street = z.split('\n').find((l) => l.includes('W'.repeat(70)))!;
+    expect(street).toMatch(/\^A0N,18,5\^FB352,1,0,L/);
+    expect(lines(z)).toContain('PRAHRAN');
   });
 });

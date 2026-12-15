@@ -34,8 +34,21 @@ Worked example, from the owner: a vehicle is marked at 12:00 in a 2-hour space, 
 - The issued record gains `offenceAt`, and `timeTo` is present only on a 701.
 - The server stores the offence time in `infringements.offence_at` (migration `021_offence_time`).
 - The printed notice shows **Time from**, **Offence time**, and **Time to** (701 only), in place of the earlier "Observed from … to …". The synthetic ZQ310 samples in `docs/zq310/` were regenerated: a notice is now 88 dots (about 11 mm) longer.
-- The location prints as four separate whole lines (owner, 15/12/2026): **Street**, **Side**, **Between** and **Parking no.** (EP EasyPark area, PS PayStay zone, PA parking area). A line is never split or carried onto the next line: all four take the largest font in which the longest fits (F, then D, then the narrow A font). Only if a line still does not fit are street types shortened (Street to St, Road to Rd, as the kerb display standard does). A line that still does not fit is condensed in the printer's scalable font so that it prints whole: the notice is already signed, so it must always print.
-- The vehicle prints one detail to a line, label and value side by side, in the order of the owner's test print (15/12/2026): **Rego**, **Make**, **Type**, **State**. Colour, registration type and model follow on their own rows when known. The values line up in one column, clear of the longest label.
+- **Notice layout v2 (owner, 15/12/2026, populated 58 mm example).** From top to bottom, the notice prints:
+  - **INFRINGEMENT NOTICE**, then the instrument: ROAD SAFETY / ROAD RULES 2017.
+  - **Infringement No**, **Issue Date** (`dd/mm/yy`), **Issue Time** (`hh:mm am`, two-digit hour) and **Officer ID**.
+  - The council's lead-in.
+  - The offence: the code without a leading zero and the official wording, e.g. "701 Parking for longer than indicated".
+  - **Section** (RR-205(1)).
+  - **Offence Date**, **Offence Time**, **Time From** and **Time To** (701 only).
+  - **Location**: the street and the suburb, each a whole line in capitals.
+  - **Rego**, **Make**, **Type**, **State**.
+  - **Penalty** and **Due Date**.
+  - The barcode.
+  - The council's payment, review and court wording.
+
+  The values line up in one column, clear of the longest label. A value too long for the column (the full number on 58 mm) prints whole on the next line. A location line is never split. It takes the largest font in which it fits (F, then D, then the narrow A font). Failing that, street types are shortened (Street to St). As a last resort the line is condensed in the scalable font, because the notice is already signed and must always print. The notice no longer prints the method of service, colour, registration type, model, side, between streets or the parking numbers.
+- **Penalty and due date (owner, 15/12/2026).** The penalty is the offence's penalty units × the penalty unit value for the issue date, rounded to the nearest dollar (`src/lib/offenceCatalogue.ts`, `src/data/vic-offences.json`). Council units replace the statutory units: City of Melbourne's candidate 0.5 units, and City of Port Phillip 701/702 at the council maximum of 0.5 units. 701 and 702 are therefore $105.00 and 728 is $125.00. The due date is the issue date plus 28 days. Both are resolved at issue and signed with the record (`penalty`, `dueDate`). A reprint prints them as signed and never recalculates them. The matrix is a draft not approved for issuance; the owner decided to print it.
 - Officers don't tag what each photo shows (owner, 15/12/2026). Photos taken in the wizard or added after the issue are stored with the role `other`, and the console and the PDF caption them "Photo". The system's own scan photos keep their captions.
 - The console and the evidence package show all four times.
 
@@ -59,6 +72,6 @@ The hand-off (contract 1.0 and 1.1) already carries everything needed: `times.fi
 
 - **Statutory, on-the-spot offences** (for example No Stopping): offence time = time from, with no time to. PlateWatch issues only 701 and 702. The EnforcementMAPS field form in CivicMaps applies this rule separately.
 - **In-ground sensors**: the offence time would be the sensor's arrival time plus the limit. No sensor feed exists yet.
-- **Precision**: times are stored to the second and printed to the minute (`dd/mm/yyyy hh:mm`).
+- **Precision**: times are stored to the second and printed to the minute (date `dd/mm/yy`, time `hh:mm am`).
 - **Daylight saving**: an offence time worked out by adding the limit is written in the local time in force at that moment, so a 701 across the change prints the right clock time.
 - **On the handset**: the scan screen and the start sheet show the same offence time the notice will carry. For a 702 with no payment found, that is the time of the payment check.

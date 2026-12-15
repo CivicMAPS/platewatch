@@ -3,32 +3,37 @@
  * "Bluetooth mobile printer", "Zebra series"). Pure: the record in, the label out. Sized for 4-inch
  * media at 203 dpi by default for existing callers; compact profiles use fixed-pitch fonts.
  *
- * The penalty amount and how to pay, ask for a review or elect to go to court are the council's
- * wording: until the council supplies it the notice says so plainly (NOTICE_TERMS_PENDING), never a
- * made-up amount.
+ * Layout (owner, 15/12/2026: PlateWatch_Infringement_Populated_Example_58mm), top to bottom: the
+ * heading and the instrument, the notice rows (number, issue date and time, officer), the council's
+ * lead-in, the offence (code and official wording), section, offence date and the times, location
+ * (street and suburb), the vehicle (rego, make, type, state), penalty and due date, the barcode,
+ * then the council's payment, review and court wording.
  */
 import { layout, type Stationery } from './stationery';
 import { abbrevStreet } from './displayText';
 import { formatInfringementNumber } from './infringement';
-import { SERVICE_LABEL } from './issuance';
+import { catalogueOffence, dollars, legislationLines, sectionRef } from './offenceCatalogue';
 import { offenceLabel } from './offence';
-import type { IssuedRecord, ServiceMethod } from './types';
+import type { IssuedRecord } from './types';
 
-export const NOTICE_TERMS_PENDING = 'Penalty amount and how to pay, request a review or have the matter heard in court: TO BE CONFIRMED by the council.';
+/** The council's lead-in until it sets its own (Settings, Notice wording). A line break is kept. */
+export const NOTICE_LEAD_IN_DEFAULT = 'NOTICE to the owner:\nIt is alleged that you committed the following offence:';
+/** The council's payment, review and court wording until it sets its own (owner's example, 15/12/2026). */
+export const NOTICE_TERMS_PENDING = 'For payment, review or court election, refer to the approved council instructions.';
 
 export interface NoticeOptions {
   councilName: string;
   stock?: Stationery;
   test?: 'calibration' | 'representative' | 'stress' | 'workflow';
-  /** Penalty and payment / review / court wording from the council; NOTICE_TERMS_PENDING until supplied. */
+  /** Payment, review and court wording from the council; NOTICE_TERMS_PENDING until supplied. */
   terms?: string;
+  /** The lead-in before the offence; NOTICE_LEAD_IN_DEFAULT until the council sets its own. */
+  leadIn?: string;
   /** Print width in dots (832 = 104 mm at 203 dpi). */
   widthDots?: number;
   /** Measured blank-space reservation for preprinted stationery; omit for plain stock. */
   preprintedHeaderDots?: number;
   preprintedFooterDots?: number;
-  /** The method actually used at service (it can change from the wizard's choice, e.g. to post). */
-  method?: ServiceMethod;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -39,6 +44,25 @@ export function noticeTime(iso: string): string {
   const d = new Date(iso);
   return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+
+const local = (iso: string) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso);
+  if (m) return { y: m[1]!, mo: m[2]!, d: m[3]!, h: Number(m[4]), mi: m[5]! };
+  const t = new Date(iso);
+  return { y: String(t.getFullYear()), mo: pad(t.getMonth() + 1), d: pad(t.getDate()), h: t.getHours(), mi: pad(t.getMinutes()) };
+};
+/** dd/mm/yy, in the record's own offset (owner's example: "15/12/26"). */
+export function noticeDate(iso: string): string {
+  const t = local(iso);
+  return `${t.d}/${t.mo}/${t.y.slice(2)}`;
+}
+/** hh:mm am/pm with a two-digit hour (owner's example: "08:59 am", "11:31 am"). */
+export function noticeClock(iso: string): string {
+  const t = local(iso);
+  return `${pad(t.h % 12 || 12)}:${t.mi} ${t.h < 12 ? 'am' : 'pm'}`;
+}
+/** A yyyy-mm-dd date as dd/mm/yy. */
+const shortDate = (ymd: string) => noticeDate(`${ymd}T00:00`);
 
 /** Field data for ^FH: printable ASCII only, with the ZPL control characters hex-escaped. */
 function asciiText(s: string): string {
@@ -66,27 +90,14 @@ function printable(s: string): string {
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-const strs = (v: unknown) => (Array.isArray(v) ? v.map(str).filter(Boolean) : []);
-const SIDE_LABEL: Record<string, string> = { north: 'North', south: 'South', east: 'East', west: 'West', centre: 'Centre', odd: 'Odd numbers', even: 'Even numbers', both: 'Both sides' };
-
 /**
- * The location as four separate lines (owner 15/12/2026), each printed whole: street, side of
- * street, between streets, and the parking numbers (EP EasyPark area, PS PayStay zone, PA parking
- * area). A line with nothing to say is left out.
+ * The location as printed (owner 15/12/2026): the street, then the suburb, each on its own line in
+ * capitals. A line with nothing to say is left out.
  */
 export function locationLines(loc: Record<string, unknown>, short = false): string[] {
   // Short form, used only when a line would not otherwise fit: Street → St, Road → Rd (displayText).
-  const name = (v: unknown) => (short ? abbrevStreet(str(v)) : str(v));
-  const from = name(loc.fromStreet), to = name(loc.toStreet);
-  const side = SIDE_LABEL[str(loc.side)] ?? str(loc.side);
-  const numbers = [...strs(loc.easyPark).map((n) => `EP ${n}`), ...strs(loc.payStay).map((n) => `PS ${n}`),
-    ...(str(loc.parkingArea) ? [`PA ${str(loc.parkingArea)}`] : [])];
-  return [
-    `Street: ${name(loc.street) || '-'}`,
-    ...(side ? [`Side: ${side}`] : []),
-    ...(from || to ? [`Between: ${from && to ? `${from} and ${to}` : from || to}`] : []),
-    ...(numbers.length ? [`Parking no.: ${numbers.join(' / ')}`] : []),
-  ];
+  const street = short ? abbrevStreet(str(loc.street)) : str(loc.street);
+  return [street || '-', ...(str(loc.suburb) ? [str(loc.suburb)] : [])].map((l) => l.toUpperCase());
 }
 
 /** Greedy word wrap to `width` characters. */
@@ -109,9 +120,25 @@ export function wrap(s: string, width: number): string[] {
   return out;
 }
 
+/** Zebra resident fonts: [^A spec, dots a character, dots high]. D: 18x10 + 2-dot gap; F: 26x13 + 3-dot gap. */
+type Font = readonly [string, number, number];
+const F: Font = ['FN,26,13', 16, 26];
+const D: Font = ['DN,18,10', 12, 18];
+const A: Font = ['AN,18,5', 6, 18];
+/** F at twice the size, for the heading on wide media. */
+const F2: Font = ['FN,52,26', 32, 52];
+
+/** Every row label, so that all values start in one column (owner's example). */
+const ROW_LABELS = ['Infringement No', 'Issue Date', 'Issue Time', 'Officer ID', 'Section', 'Offence Date', 'Offence Time',
+  'Time From', 'Time To', 'Rego', 'Make', 'Type', 'State', 'Penalty', 'Due Date'] as const;
+type RowLabel = (typeof ROW_LABELS)[number];
+
+const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
   const width = o.widthDots ?? 832;
   if (!Number.isInteger(width) || width < 384 || width > 832) throw new Error('Unsupported print width.');
+  if (!/^\d{20}$/.test(r.number)) throw new Error('A 20-digit infringement number is required.');
   const compact = width <= 576;
   const margin = compact ? 16 : 24;
   const header = o.preprintedHeaderDots ?? 0;
@@ -123,130 +150,142 @@ export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
     branding: !!header, statutory: false, fields: 'all', overflow: 'reject',
   };
   const { left, top, module, barcodeX } = layout(stock, width);
+  const W = stock.content;
+  // 58 mm: labels and running text in D, values in F (the example's bold values); 104 mm: all F.
+  const LABEL = compact ? D : F;
+  const TEXT = compact ? D : F;
   const body: string[] = [];
   let y = top;
-  const text = (s: string, size = 26) => {
-    // D: 18x10 + 2-dot gap; F: 26x13 + 3-dot gap (Zebra font matrices).
-    // Use the smaller D font for labels and the full formatted infringement number.
-    const small = size <= 22;
-    const h = small ? 18 : 26;
-    const font = small ? 'DN,18,10' : 'FN,26,13';
-    const cols = Math.floor(stock.content / (small ? 12 : 16));
-    for (const line of wrap(printable(s), cols)) {
-      body.push(`^FO${left},${y}^A${font}^FH^FD${zplText(line)}^FS`);
-      y += h + 6;
+  const gap = (n: number) => (y += n);
+  const put = (font: Font, t: string, x = left) => body.push(`^FO${x},${y}^A${font[0]}^FH^FD${zplText(t)}^FS`);
+  /** Running text, word-wrapped to the paper. */
+  const para = (s: string, font: Font) => {
+    for (const line of wrap(printable(s), Math.floor(W / font[1]))) {
+      put(font, line);
+      y += font[2] + 6;
+    }
+  };
+  /** Centred lines (heading, council, instrument). */
+  const centred = (s: string, font: Font) => {
+    for (const line of wrap(printable(s), Math.floor(W / font[1]))) {
+      body.push(`^FO${left},${y}^A${font[0]}^FB${W},1,0,C^FH^FD${zplText(line)}^FS`);
+      y += font[2] + 6;
     }
   };
   /**
-   * Lines that never wrap (owner 15/12/2026: street, side, between streets and the parking numbers
-   * each stay whole on their own line). All take one font: the full F font when the longest fits,
-   * then the smaller D font, then the narrow A font. Failing that, street types are shortened
-   * (Street → St). A line that still does not fit is condensed in the scalable font so that it
-   * prints whole: the notice is already signed, so it must always print.
+   * Lines that never wrap (owner 15/12/2026: the street and the suburb each stay whole on their own
+   * line). All take one font: the full F font when the longest fits, then the smaller D font, then
+   * the narrow A font. Failing that, street types are shortened (Street → St). A line that still
+   * does not fit is condensed in the scalable font so that it prints whole: the notice is already
+   * signed, so it must always print.
    */
-  const FONTS = [['FN,26,13', 16, 26], ['DN,18,10', 12, 18], ['AN,18,5', 6, 18]] as const;
   const fontFor = (ts: string[]) => {
     const longest = Math.max(0, ...ts.map((t) => t.length));
-    return FONTS.find(([, w]) => longest * w <= stock.content);
+    return [F, D, A].find(([, w]) => longest * w <= W);
   };
   const wholeLines = (full: string[], short: string[]) => {
     const fitting = [full, short].map((ls) => ls.map(printable)).map((ts) => ({ ts, font: fontFor(ts) })).find((c) => c.font);
     if (fitting) {
-      const [font, , h] = fitting.font!;
       for (const t of fitting.ts) {
-        body.push(`^FO${left},${y}^A${font}^FH^FD${zplText(t)}^FS`);
-        y += h + 6;
+        put(fitting.font!, t);
+        y += fitting.font![2] + 6;
       }
       return;
     }
     // Scalable font 0, one line in a field block the width of the paper: a glyph is at most about
     // the width given, so `width` dots a character keeps the longest line within the paper.
     const ts = short.map(printable);
-    const width = Math.max(1, Math.floor(stock.content / Math.max(...ts.map((t) => t.length))));
+    const w = Math.max(1, Math.floor(W / Math.max(...ts.map((t) => t.length))));
     for (const t of ts) {
-      body.push(`^FO${left},${y}^A0N,18,${width}^FB${stock.content},1,0,L^FH^FD${zplText(t)}^FS`);
+      body.push(`^FO${left},${y}^A0N,18,${w}^FB${W},1,0,L^FH^FD${zplText(t)}^FS`);
       y += 24;
     }
   };
-  const gap = (n = 10) => (y += n);
-  const rule = () => {
-    body.push(`^FO${left},${y}^GB${stock.content},3,3^FS`);
-    y += 14;
-  };
   /**
-   * Label and value on one line, the value in a column to the right (owner's test print,
-   * 15/12/2026: "Rego: TX0449" / "Make: TOYOTA" / "Type: Wagon" / "State: VIC", one to a line).
-   * A label and its value share one ^FO y, so a reader of the label sees them as one line.
+   * "Label: value", the values in one column one character past the longest label (owner's example,
+   * 15/12/2026). Label and value share one ^FO y, so a reader of the label sees them as one line. A
+   * value too long for the column goes whole on the next line (e.g. the full infringement number on
+   * 58 mm), wrapping only if it is longer than the paper.
    */
-  const rows = (pairs: [string, string][]) => {
-    // The value column starts one character past the longest label in the block.
-    const labelDots = (Math.max(...pairs.map(([l]) => l.length)) + 2) * 16;
-    const cols = Math.floor((stock.content - labelDots) / 16);
-    for (const [label, value] of pairs) {
-      body.push(`^FO${left},${y}^AFN,26,13^FH^FD${zplText(printable(`${label}:`))}^FS`);
-      for (const line of wrap(printable(value || '-'), cols)) {
-        body.push(`^FO${left + labelDots},${y}^AFN,26,13^FH^FD${zplText(line)}^FS`);
-        y += 32;
-      }
+  const labelDots = (Math.max(...ROW_LABELS.map((l) => l.length)) + 2) * LABEL[1];
+  const row = (label: RowLabel, value: string) => {
+    const v = printable(value || '-');
+    put(LABEL, `${label}:`);
+    const inColumn = [F, D].find(([, w]) => v.length * w <= W - labelDots);
+    if (inColumn) {
+      put(inColumn, v, left + labelDots);
+      y += Math.max(inColumn[2], LABEL[2]) + 6;
+      return;
     }
-  };
-  const field = (label: string, value: string) => {
-    text(label.toUpperCase(), 20);
-    text(value || '-', compact && label === 'Infringement number' ? 22 : 28);
-    gap(4);
+    y += LABEL[2] + 6;
+    const whole = [F, D].find(([, w]) => v.length * w <= W);
+    if (whole) {
+      put(whole, v);
+      y += whole[2] + 6;
+    } else para(v, D);
   };
 
   const loc = (r.handoff.location ?? {}) as Record<string, unknown>;
   const v = r.vehicle as Record<string, unknown>;
-  const reg = String(v.registration ?? (r.handoff.vehicle as Record<string, unknown> | undefined)?.registration ?? '');
-  const method = o.method ?? r.service?.method;
+  const val = (x: unknown) => (typeof x === 'string' || typeof x === 'number' ? String(x).trim() : '');
+  const reg = val(v.registration) || val((r.handoff.vehicle as Record<string, unknown> | undefined)?.registration);
+  const offence = catalogueOffence(r.offenceCode);
 
   if (o.test) {
     // Draw the em dash, unavailable in Zebra's resident ASCII font.
     body.push(`^FO${left + 170},${y + 12}^GB26,2,2^FS`);
-    text('TEST PRINT');
-    text('NOT A VALID INFRINGEMENT', 20);
+    para('TEST PRINT', F);
+    para('NOT A VALID INFRINGEMENT', D);
     if (o.test === 'calibration') {
-      text('10 mm square', 20);
-      body.push(`^FO${left},${y}^GB80,80,2^FS`, `^FO${left + stock.content - 3},${y}^GB3,80,3^FS`);
+      para('10 mm square', D);
+      body.push(`^FO${left},${y}^GB80,80,2^FS`, `^FO${left + W - 3},${y}^GB3,80,3^FS`);
       gap(90);
     }
   }
-  if (!stock.branding) {
-    text(o.councilName, 34);
-    text('PARKING INFRINGEMENT NOTICE', 30);
-  }
-  rule();
-  field('Infringement number', formatInfringementNumber(r.number));
-  if (!/^\d{20}$/.test(r.number)) throw new Error('A 20-digit infringement number is required.');
+  // Plain stock: the council's name stands in for the preprinted letterhead.
+  if (!stock.branding) centred(o.councilName, F);
+  gap(10);
+  centred('INFRINGEMENT NOTICE', compact ? F : F2);
+  for (const line of legislationLines(offence?.legislation ?? 'Road Safety Road Rules 2017 (Vic)')) centred(line, TEXT);
+  gap(18);
+  row('Infringement No', formatInfringementNumber(r.number));
+  row('Issue Date', noticeDate(r.issuedAt));
+  row('Issue Time', noticeClock(r.issuedAt));
+  row('Officer ID', val(r.officerNumber));
+  gap(18);
+  for (const part of (o.leadIn?.trim() || NOTICE_LEAD_IN_DEFAULT).split(/\r?\n/)) if (part.trim()) para(part, TEXT);
+  gap(12);
+  // The code without its leading zero and the official wording (owner 15/12/2026).
+  para(`${offence?.code ?? r.offenceCode} ${offence?.wording ?? offenceLabel(r.offenceCode)}`, F);
+  gap(12);
+  row('Section', offence ? sectionRef(offence) : '-');
+  gap(12);
+  // Four different times (owner, 15/12/2026); time to is printed for an overstay only. A time on
+  // another day than the offence carries its date.
+  const day = noticeDate(r.offenceAt ?? r.timeFrom);
+  const at = (iso: string) => (noticeDate(iso) === day ? noticeClock(iso) : `${noticeDate(iso)} ${noticeClock(iso)}`);
+  row('Offence Date', day);
+  if (r.offenceAt) row('Offence Time', noticeClock(r.offenceAt));
+  row('Time From', at(r.timeFrom));
+  if (r.timeTo || !r.offenceAt) row('Time To', at(r.timeTo ?? r.issuedAt)); // issued before 15/12/2026: from and to
+  gap(12);
+  put(LABEL, 'Location:');
+  y += LABEL[2] + 6;
+  wholeLines(locationLines(loc), locationLines(loc, true));
+  gap(12);
+  row('Rego', reg);
+  row('Make', val(v.make));
+  row('Type', capitalise(val(v.type)));
+  row('State', val(v.registrationState));
+  gap(12);
+  // Printed as signed with the record, never recalculated (owner 15/12/2026).
+  if (r.penalty) row('Penalty', dollars(r.penalty.cents));
+  if (r.dueDate) row('Due Date', shortDate(r.dueDate));
+  gap(24);
   const height = compact ? 70 : 90;
   body.push(`^FO${barcodeX},${y}^BY${module}^BCN,${height},${compact ? 'N' : 'Y'},N,N,N^FD>;${r.number}^FS`);
-  y += height + (compact ? 14 : 40);
-  field('Date and time of issue', noticeTime(r.issuedAt));
-  field('Offence', `${r.offenceCode} - ${offenceLabel(r.offenceCode)}`);
-  if (r.offenceAt) {
-    // Four different times (owner, 15/12/2026); time to is printed for an overstay only.
-    field('Time from', noticeTime(r.timeFrom));
-    field('Offence time', noticeTime(r.offenceAt));
-    if (r.timeTo) field('Time to', noticeTime(r.timeTo));
-  } else field('Observed', `from ${noticeTime(r.timeFrom)} to ${noticeTime(r.timeTo ?? r.issuedAt)}`); // issued before 15/12/2026
-  text('LOCATION', 20);
-  wholeLines(locationLines(loc), locationLines(loc, true));
-  gap(4);
-  // Owner's test print order; colour, registration type and model follow on their own rows when known.
-  rows([['Rego', reg], ...([['Make', v.make], ['Type', v.type], ['State', v.registrationState], ['Colour', v.colour], ['Reg type', v.registrationType], ['Model', v.model]] as const)
-    .filter(([, value]) => value).map(([label, value]): [string, string] => [label, String(value)])]);
-  gap(4);
-  field('Issuing officer', String(r.officerNumber));
-  if (method) field('Service method', SERVICE_LABEL[method]);
-  rule();
-  if (!stock.statutory) {
-    const terms = o.terms?.trim();
-    if (terms) text(terms);
-    else for (const line of NOTICE_TERMS_PENDING.split(/(?=TO BE CONFIRMED)/)) text(line);
-  }
-  gap(6);
-  text('Keep this notice. Quote the infringement number in any contact with the council.', 22);
+  y += height + (compact ? 20 : 44);
+  if (!stock.statutory) para(o.terms?.trim() || NOTICE_TERMS_PENDING, TEXT);
   gap(40 + stock.footer);
   if (y > (stock.length || 32000)) throw new Error('Notice exceeds the printable region. Check length and footer clearance.');
 

@@ -19,9 +19,9 @@ import { MIN_EVIDENCE_IMAGES, SERVICE_LABEL, VOID_REASON_LABEL } from '../../lib
 import { councilName } from '../../lib/listIndex';
 import { zplCopy, type CopyLine } from '../../lib/noticeCopy';
 import { offenceLabel } from '../../lib/offence';
-import { noticeTerms, printedLabel } from '../../lib/printer';
+import { noticeWording, printedLabel } from '../../lib/printer';
 import { getAmendments, getBundle, signAmendment, type StoredAmendment } from '../../lib/signer';
-import { backendState, getService, isConfigured, onBackendChange, reissue, syncNow } from '../../lib/backend';
+import { backendState, council, isConfigured, onBackendChange, reissue, syncNow } from '../../lib/backend';
 import { formatDateTime } from '../../lib/time';
 import { noticeZpl } from '../../lib/zpl';
 import type { IssuedRecord, ScanRecord, VoidReason } from '../../lib/types';
@@ -108,11 +108,11 @@ export function issuedPackageView(params: Record<string, string>, app: App): Vie
       }
       if (!copy) {
         const printed = await printedLabel(record);
+        // Not printed on the street (posted, or printed before labels were kept): the same notice.
+        const authority = record.penalty?.council ?? await council();
         copy = printed
           ? { lines: zplCopy(printed.zpl), printedAt: printed.at, confirmed: printed.confirmed }
-          // Not printed on the street (posted, or printed before labels were kept): the same notice,
-          // with the service method actually used.
-          : { lines: zplCopy(noticeZpl(record, { councilName: councilName(app.settings.council), terms: await noticeTerms(), method: (await getService(number))?.method })) };
+          : { lines: zplCopy(noticeZpl(record, { councilName: councilName(authority), ...(await noticeWording(authority)) })) };
       }
       if (scan) map.setScans([scan]);
     }

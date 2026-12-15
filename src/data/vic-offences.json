@@ -1,0 +1,918 @@
+{
+ "source": "PlateWatch_VIC_Offence_Wording_Matrix + PlateWatch_Council_Penalty_Configuration_2026-27 (owner, 15/12/2026; draft, not approved for issuance)",
+ "registers": [
+  {
+   "id": "VIC-2026-27",
+   "unitCents": 20910,
+   "from": "2026-07-01",
+   "to": "2027-07-01"
+  }
+ ],
+ "councils": {
+  "com": {
+   "profile": "VIC-MEL",
+   "units": {
+    "701": 0.5,
+    "702": 0.5,
+    "704": 0.5,
+    "705": 0.5,
+    "706": 0.5,
+    "707": 0.5,
+    "708": 0.5,
+    "711": 0.5,
+    "712": 0.5,
+    "713": 0.5,
+    "621": 0.5
+   }
+  },
+  "copp": {
+   "profile": "VIC-PP",
+   "units": {
+    "701": 0.5,
+    "702": 0.5
+   }
+  }
+ },
+ "offences": [
+  {
+   "code": "701",
+   "wording": "Parking for longer than indicated",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 205(1)",
+   "units": 0.2,
+   "maxUnits": 0.5
+  },
+  {
+   "code": "702",
+   "wording": "Parked—fail to pay fee and obey instructions on sign, meter, ticket or ticket-vending machine",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 207(2)",
+   "units": 0.2,
+   "maxUnits": 0.5
+  },
+  {
+   "code": "704",
+   "wording": "Stopped on a bicycle parking area",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 201",
+   "units": 0.2,
+   "maxUnits": 0.5
+  },
+  {
+   "code": "705",
+   "wording": "Stopped on a motor bike parking area",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 202",
+   "units": 0.2,
+   "maxUnits": 0.5
+  },
+  {
+   "code": "706",
+   "wording": "Parked contrary to requirement of parking area",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 209(2)",
+   "units": 0.2,
+   "maxUnits": 0.5
+  },
+  {
+   "code": "707",
+   "wording": "Parked—fail to comply with angle parking requirement",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 210(1)",
+   "units": 0.2,
+   "maxUnits": 0.5
+  },
+  {
+   "code": "708",
+   "wording": "Parked—fail to comply with 90° angle parking requirement",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 210(1)",
+   "units": 0.2,
+   "maxUnits": 0.5
+  },
+  {
+   "code": "711",
+   "wording": "Parked not completely within a parking bay",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 211(2)",
+   "units": 0.2,
+   "maxUnits": 0.5
+  },
+  {
+   "code": "712",
+   "wording": "Parked—long vehicle exceeding minimum number of bays",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 211(3)",
+   "units": 0.2,
+   "maxUnits": 0.5
+  },
+  {
+   "code": "713",
+   "wording": "Parked—wide vehicle exceeding minimum number of bays",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 211(3)",
+   "units": 0.2,
+   "maxUnits": 0.5
+  },
+  {
+   "code": "621",
+   "wording": "Stopped contrary to a no parking sign",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 168(1)",
+   "units": 0.2,
+   "maxUnits": 0.5
+  },
+  {
+   "code": "715",
+   "wording": "Stopped on a marked foot crossing",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 173(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "716",
+   "wording": "Stopped within 10 metres of a marked foot crossing",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 173(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "717",
+   "wording": "Stopped within 3 metres after marked foot crossing",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 173(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "718",
+   "wording": "Stopped within 10 metres before bicycle crossing lights",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 174(2)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "719",
+   "wording": "Stopped within 3 metres after bicycle crossing lights",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 174(2)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "720",
+   "wording": "Stopped in a loading zone",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 179(1)",
+   "units": 1,
+   "maxUnits": null
+  },
+  {
+   "code": "721",
+   "wording": "Stopped in a loading zone longer than 30 minutes",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 179(2)(a)",
+   "units": 1,
+   "maxUnits": null
+  },
+  {
+   "code": "722",
+   "wording": "Stopped in a loading zone longer than indicated time",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 179(2)(b)",
+   "units": 1,
+   "maxUnits": null
+  },
+  {
+   "code": "723",
+   "wording": "Stopped in a truck zone",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 180(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "724",
+   "wording": "Stopped in a mail zone",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 186(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "725",
+   "wording": "Stopped in a works zone",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 181(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "726",
+   "wording": "Stopped in a taxi zone",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 182(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "727",
+   "wording": "Stopped in a bus zone",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 183(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "728",
+   "wording": "Stopped in a permit zone",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 185(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "729",
+   "wording": "Stopped—double park",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 189(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "730",
+   "wording": "Stopped within 1 metre of fire hydrant",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 194(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "731",
+   "wording": "Stopped within 1 metre of fire hydrant indicator",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 194(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "732",
+   "wording": "Stopped within 1 metre of fire plug indicator",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 194(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "733",
+   "wording": "Stopped on a bus stop",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 195(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "734",
+   "wording": "Stopped within 20 metres before a sign indicating a bus stop",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 195(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "735",
+   "wording": "Stopped within 10 metres after a sign indicating a bus stop",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 195(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "736",
+   "wording": "Stopped on a bicycle path",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 197(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "737",
+   "wording": "Stopped on a footpath",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 197(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "738",
+   "wording": "Stopped on a shared path",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 197(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "739",
+   "wording": "Stopped on a dividing strip",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 197(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "740",
+   "wording": "Stopped on a nature strip",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 197(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "623",
+   "wording": "Stopped on a painted island",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 197(1A)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "2575",
+   "wording": "Stopped on a traffic island",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 197(1B)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "741",
+   "wording": "Stopped within 3 metres of a public post box",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 199(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "742",
+   "wording": "Stopped within 20 metres of intersection with traffic lights",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 170(2)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "626",
+   "wording": "Stopped on or across a driveway or other way of access",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 198(2)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "745",
+   "wording": "Parked not facing direction of travel",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 208(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "746",
+   "wording": "Parked not parallel to far left side of two-way road",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 208(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "747",
+   "wording": "Parked not as near as practicable to far left side of two-way road",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 208(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "748",
+   "wording": "Parked not parallel to far left side of one-way road",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 208(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "749",
+   "wording": "Parked not parallel to far right side of one-way road",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 208(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "750",
+   "wording": "Parked not as near as practicable to far left side of one-way road",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 208(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "751",
+   "wording": "Parked not as near as practicable to far right side of one-way road",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 208(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "752",
+   "wording": "Parked less than 1 metre from other vehicle",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 208(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "625",
+   "wording": "Parked less than 3 metres from continuous dividing line or dividing strip",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 208(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "754",
+   "wording": "Parked—fail to leave 3 metres of road for other vehicle to pass",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 208(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "755",
+   "wording": "Parked unreasonably obstructing the path of vehicles",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 208(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "756",
+   "wording": "Parked unreasonably obstructing the path of pedestrians",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 208(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "622",
+   "wording": "Parked in a road related area (except in a median strip parking area) where vehicle not facing direction of adjacent traffic",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 208A(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "758",
+   "wording": "Stopped next to a yellow edge line",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 169",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "759",
+   "wording": "Stopped on a level crossing",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 175(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "760",
+   "wording": "Stopped within 20 metres before level crossing",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 175(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "761",
+   "wording": "Stopped within 20 metres after level crossing",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 175(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "762",
+   "wording": "Stopped on a freeway",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 177(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "763",
+   "wording": "Stopped in an emergency stopping lane",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 178",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "764",
+   "wording": "Stopped in a bus lane",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 187(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "765",
+   "wording": "Stopped in a transit lane",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 187(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "766",
+   "wording": "Stopped in a truck lane",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 187(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "767",
+   "wording": "Stopped in a tram lane",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 187(2)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "768",
+   "wording": "Stopped on a tram track",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 187(2)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "769",
+   "wording": "Stopped in a shared zone",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 188",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "770",
+   "wording": "Stopped in a safety zone",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 190(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "771",
+   "wording": "Stopped within 10 metres before a safety zone",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 190(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "772",
+   "wording": "Stopped within 10 metres after a safety zone",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 190(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "773",
+   "wording": "Stopped near an obstruction",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 191",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "774",
+   "wording": "Stopped on a bridge, causeway, ramp or similar structure with width less than approach road",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 192(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "775",
+   "wording": "Stopped in a tunnel with width less than approach road",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 192(2)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "776",
+   "wording": "Stopped in an underpass with width less than approach road",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 192(2)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "777",
+   "wording": "Stopped on a crest not in a built-up area",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 193(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "778",
+   "wording": "Stopped near a crest not in a built-up area",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 193(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "779",
+   "wording": "Stopped on a curve not in a built-up area",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 193(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "780",
+   "wording": "Stopped near a curve not in a built-up area",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 193(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "781",
+   "wording": "Stopped—obstruct access to a footpath",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 198(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "782",
+   "wording": "Stopped—obstruct access to a bicycle path",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 198(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "783",
+   "wording": "Stopped—obstruct access to a passageway",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 198(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "784",
+   "wording": "Stopped—obstruct access from a footpath",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 198(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "785",
+   "wording": "Stopped—obstruct access from a bicycle path",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 198(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "786",
+   "wording": "Stopped—obstruct access from a passageway",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 198(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "787",
+   "wording": "Stopped heavy vehicle not on shoulder of road",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 200(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "788",
+   "wording": "Stopped long vehicle not on shoulder of road",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 200(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "789",
+   "wording": "Stopped heavy vehicle in built-up area longer than 1 hour",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 200(2)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "790",
+   "wording": "Stopped long vehicle in built-up area longer than 1 hour",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 200(2)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "791",
+   "wording": "Stopped—clearance and side marker lights not operating effectively and visible",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 220(1)(a)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "792",
+   "wording": "Stopped—parking lights not operating effectively and visible",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 220(1)(b)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "793",
+   "wording": "Stopping contrary to a no stopping sign",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 167",
+   "units": 1,
+   "maxUnits": null
+  },
+  {
+   "code": "794",
+   "wording": "Stopping on a children's crossing",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 171(1)",
+   "units": 1,
+   "maxUnits": null
+  },
+  {
+   "code": "795",
+   "wording": "Stopping within 20 metres before a children's crossing",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 171(1)",
+   "units": 1,
+   "maxUnits": null
+  },
+  {
+   "code": "796",
+   "wording": "Stopping within 10 metres after a children's crossing",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 171(1)",
+   "units": 1,
+   "maxUnits": null
+  },
+  {
+   "code": "797",
+   "wording": "Stopped on a pedestrian crossing",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 172(1)",
+   "units": 1,
+   "maxUnits": null
+  },
+  {
+   "code": "798",
+   "wording": "Stopped within 20 metres before pedestrian crossing",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 172(1)",
+   "units": 1,
+   "maxUnits": null
+  },
+  {
+   "code": "799",
+   "wording": "Stopped within 10 metres after pedestrian crossing",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 172(1)",
+   "units": 1,
+   "maxUnits": null
+  },
+  {
+   "code": "800",
+   "wording": "Stopped on a clearway",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 176(1)",
+   "units": 1,
+   "maxUnits": null
+  },
+  {
+   "code": "624",
+   "wording": "Stopped within 20 metres before a sign displaying the words \"tram stop\" or \"tram stop request\"",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 196(1)",
+   "units": 1,
+   "maxUnits": null
+  },
+  {
+   "code": "803",
+   "wording": "Stopped in an accessible parking area either— (a) without a current accessible parking permit clearly displayed in the vehicle; or (b) not in accordance with the permit conditions",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 203(1)",
+   "units": 1,
+   "maxUnits": null
+  },
+  {
+   "code": "620",
+   "wording": "Stopped in a slip lane",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 203A",
+   "units": 1,
+   "maxUnits": null
+  },
+  {
+   "code": "804",
+   "wording": "Stopped within 10 metres of intersection",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 170(3)",
+   "units": 1,
+   "maxUnits": null
+  },
+  {
+   "code": "805",
+   "wording": "Stopped in an intersection",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 170(1)",
+   "units": 1,
+   "maxUnits": null
+  },
+  {
+   "code": "806",
+   "wording": "Parked or stopped on a reserve without consent",
+   "legislation": "Melbourne Parks and Gardens (Joint Trustee Reserves) Regulations 1994",
+   "provision": "reg 28 (candidate)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "807",
+   "wording": "Disobey direction to move vehicle from an accessible parking area",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 203(4)",
+   "units": 1,
+   "maxUnits": null
+  },
+  {
+   "code": "627",
+   "wording": "Stopped on a road within 10 metres before or after a safety zone",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 190(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "948",
+   "wording": "Stopped in a bus only lane",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 187(3)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "949",
+   "wording": "Stopped in a parking area for electric-powered vehicles",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 203B(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "950",
+   "wording": "Stopped in a parking area for the charging of electric-powered vehicles",
+   "legislation": "Road Safety Road Rules 2017 (Vic)",
+   "provision": "r 203C(1)",
+   "units": 0.6,
+   "maxUnits": null
+  },
+  {
+   "code": "618",
+   "wording": "Parked or standing in a council controlled area contrary to a parking sign",
+   "legislation": "Road Safety Act 1986 (Vic)",
+   "provision": "s 90E",
+   "units": 1,
+   "maxUnits": null
+  }
+ ]
+}

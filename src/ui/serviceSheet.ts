@@ -71,7 +71,7 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
       printError = '';
       draw();
       try {
-        if (!await printNotice(r, args.council, method)) printError = 'Physical copy unconfirmed. Check the printer.';
+        if (!await printNotice(r, args.council)) printError = 'Physical copy unconfirmed. Check the printer.';
         ({ prints, printedAt } = await copies(r));
       } catch (e) {
         printError = (e as Error).message;

@@ -1986,7 +1986,7 @@ async function main() {
       lock: document.querySelector('[data-testid=admin-lock]')?.textContent ?? '' };
   });
   if (groups.officer.join() !== 'display,alarm,updates,alerts') throw new Error(`officer settings: ${groups.officer.join()}`);
-  for (const p of ['patrol', 'printer', 'device', 'connection', 'data', 'diagnostics', 'maps']) {
+  for (const p of ['patrol', 'printer', 'wording', 'device', 'connection', 'data', 'diagnostics', 'maps']) {
     if (!groups.admin.includes(p)) throw new Error(`admin settings missing ${p}: ${groups.admin.join()}`);
   }
   if (!/unlocked/i.test(groups.lock)) throw new Error(`admin group should read Unlocked: ${groups.lock}`);
@@ -2339,7 +2339,7 @@ async function main() {
     const routes = ['/', '/new', '/new/timed', '/list/smoke-elsewhere', '/list/smoke-elsewhere/edit', '/list/smoke-elsewhere/report',
       `/record/${scanId}`, '/text', '/dismissed', '/temporary', '/tags', '/alerts', '/history', `/history/day/${today}`,
       '/plate/ELS001', '/plate/ELS001/scans', '/plate/ELS001/lists', '/import', '/settings', '/map',
-      ...['display', 'alarm', 'updates', 'patrol', 'alerts', 'printer', 'device', 'connection', 'data', 'diagnostics', 'maps'].map((p) => `/settings/${p}`)];
+      ...['display', 'alarm', 'updates', 'patrol', 'alerts', 'printer', 'wording', 'device', 'connection', 'data', 'diagnostics', 'maps'].map((p) => `/settings/${p}`)];
     await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     const overflow = [];
     for (const route of routes) {

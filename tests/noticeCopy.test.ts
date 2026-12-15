@@ -14,17 +14,17 @@ const record: IssuedRecord = {
 } as IssuedRecord;
 
 describe('printed notice copy', () => {
-  it('reads back every printed line in order, rules as dividers, without the barcode or the notes', () => {
+  it('reads back every printed line in order, without the barcode or the notes', () => {
     const lines = zplCopy(noticeZpl(record, { councilName: 'City of Port Phillip' }));
     const text = lines.flatMap((l) => (l.kind === 'text' ? [l.text] : []));
     expect(text[0]).toBe('City of Port Phillip');
-    expect(text).toContain('PARKING INFRINGEMENT NOTICE');
-    expect(text).toContain(formatInfringementNumber(record.number));
-    expect(text.join('\n')).toMatch(/Fitzroy St/);
-    expect(text.join('\n')).toMatch(/ABC123/);
+    expect(text[1]).toBe('INFRINGEMENT NOTICE');
+    expect(text).toContain(`Infringement No: ${formatInfringementNumber(record.number)}`);
+    expect(text).toContain('FITZROY STREET');
+    expect(text).toContain('Rego: ABC123');
     expect(text.join('\n')).not.toMatch(/prosecutions/);
     expect(text.some((t) => t.includes('>;'))).toBe(false); // barcode data
-    expect(lines.filter((l) => l.kind === 'rule')).toHaveLength(2);
+    expect(lines.filter((l) => l.kind === 'rule')).toHaveLength(0); // the notice has no rules
   });
 
   it('reads a label and its value printed side by side as one line', () => {

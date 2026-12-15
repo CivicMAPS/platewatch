@@ -1091,7 +1091,7 @@ async function runIssueWizard(args: WizardArgs): Promise<{ result: InfringementR
       }
       if (issueScope !== serverScope()) throw new Error('The test backend changed before signing.');
       const issuedAt = Date.now();
-      const record = buildIssuedRecord({ number: b.number, handoff: args.handoff, values: outcome.values, issuedAt: toLocalIso(issuedAt), ...(args.reissueOf ? { reissueOf: args.reissueOf, reissueReason: args.reissueReason } : {}) });
+      const record = buildIssuedRecord({ number: b.number, handoff: args.handoff, values: outcome.values, issuedAt: toLocalIso(issuedAt), council: authority, ...(args.reissueOf ? { reissueOf: args.reissueOf, reissueReason: args.reissueReason } : {}) });
       const signed = await closeNumber(b.number, record, issuedAt);
       if (!args.reissueOf) await storeSignedIssue(signed, false);
       requestSync(100);

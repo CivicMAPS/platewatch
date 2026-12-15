@@ -11,7 +11,7 @@ import { developmentStock, layout, type Stationery } from './stationery';
 import { sampleLabel, type Sample } from './printFixture';
 import { logDiag } from './diagnostics';
 import { toLocalIso } from './time';
-import type { IssuedRecord, ServiceMethod } from './types';
+import type { IssuedRecord } from './types';
 
 export interface PairedPrinter {
   name: string;
@@ -71,7 +71,20 @@ export function usableWidth(p?: Capabilities) {
 
 export const stockFor = async (council: string) => (await getKv<Stationery>('stock:' + council)) ?? developmentStock(council);
 export const saveStock = (stock: Stationery) => putKv('stock:' + stock.council, stock);
-export const noticeTerms = () => getKv<string>(TERMS_KEY);
+/**
+ * The council's own notice wording (owner 15/12/2026: a council setting): the lead-in before the
+ * offence and the payment, review and court wording. Unset parts print the defaults in zpl.ts. The
+ * terms saved before 15/12/2026 under one key for every council are still read.
+ */
+export interface NoticeWording { leadIn?: string; terms?: string }
+const wordingKey = (council: string) => 'noticeWording:' + council;
+export async function noticeWording(council: string): Promise<NoticeWording> {
+  const saved = await getKv<NoticeWording>(wordingKey(council));
+  const terms = saved?.terms ?? (await getKv<string>(TERMS_KEY));
+  return { ...(saved?.leadIn?.trim() ? { leadIn: saved.leadIn.trim() } : {}), ...(terms?.trim() ? { terms: terms.trim() } : {}) };
+}
+export const saveNoticeWording = (council: string, w: NoticeWording) =>
+  putKv(wordingKey(council), { leadIn: w.leadIn?.trim() ?? '', terms: w.terms?.trim() ?? '' });
 
 type Outcome = 'started' | 'failed' | 'uncertain' | 'transmitted' | 'confirmed' | 'unconfirmed';
 interface Attempt { id: string; at: string; outcome: Outcome; readyAfter?: boolean; /** The label sent, for a notice (the package's printed copy). */ zpl?: string }
@@ -93,7 +106,7 @@ export async function copies(record: IssuedRecord) {
 }
 
 let busy = false;
-async function transmit(council: string, sample: Sample | undefined, record?: IssuedRecord, method?: ServiceMethod) {
+async function transmit(council: string, sample: Sample | undefined, record?: IssuedRecord) {
   if (busy) throw new Error('A print is in progress.');
   busy = true;
   try {
@@ -120,7 +133,7 @@ async function transmit(council: string, sample: Sample | undefined, record?: Is
         throw new Error('Check the council and sensor against the inspected media.');
       layout(stock, width);
       const data = sample ? sampleLabel(sample, stock, width) : noticeZpl(record!, {
-        stock, method, councilName: councilName(council), widthDots: width, terms: await noticeTerms(), test: 'workflow',
+        stock, councilName: councilName(council), widthDots: width, ...(await noticeWording(council)), test: 'workflow',
       });
       label = data;
       sent = true;
@@ -140,5 +153,5 @@ async function transmit(council: string, sample: Sample | undefined, record?: Is
 }
 
 export const printSample = (council: string, sample: Sample) => transmit(council, sample);
-export const printNotice = (record: IssuedRecord, council: string, method?: ServiceMethod) =>
-  transmit(council, undefined, record, method);
+/** The method of service is no longer printed (owner 15/12/2026). */
+export const printNotice = (record: IssuedRecord, council: string) => transmit(council, undefined, record);

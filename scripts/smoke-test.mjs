@@ -2461,6 +2461,8 @@ async function main() {
     // Field test 15/12/2026: another reading of MWD552 arrives, so it stays for review; LKT308 is read
     // cleanly and its timing is accepted at the end of the run with no review screen.
     await p2.evaluate(() => window.__patrol.emit('variant', { plate: 'MWD552', variant: 'MWD562' }));
+    // Phase 02b: the reader's frame counts for the car arrive while it stays in view.
+    await p2.evaluate(() => window.__patrol.emit('votes', { plate: 'MWD552', leader: 'MWD552', frames: 4, votes: { MWD552: 3, MWD562: 1 } }));
     await sight('LKT308');
     await p2.waitForFunction(() => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) => res(ev.target.result.some((o) => o.plate === 'LKT308' && o.status === 'active')); };

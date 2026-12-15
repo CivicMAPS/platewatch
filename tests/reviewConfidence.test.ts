@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { clearsThreshold, DEFAULT_AUTO_REVIEW_THRESHOLD, PERMIT_CONFIDENCE_FLOOR, readAsIs, readConfidence } from '../src/lib/reviewConfidence';
 import { vicSeriesFix } from '../src/lib/plate';
+import { votedReadings } from '../src/lib/patrol';
 import { DEFAULT_SETTINGS } from '../src/lib/types';
 
 describe('readConfidence (field test 15/12/2026)', () => {
@@ -84,5 +85,17 @@ describe('vicSeriesFix', () => {
     expect(vicSeriesFix('1NW7LM', 'VIC')).toBeNull();
     expect(vicSeriesFix('TGS392', 'VIC')).toBeNull();
     expect(vicSeriesFix('7NW7L', 'VIC')).toBeNull();
+  });
+});
+
+describe('votedReadings (phase 02b)', () => {
+  it('puts the reading most frames saw first when more frames saw it', () => {
+    expect(votedReadings('CHE660', ['CHE660', 'CHE860'], { CHE660: 1, CHE860: 4 })).toEqual({ plate: 'CHE860', candidates: ['CHE860', 'CHE660'] });
+  });
+  it('keeps the capture on a tie and orders the rest by count', () => {
+    expect(votedReadings('UFH300', ['UFH300', 'UFH30E'], { UFH300: 2, UFH308: 2, UFH30E: 1 })).toEqual({ plate: 'UFH300', candidates: ['UFH300', 'UFH308', 'UFH30E'] });
+  });
+  it('changes nothing without counts', () => {
+    expect(votedReadings('1QV6HR', ['1QV6HR', '1OV6HR'], undefined)).toEqual({ plate: '1QV6HR', candidates: ['1QV6HR', '1OV6HR'] });
   });
 });

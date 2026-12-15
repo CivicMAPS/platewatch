@@ -32,11 +32,16 @@ plates (`PatrolCamera` variant agreement), and the later frame's reading becomes
 
 Raises the share of reads that clear the review level. Native work ships in an APK.
 
+Rejected: holding a capture until a third frame breaks a tie. A car leaving view would never be
+captured, and the frame for the evidence photo would be gone. Per-character voting over the 15/12
+readings (which carry no frame counts) fixed 1 more plate of 71 (27 against 26 right), 5 more with
+02a; real frame counts are needed first, hence 02b.
+
 | Item | Scope | Acceptance |
 |---|---|---|
-| 02a VIC series at the read | `PlateRules.reading` and `stateReading` (mirrored, shared `plate-readings.tsv`): a VIC 7AB·2CD reading becomes 1AB·2CD | Shared fixture rows pass in Vitest and JUnit |
-| 02b Consensus capture | New `ReadVote` (pure Java, JUnit): readings of one car within the agreement gap are pooled; two exact reads capture at once; a pair that only agrees as variants waits for one more frame (up to the gap) and captures the per-character majority; the others are reported as variants | JUnit cases from the export's corrected pairs; `capture`/`variant` diagnostics carry the votes |
-| 02c O/Q evidence | Record which frames read O and which Q (votes in diagnostics) before any glyph rule | Next export shows O/Q vote splits |
+| 02a VIC series at the read | Done (609fc65). `PlateRules.issuedSeries` and `plate.ts issuedSeries` (mirrored, shared `plate-readings.tsv`): a VIC 7AB·2CD reading, or T read for the 7, becomes 1AB·2CD | Vitest plateRules 199 passed; JUnit PlateRulesTest 9 passed |
+| 02b Frame counts per car | Done, native not built. `ReadVotes` (pure Java) counts each frame's reading of a car before and after capture. The capture takes the reading more frames saw (this frame's on a tie, so capture timing is unchanged and no car is lost); every other reading is a variant; a `votes` event reports counts while the car stays in view (leader change, or every 500 ms). The review puts the most-seen reading first (`votedReadings`), and the `record` diagnostic carries the counts | JUnit ReadVotesTest 6 passed; Vitest; smoke |
+| 02c O/Q evidence | Covered by 02b's counts in the `record` diagnostic: no glyph rule until the next export shows how O/Q splits across frames | Next export shows O/Q vote splits |
 | 02d Calibration rerun | Re-score the next export with `reviewConfidence`; adjust weights only with evidence | Report: share auto-accepted, corrected reads above the level (must stay 0) |
 
 ## 03 · Field qualification

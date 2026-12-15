@@ -49,6 +49,15 @@ the evidence viewer: pinch, double tap, buttons or the mouse wheel to zoom (up t
 *Turn* for a quarter turn (photos saved sideways before the camera fix), *Fit* to reset.
 Transforms go through the CSSOM (the CSP has no `unsafe-inline` styles).
 
+## Read accuracy (phase 02, `docs/plans/FIELD-TEST-2026-12-15.md`)
+
+- **VIC issued series at the read:** a VIC 7AB·2CD reading (or T read for the 7) is read as 1AB·2CD
+  by both readers (`PlateRules.issuedSeries`, `plate.ts issuedSeries`, shared vectors).
+- **Frame counts per car (Android):** `ReadVotes` counts every frame's reading of a car. The capture
+  takes the reading more frames saw, and while the car stays in view a `votes` event updates the
+  counts; the review shows the most-seen reading first and the `record` diagnostic keeps the
+  counts, so the next export can calibrate the review level on real frame agreement.
+
 ## Landscape capture (Android, needs an APK release)
 
 `PatrolCamera.java` bound the preview and analysis with the rotation of the display at start-up

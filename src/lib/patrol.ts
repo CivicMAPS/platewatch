@@ -111,6 +111,34 @@ export interface PlateVariant {
   height?:number;
 }
 
+/**
+ * Phase 02b (field test 15/12/2026): how many frames read each reading of a captured car, sent by
+ * the patrol reader after the capture while the car stays in view (ReadVotes.java).
+ */
+export interface PlateVotes {
+  /** The captured plate (the sighting's `plate`). */
+  plate:string;
+  /** The reading most frames agree on (ties: the latest). */
+  leader:string;
+  frames:number;
+  votes:Record<string, number>;
+}
+
+/**
+ * The review's readings ordered by frame counts: the reading most frames saw first when more frames
+ * saw it than the capture's own reading; the others by count (first-read order on ties). Readings
+ * only counted, never offered, are added. Without counts the readings are unchanged.
+ */
+export function votedReadings(plate:string, candidates:readonly string[], votes:Record<string, number>|undefined):{plate:string; candidates:string[]} {
+  if (!votes || !Object.keys(votes).length) return { plate, candidates:[...candidates] };
+  const all = [...new Set([plate, ...candidates, ...Object.keys(votes)])];
+  const n = (r:string) => votes[r] ?? 0;
+  const order = all.map((r, i) => ({ r, i })).sort((a, b) => n(b.r) - n(a.r) || a.i - b.i).map((x) => x.r);
+  const lead = order[0]!;
+  const primary = n(lead) > n(plate) ? lead : plate;
+  return { plate:primary, candidates:[primary, ...order.filter((r) => r !== primary)] };
+}
+
 /** What the officer kept at review when a capture had other readings (field test item 8). */
 export interface VariantCheck {
   /** Readings offered: the capture's own first, then its variants. */
@@ -168,6 +196,8 @@ interface PatrolPlugin {
   /** A shutter capture with no plate read was answered on the "No plate read" alert; nothing was queued. */
   addListener(event:'noRead', handler:(n:{choice:NoReadChoice; state:string; at:number})=>void):Promise<PluginListenerHandle>;
   addListener(event:'variant', handler:(v:PlateVariant)=>void):Promise<PluginListenerHandle>;
+  /** Phase 02b: frame counts for each reading of a captured car (see PlateVotes). */
+  addListener(event:'votes', handler:(v:PlateVotes)=>void):Promise<PluginListenerHandle>;
   /** Badge text read just after a capture that had none: the make of that vehicle. */
   addListener(event:'badge', handler:(b:{plate:string; badge:string})=>void):Promise<PluginListenerHandle>;
   /** The officer settled on a new zoom; persisted so the next session starts there. */

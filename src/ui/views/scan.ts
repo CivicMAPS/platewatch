@@ -1,4 +1,4 @@
-import { patrol, hasPatrol, frameUrlFor, variantCheck, type PlateVariant, type Sighting } from '../../lib/patrol';
+import { patrol, hasPatrol, frameUrlFor, variantCheck, votedReadings, type PlateVariant, type Sighting } from '../../lib/patrol';
 import { markListUsed } from '../../lib/recentLists';
 import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
 import { defaultListName } from '../../lib/importer';
@@ -377,7 +377,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   const listeners: PluginListenerHandle[] = [];
   /** Patrol captures awaiting review; `variants` are other readings of the same plate seen after it. */
   /** `photo`: brought back after the app was closed (owner 13/12/2026): reviewed from the saved evidence photo, no native frame. */
-  type Queued = {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; variantFrames:Required<PlateVariant>[]; badge?:string; lastAt?:number; lastLocation?:GeoFix|null; rt?:Rt; photo?:{image:Blob; frameHeight:number}};
+  type Queued = {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; variantFrames:Required<PlateVariant>[]; votes?:Record<string, number>; badge?:string; lastAt?:number; lastLocation?:GeoFix|null; rt?:Rt; photo?:{image:Blob; frameHeight:number}};
   /** 1.6.0 (owner 12/12/2026): a timing started at the read (Q4), shown or voided at review. */
   type AutoTiming = { scanId: string; observationId: string; plate: string; decision: Extract<Decision, { kind: 'timed_new' }> };
   /** What the real-time check found for a capture, and what the officer did on the banner. */
@@ -919,6 +919,12 @@ export function scanView(params: Record<string, string>, app: App): View {
         if (shown.plate !== item.s.plate) void logDiag('state_format', { state: item.s.state ?? '', read: item.s.plate, plate: shown.plate, patrol: true });
         ocr = { ...ocr, ...shown };
         plateInput = ocr.plate;
+        if (item.votes) {
+          const voted = votedReadings(ocr.plate, ocr.candidates, item.votes);
+          if (voted.plate !== ocr.plate) void logDiag('vote_leader', { read: ocr.plate, plate: voted.plate, votes: item.votes });
+          ocr = { ...ocr, ...voted };
+          plateInput = ocr.plate;
+        }
         const series = vicSeriesFix(ocr.plate, item.s.state);
         if (series) {
           void logDiag('vic_series_fix', { read: ocr.plate, plate: series });
@@ -1008,6 +1014,13 @@ export function scanView(params: Record<string, string>, app: App): View {
             item.variantFrames.push({plate:v.plate, variant:v.variant, path:v.path, x:v.x ?? 0, y:v.y ?? 0, width:v.width ?? 0, height:v.height ?? 0});
           else void patrol.release({path:v.path});
         }
+      }));
+      // Phase 02b: frame counts for a captured car, kept for its review (latest report wins).
+      listeners.push(await patrol.addListener('votes', v => {
+        const item = [...queue].reverse().find(q => q.s.plate === v.plate);
+        if (!item) return;
+        item.votes = { ...v.votes };
+        for (const r of Object.keys(v.votes)) if (r !== item.s.plate && !item.variants.includes(r)) item.variants.push(r);
       }));
       listeners.push(await patrol.addListener('badge', b => {
         void logDiag('badge', { mode, plate: b.plate, badge: b.badge });
@@ -1337,7 +1350,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     // OCR accuracy in the field: what was read against what the officer confirmed.
     const vc = fromPatrol && ocr ? variantCheck(ocr.candidates, plate) : undefined;
     void logDiag('record', { listId: targetListId, observationId, engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '', stateSource: read?.stateSource ?? null,
-      ...(vc ? { variantsShown: vc.shown, variantChoice: vc.choice } : {}) });
+      ...(vc ? { variantsShown: vc.shown, variantChoice: vc.choice } : {}), ...(fromPatrol && reviewing?.votes ? { votes: reviewing.votes } : {}) });
     return {
       id: extra.id ?? (captureId ??= uid()),
       listId: targetListId,

@@ -14,6 +14,7 @@
  *   PLATEWATCH_WATCHDOG_GRACE_SECONDS  extra wait before the server raises it itself (default 20)
  *   PLATEWATCH_RADIO_ESCALATE_SECONDS  auto-escalate to Code 1 with no radio response (default 0 = manual)
  *   PLATEWATCH_LIST_MODE         development (lists sync both ways) or enforcementmaps (WS5)
+ *   PLATEWATCH_TEST_ISSUES       on: a test server; handsets issue and print notices marked TEST (default off)
  *   PLATEWATCH_CONTROL_SCHEMA    control schema (default platewatch_control; WS4 S1a)
  *   PORT                         default 8787
  *
@@ -105,6 +106,9 @@ if (webUpdatesEnv && webUpdatesEnv !== 'on' && webUpdatesEnv !== 'off') throw ne
 const paymentMode = env.PLATEWATCH_PAYMENT_PROVIDER ?? 'off';
 if (paymentMode !== 'off' && paymentMode !== 'test') throw new Error('PLATEWATCH_PAYMENT_PROVIDER must be off or test.');
 if (paymentMode === 'test' && authMode !== 'development') throw new Error('The test payment provider requires development sign-in.');
+const testIssuesEnv = env.PLATEWATCH_TEST_ISSUES?.trim() || 'off';
+if (testIssuesEnv !== 'on' && testIssuesEnv !== 'off') throw new Error('PLATEWATCH_TEST_ISSUES must be on or off.');
+const testIssues = testIssuesEnv === 'on';
 const appDirCandidate = resolve(env.PLATEWATCH_APP_DIR ?? resolve(here, '../dist'));
 const consoleDir = [resolve(here, 'console'), resolve(here, '../server/console')].find((d) => existsSync(d))!;
 const tokensDir = [resolve(here, 'civicmaps'), resolve(here, '../src/styles/civicmaps')].find((d) => existsSync(d));
@@ -190,6 +194,7 @@ const front = createFront(opened.map((o) => ({
     version: pkg.version,
     offences: offencesEnv(env.PLATEWATCH_OFFENCES),
     sharedHistory: env.PLATEWATCH_SHARED_HISTORY === 'on',
+    testIssues,
     listMode: listMode(env.PLATEWATCH_LIST_MODE),
     releases,
     updateDefaults: {

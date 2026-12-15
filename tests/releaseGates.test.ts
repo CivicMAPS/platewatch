@@ -11,7 +11,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { isTestBackend, requireTestBackend } from '../src/lib/noticeApproval';
+import { checkService, isTestBackend, requireTestBackend } from '../src/lib/noticeApproval';
 
 const root = new URL('../', import.meta.url);
 const read = (p: string) => readFileSync(new URL(p, root), 'utf8');
@@ -168,5 +168,15 @@ describe('the ZQ310 gate blocks live issuance, not field-test releases (owner 15
     expect(() => requireTestBackend('https://platewatch.civicmaps.com.au')).toThrow(/Live issue is blocked/);
     expect(isTestBackend('https://platewatch.civicmaps.com.au')).toBe(false);
     expect(isTestBackend('http://127.0.0.1:8787')).toBe(true);
+  });
+
+  it('a server in test issue mode takes test notices; a test notice may be printed on the street', () => {
+    // Owner 15/12/2026: the signed release tests the whole workflow against a test server.
+    expect(() => requireTestBackend('https://platewatch.civicmaps.com.au', true)).not.toThrow();
+    expect(() => requireTestBackend('https://platewatch.civicmaps.com.au', false)).toThrow(/Connect to a server in test mode/);
+    expect(() => checkService('https://platewatch.civicmaps.com.au', 'hand', 1, true)).not.toThrow();
+    expect(() => checkService('https://platewatch.civicmaps.com.au', 'affix', 1, false)).toThrow(/Live issue is blocked/);
+    expect(() => checkService('https://platewatch.civicmaps.com.au', 'post', 0, false)).not.toThrow();
+    expect(() => checkService('https://platewatch.civicmaps.com.au', 'hand', 0, true)).toThrow(/Confirm the physical copy/);
   });
 });

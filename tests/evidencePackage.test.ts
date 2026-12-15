@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { PDFDocument } from 'pdf-lib';
+import { inflateSync } from 'node:zlib';
+import { PDFDocument, PDFRawStream } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
-import { buildEvidencePackage, handoffPhotoMeta, pdfText, photoIntegrity, photoTimes, when, type PackageInput } from '../server/evidencePackage';
+import { buildEvidencePackage, handoffPhotoMeta, TEST_MARK, pdfText, photoIntegrity, photoTimes, when, type PackageInput } from '../server/evidencePackage';
 import type { IssuedRecord } from '../src/lib/types';
 
 // A 1×1 white PNG.
@@ -88,5 +89,36 @@ describe('photo times in the package (Codex review, PR 27)', () => {
       .toEqual([['Added on the device', '2026-12-09T08:21:00+11:00 (time taken not recorded)']]);
     expect(photoTimes({ capturedAt: '2026-12-09T08:21:00+11:00' })).toEqual([['Added on the device', '2026-12-09T08:21:00+11:00 (time taken not recorded)']]);
     expect(photoTimes({ capturedAt: null })).toEqual([['Taken', '-']]);
+  });
+});
+
+/** Times TEST_MARK is drawn: pdf-lib writes standard-font text as hex in compressed page streams. */
+async function testMarks(bytes: Uint8Array): Promise<number> {
+  const pdf = await PDFDocument.load(bytes);
+  const hex = Buffer.from(TEST_MARK, 'latin1').toString('hex').toUpperCase();
+  let n = 0;
+  for (const [, o] of pdf.context.enumerateIndirectObjects()) {
+    if (!(o instanceof PDFRawStream)) continue;
+    let text: string;
+    try { text = inflateSync(Buffer.from(o.contents)).toString('latin1'); } catch { text = Buffer.from(o.contents).toString('latin1'); }
+    n += text.toUpperCase().split(`<${hex}>`).length - 1;
+  }
+  return n;
+}
+
+describe('test notices (owner 15/12/2026)', () => {
+  it('a test server marks every page, top and bottom, and the cover', async () => {
+    const bytes = await buildEvidencePackage({ ...input([]), test: true });
+    const pages = (await PDFDocument.load(bytes)).getPageCount();
+    expect(await testMarks(bytes)).toBe(pages * 2 + 1);
+  });
+
+  it('a record signed as a test notice is marked on any server', async () => {
+    const bytes = await buildEvidencePackage({ ...input([]), record: { ...record, test: true } });
+    expect(await testMarks(bytes)).toBeGreaterThan(0);
+  });
+
+  it('a live notice on a live server carries no marking', async () => {
+    expect(await testMarks(await buildEvidencePackage(input([])))).toBe(0);
   });
 });

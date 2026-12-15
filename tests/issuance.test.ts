@@ -36,6 +36,9 @@ describe('issuing from the hand-off', () => {
 
   it('records an override of the suggested code', () => {
     const r = buildIssuedRecord({ number: '04471261121001836393', handoff: h({ suggestedCode: '701', basis: 'allowance_exceeded' }, { status: 'not_found' }), values: { offenceCode: '702', notes: ' n ', vehicle: veh }, issuedAt: 'x' });
+    expect(r.test).toBeUndefined();
+    // Issued against a test server: signed as a test notice (owner 15/12/2026).
+    expect(buildIssuedRecord({ number: '04471261121001836393', handoff: h({ suggestedCode: '701', basis: 'allowance_exceeded' }, { status: 'not_found' }), values: { offenceCode: '702', notes: '', vehicle: veh }, issuedAt: 'x', test: true }).test).toBe(true);
     expect(r).toMatchObject({ offenceCode: '702', offenceOverridden: true, internalVariant: 'no_payment', notes: 'n', vehicle: { registration: 'QXS987', colour: 'White' } });
   });
 });

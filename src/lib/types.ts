@@ -568,6 +568,12 @@ export interface IssuedRecord {
   penalty?: { cents: number; units: number; register: string; council: string };
   /** yyyy-mm-dd: the issue date plus 28 days. */
   dueDate?: string;
+  /**
+   * A test notice (owner 15/12/2026): issued against a test server (loopback, or one whose
+   * /api/health lists test-issues). Signed with the record, so every print and the evidence
+   * package carry TEST - NOT A VALID NOTICE, reprints included.
+   */
+  test?: true;
 }
 
 /** Where the officer checked payment (WF-S30). */

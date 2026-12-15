@@ -9,6 +9,8 @@ const env = { account: process.env.CDK_DEFAULT_ACCOUNT, region: (ctx('region') a
 const zoneName = ctx('zoneName') as string;
 const listMode = String(ctx('listMode') ?? 'development');
 if (listMode !== 'development' && listMode !== 'enforcementmaps') throw new Error('listMode must be development or enforcementmaps.');
+const testIssues = String(ctx('testIssues') ?? 'off');
+if (testIssues !== 'on' && testIssues !== 'off') throw new Error('testIssues must be on or off.');
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
 const dns = new DnsStack(app, 'PlateWatchDns', { env, zoneName, description: `PlateWatch: DNS zone for ${zoneName}` });
@@ -24,6 +26,8 @@ new AppStack(app, 'PlateWatchApp', {
   radioEscalateSeconds: Number(ctx('radioEscalateSeconds') ?? 0),
   listMode,
   sharedHistory: String(ctx('sharedHistory') ?? 'off') === 'on',
+  // Test notices, marked TEST - NOT A VALID NOTICE, until live issuance is approved (owner 15/12/2026).
+  testIssues: testIssues === 'on',
   releaseRepo: String(ctx('releaseRepo') ?? 'CivicMAPS/platewatch'),
   // GitHub's OIDC subject with immutable IDs; -c releaseRepoIds= (empty) to trust only the name form.
   releaseRepoIds: String(ctx('releaseRepoIds') ?? 'CivicMAPS@272728341/platewatch@1464882755'),

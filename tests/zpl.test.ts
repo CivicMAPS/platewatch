@@ -3,7 +3,7 @@ import { sampleLabel } from '../src/lib/printFixture';
 import { developmentStock } from '../src/lib/stationery';
 import { describe, expect, it } from 'vitest';
 import { zplCopy } from '../src/lib/noticeCopy';
-import { NOTICE_LEAD_IN_DEFAULT, NOTICE_TERMS_PENDING, locationLines, noticeClock, noticeDate, noticeTime, noticeZpl, wrap, zplText } from '../src/lib/zpl';
+import { NOTICE_LEAD_IN_DEFAULT, NOTICE_TERMS_PENDING, NOTICE_TEST_MARK, locationLines, noticeClock, noticeDate, noticeTime, noticeZpl, wrap, zplText } from '../src/lib/zpl';
 import type { IssuedRecord } from '../src/lib/types';
 
 /** The notice as read back line by line (label and value at one height read as one line). */
@@ -260,5 +260,22 @@ describe('the location on the notice (owner 15/12/2026)', () => {
     const street = z.split('\n').find((l) => l.includes('W'.repeat(70)))!;
     expect(street).toMatch(/\^A0N,18,5\^FB352,1,0,L/);
     expect(lines(z)).toContain('PRAHRAN');
+  });
+});
+
+describe('test notices (owner 15/12/2026)', () => {
+  it('a test record is marked TEST - NOT A VALID NOTICE at the top and the bottom, on both widths', () => {
+    for (const widthDots of [384, 576, 832]) {
+      const l = lines(noticeZpl({ ...record, test: true }, { councilName: 'C', widthDots }));
+      expect(l.slice(0, 2)).toEqual(['TEST', NOTICE_TEST_MARK]);
+      expect(l.slice(-2)).toEqual(['TEST', NOTICE_TEST_MARK]);
+      expect(l.filter((t) => t === NOTICE_TEST_MARK)).toHaveLength(2);
+    }
+  });
+
+  it('a live record carries no test marking', () => {
+    const l = lines(noticeZpl(record, { councilName: 'C', widthDots: 384 }));
+    expect(l).not.toContain(NOTICE_TEST_MARK);
+    expect(l).not.toContain('TEST');
   });
 });

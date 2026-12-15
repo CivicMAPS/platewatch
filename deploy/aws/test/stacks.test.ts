@@ -10,7 +10,7 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const app = new cdk.App();
 const env = { region: 'ap-southeast-2' };
 const dns = new DnsStack(app, 'Dns', { env, zoneName: 'platewatch.civicmaps.com.au' });
-const stack = new AppStack(app, 'App', { env, zone: dns.zone, domainName: 'platewatch.civicmaps.com.au', repoRoot, council: 'com', timeZone: 'Australia/Melbourne', hotAckSeconds: 60, radioEscalateSeconds: 0, listMode: 'development', sharedHistory: false, releaseRepo: 'CivicMAPS/platewatch', releaseRepoIds: 'CivicMAPS@272728341/platewatch@1464882755', githubOidcExists: false });
+const stack = new AppStack(app, 'App', { env, zone: dns.zone, domainName: 'platewatch.civicmaps.com.au', repoRoot, council: 'com', timeZone: 'Australia/Melbourne', hotAckSeconds: 60, radioEscalateSeconds: 0, listMode: 'development', sharedHistory: false, testIssues: true, releaseRepo: 'CivicMAPS/platewatch', releaseRepoIds: 'CivicMAPS@272728341/platewatch@1464882755', githubOidcExists: false });
 const t = Template.fromStack(stack);
 
 test('database: private, encrypted, backed up, protected', () => {
@@ -39,6 +39,7 @@ test('server environment matches server/main.ts: auth mode, list mode, S3 photos
   assert.equal(env.PLATEWATCH_AUTH_MODE, 'development');
   assert.equal(env.PLATEWATCH_LIST_MODE, 'development');
   assert.equal(env.PLATEWATCH_SHARED_HISTORY, 'off');
+  assert.equal(env.PLATEWATCH_TEST_ISSUES, 'on');
   assert.equal(env.PLATEWATCH_PHOTO_STORAGE, 's3');
   assert.ok(env.S3_BUCKET && env.S3_REGION);
   for (const k of Object.keys(env)) assert.ok(!k.startsWith('S3_ACCESS') && !k.startsWith('S3_SECRET'), `${k}: the task role supplies S3 credentials`);

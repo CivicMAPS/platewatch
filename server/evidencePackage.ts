@@ -47,6 +47,8 @@ export interface PackageStatement {
 
 export interface PackageInput {
   councilName: string;
+  /** A test server (PLATEWATCH_TEST_ISSUES=on): every page is marked as not a valid notice. */
+  test?: boolean;
   /** IANA zone the council works in, for times the server recorded in UTC. */
   timeZone?: string;
   generatedAt: string;
@@ -116,6 +118,8 @@ export function photoIntegrity(ph: Pick<PackagePhoto, 'sha256' | 'bytes'>): { st
 /* ───────────── Layout ───────────── */
 
 const A4: [number, number] = [595.28, 841.89];
+/** Printed on every page of a test notice's package (owner 15/12/2026). */
+export const TEST_MARK = 'TEST - NOT A VALID NOTICE';
 const M = 48;
 const W = A4[0] - M * 2;
 const INK = rgb(0.1, 0.1, 0.12);
@@ -257,8 +261,12 @@ export async function buildEvidencePackage(p: PackageInput): Promise<Uint8Array>
   pdf.setProducer('PlateWatch backend');
   pdf.setCreationDate(new Date(p.generatedAt));
 
+  // A test notice (owner 15/12/2026): issued on a test server or signed as a test record.
+  const test = !!p.test || r.test === true;
+
   // 1. Cover.
   d.newPage(p.councilName);
+  if (test) d.text(TEST_MARK, { size: 14, font: d.bold });
   d.text('PARKING INFRINGEMENT - EVIDENCE PACKAGE', { size: 14, font: d.bold });
   d.y -= 10;
   d.rows('Summary', [
@@ -467,6 +475,10 @@ export async function buildEvidencePackage(p: PackageInput): Promise<Uint8Array>
     pg.drawText(pdfText(`${p.councilName} - Infringement ${n}`), { x: M, y: M - 20, size: 8, font: d.font, color: MUTED });
     const label = `Page ${k + 1} of ${pages.length}`;
     pg.drawText(label, { x: M + W - d.font.widthOfTextAtSize(label, 8), y: M - 20, size: 8, font: d.font, color: MUTED });
+    if (test) {
+      pg.drawText(TEST_MARK, { x: M, y: A4[1] - M + 18, size: 10, font: d.bold, color: INK });
+      pg.drawText(TEST_MARK, { x: M + W - d.bold.widthOfTextAtSize(TEST_MARK, 8), y: M - 32, size: 8, font: d.bold, color: INK });
+    }
   }
   return pdf.save();
 }

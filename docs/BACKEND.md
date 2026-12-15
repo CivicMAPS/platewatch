@@ -92,6 +92,7 @@ PostgreSQL. For a LAN `http://` address, build the app with
 | `PLATEWATCH_WATCHDOG_GRACE_SECONDS` | no | `20` | Extra wait before the server raises a soft Code 1 the handset did not |
 | `PLATEWATCH_RADIO_ESCALATE_SECONDS` | no | `0` | Auto-escalate a soft Code 1 with no radio response (0 = manual) |
 | `PLATEWATCH_LIST_MODE` | no | `development` | How lists sync (WS5). `development`: every list both ways between all handsets. `enforcementmaps`: system lists only from the console (handsets read-only); each officer's own lists kept for that officer |
+| `PLATEWATCH_TEST_ISSUES` | no | `off` | `on`: a test server (owner 15/12/2026). `/api/health` lists `test-issues`; the signed app then issues and prints against it, every notice signed as a test record and printed TEST - NOT A VALID NOTICE at the top and the bottom, and every evidence package page marked. `off`: the app refuses live issues until the ZQ310 gate closes |
 | `PLATEWATCH_CONTROL_SCHEMA` | no | `platewatch_control` | Schema holding councils, branches and contexts (§4a) |
 | `PORT` | no | `8787` | Listen port |
 

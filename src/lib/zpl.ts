@@ -1,7 +1,7 @@
 /**
  * The street copy of the infringement notice in ZPL for Zebra ZQ mobile printers (owner 09/12/2026:
  * "Bluetooth mobile printer", "Zebra series"). Pure: the record in, the label out. Sized for 4-inch
- * media at 203 dpi (ZQ520 / ZQ620 / ZQ630); the label length grows with its content.
+ * media at 203 dpi by default for existing callers; compact profiles use fixed-pitch fonts.
  *
  * The penalty amount and how to pay, ask for a review or elect to go to court are the council's
  * wording: until the council supplies it the notice says so plainly (NOTICE_TERMS_PENDING), never a
@@ -20,6 +20,9 @@ export interface NoticeOptions {
   terms?: string;
   /** Print width in dots (832 = 104 mm at 203 dpi). */
   widthDots?: number;
+  /** Measured blank-space reservation for preprinted stationery; omit for plain stock. */
+  preprintedHeaderDots?: number;
+  preprintedFooterDots?: number;
   /** The method actually used at service (it can change from the wizard's choice, e.g. to post). */
   method?: ServiceMethod;
 }
@@ -34,14 +37,18 @@ export function noticeTime(iso: string): string {
 }
 
 /** Field data for ^FH: printable ASCII only, with the ZPL control characters hex-escaped. */
-export function zplText(s: string): string {
+function asciiText(s: string): string {
   return s
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
     .replace(/[–—]/g, '-')
-    .replace(/[^\x20-\x7e]/g, '?')
+    .replace(/[^\x20-\x7e]/g, '?');
+}
+
+export function zplText(s: string): string {
+  return asciiText(s)
     .replace(/_/g, '_5F')
     .replace(/\^/g, '_5E')
     .replace(/~/g, '_7E');
@@ -69,14 +76,24 @@ export function wrap(s: string, width: number): string[] {
 
 export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
   const width = o.widthDots ?? 832;
-  const left = 24;
+  if (!Number.isInteger(width) || width < 384 || width > 832) throw new Error('Unsupported print width.');
+  const compact = width <= 576;
+  const left = compact ? 16 : 24;
+  const header = o.preprintedHeaderDots ?? 0;
+  const footer = o.preprintedFooterDots ?? 0;
+  if (![header, footer].every(n => Number.isInteger(n) && n >= 0 && n <= 4000)) throw new Error('Invalid stationery clearance.');
   const body: string[] = [];
-  let y = 24;
+  let y = Math.max(24, header);
   const text = (s: string, size = 26, bold = false) => {
-    const cols = Math.floor((width - left * 2) / (size * 0.55));
-    for (const line of wrap(s, cols)) {
-      body.push(`^FO${left},${y}^A0N,${size},${bold ? Math.round(size * 1.05) : size}^FH^FD${zplText(line)}^FS`);
-      y += size + 6;
+    // D: 18x10 + 2-dot gap; F: 26x13 + 3-dot gap (Zebra font matrices).
+    // Use the smaller D font for labels and the full formatted infringement number.
+    const small = size <= 22;
+    const h = compact ? (small ? 18 : 26) : size;
+    const font = compact ? (small ? 'DN,18,10' : 'FN,26,13') : `0N,${size},${bold ? Math.round(size * 1.05) : size}`;
+    const cols = Math.floor((width - left * 2) / (compact ? (small ? 12 : 16) : size * 0.55));
+    for (const line of wrap(asciiText(s), cols)) {
+      body.push(`^FO${left},${y}^A${font}^FH^FD${zplText(line)}^FS`);
+      y += h + 6;
     }
   };
   const gap = (n = 10) => (y += n);
@@ -86,7 +103,7 @@ export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
   };
   const field = (label: string, value: string) => {
     text(label.toUpperCase(), 20, true);
-    text(value || '-', 28);
+    text(value || '-', compact && label === 'Infringement number' ? 22 : 28);
     gap(4);
   };
 
@@ -95,12 +112,23 @@ export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
   const reg = String(v.registration ?? (r.handoff.vehicle as Record<string, unknown> | undefined)?.registration ?? '');
   const method = o.method ?? r.service?.method;
 
-  text(o.councilName, 34, true);
-  text('PARKING INFRINGEMENT NOTICE', 30, true);
+  if (!header) {
+    text(o.councilName, 34, true);
+    text('PARKING INFRINGEMENT NOTICE', 30, true);
+  }
   rule();
   field('Infringement number', formatInfringementNumber(r.number));
-  body.push(`^FO${left},${y}^BY3^BCN,90,Y,N,N^FD${r.number.replace(/\D/g, '')}^FS`);
-  y += 90 + 40;
+  const digits = r.number.replace(/\D/g, '');
+  if (compact) {
+    // 20 numeric digits in Code 128 automatic packing: 145 modules at 2 dots,
+    // plus two 20-dot quiet zones, fits 384 dots. Text is printed above separately.
+    if (!/^\d{20}$/.test(digits)) throw new Error('A 20-digit infringement number is required for compact printing.');
+    body.push(`^FO${left + 20},${y}^BY2^BCN,70,N,N,N,A^FD${digits}^FS`);
+    y += 84;
+  } else {
+    body.push(`^FO${left},${y}^BY3^BCN,90,Y,N,N^FD${digits}^FS`);
+    y += 90 + 40;
+  }
   field('Date and time of issue', noticeTime(r.issuedAt));
   field('Offence', `${r.offenceCode} - ${offenceLabel(r.offenceCode)}`);
   field('Observed', `from ${noticeTime(r.timeFrom)} to ${noticeTime(r.timeTo)}`);
@@ -112,7 +140,7 @@ export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
   text(o.terms?.trim() || NOTICE_TERMS_PENDING, 24);
   gap(6);
   text('Keep this notice. Quote the infringement number in any contact with the council.', 22);
-  gap(40);
+  gap(40 + footer);
 
   return `^XA^CI0^PW${width}^LL${y}^LH0,0\n${body.join('\n')}\n^PQ1^XZ\n`;
 }

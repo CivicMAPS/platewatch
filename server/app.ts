@@ -175,7 +175,9 @@ export function createApp(db: Db, cfg: Config) {
     await db.query('select 1');
     // features: what handsets may rely on. tag-permits: PX2 tags and permit details on tags are kept.
     // handoff-1.1: issued records with hand-off contract 1.1 are accepted (server/handoffContract.ts).
-    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features: ['tag-permits', 'handoff-1.1'] };
+    // handoff-1.2: and 1.2, which adds offence 728 (permit zone, no valid permit; owner 15/12/2026).
+    // field-permits: permits added at the vehicle keep their details (number, dates, types, area).
+    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits'] };
   });
 
   /* ─────────────────────────── Device API ─────────────────────────── */
@@ -468,17 +470,25 @@ export function createApp(db: Db, cfg: Config) {
 
   const TAG_KINDS = ['disability', 'px2', 'emergency', 'permit'];
   const TAG_STATES = ['VIC', 'NSW', 'QLD', 'SA', 'WA', 'TAS', 'ACT', 'NT'];
-  /** A disability / PX2 permit's details (number, issuing state, expiry), text fields only; null otherwise. */
+  const TAG_PERMIT_TYPES = ['RPA', 'RSP', 'RP', 'FS', 'CS'];
+  /**
+   * A permit's details on a tag, known fields only; null otherwise. Disability / PX2: number, issuing
+   * state, expiry. A permit added at the vehicle (owner 15/12/2026): also valid from and its types.
+   */
   const tagPermit = (v: unknown): string | null => {
     if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
     const src = v as Record<string, unknown>;
-    const out: Record<string, string> = {};
+    const out: Record<string, unknown> = {};
     const number = str(src.number, 40).trim();
     const state = str(src.state, 3).trim().toUpperCase();
     const expires = str(src.expires, 10).trim();
+    const validFrom = str(src.validFrom, 10).trim();
+    const types = Array.isArray(src.types) ? [...new Set(src.types.filter((t): t is string => typeof t === 'string' && TAG_PERMIT_TYPES.includes(t)))] : [];
     if (number) out.number = number;
     if (TAG_STATES.includes(state)) out.state = state;
     if (/^\d{4}-\d{2}-\d{2}$/.test(expires)) out.expires = expires;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(validFrom)) out.validFrom = validFrom;
+    if (types.length) out.types = types;
     return Object.keys(out).length ? JSON.stringify(out) : null;
   };
   /** A permit tag's place (council, parking area, street), text fields only; null for other kinds. */
@@ -510,7 +520,8 @@ export function createApp(db: Db, cfg: Config) {
     const b = await c.body<{ plate?: string; kind?: string; createdAt?: number; sourceScanId?: string; confirmedDay?: string; where?: unknown; permit?: unknown; source?: string }>();
     const kind = need(str(b.kind, 16), 'kind');
     if (!key || !TAG_KINDS.includes(kind)) throw new HttpError(400, 'tag', 'Plate and kind (disability / px2 / emergency / permit) required.');
-    const permitTag = kind === 'disability' || kind === 'px2';
+    // Permit details are kept for disability / PX2 tags and for permits added at the vehicle.
+    const permitTag = kind === 'disability' || kind === 'px2' || (kind === 'permit' && b.source === 'manual');
     const createdAt = num(b.createdAt);
     if (createdAt === null) throw new HttpError(400, 'createdAt', 'createdAt required.');
     const removed = await changeTags(async (q) => {
@@ -548,7 +559,8 @@ export function createApp(db: Db, cfg: Config) {
       return !!row?.removed;
     });
     // permits: this server keeps PX2 and permit details (older servers dropped them and said nothing).
-    return { key, removed, permits: true };
+    // fieldPermits: and the details of permits added at the vehicle.
+    return { key, removed, permits: true, fieldPermits: true };
   });
 
   /** A tag removed on a handset (not confirmed at a vehicle check). */

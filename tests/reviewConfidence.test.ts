@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import { clearsThreshold, DEFAULT_AUTO_REVIEW_THRESHOLD, PERMIT_CONFIDENCE_FLOOR, readAsIs, readConfidence } from '../src/lib/reviewConfidence';
+import { vicSeriesFix } from '../src/lib/plate';
+import { DEFAULT_SETTINGS } from '../src/lib/types';
+
+describe('readConfidence (field test 15/12/2026)', () => {
+  it('scores a clean standard read 100', () => {
+    expect(readConfidence({ plate: '1AB2CD', raw: '1AB2CD', state: 'VIC' })).toEqual({ score: 100, reasons: [] });
+    expect(readConfidence({ plate: 'ABC123', raw: 'ABC 123' }).score).toBe(100);
+  });
+
+  it('does not count the VIC emblem or a plate-edge glyph as a correction', () => {
+    expect(readAsIs('1QRX6QX', '1QR6QX')).toBe(true);
+    expect(readAsIs('I1AB2CD', '1AB2CD')).toBe(true);
+    expect(readAsIs('1AB2CD|VIC', '1AB2CDVIC')).toBe(true);
+    expect(readConfidence({ plate: '1AB2CD', raw: '1ABX2CD' }).score).toBe(100);
+  });
+
+  it('lowers the score for a characters fix', () => {
+    expect(readAsIs('IPJ50D', '1PJ5OD')).toBe(false);
+    const c = readConfidence({ plate: 'YSF822', raw: 'YSF8Z2' });
+    expect(c.score).toBe(70);
+    expect(c.reasons).toEqual(['format_fix']);
+  });
+
+  it('lowers the score for each other reading of the car', () => {
+    expect(readConfidence({ plate: 'UFH300', variants: ['UFH308'] }).score).toBe(75);
+    expect(readConfidence({ plate: 'UFH300', variants: ['UFH308', 'UFH30B', 'UFH300'] }).score).toBe(50);
+  });
+
+  it('lowers the score for O or Q, which VIC issues and the reader confuses', () => {
+    expect(readConfidence({ plate: 'ZOK349', raw: 'ZOK349' })).toEqual({ score: 70, reasons: ['o_q'] });
+    expect(readConfidence({ plate: '1QV6HR', raw: '1QV6HR' }).score).toBe(70);
+  });
+
+  it('flags a VIC 1AB2CD-shape read outside the issued series (the misread leading 1)', () => {
+    const c = readConfidence({ plate: '7NW7LM', raw: '7NW7LM', state: 'VIC' });
+    expect(c.score).toBe(50);
+    expect(c.reasons).toContain('vic_series');
+    expect(readConfidence({ plate: '7NW7LM', state: 'NSW' }).reasons).not.toContain('vic_series');
+    expect(readConfidence({ plate: '2AG1AA', state: 'VIC' }).score).toBe(100);
+  });
+
+  it('caps non-standard formats and gives no plate 0', () => {
+    expect(readConfidence({ plate: 'SAMSUNG' }).score).toBe(40);
+    expect(readConfidence({ plate: '' })).toEqual({ score: 0, reasons: ['not_plate'] });
+    expect(readConfidence({ plate: 'DTCOM1', variants: ['DTC0M1', 'OTCOM1'] }).score).toBe(0);
+  });
+
+  it('applies the threshold, with 0 meaning off', () => {
+    const c = { score: 90, reasons: [] };
+    expect(clearsThreshold(c, 90)).toBe(true);
+    expect(clearsThreshold(c, 95)).toBe(false);
+    expect(clearsThreshold({ score: 100, reasons: [] }, 0)).toBe(false);
+  });
+
+  it('defaults to the recommended threshold, never below the permit floor', () => {
+    expect(DEFAULT_SETTINGS.autoReviewThreshold).toBe(DEFAULT_AUTO_REVIEW_THRESHOLD);
+    expect(DEFAULT_AUTO_REVIEW_THRESHOLD).toBeGreaterThanOrEqual(PERMIT_CONFIDENCE_FLOOR);
+  });
+
+  it('auto-accepts none of the reads the officer corrected in the 15/12/2026 export', () => {
+    // Officer-corrected reads from the export, with what the patrol reader logged.
+    const corrected = [
+      { plate: '7NW7LM', raw: '7NW7LM', variants: ['1NW7LM'] },
+      { plate: '1OV6HR', raw: '1OV6HR', variants: ['1QV6HR'] },
+      { plate: 'UFH300', raw: 'UFH300', variants: ['UFH308'] },
+      { plate: 'CHE660', raw: 'CHE660', variants: ['CHE860'] },
+      { plate: 'TUA558', raw: 'TUA55B' },
+      { plate: 'ZOK349', raw: 'ZOK349' },
+      { plate: 'COH43J', raw: 'COH43J' },
+    ];
+    for (const r of corrected) expect(clearsThreshold(readConfidence({ ...r, state: 'VIC' }), 80), r.plate).toBe(false);
+  });
+});
+
+describe('vicSeriesFix', () => {
+  it('offers the leading 1 for a VIC 7AB2CD read', () => {
+    expect(vicSeriesFix('7NW7LM', 'VIC')).toBe('1NW7LM');
+    expect(vicSeriesFix('7WY3NC', undefined)).toBe('1WY3NC');
+  });
+  it('leaves other states, other formats and issued series alone', () => {
+    expect(vicSeriesFix('7NW7LM', 'QLD')).toBeNull();
+    expect(vicSeriesFix('1NW7LM', 'VIC')).toBeNull();
+    expect(vicSeriesFix('TGS392', 'VIC')).toBeNull();
+    expect(vicSeriesFix('7NW7L', 'VIC')).toBeNull();
+  });
+});

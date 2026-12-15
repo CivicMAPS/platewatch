@@ -10,9 +10,9 @@
 import { spaceTypeOf } from './restriction';
 import { host } from './host';
 import { sameVehicleLink } from './lookalike';
-import { OFFENCE_LABEL, PAID_TO_GRACE_MINUTES, shortfallMinutes, type InternalVariant, type OffenceOffer } from './offence';
+import { OFFENCE_LABEL, PAID_TO_GRACE_MINUTES, shortfallMinutes, type InternalVariant, type OffenceCode, type OffenceOffer } from './offence';
 import { formatClock, formatDuration, toLocalIso } from './time';
-import type { InfringementRecord, LookalikeLink, Observation, PaymentCheck, ScanRecord, TimedList, VehicleDetails } from './types';
+import type { InfringementRecord, LookalikeLink, Observation, PaymentCheck, PermitZoneList, ScanRecord, TimedList, VehicleDetails } from './types';
 import { plateReentry } from './vehicle';
 import { variantFor } from './issuance';
 import { normalisePlate } from './plate';
@@ -24,7 +24,7 @@ type HandoffBody = Record<string, unknown> & {
   handoffId: string;
   source: 'platewatch';
   officerNumber: string;
-  offence: { suggestedCode: '701' | '702'; basis: OffenceOffer['basis']; internalVariant?: InternalVariant } & Record<string, unknown>;
+  offence: { suggestedCode: OffenceCode; basis: OffenceOffer['basis']; internalVariant?: InternalVariant } & Record<string, unknown>;
   times: { timeFrom: string; timeTo: string } & Record<string, unknown>;
 };
 
@@ -233,6 +233,124 @@ export function buildHandoff(args: {
   return { schemaVersion: minimumHandoffVersion(body), ...body };
 }
 
+/**
+ * 728 at a permit-zone check (owner 15/12/2026; hand-off contract 1.2): the pre-fill for the wizard.
+ * The offence is at the scan, so time from and time to are the scan time; there is no timing
+ * (`sighting.observationId` null) and no payment. `permitsOnRecord`: permits held for the plate,
+ * none counting here. `checkedAt`: when the officer checked the vehicle for a displayed permit.
+ */
+export function buildPermitZoneHandoff(args: {
+  handoffId: string;
+  /** The permit zone list, or the timed kerb that is a permit zone at this time. */
+  list: PermitZoneList | TimedList;
+  zone: { councilCode: string; rpa: string };
+  scan: ScanRecord;
+  permitsOnRecord: number;
+  checkedAt: number;
+  officerNumber: string;
+  device: string;
+  vehicle: VehicleDetails;
+  plateSecondEntry: { plate: string; at: number };
+}): InfringementHandoff {
+  if (plateReentry(args.scan.plate, args.plateSecondEntry.plate) !== 'match') throw new Error('The licence plate entries do not match.');
+  if (args.scan.outcome !== 'permit_unconfirmed') throw new Error('Only a permit-zone check with no valid permit can become a 728.');
+  if (args.scan.captureMethod === 'typed') throw new Error('Capture a photo before issuing an infringement.');
+  const { list: l, scan } = args;
+  const segment = scan.meta.segment ?? l.segment;
+  const loc = scan.meta.location;
+  const at = scan.meta.capturedAt;
+  const pay = scan.meta.payment;
+  const lookalike = actedLookalike(scan.lookalikes);
+  const zoneText = args.zone.rpa ? `permit zone (area ${args.zone.rpa})` : 'permit zone';
+  const body: HandoffBody = {
+    handoffId: args.handoffId,
+    source: 'platewatch',
+    officerNumber: args.officerNumber,
+    device: args.device,
+    location: {
+      listId: l.id,
+      ...(l.type === 'timed' && l.displayId ? { displayId: l.displayId } : {}),
+      ...(l.externalId ? { externalId: l.externalId } : {}),
+      street: segment.street,
+      fromStreet: segment.fromStreet,
+      toStreet: segment.toStreet,
+      side: segment.side,
+      ...(segment.suburb ? { suburb: segment.suburb } : {}),
+      ...(pay?.parkingArea ? { parkingArea: pay.parkingArea } : l.type === 'timed' && l.payment?.parkingArea ? { parkingArea: l.payment.parkingArea } : {}),
+      easyPark: (pay?.easyPark ?? []).filter(Boolean),
+      payStay: [...new Set((pay?.payStay ?? []).map((z) => z.zone).filter(Boolean))],
+      ...(l.patrolZone ? { patrolZone: l.patrolZone } : {}),
+      ...(loc ? { lat: loc.latitude, lng: loc.longitude, accuracyM: loc.accuracy } : {}),
+    },
+    vehicle: {
+      registration: scan.plate,
+      registrationState: args.vehicle.registrationState || 'VIC',
+      registrationType: args.vehicle.registrationType.trim(),
+      make: args.vehicle.make.trim(),
+      type: args.vehicle.bodyType.trim(),
+      colour: args.vehicle.colour.trim(),
+      plateReentry: { second: normalisePlate(args.plateSecondEntry.plate), matched: true, at: iso(args.plateSecondEntry.at) },
+      ocrText: scan.ocrText,
+      corrected: scan.corrected,
+      plateCheckedOnVehicle: false,
+      ...(lookalike ? { lookalike: { readAs: lookalike.readAs, candidatePlate: lookalike.candidatePlate, source: lookalike.source, choice: lookalike.choice, decidedAt: iso(lookalike.decidedAt) } } : {}),
+    },
+    offence: {
+      suggestedCode: '728',
+      basis: 'no_valid_permit',
+      restrictionCode: scan.meta.restriction?.code ?? 'PZ',
+      spaceType: 'permit_zone',
+      permitCheck: {
+        permitsOnRecord: Math.max(0, Math.floor(args.permitsOnRecord)),
+        checkedAt: iso(args.checkedAt),
+        zone: { councilCode: args.zone.councilCode, rpa: args.zone.rpa },
+      },
+    },
+    times: { timeFrom: iso(at), timeTo: iso(at), scanAt: iso(at) },
+    evidence: [{
+      scanId: scan.id,
+      role: 'current_scan' as const,
+      capturedAt: iso(at),
+      sha256: scan.sha256,
+      mime: 'image/jpeg' as const,
+      ...(loc ? { lat: loc.latitude, lng: loc.longitude, accuracyM: loc.accuracy } : {}),
+    }],
+    notesTemplate: [
+      `Parked in ${zoneText} at ${hms(at)}.`,
+      args.permitsOnRecord ? `${args.permitsOnRecord} permit${args.permitsOnRecord === 1 ? '' : 's'} on record for ${scan.plate}, none valid here.` : `No permit on record for ${scan.plate}.`,
+      `Vehicle checked for a displayed permit at ${hms(args.checkedAt)}: none valid.`,
+      ...(lookalike ? [`Plate read as ${lookalike.readAs}; linked to ${lookalike.candidatePlate} by officer at ${hms(lookalike.decidedAt)}.`] : []),
+    ].join(' '),
+    sighting: { observationId: null, scanId: scan.id, scanCount: 1 },
+  };
+  return { schemaVersion: minimumHandoffVersion(body), ...body };
+}
+
+/** The wizard's result as the record kept on the scan (shared by timed offences and 728). */
+export function infringementRecordOf(handoff: InfringementHandoff, result: InfringementResult & { number: string }): InfringementRecord {
+  const suggested = handoff.offence.suggestedCode;
+  const code = result.offenceCode ?? suggested;
+  return {
+    status: result.status === 'issued' ? 'issued' : 'cancelled',
+    sync: result.sync ?? 'pending',
+    pinSource: 'device',
+    handoffId: handoff.handoffId,
+    number: result.number,
+    offenceCode: code,
+    offenceOverridden: code !== suggested,
+    timeFrom: result.timeFrom ?? Date.parse(handoff.times.timeFrom),
+    timeTo: result.timeTo ?? Date.parse(handoff.times.timeTo),
+    ...(result.issuedAt !== undefined ? { issuedAt: result.issuedAt } : {}),
+    officerNumber: handoff.officerNumber,
+    ...(code === '702' ? { internalVariant: variantFor(handoff, '702') } : {}),
+  };
+}
+
+/** 728: store the wizard's result on the permit-zone scan (there is no timing to close). */
+export function applyPermitZoneResult(scan: ScanRecord, handoff: InfringementHandoff, result: InfringementResult): ScanRecord {
+  return result.number ? { ...scan, infringement: infringementRecordOf(handoff, { ...result, number: result.number }) } : scan;
+}
+
 /** Requirements §11: store the wizard's result on the scan and close the timing as issued. */
 /** The wizard issued a number but its sighting changed or was deleted meanwhile: the officer must note the number. */
 export function notAttached(number: string): string {
@@ -245,21 +363,7 @@ export function applyInfringementResult(args: { scan: ScanRecord; observation: O
 } {
   const { scan, observation, handoff, result } = args;
   if (!result.number) return { scan, observation };
-  const suggested = handoff.offence.suggestedCode;
-  const record: InfringementRecord = {
-    status: result.status === 'issued' ? 'issued' : 'cancelled',
-    sync: result.sync ?? 'pending',
-    pinSource: 'device',
-    handoffId: handoff.handoffId,
-    number: result.number,
-    offenceCode: result.offenceCode ?? suggested,
-    offenceOverridden: (result.offenceCode ?? suggested) !== suggested,
-    timeFrom: result.timeFrom ?? Date.parse(handoff.times.timeFrom),
-    timeTo: result.timeTo ?? Date.parse(handoff.times.timeTo),
-    ...(result.issuedAt !== undefined ? { issuedAt: result.issuedAt } : {}),
-    officerNumber: handoff.officerNumber,
-    ...((result.offenceCode ?? suggested) === '702' ? { internalVariant: variantFor(handoff, '702') } : {}),
-  };
+  const record = infringementRecordOf(handoff, { ...result, number: result.number });
   const issuedAt = result.issuedAt ?? args.now ?? Date.now();
   return {
     scan: { ...scan, infringement: record },

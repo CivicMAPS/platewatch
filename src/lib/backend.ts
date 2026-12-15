@@ -27,6 +27,7 @@ import { serialPayment } from './paymentQueue';
 import { recordedPaymentOffer } from './recordSummary';
 import { missingExpiredTicketPhoto } from './paymentLookup';
 import { flagPermit } from './permitList';
+import { isFieldPermit } from './fieldPermit';
 import { HANDOFF_VERSIONS, UNDECLARED_HOST_VERSIONS, type HandoffVersion } from './handoffContract';
 import type { HotHitPayload, InfringementRecord, IssuedRecord, ServiceEvent, PatrolAreaAssignment, PaymentSession, PlateFlag, PlateList, ScanRecord, Settings, SharedSighting, VoidReason } from './types';
 
@@ -312,16 +313,25 @@ async function pushOutbox(): Promise<void> {
  * (in CommandMAPS, after this tag was made) is dropped here too.
  */
 const TAG_PERMITS_WAIT = 'The server must be updated before PX2 tags and permit details are sent; they wait on this device.';
-/** Whether the server keeps PX2 tags and permit details (its /api/health lists tag-permits), per server. */
-let tagPermitSupport: { scope: string; ok: boolean; at: number } | undefined;
-async function serverKeepsTagPermits(): Promise<boolean> {
+const FIELD_PERMITS_WAIT = 'The server must be updated before permits added at the vehicle are sent; they wait on this device.';
+/** Whether the server keeps PX2 tags and permit details (tag-permits), and field-permit details (field-permits), per server. */
+let tagPermitSupport: { scope: string; features: readonly string[]; at: number } | undefined;
+async function serverTagFeatures(): Promise<readonly string[]> {
   const scope = serverScope();
   // Asked again after 5 minutes, so a server updated during the shift is noticed.
-  if (tagPermitSupport?.scope === scope && Date.now() - tagPermitSupport.at < 300_000) return tagPermitSupport.ok;
+  if (tagPermitSupport?.scope === scope && Date.now() - tagPermitSupport.at < 300_000) return tagPermitSupport.features;
   const h = await request<{ features?: unknown }>('GET', '/api/health', { timeoutMs: 8000 });
-  const ok = Array.isArray(h.features) && h.features.includes('tag-permits');
-  tagPermitSupport = { scope, ok, at: Date.now() };
-  return ok;
+  const features = Array.isArray(h.features) ? h.features.filter((f): f is string => typeof f === 'string') : [];
+  tagPermitSupport = { scope, features, at: Date.now() };
+  return features;
+}
+
+/** The hand-off versions a server's /api/health features say it accepts (1.0 only without any). */
+export function handoffVersionsFromFeatures(features: unknown): readonly HandoffVersion[] {
+  const f = Array.isArray(features) ? features : [];
+  if (f.includes('handoff-1.2')) return HANDOFF_VERSIONS;
+  if (f.includes('handoff-1.1')) return ['1.0', '1.1'];
+  return UNDECLARED_HOST_VERSIONS as readonly HandoffVersion[];
 }
 
 /**
@@ -337,7 +347,7 @@ export async function serverHandoffVersions(): Promise<readonly HandoffVersion[]
   if (handoffSupport?.scope === scope && Date.now() - handoffSupport.at < 300_000) return handoffSupport.versions;
   try {
     const h = await request<{ features?: unknown }>('GET', '/api/health', { timeoutMs: 8000 });
-    const versions: readonly HandoffVersion[] = Array.isArray(h.features) && h.features.includes('handoff-1.1') ? HANDOFF_VERSIONS : UNDECLARED_HOST_VERSIONS as readonly HandoffVersion[];
+    const versions = handoffVersionsFromFeatures(h.features);
     handoffSupport = { scope, versions, at: Date.now() };
     try { localStorage.setItem(HANDOFF_VERSIONS_CACHE, JSON.stringify({ scope, versions })); } catch { /* kept in memory only */ }
     return versions;
@@ -365,11 +375,17 @@ async function pushFlag(item: OutboxItem): Promise<boolean> {
     // A server from before PX2 rejects a PX2 tag, and keeps a disability tag but drops its permit
     // details while answering success: such tags wait here until the server is updated.
     const needsPermits = f.kind === 'px2' || !!f.permit || f.source === 'manual';
-    if (needsPermits && !(await serverKeepsTagPermits())) throw new BackendError(0, 'server_update', TAG_PERMITS_WAIT);
-    const res = await request<{ removed?: boolean; permits?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay, ...(f.where ? { where: f.where } : {}), ...(f.permit ? { permit: f.permit } : {}), ...(f.source ? { source: f.source } : {}) } });
-    if (needsPermits && !res.permits) {
+    // A permit added at the vehicle: an older server keeps the tag but drops its details, so it waits.
+    const field = isFieldPermit(f);
+    if (needsPermits) {
+      const features = await serverTagFeatures();
+      if (!features.includes('tag-permits')) throw new BackendError(0, 'server_update', TAG_PERMITS_WAIT);
+      if (field && !features.includes('field-permits')) throw new BackendError(0, 'server_update', FIELD_PERMITS_WAIT);
+    }
+    const res = await request<{ removed?: boolean; permits?: boolean; fieldPermits?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay, ...(f.where ? { where: f.where } : {}), ...(f.permit ? { permit: f.permit } : {}), ...(f.source ? { source: f.source } : {}) } });
+    if ((needsPermits && !res.permits) || (field && !res.fieldPermits)) {
       tagPermitSupport = undefined;
-      throw new BackendError(0, 'server_update', TAG_PERMITS_WAIT);
+      throw new BackendError(0, 'server_update', field ? FIELD_PERMITS_WAIT : TAG_PERMITS_WAIT);
     }
     if (res.removed) await dropFlagIf(key, (cur) => !!cur && cur.createdAt <= f.createdAt);
     return true;

@@ -6,8 +6,8 @@
  */
 import { html, nothing, render, type TemplateResult } from 'lit-html';
 import { formatInfringementNumber, type InfringementHandoff } from '../lib/infringement';
-import { evidenceCount, issueProblems, MIN_EVIDENCE_IMAGES, SERVICE_LABEL, timeFromFor, variantFor, type WizardValues } from '../lib/issuance';
-import { offenceChipText } from '../lib/offence';
+import { evidenceCount, issueProblems, MIN_EVIDENCE_IMAGES, offenceChoices, SERVICE_LABEL, timeFromFor, variantFor, type WizardValues } from '../lib/issuance';
+import { offenceChipText, type OffenceCode } from '../lib/offence';
 import type { WizardOutcome } from '../lib/backend';
 import { banner, plateBadge } from './components';
 import { addEvidencePhoto, discardEvidencePhotos, EVIDENCE_ROLES, evidencePhotoBlob, PHOTO_ROLE_LABEL } from '../lib/evidencePhotos';
@@ -121,7 +121,7 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
 
     const problems = () => [...issueProblems(h, { ...v, evidenceOverride: overrideOn ? v.evidenceOverride : '' }), ...(v.service ? [] : ['Choose how the notice is served: hand, affix or post.'])];
     const timeFrom = () => timeFromFor(h, v.offenceCode);
-    const chip = (code: '701' | '702') => offenceChipText({ code, internalVariant: variantFor(h, code) === 'expired_session' ? 'expired_session' : 'no_payment' });
+    const chip = (code: OffenceCode) => offenceChipText({ code, internalVariant: variantFor(h, code) === 'expired_session' ? 'expired_session' : 'no_payment' });
 
     const body = (): TemplateResult => {
       if (step === 0)
@@ -178,7 +178,7 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
           <p class="text-xs text-neutral-600">After issue, notes and evidence can only be added to, never changed.</p>`;
       if (step === 2)
         return html`<p class="field-label">Offence</p>
-          <div class="grid gap-2" role="group" aria-label="Offence">${(h.offence.decisionRule === 'time_first' ? [h.offence.suggestedCode] : ['701', '702'] as const).map(
+          <div class="grid gap-2" role="group" aria-label="Offence">${offenceChoices(h).map(
             (code) => html`<button type="button" class="chip-button justify-start font-plate" aria-pressed=${v.offenceCode === code} data-testid=${`wiz-code-${code}`} @click=${() => set({ offenceCode: code })}>${chip(code)}${code === h.offence.suggestedCode ? ' · suggested' : ''}</button>`,
           )}</div>
           ${v.offenceCode !== h.offence.suggestedCode ? html`<div class="mt-2">${banner('alert', `Changed from the suggested ${h.offence.suggestedCode}`, 'The change is recorded on the infringement.')}</div>` : nothing}

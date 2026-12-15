@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { checkHandoff } from '../server/handoffContract';
 import { newObservation } from '../src/lib/engine';
-import { applyInfringementResult, notAttached, buildHandoff, formatInfringementNumber } from '../src/lib/infringement';
-import { offenceFor } from '../src/lib/offence';
-import type { Observation, ScanRecord } from '../src/lib/types';
+import { applyInfringementResult, applyPermitZoneResult, notAttached, buildHandoff, buildPermitZoneHandoff, formatInfringementNumber } from '../src/lib/infringement';
+import { issueProblems, offenceChoices, timeFromFor } from '../src/lib/issuance';
+import { offenceChipText, offenceFor, permitZoneOffer } from '../src/lib/offence';
+import type { Observation, PermitZoneList, ScanRecord } from '../src/lib/types';
 import { at, r2P, timed } from './fixtures';
 
 /** Validated against the contract version the payload is labelled with (docs/INFRINGEMENT-CONTRACT.md). */
@@ -168,5 +169,55 @@ describe('result that cannot be attached (PR 26 review)', () => {
     const msg = notAttached('123456789');
     expect(msg).toContain('123456789');
     expect(msg).toMatch(/not attached/);
+  });
+});
+
+describe('728 at a permit-zone check (owner 15/12/2026, hand-off contract 1.2)', () => {
+  const zone: PermitZoneList = {
+    type: 'permit_zone', id: 'pz-7', name: 'Smith St PZ', notes: '', createdAt: 0, updatedAt: 0, externalId: 'seg-1:north:1', patrolZone: 'Z3',
+    segment: { street: 'Smith Street', fromStreet: 'A St', toStreet: 'B St', side: 'north', suburb: 'Fitzroy' }, councilCode: 'com', rpa: '7',
+  };
+  const pz = scan('s9', t(14, 41, 19), { listId: zone.id, observationId: null, outcome: 'permit_unconfirmed', plate: 'QXS987', meta: { ...scan('x', t(14, 41, 19)).meta, payment: undefined } });
+  const args = { handoffId: '6f1c2a9e-0b7d-4d43-9a51-2f4b8c1e7d29', list: zone, zone: { councilCode: 'com', rpa: '7' }, scan: pz, permitsOnRecord: 1, checkedAt: t(14, 42), officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'QXS987', at: t(14, 43) } };
+  const h = buildPermitZoneHandoff(args);
+
+  it('validates as 1.2, with the scan as time from and time to and no timing', () => {
+    expect(h.schemaVersion).toBe('1.2');
+    expect(errors(h)).toEqual([]);
+    expect(h.offence).toMatchObject({ suggestedCode: '728', basis: 'no_valid_permit', restrictionCode: 'PZ', spaceType: 'permit_zone', permitCheck: { permitsOnRecord: 1, zone: { councilCode: 'com', rpa: '7' } } });
+    expect(h.times.timeFrom).toBe(h.times.timeTo);
+    expect(h.sighting).toEqual({ observationId: null, scanId: 's9', scanCount: 1 });
+    expect(h.location).toMatchObject({ listId: 'pz-7', externalId: 'seg-1:north:1', patrolZone: 'Z3', street: 'Smith Street', side: 'north' });
+    expect(String(h.notesTemplate)).toMatch(/permit zone \(area 7\).*1 permit on record for QXS987, none valid here/);
+  });
+
+  it('the wizard keeps it 728 and locks its times to the scan', () => {
+    expect(offenceChoices(h)).toEqual(['728']);
+    expect(timeFromFor(h, '728')).toBe(h.times.timeFrom);
+    expect(issueProblems(h, { offenceCode: '701', timeTo: Date.parse(h.times.timeTo), notes: '', vehicle: { make: 'a', type: 'b', colour: 'c', registrationType: 'd' }, evidenceOverride: 'x' })).toContain('The offence must match the sighting decision.');
+    expect(issueProblems(h, { offenceCode: '728', timeTo: Date.parse(h.times.timeTo), notes: '', vehicle: { make: 'a', type: 'b', colour: 'c', registrationType: 'd' }, evidenceOverride: 'x' })).toEqual([]);
+  });
+
+  it('a 701 or 702 hand-off cannot be changed to 728 in the wizard', () => {
+    const offer = offenceFor(obs, current.meta.capturedAt)!;
+    const timedH = buildHandoff({ handoffId: 'y', list, observation: obs, scan: current, firstScan: first, offer, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'QXS987', at: t(10, 43) } });
+    expect(issueProblems(timedH, { offenceCode: '728', timeTo: Date.parse(timedH.times.timeTo), notes: '', vehicle: { make: 'a', type: 'b', colour: 'c', registrationType: 'd' }, evidenceOverride: 'x' })).toContain('The offence must match the sighting decision.');
+  });
+
+  it('only from an unconfirmed permit-zone scan with a photo, and a matching second plate entry', () => {
+    expect(() => buildPermitZoneHandoff({ ...args, scan: { ...pz, outcome: 'permit_valid' } })).toThrow(/permit-zone check/);
+    expect(() => buildPermitZoneHandoff({ ...args, scan: { ...pz, captureMethod: 'typed' } })).toThrow(/photo/);
+    expect(() => buildPermitZoneHandoff({ ...args, plateSecondEntry: { plate: 'QXS988', at: 1 } })).toThrow(/do not match/);
+  });
+
+  it('the issued number is stored on the scan; there is no timing to close', () => {
+    const out = applyPermitZoneResult(pz, h, { status: 'issued', number: '12345260101001000017', issuedAt: t(14, 50) });
+    expect(out.infringement).toMatchObject({ status: 'issued', number: '12345260101001000017', offenceCode: '728', offenceOverridden: false, timeFrom: t(14, 41, 19) });
+    expect(out.infringement?.internalVariant).toBeUndefined();
+    expect(applyPermitZoneResult(pz, h, { status: 'cancelled' })).toBe(pz);
+  });
+
+  it('the offence chip names it', () => {
+    expect(offenceChipText(permitZoneOffer(t(14, 41)))).toBe('728 · Parked in a permit zone without a valid permit');
   });
 });

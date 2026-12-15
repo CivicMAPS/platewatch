@@ -534,7 +534,7 @@ export interface IssuedRecord {
   number: string;
   handoffId: string;
   handoff: Record<string, unknown>;
-  offenceCode: '701' | '702';
+  offenceCode: '701' | '702' | '728';
   offenceOverridden: boolean;
   internalVariant?: 'no_payment' | 'expired_session' | 'unknown';
   /** ISO 8601 with offset. */
@@ -668,6 +668,28 @@ export interface ScanRecord {
   expiredPermit?: { permitNo?: string; listName: string; validTo?: string };
   /** Why the scan started no clock: the permit the officer accepted, or an earlier dismissal. */
   exemption?: { by: 'permit'; permitNo: string; listName: string; status: string } | { by: 'dismissed_earlier'; reason: DismissReason };
+  /**
+   * Owner 15/12/2026: the permit displayed in the vehicle was added at this scan (src/lib/fieldPermit.ts).
+   * `photo`: the officer's photo of it (bytes kept on the device under kv `infPhoto:<id>`, hash here);
+   * `read`: what text recognition filled in and what the officer changed; `plateOnPermit`: whether
+   * the scanned plate was read on the permit.
+   */
+  fieldPermit?: {
+    permitNo: string;
+    addedAt: number;
+    photo?: EvidencePhoto;
+    read: { filled: string[]; changed: string[] };
+    plateOnPermit: 'match' | 'similar' | 'other' | 'not_found' | 'not_read';
+  };
+  /** Owner 15/12/2026: a valid permit that applies here was recorded at the read, with no review screen. */
+  recordedAtRead?: true;
+  /**
+   * Field test 15/12/2026: accepted without a review screen because the read scored at or above the
+   * officer's threshold (src/lib/reviewConfidence.ts). `superseded`: a permit recorded at the read
+   * that went back to review when later frames read the plate differently (the review's record replaces it).
+   */
+  reviewAuto?: { confidence: number; threshold: number; at: number; reasons: string[] };
+  supersededAtReview?: true;
   amendmentResult?: string;
   amendmentMatches?: string[];
   id: string;
@@ -757,6 +779,10 @@ export interface FlagPermit {
   state?: string;
   /** Last day the permit is valid ("YYYY-MM-DD"); after it the permit no longer applies. */
   expires?: string;
+  /** Permit added at the vehicle (src/lib/fieldPermit.ts): first day it is valid ("YYYY-MM-DD"). */
+  validFrom?: string;
+  /** Permit added at the vehicle: its types (from the number when it follows a council format). */
+  types?: PermitType[];
 }
 
 /**
@@ -835,6 +861,11 @@ export interface Settings {
   retentionDays: number;
   /** Require a GPS fix before a scan can be checked. */
   requireLocation: boolean;
+  /**
+   * Field test 15/12/2026: patrol reads scoring at or above this read confidence (percent) skip the
+   * end-of-patrol review (0 = every read is reviewed). See src/lib/reviewConfidence.ts.
+   */
+  autoReviewThreshold: number;
   /** Warn when the GPS accuracy radius exceeds this many metres. */
   accuracyWarnMetres: number;
   vibrate: boolean;
@@ -874,6 +905,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   retentionDays: 0,
   requireLocation: false,
+  autoReviewThreshold: 90,
   accuracyWarnMetres: 25,
   vibrate: true,
   sound: true,

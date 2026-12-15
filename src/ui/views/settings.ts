@@ -11,6 +11,7 @@ import { auditExport, auditTrailEnabled } from '../../lib/audit';
 import { saveFile } from '../../lib/files';
 import { formatLatLng, geo, type GeoState } from '../../lib/geo';
 import { hasPatrol, patrol } from '../../lib/patrol';
+import { AUTO_REVIEW_THRESHOLDS, DEFAULT_AUTO_REVIEW_THRESHOLD } from '../../lib/reviewConfidence';
 import { warmUpOcr } from '../../lib/ocr';
 import { deviceTimeZone, formatStamp } from '../../lib/time';
 import type { App, View } from '../app';
@@ -539,6 +540,14 @@ export function settingsView(_p: Record<string, string>, app: App): View {
         </select>
       </label>
       ${toggle('Require GPS fix to check', s.requireLocation, (v) => void app.updateSettings({ requireLocation: v }))}
+      <label class="block">
+        <span class="field-label">Skip review for confident reads</span>
+        <select class="field" data-testid="auto-review-threshold" .value=${String(s.autoReviewThreshold)}
+          @change=${(e: Event) => void app.updateSettings({ autoReviewThreshold: Number((e.target as HTMLSelectElement).value) })}>
+          ${AUTO_REVIEW_THRESHOLDS.map((t) => html`<option value=${String(t)} ?selected=${t === s.autoReviewThreshold}>${t === 0 ? 'Off — review every plate' : `At ${t}% read confidence or more${t === DEFAULT_AUTO_REVIEW_THRESHOLD ? ' (recommended)' : ''}`}</option>`)}
+        </select>
+        <span class="mt-1 block text-xs text-neutral-600">A patrol timing or valid permit is accepted at the end of the run without a review screen when the read scores at this level. Hot-list plates and look-alikes, offences, and plates read differently in other frames are always reviewed.</span>
+      </label>
       <label class="block">
         <span class="field-label">Warn when GPS accuracy is worse than (m)</span>
         <input type="number" class="field" min="3" max="500" inputmode="numeric" .value=${String(s.accuracyWarnMetres)}

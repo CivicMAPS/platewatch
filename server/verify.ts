@@ -18,7 +18,7 @@
  * so the handset's later statements, already chained onto it, are not refused as chain breaks.
  */
 import { canonical, GENESIS_HASH, numberFor, officerDigits, sha256Hex, verifyStatement, type AllocationStatement, type IssueStatement, type Signed } from '../src/lib/inNumber';
-import { timeFromFor, variantFor } from '../src/lib/issuance';
+import { offenceLocked, timeFromFor, variantFor } from '../src/lib/issuance';
 import type { InfringementHandoff } from '../src/lib/infringement';
 import type { IssuedRecord, VoidReason } from '../src/lib/types';
 import type { Tx } from './db';
@@ -179,8 +179,10 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
   const position = positionCheckRefusal(r.handoff, { offenceCode: r.offenceCode, profile: contract.profile });
   if (position) return reject(c, number, officer, new HttpError(422, 'position_check', position), r);
   const handoff = r.handoff as unknown as InfringementHandoff;
-  if (r.offenceCode !== '701' && r.offenceCode !== '702') return reject(c, number, officer, new HttpError(422, 'invalid', 'Offence code must be 701 or 702.'), r);
-  if (handoff.offence.decisionRule === 'time_first' && r.offenceCode !== handoff.offence.suggestedCode)
+  if (r.offenceCode !== '701' && r.offenceCode !== '702' && r.offenceCode !== '728') return reject(c, number, officer, new HttpError(422, 'invalid', 'Offence code must be 701, 702 or 728.'), r);
+  // 728 (permit zone, no valid permit) exists from hand-off contract 1.2 (owner 15/12/2026).
+  if (r.offenceCode === '728' && contract.profile !== '1.2') return reject(c, number, officer, new HttpError(422, 'invalid', 'Offence 728 needs hand-off contract 1.2.'), r);
+  if (offenceLocked(handoff, r.offenceCode) && r.offenceCode !== handoff.offence.suggestedCode)
     return reject(c, number, officer, new HttpError(422, 'offence_decision', 'The offence must match the sighting decision.'), r);
   const lockedFrom = timeFromFor(handoff, r.offenceCode);
   if (Date.parse(r.timeFrom) !== Date.parse(lockedFrom)) return reject(c, number, officer, new HttpError(422, 'time_from', `Time from must be the locked ${lockedFrom}.`), r);

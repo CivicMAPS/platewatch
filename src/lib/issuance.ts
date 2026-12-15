@@ -11,6 +11,7 @@
  * - Fewer than 3 evidence images needs an override reason (8d-ii.1 / 8d-ii.2).
  */
 import type { InfringementHandoff } from './infringement';
+import type { OffenceCode } from './offence';
 import type { EvidencePhoto, IssuedRecord, ServiceMethod, VoidReason } from './types';
 
 export const MIN_EVIDENCE_IMAGES = 3;
@@ -33,8 +34,9 @@ interface PaymentJson {
 
 const payment = (h: HandoffLike) => (h.payment && typeof h.payment === 'object' ? (h.payment as PaymentJson) : undefined);
 
-/** Locked time from (ISO) for the chosen code. */
-export function timeFromFor(h: HandoffLike, code: '701' | '702'): string {
+/** Locked time from (ISO) for the chosen code. 728 (permit zone): the scan, the only sighting. */
+export function timeFromFor(h: HandoffLike, code: OffenceCode): string {
+  if (code === '728') return h.times.timeFrom;
   if (code === '701') return String(h.times.firstSightingAt ?? h.times.timeFrom);
   if (h.offence.suggestedCode === '702' && h.offence.basis === 'paid_to_passed') return h.times.timeFrom;
   const p = payment(h);
@@ -43,7 +45,7 @@ export function timeFromFor(h: HandoffLike, code: '701' | '702'): string {
 }
 
 /** Derived internal classification for a 702 (undefined for a 701). */
-export function variantFor(h: HandoffLike, code: '701' | '702'): IssuedRecord['internalVariant'] {
+export function variantFor(h: HandoffLike, code: OffenceCode): IssuedRecord['internalVariant'] {
   if (code !== '702') return undefined;
   const p = payment(h);
   if (!p) return 'unknown';
@@ -59,7 +61,7 @@ export function evidenceCount(h: HandoffLike, photos: readonly EvidencePhoto[] =
 }
 
 export interface WizardValues {
-  offenceCode: '701' | '702';
+  offenceCode: OffenceCode;
   /** Epoch ms. */
   timeTo: number;
   notes: string;
@@ -76,7 +78,7 @@ export const SERVICE_LABEL: Record<ServiceMethod, string> = { hand: 'Hand to the
 /** Problems that block Issue (empty = can issue). */
 export function issueProblems(h: HandoffLike, v: WizardValues): string[] {
   const out: string[] = [];
-  if (h.offence.decisionRule === 'time_first' && v.offenceCode !== h.offence.suggestedCode) out.push('The offence must match the sighting decision.');
+  if (offenceLocked(h, v.offenceCode) && v.offenceCode !== h.offence.suggestedCode) out.push('The offence must match the sighting decision.');
   if (!Number.isFinite(v.timeTo)) out.push('Enter time to.');
   else if (v.timeTo < Date.parse(timeFromFor(h, v.offenceCode))) out.push('Time to is before time from.');
   if (evidenceCount(h, v.photos) < MIN_EVIDENCE_IMAGES && !v.evidenceOverride?.trim()) out.push(`Fewer than ${MIN_EVIDENCE_IMAGES} photos: give the override reason.`);
@@ -116,7 +118,21 @@ export function buildIssuedRecord(args: {
   };
 }
 
+/**
+ * The offence is the sighting's decision and cannot be changed in the wizard: a timed-list decision
+ * (time first, 701 before 702), and a permit-zone 728 (owner 15/12/2026), which is never
+ * interchangeable with a timing offence either way.
+ */
+export function offenceLocked(h: Pick<HandoffLike, 'offence'>, chosen: OffenceCode): boolean {
+  return h.offence.decisionRule === 'time_first' || h.offence.suggestedCode === '728' || chosen === '728';
+}
+
+/** The codes the wizard offers for a hand-off: the decision alone when it is locked. */
+export function offenceChoices(h: Pick<HandoffLike, 'offence'>): OffenceCode[] {
+  return offenceLocked(h, h.offence.suggestedCode) ? [h.offence.suggestedCode] : ['701', '702'];
+}
+
 /** What the customer-facing notice may carry: the offence code only (702, never 702e). */
-export function noticeOffenceCode(r: Pick<IssuedRecord, 'offenceCode'>): '701' | '702' {
+export function noticeOffenceCode(r: Pick<IssuedRecord, 'offenceCode'>): OffenceCode {
   return r.offenceCode;
 }

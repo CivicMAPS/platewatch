@@ -18,7 +18,9 @@ export type ConfirmKind = 'permit_valid' | 'exempt' | 'disability';
  * Owner 14/12/2026: a permit zone in force (a PZ list, or a timed kerb that is a permit zone at this
  * time) and no permit on record that counts here: the officer is stopped at the car, to check for a
  * displayed or visitor permit, rather than finding out at the end of the run. Possible offence 728
- * (Road Safety Road Rules 2017 r 185(1)). Alert only: issuing a 728 waits for the hand-off contract.
+ * (Road Safety Road Rules 2017 r 185(1)). Check vehicle opens the result, where the officer adds the
+ * displayed permit (photo, read on the device) or, with none, issues the 728 (owner 15/12/2026;
+ * hand-off contract 1.2).
  */
 export const PERMIT_ZONE_CODE = '728';
 export const PERMIT_ZONE_LABEL = 'Permit zone, no valid permit';
@@ -71,6 +73,32 @@ export function patrolVerdict({ decision: d, hotHits, offer }: VerdictInput): Pa
   if (disability(d)) return { level: 'confirm', kind: 'disability' };
   return { level: 'none' };
 }
+
+/**
+ * Owner 15/12/2026: a valid permit that applies here needs no confirmation or action screen. The
+ * permit recorded at the read, or null when the officer still has something to check:
+ *
+ * - a permit pop-up only (`timed_permit` / `zone_permits`), not a known-vehicle check, which asks
+ *   the officer to look at the vehicle;
+ * - valid today, not in its grace days after the end date (shown, so the officer sees it ended);
+ * - applies here outright (not a foreshore payment-only right: timing still runs);
+ * - a resident permit (RP) on a timed kerb applies outside its registered address only: recorded only
+ *   when the GPS fix matches the address (`rpAtAddress`), otherwise the officer confirms it.
+ *
+ * Hot-list hits are checked before this by the caller: a hot-list plate is never recorded quietly.
+ */
+export function outrightPermit(d: Decision, rpAtAddress: (h: PermitHit) => boolean = () => false): PermitHit | null {
+  if (d.kind !== 'timed_permit' && d.kind !== 'zone_permits') return null;
+  for (const h of d.hits) {
+    if (h.validity !== 'valid' || h.notYetValid || h.inGrace || h.scope !== 'applies') continue;
+    if (d.kind === 'timed_permit' && h.basis === 'RP' && !rpAtAddress(h)) continue;
+    return h;
+  }
+  return null;
+}
+
+/** The brief card for a permit recorded at the read. */
+export const PERMIT_RECORDED_TEXT = 'Permit valid · recorded';
 
 /** The running timing a decision rests on, for the offence check at the read. */
 export function timingOf(d: Decision): Extract<Decision, { kind: 'timed_resighting' }>['observation'] | undefined {

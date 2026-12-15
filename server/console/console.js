@@ -539,8 +539,11 @@ const VIEWS = {
     const KIND = { disability: 'Disability permit', px2: 'PX2 permit', emergency: 'Emergency services', permit: 'Resident permit' };
     // A permit tag applies only where its permit does: show the council and area, or the street.
     // A disability / PX2 permit added on a handset: its number, issuing state and expiry.
-    const place = (t) => (t.where ? [t.where.council, t.where.rpa ? `RPA ${t.where.rpa}` : '', t.where.rpa ? '' : t.where.street].filter(Boolean).join(' ')
-      : [t.permit && t.permit.state, t.permit && t.permit.number, t.permit && t.permit.expires ? `exp ${t.permit.expires}` : '', t.source === 'manual' ? 'added on handset' : ''].filter(Boolean).join(' · '));
+    // A permit added at the vehicle (owner 15/12/2026): where it applies, then its number and dates.
+    const details = (t) => [t.permit && t.permit.state, t.permit && t.permit.number, t.permit && t.permit.validFrom ? `from ${t.permit.validFrom}` : '', t.permit && t.permit.expires ? `exp ${t.permit.expires}` : ''];
+    const place = (t) => (t.where
+      ? [[t.where.council, t.where.rpa ? `RPA ${t.where.rpa}` : '', t.where.rpa ? '' : t.where.street].filter(Boolean).join(' '), ...(t.source === 'manual' ? [...details(t), 'added at the vehicle'] : [])].filter(Boolean).join(' · ')
+      : [...details(t), t.source === 'manual' ? 'added on handset' : ''].filter(Boolean).join(' · '));
     const DEVICE_REASON = { not_confirmed: 'Not confirmed at a vehicle check', removed_on_device: 'Removed on the handset (development)' };
     const f = S.tagForm;
     const form = (t) => h('div', { class: 'stack', 'data-testid': 'tag-remove-form' },

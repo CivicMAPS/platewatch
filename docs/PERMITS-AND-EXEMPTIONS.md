@@ -3,7 +3,9 @@
 How a scan on a timed list deals with resident permits, disability permits and emergency
 services vehicles. Owner direction 22/11/2026, open questions answered 23/11/2026; aligned with
 `CIVICMAPS-PARK-ARCH-001` (Parking Enforcement Architecture) §5 and §16. The engine decides
-nothing on the officer's behalf: it shows what is held and the officer chooses.
+nothing on the officer's behalf: it shows what is held and the officer chooses. One exception (owner
+15/12/2026): a valid permit that applies here outright is recorded at once (see
+[Valid permits: recorded with no review](#valid-permits-recorded-with-no-review-owner-15122026)).
 
 Code: `src/lib/engine.ts` (`decideTimed`, `findPermits`, `isStatutoryRestriction`),
 `src/lib/dismissal.ts`, `src/ui/views/scan.ts`. Tests: `tests/engine.test.ts`,
@@ -18,8 +20,9 @@ Code: `src/lib/engine.ts` (`decideTimed`, `findPermits`, `isStatutoryRestriction
    confirmed today → emergency: recorded, no timer; disability and PX2: timed against 2 × the
    allowance (a PX2 permit gives no access to disability-only spaces: the signed time applies).
    Otherwise the *check vehicle* pop-up. A listed permit past its expiry date no longer applies.
-4. **Permit held** for the plate on any allow list, not in a statutory restriction → the
-   *permit* pop-up.
+4. **Permit held** for the plate on any allow list (or added at the vehicle), not in a statutory
+   restriction → recorded as exempt at once when it is valid and applies here outright; otherwise
+   the *permit* pop-up.
 5. Timing as before: re-sighting (within allowance / overstay) or new sighting.
 
 ## Disability & PX2 permit list (owner direction 09/12/2026)
@@ -88,6 +91,66 @@ does the same on every scan of a timed list:
 Permit data follows `schemas/civicmaps-parking-permit.v1.schema.json` (the permit number is
 authoritative; issue year, sequential ID and amendment are derived from it). Load it as JSON, the
 allow-list CSV template, or the add-permit form (`docs/IMPORT-TEMPLATES.md`).
+
+## Valid permits: recorded with no review (owner 15/12/2026)
+
+A valid permit that applies here needs no confirmation or action screen. `outrightPermit`
+(`src/lib/patrolAlert.ts`) picks the permit; the scan is recorded as *Permit valid* (outcome
+`permit_valid`, with the permit on `exemption`), with no permit pop-up:
+
+- **Patrol (Multi):** at the read, from the patrol frame (`recordedAtRead`). A brief card says
+  *Permit valid · recorded* and the plate is left out of the end-of-run review.
+  Only a confident read is recorded this way (field test 15/12/2026, `src/lib/reviewConfidence.ts`):
+  the read must score at least the officer's *Skip review for confident reads* level, and never
+  less than 80 even with that setting off. A misread that happens to match another car's permit
+  plate usually carries the signs the score counts (other readings of the car, a format fix,
+  O/Q, a VIC leading digit outside the issued series), so it goes to the review instead. If other
+  readings arrive after the permit was recorded, the plate goes back into the review; Check there
+  marks the record made at the read as superseded (`supersededAtReview`) and records the plate the
+  officer confirmed.
+- **Single scan, or a plate reviewed:** after Check, straight to the green result.
+
+The officer still decides when there is something to check, and sees the pop-up as before:
+
+| Case | Why it is shown |
+|---|---|
+| Expired, not yet started, or in its grace days after the end date | The officer sees it ended or has not started |
+| Another area, street or council; no area or street held | It may not count here |
+| Foreshore payment-only right | Timing still runs |
+| Resident permit (RP) on a timed kerb, GPS fix not matched to its address | It counts outside the address only |
+| Known-vehicle check (disability, PX2, emergency, permit displayed) | The vehicle is checked |
+| A hot-list plate, or a look-alike of a permit plate | Never recorded quietly |
+
+## Permits added at the vehicle (owner 15/12/2026)
+
+On a permit-zone check with no permit counting here (*Permit unconfirmed*), the result offers
+**Add displayed permit**, and **Issue infringement · 728** where an infringement host is present
+(hand-off contract 1.2, `docs/INFRINGEMENT-CONTRACT.md`).
+
+Add displayed permit (`src/ui/fieldPermitSheet.ts`, `src/lib/fieldPermit.ts`):
+
+1. **Photograph permit** opens the camera. The photo is read on the device (text recognition, no
+   network) and fills in what it finds: permit number (council formats, with recognition slips such
+   as O for 0 corrected), types from the number, parking area, valid from and valid to (labelled or
+   not; day first). Each filled field is marked *Read from photo*.
+2. The scanned plate is looked for on the permit: printed on it (green), a look-alike (check it), or
+   another plate (red: a permit for another vehicle cannot be added).
+3. The officer checks every field. Council and area start from the kerb. Valid to is required: a
+   permit zone counts only a dated permit. Before saving, the sheet says whether the permit is valid
+   here.
+4. **Save permit**: kept permanently on the device and sent to CommandMAPS as a manual permit tag
+   (`plate_tags`: kind `permit`, `tag_source = manual`, details in `tag_permit`, place in
+   `tag_where`). The scan is decided again with it: valid here → recorded *Permit valid*; otherwise it
+   stays *Permit unconfirmed*, noted with the permit. The photo is kept on the device and its hash,
+   what recognition filled in and what the officer changed are on the scan (`fieldPermit`).
+
+From then on the engine checks the permit like the council's own (`fieldPermitList`): every later
+scan of the vehicle where it applies is recorded at once. Supervisors see it under CommandMAPS →
+Tagged vehicles (*added at the vehicle*, with its number and dates) and remove it there; the removal
+reaches every handset at its next sync. A plate tagged disability, PX2 or emergency cannot take one
+on the handset (that tag is changed in CommandMAPS); a permit-displayed tag, or a permit added
+earlier, is replaced. A server must list `field-permits` on `/api/health` before these tags are sent
+(an older one would keep the tag and drop its details), so they wait on the device until it does.
 
 ## Dismissing an overstay alert
 

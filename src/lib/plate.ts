@@ -284,6 +284,19 @@ export function stateReading(reading: string, state: string | undefined): string
   return stateFormatFix(reading, state) ?? canonicalPlate(reading);
 }
 
+/**
+ * Field test 15/12/2026: the patrol reader returns 7 for the leading 1 of a VIC 1AB·2CD plate
+ * (7NW7LM, 7WY3NC, 7BR7XX, 7AH5IK, 7CE5VN, all confirmed as 1… by the officer). VIC general issue
+ * runs 1AA·1AA to 2AG·xx (December 2026), so a 7 there is never issued: at review the 1 reading is
+ * offered first, the reading as read kept beside it. VIC (read or inferred) only; null otherwise.
+ * Review-side only (the patrol reader and its duplicate checks are unchanged).
+ */
+export function vicSeriesFix(plate: string, state: string | undefined): string | null {
+  if (state && state.toUpperCase() !== 'VIC') return null;
+  const p = normalisePlate(plate);
+  return /^7[A-Z]{2}\d[A-Z]{2}$/.test(p) ? '1' + p.slice(1) : null;
+}
+
 /** Glyphs read for the plate's edge before a 6-character plate (3.3). */
 const LEADING_EDGE = new Set(['I', '1', 'Y', 'L']);
 

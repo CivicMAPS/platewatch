@@ -431,6 +431,13 @@ async function main() {
   log('confirm screen: Check disabled with the reason while the plate is invalid; Dismiss returns to the camera');
   await page.click('[data-testid=shutter]');
   await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  // Field test 15/12/2026: the capture opens full size from the confirm screen.
+  await page.click('[data-testid=open-full-frame]');
+  await page.waitForSelector('[data-testid=evidence-viewer][open]', { visible: true });
+  await page.waitForFunction(() => document.querySelector('[data-testid=evidence-viewer][open] img')?.naturalWidth > 0);
+  await page.click('[data-testid=close-evidence-viewer]');
+  await page.waitForSelector('[data-testid=evidence-viewer][open]', { hidden: true });
+  log('confirm screen: the capture opens as a full photo and closes back to the plate');
   await type('[data-testid=plate-input]', 'ZXQ241');
   await page.click('[data-testid=check]');
   const allowResult = await page.waitForSelector('[data-testid=result-allow]');
@@ -457,28 +464,75 @@ async function main() {
   await waitText('Permit zone segment');
   const permitZoneUrl = page.url();
   await click('Scan number plate');
-  for (const plate of ['RES001', 'XYZ777']) {
+  // Owner 15/12/2026: a valid permit that applies here is recorded with no permit pop-up. With no
+  // permit on record, the officer photographs the displayed permit: read on the device, checked, added.
+  const permitPhoto = join(await mkdtemp(join(tmpdir(), 'platewatch-permit-')), 'permit.png');
+  await writeFile(permitPhoto, Buffer.from(await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 1400;
+    c.height = 900;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = '#000';
+    g.font = 'bold 72px sans-serif';
+    ['RESIDENT PARKING PERMIT', 'RPA-2026-0777', 'AREA 12', 'REGO XYZ777', 'VALID TO 31/12/2027'].forEach((line, i) => g.fillText(line, 60, 130 + i * 160));
+    return c.toDataURL('image/png').split(',')[1];
+  }), 'base64'));
+  for (const plate of ['RES001', 'XYZ777', 'QQQ111']) {
     await page.waitForSelector('[data-testid=shutter]:not([disabled])');
     await page.click('[data-testid=shutter]');
     await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
     await type('[data-testid=plate-input]', plate);
     await page.click('[data-testid=check]');
     if (plate === 'RES001') {
-      await page.waitForSelector('[data-testid=permit-hit][data-scope=applies]');
-      const scope = await page.$eval('[data-testid=permit-scope]', (el) => el.textContent.trim());
-      if (scope !== 'Applies here') throw new Error(`Expected concise permit scope, got "${scope}"`);
-      await page.click('[data-testid=permit-exempt]');
       await page.waitForSelector('[data-testid=result-exempt]');
+      if (await page.$('[data-testid=permit-sheet]')) throw new Error('a valid permit that applies here should not open the permit pop-up');
+      await page.click('[data-testid=next-scan]');
+    } else if (plate === 'XYZ777') {
+      await page.waitForSelector('[data-testid=result-zone-unconfirmed]');
+      // No EnforcementMAPS host in the development build: Add displayed permit only, no Issue (IR-3).
+      if (await page.$('[data-testid=issue-infringement]')) throw new Error('Issue offered without an infringement host');
+      await page.click('[data-testid=field-permit-add]');
+      await page.waitForSelector('[data-testid=field-permit-sheet]', { visible: true });
+      await (await page.$('[data-testid=fp-photo]')).uploadFile(permitPhoto);
+      await page.waitForSelector('[data-testid=fp-auto-permitNo]', { visible: true, timeout: 120000 });
+      const form = await page.evaluate(() => ({
+        no: document.querySelector('[data-testid=fp-number]').value,
+        to: document.querySelector('[data-testid=fp-to]').value,
+        area: document.querySelector('[data-testid=fp-area]').value,
+        plate: document.querySelector('[data-testid=fp-plate-check]')?.dataset.result,
+        preview: document.querySelector('[data-testid=fp-preview-result]')?.dataset.result,
+      }));
+      if (form.no !== 'RPA-2026-0777' || form.to !== '2027-12-31' || form.area !== '12' || form.plate !== 'match' || form.preview !== 'applies')
+        throw new Error(`permit read from the photo: ${JSON.stringify(form)}`);
+      await shot('field-permit');
+      await page.click('[data-testid=fp-save]');
+      await page.waitForSelector('[data-testid=result-exempt]', { timeout: 20000 });
+      const tag = await page.evaluate(() => new Promise((res) => {
+        indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('flags').objectStore('flags').get('XYZ777').onsuccess = (ev) => res(ev.target.result); };
+      }));
+      if (tag?.kind !== 'permit' || tag.source !== 'manual' || tag.permit?.number !== 'RPA-2026-0777' || tag.permit?.expires !== '2027-12-31' || tag.where?.rpa !== '12')
+        throw new Error(`permit added at the vehicle not kept as a tag: ${JSON.stringify(tag)}`);
       await page.click('[data-testid=next-scan]');
     } else {
       await page.waitForSelector('[data-testid=result-zone-unconfirmed]');
+      await page.waitForSelector('[data-testid=field-permit-add]', { visible: true });
+      await page.click('[data-testid=next-scan]');
     }
   }
+  // The added permit counts at the next scan of that car: recorded with no pop-up.
+  await page.waitForSelector('[data-testid=shutter]:not([disabled])');
+  await page.click('[data-testid=shutter]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  await type('[data-testid=plate-input]', 'XYZ777');
+  await page.click('[data-testid=check]');
+  await page.waitForSelector('[data-testid=result-exempt]');
   await page.goto(permitZoneUrl);
   await waitText('Recent scan records');
   await waitText('Permit unconfirmed');
   await waitText('Permit valid');
-  log('permit zone created from the list picker and both residential permit check outcomes saved');
+  log('permit zone: valid permit recorded with no pop-up; displayed permit photographed, read on the device, added and counted at the next scan; unconfirmed otherwise');
 
   // Hot list
   await page.goto(`${ORIGIN}/#/new/hot`);
@@ -951,7 +1005,8 @@ async function main() {
   await page.$eval('[data-testid=pay-save]', (b) => b.click());
   await page.waitForSelector('[data-testid=offence-offer][data-code="702"]', { visible: true });
   await shot('702-no-payment');
-  const tags = await page.evaluate(() => new Promise((res) => { indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('flags').objectStore('flags').count().onsuccess = (c) => res(c.target.result); }; }));
+  // Only this vehicle's tag: the permit added at the vehicle in the permit-zone step stays.
+  const tags = await page.evaluate(() => new Promise((res) => { indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('flags').objectStore('flags').getAll().onsuccess = (c) => res(c.target.result.filter((f) => f.source !== 'manual').length); }; }));
   if (tags !== 0) throw new Error('tag not removed after Dismiss');
   log('next day: known-vehicle check — Confirmed (timed against 2 ×, tag kept), then Dismiss (tag removed, timed as signed); no payment found → 702 offered');
 
@@ -1055,12 +1110,9 @@ async function main() {
     await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
     await type('[data-testid=plate-input]', plate);
     await page.click('[data-testid=check]');
-    // The permit pop-up shows the permit details; the officer decides it exempts here.
-    await page.waitForSelector('[data-testid=permit-sheet]', { visible: true, timeout: 20000 });
-    await page.waitForSelector('[data-testid=permit-hit][data-validity=valid][data-scope=applies].permit-valid');
-    if (plate === 'RES002') await shot('permit-sheet');
-    await page.click('[data-testid=permit-exempt]');
+    // Owner 15/12/2026: a valid permit that applies here is recorded at once; no permit pop-up.
     await page.waitForSelector('[data-testid=result-exempt]', { timeout: 20000 });
+    if (await page.$('[data-testid=permit-sheet]')) throw new Error(`${plate}: a valid permit that applies here opened the permit pop-up`);
     const permitText = await page.$eval('[data-testid=result-exempt]', (el) => el.textContent);
     const permitClass = await page.$eval('[data-testid=result-exempt]', (el) => el.className);
     if (!/Permit valid/.test(permitText) || !/List/.test(permitText)) throw new Error(`permit result for ${plate} was "${permitText}"`);
@@ -1068,7 +1120,7 @@ async function main() {
     await waitText('Saved · SHA-256');
   }
   await shot('permit-valid');
-  log('RSP permit on the street: permit pop-up (VALID, solid green, applies here) → Exempt here → green "Permit valid", recorded; again on re-scan');
+  log('RSP permit on the street: recorded at once as green "Permit valid" (no pop-up); again on re-scan');
 
   // Tagged vehicles (development build): an emergency dismissal tags the plate; the tag is removed
   // from Settings → Tagged vehicles (CommandMAPS dashboard once integrated).
@@ -1970,6 +2022,14 @@ async function main() {
       && close.top >= 0 && close.bottom <= photo.top && close.right <= innerWidth + 1;
   });
   if (!fitsViewport || page.url() !== gpsRecordUrl || (await browser.pages()).length !== tabCount) throw new Error('Evidence viewer did not stay within the current record and viewport');
+  // Field test 15/12/2026: zoom, turn and fit the photo (transforms through the CSSOM; the CSP blocks style attributes).
+  await page.click('[data-testid=evidence-zoom-in]');
+  await page.waitForFunction(() => document.querySelector('[data-testid=evidence-zoom]')?.textContent === '150%');
+  await page.click('[data-testid=evidence-rotate]');
+  const turned = await page.$eval(viewer + ' img', (image) => image.style.transform);
+  if (!/scale\(/.test(turned) || !/rotate\(90deg\)/.test(turned)) throw new Error(`Evidence viewer did not zoom and turn the photo: ${turned}`);
+  await page.click('[data-testid=evidence-fit]');
+  await page.waitForFunction((selector) => document.querySelector(selector + ' img')?.style.transform === '' && document.querySelector('[data-testid=evidence-zoom]')?.textContent === '100%', {}, viewer);
   await page.click('[data-testid=close-evidence-viewer]');
   await page.waitForSelector(viewer, { hidden: true });
   await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'open-evidence-viewer');
@@ -2389,10 +2449,21 @@ async function main() {
     await sight('RES001');
     await waitCalls('showConfirm', 1);
     const [tick] = await calls('showConfirm');
-    if (tick.plate !== 'RES001' || tick.text !== 'Permit valid') throw new Error(`permit confirmation: ${JSON.stringify(tick)}`);
+    if (tick.plate !== 'RES001' || tick.text !== 'Permit valid · recorded') throw new Error(`permit confirmation: ${JSON.stringify(tick)}`);
+    // Owner 15/12/2026: recorded at the read; it is not in the review at the end of the run.
+    await p2.waitForFunction(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.some((x) => x.plate === 'RES001' && x.outcome === 'permit_valid' && x.recordedAtRead)); };
+    }), { timeout: 20000, polling: 500 });
     await sight('MWD552');
     await p2.waitForFunction(() => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) => res(ev.target.result.some((o) => o.plate === 'MWD552' && o.status === 'active')); };
+    }), { timeout: 20000, polling: 500 });
+    // Field test 15/12/2026: another reading of MWD552 arrives, so it stays for review; LKT308 is read
+    // cleanly and its timing is accepted at the end of the run with no review screen.
+    await p2.evaluate(() => window.__patrol.emit('variant', { plate: 'MWD552', variant: 'MWD562' }));
+    await sight('LKT308');
+    await p2.waitForFunction(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) => res(ev.target.result.some((o) => o.plate === 'LKT308' && o.status === 'active')); };
     }), { timeout: 20000, polling: 500 });
     if ((await calls('showAlert')).length !== 2) throw new Error('a banner opened for a plate needing no action');
     // End of run: the hot-list plate is still reviewed for its parking result; the overstay worked
@@ -2402,7 +2473,11 @@ async function main() {
     const note = await p2.$eval('[data-testid=patrol-note]', (e) => e.textContent.trim());
     const remaining = await p2.$eval('[data-testid=review-remaining]', (e) => e.textContent.trim());
     if (note !== 'On patrol: Hot list: SAFE & CLEAR') throw new Error(`review note: ${note}`);
-    if (remaining !== '2 more to review') throw new Error(`review queue after the run: ${remaining}`);
+    if (remaining !== '1 more to review · 2 accepted') throw new Error(`review queue after the run: ${remaining}`);
+    const autoReviewed = await p2.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.filter((x) => x.reviewAuto).map((x) => `${x.plate}:${x.reviewAuto.confidence}`).sort().join()); };
+    }));
+    if (autoReviewed !== 'LKT308:100,RES001:100') throw new Error(`scans accepted without review: ${autoReviewed}`);
     await p2.screenshot({ path: join(shots, 'patrol-review-note.png') });
     // Owner 13/12/2026: the app swiped away with the review open. The timing started at the read
     // (MWD552) comes back for review on the next start, from its saved photo, and is kept on Check.
@@ -2437,7 +2512,7 @@ async function main() {
       };
     }), before);
     await p2.close();
-    log('real-time patrol alerts: hot list pauses the run (Dismiss → SAFE & CLEAR, plate kept for review); overstay waits, then Issue opens the result over the paused camera and returns; valid permit tick; first sighting timed at the read; after the app is closed mid-review, that plate comes back for review on the next start');
+    log('real-time patrol alerts: hot list pauses the run (Dismiss → SAFE & CLEAR, plate kept for review); overstay waits, then Issue opens the result over the paused camera and returns; valid permit recorded at the read and left out of the review; a confident timing accepted with no review screen, a plate read two ways kept; first sighting timed at the read; after the app is closed mid-review, that plate comes back for review on the next start');
   }
 
   const cspIssues = problems.filter((p) => /Content Security Policy|CSP violation|Refused to/i.test(p));

@@ -114,6 +114,13 @@ public class PatrolCamera extends Plugin {
     private boolean torchOn;
     private final List<Float> presets = new ArrayList<>();
     private float zoomMin = 1f, zoomMax = 1f, initialZoom = 1f, currentZoom = 1f;
+    /**
+     * Display rotation (Surface.ROTATION_*) the preview and analysis were bound for; -1 when
+     * unbound. Field test 15/12/2026: binding kept the portrait viewport and target rotation after
+     * the officer turned the phone, so landscape captures were cut to a portrait crop and saved
+     * sideways. A change of rotation now binds again (rebindForRotation).
+     */
+    private int boundRotation = -1;
     private boolean zoomReady, multi = true, diagnostics, shutterRequested;
     private String patrolMode = "walking";
     /** State of the patrol area (field test 2026-12-08 item 2): the state format fix applies to every reading. */
@@ -332,12 +339,25 @@ public class PatrolCamera extends Plugin {
         later.postDelayed(() -> finishWait.accept(false),CAMERA_RELEASE_WAIT_MS);
     }
 
+    /** The display's rotation now (Surface.ROTATION_*). */
+    private int displayRotation() {
+        return panel!=null && panel.getDisplay()!=null ? panel.getDisplay().getRotation() : Surface.ROTATION_0;
+    }
+
     /** Bind preview and analysis to the back camera, then watch for frames (camera retry). */
     private void bindCamera(String current,boolean vehicle) {
         var main = ContextCompat.getMainExecutor(getContext());
+        if (camera!=null) {
+            camera.getCameraInfo().getZoomState().removeObservers(getActivity());
+            camera.getCameraInfo().getCameraState().removeObservers(getActivity());
+        }
         provider.unbindAll();
         framesSinceBind = 0;
-        feed = new Preview.Builder().build();
+        // Both use cases for the display's rotation now: frames are upright as the officer holds
+        // the phone, and the viewport crop matches the preview in portrait and landscape.
+        int rotation = displayRotation();
+        boundRotation = rotation;
+        feed = new Preview.Builder().setTargetRotation(rotation).build();
         feed.setSurfaceProvider(((PreviewView)panel.getChildAt(0)).getSurfaceProvider());
         // Field test item 2: the legacy target resolution let CameraX pick a square
         // 2736x2736 buffer. Ask for the camera's own 16:9 stream (2560x1440, as the
@@ -346,7 +366,7 @@ public class PatrolCamera extends Plugin {
             .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
             .setResolutionStrategy(new ResolutionStrategy(new Size(2560,1440),ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
             .build();
-        analysis = new ImageAnalysis.Builder().setResolutionSelector(native169)
+        analysis = new ImageAnalysis.Builder().setResolutionSelector(native169).setTargetRotation(rotation)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build();
         analysis.setAnalyzer(main,frame -> analyze(frame,current,vehicle));
         // One ViewPort for both use cases: each analysis frame then carries a crop
@@ -374,6 +394,31 @@ public class PatrolCamera extends Plugin {
         later.postDelayed(frameCheck,CAMERA_RETRY_MS);
     }
 
+    /**
+     * The officer turned the phone during a patrol: bind preview and analysis again for the new
+     * rotation, keeping the zoom. Reported as a `camera` event (rotated, from and to in degrees).
+     */
+    private void rebindForRotation() {
+        String current = session;
+        int to = displayRotation();
+        if (current==null || provider==null || camera==null || boundRotation<0 || to==boundRotation) return;
+        ZoomState zoom = camera.getCameraInfo().getZoomState().getValue();
+        if (zoom!=null) initialZoom = zoom.getZoomRatio();
+        int from = boundRotation;
+        boolean vehicle = "vehicle".equals(patrolMode);
+        try {
+            bindCamera(current,vehicle);
+        } catch(Exception ex) {
+            retryCamera(current,vehicle,"rotation");
+            return;
+        }
+        // Frame and crop sizes are measured again for the stats window.
+        frameWidth = frameHeight = cropWidth = cropHeight = ocrWidth = ocrHeight = 0;
+        JSObject e = new JSObject();
+        e.put("rotated",true); e.put("fromRotation",from*90); e.put("toRotation",to*90);
+        notifyListeners("camera",e);
+    }
+
     /** One retry per patrol; a second failure ends the patrol so the officer is not left on a dead screen. */
     private void retryCamera(String current,boolean vehicle,String reason) {
         if (!current.equals(session) || provider==null) return;
@@ -383,10 +428,6 @@ public class PatrolCamera extends Plugin {
             return;
         }
         cameraRetried = true;
-        if (camera!=null) {
-            camera.getCameraInfo().getZoomState().removeObservers(getActivity());
-            camera.getCameraInfo().getCameraState().removeObservers(getActivity());
-        }
         JSObject e = new JSObject();
         e.put("retry",true); e.put("reason",reason);
         notifyListeners("camera",e);
@@ -435,6 +476,7 @@ public class PatrolCamera extends Plugin {
         if(frameCheck!=null){later.removeCallbacks(frameCheck);frameCheck=null;}
         if(camera!=null){camera.getCameraInfo().getZoomState().removeObservers(getActivity());camera.getCameraInfo().getCameraState().removeObservers(getActivity());}
         if(provider!=null)provider.unbindAll();
+        boundRotation=-1;
         camera=null;feed=null;analysis=null;guide=null;flash=null;topBar=null;controls=null;sliderRow=null;slider=null;
         zoomLabel=null;status=null;zoomButton=null;modeButton=null;torchButton=null;explainer=null;explainerText=null;
         if(reader!=null)reader.close();
@@ -602,9 +644,11 @@ public class PatrolCamera extends Plugin {
             controls.setPadding(bars.left+pad,pad,bars.right+pad,bars.bottom+pad);
             return insets;
         });
-        // Rotation keeps this activity (configChanges), so re-fit the guide and the focus region.
+        // Rotation keeps this activity (configChanges), so re-fit the guide and the focus region,
+        // and bind the camera again for the new rotation once the layout has settled.
         panel.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
             if (r-l!=or-ol || b-t!=ob-ot) { fitGuide(r-l,b-t); applyPlateFocus(); }
+            if (boundRotation>=0 && displayRotation()!=boundRotation) panel.post(this::rebindForRotation);
         });
         showStatus();
     }

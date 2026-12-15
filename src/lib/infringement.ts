@@ -14,7 +14,7 @@ import { OFFENCE_LABEL, PAID_TO_GRACE_MINUTES, shortfallMinutes, type InternalVa
 import { formatClock, formatDuration, toLocalIso } from './time';
 import type { InfringementRecord, LookalikeLink, Observation, PaymentCheck, ScanRecord, TimedList, VehicleDetails } from './types';
 import { plateReentry } from './vehicle';
-import { variantFor } from './issuance';
+import { offenceAtFor, timeFromFor, variantFor } from './issuance';
 import { normalisePlate } from './plate';
 import { expiredSessionEvidence, missingExpiredTicketPhoto, type PaymentEvidence } from './paymentLookup';
 import { minimumHandoffVersion, type HandoffVersion } from './handoffContract';
@@ -39,6 +39,7 @@ export interface InfringementResult {
   number?: string;
   offenceCode?: string;
   timeFrom?: number;
+  offenceAt?: number;
   timeTo?: number;
   issuedAt?: number;
   sync?: 'pending' | 'synced' | 'rejected';
@@ -254,8 +255,12 @@ export function applyInfringementResult(args: { scan: ScanRecord; observation: O
     number: result.number,
     offenceCode: result.offenceCode ?? suggested,
     offenceOverridden: (result.offenceCode ?? suggested) !== suggested,
-    timeFrom: result.timeFrom ?? Date.parse(handoff.times.timeFrom),
-    timeTo: result.timeTo ?? Date.parse(handoff.times.timeTo),
+    // A host that returns no times: derive them from the hand-off by the same rule as the wizard.
+    timeFrom: result.timeFrom ?? Date.parse(timeFromFor(handoff)),
+    offenceAt: result.offenceAt ?? Date.parse(offenceAtFor(handoff, result.offenceCode === '701' || result.offenceCode === '702' ? result.offenceCode : suggested)),
+    ...(result.timeTo !== undefined
+      ? { timeTo: result.timeTo }
+      : (result.offenceCode ?? suggested) === '701' && result.issuedAt !== undefined ? { timeTo: result.issuedAt } : {}),
     ...(result.issuedAt !== undefined ? { issuedAt: result.issuedAt } : {}),
     officerNumber: handoff.officerNumber,
     ...((result.offenceCode ?? suggested) === '702' ? { internalVariant: variantFor(handoff, '702') } : {}),

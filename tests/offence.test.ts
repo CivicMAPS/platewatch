@@ -10,7 +10,7 @@ const base = { startedAt: t(8, 20, 5), limitMinutes: 120, graceMinutes: 0 };
 describe('701 / 702 decision table (WF-S30, owner 25/11/2026: time first, then payment)', () => {
   it('timed, not paid: 701 after the allowance, nothing before', () => {
     expect(offenceFor(base, t(10, 0))).toBeNull();
-    expect(offenceFor(base, t(10, 41, 7))).toMatchObject({ code: '701', basis: 'allowance_exceeded', timeFrom: t(8, 20, 5) });
+    expect(offenceFor(base, t(10, 41, 7))).toMatchObject({ code: '701', basis: 'allowance_exceeded', timeFrom: t(8, 20, 5), offenceAt: t(8, 20, 5) + base.limitMinutes * 60_000 });
     expect(offenceFor(base, t(10, 41, 7))?.internalVariant).toBeUndefined();
   });
 
@@ -26,10 +26,10 @@ describe('701 / 702 decision table (WF-S30, owner 25/11/2026: time first, then p
     }
   });
 
-  it('within allowance, paid to + 5 min grace passed → 702, derived internal expired_session (702e); time from = paid to', () => {
+  it('within allowance, paid to + 5 min grace passed → 702, derived internal expired_session (702e); offence time = paid to', () => {
     const o = { ...base, limitMinutes: 300, payment: { status: 'paid' as const, paidTo: t(12, 15) } };
     expect(offenceFor(o, t(12, 19, 59))).toBeNull();
-    expect(offenceFor(o, t(12, 20, 30))).toEqual({ code: '702', basis: 'paid_to_passed', timeFrom: t(12, 15), reachedAt: t(12, 20), internalVariant: 'expired_session', variantSource: 'derived' });
+    expect(offenceFor(o, t(12, 20, 30))).toEqual({ code: '702', basis: 'paid_to_passed', timeFrom: t(12, 15), offenceAt: t(12, 15), reachedAt: t(12, 20), internalVariant: 'expired_session', variantSource: 'derived' });
   });
 
   it('within allowance, no payment found → 702 at the first scan, derived internal no_payment; later past the allowance → 701', () => {

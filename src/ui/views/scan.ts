@@ -2577,7 +2577,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       <span class="chip border-2 border-alert bg-surface font-plate text-xs font-semibold text-alert-strong" data-testid="offence-chip">${offenceChipText(offer)}</span></div>
     <p class="mt-2 text-sm text-neutral-800">${offer.basis === 'no_payment_found'
       ? offer.internalVariant === 'expired_session' ? 'Paid session ended' : 'No payment found'
-      : offer.basis === 'paid_to_passed' ? `Paid to + ${PAID_TO_GRACE_MINUTES} min passed` : 'Allowance exceeded'} · from <span class="font-plate">${formatClock(offer.timeFrom)}</span></p>
+      : offer.basis === 'paid_to_passed' ? `Paid to + ${PAID_TO_GRACE_MINUTES} min passed` : 'Allowance exceeded'} · offence time <span class="font-plate">${formatClock(offer.offenceAt)}</span></p>
     ${issueButton(offer)}
     ${offer.code === '702' && !result?.dismissedReason && result?.saved
       ? html`<button type="button" class="btn-secondary mt-3 w-full" data-testid="dismiss-no-payment" @click=${() => { dismissOpen = true; app.update(); }}>${icon('x')} Dismiss · choose a reason</button>`

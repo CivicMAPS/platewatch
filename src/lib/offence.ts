@@ -57,9 +57,18 @@ export function offenceChipText(o: Pick<OffenceOffer, 'code' | 'internalVariant'
 export interface OffenceOffer {
   code: OffenceCode;
   basis: OffenceBasis;
-  /** Epoch ms: the wizard's locked time-from. */
+  /**
+   * Epoch ms: the hand-off's basis time (contract 1.0/1.1 `times.timeFrom`): the first sighting, or
+   * the paid to for a paid session that ran out. Not the notice's time from: see `noticeTimesFor`.
+   */
   timeFrom: number;
-  /** When the offence became available. */
+  /**
+   * Epoch ms: the offence time (owner, 15/12/2026). 701: the minute the time allowance expired
+   * (first sighting + limit, without grace). 702: the minute the paid session expired, or the
+   * minute non-payment was observed. Never before the first sighting.
+   */
+  offenceAt: number;
+  /** When the offence became available (after any grace). */
   reachedAt: number;
   /** 702 only: derived internal classification (702 vs 702e). Never chosen by the officer. */
   internalVariant?: Exclude<InternalVariant, 'unknown'>;
@@ -87,16 +96,16 @@ export const paidBeyondAllowance = (o: Pick<Observation, 'startedAt' | 'limitMin
 /** The offence the scan at `at` supports for a timing, or null. Time first, then payment. */
 export function offenceFor(o: Timing, at: number): OffenceOffer | null {
   const allowanceAt = o.startedAt + (o.limitMinutes + o.graceMinutes) * 60_000;
-  if (!o.paymentOnly && at >= allowanceAt) return { code: '701', basis: 'allowance_exceeded', timeFrom: o.startedAt, reachedAt: allowanceAt };
+  if (!o.paymentOnly && at >= allowanceAt) return { code: '701', basis: 'allowance_exceeded', timeFrom: o.startedAt, offenceAt: o.startedAt + o.limitMinutes * 60_000, reachedAt: allowanceAt };
   // Disability permit (2 × allowance) or FS permit in a foreshore space: no payment required.
   if (o.concession || o.paymentWaived || !o.payment) return null;
   const variant = deriveInternalVariant(o.payment);
   if (o.payment.status === 'not_found') {
-    return { code: '702', basis: 'no_payment_found', timeFrom: o.startedAt, reachedAt: o.startedAt, internalVariant: variant, variantSource: 'derived' };
+    return { code: '702', basis: 'no_payment_found', timeFrom: o.startedAt, offenceAt: o.startedAt, reachedAt: o.startedAt, internalVariant: variant, variantSource: 'derived' };
   }
   if (o.payment.paidTo !== undefined) {
     const graceEnds = o.payment.paidTo + PAID_TO_GRACE_MINUTES * 60_000;
-    if (at >= graceEnds) return { code: '702', basis: 'paid_to_passed', timeFrom: o.payment.paidTo, reachedAt: graceEnds, internalVariant: 'expired_session', variantSource: 'derived' };
+    if (at >= graceEnds) return { code: '702', basis: 'paid_to_passed', timeFrom: o.payment.paidTo, offenceAt: Math.max(o.startedAt, o.payment.paidTo), reachedAt: graceEnds, internalVariant: 'expired_session', variantSource: 'derived' };
   }
   return null;
 }

@@ -438,8 +438,12 @@ export interface InfringementRecord {
   number: string;
   offenceCode: string;
   offenceOverridden: boolean;
+  /** Epoch ms: first sighting (records before 15/12/2026: their own time from). */
   timeFrom: number;
-  timeTo: number;
+  /** Epoch ms: offence time. Absent on records issued before 15/12/2026. */
+  offenceAt?: number;
+  /** Epoch ms: overstay (701) only, the same as the issue time. Older records: as entered. */
+  timeTo?: number;
   issuedAt?: number;
   officerNumber: string;
   /** Derived internal 702 classification (702 / 702e, owner 25/11/2026); never shown as a code. */
@@ -537,9 +541,15 @@ export interface IssuedRecord {
   offenceCode: '701' | '702';
   offenceOverridden: boolean;
   internalVariant?: 'no_payment' | 'expired_session' | 'unknown';
-  /** ISO 8601 with offset. */
+  /**
+   * ISO 8601 with offset. Four times, never interchangeable (docs/INFRINGEMENT-TIMES.md):
+   * time from = first sighting; offence time; time to = finalised and printed, 701 only;
+   * issued = finalised and printed. Records without `offenceAt` were issued before 15/12/2026,
+   * when time from could be the paid to and time to was entered by the officer.
+   */
   timeFrom: string;
-  timeTo: string;
+  offenceAt?: string;
+  timeTo?: string;
   issuedAt: string;
   notes: string;
   evidenceOverride?: { reason: string };

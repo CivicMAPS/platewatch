@@ -25,7 +25,7 @@ export function infringementHandoffSheet({ first, offer, handoffVehicle, plateSe
     pill: html`<span class="chip border-2 border-alert bg-surface font-plate text-xs font-semibold text-alert-strong">${offenceChipText(offer)}</span>`,
     title: `Start infringement for ${first}`,
     onClose: onCancel,
-    body: html`<p>Offence from <span class="font-plate">${formatClock(offer.timeFrom)}</span></p>
+    body: html`<p>Offence time <span class="font-plate">${formatClock(offer.offenceAt)}</span></p>
       <h3 class="mt-3 font-semibold text-neutral-900">Vehicle details</h3>
       <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-3 text-sm"><dt class="text-neutral-600">Licence plate</dt><dd>${plateBadge(first, 'sm')}</dd></dl>
       ${fromScan.length

@@ -18,7 +18,7 @@
  * so the handset's later statements, already chained onto it, are not refused as chain breaks.
  */
 import { canonical, GENESIS_HASH, numberFor, officerDigits, sha256Hex, verifyStatement, type AllocationStatement, type IssueStatement, type Signed } from '../src/lib/inNumber';
-import { timeFromFor, variantFor } from '../src/lib/issuance';
+import { legacyTimeFromFor, noticeTimesFor, variantFor } from '../src/lib/issuance';
 import type { InfringementHandoff } from '../src/lib/infringement';
 import type { IssuedRecord, VoidReason } from '../src/lib/types';
 import type { Tx } from './db';
@@ -182,13 +182,12 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
   if (r.offenceCode !== '701' && r.offenceCode !== '702') return reject(c, number, officer, new HttpError(422, 'invalid', 'Offence code must be 701 or 702.'), r);
   if (handoff.offence.decisionRule === 'time_first' && r.offenceCode !== handoff.offence.suggestedCode)
     return reject(c, number, officer, new HttpError(422, 'offence_decision', 'The offence must match the sighting decision.'), r);
-  const lockedFrom = timeFromFor(handoff, r.offenceCode);
-  if (Date.parse(r.timeFrom) !== Date.parse(lockedFrom)) return reject(c, number, officer, new HttpError(422, 'time_from', `Time from must be the locked ${lockedFrom}.`), r);
-  if (!(Date.parse(r.timeTo) >= Date.parse(r.timeFrom))) return reject(c, number, officer, new HttpError(422, 'time_to', 'Time to is before time from.'), r);
+  const timesRefusal = r.offenceAt === undefined ? legacyTimesRefusal(handoff, r) : timesRefusalFor(handoff, r);
+  if (timesRefusal) return reject(c, number, officer, new HttpError(422, timesRefusal.code, timesRefusal.message), r);
   const variant = variantFor(handoff, r.offenceCode) ?? null;
   if ((r.internalVariant ?? null) !== variant) return reject(c, number, officer, new HttpError(422, 'variant', `The internal 702 classification is derived (${variant ?? 'none'}), not chosen.`), r);
   const paidTo = (handoff.payment as { paidTo?: string } | undefined)?.paidTo;
-  const shortfall = variant === 'expired_session' && paidTo ? Math.max(0, Math.floor((Date.parse(String(handoff.times.scanAt ?? r.timeTo)) - Date.parse(paidTo)) / 60_000)) : null;
+  const shortfall = variant === 'expired_session' && paidTo ? Math.max(0, Math.floor((Date.parse(String(handoff.times.scanAt ?? r.timeTo ?? r.issuedAt)) - Date.parse(paidTo)) / 60_000)) : null;
 
   if (r.reissueOf) {
     const orig = (await c.query<{ status: string; scan_id: string; key_id: string }>('select status, scan_id, key_id from infringements where number = $1 for update', [r.reissueOf])).rows[0];
@@ -205,16 +204,39 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
 
   await c.query(
     `update infringements set status = 'issued', officer_number = $14, handoff_id = $2, plate = $3, offence_code = $4, internal_variant = $5, variant_source = $6, shortfall_minutes = $7,
-       time_from = $8, time_to = $9, issued_at = $10, location = $11, record = $12, reissue_of = $13, updated_at = now(), change_no = nextval('change_seq')
+       time_from = $8, time_to = $9, issued_at = $10, offence_at = $15, location = $11, record = $12, reissue_of = $13, updated_at = now(), change_no = nextval('change_seq')
      where number = $1`,
     [
       number, r.handoffId, String((handoff.vehicle as { registration?: string }).registration ?? ''), r.offenceCode, variant, variant ? 'derived' : null, shortfall,
-      new Date(r.timeFrom), new Date(r.timeTo), new Date(r.issuedAt), JSON.stringify(handoff.location ?? null), JSON.stringify(r), r.reissueOf ?? null,
-      r.officerNumber,
+      new Date(r.timeFrom), r.timeTo ? new Date(r.timeTo) : null, new Date(r.issuedAt), JSON.stringify(handoff.location ?? null), JSON.stringify(r), r.reissueOf ?? null,
+      r.officerNumber, r.offenceAt ? new Date(r.offenceAt) : null,
     ],
   );
   await event(c, number, { actor: r.officerNumber, role: 'officer', action: 'issued', from: 'allocated', to: 'issued', data: { offenceCode: r.offenceCode, overridden: r.offenceOverridden, reissueOf: r.reissueOf ?? null, handoffContract: contract.profile } });
   return { number, status: 'issued' };
+}
+
+const same = (a: string | undefined, b: string | undefined) => a !== undefined && b !== undefined && Date.parse(a) === Date.parse(b);
+
+/**
+ * The four infringement times (owner, 15/12/2026; docs/INFRINGEMENT-TIMES.md), re-derived from the
+ * hand-off rather than trusted: time from, offence time, time to (701 only, equal to issued).
+ */
+function timesRefusalFor(h: InfringementHandoff, r: IssuedRecord): { code: string; message: string } | null {
+  const want = noticeTimesFor(h, r.offenceCode, r.issuedAt);
+  if (!same(r.timeFrom, want.timeFrom)) return { code: 'time_from', message: `Time from must be the first sighting ${want.timeFrom}.` };
+  if (!same(r.offenceAt, want.offenceAt)) return { code: 'offence_time', message: `Offence time must be ${want.offenceAt}.` };
+  if (r.offenceCode === '701' && !same(r.timeTo, r.issuedAt)) return { code: 'time_to', message: 'Time to must be the issue time for an overstay.' };
+  if (r.offenceCode === '702' && r.timeTo !== undefined) return { code: 'time_to', message: 'Time to applies to overstay (701) only.' };
+  return null;
+}
+
+/** Records signed before 15/12/2026 (no offence time): the rule they were issued under. */
+function legacyTimesRefusal(h: InfringementHandoff, r: IssuedRecord): { code: string; message: string } | null {
+  const lockedFrom = legacyTimeFromFor(h, r.offenceCode);
+  if (!same(r.timeFrom, lockedFrom)) return { code: 'time_from', message: `Time from must be the locked ${lockedFrom}.` };
+  if (!(r.timeTo !== undefined && Date.parse(r.timeTo) >= Date.parse(r.timeFrom))) return { code: 'time_to', message: 'Time to is before time from.' };
+  return null;
 }
 
 export const VOID_REASONS: readonly VoidReason[] = ['officer_error', 'permit_displayed', 'incorrect_offence', 'incorrect_vehicle_details', 'non_conforming_signage', 'other'];

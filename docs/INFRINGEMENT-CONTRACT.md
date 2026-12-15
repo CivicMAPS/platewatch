@@ -7,6 +7,12 @@ compatibility*. This document covers the payload PlateWatch passes to the Issue 
 > **Release gate.** No PlateWatch release containing this contract ships before CivicMaps has
 > adopted the 1.1 verifier (step 1 below). See [Release gate](#release-gate).
 
+> **Times (15/12/2026).** `times.timeFrom` is the hand-off's *basis time* (first sighting, or the
+> paid to of an expired session). It is not the notice's time from. The notice's four times
+> (time from = `times.firstSightingAt`, offence time, time to, issued) are derived from fields
+> 1.0 and 1.1 already carry; see [INFRINGEMENT-TIMES.md](INFRINGEMENT-TIMES.md). The contract
+> is unchanged.
+
 ## Versions
 
 | Version | Schema | Status |

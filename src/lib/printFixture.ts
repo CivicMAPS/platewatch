@@ -12,7 +12,7 @@ export function sampleLabel(test: Sample, stock: Stationery, widthDots: number) 
       fromStreet: 'First Test Road', toStreet: 'Second Test Road', side: 'east',
     } },
     offenceCode: '701', offenceOverridden: false, notes: '',
-    timeFrom: '2026-01-01T08:00:00+11:00', timeTo: '2026-01-01T11:00:00+11:00',
+    timeFrom: '2026-01-01T08:00:00+11:00', offenceAt: '2026-01-01T10:00:00+11:00', timeTo: '2026-01-01T11:01:00+11:00',
     issuedAt: '2026-01-01T11:01:00+11:00', officerNumber: 'TEST',
     vehicle: { registration: 'TEST', registrationState: 'VIC', type: 'sedan', colour: 'Blue' },
     service: { method: 'affix' },

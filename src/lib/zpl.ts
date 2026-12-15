@@ -146,7 +146,12 @@ export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
   y += height + (compact ? 14 : 40);
   field('Date and time of issue', noticeTime(r.issuedAt));
   field('Offence', `${r.offenceCode} - ${offenceLabel(r.offenceCode)}`);
-  field('Observed', `from ${noticeTime(r.timeFrom)} to ${noticeTime(r.timeTo)}`);
+  if (r.offenceAt) {
+    // Four different times (owner, 15/12/2026); time to is printed for an overstay only.
+    field('Time from', noticeTime(r.timeFrom));
+    field('Offence time', noticeTime(r.offenceAt));
+    if (r.timeTo) field('Time to', noticeTime(r.timeTo));
+  } else field('Observed', `from ${noticeTime(r.timeFrom)} to ${noticeTime(r.timeTo ?? r.issuedAt)}`); // issued before 15/12/2026
   field('Location', [loc.street, loc.fromStreet && loc.toStreet ? `between ${loc.fromStreet} and ${loc.toStreet}` : loc.fromStreet || loc.toStreet, loc.side ? `(${loc.side} side)` : ''].filter(Boolean).join(' '));
   field('Vehicle', [reg, v.registrationState, v.make, v.type, v.colour, v.registrationType, v.model].filter(Boolean).join(' / '));
   field('Issuing officer', String(r.officerNumber));

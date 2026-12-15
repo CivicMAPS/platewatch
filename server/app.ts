@@ -176,7 +176,8 @@ export function createApp(db: Db, cfg: Config) {
     await db.query('select 1');
     // features: what handsets may rely on. tag-permits: PX2 tags and permit details on tags are kept.
     // handoff-1.1: issued records with hand-off contract 1.1 are accepted (server/handoffContract.ts).
-    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features: ['tag-permits', 'handoff-1.1'] };
+    // infringement-times: records with the four separate times are accepted (docs/INFRINGEMENT-TIMES.md).
+    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features: ['tag-permits', 'handoff-1.1', 'infringement-times'] };
   });
 
   /* ─────────────────────────── Device API ─────────────────────────── */
@@ -729,7 +730,7 @@ export function createApp(db: Db, cfg: Config) {
   const infJson = (x: Record<string, unknown>) => ({
     number: x.number, status: x.status, scanId: x.scan_id, officerNumber: x.officer_number, plate: x.plate, offenceCode: x.offence_code,
     internalVariant: x.internal_variant, variantSource: x.variant_source, shortfallMinutes: x.shortfall_minutes,
-    timeFrom: iso(x.time_from as Date | null), timeTo: iso(x.time_to as Date | null), issuedAt: iso(x.issued_at as Date | null), allocatedAt: iso(x.allocated_at as Date),
+    timeFrom: iso(x.time_from as Date | null), offenceAt: iso(x.offence_at as Date | null), timeTo: iso(x.time_to as Date | null), issuedAt: iso(x.issued_at as Date | null), allocatedAt: iso(x.allocated_at as Date),
     location: x.location, reissueOf: x.reissue_of, reissuedBy: x.reissued_by, voidRequest: x.void_request, paidAt: iso(x.paid_at as Date | null), updatedAt: iso(x.updated_at as Date), rejection: x.rejection ?? null,
   });
 
@@ -908,7 +909,7 @@ export function createApp(db: Db, cfg: Config) {
     const pdf = await buildEvidencePackage({
       councilName: councilName(cfg.council), timeZone: cfg.safety.timeZone, generatedAt: new Date(now()).toISOString(), generatedBy: `${staff.name} (${staff.role})`,
       infringement: {
-        number: x.number, status: x.status, plate: x.plate ?? '', offenceCode: x.offence_code ?? '', timeFrom: iso(x.time_from), timeTo: iso(x.time_to), issuedAt: iso(x.issued_at),
+        number: x.number, status: x.status, plate: x.plate ?? '', offenceCode: x.offence_code ?? '', timeFrom: iso(x.time_from), offenceAt: iso(x.offence_at), timeTo: iso(x.time_to), issuedAt: iso(x.issued_at),
         officerNumber: x.officer_number ?? '', reissueOf: x.reissue_of, reissuedBy: x.reissued_by, voidRequest: x.void_request, paidAt: iso(x.paid_at),
       },
       record,

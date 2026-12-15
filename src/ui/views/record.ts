@@ -88,7 +88,9 @@ function infringementRecord(s: ScanRecord, actions: TemplateResult | typeof noth
     <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
       <dt class="text-neutral-600">Status</dt><dd data-testid="record-infringement-status">${i.paidAt ? 'Paid' : INF_STATUS[i.status]}${i.sync === 'pending' ? ' · sync queued' : i.sync === 'rejected' ? ' · sync rejected' : i.sync === 'synced' ? ' · synced' : ''}</dd>
       <dt class="text-neutral-600">Offence</dt><dd class="font-plate">${i.offenceCode}${i.offenceOverridden ? ' (changed from the suggestion)' : ''}</dd>
-      <dt class="text-neutral-600">Time</dt><dd class="font-plate">${formatClock(i.timeFrom)} → ${formatClock(i.timeTo)}</dd>
+      <dt class="text-neutral-600">Time from</dt><dd class="font-plate">${formatClock(i.timeFrom)}</dd>
+      ${i.offenceAt !== undefined ? html`<dt class="text-neutral-600">Offence time</dt><dd class="font-plate">${formatClock(i.offenceAt)}</dd>` : nothing}
+      ${i.timeTo !== undefined ? html`<dt class="text-neutral-600">Time to</dt><dd class="font-plate">${formatClock(i.timeTo)}</dd>` : nothing}
       ${i.issuedAt ? html`<dt class="text-neutral-600">Issued</dt><dd class="font-plate">${formatStamp(i.issuedAt)}</dd>` : nothing}
       <dt class="text-neutral-600">Officer</dt><dd class="font-plate">${i.officerNumber || '—'}</dd>
       ${i.reissueOf ? html`<dt class="text-neutral-600">Reissue of</dt><dd class="font-plate">${formatInfringementNumber(i.reissueOf)}</dd>` : nothing}

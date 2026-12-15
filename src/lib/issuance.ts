@@ -2,9 +2,14 @@
  * Issuing from the hand-off (WF-S31 step 3–4 rules), shared by the development host on the device
  * and the backend, which re-derives everything here instead of trusting the client.
  *
- * - Time from is locked: 701 → first sighting; 702 with a paid session that ended within the
- *   allowance → paid to; 702 otherwise → first scan (requirements pre-fill map).
- * - Time to is editable but never before time from (8d-iii.4).
+ * - Four different times, never interchangeable (owner, 15/12/2026; docs/INFRINGEMENT-TIMES.md):
+ *   - time from: when the vehicle was first seen, observed or marked (the first sighting);
+ *   - offence time: 701, the minute the time allowance expired (time from + limit, no grace);
+ *     702, the minute the paid session expired, or the minute non-payment was observed;
+ *   - time to: the time the notice was finalised and printed, for overstay (701) only;
+ *   - issued: the time the notice was finalised and printed.
+ *   All are locked: the officer enters none of them. Records issued before this rule (no
+ *   `offenceAt`) keep their own time from / time to (`legacyTimeFromFor`).
  * - The internal 702 classification is derived from the payment check, never chosen (25/11/2026):
  *   paid session found with a paid to → `expired_session` (702e); none found → `no_payment`; no
  *   payment check on record (e.g. the officer changed 701 to 702 in an unpaid space) → `unknown`.
@@ -33,13 +38,56 @@ interface PaymentJson {
 
 const payment = (h: HandoffLike) => (h.payment && typeof h.payment === 'object' ? (h.payment as PaymentJson) : undefined);
 
-/** Locked time from (ISO) for the chosen code. */
-export function timeFromFor(h: HandoffLike, code: '701' | '702'): string {
+/** Time from before 15/12/2026, kept only to verify records issued under it (no `offenceAt`). */
+export function legacyTimeFromFor(h: HandoffLike, code: '701' | '702'): string {
   if (code === '701') return String(h.times.firstSightingAt ?? h.times.timeFrom);
   if (h.offence.suggestedCode === '702' && h.offence.basis === 'paid_to_passed') return h.times.timeFrom;
   const p = payment(h);
   if (h.offence.suggestedCode === '701' && p?.status === 'paid' && p.paidTo && Date.parse(p.paidTo) < Date.parse(String(h.times.scanAt ?? h.times.timeTo))) return p.paidTo;
   return String(h.times.firstSightingAt ?? h.times.timeFrom);
+}
+
+const isoAt = (iso: string, ms: number): string => {
+  // Keep the offset written in the hand-off (the officer's local time) when moving a time.
+  const off = /([+-]\d{2}:\d{2}|Z)$/.exec(iso)?.[1] ?? 'Z';
+  if (off === 'Z') return new Date(ms).toISOString();
+  const sign = off[0] === '-' ? -1 : 1;
+  const mins = sign * (Number(off.slice(1, 3)) * 60 + Number(off.slice(4, 6)));
+  const local = new Date(ms + mins * 60_000).toISOString().replace('Z', '');
+  return `${local}${off}`;
+};
+const later = (a: string, b: string): string => (Date.parse(b) > Date.parse(a) ? b : a);
+
+/** Time from (ISO): the first sighting. Hand-offs without one fall back to the basis time. */
+export function timeFromFor(h: HandoffLike): string {
+  return String(h.times.firstSightingAt ?? h.times.timeFrom);
+}
+
+/** Offence time (ISO) for the chosen code: never before time from. */
+export function offenceAtFor(h: HandoffLike, code: '701' | '702'): string {
+  const from = timeFromFor(h);
+  const seenAt = String(h.times.scanAt ?? h.times.timeTo);
+  if (code === '701') {
+    const limit = Number((h.offence as Record<string, unknown>).limitMinutes);
+    // Without a limit on the hand-off there is no allowance to expire: use when it was observed.
+    return Number.isFinite(limit) && limit > 0 ? isoAt(from, Date.parse(from) + limit * 60_000) : later(from, seenAt);
+  }
+  const p = payment(h);
+  if (p?.paidTo && Date.parse(p.paidTo) <= Date.parse(seenAt)) return later(from, p.paidTo);
+  if (p?.status === 'not_found' && (p as { checkedAt?: string }).checkedAt) return later(from, String((p as { checkedAt?: string }).checkedAt));
+  return later(from, seenAt);
+}
+
+export interface NoticeTimes {
+  timeFrom: string;
+  offenceAt: string;
+  /** Overstay (701) only: the same as `issuedAt`. */
+  timeTo?: string;
+}
+
+/** The notice's locked times for the chosen code, given the time it was finalised. */
+export function noticeTimesFor(h: HandoffLike, code: '701' | '702', issuedAt: string): NoticeTimes {
+  return { timeFrom: timeFromFor(h), offenceAt: offenceAtFor(h, code), ...(code === '701' ? { timeTo: issuedAt } : {}) };
 }
 
 /** Derived internal classification for a 702 (undefined for a 701). */
@@ -60,8 +108,6 @@ export function evidenceCount(h: HandoffLike, photos: readonly EvidencePhoto[] =
 
 export interface WizardValues {
   offenceCode: '701' | '702';
-  /** Epoch ms. */
-  timeTo: number;
   notes: string;
   vehicle: Record<string, unknown>;
   evidenceOverride?: string;
@@ -77,8 +123,6 @@ export const SERVICE_LABEL: Record<ServiceMethod, string> = { hand: 'Hand to the
 export function issueProblems(h: HandoffLike, v: WizardValues): string[] {
   const out: string[] = [];
   if (h.offence.decisionRule === 'time_first' && v.offenceCode !== h.offence.suggestedCode) out.push('The offence must match the sighting decision.');
-  if (!Number.isFinite(v.timeTo)) out.push('Enter time to.');
-  else if (v.timeTo < Date.parse(timeFromFor(h, v.offenceCode))) out.push('Time to is before time from.');
   if (evidenceCount(h, v.photos) < MIN_EVIDENCE_IMAGES && !v.evidenceOverride?.trim()) out.push(`Fewer than ${MIN_EVIDENCE_IMAGES} photos: give the override reason.`);
   for (const k of ['make', 'type', 'colour', 'registrationType'] as const) if (!String(v.vehicle[k] ?? '').trim()) out.push(`Vehicle ${k === 'registrationType' ? 'registration type' : k} is required.`);
   return out;
@@ -89,7 +133,6 @@ export function buildIssuedRecord(args: {
   handoff: InfringementHandoff;
   values: WizardValues;
   issuedAt: string;
-  toIso: (ms: number) => string;
   reissueOf?: string;
   reissueReason?: VoidReason;
 }): IssuedRecord {
@@ -102,8 +145,7 @@ export function buildIssuedRecord(args: {
     offenceCode: v.offenceCode,
     offenceOverridden: v.offenceCode !== h.offence.suggestedCode,
     ...(variant ? { internalVariant: variant } : {}),
-    timeFrom: timeFromFor(h, v.offenceCode),
-    timeTo: args.toIso(v.timeTo),
+    ...noticeTimesFor(h, v.offenceCode, args.issuedAt),
     issuedAt: args.issuedAt,
     notes: v.notes.trim(),
     ...(v.evidenceOverride?.trim() ? { evidenceOverride: { reason: v.evidenceOverride.trim() } } : {}),

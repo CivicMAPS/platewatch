@@ -1,3 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { SERVICE_LABEL } from '../src/lib/issuance';
+import { sampleLabel } from '../src/lib/printFixture';
+import { developmentStock } from '../src/lib/stationery';
 import { describe, expect, it } from 'vitest';
 import { NOTICE_TERMS_PENDING, noticeTime, noticeZpl, wrap, zplText } from '../src/lib/zpl';
 import type { IssuedRecord } from '../src/lib/types';
@@ -114,9 +118,6 @@ describe('compact Zebra notice', () => {
   });
 });
 
-import { developmentStock } from '../src/lib/stationery';
-import { sampleLabel } from '../src/lib/printFixture';
-import { SERVICE_LABEL } from '../src/lib/issuance';
 
 describe('measured stationery', () => {
   const stock = developmentStock('test');
@@ -154,6 +155,7 @@ describe('measured stationery', () => {
   });
   it.each(['calibration','representative','stress'] as const)('marks %s as synthetic', test => {
     const z = sampleLabel(test, stock, 384);
+    expect(z).toBe(readFileSync(new URL(`../docs/zq310/${test}.zpl`, import.meta.url), 'utf8'));
     expect(z).toContain('TEST PRINT');
     expect(z).toContain('NOT A VALID INFRINGEMENT');
     if (test === 'calibration') expect(z).toContain('^GB80,80,2');

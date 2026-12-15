@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { choosePrinter, copies, inspectPrinter, printNotice, printSample, usableWidth } from '../src/lib/printer';
-import { requireTestBackend } from '../src/lib/noticeApproval';
+import { requireTestBackend, checkService } from '../src/lib/noticeApproval';
 import type { IssuedRecord } from '../src/lib/types';
 import { getKvsByPrefix } from '../src/lib/db';
 
@@ -68,4 +68,14 @@ it('synthetic tests cannot duplicate jobs or change notice history', async () =>
   expect(transport.print).toHaveBeenCalledTimes(1);
   expect(await getKvsByPrefix('printLog:')).toEqual(before);
   expect(await getKvsByPrefix('service:')).toEqual([]);
+});
+
+it('preserves posting on existing live records and requires positive physical counts on street tests', () => {
+  const remote = 'https://platewatch.example.org';
+  expect(() => checkService(remote,'post',0)).not.toThrow();
+  for (const method of ['hand','affix'] as const) {
+    expect(() => checkService(remote,method,1)).toThrow(/blocked/);
+    expect(() => checkService('http://localhost:3000',method,0)).toThrow(/physical/);
+    expect(() => checkService('http://localhost:3000',method,1)).not.toThrow();
+  }
 });

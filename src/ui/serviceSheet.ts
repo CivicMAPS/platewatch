@@ -16,7 +16,7 @@ import { banner } from './components';
 
 const CHANGE_REASONS = ['The driver left before the notice was served', 'The printer is not working', 'Other'] as const;
 
-export function openServiceSheet(args: { record: IssuedRecord; council: string; resume?: boolean }): Promise<ServiceEvent | null> {
+export function openServiceSheet(args: { record: IssuedRecord; council: string; allowStreet: boolean; resume?: boolean }): Promise<ServiceEvent | null> {
   const r = args.record;
   const planned = r.service?.method ?? 'hand';
   let method: ServiceMethod = planned;
@@ -65,7 +65,7 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
     });
 
     const print = async () => {
-      if (printing || (previous && !window.confirm('Check the paper and printer queue. Send another copy of this same notice?'))) return;
+      if (!args.allowStreet || printing || (previous && !window.confirm('Check the paper and printer queue. Send another copy of this same notice?'))) return;
       previous = true;
       printing = true;
       printError = '';
@@ -103,6 +103,7 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
     const problems = (): string[] => {
       if (method === 'post') return changing && !reasonText() ? ['Give the reason for changing to post.'] : [];
       const out: string[] = [];
+      if (!args.allowStreet) return ['Street printing awaits council approval. Choose Later or change to post.'];
       if (!prints) out.push('Print the notice.');
       if (method === 'affix' && !affixPhoto) out.push('Photograph the notice on the windscreen.');
       return out;
@@ -135,7 +136,7 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
             <div class="min-h-0 flex-1 overflow-auto p-4 text-sm text-neutral-800">
               ${method === 'post'
                 ? html`<p data-testid="service-post">No notice on the street: the office posts it to the registered owner. It appears in the console's posting queue.</p>`
-                : html`<div class="grid gap-2">
+                : !args.allowStreet ? nothing : html`<div class="grid gap-2">
                       <p class="text-neutral-700">Synthetic test only · Printer: <span class="font-semibold" data-testid="service-printer">${canPrint() ? printerName || 'not chosen (Settings → Printer)' : 'printing needs the Android app'}</span></p>
                       <button type="button" class="btn-primary" data-testid="service-print" ?disabled=${printing} @click=${() => void print()}>${printing ? 'Printing…' : prints ? 'Reprint notice' : 'Print notice'}</button>
                       ${prints ? html`<p class="text-xs text-neutral-700" data-testid="service-prints">Printed ${prints} time${prints === 1 ? '' : 's'}.</p>` : nothing}

@@ -80,6 +80,7 @@ These answer C1–C7 of the S0/S1 playback, Q1, Q4, Q6, Q9–Q14 (§7), two ques
 | D46 S2 before the zone files | Build S2 now with zones dark: the zone layer and panel are built and tested against the S0 contract with sample data, and show no zones until the council's zone file is loaded (with S1d). The map ships with segment lines, the officer's position and compass, timing pins and the offline fallback (owner, 14/12/2026). |
 | D47 Foreground sharing (Q5, 15 Dec 2026) | Ordinary sharing requires active duty, explicit consent and the visible patrol map. Stop on hide, lock, map exit, context change or duty end. Never auto-resume. Code 1 is independent. |
 | D48 Development routes (15 Dec 2026) | Adopt the proposed duty and location pulse names in LIVE-LOCATION.md and `/api/duty/peer-share` for named sharing. Keep live sharing disabled during development. |
+| D49 One pin per segment (15 Dec 2026) | Digital chalking shows **one pin per segment (list)**, not one per scan: the pin sits in the middle of the mapped segment line (else at the first located scan) and takes the most pressing state of its open timings (lapsed, then urgent, then running; D45 colours). Tapping it shows the segment's first and last scan time; tapping that popup opens the list. Individual vehicles stay in the list and in Scan history, which is its own feature (owner, 15/12/2026). |
 
 ### 2.1 Tenancy model (S1 onward)
 

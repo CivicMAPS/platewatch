@@ -75,20 +75,10 @@ export function registerDuty(r: Router, db: Db, h: Helpers): void {
     } else {
       await h.staffAuth(c);
     }
-    const { branch, accounts } = await h.locationAccess(p.contextId);
-    const { rows } = await db.query<{ id: string; name: string; officerNumber: string | null; self: boolean }>(
-      `select s.id, s.name, s.officer_number as "officerNumber", s.account_id = $1 as self
-         from staff s join duty_sessions d on d.staff_id = s.id and d.status = 'on'
-        where s.active and s.branch = $2 and s.account_id = any($3::uuid[])
-          and (s.role = 'officer' or s.account_id = $1)
-          and ($4::text is null or exists (
-            select 1 from devices where key_id = $4 and account_id = $1 and status = 'approved'
-          ))
-        order by s.name, s.id`,
-      [p.userId, branch, accounts, p.session.deviceKeyId],
-    );
-    if (!rows.some(row => row.self)) throw new HttpError(403, 'duty', 'Active duty and current access required.');
-    return { peers: rows.filter(row => !row.self).map(({ id, name, officerNumber }) => ({ id, name, officerNumber })) };
+    const { self, members } = await h.locationAccess(p);
+    // Never serialize internal account IDs or duty handles into the picker.
+    return { peers: members.filter(row => row.officer && row.account !== self.account)
+      .map(({ id, name, officerNumber }) => ({ id, name, officerNumber })) };
   });
 
   r.on('GET', '/api/duty/me', async (c) => view(await latest((await me(c)).staffId)));

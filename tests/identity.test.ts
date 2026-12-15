@@ -13,7 +13,7 @@ import { createAccountCli } from '../server/accountCli';
 import { createApp } from '../server/app';
 import type { Db } from '../server/db';
 import { createFront } from '../server/front';
-import { createIdentity, routeLabel, type Identity } from '../server/identity';
+import { createIdentity, principalFor, routeLabel, type Identity } from '../server/identity';
 import { councilDay, softCode1Recipients, type SafetyConfig } from '../server/safety';
 import { insertContext, listContexts, openContext, openControl } from '../server/tenancy';
 import { generateSigningKey } from '../src/lib/inNumber';
@@ -223,6 +223,11 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
   });
 
   it('limits the peer directory to current grants, branch, duty and approved handsets', async () => {
+    const principal = principalFor((await identity.resolve(temps.officer))!, ctxA);
+    const { self } = await identity.locationAccess(principal);
+    expect(self).toMatchObject({ account: temps.officerId, context: ctxA, duty: expect.any(String) });
+    await expect(identity.locationAccess({ ...principal, userId: temps.supId })).rejects.toThrow();
+    await expect(identity.locationAccess({ ...principal, contextId: ctxB })).rejects.toThrow();
     const path = '/api/duty/peers';
     const peers = () => call('GET', path, { session: temps.sup });
     const handset = () => call('GET', path, { device: true, session: temps.officer });
@@ -249,7 +254,9 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
   });
 
   it('signing off ends the handset session (D32), and a Code 1 still gets through on the device path', async () => {
+    const prior = principalFor((await identity.resolve(temps.officer))!, ctxA);
     expect((await call('POST', '/api/duty/me/sign-off', { device: true, session: temps.officer })).json.status).toBe('off');
+    await expect(identity.locationAccess(prior)).rejects.toThrow();
     expect((await call('GET', '/api/alerts/live', { device: true, session: temps.officer })).status).toBe(401);
     expect((await call('GET', '/api/duty/peers', { session: temps.sup })).json).toEqual({ peers: [] });
     const c1 = await call('POST', '/api/code1', { device: true, session: temps.officer, context: ctxA, body: { id: 'c1-after-sign-off', at: Date.now() } });

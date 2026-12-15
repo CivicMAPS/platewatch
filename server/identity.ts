@@ -136,7 +136,11 @@ export function createIdentity(o: IdentityOptions) {
   }
 
   /** Duty alone can outlive a temporary grant. Check the control schema on each lookup. */
-  async function locationAccess(contextId: string) {
+  async function locationAccess(p: Principal) {
+    const { contextId, session } = p;
+    if (!session || (p.role === 'OFFICER' && !session.deviceKeyId)) {
+      throw new HttpError(403, 'session', 'A current location session is required.');
+    }
     const context = byId.get(contextId);
     if (!context) throw new HttpError(403, 'context', 'Unknown duty context.');
     const { rows } = await ctl.query<{ account_id: string }>(
@@ -147,7 +151,30 @@ export function createIdentity(o: IdentityOptions) {
           and (g.ends_at is null or g.ends_at > now())`,
       [contextId, context.councilId],
     );
-    return { branch: context.branchKey, accounts: rows.map(row => row.account_id) };
+    const { rows: staff } = await context.db.query<{
+      id: string; name: string; officerNumber: string | null; account: string; duty: string; officer: boolean;
+    }>(
+      `select s.id, s.name, s.officer_number as "officerNumber", s.account_id as account,
+              d.id as duty, s.role = 'officer' as officer
+         from staff s join duty_sessions d on d.staff_id = s.id and d.status = 'on'
+        where s.active and s.branch = $1 and s.account_id = any($2::uuid[])
+          and ($3::text is null or exists (
+            select 1 from devices where key_id = $3 and account_id = $4 and status = 'approved'
+          ))
+        order by s.name, s.id`,
+      [context.branchKey, rows.map(row => row.account_id), session.deviceKeyId, p.userId],
+    );
+    // A retained principal must not outlive logout, device relinking or a role change.
+    const current = await ctl.query(
+      `select 1 from sessions s join accounts a on a.id = s.account_id
+        where s.token_hash = $1 and s.account_id = $2 and s.ended_at is null and s.expires_at > now()
+          and s.device_key_id is not distinct from $3 and a.active and a.role = $4 and not a.must_change_password`,
+      [session.tokenHash, p.userId, session.deviceKeyId, p.role],
+    );
+    const members = staff.map(row => ({ ...row, context: contextId }));
+    const self = members.find(row => row.account === p.userId);
+    if (!current.rowCount || !self) throw new HttpError(403, 'duty', 'Active duty and current access required.');
+    return { self, members };
   }
 
   /** The live session for a token, or null (unknown, ended, expired, or the account disabled). */

@@ -1,0 +1,50 @@
+{
+ "release": "CivicMAPS CoPP system lists 2026-12-15 (Patrol Zones 1 and 2 road segments)",
+ "releasedAt": "2026-12-14T21:30:00.000Z",
+ "sources": [
+  {
+   "file": "PlateWatch_CoPP_Patrol_1_Timed_Segments_Mapped.csv",
+   "sha256": "f22a51e3e5ec3f2d2609cfd2b91545dd86aabd87a5816f7a06f3e3c3c9961426",
+   "rows": 250
+  },
+  {
+   "file": "PlateWatch_CoPP_Patrol_2_Timed_Segments_Mapped.csv",
+   "sha256": "2b3abfad7b0d818cd8a62bc08998ec79e902c3654d7c0201d553a5152272f47d",
+   "rows": 208
+  }
+ ],
+ "rows": 458,
+ "issues": 0,
+ "placeholders": 458,
+ "added": 392,
+ "addedByPatrolZone": {
+  "1": 249,
+  "2": 143
+ },
+ "addedByPermitArea": {
+  "10": 91,
+  "11": 52,
+  "12": 80,
+  "13": 113,
+  "14": 56
+ },
+ "matched": 66,
+ "updated": 33,
+ "matchedUnchanged": 33,
+ "fieldsChanged": {
+  "patrolZone": 1,
+  "patrolZoneName": 1,
+  "notes": 32
+ },
+ "linkedToPermitList": 249,
+ "noPermitListForArea": [
+  "10",
+  "11"
+ ],
+ "coppKerbsTotal": 1846,
+ "coppPermitLists": 25,
+ "privateFileLists": 1871,
+ "openItems": [
+  "W Bowen St · Grosvenor St to Bothwell St: signs held (2P); IntraMaps shows nothing on this side. Field signs kept — check on site."
+ ]
+}

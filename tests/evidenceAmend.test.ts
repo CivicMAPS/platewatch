@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amendmentProblem, applyAmendments, cleanChange, issuedPhotos, keptPhotos, scanPhotoId, type Amendment, type AmendmentChange } from '../src/lib/evidenceAmend';
+import { amendmentProblem, applyAmendments, cleanChange, issuedPhotos, keptPhotos, reissueEvidence, scanPhotoId, type Amendment, type AmendmentChange } from '../src/lib/evidenceAmend';
 import type { EvidencePhoto } from '../src/lib/types';
 
 const photo = (id: string, role: EvidencePhoto['role'] = 'vehicle'): EvidencePhoto => ({
@@ -28,6 +28,17 @@ describe('evidence amendments', () => {
     expect(keptPhotos(state).map((p) => p.id)).toEqual(['scan:s1:first_sighting', 'scan:s2:current_scan', 'p2']);
     expect(state.photos.at(-1)).toMatchObject({ id: 'p2', origin: 'added', addedAt: '2026-12-15T11:01:00+11:00' });
     expect(state.notes).toEqual([{ id: 'a3', at: '2026-12-15T11:03:00+11:00', by: '1234', text: 'Driver returned after service.' }]);
+  });
+
+  it('a reissue starts from the evidence as amended (Codex review, PR 79)', () => {
+    const out = reissueEvidence(record, [
+      amend(1, { kind: 'photo_added', photo: photo('p2') }),
+      amend(2, { kind: 'photo_removed', photoId: 'p1', reason: 'Blurred' }),
+      amend(3, { kind: 'photo_removed', photoId: scanPhotoId('s1', 'first_sighting'), reason: 'Wrong car' }),
+    ]);
+    expect(out.evidence.map((e) => e.scanId)).toEqual(['s2']);
+    expect(out.photos.map((p) => p.id)).toEqual(['p2']);
+    expect(reissueEvidence(record, []).photos.map((p) => p.id)).toEqual(['p1']);
   });
 
   it('keeps at least three photos', () => {

@@ -17,7 +17,7 @@ try {
     });
     Object.defineProperty(DeviceOrientationEvent, "requestPermission", { value: async () => "granted" });
     const fetch = window.fetch.bind(window);
-    window.fetch = async (url, opts) => String(url).endsWith('geo/zones.json') ? Response.json({
+    window.fetch = async (url, opts) => String(url).endsWith('geo/route-graph.json') && window.routeGraph ? Response.json(window.routeGraph) : String(url).endsWith('geo/zones.json') ? Response.json({
       type: 'FeatureCollection',
       civicmaps: { contract: 'civicmaps.geometry_import', version: 1, dataset: 'zones', council: 'copp', source: { kind: 'owner-polygons', name: 'Synthetic' } },
       features: [feature('10',144.9,145), feature('11',145,145.1)],
@@ -141,11 +141,9 @@ try {
   await page.waitForSelector('[data-testid=return-stop]');
   assert.equal(await page.$('[data-line-id=timing-route]'), null);
   assert.equal((await page.$$('[data-testid=return-stop]')).length, 2);
-  const how = '[aria-label="Timing returns"] summary';
-  await page.click(how);
-  assert.match(await page.$eval('[aria-label="Timing returns"] details[open]', el => el.innerText), /earliest return/);
-  await page.click(how);
-  assert.match(await page.$eval('[aria-label="Timing returns"]', el => el.textContent), /from previous stop/);
+  // Bare panel: mode switch, stop names and times; no explanatory text.
+  assert.equal(await page.$('[aria-label="Timing returns"] details'), null);
+  assert.match(await page.$eval('[data-testid=return-list]', el => el.textContent), /2 returns · ≈/);
   assert.ok(await page.evaluate(() => {
     const panel = document.querySelector('[aria-label="Timing returns"]');
     return panel.scrollWidth <= panel.clientWidth &&
@@ -155,7 +153,7 @@ try {
   await page.waitForSelector('[data-testid=next-return]');
   // Move roughly 880 m away. Planned stops stay visible beyond the 400 m local cutoff.
   await page.evaluate(() => window.moveFix(144.96));
-  await page.waitForFunction(() => /8\d\d m/.test(document.querySelector('[data-testid=next-return]').textContent));
+  await page.waitForFunction(() => Number(document.querySelector('[data-testid=return-list]').dataset.metres) > 800);
   assert.deepEqual(await page.$$eval('[data-testid=timing-pin]', pins =>
     pins.map(pin => pin.parentElement.textContent.trim()).sort()), ['1', '2']);
   await page.evaluate(() => window.moveFix(144.95));
@@ -266,8 +264,37 @@ try {
   assert.equal(await nearbyLabel(), 'Clear nearby filter');
   await page.evaluate(() => window.deny());
   assert.match(await nearbyLabel(), /paused/);
+  // Route planner (owner, 15/12/2026): walking and vehicle over a loaded street network.
+  await page.evaluate(() => {
+    const node = (lat, lng, z) => [lat, lng, z];
+    window.routeGraph = {
+      civicmaps: { contract: 'platewatch.route_graph', version: 1, council: '', builtAt: '2026-12-15', source: { streets: 'Synthetic', elevation: 'Synthetic' } },
+      nodes: [node(-37.9, 144.9495, 0), node(-37.9, 144.9505, 0), node(-37.8998, 144.9495, 2), node(-37.8998, 144.9505, 2)],
+      edges: [[0, 1, 3, 25, 0], [2, 3, 3, 25, 1], [0, 2, 3, 25, -1], [1, 3, 3, 25, -1]],
+      names: ['First St', 'Second St'],
+    };
+    localStorage.removeItem('platewatch.routeMode');
+    location.hash = '#/';
+  });
+  await page.waitForSelector('[data-testid=header-map]');
+  await page.click('[data-testid=header-map]');
+  await page.waitForSelector('[data-testid=timing-pin]');
+  await page.evaluate(() => window.moveFix(144.95));
+  await page.click('[data-testid=map-layers]');
+  await page.waitForSelector('[data-testid=plan-returns]:not([disabled])');
+  await page.click('[data-testid=plan-returns]');
+  await page.waitForSelector('[data-line-id=timing-route]');
+  assert.equal(await page.$eval('[data-testid=route-mode-walking]', el => el.getAttribute('aria-pressed')), 'true');
+  const walking = await page.$eval('[data-testid=return-list]', el => el.textContent);
+  assert.match(walking, /returns? · (\d+|under 1) min/); // no ≈: streets loaded
+  await page.click('[data-testid=route-mode-vehicle]');
+  await page.waitForFunction(() => document.querySelector('[data-testid=route-mode-vehicle]').getAttribute('aria-pressed') === 'true');
+  await page.waitForSelector('[data-line-id=timing-route]');
+  assert.equal(await page.evaluate(() => localStorage.getItem('platewatch.routeMode')), 'vehicle');
+  await page.click('[data-testid=route-mode-walking]');
+  await page.click('[data-testid=clear-returns]');
   assert.deepEqual(errors, []);
-  console.log('Passed patrol zones, layers, GPS recovery, pin selection, list and scan return, and stale timing checks');
+  console.log('Passed patrol zones, layers, GPS recovery, pin selection, list and scan return, stale timing and route planner checks');
 } finally {
   await browser.close();
 }

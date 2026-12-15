@@ -309,6 +309,34 @@ belongs in that map ID's cloud style.
 Teal for now; add a colour attribute to the contract if the files carry one. The zone panel's
 boundary table (4b.4, D42) needs boundary data the contract does not yet hold.
 
+## 6b. Timing returns route planner (D50)
+
+On the map, **Plan timing returns** lists the kerbs to go back to, in order, with
+a **Walking / Vehicle** switch (owner, 15/12/2026). The choice is kept on the device. The rules are
+pure TypeScript with unit tests (`tests/routePlanner.test.ts`, `tests/routeGraphBuild.test.ts`):
+
+| Piece | File | What it does |
+|---|---|---|
+| Stops | `src/lib/patrolRoute.ts` | One stop per list, at its earliest allowance. Payments, closed timings and those past the restriction period are left out. Each stop sits at its segment pin (D49). |
+| Travel cost | `src/lib/routeCost.ts` | **Walking:** Tobler's hiking function scaled to a 4.8 km/h flat pace. Climbs are slower, a gentle descent (about 3 %) is a little faster, steep descents are slower, and grades are capped at 30 %. **Vehicle:** a planning speed per road class plus 2 min per stop to park and walk to the kerb. Walking stops take 30 s. |
+| Street network | `src/lib/routeGraph.ts`, `public/geo/route-graph.json` | Nodes with heights, and edges flagged for walking, driving and one-way. Vehicles keep to one-way rules; walkers don't. Routes are worked out on the handset; nothing is sent to a server. |
+| Order | `src/lib/routeOptimise.ts` | Minimises (check time − allowance end) summed over stops, plus the time to finish the round, plus a large penalty for a stop reached after its restriction ends. Arriving early means waiting. A greedy start is improved with or-opt and 2-opt moves. |
+
+Without `geo/route-graph.json` (as now), the plan uses straight lines padded by 30 %; the total is shown with ≈. The panel carries no other text: the mode switch, then each stop's name and check time (owner, 15/12/2026).
+With it, the route is drawn along the streets and the times follow them.
+
+**Building the street network:** `npm run geo:route-graph -- --streets <extract> --council copp`.
+The extract is an OpenStreetMap extract of the council's streets: Overpass JSON, or an `.osm` file
+from an extract service. Data © OpenStreetMap contributors (ODbL), already credited on the map.
+
+Heights come from the open AWS Terrain Tiles (`--elevation terrarium`). The build takes the median
+height within 60 m along the streets, then averages it. **That model is too coarse for city
+streets:** it sees roofs and trees as well as the ground. On a St Kilda sample (15/12/2026) it gave
+Fitzroy Street 14 % and Queens Road 25 %. Walking times are only as good as the heights, so a
+bare-earth model is needed before the walking times can be relied on: Vicmap Elevation 1 m DTM, or
+the council's own LiDAR. Until then the file should not be published with terrain heights (use
+`--elevation none`: street routing without hills).
+
 ## 7. Open questions
 
 Q12–Q14 are answered (D23–D26). Still open, from the workplan and from this document:

@@ -6,6 +6,18 @@ import { describe, expect, it } from 'vitest';
 import { NOTICE_TERMS_PENDING, locationLines, noticeTime, noticeZpl, wrap, zplText } from '../src/lib/zpl';
 import type { IssuedRecord } from '../src/lib/types';
 
+/** Label/value rows: fields that share a ^FO y, joined left to right ("Rego: ABC123"). */
+const rows = (z: string) => {
+  const byY = new Map<number, { x: number; t: string }[]>();
+  for (const m of z.matchAll(/\^FO(\d+),(\d+)[^\n]*?\^FD([^^]*)\^FS/g)) {
+    const y = Number(m[2]);
+    byY.set(y, [...(byY.get(y) ?? []), { x: Number(m[1]), t: m[3] ?? '' }]);
+  }
+  return [...byY.entries()].sort((a, b) => a[0] - b[0]).map(([, fs]) => fs.sort((a, b) => a.x - b.x).map((f) => f.t).join(' '));
+};
+const VEHICLE_ROWS = ['Rego: ABC123', 'Make: Toyota', 'Type: sedan', 'State: VIC', 'Colour: White'];
+const vehicleRows = (z: string) => rows(z).filter((r) => /^(Rego|Make|Type|State|Colour|Reg type|Model):/.test(r));
+
 const record = {
   number: '20260120912345000017',
   handoffId: 'h',
@@ -34,7 +46,9 @@ describe('the street notice for Zebra ZQ printers (owner 09/12/2026)', () => {
     const lines = [...z.matchAll(/\^FD([^^]*)\^FS/g)].map((m) => m[1]);
     for (const l of ['Street: Collins St', 'Side: North', 'Between: Swanston St and Elizabeth St', 'Parking no.: EP 7514 / PS 20055 / PA 442'])
       expect(lines).toContain(l);
-    expect(z).toContain('ABC123 / VIC / Toyota / sedan / White');
+    // Owner's test print (15/12/2026): rego and state, like every vehicle detail, on separate lines.
+    expect(vehicleRows(z)).toEqual(VEHICLE_ROWS);
+    expect(z).not.toContain(' / VIC');
     expect(z).toContain('from 09/12/2026 08:20 to 09/12/2026 10:41');
     expect(z).toContain('09/12/2026 10:42');
     expect(z).toContain('Affix to the vehicle');
@@ -98,7 +112,7 @@ describe('compact Zebra notice', () => {
     for (const l of ['Street: Collins St', 'Side: North', 'Between: Swanston St and Elizabeth St', 'Parking no.: EP 7514 / PS 20055 / PA 442'])
       expect(fields).toContain(l);
     const all = fields.join(' ');
-    expect(all).toContain('ABC123 / VIC / Toyota / sedan / White');
+    expect(vehicleRows(z)).toEqual(VEHICLE_ROWS);
     expect(all).toContain('from 09/12/2026 08:20 to 09/12/2026 10:41');
   });
 
@@ -160,6 +174,15 @@ describe('measured stationery', () => {
     expect(z).toContain('TEST PRINT');
     expect(z).toContain('NOT A VALID INFRINGEMENT');
     if (test === 'calibration') expect(z).toContain('^GB80,80,2');
+  });
+});
+
+describe('the vehicle on the notice (owner test print 15/12/2026)', () => {
+  it('one label/value row each, the value column clear of the longest label', () => {
+    const z = noticeZpl({ ...record, vehicle: { ...record.vehicle, registrationType: 'Passenger', model: 'Corolla' } }, { councilName: 'C', widthDots: 384 });
+    expect(vehicleRows(z)).toEqual([...VEHICLE_ROWS, 'Reg type: Passenger', 'Model: Corolla']);
+    const valueX = Number(/\^FO(\d+),\d+\^AFN,26,13\^FH\^FDABC123\^FS/.exec(z)![1]);
+    expect(valueX).toBeGreaterThanOrEqual(16 + 'Reg type:'.length * 16);
   });
 });
 

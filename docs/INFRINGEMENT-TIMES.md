@@ -35,6 +35,8 @@ Worked example, from the owner: a vehicle is marked at 12:00 in a 2-hour space, 
 - The server stores the offence time in `infringements.offence_at` (migration `021_offence_time`).
 - The printed notice shows **Time from**, **Offence time**, and **Time to** (701 only), in place of the earlier "Observed from … to …". The synthetic ZQ310 samples in `docs/zq310/` were regenerated: a notice is now 88 dots (about 11 mm) longer.
 - The location prints as four separate whole lines (owner, 15/12/2026): **Street**, **Side**, **Between** and **Parking no.** (EP EasyPark area, PS PayStay zone, PA parking area). A line is never split or carried onto the next line: all four take the largest font in which the longest fits (F, then D, then the narrow A font). Only if a line still does not fit are street types shortened (Street to St, Road to Rd, as the kerb display standard does). A line that still does not fit is condensed in the printer's scalable font so that it prints whole: the notice is already signed, so it must always print.
+- The vehicle prints one detail to a line, label and value side by side, in the order of the owner's test print (15/12/2026): **Rego**, **Make**, **Type**, **State**. Colour, registration type and model follow on their own rows when known. The values line up in one column, clear of the longest label.
+- Officers don't tag what each photo shows (owner, 15/12/2026). Photos taken in the wizard or added after the issue are stored with the role `other`, and the console and the PDF caption them "Photo". The system's own scan photos keep their captions.
 - The console and the evidence package show all four times.
 
 ### Records issued before this change

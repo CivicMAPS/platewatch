@@ -28,9 +28,11 @@ import {
   segmentStatus, within, ZONE_STYLES, zoneName, zonePaths, zonesFromFile, zoneState, zoneStatus, type SegmentStatus, type ZoneMembership,
 } from '../../lib/patrolMap';
 import { autoSegmentName } from '../../lib/displayText';
-import { planReturns } from '../../lib/patrolRoute';
+import { routePlanner, type ReturnPlan } from '../../lib/patrolRoute';
+import { loadRouteGraph } from '../../lib/routeGraph';
+import type { TravelMode } from '../../lib/routeCost';
 import { pinStops, pinsChanged, segmentPins, type SegmentPin, type Timing } from '../../lib/patrolPins';
-import { distanceToPoints, formatDistance, type LatLng } from '../../lib/segmentPosition';
+import { distanceToPoints, type LatLng } from '../../lib/segmentPosition';
 import { nearbyPins } from '../../lib/patrolSelection';
 import { listPermissions, policyContext } from '../../lib/listPolicy';
 import { isPlaceholderList } from '../../lib/restrictionReport';
@@ -47,6 +49,8 @@ const NEXT_TYPE: Record<MapType, MapType> = { roadmap: 'satellite', satellite: '
 const TYPE_LABEL: Record<MapType, string> = { roadmap: 'Standard', satellite: 'Satellite', hybrid: 'Hybrid' };
 /** Offline, lines and pins further than this from the officer are left out (the frame is ~200 m). */
 const OFFLINE_REACH_M = 400;
+const MODE_KEY = 'platewatch.routeMode';
+const minutes = (seconds: number) => seconds < 60 ? 'under 1 min' : `${Math.round(seconds / 60)} min`;
 
 type Kerb = TimedList | PermitZoneList;
 function kerbStatus(list: Kerb, now: number): SegmentStatus {
@@ -129,11 +133,15 @@ export function mapView(_params: Record<string, string>, app: App): View {
   let planning = restored?.planning ?? false;
   let showStops = false;
   let workLoaded = false;
-  let route: ReturnType<typeof planReturns<Stop>> | undefined;
+  let route: ReturnPlan<Stop> | undefined;
+  // Walking or vehicle (owner, 15/12/2026): kept on this device between patrols.
+  let travelMode: TravelMode = localStorage.getItem(MODE_KEY) === 'vehicle' ? 'vehicle' : 'walking';
+  let planner = routePlanner(null);
+  let streetsTried = false;
 
   function replan() {
     const origin = here();
-    route = workLoaded && planning && origin && position.live ? planReturns(origin, pinStops(pins), Date.now(), leadMinutes) : undefined;
+    route = workLoaded && planning && origin && position.live ? planner.plan(origin, pinStops(pins), Date.now(), travelMode) : undefined;
     if (route && !route.ordered.length) {
       planning = false;
       route = undefined;
@@ -148,52 +156,55 @@ export function mapView(_params: Record<string, string>, app: App): View {
     selectWork(stop.listId, stop.listId);
   }
 
+  function setMode(mode: TravelMode) {
+    if (mode === travelMode) return;
+    travelMode = mode;
+    localStorage.setItem(MODE_KEY, mode);
+    replan();
+    drawGoogle();
+    app.update();
+  }
+
   function routeBar() {
     if (!planning || layersOpen || choice || selectedZone || candidates.length) return nothing;
     const plan = route;
     const next = plan?.ordered[0];
     const name = (stop: Stop) => listsById.get(stop.listId)?.name;
-    const now = Date.now();
-    const distance = (metres: number) => metres < 10 ? 'Under 10 m' : formatDistance(metres);
-    const due = (stop: Stop) => {
-      const time = formatUntil(stop.observation.allowanceEndsAt, now);
-      return pinState(stop.observation, now, leadMinutes) === 'lapsed' ? `Elapsed at ${time}` : `Due ${time}`;
-    };
+    // Check time only; ≈ marks a straight-line estimate (no street network loaded).
+    const at = (stop: Stop, index: number) => plan!.missed.has(stop.id) ? 'Too late' : formatUntil(plan!.check[index]!, Date.now());
     const count = plan?.ordered.length;
     const toggle = () => { showStops = !showStops; app.update(); };
+    const modeButton = (mode: TravelMode, label: string, glyph: 'walking' | 'vehicle') => html`<button type="button"
+      class="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg px-2 text-xs font-bold ${travelMode === mode ? 'bg-white text-primary-dark' : 'text-white'}"
+      aria-pressed=${travelMode === mode} data-testid=${`route-mode-${mode}`} @click=${() => setMode(mode)}>${icon(glyph, 'h-4 w-4')} ${label}</button>`;
+    const stopRow = (stop: Stop, index: number) => html`
+      <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full border-2 border-accent bg-primary-dark text-xs font-bold text-white">${index + 1}</span>
+      <strong class="min-w-0 flex-1 break-words">${name(stop)}</strong>
+      <span class="shrink-0 text-xs font-bold">${at(stop, index)}</span>`;
     return html`<section aria-label="Timing returns"
       class="absolute inset-x-3 bottom-24 z-30 mx-auto max-h-[55%] max-w-md overflow-auto rounded-xl bg-surface text-sm shadow-lg landscape:mx-0 landscape:max-w-[55%]">
-      <div class="sticky top-0 flex items-center gap-2 bg-primary-dark px-3 text-white">
-        ${next && plan ? html`<button class="min-h-11 min-w-0 flex-1 text-left font-bold" data-testid="return-list"
-          aria-expanded=${showStops} @click=${toggle}>
-          ${showStops ? 'Hide' : 'View'} ${count} ${count === 1 ? 'return' : 'returns'} ${showStops ? '▾' : '▴'}
-        </button>` : html`<span class="flex-1">Waiting for current GPS</span>`}
-        <button class="min-h-11 px-2 text-xs font-bold underline" data-testid="clear-returns"
-          @click=${() => { planning = false; showStops = false; replan(); drawGoogle(); app.update(); }}>Clear plan</button>
+      <div class="sticky top-0 bg-primary-dark px-3 text-white">
+        <div class="flex items-center gap-2">
+          ${next && plan ? html`<button class="min-h-11 min-w-0 flex-1 text-left font-bold" data-testid="return-list"
+            data-metres=${Math.round(plan.metres)} aria-expanded=${showStops} @click=${toggle}>
+            ${count} ${count === 1 ? 'return' : 'returns'} · ${plan.streets ? '' : '≈'}${minutes(plan.totalSeconds)} ${showStops ? '▾' : '▴'}
+          </button>` : html`<span class="flex-1">Waiting for GPS</span>`}
+          <button class="min-h-11 px-2 text-xs font-bold underline" data-testid="clear-returns"
+            @click=${() => { planning = false; showStops = false; replan(); drawGoogle(); app.update(); }}>Clear</button>
+        </div>
+        <div class="flex gap-1 pb-2" role="group" aria-label="Travel mode">
+          ${modeButton('walking', 'Walking', 'walking')}${modeButton('vehicle', 'Vehicle', 'vehicle')}
+        </div>
       </div>
       ${next && plan ? showStops ? html`
-        <details class="px-3 text-xs">
-          <summary class="min-h-11 cursor-pointer py-3 font-bold">${distance(plan.metres)} straight line · How it works</summary>
-          <p class="pb-3">Tap a stop to see it on the map. Each timed list appears once, at its earliest return.
-            Overdue stops and those due within ${leadMinutes} min come first, in time order.
-            Then each stop is the closest to the previous one. Distances are straight-line estimates.
-            The plan updates as you move and timings close.</p>
-        </details>
         <ol>${repeat(plan.ordered, stop => stop.id, (stop, index) => html`
-          <li class="border-t border-neutral-200">
+          <li class="border-t border-neutral-200 first:border-t-0">
             <button class="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left" data-testid="return-stop"
-              @click=${() => inspectReturn(stop)}>
-              <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full border-2 border-accent bg-primary-dark text-xs font-bold text-white">${index + 1}</span>
-              <span class="min-w-0 break-words"><strong class="block">${name(stop)}</strong>
-                <span class="text-xs">${index === 0 ? 'Next · ' : ''}${due(stop)} · ${distance(plan.legs[index]!)} ${index ? 'from previous stop' : 'from you'}</span>
-              </span>
-            </button>
+              @click=${() => inspectReturn(stop)}>${stopRow(stop, index)}</button>
           </li>`)}
         </ol>` : html`
-        <button class="block min-h-11 w-full px-3 py-2 text-left" data-testid="next-return" @click=${() => inspectReturn(next)}>
-          <strong class="block break-words">Next · ${name(next)}</strong>
-          <span class="text-xs">${due(next)} · ${distance(plan.legs[0]!)} straight line from you</span>
-        </button>` : nothing}
+        <button class="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left" data-testid="next-return"
+          @click=${() => inspectReturn(next)}>${stopRow(next, 0)}</button>` : nothing}
     </section>`;
   }
   let state: 'loading' | 'ready' | 'fallback' = 'fallback';
@@ -294,6 +305,8 @@ export function mapView(_params: Record<string, string>, app: App): View {
       else app.toast('List no longer available', 'info');
       requested = null;
     }
+    if (!planner.graph && !streetsTried) await loadStreets(settings.council || undefined);
+    if (disposed || reloadPending) return;
     updateTimings(Date.now());
     replan();
     if (choice && !listsById.has(choice.listId)) closeWork();
@@ -318,6 +331,19 @@ export function mapView(_params: Record<string, string>, app: App): View {
     }
     if (!zones.some((z) => z.id === selectedZone)) selectedZone = null;
     if (!disposed) { drawGoogle(); app.update(); }
+  }
+
+  /** The council's street network for the route planner (src/lib/routeGraph.ts); without it, straight lines. */
+  async function loadStreets(council?: string) {
+    streetsTried = true;
+    try {
+      const response = await fetch(`${import.meta.env.BASE_URL}geo/route-graph.json`, { signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw new Error('No street network');
+      const check = loadRouteGraph(await response.json(), council);
+      if (check.graph) planner = routePlanner(check.graph);
+    } catch {
+      // No network file: the planner keeps to straight lines.
+    }
   }
 
   /* ── Google Maps ── */
@@ -382,6 +408,10 @@ export function mapView(_params: Record<string, string>, app: App): View {
       const st = SEGMENT_STYLES[seg.status];
       const line = new google.maps.Polyline({ map: gmap, path: seg.points, strokeColor: cssColour(st.token, '#64748B'), strokeWeight: st.weight, strokeOpacity: st.opacity, clickable: true, zIndex: 5 });
       line.addListener('click', () => selectWork(seg.id));
+      drawn.push({ remove: () => line.setMap(null) });
+    }
+    if (route?.streets) {
+      const line = new google.maps.Polyline({ map: gmap, path: route.path, strokeColor: cssColour('--civic-primary', '#1B2A4A'), strokeWeight: 4, strokeOpacity: 0.75, clickable: false, zIndex: 8 });
       drawn.push({ remove: () => line.setMap(null) });
     }
     const stopOrder = new Map(route?.ordered.map((stop, index) => [stop.listId, index]));
@@ -711,6 +741,8 @@ export function mapView(_params: Record<string, string>, app: App): View {
       const st = SEGMENT_STYLES[s.status];
       return { id: s.id, select: () => selectWork(s.id), points: s.points, color: `var(${st.token})`, weight: st.weight, opacity: st.opacity, label: `${s.name} · ${st.label}` };
     }) : [];
+    // The way to go, along the streets (only when the street network is loaded).
+    if (route?.streets) lines.push({ id: 'timing-route', points: route.path, color: 'var(--civic-primary)', weight: 4, opacity: 0.75, label: 'Route for timing returns' });
     return offline.render({
       title: 'Map', testId: 'offline-patrol-map', label: 'Street map around your position, north up', fill: true, bare: true,
       interactive: true, inspectAt, pins: mapPins, frame: route && follow ? [...frameAround(p), ...route.path] : frameAround(p), lines, areas,

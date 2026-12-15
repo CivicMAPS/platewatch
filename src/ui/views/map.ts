@@ -16,6 +16,7 @@ import { backendState, onBackendChange } from '../../lib/backend';
 import { escalatedCode1, onSafetyChange, raiseCode1, safetyState } from '../../lib/safety';
 import { nearbyMode, nearbyRadius, nearbyWork } from '../../lib/patrolProximity';
 import { periodInForce } from '../../lib/restriction';
+import { MapSharing } from '../../lib/locationSharing';
 import { geo } from '../../lib/geo';
 import { zoneDirectory, type ZoneDetail } from '../../lib/zoneDirectory';
 import type { ZoneFeature } from '../../lib/geometryImport';
@@ -751,7 +752,10 @@ export function mapView(_params: Record<string, string>, app: App): View {
     });
   }
 
+  // Transport stays disabled until the session and consent UI are available.
+  const sharing = new MapSharing(document);
   function resume() {
+    sharing.visibilityChanged();
     if (document.hidden) return;
     updatePosition();
     void load();
@@ -759,6 +763,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
 
   return {
     async mount() {
+      window.addEventListener('pagehide', sharing.stop);
       document.addEventListener('visibilitychange', resume);
       let remote = backendState().remoteChanges;
       unsubBackend = onBackendChange(() => {
@@ -794,6 +799,8 @@ export function mapView(_params: Record<string, string>, app: App): View {
     },
     unmount() {
       disposed = true;
+      sharing.close();
+      window.removeEventListener('pagehide', sharing.stop);
       document.removeEventListener('visibilitychange', resume);
       unsubBackend?.();
       unsubSafety?.();

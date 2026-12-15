@@ -9,7 +9,7 @@ import { addEvidencePhoto, discardEvidencePhotos } from '../lib/evidencePhotos';
 import { geo } from '../lib/geo';
 import { formatInfringementNumber } from '../lib/infringement';
 import { SERVICE_LABEL } from '../lib/issuance';
-import { canPrint, chosenPrinter, printNotice } from '../lib/printer';
+import { canPrint, chosenPrinter, copies, printNotice } from '../lib/printer';
 import { toLocalIso } from '../lib/time';
 import type { EvidencePhoto, IssuedRecord, ServiceEvent, ServiceMethod } from '../lib/types';
 import { banner } from './components';
@@ -22,7 +22,8 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
   let method: ServiceMethod = planned;
   let prints = 0;
   let printedAt: string | undefined;
-  let printing = false;
+  let printing = true;
+  let previous = false;
   let printError = '';
   let printerName = '';
   let affixPhoto: EvidencePhoto | undefined;
@@ -41,7 +42,7 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
 
   return new Promise<ServiceEvent | null>((resolve) => {
     const finish = (e: ServiceEvent | null) => {
-      if (photoBusy) return;
+      if (photoBusy || printing) return;
       closed = true;
       render(nothing, host);
       host.remove();
@@ -49,19 +50,29 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
       if (!e && affixPhoto) void discardEvidencePhotos([affixPhoto.id]);
       resolve(e);
     };
-    void chosenPrinter().then((p) => {
+    void Promise.all([chosenPrinter(), copies(r)]).then(([p, history]) => {
+      ({ prints, printedAt } = history);
+      previous = !!history.previous;
+      printing = false;
+      if (previous && history.previous !== 'confirmed') printError = 'Previous attempt: ' + history.previous + '. Check paper and queue before retrying.';
       printerName = p?.name ?? '';
+      draw();
+    }).catch(() => {
+      printing = false;
+      previous = true;
+      printError = 'Cannot retrieve print history. Check the physical copies before retrying.';
       draw();
     });
 
     const print = async () => {
+      if (printing || (previous && !window.confirm('Check the paper and printer queue. Send another copy of this same notice?'))) return;
+      previous = true;
       printing = true;
       printError = '';
       draw();
       try {
-        await printNotice(r, args.council, method);
-        prints += 1;
-        printedAt = toLocalIso(Date.now());
+        if (!await printNotice(r, args.council, method)) printError = 'Physical copy unconfirmed. Check the printer.';
+        ({ prints, printedAt } = await copies(r));
       } catch (e) {
         printError = (e as Error).message;
       }
@@ -125,10 +136,10 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
               ${method === 'post'
                 ? html`<p data-testid="service-post">No notice on the street: the office posts it to the registered owner. It appears in the console's posting queue.</p>`
                 : html`<div class="grid gap-2">
-                      <p class="text-neutral-700">Printer: <span class="font-semibold" data-testid="service-printer">${canPrint() ? printerName || 'not chosen (Settings → Printer)' : 'printing needs the Android app'}</span></p>
+                      <p class="text-neutral-700">Synthetic test only · Printer: <span class="font-semibold" data-testid="service-printer">${canPrint() ? printerName || 'not chosen (Settings → Printer)' : 'printing needs the Android app'}</span></p>
                       <button type="button" class="btn-primary" data-testid="service-print" ?disabled=${printing} @click=${() => void print()}>${printing ? 'Printing…' : prints ? 'Reprint notice' : 'Print notice'}</button>
                       ${prints ? html`<p class="text-xs text-neutral-700" data-testid="service-prints">Printed ${prints} time${prints === 1 ? '' : 's'}.</p>` : nothing}
-                      ${printError ? banner('alert', 'Not printed', printError, 'service-print-error') : nothing}
+                      ${printError ? banner('alert', 'Check print outcome', printError, 'service-print-error') : nothing}
                     </div>
                     ${method === 'affix'
                       ? html`<div class="mt-4 grid gap-2">
@@ -147,14 +158,14 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
                             <select class="field" data-testid="service-change-reason" .value=${changeReason} @change=${(e: Event) => { changeReason = (e.target as HTMLSelectElement).value; draw(); }}>${CHANGE_REASONS.map((x) => html`<option .value=${x} ?selected=${x === changeReason}>${x}</option>`)}</select></label>
                           ${changeReason === 'Other' ? html`<textarea class="field mt-2" rows="2" data-testid="service-change-other" .value=${changeOther} @input=${(e: Event) => { changeOther = (e.target as HTMLTextAreaElement).value; draw(); }}></textarea>` : nothing}
                           <button type="button" class="btn-ghost mt-2" data-testid="service-change-back" @click=${() => { method = planned; changing = false; draw(); }}>Back to ${SERVICE_LABEL[planned].toLowerCase()}</button>`
-                      : html`<button type="button" class="btn-ghost" data-testid="service-change-post" ?disabled=${photoBusy} @click=${() => { method = 'post'; changing = true; draw(); }}>Cannot serve it here: post it instead</button>`}
+                      : html`<button type="button" class="btn-ghost" data-testid="service-change-post" ?disabled=${photoBusy || printing} @click=${() => { method = 'post'; changing = true; draw(); }}>Cannot serve it here: post it instead</button>`}
                   </div>`
                 : nothing}
               ${p.length ? html`<ul class="mt-3 list-disc pl-4 text-xs text-neutral-700" data-testid="service-todo">${p.map((x) => html`<li>${x}</li>`)}</ul>` : nothing}
             </div>
             <footer class="grid grid-cols-2 gap-2 border-t border-neutral-200 p-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
-              <button type="button" class="btn-secondary" data-testid="service-later" ?disabled=${photoBusy} @click=${() => finish(null)}>Later</button>
-              <button type="button" class="btn-primary" data-testid="service-done" ?disabled=${p.length > 0 || photoBusy} @click=${done}>${method === 'post' ? 'Queue for posting' : 'Served'}</button>
+              <button type="button" class="btn-secondary" data-testid="service-later" ?disabled=${photoBusy || printing} @click=${() => finish(null)}>Later</button>
+              <button type="button" class="btn-primary" data-testid="service-done" ?disabled=${p.length > 0 || photoBusy || printing} @click=${done}>${method === 'post' ? 'Queue for posting' : 'Served'}</button>
             </footer>
           </section>
         </div>`,

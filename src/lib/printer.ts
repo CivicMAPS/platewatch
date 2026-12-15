@@ -4,9 +4,13 @@
  * socket; the printer is chosen in Settings and kept on this device.
  */
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { deleteKv, getKv, putKv } from './db';
+import { deleteKv, getKv, putKv, putKvsAndQueue } from './db';
 import { councilName } from './listIndex';
-import { noticeZpl, type NoticeOptions } from './zpl';
+import { noticeZpl } from './zpl';
+import { developmentStock, layout, type Stationery } from './stationery';
+import { sampleLabel, type Sample } from './printFixture';
+import { logDiag } from './diagnostics';
+import { toLocalIso } from './time';
 import type { IssuedRecord, ServiceMethod } from './types';
 
 export interface PairedPrinter {
@@ -16,7 +20,8 @@ export interface PairedPrinter {
 
 interface ZebraPrinterPlugin {
   listPaired(): Promise<{ devices: PairedPrinter[] }>;
-  print(opts: { address: string; data: string }): Promise<void>;
+  inspect(opts: {address: string}): Promise<Capabilities>;
+  print(opts: {address: string; data: string; width: number; media: string}): Promise<{readyAfter: boolean}>;
 }
 
 const zebra = registerPlugin<ZebraPrinterPlugin>('ZebraPrinter');
@@ -34,21 +39,97 @@ export async function pairedPrinters(): Promise<PairedPrinter[]> {
 export const chosenPrinter = (): Promise<PairedPrinter | undefined> => getKv<PairedPrinter>(PRINTER_KEY);
 export const choosePrinter = (p: PairedPrinter | null): Promise<void> => (p ? putKv(PRINTER_KEY, { name: p.name, address: p.address }) : deleteKv(PRINTER_KEY));
 
-/** Conservative fallback for serial-number-only Bluetooth names. Never assume four-inch media. */
-export function printerWidthDots(name: string): number {
-  const model = name.toUpperCase().replace(/[\s_-]/g, '');
-  if (/ZQ(?:630|520|521)(?!\d)/.test(model)) return 832;
-  if (/ZQ(?:320|620|510|511)(?!\d)/.test(model)) return 576;
-  return 384;
+export interface Capabilities {
+  language: string;
+  model?: string;
+  firmware?: string;
+  maximum: number;
+  manual: string;
+  width: number;
+  dpm: number;
+  media?: string;
+  battery?: string;
+  ready: boolean;
 }
 
-/** The council's penalty / payment / review / court wording for the notice, once supplied. */
-export const noticeTerms = (): Promise<string | undefined> => getKv<string>(TERMS_KEY);
-
-export async function printNotice(record: IssuedRecord, council: string, method?: ServiceMethod, extra: Partial<NoticeOptions> = {}): Promise<void> {
-  if (!canPrint()) throw new Error('Printing needs the PlateWatch Android app and a paired Zebra printer.');
-  const p = await chosenPrinter();
-  if (!p) throw new Error('Choose the Zebra printer in Settings first.');
-  const data = noticeZpl(record, { councilName: councilName(council), terms: await noticeTerms(), method, ...extra, widthDots: Math.min(extra.widthDots ?? printerWidthDots(p.name), printerWidthDots(p.name)) });
-  await zebra.print({ address: p.address, data });
+export const capabilities = (p: PairedPrinter) => getKv<Capabilities>('printer:' + p.address);
+export async function inspectPrinter(p: PairedPrinter) {
+  await deleteKv('printer:' + p.address);
+  const profile = await zebra.inspect({ address: p.address });
+  await putKv('printer:' + p.address, profile);
+  void logDiag('printer_inspected', { ready: profile.ready, width: profile.width, identified: !!profile.maximum && !profile.manual });
+  return profile;
 }
+
+export function usableWidth(p?: Capabilities) {
+  if (!p || !/^(zpl|hybrid_xml_zpl|epl_zpl)$/i.test(p.language))
+    throw new Error('Inspect the printer in Settings. Only an authorised administrator should enable ZPL using Zebra Printer Setup Utility.');
+  if (p.dpm !== 8 || ![0,384,576,832].includes(p.maximum) || !Number.isInteger(p.width) || p.width < 384)
+    throw new Error('Check the printer resolution and configured print width.');
+  return Math.min(p.maximum || 384, p.width);
+}
+
+export const stockFor = async (council: string) => (await getKv<Stationery>('stock:' + council)) ?? developmentStock(council);
+export const saveStock = (stock: Stationery) => putKv('stock:' + stock.council, stock);
+export const noticeTerms = () => getKv<string>(TERMS_KEY);
+
+type Outcome = 'started' | 'failed' | 'uncertain' | 'transmitted' | 'confirmed' | 'unconfirmed';
+interface Attempt { id: string; at: string; outcome: Outcome; readyAfter?: boolean }
+const historyKey = (r: IssuedRecord) => 'printLog:' + r.handoffId + ':' + r.number;
+const history = async (key: string) => (await getKv<Attempt[]>(key)) ?? [];
+export const lastPrint = (p: PairedPrinter) => getKv<Attempt>('lastPrint:' + p.address);
+
+export async function copies(record: IssuedRecord) {
+  const log = await history(historyKey(record));
+  const confirmed = log.filter(a => a.outcome === 'confirmed');
+  return { prints: confirmed.length, printedAt: confirmed.at(-1)?.at, previous: log.at(-1)?.outcome };
+}
+
+let busy = false;
+async function transmit(council: string, sample: Sample | undefined, record?: IssuedRecord, method?: ServiceMethod) {
+  if (busy) throw new Error('A print is in progress.');
+  busy = true;
+  try {
+    const p = await chosenPrinter();
+    if (!p || !canPrint()) throw new Error('Choose a paired Zebra printer in Android Settings.');
+    const key = record ? historyKey(record) : 'printerSamples:' + p.address;
+    const id = crypto.randomUUID();
+    const log = await history(key);
+    const track = async (outcome: Outcome, readyAfter?: boolean) => {
+      const event = { id, at: toLocalIso(Date.now()), outcome, readyAfter };
+      log.push(event);
+      await putKvsAndQueue([[key, record ? log : log.slice(-100)], ['lastPrint:' + p.address, event]]);
+      void logDiag('printer_job', { outcome, readyAfter, sample: !!sample });
+    };
+    await track('started');
+    let sent = false;
+    let readyAfter = false;
+    try {
+      const profile = await capabilities(p);
+      const width = usableWidth(profile);
+      const stock = await stockFor(council);
+      if (stock.council !== council || stock.sensor !== profile?.media)
+        throw new Error('Check the council and sensor against the inspected media.');
+      layout(stock, width);
+      const data = sample ? sampleLabel(sample, stock, width) : noticeZpl(record!, {
+        stock, method, councilName: councilName(council), widthDots: width, terms: await noticeTerms(), test: 'workflow',
+      });
+      sent = true;
+      const result = await zebra.print({ address: p.address, data, width, media: stock.sensor });
+      readyAfter = result.readyAfter;
+      await track('transmitted', readyAfter);
+    } catch (e) {
+      const uncertain = sent && (e as {code?: string}).code !== 'NOT_SENT';
+      await track(uncertain ? 'uncertain' : 'failed');
+      if (uncertain) throw new Error('Outcome uncertain. Inspect paper and queue before retrying.');
+      throw e;
+    }
+    const confirmed = window.confirm((readyAfter ? 'Transmitted.' : 'Transmitted but printer busy or not ready. Check for errors.') + ' Is there a complete, legible physical copy with the correct number? Cancel if missing or uncertain.');
+    await track(confirmed ? 'confirmed' : 'unconfirmed', readyAfter);
+    return confirmed;
+  } finally { busy = false; }
+}
+
+export const printSample = (council: string, sample: Sample) => transmit(council, sample);
+export const printNotice = (record: IssuedRecord, council: string, method?: ServiceMethod) =>
+  transmit(council, undefined, record, method);

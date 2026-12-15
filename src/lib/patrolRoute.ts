@@ -17,6 +17,7 @@ export function planReturns<T extends TimingStop>(origin: LatLng, pins: readonly
   }
   const stops = [...first.values()].sort((a, b) => a.observation.allowanceEndsAt - b.observation.allowanceEndsAt);
   const ordered: T[] = [];
+  const legs: number[] = [];
   let metres = 0;
   let from = origin;
   while (stops.length) {
@@ -29,9 +30,11 @@ export function planReturns<T extends TimingStop>(origin: LatLng, pins: readonly
       }
     }
     const stop = stops.splice(index, 1)[0]!;
-    metres += distanceToPoints(from, [stop.at]);
+    const leg = distanceToPoints(from, [stop.at]);
+    legs.push(leg);
+    metres += leg;
     ordered.push(stop);
     from = stop.at;
   }
-  return { ordered, metres, path: [origin, ...ordered.map(p => p.at)] };
+  return { ordered, legs, metres, path: [origin, ...ordered.map(p => p.at)] };
 }

@@ -674,6 +674,10 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'operational', reason: 'Checked: issued on patrol' } })).json).toEqual({ caseClass: 'operational' });
     expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'unknown', reason: 'again' } })).status).toBe(409);
     expect((await db.query("select data from audit_log where action = 'case_classified' and entity_id = $1", [b])).rows[0]!.data).toEqual({ from: 'legacy', to: 'operational', reason: 'Checked: issued on patrol' });
+    // On a live server an unknown notice (an older instance's issue during a rolling deploy) may be classed operational.
+    await db.query("update infringements set case_class = 'unknown' where number = $1", [b]);
+    expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'unknown', reason: 'x' } })).status).toBe(409);
+    expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'operational', reason: 'Checked' } })).json).toEqual({ caseClass: 'operational' });
     await db.query("update infringements set case_class = 'legacy' where number = $1", [b]);
     // First start live: operational, once.
     await db.query("delete from audit_log where action = 'legacy_notices_classified'");

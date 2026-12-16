@@ -128,7 +128,8 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
     if (!problem && s.sequence !== expected) problem = new HttpError(409, 'sequence', `Sequence ${s.sequence} is not the next in pool ${s.officer}/${s.date} (expected ${expected}).`);
     await insertStatement(c, b.keyId, 'allocation', number, a);
     if (!problem) await c.query('insert into pools (officer, day, last_sequence) values ($1,$2,$3) on conflict (officer, day) do update set last_sequence = excluded.last_sequence', [s.officer, s.date, s.sequence]);
-    await c.query('insert into infringements (number, key_id, scan_id, officer_number, status, allocated_at) values ($1,$2,$3,$4,$5,$6)', [number, b.keyId, b.scanId, s.officer, 'allocated', new Date(Date.parse(s.timestamp) || opts.now)]);
+    // Review R07: no class until it is issued (the issue sets it); only rows from before classes are 'legacy'.
+    await c.query("insert into infringements (number, key_id, scan_id, officer_number, status, allocated_at, case_class) values ($1,$2,$3,$4,$5,$6,'unknown')", [number, b.keyId, b.scanId, s.officer, 'allocated', new Date(Date.parse(s.timestamp) || opts.now)]);
     await event(c, number, { actor: s.officer, role: 'officer', action: 'allocated', to: 'allocated', data: { sequence: s.sequence, date: s.date } });
     if (problem) {
       const out = await reject(c, number, s.officer, problem);

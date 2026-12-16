@@ -6,7 +6,7 @@ it('keeps the officer at the shutter; verified when the sender is the same offic
   expect(scanOfficer({ officerNumber: '5123' }, '', undefined)).toEqual({ officer: '5123', source: 'capture' });
   expect(scanOfficer({ officerNumber: '5123' }, '', '05123')).toEqual({ officer: '5123', source: 'capture' });
   // A shared handset: A captured, B is signed in to send it. A is kept, not verified; B is the uploader.
-  expect(scanOfficer({ officerNumber: '5123' }, '', '4471')).toEqual({ officer: '5123', source: 'claimed' });
+  expect(scanOfficer({ officerNumber: '5123' }, '', '4471')).toEqual({ officer: null, source: 'claimed', claimed: '5123' });
 });
 
 it('a scan captured before 1.6.7 has an unknown officer; an older handset sends the officer at send time', () => {

@@ -10,7 +10,7 @@ import { canonical, GENESIS_HASH, keyIdOf, sha256Hex, verifyStatement } from '..
 import { councilName } from '../src/lib/listIndex';
 import { buildEvidencePackage, handoffPhotoMeta, type PackagePhoto } from './evidencePackage';
 import { normalisePlate, plateKey } from '../src/lib/plate';
-import { tx, txChanges, type Db, type Tx } from './db';
+import { classifyLegacyNotices, tx, txChanges, type Db, type Tx } from './db';
 import { applyCors, CONSOLE_ROLES, HttpError, MANAGER_ROLES, need, num, readBody, Router, send, STAFF_ROLES, str, type Ctx, type StaffRole } from './http';
 import { councilDay, recordResponse, registerSafety, upsertHit, type SafetyConfig } from './safety';
 import { acceptBundle, recordInfringementEvent, VOID_REASONS, type BundleIn } from './verify';
@@ -156,6 +156,13 @@ export function createApp(db: Db, cfg: Config) {
     db.query('insert into audit_log (actor, role, action, entity, entity_id, data) values ($1,$2,$3,$4,$5,$6)', [c.staff ? `${c.staff.name} (${c.staff.id})` : 'system', c.staff?.role ?? 'system', action, entity, id, data === undefined ? null : JSON.stringify(data)]);
   /** Review R07: the class of notice this server acts on (test notices in test issue mode). */
   const modeClass = (): 'test' | 'operational' => (cfg.testIssues ? 'test' : 'operational');
+  /**
+   * Review R07: notices from before classes are classed (once, guarded in the database) before any
+   * action by class. The standalone server does it at start; a host that runs migrate and createApp
+   * itself (the CivicMAPS host) gets it here, on first use.
+   */
+  let legacyClassed: Promise<unknown> | null = null;
+  const classLegacy = () => (legacyClassed ??= classifyLegacyNotices(db, !!cfg.testIssues).catch((e: unknown) => { legacyClassed = null; throw e; }));
   const classRefusal = (cls: string) => cls === 'unknown'
     ? 'This notice is of unknown class (not signed as a test, issued on a test server or before classes were kept): it is not acted on.'
     : cfg.testIssues ? 'This server is in test issue mode: only test notices are acted on.' : 'This is a test notice: it is not acted on by a live server.';
@@ -177,12 +184,12 @@ export function createApp(db: Db, cfg: Config) {
     if (!cfg.sharedHistory) throw new HttpError(404, 'shared_history_off', 'Council plate history is not switched on for this backend.');
     const key = plateKey(normalisePlate(str(c.url.searchParams.get('plate'), 16)));
     if (!key) throw new HttpError(400, 'plate', 'plate required.');
-    const rows = await db.query<{ id: string; plate: string; outcome: string; captured_at: Date; officer_number: string | null; officer_source: string | null; list_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null; device_key_id: string | null }>(
-      'select id, plate, outcome, captured_at, officer_number, officer_source, list_id, lat, lng, accuracy_m, device_key_id from scans where plate_key = $1 order by captured_at desc limit 200',
+    const rows = await db.query<{ id: string; plate: string; outcome: string; captured_at: Date; officer_number: string | null; officer_source: string | null; claimed_officer: string | null; list_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null; device_key_id: string | null }>(
+      'select id, plate, outcome, captured_at, officer_number, officer_source, claimed_officer, list_id, lat, lng, accuracy_m, device_key_id from scans where plate_key = $1 order by captured_at desc limit 200',
       [key],
     );
     return {
-      sightings: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, ...(s.officer_source === 'upload' ? { officerAtUpload: true } : {}), ...(s.officer_source === 'claimed' ? { officerUnverified: true } : {}), listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, mine: s.device_key_id === keyId })),
+      sightings: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, ...(s.officer_source === 'upload' ? { officerAtUpload: true } : {}), ...(s.officer_source === 'claimed' && s.claimed_officer ? { claimedOfficer: s.claimed_officer } : {}), listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, mine: s.device_key_id === keyId })),
     };
   });
 
@@ -273,8 +280,8 @@ export function createApp(db: Db, cfg: Config) {
         if (thumbKey && thumb) await cfg.photos!.put(thumbKey, thumb, 'image/jpeg');
         const by = scanOfficer(s.meta, s.officerNumber, verified);
         const saved = await q.query(
-          `insert into scans (id, device_key_id, officer_number, list_id, plate, plate_key, outcome, captured_at, lat, lng, accuracy_m, sha256, observation_id, thumb_jpeg, data, thumb_key, uploaded_by, officer_source)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+          `insert into scans (id, device_key_id, officer_number, list_id, plate, plate_key, outcome, captured_at, lat, lng, accuracy_m, sha256, observation_id, thumb_jpeg, data, thumb_key, uploaded_by, officer_source, claimed_officer)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
            on conflict (id) do update set plate = excluded.plate, plate_key = excluded.plate_key, outcome = excluded.outcome, observation_id = excluded.observation_id,
              thumb_jpeg = case when excluded.thumb_key is not null then null else coalesce(excluded.thumb_jpeg, scans.thumb_jpeg) end,
              thumb_key = coalesce(excluded.thumb_key, scans.thumb_key), data = excluded.data, updated_at = now()
@@ -282,7 +289,7 @@ export function createApp(db: Db, cfg: Config) {
           [
             id, keyId, by.officer, str(s.listId, 64), normalisePlate(str(s.plate, 16)), plateKey(str(s.plate, 16)), str(s.outcome, 40), new Date(capturedAt),
             num(loc?.latitude), num(loc?.longitude), num(loc?.accuracy), str(s.sha256, 64), str(s.observationId, 64) || null,
-            thumbKey ? null : thumb, JSON.stringify(data), thumbKey, uploader, by.source,
+            thumbKey ? null : thumb, JSON.stringify(data), thumbKey, uploader, by.source, by.claimed ?? null,
           ],
         );
         if (saved.rowCount) accepted.scans.push(id);
@@ -486,6 +493,7 @@ export function createApp(db: Db, cfg: Config) {
   /** The console's posting queue: notices to post, oldest first (owner 09/12/2026). */
   r.on('GET', '/api/console/posting-queue', async (c) => {
     await staffAuth(c);
+    await classLegacy();
     // Review R07: only notices of this server's mode (test notices on a test server, operational ones
     // on a live server); a notice of unknown class is never put in the queue.
     const rows = await db.query("select * from infringements where service->>'method' = 'post' and posted_at is null and status in ('issued', 'void_requested') and case_class = $1 order by issued_at limit 500", [modeClass()]);
@@ -494,6 +502,7 @@ export function createApp(db: Db, cfg: Config) {
 
   r.on('POST', '/api/console/infringements/:number/posted', async (c) => {
     const s = await staffAuth(c);
+    await classLegacy();
     const out = await txChanges(db, async (q) => {
       const x = (await q.query<{ status: string; service: { method?: string } | null; posted_at: Date | null; case_class: string }>('select status, service, posted_at, case_class from infringements where number = $1 for update', [c.params.number])).rows[0];
       if (!x) throw new HttpError(404, 'not_found', 'No such infringement.');
@@ -774,6 +783,7 @@ export function createApp(db: Db, cfg: Config) {
 
   r.on('GET', '/api/console/summary', async (c) => {
     await staffAuth(c);
+    await classLegacy();
     // Today is the council's day (review R09), whatever the database session's time zone; notices are
     // those of this server's mode (R07).
     const q = await db.query<{ k: string; n: string }>(`
@@ -851,6 +861,8 @@ export function createApp(db: Db, cfg: Config) {
   /**
    * Review R07: a supervisor classes a notice from before case classes ('legacy') after checking it:
    * operational (acted on by a live server) or unknown (never acted on). Once, with a reason, audited.
+   * On a live server an 'unknown' notice (issued by an older instance during a rolling deploy) may be
+   * classed operational the same way.
    */
   r.on('POST', '/api/console/infringements/:number/case-class', async (c) => {
     const s = await staffAuth(c, MANAGER_ROLES);
@@ -861,13 +873,14 @@ export function createApp(db: Db, cfg: Config) {
     const out = await txChanges(db, async (q) => {
       const x = (await q.query<{ case_class: string; status: string }>('select case_class, status from infringements where number = $1 for update', [c.params.number])).rows[0];
       if (!x) throw new HttpError(404, 'not_found', 'No such infringement.');
-      if (x.case_class !== 'legacy') throw new HttpError(409, 'case_class', `This notice is already classed ${x.case_class}.`);
+      const open = x.case_class === 'legacy' || (x.case_class === 'unknown' && !cfg.testIssues && b.caseClass === 'operational');
+      if (!open) throw new HttpError(409, 'case_class', `This notice is already classed ${x.case_class}.`);
       await q.query("update infringements set case_class = $2, updated_at = now(), change_no = nextval('change_seq') where number = $1", [c.params.number, b.caseClass]);
-      await recordInfringementEvent(q, c.params.number!, { actor: s.name, role: s.role, action: 'case_classified', from: x.status, to: x.status, reason, data: { from: 'legacy', to: b.caseClass } });
-      return { caseClass: b.caseClass };
+      await recordInfringementEvent(q, c.params.number!, { actor: s.name, role: s.role, action: 'case_classified', from: x.status, to: x.status, reason, data: { from: x.case_class, to: b.caseClass } });
+      return { caseClass: b.caseClass as string, from: x.case_class };
     });
-    await audit(c, 'case_classified', 'infringement', c.params.number!, { from: 'legacy', to: out.caseClass, reason });
-    return out;
+    await audit(c, 'case_classified', 'infringement', c.params.number!, { from: out.from, to: out.caseClass, reason });
+    return { caseClass: out.caseClass };
   });
 
   /** Development: simulate the customer paying (the council infringement system's event). */
@@ -907,11 +920,11 @@ export function createApp(db: Db, cfg: Config) {
     await staffAuth(c);
     const limit = Math.min(500, Number(c.url.searchParams.get('limit')) || 100);
     const rows = await db.query(
-      `select s.id, s.plate, s.outcome, s.captured_at, s.officer_number, s.officer_source, s.list_id, s.lat, s.lng, s.accuracy_m, (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, (e.scan_id is not null) as has_evidence, s.data->'payment' as payment, s.data->'warning' as warning
+      `select s.id, s.plate, s.outcome, s.captured_at, s.officer_number, s.officer_source, s.claimed_officer, s.list_id, s.lat, s.lng, s.accuracy_m, (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, (e.scan_id is not null) as has_evidence, s.data->'payment' as payment, s.data->'warning' as warning
        from scans s left join evidence e on e.scan_id = s.id order by s.captured_at desc limit $1`,
       [limit],
     );
-    return { scans: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, officerSource: s.officer_source ?? null, listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning })) };
+    return { scans: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, officerSource: s.officer_source ?? null, ...(s.claimed_officer ? { claimedOfficer: s.claimed_officer } : {}), listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning })) };
   });
 
   r.on('GET', '/api/console/scans/:id/thumb', async (c) => {
@@ -1087,6 +1100,7 @@ export function createApp(db: Db, cfg: Config) {
   /** 701 / 702 with the derived 702 split (702 / 702e) — internal analytics only. */
   r.on('GET', '/api/console/analytics/offences', async (c) => {
     await staffAuth(c);
+    await classLegacy();
     // Notices of this server's mode only (review R07); hours in the council's time zone (R09).
     const where = `status in ('issued', 'void_requested', 'paid') and case_class = '${modeClass()}'`;
     const [byCode, byZone, byHour, bySource, shortfall] = await Promise.all([

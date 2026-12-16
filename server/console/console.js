@@ -492,7 +492,8 @@ const VIEWS = {
         h('tbody', {}, rows.map((x) => h('tr', {}, h('td', { class: 'mono small' }, stamp(x.capturedAt)), h('td', {}, plate(x.plate)), h('td', {}, x.outcome,
             x.warning && ['701', '702', '728'].includes(x.warning.offenceCode) && Number.isFinite(x.warning.at)
               ? h('div', { class: 'small' }, `Official warning · ${x.warning.offenceCode} · ${stamp(x.warning.at)} · Officer ${x.warning.officerNumber || '—'}`)
-              : null), h('td', { class: 'mono' }, x.officerNumber ? [x.officerNumber, x.officerSource === 'upload' ? h('span', { class: 'small', title: 'Sent by an older handset: the officer when it was sent, not necessarily at capture' }, ' (sender)') : x.officerSource === 'claimed' ? h('span', { class: 'small', title: 'Recorded at capture on a handset another officer was signed in to send from: not verified' }, ' (unverified)') : null] : '—'),
+              : null), h('td', { class: 'mono' }, x.officerNumber ? [x.officerNumber, x.officerSource === 'upload' ? h('span', { class: 'small', title: 'Sent by an older handset: the officer when it was sent, not necessarily at capture' }, ' (sender)') : null]
+                : x.claimedOfficer ? [x.claimedOfficer, h('span', { class: 'small', title: 'Recorded at capture on a handset another officer was signed in to send from: not verified' }, ' (unverified)')] : '—'),
           h('td', { class: 'small' }, where(x.location), ' ', mapLink(x.location)),
           h('td', { class: 'small' }, x.payment ? `${x.payment.status === 'paid' ? 'Paid' : 'Not found'} · ${x.payment.source}${x.payment.paidTo ? ` to ${clock(x.payment.paidTo)}` : ''}` : '—'),
           h('td', { class: 'small' }, x.hasEvidence ? 'Uploaded' : x.hasThumb ? 'Thumbnail' : '—')))))
@@ -905,11 +906,13 @@ async function loadDetail() {
             : h('div', {}, h('strong', {}, `${label} · not uploaded yet`), h('p', { class: 'mono', title: p.sha256 }, hash));
         }))] : null,
         // Review R07: a notice from before case classes is acted on only once a supervisor classes it.
-        x.caseClass === 'legacy' && sup ? h('div', { class: 'card', style: 'margin-top:12px' }, h('h2', {}, 'Class this notice'),
-          h('p', { class: 'small' }, 'Issued before notice classes were kept. Check it, then class it: operational notices are posted and counted; unknown ones are never acted on.'),
+        (x.caseClass === 'legacy' || (x.caseClass === 'unknown' && !S.auth.testIssues)) && sup && ['issued', 'void_requested', 'paid'].includes(x.status) ? h('div', { class: 'card', style: 'margin-top:12px' }, h('h2', {}, 'Class this notice'),
+          h('p', { class: 'small' }, x.caseClass === 'legacy'
+            ? 'Issued before notice classes were kept. Check it, then class it: operational notices are posted and counted; unknown ones are never acted on.'
+            : 'Of unknown class on a live server (e.g. issued by an older server version). Check it, then class it operational if it is a real notice.'),
           h('div', { class: 'row', style: 'margin-top:8px' },
             h('button', { class: 'btn', 'data-testid': 'class-operational', onclick: () => classify(x.number, 'operational') }, 'Operational'),
-            h('button', { class: 'btn', 'data-testid': 'class-unknown', onclick: () => classify(x.number, 'unknown') }, 'Unknown — never act on it'))) : null,
+            x.caseClass === 'legacy' ? h('button', { class: 'btn', 'data-testid': 'class-unknown', onclick: () => classify(x.number, 'unknown') }, 'Unknown — never act on it') : null)) : null,
         x.status === 'void_requested' && sup ? h('div', { class: 'card', style: 'margin-top:12px' }, h('h2', {}, 'Void decision'), h('label', { class: 'f' }, 'Note', note),
           h('div', { class: 'row', style: 'margin-top:8px' },
             h('button', { class: 'btn primary', onclick: () => voidDecision(x.number, true, note.value) }, 'Approve void'),

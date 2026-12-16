@@ -308,6 +308,16 @@ function siren() {
 }
 
 function draw() {
+  const a = document.activeElement;
+  const keep = a && a.dataset && a.dataset.testid && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') ? { id: a.dataset.testid, start: a.selectionStart, end: a.selectionEnd } : null;
+  drawPage();
+  if (keep) {
+    const el = document.querySelector(`[data-testid="${keep.id}"]`);
+    if (el) { el.focus(); try { if (keep.start !== null && keep.start !== undefined) el.setSelectionRange(keep.start, keep.end); } catch { /* not a text field */ } }
+  }
+}
+
+function drawPage() {
   const s = S.data.summary || {};
   const counts = { live: s.alerts_active, infringements: s.void_requests, devices: s.devices_pending };
   render(h('div', {},
@@ -565,26 +575,81 @@ const VIEWS = {
       ])));
   },
   // WS5 (owner, 2026-12-07): the lists every handset shares, kept in PostgreSQL.
+  // Owner 16/12/2026: search and filters as on the handset's Home (street, cross streets, suburb, PEA,
+  // RPA, PayStay and meters, sign codes, permits), pages instead of one long table, a duplicate check
+  // (two lists on one kerb, side and part) and deleting many lists at once.
   lists() {
     const sup = isManager();
-    const d = S.data.lists || { mode: 'development', lists: [] };
+    if (!S.data.lists) return h('section', { class: 'card' }, h('h2', {}, 'Lists'), h('p', { class: 'muted', 'data-testid': 'lists-loading' }, 'Loading lists…'));
+    const d = S.data.lists;
+    const ui = listUi();
+    const all = d.lists;
+    const dup = duplicateGroups(all);
+    const shown = filterLists(all, ui, dup);
+    const pages = Math.max(1, Math.ceil(shown.length / ui.size));
+    if (ui.page > pages) ui.page = pages;
+    const rows = shown.slice((ui.page - 1) * ui.size, ui.page * ui.size);
     const TYPE = { timed: 'Timed kerb', permit_zone: 'Permit zone', allow: 'Allow (permits)', hot: 'Hot list' };
     const file = h('input', { type: 'file', accept: '.json,application/json', 'aria-label': 'PlateWatch backup or lists file', 'data-testid': 'lists-file' });
+    const removal = h('input', { type: 'file', accept: '.json,application/json', 'aria-label': 'List removal file', 'data-testid': 'lists-removal-file', onchange: () => selectFromFile(removal) });
+    const set = (k, v) => { ui[k] = v; if (k !== 'page') ui.page = 1; draw(); };
+    const select = (k, label, options) => h('label', { class: 'small' }, `${label} `,
+      h('select', { 'data-testid': `lists-filter-${k}`, onchange: (e) => set(k, e.target.value) },
+        options.map(([v, t]) => h('option', { value: v, selected: ui[k] === v ? true : null }, t))));
+    const zones = [...new Set(all.map((l) => l.patrolZone).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'en', { numeric: true }));
+    const areas = [...new Set(all.map((l) => (l.rpa ? String(l.rpa).toUpperCase() : '')).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'en', { numeric: true }));
+    const dupCount = all.filter((l) => dup.has(l.id)).length;
+    const pageAll = rows.length > 0 && rows.every((l) => ui.selected.has(l.id));
+    const tick = (l) => h('input', { type: 'checkbox', 'aria-label': `Select ${l.name || l.id}`, 'data-testid': 'list-select', checked: ui.selected.has(l.id) ? true : null,
+      onchange: (e) => { if (e.target.checked) ui.selected.add(l.id); else ui.selected.delete(l.id); draw(); } });
+    const where = (l) => {
+      const g = l.segment;
+      const bits = [g && g.suburb, l.patrolZone && `PEA ${l.patrolZone}`, l.rpa && `RPA ${l.rpa}`, l.payStay && l.payStay.length && `PayStay ${l.payStay.join(', ')}`, l.meters && l.meters.length && `Meter ${l.meters.join(', ')}`, l.codes && l.codes.length && l.codes.map(controlLabel).join(' · ')].filter(Boolean);
+      return bits.length ? h('div', { class: 'muted small' }, bits.join(' · ')) : null;
+    };
+    const pager = () => h('div', { class: 'row pager', 'data-testid': 'lists-pager' },
+      h('button', { class: 'btn', 'data-testid': 'lists-prev', disabled: ui.page <= 1 ? true : null, onclick: () => set('page', ui.page - 1) }, '‹ Previous'),
+      h('span', { class: 'small', 'data-testid': 'lists-page' }, `Page ${ui.page} of ${pages} · ${shown.length} of ${all.length} list${all.length === 1 ? '' : 's'}`),
+      h('button', { class: 'btn', 'data-testid': 'lists-next', disabled: ui.page >= pages ? true : null, onclick: () => set('page', ui.page + 1) }, 'Next ›'),
+      h('label', { class: 'small' }, 'Per page ', h('select', { 'data-testid': 'lists-size', onchange: (e) => { ui.size = Number(e.target.value); ui.page = 1; draw(); } },
+        [25, 50, 100, 200].map((n) => h('option', { value: n, selected: ui.size === n ? true : null }, String(n))))));
     return h('section', { class: 'card' }, h('h2', {}, 'Lists'),
       h('p', { class: 'muted small' }, d.mode === 'enforcementmaps'
         ? 'EnforcementMAPS mode: the lists published here reach every handset, read-only. Officers\' own lists are kept for each officer.'
         : 'Development mode: every list syncs both ways between all handsets; the latest edit wins. Lists published here reach every handset too.'),
-      sup ? h('p', { class: 'small', 'data-testid': 'lists-target' }, 'Publishing to ', h('strong', {}, publishTarget(d.council)),
-        '. Lists that belong to another council are refused: sign in to that council\'s context to publish them.') : null,
+      sup ? h('p', { class: 'small', 'data-testid': 'lists-target' }, 'Publishing to ', h('strong', {}, publishTarget(d.council)), d.mode === 'enforcementmaps'
+        ? '. Lists that belong to another council are refused: sign in to that council\'s context to publish them.'
+        : '. Lists that belong to another council are published only after you confirm a warning; in EnforcementMAPS mode they are refused.') : null,
       sup ? h('div', { class: 'row' }, file,
         h('button', { class: 'btn primary', 'data-testid': 'lists-publish', onclick: () => publishLists(file) }, 'Publish to all handsets')) : null,
-      table(['List', 'Type', 'Source', 'Entries', 'Updated', 'By', ''], d.lists.map((l) => [
-        l.name || l.id, TYPE[l.type] || l.type,
+      h('div', { class: 'row filters', 'data-testid': 'lists-filters' },
+        h('input', { type: 'search', class: 'grow', placeholder: 'Search street, cross street, suburb, PayStay, meter, sign, plate or permit', 'aria-label': 'Search lists', 'data-testid': 'lists-search',
+          value: ui.q, oninput: (e) => set('q', e.target.value) }),
+        select('type', 'Type', [['', 'All'], ['timed', 'Timed kerbs'], ['permit_zone', 'Permit zones'], ['allow', 'Permits'], ['hot', 'Hot lists']]),
+        select('source', 'Source', [['', 'All'], ['system', 'System'], ['officer', 'Officer']]),
+        select('pea', 'PEA', [['', 'All'], ['-', 'None'], ...zones.map((z) => [z, z])]),
+        select('rpa', 'RPA', [['', 'All'], ['-', 'None'], ...areas.map((a) => [a, a])]),
+        select('show', 'Show', [['', 'All lists'], ['duplicates', `Duplicates (${dupCount})`], ['unsigned', 'Kerbs with no signs'], ['selected', `Selected (${ui.selected.size})`]]),
+        ui.q || ui.type || ui.source || ui.pea || ui.rpa || ui.show ? h('button', { class: 'btn', 'data-testid': 'lists-clear', onclick: () => { Object.assign(ui, { q: '', type: '', source: '', pea: '', rpa: '', show: '', page: 1 }); draw(); } }, 'Clear') : null),
+      ui.show === 'duplicates' ? h('p', { class: 'muted small' }, 'Two or more lists on the same kerb (street, cross streets, side and part). Each group is shown together; keep one list and delete the others.') : null,
+      sup ? h('div', { class: 'row', 'data-testid': 'lists-bulk' },
+        h('span', { class: 'small', 'data-testid': 'lists-selected' }, `${ui.selected.size} selected`),
+        h('button', { class: 'btn', 'data-testid': 'lists-select-matching', disabled: shown.length ? null : true, onclick: () => { shown.forEach((l) => ui.selected.add(l.id)); draw(); } }, `Select all ${shown.length} matching`),
+        ui.selected.size ? h('button', { class: 'btn', 'data-testid': 'lists-select-none', onclick: () => { ui.selected.clear(); draw(); } }, 'Clear selection') : null,
+        h('label', { class: 'small' }, 'Select from removal file ', removal),
+        h('button', { class: 'btn danger', 'data-testid': 'lists-delete-selected', disabled: ui.selected.size ? null : true, onclick: () => deleteSelected() }, `Delete selected (${ui.selected.size})…`)) : null,
+      pager(),
+      table([sup ? h('input', { type: 'checkbox', 'aria-label': 'Select this page', 'data-testid': 'lists-select-page', checked: pageAll ? true : null,
+        onchange: (e) => { rows.forEach((l) => (e.target.checked ? ui.selected.add(l.id) : ui.selected.delete(l.id))); draw(); } }) : '', 'List', 'Type', 'Source', 'Entries', 'Updated', 'By', ''], rows.map((l) => [
+        sup ? tick(l) : '',
+        h('div', {}, l.name || l.id, dup.has(l.id) ? h('span', {}, ' ', pill('pending', `Duplicate ×${dup.get(l.id)}`)) : null, where(l)),
+        TYPE[l.type] || l.type,
         l.source === 'system' ? pill('active', 'System') : h('span', {}, pill('pending', 'Officer'), ' ', h('span', { class: 'mono small' }, l.ownerOfficer || '')),
         l.type === 'hot' || l.type === 'allow' ? String(l.entries ?? 0) : '—',
         h('span', { class: 'mono small' }, stamp(l.updatedAt)), l.updatedBy || '—',
         sup ? h('button', { class: 'btn', 'data-testid': 'list-delete', onclick: () => deleteServerList(l) }, 'Delete') : '',
-      ])));
+      ])),
+      rows.length ? pager() : null);
   },
   audit() {
     return h('section', { class: 'card' }, h('h2', {}, 'Console audit log'), table(['When', 'Who', 'Role', 'Action', 'Record'], (S.data.audit || []).map((a) => [stamp(a.at), a.actor, ROLE_LABEL[a.role] || a.role, a.action, `${a.entity} ${a.entity_id}`])));
@@ -635,6 +700,101 @@ async function publishLists(input) {
     toast(`${published} list${published === 1 ? '' : 's'} published to every handset.${addOnly ? ` ${lists.length - published} already held.` : ''}`);
     await refresh();
   } catch (e) { toast(e.message); }
+}
+
+const CONTROL_LABEL = { permit_zone: 'Permit zone', no_stopping: 'No stopping', no_parking: 'No parking', loading_zone: 'Loading zone', clearway: 'Clearway', bus_zone: 'Bus zone', taxi_zone: 'Taxi zone', accessible: 'Disabled only', works_zone: 'Works zone', time_limit: 'Time limit', metered: 'Metered', ticket: 'Ticket', other: 'Other control' };
+/** A sign code as on the handset ("2P") or an untimed control's name ("Permit zone"). */
+const controlLabel = (c) => CONTROL_LABEL[c] || c;
+
+/** Console Lists page state: search, filters, page and selection (kept while the page polls). */
+function listUi() {
+  if (!S.listUi) S.listUi = { q: '', type: '', source: '', pea: '', rpa: '', show: '', page: 1, size: 50, selected: new Set() };
+  return S.listUi;
+}
+
+const STREET_TYPES = { street: 'st', road: 'rd', avenue: 'ave', parade: 'pde', place: 'pl', lane: 'ln', esplanade: 'esp', crescent: 'cres', grove: 'gr', terrace: 'tce', drive: 'dr', boulevard: 'bvd', court: 'ct', close: 'cl', highway: 'hwy', stret: 'st' };
+/** A street name for comparing: lower case, no punctuation, street types abbreviated (Street = St). */
+function streetKey(v) {
+  return String(v || '').toLowerCase().replace(/['’.]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()
+    .split(' ').map((w) => STREET_TYPES[w] || w).join(' ');
+}
+/** One kerb: street, the two cross streets in either order, side, and part (extent or sub-extent). */
+function kerbKey(l) {
+  const g = l.segment;
+  if (!g || !(l.type === 'timed' || l.type === 'permit_zone')) return null;
+  const a = streetKey(g.fromStreet); const b = streetKey(g.toStreet);
+  const part = (l.externalId && l.externalId.split(':')[2]) || [streetKey(g.subFrom), streetKey(g.subTo)].filter(Boolean).join('>') || 'all';
+  return [streetKey(g.street), a < b ? `${a}|${b}` : `${b}|${a}`, String(g.side || '').toLowerCase(), part === 'all' ? '' : part].join('::');
+}
+/** Lists that share a kerb with another list: id → how many lists are on that kerb. */
+function duplicateGroups(lists) {
+  const by = new Map();
+  for (const l of lists) { const k = kerbKey(l); if (k) by.set(k, [...(by.get(k) || []), l.id]); }
+  const out = new Map();
+  for (const ids of by.values()) if (ids.length > 1) ids.forEach((id) => out.set(id, ids.length));
+  return out;
+}
+/** Every word of the search must appear in the list's name, street, cross streets, suburb, IDs, zones, payment numbers, signs or permits. */
+function listHaystack(l) {
+  const g = l.segment || {};
+  return [l.name, g.street, g.fromStreet, g.toStreet, g.suburb, g.subFrom, g.subTo, l.externalId, l.displayId, l.patrolZoneName, l.patrolZone && `pea ${l.patrolZone}`, l.rpa && `rpa ${l.rpa}`,
+    ...(l.payStay || []), ...(l.meters || []), ...(l.codes || []).map(controlLabel), ...(l.codes || []), ...(l.plates || []), ...(l.permitNos || []), l.ownerOfficer, l.updatedBy]
+    .filter(Boolean).join(' ').toLowerCase();
+}
+function filterLists(all, ui, dup) {
+  const words = ui.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const out = all.filter((l) =>
+    (!ui.type || l.type === ui.type) &&
+    (!ui.source || l.source === ui.source) &&
+    (!ui.pea || (ui.pea === '-' ? !l.patrolZone : l.patrolZone === ui.pea)) &&
+    (!ui.rpa || (ui.rpa === '-' ? !l.rpa : String(l.rpa || '').toUpperCase() === ui.rpa)) &&
+    (ui.show !== 'duplicates' || dup.has(l.id)) &&
+    (ui.show !== 'unsigned' || ((l.type === 'timed') && !(l.codes || []).length)) &&
+    (ui.show !== 'selected' || ui.selected.has(l.id)) &&
+    (!words.length || (() => { const hay = listHaystack(l); return words.every((w) => hay.includes(w)); })()));
+  if (ui.show === 'duplicates') out.sort((x, y) => (kerbKey(x) || '').localeCompare(kerbKey(y) || '') || (x.source === y.source ? 0 : x.source === 'system' ? -1 : 1));
+  return out;
+}
+
+/** Ticks the lists named in a removal file ({ lists: [{ id, name }] } or an array of IDs) that the server holds. */
+async function selectFromFile(input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    const items = Array.isArray(data) ? data : Array.isArray(data.lists) ? data.lists : [];
+    const ids = items.map((x) => (typeof x === 'string' ? x : x && x.id)).filter(Boolean);
+    if (!ids.length) throw new Error('No list IDs in this file.');
+    const held = new Set(((S.data.lists && S.data.lists.lists) || []).map((l) => l.id));
+    const ui = listUi();
+    let n = 0;
+    for (const id of ids) if (held.has(id)) { ui.selected.add(id); n++; }
+    ui.show = 'selected'; ui.page = 1;
+    toast(`${n} of ${ids.length} list${ids.length === 1 ? '' : 's'} in the file selected${ids.length - n ? `; ${ids.length - n} not held (already deleted?)` : ''}. Review them, then Delete selected.`);
+    draw();
+  } catch (e) { toast(e.message); }
+}
+
+/** Deletes the selected lists after a check and a confirmation naming how many and the first few. */
+async function deleteSelected() {
+  const ui = listUi();
+  const ids = [...ui.selected];
+  if (!ids.length) return;
+  try {
+    let found = 0; const names = [];
+    for (let i = 0; i < ids.length; i += 500) {
+      const chk = await api('POST', '/api/console/lists/delete', { ids: ids.slice(i, i + 500), checkOnly: true });
+      found += chk.found; names.push(...chk.lists.map((l) => l.name || l.id));
+    }
+    if (!found) { toast('None of the selected lists is held any more.'); ui.selected.clear(); await refresh(); return; }
+    const sample = names.slice(0, 8).map((n) => `• ${n}`).join('\n');
+    if (!confirm(`Delete ${found} list${found === 1 ? '' : 's'} from every handset?\n\n${sample}${found > 8 ? `\n… and ${found - 8} more` : ''}\n\nThis cannot be undone here: publish the lists again to restore them.`)) return;
+    let deleted = 0;
+    for (let i = 0; i < ids.length; i += 500) deleted += (await api('POST', '/api/console/lists/delete', { ids: ids.slice(i, i + 500), reason: 'Console clean-up' })).deleted;
+    ui.selected.clear(); ui.show = ''; ui.page = 1;
+    toast(`${deleted} list${deleted === 1 ? '' : 's'} deleted.`);
+  } catch (e) { toast(e.message); }
+  await refresh();
 }
 
 async function deleteServerList(l) {

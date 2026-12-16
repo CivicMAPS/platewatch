@@ -1031,6 +1031,38 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       expect((await call('GET', '/api/health', { device: false })).json.features).not.toContain('test-issues');
     });
 
+    it('console Lists (owner 16/12/2026): kerb summary for search and filters; many lists deleted at once, checked first', async () => {
+      const seed = JSON.parse(readFileSync(new URL('../datasets/dev-seed/platewatch-dev-seed.backup.json', import.meta.url), 'utf8')) as { lists: { id: string; type: string; externalId?: string }[] };
+      const kerb = seed.lists.find((l) => l.type === 'timed' && l.externalId?.startsWith('copp-'))! as Record<string, unknown>;
+      const a = { ...kerb, id: 'cleanup-a', name: 'Cleanup kerb A', payment: { easyPark: [], payStay: [{ zone: '33882135' }], meters: [{ id: 'STP8', easyPark: [], payStay: ['33882135'] }] }, patrolZone: '2', rpa: '9',
+        restrictions: [{ id: 'r1', code: '2P', limitMinutes: 120, graceMinutes: 0, days: [1, 2, 3, 4, 5], startTime: '08:00', endTime: '18:00', allDay: false, description: '' }] };
+      const b = { ...kerb, id: 'cleanup-b', name: 'Cleanup kerb B (copy)' };
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [a, b] } })).json).toMatchObject({ published: 2 });
+      const got = (await call('GET', '/api/console/lists', { staff: sup })).json.lists as Record<string, any>[];
+      const ga = got.find((l) => l.id === 'cleanup-a')!;
+      expect(ga).toMatchObject({ patrolZone: '2', rpa: '9', payStay: ['33882135'], meters: ['STP8'], codes: ['2P'], externalId: kerb.externalId });
+      expect(ga.segment).toMatchObject({ street: (kerb.segment as { street: string }).street });
+      expect(got.find((l) => l.id === 'cleanup-b')!.segment).toEqual(ga.segment);
+      // Officers cannot; a check deletes nothing and names what would go.
+      expect((await call('POST', '/api/console/lists/delete', { staff: 'O4471', body: { ids: ['cleanup-a'] } })).status).toBe(403);
+      expect((await call('POST', '/api/console/lists/delete', { staff: sup, body: { ids: [] } })).status).toBe(400);
+      const chk = await call('POST', '/api/console/lists/delete', { staff: sup, body: { ids: ['cleanup-b', 'cleanup-a', 'no-such-list'], checkOnly: true } });
+      expect(chk.json).toMatchObject({ found: 2, missing: 1 });
+      expect(chk.json.lists.map((l: { name: string }) => l.name).sort()).toEqual(['Cleanup kerb A', 'Cleanup kerb B (copy)']);
+      expect((await call('GET', '/api/console/lists', { staff: sup })).json.lists.filter((l: { id: string }) => l.id.startsWith('cleanup-'))).toHaveLength(2);
+      expect((await call('POST', '/api/console/lists/delete', { staff: sup, body: { ids: ['cleanup-b', 'no-such-list'], reason: 'Duplicate' } })).json).toEqual({ deleted: 1, missing: 1 });
+      expect((await call('POST', '/api/console/lists/delete', { staff: sup, body: { ids: ['cleanup-b'] } })).json).toEqual({ deleted: 0, missing: 1 });
+      const left = (await call('GET', '/api/console/lists', { staff: sup })).json.lists.map((l: { id: string }) => l.id);
+      expect(left).toContain('cleanup-a');
+      expect(left).not.toContain('cleanup-b');
+      // Handsets get the deletion at their next sync.
+      let after = 0; const synced: { id: string; deleted?: boolean }[] = [];
+      for (;;) { const page = (await call('GET', `/api/lists?after=${after}`, A)).json; synced.push(...page.lists); after = page.cursor; if (!page.more) break; }
+      expect(synced.filter((l) => l.id === 'cleanup-b').at(-1)).toMatchObject({ deleted: true });
+      const audit = await db.query(`select action, data from audit_log where action = 'lists_deleted' order by at desc limit 1`);
+      expect(audit.rows[0]).toMatchObject({ action: 'lists_deleted', data: { count: 1, missing: 1, reason: 'Duplicate' } });
+    });
+
     it('council guard (CoPP setup): EnforcementMAPS refuses another council\'s lists; development publishes them with a warning', async () => {
       const seed = JSON.parse(readFileSync(new URL('../datasets/dev-seed/platewatch-dev-seed.backup.json', import.meta.url), 'utf8')) as { lists: { id: string; type: string; externalId?: string }[] };
       const copp = seed.lists.find((l) => l.type === 'timed' && l.externalId?.startsWith('copp-'))!;

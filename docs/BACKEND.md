@@ -370,6 +370,14 @@ adds `alerts.version` for S1c); 019 adds `duty_sessions`.
   and writes nothing; the console checks every batch of a file before it publishes the first.
   `GET /api/console/lists` returns `council`. Handset `PUT /api/lists/:id` is not guarded (an
   outbox retry would never clear); officer lists stay with their officer.
+- **Console Lists page** (owner 16/12/2026): search as on the handset's Home (street, cross
+  streets, suburb, IDs, PayStay, meters, sign codes, plates and permit numbers; every word must
+  match), filters for type, source, PEA and RPA, *Show* duplicates (two or more lists on one kerb:
+  street, cross streets in either order, side and part, street types abbreviated), kerbs with no
+  signs, or the selection; pages of 25–200. Managers tick lists, *Select all matching* or *Select
+  from removal file* (`{ "schema": "platewatch.list_removal.v1", "lists": [{ "id", "name" }] }` or
+  an array of IDs), then *Delete selected*, which checks first and asks to confirm with the count
+  and names.
 - **Handsets** reach a context other than the legacy one only with an account session
   (`X-PlateWatch-Session`, §4b). The app does not send one yet, so a non-legacy context's lists
   reach handsets once it does.
@@ -447,8 +455,9 @@ Errors: `{ error: <code>, message, details? }`.
 | GET / POST | `/api/console/tags` · `/tags/:key/remove` | staff / managers | Tagged vehicles; remove with `{ reason: permit_invalid \| vehicle_sold \| tagged_in_error \| other, note }` (note required for other; audited) |
 | GET | `/api/console/restriction-reports` · `/:id/photo` | staff | Missing-restrictions reports for CommandMAPS, with the sign photo |
 | GET/POST | `/api/console/paid-sessions` | staff | Test provider |
-| GET | `/api/console/lists` | staff | WS5: shared lists (name, type, source, owner, entries, updated) |
+| GET | `/api/console/lists` | staff | WS5: shared lists (name, type, source, owner, entries, updated) with a summary for the console's search, filters and duplicate check: `segment` (street, cross streets, side, suburb, part), `externalId`, `displayId`, `patrolZone`, `rpa`, `payStay`, `meters`, `codes` (sign codes and untimed controls), and for permit and hot lists `plates` and `permitNos` |
 | POST | `/api/console/lists/publish` · `/lists/:id/delete` | managers | Publish `{ lists, from }` as system lists to every handset (the console's version wins); delete one everywhere. Audited |
+| POST | `/api/console/lists/delete` | managers | Delete many lists `{ ids[≤2000], reason?, checkOnly? }` everywhere (console clean-up). `checkOnly` returns `{ found, missing, lists[≤50] }` and deletes nothing; otherwise `{ deleted, missing }`, audited as `lists_deleted` when anything was deleted |
 | GET | `/api/console/analytics/offences` | staff | 701 / 702 with the derived split |
 | GET | `/api/console/audit` | supervisor | Console audit log |
 

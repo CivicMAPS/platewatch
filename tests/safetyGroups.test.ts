@@ -1,10 +1,12 @@
 // Review 95a76e4, R01, R02 and R05: a hot-list answer or host result stays with its own group, and a
 // report meant for one host is kept for it, never dropped or sent to another.
 import { afterEach, expect, it, vi } from 'vitest';
-import { checkDeadline, flushDeliveries, openHotAlert, resetSafety, respond, safetyState } from '../src/lib/safety';
+import { checkDeadline, flushDeliveries, openHotAlert, pollLiveNow, resetSafety, respond, safetyState } from '../src/lib/safety';
 import { hot } from './fixtures';
 
 const list = hot(['ABC123', 'XYZ789']);
+/** Dispatch shows the Code 1 the handset raised ('c1') as open. */
+const openAtDispatch = async () => ({ own: [{ id: 'c1', kind: 'code1', status: 'active' }], branch_code1: [] });
 function open(scanId: string, at: number, entry = 0) {
   return openHotAlert({ hits: [{ list, entry: list.entries[entry]!, scanId }], at, openedAt: at, location: null });
 }
@@ -174,9 +176,10 @@ it('R05 follow-up: CODE 1 on a banner is raised even when its group was answered
 
 it('R05 follow-up: CODE 1 on a banner after the pop-up raised it is one Code 1, not two', async () => {
   const raiseCode1 = vi.fn(async () => ({ id: 'c1' }));
-  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1 } });
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1, liveAlerts: openAtDispatch } });
   const x = open('X', 1000);
   await respond('code1', '', '4471');
+  await pollLiveNow();
   await x;
   const first = safetyState().code1?.id;
   expect(await respond('code1', '', '4471', ['X'])).toEqual([]);
@@ -248,10 +251,11 @@ it('R05 follow-up: the pop-up answers only the group it showed; a second tap mea
 
 it('R05 follow-up: CODE 1 on a second hit while the first Code 1 is at dispatch answers it without a second alert', async () => {
   const raiseCode1 = vi.fn(async () => ({ id: 'c1' }));
-  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1 } });
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1, liveAlerts: openAtDispatch } });
   const a = open('A', 1000, 0);
   const b = open('B', 2000, 1);
   await respond('code1', '', '4471');
+  await pollLiveNow();
   await a;
   const first = safetyState().code1?.id;
   const eb = await respond('code1', '', '4471');
@@ -277,4 +281,17 @@ it('R05 follow-up: CODE 1 long after an earlier one that dispatch cannot be aske
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('R05 follow-up: CODE 1 after an earlier one that dispatch does not show as open raises a new Code 1', async () => {
+  const raiseCode1 = vi.fn(async () => ({ id: `c${raiseCode1.mock.calls.length}` }));
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1, liveAlerts: async () => ({ own: [], branch_code1: [] }) } });
+  const a = open('A', 1000, 0);
+  const b = open('B', 2000, 1);
+  await respond('code1', '', '4471');
+  await a;
+  await pollLiveNow();
+  await respond('code1', '', '4471');
+  await b;
+  expect(raiseCode1).toHaveBeenCalledTimes(2);
 });

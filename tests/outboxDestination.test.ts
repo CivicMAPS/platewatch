@@ -228,3 +228,14 @@ it('an issue or void from before 1.6.7 waits for the server whose key signed it;
   expect(rows['infringement:N2']).toMatchObject({ rejected: true });
   expect(await outboxSummary(B)).toMatchObject({ waiting: 0, notices: 1, refused: [expect.objectContaining({ key: 'infringement:N2' })] });
 });
+
+it('a list change still waiting for the previous server is sent to the new one when it is seeded', async () => {
+  const { db, enqueueLists } = await import('../src/lib/db');
+  await (await db()).put('lists', { id: 'L2', type: 'hot', name: 'L2', entries: [], createdAt: 1, updatedAt: 1, notes: '' } as never);
+  await (await db()).put('outbox', { key: 'list:L2', kind: 'list', id: 'L2', queuedAt: 5, attempts: 2, dest: A, lastError: 'offline' });
+  connect(B);
+  expect(await enqueueLists()).toBe(1);
+  expect((await getOutbox()).find((o) => o.key === 'list:L2')).toMatchObject({ dest: B, attempts: 0 });
+  // Already on its way to this server: left as it is.
+  expect(await enqueueLists()).toBe(0);
+});

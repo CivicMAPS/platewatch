@@ -167,20 +167,18 @@ export async function openHotAlert(args: {
   return answered;
 }
 
-/** How long after it was raised a Code 1 the handset cannot see at dispatch still counts as open. */
-const CODE1_SAME_MS = 5 * 60_000;
 /**
- * A Code 1 on its way or open at dispatch: another press is the same alert. One known closed, one
- * failed, or one sent a while ago that dispatch cannot be asked about is raised anew (duress).
+ * A Code 1 on its way, or shown open at dispatch by a live poll in the last minute: another press is
+ * the same alert. Otherwise (closed, failed, or not known to be open) a press raises a new one: duress
+ * is never silenced on a guess, and dispatch can merge two alerts for one officer.
  */
 function code1Active(now = Date.now()): boolean {
   const c = state.code1;
   if (!c || c.cancelRequested) return false;
   if (c.status === 'sending') return true;
-  if (c.status !== 'sent') return false;
+  if (c.status !== 'sent' || state.lastLiveAt === undefined || now - state.lastLiveAt >= 60_000) return false;
   const live = state.own.find((a) => a.id === c.id);
-  if (live && state.lastLiveAt !== undefined && now - state.lastLiveAt < 60_000) return OPEN.has(live.status);
-  return now - c.raisedAt < CODE1_SAME_MS;
+  return !!live && OPEN.has(live.status);
 }
 
 /** The officer answered the pop-up. */
@@ -359,6 +357,8 @@ async function sendCode1(): Promise<void> {
     if (state.code1?.id === c.id) {
       id = out?.id || c.id;
       set({ code1: { ...state.code1, id, status: 'sent', at: Date.now() } });
+      // Ask dispatch at once: whether it is open decides if a second press is the same alert.
+      void pollLive();
     }
   } catch (e) {
     if (state.code1?.id === c.id) set({ code1: { ...state.code1, status: 'failed', at: Date.now(), error: (e as Error).message } });

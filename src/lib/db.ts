@@ -438,8 +438,12 @@ export async function enqueueLists(filter: (l: PlateList) => boolean = () => tru
   const tx = d.transaction(['lists', 'outbox'], 'readwrite');
   let n = 0;
   for (const l of await tx.objectStore('lists').getAll()) {
-    if (!filter(l) || await tx.objectStore('outbox').getKey(`list:${l.id}`)) continue;
-    // Seeding is for the server connected now, wherever the list went before (review R03).
+    if (!filter(l)) continue;
+    // Already on its way to this server (or to the next one connected, or not bound yet): as it is. A
+    // change still waiting for another server is sent here instead: seeding is for the server
+    // connected now, wherever the list went before (review R03).
+    const prev = await tx.objectStore('outbox').get(`list:${l.id}`);
+    if (prev && (prev.dest === undefined || prev.dest === '' || prev.dest === outboxDestination())) continue;
     await queue(tx.objectStore('outbox'), 'list', l.id, Date.now(), true);
     n++;
   }

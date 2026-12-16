@@ -64,6 +64,6 @@ it('sends a scan under its capturing officer; a scan from before capture officer
   await syncNow();
   const byId = Object.fromEntries(sent.map((s) => [s.id, s]));
   expect(byId.s1).toMatchObject({ officerNumber: '4471', meta: { officerNumber: '4471' } });
-  expect(byId.s2!.officerNumber).toBe('');
+  expect(byId.s2!.officerNumber).toBe('5123'); // for a server from before 1.6.7 only; meta says unknown
   expect((byId.s2!.meta as Record<string, unknown>).officerNumber).toBe('');
 });

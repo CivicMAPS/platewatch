@@ -239,3 +239,10 @@ it('a list change still waiting for the previous server is sent to the new one w
   // Already on its way to this server: left as it is.
   expect(await enqueueLists()).toBe(0);
 });
+
+it('a notice signed with no backend set waits for none: listed apart, never as waiting for this server', async () => {
+  const { putKvsAndQueue, outboxSummary } = await import('../src/lib/db');
+  await putKvsAndQueue([], [{ kind: 'infringement', id: 'N7', owner: '' }, { kind: 'service', id: '|N7' }]);
+  expect((await getOutbox()).map((o) => o.owner)).toEqual(['', '']);
+  expect(await outboxSummary(A)).toMatchObject({ waiting: 0, notices: 2 });
+});

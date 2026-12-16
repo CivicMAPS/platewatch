@@ -236,8 +236,8 @@ async function scanJson(s: ScanRecord): Promise<Record<string, unknown>> {
   const rest = { ...withPayment, ...(withPayment.payment ? { payment: strip(withPayment.payment) } : {}), ...(withPayment.paymentAlt ? { paymentAlt: strip(withPayment.paymentAlt) } : {}) };
   // The officer who captured it (review R06), not whoever is signed in when it is sent. A scan from
   // before 1.6.7 carries none: sent as empty in its metadata, its officer is unknown, and the server
-  // keeps it so (an older handset sends no capture officer at all).
-  return { ...rest, meta: { ...rest.meta, officerNumber: s.meta.officerNumber ?? '' }, officerNumber: s.meta.officerNumber ?? '', thumbJpegBase64: thumb && thumb.size < 200_000 ? await blobToBase64(thumb) : undefined };
+  // keeps it so. A server from before 1.6.7 reads only the top-level officer: the sender, as before.
+  return { ...rest, meta: { ...rest.meta, officerNumber: s.meta.officerNumber ?? '' }, officerNumber: s.meta.officerNumber || settingsRef().officerNumber || '', thumbJpegBase64: thumb && thumb.size < 200_000 ? await blobToBase64(thumb) : undefined };
 }
 
 /** The server the running send is for; every request it makes is bound to it (review R03). */
@@ -1343,8 +1343,9 @@ export function installBackend(getSettings: () => Settings): void {
   if (installed || window.EnforcementMAPS) return;
   installed = true;
   const devHost: EnforcementMapsHost = {
+    // No backend set up: no host for safety reports (kept on the device only).
     get destination() {
-      return `backend:${serverScope()}`;
+      return isConfigured() ? `backend:${serverScope()}` : null;
     },
     get officerNumber() {
       return isConfigured() ? settingsRef().officerNumber : undefined;

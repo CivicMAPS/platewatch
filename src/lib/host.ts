@@ -53,7 +53,7 @@ export interface EnforcementMapsHost {
    * Which host this is, for reports queued to it (a development backend: its server). A report kept
    * for one host is never sent to another. EnforcementMAPS itself leaves it out.
    */
-  readonly destination?: string;
+  readonly destination?: string | null;
   /** Officer number from the operating context. */
   officerNumber?: string;
   /** WS3 4.2: the council's plate history from every officer (newest first, no images). */

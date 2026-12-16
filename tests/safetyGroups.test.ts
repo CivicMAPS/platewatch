@@ -295,3 +295,16 @@ it('R05 follow-up: CODE 1 after an earlier one that dispatch does not show as op
   await b;
   expect(raiseCode1).toHaveBeenCalledTimes(2);
 });
+
+it('R02 follow-up: a development host with no backend set up is no host: hits stay on the device', async () => {
+  const reportHotHit = vi.fn(async () => { throw new Error('No backend configured.'); });
+  vi.stubGlobal('window', { EnforcementMAPS: { destination: null, reportHotHit, reportHotHitResponse: vi.fn() } });
+  const x = open('N', Date.now());
+  await flushDeliveries(Date.now());
+  expect(reportHotHit).not.toHaveBeenCalled();
+  expect(safetyState().deliveries).toEqual([]);
+  await respond('safe_clear', '', '4471');
+  await x;
+  await flushDeliveries(Date.now() + 60_000);
+  expect(safetyState().deliveries).toEqual([]);
+});

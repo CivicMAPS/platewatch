@@ -45,6 +45,8 @@ export function mountSafetyOverlay(app: App): void {
   /** The group on screen and when it appeared: a tap meant for the one before never answers it. */
   let shownId = '';
   let shownAt = 0;
+  /** The group on screen before the one that replaced it: a tap that lands just after is for it. */
+  let previousId = '';
   const settling = () => Date.now() - shownAt < SHOWN_GUARD_MS;
 
   const loadProfile = async (h: PendingHit) => {
@@ -61,7 +63,9 @@ export function mountSafetyOverlay(app: App): void {
     if (busy) return;
     // CODE 1 is never held back; the others wait until the officer can have seen this hit.
     if (response !== 'code1' && settling()) return;
-    const shown = shownId;
+    // A CODE 1 tap that lands as the next hit appears was meant for the one answered: it raises the
+    // alert (if none is open) without answering a hit the officer has not seen.
+    const shown = settling() ? previousId : shownId;
     const officer = currentOfficer() || officerDraft.trim();
     // CODE 1 is never blocked; Confirmed and Dismiss need the officer number for the log.
     if (!officer && response !== 'code1') return;
@@ -205,6 +209,7 @@ export function mountSafetyOverlay(app: App): void {
       lastPendingKey = key;
       note = '';
       moreOpen = false;
+      previousId = shownId;
       shownId = s.pending?.id ?? '';
       shownAt = replaced ? Date.now() : 0;
       if (replaced) setTimeout(draw, SHOWN_GUARD_MS + 50);

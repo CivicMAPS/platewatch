@@ -251,6 +251,9 @@ export function createApp(db: Db, cfg: Config) {
     // Review R06: the officer who uploads (signed in, else the handset's) is not the officer who
     // captured: a shared handset may send another officer's earlier, offline captures.
     const uploader = officer ?? await deviceOfficer(c);
+    // The officer the server knows is sending (OIDC, a session or the hosted principal): a capture
+    // officer that differs is kept as claimed, not verified.
+    const verified = principal(c)?.officerNumber?.trim() || officer;
     const b = await c.body<{ scans?: unknown[]; observations?: unknown[]; hotEvents?: unknown[] }>();
     const accepted = { scans: [] as string[], observations: [] as string[], hotEvents: [] as string[] };
     const rejected: { kind: string; id: string; error: string }[] = [];
@@ -268,7 +271,7 @@ export function createApp(db: Db, cfg: Config) {
         const thumb = thumbJpegBase64 ? Buffer.from(String(thumbJpegBase64), 'base64') : null;
         const thumbKey = cfg.photos && thumb ? `thumb-${createHash('sha256').update(thumb).digest('hex')}` : null;
         if (thumbKey && thumb) await cfg.photos!.put(thumbKey, thumb, 'image/jpeg');
-        const by = scanOfficer(s.meta, s.officerNumber, officer);
+        const by = scanOfficer(s.meta, s.officerNumber, verified);
         const saved = await q.query(
           `insert into scans (id, device_key_id, officer_number, list_id, plate, plate_key, outcome, captured_at, lat, lng, accuracy_m, sha256, observation_id, thumb_jpeg, data, thumb_key, uploaded_by, officer_source)
            values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)

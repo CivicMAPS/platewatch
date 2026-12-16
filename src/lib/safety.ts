@@ -234,7 +234,8 @@ async function answerGroup(p: PendingGroup, response: HotHitResponse, note: stri
 /** The host safety reports go to now (a backend is told apart by its server), or null when none. */
 export function hostDestination(): string | null {
   const h = host();
-  return h ? (h.destination ?? 'enforcementmaps') : null;
+  if (!h || h.destination === null) return null;
+  return h.destination ?? 'enforcementmaps';
 }
 
 function queueDeliveries(items: Omit<Delivery, 'attempts' | 'nextAt' | 'dest' | 'queuedAt'>[]): void {
@@ -269,7 +270,7 @@ async function deliver(now: number): Promise<void> {
       const here = hostDestination();
       const send = d.kind === 'hit' ? h?.reportHotHit : h?.reportHotHitResponse;
       // Made with no host to take it: local only, the log stays on the device.
-      if (d.dest === null || (d.dest === undefined && !h)) {
+      if (d.dest === null || (d.dest === undefined && here === null)) {
         set({
           deliveries: state.deliveries.filter((x) => x.key !== d.key),
           ...(d.kind === 'hit' ? { sentHits: [...(state.sentHits ?? []).filter((x) => x.id !== d.hit.id), { id: d.hit.id, dest: null }].slice(-200) } : {}),
@@ -279,7 +280,7 @@ async function deliver(now: number): Promise<void> {
       // Meant for a host that is gone or replaced: kept, unsent, until that host is back (R02). Its
       // hit goes first, so an answer is never sent ahead of it. Real time only: after a day it is
       // dropped; the hot-list event log on the device goes to that server with the queue (R03).
-      if (!h || (d.dest !== undefined && d.dest !== here)) {
+      if (!h || here === null || (d.dest !== undefined && d.dest !== here)) {
         if (d.queuedAt !== undefined && now - d.queuedAt > PARKED_FOR_MS) set({ deliveries: state.deliveries.filter((x) => x.key !== d.key) });
         continue;
       }

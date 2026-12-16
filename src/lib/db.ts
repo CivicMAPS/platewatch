@@ -963,7 +963,7 @@ const SELF_SCOPED = new Set<OutboxKind>(['infringement', 'voidRequest', 'evidenc
 function ownScope(kind: OutboxKind, id: string): string | undefined {
   if (kind !== 'evidence' && kind !== 'service' && kind !== 'infringementPhoto') return undefined;
   const i = id.indexOf('|');
-  return i > 0 ? id.slice(0, i) : undefined;
+  return i >= 0 ? id.slice(0, i) : undefined;
 }
 /** Records made on this device and later changed here: a change follows the record to its server. */
 const FOLLOWS_DELIVERY = new Set<OutboxKind>(['scan', 'observation', 'hotEvent']);
@@ -984,8 +984,9 @@ export async function queue(store: OutboxStore, kind: OutboxKind, id: string, no
   // Strictly increasing, so a change made while a send is in flight is never dropped by removeOutbox.
   const queuedAt = Math.max(now, (prev?.queuedAt ?? 0) + 1);
   if (SELF_SCOPED.has(kind)) {
-    const own = ownScope(kind, id) ?? (owner || undefined) ?? prev?.owner;
-    await store.put({ key, kind, id, queuedAt, attempts: 0, dest: OUTBOX_OWN, ...(own ? { owner: own } : {}) });
+    // '' is a real owner: signed with no backend, sent only while none is set.
+    const own = ownScope(kind, id) ?? owner ?? prev?.owner;
+    await store.put({ key, kind, id, queuedAt, attempts: 0, dest: OUTBOX_OWN, ...(own !== undefined ? { owner: own } : {}) });
     return;
   }
   const dest = rebind ? outboxDestination()
@@ -1007,7 +1008,7 @@ export async function bindLegacyOutbox(dest: string): Promise<void> {
     if (!SELF_SCOPED.has(row.kind)) await tx.store.put({ ...row, ...moot, dest: dest || OUTBOX_HELD });
     else {
       const own = ownScope(row.kind, row.id);
-      await tx.store.put({ ...row, ...moot, dest: OUTBOX_OWN, ...(own ? { owner: own } : {}) });
+      await tx.store.put({ ...row, ...moot, dest: OUTBOX_OWN, ...(own !== undefined ? { owner: own } : {}) });
     }
   }
   await tx.done;
@@ -1236,7 +1237,9 @@ export async function replaceAll(data: {
   merge: boolean;
 }): Promise<void> {
   const d = await db();
-  const tx = d.transaction(['lists', 'scans', 'observations', 'dismissed', 'flags', 'hotEvents', 'kv', 'outbox'], 'readwrite');
+  const tx = d.transaction(['lists', 'scans', 'observations', 'dismissed', 'flags', 'hotEvents', 'kv', 'outbox', 'delivered'], 'readwrite');
+  // Records the restore replaces lose where they went: a later change goes to the server connected then.
+  const forgotten: string[] = [];
   const jobs = await tx.objectStore('outbox').getAll();
   const guard = await protection(await evidenceRows(tx.objectStore('scans')), await tx.objectStore('observations').getAll(), jobs, tx.objectStore('kv'));
   if (guard.connected && data.merge) {
@@ -1287,6 +1290,13 @@ export async function replaceAll(data: {
       for (const f of data.flags) await tx.objectStore('flags').put(f);
     }
     if (!data.merge) {
+      const sentTo = tx.objectStore('delivered');
+      for (const prefix of ['scan:', 'observation:', ...(data.hotEvents ? ['hotEvent:'] : [])]) {
+        for (const key of await sentTo.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`))) {
+          await sentTo.delete(key);
+          forgotten.push(String(key));
+        }
+      }
       await tx.objectStore('lists').clear();
       await tx.objectStore('scans').clear();
       await tx.objectStore('observations').clear();
@@ -1312,6 +1322,7 @@ export async function replaceAll(data: {
     for (const o of data.observations) await tx.objectStore('observations').put(o);
     for (const s of data.scans) await tx.objectStore('scans').put(s);
     await tx.done;
+    for (const key of forgotten) deliveredTo.delete(key);
   } catch (error) {
     try { tx.abort(); } catch { /* already aborted */ }
     await tx.done.catch(() => undefined);

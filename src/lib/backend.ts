@@ -13,7 +13,7 @@
 import { requireTestBackend, isTestBackend, checkService, testIssueAllowed, TEST_ISSUES_FEATURE } from './noticeApproval';
 import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
-import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, outboxSummary, releaseHeld, resolveRefused, OUTBOX_OWN, type RefusedOutboxItem, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
+import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, outboxSummary, releaseHeld, resolveRefused, setOutboxOwner, OUTBOX_OWN, type RefusedOutboxItem, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
@@ -21,7 +21,7 @@ import { applyInfringementResult, openPermitSighting, type InfringementHandoff, 
 import { logAudit } from './audit';
 import { buildIssuedRecord, type WizardValues } from './issuance';
 import { evidencePhotoBlob } from './evidencePhotos';
-import { allocateNumber, amendmentJob, closeNumber, deviceKey, getAmendments, getBundle, holdWizard, ifAbandoned, raisePoolFloors, setAmendmentResult, setSigningScope, evidenceJob, infringementPhotoJob, parseEvidenceJob, type StoredBundle } from './signer';
+import { allocateNumber, amendmentJob, closeNumber, deviceKey, getAmendments, getBundle, scopeOfKey, holdWizard, ifAbandoned, raisePoolFloors, setAmendmentResult, setSigningScope, evidenceJob, infringementPhotoJob, parseEvidenceJob, type StoredBundle } from './signer';
 import { reissueEvidence } from './evidenceAmend';
 import { policyContext, setBackendListMode } from './listPolicy';
 import { toLocalIso } from './time';
@@ -1282,10 +1282,37 @@ export async function paymentSessions(plate: string, at: number): Promise<Paymen
  */
 let legacyBound: Promise<void> = Promise.resolve();
 
+const KEY_GONE = 'Signed with a key this device no longer holds: no server can accept it. Reconcile with the server, then dismiss it.';
+
+/**
+ * An issue, void or amendment queued before 1.6.7 names no server: it belongs to the server whose
+ * key signed it (review R03), and waits for that server. Signed with a key no longer on the device:
+ * refused here, listed with the reason, never retried in silence.
+ */
+async function assignLegacyOwners(): Promise<void> {
+  for (const row of await getOutbox()) {
+    if (row.dest !== OUTBOX_OWN || row.owner !== undefined || row.rejected) continue;
+    if (row.kind !== 'infringement' && row.kind !== 'voidRequest' && row.kind !== 'amendment') continue;
+    const number = row.kind === 'amendment' ? row.id.slice(0, row.id.indexOf('|')) : row.id;
+    let owner: string | undefined;
+    if (row.kind === 'amendment') {
+      const stored = (await getAmendments(number)).find((a) => amendmentJob(number, a.amendment.id) === row.id);
+      if (!stored) continue;
+      owner = stored.scope ?? '';
+    } else {
+      const b = await getBundle(number);
+      if (!b) continue; // nothing to send: the send drops it
+      owner = await scopeOfKey(b.keyId);
+    }
+    if (owner === undefined) await markOutboxFailed(row.key, row.queuedAt, KEY_GONE, true);
+    else await setOutboxOwner(row.key, row.queuedAt, owner);
+  }
+}
+
 /** Call once the app's settings are loaded: binds the rows queued before 1.6.7 (see bindLegacyOutbox). */
 export function bindLegacyQueue(): Promise<void> {
   // Never rejects: syncNow waits on it, and one failed read must not stop every later sync.
-  legacyBound = bindLegacyOutbox(destination()).then(() => refreshQueueState()).catch((e: unknown) => console.warn('[backend] queue from before 1.6.7 not bound', e));
+  legacyBound = bindLegacyOutbox(destination()).then(assignLegacyOwners).then(() => refreshQueueState()).catch((e: unknown) => console.warn('[backend] queue from before 1.6.7 not bound', e));
   return legacyBound;
 }
 

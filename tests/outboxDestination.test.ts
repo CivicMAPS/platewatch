@@ -212,3 +212,19 @@ it('notice jobs keep the server they were signed or queued for, whichever server
   expect(rows['service:N2']).toMatchObject({ dest: OUTBOX_OWN, superseded: true });
   expect(rows['infringement:N3']?.dest).toBe(OUTBOX_OWN);
 });
+
+it('an issue or void from before 1.6.7 waits for the server whose key signed it; one signed with a key no longer held is listed as refused', async () => {
+  const { db, putKv, outboxSummary } = await import('../src/lib/db');
+  const { bindLegacyQueue } = await import('../src/lib/backend');
+  await putKv(`signingKey:${A}`, { keyId: 'kA' });
+  await putKv('inBundle:N1', { number: 'N1', keyId: 'kA', scanId: 's1' });
+  await putKv('inBundle:N2', { number: 'N2', keyId: 'kGone', scanId: 's2' });
+  await (await db()).put('outbox', { key: 'voidRequest:N1', kind: 'voidRequest', id: 'N1', queuedAt: 5, attempts: 0 });
+  await (await db()).put('outbox', { key: 'infringement:N2', kind: 'infringement', id: 'N2', queuedAt: 6, attempts: 0 });
+  connect(B);
+  await bindLegacyQueue();
+  const rows = Object.fromEntries((await getOutbox()).map((o) => [o.key, o]));
+  expect(rows['voidRequest:N1']).toMatchObject({ owner: A });
+  expect(rows['infringement:N2']).toMatchObject({ rejected: true });
+  expect(await outboxSummary(B)).toMatchObject({ waiting: 0, notices: 1, refused: [expect.objectContaining({ key: 'infringement:N2' })] });
+});

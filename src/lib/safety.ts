@@ -228,10 +228,11 @@ async function deliver(now: number): Promise<void> {
   if (delivering) return;
   delivering = true;
   try {
-    const h = host();
-    const here = hostDestination();
     for (const d of [...state.deliveries].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'hit' ? -1 : 1))) {
       if (d.nextAt > now) continue;
+      // Read for each one: the host or its server can change while an earlier one is being sent.
+      const h = host();
+      const here = hostDestination();
       const send = d.kind === 'hit' ? h?.reportHotHit : h?.reportHotHitResponse;
       // Made with no host to take it: local only, the log stays on the device.
       if (d.dest === null || (d.dest === undefined && !h)) {

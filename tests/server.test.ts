@@ -686,13 +686,16 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const captured = scan('sR06a', t(8, 10), { observationId: null, meta: { ...scan('x', t(8, 10)).meta, officerNumber: '5123' } });
     // Before 1.6.7 the handset sent whoever was signed in at send time, outside the capture metadata.
     const legacy = { ...strip(scan('sR06b', t(8, 11), { observationId: null })), officerNumber: '5123' };
-    const up = await call('POST', '/api/sync', { body: { scans: [strip(captured), legacy], observations: [] }, headers: { 'X-Officer-Number': '4471' } });
-    expect(up.json.accepted.scans).toEqual(['sR06a', 'sR06b']);
+    // Captured on an older version, sent by 1.6.7: no capture officer, sent as empty.
+    const unknown = { ...strip(scan('sR06c', t(8, 12), { observationId: null })), officerNumber: '' };
+    const up = await call('POST', '/api/sync', { body: { scans: [strip(captured), legacy, unknown], observations: [] }, headers: { 'X-Officer-Number': '4471' } });
+    expect(up.json.accepted.scans).toEqual(['sR06a', 'sR06b', 'sR06c']);
+    expect((await db.query("select officer_number, uploaded_by, officer_source from scans where id = 'sR06c'")).rows[0]).toEqual({ officer_number: null, uploaded_by: '4471', officer_source: null });
     const rows = async () => Object.fromEntries((await db.query<{ id: string; officer_number: string | null; uploaded_by: string | null; officer_source: string | null }>("select id, officer_number, uploaded_by, officer_source from scans where id in ('sR06a', 'sR06b')")).rows.map((r) => [r.id, [r.officer_number, r.uploaded_by, r.officer_source]]));
     // The older handset's officer is kept, marked as the officer when it was sent.
     expect(await rows()).toEqual({ sR06a: ['5123', '4471', 'capture'], sR06b: ['5123', '4471', 'upload'] });
     const history = (await call('GET', '/api/plate-history?plate=QXS987')).json.sightings as { id: string; officerNumber: string; officerAtUpload?: boolean }[];
-    expect(history.filter((x) => x.id.startsWith('sR06')).map((x) => [x.id, x.officerNumber, !!x.officerAtUpload]).sort()).toEqual([['sR06a', '5123', false], ['sR06b', '5123', true]]);
+    expect(history.filter((x) => x.id.startsWith('sR06')).map((x) => [x.id, x.officerNumber, !!x.officerAtUpload]).sort()).toEqual([['sR06a', '5123', false], ['sR06b', '5123', true], ['sR06c', null, false]]);
     // Sent again later (a payment check added): the capturing officer stays as first recorded.
     const again = strip(scan('sR06a', t(8, 10), { observationId: null, meta: { ...scan('x', t(8, 10)).meta, officerNumber: '6001' } }));
     await call('POST', '/api/sync', { body: { scans: [again], observations: [] }, headers: { 'X-Officer-Number': '6001' } });

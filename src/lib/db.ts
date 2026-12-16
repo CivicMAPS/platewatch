@@ -1173,6 +1173,25 @@ export async function getKvsByPrefix<T>(prefix: string): Promise<T[]> {
   return (await (await db()).getAll('kv', IDBKeyRange.bound(prefix, `${prefix}\uffff`))) as T[];
 }
 
+/** Every kv entry whose key starts with `prefix`, with its key. */
+export async function getKvEntriesByPrefix<T>(prefix: string): Promise<[string, T][]> {
+  const d = await db();
+  const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`);
+  const [keys, values] = await Promise.all([d.getAllKeys('kv', range), d.getAll('kv', range)]);
+  return keys.map((k, i) => [String(k), values[i] as T]);
+}
+
+/**
+ * A notice job from before 1.6.7 whose server is now known (review R03): it waits for that server.
+ * Unchanged when the row changed meanwhile.
+ */
+export async function setOutboxOwner(key: string, queuedAt: number, owner: string): Promise<void> {
+  const tx = (await db()).transaction('outbox', 'readwrite');
+  const cur = await tx.store.get(key);
+  if (cur && cur.queuedAt === queuedAt && cur.dest === OUTBOX_OWN && !cur.owner) await tx.store.put({ ...cur, owner });
+  await tx.done;
+}
+
 /** Owner 15/12/2026: official warnings listed per plate, `warning:<plate key>:<scan id>` (see PlateWarning). */
 export const WARNING_KV = 'warning:';
 

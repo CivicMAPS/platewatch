@@ -168,8 +168,10 @@ export async function respond(response: HotHitResponse, note: string, officerOve
     : state.pending;
   const officer = officerOverride?.trim() || currentOfficer() || 'unknown';
   if (!p) {
-    // CODE 1 is duress: raised even when the hit's own group was answered already.
-    if (response === 'code1') await raiseCode1({ cause: 'hot_list_code1', officerNumber: officer });
+    // CODE 1 is duress: raised even when the hit's own group was answered already, unless a Code 1
+    // is on its way or at dispatch (one alert, tracked and cancelled as one). A failed one is raised again.
+    const active = !!state.code1 && !state.code1.cancelRequested && (state.code1.status === 'sending' || state.code1.status === 'sent');
+    if (response === 'code1' && !active) await raiseCode1({ cause: 'hot_list_code1', officerNumber: officer });
     return [];
   }
   const at = Date.now();

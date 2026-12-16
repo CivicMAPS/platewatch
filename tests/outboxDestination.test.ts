@@ -186,7 +186,7 @@ it('a tag delivered to one server goes to the server connected when it changes a
 });
 
 it('notice jobs keep the server they were signed or queued for, whichever server is bound or connected', async () => {
-  const { db, enqueue, bindLegacyOutbox, outboxSummary, OUTBOX_OWN } = await import('../src/lib/db');
+  const { db, enqueue, bindLegacyOutbox, outboxSummary, putKvsAndQueue, OUTBOX_OWN } = await import('../src/lib/db');
   const { evidenceJob } = await import('../src/lib/signer');
   // Queued with no server connected: not claimed by the next server.
   connect('');
@@ -194,8 +194,16 @@ it('notice jobs keep the server they were signed or queued for, whichever server
   connect(B);
   await syncNow();
   expect((await getOutbox()).map((o) => [o.kind, o.dest])).toEqual([['evidence', OUTBOX_OWN]]);
-  expect(await outboxSummary(B)).toMatchObject({ waiting: 0, elsewhere: 1 });
-  expect(await outboxSummary(A)).toMatchObject({ waiting: 1, elsewhere: 0 });
+  // Waiting for its own server: not held (the held buttons never move or drop a notice job).
+  expect(await outboxSummary(B)).toMatchObject({ waiting: 0, elsewhere: 0, notices: 1 });
+  expect(await outboxSummary(A)).toMatchObject({ waiting: 1, elsewhere: 0, notices: 0 });
+  const { releaseHeldRecords } = await import('../src/lib/backend');
+  expect(await releaseHeldRecords('discard')).toBe(0);
+  expect((await getOutbox()).length).toBe(1);
+  // A void or issue names its server when queued: it waits for A while the handset is on B.
+  await putKvsAndQueue([], [{ kind: 'voidRequest', id: 'N9', owner: A }]);
+  expect(await outboxSummary(B)).toMatchObject({ waiting: 0, notices: 2 });
+  await (await db()).delete('outbox', 'voidRequest:N9');
   // From before 1.6.7: bound to its own scope; a service refused then (voided notice) is moot.
   await (await db()).put('outbox', { key: 'service:N2', kind: 'service', id: `${A}|N2`, queuedAt: 5, attempts: 1, rejected: true, lastError: 'voided' });
   await (await db()).put('outbox', { key: 'infringement:N3', kind: 'infringement', id: 'N3', queuedAt: 6, attempts: 0 });

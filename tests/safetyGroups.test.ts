@@ -172,6 +172,18 @@ it('R05 follow-up: CODE 1 on a banner is raised even when its group was answered
   expect(safetyState().code1).toMatchObject({ cause: 'hot_list_code1', officerNumber: '4471' });
 });
 
+it('R05 follow-up: CODE 1 on a banner after the pop-up raised it is one Code 1, not two', async () => {
+  const raiseCode1 = vi.fn(async () => ({ id: 'c1' }));
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1 } });
+  const x = open('X', 1000);
+  await respond('code1', '', '4471');
+  await x;
+  const first = safetyState().code1?.id;
+  expect(await respond('code1', '', '4471', ['X'])).toEqual([]);
+  expect(raiseCode1).toHaveBeenCalledTimes(1);
+  expect(safetyState().code1?.id).toBe(first);
+});
+
 it('R02 follow-up: an answer for a hit already delivered goes to the host that has it; reports for a gone host lapse after a day', async () => {
   const a = { destination: 'backend:A', reportHotHit: vi.fn(async () => ({ id: 'h' })), reportHotHitResponse: vi.fn(async () => ({ id: 'r' })) };
   const b = { destination: 'backend:B', reportHotHit: vi.fn(async () => ({ id: 'h' })), reportHotHitResponse: vi.fn(async () => ({ id: 'r' })) };

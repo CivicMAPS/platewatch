@@ -52,6 +52,8 @@ export interface BackendState {
   refused?: RefusedOutboxItem[];
   /** Records held for another server the handset was connected to (review R03). */
   elsewhere?: number;
+  /** Notice jobs waiting for the server they were issued on (another server): sent only there. */
+  notices?: number;
   syncing: boolean;
   /** WS5: bumped when lists or tags arrive from the backend, so open screens reload them. */
   remoteChanges?: number;
@@ -1257,7 +1259,7 @@ export async function requestVoid(scan: ScanRecord, reason: VoidReason, note: st
   if (b && b.keyId !== (await deviceKey()).keyId) throw new Error(OTHER_BACKEND);
   const next: ScanRecord = { ...scan, infringement: { ...cur, status: 'void_requested', voidRequest: { reason, ...(note.trim() ? { note: note.trim() } : {}), requestedAt: Date.now() } } };
   // The local status and the request to the supervisor are saved together: never one without the other.
-  await saveScan(next, undefined, [{ kind: 'voidRequest', id: cur.number }]);
+  await saveScan(next, undefined, [{ kind: 'voidRequest', id: cur.number, ...(b ? { owner: serverScope() } : {}) }]);
   requestSync(100);
   void logAudit('infringement_void_request', { scanId: scan.id, plate: scan.plate, number: cur.number, reason, hasNote: !!note.trim() });
   return next;
@@ -1282,7 +1284,8 @@ let legacyBound: Promise<void> = Promise.resolve();
 
 /** Call once the app's settings are loaded: binds the rows queued before 1.6.7 (see bindLegacyOutbox). */
 export function bindLegacyQueue(): Promise<void> {
-  legacyBound = bindLegacyOutbox(destination()).catch(() => undefined).then(() => refreshQueueState());
+  // Never rejects: syncNow waits on it, and one failed read must not stop every later sync.
+  legacyBound = bindLegacyOutbox(destination()).then(() => refreshQueueState()).catch((e: unknown) => console.warn('[backend] queue from before 1.6.7 not bound', e));
   return legacyBound;
 }
 
@@ -1406,7 +1409,7 @@ export async function releaseHeldRecords(action: 'here' | 'discard'): Promise<nu
 /** The queue counts Settings shows: to send, refused, held for another server (review R10). */
 async function refreshQueueState(): Promise<void> {
   const q = await outboxSummary(destination());
-  setState({ pending: q.waiting, refused: q.refused, elsewhere: q.elsewhere });
+  setState({ pending: q.waiting, refused: q.refused, elsewhere: q.elsewhere, notices: q.notices });
 }
 
 export function holdSync(hold: boolean): void {

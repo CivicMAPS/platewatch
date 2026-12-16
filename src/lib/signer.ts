@@ -105,7 +105,7 @@ async function commit(sc: string, chainState: ChainState, b: StoredBundle, evide
   // Photos the officer added in the wizard: one upload job each ("<scope>|<number>|<photoId>"), in
   // the same transaction as the signed issue (Codex review, PR 27).
   const photos = (b.record?.photos ?? []).map((p) => ({ kind: 'infringementPhoto' as const, id: infringementPhotoJob(sc, b.number, p.id) }));
-  await putKvsAndQueue([[CHAIN(sc), chainState], [bundleKey(b.number), b]], [{ kind: 'infringement', id: b.number }, ...evidence.map((id) => ({ kind: 'evidence' as const, id: evidenceJob(sc, id) })), ...photos]);
+  await putKvsAndQueue([[CHAIN(sc), chainState], [bundleKey(b.number), b]], [{ kind: 'infringement', id: b.number, owner: sc }, ...evidence.map((id) => ({ kind: 'evidence' as const, id: evidenceJob(sc, id) })), ...photos]);
 }
 
 const poolKey = (officer: string, day: string) => `${officer.padStart(5, '0')}|${day}`;
@@ -274,7 +274,7 @@ export function signAmendment(number: string, officerNumber: string, change: Ame
     };
     const stored: StoredAmendment = { amendment, signed: await signStatement(k.privateKey, statement), ...(sc ? { scope: sc } : {}) };
     await putKvsAndQueue([[amendKey(number), [...list, stored]]], [
-      { kind: 'amendment', id: amendmentJob(number, amendment.id) },
+      { kind: 'amendment', id: amendmentJob(number, amendment.id), owner: sc },
       ...(amendment.kind === 'photo_added' ? [{ kind: 'infringementPhoto' as const, id: infringementPhotoJob(sc, number, amendment.photo.id) }] : []),
     ]);
     return stored;

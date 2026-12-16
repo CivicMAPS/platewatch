@@ -425,6 +425,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
             <dt class="text-neutral-600">Waiting to send</dt><dd class="font-plate" data-testid="backend-pending">${b.pending}</dd>
             ${b.refused?.length ? html`<dt class="text-neutral-600">Refused by the server</dt><dd class="font-plate text-alert-strong" data-testid="backend-refused">${b.refused.length}</dd>` : nothing}
             ${b.elsewhere ? html`<dt class="text-neutral-600" title="Queued for another server, or from before 1.6.7 with no server connected: sent there, or with Send every record">Held for another server</dt><dd class="font-plate" data-testid="backend-elsewhere">${b.elsewhere}</dd>` : nothing}
+            ${b.notices ? html`<dt class="text-neutral-600" title="Issued, voided, amended or served on another server: sent only to that server when it is connected again">Notice records for another server</dt><dd class="font-plate" data-testid="backend-notices">${b.notices}</dd>` : nothing}
             <dt class="text-neutral-600">Last contact</dt><dd data-testid="backend-last-contact">${b.syncing ? 'syncing…' : b.lastSyncAt ? html`<span class="font-plate">${formatStamp(b.lastSyncAt)}</span>` : 'never'}</dd>
             <dt class="text-neutral-600">All delivered</dt><dd data-testid="backend-last-delivered">${b.lastDeliveredAt ? html`<span class="font-plate">${formatStamp(b.lastDeliveredAt)}</span>` : 'not yet'}</dd>
           </dl>

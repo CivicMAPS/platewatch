@@ -145,3 +145,32 @@ it('rows from before 1.6.7 bind once settings are loaded; with no server connect
   await syncNow();
   expect(sentEvents(B)).toContain('l2');
 });
+
+it('Send everything also releases held rows of every kind; held records can be sent here or stop being held', async () => {
+  const { db, OUTBOX_HELD } = await import('../src/lib/db');
+  const { releaseHeldRecords } = await import('../src/lib/backend');
+  await (await db()).put('outbox', { key: 'service:N1', kind: 'service', id: 'N1', queuedAt: 5, attempts: 0, dest: OUTBOX_HELD });
+  await enqueueAll();
+  expect((await getOutbox()).find((o) => o.key === 'service:N1')?.dest).toBe(A);
+  // Queued for B while connected to A: held. "Send them here" moves only those to A; "stop holding" drops them.
+  await (await db()).put('outbox', { key: 'hotEvent:h1', kind: 'hotEvent', id: 'h1', queuedAt: 6, attempts: 0, dest: B });
+  await (await db()).put('outbox', { key: 'hotEvent:h2', kind: 'hotEvent', id: 'h2', queuedAt: 7, attempts: 0, dest: OUTBOX_HELD });
+  holdSync(true);
+  expect(await releaseHeldRecords('here')).toBe(2);
+  expect((await getOutbox()).filter((o) => o.key.startsWith('hotEvent:h')).map((o) => o.dest)).toEqual([A, A]);
+  await (await db()).put('outbox', { key: 'hotEvent:h3', kind: 'hotEvent', id: 'h3', queuedAt: 8, attempts: 0, dest: B });
+  expect(await releaseHeldRecords('discard')).toBe(1);
+  expect((await getOutbox()).some((o) => o.key === 'hotEvent:h3')).toBe(false);
+});
+
+it('lists seeded for a new server go to it, though they went to another server before', async () => {
+  const { db, enqueueLists, removeOutbox, closeDb: close } = await import('../src/lib/db');
+  await (await db()).put('outbox', { key: 'list:L1', kind: 'list', id: 'L1', queuedAt: 5, attempts: 0, dest: A });
+  await removeOutbox('list:L1', 5);
+  await (await db()).put('lists', { id: 'L1', type: 'hot', name: 'L1', entries: [], createdAt: 1, updatedAt: 1, notes: '' } as never);
+  // Reopened: where it went is read back from the database.
+  await close();
+  connect(B);
+  await enqueueLists();
+  expect((await getOutbox()).map((o) => [o.key, o.dest])).toEqual([['list:L1', B]]);
+});

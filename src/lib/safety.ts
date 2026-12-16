@@ -40,6 +40,8 @@ export interface Delivery {
   answer?: HotHitAnswer;
   attempts: number;
   nextAt: number;
+  /** When it was queued (absent before 1.6.7): a report parked for a gone host lapses a day later. */
+  queuedAt?: number;
 }
 
 /**
@@ -54,6 +56,8 @@ export interface SafetyState {
   pending: PendingGroup | null;
   /** Groups opened while another was on screen, oldest first; shown in turn, their deadlines running. */
   waiting: PendingGroup[];
+  /** Hits delivered, newest last (at most 200): the host each went to, so that its answer follows it. */
+  sentHits?: { id: string; dest: string | null | undefined }[];
   /** `cancelRequested`: the officer cancelled before the raise was confirmed; reconciled with the host. */
   code1: ({ id: string; cause: string; hit?: HotHitPayload; officerNumber?: string; raisedAt: number; cancelRequested?: string } & SendState) | null;
   own: LiveAlert[];
@@ -82,7 +86,7 @@ export function onSafetyChange(fn: () => void): () => void {
 }
 function set(patch: Partial<SafetyState>, persist = true): void {
   state = { ...state, ...patch };
-  if (persist) void putKv(KV, { pending: state.pending, waiting: state.waiting, code1: state.code1, deliveries: state.deliveries }).catch(() => undefined);
+  if (persist) void putKv(KV, { pending: state.pending, waiting: state.waiting, code1: state.code1, deliveries: state.deliveries, sentHits: state.sentHits }).catch(() => undefined);
   for (const fn of listeners) fn();
 }
 
@@ -104,7 +108,7 @@ const freshLocation = (fallback: HotHitPayload['location']) => fixToLoc(geo.best
 /** Load what was open before a reload and start the timers. */
 export async function startSafety(getSettings: typeof settingsRef): Promise<void> {
   settingsRef = getSettings;
-  const saved = await getKv<Partial<Pick<SafetyState, 'pending' | 'waiting' | 'code1' | 'deliveries'>>>(KV).catch(() => undefined);
+  const saved = await getKv<Partial<Pick<SafetyState, 'pending' | 'waiting' | 'code1' | 'deliveries' | 'sentHits'>>>(KV).catch(() => undefined);
   if (saved) {
     // A send in flight when the app closed has no live request any more: make it retryable. A group
     // saved before 1.6.7 has no id: give it one.
@@ -112,7 +116,7 @@ export async function startSafety(getSettings: typeof settingsRef): Promise<void
       ...g, id: g.id || uid(),
       ...(g.softCode1?.status === 'sending' ? { softCode1: { ...g.softCode1, status: 'failed' as const, at: 0 } } : {}),
     });
-    set({ pending: saved.pending ? restore(saved.pending) : null, waiting: (saved.waiting ?? []).map(restore), code1: saved.code1 ?? null, deliveries: saved.deliveries ?? [] }, false);
+    set({ pending: saved.pending ? restore(saved.pending) : null, waiting: (saved.waiting ?? []).map(restore), code1: saved.code1 ?? null, deliveries: saved.deliveries ?? [], sentHits: saved.sentHits ?? [] }, false);
   }
   if (started || typeof window === 'undefined') return;
   started = true;
@@ -162,9 +166,13 @@ export async function respond(response: HotHitResponse, note: string, officerOve
   const p = forScans?.length
     ? [state.pending, ...state.waiting].find((g) => g?.hits.some((h) => h.hit.scanId !== null && forScans.includes(h.hit.scanId))) ?? null
     : state.pending;
-  if (!p) return [];
-  const at = Date.now();
   const officer = officerOverride?.trim() || currentOfficer() || 'unknown';
+  if (!p) {
+    // CODE 1 is duress: raised even when the hit's own group was answered already.
+    if (response === 'code1') await raiseCode1({ cause: 'hot_list_code1', officerNumber: officer });
+    return [];
+  }
+  const at = Date.now();
   const location = freshLocation(p.hits[0]?.hit.location ?? null);
   // CODE 1 first: duress must never wait on, or fail with, the local log (e.g. storage full).
   const first = p.hits[0]?.hit;
@@ -194,20 +202,24 @@ export function hostDestination(): string | null {
   return h ? (h.destination ?? 'enforcementmaps') : null;
 }
 
-function queueDeliveries(items: Omit<Delivery, 'attempts' | 'nextAt' | 'dest'>[]): void {
+function queueDeliveries(items: Omit<Delivery, 'attempts' | 'nextAt' | 'dest' | 'queuedAt'>[]): void {
   const keys = new Set(items.map((d) => d.key));
   const here = hostDestination();
-  // An answer goes where its hit went: a hit still waiting for its host keeps its answer with it,
-  // even after a disconnect (an answer dropped there would leave the hit to time out unanswered).
+  // An answer goes where its hit went: to the host that has it, or with the hit while it waits for
+  // its host, even after a disconnect or a change of server (an answer dropped there, or sent to a
+  // host that never had the hit, would leave the hit to time out unanswered).
   const destOf = (d: (typeof items)[number]) => {
     if (d.kind !== 'response') return here;
-    const hit = state.deliveries.find((x) => x.key === `hit:${d.hit.id}`);
-    return hit && hit.dest !== undefined && hit.dest !== null ? hit.dest : here;
+    const queuedHit = state.deliveries.find((x) => x.key === `hit:${d.hit.id}`);
+    const went = queuedHit ? queuedHit.dest : state.sentHits?.find((x) => x.id === d.hit.id)?.dest;
+    return went !== undefined && went !== null ? went : here;
   };
-  set({ deliveries: [...state.deliveries.filter((d) => !keys.has(d.key)), ...items.map((d) => ({ ...d, dest: destOf(d), attempts: 0, nextAt: 0 }))] });
+  set({ deliveries: [...state.deliveries.filter((d) => !keys.has(d.key)), ...items.map((d) => ({ ...d, dest: destOf(d), attempts: 0, nextAt: 0, queuedAt: Date.now() }))] });
   void deliver(Date.now());
 }
 
+/** How long a hit or answer waits for a host that is gone (real-time reports only). */
+const PARKED_FOR_MS = 24 * 3600_000;
 let delivering = false;
 /** Send due hits and answers to the host, hits before their answers; keep failures for 10 s later. */
 async function deliver(now: number): Promise<void> {
@@ -225,11 +237,18 @@ async function deliver(now: number): Promise<void> {
         continue;
       }
       // Meant for a host that is gone or replaced: kept, unsent, until that host is back (R02). Its
-      // hit goes first, so an answer is never sent ahead of it.
-      if (!h || (d.dest !== undefined && d.dest !== here)) continue;
+      // hit goes first, so an answer is never sent ahead of it. Real time only: after a day it is
+      // dropped; the hot-list event log on the device goes to that server with the queue (R03).
+      if (!h || (d.dest !== undefined && d.dest !== here)) {
+        if (d.queuedAt !== undefined && now - d.queuedAt > PARKED_FOR_MS) set({ deliveries: state.deliveries.filter((x) => x.key !== d.key) });
+        continue;
+      }
       // A host without this capability cannot take it at all.
       const done = !send ? true : await (d.kind === 'hit' ? h.reportHotHit!(d.hit) : h.reportHotHitResponse!(d.hit, d.answer!)).then(() => true, () => false);
-      set({ deliveries: done ? state.deliveries.filter((x) => x.key !== d.key) : state.deliveries.map((x) => (x.key === d.key ? { ...x, attempts: x.attempts + 1, nextAt: now + 10_000 } : x)) });
+      set({
+        deliveries: done ? state.deliveries.filter((x) => x.key !== d.key) : state.deliveries.map((x) => (x.key === d.key ? { ...x, attempts: x.attempts + 1, nextAt: now + 10_000 } : x)),
+        ...(done && d.kind === 'hit' ? { sentHits: [...(state.sentHits ?? []).filter((x) => x.id !== d.hit.id), { id: d.hit.id, dest: d.dest ?? here }].slice(-200) } : {}),
+      });
     }
   } finally {
     delivering = false;
@@ -426,7 +445,7 @@ export async function flushDeliveries(now: number): Promise<void> {
   await deliver(now);
 }
 export function resetSafety(): void {
-  state = { deliveries: [], pending: null, waiting: [], code1: null, own: [], branch: [] };
+  state = { deliveries: [], pending: null, waiting: [], code1: null, own: [], branch: [], sentHits: [] };
   resolvers.clear();
   liveRequestSeq = 0;
   liveAppliedSeq = 0;

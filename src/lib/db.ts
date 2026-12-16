@@ -43,6 +43,8 @@ export interface OutboxItem {
   attempts: number;
   lastError?: string;
   rejected?: boolean;
+  /** Refused because the server's state makes it moot (a service for a voided notice): listed, not an error (review R10). */
+  superseded?: boolean;
   /**
    * The server this change was queued for (review R03): the backend connected when the record was
    * first queued, '' when none was. Only that server is sent it; a row queued with none goes to the
@@ -432,7 +434,8 @@ export async function enqueueLists(filter: (l: PlateList) => boolean = () => tru
   let n = 0;
   for (const l of await tx.objectStore('lists').getAll()) {
     if (!filter(l) || await tx.objectStore('outbox').getKey(`list:${l.id}`)) continue;
-    await queue(tx.objectStore('outbox'), 'list', l.id);
+    // Seeding is for the server connected now, wherever the list went before (review R03).
+    await queue(tx.objectStore('outbox'), 'list', l.id, Date.now(), true);
     n++;
   }
   await tx.done;
@@ -1015,7 +1018,7 @@ export async function countOutbox(): Promise<number> {
 }
 
 /** A row the server refused for good: never sent again by itself (review R10). */
-export interface RefusedOutboxItem { key: string; kind: OutboxKind; id: string; error: string; attempts: number; queuedAt: number }
+export interface RefusedOutboxItem { key: string; kind: OutboxKind; id: string; error: string; attempts: number; queuedAt: number; superseded?: boolean }
 
 /**
  * The queue as Settings shows it (review R10): rows still to send to `dest`, rows it refused (not
@@ -1027,7 +1030,7 @@ export async function outboxSummary(dest: string): Promise<{ waiting: number; re
   const refused: RefusedOutboxItem[] = [];
   for (const it of await (await db()).getAll('outbox')) {
     if (it.dest && it.dest !== dest) elsewhere++;
-    else if (it.rejected) refused.push({ key: it.key, kind: it.kind, id: it.id, error: it.lastError ?? 'Refused by the server.', attempts: it.attempts, queuedAt: it.queuedAt });
+    else if (it.rejected) refused.push({ key: it.key, kind: it.kind, id: it.id, error: it.lastError ?? 'Refused by the server.', attempts: it.attempts, queuedAt: it.queuedAt, ...(it.superseded ? { superseded: true } : {}) });
     else waiting++;
   }
   refused.sort((a, b) => a.queuedAt - b.queuedAt);
@@ -1047,6 +1050,27 @@ export async function removeOutbox(key: string, queuedAt: number): Promise<void>
 }
 
 /**
+ * Settings → held records (review R03): rows queued for another server, or held with none known.
+ * `here`: the officer's choice to send them to the server connected now; `discard`: off the queue
+ * (the records stay on this device). Returns how many rows changed.
+ */
+export async function releaseHeld(action: 'here' | 'discard'): Promise<number> {
+  const here = outboxDestination();
+  if (action === 'here' && !here) return 0;
+  const tx = (await db()).transaction('outbox', 'readwrite');
+  let n = 0;
+  for (const row of await tx.store.getAll()) {
+    if (!row.dest || row.dest === here) continue;
+    if (action === 'discard') await tx.store.delete(row.key);
+    else await tx.store.put({ ...row, dest: here, rejected: false, attempts: 0, lastError: undefined, queuedAt: row.queuedAt + 1 });
+    n++;
+  }
+  await tx.done;
+  if (n && action === 'here') queued();
+  return n;
+}
+
+/**
  * Settings → refused records (review R10): send the selected row again (`retry`), or take it off the
  * queue for good (`dismiss`: the record stays on the device). Only the row named changes.
  */
@@ -1056,17 +1080,17 @@ export async function resolveRefused(key: string, action: 'retry' | 'dismiss'): 
   const ok = !!cur?.rejected;
   if (cur && ok) {
     if (action === 'dismiss') await tx.store.delete(key);
-    else await tx.store.put({ ...cur, rejected: false, attempts: 0, lastError: undefined, queuedAt: cur.queuedAt + 1 });
+    else await tx.store.put({ ...cur, rejected: false, superseded: undefined, attempts: 0, lastError: undefined, queuedAt: cur.queuedAt + 1 });
   }
   await tx.done;
   if (ok && action === 'retry') queued();
   return ok;
 }
 
-export async function markOutboxFailed(key: string, queuedAt: number, error: string, rejected = false): Promise<void> {
+export async function markOutboxFailed(key: string, queuedAt: number, error: string, rejected = false, superseded = false): Promise<void> {
   const tx = (await db()).transaction('outbox', 'readwrite');
   const cur = await tx.store.get(key);
-  if (cur && cur.queuedAt === queuedAt) await tx.store.put({ ...cur, attempts: cur.attempts + 1, lastError: error, rejected });
+  if (cur && cur.queuedAt === queuedAt) await tx.store.put({ ...cur, attempts: cur.attempts + 1, lastError: error, rejected, ...(superseded ? { superseded } : { superseded: undefined }) });
   await tx.done;
 }
 
@@ -1082,6 +1106,8 @@ export async function enqueueAll(): Promise<number> {
   for (const id of obs) await queue(tx.store, 'observation', id, now, true);
   for (const id of events) await queue(tx.store, 'hotEvent', id, now, true);
   for (const id of flags) await queue(tx.store, 'flag', id, now, true);
+  // Rows of any other kind held with no known server (from before 1.6.7) go too (review R03).
+  for (const row of await tx.store.getAll()) if (row.dest === OUTBOX_HELD) await tx.store.put({ ...row, dest: outboxDestination() });
   await tx.done;
   return scans.length + obs.length + events.length + flags.length + lists.length;
 }

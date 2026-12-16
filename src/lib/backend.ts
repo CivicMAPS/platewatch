@@ -13,7 +13,7 @@
 import { requireTestBackend, isTestBackend, checkService, testIssueAllowed, TEST_ISSUES_FEATURE } from './noticeApproval';
 import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
-import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, outboxSummary, resolveRefused, type RefusedOutboxItem, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
+import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, outboxSummary, releaseHeld, resolveRefused, type RefusedOutboxItem, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
@@ -359,9 +359,10 @@ async function pushItems(items: OutboxItem[]): Promise<void> {
       if (done) await removeOutbox(it.key, it.queuedAt);
     } catch (e) {
       // A service the server refuses because the notice is voided or cancelled can never be sent:
-      // keep it on the device as refused instead of retrying it on every sync.
+      // keep it on the device as refused instead of retrying it on every sync. The server's state
+      // makes it moot: listed, but not an error to reconcile (review R10).
       const final = it.kind === 'service' && e instanceof BackendError && e.code === 'state';
-      await markOutboxFailed(it.key, it.queuedAt, (e as Error).message, final);
+      await markOutboxFailed(it.key, it.queuedAt, (e as Error).message, final, final);
     }
   }
   if (chainError) throw chainError;
@@ -373,6 +374,7 @@ async function pushItems(items: OutboxItem[]): Promise<void> {
  */
 const TAG_PERMITS_WAIT = 'The server must be updated before PX2 tags and permit details are sent; they wait on this device.';
 const FIELD_PERMITS_WAIT = 'The server must be updated before permits added at the vehicle are sent; they wait on this device.';
+const PERMIT_DATES_WAIT = 'The server must be updated before permits with a date that is not valid are sent; they wait on this device.';
 /** Whether the server keeps PX2 tags and permit details (tag-permits), and field-permit details (field-permits), per server. */
 let tagPermitSupport: { scope: string; features: readonly string[]; at: number } | undefined;
 async function serverTagFeatures(): Promise<readonly string[]> {
@@ -463,6 +465,8 @@ async function pushFlag(item: OutboxItem): Promise<boolean> {
     if (needsPermits) {
       const features = await serverTagFeatures();
       if (!features.includes('tag-permits')) throw new BackendError(0, 'server_update', TAG_PERMITS_WAIT);
+      // Review R04: an older server drops the invalid-date mark and keeps the tag as undated (which applies).
+      if (f.permit?.invalidDate && !features.includes('permit-dates')) throw new BackendError(0, 'server_update', PERMIT_DATES_WAIT);
       if (field && !features.includes('field-permits')) throw new BackendError(0, 'server_update', FIELD_PERMITS_WAIT);
     }
     const res = await send<{ removed?: boolean; permits?: boolean; fieldPermits?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay, ...(f.where ? { where: f.where } : {}), ...(f.permit ? { permit: f.permit } : {}), ...(f.source ? { source: f.source } : {}) } });
@@ -1058,7 +1062,8 @@ export function syncNow(): Promise<void> {
       const left = await outboxSummary(destination());
       const missing = left.refused.filter((it) => it.error.startsWith('Missing local record'));
       if (missing.length) throw new Error(`${missing.length} queued records are missing. Reconcile with the server.`);
-      if (left.refused.length) throw new Error(`${left.refused.length}${REFUSED_ERROR}`);
+      const blocking = left.refused.filter((it) => !it.superseded);
+      if (blocking.length) throw new Error(`${blocking.length}${REFUSED_ERROR}`);
       if (!left.waiting) {
         await putKv(DELIVERED_KEY(), lastSyncAt);
         setState({ lastDeliveredAt: lastSyncAt });
@@ -1381,8 +1386,16 @@ const REFUSED_ERROR = ' record(s) refused by the server are not sent again. Send
 export async function resolveRefusedRecord(key: string, action: 'retry' | 'dismiss'): Promise<void> {
   await resolveRefused(key, action);
   await refreshQueueState();
-  if (!state.refused?.length && state.lastError?.endsWith(REFUSED_ERROR)) setState({ lastError: undefined });
+  if (!state.refused?.some((r) => !r.superseded) && state.lastError?.endsWith(REFUSED_ERROR)) setState({ lastError: undefined });
   if (action === 'retry') void syncNow();
+}
+
+/** Settings → held records: send them to the server connected now, or take them off the queue (review R03). */
+export async function releaseHeldRecords(action: 'here' | 'discard'): Promise<number> {
+  const n = await releaseHeld(action);
+  await refreshQueueState();
+  if (n && action === 'here') void syncNow();
+  return n;
 }
 
 /** The queue counts Settings shows: to send, refused, held for another server (review R10). */

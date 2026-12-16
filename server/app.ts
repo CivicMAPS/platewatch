@@ -163,10 +163,14 @@ export function createApp(db: Db, cfg: Config) {
    * the shutter (meta.officerNumber; signed in, it must be the signed-in officer, else unknown). An
    * older handset sends only the officer at send time: kept, marked as such ('upload').
    */
+  /** One officer written two ways ('123', '00123'): compared as officer numbers where both are digits. */
+  const sameOfficer = (a: string, b: string): boolean => {
+    try { return officerDigits(a) === officerDigits(b); } catch { return a.trim() === b.trim(); }
+  };
   const scanOfficer = (meta: { officerNumber?: unknown } | undefined, legacy: unknown, signedIn: string | undefined): { officer: string | null; source: 'capture' | 'upload' | null } => {
     if (meta?.officerNumber !== undefined) {
       const value = str(meta.officerNumber, 12).trim();
-      return value && (signedIn === undefined || signedIn === value) ? { officer: value, source: 'capture' } : { officer: null, source: null };
+      return value && (signedIn === undefined || sameOfficer(signedIn, value)) ? { officer: value, source: 'capture' } : { officer: null, source: null };
     }
     const sent = (signedIn ?? str(legacy, 12).trim()) || null;
     return { officer: sent, source: sent ? 'upload' : null };
@@ -206,7 +210,8 @@ export function createApp(db: Db, cfg: Config) {
     // field-permits: permits added at the vehicle keep their details (number, dates, types, area).
     // evidence-amendments: signed photo and note changes after the issue (server/amendments.ts).
     // test-issues: a test server; handsets issue and print test notices against it (owner 15/12/2026).
-    const features = ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times', 'evidence-amendments', ...(cfg.testIssues ? ['test-issues'] : [])];
+    // permit-dates: a tag's permit with a date that is not a real one keeps its invalidDate mark (review R04).
+    const features = ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates', ...(cfg.testIssues ? ['test-issues'] : [])];
     return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features };
   });
 

@@ -6,7 +6,7 @@ import { createBackup, readBackup, restoreParsed, restoreSummary } from '../../l
 import { parseImportFile } from '../../lib/importer';
 import { manualPermitFlag, observedPermitKeys } from '../../lib/permitList';
 import { countDismissed, enqueueAll, purgeScansOlderThan, putPermitFlags } from '../../lib/db';
-import { BackendError, backendSettingsChanged, backendState, council, holdSync, onBackendChange, registerDevice, resolveRefusedRecord, syncNow, testConnection } from '../../lib/backend';
+import { BackendError, backendSettingsChanged, backendState, council, holdSync, onBackendChange, registerDevice, releaseHeldRecords, resolveRefusedRecord, syncNow, testConnection } from '../../lib/backend';
 import { clearDiagnostics, countDiagnostics, diagnosticsExport } from '../../lib/diagnostics';
 import { auditExport, auditTrailEnabled } from '../../lib/audit';
 import { saveFile } from '../../lib/files';
@@ -428,11 +428,22 @@ export function settingsView(_p: Record<string, string>, app: App): View {
             <dt class="text-neutral-600">Last contact</dt><dd data-testid="backend-last-contact">${b.syncing ? 'syncing…' : b.lastSyncAt ? html`<span class="font-plate">${formatStamp(b.lastSyncAt)}</span>` : 'never'}</dd>
             <dt class="text-neutral-600">All delivered</dt><dd data-testid="backend-last-delivered">${b.lastDeliveredAt ? html`<span class="font-plate">${formatStamp(b.lastDeliveredAt)}</span>` : 'not yet'}</dd>
           </dl>
+          ${b.elsewhere ? html`<div class="rounded-md border border-neutral-300 p-2 text-sm" data-testid="backend-held">
+            <p>${b.elsewhere} record(s) are held for another server, or from before 1.6.7 with no server known. They are not sent here unless you choose.</p>
+            <div class="mt-2 grid grid-cols-2 gap-2">
+              <button type="button" class="btn-secondary" data-testid="backend-held-here" @click=${async () => { const destination = app.settings.backendUrl;
+                if (!await app.confirm({ title: 'Send held records here?', body: `Confirm that these ${b.elsewhere} record(s) belong to ${destination}.`, confirmLabel: 'Send here' }) || destination !== app.settings.backendUrl) return;
+                app.toast(`${await releaseHeldRecords('here')} record(s) queued.`, 'info'); }}>Send them here</button>
+              <button type="button" class="btn-ghost" data-testid="backend-held-discard" @click=${async () => {
+                if (!await app.confirm({ title: 'Stop holding these records?', body: `The ${b.elsewhere} record(s) stay on this device but are no longer queued for any server.`, confirmLabel: 'Stop holding' })) return;
+                app.toast(`${await releaseHeldRecords('discard')} record(s) no longer queued.`, 'info'); }}>Stop holding</button>
+            </div>
+          </div>` : nothing}
           ${b.refused?.length ? html`<details class="rounded-md border border-neutral-300 p-2 text-sm" data-testid="backend-refused-list">
             <summary class="cursor-pointer font-medium">Refused by the server (${b.refused.length})</summary>
             <p class="mt-1 text-xs text-neutral-600">Kept on this device and not sent again by themselves. Check each with the server: send it again once corrected, or dismiss it (it stays on this device, off the queue).</p>
             <ul class="mt-1 divide-y divide-neutral-200">${b.refused.slice(0, 50).map((r) => html`<li class="flex flex-wrap items-center gap-2 py-1" data-testid="backend-refused-row">
-              <span class="min-w-0 flex-1"><span class="font-plate">${r.kind} ${r.id}</span> · ${r.error}${r.attempts > 1 ? ` · ${r.attempts} attempts` : ''}</span>
+              <span class="min-w-0 flex-1"><span class="font-plate">${r.kind} ${r.id}</span> · ${r.error}${r.superseded ? ' (nothing to send: settled by the server)' : ''}${r.attempts > 1 ? ` · ${r.attempts} attempts` : ''}</span>
               <button type="button" class="btn-ghost min-h-11 px-2" data-testid="backend-refused-retry" @click=${() => void resolveRefusedRecord(r.key, 'retry')}>Send again</button>
               <button type="button" class="btn-ghost min-h-11 px-2" data-testid="backend-refused-dismiss" @click=${async () => { if (await app.confirm({ title: 'Dismiss refused record?', body: `${r.kind} ${r.id} stays on this device but is no longer queued for the server.`, confirmLabel: 'Dismiss' })) await resolveRefusedRecord(r.key, 'dismiss'); }}>Dismiss</button>
             </li>`)}</ul>

@@ -143,7 +143,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const dir = await call('GET', '/api/console/directory', { token: CONSOLE, device: false });
     expect(dir.json).toMatchObject({ bootstrap: false });
     expect(dir.json.staff.map((x: { id: string }) => x.id).sort()).toEqual(['CL1', 'D1', 'S1', 'S2']);
-    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times', 'evidence-amendments'] });
+    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates'] });
     // OQ30-8: the council's offence labels, for devices only.
     expect((await call('GET', '/api/offences', { token: 'wrong', device: false })).status).toBe(401);
     expect((await call('GET', '/api/offences')).json).toEqual({ offences: [{ code: '701', label: 'Overstay time limit' }] });
@@ -1727,6 +1727,10 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     await backend.syncNow();
     await backend.syncNow();
     expect(await lateJob()).toMatchObject({ rejected: true, attempts: 1, lastError: expect.stringMatching(/voided/) });
+    // Moot, not an error to reconcile (review R10): listed as refused, the sync is not failed by it.
+    expect(await lateJob()).toMatchObject({ superseded: true });
+    expect(backend.backendState().refused?.find((r) => r.id.endsWith(`|${late}`))).toMatchObject({ superseded: true });
+    expect(backend.backendState().lastError ?? '').not.toMatch(/refused by the server/);
 
     // The A4 evidence package, built from what the backend holds now.
     const pkg = await fetch(`${base}/api/console/infringements/${affixed}/package.pdf`, { headers: staff });

@@ -161,3 +161,30 @@ it('R02 follow-up: an answer given after a disconnect stays with its hit for tha
   expect(sent).toEqual(['hit:H', 'response:H']);
   expect(safetyState().deliveries).toEqual([]);
 });
+
+it('R05 follow-up: CODE 1 on a banner is raised even when its group was answered already', async () => {
+  const raiseCode1 = vi.fn(async () => ({ id: 'c1' }));
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1 } });
+  const x = open('X', 1000);
+  await respond('safe_clear', '', undefined, ['X']);
+  await x;
+  expect(await respond('code1', '', '4471', ['X'])).toEqual([]);
+  expect(safetyState().code1).toMatchObject({ cause: 'hot_list_code1', officerNumber: '4471' });
+});
+
+it('R02 follow-up: an answer for a hit already delivered goes to the host that has it; reports for a gone host lapse after a day', async () => {
+  const a = { destination: 'backend:A', reportHotHit: vi.fn(async () => ({ id: 'h' })), reportHotHitResponse: vi.fn(async () => ({ id: 'r' })) };
+  const b = { destination: 'backend:B', reportHotHit: vi.fn(async () => ({ id: 'h' })), reportHotHitResponse: vi.fn(async () => ({ id: 'r' })) };
+  vi.stubGlobal('window', { EnforcementMAPS: a });
+  const answered = open('H', Date.now());
+  await flushDeliveries(Date.now());
+  expect(a.reportHotHit).toHaveBeenCalledOnce();
+  vi.stubGlobal('window', { EnforcementMAPS: b });
+  await respond('safe_clear', '');
+  await answered;
+  expect(b.reportHotHitResponse).not.toHaveBeenCalled();
+  expect(safetyState().deliveries.map((d) => [d.kind, d.dest])).toEqual([['response', 'backend:A']]);
+  await flushDeliveries(Date.now() + 25 * 3600_000);
+  expect(safetyState().deliveries).toEqual([]);
+  expect(b.reportHotHitResponse).not.toHaveBeenCalled();
+});

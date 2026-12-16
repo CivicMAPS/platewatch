@@ -13,7 +13,7 @@
 import { requireTestBackend, isTestBackend, checkService, testIssueAllowed, TEST_ISSUES_FEATURE } from './noticeApproval';
 import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
-import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, outboxSummary, type RefusedOutboxItem, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
+import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, outboxSummary, resolveRefused, type RefusedOutboxItem, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
@@ -250,7 +250,8 @@ async function pushOutbox(): Promise<void> {
   if (!scope) return;
   const items: OutboxItem[] = [];
   for (const item of await getOutbox()) {
-    if (item.rejected || (item.dest && item.dest !== scope)) continue;
+    // Not yet bound (from before 1.6.7, settings not loaded yet): left for bindLegacyQueue.
+    if (item.rejected || item.dest === undefined || (item.dest && item.dest !== scope)) continue;
     if (!item.dest && !(await claimOutbox(item.key, item.queuedAt, scope))) continue;
     items.push({ ...item, dest: scope });
   }
@@ -1057,7 +1058,7 @@ export function syncNow(): Promise<void> {
       const left = await outboxSummary(destination());
       const missing = left.refused.filter((it) => it.error.startsWith('Missing local record'));
       if (missing.length) throw new Error(`${missing.length} queued records are missing. Reconcile with the server.`);
-      if (left.refused.length) throw new Error(`${left.refused.length} record(s) refused by the server are not sent again. Check them under Refused by the server.`);
+      if (left.refused.length) throw new Error(`${left.refused.length}${REFUSED_ERROR}`);
       if (!left.waiting) {
         await putKv(DELIVERED_KEY(), lastSyncAt);
         setState({ lastDeliveredAt: lastSyncAt });
@@ -1263,14 +1264,22 @@ export async function paymentSessions(plate: string, at: number): Promise<Paymen
   return out.sessions ?? (out.session ? [out.session] : []);
 }
 
-/** Install the development host when a backend is configured and EnforcementMAPS is absent. */
-/** Rows queued before 1.6.7 are bound to the server connected at start, before any sync reads them. */
+/**
+ * Rows queued before 1.6.7 are bound once the settings are loaded (bindLegacyQueue), before any sync
+ * reads them: to the server connected then, or held when none is (review R03).
+ */
 let legacyBound: Promise<void> = Promise.resolve();
 
+/** Call once the app's settings are loaded: binds the rows queued before 1.6.7 (see bindLegacyOutbox). */
+export function bindLegacyQueue(): Promise<void> {
+  legacyBound = bindLegacyOutbox(destination()).catch(() => undefined).then(() => refreshQueueState());
+  return legacyBound;
+}
+
+/** Install the development host when a backend is configured and EnforcementMAPS is absent. */
 export function installBackend(getSettings: () => Settings): void {
   settingsRef = getSettings;
   setOutboxDestination(destination);
-  legacyBound = bindLegacyOutbox(destination()).catch(() => undefined);
   setSigningScope(serverScope);
   void reconcileIssued().catch(() => undefined);
   if (typeof window === 'undefined') return;
@@ -1363,6 +1372,19 @@ let syncHeld = false;
  * Settings → Save and verify: no sync while a newly saved server and token are being checked, and
  * none after the server refused them, until they are verified or changed (or the app restarts).
  */
+const REFUSED_ERROR = ' record(s) refused by the server are not sent again. Send again or dismiss each under Refused by the server.';
+
+/**
+ * Settings → Refused by the server (review R10): send one refused record again, or dismiss it (it
+ * stays on the device, off the queue). Only that record changes; nothing is resent by itself.
+ */
+export async function resolveRefusedRecord(key: string, action: 'retry' | 'dismiss'): Promise<void> {
+  await resolveRefused(key, action);
+  await refreshQueueState();
+  if (!state.refused?.length && state.lastError?.endsWith(REFUSED_ERROR)) setState({ lastError: undefined });
+  if (action === 'retry') void syncNow();
+}
+
 /** The queue counts Settings shows: to send, refused, held for another server (review R10). */
 async function refreshQueueState(): Promise<void> {
   const q = await outboxSummary(destination());

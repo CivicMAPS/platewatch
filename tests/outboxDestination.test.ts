@@ -105,3 +105,43 @@ it('Send everything sends every record to the server connected now', async () =>
   expect(sentEvents(B)).toContain('e2');
   expect(sentEvents(A)).toEqual([]);
 });
+
+it('a record delivered to one server and changed later goes to that server, not the one connected now', async () => {
+  await putHotEvent(event('d1'));
+  await syncNow();
+  expect(sentEvents(A)).toEqual(['d1']);
+  connect(B);
+  await putHotEvent({ ...event('d1'), note: 'changed' } as HotListEvent);
+  await syncNow();
+  expect(sentEvents(B)).toEqual([]);
+  expect((await getOutbox()).map((o) => [o.key, o.dest])).toEqual([['hotEvent:d1', A]]);
+  connect(A);
+  await syncNow();
+  expect(sentEvents(A)).toEqual(['d1', 'd1']);
+});
+
+it('rows from before 1.6.7 bind once settings are loaded; with no server connected they are held', async () => {
+  const { db, OUTBOX_HELD } = await import('../src/lib/db');
+  const { bindLegacyQueue } = await import('../src/lib/backend');
+  const legacy = (id: string) => ({ key: `hotEvent:${id}`, kind: 'hotEvent' as const, id, queuedAt: 5, attempts: 0 });
+  await putHotEvent(event('l1'));
+  await (await db()).put('outbox', legacy('l1'));
+  // Not yet bound: a sync leaves it alone.
+  await syncNow();
+  expect(sentEvents(A)).toEqual([]);
+  await bindLegacyQueue();
+  await syncNow();
+  expect(sentEvents(A)).toEqual(['l1']);
+  // Started with no server connected: held, not sent to the next server; Send everything releases it.
+  await putHotEvent(event('l2'));
+  await (await db()).put('outbox', legacy('l2'));
+  connect('');
+  await bindLegacyQueue();
+  expect((await getOutbox()).map((o) => o.dest)).toEqual([OUTBOX_HELD]);
+  connect(B);
+  await syncNow();
+  expect(sentEvents(B)).toEqual([]);
+  await enqueueAll();
+  await syncNow();
+  expect(sentEvents(B)).toContain('l2');
+});

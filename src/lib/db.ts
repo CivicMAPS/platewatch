@@ -20,7 +20,7 @@ import {
 } from './types';
 
 const DB_NAME = 'platewatch';
-const DB_VERSION = 7;
+const DB_VERSION = 8;
 export const RESTRICTION_REPORT_PREFIX = 'restrictionReport:';
 /** WS5: the backend's list pull cursor, one per server and officer (`backendListCursor:<server>:<officer>`). */
 export const LIST_CURSOR_PREFIX = 'backendListCursor:';
@@ -73,6 +73,8 @@ interface PlateWatchDB extends DBSchema {
   hotEvents: { key: string; value: HotListEvent; indexes: { 'by-entry': string; 'by-at': number } };
   /** Version 7: records waiting for the PlateWatch backend (docs/BACKEND.md). */
   outbox: { key: string; value: OutboxItem; indexes: { 'by-queued': number } };
+  /** Version 8 (review R03): the server each record was last delivered to, by outbox key. */
+  delivered: { key: string; value: { key: string; dest: string } };
 }
 
 /** Vehicle details in the infringement structure (DB v5, backups): no model, no free-text vehicle. */
@@ -136,6 +138,9 @@ export function db(): Promise<IDBPDatabase<PlateWatchDB>> {
       if (oldVersion < 7) {
         database.createObjectStore('outbox', { keyPath: 'key' }).createIndex('by-queued', 'queuedAt');
       }
+      if (oldVersion < 8) {
+        database.createObjectStore('delivered', { keyPath: 'key' });
+      }
       if (oldVersion >= 1 && oldVersion < 6) {
         // Versions 5–6: vehicle details in the infringement structure (registration type, make,
         // type, colour). Hot-list model → notes; a permit's free-text vehicle → make; registration
@@ -150,6 +155,10 @@ export function db(): Promise<IDBPDatabase<PlateWatchDB>> {
     blocked() {
       console.warn('[db] upgrade blocked by another open tab');
     },
+  }).then(async (d) => {
+    // Read once: queue() binds an edit to where its record went, inside the caller's transaction.
+    deliveredTo = new Map((await d.getAll('delivered')).map((r) => [r.key, r.dest]));
+    return d;
   });
   return dbPromise;
 }
@@ -661,8 +670,10 @@ export async function purgeScansOlderThan(days: number, now = Date.now()): Promi
   if (days <= 0) return 0;
   const cutoff = now - days * 86_400_000;
   const d = await db();
-  const tx = d.transaction(['scans', 'observations', 'dismissed', 'outbox', 'kv'], 'readwrite');
+  const tx = d.transaction(['scans', 'observations', 'dismissed', 'outbox', 'kv', 'delivered'], 'readwrite');
   const jobs = tx.objectStore('outbox');
+  const sentTo = tx.objectStore('delivered');
+  const forget: string[] = [];
   const timings = await tx.objectStore('observations').getAll();
   const guard = await protection(await evidenceRows(tx.objectStore('scans')), timings, await jobs.getAll(), tx.objectStore('kv'));
   let n = 0;
@@ -672,7 +683,11 @@ export async function purgeScansOlderThan(days: number, now = Date.now()): Promi
       // An infringement's evidence is kept until the PIN's own retention allows (WF-S31 IR-23).
       const v = cursor.value as ScanRecord | DismissedCapture;
       if (store === 'dismissed' || !guard.scans.has(v.id)) {
-        if (store === 'scans') await jobs.delete('scan:' + v.id);
+        if (store === 'scans') {
+          await jobs.delete('scan:' + v.id);
+          await sentTo.delete('scan:' + v.id);
+          forget.push('scan:' + v.id);
+        }
         await cursor.delete();
         n++;
       }
@@ -684,9 +699,12 @@ export async function purgeScansOlderThan(days: number, now = Date.now()): Promi
     if (o.status !== 'active' && !guard.observations.has(o.id) && (o.closedAt ?? o.startedAt) < cutoff) {
       await obsStore.delete(o.id);
       await jobs.delete('observation:' + o.id);
+      await sentTo.delete('observation:' + o.id);
+      forget.push('observation:' + o.id);
     }
   }
   await tx.done;
+  for (const k of forget) deliveredTo.delete(k);
   return n;
 }
 
@@ -914,6 +932,15 @@ export const queued = () => outboxHook?.();
 
 type OutboxStore = { put(value: OutboxItem): Promise<unknown>; get(key: string): Promise<OutboxItem | undefined> };
 
+/**
+ * Where each record was last delivered (review R03): a later change to it goes to the same server,
+ * not to whichever is connected when it is changed. Loaded with the database; kept by removeOutbox.
+ */
+let deliveredTo = new Map<string, string>();
+
+/** A sentinel server for rows from before 1.6.7 found with no server connected: sent only when the officer sends everything. */
+export const OUTBOX_HELD = 'held:unbound';
+
 let outboxDestination: () => string = () => '';
 /** The backend client says which server queued changes are for (its server while connected, else ''). */
 export function setOutboxDestination(fn: () => string): void {
@@ -928,13 +955,18 @@ export async function queue(store: OutboxStore, kind: OutboxKind, id: string, no
   const key = `${kind}:${id}`;
   const prev = await store.get(key);
   // Strictly increasing, so a change made while a send is in flight is never dropped by removeOutbox.
-  await store.put({ key, kind, id, queuedAt: Math.max(now, (prev?.queuedAt ?? 0) + 1), attempts: 0, dest: (rebind ? undefined : prev?.dest) ?? outboxDestination() });
+  const dest = rebind ? outboxDestination() : prev?.dest ?? deliveredTo.get(key) ?? outboxDestination();
+  await store.put({ key, kind, id, queuedAt: Math.max(now, (prev?.queuedAt ?? 0) + 1), attempts: 0, dest });
 }
 
-/** Rows queued before 1.6.7 carry no server: bind them to the one connected when the app starts. */
+/**
+ * Rows queued before 1.6.7 carry no server: bind them to the one connected when the app starts with
+ * its settings loaded. With none connected it is not known which server they were for: held until
+ * the officer sends everything (Settings), never to the next server connected.
+ */
 export async function bindLegacyOutbox(dest: string): Promise<void> {
   const tx = (await db()).transaction('outbox', 'readwrite');
-  for (const row of await tx.store.getAll()) if (row.dest === undefined) await tx.store.put({ ...row, dest });
+  for (const row of await tx.store.getAll()) if (row.dest === undefined) await tx.store.put({ ...row, dest: dest || OUTBOX_HELD });
   await tx.done;
 }
 
@@ -942,7 +974,7 @@ export async function bindLegacyOutbox(dest: string): Promise<void> {
 export async function claimOutbox(key: string, queuedAt: number, dest: string): Promise<boolean> {
   const tx = (await db()).transaction('outbox', 'readwrite');
   const cur = await tx.store.get(key);
-  const ok = !!cur && cur.queuedAt === queuedAt && (cur.dest === dest || !cur.dest);
+  const ok = !!cur && cur.queuedAt === queuedAt && (cur.dest === dest || cur.dest === '');
   if (ok && cur.dest !== dest) await tx.store.put({ ...cur, dest });
   await tx.done;
   return ok;
@@ -1002,12 +1034,33 @@ export async function outboxSummary(dest: string): Promise<{ waiting: number; re
   return { waiting, refused, elsewhere };
 }
 
-/** Remove a sent row, unless the record changed again after `queuedAt` was read. */
+/** Remove a sent row, unless the record changed again after `queuedAt` was read; remember its server. */
 export async function removeOutbox(key: string, queuedAt: number): Promise<void> {
+  const tx = (await db()).transaction(['outbox', 'delivered'], 'readwrite');
+  const cur = await tx.objectStore('outbox').get(key);
+  if (cur && cur.queuedAt === queuedAt) {
+    await tx.objectStore('outbox').delete(key);
+    if (cur.dest) await tx.objectStore('delivered').put({ key, dest: cur.dest });
+  }
+  await tx.done;
+  if (cur && cur.queuedAt === queuedAt && cur.dest) deliveredTo.set(key, cur.dest);
+}
+
+/**
+ * Settings → refused records (review R10): send the selected row again (`retry`), or take it off the
+ * queue for good (`dismiss`: the record stays on the device). Only the row named changes.
+ */
+export async function resolveRefused(key: string, action: 'retry' | 'dismiss'): Promise<boolean> {
   const tx = (await db()).transaction('outbox', 'readwrite');
   const cur = await tx.store.get(key);
-  if (cur && cur.queuedAt === queuedAt) await tx.store.delete(key);
+  const ok = !!cur?.rejected;
+  if (cur && ok) {
+    if (action === 'dismiss') await tx.store.delete(key);
+    else await tx.store.put({ ...cur, rejected: false, attempts: 0, lastError: undefined, queuedAt: cur.queuedAt + 1 });
+  }
   await tx.done;
+  if (ok && action === 'retry') queued();
+  return ok;
 }
 
 export async function markOutboxFailed(key: string, queuedAt: number, error: string, rejected = false): Promise<void> {

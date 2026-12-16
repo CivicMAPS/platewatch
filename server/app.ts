@@ -158,11 +158,18 @@ export function createApp(db: Db, cfg: Config) {
   const classRefusal = (cls: string) => cls === 'unknown'
     ? 'This notice is of unknown class (not signed as a test, issued on a test server or before classes were kept): it is not acted on.'
     : cfg.testIssues ? 'This server is in test issue mode: only test notices are acted on.' : 'This is a test notice: it is not acted on by a live server.';
-  /** Review R06: the capturing officer the handset recorded; signed in, it must be the uploader, else unknown. */
-  const captureOfficer = (claimed: unknown, signedIn: string | undefined): string | null => {
-    const value = str(claimed, 12).trim();
-    if (!value) return null;
-    return signedIn === undefined || signedIn === value ? value : null;
+  /**
+   * Review R06: a scan's officer and where it came from. A handset from 1.6.7 records the officer at
+   * the shutter (meta.officerNumber; signed in, it must be the signed-in officer, else unknown). An
+   * older handset sends only the officer at send time: kept, marked as such ('upload').
+   */
+  const scanOfficer = (meta: { officerNumber?: unknown } | undefined, legacy: unknown, signedIn: string | undefined): { officer: string | null; source: 'capture' | 'upload' | null } => {
+    if (meta?.officerNumber !== undefined) {
+      const value = str(meta.officerNumber, 12).trim();
+      return value && (signedIn === undefined || signedIn === value) ? { officer: value, source: 'capture' } : { officer: null, source: null };
+    }
+    const sent = (signedIn ?? str(legacy, 12).trim()) || null;
+    return { officer: sent, source: sent ? 'upload' : null };
   };
   const touchDevice = (keyId: string) => db.query('update devices set last_seen_at = now() where key_id = $1', [keyId]);
 
@@ -182,12 +189,12 @@ export function createApp(db: Db, cfg: Config) {
     if (!cfg.sharedHistory) throw new HttpError(404, 'shared_history_off', 'Council plate history is not switched on for this backend.');
     const key = plateKey(normalisePlate(str(c.url.searchParams.get('plate'), 16)));
     if (!key) throw new HttpError(400, 'plate', 'plate required.');
-    const rows = await db.query<{ id: string; plate: string; outcome: string; captured_at: Date; officer_number: string | null; list_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null; device_key_id: string | null }>(
-      'select id, plate, outcome, captured_at, officer_number, list_id, lat, lng, accuracy_m, device_key_id from scans where plate_key = $1 order by captured_at desc limit 200',
+    const rows = await db.query<{ id: string; plate: string; outcome: string; captured_at: Date; officer_number: string | null; officer_source: string | null; list_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null; device_key_id: string | null }>(
+      'select id, plate, outcome, captured_at, officer_number, officer_source, list_id, lat, lng, accuracy_m, device_key_id from scans where plate_key = $1 order by captured_at desc limit 200',
       [key],
     );
     return {
-      sightings: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, mine: s.device_key_id === keyId })),
+      sightings: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, ...(s.officer_source === 'upload' ? { officerAtUpload: true } : {}), listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, mine: s.device_key_id === keyId })),
     };
   });
 
@@ -272,17 +279,18 @@ export function createApp(db: Db, cfg: Config) {
         const thumb = thumbJpegBase64 ? Buffer.from(String(thumbJpegBase64), 'base64') : null;
         const thumbKey = cfg.photos && thumb ? `thumb-${createHash('sha256').update(thumb).digest('hex')}` : null;
         if (thumbKey && thumb) await cfg.photos!.put(thumbKey, thumb, 'image/jpeg');
+        const by = scanOfficer(s.meta, s.officerNumber, officer);
         const saved = await q.query(
-          `insert into scans (id, device_key_id, officer_number, list_id, plate, plate_key, outcome, captured_at, lat, lng, accuracy_m, sha256, observation_id, thumb_jpeg, data, thumb_key, uploaded_by)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+          `insert into scans (id, device_key_id, officer_number, list_id, plate, plate_key, outcome, captured_at, lat, lng, accuracy_m, sha256, observation_id, thumb_jpeg, data, thumb_key, uploaded_by, officer_source)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
            on conflict (id) do update set plate = excluded.plate, plate_key = excluded.plate_key, outcome = excluded.outcome, observation_id = excluded.observation_id,
              thumb_jpeg = case when excluded.thumb_key is not null then null else coalesce(excluded.thumb_jpeg, scans.thumb_jpeg) end,
              thumb_key = coalesce(excluded.thumb_key, scans.thumb_key), data = excluded.data, updated_at = now()
            where scans.sha256 = excluded.sha256 and scans.device_key_id = excluded.device_key_id`,
           [
-            id, keyId, captureOfficer(s.meta?.officerNumber, officer), str(s.listId, 64), normalisePlate(str(s.plate, 16)), plateKey(str(s.plate, 16)), str(s.outcome, 40), new Date(capturedAt),
+            id, keyId, by.officer, str(s.listId, 64), normalisePlate(str(s.plate, 16)), plateKey(str(s.plate, 16)), str(s.outcome, 40), new Date(capturedAt),
             num(loc?.latitude), num(loc?.longitude), num(loc?.accuracy), str(s.sha256, 64), str(s.observationId, 64) || null,
-            thumbKey ? null : thumb, JSON.stringify(data), thumbKey, uploader,
+            thumbKey ? null : thumb, JSON.stringify(data), thumbKey, uploader, by.source,
           ],
         );
         if (saved.rowCount) accepted.scans.push(id);
@@ -885,11 +893,11 @@ export function createApp(db: Db, cfg: Config) {
     await staffAuth(c);
     const limit = Math.min(500, Number(c.url.searchParams.get('limit')) || 100);
     const rows = await db.query(
-      `select s.id, s.plate, s.outcome, s.captured_at, s.officer_number, s.list_id, s.lat, s.lng, s.accuracy_m, (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, (e.scan_id is not null) as has_evidence, s.data->'payment' as payment, s.data->'warning' as warning
+      `select s.id, s.plate, s.outcome, s.captured_at, s.officer_number, s.officer_source, s.list_id, s.lat, s.lng, s.accuracy_m, (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, (e.scan_id is not null) as has_evidence, s.data->'payment' as payment, s.data->'warning' as warning
        from scans s left join evidence e on e.scan_id = s.id order by s.captured_at desc limit $1`,
       [limit],
     );
-    return { scans: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning })) };
+    return { scans: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, officerSource: s.officer_source ?? null, listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning })) };
   });
 
   r.on('GET', '/api/console/scans/:id/thumb', async (c) => {

@@ -38,3 +38,13 @@ it('a restored backup keeps the tag, quarantined; an undated one stays undated',
   expect(flagApplies(flags![0]!, timed(), at)).toBe(false);
   expect(flagApplies(flags![1]!, timed(), at)).toBe(true);
 });
+
+it('a field permit with an impossible start date is not held, though its expiry is real', async () => {
+  const { fieldPermitList, isFieldPermit } = await import('../src/lib/fieldPermit');
+  const tag = { key: 'FLD1', plate: 'FLD1', kind: 'permit' as const, createdAt: at, sourceScanId: '', confirmedDay: '', source: 'manual' as const, where: { council: 'com', rpa: '7' },
+    ...flagPermit({ number: 'RPA-1', expires: '2027-03-31', validFrom: '2027-02-31' }) };
+  expect(tag.permit).toEqual({ number: 'RPA-1', expires: '2027-03-31', invalidDate: true });
+  expect(isFieldPermit(tag)).toBe(false);
+  expect(fieldPermitList([tag])).toEqual([]);
+  expect(flagApplies(tag, timed(), at)).toBe(false);
+});

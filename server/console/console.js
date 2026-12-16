@@ -8,7 +8,7 @@ const ROLE_LABEL = { officer: 'Officer', dispatch: 'Dispatch', team_supervisor: 
 const RESPONSE_LABEL = { safe_clear: 'SAFE & CLEAR', interaction: 'INTERACTION', code1: 'CODE 1' };
 const isManager = () => S.auth && (S.auth.role === 'team_supervisor' || S.auth.role === 'compliance_lead');
 /** Review R07: a notice's class, fixed when issued; only the server's mode class is acted on. */
-const CASE_CLASS = { operational: 'Operational', test: 'Test notice (not valid)', unknown: 'Unknown (not acted on)' };
+const CASE_CLASS = { operational: 'Operational', test: 'Test notice (not valid)', unknown: 'Unknown (not acted on)', legacy: 'From before classes (classed when the server starts)' };
 const ALERT_STATUS = { active: ['alert', 'Active'], radio_requested: ['alert', 'Radio response requested'], resolved: ['active', 'Resolved — officer OK'], escalated: ['inactive', 'Escalated to Code 1'], acknowledged: ['alert', 'Acknowledged'], cleared: ['active', 'Cleared'], cancelled: ['inactive', 'Cancelled'] };
 const OPEN = new Set(['active', 'radio_requested', 'acknowledged']);
 const INF_PILL = { allocated: ['pending', 'Allocated'], issued: ['issued', 'PIN issued'], cancelled: ['inactive', 'Cancelled'], void_requested: ['alert', 'Void requested'], voided: ['inactive', 'Voided'], paid: ['active', 'Paid'], rejected: ['alert', 'Rejected'] };
@@ -492,7 +492,7 @@ const VIEWS = {
         h('tbody', {}, rows.map((x) => h('tr', {}, h('td', { class: 'mono small' }, stamp(x.capturedAt)), h('td', {}, plate(x.plate)), h('td', {}, x.outcome,
             x.warning && ['701', '702', '728'].includes(x.warning.offenceCode) && Number.isFinite(x.warning.at)
               ? h('div', { class: 'small' }, `Official warning · ${x.warning.offenceCode} · ${stamp(x.warning.at)} · Officer ${x.warning.officerNumber || '—'}`)
-              : null), h('td', { class: 'mono' }, x.officerNumber || '—'),
+              : null), h('td', { class: 'mono' }, x.officerNumber ? [x.officerNumber, x.officerSource === 'upload' ? h('span', { class: 'small', title: 'Sent by an older handset: the officer when it was sent, not necessarily at capture' }, ' (sender)') : null] : '—'),
           h('td', { class: 'small' }, where(x.location), ' ', mapLink(x.location)),
           h('td', { class: 'small' }, x.payment ? `${x.payment.status === 'paid' ? 'Paid' : 'Not found'} · ${x.payment.source}${x.payment.paidTo ? ` to ${clock(x.payment.paidTo)}` : ''}` : '—'),
           h('td', { class: 'small' }, x.hasEvidence ? 'Uploaded' : x.hasThumb ? 'Thumbnail' : '—')))))

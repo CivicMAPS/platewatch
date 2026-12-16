@@ -156,8 +156,12 @@ export async function openHotAlert(args: {
 }
 
 /** The officer answered the pop-up. */
-export async function respond(response: HotHitResponse, note: string, officerOverride?: string): Promise<HotListEvent[]> {
-  const p = state.pending;
+export async function respond(response: HotHitResponse, note: string, officerOverride?: string, forScans?: readonly string[]): Promise<HotListEvent[]> {
+  // An answer for given captures (a patrol banner) answers their own group, on screen or waiting; a
+  // group already answered is not answered again. Otherwise the group on screen.
+  const p = forScans?.length
+    ? [state.pending, ...state.waiting].find((g) => g?.hits.some((h) => h.hit.scanId !== null && forScans.includes(h.hit.scanId))) ?? null
+    : state.pending;
   if (!p) return [];
   const at = Date.now();
   const officer = officerOverride?.trim() || currentOfficer() || 'unknown';
@@ -168,8 +172,10 @@ export async function respond(response: HotHitResponse, note: string, officerOve
   // This group's caller, taken before anything is awaited: a group opened meanwhile has its own (R05).
   const resolve = resolvers.get(p.id);
   resolvers.delete(p.id);
-  const [next, ...rest] = state.waiting;
-  set({ pending: next ?? null, waiting: rest });
+  if (p === state.pending) {
+    const [next, ...rest] = state.waiting;
+    set({ pending: next ?? null, waiting: rest });
+  } else set({ waiting: state.waiting.filter((g) => g.id !== p.id) });
   queueDeliveries(p.hits.map((h) => ({
     key: `response:${h.hit.id}`, kind: 'response' as const, hit: { ...h.hit, officerNumber: officer },
     answer: { response, ...(note.trim() ? { note: note.trim().slice(0, 1000) } : {}), at, officerNumber: officer, location },
@@ -190,8 +196,15 @@ export function hostDestination(): string | null {
 
 function queueDeliveries(items: Omit<Delivery, 'attempts' | 'nextAt' | 'dest'>[]): void {
   const keys = new Set(items.map((d) => d.key));
-  const dest = hostDestination();
-  set({ deliveries: [...state.deliveries.filter((d) => !keys.has(d.key)), ...items.map((d) => ({ ...d, dest, attempts: 0, nextAt: 0 }))] });
+  const here = hostDestination();
+  // An answer goes where its hit went: a hit still waiting for its host keeps its answer with it,
+  // even after a disconnect (an answer dropped there would leave the hit to time out unanswered).
+  const destOf = (d: (typeof items)[number]) => {
+    if (d.kind !== 'response') return here;
+    const hit = state.deliveries.find((x) => x.key === `hit:${d.hit.id}`);
+    return hit && hit.dest !== undefined && hit.dest !== null ? hit.dest : here;
+  };
+  set({ deliveries: [...state.deliveries.filter((d) => !keys.has(d.key)), ...items.map((d) => ({ ...d, dest: destOf(d), attempts: 0, nextAt: 0 }))] });
   void deliver(Date.now());
 }
 

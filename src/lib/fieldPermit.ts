@@ -47,7 +47,8 @@ export interface FieldPermitInput {
 
 /** A permit added at the vehicle: a manual permit tag carrying an expiry date. */
 export function isFieldPermit(f: Pick<PlateFlag, 'kind' | 'source' | 'permit'>): boolean {
-  return f.kind === 'permit' && f.source === 'manual' && !!f.permit?.expires;
+  // A permit that came with an impossible date is never held (review R04), even with a valid expiry.
+  return f.kind === 'permit' && f.source === 'manual' && !!f.permit?.expires && !f.permit.invalidDate;
 }
 
 /** The permit's types: from the number when it follows a known format, else as entered. */

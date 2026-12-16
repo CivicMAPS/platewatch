@@ -16,7 +16,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../server/app';
 import { raiseOverdueSoftCode1, runWatchdog, type SafetyConfig } from '../server/safety';
-import { createPool, migrate, txChanges, type Db } from '../server/db';
+import { classifyLegacyNotices, createPool, migrate, txChanges, type Db } from '../server/db';
 import { acceptBundle } from '../server/verify';
 import { newObservation } from '../src/lib/engine';
 import { allocate, canonical, generateSigningKey, GENESIS_HASH, sha256Hex, signStatement, type AmendStatement, type IssueStatement, type Signed, type AllocationStatement } from '../src/lib/inNumber';
@@ -657,6 +657,28 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(d.infringement).toMatchObject({ status: 'issued', caseClass: 'operational' });
   });
 
+  it('review R07: notices from before classes take the mode the server starts in, once, audited', async () => {
+    const a = await issue702();
+    const b = await issue702();
+    await db.query("update infringements set case_class = 'legacy' where number = any($1)", [[a, b]]);
+    expect((await call('GET', `/api/console/infringements/${a}`, { staff: sup })).json.infringement.caseClass).toBe('legacy');
+    expect(await classifyLegacyNotices(db, false)).toBe(2);
+    expect(await classifyLegacyNotices(db, false)).toBe(0);
+    expect((await call('GET', `/api/console/infringements/${a}`, { staff: sup })).json.infringement.caseClass).toBe('operational');
+    expect((await db.query("select data from audit_log where action = 'legacy_notices_classified' order by id desc limit 1")).rows[0]!.data).toEqual({ to: 'operational', count: 2 });
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [b]);
+    expect(await classifyLegacyNotices(db, true)).toBe(1);
+    expect((await call('GET', `/api/console/infringements/${b}`, { staff: sup })).json.infringement.caseClass).toBe('unknown');
+  });
+
+  it('review R07: a test notice cannot void a real one by reissuing it', async () => {
+    const original = await issue702();
+    const reissue = await issue702({ reissueOf: original, test: true });
+    const d = (await call('GET', `/api/console/infringements/${reissue}`, { staff: sup })).json;
+    expect(d.infringement).toMatchObject({ status: 'rejected', rejection: { code: 'reissue' } });
+    expect((await call('GET', `/api/console/infringements/${original}`, { staff: sup })).json.infringement).toMatchObject({ status: 'issued', caseClass: 'operational' });
+  });
+
   it('review R06: a scan keeps the officer who captured it, apart from the officer who uploaded it', async () => {
     const strip = (x: ScanRecord) => { const { image: _i, thumb: _t, ...rest } = x; return rest; };
     const captured = scan('sR06a', t(8, 10), { observationId: null, meta: { ...scan('x', t(8, 10)).meta, officerNumber: '5123' } });
@@ -664,12 +686,15 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const legacy = { ...strip(scan('sR06b', t(8, 11), { observationId: null })), officerNumber: '5123' };
     const up = await call('POST', '/api/sync', { body: { scans: [strip(captured), legacy], observations: [] }, headers: { 'X-Officer-Number': '4471' } });
     expect(up.json.accepted.scans).toEqual(['sR06a', 'sR06b']);
-    const rows = async () => Object.fromEntries((await db.query<{ id: string; officer_number: string | null; uploaded_by: string | null }>("select id, officer_number, uploaded_by from scans where id in ('sR06a', 'sR06b')")).rows.map((r) => [r.id, [r.officer_number, r.uploaded_by]]));
-    expect(await rows()).toEqual({ sR06a: ['5123', '4471'], sR06b: [null, '4471'] });
+    const rows = async () => Object.fromEntries((await db.query<{ id: string; officer_number: string | null; uploaded_by: string | null; officer_source: string | null }>("select id, officer_number, uploaded_by, officer_source from scans where id in ('sR06a', 'sR06b')")).rows.map((r) => [r.id, [r.officer_number, r.uploaded_by, r.officer_source]]));
+    // The older handset's officer is kept, marked as the officer when it was sent.
+    expect(await rows()).toEqual({ sR06a: ['5123', '4471', 'capture'], sR06b: ['5123', '4471', 'upload'] });
+    const history = (await call('GET', '/api/plate-history?plate=QXS987')).json.sightings as { id: string; officerNumber: string; officerAtUpload?: boolean }[];
+    expect(history.filter((x) => x.id.startsWith('sR06')).map((x) => [x.id, x.officerNumber, !!x.officerAtUpload]).sort()).toEqual([['sR06a', '5123', false], ['sR06b', '5123', true]]);
     // Sent again later (a payment check added): the capturing officer stays as first recorded.
     const again = strip(scan('sR06a', t(8, 10), { observationId: null, meta: { ...scan('x', t(8, 10)).meta, officerNumber: '6001' } }));
     await call('POST', '/api/sync', { body: { scans: [again], observations: [] }, headers: { 'X-Officer-Number': '6001' } });
-    expect((await rows()).sR06a).toEqual(['5123', '4471']);
+    expect((await rows()).sR06a).toEqual(['5123', '4471', 'capture']);
   });
 
   it('review R09: hours and today are the council\'s, whatever the database session time zone', async () => {

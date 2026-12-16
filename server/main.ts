@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
 import { createApp } from './app';
 import { listMode } from './lists';
-import { createPool, migrate, type Db } from './db';
+import { classifyLegacyNotices, createPool, migrate, type Db } from './db';
 import { createFront } from './front';
 import { moveDataCli } from './moveCli';
 import { createAccountCli } from './accountCli';
@@ -165,6 +165,12 @@ if (tenancy.mode === 'unmoved') {
     if (applied.length) console.log(`[platewatch-server] ${label} migrations applied: ${applied.join(', ')}`);
     opened.push({ id: c.id, legacy: c.legacy, label, db, council: c.councilCode, councilId: c.councilId, branchKey: c.branchKey, safety: { ...safetyDefaults, timeZone: c.timeZone } });
   }
+}
+
+// Review R07: notices from before case classes take this server's mode (once, audited).
+for (const o of opened) {
+  const n = await classifyLegacyNotices(o.db, testIssues);
+  if (n) console.log(`[platewatch-server] ${o.label}: ${n} notice(s) from before case classes classed ${testIssues ? 'unknown (test server)' : 'operational'}`);
 }
 
 // Accounts, sessions and grants (WS4 S1b) need the contexts: not before the data move.

@@ -146,3 +146,17 @@ export async function tx<T>(db: Db, fn: (c: Tx) => Promise<T>): Promise<T> {
     c.release();
   }
 }
+
+/**
+ * Review R07: notices issued before case classes were kept, not signed as tests ('legacy', migration
+ * 024), take the class of the mode the server starts in: operational on a live server, unknown (never
+ * acted on) on a test server. Done once, audited; returns how many were classified.
+ */
+export async function classifyLegacyNotices(db: Db, testServer: boolean): Promise<number> {
+  const to = testServer ? 'unknown' : 'operational';
+  return tx(db, async (q) => {
+    const n = (await q.query("update infringements set case_class = $1 where case_class = 'legacy'", [to])).rowCount ?? 0;
+    if (n) await q.query("insert into audit_log (actor, role, action, entity, entity_id, data) values ('system', 'system', 'legacy_notices_classified', 'infringements', 'case_class', $1)", [JSON.stringify({ to, count: n })]);
+    return n;
+  });
+}

@@ -77,3 +77,26 @@ it('a record refused by another server counts for that server, not this one', as
   await syncNow();
   expect([backendState().refused, backendState().elsewhere]).toEqual([[], 1]);
 });
+
+it('a refused record is sent again or dismissed only when the officer chooses, one at a time', async () => {
+  const { resolveRefusedRecord } = await import('../src/lib/backend');
+  refuse.add('r1');
+  refuse.add('r2');
+  await putHotEvent(event('r1'));
+  await putHotEvent(event('r2'));
+  await syncNow();
+  expect(backendState().refused?.map((r) => r.key)).toEqual(['hotEvent:r1', 'hotEvent:r2']);
+  refuse.delete('r1');
+  sent = [];
+  await resolveRefusedRecord('hotEvent:r1', 'retry');
+  await syncNow();
+  expect(sent).toEqual(['r1']);
+  expect(backendState().refused?.map((r) => r.key)).toEqual(['hotEvent:r2']);
+  expect(backendState().lastError).toMatch(/refused/);
+  await resolveRefusedRecord('hotEvent:r2', 'dismiss');
+  expect([backendState().refused, backendState().lastError]).toEqual([[], undefined]);
+  sent = [];
+  await syncNow();
+  expect(sent).toEqual([]);
+  expect(backendState().lastDeliveredAt).toBeTypeOf('number');
+});

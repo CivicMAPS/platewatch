@@ -758,7 +758,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (hotAnswer) {
       // Confirmed and Dismiss are logged against the officer number: without one, the pop-up asks for it.
       if (hotAnswer !== 'code1' && !currentOfficer()) return openFromAlert(item, button);
-      const answered = respond(hotAnswer, '').catch((e: unknown) => app.toast(`Hot-list answer not logged: ${(e as Error).message}`, 'error'));
+      // This capture's own group: another hit may be on screen or waiting (R05 follow-up).
+      const answered = respond(hotAnswer, '', undefined, item.rt.hot?.map((h) => h.scanId) ?? []).catch((e: unknown) => app.toast(`Hot-list answer not logged: ${(e as Error).message}`, 'error'));
       // The next hot banner opens a new pop-up: this answer settles first, so it is logged against
       // its own hit (PR #46 review). Code 1 never waits.
       if (hotAnswer !== 'code1') await answered;

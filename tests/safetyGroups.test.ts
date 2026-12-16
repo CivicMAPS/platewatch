@@ -121,3 +121,43 @@ it('R02 a hit made with no host stays on the device', async () => {
   await flushDeliveries(Date.now());
   expect(safetyState().deliveries).toEqual([]);
 });
+
+it('R05 follow-up: a banner answer for a waiting group answers that group, not the one on screen', async () => {
+  vi.stubGlobal('window', {});
+  const w = open('W', 1000, 0);
+  const x = open('X', 2000, 1);
+  const ex = await respond('safe_clear', '', undefined, ['X']);
+  expect(await x).toBe(ex);
+  expect(ex.map((e) => e.scanId)).toEqual(['X']);
+  expect(safetyState().pending?.hits[0]?.hit.scanId).toBe('W');
+  expect(safetyState().waiting).toEqual([]);
+  // Answered already: a second answer for X changes nothing.
+  expect(await respond('safe_clear', '', undefined, ['X'])).toEqual([]);
+  expect(safetyState().pending?.hits[0]?.hit.scanId).toBe('W');
+  const ew = await respond('interaction', '', undefined, ['W']);
+  expect(await w).toBe(ew);
+  expect(safetyState().pending).toBeNull();
+});
+
+it('R02 follow-up: an answer given after a disconnect stays with its hit for that host', async () => {
+  const sent: string[] = [];
+  let up = false;
+  const hostA = {
+    destination: 'backend:A',
+    reportHotHit: async (h: { scanId: string | null }) => { if (!up) throw Error('offline'); sent.push(`hit:${h.scanId}`); return { id: 'x' }; },
+    reportHotHitResponse: async (h: { scanId: string | null }) => { sent.push(`response:${h.scanId}`); return { id: 'y' }; },
+  };
+  vi.stubGlobal('window', { EnforcementMAPS: hostA });
+  const answered = open('H', 1000);
+  await flushDeliveries(1001);
+  expect(safetyState().deliveries.map((d) => [d.key.split(':')[0], d.dest])).toEqual([['hit', 'backend:A']]);
+  vi.stubGlobal('window', {});
+  await respond('safe_clear', '');
+  await answered;
+  expect(safetyState().deliveries.map((d) => [d.key.split(':')[0], d.dest]).sort()).toEqual([['hit', 'backend:A'], ['response', 'backend:A']]);
+  up = true;
+  vi.stubGlobal('window', { EnforcementMAPS: hostA });
+  await flushDeliveries(Date.now() + 60_000);
+  expect(sent).toEqual(['hit:H', 'response:H']);
+  expect(safetyState().deliveries).toEqual([]);
+});

@@ -260,3 +260,21 @@ it('R05 follow-up: CODE 1 on a second hit while the first Code 1 is at dispatch 
   expect(raiseCode1).toHaveBeenCalledTimes(1);
   expect(safetyState().code1?.id).toBe(first);
 });
+
+it('R05 follow-up: CODE 1 long after an earlier one that dispatch cannot be asked about raises a new Code 1', async () => {
+  const raiseCode1 = vi.fn(async () => ({ id: `c${raiseCode1.mock.calls.length}` }));
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1 } });
+  const t0 = Date.now();
+  const a = open('A', t0, 0);
+  await respond('code1', '', '4471');
+  await a;
+  vi.useFakeTimers({ now: t0 + 10 * 60_000, toFake: ['Date'] });
+  try {
+    const b = open('B', Date.now(), 1);
+    await respond('code1', '', '4471');
+    await b;
+    expect(raiseCode1).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});

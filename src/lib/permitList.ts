@@ -11,7 +11,7 @@
 import { normalisePlate, plateKey } from './plate';
 import { localDateString } from './time';
 import { REGISTRATION_STATES } from './vehicle';
-import { validPermitDate } from './permit';
+import { permitDatesInvalid, validPermitDate } from './permit';
 import type { FlagPermit, ManualPermitKind, PermitType, PlateFlag } from './types';
 
 /** Permit types a tag's permit details may name (permits added at the vehicle). */
@@ -85,7 +85,7 @@ export function permitListEntries(flags: PlateFlag[]): PlateFlag[] {
 
 /** A listed permit came with an impossible date (review R04): kept for review, never applied. */
 export function permitDateInvalid(f: PlateFlag): boolean {
-  return f.permit?.invalidDate === true;
+  return permitDatesInvalid(f.permit);
 }
 
 /** A listed permit's expiry has passed (it no longer applies at a scan). */

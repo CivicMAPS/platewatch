@@ -11,7 +11,7 @@ import { periodInForce, permitZoneInForce, restrictionInForce, nextRestrictionSt
 import { permitStreet } from './streetName';
 import { localDateString, timingWindowEnd } from './time';
 import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateFlagKind, PlateList, ScanRecord, StreetSegment, TimedList, TimingLocation } from './types';
-import { parseArea, permitTypesOf, permitValidity, validPermitDate } from './permit';
+import { parseArea, permitDatesInvalid, permitTypesOf, permitValidity, validPermitDate } from './permit';
 import { fieldPermitList, isFieldPermit } from './fieldPermit';
 
 export interface HotHit {
@@ -363,7 +363,7 @@ function decideTimed(input: EngineInput, list: TimedList, expireIds: Set<string>
  */
 export function flagApplies(flag: PlateFlag, list: TimedList, at?: number): boolean {
   // A tag that came with an impossible date is quarantined until re-entered (review R04).
-  if (flag.permit?.invalidDate) return false;
+  if (permitDatesInvalid(flag.permit)) return false;
   // A permit added at the vehicle is a permit held for the plate (fieldPermitList), not a vehicle check.
   if (isFieldPermit(flag)) return false;
   // A permit past its expiry date (entered on the permit list) no longer applies.

@@ -18,6 +18,7 @@ import { acceptAmendment, acceptedAmendments, type AmendmentIn } from './amendme
 import { applyAmendments, scanPhotoId } from '../src/lib/evidenceAmend';
 import { TAG_REMOVAL_REASONS } from '../src/lib/tagSync';
 import { officerDigits } from '../src/lib/inNumber';
+import { scanOfficer } from './scanOfficer';
 import { validPermitDate } from '../src/lib/permit';
 
 import { developmentAuth, type Auth } from './auth';
@@ -158,23 +159,6 @@ export function createApp(db: Db, cfg: Config) {
   const classRefusal = (cls: string) => cls === 'unknown'
     ? 'This notice is of unknown class (not signed as a test, issued on a test server or before classes were kept): it is not acted on.'
     : cfg.testIssues ? 'This server is in test issue mode: only test notices are acted on.' : 'This is a test notice: it is not acted on by a live server.';
-  /**
-   * Review R06: a scan's officer and where it came from. A handset from 1.6.7 records the officer at
-   * the shutter (meta.officerNumber; signed in, it must be the signed-in officer, else unknown). An
-   * older handset sends only the officer at send time: kept, marked as such ('upload').
-   */
-  /** One officer written two ways ('123', '00123'): compared as officer numbers where both are digits. */
-  const sameOfficer = (a: string, b: string): boolean => {
-    try { return officerDigits(a) === officerDigits(b); } catch { return a.trim() === b.trim(); }
-  };
-  const scanOfficer = (meta: { officerNumber?: unknown } | undefined, legacy: unknown, signedIn: string | undefined): { officer: string | null; source: 'capture' | 'upload' | null } => {
-    if (meta?.officerNumber !== undefined) {
-      const value = str(meta.officerNumber, 12).trim();
-      return value && (signedIn === undefined || sameOfficer(signedIn, value)) ? { officer: value, source: 'capture' } : { officer: null, source: null };
-    }
-    const sent = (signedIn ?? str(legacy, 12).trim()) || null;
-    return { officer: sent, source: sent ? 'upload' : null };
-  };
   const touchDevice = (keyId: string) => db.query('update devices set last_seen_at = now() where key_id = $1', [keyId]);
 
   /* ─────────────────────────── Public ─────────────────────────── */
@@ -198,7 +182,7 @@ export function createApp(db: Db, cfg: Config) {
       [key],
     );
     return {
-      sightings: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, ...(s.officer_source === 'upload' ? { officerAtUpload: true } : {}), listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, mine: s.device_key_id === keyId })),
+      sightings: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, ...(s.officer_source === 'upload' ? { officerAtUpload: true } : {}), ...(s.officer_source === 'claimed' ? { officerUnverified: true } : {}), listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, mine: s.device_key_id === keyId })),
     };
   });
 

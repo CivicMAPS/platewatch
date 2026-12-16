@@ -48,3 +48,10 @@ it('a field permit with an impossible start date is not held, though its expiry 
   expect(fieldPermitList([tag])).toEqual([]);
   expect(flagApplies(tag, timed(), at)).toBe(false);
 });
+
+it('a tag stored before the mark existed, with an impossible date, does not apply either', () => {
+  const stored = { ...base, permit: { ...base.permit, expires: '2027-02-31' } };
+  expect(flagApplies(stored, timed(), at)).toBe(false);
+  expect(permitDateInvalid(stored)).toBe(true);
+  expect(permitDateInvalid({ ...base, permit: { ...base.permit, validFrom: '2026-13-01' } })).toBe(true);
+});

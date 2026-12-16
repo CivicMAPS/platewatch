@@ -492,7 +492,7 @@ const VIEWS = {
         h('tbody', {}, rows.map((x) => h('tr', {}, h('td', { class: 'mono small' }, stamp(x.capturedAt)), h('td', {}, plate(x.plate)), h('td', {}, x.outcome,
             x.warning && ['701', '702', '728'].includes(x.warning.offenceCode) && Number.isFinite(x.warning.at)
               ? h('div', { class: 'small' }, `Official warning · ${x.warning.offenceCode} · ${stamp(x.warning.at)} · Officer ${x.warning.officerNumber || '—'}`)
-              : null), h('td', { class: 'mono' }, x.officerNumber ? [x.officerNumber, x.officerSource === 'upload' ? h('span', { class: 'small', title: 'Sent by an older handset: the officer when it was sent, not necessarily at capture' }, ' (sender)') : null] : '—'),
+              : null), h('td', { class: 'mono' }, x.officerNumber ? [x.officerNumber, x.officerSource === 'upload' ? h('span', { class: 'small', title: 'Sent by an older handset: the officer when it was sent, not necessarily at capture' }, ' (sender)') : x.officerSource === 'claimed' ? h('span', { class: 'small', title: 'Recorded at capture on a handset another officer was signed in to send from: not verified' }, ' (unverified)') : null] : '—'),
           h('td', { class: 'small' }, where(x.location), ' ', mapLink(x.location)),
           h('td', { class: 'small' }, x.payment ? `${x.payment.status === 'paid' ? 'Paid' : 'Not found'} · ${x.payment.source}${x.payment.paidTo ? ` to ${clock(x.payment.paidTo)}` : ''}` : '—'),
           h('td', { class: 'small' }, x.hasEvidence ? 'Uploaded' : x.hasThumb ? 'Thumbnail' : '—')))))

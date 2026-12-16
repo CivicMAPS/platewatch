@@ -167,10 +167,20 @@ export async function openHotAlert(args: {
   return answered;
 }
 
-/** A Code 1 on its way or at dispatch: another press is the same alert (a failed one is raised again). */
-function code1Active(): boolean {
+/** How long after it was raised a Code 1 the handset cannot see at dispatch still counts as open. */
+const CODE1_SAME_MS = 5 * 60_000;
+/**
+ * A Code 1 on its way or open at dispatch: another press is the same alert. One known closed, one
+ * failed, or one sent a while ago that dispatch cannot be asked about is raised anew (duress).
+ */
+function code1Active(now = Date.now()): boolean {
   const c = state.code1;
-  return !!c && !c.cancelRequested && (c.status === 'sending' || c.status === 'sent');
+  if (!c || c.cancelRequested) return false;
+  if (c.status === 'sending') return true;
+  if (c.status !== 'sent') return false;
+  const live = state.own.find((a) => a.id === c.id);
+  if (live && state.lastLiveAt !== undefined && now - state.lastLiveAt < 60_000) return OPEN.has(live.status);
+  return now - c.raisedAt < CODE1_SAME_MS;
 }
 
 /** The officer answered the pop-up. */

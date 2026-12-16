@@ -305,3 +305,38 @@ unexecuted; #86 fixed the test and the deploy restarted from `52d25cc`.
 
 **Rollback.** Set the service back to task definition `:12` (1.6.5; R3), or restore
 `pre-52d25cc-20261215`. To end test issue mode without a rollback, deploy with `-c testIssues=off`.
+
+## 11. Deploy log, 16/12/2026: `2363ca0` (server and console only)
+
+Agent-run (Claude Code) on the owner's approval of 16/12/2026 (handoff "deploy PlateWatch server
+from main (2363ca0)"). It deploys `main` at `2363ca083196abd08ccfb3ccc5457d077bd95563`: #88 (CoPP
+field-capture datasets) and #89 (console Lists page: search, filters, pagination, bulk delete with a
+preview check, select from a removal file; `GET /api/console/lists` returns each list's kerb summary;
+new `POST /api/console/lists/delete`, managers, at most 2000 IDs, `checkOnly`, audited
+`lists_deleted`). No migration, no handset change, so no OTA and no tag; `/api/health` still reads
+1.6.6. Run as in §9 and §10.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `2363ca0` (test, apk, backend, infrastructure) | Green |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `--method=prepare-change-set` (`pw-2363ca0`) | `PlateWatchDns`: no differences. `PlateWatchApp`: task definition replaced (image `afc4a248…` → `3579c9643770df7b1727cca2a7104ed4c47010da0f0551b37b98a4999d31a56d`, nothing else), service modified. Change set had those 2 changes; deleted after inspection |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:13` (image `afc4a248…`, rollout `COMPLETED`); manual snapshot `pre-2363ca0-20261216` (03:12 UTC) | Available. Taken before the rehearsal: the newest automated snapshot (15/12 18:50 UTC) predates 1.6.5's migrations, so this one is the rehearsal source |
+| R1 | Restored `pre-2363ca0-20261216` to `platewatch-rehearsal-2363ca0` | Available |
+| R2 | One-off task, image `3579c964…`, live configuration with `PGHOST` pointed at the copy | No migrations applied; `listening`. No errors |
+| R3 | One-off task, live image `afc4a248…` (1.6.6), against the same copy | `listening`; no errors |
+| R4 | Deleted the instance (no final snapshot) and both rehearsal task definitions | Gone |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the synthesised image is the rehearsed `3579c964…` | Stack updated; `TestIssues = on` |
+| P6 | Rollout | Task definition `:14`, rollout `COMPLETED`, 1 of 1 running; `:13` drained. Task log: `listening on :8787`, no errors |
+| P7 | Live checks | `GET /api/health` ok, version 1.6.6, features unchanged (incl. `test-issues`); `/console/` 200; `GET /api/console/lists` 200 with `segment` (on each list that has one), `payStay`, `meters` and `codes` |
+
+**Not done by the agent** (owner, in the console, with the private v7 files, which hold permit
+holders' details and are not in the repo): publish `20261216T033000Z_copp_system-lists.json`;
+Lists → Select from removal file → `20261216T033000Z_copp_list-removal.json` (387 lists) → review →
+Delete selected, outside an active patrol; then Show → Duplicates should read 0.
+
+**Corrections to §10.** P6: the 1.6.6 rollout (`:13`) was read as `COMPLETED` at P3 above. Tag:
+`v1.6.6` is on `37b826a` (§10's log merge), not `52d25cc`; the two differ only in this file.
+
+**Rollback.** Set the service back to task definition `:13` (1.6.6; R3). The list deletions are
+not undone by that: restore `pre-2363ca0-20261216` only if the data must come back as it was
+before this deploy (later writes are lost).

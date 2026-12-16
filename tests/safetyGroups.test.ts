@@ -245,3 +245,18 @@ it('R05 follow-up: the pop-up answers only the group it showed; a second tap mea
   await respond('safe_clear', '');
   await b;
 });
+
+it('R05 follow-up: CODE 1 on a second hit while the first Code 1 is at dispatch answers it without a second alert', async () => {
+  const raiseCode1 = vi.fn(async () => ({ id: 'c1' }));
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1 } });
+  const a = open('A', 1000, 0);
+  const b = open('B', 2000, 1);
+  await respond('code1', '', '4471');
+  await a;
+  const first = safetyState().code1?.id;
+  const eb = await respond('code1', '', '4471');
+  expect(await b).toBe(eb);
+  expect(eb.map((e) => e.scanId)).toEqual(['B']);
+  expect(raiseCode1).toHaveBeenCalledTimes(1);
+  expect(safetyState().code1?.id).toBe(first);
+});

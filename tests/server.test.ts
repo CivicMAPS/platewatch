@@ -689,6 +689,13 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const d = (await call('GET', `/api/console/infringements/${reissue}`, { staff: sup })).json;
     expect(d.infringement).toMatchObject({ status: 'rejected', rejection: { code: 'reissue' } });
     expect((await call('GET', `/api/console/infringements/${original}`, { staff: sup })).json.infringement).toMatchObject({ status: 'issued', caseClass: 'operational' });
+    // From before classes: a test reissue is refused (a supervisor classes it first); a live operational one replaces it.
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [original]);
+    const testReissue = await issue702({ reissueOf: original, test: true });
+    expect((await call('GET', `/api/console/infringements/${testReissue}`, { staff: sup })).json.infringement).toMatchObject({ status: 'rejected', rejection: { code: 'reissue' } });
+    const liveReissue = await issue702({ reissueOf: original });
+    expect((await call('GET', `/api/console/infringements/${liveReissue}`, { staff: sup })).json.infringement).toMatchObject({ status: 'issued', caseClass: 'operational' });
+    expect((await call('GET', `/api/console/infringements/${original}`, { staff: sup })).json.infringement.status).toBe('voided');
   });
 
   it('review R06: a scan keeps the officer who captured it, apart from the officer who uploaded it', async () => {

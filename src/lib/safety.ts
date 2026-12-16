@@ -167,6 +167,12 @@ export async function openHotAlert(args: {
   return answered;
 }
 
+/** A Code 1 on its way or at dispatch: another press is the same alert (a failed one is raised again). */
+function code1Active(): boolean {
+  const c = state.code1;
+  return !!c && !c.cancelRequested && (c.status === 'sending' || c.status === 'sent');
+}
+
 /** The officer answered the pop-up. */
 export async function respond(response: HotHitResponse, note: string, officerOverride?: string, forScans?: readonly string[], groupId?: string): Promise<HotListEvent[]> {
   // An answer for given captures (a patrol banner) answers their own groups, on screen or waiting
@@ -182,8 +188,7 @@ export async function respond(response: HotHitResponse, note: string, officerOve
   if (!groups.length) {
     // CODE 1 is duress: raised even when the hit's own group was answered already, unless a Code 1
     // is on its way or at dispatch (one alert, tracked and cancelled as one). A failed one is raised again.
-    const active = !!state.code1 && !state.code1.cancelRequested && (state.code1.status === 'sending' || state.code1.status === 'sent');
-    if (response === 'code1' && !active) await raiseCode1({ cause: 'hot_list_code1', officerNumber: officer });
+    if (response === 'code1' && !code1Active()) await raiseCode1({ cause: 'hot_list_code1', officerNumber: officer });
     return [];
   }
   // Every group is taken off the screen and the waiting list before anything is awaited; one Code 1.
@@ -197,7 +202,8 @@ async function answerGroup(p: PendingGroup, response: HotHitResponse, note: stri
   const location = freshLocation(p.hits[0]?.hit.location ?? null);
   // CODE 1 first: duress must never wait on, or fail with, the local log (e.g. storage full).
   const first = p.hits[0]?.hit;
-  const raising = response === 'code1' && raise ? raiseCode1({ cause: 'hot_list_code1', officerNumber: officer, ...(first ? { hit: { ...first, officerNumber: officer } } : {}) }) : Promise.resolve();
+  // One Code 1: a second press on another hit answers that hit, and dispatch keeps the first alert.
+  const raising = response === 'code1' && raise && !code1Active() ? raiseCode1({ cause: 'hot_list_code1', officerNumber: officer, ...(first ? { hit: { ...first, officerNumber: officer } } : {}) }) : Promise.resolve();
   // This group's caller, taken before anything is awaited: a group opened meanwhile has its own (R05).
   const resolve = resolvers.get(p.id);
   resolvers.delete(p.id);

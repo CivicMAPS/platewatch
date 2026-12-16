@@ -209,8 +209,12 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
     if (orig.key_id !== b.keyId) return reject(c, number, officer, new HttpError(403, 'reissue', `${r.reissueOf} was issued by another device; only that device can reissue it.`), r);
     if (!['issued', 'void_requested'].includes(orig.status)) return reject(c, number, officer, new HttpError(409, 'reissue', `${r.reissueOf} is ${orig.status}; only an issued infringement can be reissued.`), r);
     if (orig.scan_id !== b.scanId) return reject(c, number, officer, new HttpError(422, 'reissue', 'A reissue must come from the same sighting.'), r);
-    // Review R07: a test notice never voids a real one, nor a real one a test (classes are fixed).
-    if (orig.case_class !== caseClass(r, !!opts.testServer)) return reject(c, number, officer, new HttpError(409, 'reissue', `${r.reissueOf} is a ${orig.case_class} notice; a reissue must be of the same class.`), r);
+    // Review R07: a test notice never voids a real one, nor a real one a test (classes are fixed). A
+    // notice from before classes ('legacy') may be replaced by a live server's operational reissue;
+    // on a test server a supervisor classes it first.
+    const cls = caseClass(r, !!opts.testServer);
+    if (orig.case_class === 'legacy' && cls !== 'operational') return reject(c, number, officer, new HttpError(409, 'reissue', `${r.reissueOf} is from before notice classes; a supervisor must class it before it can be reissued here.`), r);
+    if (orig.case_class !== 'legacy' && orig.case_class !== cls) return reject(c, number, officer, new HttpError(409, 'reissue', `${r.reissueOf} is a ${orig.case_class} notice; a reissue must be of the same class.`), r);
     // Owner, 23/11/2026: a void followed by a reissue needs no approval.
     await c.query("update infringements set status = 'voided', reissued_by = $2, updated_at = now(), change_no = nextval('change_seq') where number = $1", [r.reissueOf, number]);
     await event(c, r.reissueOf, { actor: r.officerNumber, role: 'officer', action: 'voided_by_reissue', from: orig.status, to: 'voided', reason: r.reissueReason ?? null, data: { replacement: number } });

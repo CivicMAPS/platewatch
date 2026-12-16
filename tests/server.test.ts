@@ -662,15 +662,19 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const b = await issue702();
     await db.query("update infringements set case_class = 'legacy' where number = any($1)", [[a, b]]);
     expect((await call('GET', `/api/console/infringements/${a}`, { staff: sup })).json.infringement.caseClass).toBe('legacy');
+    const decision = async () => (await db.query("select data from audit_log where action = 'legacy_notices_classified' order by id desc limit 1")).rows[0]?.data;
+    await db.query("delete from audit_log where action = 'legacy_notices_classified'");
+    // First start after the migration on a test server: left for staff, and a later live start does not class them.
+    expect(await classifyLegacyNotices(db, true)).toBe(0);
+    expect(await decision()).toEqual({ to: 'legacy', count: 2, testServer: true });
+    expect(await classifyLegacyNotices(db, false)).toBe(0);
+    expect((await call('GET', `/api/console/infringements/${b}`, { staff: sup })).json.infringement.caseClass).toBe('legacy');
+    // First start live: operational, once.
+    await db.query("delete from audit_log where action = 'legacy_notices_classified'");
     expect(await classifyLegacyNotices(db, false)).toBe(2);
     expect(await classifyLegacyNotices(db, false)).toBe(0);
     expect((await call('GET', `/api/console/infringements/${a}`, { staff: sup })).json.infringement.caseClass).toBe('operational');
-    expect((await db.query("select data from audit_log where action = 'legacy_notices_classified' order by id desc limit 1")).rows[0]!.data).toEqual({ to: 'operational', count: 2 });
-    // A test server leaves them for the live start: never acted on in the meantime.
-    await db.query("update infringements set case_class = 'legacy' where number = $1", [b]);
-    expect(await classifyLegacyNotices(db, true)).toBe(0);
-    expect((await call('GET', `/api/console/infringements/${b}`, { staff: sup })).json.infringement.caseClass).toBe('legacy');
-    expect(await classifyLegacyNotices(db, false)).toBe(1);
+    expect(await decision()).toEqual({ to: 'operational', count: 2, testServer: false });
   });
 
   it('review R07: a test notice cannot void a real one by reissuing it', async () => {
@@ -686,8 +690,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const captured = scan('sR06a', t(8, 10), { observationId: null, meta: { ...scan('x', t(8, 10)).meta, officerNumber: '5123' } });
     // Before 1.6.7 the handset sent whoever was signed in at send time, outside the capture metadata.
     const legacy = { ...strip(scan('sR06b', t(8, 11), { observationId: null })), officerNumber: '5123' };
-    // Captured on an older version, sent by 1.6.7: no capture officer, sent as empty.
-    const unknown = { ...strip(scan('sR06c', t(8, 12), { observationId: null })), officerNumber: '' };
+    // Captured on an older version, sent by 1.6.7: no capture officer, sent as empty in the metadata.
+    const unknown = { ...strip(scan('sR06c', t(8, 12), { observationId: null, meta: { ...scan('x', t(8, 12)).meta, officerNumber: '' } })), officerNumber: '' };
     const up = await call('POST', '/api/sync', { body: { scans: [strip(captured), legacy, unknown], observations: [] }, headers: { 'X-Officer-Number': '4471' } });
     expect(up.json.accepted.scans).toEqual(['sR06a', 'sR06b', 'sR06c']);
     expect((await db.query("select officer_number, uploaded_by, officer_source from scans where id = 'sR06c'")).rows[0]).toEqual({ officer_number: null, uploaded_by: '4471', officer_source: null });

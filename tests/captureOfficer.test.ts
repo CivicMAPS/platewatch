@@ -65,5 +65,5 @@ it('sends a scan under its capturing officer; a scan from before capture officer
   const byId = Object.fromEntries(sent.map((s) => [s.id, s]));
   expect(byId.s1).toMatchObject({ officerNumber: '4471', meta: { officerNumber: '4471' } });
   expect(byId.s2!.officerNumber).toBe('');
-  expect((byId.s2!.meta as Record<string, unknown>).officerNumber).toBeUndefined();
+  expect((byId.s2!.meta as Record<string, unknown>).officerNumber).toBe('');
 });

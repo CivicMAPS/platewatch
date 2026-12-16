@@ -235,8 +235,9 @@ async function scanJson(s: ScanRecord): Promise<Record<string, unknown>> {
   const strip = (p: ScanRecord['payment']) => (p?.ticketPhoto ? { ...p, ticketPhoto: { sha256: p.ticketPhoto.sha256, capturedAt: p.ticketPhoto.capturedAt } } : p);
   const rest = { ...withPayment, ...(withPayment.payment ? { payment: strip(withPayment.payment) } : {}), ...(withPayment.paymentAlt ? { paymentAlt: strip(withPayment.paymentAlt) } : {}) };
   // The officer who captured it (review R06), not whoever is signed in when it is sent. A scan from
-  // before 1.6.7 carries none: its officer is unknown, and the server keeps it so.
-  return { ...rest, officerNumber: s.meta.officerNumber ?? '', thumbJpegBase64: thumb && thumb.size < 200_000 ? await blobToBase64(thumb) : undefined };
+  // before 1.6.7 carries none: sent as empty in its metadata, its officer is unknown, and the server
+  // keeps it so (an older handset sends no capture officer at all).
+  return { ...rest, meta: { ...rest.meta, officerNumber: s.meta.officerNumber ?? '' }, officerNumber: s.meta.officerNumber ?? '', thumbJpegBase64: thumb && thumb.size < 200_000 ? await blobToBase64(thumb) : undefined };
 }
 
 /** The server the running send is for; every request it makes is bound to it (review R03). */
@@ -1062,7 +1063,8 @@ export function syncNow(): Promise<void> {
       if (pushError) throw pushError;
       // The server was reached and the run finished: that is contact. Delivery is complete only when
       // nothing is left for this server; refused rows are never retried, so they keep the error up
-      // (review R10) until reconciled.
+      // (review R10) until reconciled. A run that straddled a change of server records neither.
+      if (destination() !== asked) return;
       const lastSyncAt = Date.now();
       await putKv(LAST_KEY(), lastSyncAt);
       setState({ lastSyncAt });

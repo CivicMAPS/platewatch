@@ -149,15 +149,18 @@ export async function tx<T>(db: Db, fn: (c: Tx) => Promise<T>): Promise<T> {
 
 /**
  * Review R07: notices issued before case classes were kept, not signed as tests ('legacy', migration
- * 024), become operational when the server first starts live. A test server leaves them 'legacy',
- * never acted on there, so the live start still classes them. Audited; returns how many were classified.
+ * 024), are classed once, by the mode of the first start after the migration: operational on a live
+ * server. A test server leaves them 'legacy' (never acted on) for staff to decide, and a later live
+ * start does not class them: they may be test-mode notices. Audited; returns how many became operational.
  */
 export async function classifyLegacyNotices(db: Db, testServer: boolean): Promise<number> {
-  if (testServer) return 0;
-  const to = 'operational';
   return tx(db, async (q) => {
-    const n = (await q.query("update infringements set case_class = $1 where case_class = 'legacy'", [to])).rowCount ?? 0;
-    if (n) await q.query("insert into audit_log (actor, role, action, entity, entity_id, data) values ('system', 'system', 'legacy_notices_classified', 'infringements', 'case_class', $1)", [JSON.stringify({ to, count: n })]);
-    return n;
+    await q.query('select pg_advisory_xact_lock(hashtext($1))', ['platewatch:legacy_notices_classified']);
+    if ((await q.query("select 1 from audit_log where action = 'legacy_notices_classified' limit 1")).rowCount) return 0;
+    const n = testServer
+      ? (await q.query<{ n: number }>("select count(*)::int as n from infringements where case_class = 'legacy'")).rows[0]!.n
+      : (await q.query("update infringements set case_class = 'operational' where case_class = 'legacy'")).rowCount ?? 0;
+    await q.query("insert into audit_log (actor, role, action, entity, entity_id, data) values ('system', 'system', 'legacy_notices_classified', 'infringements', 'case_class', $1)", [JSON.stringify({ to: testServer ? 'legacy' : 'operational', count: n, testServer })]);
+    return testServer ? 0 : n;
   });
 }

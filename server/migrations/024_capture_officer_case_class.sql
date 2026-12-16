@@ -10,7 +10,7 @@ alter table scans add column if not exists officer_source text;
 -- 'operational' (issued on a live server) or 'unknown' (an unsigned notice on a test server). Only the
 -- class of the server's mode reaches posting, payment simulation and statistics; 'unknown' never does.
 -- Notices from before this migration that are not signed as a test are 'legacy' until the server
--- first starts live (server/db.ts classifyLegacyNotices): operational. A test server leaves them 'legacy'.
+-- first starts (server/db.ts classifyLegacyNotices), once: operational when live; a test server leaves them 'legacy'.
 alter table infringements add column if not exists case_class text not null default 'legacy';
 alter table infringements alter column case_class set default 'unknown';
 alter table infringements drop constraint if exists infringements_case_class_check;

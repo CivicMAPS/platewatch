@@ -172,9 +172,6 @@ export function createApp(db: Db, cfg: Config) {
       const value = str(meta.officerNumber, 12).trim();
       return value && (signedIn === undefined || sameOfficer(signedIn, value)) ? { officer: value, source: 'capture' } : { officer: null, source: null };
     }
-    // From 1.6.7 a scan with no capture officer (captured on an older version) is sent with an empty
-    // officer: unknown, whoever is signed in now (they are kept as uploaded_by).
-    if (typeof legacy === 'string' && !legacy.trim()) return { officer: null, source: null };
     const sent = (signedIn ?? str(legacy, 12).trim()) || null;
     return { officer: sent, source: sent ? 'upload' : null };
   };

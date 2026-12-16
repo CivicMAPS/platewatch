@@ -167,7 +167,8 @@ if (tenancy.mode === 'unmoved') {
   }
 }
 
-// Review R07: notices from before case classes become operational on a live start (audited); a test server leaves them.
+// Review R07: notices from before case classes are classed once, at the first start after migration 024:
+// operational when live; a test server leaves them for staff (audited).
 for (const o of opened) {
   const n = await classifyLegacyNotices(o.db, testIssues);
   if (n) console.log(`[platewatch-server] ${o.label}: ${n} notice(s) from before case classes classed operational`);

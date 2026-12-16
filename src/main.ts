@@ -8,7 +8,7 @@ import { retryUncheckedLookups } from './lib/paymentRetry';
 import { loadOffenceTable } from './lib/offenceTable';
 import { officerNumber } from './lib/host';
 import { openInfringementWizard } from './ui/infringementWizard';
-import { startSafety } from './lib/safety';
+import { startSafety, useSafetySettings } from './lib/safety';
 import { installHardwareSos } from './lib/hardwareSos';
 import { setAlarmOutput } from './lib/feedback';
 import { hasPatrol, patrol } from './lib/patrol';
@@ -74,6 +74,8 @@ const app = new App(root)
 
 // PlateWatch backend (docs/BACKEND.md): development host + sync, only when configured in Settings.
 installBackend(() => app.settings);
+// The officer at the shutter: read from the app's settings from the first capture (review R06).
+useSafetySettings(() => app.settings);
 setInfringementWizard(openInfringementWizard);
 setServiceFlow(openServiceSheet);
 // A saved change goes to the backend, and a timing or sighting re-plans the segment alarm.

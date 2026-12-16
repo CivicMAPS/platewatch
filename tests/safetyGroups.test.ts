@@ -200,3 +200,35 @@ it('R02 follow-up: an answer for a hit already delivered goes to the host that h
   expect(safetyState().deliveries).toEqual([]);
   expect(b.reportHotHitResponse).not.toHaveBeenCalled();
 });
+
+it('R05 follow-up: a banner answer for merged captures answers each of their groups; captures with no group answer none', async () => {
+  vi.stubGlobal('window', {});
+  const w = open('W', 1000, 1);
+  const a = open('A', 2000, 0);
+  const b = open('B', 3000, 0);
+  // A capture with no group of its own (a partial match): nothing is answered for it.
+  expect(await respond('safe_clear', '', undefined, [])).toEqual([]);
+  expect(safetyState().pending?.hits[0]?.hit.scanId).toBe('W');
+  const events = await respond('safe_clear', '', undefined, ['A', 'B']);
+  expect(events.map((e) => e.scanId).sort()).toEqual(['A', 'B']);
+  expect((await a).map((e) => e.scanId)).toEqual(['A']);
+  expect((await b).map((e) => e.scanId)).toEqual(['B']);
+  expect(safetyState().pending?.hits[0]?.hit.scanId).toBe('W');
+  expect(safetyState().waiting).toEqual([]);
+  await respond('safe_clear', '');
+  await w;
+});
+
+it('R02 follow-up: the answer to a hit kept on the device only stays on the device, whatever host comes up', async () => {
+  vi.stubGlobal('window', {});
+  const answered = open('L', Date.now());
+  await flushDeliveries(Date.now());
+  expect(safetyState().deliveries).toEqual([]);
+  const reportHotHitResponse = vi.fn(async () => ({ id: 'r' }));
+  vi.stubGlobal('window', { EnforcementMAPS: { destination: 'backend:A', reportHotHit: vi.fn(async () => ({ id: 'h' })), reportHotHitResponse } });
+  await respond('safe_clear', '');
+  await answered;
+  await flushDeliveries(Date.now() + 60_000);
+  expect(reportHotHitResponse).not.toHaveBeenCalled();
+  expect(safetyState().deliveries).toEqual([]);
+});

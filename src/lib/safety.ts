@@ -105,6 +105,14 @@ export function ackSecondsNow(): number {
 const fixToLoc = (f: GeoFix | null): HotHitPayload['location'] => (f ? { lat: f.latitude, lng: f.longitude, accuracyM: f.accuracy } : null);
 const freshLocation = (fallback: HotHitPayload['location']) => fixToLoc(geo.bestRecent(Date.now())) ?? fallback;
 
+/**
+ * The settings safety reads (the officer at the shutter, alarms). Set as soon as the app has them,
+ * before startSafety: a capture made while the app is still starting is the officer's (review R06).
+ */
+export function useSafetySettings(getSettings: typeof settingsRef): void {
+  settingsRef = getSettings;
+}
+
 /** Load what was open before a reload and start the timers. */
 export async function startSafety(getSettings: typeof settingsRef): Promise<void> {
   settingsRef = getSettings;
@@ -161,28 +169,36 @@ export async function openHotAlert(args: {
 
 /** The officer answered the pop-up. */
 export async function respond(response: HotHitResponse, note: string, officerOverride?: string, forScans?: readonly string[]): Promise<HotListEvent[]> {
-  // An answer for given captures (a patrol banner) answers their own group, on screen or waiting; a
-  // group already answered is not answered again. Otherwise the group on screen.
-  const p = forScans?.length
-    ? [state.pending, ...state.waiting].find((g) => g?.hits.some((h) => h.hit.scanId !== null && forScans.includes(h.hit.scanId))) ?? null
-    : state.pending;
+  // An answer for given captures (a patrol banner) answers their own groups, on screen or waiting
+  // (merged captures of one plate can have several); a group already answered is not answered again,
+  // and captures with no group answer none. Otherwise the group on screen.
+  const groups = forScans
+    ? [state.pending, ...state.waiting].filter((g): g is PendingGroup => !!g && g.hits.some((h) => h.hit.scanId !== null && forScans.includes(h.hit.scanId)))
+    : state.pending ? [state.pending] : [];
   const officer = officerOverride?.trim() || currentOfficer() || 'unknown';
-  if (!p) {
+  if (!groups.length) {
     // CODE 1 is duress: raised even when the hit's own group was answered already, unless a Code 1
     // is on its way or at dispatch (one alert, tracked and cancelled as one). A failed one is raised again.
     const active = !!state.code1 && !state.code1.cancelRequested && (state.code1.status === 'sending' || state.code1.status === 'sent');
     if (response === 'code1' && !active) await raiseCode1({ cause: 'hot_list_code1', officerNumber: officer });
     return [];
   }
+  // Every group is taken off the screen and the waiting list before anything is awaited; one Code 1.
+  const answers = groups.map((p, i) => answerGroup(p, response, note, officer, i === 0));
+  const results = await Promise.all(answers);
+  return results.length === 1 ? results[0]! : results.flat();
+}
+
+async function answerGroup(p: PendingGroup, response: HotHitResponse, note: string, officer: string, raise: boolean): Promise<HotListEvent[]> {
   const at = Date.now();
   const location = freshLocation(p.hits[0]?.hit.location ?? null);
   // CODE 1 first: duress must never wait on, or fail with, the local log (e.g. storage full).
   const first = p.hits[0]?.hit;
-  const raising = response === 'code1' ? raiseCode1({ cause: 'hot_list_code1', officerNumber: officer, ...(first ? { hit: { ...first, officerNumber: officer } } : {}) }) : Promise.resolve();
+  const raising = response === 'code1' && raise ? raiseCode1({ cause: 'hot_list_code1', officerNumber: officer, ...(first ? { hit: { ...first, officerNumber: officer } } : {}) }) : Promise.resolve();
   // This group's caller, taken before anything is awaited: a group opened meanwhile has its own (R05).
   const resolve = resolvers.get(p.id);
   resolvers.delete(p.id);
-  if (p === state.pending) {
+  if (p.id === state.pending?.id) {
     const [next, ...rest] = state.waiting;
     set({ pending: next ?? null, waiting: rest });
   } else set({ waiting: state.waiting.filter((g) => g.id !== p.id) });
@@ -214,7 +230,8 @@ function queueDeliveries(items: Omit<Delivery, 'attempts' | 'nextAt' | 'dest' | 
     if (d.kind !== 'response') return here;
     const queuedHit = state.deliveries.find((x) => x.key === `hit:${d.hit.id}`);
     const went = queuedHit ? queuedHit.dest : state.sentHits?.find((x) => x.id === d.hit.id)?.dest;
-    return went !== undefined && went !== null ? went : here;
+    // A hit kept on the device only (no host when it was made): so is its answer.
+    return went !== undefined ? went : here;
   };
   set({ deliveries: [...state.deliveries.filter((d) => !keys.has(d.key)), ...items.map((d) => ({ ...d, dest: destOf(d), attempts: 0, nextAt: 0, queuedAt: Date.now() }))] });
   void deliver(Date.now());
@@ -236,7 +253,10 @@ async function deliver(now: number): Promise<void> {
       const send = d.kind === 'hit' ? h?.reportHotHit : h?.reportHotHitResponse;
       // Made with no host to take it: local only, the log stays on the device.
       if (d.dest === null || (d.dest === undefined && !h)) {
-        set({ deliveries: state.deliveries.filter((x) => x.key !== d.key) });
+        set({
+          deliveries: state.deliveries.filter((x) => x.key !== d.key),
+          ...(d.kind === 'hit' ? { sentHits: [...(state.sentHits ?? []).filter((x) => x.id !== d.hit.id), { id: d.hit.id, dest: null }].slice(-200) } : {}),
+        });
         continue;
       }
       // Meant for a host that is gone or replaced: kept, unsent, until that host is back (R02). Its

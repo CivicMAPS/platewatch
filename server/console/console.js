@@ -8,7 +8,7 @@ const ROLE_LABEL = { officer: 'Officer', dispatch: 'Dispatch', team_supervisor: 
 const RESPONSE_LABEL = { safe_clear: 'SAFE & CLEAR', interaction: 'INTERACTION', code1: 'CODE 1' };
 const isManager = () => S.auth && (S.auth.role === 'team_supervisor' || S.auth.role === 'compliance_lead');
 /** Review R07: a notice's class, fixed when issued; only the server's mode class is acted on. */
-const CASE_CLASS = { operational: 'Operational', test: 'Test notice (not valid)', unknown: 'Unknown (not acted on)', legacy: 'From before classes (not acted on: for staff to decide)' };
+const CASE_CLASS = { operational: 'Operational', test: 'Test notice (not valid)', unknown: 'Unknown (not acted on)', legacy: 'From before classes (not acted on until a supervisor classes it)' };
 const ALERT_STATUS = { active: ['alert', 'Active'], radio_requested: ['alert', 'Radio response requested'], resolved: ['active', 'Resolved — officer OK'], escalated: ['inactive', 'Escalated to Code 1'], acknowledged: ['alert', 'Acknowledged'], cleared: ['active', 'Cleared'], cancelled: ['inactive', 'Cancelled'] };
 const OPEN = new Set(['active', 'radio_requested', 'acknowledged']);
 const INF_PILL = { allocated: ['pending', 'Allocated'], issued: ['issued', 'PIN issued'], cancelled: ['inactive', 'Cancelled'], void_requested: ['alert', 'Void requested'], voided: ['inactive', 'Voided'], paid: ['active', 'Paid'], rejected: ['alert', 'Rejected'] };
@@ -904,6 +904,12 @@ async function loadDetail() {
             ? img(`/api/console/infringements/${encodeURIComponent(x.number)}/photos/${encodeURIComponent(p.id)}`, `${label}${where} · ${hash}`)
             : h('div', {}, h('strong', {}, `${label} · not uploaded yet`), h('p', { class: 'mono', title: p.sha256 }, hash));
         }))] : null,
+        // Review R07: a notice from before case classes is acted on only once a supervisor classes it.
+        x.caseClass === 'legacy' && sup ? h('div', { class: 'card', style: 'margin-top:12px' }, h('h2', {}, 'Class this notice'),
+          h('p', { class: 'small' }, 'Issued before notice classes were kept. Check it, then class it: operational notices are posted and counted; unknown ones are never acted on.'),
+          h('div', { class: 'row', style: 'margin-top:8px' },
+            h('button', { class: 'btn', 'data-testid': 'class-operational', onclick: () => classify(x.number, 'operational') }, 'Operational'),
+            h('button', { class: 'btn', 'data-testid': 'class-unknown', onclick: () => classify(x.number, 'unknown') }, 'Unknown — never act on it'))) : null,
         x.status === 'void_requested' && sup ? h('div', { class: 'card', style: 'margin-top:12px' }, h('h2', {}, 'Void decision'), h('label', { class: 'f' }, 'Note', note),
           h('div', { class: 'row', style: 'margin-top:8px' },
             h('button', { class: 'btn primary', onclick: () => voidDecision(x.number, true, note.value) }, 'Approve void'),
@@ -919,6 +925,14 @@ async function loadDetail() {
         h('ul', { class: 'timeline small' }, d.statements.map((s) => h('li', {}, h('strong', {}, s.type), ' · ', h('span', { class: 'mono' }, `${s.hash.slice(0, 16)}… ← ${s.prevHash.slice(0, 16)}…`), ` · received ${stamp(s.receivedAt)}`))));
     }
   } catch (e) { detailBox.replaceChildren(h('div', { class: 'notice alert' }, e.message)); }
+}
+
+async function classify(number, caseClass) {
+  const reason = prompt(`Class ${number} as ${CASE_CLASS[caseClass]}. Reason (required):`);
+  if (!reason || !reason.trim()) return;
+  try { await api('POST', `/api/console/infringements/${encodeURIComponent(number)}/case-class`, { caseClass, reason }); toast(`Classed ${CASE_CLASS[caseClass]}.`); } catch (e) { toast(e.message); }
+  await refresh();
+  loadDetail();
 }
 
 async function voidDecision(number, approve, note) {

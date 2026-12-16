@@ -232,3 +232,16 @@ it('R02 follow-up: the answer to a hit kept on the device only stays on the devi
   expect(reportHotHitResponse).not.toHaveBeenCalled();
   expect(safetyState().deliveries).toEqual([]);
 });
+
+it('R05 follow-up: the pop-up answers only the group it showed; a second tap meant for it never answers the next', async () => {
+  vi.stubGlobal('window', {});
+  const a = open('A', 1000, 0);
+  const b = open('B', 2000, 1);
+  const shown = safetyState().pending!.id;
+  const ea = await respond('safe_clear', '', '4471', undefined, shown);
+  expect(await a).toBe(ea);
+  expect(await respond('safe_clear', '', '4471', undefined, shown)).toEqual([]);
+  expect(safetyState().pending?.hits[0]?.hit.scanId).toBe('B');
+  await respond('safe_clear', '');
+  await b;
+});

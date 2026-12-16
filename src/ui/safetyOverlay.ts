@@ -27,6 +27,9 @@ const mapLink = (l: { lat: number; lng: number } | null | undefined) =>
 const where = (l: { lat: number; lng: number; accuracyM?: number | null } | null | undefined) =>
   l ? html`<span class="font-plate">${l.lat.toFixed(5)}, ${l.lng.toFixed(5)}${l.accuracyM ? ` ±${Math.round(l.accuracyM)} m` : ''}</span>` : html`no location`;
 
+/** How long a hit is on screen before Confirmed or Dismiss answers it (a double tap on the one before). */
+const SHOWN_GUARD_MS = 1000;
+
 export function mountSafetyOverlay(app: App): void {
   const host = document.createElement('div');
   host.id = 'safety-overlay';
@@ -39,6 +42,10 @@ export function mountSafetyOverlay(app: App): void {
   let profiles: Record<string, HotProfile | null | 'loading'> = {};
   let localLog: Record<string, HotListEvent[]> = {};
   let lastPendingKey = '';
+  /** The group on screen and when it appeared: a tap meant for the one before never answers it. */
+  let shownId = '';
+  let shownAt = 0;
+  const settling = () => Date.now() - shownAt < SHOWN_GUARD_MS;
 
   const loadProfile = async (h: PendingHit) => {
     if (profiles[h.hit.id] !== undefined) return;
@@ -52,6 +59,9 @@ export function mountSafetyOverlay(app: App): void {
 
   const answer = async (response: HotHitResponse) => {
     if (busy) return;
+    // CODE 1 is never held back; the others wait until the officer can have seen this hit.
+    if (response !== 'code1' && settling()) return;
+    const shown = shownId;
     const officer = currentOfficer() || officerDraft.trim();
     // CODE 1 is never blocked; Confirmed and Dismiss need the officer number for the log.
     if (!officer && response !== 'code1') return;
@@ -61,7 +71,7 @@ export function mountSafetyOverlay(app: App): void {
       const typed = !currentOfficer() && officerDraft.trim();
       // The answer (CODE 1 above all) goes first, with the typed number passed straight through;
       // keeping the number in Settings is best-effort and never blocks the emergency.
-      await respond(response, note, officer);
+      await respond(response, note, officer, undefined, shown || undefined);
       if (typed) void app.updateSettings({ officerNumber: typed }).catch(() => undefined);
       note = '';
       moreOpen = false;
@@ -139,10 +149,10 @@ export function mountSafetyOverlay(app: App): void {
         <div class="mt-4 grid gap-3">
           <button type="button" class="flex min-h-16 w-full items-center justify-center gap-2 rounded-md bg-emergency px-4 text-lg font-extrabold tracking-[0.06em] text-white uppercase shadow-lg disabled:opacity-50" data-testid="hot-code1"
             ?disabled=${busy} @click=${() => void answer('code1')}>${icon('alert', 'h-6 w-6', 2.5)} Code 1 — I need help</button>
-          <button type="button" class="btn-secondary min-h-16 w-full flex-col gap-0 py-3 text-lg" data-testid="hot-interaction" ?disabled=${busy || (!officerSet && !officerDraft.trim())} @click=${() => void answer('interaction')}>
+          <button type="button" class="btn-secondary min-h-16 w-full flex-col gap-0 py-3 text-lg" data-testid="hot-interaction" ?disabled=${busy || settling() || (!officerSet && !officerDraft.trim())} @click=${() => void answer('interaction')}>
             <span class="flex items-center gap-2 font-extrabold tracking-[0.06em]">${icon('walking', 'h-6 w-6', 2.5)} ${CONFIRMED_LABEL}</span>
             <span class="text-sm font-normal">${CONFIRMED_HELP}</span></button>
-          <button type="button" class="btn-primary min-h-16 w-full flex-col gap-0 py-3 text-lg" data-testid="hot-safe-clear" ?disabled=${busy || (!officerSet && !officerDraft.trim())} @click=${() => void answer('safe_clear')}>
+          <button type="button" class="btn-primary min-h-16 w-full flex-col gap-0 py-3 text-lg" data-testid="hot-safe-clear" ?disabled=${busy || settling() || (!officerSet && !officerDraft.trim())} @click=${() => void answer('safe_clear')}>
             <span class="flex items-center gap-2 font-extrabold tracking-[0.06em]">${icon('check', 'h-6 w-6', 2.5)} ${HOT_DISMISS_LABEL}</span>
             <span class="text-sm font-normal">${HOT_DISMISS_HELP}</span></button>
         </div>
@@ -190,9 +200,14 @@ export function mountSafetyOverlay(app: App): void {
     const s = safetyState();
     const key = s.pending?.hits.map((h) => h.hit.id).join() ?? '';
     if (key !== lastPendingKey) {
+      // Held only when this hit takes the place of another on screen (the double-tap case).
+      const replaced = lastPendingKey !== '' && key !== '';
       lastPendingKey = key;
       note = '';
       moreOpen = false;
+      shownId = s.pending?.id ?? '';
+      shownAt = replaced ? Date.now() : 0;
+      if (replaced) setTimeout(draw, SHOWN_GUARD_MS + 50);
     }
     const ringing = ringingBranchCode1();
     render(html`${banners()}${pendingModal()}${ringing ? branchAlarm(ringing) : nothing}`, host);

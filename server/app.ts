@@ -861,6 +861,28 @@ export function createApp(db: Db, cfg: Config) {
     return out;
   });
 
+  /**
+   * Review R07: a supervisor classes a notice from before case classes ('legacy') after checking it:
+   * operational (acted on by a live server) or unknown (never acted on). Once, with a reason, audited.
+   */
+  r.on('POST', '/api/console/infringements/:number/case-class', async (c) => {
+    const s = await staffAuth(c, MANAGER_ROLES);
+    const b = await c.body<{ caseClass?: string; reason?: string }>();
+    if (b.caseClass !== 'operational' && b.caseClass !== 'unknown') throw new HttpError(422, 'invalid', 'caseClass must be operational or unknown.');
+    const reason = str(b.reason, 500).trim();
+    if (!reason) throw new HttpError(422, 'invalid', 'A reason is required.');
+    const out = await txChanges(db, async (q) => {
+      const x = (await q.query<{ case_class: string; status: string }>('select case_class, status from infringements where number = $1 for update', [c.params.number])).rows[0];
+      if (!x) throw new HttpError(404, 'not_found', 'No such infringement.');
+      if (x.case_class !== 'legacy') throw new HttpError(409, 'case_class', `This notice is already classed ${x.case_class}.`);
+      await q.query("update infringements set case_class = $2, updated_at = now(), change_no = nextval('change_seq') where number = $1", [c.params.number, b.caseClass]);
+      await recordInfringementEvent(q, c.params.number!, { actor: s.name, role: s.role, action: 'case_classified', from: x.status, to: x.status, reason, data: { from: 'legacy', to: b.caseClass } });
+      return { caseClass: b.caseClass };
+    });
+    await audit(c, 'case_classified', 'infringement', c.params.number!, { from: 'legacy', to: out.caseClass, reason });
+    return out;
+  });
+
   /** Development: simulate the customer paying (the council infringement system's event). */
   r.on('POST', '/api/console/infringements/:number/payment', async (c) => {
     const s = await staffAuth(c);

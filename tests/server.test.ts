@@ -669,6 +669,12 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(await decision()).toEqual({ to: 'legacy', count: 2, testServer: true });
     expect(await classifyLegacyNotices(db, false)).toBe(0);
     expect((await call('GET', `/api/console/infringements/${b}`, { staff: sup })).json.infringement.caseClass).toBe('legacy');
+    // A supervisor classes one after checking it: with a reason, once, audited.
+    expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'operational' } })).status).toBe(422);
+    expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'operational', reason: 'Checked: issued on patrol' } })).json).toEqual({ caseClass: 'operational' });
+    expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'unknown', reason: 'again' } })).status).toBe(409);
+    expect((await db.query("select data from audit_log where action = 'case_classified' and entity_id = $1", [b])).rows[0]!.data).toEqual({ from: 'legacy', to: 'operational', reason: 'Checked: issued on patrol' });
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [b]);
     // First start live: operational, once.
     await db.query("delete from audit_log where action = 'legacy_notices_classified'");
     expect(await classifyLegacyNotices(db, false)).toBe(2);

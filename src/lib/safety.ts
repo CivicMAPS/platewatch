@@ -168,11 +168,14 @@ export async function openHotAlert(args: {
 }
 
 /** The officer answered the pop-up. */
-export async function respond(response: HotHitResponse, note: string, officerOverride?: string, forScans?: readonly string[]): Promise<HotListEvent[]> {
+export async function respond(response: HotHitResponse, note: string, officerOverride?: string, forScans?: readonly string[], groupId?: string): Promise<HotListEvent[]> {
   // An answer for given captures (a patrol banner) answers their own groups, on screen or waiting
   // (merged captures of one plate can have several); a group already answered is not answered again,
   // and captures with no group answer none. Otherwise the group on screen.
-  const groups = forScans
+  // The pop-up names the group it showed: an answer for one already answered answers no other.
+  const groups = groupId !== undefined
+    ? [state.pending, ...state.waiting].filter((g): g is PendingGroup => !!g && g.id === groupId)
+    : forScans
     ? [state.pending, ...state.waiting].filter((g): g is PendingGroup => !!g && g.hits.some((h) => h.hit.scanId !== null && forScans.includes(h.hit.scanId)))
     : state.pending ? [state.pending] : [];
   const officer = officerOverride?.trim() || currentOfficer() || 'unknown';

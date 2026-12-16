@@ -1,0 +1,2524 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+  <Document>
+    <Schema id="schema0" name="schema0">
+      <SimpleField name="Description" type="string"/>
+      <SimpleField name="pdfmaps_photos" type="string">
+        <displayName>Photos</displayName>
+      </SimpleField>
+      <SimpleField name="Photo Name" type="string"/>
+      <SimpleField name="Photo Date" type="string"/>
+      <SimpleField name="Photo Timestamp" type="string"/>
+      <SimpleField name="Photo Location" type="string"/>
+      <SimpleField name="Photo Altitude" type="string"/>
+      <SimpleField name="Photo Orientation" type="string"/>
+      <SimpleField name="Device Type" type="string"/>
+    </Schema>
+    <Folder>
+      <styleUrl>#style0</styleUrl>
+      <name>street-segmont-parking-restrictions</name>
+      <ExtendedData>
+        <SchemaData schemaUrl="#schema0"/>
+      </ExtendedData>
+      <Placemark>
+        <name>1/4P</name>
+        <TimeStamp>
+          <when>2026-12-09T10:49:23+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/1_4P.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">1_4P</SimpleData>
+            <SimpleData name="Photo Date">2026:12:09</SimpleData>
+            <SimpleData name="Photo Timestamp">10:49:49</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.9713846,-37.83203168,16.6686744689941
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>1/4P</name>
+        <TimeStamp>
+          <when>2026-12-09T10:50:08+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/1_1_4P.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">1_4P</SimpleData>
+            <SimpleData name="Photo Date">2026:12:09</SimpleData>
+            <SimpleData name="Photo Timestamp">10:50:27</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97133125,-37.83193086,16.2295322418213
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>229363-N-ARTHUR-ST_KILDA_Rd-QUEENS_LN</name>
+        <TimeStamp>
+          <when>2026-12-09T09:37:10+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229363
+RPA-7
+PEA-5
+ARTHUR ST 
+        St Kilda Rd to Queens Ln
+MELBOURNE 3004
+SOUTH side 
+DISABLED ONLY</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/229363-N-ARTHUR-ST_KILDA_Rd-QUEENS_LN.jpg" /><br /><img src="images/229363-N-ARTHUR-ST_KILDA_Rd-QUEENS_LN (1).jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">229363-N-ARTHUR-ST_KILDA_Rd-QUEENS_LN;229363-N-ARTHUR-ST_KILDA_Rd-QUEENS_LN (1)</SimpleData>
+            <SimpleData name="Photo Date">2026:12:09;2026:12:09</SimpleData>
+            <SimpleData name="Photo Timestamp">09:39:02;09:39:15</SimpleData>
+            <SimpleData name="Photo Location">None;-37.839259, -144.976119</SimpleData>
+            <SimpleData name="Photo Altitude">None;14.44 m</SimpleData>
+            <SimpleData name="Photo Orientation">None;100</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra;samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.97614046,-37.83923446,12.7766723632812
+            144.97611495,-37.83923831,13.4169311523438
+            144.9760894,-37.83924043,13.6517333984375
+            144.9760585,-37.83924662,14.06005859375
+            144.97602907,-37.8392579,14.077392578125
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>33882135 1</name>
+        <TimeStamp>
+          <when>2026-12-16T08:28:55+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <Point>
+          <coordinates>
+            144.98539496,-37.86265081,21.3138828277588
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882135 10</name>
+        <TimeStamp>
+          <when>2026-12-16T08:31:09+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882135 9.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882135 9</SimpleData>
+            <SimpleData name="Photo Date">2026:12:16</SimpleData>
+            <SimpleData name="Photo Timestamp">08:36:19</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.98548807,-37.86317093,20.341703414917
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882135 11</name>
+        <TimeStamp>
+          <when>2026-12-16T08:33:07+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882135 10.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882135 10</SimpleData>
+            <SimpleData name="Photo Date">2026:12:16</SimpleData>
+            <SimpleData name="Photo Timestamp">08:36:19</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.98553606,-37.86327972,20.12282371521
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882135 12</name>
+        <TimeStamp>
+          <when>2026-12-16T08:33:22+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882135 11.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882135 11</SimpleData>
+            <SimpleData name="Photo Date">2026:12:16</SimpleData>
+            <SimpleData name="Photo Timestamp">08:36:19</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.9855511,-37.86332374,20.0184955596924
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882135 13</name>
+        <TimeStamp>
+          <when>2026-12-16T08:33:37+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882135 12.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882135 12</SimpleData>
+            <SimpleData name="Photo Date">2026:12:16</SimpleData>
+            <SimpleData name="Photo Timestamp">08:34:44</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.98556523,-37.86336449,19.7756729125977
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882135 14</name>
+        <TimeStamp>
+          <when>2026-12-16T08:33:49+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882135 13.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882135 13</SimpleData>
+            <SimpleData name="Photo Date">2026:12:16</SimpleData>
+            <SimpleData name="Photo Timestamp">08:34:44</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.98557479,-37.86340157,19.508695602417
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882135 15</name>
+        <TimeStamp>
+          <when>2026-12-16T08:34:02+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882135 14.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882135 14</SimpleData>
+            <SimpleData name="Photo Date">2026:12:16</SimpleData>
+            <SimpleData name="Photo Timestamp">08:34:44</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.98559448,-37.86344316,19.2092475891113
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882135 16</name>
+        <TimeStamp>
+          <when>2026-12-16T08:34:19+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882135 15.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882135 15</SimpleData>
+            <SimpleData name="Photo Date">2026:12:16</SimpleData>
+            <SimpleData name="Photo Timestamp">08:34:44</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.98561333,-37.863489,18.8791999816895
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882135 2</name>
+        <TimeStamp>
+          <when>2026-12-16T08:29:20+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <Point>
+          <coordinates>
+            144.98539715,-37.86272972,21.4715995788574
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882135 3</name>
+        <TimeStamp>
+          <when>2026-12-16T08:29:32+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <Point>
+          <coordinates>
+            144.98539041,-37.86274877,21.5324382781982
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882135 4</name>
+        <TimeStamp>
+          <when>2026-12-16T08:29:46+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <Point>
+          <coordinates>
+            144.98539922,-37.86285152,21.263988494873
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882135 5</name>
+        <TimeStamp>
+          <when>2026-12-16T08:30:00+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <Point>
+          <coordinates>
+            144.98539984,-37.86291008,21.0265846252441
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882135 6</name>
+        <TimeStamp>
+          <when>2026-12-16T08:30:12+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <Point>
+          <coordinates>
+            144.98541162,-37.86295167,20.8694095611572
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882135 6</name>
+        <TimeStamp>
+          <when>2026-12-16T08:30:25+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <Point>
+          <coordinates>
+            144.98542976,-37.8630111,20.6920890808105
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882135 8</name>
+        <TimeStamp>
+          <when>2026-12-16T08:30:39+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <Point>
+          <coordinates>
+            144.98544801,-37.86306542,20.5773239135742
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882135 9</name>
+        <TimeStamp>
+          <when>2026-12-16T08:30:55+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/1_33882135 9.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882135 9</SimpleData>
+            <SimpleData name="Photo Date">2026:12:16</SimpleData>
+            <SimpleData name="Photo Timestamp">08:37:36</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.98546224,-37.86312902,20.3995914459229
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882135 st kilda Rd x Argyle st</name>
+        <TimeStamp>
+          <when>2026-12-16T08:22:35+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">E St Kilda Rd · Argyle St to Farmer St
+ROAD SEGMENT ID 229506
+2P TICKET / MON-FRI / 0800-1800 
+METER ID STP8 </SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882135 .jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882135 </SimpleData>
+            <SimpleData name="Photo Date">2026:12:16</SimpleData>
+            <SimpleData name="Photo Timestamp">08:23:07</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.98532031,-37.86267301,21.5274696350098
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882200_LORNE-ST</name>
+        <TimeStamp>
+          <when>2026-12-01T09:25:52+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style3</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229426
+RPA-8
+PEA-4
+LORNE STREET 
+        from ST Kilda Rd to Queens Ln
+MELBOURNE 3004
+South side 
+PayStay 33882220
+Meter ID LNP2
+2P TICKET / Mon-Fri / 0800-1800 
+
+</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882200_LORNE-Sst.jpg" /><br /><img src="images/33882200_LORNE-Sst (1).jpg" /><br /><img src="images/33882200_LORNE-Sst (2).jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882200_LORNE-Sst;33882200_LORNE-Sst (1);33882200_LORNE-Sst (2)</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01;2026:12:01;2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">09:27:17;09:25:15;09:25:00</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra;samsung Galaxy S26 Ultra;samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.97966886,-37.85052913,11.4682312011719
+            144.97969663,-37.85052052,11.8467712402344
+            144.97972805,-37.85051344,11.8298034667969
+            144.979764,-37.85050698,12.091796875
+            144.97979744,-37.85049941,12.2284545898438
+            144.97983081,-37.85048658,12.3873901367188
+            144.97986186,-37.85047534,13.5055541992188
+            144.97989335,-37.850468,13.38232421875
+            144.97992381,-37.85045837,13.919189453125
+            144.97995865,-37.85045406,13.5856323242188
+            144.97999422,-37.85044759,13.1681518554688
+            144.98003261,-37.85044211,13.0506591796875
+            144.9800722,-37.85043992,12.9578857421875
+            144.98010836,-37.8504395,13.2943115234375
+            144.98014617,-37.85043128,13.0996704101562
+            144.98018143,-37.85042336,12.2396850585938
+            144.98020604,-37.8504095,12.375
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>33882220_LORNE-ST</name>
+        <TimeStamp>
+          <when>2026-12-01T09:23:37+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style4</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229426
+RPA-8
+PEA-4
+LORNE STREET
+from ST Kilda Rd to Queens Ln
+MELBOURNE 3004
+South side 
+PayStay 33882220
+Meter ID LNP2
+2P TICKET / Mon-Fri / 0800-1800 
+
+</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882220_LORNE-ST.jpg" /><br /><img src="images/33882220_LORNE-ST (1).jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882220_LORNE-ST;33882220_LORNE-ST (1)</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01;2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">09:25:00;09:25:15</SimpleData>
+            <SimpleData name="Photo Location">-37.850528, -144.979620;-37.850528, -144.979620</SimpleData>
+            <SimpleData name="Photo Altitude">10.74 m;10.74 m</SimpleData>
+            <SimpleData name="Photo Orientation">99</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra;samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.979583740234,-37.850528717041,24.5522785186768
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882220_LORNE-ST</name>
+        <TimeStamp>
+          <when>2026-12-01T09:28:52+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style4</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229426
+RPA-8
+PEA-4
+LORNE STREET 
+        from ST Kilda Rd to Queens Ln
+MELBOURNE 3004
+South side 
+PayStay 33882220
+Meter ID LNP2
+2P TICKET / Mon-Fri / 0800-1800 
+
+</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/1_33882220_LORNE-ST.jpg" /><br /><img src="images/1_33882220_LORNE-ST (1).jpg" /><br /><img src="images/33882220_LORNE-ST (2).jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882220_LORNE-ST;33882220_LORNE-ST (1);33882220_LORNE-ST (2)</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01;2026:12:01;2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">09:27:17;09:25:15;09:25:00</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra;samsung Galaxy S26 Ultra;samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.980206384937,-37.8504129023716,23.145637512207
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882228_BEATRICE-ST</name>
+        <TimeStamp>
+          <when>2026-12-01T09:55:47+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229358
+RPA-8
+PEA-4
+BEATRICE ST 
+        from St Kilda Rd to Queens Ln 
+MELBOURNE 3004
+South side 
+PayStay 3388228
+Meter ID BTP3
+2P TICKET / Mon-Fri / 0800-1800</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882228_BEATRICE-ST.jpg" /><br /><img src="images/33882228_BEATRICE-ST (1).jpg" /><br /><img src="images/33882228_BEATRICE-ST (2).jpg" /><br /><img src="images/33882228_BEATRICE-ST (3).jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882228_BEATRICE-ST;33882228_BEATRICE-ST (1);33882228_BEATRICE-ST (2);33882228_BEATRICE-ST (3)</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01;2026:12:01;2026:12:01;2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">09:57:30;09:57:56;09:58:30;09:58:39</SimpleData>
+            <SimpleData name="Photo Location">None;None;None;-37.848028, -144.979063</SimpleData>
+            <SimpleData name="Photo Altitude">None;None;None;-16.72 m</SimpleData>
+            <SimpleData name="Photo Orientation">None;None;None;171</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra;samsung Galaxy S26 Ultra;samsung Galaxy S26 Ultra;samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.97924292,-37.84790658,24.921875
+            144.97921111,-37.8479149,25.1497192382812
+            144.97917706,-37.8479224,24.9719848632812
+            144.97914683,-37.84793372,24.6380615234375
+            144.97911234,-37.8479434,23.2769775390625
+            144.97907514,-37.84794916,22.12353515625
+            144.97903697,-37.84795508,21.6194458007812
+            144.97899976,-37.84796183,20.947509765625
+            144.978965,-37.84796972,20.2621459960938
+            144.97892538,-37.84797502,19.9772338867188
+            144.97888921,-37.84798181,19.6695556640625
+            144.97885119,-37.8479881,19.4638671875
+            144.97881531,-37.84799377,19.025390625
+            144.97878205,-37.84799903,18.6553344726562
+            144.97874814,-37.84800537,18.0366821289062
+            144.97871882,-37.84801351,17.4013671875
+            144.97869225,-37.84801741,17.6983032226562
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>33882232-METER_iD=BTP1</name>
+        <TimeStamp>
+          <when>2026-12-01T11:29:08+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229358
+RPA-8
+PEA-4
+BEATRICE ST 
+ from Queens Ln to Queens Rd 
+MELBOURNE 3004
+North side 
+PayStay 33882232
+Meter ID BTP1
+2P TICKET / Mon-Fri / 0800-1800</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882232-METER_iD=BTP1.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882232-METER_iD=BTP1</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:29:44</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97801454,-37.84800173,17.5527038574219
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882236-METER_ID-BTP2</name>
+        <TimeStamp>
+          <when>2026-12-01T11:25:18+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229358
+RPA-8
+PEA-4
+BEATRICE ST 
+        from St Kilda Rd to Queens Ln
+MELBOURNE 3004
+North side 
+PayStay 33882236
+Meter ID BTP2
+2P TICKET / Mon-Fri / 0800-1800
+</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882236-METER_ID-BTP2.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882236-METER_ID-BTP2</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:26:18</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97873062,-37.8478067,28.9854717254639
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882242-SKP7</name>
+        <TimeStamp>
+          <when>2026-12-01T10:42:20+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">2P TICKET 
+MON-FRI 
+0800-1600</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882242.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882242</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">10:42:36</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97905565,-37.84654285,20.0426139831543
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882242-SKP7</name>
+        <TimeStamp>
+          <when>2026-12-01T10:51:10+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">1P TICKET 
+MON-FRI 
+0800-1800 </SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882242.jpg.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882242.jpg</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">10:51:23</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97886424,-37.84619405,17.9689521789551
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882246-METER_ID-RYP1</name>
+        <TimeStamp>
+          <when>2026-12-01T11:15:05+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">ROY ST
+      from Queens Rd to Queens Ln
+PayStay 33882246
+Meter ID RYP1
+2P TICKET 
+MON-FRI 
+0800-1800 
+
+RPA-8</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882246-METER_ID-RYP1.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882246-METER_ID-RYP1</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:15:54</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97746936,-37.84644694,11.296236038208
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882250</name>
+        <TimeStamp>
+          <when>2026-12-01T10:59:26+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">ROY ST
+   From St Kilda Rd to Queens Ln 
+4P TICKET 
+MON-FRI 
+0800-1800 </SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882250.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882250</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">10:59:43</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97858614,-37.84605275,16.878490447998
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882250-W</name>
+        <TimeStamp>
+          <when>2026-12-01T11:08:39+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">ROY ST
+      from Queens Ln to St Kilda Rd 
+4P TICKET 
+MON-FRI 
+0800-1800 </SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882250-W.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882250-W</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:09:08</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.977387753284,-37.8463028095041,11.5293092727661
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>338822560 start</name>
+        <TimeStamp>
+          <when>2026-12-09T10:51:14+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229363
+RPA-7
+PEA-5
+ARTHUR ST 
+         Queens Ln to Queens Rd
+MELBOURNE 3004
+West side 
+PayStay 33882300
+METER ID SKP20
+1 P / MON-SAT/ 0800-1800</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/338822560.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">338822560</SimpleData>
+            <SimpleData name="Photo Date">2026:12:09</SimpleData>
+            <SimpleData name="Photo Timestamp">10:54:28</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97138255,-37.83194862,16.0763893127441
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882300 1/2P TICKET </name>
+        <TimeStamp>
+          <when>2026-12-09T09:43:07+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882300 1_2P TICKET .jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882300 1_2P TICKET </SimpleData>
+            <SimpleData name="Photo Date">2026:12:09</SimpleData>
+            <SimpleData name="Photo Timestamp">09:44:09</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.97597327,-37.83929507,20.716552734375
+            144.97594021,-37.83930293,20.7898559570312
+            144.97590871,-37.83930502,20.7756958007812
+            144.97587358,-37.83931193,21.319580078125
+            144.97583366,-37.83931716,21.820556640625
+            144.97580001,-37.83932366,21.6852416992188
+            144.9757695,-37.83933312,20.4472045898438
+            144.97573681,-37.83933922,19.6282348632812
+            144.97570174,-37.83934385,19.783203125
+            144.97567072,-37.83934713,17.8729248046875
+            144.97563772,-37.83935732,17.15966796875
+            144.9756015,-37.83936399,16.3138427734375
+            144.97556458,-37.83936858,17.058349609375
+            144.9755289,-37.83938181,17.10693359375
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>33882300 START 1/2P TICKET </name>
+        <TimeStamp>
+          <when>2026-12-09T09:41:26+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">START RESTRICTIONS
+
+RD SEGMENT ID 229363
+RPA-7
+PEA-5
+ARTHUR ST 
+        St Kilda Rd to Queens Ln
+MELBOURNE 3004
+SOUTH side 
+PayStay 33882300
+METER ID AUP3
+1/2 P TICKET / MON-FRI / 0800-1800 </SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882300 START.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882300 START</SimpleData>
+            <SimpleData name="Photo Date">2026:12:09</SimpleData>
+            <SimpleData name="Photo Timestamp">09:42:44</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97600852,-37.83928316,15.8014249801636
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>33882560</name>
+        <TimeStamp>
+          <when>2026-12-09T10:54:49+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229363
+RPA-7
+PEA-5
+ARTHUR ST 
+         Queens Ln to Queens Rd
+MELBOURNE 3004
+West side 
+PayStay 33882300
+METER ID SKP20
+1 P / MON-SAT/ 0800-1800</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882560.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882560</SimpleData>
+            <SimpleData name="Photo Date">2026:12:09</SimpleData>
+            <SimpleData name="Photo Timestamp">10:55:24</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.97134901,-37.83190205,15.333984375
+            144.97134284,-37.83187177,15.78271484375
+            144.97133276,-37.83184554,16.024658203125
+            144.97131958,-37.83182071,16.8487548828125
+            144.97131248,-37.83179429,16.8209228515625
+            144.97130429,-37.83177005,16.981201171875
+            144.97131586,-37.83174312,17.451171875
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>33882560 end</name>
+        <TimeStamp>
+          <when>2026-12-09T10:55:33+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229363
+
+RPA-7
+
+PEA-5
+
+ARTHUR ST 
+
+         Queens Ln to Queens Rd
+
+MELBOURNE 3004
+
+West side 
+
+PayStay 33882300
+
+METER ID SKP20
+
+1 P / MON-SAT/ 0800-1800
+
+</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882560 end.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882560 end</SimpleData>
+            <SimpleData name="Photo Date">2026:12:09</SimpleData>
+            <SimpleData name="Photo Timestamp">10:55:51</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97133779,-37.83178458,14.1717329025269
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>CoPP PATROL AREA 4</name>
+        <TimeStamp>
+          <when>2026-12-16T11:35:28+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">CoPP PATROL ZONE 4
+RPA 8
+BOUNDARY STREETS 
+     E  ST KILDA ROAD 
+     N  ROY STREET
+     W QUEENS ROAD
+     S  UNION ST</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/CoPP PATROL AREA 4.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">CoPP PATROL AREA 4</SimpleData>
+            <SimpleData name="Photo Date">2026:12:16</SimpleData>
+            <SimpleData name="Photo Timestamp">12:00:27</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">None</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.97981771,-37.85344237,6.0526123046875
+            144.97991208,-37.85344718,6.00799560546875
+            144.98007196,-37.85342717,5.86239624023438
+            144.98026835,-37.85341118,5.08444213867188
+            144.98048732,-37.85338469,4.8634033203125
+            144.98071103,-37.85335975,4.69338989257812
+            144.98093634,-37.85333594,5.15078735351562
+            144.98114143,-37.85330671,5.21466064453125
+            144.98129377,-37.85328241,5.32565307617188
+            144.98141943,-37.85326266,5.341796875
+            144.98148302,-37.85322414,5.15823364257812
+            144.98149205,-37.85315596,4.43280029296875
+            144.98146263,-37.85306402,3.38104248046875
+            144.98142118,-37.8529305,4.47268676757812
+            144.98137235,-37.85277897,4.19607543945312
+            144.98131318,-37.85259661,4.01617431640625
+            144.98124538,-37.85239726,3.078369140625
+            144.98118629,-37.85221761,3.71929931640625
+            144.98112718,-37.85206928,4.02383422851562
+            144.98107568,-37.85191259,3.97933959960938
+            144.98100554,-37.8517338,3.09860229492188
+            144.98093657,-37.85154173,3.35308837890625
+            144.98086769,-37.85135284,3.74014282226562
+            144.98079927,-37.85116016,3.67236328125
+            144.98072712,-37.85098056,3.11004638671875
+            144.98067384,-37.85080753,1.499755859375
+            144.9805929,-37.8506172,1.75994873046875
+            144.98051203,-37.85041446,3.03009033203125
+            144.9804484,-37.85021739,3.41473388671875
+            144.98037604,-37.85001241,4.80682373046875
+            144.98030085,-37.84980596,5.44705200195312
+            144.98022624,-37.84960354,5.5858154296875
+            144.98014298,-37.84938865,5.61233520507812
+            144.98007474,-37.84918693,5.63372802734375
+            144.97999481,-37.84897541,5.95770263671875
+            144.97990884,-37.84876832,6.99139404296875
+            144.9798456,-37.84858774,7.28567504882812
+            144.9797831,-37.84842312,7.43707275390625
+            144.9797437,-37.84830413,7.46209716796875
+            144.97971909,-37.84822836,7.920166015625
+            144.97970812,-37.84818525,7.81546020507812
+            144.97969737,-37.84816477,7.76150512695312
+            144.97968089,-37.84813178,7.78384399414062
+            144.97965779,-37.84806788,9.71304321289062
+            144.9796213,-37.84795661,9.4068603515625
+            144.97956424,-37.84781053,10.2918090820312
+            144.97949544,-37.84763354,11.0563049316406
+            144.97942903,-37.84743995,10.64892578125
+            144.97935431,-37.84723032,10.2161865234375
+            144.97927526,-37.84699886,9.93902587890625
+            144.97919115,-37.84676698,9.8155517578125
+            144.97910527,-37.84655022,8.98431396484375
+            144.97902746,-37.84633559,9.38104248046875
+            144.97895979,-37.84615536,9.63323974609375
+            144.9789088,-37.84608039,9.70465087890625
+            144.97885161,-37.84605876,9.61227416992188
+            144.97868097,-37.84606969,9.43856811523438
+            144.97848117,-37.84611611,9.44427490234375
+            144.97825304,-37.84616783,9.19607543945312
+            144.97801776,-37.84622163,9.0953369140625
+            144.97778645,-37.84627796,8.24090576171875
+            144.97755689,-37.84633318,8.26095581054688
+            144.97735961,-37.84638197,7.9542236328125
+            144.9772399,-37.84641733,7.91983032226562
+            144.97718548,-37.84644623,8.648193359375
+            144.97753225,-37.84648339,-11.5391845703125
+            144.97749806,-37.84645576,4.65789794921875
+            144.97753507,-37.84643951,5.231201171875
+            144.97755845,-37.84643058,6.54779052734375
+            144.97758294,-37.84642069,5.9364013671875
+            144.97760591,-37.84642135,6.0677490234375
+            144.97763207,-37.84641256,7.02163696289062
+            144.97765088,-37.84639086,7.69326782226562
+            144.97763305,-37.84637715,7.2469482421875
+            144.97765717,-37.84637531,6.53329467773438
+            144.97768435,-37.84636698,6.94558715820312
+            144.97771017,-37.84636481,6.37237548828125
+            144.9777466,-37.84636365,7.6878662109375
+            144.97780479,-37.84634891,8.17153930664062
+            144.97783034,-37.84633841,8.03909301757812
+            144.97785731,-37.84632448,9.12570190429688
+            144.97788956,-37.84631247,9.67706298828125
+            144.9779277,-37.84630046,9.24752807617188
+            144.97796728,-37.84628913,9.41390991210938
+            144.97800027,-37.84627664,10.1694641113281
+            144.97803524,-37.84626958,9.82986450195312
+            144.97806773,-37.84626325,9.62161254882812
+            144.97810126,-37.84625599,9.66357421875
+            144.97813329,-37.84624645,9.86581420898438
+            144.97816925,-37.84624274,9.71615600585938
+            144.97820266,-37.84623668,9.83197021484375
+            144.97823462,-37.8462319,10.3549499511719
+            144.97826302,-37.84622612,10.9701843261719
+            144.97829281,-37.84622088,10.6991271972656
+            144.97832035,-37.84621217,10.5696716308594
+            144.97835442,-37.84620273,10.5227661132812
+            144.97838366,-37.84618848,10.5216979980469
+            144.97840977,-37.84617359,10.8164672851562
+            144.97843293,-37.84615569,10.5271911621094
+            144.9784515,-37.84613301,10.6496276855469
+            144.97845838,-37.84610692,11.1761474609375
+            144.97847544,-37.84608484,11.5148620605469
+            144.97849872,-37.84606743,11.6968383789062
+            144.97852525,-37.84605226,12.041015625
+            144.97854864,-37.84603429,12.2037963867188
+            144.97853607,-37.84599843,14.2418212890625
+            144.97853929,-37.84597882,14.4291381835938
+            144.97855237,-37.84595891,14.0853271484375
+            144.97857824,-37.8459637,13.64501953125
+            144.97859891,-37.84599203,13.6197509765625
+            144.97859702,-37.84601341,13.4089965820312
+            144.97857235,-37.84602943,14.3131713867188
+            144.97855171,-37.8460632,14.5082397460938
+            144.97852472,-37.84606431,14.8904418945312
+            144.9785415,-37.8460775,14.53173828125
+            144.97851502,-37.84604787,15.16552734375
+            144.97849689,-37.84606598,15.7987670898438
+            144.97847333,-37.84606015,15.0905151367188
+            144.9784509,-37.84605282,13.5130615234375
+            144.97843443,-37.84603861,13.5352172851562
+            144.97845938,-37.84602676,13.6759033203125
+            144.97849131,-37.84602523,12.7340698242188
+            144.97846727,-37.84602711,12.6078491210938
+            144.97843715,-37.84603892,14.0951538085938
+            144.97846077,-37.84603639,14.1748046875
+            144.97848637,-37.8460269,14.6144409179688
+            144.97850762,-37.84601114,13.4891357421875
+            144.97851259,-37.84599177,14.4532470703125
+            144.9784906,-37.84600218,14.0654907226562
+            144.97849195,-37.84602448,14.1117553710938
+            144.97847985,-37.8460513,14.1309204101562
+            144.97846378,-37.84606998,14.4715576171875
+            144.97845079,-37.84604568,13.6946411132812
+            144.9784519,-37.84602173,14.1441040039062
+            144.97841983,-37.84601989,14.0360717773438
+            144.97840161,-37.84603988,13.884521484375
+            144.97838317,-37.84606037,14.0625610351562
+            144.97838392,-37.84608427,13.133056640625
+            144.97837891,-37.84610496,10.1753845214844
+            144.97836002,-37.84611952,11.7017211914062
+            144.97834022,-37.84611061,12.2888793945312
+            144.97831698,-37.84609767,13.4485473632812
+            144.97828928,-37.8460979,13.657470703125
+            144.97830045,-37.84608022,13.36474609375
+            144.97832826,-37.84607397,13.1469116210938
+            144.978343,-37.84605545,13.7103881835938
+            144.97836843,-37.84604346,14.62939453125
+            144.97837868,-37.846068,15.5668334960938
+            144.97835065,-37.84610559,15.0647583007812
+            144.97835017,-37.8461285,14.4906005859375
+            144.97832226,-37.84613045,13.6923217773438
+            144.9782971,-37.84612116,13.279541015625
+            144.97827474,-37.8461081,12.7745361328125
+            144.97825331,-37.84609601,13.092041015625
+            144.97823125,-37.84610173,13.31640625
+            144.97822371,-37.84608446,13.4478759765625
+            144.97819949,-37.84609161,13.4073486328125
+            144.97817305,-37.84609897,13.2567749023438
+            144.97816845,-37.8461263,12.1151123046875
+            144.97812666,-37.84613741,9.36129760742188
+            144.97810229,-37.84613695,9.99285888671875
+            144.97807878,-37.84612518,10.4418029785156
+            144.97805989,-37.84613741,10.7754821777344
+            144.97803601,-37.84614402,9.94613647460938
+            144.97801169,-37.84615374,10.8458862304688
+            144.9779868,-37.84616295,12.3958129882812
+            144.97796202,-37.84616712,12.09765625
+            144.97793848,-37.84617795,12.3884887695312
+            144.97793195,-37.84619687,12.7788696289062
+            144.97794563,-37.84617373,11.5505981445312
+            144.97797304,-37.84616692,11.720458984375
+            144.97799639,-37.846168,11.7582702636719
+            144.97801599,-37.84618323,5.08029174804688
+            144.97798406,-37.84618965,5.89004516601562
+            144.97795712,-37.84619894,7.73818969726562
+            144.9779344,-37.84620531,8.95257568359375
+            144.97791376,-37.84621647,9.48867797851562
+            144.97790372,-37.84623483,10.0726013183594
+            144.97787576,-37.84622828,10.2264404296875
+            144.97784784,-37.84621464,10.521240234375
+            144.97783176,-37.84622795,9.64935302734375
+            144.97780744,-37.84622978,11.6135864257812
+            144.97778264,-37.84623473,11.7225341796875
+            144.97777043,-37.84625991,10.7132568359375
+            144.97777715,-37.84623719,11.5841674804688
+            144.97775132,-37.84622409,10.7746276855469
+            144.97772768,-37.8462298,10.8735046386719
+            144.97775477,-37.84621302,10.4227600097656
+            144.97779015,-37.84620468,11.4126892089844
+            144.97782238,-37.84619247,11.2649841308594
+            144.97785453,-37.84617939,11.1893005371094
+            144.97788917,-37.84616837,10.9713134765625
+            144.97792482,-37.84615698,11.4954528808594
+            144.97795492,-37.84614894,11.1988525390625
+            144.97798426,-37.84614154,11.2902526855469
+            144.97801515,-37.84613728,11.1468811035156
+            144.97804614,-37.84612783,11.7096557617188
+            144.97807583,-37.84611608,12.275146484375
+            144.97810398,-37.84611096,11.7293090820312
+            144.97813258,-37.84611468,11.748779296875
+            144.97815582,-37.84610566,11.4115600585938
+            144.97817805,-37.84609878,11.6071166992188
+            144.97820275,-37.84610939,10.6706237792969
+            144.9782301,-37.84610543,11.4471435546875
+            144.97820582,-37.84611176,10.951416015625
+            144.97817771,-37.8461184,10.6979675292969
+            144.97815506,-37.84612234,10.6426391601562
+            144.97812693,-37.84612039,11.1387939453125
+            144.97810407,-37.84612365,11.2733764648438
+            144.97807433,-37.84612692,11.2663269042969
+            144.97804386,-37.84613589,10.6821899414062
+            144.97801197,-37.84614034,10.8229370117188
+            144.97798028,-37.84614538,11.3812255859375
+            144.9779474,-37.84615182,11.547607421875
+            144.97791373,-37.84616339,12.2979736328125
+            144.97788014,-37.84617075,12.3610229492188
+            144.97784691,-37.84617546,13.0847778320312
+            144.97781716,-37.84618382,13.2012939453125
+            144.97778775,-37.84618778,13.1497192382812
+            144.97775911,-37.84619195,13.5007934570312
+            144.97772585,-37.84619922,14.6110229492188
+            144.97769849,-37.84620658,14.5160522460938
+            144.97767039,-37.84621446,14.043212890625
+            144.97763971,-37.84622154,13.6849365234375
+            144.97761062,-37.84623484,14.1471557617188
+            144.9775812,-37.8462446,14.1124877929688
+            144.97755388,-37.84625397,14.8860473632812
+            144.97752559,-37.84626231,14.1867065429688
+            144.97750006,-37.84626966,15.1828002929688
+            144.9774841,-37.84628263,15.5464477539062
+            144.97746359,-37.8462908,14.9224243164062
+            144.97743797,-37.84630186,15.9104614257812
+            144.97741154,-37.84631925,15.9237060546875
+            144.97739707,-37.84634269,15.7783203125
+            144.97738478,-37.84636671,17.1438598632812
+            144.97736664,-37.84638253,15.7062377929688
+            144.97734787,-37.8463934,15.2708129882812
+            144.97731704,-37.84640514,14.2122802734375
+            144.97729274,-37.84641526,14.4970703125
+            144.97726748,-37.84643197,13.235595703125
+            144.97723438,-37.84644595,12.8140869140625
+            144.97720996,-37.84645495,11.9281311035156
+            144.97720628,-37.846474,9.97894287109375
+            144.97716083,-37.84645083,10.4891967773438
+            144.97707582,-37.84644971,9.97244262695312
+            144.97704936,-37.84645475,10.1559448242188
+            144.97701182,-37.84646738,10.3088073730469
+            144.97695967,-37.84652023,10.6266174316406
+            144.97699179,-37.84663836,10.0277099609375
+            144.97707283,-37.84683587,10.1957092285156
+            144.9771692,-37.84707833,9.8118896484375
+            144.97727677,-37.84733276,8.91668701171875
+            144.97738301,-37.84762227,8.69406127929688
+            144.97749071,-37.84790893,8.71490478515625
+            144.97758871,-37.84819094,8.628662109375
+            144.97769024,-37.84847121,8.4803466796875
+            144.97779066,-37.84874578,8.43133544921875
+            144.97788523,-37.84901412,8.36026000976562
+            144.97796953,-37.84926674,9.35757446289062
+            144.97803031,-37.84950938,8.52288818359375
+            144.97809874,-37.84975207,7.96182250976562
+            144.97815232,-37.84994131,8.04122924804688
+            144.97819287,-37.85004233,7.92626953125
+            144.978211,-37.85010505,8.13934326171875
+            144.97822233,-37.85012445,8.19400024414062
+            144.97824241,-37.85015355,7.26870727539062
+            144.97826814,-37.85019676,4.97097778320312
+            144.97827572,-37.85023076,6.52890014648438
+            144.97828701,-37.85025528,6.34005737304688
+            144.97834094,-37.85037107,6.95025634765625
+            144.97841489,-37.85056662,5.71701049804688
+            144.97849433,-37.8507845,5.63323974609375
+            144.97857439,-37.85100272,5.07022094726562
+            144.9786628,-37.85124002,4.74029541015625
+            144.97874471,-37.85147818,5.46246337890625
+            144.97883395,-37.85172644,5.61489868164062
+            144.97893912,-37.85198054,6.41818237304688
+            144.97902541,-37.85223644,5.743408203125
+            144.97911985,-37.85248129,5.785400390625
+            144.97921811,-37.85271602,5.74609375
+            144.97933474,-37.85293755,4.81399536132812
+            144.97942064,-37.85315718,4.130615234375
+            144.97948454,-37.85332367,3.34735107421875
+            144.97954009,-37.85343037,3.47994995117188
+            144.97964394,-37.85345499,2.42913818359375
+            144.97978286,-37.85343724,0.792938232421875
+            144.97987691,-37.85342427,-0.329925537109375
+            144.97990196,-37.85341371,-0.22796630859375
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>E-33882236-BTP2</name>
+        <TimeStamp>
+          <when>2026-12-01T11:23:33+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229358
+RPA-8
+PEA-4
+BEATRICE ST 
+     from St Kilda Rd to Queens Ln
+MELBOURNE 3004
+North side 
+PayStay 33882236
+Meter ID BTP2
+2P TICKET / Mon-Fri / 0800-1800
+
+</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/E-33882236-.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">E-33882236-</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:23:50</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97906505,-37.84781605,27.2352409362793
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>E-33882246-RYP1</name>
+        <TimeStamp>
+          <when>2026-12-01T11:17:18+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">ROY ST
+      from Queens Rd to Queens Ln
+PayStay 33882246
+Meter ID RYP1
+2P TICKET 
+MON-FRI 
+0800-1800 
+
+RPA-8</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/E-33882246-RYP1.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">E-33882246-RYP1</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:17:56</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97771037,-37.84643127,13.7712106704712
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>End 33882300</name>
+        <TimeStamp>
+          <when>2026-12-09T09:45:41+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">End RESTRICTIONS
+
+RD SEGMENT ID 229363
+RPA-7
+PEA-5
+ARTHUR ST 
+        St Kilda Rd to Queens Ln
+MELBOURNE 3004
+SOUTH side 
+PayStay 33882300
+METER ID AUP3
+1/2 P TICKET / MON-FRI / 0800-1800</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/Placemark 1.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">Placemark 1</SimpleData>
+            <SimpleData name="Photo Date">2026:12:09</SimpleData>
+            <SimpleData name="Photo Timestamp">09:45:56</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97559333,-37.83940541,14.6880464553833
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>ID-229488_FARMER-STREET</name>
+        <TimeStamp>
+          <when>2026-12-16T08:40:50+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">CENTER OF ROAD
+
+ROAD SEGMENT ID 229488
+FARMER STREET
+btwn St KILDA RD + DEAD END 
+ST KILDA VIC 3182</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.98567744,-37.86356816,16.174560546875
+            144.98575066,-37.86355492,16.1605224609375
+            144.98582982,-37.86353957,15.9886474609375
+            144.98591844,-37.86352876,16.365478515625
+            144.9860154,-37.86350949,16.1387939453125
+            144.98612519,-37.8634881,16.1510009765625
+            144.98624356,-37.86346638,15.9596557617188
+            144.9863698,-37.86344327,16.0171508789062
+            144.98649858,-37.86341585,15.8452758789062
+            144.9866252,-37.86339301,15.2702026367188
+            144.98674896,-37.86339474,14.4112548828125
+            144.98684443,-37.8633978,13.69970703125
+            144.98689199,-37.86341276,13.6325073242188
+            144.98690008,-37.86343434,12.97265625
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>METER ID AUP3</name>
+        <TimeStamp>
+          <when>2026-12-09T09:46:40+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">METER ID AUP3 LOCATION</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/METER ID AUP3.jpg" /><br /><img src="images/METER ID AUP3 (1).jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">METER ID AUP3;METER ID AUP3 (1)</SimpleData>
+            <SimpleData name="Photo Date">2026:12:09;2026:12:09</SimpleData>
+            <SimpleData name="Photo Timestamp">09:47:02;09:47:09</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra;samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97593882,-37.83931632,15.33567237854
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>METER ID DOP8</name>
+        <TimeStamp>
+          <when>2026-12-09T12:05:22+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 230236
+RPA-1
+PEA-6
+DORCAS ST 
+         Dodds St to Wells s
+MELBOURNE 3205
+SOUTH side 
+PayStay 33882574
+METER ID DOP9 
+P TICKET / MON-FRI / 0800-1800
+</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/METER ID DOP8.jpg" /><br /><img src="images/METER ID DOP8 (1).jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">METER ID DOP8;METER ID DOP8 (1)</SimpleData>
+            <SimpleData name="Photo Date">2026:12:09;2026:12:09</SimpleData>
+            <SimpleData name="Photo Timestamp">12:05:38;12:05:47</SimpleData>
+            <SimpleData name="Photo Location">None;-37.830891, -144.968223</SimpleData>
+            <SimpleData name="Photo Altitude">None;20.52 m</SimpleData>
+            <SimpleData name="Photo Orientation">None;19</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra;samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.96824092,-37.83090377,12.2645511627197
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>METER ID DOP9</name>
+        <TimeStamp>
+          <when>2026-12-09T11:54:28+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">33882574</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/METER ID DOP3.jpg" /><br /><img src="images/METER ID DOP3 (1).jpg" /><br /><img src="images/METER ID DOP9.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">METER ID DOP3;METER ID DOP3 (1);METER ID DOP9</SimpleData>
+            <SimpleData name="Photo Date">2026:12:09;2026:12:09;2026:12:09</SimpleData>
+            <SimpleData name="Photo Timestamp">11:54:57;11:55:04;11:55:23</SimpleData>
+            <SimpleData name="Photo Location">-37.830648, -144.968937;-37.830648, -144.968937;None</SimpleData>
+            <SimpleData name="Photo Altitude">15.57 m;15.57 m;None</SimpleData>
+            <SimpleData name="Photo Orientation">78</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra;samsung Galaxy S26 Ultra;samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.96888826,-37.83062291,10.4860496520996
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Meter ID SKP20</name>
+        <TimeStamp>
+          <when>2026-12-09T10:56:01+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/1_Placemark 1.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">Placemark 1</SimpleData>
+            <SimpleData name="Photo Date">2026:12:09</SimpleData>
+            <SimpleData name="Photo Timestamp">10:56:08</SimpleData>
+            <SimpleData name="Photo Location">-37.831841, -144.971232</SimpleData>
+            <SimpleData name="Photo Altitude">16.88 m</SimpleData>
+            <SimpleData name="Photo Orientation">177</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97125385,-37.83180736,15.2381763458252
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>METER ID SKP22</name>
+        <TimeStamp>
+          <when>2026-12-09T11:12:39+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">33882560</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/METER ID SKP22.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">METER ID SKP22</SimpleData>
+            <SimpleData name="Photo Date">2026:12:09</SimpleData>
+            <SimpleData name="Photo Timestamp">11:12:54</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97108281,-37.83029373,17.045726776123
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>METER ID STP8</name>
+        <TimeStamp>
+          <when>2026-12-16T08:18:11+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">E St Kilda Rd · Argyle St to Farmer St
+PayStay 33882135
+Meter ID STP8
+2P TICKET / MON-FRI  / 0800-1800 </SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/METER ID STP8.jpg" /><br /><img src="images/METER ID STP8 (1).jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">METER ID STP8;METER ID STP8 (1)</SimpleData>
+            <SimpleData name="Photo Date">2026:12:16;2026:12:16</SimpleData>
+            <SimpleData name="Photo Timestamp">08:18:41;08:22:11</SimpleData>
+            <SimpleData name="Photo Location">-37.862908, -144.985415;-37.862660, -144.985352</SimpleData>
+            <SimpleData name="Photo Altitude">17.19 m;18.58 m</SimpleData>
+            <SimpleData name="Photo Orientation">216</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra;samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.98546719,-37.86288414,21.0745010375977
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>odessa-st_from_argyle-st_to_alma-rd</name>
+        <TimeStamp>
+          <when>2026-11-30T09:51:10+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/odessa-st_from_argyle-st_to_alma-rd.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">odessa-st_from_argyle-st_to_alma-rd</SimpleData>
+            <SimpleData name="Photo Date">2026:11:30</SimpleData>
+            <SimpleData name="Photo Timestamp">09:54:17</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.98844657,-37.8628239,18.2416114807129
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>odessa-st_from_argyle-st_to_alma-rd</name>
+        <TimeStamp>
+          <when>2026-11-30T09:55:45+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">PERMIT AREA 9</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/Track 1.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">Track 1</SimpleData>
+            <SimpleData name="Photo Date">2026:11:30</SimpleData>
+            <SimpleData name="Photo Timestamp">09:57:51</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.98844581,-37.8627922,16.757080078125
+            144.98845403,-37.86276469,16.969482421875
+            144.98846197,-37.86273871,16.5592041015625
+            144.98846716,-37.86271062,16.4524536132812
+            144.98847469,-37.86268179,16.9547729492188
+            144.98848187,-37.86265253,17.1985473632812
+            144.98848907,-37.86262334,17.0380249023438
+            144.98849465,-37.86259335,17.0518798828125
+            144.98850143,-37.86256078,17.3760986328125
+            144.98850678,-37.86252653,17.4693603515625
+            144.98852029,-37.86247717,17.6387939453125
+            144.98852915,-37.86244726,17.6279907226562
+            144.98853429,-37.86241637,17.5632934570312
+            144.98853896,-37.86238523,17.7510986328125
+            144.98854352,-37.86235284,18.1658325195312
+            144.9885493,-37.86232337,18.3834228515625
+            144.98855423,-37.86229257,18.354736328125
+            144.9885587,-37.86226251,18.5459594726562
+            144.98856438,-37.86223699,18.9895629882812
+            144.98856857,-37.86221366,19.1932983398438
+            144.9886018,-37.86205946,19.6989135742188
+            144.98860584,-37.86203104,19.9953002929688
+            144.98861317,-37.86199913,20.0284423828125
+            144.98861847,-37.86196968,19.959716796875
+            144.98862445,-37.8619399,19.9121704101562
+            144.98863142,-37.86191018,19.6888427734375
+            144.98863776,-37.86188091,19.8905029296875
+            144.9886438,-37.8618508,20.1080322265625
+            144.9886504,-37.861821,20.1223754882812
+            144.98865572,-37.86179032,20.154541015625
+            144.98866369,-37.86175738,20.6519775390625
+            144.98867322,-37.86172707,20.512451171875
+            144.98867491,-37.86169689,20.4497680664062
+            144.98868173,-37.86166802,20.5869750976562
+            144.98868683,-37.86163509,20.5611572265625
+            144.98869258,-37.86160242,20.680908203125
+            144.98869721,-37.86156939,20.71142578125
+            144.98870072,-37.86153892,21.0722045898438
+            144.98870757,-37.86150752,21.1021118164062
+            144.98871399,-37.86147728,21.6393432617188
+            144.9887194,-37.86144888,22.0069580078125
+            144.9887267,-37.86142085,22.0366821289062
+            144.98873136,-37.86139112,22.2543334960938
+            144.98873589,-37.86136156,22.1861572265625
+            144.98874228,-37.86132994,21.851806640625
+            144.98874599,-37.8612987,22.0639038085938
+            144.98875271,-37.86126787,22.0603637695312
+            144.98876265,-37.86123787,22.3759155273438
+            144.98876835,-37.86120866,22.6089477539062
+            144.98877971,-37.86118493,23.6648559570312
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>PayStay 33882135 Meter ID STP8</name>
+        <TimeStamp>
+          <when>2026-12-16T08:25:18+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">E St Kilda Rd · Argyle St to Farmer St
+ROAD SEGMENT ID 229506
+2P TICKET / MON-FRI / 0800-1800 
+METER ID STP8 </SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/PayStay 33882135 Meter ID STP8.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">PayStay 33882135 Meter ID STP8</SimpleData>
+            <SimpleData name="Photo Date">2026:12:16</SimpleData>
+            <SimpleData name="Photo Timestamp">08:26:24</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.98530982,-37.86266668,15.0146484375
+            144.98531738,-37.86269314,14.7487182617188
+            144.98533037,-37.86272239,14.5325927734375
+            144.98534105,-37.86275341,14.5734252929688
+            144.9853528,-37.86278503,14.7536010742188
+            144.98536321,-37.86281559,14.9486083984375
+            144.98537314,-37.86284687,15.0864868164062
+            144.98538555,-37.86287634,14.3421020507812
+            144.98539652,-37.86290428,14.455078125
+            144.98540587,-37.86293322,14.41552734375
+            144.98541719,-37.86296328,14.6937255859375
+            144.9854288,-37.86299082,14.836181640625
+            144.98544216,-37.86301334,15.1196899414062
+            144.9854541,-37.86303514,14.9232788085938
+            144.98546055,-37.8630526,15.12939453125
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>Rosamond rd </name>
+        <TimeStamp>
+          <when>2026-12-14T09:11:02+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">Chapel st end of Rosamond Rd on east side </SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/Rosamond rd .jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">Rosamond rd </SimpleData>
+            <SimpleData name="Photo Date">2026:12:14</SimpleData>
+            <SimpleData name="Photo Timestamp">09:11:43</SimpleData>
+            <SimpleData name="Photo Location">-37.869722, -144.990265</SimpleData>
+            <SimpleData name="Photo Altitude">13.68 m</SimpleData>
+            <SimpleData name="Photo Orientation">41</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.990202367154,-37.8697406603498,10.8129186630249
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Rosamond rd between Chapel and woodstock</name>
+        <TimeStamp>
+          <when>2026-12-14T09:13:07+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">228955
+East side 
+Rosamond rd</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/Rosamond rd between Chapel and woodstock.jpg" /><br /><img src="images/Rosamond rd between Chapel and woodstock (1).jpg" /><br /><img src="images/Rosamond rd between Chapel and woodstock (2).jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">Rosamond rd between Chapel and woodstock;Rosamond rd between Chapel and woodstock (1);Rosamond rd between Chapel and woodstock (2)</SimpleData>
+            <SimpleData name="Photo Date">2026:12:14;2026:12:14;2026:12:14</SimpleData>
+            <SimpleData name="Photo Timestamp">09:18:32;09:24:31;09:24:27</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra;None;None</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.99027899,-37.86973448,14.7443237304688
+            144.99031498,-37.86974134,15.6934814453125
+            144.99034755,-37.86974689,16.21533203125
+            144.99037828,-37.86975434,16.8975830078125
+            144.99040955,-37.86976209,17.2828979492188
+            144.99044004,-37.86976879,17.5801391601562
+            144.9904709,-37.86977393,17.5632934570312
+            144.99050182,-37.86978056,18.07421875
+            144.99053406,-37.86978587,18.283447265625
+            144.99056989,-37.86978722,18.15869140625
+            144.99060278,-37.86978504,17.7144775390625
+            144.99063571,-37.86977909,18.1895141601562
+            144.99065445,-37.86979334,18.2933349609375
+            144.99066691,-37.86983376,17.8655395507812
+            144.99066429,-37.86981419,17.2598876953125
+            144.99068672,-37.86982197,16.52197265625
+            144.9907144,-37.8698257,16.862548828125
+            144.99073619,-37.86981907,17.2260131835938
+            144.99072636,-37.86979829,15.84423828125
+            144.99075272,-37.86979964,15.2266235351562
+            144.99078278,-37.86980711,15.9024658203125
+            144.99080579,-37.86980775,16.3226318359375
+            144.99083417,-37.86981581,16.1631469726562
+            144.99085679,-37.86982024,16.6484375
+            144.99088056,-37.86981858,16.2396240234375
+            144.99089638,-37.8698341,15.8884887695312
+            144.99092763,-37.86984282,16.284912109375
+            144.99095441,-37.86984214,16.3349609375
+            144.99096462,-37.86982198,16.4396362304688
+            144.99097354,-37.86979823,16.7694702148438
+            144.9910009,-37.86980218,16.9544677734375
+            144.99102512,-37.86980998,16.59326171875
+            144.99105703,-37.86981258,15.8062744140625
+            144.99107598,-37.86982512,15.9625854492188
+            144.99110525,-37.86982831,14.9461059570312
+            144.99110224,-37.86984646,14.051513671875
+            144.99112876,-37.8698541,14.3834838867188
+            144.99115149,-37.86984529,14.380615234375
+            144.9911798,-37.8698618,14.94482421875
+            144.99120648,-37.86985711,14.8045654296875
+            144.99122994,-37.86985843,14.2633666992188
+            144.9912575,-37.8698632,14.164794921875
+            144.99128156,-37.86986,14.2161865234375
+            144.99131202,-37.8698693,14.5459594726562
+            144.99134401,-37.86987429,14.5757446289062
+            144.9913739,-37.86987795,15.0582275390625
+            144.99140164,-37.86987984,15.6051025390625
+            144.99142895,-37.86987762,15.63037109375
+            144.99145583,-37.86988909,14.71630859375
+            144.9914812,-37.86988293,14.4662475585938
+            144.99151572,-37.86988686,13.885498046875
+            144.99154332,-37.86988982,14.07666015625
+            144.99157144,-37.86989538,14.1669921875
+            144.99160036,-37.86990199,14.39453125
+            144.99163086,-37.86990605,14.7504272460938
+            144.99165582,-37.86988874,14.5955810546875
+            144.99168275,-37.86989646,15.0791625976562
+            144.99171003,-37.86990438,15.043701171875
+            144.99173159,-37.86989843,15.8031616210938
+            144.99176315,-37.86990114,16.4722900390625
+            144.99179369,-37.86990305,16.1771240234375
+            144.991821,-37.86990981,16.2427368164062
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>RPA-9-WELLINGTON-S</name>
+        <TimeStamp>
+          <when>2026-12-01T12:13:08+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RPA-9
+WELLINGTON 
+     from ROBERTSON AV to St KILDA Rf
+PERMIT ZONE </SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/RPA-9-WELLINGTON-S.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">RPA-9-WELLINGTON-S</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">12:13:49</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.98602466,-37.856786,29.8662986755371
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>Track 13</name>
+        <TimeStamp>
+          <when>2026-12-16T12:02:22+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.97992324,-37.85342152,6.65542602539062
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>Track 14</name>
+        <TimeStamp>
+          <when>2026-12-16T12:02:57+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.98044302,-37.85335919,7.14910888671875
+            144.98045407,-37.85330499,7.68585205078125
+            144.98041366,-37.85320697,7.21197509765625
+            144.98036602,-37.85306504,6.893310546875
+            144.98031293,-37.85291336,6.9619140625
+            144.98025918,-37.85276621,6.88507080078125
+            144.980206,-37.85261962,7.07659912109375
+            144.9801528,-37.85246898,7.04751586914062
+            144.98009966,-37.85232244,6.94464111328125
+            144.98004791,-37.85217704,6.78231811523438
+            144.98000216,-37.85203707,6.86361694335938
+            144.9799355,-37.85189764,6.76943969726562
+            144.97988231,-37.85176463,5.55532836914062
+            144.97983702,-37.8516282,7.00588989257812
+            144.9797981,-37.8515025,7.4781494140625
+            144.97976526,-37.85141127,7.415283203125
+            144.979735,-37.85131783,7.69342041015625
+            144.97969499,-37.85120728,6.81307983398438
+            144.97964665,-37.85108075,6.27517700195312
+            144.97960396,-37.85094538,5.86459350585938
+            144.97955259,-37.85080123,8.87033081054688
+            144.97951239,-37.85069198,10.2166137695312
+            144.97947937,-37.85061413,11.1912231445312
+            144.97946158,-37.85055869,11.9882202148438
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>Track 15</name>
+        <TimeStamp>
+          <when>2026-12-16T12:04:09+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.9793489,-37.85028116,10.6779479980469
+            144.97931919,-37.85016511,10.9887084960938
+            144.97927428,-37.8500337,9.970703125
+            144.97920567,-37.84984845,9.9200439453125
+            144.97914284,-37.84967777,10.4180297851562
+            144.97908826,-37.849498,12.8192138671875
+            144.97902235,-37.84931763,13.406494140625
+            144.97895752,-37.84913654,13.4939575195312
+            144.9788937,-37.84894597,12.639892578125
+            144.97882327,-37.84875439,13.887939453125
+            144.97875651,-37.84855869,14.1446533203125
+            144.97868877,-37.84835868,15.5789184570312
+            144.97866102,-37.84819494,17.5989990234375
+            144.97861268,-37.8480763,21.2864379882812
+            144.97859614,-37.84801369,21.4865112304688
+            144.97855701,-37.8479803,21.565673828125
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>Track 16</name>
+        <TimeStamp>
+          <when>2026-12-16T12:04:55+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.97848485,-37.84793916,16.6032104492188
+            144.9784041,-37.84780417,15.3568725585938
+            144.9783699,-37.84766151,14.44091796875
+            144.9783127,-37.84750883,14.4937744140625
+            144.97835604,-37.84740333,10.9633483886719
+            144.97831811,-37.84723295,8.2449951171875
+            144.97823272,-37.8470265,7.28070068359375
+            144.9781854,-37.84677562,6.58706665039062
+            144.97809211,-37.84654951,5.4696044921875
+            144.97800789,-37.84638858,5.56240844726562
+            144.97797015,-37.84632606,4.89199829101562
+            144.977936,-37.84631185,4.82940673828125
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>Track 17</name>
+        <TimeStamp>
+          <when>2026-12-16T12:05:37+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.9769827,-37.84648255,8.39312744140625
+            144.97699646,-37.84655778,9.95675659179688
+            144.97705027,-37.84671258,8.85214233398438
+            144.97713922,-37.84695294,9.51394653320312
+            144.97723108,-37.84721919,8.93045043945312
+            144.97733134,-37.84749059,8.7335205078125
+            144.9774181,-37.84774534,8.94107055664062
+            144.97749122,-37.84795737,8.65859985351562
+            144.97754519,-37.84810043,8.20639038085938
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>Track 18</name>
+        <TimeStamp>
+          <when>2026-12-16T12:06:42+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.97859672,-37.84813317,8.86050415039062
+            144.97866509,-37.8482546,9.85302734375
+            144.97869962,-37.84839335,11.8082275390625
+            144.97872173,-37.84855832,12.9840087890625
+            144.97877781,-37.8487452,12.7664184570312
+            144.97884108,-37.84893267,13.8211059570312
+            144.97893806,-37.8491384,13.2594604492188
+            144.97903812,-37.84935935,14.93505859375
+            144.97913869,-37.84959532,15.4232177734375
+            144.97925162,-37.84982865,14.7838134765625
+            144.97932758,-37.85006424,14.9584350585938
+            144.97940177,-37.85026096,14.0732421875
+            144.97942495,-37.85033457,11.8377380371094
+            144.97941485,-37.85038628,9.651611328125
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>Track 19</name>
+        <TimeStamp>
+          <when>2026-12-16T12:07:27+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.97811723,-37.85047181,3.00946044921875
+            144.97806008,-37.85028138,2.730224609375
+            144.97800713,-37.85007901,2.91085815429688
+            144.97795427,-37.84991093,2.94113159179688
+            144.9779177,-37.84979727,3.02841186523438
+            144.97789633,-37.84971787,3.4681396484375
+            144.97788036,-37.84966564,2.072265625
+            144.97786985,-37.84964465,2.27462768554688
+            144.97786994,-37.84962566,1.60968017578125
+            144.97784004,-37.84952025,2.40475463867188
+            144.97778996,-37.8493435,1.76760864257812
+            144.97772551,-37.84912978,2.43991088867188
+            144.97765128,-37.84888326,3.0853271484375
+            144.97756863,-37.8486319,4.06027221679688
+            144.97747721,-37.84837775,4.66201782226562
+            144.9773856,-37.84811513,4.69833374023438
+            144.97729649,-37.84783234,5.5782470703125
+            144.97719517,-37.84755343,5.36782836914062
+            144.97708986,-37.84727101,5.72274780273438
+            144.97698836,-37.84699034,5.64102172851562
+            144.97688456,-37.84670809,5.2481689453125
+            144.97678404,-37.84642931,4.2847900390625
+            144.97667762,-37.84614396,4.59613037109375
+            144.97657503,-37.84585884,4.71978759765625
+            144.97646677,-37.84556481,5.5322265625
+            144.97636273,-37.84527577,6.00103759765625
+            144.97625427,-37.84497927,6.34341430664062
+            144.97614859,-37.84468209,6.70428466796875
+            144.97604258,-37.84437841,6.56008911132812
+            144.97593749,-37.84407888,6.61965942382812
+            144.975827,-37.84377315,6.41647338867188
+            144.97571565,-37.84347079,6.40780639648438
+            144.97560657,-37.84316521,6.64907836914062
+            144.97550041,-37.84287045,6.51779174804688
+            144.9753916,-37.84257286,5.94052124023438
+            144.97528461,-37.84227547,5.4124755859375
+            144.9751782,-37.84197069,4.83538818359375
+            144.975069,-37.8416676,4.41571044921875
+            144.97495604,-37.84135983,3.86669921875
+            144.97484478,-37.84105893,3.5718994140625
+            144.97473461,-37.84075562,3.42498779296875
+            144.9746275,-37.84045563,3.47799682617188
+            144.9745183,-37.84014924,3.29269409179688
+            144.97440453,-37.83984639,2.97836303710938
+            144.97429039,-37.83954062,3.00265502929688
+            144.97418013,-37.83923822,3.42654418945312
+            144.9740717,-37.83893934,3.3140869140625
+            144.97397206,-37.83866955,3.49163818359375
+            144.97387661,-37.83841256,3.66177368164062
+            144.97379593,-37.8381947,3.82461547851562
+            144.9737384,-37.83804563,3.99392700195312
+            144.97369042,-37.83792015,4.00772094726562
+            144.97363039,-37.83777163,4.29318237304688
+            144.97356882,-37.83762247,4.30459594726562
+            144.97351523,-37.83749194,4.47161865234375
+            144.97346578,-37.83737234,4.57025146484375
+            144.97342074,-37.83725821,4.8958740234375
+            144.97337545,-37.83714811,4.83499145507812
+            144.97332975,-37.83703957,4.8389892578125
+            144.97328944,-37.83694132,4.78549194335938
+            144.97325527,-37.83685922,4.66860961914062
+            144.9732377,-37.8368161,4.32461547851562
+            144.97321818,-37.83677259,4.03890991210938
+            144.97317978,-37.83668703,3.90145874023438
+            144.97312683,-37.83657524,3.68310546875
+            144.97306434,-37.83645956,4.10165405273438
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>Track 20</name>
+        <TimeStamp>
+          <when>2026-12-16T12:10:28+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.97078706,-37.83559329,-0.992919921875
+            144.97061523,-37.83575238,-1.85885620117188
+            144.97041799,-37.83593038,-1.85015869140625
+            144.97020989,-37.8361022,-1.75827026367188
+            144.96998415,-37.83626972,-1.02157592773438
+            144.96975396,-37.83642937,-0.759735107421875
+            144.96951253,-37.83658641,-0.51904296875
+            144.96926842,-37.83673431,-0.277587890625
+            144.96900599,-37.83687587,0.09002685546875
+            144.96873769,-37.8370034,0.29193115234375
+            144.9684616,-37.83712225,0.633056640625
+            144.96822075,-37.83722409,0.7845458984375
+            144.9680379,-37.83729142,0.95562744140625
+            144.967943,-37.83732317,1.23617553710938
+            144.96791353,-37.83733094,1.25421142578125
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>Track 21</name>
+        <TimeStamp>
+          <when>2026-12-16T12:11:03+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.96789068,-37.83734217,1.5506591796875
+            144.96779783,-37.83737225,1.76693725585938
+            144.96761118,-37.83743196,1.9376220703125
+            144.96735205,-37.83751127,1.92929077148438
+            144.96705834,-37.83760238,2.55133056640625
+            144.96675552,-37.83769988,2.82196044921875
+            144.96644099,-37.83780548,3.25830078125
+            144.96612501,-37.83791824,3.16311645507812
+            144.96581436,-37.83803437,2.72088623046875
+            144.96551074,-37.83815247,2.22592163085938
+            144.96521406,-37.83827471,2.35748291015625
+            144.96493639,-37.8383915,2.41732788085938
+            144.96468542,-37.83849357,3.01837158203125
+            144.96447063,-37.83859674,3.21542358398438
+            144.9642881,-37.83868571,3.36007690429688
+            144.96416059,-37.83874625,3.16021728515625
+            144.96409746,-37.83877618,3.17343139648438
+            144.96406882,-37.83878832,3.236572265625
+            144.96404405,-37.83878347,3.8701171875
+            144.9639969,-37.83880828,3.77938842773438
+            144.96389859,-37.83885823,4.50286865234375
+            144.96374584,-37.8389334,3.98318481445312
+            144.96356436,-37.83902725,4.36166381835938
+            144.9633609,-37.8391345,4.79568481445312
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>Track 22</name>
+        <TimeStamp>
+          <when>2026-12-16T12:12:30+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.96272563,-37.83948027,5.46282958984375
+            144.96248153,-37.83961277,4.71853637695312
+            144.96222876,-37.83975989,4.9957275390625
+            144.96196925,-37.83992081,5.72830200195312
+            144.96172673,-37.84008967,6.37933349609375
+            144.9614841,-37.84027747,6.36373901367188
+            144.9612433,-37.84046258,6.34796142578125
+            144.96099452,-37.84065662,6.57440185546875
+            144.96074818,-37.84085592,6.669677734375
+            144.96050492,-37.84105723,5.99725341796875
+            144.9602813,-37.84124594,5.3460693359375
+            144.96007512,-37.84144321,5.12600708007812
+            144.95990127,-37.84163819,4.2412109375
+            144.95977334,-37.84179633,3.78823852539062
+            144.95967768,-37.84190183,4.09207153320312
+            144.95962322,-37.84196193,3.98770141601562
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>Track 23</name>
+        <TimeStamp>
+          <when>2026-12-16T12:14:00+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.95929579,-37.84230352,4.86245727539062
+            144.95912274,-37.84245287,4.93179321289062
+            144.95892967,-37.84261748,5.20159912109375
+            144.95872364,-37.8427946,4.94540405273438
+            144.95850012,-37.84298955,5.20315551757812
+            144.95827619,-37.84318457,5.14569091796875
+            144.95805162,-37.84338735,5.00048828125
+            144.95782691,-37.84358864,4.89035034179688
+            144.95759156,-37.84379029,5.310791015625
+            144.95735935,-37.84398995,5.089599609375
+            144.95712887,-37.84419369,4.81863403320312
+            144.95690428,-37.8443939,4.67227172851562
+            144.95667924,-37.84459617,4.655029296875
+            144.95645696,-37.84479364,4.73748779296875
+            144.9562289,-37.84499458,4.68426513671875
+            144.95600205,-37.84518795,4.58877563476562
+            144.95577918,-37.84538468,4.32424926757812
+            144.95558316,-37.84555181,4.34652709960938
+            144.95543727,-37.84567621,3.98028564453125
+            144.95536215,-37.84575586,4.2603759765625
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>Track 24</name>
+        <TimeStamp>
+          <when>2026-12-16T12:14:49+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.95502446,-37.84626745,4.18658447265625
+            144.95476144,-37.84635598,5.14627075195312
+            144.95455832,-37.84652604,5.70034790039062
+            144.95433214,-37.84671813,4.83203125
+            144.95409376,-37.84692441,5.18899536132812
+            144.95385379,-37.84712952,4.76568603515625
+            144.9536182,-37.84732199,3.90347290039062
+            144.95339646,-37.84751572,3.3018798828125
+            144.95318134,-37.84770311,3.33416748046875
+            144.95295914,-37.84789406,2.67019653320312
+            144.95273468,-37.84808856,2.21853637695312
+            144.95251063,-37.84829081,2.3692626953125
+            144.95227978,-37.84849237,2.68496704101562
+            144.95207154,-37.84868254,2.57388305664062
+            144.95189361,-37.84884615,3.47128295898438
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>Track 8</name>
+        <TimeStamp>
+          <when>2026-12-14T09:25:25+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/Track 8.jpg" /><br /><img src="images/Track 8 (1).jpg" /><br /><img src="images/Track 8 (4).jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">Track 8;Track 8 (1);Track 8 (4)</SimpleData>
+            <SimpleData name="Photo Date">2026:12:14;2026:12:14;2026:12:14</SimpleData>
+            <SimpleData name="Photo Timestamp">09:26:36;09:27:22;09:27:18</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra;None;None</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.99205443,-37.86997035,15.0410766601562
+            144.99208074,-37.86997869,14.9369506835938
+            144.99211438,-37.86998277,15.3305053710938
+            144.99214795,-37.86998712,15.578125
+            144.99218143,-37.86999032,15.5767822265625
+            144.99221185,-37.86998923,15.7371215820312
+            144.99224372,-37.86999395,15.9814453125
+            144.99227833,-37.86999609,15.737548828125
+            144.99230665,-37.86999587,15.4827880859375
+            144.99233169,-37.8700031,15.75830078125
+            144.99236424,-37.87001047,14.9989013671875
+            144.99239702,-37.87001233,14.77490234375
+            144.99242387,-37.87000374,14.8510131835938
+            144.99244634,-37.86999691,14.9801025390625
+            144.99246285,-37.87000935,14.854736328125
+            144.99249102,-37.87001526,14.7216186523438
+            144.99250964,-37.86999851,14.0156860351562
+            144.99252026,-37.87001475,14.1825561523438
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>Track 9</name>
+        <TimeStamp>
+          <when>2026-12-14T09:27:57+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style2</styleUrl>
+        <LineString>
+          <altitudeMode>absolute</altitudeMode>
+          <coordinates>
+            144.99252239,-37.87003587,17.6238403320312
+            144.99255117,-37.87004065,17.5095825195312
+            144.99257688,-37.87004149,17.518310546875
+            144.9926092,-37.87003776,17.3255615234375
+            144.9926342,-37.87003962,17.3623046875
+            144.99266022,-37.87004406,17.4576416015625
+            144.99268281,-37.87004171,15.6901245117188
+            144.992713,-37.87004791,15.6675415039062
+            144.99274476,-37.87004456,15.5298461914062
+            144.99277127,-37.87004756,15.561279296875
+            144.99280326,-37.87005765,15.6411743164062
+            144.99283397,-37.8700623,15.4122924804688
+            144.99285924,-37.87005938,15.732177734375
+            144.99286628,-37.87003668,16.0865478515625
+            144.99282834,-37.87003169,16.41748046875
+            144.99284967,-37.87006772,16.5079956054688
+            144.9928829,-37.87006902,16.2645874023438
+            144.99291751,-37.8700713,16.099853515625
+            144.99294972,-37.87007701,16.1513671875
+            144.99298271,-37.87008384,15.9124755859375
+            144.9930164,-37.87008624,16.056884765625
+            144.9930508,-37.87008934,16.128662109375
+            144.99308317,-37.87009435,16.03466796875
+            144.99311175,-37.87009055,15.8441162109375
+            144.99315796,-37.87009208,15.063720703125
+            144.99318103,-37.87009696,15.0330810546875
+            144.99320716,-37.87009996,14.8463745117188
+          </coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>W-33882232-BTP1</name>
+        <TimeStamp>
+          <when>2026-12-01T11:31:43+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229358
+RPA-8
+PEA-4
+BEATRICE ST 
+ from Queens Rd to Queens Ln
+MELBOURNE 3004
+North side 
+PayStay 33882232
+Meter ID BTP1
+2P TICKET / Mon-Fri / 0800-1800</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/W-33882232-BTP1.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">W-33882232-BTP1</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:32:28</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97769802,-37.84811921,16.483715057373
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>W-33882236-BTP2</name>
+        <TimeStamp>
+          <when>2026-12-01T11:26:47+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">RD SEGMENT ID 229358
+RPA-8
+PEA-4
+BEATRICE ST
+       from Queens Ln to St Kilda Rd 
+MELBOURNE 3004
+North side 
+PayStay 33882236
+Meter ID BTP2
+2P TICKET / Mon-Fri / 0800-1800</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/W-33882236-BTP2.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">W-33882236-BTP2</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:27:10</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97862209,-37.8478847,28.6455078125
+          </coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>W-33882246-RYP1</name>
+        <TimeStamp>
+          <when>2026-12-01T11:11:00+11:00</when>
+        </TimeStamp>
+        <styleUrl>#style1</styleUrl>
+        <ExtendedData>
+          <SchemaData schemaUrl="#schema0">
+            <SimpleData name="Description">ROY ST
+      from Queens Rd to Queens Ln
+PayStay 33882246
+Meter ID RYP1
+2P TICKET 
+MON-FRI 
+0800-1800 
+
+RPA-8</SimpleData>
+            <SimpleData name="pdfmaps_photos"><![CDATA[<img src="images/33882246-W.jpg" /><br />]]></SimpleData>
+            <SimpleData name="Photo Name">33882246-W</SimpleData>
+            <SimpleData name="Photo Date">2026:12:01</SimpleData>
+            <SimpleData name="Photo Timestamp">11:12:03</SimpleData>
+            <SimpleData name="Photo Location">None</SimpleData>
+            <SimpleData name="Photo Altitude">None</SimpleData>
+            <SimpleData name="Photo Orientation">None</SimpleData>
+            <SimpleData name="Device Type">samsung Galaxy S26 Ultra</SimpleData>
+          </SchemaData>
+        </ExtendedData>
+        <Point>
+          <coordinates>
+            144.97707444,-37.84646075,12.394383430481
+          </coordinates>
+        </Point>
+      </Placemark>
+    </Folder>
+    <Style id="style0">
+      <IconStyle>
+        <color>802f80ff</color>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/red_pin.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+      <LineStyle>
+        <color>ff2f80ff</color>
+        <width>4</width>
+      </LineStyle>
+      <PolyStyle>
+        <color>802f80ff</color>
+      </PolyStyle>
+    </Style>
+    <Style id="style1">
+      <IconStyle>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/red_pin.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+    </Style>
+    <Style id="style2">
+      <LineStyle>
+        <color>ff2f80ff</color>
+        <width>4</width>
+      </LineStyle>
+      <PolyStyle>
+        <fill>0</fill>
+      </PolyStyle>
+    </Style>
+    <Style id="style3">
+      <LineStyle>
+        <color>ff48d1ff</color>
+        <width>4</width>
+      </LineStyle>
+      <PolyStyle>
+        <fill>0</fill>
+      </PolyStyle>
+    </Style>
+    <Style id="style4">
+      <IconStyle>
+        <Icon>
+          <href>http://download.avenza.com/images/pdfmaps_icons/yellow_pin.png</href>
+        </Icon>
+        <hotSpot x="0.5" xunits="fraction" y="0.5" yunits="fraction"/>
+      </IconStyle>
+    </Style>
+  </Document>
+</kml>

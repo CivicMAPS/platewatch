@@ -147,11 +147,12 @@ it('rows from before 1.6.7 bind once settings are loaded; with no server connect
 });
 
 it('Send everything also releases held rows of every kind; held records can be sent here or stop being held', async () => {
-  const { db, OUTBOX_HELD } = await import('../src/lib/db');
+  const { db, OUTBOX_HELD, OUTBOX_OWN } = await import('../src/lib/db');
   const { releaseHeldRecords } = await import('../src/lib/backend');
   await (await db()).put('outbox', { key: 'service:N1', kind: 'service', id: 'N1', queuedAt: 5, attempts: 0, dest: OUTBOX_HELD });
   await enqueueAll();
-  expect((await getOutbox()).find((o) => o.key === 'service:N1')?.dest).toBe(A);
+  // A notice job keeps its own server (the scope in its id).
+  expect((await getOutbox()).find((o) => o.key === 'service:N1')?.dest).toBe(OUTBOX_OWN);
   // Queued for B while connected to A: held. "Send them here" moves only those to A; "stop holding" drops them.
   await (await db()).put('outbox', { key: 'hotEvent:h1', kind: 'hotEvent', id: 'h1', queuedAt: 6, attempts: 0, dest: B });
   await (await db()).put('outbox', { key: 'hotEvent:h2', kind: 'hotEvent', id: 'h2', queuedAt: 7, attempts: 0, dest: OUTBOX_HELD });
@@ -173,4 +174,33 @@ it('lists seeded for a new server go to it, though they went to another server b
   connect(B);
   await enqueueLists();
   expect((await getOutbox()).map((o) => [o.key, o.dest])).toEqual([['list:L1', B]]);
+});
+
+it('a tag delivered to one server goes to the server connected when it changes again (keyed by plate, not by record)', async () => {
+  await putFlag(tag('TAG1'));
+  await syncNow();
+  expect(tagPuts(A)).toBe(1);
+  connect(B);
+  await putFlag({ ...tag('TAG1'), createdAt: 11 });
+  expect((await getOutbox()).map((o) => [o.key, o.dest])).toEqual([['flag:TAG1', B]]);
+});
+
+it('notice jobs keep the server they were signed or queued for, whichever server is bound or connected', async () => {
+  const { db, enqueue, bindLegacyOutbox, outboxSummary, OUTBOX_OWN } = await import('../src/lib/db');
+  const { evidenceJob } = await import('../src/lib/signer');
+  // Queued with no server connected: not claimed by the next server.
+  connect('');
+  await enqueue('evidence', evidenceJob(A, 'sX'));
+  connect(B);
+  await syncNow();
+  expect((await getOutbox()).map((o) => [o.kind, o.dest])).toEqual([['evidence', OUTBOX_OWN]]);
+  expect(await outboxSummary(B)).toMatchObject({ waiting: 0, elsewhere: 1 });
+  expect(await outboxSummary(A)).toMatchObject({ waiting: 1, elsewhere: 0 });
+  // From before 1.6.7: bound to its own scope; a service refused then (voided notice) is moot.
+  await (await db()).put('outbox', { key: 'service:N2', kind: 'service', id: `${A}|N2`, queuedAt: 5, attempts: 1, rejected: true, lastError: 'voided' });
+  await (await db()).put('outbox', { key: 'infringement:N3', kind: 'infringement', id: 'N3', queuedAt: 6, attempts: 0 });
+  await bindLegacyOutbox(B);
+  const rows = Object.fromEntries((await getOutbox()).map((o) => [o.key, o]));
+  expect(rows['service:N2']).toMatchObject({ dest: OUTBOX_OWN, superseded: true });
+  expect(rows['infringement:N3']?.dest).toBe(OUTBOX_OWN);
 });

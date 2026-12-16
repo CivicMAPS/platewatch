@@ -944,6 +944,21 @@ let deliveredTo = new Map<string, string>();
 /** A sentinel server for rows from before 1.6.7 found with no server connected: sent only when the officer sends everything. */
 export const OUTBOX_HELD = 'held:unbound';
 
+/**
+ * Notice jobs are tied to their server already (the signing key's scope, or the scope in the job
+ * id): their rows carry OUTBOX_OWN and the send functions decide, never the binding below.
+ */
+export const OUTBOX_OWN = 'own:scope';
+const SELF_SCOPED = new Set<OutboxKind>(['infringement', 'voidRequest', 'evidence', 'infringementPhoto', 'service', 'amendment']);
+/** The server a notice job names in its id (evidence, service, notice photo), if it names one. */
+function ownScope(kind: OutboxKind, id: string): string | undefined {
+  if (kind !== 'evidence' && kind !== 'service' && kind !== 'infringementPhoto') return undefined;
+  const i = id.indexOf('|');
+  return i > 0 ? id.slice(0, i) : undefined;
+}
+/** Records made on this device and later changed here: a change follows the record to its server. */
+const FOLLOWS_DELIVERY = new Set<OutboxKind>(['scan', 'observation', 'hotEvent']);
+
 let outboxDestination: () => string = () => '';
 /** The backend client says which server queued changes are for (its server while connected, else ''). */
 export function setOutboxDestination(fn: () => string): void {
@@ -958,7 +973,9 @@ export async function queue(store: OutboxStore, kind: OutboxKind, id: string, no
   const key = `${kind}:${id}`;
   const prev = await store.get(key);
   // Strictly increasing, so a change made while a send is in flight is never dropped by removeOutbox.
-  const dest = rebind ? outboxDestination() : prev?.dest ?? deliveredTo.get(key) ?? outboxDestination();
+  const dest = SELF_SCOPED.has(kind) ? OUTBOX_OWN
+    : rebind ? outboxDestination()
+    : prev?.dest ?? (FOLLOWS_DELIVERY.has(kind) ? deliveredTo.get(key) : undefined) ?? outboxDestination();
   await store.put({ key, kind, id, queuedAt: Math.max(now, (prev?.queuedAt ?? 0) + 1), attempts: 0, dest });
 }
 
@@ -969,7 +986,12 @@ export async function queue(store: OutboxStore, kind: OutboxKind, id: string, no
  */
 export async function bindLegacyOutbox(dest: string): Promise<void> {
   const tx = (await db()).transaction('outbox', 'readwrite');
-  for (const row of await tx.store.getAll()) if (row.dest === undefined) await tx.store.put({ ...row, dest: dest || OUTBOX_HELD });
+  for (const row of await tx.store.getAll()) {
+    if (row.dest !== undefined) continue;
+    // Before 1.6.7 only a service for a voided or cancelled notice was refused for good: moot (R10).
+    const moot = row.kind === 'service' && row.rejected ? { superseded: true } : {};
+    await tx.store.put({ ...row, ...moot, dest: SELF_SCOPED.has(row.kind) ? OUTBOX_OWN : dest || OUTBOX_HELD });
+  }
   await tx.done;
 }
 
@@ -1029,7 +1051,8 @@ export async function outboxSummary(dest: string): Promise<{ waiting: number; re
   let elsewhere = 0;
   const refused: RefusedOutboxItem[] = [];
   for (const it of await (await db()).getAll('outbox')) {
-    if (it.dest && it.dest !== dest) elsewhere++;
+    const scope = it.dest === OUTBOX_OWN ? ownScope(it.kind, it.id) ?? dest : it.dest;
+    if (scope && scope !== dest) elsewhere++;
     else if (it.rejected) refused.push({ key: it.key, kind: it.kind, id: it.id, error: it.lastError ?? 'Refused by the server.', attempts: it.attempts, queuedAt: it.queuedAt, ...(it.superseded ? { superseded: true } : {}) });
     else waiting++;
   }
@@ -1043,10 +1066,10 @@ export async function removeOutbox(key: string, queuedAt: number): Promise<void>
   const cur = await tx.objectStore('outbox').get(key);
   if (cur && cur.queuedAt === queuedAt) {
     await tx.objectStore('outbox').delete(key);
-    if (cur.dest) await tx.objectStore('delivered').put({ key, dest: cur.dest });
+    if (cur.dest && FOLLOWS_DELIVERY.has(cur.kind)) await tx.objectStore('delivered').put({ key, dest: cur.dest });
   }
   await tx.done;
-  if (cur && cur.queuedAt === queuedAt && cur.dest) deliveredTo.set(key, cur.dest);
+  if (cur && cur.queuedAt === queuedAt && cur.dest && FOLLOWS_DELIVERY.has(cur.kind)) deliveredTo.set(key, cur.dest);
 }
 
 /**
@@ -1060,7 +1083,7 @@ export async function releaseHeld(action: 'here' | 'discard'): Promise<number> {
   const tx = (await db()).transaction('outbox', 'readwrite');
   let n = 0;
   for (const row of await tx.store.getAll()) {
-    if (!row.dest || row.dest === here) continue;
+    if (!row.dest || row.dest === here || row.dest === OUTBOX_OWN) continue;
     if (action === 'discard') await tx.store.delete(row.key);
     else await tx.store.put({ ...row, dest: here, rejected: false, attempts: 0, lastError: undefined, queuedAt: row.queuedAt + 1 });
     n++;
@@ -1107,7 +1130,7 @@ export async function enqueueAll(): Promise<number> {
   for (const id of events) await queue(tx.store, 'hotEvent', id, now, true);
   for (const id of flags) await queue(tx.store, 'flag', id, now, true);
   // Rows of any other kind held with no known server (from before 1.6.7) go too (review R03).
-  for (const row of await tx.store.getAll()) if (row.dest === OUTBOX_HELD) await tx.store.put({ ...row, dest: outboxDestination() });
+  for (const row of await tx.store.getAll()) if (row.dest === OUTBOX_HELD) await tx.store.put({ ...row, dest: SELF_SCOPED.has(row.kind) ? OUTBOX_OWN : outboxDestination() });
   await tx.done;
   return scans.length + obs.length + events.length + flags.length + lists.length;
 }

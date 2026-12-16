@@ -666,9 +666,11 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(await classifyLegacyNotices(db, false)).toBe(0);
     expect((await call('GET', `/api/console/infringements/${a}`, { staff: sup })).json.infringement.caseClass).toBe('operational');
     expect((await db.query("select data from audit_log where action = 'legacy_notices_classified' order by id desc limit 1")).rows[0]!.data).toEqual({ to: 'operational', count: 2 });
+    // A test server leaves them for the live start: never acted on in the meantime.
     await db.query("update infringements set case_class = 'legacy' where number = $1", [b]);
-    expect(await classifyLegacyNotices(db, true)).toBe(1);
-    expect((await call('GET', `/api/console/infringements/${b}`, { staff: sup })).json.infringement.caseClass).toBe('unknown');
+    expect(await classifyLegacyNotices(db, true)).toBe(0);
+    expect((await call('GET', `/api/console/infringements/${b}`, { staff: sup })).json.infringement.caseClass).toBe('legacy');
+    expect(await classifyLegacyNotices(db, false)).toBe(1);
   });
 
   it('review R07: a test notice cannot void a real one by reissuing it', async () => {

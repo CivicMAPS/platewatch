@@ -167,10 +167,10 @@ if (tenancy.mode === 'unmoved') {
   }
 }
 
-// Review R07: notices from before case classes take this server's mode (once, audited).
+// Review R07: notices from before case classes become operational on a live start (audited); a test server leaves them.
 for (const o of opened) {
   const n = await classifyLegacyNotices(o.db, testIssues);
-  if (n) console.log(`[platewatch-server] ${o.label}: ${n} notice(s) from before case classes classed ${testIssues ? 'unknown (test server)' : 'operational'}`);
+  if (n) console.log(`[platewatch-server] ${o.label}: ${n} notice(s) from before case classes classed operational`);
 }
 
 // Accounts, sessions and grants (WS4 S1b) need the contexts: not before the data move.

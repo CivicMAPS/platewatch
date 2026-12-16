@@ -13,7 +13,7 @@
 import { requireTestBackend, isTestBackend, checkService, testIssueAllowed, TEST_ISSUES_FEATURE } from './noticeApproval';
 import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
-import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, outboxSummary, releaseHeld, resolveRefused, type RefusedOutboxItem, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
+import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, outboxSummary, releaseHeld, resolveRefused, OUTBOX_OWN, type RefusedOutboxItem, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
@@ -250,6 +250,8 @@ async function pushOutbox(): Promise<void> {
   if (!scope) return;
   const items: OutboxItem[] = [];
   for (const item of await getOutbox()) {
+    // A notice job is tied to its server by its own scope: its send function decides.
+    if (item.dest === OUTBOX_OWN && !item.rejected) { items.push(item); continue; }
     // Not yet bound (from before 1.6.7, settings not loaded yet): left for bindLegacyQueue.
     if (item.rejected || item.dest === undefined || (item.dest && item.dest !== scope)) continue;
     if (!item.dest && !(await claimOutbox(item.key, item.queuedAt, scope))) continue;
@@ -350,7 +352,7 @@ async function pushItems(items: OutboxItem[]): Promise<void> {
     if (it.kind !== 'voidRequest' && it.kind !== 'evidence' && it.kind !== 'infringementPhoto' && it.kind !== 'service' && it.kind !== 'restrictionReport' && it.kind !== 'flag') continue;
     try {
       const done =
-        it.kind === 'voidRequest' ? (await pushVoidRequest(it.id), true)
+        it.kind === 'voidRequest' ? await pushVoidRequest(it.id)
         : it.kind === 'service' ? await pushService(it.id)
         : it.kind === 'infringementPhoto' ? await pushInfringementPhoto(it.id)
         : it.kind === 'restrictionReport' ? await pushRestrictionReport(it.id)
@@ -809,12 +811,15 @@ async function pushAmendments(items: OutboxItem[]): Promise<void> {
   if (failure) throw failure;
 }
 
-async function pushVoidRequest(number: string): Promise<void> {
+/** False (kept queued) while the notice was signed for another backend: the void goes to the server that holds it. */
+async function pushVoidRequest(number: string): Promise<boolean> {
   const b = await getBundle(number);
+  if (b && b.keyId !== (await deviceKey()).keyId) return false;
   const scan = b ? await getScan(b.scanId) : undefined;
   const v = scan?.infringement?.number === number ? scan.infringement.voidRequest : undefined;
-  if (!v) return;
+  if (!v) return true;
   await send('POST', `/api/infringements/${encodeURIComponent(number)}/void-request`, { json: { reason: v.reason, note: v.note, requestedAt: v.requestedAt, officerNumber: settingsRef().officerNumber } });
+  return true;
 }
 
 /**

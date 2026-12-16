@@ -1,0 +1,1945 @@
+{
+ "schema": "platewatch.list_removal.v1",
+ "council": "copp",
+ "createdAt": "2026-12-16T03:30:00.000Z",
+ "release": "CivicMAPS CoPP system lists 2026-12-16 (server audit)",
+ "from": "2026-12-16T02-26-06-372Z_platewatch-full_dismissed.json",
+ "note": "Console → Lists → Select from removal file, review, then Delete selected. Publish the v7 system lists first.",
+ "lists": [
+  {
+   "id": "0b1778ee-d59e-4dc8-95d6-a955fe6fdf32",
+   "name": "E Alexandra St · Alma Rd to Cardigan St",
+   "why": "Copy of E Alexandra St · Alma Rd to Cardigan St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "370174f7-960a-4d80-a372-96da6a910b3e",
+   "name": "E Alexandra St · Cardigan St to Inkerman St",
+   "why": "Copy of E Alexandra St · Cardigan St to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "114db7d3-c4ec-48d1-82b5-1c4d4ce1df57",
+   "name": "E Balston St · Inkerman St to Carlisle St",
+   "why": "Copy of E Balston St · Inkerman St to Carlisle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "dbd04bb2-14d7-4a77-ac3b-efd80358346e",
+   "name": "E Bell St · Hotham Gr to Dead End",
+   "why": "Copy of E Bell St · Hotham Gr to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "656d88b3-9212-4374-aab5-11f105799ecb",
+   "name": "E Blenheim St · Inkerman St to Carlisle St",
+   "why": "Copy of E Blenheim St · Inkerman St to Carlisle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "420bfaa6-5415-413f-ae1d-3c7ba1b25f6c",
+   "name": "E Boondara Gr · Alma Rd to Westbury Gr",
+   "why": "Copy of E Boondara Gr · Alma Rd to Westbury Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "1c99dac6-97d9-4ea6-9726-88d408fddb9f",
+   "name": "E Bowen St · Bothwell St to Grosvenor St",
+   "why": "Copy of E Bowen St · Bothwell St to Grosvenor St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "53a130eb-8e14-4fa2-9ba4-a48649e10a66",
+   "name": "E Brighton Rd · Albion St to Parking Area 13–14 Boundary",
+   "why": "Copy of E Brighton Rd · Albion St to Parking Area 13–14 Boundary made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "44d6dda2-b264-4199-882c-eae7b3e8ee83",
+   "name": "E Brighton Rd · Brunning St to Albion St",
+   "why": "Copy of E Brighton Rd · Brunning St to Albion St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "63aa8f51-fb59-4293-8811-80d05fc404d9",
+   "name": "E Brighton Rd · Carlisle St to Chapel St",
+   "why": "Copy of E Brighton Rd · Carlisle St to Chapel St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "39c8240e-390b-4b6f-95cd-09ed96c22c93",
+   "name": "E Brighton Rd · Chapel St to Grosvenor St",
+   "why": "Copy of E Brighton Rd · Chapel St to Grosvenor St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "89591e7e-1f69-40e9-a5e3-18fab347a5fd",
+   "name": "E Brighton Rd · Fuller Rd to Hotham Gr",
+   "why": "Copy of E Brighton Rd · Fuller Rd to Hotham Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "c8195513-c7e6-4dde-8eef-70bf8408e865",
+   "name": "E Brighton Rd · Glen Eira Rd to Victoria Ave",
+   "why": "Copy of E Brighton Rd · Glen Eira Rd to Victoria Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ac8f4703-1922-4f33-8824-9a5cd17742d0",
+   "name": "E Brighton Rd · Grosvenor St to Brunning St",
+   "why": "Copy of E Brighton Rd · Grosvenor St to Brunning St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "fe1437d1-0e54-439b-b45d-6b275bdabbac",
+   "name": "E Brighton Rd · Hotham Gr to Hotham St",
+   "why": "Copy of E Brighton Rd · Hotham Gr to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "989d7849-2eec-416c-822a-e7cbd8f09a24",
+   "name": "E Brighton Rd · Los Angeles Ct to Maryville St",
+   "why": "Copy of E Brighton Rd · Los Angeles Ct to Maryville St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "83fc8a3f-12a1-45e8-b54c-0d3bdb708fe6",
+   "name": "E Brighton Rd · Maryville St to Glen Eira Rd",
+   "why": "Copy of E Brighton Rd · Maryville St to Glen Eira Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f3165aa4-07cd-48bc-89ee-dbd3e2ca915d",
+   "name": "E Brighton Rd · Parking Area 13–14 Boundary to Los Angeles Ct",
+   "why": "Copy of E Brighton Rd · Parking Area 13–14 Boundary to Los Angeles Ct made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "a196d866-30cf-4658-80f4-d289bd8921ed",
+   "name": "E Brighton Rd · Victoria Ave to Fuller Rd",
+   "why": "Copy of E Brighton Rd · Victoria Ave to Fuller Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "bc17d1ab-39a3-4a74-9628-28fe71c86cc4",
+   "name": "E Camden St · Alfred St to Carlisle St",
+   "why": "Copy of E Camden St · Alfred St to Carlisle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "5c4fac20-f4c4-4597-a3d3-56def30c10ad",
+   "name": "E Camden St · Edward St to Alfred St",
+   "why": "Copy of E Camden St · Edward St to Alfred St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "18338f12-793f-4042-8a7d-26681856a2a6",
+   "name": "E Camden St · Inkerman St to Edward St",
+   "why": "Copy of E Camden St · Inkerman St to Edward St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "5a891f12-fe3f-4bcd-a79e-fd408166840f",
+   "name": "E Carlisle Ave · Carlisle St to Dead End",
+   "why": "Copy of E Carlisle Ave · Carlisle St to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "0658c764-0f73-4ab4-bf55-0d11f126048a",
+   "name": "E Chapel St · Argyle St to Kipling St",
+   "why": "Copy of E Chapel St · Argyle St to Kipling St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "1e255dc5-d893-4bc3-a5e9-3478f29e51e5",
+   "name": "E Chapel St · Carlisle St to Marlborough St",
+   "why": "Copy of E Chapel St · Carlisle St to Marlborough St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "287005c4-41e8-410c-8028-eb393b9633d7",
+   "name": "E Chapel St · Duke St to Carlisle St",
+   "why": "Copy of E Chapel St · Duke St to Carlisle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "b3b8d855-67db-40d8-9199-3ccda91fe2af",
+   "name": "E Chapel St · Inkerman St to Pakington St",
+   "why": "Copy of E Chapel St · Inkerman St to Pakington St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "be005d4c-6f0b-4384-83e1-3f51e842e1cf",
+   "name": "E Chapel St · Kipling St to Inkerman St",
+   "why": "Copy of E Chapel St · Kipling St to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "5b16bdfd-c07e-4daf-9bd3-d8bdca507dd0",
+   "name": "E Chapel St · Marlborough St to Rosamond St",
+   "why": "Copy of E Chapel St · Marlborough St to Rosamond St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "4bf0639f-52e5-43d9-b20d-1e64b0108310",
+   "name": "E Chapel St · Nightingale St to Brighton Rd",
+   "why": "Copy of E Chapel St · Nightingale St to Brighton Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "60d00b87-5694-4407-9279-737240593d58",
+   "name": "E Chapel St · Pakington St to Edward St",
+   "why": "Copy of E Chapel St · Pakington St to Edward St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "e7f07d55-15f7-4fa2-8192-90dbe7fbd750",
+   "name": "E Chapel St · Rosamond St to Nightingale St",
+   "why": "Copy of E Chapel St · Rosamond St to Nightingale St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "aff2590a-d7bf-40d9-a4b0-0ed05845ca13",
+   "name": "E Chusan St · Inkerman St to Dead End",
+   "why": "Copy of E Chusan St · Inkerman St to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "bae2036a-7623-4092-bbc0-a600791ba23d",
+   "name": "E Erindale Ave · Fuller Rd to Lyndon St",
+   "why": "Copy of E Erindale Ave · Fuller Rd to Lyndon St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ddbc5752-2dc8-4185-8c16-9ab7c97dd689",
+   "name": "E Evelyn St · Dead End to Inkerman St",
+   "why": "Copy of E Evelyn St · Dead End to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "7cacef6e-ab39-4a7d-80d9-dfe44ece5ae0",
+   "name": "E Glen Eira Ave · Elm Gr to Oak Gr",
+   "why": "Copy of E Glen Eira Ave · Elm Gr to Oak Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ed877f9e-1795-4e1b-a588-a18208dd9272",
+   "name": "E Glen Eira Ave · Grosvenor St to Sycamore Gr",
+   "why": "Copy of E Glen Eira Ave · Grosvenor St to Sycamore Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "6e720beb-c6b2-4da8-873c-e54bad339234",
+   "name": "E Glen Eira Ave · Oak Gr to Glen Eira Rd",
+   "why": "Copy of E Glen Eira Ave · Oak Gr to Glen Eira Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "df903ab2-0d11-4e97-ac90-54c690474841",
+   "name": "E Glen Eira Ave · Sycamore Gr to Elm Gr",
+   "why": "Copy of E Glen Eira Ave · Sycamore Gr to Elm Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ff0c5df3-7ab8-461d-a4ba-ec09e65b7a19",
+   "name": "E Hammerdale Ave · Alma Rd to Young St",
+   "why": "Copy of E Hammerdale Ave · Alma Rd to Young St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "802e2258-f0ac-40e2-a1d8-857e1a6df60b",
+   "name": "E Hawsleigh Ave · Carlisle St to Dead End",
+   "why": "Copy of E Hawsleigh Ave · Carlisle St to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "84239c53-a001-41c0-9728-dc99322ae063",
+   "name": "E Holroyd Ave · Alma Rd to Dean Ave",
+   "why": "Copy of E Holroyd Ave · Alma Rd to Dean Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "07d8bb02-6be3-44c8-a4e2-e70d19687072",
+   "name": "E Holroyd Ave · Dean Ave to Montague Ave Connector",
+   "why": "Copy of E Holroyd Ave · Dean Ave to Montague Ave Connector made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "b901ac49-0095-42c6-a862-cf9b8dbdff98",
+   "name": "E Hotham St · Alma Rd to Wavenhoe Ave",
+   "why": "Copy of E Hotham St · Alma Rd to Wavenhoe Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "e1d85c2f-7a59-4ba0-91b8-239fcf1b3c1a",
+   "name": "E Hotham St · Cardigan St to Lambert Gr",
+   "why": "Copy of E Hotham St · Cardigan St to Lambert Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "52e72be8-01cf-4d24-9c60-ea4ec5f57ac5",
+   "name": "E Hotham St · Lambert Gr to Inkerman St",
+   "why": "Copy of E Hotham St · Lambert Gr to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "e70d2218-12f7-4afd-b584-8cbe42859968",
+   "name": "E Hotham St · Mooltan Ave to Cardigan St",
+   "why": "Copy of E Hotham St · Mooltan Ave to Cardigan St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "1b1f52ee-c863-4f9b-89ba-1717ecb22226",
+   "name": "E Hotham St · Wavenhoe Ave to Mooltan Ave",
+   "why": "Copy of E Hotham St · Wavenhoe Ave to Mooltan Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "3bc93930-c20d-4101-9678-793959ab0163",
+   "name": "E Jervois St · Hammerdale Ave to Inkerman St",
+   "why": "Copy of E Jervois St · Hammerdale Ave to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "b55159c7-f965-4bf9-8747-7dc97584abec",
+   "name": "E Kalymna Gr · Kalymna Gr Connector to Inkerman St",
+   "why": "Copy of E Kalymna Gr · Kalymna Gr Connector to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "234e3a34-8dd4-4cbd-a304-baa042b6aa6d",
+   "name": "E King St · Dead End to Inkerman St",
+   "why": "Copy of E King St · Dead End to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "478bb683-7352-45c6-baf7-0d623036b12e",
+   "name": "E Lansdowne Rd · Alma Rd to Marne St",
+   "why": "Copy of E Lansdowne Rd · Alma Rd to Marne St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "90f0bdfc-01be-44df-9bf1-67cc9486ab2d",
+   "name": "E Leslie St · Dead End to Inkerman St",
+   "why": "Copy of E Leslie St · Dead End to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "5e117afd-ef5d-43e4-8987-b41dba93e331",
+   "name": "E Linton St · Inkerman St to Goodenia Lane",
+   "why": "Copy of E Linton St · Inkerman St to Goodenia Lane made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "47255efd-c87a-4f60-9505-6076c06b0615",
+   "name": "E Lyndon St · Fuller Rd to Erindale Ave",
+   "why": "Copy of E Lyndon St · Fuller Rd to Erindale Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "1f2b022d-387a-45c7-80c4-bfe9d0400d23",
+   "name": "E Lyndon St · Glen Eira Rd to Victoria Ave",
+   "why": "Copy of E Lyndon St · Glen Eira Rd to Victoria Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "7ddee5f7-c698-4c3a-8502-7c4bfe59c1a4",
+   "name": "E Lyndon St · Victoria Ave to Fuller Rd",
+   "why": "Copy of E Lyndon St · Victoria Ave to Fuller Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "66d64700-2b51-4222-9626-4d4bd0cf375a",
+   "name": "E Malakoff St · Dead End to Inkerman St",
+   "why": "Copy of E Malakoff St · Dead End to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "269544b8-6a8c-4fa0-861e-9fa910166901",
+   "name": "E Marne St · Lansdowne Rd to Inkerman St",
+   "why": "Copy of E Marne St · Lansdowne Rd to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "3b560794-3db1-4832-969e-0f7d5998ca39",
+   "name": "E Marne St · Montague Ave to Lansdowne Rd",
+   "why": "Copy of E Marne St · Montague Ave to Lansdowne Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "4ae93135-0072-4fe5-bf44-1bf005751445",
+   "name": "E Montague Ave · Marne St to Southern Connector",
+   "why": "Copy of E Montague Ave · Marne St to Southern Connector made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "51637c73-1032-45fb-87e9-4da3b03112d5",
+   "name": "E Montague Ave · Montague Ave Connector to Marne St",
+   "why": "Copy of E Montague Ave · Montague Ave Connector to Marne St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "d4ad914c-e7cc-460b-b224-c2c4b06cab8b",
+   "name": "E Morres St · Maryville St to Glen Eira Rd",
+   "why": "Copy of E Morres St · Maryville St to Glen Eira Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "76eb8c9a-a8a9-4b6b-b4ec-2f7718ec266b",
+   "name": "E Nelson St · Alfred St to Carlisle St",
+   "why": "Copy of E Nelson St · Alfred St to Carlisle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "e11e5178-afe3-4560-931f-50359d35be1b",
+   "name": "E Nelson St · Inkerman St to Alfred St",
+   "why": "Copy of E Nelson St · Inkerman St to Alfred St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "4ca56619-20fc-480c-b2d9-710bd2491187",
+   "name": "E Orange Gr · Inkerman St to Carlisle St",
+   "why": "Copy of E Orange Gr · Inkerman St to Carlisle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "c84c43db-3efd-470b-bb1e-a186fcddc0b4",
+   "name": "E Phillips St · Godfrey Ave to Argyle St",
+   "why": "Copy of E Phillips St · Godfrey Ave to Argyle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "524ea969-22c5-41bf-8aa2-111c41992a73",
+   "name": "E Phillips St · Graylings Gr to Godfrey Ave",
+   "why": "Copy of E Phillips St · Graylings Gr to Godfrey Ave made by importing the 15 Dec patrol zone CSV on a handset; its signs are now on the system kerb"
+  },
+  {
+   "id": "e381dc82-d690-43ac-ad53-09b6ed7d5fda",
+   "name": "E Prentice St · Dead End to Inkerman St",
+   "why": "Copy of E Prentice St · Dead End to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "a4355abe-b538-40c8-9ec1-0c2dd0723ea6",
+   "name": "E Quat Quatta Ave · Glen Eira Rd to Hotham St",
+   "why": "Copy of E Quat Quatta Ave · Glen Eira Rd to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "fc35da5f-9025-4a91-92a9-df5c21e87119",
+   "name": "E Queen St · Argyle St to Crews St",
+   "why": "Copy of E Queen St · Argyle St to Crews St made by importing the 15 Dec patrol zone CSV on a handset; its signs are now on the system kerb"
+  },
+  {
+   "id": "3304e484-9474-4f85-9394-aa60a5a4f669",
+   "name": "E Queen St · Crews St to Inkerman St",
+   "why": "Copy of E Queen St · Crews St to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "d017fc04-d06c-4e53-9825-8fc16a433c76",
+   "name": "E Raglan St · Alma Rd to Godfrey Ave",
+   "why": "Copy of E Raglan St · Alma Rd to Godfrey Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "067d4f97-f4f8-488a-910e-0c180f507b21",
+   "name": "E Raglan St · Godfrey Ave to Inkerman St",
+   "why": "Copy of E Raglan St · Godfrey Ave to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "8d957352-3770-48a4-817d-ef1df96e5c32",
+   "name": "E Railway Pl · Nightingale St to Grosvenor St",
+   "why": "Copy of E Railway Pl · Nightingale St to Grosvenor St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "47beb8bd-b7cf-4f82-bb0a-ba4f78dc7b78",
+   "name": "E Raith Ct · Alma Rd to Dead End",
+   "why": "Copy of E Raith Ct · Alma Rd to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2b8eb369-d386-41ea-b7c3-0c838b502a9c",
+   "name": "E Ravens Gr · Alma Rd to Westbury Gr",
+   "why": "Copy of E Ravens Gr · Alma Rd to Westbury Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "88d7a014-88c7-470c-9c1d-23197f441990",
+   "name": "E Sebastopol St · Dead End to Inkerman St",
+   "why": "Copy of E Sebastopol St · Dead End to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "3b0d022f-64fd-459f-a437-6ae31cbc7602",
+   "name": "E Somers St · Brunning St to Albion St",
+   "why": "Copy of E Somers St · Brunning St to Albion St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "657e949a-b4f6-4594-a4c3-388ae931542a",
+   "name": "E St Kilda Rd · Inkerman St to Pakington St",
+   "why": "Copy of E St Kilda Rd · Inkerman St to Pakington St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2da7f7c7-c3b1-4aec-85dd-4b88098817c6",
+   "name": "E St Kilda Rd · Martin St to Carlisle St",
+   "why": "Copy of E St Kilda Rd · Martin St to Carlisle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2188ce4f-72db-4ced-88e3-823d1b79d6e2",
+   "name": "E St Kilda Rd · Pakington St to Martin St",
+   "why": "Copy of E St Kilda Rd · Pakington St to Martin St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "875e0153-1b54-4afb-a7aa-a34e896f17f3",
+   "name": "E Westbury Cl · Carlisle St to Dead End",
+   "why": "Copy of E Westbury Cl · Carlisle St to Dead End made by importing the 15 Dec patrol zone CSV on a handset; its signs are now on the system kerb"
+  },
+  {
+   "id": "dc1ce3df-8bc9-4c3a-9af4-be2ec4db7ca6",
+   "name": "E Westbury St · Alma Rd to Westbury Gr",
+   "why": "Copy of E Westbury St · Alma Rd to Westbury Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "541daada-8ce7-4875-a407-0d67a9ac190f",
+   "name": "E Westbury St · Inkerman St to Carlisle St",
+   "why": "Copy of E Westbury St · Inkerman St to Carlisle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "dffd8ecc-f86e-4237-8752-f4b0ee612946",
+   "name": "E Westbury St · Westbury Gr to Inkerman St",
+   "why": "Copy of E Westbury St · Westbury Gr to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "76f546c5-38d4-4960-9ac1-b645a79bf695",
+   "name": "E Wilgah St · Alma Rd to Kalymna Gr Connector",
+   "why": "Copy of E Wilgah St · Alma Rd to Kalymna Gr Connector made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "010fdd2c-d937-43d8-94d0-692478009e60",
+   "name": "E Wilgah St · Kalymna Gr Connector to Inkerman St",
+   "why": "Copy of E Wilgah St · Kalymna Gr Connector to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2a5f4dd2-d7ae-4f4e-a74e-76ddf50b6562",
+   "name": "E William St · Carlisle St to Nightingale St",
+   "why": "Copy of E William St · Carlisle St to Nightingale St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f32a8d43-7ff5-49b1-ac28-aab31f213a54",
+   "name": "E William St · Gourlay St to Grosvenor St",
+   "why": "Copy of E William St · Gourlay St to Grosvenor St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "8e68310e-a0ee-4505-a168-d52751123524",
+   "name": "E William St · Nightingale St to The Ave",
+   "why": "Copy of E William St · Nightingale St to The Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "875ba613-cf3f-49d0-87cd-dc5f18318a3c",
+   "name": "E William St · The Ave to Gourlay St",
+   "why": "Copy of E William St · The Ave to Gourlay St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f2e751fb-8b28-4b70-b1d9-66aaade6df62",
+   "name": "E Woodstock St · Carlisle St to Marlborough St",
+   "why": "Copy of E Woodstock St · Carlisle St to Marlborough St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "158afc0b-558e-42c8-b2c7-9525dd731d6d",
+   "name": "E Woodstock St · Grosvenor St to Brunning St",
+   "why": "Copy of E Woodstock St · Grosvenor St to Brunning St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "eee5bc34-7754-4378-a361-80e4c272f9ee",
+   "name": "E Woodstock St · Nightingale St to Bothwell St",
+   "why": "Copy of E Woodstock St · Nightingale St to Bothwell St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "fccc5fad-4312-499e-a0ae-6226c2a98ec3",
+   "name": "E Woodstock St · Rosamond St to Nightingale St",
+   "why": "Copy of E Woodstock St · Rosamond St to Nightingale St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "d1f83238-a3f0-447d-a8e4-b24bb72d0254",
+   "name": "E Young St · Hammerdale Ave to Inkerman St",
+   "why": "Copy of E Young St · Hammerdale Ave to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "83b1ea86-ebc5-4454-af56-ebc1ecf4f568",
+   "name": "N Albion St · Brighton Rd to Somers St",
+   "why": "Copy of N Albion St · Brighton Rd to Somers St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "79ccbc3b-c6b1-4b99-a506-b14052dc86ec",
+   "name": "N Albion St · Somers St to Dead End at Railway",
+   "why": "Copy of N Albion St · Somers St to Dead End at Railway made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "4feeadac-6a68-47ed-b8b8-d9dbdae38404",
+   "name": "N Alfred St · Camden St to Nelson St",
+   "why": "Copy of N Alfred St · Camden St to Nelson St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "17597f5c-3dd8-4298-b10c-552fe8994c0d",
+   "name": "N Bothwell St · Bowen St to Woodstock St",
+   "why": "Copy of N Bothwell St · Bowen St to Woodstock St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2dd899a7-1397-4303-93d9-d3b7e36f30bd",
+   "name": "N Bothwell St · Nightingale St to Bowen St",
+   "why": "Copy of N Bothwell St · Nightingale St to Bowen St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "d3b22ab9-a7f5-4944-b08a-9ea3fd7c3b46",
+   "name": "N Brunning St · Somers St to Dead End at Railway",
+   "why": "Copy of N Brunning St · Somers St to Dead End at Railway made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "55e1f063-04cb-4c53-809a-1516b9cab52d",
+   "name": "N Cardigan St · Hotham St to Alexandra St",
+   "why": "Copy of N Cardigan St · Hotham St to Alexandra St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "a50a1b00-19a7-43c8-a97e-e9057617669d",
+   "name": "N Carlisle St · Balston St to Hotham St",
+   "why": "Copy of N Carlisle St · Balston St to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "4506b2e9-a587-4931-90b9-84535e54bfbf",
+   "name": "N Carlisle St · Blenheim St to Westbury St",
+   "why": "Copy of N Carlisle St · Blenheim St to Westbury St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2683f5fc-94c1-4b50-a8d6-f255cbf6209e",
+   "name": "N Carlisle St · Camden St to Woodstock St",
+   "why": "Copy of N Carlisle St · Camden St to Woodstock St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "08370e24-de3a-40db-b81f-17552c940006",
+   "name": "N Carlisle St · Chapel St to Camden St",
+   "why": "Copy of N Carlisle St · Chapel St to Camden St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "3ef82cc8-e2b3-43e4-bb67-3d781ef933ed",
+   "name": "N Carlisle St · Nelson St to Blenheim St",
+   "why": "Copy of N Carlisle St · Nelson St to Blenheim St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "c945d92f-fff7-482e-9184-951bc6518b5d",
+   "name": "N Carlisle St · Orange Gr to Balston St",
+   "why": "Copy of N Carlisle St · Orange Gr to Balston St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "b9fde427-e5ed-4cc2-a0d6-5782412e5372",
+   "name": "N Carlisle St · St Kilda Rd to Chapel St",
+   "why": "Copy of N Carlisle St · St Kilda Rd to Chapel St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "dc9105ad-1ca5-4df6-85ce-d3a84f1a8eef",
+   "name": "N Carlisle St · Westbury St to Orange Gr",
+   "why": "Copy of N Carlisle St · Westbury St to Orange Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f53390a5-441e-4eaa-9bf2-7589a0a95977",
+   "name": "N Carlisle St · Woodstock St to Nelson St",
+   "why": "Copy of N Carlisle St · Woodstock St to Nelson St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "b5277d1c-ff17-42fb-b409-5e9f741d7316",
+   "name": "N Dean Ave · Holroyd Ave to Orrong Rd",
+   "why": "Copy of N Dean Ave · Holroyd Ave to Orrong Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "7fd0f055-1b6e-4880-b1ca-4d28402234d6",
+   "name": "N Dianella Lane · Dead End to Woodstock St",
+   "why": "Copy of N Dianella Lane · Dead End to Woodstock St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ac34ee80-1084-404a-9cb0-71dd4e1d779e",
+   "name": "N Duke St · Martin St to Chapel St",
+   "why": "Copy of N Duke St · Martin St to Chapel St made by importing the 15 Dec patrol zone CSV on a handset; its signs are now on the system kerb"
+  },
+  {
+   "id": "2582977b-d9d9-47e1-a77f-1b417629f976",
+   "name": "N Edward St · Chapel St to Camden St",
+   "why": "Copy of N Edward St · Chapel St to Camden St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "69174e61-f9a8-405f-97b3-cd2adb34d867",
+   "name": "N Elm Gr · Glen Eira Ave to Hotham St",
+   "why": "Copy of N Elm Gr · Glen Eira Ave to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "1b53e282-6130-4722-a0a9-795923bd1155",
+   "name": "N Fuller Rd · Brighton Rd to Erindale Ave",
+   "why": "Copy of N Fuller Rd · Brighton Rd to Erindale Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "772bc8bd-f54c-4f2a-b9fd-75bba3d267cd",
+   "name": "N Fuller Rd · Erindale Ave to Lyndon St",
+   "why": "Copy of N Fuller Rd · Erindale Ave to Lyndon St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "feeaa238-1147-4d02-95bd-e9b844651f8f",
+   "name": "N Glen Eira Rd · Brighton Rd to Morres St",
+   "why": "Copy of N Glen Eira Rd · Brighton Rd to Morres St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2dfa44f5-186c-49ac-aabc-224a858325d0",
+   "name": "N Glen Eira Rd · Glen Eira Ave to Quat Quatta Ave",
+   "why": "Copy of N Glen Eira Rd · Glen Eira Ave to Quat Quatta Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "c0e535a6-3259-4ac0-9d5a-544bba60927c",
+   "name": "N Glen Eira Rd · Lyndon St to Glen Eira Ave",
+   "why": "Copy of N Glen Eira Rd · Lyndon St to Glen Eira Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "a8884833-bb4e-4e2d-97c1-817dc3b0b70d",
+   "name": "N Glen Eira Rd · Morres St to Lyndon St",
+   "why": "Copy of N Glen Eira Rd · Morres St to Lyndon St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f9c076c4-5bc6-4556-96a1-c33da2aead9a",
+   "name": "N Glen Eira Rd · Quat Quatta Ave to Hotham St",
+   "why": "Copy of N Glen Eira Rd · Quat Quatta Ave to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2a85f1e9-ce38-430a-bf23-9da1d0759e58",
+   "name": "N Godfrey Ave · Phillips St to Raglan St",
+   "why": "Copy of N Godfrey Ave · Phillips St to Raglan St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f969db1b-e9bc-41a5-954e-9b2b999d9388",
+   "name": "N Goodenia Lane · Camden St to Linton St",
+   "why": "Copy of N Goodenia Lane · Camden St to Linton St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "a64834c5-f782-4783-8ef6-30ad28f7df20",
+   "name": "N Goodenia Lane · Linton St to Dead End",
+   "why": "Copy of N Goodenia Lane · Linton St to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "0859c4bf-8a51-4d60-988b-c38d9840aa49",
+   "name": "N Gourlay St · William St to Hotham St",
+   "why": "Copy of N Gourlay St · William St to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "77db47a3-2b1b-403d-a1ad-9ccf98f59ac8",
+   "name": "N Graylings Gr · Phillips St to East End",
+   "why": "Copy of N Graylings Gr · Phillips St to East End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "da624909-261a-49b8-b058-ee14275e225b",
+   "name": "N Graylings Gr · West End to Phillips St",
+   "why": "Copy of N Graylings Gr · West End to Phillips St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f7f870a5-29da-4423-bff1-df69e60fb122",
+   "name": "N Grosvenor St · Bothwell St to William St",
+   "why": "Copy of N Grosvenor St · Bothwell St to William St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f6ca2c12-25cd-4198-9ed4-5aad12208f5b",
+   "name": "N Grosvenor St · Bowen St to Woodstock St",
+   "why": "Copy of N Grosvenor St · Bowen St to Woodstock St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "0d30aa6d-54f5-4e00-b1e1-96db6fc23f2e",
+   "name": "N Grosvenor St · Brighton Rd to Bowen St",
+   "why": "Copy of N Grosvenor St · Brighton Rd to Bowen St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "b32eecb1-8e0d-4fe6-a28e-9968519e26d8",
+   "name": "N Grosvenor St · Glen Eira Ave to Hotham St",
+   "why": "Copy of N Grosvenor St · Glen Eira Ave to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "becaa920-4448-427f-9ebe-9d31aaa29763",
+   "name": "N Grosvenor St · William St to Glen Eira Ave",
+   "why": "Copy of N Grosvenor St · William St to Glen Eira Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "44522b82-a182-4aa1-a4b7-0b425c7154ce",
+   "name": "N Grosvenor St · Woodstock St to Bothwell St",
+   "why": "Copy of N Grosvenor St · Woodstock St to Bothwell St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "72313f97-e794-4e49-ada1-57605fb9d80f",
+   "name": "N Hotham Gr · Bell St to Hotham St",
+   "why": "Copy of N Hotham Gr · Bell St to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "742378ec-8078-4f30-a201-64fc094b4dd8",
+   "name": "N Hotham Gr · Brighton Rd to Bell St",
+   "why": "Copy of N Hotham Gr · Brighton Rd to Bell St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ff02391e-e255-43dc-bba6-4b3980bc1876",
+   "name": "N Inkerman St · Alexandra St to Wilgah St",
+   "why": "Copy of N Inkerman St · Alexandra St to Wilgah St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f803341b-29d4-46a4-bd26-54f8b681e4e3",
+   "name": "N Inkerman St · Balston St to Prentice St",
+   "why": "Copy of N Inkerman St · Balston St to Prentice St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f9143a22-95c2-49d7-ac17-9c404d87512e",
+   "name": "N Inkerman St · Blenheim St to Jervois St",
+   "why": "Copy of N Inkerman St · Blenheim St to Jervois St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2e5e4aa3-01ab-4ffa-b9b9-23f16238e35e",
+   "name": "N Inkerman St · Camden St to King St",
+   "why": "Copy of N Inkerman St · Camden St to King St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ed4c0660-f6e8-4075-9423-485624fea57d",
+   "name": "N Inkerman St · Chapel St to Queen St",
+   "why": "Copy of N Inkerman St · Chapel St to Queen St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "052803ce-e060-432c-abcd-08a036732dbd",
+   "name": "N Inkerman St · Chusan St to Hotham St",
+   "why": "Copy of N Inkerman St · Chusan St to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "a0d4d5d3-d9f6-48dd-a9fc-d9498ec8295e",
+   "name": "N Inkerman St · Evelyn St to Nelson St",
+   "why": "Copy of N Inkerman St · Evelyn St to Nelson St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "3805c03e-d8e5-43b2-bb18-554a4539b0b8",
+   "name": "N Inkerman St · Hotham St to Alexandra St",
+   "why": "Copy of N Inkerman St · Hotham St to Alexandra St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "27d10610-c369-4edd-b023-42b144ca4e73",
+   "name": "N Inkerman St · Jervois St to Westbury St",
+   "why": "Copy of N Inkerman St · Jervois St to Westbury St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "74dbf035-a304-49c1-9c3b-ff1da20b9687",
+   "name": "N Inkerman St · Kalymna Gr to Marne St",
+   "why": "Copy of N Inkerman St · Kalymna Gr to Marne St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "124791ae-a780-4322-9122-385adc6bbfcc",
+   "name": "N Inkerman St · King St to Evelyn St",
+   "why": "Copy of N Inkerman St · King St to Evelyn St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "d5626e7f-d459-4b3f-a185-8d949b09ff85",
+   "name": "N Inkerman St · Leslie St to Balston St",
+   "why": "Copy of N Inkerman St · Leslie St to Balston St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "7de06d9e-1abd-4410-a476-2ecebb349d0e",
+   "name": "N Inkerman St · Malakoff St to Leslie St",
+   "why": "Copy of N Inkerman St · Malakoff St to Leslie St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "51a4b293-6faf-47a9-8c3b-216f2405119e",
+   "name": "N Inkerman St · Marne St to Orrong Rd",
+   "why": "Copy of N Inkerman St · Marne St to Orrong Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "24a2f777-2ef3-4d44-a093-b8e00ed056c2",
+   "name": "N Inkerman St · Nelson St to Raglan St",
+   "why": "Copy of N Inkerman St · Nelson St to Raglan St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "38561293-4d1e-48ff-9abc-b4dad4578b8e",
+   "name": "N Inkerman St · Orange Gr to Malakoff St",
+   "why": "Copy of N Inkerman St · Orange Gr to Malakoff St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f92ed110-4ba5-4c63-9e2f-9946ca731985",
+   "name": "N Inkerman St · Prentice St to Chusan St",
+   "why": "Copy of N Inkerman St · Prentice St to Chusan St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "02244947-76b4-4434-8384-14ea02e3b8a3",
+   "name": "N Inkerman St · Queen St to Camden St",
+   "why": "Copy of N Inkerman St · Queen St to Camden St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "6e660ddd-499c-45fa-a04a-ac4d45b65f9c",
+   "name": "N Inkerman St · Raglan St to Young St",
+   "why": "Copy of N Inkerman St · Raglan St to Young St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "5dee028f-291d-431b-ab0c-f05b94148699",
+   "name": "N Inkerman St · Sebastopol St to Orange Gr",
+   "why": "Copy of N Inkerman St · Sebastopol St to Orange Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "4a0ae799-ca7d-47b1-a95b-4e5ae1078ecb",
+   "name": "N Inkerman St · St Kilda Rd to MARIOTT STREET",
+   "why": "Copy of S Inkerman St · St Kilda Rd to Post Office Pl made by importing the 15 Dec patrol zone CSV on a handset; its signs are now on the system kerb"
+  },
+  {
+   "id": "44c57ab7-98f9-475b-9c5a-6fa039dd92bf",
+   "name": "N Inkerman St · Westbury St to Sebastopol St",
+   "why": "Copy of N Inkerman St · Westbury St to Sebastopol St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "eca3fa52-7bdd-44a7-a4c7-45f4d5cb19fc",
+   "name": "N Inkerman St · Wilgah St to Kalymna Gr",
+   "why": "Copy of N Inkerman St · Wilgah St to Kalymna Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "926585ad-12aa-4b43-b776-da8f02ba4ce1",
+   "name": "N Inkerman St · Young St to Blenheim St",
+   "why": "Copy of N Inkerman St · Young St to Blenheim St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "31049947-24ee-4e87-9be9-d63e53166176",
+   "name": "N Lambert Gr · Dead End to Hotham St",
+   "why": "Copy of N Lambert Gr · Dead End to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "bec2a7a3-1582-4c50-ab7d-da64a79b875f",
+   "name": "N Los Angeles Ct · Brighton Rd to Dead End",
+   "why": "Copy of N Los Angeles Ct · Brighton Rd to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "8cefbeb2-b0c2-4749-93f8-bd217b5c25ba",
+   "name": "N Marlborough St · Chapel St to Woodstock St",
+   "why": "Copy of N Marlborough St · Chapel St to Woodstock St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "710f1b70-51ef-4d85-9922-98ce2fd724d4",
+   "name": "N Maryville St · Brighton Rd to Morres St",
+   "why": "Copy of N Maryville St · Brighton Rd to Morres St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ad92e7d5-8cc7-443d-acba-a3abf1ded329",
+   "name": "N Mooltan Ave · Hotham St to Dead End",
+   "why": "Copy of N Mooltan Ave · Hotham St to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "5b777f44-74d7-4f55-8a69-e272585dcd0a",
+   "name": "N Nightingale St · Chapel St to Bothwell St",
+   "why": "Copy of N Nightingale St · Chapel St to Bothwell St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "231e6c6b-51a3-4bc6-adff-d727ac04d38e",
+   "name": "N Nightingale St · Railway Pl to William St",
+   "why": "Copy of N Nightingale St · Railway Pl to William St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "c3a96b17-ac33-40d0-acdb-b109c4ee9288",
+   "name": "N Nightingale St · Woodstock St to Railway Pl",
+   "why": "Copy of N Nightingale St · Woodstock St to Railway Pl made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "269bf5a7-97a2-4701-902d-8ffe5282185c",
+   "name": "N Oak Gr · Glen Eira Ave to Glen Eira Ave",
+   "why": "Copy of N Oak Gr · Glen Eira Ave to Glen Eira Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "10acfeed-013a-4d85-bb18-c8df549448c1",
+   "name": "N Oak Gr · Glen Eira Ave to Hotham St",
+   "why": "Copy of N Oak Gr · Glen Eira Ave to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "d9e03f9b-c8b7-4695-9bab-9bad44b3ab1f",
+   "name": "N Pakington St · St Kilda Rd to Chapel St",
+   "why": "Copy of N Pakington St · St Kilda Rd to Chapel St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f979e2c6-bc85-4955-bb1b-a598cb133f69",
+   "name": "N Sycamore Gr · Dead End at Railway to Glen Eira Ave",
+   "why": "Copy of N Sycamore Gr · Dead End at Railway to Glen Eira Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f58e8826-e930-413d-b9c8-baa449a18218",
+   "name": "N Sycamore Gr · Glen Eira Ave to Hotham St",
+   "why": "Copy of N Sycamore Gr · Glen Eira Ave to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "99fb9155-5c67-4515-98e6-2e21ea89de48",
+   "name": "N The Ave · William St to Hotham St",
+   "why": "Copy of N The Ave · William St to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "744fdc83-a8d6-4af3-b4b6-0f54d5f497a3",
+   "name": "N Victoria Ave · Brighton Rd to Lyndon St",
+   "why": "Copy of N Victoria Ave · Brighton Rd to Lyndon St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "0bbcc1c6-d502-443f-86b6-afdecd1801c5",
+   "name": "N Wavenhoe Ave · Hotham St to Alma Rd",
+   "why": "Copy of N Wavenhoe Ave · Hotham St to Alma Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "0275046e-7015-4364-9f5d-ce8539ca6ac4",
+   "name": "N Westbury Gr · Boondara Gr to Dead End",
+   "why": "Copy of N Westbury Gr · Boondara Gr to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "d7f9dbc6-ad2c-4f3f-ab27-cb5cd30ed099",
+   "name": "N Westbury Gr · Ravens Gr to Boondara Gr",
+   "why": "Copy of N Westbury Gr · Ravens Gr to Boondara Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "85374584-5575-4d6c-a7f6-8abace7da66b",
+   "name": "N Westbury Gr · Westbury St to Ravens Gr",
+   "why": "Copy of N Westbury Gr · Westbury St to Ravens Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "98d6afb2-4cdf-4b1d-b199-49113e058a33",
+   "name": "S Albion St · Brighton Rd to Somers St",
+   "why": "Copy of S Albion St · Brighton Rd to Somers St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "8bb35815-9e04-4ab1-94f1-800dc56303c5",
+   "name": "S Albion St · Somers St to Dead End at Railway",
+   "why": "Copy of S Albion St · Somers St to Dead End at Railway made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "bafdf185-62d0-454b-ab1b-7df84a1cf927",
+   "name": "S Alfred St · Camden St to Nelson St",
+   "why": "Copy of S Alfred St · Camden St to Nelson St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "1c81d54a-3562-4a86-9bb1-23acbec269c3",
+   "name": "S Alma Rd · Alexandra St to Wilgah St",
+   "why": "Copy of S Alma Rd · Alexandra St to Wilgah St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "006c457c-2a87-4499-8ee5-26d2d1266da8",
+   "name": "S Alma Rd · Boondara Gr to Raith Ct",
+   "why": "Copy of S Alma Rd · Boondara Gr to Raith Ct made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "855077b5-7659-4242-85d9-0d49018c1dbd",
+   "name": "S Alma Rd · Holroyd Ave to Orrong Rd",
+   "why": "Copy of S Alma Rd · Holroyd Ave to Orrong Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "3b32e486-d42b-4fe0-8e2d-7e4b34717240",
+   "name": "S Alma Rd · Hotham St to Wavenhoe Ave",
+   "why": "Copy of S Alma Rd · Hotham St to Wavenhoe Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "422586db-ede0-4708-b459-c883a8b24574",
+   "name": "S Alma Rd · Lansdowne Rd to Holroyd Ave",
+   "why": "Copy of S Alma Rd · Lansdowne Rd to Holroyd Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "e707e926-4c41-4f44-98df-733ed01c299b",
+   "name": "S Alma Rd · Raglan St to Hammerdale Ave",
+   "why": "Copy of S Alma Rd · Raglan St to Hammerdale Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "542ece5f-1fed-4fff-80bb-5ff7a5270aa0",
+   "name": "S Alma Rd · Raith Ct to Hotham St",
+   "why": "Copy of S Alma Rd · Raith Ct to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "48a11755-1397-44b8-964c-34dae88d50cf",
+   "name": "S Alma Rd · Ravens Gr to Boondara Gr",
+   "why": "Copy of S Alma Rd · Ravens Gr to Boondara Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2c195c03-5422-4a33-bb2d-3b6bf2cdffdc",
+   "name": "S Alma Rd · Wavenhoe Ave to Alexandra St",
+   "why": "Copy of S Alma Rd · Wavenhoe Ave to Alexandra St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "e564e393-e583-48ea-a329-2101f1fa455d",
+   "name": "S Alma Rd · Westbury St to Ravens Gr",
+   "why": "Copy of S Alma Rd · Westbury St to Ravens Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "59afdc00-a6b8-4f80-9151-2738c03df234",
+   "name": "S Alma Rd · Wilgah St to Lansdowne Rd",
+   "why": "Copy of S Alma Rd · Wilgah St to Lansdowne Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "297a8171-34cf-4b3d-a534-cbf649ddf4a4",
+   "name": "S Argyle St · Chapel St to Queen St",
+   "why": "Copy of S Argyle St · Chapel St to Queen St made by importing the 15 Dec patrol zone CSV on a handset; its signs are now on the system kerb"
+  },
+  {
+   "id": "71be6969-d4f8-4017-91d7-aec062c040c2",
+   "name": "S Bothwell St · Bowen St to Woodstock St",
+   "why": "Copy of S Bothwell St · Bowen St to Woodstock St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "21481ab0-fe00-42f9-bc07-8e4a544a0757",
+   "name": "S Bothwell St · Nightingale St to Bowen St",
+   "why": "Copy of S Bothwell St · Nightingale St to Bowen St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "7e29a379-5e2f-4f35-8ec7-1bb09feba9f5",
+   "name": "S Bothwell St · Woodstock St to Grosvenor St",
+   "why": "Copy of S Bothwell St · Woodstock St to Grosvenor St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "68bf4b3f-4e26-4961-8269-12efd787f472",
+   "name": "S Brunning St · Brighton Rd to Woodstock St",
+   "why": "Copy of S Brunning St · Brighton Rd to Woodstock St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "c9eeba87-f17e-447d-926c-ac68c07d4e5f",
+   "name": "S Brunning St · Somers St to Dead End at Railway",
+   "why": "Copy of S Brunning St · Somers St to Dead End at Railway made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "66545545-ba4b-4d9d-9e33-5414c2544ca1",
+   "name": "S Brunning St · Woodstock St to Somers St",
+   "why": "Copy of S Brunning St · Woodstock St to Somers St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "4c306ff7-ac0c-49a3-ba61-af7095d460cc",
+   "name": "S Cardigan St · Hotham St to Alexandra St",
+   "why": "Copy of S Cardigan St · Hotham St to Alexandra St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "0ed68e20-5c2d-4a73-bd96-3eb8d521087f",
+   "name": "S Carlisle St · Balston St to Hotham St",
+   "why": "Copy of S Carlisle St · Balston St to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "566b7852-a471-4565-80a3-52a4baf423b0",
+   "name": "S Carlisle St · Blenheim St to Westbury St",
+   "why": "Copy of S Carlisle St · Blenheim St to Westbury St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "a8add2ae-67ad-46dd-b928-df072c1ae7e4",
+   "name": "S Carlisle St · Camden St to Woodstock St",
+   "why": "Copy of S Carlisle St · Camden St to Woodstock St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "34883c64-f2df-4a5e-b72e-1a048d6b53c6",
+   "name": "S Carlisle St · Chapel St to Camden St",
+   "why": "Copy of S Carlisle St · Chapel St to Camden St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f5906fd5-78fa-4add-b7bb-2a26816a0127",
+   "name": "S Carlisle St · Nelson St to Blenheim St",
+   "why": "Copy of S Carlisle St · Nelson St to Blenheim St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "7234d6fe-6f53-4d91-9222-36b494a38422",
+   "name": "S Carlisle St · Orange Gr to Balston St",
+   "why": "Copy of S Carlisle St · Orange Gr to Balston St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "fd00add1-bf0c-47ea-a73f-6aa5b012a63a",
+   "name": "S Carlisle St · St Kilda Rd to Chapel St",
+   "why": "Copy of S Carlisle St · St Kilda Rd to Chapel St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ec844d8b-5277-4321-a080-5c9237a0d29c",
+   "name": "S Carlisle St · Westbury St to Orange Gr",
+   "why": "Copy of S Carlisle St · Westbury St to Orange Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "c54eb9ab-9c67-4f0f-b093-01ecb2fe20ff",
+   "name": "S Carlisle St · Woodstock St to Nelson St",
+   "why": "Copy of S Carlisle St · Woodstock St to Nelson St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f18d11b3-ae4e-4db8-b4d1-08c82d4309d0",
+   "name": "S Crews St · Chapel St to Queen St",
+   "why": "Copy of S Crews St · Chapel St to Queen St made by importing the 15 Dec patrol zone CSV on a handset; its signs are now on the system kerb"
+  },
+  {
+   "id": "8b958d54-b4c9-43fa-a354-1f02c02f5fd0",
+   "name": "S Dean Ave · Holroyd Ave to Orrong Rd",
+   "why": "Copy of S Dean Ave · Holroyd Ave to Orrong Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "b1761744-6133-413d-96aa-204120ac8f94",
+   "name": "S Dianella Lane · Dead End to Woodstock St",
+   "why": "Copy of S Dianella Lane · Dead End to Woodstock St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "29ad9bad-2ef4-4f35-a11e-b33ddd8ea792",
+   "name": "S Duke St · Martin St to Chapel St",
+   "why": "Copy of S Duke St · Martin St to Chapel St made by importing the 15 Dec patrol zone CSV on a handset; its signs are now on the system kerb"
+  },
+  {
+   "id": "a1ccd5f1-031c-45fe-bbe0-b880e498ef26",
+   "name": "S Edward St · Chapel St to Camden St",
+   "why": "Copy of S Edward St · Chapel St to Camden St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "0f62d913-8fe9-4329-bdc5-ce66b3e5586e",
+   "name": "S Elm Gr · Glen Eira Ave to Hotham St",
+   "why": "Copy of S Elm Gr · Glen Eira Ave to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "547969d4-3622-4d83-8bd4-f6e293b27328",
+   "name": "S Fuller Rd · Brighton Rd to Erindale Ave",
+   "why": "Copy of S Fuller Rd · Brighton Rd to Erindale Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "361b0a50-15b6-4d85-987e-435c4ea17684",
+   "name": "S Fuller Rd · Erindale Ave to Lyndon St",
+   "why": "Copy of S Fuller Rd · Erindale Ave to Lyndon St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f0be7a55-6ea2-4542-9859-f64f427bd742",
+   "name": "S Glen Eira Rd · Brighton Rd to Morres St",
+   "why": "Copy of S Glen Eira Rd · Brighton Rd to Morres St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "c4e513d8-f8f3-403a-9003-baa0b9727e06",
+   "name": "S Glen Eira Rd · Glen Eira Ave to Quat Quatta Ave",
+   "why": "Copy of S Glen Eira Rd · Glen Eira Ave to Quat Quatta Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2c613294-9be4-4eea-8ebc-bad3d390e402",
+   "name": "S Glen Eira Rd · Lyndon St to Glen Eira Ave",
+   "why": "Copy of S Glen Eira Rd · Lyndon St to Glen Eira Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ac1d3fa4-ff65-4a43-b222-964b7e31fe9f",
+   "name": "S Glen Eira Rd · Morres St to Lyndon St",
+   "why": "Copy of S Glen Eira Rd · Morres St to Lyndon St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "3450a156-7148-4004-9ac2-f31bf1808f8e",
+   "name": "S Glen Eira Rd · Quat Quatta Ave to Hotham St",
+   "why": "Copy of S Glen Eira Rd · Quat Quatta Ave to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "d3c75bcc-75bb-4661-9700-009b21da2ce4",
+   "name": "S Godfrey Ave · Phillips St to Raglan St",
+   "why": "Copy of S Godfrey Ave · Phillips St to Raglan St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "74af6254-38b4-4d7b-a983-aab51b43edbf",
+   "name": "S Goodenia Lane · Camden St to Linton St",
+   "why": "Copy of S Goodenia Lane · Camden St to Linton St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "29b748ee-3803-4827-980b-a0d5068f848b",
+   "name": "S Goodenia Lane · Linton St to Dead End",
+   "why": "Copy of S Goodenia Lane · Linton St to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "126f2c83-bd73-4c82-aba2-5a60ba390433",
+   "name": "S Gourlay St · William St to Hotham St",
+   "why": "Copy of S Gourlay St · William St to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2a85fc01-d0b4-4319-a25f-cdcae87636c0",
+   "name": "S Graylings Gr · Phillips St to East End",
+   "why": "Copy of S Graylings Gr · Phillips St to East End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "7eb4bc36-4824-4c7e-9ac7-e1a9a48ddcb9",
+   "name": "S Graylings Gr · West End to Phillips St",
+   "why": "Copy of S Graylings Gr · West End to Phillips St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "9b6b6681-b829-4273-85be-f3369d3fc66d",
+   "name": "S Grosvenor St · Bothwell St to William St",
+   "why": "Copy of S Grosvenor St · Bothwell St to William St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2835ed98-da0d-4b21-8e96-cb4c4867c892",
+   "name": "S Grosvenor St · Bowen St to Woodstock St",
+   "why": "Copy of S Grosvenor St · Bowen St to Woodstock St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "afe94e5e-de06-4d8e-b518-426451d265f7",
+   "name": "S Grosvenor St · Brighton Rd to Bowen St",
+   "why": "Copy of S Grosvenor St · Brighton Rd to Bowen St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2bd2122f-c623-4582-868b-47f82672c083",
+   "name": "S Grosvenor St · Glen Eira Ave to Hotham St",
+   "why": "Copy of S Grosvenor St · Glen Eira Ave to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ee161a11-1452-42de-a422-d5409d9d701a",
+   "name": "S Grosvenor St · William St to Glen Eira Ave",
+   "why": "Copy of S Grosvenor St · William St to Glen Eira Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "8868d66e-2cb4-4641-b797-45ed94af8602",
+   "name": "S Grosvenor St · Woodstock St to Bothwell St",
+   "why": "Copy of S Grosvenor St · Woodstock St to Bothwell St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "4079e438-4c2e-4f50-a65b-ffe9d7ac37f7",
+   "name": "S Hotham Gr · Bell St to Hotham St",
+   "why": "Copy of S Hotham Gr · Bell St to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ab61bca7-9c0a-4c61-be59-cc411544e5ea",
+   "name": "S Hotham Gr · Brighton Rd to Bell St",
+   "why": "Copy of S Hotham Gr · Brighton Rd to Bell St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "23ab8233-e187-4688-8a0a-a8cb062780af",
+   "name": "S Inkerman St · Balston St to Prentice St",
+   "why": "Copy of S Inkerman St · Balston St to Prentice St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ebb3c065-4f65-4bd6-9fc0-67734974fdee",
+   "name": "S Inkerman St · Bath St to Marriott St",
+   "why": "Copy of S Inkerman St · Bath St to Marriott St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "6eca956c-27d3-4851-ac51-ad4ccbf61cff",
+   "name": "S Inkerman St · Blenheim St to Jervois St",
+   "why": "Copy of S Inkerman St · Blenheim St to Jervois St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2e978fce-c0a7-4634-9fe7-60f78e838a4b",
+   "name": "S Inkerman St · Camden St to King St",
+   "why": "Copy of S Inkerman St · Camden St to King St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "d6ac89a1-791e-439e-a3cb-142bdc60a5cd",
+   "name": "S Inkerman St · Chapel St to Queen St",
+   "why": "Copy of S Inkerman St · Chapel St to Queen St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "6e24e596-ba30-4a96-aea0-96daa099bcde",
+   "name": "S Inkerman St · Chusan St to Hotham St",
+   "why": "Copy of S Inkerman St · Chusan St to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "aeb73e87-056d-4c5b-9b73-7ef7499f2b9a",
+   "name": "S Inkerman St · Evelyn St to Nelson St",
+   "why": "Copy of S Inkerman St · Evelyn St to Nelson St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "4d257824-c6b3-4280-8950-c82736d708c9",
+   "name": "S Inkerman St · Henryville St to Chapel St",
+   "why": "Copy of S Inkerman St · Henryville St to Chapel St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "b669e54e-17fa-4641-9c5b-8513f0d21165",
+   "name": "S Inkerman St · Jervois St to Westbury St",
+   "why": "Copy of S Inkerman St · Jervois St to Westbury St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "3937db96-c241-488f-accf-59d7fae36be6",
+   "name": "S Inkerman St · King St to Evelyn St",
+   "why": "Copy of S Inkerman St · King St to Evelyn St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "aa787d04-60a1-4ecd-8e3d-e647c9f5fc24",
+   "name": "S Inkerman St · Leslie St to Balston St",
+   "why": "Copy of S Inkerman St · Leslie St to Balston St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "e510fef3-fb7d-4934-a5c5-f74afff71bb6",
+   "name": "S Inkerman St · Malakoff St to Leslie St",
+   "why": "Copy of S Inkerman St · Malakoff St to Leslie St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "0b62ebfe-d394-418d-b2e4-38553b7eeff0",
+   "name": "S Inkerman St · Marriott St to Henryville St",
+   "why": "Copy of S Inkerman St · Marriott St to Henryville St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "057c144a-e619-4d35-84be-f050d7b2aaa7",
+   "name": "S Inkerman St · Nelson St to Raglan St",
+   "why": "Copy of S Inkerman St · Nelson St to Raglan St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "4d2ae828-a488-446b-ae92-b6bb36711aee",
+   "name": "S Inkerman St · Orange Gr to Malakoff St",
+   "why": "Copy of S Inkerman St · Orange Gr to Malakoff St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "8abc3cb7-76ac-46b7-b6cc-def9e4c341be",
+   "name": "S Inkerman St · Post Office Pl to Bath St",
+   "why": "Copy of S Inkerman St · Post Office Pl to Bath St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "203e6556-d124-449f-ad92-065c73295d85",
+   "name": "S Inkerman St · Prentice St to Chusan St",
+   "why": "Copy of S Inkerman St · Prentice St to Chusan St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "8a202739-0052-4eff-987f-4c42cc9a3e3c",
+   "name": "S Inkerman St · Queen St to Camden St",
+   "why": "Copy of S Inkerman St · Queen St to Camden St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "8ca123ee-45d6-4423-89db-1853ea3246c3",
+   "name": "S Inkerman St · Raglan St to Young St",
+   "why": "Copy of S Inkerman St · Raglan St to Young St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "882943ee-bee5-40c4-a196-349e1a6ea99b",
+   "name": "S Inkerman St · Sebastopol St to Orange Gr",
+   "why": "Copy of S Inkerman St · Sebastopol St to Orange Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "fb6415e2-9b1b-4c93-aa39-6d7f978616dc",
+   "name": "S Inkerman St · Westbury St to Sebastopol St",
+   "why": "Copy of S Inkerman St · Westbury St to Sebastopol St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ad2d0021-479c-4306-99e4-0c1600bc6056",
+   "name": "S Inkerman St · Young St to Blenheim St",
+   "why": "Copy of S Inkerman St · Young St to Blenheim St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "bd713652-e5c1-46f9-9383-e399155ae52e",
+   "name": "S Lambert Gr · Dead End to Hotham St",
+   "why": "Copy of S Lambert Gr · Dead End to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "1cba1f04-6926-450c-952e-f67170b316c2",
+   "name": "S Los Angeles Ct · Brighton Rd to Dead End",
+   "why": "Copy of S Los Angeles Ct · Brighton Rd to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "3e937a95-d1db-45a0-b07e-1777385cce1e",
+   "name": "S Marlborough St · Chapel St to Woodstock St",
+   "why": "Copy of S Marlborough St · Chapel St to Woodstock St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "30d0ed14-42e8-4059-a7a8-d2488b3534eb",
+   "name": "S Martin St · St Kilda Rd to Duke St",
+   "why": "Copy of S Martin St · St Kilda Rd to Duke St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "fc57cd93-b106-4d86-856b-e1ba8e632898",
+   "name": "S Maryville St · Brighton Rd to Morres St",
+   "why": "Copy of S Maryville St · Brighton Rd to Morres St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "de2e7e97-64fc-4e94-98e5-f7176fedff7a",
+   "name": "S Mooltan Ave · Hotham St to Dead End",
+   "why": "Copy of S Mooltan Ave · Hotham St to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "c63cb026-ebb6-459f-a41c-b877c1b0dbbe",
+   "name": "S Nightingale St · Bothwell St to Woodstock St",
+   "why": "Copy of S Nightingale St · Bothwell St to Woodstock St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "89f71006-42c3-43f6-b120-4b5d536a59ac",
+   "name": "S Nightingale St · Chapel St to Bothwell St",
+   "why": "Copy of S Nightingale St · Chapel St to Bothwell St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "94a4857e-e18c-4d72-891b-555b4d48bdfe",
+   "name": "S Nightingale St · Railway Pl to William St",
+   "why": "Copy of S Nightingale St · Railway Pl to William St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "99e9ed8e-cc6d-416e-9bfc-dda5be1d7609",
+   "name": "S Nightingale St · Woodstock St to Railway Pl",
+   "why": "Copy of S Nightingale St · Woodstock St to Railway Pl made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "249449f4-998e-44ec-a341-1eae2f69913a",
+   "name": "S Oak Gr · Glen Eira Ave to Glen Eira Ave",
+   "why": "Copy of S Oak Gr · Glen Eira Ave to Glen Eira Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "21b405cc-385d-4106-86bf-f9a32095fba6",
+   "name": "S Oak Gr · Glen Eira Ave to Hotham St",
+   "why": "Copy of S Oak Gr · Glen Eira Ave to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "710f9c09-4bf2-4a3d-8f59-b168204e500c",
+   "name": "S Pakington St · St Kilda Rd to Chapel St",
+   "why": "Copy of S Pakington St · St Kilda Rd to Chapel St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "bfefeb87-db6b-42d5-adc9-595d4fc6dd16",
+   "name": "S Sycamore Gr · Dead End at Railway to Glen Eira Ave",
+   "why": "Copy of S Sycamore Gr · Dead End at Railway to Glen Eira Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "6bae6b76-a8cf-45e0-a4bf-8b547d20e446",
+   "name": "S Sycamore Gr · Glen Eira Ave to Hotham St",
+   "why": "Copy of S Sycamore Gr · Glen Eira Ave to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "743686d6-f462-41c3-add7-89d2b42d863e",
+   "name": "S The Ave · William St to Hotham St",
+   "why": "Copy of S The Ave · William St to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "1f168088-64b4-4225-b37a-8e4fde19e013",
+   "name": "S Victoria Ave · Brighton Rd to Lyndon St",
+   "why": "Copy of S Victoria Ave · Brighton Rd to Lyndon St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "816cb1f4-9f05-4507-b627-cb677442a6c9",
+   "name": "S Wavenhoe Ave · Hotham St to Alma Rd",
+   "why": "Copy of S Wavenhoe Ave · Hotham St to Alma Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "712db18a-3a52-471b-ae42-8c7b4e457802",
+   "name": "S Westbury Gr · Boondara Gr to Dead End",
+   "why": "Copy of S Westbury Gr · Boondara Gr to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "0726d286-8ebb-41dc-8d8d-6b1e7854af84",
+   "name": "S Westbury Gr · Ravens Gr to Boondara Gr",
+   "why": "Copy of S Westbury Gr · Ravens Gr to Boondara Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "62608187-cc8b-479e-b470-9f24abddc566",
+   "name": "S Westbury Gr · Westbury St to Ravens Gr",
+   "why": "Copy of S Westbury Gr · Westbury St to Ravens Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ec5c2376-afa7-40be-8d02-fc41362e91d3",
+   "name": "W Alexandra St · Alma Rd to Cardigan St",
+   "why": "Copy of W Alexandra St · Alma Rd to Cardigan St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "8e3f7ca6-c02e-48a9-8c0a-f3c6e6d330f3",
+   "name": "W Alexandra St · Cardigan St to Inkerman St",
+   "why": "Copy of W Alexandra St · Cardigan St to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2a092772-90dd-4add-a49c-c27591d47ea6",
+   "name": "W Balston St · Inkerman St to Carlisle St",
+   "why": "Copy of W Balston St · Inkerman St to Carlisle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "86893b67-67be-4ea3-88ba-df2c4fff1fc0",
+   "name": "W Bell St · Hotham Gr to Dead End",
+   "why": "Copy of W Bell St · Hotham Gr to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "e22c03f5-deba-4cb2-9f66-978cbeb1757c",
+   "name": "W Blenheim St · Inkerman St to Carlisle St",
+   "why": "Copy of W Blenheim St · Inkerman St to Carlisle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "4dde0970-3fa9-4a3b-8624-0b25ff58f090",
+   "name": "W Boondara Gr · Alma Rd to Westbury Gr",
+   "why": "Copy of W Boondara Gr · Alma Rd to Westbury Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "00e7da7d-4d39-49d7-a346-ee5db2802f23",
+   "name": "W Camden St · Alfred St to Carlisle St",
+   "why": "Copy of W Camden St · Alfred St to Carlisle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "8ccbb66b-4827-49f0-892a-70d11d68d443",
+   "name": "W Camden St · Edward St to Alfred St",
+   "why": "Copy of W Camden St · Edward St to Alfred St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "9da48a3b-92b0-46d0-86e2-859cf33fa6cb",
+   "name": "W Camden St · Inkerman St to Edward St",
+   "why": "Copy of W Camden St · Inkerman St to Edward St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "140bb7d9-f3fe-4616-b8e9-45a939dceeb1",
+   "name": "W Carlisle Ave · Carlisle St to Dead End",
+   "why": "Copy of W Carlisle Ave · Carlisle St to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "8ca0bcf5-036a-465a-b6a1-1251f7e5c0f0",
+   "name": "W Chapel St · Carlisle St to Marlborough St",
+   "why": "Copy of W Chapel St · Carlisle St to Marlborough St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "30d282dc-44e0-4350-a57c-4ebee926f7fe",
+   "name": "W Chapel St · Duke St to Carlisle St",
+   "why": "Copy of W Chapel St · Duke St to Carlisle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2ce6a47e-d603-47ee-ae24-75f39212877d",
+   "name": "W Chapel St · Edward St to Duke St",
+   "why": "Copy of W Chapel St · Edward St to Duke St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "0f395cbc-13f8-48a3-9830-84876ced5483",
+   "name": "W Chapel St · Inkerman St to Pakington St",
+   "why": "Copy of W Chapel St · Inkerman St to Pakington St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "726171b7-ced1-4b01-8f38-6ebe36e629fd",
+   "name": "W Chapel St · Marlborough St to Rosamond St",
+   "why": "Copy of W Chapel St · Marlborough St to Rosamond St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "0d638b53-e632-4bf6-8061-9fba46310d67",
+   "name": "W Chapel St · Nightingale St to Brighton Rd",
+   "why": "Copy of W Chapel St · Nightingale St to Brighton Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "6ea2d5de-9862-4bfe-9210-b8ceed9c6b41",
+   "name": "W Chapel St · Pakington St to Edward St",
+   "why": "Copy of W Chapel St · Pakington St to Edward St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "1a074283-e6d3-440e-bb72-be2b42c0e1fb",
+   "name": "W Chapel St · Rosamond St to Nightingale St",
+   "why": "Copy of W Chapel St · Rosamond St to Nightingale St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "4eb2e018-6874-4bd2-a5b2-6b3c2b0e6dc4",
+   "name": "W Chusan St · Inkerman St to Dead End",
+   "why": "Copy of W Chusan St · Inkerman St to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "de83cfaf-4064-41cc-abdb-dbb7c023b4fb",
+   "name": "W Erindale Ave · Fuller Rd to Lyndon St",
+   "why": "Copy of W Erindale Ave · Fuller Rd to Lyndon St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "b38e0534-de6e-4114-983b-7a9f2d44e952",
+   "name": "W Evelyn St · Dead End to Inkerman St",
+   "why": "Copy of W Evelyn St · Dead End to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f6038b7d-89b2-40d9-b830-abc74530e407",
+   "name": "W Glen Eira Ave · Elm Gr to Oak Gr",
+   "why": "Copy of W Glen Eira Ave · Elm Gr to Oak Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "5361790a-a3f7-4926-bedc-bf15cc045434",
+   "name": "W Glen Eira Ave · Grosvenor St to Sycamore Gr",
+   "why": "Copy of W Glen Eira Ave · Grosvenor St to Sycamore Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "e59c6843-6237-4c5a-9b0a-c9ffe1b0d38a",
+   "name": "W Glen Eira Ave · Oak Gr to Glen Eira Rd",
+   "why": "Copy of W Glen Eira Ave · Oak Gr to Glen Eira Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "d71418fc-31f3-459c-aed0-1c89a7e6b6a6",
+   "name": "W Glen Eira Ave · Sycamore Gr to Elm Gr",
+   "why": "Copy of W Glen Eira Ave · Sycamore Gr to Elm Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "559c833b-12bb-4ab7-a2ac-804cab38e474",
+   "name": "W Hammerdale Ave · Alma Rd to Young St",
+   "why": "Copy of W Hammerdale Ave · Alma Rd to Young St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "d730fe8f-9887-49a5-914d-5f2e95298dab",
+   "name": "W Hawsleigh Ave · Carlisle St to Dead End",
+   "why": "Copy of W Hawsleigh Ave · Carlisle St to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "27c8edf2-a3b8-4fc4-924b-7706dee60b52",
+   "name": "W Holroyd Ave · Alma Rd to Dean Ave",
+   "why": "Copy of W Holroyd Ave · Alma Rd to Dean Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "39ed37ec-4105-414d-a3e0-1897d2279bd9",
+   "name": "W Holroyd Ave · Dean Ave to Montague Ave Connector",
+   "why": "Copy of W Holroyd Ave · Dean Ave to Montague Ave Connector made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "78df48d1-337f-41d2-8325-32240ac15414",
+   "name": "W Hotham St · Alma Rd to Wavenhoe Ave",
+   "why": "Copy of W Hotham St · Alma Rd to Wavenhoe Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "78dc6721-023d-4646-92b5-bb8bacd5ca1d",
+   "name": "W Hotham St · Cardigan St to Lambert Gr",
+   "why": "Copy of W Hotham St · Cardigan St to Lambert Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "9bb31a2c-e05e-411a-b902-de876172e458",
+   "name": "W Hotham St · Carlisle St to The Ave",
+   "why": "Copy of W Hotham St · Carlisle St to The Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "0195d90c-d396-485b-8e8c-0cd5db7e08db",
+   "name": "W Hotham St · Elm Gr to Parking Area 13–14 Boundary",
+   "why": "Copy of W Hotham St · Elm Gr to Parking Area 13–14 Boundary made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "e2b7ab46-e0d0-4b49-860f-d4c3bb1a2b6c",
+   "name": "W Hotham St · Glen Eira Rd to Quat Quatta Ave",
+   "why": "Copy of W Hotham St · Glen Eira Rd to Quat Quatta Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "30d59c9e-1fdb-45e6-b72c-ad7ed689a331",
+   "name": "W Hotham St · Gourlay St to Grosvenor St",
+   "why": "Copy of W Hotham St · Gourlay St to Grosvenor St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "c13d768c-2bbf-4228-902c-6d8ee5c9fe7b",
+   "name": "W Hotham St · Grosvenor St to Sycamore Gr",
+   "why": "Copy of W Hotham St · Grosvenor St to Sycamore Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "879727ca-13e0-478f-8989-50f54ade160b",
+   "name": "W Hotham St · Hotham Gr to Brighton Rd",
+   "why": "Copy of W Hotham St · Hotham Gr to Brighton Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "964330b0-092e-494b-9256-7e4466dd7eb4",
+   "name": "W Hotham St · Inkerman St to Carlisle St",
+   "why": "Copy of W Hotham St · Inkerman St to Carlisle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "86bcf649-82bc-4c52-841d-10deb6fe391a",
+   "name": "W Hotham St · Lambert Gr to Inkerman St",
+   "why": "Copy of W Hotham St · Lambert Gr to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2cc699db-5e8b-4e9a-ba66-9e7877db7b55",
+   "name": "W Hotham St · Mooltan Ave to Cardigan St",
+   "why": "Copy of W Hotham St · Mooltan Ave to Cardigan St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "8a913d33-fbfc-43fd-a854-e7b46963c6fe",
+   "name": "W Hotham St · Oak Gr to Glen Eira Rd",
+   "why": "Copy of W Hotham St · Oak Gr to Glen Eira Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "d454a73a-791c-4f1f-b3af-6e64181a2780",
+   "name": "W Hotham St · Parking Area 13–14 Boundary to Oak Gr",
+   "why": "Copy of W Hotham St · Parking Area 13–14 Boundary to Oak Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "f841c16f-a101-41f2-a981-a689c9d78155",
+   "name": "W Hotham St · Quat Quatta Ave to Hotham Gr",
+   "why": "Copy of W Hotham St · Quat Quatta Ave to Hotham Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "e3422b94-3577-4414-b849-fa9ff73157b0",
+   "name": "W Hotham St · Sycamore Gr to Elm Gr",
+   "why": "Copy of W Hotham St · Sycamore Gr to Elm Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ad7e49db-a23e-4c15-809d-760c3b246000",
+   "name": "W Hotham St · The Ave to Gourlay St",
+   "why": "Copy of W Hotham St · The Ave to Gourlay St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "33365748-c5bd-4b32-8610-0acf0f51dcd3",
+   "name": "W Hotham St · Wavenhoe Ave to Mooltan Ave",
+   "why": "Copy of W Hotham St · Wavenhoe Ave to Mooltan Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "5bbc6dab-0c4d-4830-9bb3-3968b7171f00",
+   "name": "W Jervois St · Hammerdale Ave to Inkerman St",
+   "why": "Copy of W Jervois St · Hammerdale Ave to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "abf4288e-c997-41ab-a552-168bf0e578ee",
+   "name": "W Kalymna Gr · Kalymna Gr Connector to Inkerman St",
+   "why": "Copy of W Kalymna Gr · Kalymna Gr Connector to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "0e59aa7d-7463-40fe-8a18-b9c0c284570e",
+   "name": "W King St · Dead End to Inkerman St",
+   "why": "Copy of W King St · Dead End to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "44e65f78-b9a7-4eb5-837b-36b6d9762eb1",
+   "name": "W Lansdowne Rd · Alma Rd to Marne St",
+   "why": "Copy of W Lansdowne Rd · Alma Rd to Marne St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "10adf039-39cb-4887-a168-90260c3dbd65",
+   "name": "W Leslie St · Dead End to Inkerman St",
+   "why": "Copy of W Leslie St · Dead End to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "236feb58-f2f2-4d3f-8ea5-676e3cf0f4d9",
+   "name": "W Linton St · Inkerman St to Goodenia Lane",
+   "why": "Copy of W Linton St · Inkerman St to Goodenia Lane made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "aed00805-69aa-4529-8d3e-aa59659b227b",
+   "name": "W Lyndon St · Fuller Rd to Erindale Ave",
+   "why": "Copy of W Lyndon St · Fuller Rd to Erindale Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "207a4885-0ae7-4d05-b62a-9a8fceaabfce",
+   "name": "W Lyndon St · Glen Eira Rd to Victoria Ave",
+   "why": "Copy of W Lyndon St · Glen Eira Rd to Victoria Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "9297c7b7-ffc5-49a9-83aa-1b62d5c77af7",
+   "name": "W Lyndon St · Victoria Ave to Fuller Rd",
+   "why": "Copy of W Lyndon St · Victoria Ave to Fuller Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "17187f69-54a6-40bb-96be-8541ebee9bf4",
+   "name": "W Malakoff St · Dead End to Inkerman St",
+   "why": "Copy of W Malakoff St · Dead End to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "6108c3de-8b8d-4ed4-8481-9b65531deae2",
+   "name": "W Marne St · Lansdowne Rd to Inkerman St",
+   "why": "Copy of W Marne St · Lansdowne Rd to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "1b60d9b1-3301-4ddf-b1ed-4b518c092eef",
+   "name": "W Marne St · Montague Ave to Lansdowne Rd",
+   "why": "Copy of W Marne St · Montague Ave to Lansdowne Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "d79c03b2-abe0-4116-a124-1765f77cc7f3",
+   "name": "W Montague Ave · Marne St to Southern Connector",
+   "why": "Copy of W Montague Ave · Marne St to Southern Connector made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "a6566649-9e74-4c94-a675-509d94414450",
+   "name": "W Montague Ave · Montague Ave Connector to Marne St",
+   "why": "Copy of W Montague Ave · Montague Ave Connector to Marne St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "cc60b035-ea40-48a4-a529-e73f4ad6f02a",
+   "name": "W Morres St · Maryville St to Glen Eira Rd",
+   "why": "Copy of W Morres St · Maryville St to Glen Eira Rd made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "61481615-be03-45c3-9e34-d8e35cc3f77e",
+   "name": "W Nelson St · Alfred St to Carlisle St",
+   "why": "Copy of W Nelson St · Alfred St to Carlisle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "b11583f1-72cd-40d3-86fe-3aac28e8be25",
+   "name": "W Nelson St · Inkerman St to Alfred St",
+   "why": "Copy of W Nelson St · Inkerman St to Alfred St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "6fea6ded-2df9-4a02-b18e-cc6e65d05630",
+   "name": "W Orange Gr · Inkerman St to Carlisle St",
+   "why": "Copy of W Orange Gr · Inkerman St to Carlisle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "66f7ccad-fb7b-484c-99cd-a9b858d53387",
+   "name": "W Orrong Rd · Alma Rd to Dean Ave",
+   "why": "Copy of W Orrong Rd · Alma Rd to Dean Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "d81f7144-7fdb-4fd6-9380-02f0a501edbd",
+   "name": "W Orrong Rd · Dean Ave to Montague Ave Connector",
+   "why": "Copy of W Orrong Rd · Dean Ave to Montague Ave Connector made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2beffeec-ae9d-4997-94f4-b3247fb780c3",
+   "name": "W Orrong Rd · Montague Ave Connector to Southern Connector",
+   "why": "Copy of W Orrong Rd · Montague Ave Connector to Southern Connector made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ed5f9078-3bdc-4713-a16c-1211b07db0f6",
+   "name": "W Orrong Rd · Southern Connector to Inkerman St",
+   "why": "Copy of W Orrong Rd · Southern Connector to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "03d20d6c-e20a-4b16-ab3d-6cd2342eabcd",
+   "name": "W Phillips St · Godfrey Ave to Argyle St",
+   "why": "Copy of W Phillips St · Godfrey Ave to Argyle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "46c50b30-0934-4505-b6bc-683358515064",
+   "name": "W Phillips St · Graylings Gr to Godfrey Ave",
+   "why": "Copy of W Phillips St · Graylings Gr to Godfrey Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "06659f16-4ae1-4a16-88d8-9680046fe8cf",
+   "name": "W Prentice St · Dead End to Inkerman St",
+   "why": "Copy of W Prentice St · Dead End to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "19afe567-d7ea-4455-9053-2a3c6e1ee953",
+   "name": "W Quat Quatta Ave · Glen Eira Rd to Hotham St",
+   "why": "Copy of W Quat Quatta Ave · Glen Eira Rd to Hotham St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "b62117ec-70f3-480c-9620-2fe47e41695a",
+   "name": "W Queen St · Argyle St to Crews St",
+   "why": "Copy of W Queen St · Argyle St to Crews St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "c4a96a37-28e2-4529-b1b1-370f07f3a511",
+   "name": "W Queen St · Crews St to Inkerman St",
+   "why": "Copy of W Queen St · Crews St to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "d66fe7c0-5742-4145-8c9e-89d39b04e565",
+   "name": "W Raglan St · Alma Rd to Godfrey Ave",
+   "why": "Copy of W Raglan St · Alma Rd to Godfrey Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "8a3db655-9ef9-4549-8fef-874daa9347dc",
+   "name": "W Raglan St · Godfrey Ave to Inkerman St",
+   "why": "Copy of W Raglan St · Godfrey Ave to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "802f4b14-91fd-4b5b-8e88-3a2dce4e4232",
+   "name": "W Railway Pl · Nightingale St to Grosvenor St",
+   "why": "Copy of W Railway Pl · Nightingale St to Grosvenor St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "8e425ef9-f60b-4740-a5ad-512d9ee6ed9a",
+   "name": "W Raith Ct · Alma Rd to Dead End",
+   "why": "Copy of W Raith Ct · Alma Rd to Dead End made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "2b21e8e1-6a40-44e7-b31f-015fd04482e1",
+   "name": "W Ravens Gr · Alma Rd to Westbury Gr",
+   "why": "Copy of W Ravens Gr · Alma Rd to Westbury Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ffabaaf1-285e-421a-a46e-07774229389c",
+   "name": "W Sebastopol St · Dead End to Inkerman St",
+   "why": "Copy of W Sebastopol St · Dead End to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "af10572c-598d-4f09-8a9b-e73199b9ae11",
+   "name": "W Somers St · Brunning St to Albion St",
+   "why": "Copy of W Somers St · Brunning St to Albion St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "a4f060ee-e8d0-4833-ae32-64ca31a9a364",
+   "name": "W Westbury St · Alma Rd to Westbury Gr",
+   "why": "Copy of W Westbury St · Alma Rd to Westbury Gr made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "cc8d82b4-443e-4d24-9ed8-912296ee414c",
+   "name": "W Westbury St · Inkerman St to Carlisle St",
+   "why": "Copy of W Westbury St · Inkerman St to Carlisle St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "03d2202c-a1f7-45b8-b50e-8dbbfb6fb91e",
+   "name": "W Westbury St · Westbury Gr to Inkerman St",
+   "why": "Copy of W Westbury St · Westbury Gr to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "92ec323b-531c-42f8-bd05-2fbd6920a9b1",
+   "name": "W Wilgah St · Alma Rd to Kalymna Gr Connector",
+   "why": "Copy of W Wilgah St · Alma Rd to Kalymna Gr Connector made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "bfd9f1b0-e6b4-48eb-80d9-55112f0de3c4",
+   "name": "W Wilgah St · Kalymna Gr Connector to Inkerman St",
+   "why": "Copy of W Wilgah St · Kalymna Gr Connector to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "e6769e0e-840a-4170-a0d5-f1f4a752bc52",
+   "name": "W William St · Carlisle St to Nightingale St",
+   "why": "Copy of W William St · Carlisle St to Nightingale St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "53ad5489-4cd7-42eb-bdc9-5a955440590f",
+   "name": "W William St · Gourlay St to Grosvenor St",
+   "why": "Copy of W William St · Gourlay St to Grosvenor St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "c5ea2350-d2c6-40a4-b26c-c35b15be407d",
+   "name": "W William St · Nightingale St to The Ave",
+   "why": "Copy of W William St · Nightingale St to The Ave made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "c2df2301-f19b-4e40-929e-4409e5ce3b35",
+   "name": "W William St · The Ave to Gourlay St",
+   "why": "Copy of W William St · The Ave to Gourlay St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "796c2b7b-126c-44b9-b0ad-3d13b7259e24",
+   "name": "W Woodstock St · Carlisle St to Marlborough St",
+   "why": "Copy of W Woodstock St · Carlisle St to Marlborough St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "ea090a99-46d5-4df2-8bfe-cf3f18514a38",
+   "name": "W Woodstock St · Grosvenor St to Brunning St",
+   "why": "Copy of W Woodstock St · Grosvenor St to Brunning St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "cc4eeca0-bc01-4fbd-add0-7b0870b0cd27",
+   "name": "W Woodstock St · Marlborough St to Rosamond St",
+   "why": "Copy of W Woodstock St · Marlborough St to Rosamond St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "3d0445e5-afb2-47a8-a3f1-b0f2712bccc4",
+   "name": "W Woodstock St · Nightingale St to Bothwell St",
+   "why": "Copy of W Woodstock St · Nightingale St to Bothwell St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "21427287-6f4d-4e60-a795-39aac01b60db",
+   "name": "W Woodstock St · Rosamond St to Nightingale St",
+   "why": "Copy of W Woodstock St · Rosamond St to Nightingale St made by importing the 15 Dec patrol zone CSV on a handset; its signs are now on the system kerb"
+  },
+  {
+   "id": "3ee7efaa-4a9f-4f6a-ab22-c731f71802a9",
+   "name": "W Young St · Hammerdale Ave to Inkerman St",
+   "why": "Copy of W Young St · Hammerdale Ave to Inkerman St made by importing the 15 Dec patrol zone CSV on a handset"
+  },
+  {
+   "id": "82958406-f311-4552-9f1f-f8608b29f51d",
+   "name": "S ALMA RD, chapel st & raglan st",
+   "why": "Officer copy of S Alma Rd · Chapel St to Raglan St; its permit zone is now on the system kerb"
+  },
+  {
+   "id": "96864d31-9a49-4864-a57d-9d1a695aac3e",
+   "name": "W MARRIOTT ST, inkerman st & argyle st",
+   "why": "Officer list over the same kerb as W Marriott St (two system parts either side of Fiona Ct); its permit zone is now on both"
+  },
+  {
+   "id": "95a9c091-94f8-41b4-a4e0-3c361d338453",
+   "name": "sPray-st_beach-av_foam-st",
+   "why": "Officer permit list; its permit is held in the system permit lists"
+  },
+  {
+   "id": "63d8e96c-9819-4b6a-ad05-e30a3268ad07",
+   "name": "COPP-Foreshore-18",
+   "why": "Older permit list; every permit in it is held in the current CoPP permit lists"
+  },
+  {
+   "id": "37f91f4d-75d0-4e45-8d0f-1f41c3ea21e4",
+   "name": "COPP-RPA-13 Residents (14 Dec 2026 lookup)",
+   "why": "Older permit list; every permit in it is held in the current CoPP permit lists"
+  },
+  {
+   "id": "5715fdfb-85a0-44ff-91e1-b1f4702d08eb",
+   "name": "COPP-RPA-24B",
+   "why": "Older permit list; every permit in it is held in the current CoPP permit lists"
+  },
+  {
+   "id": "4a341dd6-3370-40eb-b192-bd031fa44b23",
+   "name": "COPP-RPA-9 Residents (14 Dec 2026 lookup)",
+   "why": "Older permit list; every permit in it is held in the current CoPP permit lists"
+  },
+  {
+   "id": "aad7f27b-0ed0-4fdf-b952-08c3216c449d",
+   "name": "W Arthur St · Queens Lane to Queens Rd",
+   "why": "Built from a mislabelled St Kilda Rd capture (v6 correction); Arthur St has no west kerb"
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+action,list,list_id,details
+signs from handset copy,E Phillips St · Graylings Gr to Godfrey Ave,3ad8f045-7fff-54dc-a3a2-23f82cf05300,"1P 1234560 09:00-23:00 (handset copy 524ea969-22c5-41bf-8aa2-111c41992a73, 2026-12-14)"
+signs from handset copy,E Queen St · Argyle St to Crews St,1ae11330-ce1b-5eeb-b02c-95dcb944c0e9,"1P 1234560 09:00-00:00 (handset copy fc35da5f-9025-4a91-92a9-df5c21e87119, 2026-12-14)"
+signs from handset copy,E Westbury Cl · Carlisle St to Dead End,9d62c344-67a0-5ddd-aeaa-9ce92ae07dab,"1P 123456 08:00-18:00 (handset copy 875e0153-1b54-4afb-a7aa-a34e896f17f3, 2026-12-15)"
+signs from handset copy,N Duke St · Martin St to Chapel St,d5f95833-de43-5087-9c0d-97d721d2b683,"1P 12345 08:00-18:00 + permit zone outside those hours (handset copy ac34ee80-1084-404a-9cb0-71dd4e1d779e, 2026-12-15)"
+signs from handset copy,S Inkerman St · St Kilda Rd to Post Office Pl,a15f44df-fe4f-5a24-b249-741022185786,"1P 123456 08:00-18:00 (handset copy 4a0ae799-ca7d-47b1-a95b-4e5ae1078ecb, 2026-12-15)"
+signs from handset copy,S Argyle St · Chapel St to Queen St,e103a36c-b526-5372-a051-dda22311015f,"Permit Zone RPA 10, at all times (handset copy 297a8171-34cf-4b3d-a534-cbf649ddf4a4, 2026-12-14)"
+signs from handset copy,S Crews St · Chapel St to Queen St,c772f4eb-b91d-568f-b9d9-2dbeda64d1e5,"Permit Zone RPA 10, at all times (handset copy f18d11b3-ae4e-4db8-b4d1-08c82d4309d0, 2026-12-14)"
+signs from handset copy,S Duke St · Martin St to Chapel St,eed4b707-c7b4-575e-bd20-e03f96c9dc24,"1P 1234560 all day (handset copy 29ad9bad-2ef4-4f35-a11e-b33ddd8ea792, 2026-12-16)"
+signs from handset copy,W Woodstock St · Rosamond St to Nightingale St,98729e51-684f-590d-98a2-417f7ed7a4cc,"1P 123456 08:00-18:00 (handset copy 21427287-6f4d-4e60-a795-39aac01b60db, 2026-12-14)"
+signs from officer list,S Alma Rd · Chapel St to Raglan St,994768b5-d479-5af6-9c0d-657bba5ab55c,Permit Zone RPA 10 at all times (officer list 82958406-f311-4552-9f1f-f8608b29f51d)
+signs from officer list,W Marriott St · Argyle St to Fiona Ct,9f483246-65e4-469c-bbf7-dbf7503f9f93,Permit Zone RPA 9 (officer list 96864d31-9a49-4864-a57d-9d1a695aac3e covered Inkerman St – Argyle St)
+signs from officer list,W Marriott St · Fiona Ct to Inkerman St,97b38aab-ea03-424f-8ff9-292e94b4e035,Permit Zone RPA 9 (officer list 96864d31-9a49-4864-a57d-9d1a695aac3e covered Inkerman St – Argyle St)
+officer list adopted as system kerb,E Lynott St · Duke St to Dead End,87a6eae9-9e6d-4a02-8543-24ef267973bd,"was ""E LYNOTT ST, duke st & dead end""; Officer field entry 2026-12-16: 1P Mon–Fri 8–6; Permit Zone Sat–Sun (entered as a ""PZ"" time limit). Road segment 229523 (from the west kerb)."
+officer list adopted as system kerb,W Lynott St · Duke St to Dead End,1bfad6ea-ec3a-4116-b293-1ccdd0165a7d,"was ""W LYNOTT STRET, duke st & dead end""; Officer field entry 2026-12-16: 1P every day, entered as all day. Confirm the hours on the sign."
+officer list adopted as system kerb,W Glenmark Ave · Duke St to Dead End,7023db38-b628-4b59-ab9b-d2e2c9a02c0a,"was ""W GLENMARK AVE, duke st & dead end""; Officer field entry 2026-12-15: 1P every day, entered as all day. Confirm the hours on the sign."
+officer list adopted as system kerb,C Alfred St Car Park · Camden St to Nelson St,0982434c-9a2b-4bb5-bc00-0d24a4bb98e3,"was ""C ALFRED ST CARPARK, camden st & nelson st""; Officer field entry 2026-12-15: 2P Mon–Sat 8–6, car park between Camden St and Nelson St (asset 198105)."

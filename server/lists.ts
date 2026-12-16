@@ -140,15 +140,40 @@ export function registerLists(
 
   r.on('GET', '/api/console/lists', async (c) => {
     await deps.staffAuth(c);
-    const { rows } = await db.query<Row & { entries: number | null; name: string | null }>(
+    // A summary of each list for the console's search, filters and duplicate check (the app's fields:
+    // street, cross streets, suburb, side and part, PEA, RPA, payment numbers, sign codes, permits).
+    const { rows } = await db.query<Row & {
+      entries: number | null; name: string | null; segment: Record<string, unknown> | null; external_id: string | null; display_id: string | null;
+      patrol_zone: string | null; patrol_zone_name: string | null; rpa: string | null; council_code: string | null;
+      pay_stay: unknown[]; meters: unknown[]; codes: unknown[]; controls: unknown[]; plates: unknown[]; permit_nos: unknown[];
+    }>(
       `select id, type, source, owner_officer, updated_at, deleted_at, updated_by, change_no,
-              body->>'name' as name, jsonb_array_length(coalesce(body->'entries', '[]'::jsonb)) as entries
+              body->>'name' as name, jsonb_array_length(coalesce(body->'entries', '[]'::jsonb)) as entries,
+              body->'segment' as segment, body->>'externalId' as external_id, body->>'displayId' as display_id,
+              body->>'patrolZone' as patrol_zone, body->>'patrolZoneName' as patrol_zone_name, body->>'rpa' as rpa, body->>'councilCode' as council_code,
+              jsonb_path_query_array(body, '$.payment.payStay[*].zone') as pay_stay, jsonb_path_query_array(body, '$.payment.meters[*].id') as meters,
+              jsonb_path_query_array(body, '$.restrictions[*].code') as codes, jsonb_path_query_array(body, '$.untimedControls[*].control') as controls,
+              jsonb_path_query_array(body, '$.entries[*].plate') as plates, jsonb_path_query_array(body, '$.entries[*].permitNo') as permit_nos
        from lists where deleted_at is null order by source, type, body->>'name' limit 5000`,
     );
+    const strs = (xs: unknown[] | null) => [...new Set((xs ?? []).filter((x): x is string => typeof x === 'string' && x.trim() !== ''))];
+    const seg = (s: Record<string, unknown> | null) => {
+      if (!s || typeof s !== 'object') return undefined;
+      const f = (k: string) => (typeof s[k] === 'string' ? (s[k] as string) : '');
+      return { street: f('street'), fromStreet: f('fromStreet'), toStreet: f('toStreet'), side: f('side'), suburb: f('suburb'), subFrom: f('subFrom'), subTo: f('subTo') };
+    };
     return {
       mode,
       council: deps.council ?? null,
-      lists: rows.map((l) => ({ id: l.id, type: l.type, source: l.source, ownerOfficer: l.owner_officer, name: l.name, entries: l.entries, updatedAt: l.updated_at.getTime(), updatedBy: l.updated_by })),
+      lists: rows.map((l) => ({
+        id: l.id, type: l.type, source: l.source, ownerOfficer: l.owner_officer, name: l.name, entries: l.entries, updatedAt: l.updated_at.getTime(), updatedBy: l.updated_by,
+        ...(l.segment ? { segment: seg(l.segment) } : {}),
+        ...(l.external_id ? { externalId: l.external_id } : {}), ...(l.display_id ? { displayId: l.display_id } : {}),
+        ...(l.patrol_zone ? { patrolZone: l.patrol_zone } : {}), ...(l.patrol_zone_name ? { patrolZoneName: l.patrol_zone_name } : {}),
+        ...(l.rpa ? { rpa: l.rpa } : {}), ...(l.council_code ? { councilCode: l.council_code } : {}),
+        payStay: strs(l.pay_stay), meters: strs(l.meters), codes: strs([...(l.codes ?? []), ...(l.controls ?? [])]),
+        ...(l.type === 'allow' || l.type === 'hot' ? { plates: strs(l.plates), permitNos: strs(l.permit_nos) } : {}),
+      })),
     };
   });
 
@@ -197,6 +222,36 @@ export function registerLists(
     });
     await deps.audit(c, 'lists_published', 'list', lists.map((l) => l.id).join(',').slice(0, 200), { count: published, from, ...(warning ? { otherCouncil: warning.count } : {}) });
     return warning ? { published, warning } : { published };
+  });
+
+  /**
+   * Delete many lists at once (console clean-up: duplicates, stale releases). `checkOnly` reports which
+   * IDs are held without deleting, so the console can show what a removal would do first.
+   */
+  r.on('POST', '/api/console/lists/delete', async (c) => {
+    const s = await deps.staffAuth(c, MANAGER_ROLES);
+    const b = await c.body<{ ids?: unknown[]; checkOnly?: boolean; reason?: string }>();
+    if (!Array.isArray(b.ids) || !b.ids.length) throw new HttpError(400, 'invalid', 'ids: the lists to delete.');
+    if (b.ids.length > 2000) throw new HttpError(413, 'too_large', 'At most 2000 lists at once.');
+    const ids = [...new Set(b.ids.map((x) => str(x, 128)))];
+    const reason = typeof b.reason === 'string' ? b.reason.trim().slice(0, 200) : '';
+    const { rows } = await db.query<{ id: string; name: string | null; deleted_at: Date | null }>(`select id, body->>'name' as name, deleted_at from lists where id = any($1::text[])`, [ids]);
+    const held = rows.filter((r) => !r.deleted_at);
+    const missing = ids.filter((id) => !held.some((r) => r.id === id));
+    if (b.checkOnly === true) return { found: held.length, missing: missing.length, lists: held.slice(0, 50).map((r) => ({ id: r.id, name: r.name })) };
+    const by = `${s.name} (${s.id})`;
+    const deleted = await change(async (q) => {
+      let n = 0;
+      for (const { id } of held) {
+        const row = await current(q, id);
+        if (!row || row.deleted_at) continue;
+        await write(q, { id, type: row.type, source: row.source, owner: row.owner_officer, body: null, at: Math.max(Date.now(), row.updated_at.getTime() + 1), deleted: true, by });
+        n++;
+      }
+      return n;
+    });
+    if (deleted) await deps.audit(c, 'lists_deleted', 'list', held.map((r) => r.id).join(',').slice(0, 200), { count: deleted, missing: missing.length, ...(reason ? { reason } : {}) });
+    return { deleted, missing: missing.length };
   });
 
   r.on('POST', '/api/console/lists/:id/delete', async (c) => {

@@ -100,3 +100,10 @@ label.f input, label.f select, label.f textarea { border: 1px solid var(--civic-
 .pill.code1::before { content: "!"; }
 .stack { display: grid; gap: 12px; }
 .formgrid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+
+/* Lists page (owner 16/12/2026): search, filters and pages. */
+.filters { margin: 12px 0 8px; }
+.filters .grow { flex: 1 1 280px; min-width: 220px; }
+.pager { margin: 8px 0; }
+.btn.danger { border-color: #b42318; color: #b42318; }
+.btn[disabled] { opacity: 0.5; cursor: not-allowed; }

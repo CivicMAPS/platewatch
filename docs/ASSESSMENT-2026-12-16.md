@@ -199,3 +199,26 @@ Each step is one PR with tests and owner approval before merge, as for earlier w
    project every notice into the rebuild's council records (recommended, so CommandMAPS also gets an
    infringement view).
 6. **Due date during review:** paused or not (the wireframe says not paused).
+
+## 10. Owner decisions, 16 December 2026, and what was built
+
+| Question | Decision | Built on this branch |
+|---|---|---|
+| 1. Parking sessions | Live checks with EasyPark, PayStay and the council's own pay system on the first scan | Gateway providers behind `/api/payments/lookup`; all must answer or the lookup is offline. Needs partner credentials from each provider (`docs/PAYMENT-PROVIDERS.md` §1) |
+| 2. Payment provider | Stripe Connect approved | Direct charges, hosted Checkout, signed webhook, refund-required handling; test keys only until the production gates |
+| 3. Which photos the public sees | Only the photos attached to the notice and a copy of the notice; extra photos and notes only if the customer elects to go to court | The customer pack: issue photos less removed ones; never added photos, the affixed-notice photo, the ticket photo or notes |
+| 4. Map tile | Not decided | OpenStreetMap tiles, centred on the offence point, with attribution |
+| 5. Where the notice lives | Not decided | The look-up is served by the PlateWatch server (`/notices/`) so it works now; the rebuild portal can call the same API later |
+| 6. Due date during review | Not decided | Payment stays open during a review; the due date is not paused |
+
+Still open:
+
+- whether the affixed-notice photo belongs in the customer pack (excluded for now);
+- whether a notice can be paid online after its due date (refused for now: "contact the council");
+- council wording on the customer copy (the server uses the default wording, because council wording
+  is set on the handset);
+- the map tile provider for production volume (the OpenStreetMap tile policy limits heavy use);
+- the name and vendor of the council's own pay system;
+- partner agreements with EasyPark and PayStay;
+- automated emails for review decisions and payment receipts (needs the email service).
+

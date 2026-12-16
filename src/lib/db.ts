@@ -982,6 +982,26 @@ export async function countOutbox(): Promise<number> {
   return (await db()).count('outbox');
 }
 
+/** A row the server refused for good: never sent again by itself (review R10). */
+export interface RefusedOutboxItem { key: string; kind: OutboxKind; id: string; error: string; attempts: number; queuedAt: number }
+
+/**
+ * The queue as Settings shows it (review R10): rows still to send to `dest`, rows it refused (not
+ * retried: they need reconciling), and rows held for another server (review R03), refused or not.
+ */
+export async function outboxSummary(dest: string): Promise<{ waiting: number; refused: RefusedOutboxItem[]; elsewhere: number }> {
+  let waiting = 0;
+  let elsewhere = 0;
+  const refused: RefusedOutboxItem[] = [];
+  for (const it of await (await db()).getAll('outbox')) {
+    if (it.dest && it.dest !== dest) elsewhere++;
+    else if (it.rejected) refused.push({ key: it.key, kind: it.kind, id: it.id, error: it.lastError ?? 'Refused by the server.', attempts: it.attempts, queuedAt: it.queuedAt });
+    else waiting++;
+  }
+  refused.sort((a, b) => a.queuedAt - b.queuedAt);
+  return { waiting, refused, elsewhere };
+}
+
 /** Remove a sent row, unless the record changed again after `queuedAt` was read. */
 export async function removeOutbox(key: string, queuedAt: number): Promise<void> {
   const tx = (await db()).transaction('outbox', 'readwrite');

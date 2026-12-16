@@ -1,8 +1,13 @@
+/**
+ * Review 95a76e4 (docs/review-95a76e4): the reviewer's reproductions of R01, R02, R04 and R05, moved
+ * here from the review's probe file once resolved. Fuller cases: safetyGroups, outboxDestination,
+ * permitDates, captureOfficer and syncRefused tests.
+ */
 import { afterEach, expect, it, vi } from 'vitest';
-import { flagApplies } from '../../src/lib/engine';
-import { flagPermit, manualPermitFlag } from '../../src/lib/permitList';
-import { checkDeadline, flushDeliveries, openHotAlert, resetSafety, respond, safetyState } from '../../src/lib/safety';
-import { hot, timed } from '../../tests/fixtures';
+import { flagApplies } from '../src/lib/engine';
+import { flagPermit, manualPermitFlag } from '../src/lib/permitList';
+import { checkDeadline, flushDeliveries, openHotAlert, resetSafety, respond, safetyState } from '../src/lib/safety';
+import { hot, timed } from './fixtures';
 
 const list = hot(['ABC123']);
 function open(scanId: string, at: number) {

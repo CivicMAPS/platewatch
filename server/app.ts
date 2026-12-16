@@ -18,6 +18,7 @@ import { acceptAmendment, acceptedAmendments, type AmendmentIn } from './amendme
 import { applyAmendments, scanPhotoId } from '../src/lib/evidenceAmend';
 import { TAG_REMOVAL_REASONS } from '../src/lib/tagSync';
 import { officerDigits } from '../src/lib/inNumber';
+import { validPermitDate } from '../src/lib/permit';
 
 import { developmentAuth, type Auth } from './auth';
 import { ON_DUTY_SQL, registerDuty } from './duty';
@@ -528,9 +529,12 @@ export function createApp(db: Db, cfg: Config) {
     const types = Array.isArray(src.types) ? [...new Set(src.types.filter((t): t is string => typeof t === 'string' && TAG_PERMIT_TYPES.includes(t)))] : [];
     if (number) out.number = number;
     if (TAG_STATES.includes(state)) out.state = state;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(expires)) out.expires = expires;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(validFrom)) out.validFrom = validFrom;
+    // Review R04: a real calendar date only; an impossible one marks the tag rather than vanishing,
+    // so that handsets do not take it for an undated tag (which applies).
+    if (validPermitDate(expires)) out.expires = expires;
+    if (validPermitDate(validFrom)) out.validFrom = validFrom;
     if (types.length) out.types = types;
+    if (src.invalidDate === true || [expires, validFrom].some((d) => d !== '' && !validPermitDate(d))) out.invalidDate = true;
     return Object.keys(out).length ? JSON.stringify(out) : null;
   };
   /** A permit tag's place (council, parking area, street), text fields only; null for other kinds. */

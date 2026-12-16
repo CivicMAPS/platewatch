@@ -6,24 +6,32 @@ All rows start open. Roles are proposed owners. Replace the role with an assigne
 
 | Done | ID | Priority | Owner | First change | Dependency | PR, evidence, reviewer |
 | --- | --- | --- | --- | --- | --- | --- |
-| [ ] | R05 | P1 | Handset | Bind answer to hit group before first await | None | — |
-| [ ] | R01 | P1 | Handset | Reject stale completion for another group | Share R05 group ID | — |
-| [ ] | R03 | P1 | Sync | Bind queues to verified destination and freeze each run | None | — |
-| [ ] | R02 | P1 | Safety | Persist intended host and park undeliverable retries | R03 context key | — |
-| [ ] | R06 | P1 | Data | Preserve capture actor separately from uploader | Coordinate schema with R03 | — |
-| [ ] | R07 | P1 | Issuance | Classify cases and separate operational actions | Before any mode switch | — |
-| [ ] | R08 | P2 | Console | Restrict simulated payment in API and UI | R07 | — |
-| [ ] | R04 | P2 | Permits | Validate supplied dates across imports and sync | None | — |
-| [ ] | R09 | P2 | Reporting | Use context timezone for hours and local days | None | — |
-| [ ] | R10 | P2 | Sync UI | Separate blocked, waiting and delivered jobs | Reuse R03 quarantine states | — |
+| [ ] | R05 | P1 | Handset · In review | Bind answer to hit group before first await | None | b177bd3 · tests/safetyGroups, tests/review95a76e4 (probe) · review pending |
+| [ ] | R01 | P1 | Handset · In review | Reject stale completion for another group | Share R05 group ID | b177bd3 · tests/safetyGroups, tests/review95a76e4 (probe) · review pending |
+| [ ] | R03 | P1 | Sync · In review | Bind queues to verified destination and freeze each run | None | 9881dc6 · tests/outboxDestination · review pending |
+| [ ] | R02 | P1 | Safety · In review | Persist intended host and park undeliverable retries | R03 context key | b177bd3 · tests/safetyGroups, tests/review95a76e4 (probe) · review pending |
+| [ ] | R06 | P1 | Data · In review | Preserve capture actor separately from uploader | Coordinate schema with R03 | 4e186a8 · migration 024, tests/captureOfficer, server.test R06 · review pending |
+| [ ] | R07 | P1 | Issuance · In review | Classify cases and separate operational actions | Before any mode switch | 4e186a8 · migration 024, server.test test issue mode + posting · review pending |
+| [ ] | R08 | P2 | Console · In review | Restrict simulated payment in API and UI | R07 | 4e186a8 · server.test R08 + test issue mode · review pending |
+| [ ] | R04 | P2 | Permits · In review | Validate supplied dates across imports and sync | None | this branch · tests/permitDates, server.test tags, tests/review95a76e4 (probe) · review pending |
+| [ ] | R09 | P2 | Reporting · In review | Use context timezone for hours and local days | None | 4e186a8 · server.test R09 (UTC session, both DST changes, council midnight) · review pending |
+| [ ] | R10 | P2 | Sync UI · In review | Separate blocked, waiting and delivered jobs | Reuse R03 quarantine states | this branch · tests/syncRefused · review pending |
 
 ## Reproduction and closure
 
-From the repository root on Node 24 with dependencies installed, run the focused tests with the command below. They use fake IndexedDB and mock hosts. The four baseline failures are deliberate assertions of the desired outcomes. Filter with e.g. `-t R01`. Move each resolved case into the normal suite and remove its duplicate here. Retire the separate config when empty.
+The four probes (R01, R02, R04, R05) pass and have moved into the normal suite as `tests/review95a76e4.test.ts`; the separate probe file and config are retired. Run them, or filter with e.g. `-t R01`:
 
 ```sh
-node_modules/.bin/vitest run --config docs/review-95a76e4/vitest.config.ts
+node_modules/.bin/vitest run tests/review95a76e4.test.ts
 ```
+
+### Remediation notes (16/12/2026)
+
+- **R03** A record is bound to the server connected when it is first queued; a later change keeps that binding. Settings → Send every record rebinds everything to the server connected now (the officer confirms the destination). Rows queued before 1.6.7 are bound to the server connected when the app first starts.
+- **R04** An impossible supplied date (restore, backend, another device) is not kept and marks the tag `invalidDate`: listed as "Date not valid", never applied until the permit is entered again. A tag with no date applies as before. Handsets from before 1.6.7 ignore the mark.
+- **R06** Each scan carries the officer at the shutter (`meta.officerNumber`); the server keeps it as the scan's officer and the uploading officer as `uploaded_by`. Signed in, a claimed officer must be the signed-in one, else unknown. Scans from older handsets have an unknown capture officer.
+- **R07** `infringements.case_class` (migration 024) is fixed at issue: `test` when signed as a test, `operational` on a live server, `unknown` for an unsigned notice on a test server and for every unsigned notice issued before the migration. Posting, payment simulation, summary and analytics act on the server's mode class only. An owner reclassifies legacy `unknown` notices explicitly, after checking them, with an audited update; nothing does so automatically.
+- **R10** Settings shows waiting, refused and held-for-another-server counts, last contact and last full delivery, and lists refused records. Refused records keep the error up and are not resent until the record changes or is sent again from Settings.
 
 ### Alert group and delivery work
 

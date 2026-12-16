@@ -224,7 +224,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   it('disability and PX2 permits added on a handset sync with their details (owner direction 09/12/2026)', async () => {
     const px2 = { plate: 'NSWPX2', kind: 'px2', createdAt: t(10), sourceScanId: '', confirmedDay: '', source: 'manual', permit: { number: 'MPS-778812', state: 'nsw', expires: '2027-06-30', junk: 1 } };
     expect((await call('PUT', '/api/tags/NSWPX2', { body: px2 })).json).toEqual({ key: 'NSWPX2', removed: false, permits: true, fieldPermits: true });
-    // Details are kept for disability and PX2 permits only; a bad state or date is dropped.
+    // Details are kept for disability and PX2 permits only; a bad state is dropped, and a date that is
+    // not a real one marks the tag (review R04: not to be taken for an undated tag, which applies).
     expect((await call('PUT', '/api/tags/EMR002', { body: { ...px2, plate: 'EMR002', kind: 'emergency' } })).json).toEqual({ key: 'EMR002', removed: false, permits: true, fieldPermits: true });
     expect((await call('PUT', '/api/tags/DIS002', { body: { ...px2, plate: 'DIS002', kind: 'disability', permit: { state: 'ZZ', expires: 'soon' } } })).json).toEqual({ key: 'DIS002', removed: false, permits: true, fieldPermits: true });
     // A handset from before PX2 (no kinds=px2) would read PX2 as a full exemption: it never gets one.
@@ -236,7 +237,12 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(pulled.find((x) => x.key === 'EMR002')).toMatchObject({ kind: 'emergency' });
     expect(pulled.find((x) => x.key === 'EMR002')?.permit).toBeUndefined();
     expect(pulled.find((x) => x.key === 'EMR002')?.source).toBeUndefined();
-    expect(pulled.find((x) => x.key === 'DIS002')?.permit).toBeUndefined();
+    expect(pulled.find((x) => x.key === 'DIS002')?.permit).toEqual({ invalidDate: true });
+    expect((await call('PUT', '/api/tags/DIS003', { body: { ...px2, plate: 'DIS003', kind: 'disability', permit: { number: 'D1', expires: '2027-02-31' } } })).status).toBe(200);
+    expect((await call('PUT', '/api/tags/DIS004', { body: { ...px2, plate: 'DIS004', kind: 'disability', permit: { number: 'D2' } } })).status).toBe(200);
+    const again = (await call('GET', '/api/tags?after=0&kinds=px2')).json.tags as { key: string; permit?: unknown }[];
+    expect(again.find((x) => x.key === 'DIS003')?.permit).toEqual({ number: 'D1', invalidDate: true });
+    expect(again.find((x) => x.key === 'DIS004')?.permit).toEqual({ number: 'D2' });
     const listed = (await call('GET', '/api/console/tags', { staff: sup })).json.tags as { key: string }[];
     expect(listed.find((x) => x.key === 'NSWPX2')).toMatchObject({ kind: 'px2', source: 'manual', permit: { state: 'NSW' } });
   });

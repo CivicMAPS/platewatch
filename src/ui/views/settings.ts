@@ -423,8 +423,17 @@ export function settingsView(_p: Record<string, string>, app: App): View {
         ? html`<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
             <dt class="text-neutral-600">Device key</dt><dd>${dev ? html`<span class="font-plate">${dev.keyId}</span> ${dev.status === 'approved' ? statusPill('permit_valid', 'Approved') : dev.status === 'revoked' ? statusPill('not_valid', 'Revoked') : statusPill('timing', 'Awaiting approval')}` : '—'}</dd>
             <dt class="text-neutral-600">Waiting to send</dt><dd class="font-plate" data-testid="backend-pending">${b.pending}</dd>
-            <dt class="text-neutral-600">Last sync</dt><dd>${b.syncing ? 'syncing…' : b.lastSyncAt ? html`<span class="font-plate">${formatStamp(b.lastSyncAt)}</span>` : 'never'}</dd>
+            ${b.refused?.length ? html`<dt class="text-neutral-600">Refused by the server</dt><dd class="font-plate text-alert-strong" data-testid="backend-refused">${b.refused.length}</dd>` : nothing}
+            ${b.elsewhere ? html`<dt class="text-neutral-600">Held for another server</dt><dd class="font-plate" data-testid="backend-elsewhere">${b.elsewhere}</dd>` : nothing}
+            <dt class="text-neutral-600">Last contact</dt><dd data-testid="backend-last-contact">${b.syncing ? 'syncing…' : b.lastSyncAt ? html`<span class="font-plate">${formatStamp(b.lastSyncAt)}</span>` : 'never'}</dd>
+            <dt class="text-neutral-600">All delivered</dt><dd data-testid="backend-last-delivered">${b.lastDeliveredAt ? html`<span class="font-plate">${formatStamp(b.lastDeliveredAt)}</span>` : 'not yet'}</dd>
           </dl>
+          ${b.refused?.length ? html`<details class="rounded-md border border-neutral-300 p-2 text-sm" data-testid="backend-refused-list">
+            <summary class="cursor-pointer font-medium">Refused by the server (${b.refused.length})</summary>
+            <p class="mt-1 text-xs text-neutral-600">These are kept on this device and not sent again by themselves. Correct the record, or reconcile with the server, then use Send every record.</p>
+            <ul class="mt-1 divide-y divide-neutral-200">${b.refused.slice(0, 50).map((r) => html`<li class="py-1" data-testid="backend-refused-row"><span class="font-plate">${r.kind} ${r.id}</span> · ${r.error}${r.attempts > 1 ? ` · ${r.attempts} attempts` : ''}</li>`)}</ul>
+            ${b.refused.length > 50 ? html`<p class="mt-1 text-xs text-neutral-600">and ${b.refused.length - 50} more.</p>` : nothing}
+          </details>` : nothing}
           ${dev && dev.status !== 'approved' ? banner('pending', 'Awaiting approval', 'A supervisor approves this device in the console (Devices).') : nothing}
           ${b.lastError ? banner('alert', 'Last sync failed', b.lastError, 'backend-error') : nothing}
           ${!s.officerNumber ? banner('alert', 'Officer number required', 'Set it in Officer & patrol.') : nothing}`
@@ -462,7 +471,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       case 'printer': return printer ? printer.name : 'None chosen';
       case 'wording': return wording.leadIn || wording.terms ? 'Council wording' : 'Default wording';
       case 'device': return deviceNeedsAttention() ? 'Needs attention' : 'All permissions OK';
-      case 'connection': return !b.configured ? 'Not connected' : b.device?.status === 'approved' ? `Approved${b.lastSyncAt ? ` · synced ${formatStamp(b.lastSyncAt)}` : ''}` : 'Awaiting approval';
+      case 'connection': return !b.configured ? 'Not connected' : b.device?.status === 'approved' ? `Approved${b.refused?.length ? ` · ${b.refused.length} refused` : b.lastSyncAt ? ` · contact ${formatStamp(b.lastSyncAt)}` : ''}` : 'Awaiting approval';
       case 'data': return s.retentionDays ? `Keep scans ${s.retentionDays} days` : 'Keep all scans';
       case 'diagnostics': return s.diagnostics ? `On · ${diagCount || "no"} event${diagCount === 1 ? "" : "s"}` : 'Off';
       case 'maps': return 'Patrol zone map packs';

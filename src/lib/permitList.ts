@@ -83,6 +83,11 @@ export function permitListEntries(flags: PlateFlag[]): PlateFlag[] {
   return flags.filter((f) => f.kind === 'disability' || f.kind === 'px2').sort((a, b) => b.createdAt - a.createdAt);
 }
 
+/** A listed permit came with an impossible date (review R04): kept for review, never applied. */
+export function permitDateInvalid(f: PlateFlag): boolean {
+  return f.permit?.invalidDate === true;
+}
+
 /** A listed permit's expiry has passed (it no longer applies at a scan). */
 export function permitExpired(f: PlateFlag, at: number): boolean {
   return !!f.permit?.expires && f.permit.expires < localDateString(at);
@@ -97,14 +102,18 @@ export function flagPermit(v: unknown): { permit?: FlagPermit } {
   const state = text(src.state, 3).toUpperCase();
   const expires = text(src.expires, 10);
   const validFrom = text(src.validFrom, 10);
+  // A supplied date must be a real one (review R04): 2027-02-31 is not dropped as if none were given
+  // (an undated tag applies), it marks the tag invalid so that it does not apply until re-entered.
+  const invalidDate = src.invalidDate === true || [expires, validFrom].some((d) => d !== '' && !validPermitDate(d));
   // A permit added at the vehicle (src/lib/fieldPermit.ts) also carries its start and types.
   const types = Array.isArray(src.types) ? [...new Set(src.types.filter((t): t is PermitType => typeof t === 'string' && (PERMIT_TYPES as readonly string[]).includes(t)))] : [];
   const permit: FlagPermit = {
     ...(number ? { number } : {}),
     ...((PERMIT_STATES as readonly string[]).includes(state) ? { state } : {}),
-    ...(/^\d{4}-\d{2}-\d{2}$/.test(expires) ? { expires } : {}),
-    ...(/^\d{4}-\d{2}-\d{2}$/.test(validFrom) ? { validFrom } : {}),
+    ...(validPermitDate(expires) ? { expires } : {}),
+    ...(validPermitDate(validFrom) ? { validFrom } : {}),
     ...(types.length ? { types } : {}),
+    ...(invalidDate ? { invalidDate: true as const } : {}),
   };
   return Object.keys(permit).length ? { permit } : {};
 }

@@ -13,7 +13,7 @@
 import { requireTestBackend, isTestBackend, checkService, testIssueAllowed, TEST_ISSUES_FEATURE } from './noticeApproval';
 import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
-import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, countOutbox, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
+import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, outboxSummary, type RefusedOutboxItem, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
@@ -41,9 +41,17 @@ function recordTimes(r: Pick<IssuedRecord, 'timeFrom' | 'offenceAt' | 'timeTo'>)
 export interface BackendState {
   configured: boolean;
   device?: { keyId: string; status: 'pending' | 'approved' | 'revoked' | 'unregistered'; council?: string; hotAckSeconds?: number };
+  /** The last sync that reached the server and finished (review R10: contact, not delivery). */
   lastSyncAt?: number;
+  /** The last sync after which nothing was left to send to this server and nothing was refused. */
+  lastDeliveredAt?: number;
   lastError?: string;
+  /** Records still to send to this server. */
   pending: number;
+  /** Records the server refused for good: not sent again by themselves; reconcile them (review R10). */
+  refused?: RefusedOutboxItem[];
+  /** Records held for another server the handset was connected to (review R03). */
+  elsewhere?: number;
   syncing: boolean;
   /** WS5: bumped when lists or tags arrive from the backend, so open screens reload them. */
   remoteChanges?: number;
@@ -66,6 +74,7 @@ const serverKey = (name: string) => () => `${name}:${serverScope()}`;
 const DEVICE_KEY = serverKey('backendDevice');
 const CURSOR_KEY = serverKey('backendCursor');
 const LAST_KEY = serverKey('backendLast');
+const DELIVERED_KEY = serverKey('backendDelivered');
 const TAG_CURSOR_KEY = serverKey(TAG_CURSOR_NAMES[0]);
 const TAG_RECEIPT_KEY = serverKey(TAG_CURSOR_NAMES[1]);
 const TAG_CHANGE_KEY = serverKey(TAG_CURSOR_NAMES[3]);
@@ -1039,15 +1048,26 @@ export function syncNow(): Promise<void> {
       await pullLists().catch(notThere);
       if (await retryWaitingDeletions()) bumpRemote();
       if (pushError) throw pushError;
-      const missing = (await getOutbox()).filter(it => it.rejected && it.lastError?.startsWith('Missing local record'));
-      if (missing.length) throw new Error(`${missing.length} queued records are missing. Reconcile with the server.`);
+      // The server was reached and the run finished: that is contact. Delivery is complete only when
+      // nothing is left for this server; refused rows are never retried, so they keep the error up
+      // (review R10) until reconciled.
       const lastSyncAt = Date.now();
       await putKv(LAST_KEY(), lastSyncAt);
-      setState({ lastSyncAt, lastError: undefined });
+      setState({ lastSyncAt });
+      const left = await outboxSummary(destination());
+      const missing = left.refused.filter((it) => it.error.startsWith('Missing local record'));
+      if (missing.length) throw new Error(`${missing.length} queued records are missing. Reconcile with the server.`);
+      if (left.refused.length) throw new Error(`${left.refused.length} record(s) refused by the server are not sent again. Check them under Refused by the server.`);
+      if (!left.waiting) {
+        await putKv(DELIVERED_KEY(), lastSyncAt);
+        setState({ lastDeliveredAt: lastSyncAt });
+      }
+      setState({ lastError: undefined });
     } catch (e) {
       setState({ lastError: (e as Error).message });
     } finally {
-      setState({ syncing: false, pending: await countOutbox() });
+      await refreshQueueState();
+      setState({ syncing: false });
       running = null;
     }
   })();
@@ -1267,7 +1287,8 @@ export function installBackend(getSettings: () => Settings): void {
     setState({ device });
     if (device.hotAckSeconds) setAckSeconds(device.hotAckSeconds);
   });
-  void countOutbox().then((pending) => setState({ pending }));
+  void getKv<number>(DELIVERED_KEY()).then((lastDeliveredAt) => lastDeliveredAt && setState({ lastDeliveredAt }));
+  void refreshQueueState();
   if (installed || window.EnforcementMAPS) return;
   installed = true;
   const devHost: EnforcementMapsHost = {
@@ -1342,15 +1363,23 @@ let syncHeld = false;
  * Settings → Save and verify: no sync while a newly saved server and token are being checked, and
  * none after the server refused them, until they are verified or changed (or the app restarts).
  */
+/** The queue counts Settings shows: to send, refused, held for another server (review R10). */
+async function refreshQueueState(): Promise<void> {
+  const q = await outboxSummary(destination());
+  setState({ pending: q.waiting, refused: q.refused, elsewhere: q.elsewhere });
+}
+
 export function holdSync(hold: boolean): void {
   syncHeld = hold;
 }
 
 export function backendSettingsChanged(opts: { sync?: boolean } = {}): void {
-  setState({ configured: isConfigured(), device: undefined, lastSyncAt: undefined, lastError: undefined });
+  setState({ configured: isConfigured(), device: undefined, lastSyncAt: undefined, lastDeliveredAt: undefined, lastError: undefined });
   // Show this server's registration (none yet for a new server: the next sync registers).
   void getKv<BackendState['device']>(DEVICE_KEY()).then((device) => device && setState({ device }));
   void getKv<number>(LAST_KEY()).then((lastSyncAt) => lastSyncAt && setState({ lastSyncAt }));
+  void getKv<number>(DELIVERED_KEY()).then((lastDeliveredAt) => lastDeliveredAt && setState({ lastDeliveredAt }));
+  void refreshQueueState();
   if (isConfigured() && opts.sync !== false) {
     syncHeld = false;
     void syncNow();

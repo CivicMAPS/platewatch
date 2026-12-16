@@ -834,6 +834,12 @@ export interface FlagPermit {
   validFrom?: string;
   /** Permit added at the vehicle: its types (from the number when it follows a council format). */
   types?: PermitType[];
+  /**
+   * A date came with the tag (a restore, an import or the backend) that is not a real calendar date,
+   * such as 2027-02-31 (review R04). The date is not kept and the tag does not apply until the permit
+   * is entered again; a tag that came with no date at all is not marked.
+   */
+  invalidDate?: true;
 }
 
 /**

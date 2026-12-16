@@ -362,6 +362,8 @@ function decideTimed(input: EngineInput, list: TimedList, expireIds: Set<string>
  * or, for a tag recorded without an area, the same street.
  */
 export function flagApplies(flag: PlateFlag, list: TimedList, at?: number): boolean {
+  // A tag that came with an impossible date is quarantined until re-entered (review R04).
+  if (flag.permit?.invalidDate) return false;
   // A permit added at the vehicle is a permit held for the plate (fieldPermitList), not a vehicle check.
   if (isFieldPermit(flag)) return false;
   // A permit past its expiry date (entered on the permit list) no longer applies.

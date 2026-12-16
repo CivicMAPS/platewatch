@@ -781,14 +781,15 @@ async function deleteSelected() {
   const ids = [...ui.selected];
   if (!ids.length) return;
   try {
-    let found = 0; const names = [];
+    let found = 0; const names = []; let scanned = 0; let last = 0;
     for (let i = 0; i < ids.length; i += 500) {
       const chk = await api('POST', '/api/console/lists/delete', { ids: ids.slice(i, i + 500), checkOnly: true });
       found += chk.found; names.push(...chk.lists.map((l) => l.name || l.id));
+      scanned += chk.scannedToday || 0; last = Math.max(last, chk.lastScanAt || 0);
     }
     if (!found) { toast('None of the selected lists is held any more.'); ui.selected.clear(); await refresh(); return; }
     const sample = names.slice(0, 8).map((n) => `• ${n}`).join('\n');
-    if (!confirm(`Delete ${found} list${found === 1 ? '' : 's'} from every handset?\n\n${sample}${found > 8 ? `\n… and ${found - 8} more` : ''}\n\nThis cannot be undone here: publish the lists again to restore them.`)) return;
+    if (!confirm(`Delete ${found} list${found === 1 ? '' : 's'} from every handset?\n\n${sample}${found > 8 ? `\n… and ${found - 8} more` : ''}${scannedWarning(scanned, last)}\n\nThis cannot be undone here: publish the lists again to restore them.`)) return;
     let deleted = 0;
     for (let i = 0; i < ids.length; i += 500) deleted += (await api('POST', '/api/console/lists/delete', { ids: ids.slice(i, i + 500), reason: 'Console clean-up' })).deleted;
     ui.selected.clear(); ui.show = ''; ui.page = 1;
@@ -797,8 +798,16 @@ async function deleteSelected() {
   await refresh();
 }
 
+/** A delete check's warning when lists were scanned today: officers may have timings running on them. */
+function scannedWarning(lists, last) {
+  if (!lists) return '';
+  return `\n\n⚠ ${lists === 1 ? '1 list was' : `${lists} lists were`} scanned today (last ${clock(last)}). Deleting ends any timings running on ${lists === 1 ? 'it' : 'them'}: wait until the patrol ends.`;
+}
+
 async function deleteServerList(l) {
-  if (!confirm(`Delete "${l.name || l.id}" from every handset?`)) return;
+  let warn = '';
+  try { const chk = await api('POST', '/api/console/lists/delete', { ids: [l.id], checkOnly: true }); warn = scannedWarning(chk.scannedToday || 0, chk.lastScanAt || 0); } catch { /* the delete itself reports errors */ }
+  if (!confirm(`Delete "${l.name || l.id}" from every handset?${warn}`)) return;
   try { await api('POST', `/api/console/lists/${encodeURIComponent(l.id)}/delete`); toast('List deleted.'); } catch (e) { toast(e.message); }
   await refresh();
 }

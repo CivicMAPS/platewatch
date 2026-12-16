@@ -457,7 +457,7 @@ Errors: `{ error: <code>, message, details? }`.
 | GET/POST | `/api/console/paid-sessions` | staff | Test provider |
 | GET | `/api/console/lists` | staff | WS5: shared lists (name, type, source, owner, entries, updated) with a summary for the console's search, filters and duplicate check: `segment` (street, cross streets, side, suburb, part), `externalId`, `displayId`, `patrolZone`, `rpa`, `payStay`, `meters`, `codes` (sign codes and untimed controls), and for permit and hot lists `plates` and `permitNos` |
 | POST | `/api/console/lists/publish` · `/lists/:id/delete` | managers | Publish `{ lists, from }` as system lists to every handset (the console's version wins); delete one everywhere. Audited |
-| POST | `/api/console/lists/delete` | managers | Delete many lists `{ ids[≤2000], reason?, checkOnly? }` everywhere (console clean-up). `checkOnly` returns `{ found, missing, lists[≤50] }` and deletes nothing; otherwise `{ deleted, missing }`, audited as `lists_deleted` when anything was deleted |
+| POST | `/api/console/lists/delete` | managers | Delete many lists `{ ids[≤2000], reason?, checkOnly? }` everywhere (console clean-up). `checkOnly` returns `{ found, missing, lists[≤50], scannedToday, lastScanAt? }` and deletes nothing (`scannedToday`: how many of the lists have scans since local midnight, so officers may have timings running on them; the console warns before deleting those); otherwise `{ deleted, missing }`, audited as `lists_deleted` when anything was deleted |
 | GET | `/api/console/analytics/offences` | staff | 701 / 702 with the derived split |
 | GET | `/api/console/audit` | supervisor | Console audit log |
 

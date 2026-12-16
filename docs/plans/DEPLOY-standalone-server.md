@@ -340,3 +340,31 @@ Delete selected, outside an active patrol; then Show → Duplicates should read 
 **Rollback.** Set the service back to task definition `:13` (1.6.6; R3). The list deletions are
 not undone by that: restore `pre-2363ca0-20261216` only if the data must come back as it was
 before this deploy (later writes are lost).
+
+## 12. Deploy log, 16/12/2026: `87809fb` (server and console only)
+
+Agent-run (Claude Code) on the owner's approval of 16/12/2026 ("merge PR #92 and deploy once CI is
+green"). It deploys `main` at `87809fb68bd9146328bc93db167ea2c2d7103471`: #91 (print failure reasons
+in diagnostics; the console's delete check counts lists scanned since local midnight and the delete
+confirmations warn about them) and #92 (Home's Nearby filter follows the handset's segment; the
+registration state on its own line on an issued infringement's Offence tab). No migration. #92 and
+#91's print logging are handset changes: they reach handsets with the next app release or web
+update, not with this deploy. `/api/health` still reads 1.6.6. Run as in §9 to §11: CDK from a
+clean worktree, Docker this time (the image build gets the proxy CA as the Dockerfile's optional
+`ca` secret). AWS sign-in by `aws login --remote`.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `87809fb` (test, apk, backend, infrastructure) | Green |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `--method=prepare-change-set` (`pw-87809fb`) | `PlateWatchDns`: no differences. `PlateWatchApp`: task definition replaced (image `3579c964…` → `a83cc82a99b9cedfc26fb9c19b16b594286a7cd9709de6107e713533c32b0266`, nothing else), service modified. Change set had those 2 changes; deleted after inspection |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:14` (image `3579c964…`, rollout `COMPLETED`); manual snapshot `pre-87809fb-20261216` | Available |
+| R1 | Restored `pre-87809fb-20261216` to `platewatch-rehearsal-87809fb` | Available |
+| R2 | One-off task, image `a83cc82a…`, live configuration with `PGHOST` pointed at the copy | No migrations; `listening`. No errors |
+| R3 | One-off task, live image `3579c964…`, against the same copy | `listening`; no errors |
+| R4 | Deleted the instance (no final snapshot) and both rehearsal task definitions | Deleting |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the synthesised image is the rehearsed `a83cc82a…` | `UPDATE_COMPLETE`; `TestIssues = on` |
+| P6 | Rollout | Task definition `:15`, rollout `COMPLETED`, 1 of 1 running; `:14` drained. Task log: `listening on :8787`, no errors |
+| P7 | Live checks | `GET /api/health` ok, version 1.6.6, features unchanged (incl. `test-issues`); `/` and `/console/` 200; the console bundle carries the "scanned today" delete warning |
+
+**Rollback.** Set the service back to task definition `:14` (R3), or restore `pre-87809fb-20261216`
+(later writes are lost).

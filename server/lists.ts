@@ -13,6 +13,7 @@
 import { foreignLists } from '../src/lib/listCouncil';
 import { councilName } from '../src/lib/listIndex';
 import { tx, type Db, type Tx } from './db';
+import { councilDay } from './safety';
 import { HttpError, MANAGER_ROLES, num, str, type Ctx, type Router, type StaffRole } from './http';
 
 export type ListMode = 'development' | 'enforcementmaps';
@@ -67,6 +68,9 @@ export function registerLists(
     audit: (c: Ctx, action: string, entity: string, id: string, data?: unknown) => Promise<unknown>;
     /** The context's council: published lists naming another council are refused. */
     council?: string;
+    /** The context's clock and time zone: a delete check names lists scanned since local midnight. */
+    now?: () => number;
+    timeZone?: string;
   },
 ): void {
   const change = <T>(fn: (q: Tx) => Promise<T>) => tx(db, async (q) => {
@@ -238,7 +242,20 @@ export function registerLists(
     const { rows } = await db.query<{ id: string; name: string | null; deleted_at: Date | null }>(`select id, body->>'name' as name, deleted_at from lists where id = any($1::text[])`, [ids]);
     const held = rows.filter((r) => !r.deleted_at);
     const missing = ids.filter((id) => !held.some((r) => r.id === id));
-    if (b.checkOnly === true) return { found: held.length, missing: missing.length, lists: held.slice(0, 50).map((r) => ({ id: r.id, name: r.name })) };
+    if (b.checkOnly === true) {
+      // Timings run until local midnight (owner 11/12/2026), so a list scanned today may have timings
+      // open on a handset: deleting it ends them (16/12/2026: three lists deleted mid-patrol).
+      const day = councilDay((deps.now ?? Date.now)(), deps.timeZone ?? 'Australia/Melbourne');
+      const active = (await db.query<{ lists: number; scans: number; last: Date | null }>(
+        `select count(distinct list_id)::int as lists, count(*)::int as scans, max(captured_at) as last from scans
+          where list_id = any($1::text[]) and captured_at >= ($2::date)::timestamp at time zone $3`,
+        [held.map((r) => r.id), day, deps.timeZone ?? 'Australia/Melbourne'],
+      )).rows[0];
+      return {
+        found: held.length, missing: missing.length, lists: held.slice(0, 50).map((r) => ({ id: r.id, name: r.name })),
+        scannedToday: active?.lists ?? 0, ...(active?.last ? { lastScanAt: active.last.getTime() } : {}),
+      };
+    }
     const by = `${s.name} (${s.id})`;
     const deleted = await change(async (q) => {
       let n = 0;

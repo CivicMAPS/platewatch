@@ -10,6 +10,7 @@ import { noticeZpl } from './zpl';
 import { developmentStock, layout, type Stationery } from './stationery';
 import { sampleLabel, type Sample } from './printFixture';
 import { logDiag } from './diagnostics';
+import { printFailure, type PrintStage } from './printFailure';
 import { toLocalIso } from './time';
 import type { IssuedRecord } from './types';
 
@@ -111,38 +112,47 @@ async function transmit(council: string, sample: Sample | undefined, record?: Is
   busy = true;
   try {
     const p = await chosenPrinter();
-    if (!p || !canPrint()) throw new Error('Choose a paired Zebra printer in Android Settings.');
+    if (!p || !canPrint()) {
+      const e = new Error('Choose a paired Zebra printer in Android Settings.');
+      void logDiag('printer_job', { outcome: 'failed', sample: !!sample, ...printFailure('printer', e) });
+      throw e;
+    }
     const key = record ? historyKey(record) : 'printerSamples:' + p.address;
     const id = crypto.randomUUID();
     const log = await history(key);
     let label: string | undefined;
-    const track = async (outcome: Outcome, readyAfter?: boolean) => {
+    const track = async (outcome: Outcome, readyAfter?: boolean, failure?: ReturnType<typeof printFailure>) => {
       const event = { id, at: toLocalIso(Date.now()), outcome, readyAfter, ...(record && label ? { zpl: label } : {}) };
       log.push(event);
       await putKvsAndQueue([[key, record ? log : log.slice(-100)], ['lastPrint:' + p.address, event]]);
-      void logDiag('printer_job', { outcome, readyAfter, sample: !!sample });
+      void logDiag('printer_job', { outcome, readyAfter, sample: !!sample, ...failure });
     };
     await track('started');
     let sent = false;
     let readyAfter = false;
+    let stage: PrintStage = 'profile';
     try {
       const profile = await capabilities(p);
       const width = usableWidth(profile);
+      stage = 'stock';
       const stock = await stockFor(council);
       if (stock.council !== council || stock.sensor !== profile?.media)
         throw new Error('Check the council and sensor against the inspected media.');
+      stage = 'layout';
       layout(stock, width);
+      stage = 'label';
       const data = sample ? sampleLabel(sample, stock, width) : noticeZpl(record!, {
         stock, councilName: councilName(council), widthDots: width, ...(await noticeWording(council)), test: 'workflow',
       });
       label = data;
+      stage = 'send';
       sent = true;
       const result = await zebra.print({ address: p.address, data, width, media: stock.sensor });
       readyAfter = result.readyAfter;
       await track('transmitted', readyAfter);
     } catch (e) {
       const uncertain = sent && (e as {code?: string}).code !== 'NOT_SENT';
-      await track(uncertain ? 'uncertain' : 'failed');
+      await track(uncertain ? 'uncertain' : 'failed', undefined, printFailure(stage, e));
       if (uncertain) throw new Error('Outcome uncertain. Inspect paper and queue before retrying.');
       throw e;
     }

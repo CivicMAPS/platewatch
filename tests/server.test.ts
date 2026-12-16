@@ -1047,7 +1047,15 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       expect((await call('POST', '/api/console/lists/delete', { staff: 'O4471', body: { ids: ['cleanup-a'] } })).status).toBe(403);
       expect((await call('POST', '/api/console/lists/delete', { staff: sup, body: { ids: [] } })).status).toBe(400);
       const chk = await call('POST', '/api/console/lists/delete', { staff: sup, body: { ids: ['cleanup-b', 'cleanup-a', 'no-such-list'], checkOnly: true } });
-      expect(chk.json).toMatchObject({ found: 2, missing: 1 });
+      expect(chk.json).toMatchObject({ found: 2, missing: 1, scannedToday: 0 });
+      expect(chk.json.lastScanAt).toBeUndefined();
+      // A list scanned today (since local midnight) is named: officers may have timings running on it.
+      const { image: _ia, thumb: _ta, ...today } = scan('sCleanA', t(8, 30), { listId: 'cleanup-a', observationId: null });
+      const { image: _ib, thumb: _tb, ...yesterday } = scan('sCleanB', t(8, 30) - 24 * 3600_000, { listId: 'cleanup-b', observationId: null });
+      expect((await call('POST', '/api/sync', { body: { scans: [today, yesterday], observations: [] } })).json).toMatchObject({ accepted: { scans: ['sCleanA', 'sCleanB'] } });
+      expect((await call('POST', '/api/console/lists/delete', { staff: sup, body: { ids: ['cleanup-b', 'cleanup-a'], checkOnly: true } })).json)
+        .toMatchObject({ found: 2, scannedToday: 1, lastScanAt: t(8, 30) });
+      expect((await call('POST', '/api/console/lists/delete', { staff: sup, body: { ids: ['cleanup-b'], checkOnly: true } })).json).toMatchObject({ scannedToday: 0 });
       expect(chk.json.lists.map((l: { name: string }) => l.name).sort()).toEqual(['Cleanup kerb A', 'Cleanup kerb B (copy)']);
       expect((await call('GET', '/api/console/lists', { staff: sup })).json.lists.filter((l: { id: string }) => l.id.startsWith('cleanup-'))).toHaveLength(2);
       expect((await call('POST', '/api/console/lists/delete', { staff: sup, body: { ids: ['cleanup-b', 'no-such-list'], reason: 'Duplicate' } })).json).toEqual({ deleted: 1, missing: 1 });

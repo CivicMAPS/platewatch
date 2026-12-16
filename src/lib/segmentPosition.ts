@@ -24,20 +24,21 @@ export type KerbList = TimedList | PermitZoneList;
 /** Cached geocode for a segment: its end points, or a miss (not found; not retried for a week). */
 export type GeocodeEntry = { points: LatLng[]; at: number } | { miss: true; at: number };
 
-const norm = (s: string | undefined) => (s ?? '').toLowerCase()
+/** A street name in one form (St → street, case and punctuation ignored), for comparing names. */
+export const normStreet = (s: string | undefined) => (s ?? '').toLowerCase()
   .replace(/\bst\b\.?/g, 'street').replace(/\brd\b\.?/g, 'road').replace(/\bave?\b\.?/g, 'avenue').replace(/\bpde\b\.?/g, 'parade')
   .replace(/\bpl\b\.?/g, 'place').replace(/\bln\b\.?/g, 'lane').replace(/\bcres\b\.?/g, 'crescent').replace(/\bdr\b\.?/g, 'drive')
   .replace(/[^a-z0-9]+/g, ' ').trim();
 
 /** Street + cross streets, in either order, as one key. */
 export function segmentNameKey(street: string, a: string, b: string): string {
-  const [x, y] = [norm(a), norm(b)].sort();
-  return `${norm(street)}|${x}|${y}`;
+  const [x, y] = [normStreet(a), normStreet(b)].sort();
+  return `${normStreet(street)}|${x}|${y}`;
 }
 
 /** The key a geocode is cached under: the segment's street, cross streets and suburb. */
 export function geocodeKey(seg: Pick<StreetSegment, 'street' | 'fromStreet' | 'toStreet' | 'suburb'>): string {
-  return `${segmentNameKey(seg.street, seg.fromStreet, seg.toStreet)}|${norm(seg.suburb)}`;
+  return `${segmentNameKey(seg.street, seg.fromStreet, seg.toStreet)}|${normStreet(seg.suburb)}`;
 }
 
 /** Rows of public/geo/com-road-axes.json: [id, street, from, to, startLat, startLng, endLat, endLng]. */

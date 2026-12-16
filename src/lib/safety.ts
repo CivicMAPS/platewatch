@@ -29,6 +29,12 @@ type SendState = { status: 'sending' | 'sent' | 'failed' | 'unavailable'; at: nu
 /** A hit or an answer waiting for the host (EnforcementMAPS or the backend), retried every 10 s. */
 export interface Delivery {
   key: string;
+  /**
+   * The host this was meant for when it was queued (`hostDestination()`), or null when no host could
+   * take it then (local only, never sent). Kept while that host is gone, and only ever sent to it
+   * (review R02). Absent on deliveries saved before 1.6.7: sent to whichever host is there.
+   */
+  dest?: string | null;
   kind: 'hit' | 'response';
   hit: HotHitPayload;
   answer?: HotHitAnswer;
@@ -36,9 +42,18 @@ export interface Delivery {
   nextAt: number;
 }
 
+/**
+ * The hits of one scan, answered together. Each group keeps its own deadline and soft Code 1, so an
+ * answer or a host result for one group never lands on another (review R01, R05).
+ */
+export interface PendingGroup { id: string; hits: PendingHit[]; openedAt: number; deadline: number; softCode1?: SendState }
+
 export interface SafetyState {
   deliveries: Delivery[];
-  pending: { hits: PendingHit[]; openedAt: number; deadline: number; softCode1?: SendState } | null;
+  /** The group on screen. */
+  pending: PendingGroup | null;
+  /** Groups opened while another was on screen, oldest first; shown in turn, their deadlines running. */
+  waiting: PendingGroup[];
   /** `cancelRequested`: the officer cancelled before the raise was confirmed; reconciled with the host. */
   code1: ({ id: string; cause: string; hit?: HotHitPayload; officerNumber?: string; raisedAt: number; cancelRequested?: string } & SendState) | null;
   own: LiveAlert[];
@@ -50,10 +65,11 @@ const KV = 'safety';
 /** Seconds the officer has to answer the pop-up (owner: "a set time frame"; backend can override). */
 export const DEFAULT_ACK_SECONDS = 60;
 
-let state: SafetyState = { deliveries: [], pending: null, code1: null, own: [], branch: [] };
+let state: SafetyState = { deliveries: [], pending: null, waiting: [], code1: null, own: [], branch: [] };
 let ackSeconds = DEFAULT_ACK_SECONDS;
 let settingsRef: () => Pick<Settings, 'officerNumber' | 'vibrate' | 'sound'> = () => ({ officerNumber: '', vibrate: true, sound: true });
-let resolveAck: ((events: HotListEvent[]) => void) | null = null;
+/** Per group: the caller waiting for the officer's answer (not kept over a reload). */
+const resolvers = new Map<string, (events: HotListEvent[]) => void>();
 const listeners = new Set<() => void>();
 let started = false;
 
@@ -66,7 +82,7 @@ export function onSafetyChange(fn: () => void): () => void {
 }
 function set(patch: Partial<SafetyState>, persist = true): void {
   state = { ...state, ...patch };
-  if (persist) void putKv(KV, { pending: state.pending, code1: state.code1, deliveries: state.deliveries }).catch(() => undefined);
+  if (persist) void putKv(KV, { pending: state.pending, waiting: state.waiting, code1: state.code1, deliveries: state.deliveries }).catch(() => undefined);
   for (const fn of listeners) fn();
 }
 
@@ -88,11 +104,15 @@ const freshLocation = (fallback: HotHitPayload['location']) => fixToLoc(geo.best
 /** Load what was open before a reload and start the timers. */
 export async function startSafety(getSettings: typeof settingsRef): Promise<void> {
   settingsRef = getSettings;
-  const saved = await getKv<Pick<SafetyState, 'pending' | 'code1' | 'deliveries'>>(KV).catch(() => undefined);
+  const saved = await getKv<Partial<Pick<SafetyState, 'pending' | 'waiting' | 'code1' | 'deliveries'>>>(KV).catch(() => undefined);
   if (saved) {
-    // A send in flight when the app closed has no live request any more: make it retryable.
-    const pending = saved.pending?.softCode1?.status === 'sending' ? { ...saved.pending, softCode1: { ...saved.pending.softCode1, status: 'failed' as const, at: 0 } } : (saved.pending ?? null);
-    set({ pending, code1: saved.code1 ?? null, deliveries: saved.deliveries ?? [] }, false);
+    // A send in flight when the app closed has no live request any more: make it retryable. A group
+    // saved before 1.6.7 has no id: give it one.
+    const restore = (g: PendingGroup): PendingGroup => ({
+      ...g, id: g.id || uid(),
+      ...(g.softCode1?.status === 'sending' ? { softCode1: { ...g.softCode1, status: 'failed' as const, at: 0 } } : {}),
+    });
+    set({ pending: saved.pending ? restore(saved.pending) : null, waiting: (saved.waiting ?? []).map(restore), code1: saved.code1 ?? null, deliveries: saved.deliveries ?? [] }, false);
   }
   if (started || typeof window === 'undefined') return;
   started = true;
@@ -121,9 +141,12 @@ export async function openHotAlert(args: {
     hit: hitPayload({ id: uid(), list: h.list, entry: h.entry, scanId: h.scanId, at: args.at, openedAt, ackSeconds, officerNumber: officer, location: args.location, where: args.where }),
     hotListId: h.list.id, key: h.entry.key, listName: h.list.name, notes: h.entry.notes,
   }));
-  // The pop-up first (synchronously), then the log and the report.
-  const answered = new Promise<HotListEvent[]>((resolve) => (resolveAck = resolve));
-  set({ pending: { hits: pending, openedAt, deadline: openedAt + ackSeconds * 1000 } });
+  // The pop-up first (synchronously), then the log and the report. Another group already on screen
+  // stays there; this one waits its turn with its own deadline running (review R05).
+  const group: PendingGroup = { id: uid(), hits: pending, openedAt, deadline: openedAt + ackSeconds * 1000 };
+  const answered = new Promise<HotListEvent[]>((resolve) => resolvers.set(group.id, resolve));
+  if (state.pending) set({ waiting: [...state.waiting, group] });
+  else set({ pending: group });
   args.hits.forEach((h, i) => {
     const hit = pending[i]!.hit;
     void putHotEvent(hitEvent({ id: uid(), list: h.list, entry: h.entry, hit, device: navigator.userAgent })).catch(() => undefined);
@@ -142,7 +165,11 @@ export async function respond(response: HotHitResponse, note: string, officerOve
   // CODE 1 first: duress must never wait on, or fail with, the local log (e.g. storage full).
   const first = p.hits[0]?.hit;
   const raising = response === 'code1' ? raiseCode1({ cause: 'hot_list_code1', officerNumber: officer, ...(first ? { hit: { ...first, officerNumber: officer } } : {}) }) : Promise.resolve();
-  set({ pending: null });
+  // This group's caller, taken before anything is awaited: a group opened meanwhile has its own (R05).
+  const resolve = resolvers.get(p.id);
+  resolvers.delete(p.id);
+  const [next, ...rest] = state.waiting;
+  set({ pending: next ?? null, waiting: rest });
   queueDeliveries(p.hits.map((h) => ({
     key: `response:${h.hit.id}`, kind: 'response' as const, hit: { ...h.hit, officerNumber: officer },
     answer: { response, ...(note.trim() ? { note: note.trim().slice(0, 1000) } : {}), at, officerNumber: officer, location },
@@ -151,14 +178,20 @@ export async function respond(response: HotHitResponse, note: string, officerOve
   // Best-effort local log: a failed write never undoes the answer or the alert.
   for (const e of events) await putHotEvent(e).catch((err: unknown) => console.warn('[safety] answer not logged on the device', err));
   await raising;
-  resolveAck?.(events);
-  resolveAck = null;
+  resolve?.(events);
   return events;
 }
 
-function queueDeliveries(items: Omit<Delivery, 'attempts' | 'nextAt'>[]): void {
+/** The host safety reports go to now (a backend is told apart by its server), or null when none. */
+export function hostDestination(): string | null {
+  const h = host();
+  return h ? (h.destination ?? 'enforcementmaps') : null;
+}
+
+function queueDeliveries(items: Omit<Delivery, 'attempts' | 'nextAt' | 'dest'>[]): void {
   const keys = new Set(items.map((d) => d.key));
-  set({ deliveries: [...state.deliveries.filter((d) => !keys.has(d.key)), ...items.map((d) => ({ ...d, attempts: 0, nextAt: 0 }))] });
+  const dest = hostDestination();
+  set({ deliveries: [...state.deliveries.filter((d) => !keys.has(d.key)), ...items.map((d) => ({ ...d, dest, attempts: 0, nextAt: 0 }))] });
   void deliver(Date.now());
 }
 
@@ -169,11 +202,20 @@ async function deliver(now: number): Promise<void> {
   delivering = true;
   try {
     const h = host();
+    const here = hostDestination();
     for (const d of [...state.deliveries].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'hit' ? -1 : 1))) {
       if (d.nextAt > now) continue;
       const send = d.kind === 'hit' ? h?.reportHotHit : h?.reportHotHitResponse;
-      // No host, or a host without this capability: nothing to deliver to (the log stays on the device).
-      const done = !send ? true : await (d.kind === 'hit' ? h!.reportHotHit!(d.hit) : h!.reportHotHitResponse!(d.hit, d.answer!)).then(() => true, () => false);
+      // Made with no host to take it: local only, the log stays on the device.
+      if (d.dest === null || (d.dest === undefined && !h)) {
+        set({ deliveries: state.deliveries.filter((x) => x.key !== d.key) });
+        continue;
+      }
+      // Meant for a host that is gone or replaced: kept, unsent, until that host is back (R02). Its
+      // hit goes first, so an answer is never sent ahead of it.
+      if (!h || (d.dest !== undefined && d.dest !== here)) continue;
+      // A host without this capability cannot take it at all.
+      const done = !send ? true : await (d.kind === 'hit' ? h.reportHotHit!(d.hit) : h.reportHotHitResponse!(d.hit, d.answer!)).then(() => true, () => false);
       set({ deliveries: done ? state.deliveries.filter((x) => x.key !== d.key) : state.deliveries.map((x) => (x.key === d.key ? { ...x, attempts: x.attempts + 1, nextAt: now + 10_000 } : x)) });
     }
   } finally {
@@ -183,26 +225,34 @@ async function deliver(now: number): Promise<void> {
 
 function tick(now = Date.now()): void {
   if (state.deliveries.some((d) => d.nextAt <= now)) void deliver(now);
-  const p = state.pending;
-  if (!p) return;
-  if (now < p.deadline) return;
-  const s = p.softCode1;
-  if (!s || (s.status === 'failed' && now - s.at >= 10_000)) void pushSoftCode1();
+  for (const g of [state.pending, ...state.waiting]) {
+    if (!g || now < g.deadline) continue;
+    const s = g.softCode1;
+    if (!s || (s.status === 'failed' && now - s.at >= 10_000)) void pushSoftCode1(g.id);
+  }
 }
 
-async function pushSoftCode1(): Promise<void> {
-  const p = state.pending;
-  const first = p?.hits[0];
-  if (!p || !first) return;
+/** Update one group wherever it is (on screen or waiting); nothing when it has been answered. */
+function patchGroup(id: string, softCode1: SendState): void {
+  if (state.pending?.id === id) set({ pending: { ...state.pending, softCode1 } });
+  else if (state.waiting.some((g) => g.id === id)) set({ waiting: state.waiting.map((g) => (g.id === id ? { ...g, softCode1 } : g)) });
+}
+const findGroup = (id: string) => (state.pending?.id === id ? state.pending : state.waiting.find((g) => g.id === id));
+
+async function pushSoftCode1(groupId: string): Promise<void> {
+  const first = findGroup(groupId)?.hits[0];
+  if (!first) return;
   const raise = host()?.raiseSoftCode1;
-  if (!raise) return set({ pending: { ...p, softCode1: { status: 'unavailable', at: Date.now() } } });
-  set({ pending: { ...p, softCode1: { status: 'sending', at: Date.now() } } });
+  if (!raise) return patchGroup(groupId, { status: 'unavailable', at: Date.now() });
+  patchGroup(groupId, { status: 'sending', at: Date.now() });
   feedback('alarm', settingsRef());
+  // The result belongs to this group only: a group answered meanwhile is gone, and another group
+  // on screen now keeps its own deadline (review R01).
   try {
     const out = await raise({ hit: first.hit, at: Date.now(), location: freshLocation(first.hit.location) });
-    if (state.pending) set({ pending: { ...state.pending, softCode1: { status: 'sent', at: Date.now(), id: out.id } } });
+    patchGroup(groupId, { status: 'sent', at: Date.now(), id: out.id });
   } catch (e) {
-    if (state.pending) set({ pending: { ...state.pending, softCode1: { status: 'failed', at: Date.now(), error: (e as Error).message } } });
+    patchGroup(groupId, { status: 'failed', at: Date.now(), error: (e as Error).message });
   }
 }
 
@@ -297,7 +347,7 @@ export function ringingBranchCode1(): LiveAlert | undefined {
 
 /** Native modal dialogs sit above the safety overlay and must yield to these alerts. */
 export function safetyInterruptsModal(): boolean {
-  return !!(state.pending || state.code1 || ringingBranchCode1() || escalatedCode1().length);
+  return !!(state.pending || state.waiting.length || state.code1 || ringingBranchCode1() || escalatedCode1().length);
 }
 
 let alarmTimer: ReturnType<typeof setInterval> | null = null;
@@ -363,8 +413,8 @@ export async function flushDeliveries(now: number): Promise<void> {
   await deliver(now);
 }
 export function resetSafety(): void {
-  state = { deliveries: [], pending: null, code1: null, own: [], branch: [] };
-  resolveAck = null;
+  state = { deliveries: [], pending: null, waiting: [], code1: null, own: [], branch: [] };
+  resolvers.clear();
   liveRequestSeq = 0;
   liveAppliedSeq = 0;
   if (alarmTimer) clearInterval(alarmTimer);

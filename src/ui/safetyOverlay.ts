@@ -115,7 +115,8 @@ export function mountSafetyOverlay(app: App): void {
       <header class="flash-amber flex items-center gap-3 px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3 text-alert-text">
         ${icon('alert', 'h-7 w-7', 2.5)}
         <div class="min-w-0 flex-1"><p id="hot-pop-title" class="text-lg font-extrabold tracking-[0.06em] uppercase">Hot list · officer safety</p>
-          <p class="text-sm font-semibold" data-testid="hot-soft-status" data-status=${escalated ? 'code1' : (sc?.status ?? 'counting')}>${status}</p></div>
+          <p class="text-sm font-semibold" data-testid="hot-soft-status" data-status=${escalated ? 'code1' : (sc?.status ?? 'counting')}>${status}</p>
+          ${safetyState().waiting.length ? html`<p class="text-sm font-semibold" data-testid="hot-waiting">${safetyState().waiting.length} more hot-list ${safetyState().waiting.length === 1 ? 'hit' : 'hits'} after this one.</p>` : nothing}</div>
       </header>
       <div class="mx-auto w-full max-w-xl flex-1 bg-surface p-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
         ${p.hits.map((h) => {

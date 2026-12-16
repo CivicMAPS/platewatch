@@ -1,0 +1,123 @@
+// Review 95a76e4, R01, R02 and R05: a hot-list answer or host result stays with its own group, and a
+// report meant for one host is kept for it, never dropped or sent to another.
+import { afterEach, expect, it, vi } from 'vitest';
+import { checkDeadline, flushDeliveries, openHotAlert, resetSafety, respond, safetyState } from '../src/lib/safety';
+import { hot } from './fixtures';
+
+const list = hot(['ABC123', 'XYZ789']);
+function open(scanId: string, at: number, entry = 0) {
+  return openHotAlert({ hits: [{ list, entry: list.entries[entry]!, scanId }], at, openedAt: at, location: null });
+}
+afterEach(() => {
+  resetSafety();
+  vi.unstubAllGlobals();
+});
+
+it('R05 keeps the answer paired with its own caller during an overlapping save', async () => {
+  vi.stubGlobal('window', {});
+  const completions: string[] = [];
+  const first = open('D', 1000).then(() => completions.push('D'));
+  const saving = respond('safe_clear', '');
+  void open('E', 2000).then(() => completions.push('E'));
+  await saving;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(completions).toEqual(['D']);
+  await first;
+});
+
+it('R05 queues a second group behind the one on screen and answers each in turn', async () => {
+  vi.stubGlobal('window', {});
+  const a = open('A', 1000, 0);
+  const b = open('B', 2000, 1);
+  expect(safetyState().pending?.hits[0]?.hit.scanId).toBe('A');
+  expect(safetyState().waiting.map((g) => g.hits[0]?.hit.scanId)).toEqual(['B']);
+  const ea = await respond('safe_clear', 'first');
+  expect(await a).toBe(ea);
+  expect(ea[0]?.scanId).toBe('A');
+  expect(safetyState().pending?.hits[0]?.hit.scanId).toBe('B');
+  const eb = await respond('safe_clear', 'second');
+  expect(await b).toBe(eb);
+  expect(eb[0]?.scanId).toBe('B');
+  expect(safetyState().pending).toBeNull();
+});
+
+it('R05 runs the deadline of a group waiting behind another', async () => {
+  const raiseSoftCode1 = vi.fn(async () => ({ id: 'soft' }));
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseSoftCode1 } });
+  void open('A', 30_000, 0);
+  void open('B', 1000, 1);
+  await checkDeadline(61_001);
+  expect(raiseSoftCode1).toHaveBeenCalledOnce();
+  expect(safetyState().waiting[0]?.softCode1?.status).toBe('sent');
+  expect(safetyState().pending?.softCode1).toBeUndefined();
+});
+
+for (const outcome of ['success', 'failure', 'null id'] as const) {
+  it(`R01 a late ${outcome} for an answered group leaves the next group's deadline alone`, async () => {
+    const reply = Promise.withResolvers<{ id: string | null }>();
+    const raiseSoftCode1 = vi.fn(() => reply.promise);
+    vi.stubGlobal('window', { EnforcementMAPS: { raiseSoftCode1 } });
+    const first = open('A', 1000);
+    await checkDeadline(61_001);
+    expect(raiseSoftCode1).toHaveBeenCalledOnce();
+    await respond('safe_clear', '');
+    await first;
+    void open('B', 62_000, 1);
+    if (outcome === 'failure') reply.reject(new Error('timeout'));
+    else reply.resolve({ id: outcome === 'success' ? 'A-alert' : null });
+    await reply.promise.catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(safetyState().pending?.hits[0]?.hit.scanId).toBe('B');
+    expect(safetyState().pending?.softCode1).toBeUndefined();
+    // B's own deadline then sends once.
+    raiseSoftCode1.mockImplementation(async () => ({ id: 'B-alert' }));
+    await checkDeadline(122_001);
+    expect(raiseSoftCode1).toHaveBeenCalledTimes(2);
+    expect(safetyState().pending?.softCode1).toMatchObject({ status: 'sent', id: 'B-alert' });
+  });
+}
+
+it('R02 keeps a failed host delivery while disconnected, then sends it to that host', async () => {
+  vi.stubGlobal('window', { EnforcementMAPS: { reportHotHit: async () => { throw Error('offline'); } } });
+  void open('C', 1000);
+  await checkDeadline(1001);
+  const pending = safetyState().deliveries[0]!;
+  expect(pending.attempts).toBe(1);
+  vi.stubGlobal('window', {});
+  await flushDeliveries(pending.nextAt + 1);
+  expect(safetyState().deliveries.map((d) => d.key)).toContain(pending.key);
+  const reportHotHit = vi.fn(async () => undefined);
+  vi.stubGlobal('window', { EnforcementMAPS: { reportHotHit } });
+  await flushDeliveries(pending.nextAt + 2);
+  expect(reportHotHit).toHaveBeenCalledOnce();
+  expect(safetyState().deliveries).toEqual([]);
+});
+
+it('R02 never sends a hit or its answer to a different host', async () => {
+  const fail = async () => { throw Error('offline'); };
+  vi.stubGlobal('window', { EnforcementMAPS: { destination: 'backend:a', reportHotHit: fail, reportHotHitResponse: fail } });
+  const answered = open('F', 1000);
+  await respond('safe_clear', '');
+  await answered;
+  await flushDeliveries(Date.now() + 60_000);
+  expect(safetyState().deliveries.map((d) => d.kind).sort()).toEqual(['hit', 'response']);
+  const other = { destination: 'backend:b', reportHotHit: vi.fn(async () => undefined), reportHotHitResponse: vi.fn(async () => undefined) };
+  vi.stubGlobal('window', { EnforcementMAPS: other });
+  await flushDeliveries(Date.now() + 120_000);
+  expect(other.reportHotHit).not.toHaveBeenCalled();
+  expect(other.reportHotHitResponse).not.toHaveBeenCalled();
+  expect(safetyState().deliveries).toHaveLength(2);
+  const back = { destination: 'backend:a', reportHotHit: vi.fn(async () => undefined), reportHotHitResponse: vi.fn(async () => undefined) };
+  vi.stubGlobal('window', { EnforcementMAPS: back });
+  await flushDeliveries(Date.now() + 180_000);
+  expect(back.reportHotHit).toHaveBeenCalledOnce();
+  expect(back.reportHotHitResponse).toHaveBeenCalledOnce();
+  expect(safetyState().deliveries).toEqual([]);
+});
+
+it('R02 a hit made with no host stays on the device', async () => {
+  vi.stubGlobal('window', {});
+  void open('G', 1000);
+  await flushDeliveries(Date.now());
+  expect(safetyState().deliveries).toEqual([]);
+});

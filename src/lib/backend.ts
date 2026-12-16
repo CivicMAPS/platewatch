@@ -1231,6 +1231,9 @@ export function installBackend(getSettings: () => Settings): void {
   if (installed || window.EnforcementMAPS) return;
   installed = true;
   const devHost: EnforcementMapsHost = {
+    get destination() {
+      return `backend:${serverScope()}`;
+    },
     get officerNumber() {
       return isConfigured() ? settingsRef().officerNumber : undefined;
     },

@@ -10,7 +10,7 @@ import {
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../../lib/recentSearches';
 import { betweenText, compareSegments, controlColour, controlLine, recentSearchLabel, restrictionColour, restrictionLine, segmentName, sideCode, type SignColour } from '../../lib/displayText';
 import { FRESH_MS, geo } from '../../lib/geo';
-import { nearbyMode, nearbyRadius, nearbyWork } from '../../lib/patrolProximity';
+import { nearbyMode, nearbySegments, type NearbySegments } from '../../lib/patrolProximity';
 import { loadRoadReference, placeUnknownKerbs, pointsFor } from '../../lib/kerbPositions';
 import { formatDistance, nearestFirst, type LatLng } from '../../lib/segmentPosition';
 import { isPlaceholderList } from '../../lib/restrictionReport';
@@ -293,6 +293,31 @@ export function homeView(_p: Record<string, string>, app: App): View {
     </section>`;
   };
 
+  /** Owner 16/12/2026: a visible sign that Nearby is filtering, and which segment it takes the handset to be on. */
+  const nearbyStatus = (f: NearbySegments<TimedList | PermitZoneList> | null, q: string) => html`<p role="status"
+      class="mb-2 rounded-md border-2 px-3 py-2 text-sm ${f ? 'border-primary bg-primary/10' : 'border-alert'}" data-testid="nearby-status" data-active=${f ? 'true' : 'false'}>
+      ${f
+        ? html`<span class="font-semibold">Nearby filter on</span> · on <span class="font-semibold">${segmentName(f.on.segment.street)}</span>
+            ${betweenText(f.on.segment.fromStreet, f.on.segment.toStreet)} · ${f.ids.size} list${f.ids.size === 1 ? '' : 's'}`
+        : html`<span class="font-semibold">Nearby filter paused</span> · ${q ? 'clear the search to filter by location'
+            : geo.state.status === 'fix' ? 'no listed segment within reach, or GPS not precise enough' : 'waiting for a GPS fix'}. Showing all lists.`}
+    </p>`;
+
+  /** Nearby: the segment the handset is on first, then its from, to and adjoining segments, each nearest first. */
+  const nearbySection = (now: number, f: NearbySegments<TimedList | PermitZoneList>, results: readonly SearchResult[]): TemplateResult | typeof nothing => {
+    const byId = new Map(results.map((r) => [r.list.id, r.list]));
+    const rows = (ids: string[]) => ids.flatMap((id) => { const l = byId.get(id); return l ? [timedRow(l, now, [], false, f.metres.get(id))] : []; });
+    const onRows = rows(f.order.filter((id) => f.onIds.has(id)));
+    const nextRows = rows(f.order.filter((id) => f.relatedIds.has(id)));
+    if (!onRows.length && !nextRows.length) return nothing;
+    return html`<section class="mb-6 min-w-0" data-testid="timed-section" data-order="nearby">
+      ${onRows.length ? html`<h2 class="section-title">On this segment</h2>
+        <ul class="card mb-3 divide-y divide-neutral-200 py-1" data-testid="nearby-on">${onRows}</ul>` : nothing}
+      ${nextRows.length ? html`<h2 class="section-title">From, to and adjoining segments</h2>
+        <ul class="card divide-y divide-neutral-200 py-1" data-testid="nearby-next">${nextRows}</ul>` : nothing}
+    </section>`;
+  };
+
   /** With a query: results in the search's order (matches, then similar segments), not regrouped. */
   const rankedSection = (now: number, results: HomeResult[]): TemplateResult | typeof nothing => {
     if (!results.length) return nothing;
@@ -499,10 +524,13 @@ export function homeView(_p: Record<string, string>, app: App): View {
         : rpa ? rpasByList.get(list.id)?.includes(rpa) : !!q || unassigned.has(list.id));
       const shown = (l: PlateList) => !showOnly.size || (showOnly.has('pz') && permitZoneNow(l, now)) || (showOnly.has('lz') && hasLoadingZone(l));
       const nearby = nearbyMode.has(app);
-      const local = nearby && !q && geo.state.status === 'fix'
-        ? nearbyWork(kerbs, pointsFor, geo.state.fix, now, app.settings.accuracyWarnMetres) : null;
-      const filter = local && scope.some(l => local.ids.has(l.id) && shown(l)) ? local : null;
-      const kinded = scope.filter(l => shown(l) && (!filter || (l.type !== 'timed' && l.type !== 'permit_zone') || filter.ids.has(l.id)));
+      const near = nearby && !q && geo.state.status === 'fix'
+        ? nearbySegments(kerbs, pointsFor, geo.state.fix, now, app.settings.accuracyWarnMetres) : null;
+      const filter = near && kerbs.some(l => near.ids.has(l.id) && shown(l)) ? near : null;
+      // Owner 16/12/2026: Nearby follows the handset over every kerb list, whatever area is chosen.
+      const kinded = filter
+        ? [...scope.filter(l => shown(l) && l.type !== 'timed' && l.type !== 'permit_zone'), ...kerbs.filter(l => filter.ids.has(l.id) && shown(l))]
+        : scope.filter(shown);
       const timedAll = lists.filter((list): list is TimedList => list.type === 'timed');
       // Council in use (owner): Settings, then the loaded lists' council, then GPS.
       const council = councilInUse(app.settings.council, timedAll, geo.bestRecent());
@@ -538,14 +566,13 @@ export function homeView(_p: Record<string, string>, app: App): View {
               </section>`
             : nothing}
           ${loaded ? todayCard() : nothing}
-          ${loaded && kerbs.length ? html`<button type="button" data-testid="home-nearby" class="btn-secondary mb-2 min-h-11 w-full"
+          ${loaded && kerbs.length ? html`<button type="button" data-testid="home-nearby" class="${nearby ? 'btn-primary' : 'btn-secondary'} mb-2 min-h-11 w-full"
             aria-pressed=${nearby} @click=${() => {
               if (nearby) nearbyMode.delete(app); else nearbyMode.add(app);
               scheduleNearbyExpiry();
               app.update();
-            }}>${nearby ? filter ? 'Clear nearby filter' : 'Nearby paused · Clear filter' : `Nearby · ${nearbyRadius} m`}</button>` : nothing}
-          ${filter?.unique && kinded.includes(filter.unique) ? html`<button class="btn-primary mb-2 min-h-11 w-full"
-            @click=${() => app.navigate(`/list/${filter.unique!.id}`)}>Near you · ${filter.unique.name}</button>` : nothing}
+            }}>${nearby ? filter ? 'Clear nearby filter' : 'Nearby paused · Clear filter' : 'Nearby · my segment'}</button>
+            ${nearby ? nearbyStatus(filter, q) : nothing}` : nothing}
           ${!loaded
             ? html`<p class="text-neutral-600">Loading…</p>`
             : lists.length === 0
@@ -570,7 +597,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
                     <p id="search-help" class="sr-only">Searches patrol zone, RPA, road segment, EasyPark area, PayStay zone and meter ID. Start with rpa, meter, zone, easypark or paystay to search only that field.</p>
                   </div>
                   ${timedMatches.length || otherMatches.length ? html`
-                    <div class="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">${q ? rankedSection(now, timedMatches) : timedSection(now, timedMatches)}${segmentPreview(now, timedMatches)}</div>
+                    <div class="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">${q ? rankedSection(now, timedMatches) : filter ? nearbySection(now, filter, timedMatches) : timedSection(now, timedMatches)}${segmentPreview(now, timedMatches)}</div>
                     ${otherSection('permit_zone', otherMatches)}${otherSection('hot', otherMatches)}${otherSection('allow', otherMatches)}`
                     : html`<p class="card text-sm text-neutral-600" data-testid="no-results">${showOnly.size ? `No ${[showOnly.has('pz') ? 'permit zones in force now' : '', showOnly.has('lz') ? 'loading zones' : ''].filter(Boolean).join(' or ')} here.` : q ? 'No lists match your search.' : zone || rpa ? 'No lists in this area.' : referenceRoads ? `Search ${referenceRoads.toLocaleString('en-AU')} Melbourne road lists by street, segment ID or bay plate.` : 'No unassigned lists. Search to find a list.'}
                       ${q && (zone || rpa) ? html`<button type="button" class="link" @click=${() => setArea(null, null)}>Search all areas</button>` : nothing}</p>`}`}

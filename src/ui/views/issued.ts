@@ -178,7 +178,8 @@ export function issuedPackageView(params: Record<string, string>, app: App): Vie
           ${row('Street', String(loc.street ?? '—'))}
           ${row('Between', [loc.fromStreet, loc.toStreet].filter(Boolean).join(' & ') || '—')}
           ${row('Side', loc.side ? String(loc.side).replace(/^./, (c) => c.toUpperCase()) : '—')}
-          ${row('Vehicle', [v.registration, v.registrationState].filter(Boolean).join(' '))}
+          ${row('Vehicle', String(v.registration ?? '—'))}
+          ${row('State', String(v.registrationState ?? '—'))}
           ${row('Make', String(v.make ?? '—'))}
           ${row('Body', String(v.type ?? '—'))}
           ${row('Colour', String(v.colour ?? '—'))}

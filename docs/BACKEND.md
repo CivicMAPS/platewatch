@@ -93,6 +93,11 @@ PostgreSQL. For a LAN `http://` address, build the app with
 | `PLATEWATCH_RADIO_ESCALATE_SECONDS` | no | `0` | Auto-escalate a soft Code 1 with no radio response (0 = manual) |
 | `PLATEWATCH_LIST_MODE` | no | `development` | How lists sync (WS5). `development`: every list both ways between all handsets. `enforcementmaps`: system lists only from the console (handsets read-only); each officer's own lists kept for that officer |
 | `PLATEWATCH_TEST_ISSUES` | no | `off` | `on`: a test server (owner 15/12/2026). `/api/health` lists `test-issues`; the signed app then issues and prints against it, every notice signed as a test record and printed TEST - NOT A VALID NOTICE at the top and the bottom, and every evidence package page marked. `off`: the app refuses live issues until the ZQ310 gate closes |
+| `PLATEWATCH_PAYMENT_PROVIDER` | no | `off` | `off`, `test` (console-entered sessions) or `live` (the gateways in `PLATEWATCH_PAYMENT_PROVIDERS`; see `docs/PAYMENT-PROVIDERS.md`) |
+| `PLATEWATCH_PAYMENT_PROVIDERS` | with `live` | — | JSON `[{ source: easypark\|paystay\|council, url (https), tokenEnv, timeoutMs? }]`; each token is read from the variable `tokenEnv` names |
+| `PLATEWATCH_PUBLIC_LOOKUP` | no | `off` | `on` serves the customer look-up at `/notices/` and `/api/public/*` |
+| `PLATEWATCH_PUBLIC_LINK_SECRET` | no (≥ 32 chars) | random per start | Signs the 15-minute photo links; set it when more than one instance serves the look-up |
+| `STRIPE_SECRET_KEY` · `STRIPE_WEBHOOK_SECRET` · `PLATEWATCH_STRIPE_ACCOUNTS` · `PLATEWATCH_PUBLIC_URL` · `PLATEWATCH_STRIPE_LIVE` | for Pay now | — | Stripe Connect direct charges; see `docs/PAYMENT-PROVIDERS.md` §2 |
 | `PLATEWATCH_CONTROL_SCHEMA` | no | `platewatch_control` | Schema holding councils, branches and contexts (§4a) |
 | `PORT` | no | `8787` | Listen port |
 
@@ -437,7 +442,7 @@ Errors: `{ error: <code>, message, details? }`.
 | GET | `/api/offences` | device | Council offence labels `{ offences: [{ code, label }] }` from `PLATEWATCH_OFFENCES` (OQ30-8) |
 | PUT | `/api/restriction-reports/:id` | device | Missing restrictions on a placeholder segment: segment, listed and confirmed side, note, location, `photo: { sha256, jpegBase64 }` (idempotent, OQ26-14) |
 | GET | `/api/updates?since=` | device | Infringement status and alert acknowledgements since the cursor |
-| GET | `/api/payments/lookup?plate=&at=&ref=` | device | Test provider: covering paid session or `null` |
+| GET | `/api/payments/lookup?plate=&at=&ref=` | device | Paid sessions from the test provider or every live gateway (`PLATEWATCH_PAYMENT_PROVIDER`); `503 payment_offline` when any live provider fails |
 | GET | `/api/console/directory` | token | Who can sign in (bootstrap flag when the roster is empty) |
 | GET/POST | `/api/console/staff` · `/staff/:id/shift` | staff / managers | Roster and today's shifts |
 | POST | `/api/console/staff/:id/patrol-area` | managers | Set `{ patrolArea: { type, value } }` or clear with `{ patrolArea: null }`. The type is `patrol_zone` or `rpa`. |
@@ -455,6 +460,14 @@ Errors: `{ error: <code>, message, details? }`.
 | GET / POST | `/api/console/tags` · `/tags/:key/remove` | staff / managers | Tagged vehicles; remove with `{ reason: permit_invalid \| vehicle_sold \| tagged_in_error \| other, note }` (note required for other; audited) |
 | GET | `/api/console/restriction-reports` · `/:id/photo` | staff | Missing-restrictions reports for CommandMAPS, with the sign photo |
 | GET/POST | `/api/console/paid-sessions` | staff | Test provider |
+| GET | `/api/console/review-requests` | staff | Customer review requests, open first |
+| POST | `/api/console/review-requests/:id/close` | managers | `{ outcome }`; recorded on the notice as `review_closed` |
+| GET | `/api/console/online-payments` | staff | Stripe payments, refund-required first |
+| POST | `/api/public/:council/notices/:number/lookup` | public | `{ plate }` → the customer pack (both must match; same 404 for every miss; rate limited) |
+| GET | `/api/public/:council/notices/:number/photos/:photoId?t=` | public | A pack photo through a signed 15-minute link |
+| POST | `/api/public/:council/notices/:number/checkout` | public | `{ plate }` → `{ url }` of a Stripe Checkout on the council's account |
+| POST | `/api/public/:council/notices/:number/review` | public | `{ plate, grounds, explanation, name, email, phone? }` → `{ reference }` |
+| POST | `/api/payments/stripe/webhook` | Stripe (signed) | Settles online payments; the only way a notice is marked paid online |
 | GET | `/api/console/lists` | staff | WS5: shared lists (name, type, source, owner, entries, updated) with a summary for the console's search, filters and duplicate check: `segment` (street, cross streets, side, suburb, part), `externalId`, `displayId`, `patrolZone`, `rpa`, `payStay`, `meters`, `codes` (sign codes and untimed controls), and for permit and hot lists `plates` and `permitNos` |
 | POST | `/api/console/lists/publish` · `/lists/:id/delete` | managers | Publish `{ lists, from }` as system lists to every handset (the console's version wins); delete one everywhere. Audited |
 | POST | `/api/console/lists/delete` | managers | Delete many lists `{ ids[≤2000], reason?, checkOnly? }` everywhere (console clean-up). `checkOnly` returns `{ found, missing, lists[≤50], scannedToday, lastScanAt? }` and deletes nothing (`scannedToday`: how many of the lists have scans since local midnight, so officers may have timings running on them; the console warns before deleting those); otherwise `{ deleted, missing }`, audited as `lists_deleted` when anything was deleted |

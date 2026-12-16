@@ -15,7 +15,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { principalFor, routeLabel, SESSION_HEADER, type Identity } from './identity';
 import { attachPrincipal } from './principal';
 import type { Db } from './db';
-import { applyCors } from './http';
+import { applyCors, readBody } from './http';
 
 export type RequestHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void> | void;
 
@@ -26,6 +26,8 @@ export interface FrontContext {
   /** Needed with identity: the context's pool (to check a device key for the Code 1 path). */
   db?: Pick<Db, 'query'>;
   councilId?: string;
+  /** The context's council code: public notice look-ups (/api/public/<code>/…) reach only its contexts. */
+  councilCode?: string;
 }
 
 export const CONTEXT_HEADER = 'x-civicmaps-context';
@@ -45,7 +47,12 @@ const header = (req: IncomingMessage, name: string) => {
 export interface FrontOptions {
   /** The CORS policy the apps use, applied here to identity responses and to API preflights. */
   corsOrigins?: readonly string[];
+  /** Stripe Connect events for every council (one endpoint for all connected accounts). */
+  stripeWebhook?: (raw: Buffer, signature: string | undefined) => Promise<{ status: number; body: unknown }>;
 }
+
+export const STRIPE_WEBHOOK_PATH = '/api/payments/stripe/webhook';
+const PUBLIC_NOTICE = /^\/api\/public\/([a-z0-9-]{1,32})\/notices\/(\d{20})\//;
 
 export function createFront(contexts: readonly FrontContext[], identity?: Identity, opts: FrontOptions = {}): RequestHandler {
   const corsOrigins = opts.corsOrigins ?? ['*'];
@@ -75,6 +82,27 @@ export function createFront(contexts: readonly FrontContext[], identity?: Identi
         return await identity.handle(req, res);
       }
       if (req.method === 'OPTIONS') return legacy ? await legacy.handler(req, res) : void res.writeHead(204).end();
+
+      if (path === STRIPE_WEBHOOK_PATH && req.method === 'POST') {
+        if (!opts.stripeWebhook) return refuse(res, 404, 'not_found', 'No such endpoint.');
+        const raw = await readBody(req, 1024 * 1024);
+        const out = await opts.stripeWebhook(raw, header(req, 'stripe-signature') || undefined);
+        res.writeHead(out.status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        return void res.end(JSON.stringify(out.body));
+      }
+      // Public look-up: the council in the path picks its contexts; the one holding the number answers.
+      // Never another council's context, whatever the number (WS4 tenancy).
+      const pub = PUBLIC_NOTICE.exec(path);
+      if (pub) {
+        const mine = contexts.filter((c) => (c.councilCode ?? '') === pub[1]);
+        let target = mine.length === 1 ? mine[0] : undefined;
+        for (const c of mine.length > 1 ? mine : []) {
+          if (c.db && (await c.db.query('select 1 from infringements where number = $1', [pub[2]])).rowCount) { target = c; break; }
+        }
+        target ??= mine[0];
+        if (!target) return refuse(res, 404, 'not_found', 'No notice matches that infringement number and registration. Check both and try again.');
+        return await target.handler(req, res);
+      }
 
       const token = header(req, SESSION_HEADER);
       if (token && identity) {

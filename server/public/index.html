@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en-AU">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <title>View or pay an infringement notice</title>
+    <link rel="stylesheet" href="/console/civicmaps/colors_and_type.css" />
+    <link rel="stylesheet" href="./notices.css" />
+  </head>
+  <body>
+    <header class="bar"><span class="brand">Infringement notices</span><span id="council-name"></span></header>
+    <main id="app">
+      <section class="card" id="find">
+        <h1>View or pay an infringement notice</h1>
+        <p class="muted">Enter the infringement number printed on the notice and the vehicle's registration.</p>
+        <form id="find-form" autocomplete="off" novalidate>
+          <label>Infringement number
+            <input id="number" name="number" inputmode="numeric" maxlength="29" placeholder="20 digits" required />
+          </label>
+          <label>Registration
+            <input id="plate" name="plate" maxlength="16" placeholder="e.g. ABC123" required />
+          </label>
+          <button type="submit" class="primary">Find notice</button>
+          <p class="error" id="find-error" role="alert" hidden></p>
+        </form>
+      </section>
+      <div id="result" hidden></div>
+    </main>
+    <footer class="foot muted">Payments are processed by Stripe on behalf of the council. Card details never reach this site.</footer>
+    <script type="module" src="./notices.js"></script>
+  </body>
+</html>

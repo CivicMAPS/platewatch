@@ -25,8 +25,10 @@ import { registerSafetyAliases } from './safetyAliases';
 import { principalOf, staffRoleOf, type Principal } from './principal';
 import { registerLists, type ListMode } from './lists';
 import { registerReleases, type UpdateDefaults } from './releases';
-import type { PaymentProvider } from './paymentProvider';
+import { ProviderUnavailable, type PaymentProvider } from './paymentProvider';
 import type { PhotoStorage } from './photoStorage';
+import { registerPublicNotices } from './publicNotices';
+import type { StripeClient, StripeConfig } from './stripe';
 import type { EvidencePhoto, IssuedRecord, PatrolAreaAssignment, ServiceMethod, StreetSide } from '../src/lib/types';
 
 export interface Config {
@@ -70,9 +72,20 @@ export interface Config {
   locationAccess?: import('./identity').Identity['locationAccess'];
   /** Duty sign-off ends the officer's handset session (D32): the identity service does it. */
   onDutySignOff?: (e: { accountId: string; tokenHash?: string }) => Promise<void>;
+  /**
+   * The public notice look-up (owner 16/12/2026): the secret that signs photo links and, when set up,
+   * Stripe Connect for Pay now. Absent: no public routes are served.
+   */
+  publicNotices?: { linkSecret: string; stripe?: { client: StripeClient; config: StripeConfig } };
+  /** Public look-up page static files (server/public), served at /notices/. */
+  publicDir?: string;
 }
 
 const MB = 1024 * 1024;
+const reviewJson = (r: Record<string, unknown>) => ({
+  id: r.id, reference: r.reference, number: r.number, grounds: r.grounds, explanation: r.explanation, name: r.name, email: r.email, phone: r.phone ?? null,
+  status: r.status, createdAt: (r.created_at as Date).toISOString(), closedAt: r.closed_at ? (r.closed_at as Date).toISOString() : null, closedBy: r.closed_by ?? null, outcome: r.outcome ?? null,
+});
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 const ms = (d: Date | null | undefined) => (d ? d.getTime() : null);
 
@@ -742,7 +755,17 @@ export function createApp(db: Db, cfg: Config) {
     const plate = plateKey(need(c.url.searchParams.get('plate'), 'plate'));
     const at = num(Number(c.url.searchParams.get('at'))) || now();
     if (Math.abs(at) > 8.64e15) throw new HttpError(422, 'invalid', 'Invalid scan time.');
-    const sessions = await cfg.payments.history(plate, at);
+    let sessions;
+    try {
+      sessions = await cfg.payments.history(plate, at);
+    } catch (e) {
+      // Any provider without a full answer: no 702 on a partial result (owner 16/12/2026).
+      if (e instanceof ProviderUnavailable) {
+        console.warn('[payments] provider unavailable', e.message);
+        throw new HttpError(503, 'payment_offline', 'PAYMENT API OFFLINE');
+      }
+      throw e;
+    }
     const ref = c.url.searchParams.get('ref');
     return { sessions, session: sessions.find((session) => !ref || session.sourceRef === ref || session.sourceRef === '') ?? null };
   });
@@ -802,8 +825,39 @@ export function createApp(db: Db, cfg: Config) {
       // The scan image is uploaded per scan; a ticket photo (OQ30-3) is held on the handset and listed by hash only.
       evidence: evidence.map((e) => ({ ...e, uploaded: e.role === 'payment_ticket' ? false : have.has(e.scanId), removed: removedOf(scanPhotoId(e.scanId, e.role)) })),
       events: events.rows.map((e) => ({ ...e, at: iso(e.at as Date) })),
+      onlinePayments: (await db.query('select session_id, amount_cents, status, problem, livemode, created_at, settled_at from notice_payments where number = $1 order by created_at', [c.params.number])).rows
+        .map((p) => ({ sessionId: p.session_id, amountCents: p.amount_cents, status: p.status, problem: p.problem, livemode: p.livemode, createdAt: iso(p.created_at as Date), settledAt: iso(p.settled_at as Date | null) })),
+      reviewRequests: (await db.query('select * from review_requests where number = $1 order by created_at', [c.params.number])).rows.map(reviewJson),
       statements: stmts.rows.map((s) => ({ type: s.type, hash: s.hash, prevHash: s.prev_hash, receivedAt: iso(s.received_at as Date), statement: s.statement })),
     };
+  });
+
+  /* Public look-up (owner 16/12/2026): the customer's review requests and online payments. */
+  r.on('GET', '/api/console/review-requests', async (c) => {
+    await staffAuth(c);
+    const rows = await db.query("select * from review_requests order by (status = 'submitted') desc, created_at desc limit 300");
+    return { reviews: rows.rows.map(reviewJson) };
+  });
+
+  r.on('POST', '/api/console/review-requests/:id/close', async (c) => {
+    const s = await staffAuth(c, MANAGER_ROLES);
+    const b = await c.body<{ outcome?: unknown }>();
+    const outcome = str(b.outcome, 1000).trim();
+    if (!outcome) throw new HttpError(422, 'invalid', 'Record the decision.');
+    const out = await tx(db, async (q) => {
+      const row = (await q.query<{ number: string; reference: string }>("update review_requests set status = 'closed', closed_at = now(), closed_by = $2, outcome = $3 where id = $1 and status = 'submitted' returning number, reference", [c.params.id, `${s.name} (${s.id})`, outcome])).rows[0];
+      if (!row) throw new HttpError(409, 'state', 'This review request is not open.');
+      await recordInfringementEvent(q, row.number, { actor: s.name, role: s.role, action: 'review_closed', reason: outcome, data: { reference: row.reference } });
+      return row;
+    });
+    await audit(c, 'review_closed', 'infringement', out.number, { reference: out.reference });
+    return { ok: true };
+  });
+
+  r.on('GET', '/api/console/online-payments', async (c) => {
+    await staffAuth(c);
+    const rows = await db.query("select p.*, i.plate from notice_payments p join infringements i using (number) where p.status <> 'created' or p.created_at > now() - interval '1 day' order by (p.status = 'refund_required') desc, p.created_at desc limit 300");
+    return { payments: rows.rows.map((p) => ({ number: p.number, plate: p.plate, sessionId: p.session_id, amountCents: p.amount_cents, status: p.status, problem: p.problem, livemode: p.livemode, createdAt: iso(p.created_at as Date), settledAt: iso(p.settled_at as Date | null) })) };
   });
 
   r.on('POST', '/api/console/infringements/:number/void-decision', async (c) => {
@@ -1135,6 +1189,12 @@ export function createApp(db: Db, cfg: Config) {
   registerDuty(r, db, { locationAccess: cfg.locationAccess, hosted: !!cfg.principal, principal, deviceAuth, staffAuth, audit, onSignOff: cfg.onDutySignOff });
   registerLists(r, db, cfg.listMode ?? 'development', { needDevice, deviceOfficer, staffAuth, audit, council: cfg.council, now, timeZone: cfg.safety.timeZone });
   registerReleases((m, p, h) => r.on(m, p, h), cfg.releases, cfg.updateDefaults ?? {}, now);
+  if (cfg.publicNotices && !cfg.principal) {
+    registerPublicNotices(r, db, {
+      council: cfg.council, councilName: councilName(cfg.council), timeZone: cfg.safety.timeZone, photos: cfg.photos, now,
+      linkSecret: cfg.publicNotices.linkSecret, stripe: cfg.publicNotices.stripe, audit,
+    });
+  }
 
   /* ─────────────────────────── Static ─────────────────────────── */
 
@@ -1144,6 +1204,9 @@ export function createApp(db: Db, cfg: Config) {
     '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.wasm': 'application/wasm', '.traineddata': 'application/octet-stream', '.gz': 'application/gzip',
   };
   const CONSOLE_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
+  // The public look-up page: its own scripts only; map tiles from OpenStreetMap; Pay now leaves for Stripe's page.
+  const PUBLIC_CSP = "default-src 'self'; img-src 'self' https://tile.openstreetmap.org; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
   async function serveFile(res: ServerResponse, root: string, rel: string, fallback?: string, headers: Record<string, string> = {}): Promise<boolean> {
     const base = resolve(root);
@@ -1190,6 +1253,11 @@ export function createApp(db: Db, cfg: Config) {
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'method', 'Method not allowed.');
       if (cfg.tokensDir && url.pathname.startsWith('/console/civicmaps/')) {
         if (await serveFile(res, cfg.tokensDir, decodeURIComponent(url.pathname.slice('/console/civicmaps/'.length)), undefined, { 'Cache-Control': 'public, max-age=86400' })) return;
+        throw new HttpError(404, 'not_found', 'Not found.');
+      }
+      if (cfg.publicDir && cfg.publicNotices && (url.pathname === '/notices' || url.pathname.startsWith('/notices/'))) {
+        const rel = url.pathname.replace(/^\/notices\/?/, '') || 'index.html';
+        if (await serveFile(res, cfg.publicDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': PUBLIC_CSP, 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' })) return;
         throw new HttpError(404, 'not_found', 'Not found.');
       }
       if (url.pathname === '/console' || url.pathname.startsWith('/console/')) {

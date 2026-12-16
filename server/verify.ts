@@ -80,7 +80,15 @@ function matchesOfficer(value: unknown, officer: string): boolean {
   try { return officerDigits(value) === officer; } catch { return false; }
 }
 
-export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; now: number; oidcOfficer?: string }): Promise<BundleResult> {
+/**
+ * The class an issued notice keeps for good (review R07): a notice signed as a test is a test; an
+ * unsigned one is operational on a live server and unknown on a test server (never acted on).
+ */
+export function caseClass(record: { test?: unknown }, testServer: boolean): 'test' | 'operational' | 'unknown' {
+  return record.test === true ? 'test' : testServer ? 'unknown' : 'operational';
+}
+
+export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; now: number; oidcOfficer?: string; testServer?: boolean }): Promise<BundleResult> {
   const dev = (await c.query<{ public_jwk: JsonWebKey; status: string }>('select public_jwk, status from devices where key_id = $1 for update', [b.keyId])).rows[0];
   if (!dev) throw new HttpError(404, 'unknown_device', 'This device key is not registered.');
   if (dev.status !== 'approved') throw new HttpError(403, 'device_not_approved', `Device key ${b.keyId} is ${dev.status}; a supervisor must approve it before its numbers are accepted.`);
@@ -208,12 +216,12 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
 
   await c.query(
     `update infringements set status = 'issued', officer_number = $14, handoff_id = $2, plate = $3, offence_code = $4, internal_variant = $5, variant_source = $6, shortfall_minutes = $7,
-       time_from = $8, time_to = $9, issued_at = $10, offence_at = $15, location = $11, record = $12, reissue_of = $13, updated_at = now(), change_no = nextval('change_seq')
+       time_from = $8, time_to = $9, issued_at = $10, offence_at = $15, location = $11, record = $12, reissue_of = $13, case_class = $16, updated_at = now(), change_no = nextval('change_seq')
      where number = $1`,
     [
       number, r.handoffId, String((handoff.vehicle as { registration?: string }).registration ?? ''), r.offenceCode, variant, variant ? 'derived' : null, shortfall,
       new Date(r.timeFrom), r.timeTo ? new Date(r.timeTo) : null, new Date(r.issuedAt), JSON.stringify(handoff.location ?? null), JSON.stringify(r), r.reissueOf ?? null,
-      r.officerNumber, r.offenceAt ? new Date(r.offenceAt) : null,
+      r.officerNumber, r.offenceAt ? new Date(r.offenceAt) : null, caseClass(r, !!opts.testServer),
     ],
   );
   await event(c, number, { actor: r.officerNumber, role: 'officer', action: 'issued', from: 'allocated', to: 'issued', data: { offenceCode: r.offenceCode, overridden: r.offenceOverridden, reissueOf: r.reissueOf ?? null, handoffContract: contract.profile } });

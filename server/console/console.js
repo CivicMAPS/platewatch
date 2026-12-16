@@ -7,6 +7,8 @@ const ROLE_LABEL = { officer: 'Officer', dispatch: 'Dispatch', team_supervisor: 
 /** The officer's answer on the hot-list pop-up (Dismiss sends safe_clear; Confirmed sends interaction). */
 const RESPONSE_LABEL = { safe_clear: 'SAFE & CLEAR', interaction: 'INTERACTION', code1: 'CODE 1' };
 const isManager = () => S.auth && (S.auth.role === 'team_supervisor' || S.auth.role === 'compliance_lead');
+/** Review R07: a notice's class, fixed when issued; only the server's mode class is acted on. */
+const CASE_CLASS = { operational: 'Operational', test: 'Test notice (not valid)', unknown: 'Unknown (not acted on)' };
 const ALERT_STATUS = { active: ['alert', 'Active'], radio_requested: ['alert', 'Radio response requested'], resolved: ['active', 'Resolved — officer OK'], escalated: ['inactive', 'Escalated to Code 1'], acknowledged: ['alert', 'Acknowledged'], cleared: ['active', 'Cleared'], cancelled: ['inactive', 'Cancelled'] };
 const OPEN = new Set(['active', 'radio_requested', 'acknowledged']);
 const INF_PILL = { allocated: ['pending', 'Allocated'], issued: ['issued', 'PIN issued'], cancelled: ['inactive', 'Cancelled'], void_requested: ['alert', 'Void requested'], voided: ['inactive', 'Voided'], paid: ['active', 'Paid'], rejected: ['alert', 'Rejected'] };
@@ -102,7 +104,7 @@ async function afterAccountLogin(current) {
   S.auth.context = S.auth.context || list[0].id;
   try {
     const me = await api('GET', '/api/console/me');
-    Object.assign(S.auth, { role: me.role, name: me.name, team: me.team, branch: me.branch, council: me.council, radioEscalateSeconds: me.radioEscalateSeconds });
+    Object.assign(S.auth, { role: me.role, name: me.name, team: me.team, branch: me.branch, council: me.council, radioEscalateSeconds: me.radioEscalateSeconds, testIssues: !!me.testIssues, timeZone: me.timeZone });
     sessionStorage.setItem('pw-console', JSON.stringify(S.auth));
     start();
   } catch (err) { S.auth = null; render(accountLoginView(err.message)); }
@@ -161,7 +163,7 @@ function pickView(dir, error) {
     S.auth.staffId = who.value;
     try {
       const me = await api('GET', '/api/console/me');
-      Object.assign(S.auth, { role: me.role, name: me.name, team: me.team, branch: me.branch, council: me.council, radioEscalateSeconds: me.radioEscalateSeconds });
+      Object.assign(S.auth, { role: me.role, name: me.name, team: me.team, branch: me.branch, council: me.council, radioEscalateSeconds: me.radioEscalateSeconds, testIssues: !!me.testIssues, timeZone: me.timeZone });
       sessionStorage.setItem('pw-console', JSON.stringify(S.auth));
       start();
     } catch (err) { render(pickView(dir, err.message)); }
@@ -501,7 +503,7 @@ const VIEWS = {
     if (!a) return h('p', { class: 'muted' }, 'Loading…');
     const total702 = a.byCode.filter((x) => x.offence_code === '702').reduce((n, x) => n + x.n, 0) || 1;
     return h('div', { class: 'grid2' },
-      h('section', { class: 'card' }, h('h2', {}, 'Offences issued'),
+      h('section', { class: 'card' }, h('h2', {}, a.caseClass === 'test' ? 'Offences issued · test notices' : 'Offences issued'),
         h('p', { class: 'muted small' }, 'Internal analytics. Legally and on every notice a payment offence is 702; the split below is derived by PlateWatch from the payment check, never chosen by the officer, and never sent to the customer or Fines Victoria.'),
         h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Code'), h('th', {}, 'Internal'), h('th', {}, 'Count'), h('th', {}, ''))),
           h('tbody', {}, a.byCode.map((x) => h('tr', {}, h('td', { class: 'mono' }, x.offence_code), h('td', {}, x.offence_code === '702' ? VARIANT_LABEL[x.variant] : '—'), h('td', { class: 'mono' }, x.n),
@@ -509,7 +511,7 @@ const VIEWS = {
         h('h2', { style: 'margin-top:16px' }, 'Paid session expired — shortfall'),
         h('dl', { class: 'kv' }, h('dt', {}, 'Infringements'), h('dd', { class: 'mono' }, a.shortfall.n), h('dt', {}, 'Average'), h('dd', { class: 'mono' }, `${a.shortfall.avg} min`), h('dt', {}, 'Median'), h('dd', { class: 'mono' }, `${a.shortfall.median} min`), h('dt', {}, 'Longest'), h('dd', { class: 'mono' }, `${a.shortfall.max} min`))),
       h('section', { class: 'card' }, h('h2', {}, '702 by zone and segment'), table(['Zone', 'Segment', 'Internal', 'Count'], a.byZone.map((x) => [x.zone, x.segment, VARIANT_LABEL[x.variant], x.n])),
-        h('h2', { style: 'margin-top:16px' }, '702 by hour issued'), table(['Hour', 'Internal', 'Count'], a.byHour.map((x) => [`${pad(x.h)}:00`, VARIANT_LABEL[x.variant], x.n])),
+        h('h2', { style: 'margin-top:16px' }, `702 by hour issued (${a.timeZone || 'council time'})`), table(['Hour', 'Internal', 'Count'], a.byHour.map((x) => [`${pad(x.h)}:00`, VARIANT_LABEL[x.variant], x.n])),
         h('h2', { style: 'margin-top:16px' }, '702 by payment source'), table(['Source', 'Internal', 'Count'], a.bySource.map((x) => [x.source, VARIANT_LABEL[x.variant], x.n]))));
   },
   payments() {
@@ -868,6 +870,7 @@ async function loadDetail() {
           h('dt', {}, 'Time to'), h('dd', { class: 'mono' }, x.timeTo ? stamp(x.timeTo) : 'not applicable'),
           h('dt', {}, 'Issued'), h('dd', { class: 'mono' }, stamp(x.issuedAt)),
           h('dt', {}, 'Officer'), h('dd', { class: 'mono' }, x.officerNumber),
+          h('dt', {}, 'Class'), h('dd', { 'data-testid': 'case-class' }, CASE_CLASS[x.caseClass] || CASE_CLASS.unknown),
           h('dt', {}, 'Location'), h('dd', {}, x.location ? `${x.location.street}, ${x.location.fromStreet} – ${x.location.toStreet} (${x.location.side})${x.location.displayId ? ` · ${x.location.displayId}` : ''}` : '—'),
           h('dt', {}, 'Vehicle'), h('dd', {}, x.vehicle ? [x.vehicle.registrationState, x.vehicle.registrationType, x.vehicle.make, x.vehicle.type, x.vehicle.colour].filter(Boolean).join(' · ') : '—'),
           h('dt', {}, 'Notes'), h('dd', {}, x.notes || '—'),
@@ -906,7 +909,8 @@ async function loadDetail() {
             h('button', { class: 'btn primary', onclick: () => voidDecision(x.number, true, note.value) }, 'Approve void'),
             h('button', { class: 'btn', onclick: () => voidDecision(x.number, false, note.value) }, 'Reject — keep in force'))) : null,
         x.status === 'void_requested' && !sup ? h('div', { class: 'notice', style: 'margin-top:12px' }, 'Awaiting a supervisor’s void decision.') : null,
-        x.status === 'issued' ? h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: () => pay(x.number) }, 'Record payment (simulated)')) : null,
+        // Review R08: a simulated payment, for a test notice on a server in test issue mode only.
+        x.status === 'issued' && x.caseClass === 'test' && S.auth.testIssues ? h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn', 'data-testid': 'simulate-payment', onclick: () => pay(x.number) }, 'Record payment (simulated, test notice)')) : null,
         x.issuedAt ? h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn primary', 'data-testid': 'evidence-package', onclick: () => downloadPackage(x.number) }, 'Evidence package (A4 PDF)'),
           h('span', { class: 'muted small' }, ' Built now from everything the backend holds, for a review or a court hearing.')) : null,
         h('h2', { style: 'margin-top:14px' }, 'Life cycle'),

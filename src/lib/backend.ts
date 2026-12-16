@@ -223,7 +223,9 @@ async function scanJson(s: ScanRecord): Promise<Record<string, unknown>> {
   // A ticket photo stays on the device and in the evidence package; only its hash and time sync.
   const strip = (p: ScanRecord['payment']) => (p?.ticketPhoto ? { ...p, ticketPhoto: { sha256: p.ticketPhoto.sha256, capturedAt: p.ticketPhoto.capturedAt } } : p);
   const rest = { ...withPayment, ...(withPayment.payment ? { payment: strip(withPayment.payment) } : {}), ...(withPayment.paymentAlt ? { paymentAlt: strip(withPayment.paymentAlt) } : {}) };
-  return { ...rest, officerNumber: settingsRef().officerNumber, thumbJpegBase64: thumb && thumb.size < 200_000 ? await blobToBase64(thumb) : undefined };
+  // The officer who captured it (review R06), not whoever is signed in when it is sent. A scan from
+  // before 1.6.7 carries none: its officer is unknown, and the server keeps it so.
+  return { ...rest, officerNumber: s.meta.officerNumber ?? '', thumbJpegBase64: thumb && thumb.size < 200_000 ? await blobToBase64(thumb) : undefined };
 }
 
 /** The server the running send is for; every request it makes is bound to it (review R03). */

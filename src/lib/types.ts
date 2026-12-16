@@ -384,6 +384,11 @@ export interface CaptureMeta {
    * re-checks the scan under what applied when it was taken.
    */
   permitZone?: { councilCode: string; rpa: string; segment: StreetSegment; schedule?: PermitZonePeriod[] };
+  /**
+   * The officer signed in when the photo was taken (review R06): who captured it, whoever later sends
+   * it. Absent on scans from before 1.6.7, and when no officer was set.
+   */
+  officerNumber?: string;
   /** Device clock at shutter (epoch ms). */
   capturedAt: number;
   /** Device local time with UTC offset, ISO 8601, e.g. 2026-11-20T09:14:03.120+11:00 */

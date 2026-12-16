@@ -1,0 +1,107 @@
+/**
+ * Review 95a76e4, R03: a record queued while connected to one server is sent only to that server.
+ * Pointing the handset at another server, before or during a sync, leaves the backlog queued for the
+ * first; a record queued with no server connected goes to the next one.
+ */
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { closeDb, enqueueAll, getOutbox, putFlag, putHotEvent } from '../src/lib/db';
+import { holdSync, installBackend, syncNow } from '../src/lib/backend';
+import { DEFAULT_SETTINGS, type HotListEvent, type PlateFlag, type Settings } from '../src/lib/types';
+
+const A = 'https://a.example';
+const B = 'https://b.example';
+let settings: Settings;
+type Call = { server: string; method: string; path: string; body?: { hotEvents?: { id: string }[] } };
+let calls: Call[];
+let onSync: ((server: string) => void) | undefined;
+
+function stub() {
+  return vi.fn(async (input: string, init: RequestInit = {}) => {
+    const server = input.startsWith(A) ? A : B;
+    const path = input.slice(server.length);
+    const method = init.method ?? 'GET';
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
+    calls.push({ server, method, path, body });
+    const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (path === '/api/health') return json({ ok: true, council: 'test', version: '1', features: ['tag-permits'] });
+    if (path === '/api/devices/register') return json({ keyId: 'k1', status: 'approved', council: 'test' });
+    if (path.startsWith('/api/updates')) return json({ cursor: 0, infringements: [] });
+    if (path.startsWith('/api/tags/removals')) return json({ removals: [], receiptCursor: 0 });
+    if (path.startsWith('/api/tags?')) return json({ tags: [], cursor: 0, more: false });
+    if (path.startsWith('/api/lists?')) return json({ lists: [], cursor: 0, more: false });
+    if (path.startsWith('/api/tags/') && method === 'PUT') return json({ key: path.split('/')[3], removed: false, permits: true });
+    if (path === '/api/sync') {
+      onSync?.(server);
+      return json({ rejected: [] });
+    }
+    return json({});
+  });
+}
+
+const event = (id: string): HotListEvent => ({ id, kind: 'hit', plate: 'ABC123', key: 'ABC123', hotListId: 'h', hotListEntryId: 'e', at: 1, atLocal: '', officerNumber: '4471', location: null, device: 'test' }) as unknown as HotListEvent;
+const tag = (key: string): PlateFlag => ({ key, plate: key, kind: 'disability', createdAt: 10, sourceScanId: 'scan', confirmedDay: '' });
+const connect = (url: string) => { settings = { ...DEFAULT_SETTINGS, backendUrl: url, backendToken: url ? 'token' : '', officerNumber: '4471' }; };
+const sentEvents = (server: string) => calls.filter((c) => c.server === server && c.path === '/api/sync').flatMap((c) => c.body?.hotEvents?.map((e) => e.id) ?? []);
+const tagPuts = (server: string) => calls.filter((c) => c.server === server && c.method === 'PUT' && c.path.startsWith('/api/tags/')).length;
+
+beforeEach(async () => {
+  await closeDb();
+  await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); });
+  calls = [];
+  onSync = undefined;
+  connect(A);
+  installBackend(() => settings);
+  holdSync(false);
+  vi.stubGlobal('fetch', stub());
+});
+afterEach(() => vi.unstubAllGlobals());
+
+it('keeps records queued under one server off another, and sends them when it is back', async () => {
+  await putHotEvent(event('e1'));
+  await putFlag(tag('TAG1'));
+  connect(B);
+  await syncNow();
+  expect(sentEvents(B)).toEqual([]);
+  expect(tagPuts(B)).toBe(0);
+  expect((await getOutbox()).map((o) => [o.key, o.dest]).sort()).toEqual([['flag:TAG1', A], ['hotEvent:e1', A]].sort());
+  connect(A);
+  await syncNow();
+  expect(sentEvents(A)).toEqual(['e1']);
+  expect(tagPuts(A)).toBe(1);
+  expect(await getOutbox()).toEqual([]);
+});
+
+it('stops sending when the server changes halfway through a sync', async () => {
+  for (let i = 0; i < 60; i++) await putHotEvent(event(`m${String(i).padStart(2, '0')}`));
+  // The first batch of 50 reaches A; the handset is then pointed at B before the rest is sent.
+  onSync = (server) => { if (server === A) connect(B); };
+  await syncNow();
+  expect(sentEvents(A)).toHaveLength(50);
+  expect(sentEvents(B)).toEqual([]);
+  const left = await getOutbox();
+  expect(left).toHaveLength(10);
+  expect(left.every((o) => o.dest === A && !o.rejected)).toBe(true);
+  onSync = undefined;
+  connect(A);
+  await syncNow();
+  expect(sentEvents(A)).toHaveLength(60);
+  expect(await getOutbox()).toEqual([]);
+});
+
+it('sends a record queued with no server connected to the next server', async () => {
+  connect('');
+  await putHotEvent(event('offline'));
+  expect((await getOutbox())[0]?.dest).toBe('');
+  connect(B);
+  await syncNow();
+  expect(sentEvents(B)).toEqual(['offline']);
+});
+
+it('Send everything sends every record to the server connected now', async () => {
+  await putHotEvent(event('e2'));
+  connect(B);
+  await enqueueAll();
+  await syncNow();
+  expect(sentEvents(B)).toContain('e2');
+  expect(sentEvents(A)).toEqual([]);
+});

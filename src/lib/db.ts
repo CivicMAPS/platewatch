@@ -43,6 +43,13 @@ export interface OutboxItem {
   attempts: number;
   lastError?: string;
   rejected?: boolean;
+  /**
+   * The server this change was queued for (review R03): the backend connected when the record was
+   * first queued, '' when none was. Only that server is sent it; a row queued with none goes to the
+   * next server the handset syncs with. A newer change to the same record keeps the first binding.
+   * Absent on rows queued before 1.6.7 (bound when the backend starts: see bindLegacyOutbox).
+   */
+  dest?: string;
 }
 
 interface PlateWatchDB extends DBSchema {
@@ -907,11 +914,38 @@ export const queued = () => outboxHook?.();
 
 type OutboxStore = { put(value: OutboxItem): Promise<unknown>; get(key: string): Promise<OutboxItem | undefined> };
 
-export async function queue(store: OutboxStore, kind: OutboxKind, id: string, now = Date.now()): Promise<void> {
+let outboxDestination: () => string = () => '';
+/** The backend client says which server queued changes are for (its server while connected, else ''). */
+export function setOutboxDestination(fn: () => string): void {
+  outboxDestination = fn;
+}
+
+/**
+ * Queue a record for the backend. `rebind`: an explicit choice to send it to the server connected now
+ * (Send everything, restoring a backup), whichever server it was queued for before.
+ */
+export async function queue(store: OutboxStore, kind: OutboxKind, id: string, now = Date.now(), rebind = false): Promise<void> {
   const key = `${kind}:${id}`;
   const prev = await store.get(key);
   // Strictly increasing, so a change made while a send is in flight is never dropped by removeOutbox.
-  await store.put({ key, kind, id, queuedAt: Math.max(now, (prev?.queuedAt ?? 0) + 1), attempts: 0 });
+  await store.put({ key, kind, id, queuedAt: Math.max(now, (prev?.queuedAt ?? 0) + 1), attempts: 0, dest: (rebind ? undefined : prev?.dest) ?? outboxDestination() });
+}
+
+/** Rows queued before 1.6.7 carry no server: bind them to the one connected when the app starts. */
+export async function bindLegacyOutbox(dest: string): Promise<void> {
+  const tx = (await db()).transaction('outbox', 'readwrite');
+  for (const row of await tx.store.getAll()) if (row.dest === undefined) await tx.store.put({ ...row, dest });
+  await tx.done;
+}
+
+/** A row queued with no server connected goes to the first server it is sent to. */
+export async function claimOutbox(key: string, queuedAt: number, dest: string): Promise<boolean> {
+  const tx = (await db()).transaction('outbox', 'readwrite');
+  const cur = await tx.store.get(key);
+  const ok = !!cur && cur.queuedAt === queuedAt && (cur.dest === dest || !cur.dest);
+  if (ok && cur.dest !== dest) await tx.store.put({ ...cur, dest });
+  await tx.done;
+  return ok;
 }
 
 export async function enqueue(kind: OutboxKind, id: string): Promise<void> {
@@ -968,11 +1002,13 @@ export async function enqueueAll(): Promise<number> {
   const d = await db();
   const [scans, obs, events, flags, lists] = await Promise.all([d.getAllKeys('scans'), d.getAllKeys('observations'), d.getAllKeys('hotEvents'), d.getAllKeys('flags'), d.getAllKeys('lists')]);
   const tx = d.transaction('outbox', 'readwrite');
-  for (const id of lists) await queue(tx.store, 'list', id);
-  for (const id of scans) await queue(tx.store, 'scan', id);
-  for (const id of obs) await queue(tx.store, 'observation', id);
-  for (const id of events) await queue(tx.store, 'hotEvent', id);
-  for (const id of flags) await queue(tx.store, 'flag', id);
+  // The officer's explicit choice: everything goes to the server connected now.
+  const now = Date.now();
+  for (const id of lists) await queue(tx.store, 'list', id, now, true);
+  for (const id of scans) await queue(tx.store, 'scan', id, now, true);
+  for (const id of obs) await queue(tx.store, 'observation', id, now, true);
+  for (const id of events) await queue(tx.store, 'hotEvent', id, now, true);
+  for (const id of flags) await queue(tx.store, 'flag', id, now, true);
   await tx.done;
   return scans.length + obs.length + events.length + flags.length + lists.length;
 }
@@ -1078,7 +1114,7 @@ export async function replaceAll(data: {
         const key = RESTRICTION_REPORT_PREFIX + report.id;
         if (data.merge && await reports.getKey(key)) continue;
         await reports.put(report, key);
-        if (pending) await queue(outbox, 'restrictionReport', report.id);
+        if (pending) await queue(outbox, 'restrictionReport', report.id, Date.now(), true);
       }
     }
     if (data.hotEvents) {
@@ -1110,7 +1146,7 @@ export async function replaceAll(data: {
     for (const l of data.lists) {
       await tx.objectStore('lists').put(l);
       // WS5: restored lists go to the backend too (last edit wins there, by each list's updatedAt).
-      await queue(tx.objectStore('outbox'), 'list', l.id);
+      await queue(tx.objectStore('outbox'), 'list', l.id, Date.now(), true);
     }
     for (const o of data.observations) await tx.objectStore('observations').put(o);
     for (const s of data.scans) await tx.objectStore('scans').put(s);

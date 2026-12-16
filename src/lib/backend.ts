@@ -13,7 +13,7 @@
 import { requireTestBackend, isTestBackend, checkService, testIssueAllowed, TEST_ISSUES_FEATURE } from './noticeApproval';
 import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
-import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
+import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, countOutbox, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
@@ -74,6 +74,8 @@ const TAG_CHANGE_KEY = serverKey(TAG_CURSOR_NAMES[3]);
 const LIST_CURSOR_KEY = () => `${LIST_CURSOR_PREFIX}${serverScope()}:${settingsRef().officerNumber?.trim() ?? ''}`;
 const LIST_MODE_KEY = serverKey('backendListMode');
 const LISTS_SEEDED_KEY = serverKey('backendListsSeeded');
+/** The server queued changes are for: this one while connected, '' while none is (review R03). */
+const destination = () => (isConfigured() ? serverScope() : '');
 const profileScope = () => JSON.stringify([serverScope(), settingsRef().officerNumber?.trim(), settingsRef().backendToken?.trim()]);
 
 let settingsRef: () => Settings = () => ({}) as Settings;
@@ -111,10 +113,17 @@ export class BackendError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, opts: { json?: unknown; body?: BodyInit; headers?: Record<string, string>; timeoutMs?: number } = {}): Promise<T> {
+async function request<T>(method: string, path: string, opts: { json?: unknown; body?: BodyInit; headers?: Record<string, string>; timeoutMs?: number; bound?: string } = {}): Promise<T> {
+  // A queued record goes only to the server it was queued for: if the settings changed since the
+  // send began (or are being verified), it stays queued (review R03). Checked before the settings
+  // are read, with no await between.
+  if (opts.bound !== undefined && (opts.bound !== destination() || syncHeld)) {
+    throw new BackendError(0, 'destination_changed', 'The server settings changed during this sync; the rest waits for the server it was queued for.');
+  }
   const s = settingsRef();
   const base = s.backendUrl.trim().replace(/\/+$/, '');
-  const keyId = (await getKv<{ keyId: string }>(DEVICE_KEY()))?.keyId;
+  const deviceKey = DEVICE_KEY();
+  const keyId = (await getKv<{ keyId: string }>(deviceKey))?.keyId;
   const headers: Record<string, string> = {
     Authorization: `Bearer ${s.backendToken.trim()}`,
     ...(keyId ? { 'X-Device-Key': keyId } : {}),
@@ -217,9 +226,32 @@ async function scanJson(s: ScanRecord): Promise<Record<string, unknown>> {
   return { ...rest, officerNumber: settingsRef().officerNumber, thumbJpegBase64: thumb && thumb.size < 200_000 ? await blobToBase64(thumb) : undefined };
 }
 
-/** Send what is queued, oldest first. Infringement statements go in chain order. */
+/** The server the running send is for; every request it makes is bound to it (review R03). */
+let pushing: string | null = null;
+const send = <T>(method: string, path: string, opts: Parameters<typeof request>[2] = {}) => request<T>(method, path, { ...opts, ...(pushing !== null ? { bound: pushing } : {}) });
+
+/**
+ * Send what is queued for this server, oldest first. Infringement statements go in chain order.
+ * Rows queued for another server wait for it; rows queued with none connected are claimed here.
+ */
 async function pushOutbox(): Promise<void> {
-  const items = (await getOutbox()).filter((item) => !item.rejected);
+  const scope = destination();
+  if (!scope) return;
+  const items: OutboxItem[] = [];
+  for (const item of await getOutbox()) {
+    if (item.rejected || (item.dest && item.dest !== scope)) continue;
+    if (!item.dest && !(await claimOutbox(item.key, item.queuedAt, scope))) continue;
+    items.push({ ...item, dest: scope });
+  }
+  pushing = scope;
+  try {
+    await pushItems(items);
+  } finally {
+    pushing = null;
+  }
+}
+
+async function pushItems(items: OutboxItem[]): Promise<void> {
   // WS5: lists first, so the kerbs the sightings refer to are on the backend before them.
   const mode = await listSyncMode();
   for (const it of items) {
@@ -268,7 +300,7 @@ async function pushOutbox(): Promise<void> {
   async function flushBatch() {
     if (!batched.length) return;
     try {
-      const response = await request<{ rejected: { kind: string; id: string; error: string }[] }>('POST', '/api/sync', { json: batch });
+      const response = await send<{ rejected: { kind: string; id: string; error: string }[] }>('POST', '/api/sync', { json: batch });
       const rejected = new Map(response.rejected.map((row) => [`${row.kind}:${row.id}`, row.error]));
       for (const it of batched) {
         const error = rejected.get(it.key);
@@ -407,7 +439,7 @@ async function pushFlag(item: OutboxItem): Promise<boolean> {
   if (!change) return false;
   const { flag: f, removal } = change;
   if (removal) {
-    await request('POST', `/api/tags/${encodeURIComponent(key)}/remove`, { json: { reason: removal.reason, at: removal.at } });
+    await send('POST', `/api/tags/${encodeURIComponent(key)}/remove`, { json: { reason: removal.reason, at: removal.at } });
     if (!(await acknowledgeFlagRemoval(item)) || !f) return false;
   }
   if (f) {
@@ -421,7 +453,7 @@ async function pushFlag(item: OutboxItem): Promise<boolean> {
       if (!features.includes('tag-permits')) throw new BackendError(0, 'server_update', TAG_PERMITS_WAIT);
       if (field && !features.includes('field-permits')) throw new BackendError(0, 'server_update', FIELD_PERMITS_WAIT);
     }
-    const res = await request<{ removed?: boolean; permits?: boolean; fieldPermits?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay, ...(f.where ? { where: f.where } : {}), ...(f.permit ? { permit: f.permit } : {}), ...(f.source ? { source: f.source } : {}) } });
+    const res = await send<{ removed?: boolean; permits?: boolean; fieldPermits?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay, ...(f.where ? { where: f.where } : {}), ...(f.permit ? { permit: f.permit } : {}), ...(f.source ? { source: f.source } : {}) } });
     if ((needsPermits && !res.permits) || (field && !res.fieldPermits)) {
       tagPermitSupport = undefined;
       throw new BackendError(0, 'server_update', field ? FIELD_PERMITS_WAIT : TAG_PERMITS_WAIT);
@@ -507,7 +539,7 @@ async function pushList(item: OutboxItem, mode: ListSyncMode): Promise<boolean> 
   const { list, deletedAt } = change;
   if (list && !listGoesUp(list, mode)) return true;
   if (!list && deletedAt === undefined) return true;
-  const res = await request<{ status: 'applied' | 'stale'; current?: WireList }>('PUT', `/api/lists/${encodeURIComponent(item.id)}`, {
+  const res = await send<{ status: 'applied' | 'stale'; current?: WireList }>('PUT', `/api/lists/${encodeURIComponent(item.id)}`, {
     json: list ? { list } : { deleted: { at: deletedAt } },
     timeoutMs: 60_000,
   });
@@ -588,7 +620,7 @@ async function pullTagRemovals(): Promise<void> {
 async function pushRestrictionReport(id: string): Promise<boolean> {
   const r = await getRestrictionReport(id);
   if (!r) return true;
-  await request('PUT', `/api/restriction-reports/${encodeURIComponent(id)}`, { json: await reportJson(r), timeoutMs: 60_000 });
+  await send('PUT', `/api/restriction-reports/${encodeURIComponent(id)}`, { json: await reportJson(r), timeoutMs: 60_000 });
   return true;
 }
 
@@ -711,7 +743,7 @@ async function storeSignedIssue(b: StoredBundle, repairEvidence = true): Promise
 
 /** Send one statement: the allocation alone, or the allocation with its closing (and record). */
 async function pushStatement(b: StoredBundle, withClosing: boolean): Promise<void> {
-  const out = await request<{ status: string; rejection?: { code: string; message: string } }>('POST', '/api/infringements/statements', {
+  const out = await send<{ status: string; rejection?: { code: string; message: string } }>('POST', '/api/infringements/statements', {
     json: { keyId: b.keyId, scanId: b.scanId, allocation: b.allocation, ...(withClosing ? { closing: b.closing, record: b.record } : {}) },
   });
   // Refused on a business rule (e.g. reissued offline after the original was paid): the server kept
@@ -748,7 +780,7 @@ async function pushAmendments(items: OutboxItem[]): Promise<void> {
       // The rest of this number's chain is that backend's too.
       if ((stored.scope ?? '') !== serverScope()) break;
       try {
-        const out = await request<{ status: 'accepted' | 'refused'; refusal?: string }>('POST', `/api/infringements/${encodeURIComponent(number)}/amendments`, { json: { amendment: stored.amendment, signed: stored.signed } });
+        const out = await send<{ status: 'accepted' | 'refused'; refusal?: string }>('POST', `/api/infringements/${encodeURIComponent(number)}/amendments`, { json: { amendment: stored.amendment, signed: stored.signed } });
         await setAmendmentResult(number, stored.amendment.id, out.status === 'refused' ? out.refusal ?? 'Refused by the backend.' : null);
         await removeOutbox(it.key, it.queuedAt);
       } catch (e) {
@@ -766,7 +798,7 @@ async function pushVoidRequest(number: string): Promise<void> {
   const scan = b ? await getScan(b.scanId) : undefined;
   const v = scan?.infringement?.number === number ? scan.infringement.voidRequest : undefined;
   if (!v) return;
-  await request('POST', `/api/infringements/${encodeURIComponent(number)}/void-request`, { json: { reason: v.reason, note: v.note, requestedAt: v.requestedAt, officerNumber: settingsRef().officerNumber } });
+  await send('POST', `/api/infringements/${encodeURIComponent(number)}/void-request`, { json: { reason: v.reason, note: v.note, requestedAt: v.requestedAt, officerNumber: settingsRef().officerNumber } });
 }
 
 /**
@@ -799,7 +831,7 @@ async function pushInfringementPhoto(jobId: string): Promise<boolean> {
   if (inf?.sync === 'pending') return false;
   const blob = await evidencePhotoBlob(photoId);
   if (!blob) return true;
-  await request('PUT', `/api/infringements/${encodeURIComponent(number)}/photos/${encodeURIComponent(photoId)}`, { body: blob, headers: { 'Content-Type': photo.mime, 'X-Content-SHA256': photo.sha256 }, timeoutMs: 90_000 });
+  await send('PUT', `/api/infringements/${encodeURIComponent(number)}/photos/${encodeURIComponent(photoId)}`, { body: blob, headers: { 'Content-Type': photo.mime, 'X-Content-SHA256': photo.sha256 }, timeoutMs: 90_000 });
   return true;
 }
 
@@ -879,7 +911,7 @@ async function pushService(jobId: string): Promise<boolean> {
   const scan = b ? await getScan(b.scanId) : undefined;
   const inf = scan?.infringement?.number === number ? scan.infringement : scan?.infringementHistory?.find((r) => r.number === number);
   if (inf?.sync === 'pending') return false;
-  await request('POST', `/api/infringements/${encodeURIComponent(number)}/service`, { json: e });
+  await send('POST', `/api/infringements/${encodeURIComponent(number)}/service`, { json: e });
   return true;
 }
 
@@ -901,7 +933,7 @@ async function pushEvidence(jobId: string, queuedAt: number): Promise<boolean> {
   const s = await getScan(scanId);
   if (!s) return Date.now() - queuedAt > EVIDENCE_WAIT_MS;
   if (!s.image.size) return true;
-  await request('PUT', `/api/evidence/${encodeURIComponent(scanId)}`, { body: s.image, headers: { 'Content-Type': s.image.type || 'image/jpeg', 'X-Content-SHA256': s.sha256 }, timeoutMs: 60_000 });
+  await send('PUT', `/api/evidence/${encodeURIComponent(scanId)}`, { body: s.image, headers: { 'Content-Type': s.image.type || 'image/jpeg', 'X-Content-SHA256': s.sha256 }, timeoutMs: 60_000 });
   return true;
 }
 
@@ -976,6 +1008,7 @@ export function syncNow(): Promise<void> {
   running = (async () => {
     setState({ syncing: true });
     try {
+      await legacyBound;
       const area = await restoreDeviceArea();
       await reconcileIssued();
       const dev = (await getKv<BackendState['device']>(DEVICE_KEY())) ?? undefined;
@@ -1209,8 +1242,13 @@ export async function paymentSessions(plate: string, at: number): Promise<Paymen
 }
 
 /** Install the development host when a backend is configured and EnforcementMAPS is absent. */
+/** Rows queued before 1.6.7 are bound to the server connected at start, before any sync reads them. */
+let legacyBound: Promise<void> = Promise.resolve();
+
 export function installBackend(getSettings: () => Settings): void {
   settingsRef = getSettings;
+  setOutboxDestination(destination);
+  legacyBound = bindLegacyOutbox(destination()).catch(() => undefined);
   setSigningScope(serverScope);
   void reconcileIssued().catch(() => undefined);
   if (typeof window === 'undefined') return;

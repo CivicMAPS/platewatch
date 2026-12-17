@@ -20,6 +20,14 @@ public class AlarmQueueTest {
         assertEquals(60_000L,AlarmQueue.RING_MS);
     }
 
+    @Test public void markUpReturnRingsOnceWithoutRepeats() {
+        // Workplan 17/12/2026 package 5: one audible delivery; unanswered it stays on screen until its end.
+        assertEquals(-1,AlarmQueue.nextRing(50*MIN,80*MIN,false));
+        assertEquals(55*MIN,AlarmQueue.nextRing(50*MIN,80*MIN,true));
+        // A ringing return's stored `at` is its end: nothing to set again after a reboot.
+        assertEquals(-1,AlarmQueue.restoredRing(80*MIN,80*MIN,60*MIN));
+    }
+
     @Test public void snoozeIsFiveMinutesUnlessExpiryComesFirst() {
         assertEquals(57*MIN,AlarmQueue.afterSnooze(52*MIN,65*MIN));
         assertEquals(-1,AlarmQueue.afterSnooze(61*MIN,65*MIN));

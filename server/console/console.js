@@ -196,10 +196,10 @@ function bootstrapView(dir, error) {
 function render(node) { $app.replaceChildren(node); }
 
 /* ───────────── Shell ───────────── */
-const TABS = [['live', 'Live'], ['infringements', 'Infringements'], ['posting', 'To post'], ['sightings', 'Sightings'], ['analytics', '701 / 702'], ['payments', 'Paid sessions (test)'], ['reviews', 'Review requests'], ['online', 'Online payments'], ['roster', 'Roster'], ['lists', 'Lists'], ['tags', 'Tagged vehicles'], ['devices', 'Devices'], ['duty', 'Duty'], ['accounts', 'Accounts'], ['audit', 'Audit']];
+const TABS = [['live', 'Live'], ['infringements', 'Infringements'], ['posting', 'To post'], ['sightings', 'Sightings'], ['analytics', '701 / 702'], ['payments', 'Paid sessions (test)'], ['reviews', 'Review requests'], ['online', 'Online payments'], ['pay', 'Pay portal'], ['roster', 'Roster'], ['lists', 'Lists'], ['tags', 'Tagged vehicles'], ['devices', 'Devices'], ['duty', 'Duty'], ['accounts', 'Accounts'], ['audit', 'Audit']];
 /** Top bar: Live on its own (officer safety, one click), the rest in three menus. */
 const GROUPS = [
-  ['operational', 'Operational', ['infringements', 'posting', 'reviews', 'online', 'sightings', 'lists', 'tags', 'payments']],
+  ['operational', 'Operational', ['infringements', 'posting', 'reviews', 'online', 'pay', 'sightings', 'lists', 'tags', 'payments']],
   ['staff', 'Staff', ['roster', 'duty', 'accounts', 'devices']],
   ['review', 'Audit / review', ['analytics', 'audit']],
 ];
@@ -218,6 +218,10 @@ async function refresh() {
     if (S.tab === 'devices') S.data.devices = (await api('GET', '/api/console/devices')).devices;
     if (S.tab === 'tags') S.data.tags = await api('GET', '/api/console/tags');
     if (S.tab === 'lists') S.data.lists = await api('GET', '/api/console/lists');
+    if (S.tab === 'pay') {
+      const [pay, list] = await Promise.all([api('GET', '/api/console/pay'), api('GET', `/api/console/pay/payments${S.payFilter === 'all' ? '' : '?status=open'}`)]);
+      S.data.pay = pay; S.data.payList = list.payments;
+    }
     if (S.tab === 'reviews') S.data.reviews = (await api('GET', '/api/console/review-requests')).reviews;
     if (S.tab === 'online') S.data.online = (await api('GET', '/api/console/online-payments')).payments;
     if (S.tab === 'payments') S.data.paid = (await api('GET', '/api/console/paid-sessions')).sessions;
@@ -362,7 +366,68 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.menu) 
 const detailBox = h('div');
 function selectRow(kind, id) { S.selected = { kind, id }; draw(); loadDetail(); }
 
+const PAY_STATUS = { awaiting_payment: ['pending', 'Awaiting payment'], reported: ['alert', 'Payer says paid'], confirmed: ['active', 'Confirmed'], cancelled: ['inactive', 'Cancelled'] };
 const VIEWS = {
+  /** The pay-your-fine portal (owner 17/12/2026): this branch's link, its switch, and payments to confirm. */
+  pay() {
+    const d = S.data.pay;
+    if (!d) return h('p', { class: 'muted' }, 'Loading…');
+    const lead = S.auth.role === 'compliance_lead';
+    const link = `${location.origin}${d.portalPath}`;
+    const save = async (kind, settings) => {
+      try { await api('PUT', '/api/console/pay/settings', { providers: { [kind]: settings } }); toast('Saved.'); } catch (e) { toast(e.message); }
+      refresh();
+    };
+    const route = (p) => {
+      const on = !!p.settings.enabled;
+      const fields = [];
+      let payId, payee;
+      if (p.kind === 'payid') {
+        payId = h('input', { type: 'email', value: p.settings.payId || '', placeholder: p.defaultPayId || 'council@example.com.au', disabled: !lead });
+        payee = h('input', { value: p.settings.payeeName || '', placeholder: 'Account name the bank shows', disabled: !lead });
+        fields.push(h('label', { class: 'f' }, `PayID (email)${p.defaultPayId ? ` · default ${p.defaultPayId}` : ''}`, payId), h('label', { class: 'f' }, 'Payee name', payee));
+      }
+      const settings = (enabled) => (p.kind === 'payid' ? { enabled, payId: payId.value.trim(), payeeName: payee.value.trim() } : { enabled });
+      return h('div', { class: 'card' },
+        h('div', { class: 'row' }, h('strong', {}, p.label), p.live ? pill('active', 'On') : on ? pill('alert', 'On, not usable') : pill('inactive', 'Off'),
+          h('span', { class: 'muted small' }, p.confirmation === 'staff' ? 'Staff confirm each payment from the bank statement' : 'Confirmed by the provider')),
+        p.unavailable ? h('p', { class: 'muted small' }, p.unavailable) : null,
+        fields.length ? h('div', { class: 'stack' }, fields) : null,
+        lead ? h('div', { class: 'row' },
+          p.kind === 'payid' ? h('button', { class: 'btn', onclick: () => save(p.kind, settings(on)) }, 'Save details') : null,
+          h('button', { class: `btn ${on ? '' : 'primary'}`, onclick: () => save(p.kind, settings(!on)) }, on ? 'Switch off' : 'Switch on')) : null);
+    };
+    const confirmPay = async (x) => {
+      const ref = prompt(`Bank transaction reference for ${fmtIN(x.number)} (${money(x.amountCents)}, reference ${x.reference}):`);
+      if (!ref) return;
+      try { await api('POST', `/api/console/pay/payments/${encodeURIComponent(x.id)}/confirm`, { bankReference: ref, amountCents: x.amountCents }); toast('Payment confirmed: the notice is paid.'); } catch (e) { toast(e.message); }
+      refresh();
+    };
+    const cancelPay = async (x) => {
+      const note = prompt('Why is this payment cancelled?');
+      if (note === null) return;
+      try { await api('POST', `/api/console/pay/payments/${encodeURIComponent(x.id)}/cancel`, { note }); toast('Cancelled.'); } catch (e) { toast(e.message); }
+      refresh();
+    };
+    const rows = S.data.payList || [];
+    return h('div', { class: 'stack' },
+      h('section', { class: 'card' }, h('h2', {}, 'Online payments'),
+        h('p', { class: 'small' }, 'Payment page for this branch: ', h('a', { href: d.portalPath, target: '_blank', rel: 'noopener' }, link)),
+        h('p', { class: 'muted small' }, 'The same page serves every branch; each has its own link. Payers enter the infringement number and number plate. A notice is marked paid only when a payment is confirmed.',
+          lead ? '' : ' Only the compliance lead can switch payment routes on or off.'),
+        d.updatedBy ? h('p', { class: 'muted small' }, `Last changed by ${d.updatedBy} on ${stamp(d.updatedAt)}.`) : null),
+      d.providers.map(route),
+      h('section', { class: 'card' },
+        h('div', { class: 'row' }, h('h2', {}, 'Payments'),
+          h('button', { class: 'btn', onclick: () => { S.payFilter = S.payFilter === 'all' ? 'open' : 'all'; refresh(); } }, S.payFilter === 'all' ? 'Show open only' : 'Show all')),
+        rows.length ? table(['Started', 'Infringement', 'Route', 'Amount', 'Reference', 'Status', ...(isManager() ? [''] : [])], rows.map((x) => [
+          stamp(x.createdAt), h('span', { class: 'mono' }, fmtIN(x.number)), x.provider, money(x.amountCents), h('span', { class: 'mono' }, x.reference),
+          h('span', {}, pill(...(PAY_STATUS[x.status] || ['inactive', x.status])), x.providerRef ? h('div', { class: 'muted small' }, `${x.providerRef} · ${x.confirmedBy || ''}`) : null),
+          ...(isManager() ? [['awaiting_payment', 'reported'].includes(x.status) ? h('div', { class: 'row' },
+            x.provider === 'payid' ? h('button', { class: 'btn primary', onclick: () => confirmPay(x) }, 'Confirm received') : null,
+            h('button', { class: 'btn', onclick: () => cancelPay(x) }, 'Cancel')) : null] : []),
+        ])) : h('p', { class: 'muted' }, 'No payments.')));
+  },
   /** WS4 S1b: who is on duty. Staff without an account still count from the Roster's shifts (D35). */
   duty() {
     const rows = S.data.duty || [];

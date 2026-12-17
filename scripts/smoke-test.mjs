@@ -933,8 +933,8 @@ async function main() {
       }),
   );
 
-  // Field test 2026-12-08 1.1: the timing is now past its allowance, so Stage 2 ("Rescan now")
-  // rings over every screen. Confirm segment alarms as they come until the alarm's own check below.
+  // Field test 2026-12-08 1.1: the timing is now past its allowance, so its side's return
+  // ("Rescan now", once per pass since 17/12/2026) rings over every screen. Confirm segment alarms as they come until the alarm's own check below.
   const autoConfirm = () => { setInterval(() => document.querySelector('[data-testid=alarm-confirm]')?.click(), 150); };
   const alarmAnswerer = await page.evaluateOnNewDocument(autoConfirm);
   await page.evaluate(autoConfirm);
@@ -2035,7 +2035,7 @@ async function main() {
   // Field test 2026-12-07 6.4: the timing life cycle and the overstay position check are logged,
   // and every capture, sighting and record carries its list id.
   // Field report 09/12/2026: the infringement workflow is logged (offer, start, result).
-  for (const kind of ['camera_start', 'capture', 'record', 'sample', 'timing_open', 'timing_expired', 'timing_close', 'overstay', 'position_check', 'alarm_scheduled', 'infringement_offer', 'infringement_start', 'infringement_result'])
+  for (const kind of ['camera_start', 'capture', 'record', 'sample', 'timing_open', 'timing_expired', 'timing_close', 'overstay', 'position_check', 'alarm_planned', 'infringement_offer', 'infringement_start', 'infringement_result'])
     if (!diag.includes(kind)) throw new Error(`diagnostics missing "${kind}" (have ${[...new Set(diag)].join(', ')})`);
   const noList = diagEvents.filter((e) => ['capture', 'sighting', 'record'].includes(e.kind) && typeof e.listId !== 'string');
   if (noList.length) throw new Error(`capture / sighting / record without a list id: ${JSON.stringify(noList.slice(0, 3))}`);
@@ -2237,9 +2237,10 @@ async function main() {
   log('patrol map: own position (accuracy circle capped at 60 m), recentre, map type online, layers with zones dark until loaded');
 
   await page.removeScriptToEvaluateOnNewDocument(alarmAnswerer.identifier);
-  // Field test 2026-12-07 item 4: the pre-expiry segment alarm rings in the browser build (the
-  // Android app rings natively). One segment due now; one whose timings expire after the
-  // restriction ends gets the silent notice instead.
+  // Workplan 17/12/2026 package 5: the side's return ("Rescan now") rings once in the browser build
+  // (the Android app rings natively). One side due now; one whose return falls after the
+  // restriction ends gets the silent explanation instead. Each list is its own side here (no
+  // council segment ID, different streets).
   await page.evaluate(() => new Promise((res, rej) => {
     indexedDB.open('platewatch').onsuccess = (e) => {
       const tx = e.target.result.transaction(['lists', 'observations'], 'readwrite');
@@ -2250,12 +2251,12 @@ async function main() {
           const tpl = ov.target.result.find((o) => o.listId === 'smoke-elsewhere');
           const now = Date.now(), limit = tpl.limitMinutes * 60_000;
           const add = (id, street, startedAt, windowEndsAt, fromStreet = 'First St', toStreet = 'Second St') => {
-            lists.put({ ...base, id, name: `${street} smoke`, segment: { ...base.segment, street, fromStreet, toStreet } });
+            lists.put({ ...base, id, name: `${street} smoke`, roadSegmentId: undefined, segment: { ...base.segment, street, fromStreet, toStreet } });
             obs.put({ ...tpl, id: `obs-${id}`, listId: id, plate: 'ALM001', key: 'ALM001', status: 'active', closedAt: null, closedReason: undefined,
               startedAt, allowanceEndsAt: startedAt + limit, windowEndsAt, paymentOnly: false, scanCount: 1 });
           };
           // Owner 09/12/2026: the field alarm's lower-case names ("ln" was left on a line of its own).
-          add('smoke-alarm', 'kings place south', now - limit + 10 * 60_000, now + 3 * 3600_000, 'bridport street / cardigan place', 'millers ln');
+          add('smoke-alarm', 'kings place south', now - limit - 60_000, now + 3 * 3600_000, 'bridport street / cardigan place', 'millers ln');
           add('smoke-alarm-late', 'Late Street', now - limit + 5 * 60_000, now + 60_000);
         };
       };
@@ -2267,7 +2268,7 @@ async function main() {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-testid=segment-alarm][data-list=smoke-alarm]', { visible: true, timeout: 30000 });
   const alarmText = await page.$eval('[data-testid=segment-alarm]', (el) => el.textContent.replace(/\s+/g, ' '));
-  for (const want of ['EXPIRES ', 'Kings Place South', 'Both sides', 'Between Bridport Street / Cardigan Place and Millers Ln', '1 scan', 'Confirm', '5 min'])
+  for (const want of ['RESCAN NOW', 'Kings Place South', 'Both sides', 'Between Bridport Street / Cardigan Place and Millers Ln', '1 vehicle', 'Last mark-up', 'Confirm', '5 min'])
     if (!alarmText.includes(want)) throw new Error(`segment alarm missing "${want}": ${alarmText}`);
   await checkContrast('[data-testid=segment-alarm] section', 'segment-alarm');
   // Owner 09/12/2026: Snooze is a bell and the time, named for screen readers.
@@ -2315,9 +2316,9 @@ async function main() {
         res(ev.target.result.filter((x) => String(x.kind).startsWith('alarm_')).map((x) => `${x.kind}:${x.listId}${x.action ? `:${x.action}` : ''}`));
     };
   }));
-  for (const want of ['alarm_scheduled:smoke-alarm', 'alarm_fired:smoke-alarm', 'alarm_ack:smoke-alarm:confirm', 'alarm_deferred_notice:smoke-alarm-late'])
+  for (const want of ['alarm_planned:smoke-alarm', 'alarm_fired:smoke-alarm', 'alarm_ack:smoke-alarm:confirm', 'alarm_deferred_notice:smoke-alarm-late'])
     if (!alarmDiag.includes(want)) throw new Error(`alarm diagnostics missing ${want}: ${alarmDiag.join(', ')}`);
-  log('segment alarm: full-screen alert with street, cross streets, scans and Confirm/Snooze; silent notice when expiry is after the restriction; alarm diagnostics');
+  log('return alarm: one full-screen return per side with street, cross streets, vehicles, last mark-up and Confirm/Snooze; silent explanation when the return is after the restriction; alarm diagnostics');
 
   // Every screen fits a 412 px phone, also with Android's larger font sizes (field test
   // 2026-12-07 6.1 found one that did not): no horizontal scroll, nothing past the right edge.
@@ -2461,7 +2462,16 @@ async function main() {
     await p2.waitForFunction(() => window.__patrol.calls.some((c) => c.method === 'start') && Object.values(window.__patrol.cbs).some((c) => c.event === 'alertAnswer'), { timeout: 15000 });
     const calls = (method) => p2.evaluate((m) => window.__patrol.calls.filter((c) => c.method === m).map((c) => c.options), method);
     const waitCalls = (method, n) => p2.waitForFunction((m, k) => window.__patrol.calls.filter((c) => c.method === m).length >= k, { timeout: 20000 }, method, n);
-    const sight = (plate) => p2.evaluate((plate) => {
+    // A walking handset gets a fresh fix every second; a fix older than 2 s is never accepted unseen
+    // (workplan 17/12/2026 package 8). Move the emulated position a hair so watchers get a new fix.
+    let jitter = 0;
+    const sight = async (plate) => {
+      jitter += 1e-7;
+      await p2.setGeolocation({ ...GPS, latitude: GPS.latitude + jitter });
+      await sleep(150);
+      return sightNow(plate);
+    };
+    const sightNow = (plate) => p2.evaluate((plate) => {
       const c = document.createElement('canvas');
       c.width = 1280; c.height = 720;
       const g = c.getContext('2d');

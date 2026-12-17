@@ -90,7 +90,7 @@ installUpdateChecks(() => app.settings.backendUrl, (version) => app.toast(`Plate
 // Field test 2026-12-07 1.3: timings close at the end of their restriction period whichever view is open.
 installTimingSweep(() => app.update());
 // Field test 2026-12-07 item 4: the pre-expiry segment alarm (native on Android, in the app otherwise).
-installSegmentAlarms(() => app.settings.alarmLeadMinutes);
+installSegmentAlarms(() => ({ lead: app.settings.alarmLeadMinutes, headsUp: app.settings.alarmHeadsUp !== false }));
 mountSegmentAlarmOverlay(app);
 // Field test 2026-12-08 item 5: a background sample every 5 min while any timing is open.
 installBackgroundSamples();

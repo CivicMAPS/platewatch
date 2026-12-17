@@ -12,6 +12,8 @@ import { sampleLabel, type Sample } from './printFixture';
 import { logDiag } from './diagnostics';
 import { printFailure, type PrintStage } from './printFailure';
 import { toLocalIso } from './time';
+import { logAudit } from './audit';
+import { nextAttemptNumber, reconcileEntry, reprintBlock, summarisePrints, type PrintAttempt, type PrintOutcome, type PrintSummary } from './noticeJob';
 import type { IssuedRecord } from './types';
 
 export interface PairedPrinter {
@@ -87,23 +89,47 @@ export async function noticeWording(council: string): Promise<NoticeWording> {
 export const saveNoticeWording = (council: string, w: NoticeWording) =>
   putKv(wordingKey(council), { leadIn: w.leadIn?.trim() ?? '', terms: w.terms?.trim() ?? '' });
 
-type Outcome = 'started' | 'failed' | 'uncertain' | 'transmitted' | 'confirmed' | 'unconfirmed';
-interface Attempt { id: string; at: string; outcome: Outcome; readyAfter?: boolean; /** The label sent, for a notice (the package's printed copy). */ zpl?: string }
-const historyKey = (r: IssuedRecord) => 'printLog:' + r.handoffId + ':' + r.number;
-const history = async (key: string) => (await getKv<Attempt[]>(key)) ?? [];
-export const lastPrint = (p: PairedPrinter) => getKv<Attempt>('lastPrint:' + p.address);
+const historyKey = (r: Pick<IssuedRecord, 'handoffId' | 'number'>) => 'printLog:' + r.handoffId + ':' + r.number;
+const history = async (key: string) => (await getKv<PrintAttempt[]>(key)) ?? [];
+export const lastPrint = (p: PairedPrinter) => getKv<PrintAttempt>('lastPrint:' + p.address);
+
+/** The attempt running in this page now: any other unfinished attempt was cut off (P0.3). */
+let inFlight: string | undefined;
 
 /** The label of the last notice the officer confirmed printed (else the last one sent), if any. */
 export async function printedLabel(record: IssuedRecord): Promise<{ zpl: string; at: string; confirmed: boolean } | undefined> {
-  const log = (await history(historyKey(record))).filter((a) => a.zpl);
-  const last = log.filter((a) => a.outcome === 'confirmed').at(-1) ?? log.at(-1);
-  return last?.zpl ? { zpl: last.zpl, at: last.at, confirmed: last.outcome === 'confirmed' } : undefined;
+  const all = await history(historyKey(record));
+  const found = new Set(all.filter((a) => a.outcome === 'reconciled' && a.printed).map((a) => a.id));
+  const log = all.filter((a) => a.zpl);
+  const last = log.filter((a) => a.outcome === 'confirmed' || found.has(a.id)).at(-1) ?? log.at(-1);
+  return last?.zpl ? { zpl: last.zpl, at: last.at, confirmed: last.outcome === 'confirmed' || found.has(last.id) } : undefined;
+}
+
+/** The notice's print attempts, summarised (P0.3): persisted on the handset, so it survives a restart. */
+export async function printStatus(record: Pick<IssuedRecord, 'handoffId' | 'number'>): Promise<PrintSummary> {
+  return summarisePrints(await history(historyKey(record)), inFlight);
 }
 
 export async function copies(record: IssuedRecord) {
-  const log = await history(historyKey(record));
-  const confirmed = log.filter(a => a.outcome === 'confirmed');
-  return { prints: confirmed.length, printedAt: confirmed.at(-1)?.at, previous: log.at(-1)?.outcome };
+  const s = await printStatus(record);
+  return { prints: s.copies, printedAt: s.printedAt, previous: s.state === 'none' ? undefined : s.state, status: s };
+}
+
+/**
+ * The officer's finding for a print whose outcome was not known (cut off, uncertain, or never
+ * answered): added to the log, never replacing it. Until this is recorded nothing more is sent.
+ */
+export async function reconcilePrint(record: IssuedRecord, printed: boolean): Promise<PrintSummary> {
+  const key = historyKey(record);
+  const log = await history(key);
+  const before = summarisePrints(log, inFlight);
+  if (before.state === 'printing') throw new Error('A print is in progress.');
+  const entry = reconcileEntry(log, printed, toLocalIso(Date.now()));
+  log.push(entry);
+  await putKv(key, log);
+  void logDiag('printer_reconciled', { was: before.state, printed, attempt: entry.attempt });
+  void logAudit('notice_print_reconciled', { number: record.number, was: before.state, printed, attempt: entry.attempt });
+  return summarisePrints(log, inFlight);
 }
 
 let busy = false;
@@ -117,15 +143,29 @@ async function transmit(council: string, sample: Sample | undefined, record?: Is
       void logDiag('printer_job', { outcome: 'failed', sample: !!sample, ...printFailure('printer', e) });
       throw e;
     }
+    // Sample jobs keep their own log per printer: never counted as, or blocking, a notice (P0.3).
     const key = record ? historyKey(record) : 'printerSamples:' + p.address;
     const id = crypto.randomUUID();
     const log = await history(key);
+    let attempt: number | undefined;
+    if (record) {
+      const before = summarisePrints(log);
+      const block = reprintBlock(before);
+      if (block) {
+        void logDiag('printer_job', { outcome: 'blocked', sample: false, was: before.state });
+        throw Object.assign(new Error(block), { code: 'CHECK_PRINT' });
+      }
+      attempt = nextAttemptNumber(log);
+      // Every copy after the first keeps the original number and is on the record (P0.3).
+      if (attempt > 1) void logAudit('notice_reprint', { number: record.number, attempt, previous: before.state, copies: before.copies });
+    }
+    inFlight = record ? id : inFlight;
     let label: string | undefined;
-    const track = async (outcome: Outcome, readyAfter?: boolean, failure?: ReturnType<typeof printFailure>) => {
-      const event = { id, at: toLocalIso(Date.now()), outcome, readyAfter, ...(record && label ? { zpl: label } : {}) };
+    const track = async (outcome: PrintOutcome, readyAfter?: boolean, failure?: ReturnType<typeof printFailure>) => {
+      const event: PrintAttempt = { id, at: toLocalIso(Date.now()), outcome, readyAfter, ...(attempt ? { attempt } : {}), ...(record && label ? { zpl: label } : {}) };
       log.push(event);
       await putKvsAndQueue([[key, record ? log : log.slice(-100)], ['lastPrint:' + p.address, event]]);
-      void logDiag('printer_job', { outcome, readyAfter, sample: !!sample, ...failure });
+      void logDiag('printer_job', { outcome, readyAfter, sample: !!sample, ...(attempt ? { attempt } : {}), ...failure });
     };
     await track('started');
     let sent = false;
@@ -159,7 +199,10 @@ async function transmit(council: string, sample: Sample | undefined, record?: Is
     const confirmed = window.confirm((readyAfter ? 'Transmitted.' : 'Transmitted but printer busy or not ready. Check for errors.') + ' Is there a complete, legible physical copy with the correct number? Cancel if missing or uncertain.');
     await track(confirmed ? 'confirmed' : 'unconfirmed', readyAfter);
     return confirmed;
-  } finally { busy = false; }
+  } finally {
+    busy = false;
+    inFlight = undefined;
+  }
 }
 
 export const printSample = (council: string, sample: Sample) => transmit(council, sample);

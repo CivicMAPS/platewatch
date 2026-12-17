@@ -9,7 +9,8 @@ import { addEvidencePhoto, discardEvidencePhotos } from '../lib/evidencePhotos';
 import { geo } from '../lib/geo';
 import { formatInfringementNumber } from '../lib/infringement';
 import { SERVICE_LABEL } from '../lib/issuance';
-import { canPrint, chosenPrinter, copies, printNotice } from '../lib/printer';
+import { PRINT_STATE_TEXT, type PrintSummary } from '../lib/noticeJob';
+import { canPrint, chosenPrinter, copies, printNotice, reconcilePrint } from '../lib/printer';
 import { toLocalIso } from '../lib/time';
 import type { EvidencePhoto, IssuedRecord, ServiceEvent, ServiceMethod } from '../lib/types';
 import { banner } from './components';
@@ -25,6 +26,8 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
   let printing = true;
   let previous = false;
   let printError = '';
+  /** The last print's outcome is unknown (cut off, uncertain, never answered): checked before any reprint (P0.3). */
+  let check: PrintSummary | undefined;
   let printerName = '';
   let affixPhoto: EvidencePhoto | undefined;
   let affixUrl = '';
@@ -50,11 +53,15 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
       if (!e && affixPhoto) void discardEvidencePhotos([affixPhoto.id]);
       resolve(e);
     };
-    void Promise.all([chosenPrinter(), copies(r)]).then(([p, history]) => {
+    const settle = (history: Awaited<ReturnType<typeof copies>>) => {
       ({ prints, printedAt } = history);
       previous = !!history.previous;
+      check = history.status.needsReconcile ? history.status : undefined;
+    };
+    void Promise.all([chosenPrinter(), copies(r)]).then(([p, history]) => {
+      settle(history);
       printing = false;
-      if (previous && history.previous !== 'confirmed') printError = 'Previous attempt: ' + history.previous + '. Check paper and queue before retrying.';
+      if (previous && !check && history.previous !== 'confirmed') printError = PRINT_STATE_TEXT[history.status.state] + ' Check paper and queue before retrying.';
       printerName = p?.name ?? '';
       draw();
     }).catch(() => {
@@ -64,18 +71,34 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
       draw();
     });
 
+    const reconcile = async (printed: boolean) => {
+      if (printing) return;
+      printing = true;
+      printError = '';
+      draw();
+      try {
+        await reconcilePrint(r, printed);
+        settle(await copies(r));
+      } catch (e) {
+        printError = (e as Error).message;
+      }
+      printing = false;
+      draw();
+    };
     const print = async () => {
-      if (!args.allowStreet || printing || (previous && !window.confirm('Check the paper and printer queue. Send another copy of this same notice?'))) return;
+      if (!args.allowStreet || printing || check || (previous && !window.confirm('Check the paper and printer queue. Send another copy of this same notice?'))) return;
       previous = true;
       printing = true;
       printError = '';
       draw();
       try {
         if (!await printNotice(r, args.council)) printError = 'Physical copy unconfirmed. Check the printer.';
-        ({ prints, printedAt } = await copies(r));
       } catch (e) {
         printError = (e as Error).message;
       }
+      try {
+        settle(await copies(r));
+      } catch { /* the log is read again when the sheet reopens */ }
       printing = false;
       draw();
     };
@@ -104,7 +127,8 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
       if (method === 'post') return changing && !reasonText() ? ['Give the reason for changing to post.'] : [];
       const out: string[] = [];
       if (!args.allowStreet) return ['Street printing awaits council approval. Choose Later or change to post.'];
-      if (!prints) out.push('Print the notice.');
+      if (check) out.push('Check the last print.');
+      else if (!prints) out.push('Print the notice.');
       if (method === 'affix' && !affixPhoto) out.push('Photograph the notice on the windscreen.');
       return out;
     };
@@ -138,7 +162,16 @@ export function openServiceSheet(args: { record: IssuedRecord; council: string; 
                 ? html`<p data-testid="service-post">No notice on the street: the office posts it to the registered owner. It appears in the console's posting queue.</p>`
                 : !args.allowStreet ? nothing : html`<div class="grid gap-2">
                       <p class="text-neutral-700">Synthetic test only · Printer: <span class="font-semibold" data-testid="service-printer">${canPrint() ? printerName || 'not chosen (Settings → Printer)' : 'printing needs the Android app'}</span></p>
-                      <button type="button" class="btn-primary" data-testid="service-print" ?disabled=${printing} @click=${() => void print()}>${printing ? 'Printing…' : prints ? 'Reprint notice' : 'Print notice'}</button>
+                      ${check
+                        ? html`<div class="grid gap-2 rounded border border-alert-border p-3" role="alert" data-testid="service-print-check">
+                            <p class="font-semibold">${PRINT_STATE_TEXT[check.state]}</p>
+                            <p class="text-xs text-neutral-700">Check the paper and the printer. Did a complete, legible copy with this number print?</p>
+                            <div class="grid grid-cols-2 gap-2">
+                              <button type="button" class="btn-secondary" data-testid="service-print-found" ?disabled=${printing} @click=${() => void reconcile(true)}>Copy printed</button>
+                              <button type="button" class="btn-secondary" data-testid="service-print-missing" ?disabled=${printing} @click=${() => void reconcile(false)}>No copy</button>
+                            </div>
+                          </div>`
+                        : html`<button type="button" class="btn-primary" data-testid="service-print" ?disabled=${printing} @click=${() => void print()}>${printing ? 'Printing…' : prints ? 'Reprint notice' : 'Print notice'}</button>`}
                       ${prints ? html`<p class="text-xs text-neutral-700" data-testid="service-prints">Printed ${prints} time${prints === 1 ? '' : 's'}.</p>` : nothing}
                       ${printError ? banner('alert', 'Check print outcome', printError, 'service-print-error') : nothing}
                     </div>

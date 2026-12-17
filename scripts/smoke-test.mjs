@@ -1135,6 +1135,8 @@ async function main() {
   await type('[data-testid=plate-input]', 'BAD999');
   await page.click('[data-testid=check]');
   await page.waitForSelector('[data-testid=hot-popup]', { visible: true, timeout: 20000 });
+  // A hit that appears within a second of the last answer is held briefly (a double tap is not an answer).
+  await page.waitForSelector('[data-testid=hot-interaction]:not([disabled])', { visible: true, timeout: 5000 });
   await page.click('[data-testid=hot-interaction]');
   await page.waitForSelector('[data-testid=hot-acked][data-response=interaction]', { visible: true });
   await waitText('INTERACTION');

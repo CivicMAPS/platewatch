@@ -253,7 +253,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await call('PUT', '/api/tags/DIS003', { body: { ...px2, plate: 'DIS003', kind: 'disability', permit: { number: 'D1', expires: '2027-02-31' } } })).status).toBe(200);
     expect((await call('PUT', '/api/tags/DIS004', { body: { ...px2, plate: 'DIS004', kind: 'disability', permit: { number: 'D2' } } })).status).toBe(200);
     const again = (await call('GET', '/api/tags?after=0&kinds=px2')).json.tags as { key: string; permit?: unknown }[];
-    expect(again.find((x) => x.key === 'DIS003')?.permit).toEqual({ number: 'D1', invalidDate: true });
+    // Kept as sent beside the mark: a handset before 1.6.7 compares the text.
+    expect(again.find((x) => x.key === 'DIS003')?.permit).toEqual({ number: 'D1', expires: '2027-02-31', invalidDate: true });
     expect(again.find((x) => x.key === 'DIS004')?.permit).toEqual({ number: 'D2' });
     const listed = (await call('GET', '/api/console/tags', { staff: sup })).json.tags as { key: string }[];
     expect(listed.find((x) => x.key === 'NSWPX2')).toMatchObject({ kind: 'px2', source: 'manual', permit: { state: 'NSW' } });

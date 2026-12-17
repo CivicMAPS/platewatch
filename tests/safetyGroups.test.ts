@@ -1,7 +1,7 @@
 // Review 95a76e4, R01, R02 and R05: a hot-list answer or host result stays with its own group, and a
 // report meant for one host is kept for it, never dropped or sent to another.
 import { afterEach, expect, it, vi } from 'vitest';
-import { cancelCode1, checkDeadline, flushDeliveries, openHotAlert, pollLiveNow, resetSafety, respond, safetyState } from '../src/lib/safety';
+import { cancelCode1, checkDeadline, earlierCode1, escalatedCode1, flushDeliveries, openHotAlert, pollLiveNow, raiseCode1 as raiseCode1Now, resetSafety, respond, safetyState } from '../src/lib/safety';
 import { hot } from './fixtures';
 
 const list = hot(['ABC123', 'XYZ789']);
@@ -359,4 +359,38 @@ it('Review round 13: a live poll drops an earlier Code 1 that dispatch shows clo
   own = [{ id: 'c1', kind: 'code1', status: 'closed' }];
   await pollLiveNow();
   expect(safetyState().code1Earlier).toEqual([]);
+});
+
+it('Review round 14: an earlier Code 1 still being raised is not dropped by a poll, and is cancelled once it lands', async () => {
+  let land!: (v: { id: string }) => void;
+  const raiseCode1 = vi.fn()
+    .mockImplementationOnce(() => new Promise<{ id: string }>((r) => { land = r; }))
+    .mockImplementation(async () => ({ id: 'c2' }));
+  const cancel = vi.fn(async () => undefined);
+  // Dispatch lists neither yet.
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1, cancelCode1: cancel, liveAlerts: async () => ({ own: [], branch_code1: [] }) } });
+  const first = raiseCode1Now({ cause: 'duress', officerNumber: '4471' });
+  await raiseCode1Now({ cause: 'duress', officerNumber: '4471' });
+  await pollLiveNow();
+  expect(safetyState().code1Earlier).toHaveLength(1);
+  await cancelCode1('raised in error');
+  expect(cancel.mock.calls.map((c) => (c as unknown[])[0])).toEqual(['c2']);
+  land({ id: 'c1-host' });
+  await first;
+  await new Promise((r) => setTimeout(r, 0));
+  expect(cancel).toHaveBeenCalledWith('c1-host', 'raised in error', '4471');
+  expect(safetyState().code1Earlier).toEqual([]);
+});
+
+it('Review round 14: an earlier Code 1 still open is the officer\'s own, not a Code 1 dispatch raised for them', async () => {
+  const raiseCode1 = vi.fn(async () => ({ id: `c${raiseCode1.mock.calls.length}` }));
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1 } });
+  await respond('code1', '', '4471');
+  await respond('code1', '', '4471');
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1, liveAlerts: async () => ({ own: [{ id: 'c1', kind: 'code1', status: 'active' }, { id: 'c2', kind: 'code1', status: 'closed' }, { id: 'e9', kind: 'code1', status: 'active' }], branch_code1: [] }) } });
+  await new Promise((r) => setTimeout(r, 2));
+  await pollLiveNow();
+  expect(safetyState().code1).toBeNull();
+  expect(earlierCode1().map((e) => e.id)).toEqual(['c1']);
+  expect(escalatedCode1().map((a) => a.id)).toEqual(['e9']);
 });

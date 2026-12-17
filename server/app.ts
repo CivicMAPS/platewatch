@@ -272,9 +272,10 @@ export function createApp(db: Db, cfg: Config) {
     // captured: a shared handset may send another officer's earlier, offline captures.
     const uploader = officer ?? await deviceOfficer(c);
     // The officer the server knows is sending (OIDC, a session or the hosted principal): a capture
-    // officer that differs is kept as claimed, not verified. 'unknown' (no number on the account or
-    // device) is no officer: it verifies nothing and never replaces the capture officer.
-    const verified = verifiedOfficer(principal(c)?.officerNumber, officer);
+    // officer that differs is kept as claimed, not verified. An authenticated sender with no number
+    // ('unknown') verifies no officer: the capture officer is then claimed, not trusted.
+    const p = principal(c);
+    const verified = verifiedOfficer(p ? (p.officerNumber ?? '') : undefined, officer);
     const b = await c.body<{ scans?: unknown[]; observations?: unknown[]; hotEvents?: unknown[] }>();
     const accepted = { scans: [] as string[], observations: [] as string[], hotEvents: [] as string[] };
     const rejected: { kind: string; id: string; error: string }[] = [];
@@ -552,10 +553,12 @@ export function createApp(db: Db, cfg: Config) {
     const types = Array.isArray(src.types) ? [...new Set(src.types.filter((t): t is string => typeof t === 'string' && TAG_PERMIT_TYPES.includes(t)))] : [];
     if (number) out.number = number;
     if (TAG_STATES.includes(state)) out.state = state;
-    // Review R04: a real calendar date only; an impossible one marks the tag rather than vanishing,
-    // so that handsets do not take it for an undated tag (which applies).
-    if (validPermitDate(expires)) out.expires = expires;
-    if (validPermitDate(validFrom)) out.validFrom = validFrom;
+    // Review R04: an impossible date (2025-02-30) marks the tag rather than vanishing, so that
+    // handsets do not take it for an undated tag (which applies). A date in the YYYY-MM-DD shape is
+    // kept as sent: handsets before 1.6.7 ignore the mark and compare the text (a past one is expired).
+    const shaped = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d);
+    if (shaped(expires)) out.expires = expires;
+    if (shaped(validFrom)) out.validFrom = validFrom;
     if (types.length) out.types = types;
     if (src.invalidDate === true || [expires, validFrom].some((d) => d !== '' && !validPermitDate(d))) out.invalidDate = true;
     return Object.keys(out).length ? JSON.stringify(out) : null;

@@ -10,7 +10,7 @@ import { noticeZpl } from './zpl';
 import { developmentStock, layout, type Stationery } from './stationery';
 import { sampleLabel, type Sample } from './printFixture';
 import { logDiag } from './diagnostics';
-import { printFailure, type PrintStage } from './printFailure';
+import { printFailure, type PrintFailure, type PrintStage } from './printFailure';
 import { toLocalIso } from './time';
 import { logAudit } from './audit';
 import { nextAttemptNumber, reconcileEntry, reprintBlock, summarisePrints, type PrintAttempt, type PrintOutcome, type PrintSummary } from './noticeJob';
@@ -22,6 +22,7 @@ export interface PairedPrinter {
 }
 
 interface ZebraPrinterPlugin {
+  checkPermissions(): Promise<{ bluetooth: string }>;
   listPaired(): Promise<{ devices: PairedPrinter[] }>;
   inspect(opts: {address: string}): Promise<Capabilities>;
   print(opts: {address: string; data: string; width: number; media: string}): Promise<{readyAfter: boolean}>;
@@ -58,15 +59,78 @@ export interface Capabilities {
 export const capabilities = (p: PairedPrinter) => getKv<Capabilities>('printer:' + p.address);
 export async function inspectPrinter(p: PairedPrinter) {
   await deleteKv('printer:' + p.address);
-  const profile = await zebra.inspect({ address: p.address });
+  const started = Date.now();
+  let profile: Capabilities;
+  try {
+    profile = await zebra.inspect({ address: p.address });
+  } catch (e) {
+    void logDiag('printer_inspected', { ok: false, ms: Date.now() - started, ...printFailure('printer', e) });
+    throw e;
+  }
   await putKv('printer:' + p.address, profile);
-  void logDiag('printer_inspected', { ready: profile.ready, width: profile.width, identified: !!profile.maximum && !profile.manual });
+  // Unknown identity and a zero width are recorded as such (P0.2), not as a ready printer.
+  void logDiag('printer_inspected', {
+    ok: true, ms: Date.now() - started, ready: profile.ready, width: profile.width,
+    identified: !!profile.maximum && !profile.manual, ...(profile.manual ? { manualProfile: true } : {}),
+    ...(!profile.width ? { widthUnknown: true } : {}), ...(!profile.model ? { modelUnknown: true } : {}),
+  });
   return profile;
+}
+
+/** Attempts and pause for a live inspection before a job (P0.2): bounded, and never a transmission. */
+export const PRINT_PROFILE_TRIES = 2;
+export const PRINT_PROFILE_PAUSE_MS = 1500;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The profile a job is checked against (workplan 17/12/2026, P0.2). The saved inspection is used
+ * when it is complete and ready; otherwise the printer is inspected again here, a bounded number
+ * of times, before anything is sent. A missing, failed or zero-width inspection no longer stops
+ * every later job within milliseconds of its start.
+ */
+async function jobProfile(p: PairedPrinter, tries: { n: number }): Promise<Capabilities | undefined> {
+  const saved = await capabilities(p);
+  if (saved?.ready && fitsWidth(saved)) return saved;
+  let outcome: { profile: Capabilities } | { error: unknown } = { error: undefined };
+  for (let i = 1; i <= PRINT_PROFILE_TRIES; i++) {
+    if (i > 1) await pause(PRINT_PROFILE_PAUSE_MS);
+    tries.n = i;
+    try {
+      const fresh = await inspectPrinter(p);
+      if (fresh.ready && fitsWidth(fresh)) return fresh;
+      outcome = { profile: fresh };
+    } catch (e) {
+      outcome = { error: e };
+    }
+  }
+  // Still not ready: the last inspection decides (its own message), or its error.
+  if ('profile' in outcome) return outcome.profile;
+  throw outcome.error ?? new Error('Printer unavailable. Check range, power and paper, then try again.');
+}
+
+const fitsWidth = (p: Capabilities) => { try { usableWidth(p); return true; } catch { return false; } };
+
+/**
+ * On resume: whether the printer chosen in Settings is still paired (P0.2). Only when the Nearby
+ * devices permission is already granted, so it never asks; the connection itself is made per job.
+ */
+export async function checkChosenPrinter(): Promise<'paired' | 'unpaired' | 'unknown' | 'none'> {
+  const p = canPrint() ? await chosenPrinter() : undefined;
+  if (!p) return 'none';
+  try {
+    if ((await zebra.checkPermissions()).bluetooth !== 'granted') return 'unknown';
+    const paired = (await zebra.listPaired()).devices.some((d) => d.address === p.address);
+    if (!paired) void logDiag('printer_unpaired', {});
+    return paired ? 'paired' : 'unpaired';
+  } catch {
+    return 'unknown';
+  }
 }
 
 export function usableWidth(p?: Capabilities) {
   if (!p || !/^(zpl|hybrid_xml_zpl|epl_zpl)$/i.test(p.language))
     throw new Error('Inspect the printer in Settings. Only an authorised administrator should enable ZPL using Zebra Printer Setup Utility.');
+  if (!p.width) throw new Error('The printer did not report its print width. Turn it on, close the cover and try again.');
   if (p.dpm !== 8 || ![0,384,576,832].includes(p.maximum) || !Number.isInteger(p.width) || p.width < 384)
     throw new Error('Check the printer resolution and configured print width.');
   return Math.min(p.maximum || 384, p.width);
@@ -161,18 +225,25 @@ async function transmit(council: string, sample: Sample | undefined, record?: Is
     }
     inFlight = record ? id : inFlight;
     let label: string | undefined;
-    const track = async (outcome: PrintOutcome, readyAfter?: boolean, failure?: ReturnType<typeof printFailure>) => {
+    const started = Date.now();
+    const refreshed = { n: 0 };
+    // Each event carries the job's own ID and, for a notice, the handoff it belongs to (P0.2): a
+    // failure can be tied to its notice without the plate, the number or the printer's address.
+    const track = async (outcome: PrintOutcome, readyAfter?: boolean, failure?: PrintFailure) => {
       const event: PrintAttempt = { id, at: toLocalIso(Date.now()), outcome, readyAfter, ...(attempt ? { attempt } : {}), ...(record && label ? { zpl: label } : {}) };
       log.push(event);
       await putKvsAndQueue([[key, record ? log : log.slice(-100)], ['lastPrint:' + p.address, event]]);
-      void logDiag('printer_job', { outcome, readyAfter, sample: !!sample, ...(attempt ? { attempt } : {}), ...failure });
+      void logDiag('printer_job', {
+        outcome, readyAfter, sample: !!sample, job: id, ms: Date.now() - started, ...(record ? { handoff: record.handoffId } : {}),
+        ...(attempt ? { attempt } : {}), ...(refreshed.n ? { refreshed: refreshed.n } : {}), ...failure,
+      });
     };
     await track('started');
     let sent = false;
     let readyAfter = false;
     let stage: PrintStage = 'profile';
     try {
-      const profile = await capabilities(p);
+      const profile = await jobProfile(p, refreshed);
       const width = usableWidth(profile);
       stage = 'stock';
       const stock = await stockFor(council);

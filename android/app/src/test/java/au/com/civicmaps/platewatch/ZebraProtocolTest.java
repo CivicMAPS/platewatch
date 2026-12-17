@@ -29,6 +29,24 @@ public class ZebraProtocolTest {
         assertTrue(out.toString().contains(JOB));
     }
 
+    @Test public void reportsTheStageItStoppedAt() throws Exception {
+        ZebraProtocol s = session(PROBE + READY + READY);
+        ZebraProtocol.Profile p = s.inspect("", false);
+        assertEquals("ready", s.stage);
+        assertTrue(s.print(p,384,"continuous",JOB));
+        assertEquals("status", s.stage);
+        ZebraProtocol cut = session(PROBE);
+        assertThrows(IOException.class, () -> cut.inspect("", false));
+        assertEquals("ready", cut.stage);
+        ZebraProtocol none = session("");
+        assertThrows(IOException.class, () -> none.inspect("", false));
+        assertEquals("language", none.stage);
+        ZebraProtocol busy = session(PROBE + READY.replace("030,0,0", "030,0,1"));
+        ZebraProtocol.Profile q = busy.inspect("", false);
+        assertThrows(IllegalArgumentException.class, () -> busy.print(q,384,"continuous",JOB));
+        assertEquals("validate", busy.stage);
+    }
+
     @Test public void rejectsUnknownLanguageBeforeAnyZpl() throws Exception {
         for (String lang : new String[]{"line_print","cpcl","","?","not_zpl"}) {
             ZebraProtocol s = session("\"" + lang + "\"");

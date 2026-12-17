@@ -11,7 +11,7 @@ import { periodInForce, permitZoneInForce, restrictionInForce, nextRestrictionSt
 import { permitStreet } from './streetName';
 import { localDateString, timingWindowEnd } from './time';
 import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateFlagKind, PlateList, ScanRecord, StreetSegment, TimedList, TimingLocation } from './types';
-import { parseArea, permitDatesInvalid, permitTypesOf, permitValidity, validPermitDate } from './permit';
+import { parseArea, parseAreas, permitDatesInvalid, permitTypesOf, permitValidity, validPermitDate } from './permit';
 import { fieldPermitList, isFieldPermit } from './fieldPermit';
 
 export interface HotHit {
@@ -192,12 +192,13 @@ function zoneScope(entry: AllowEntry, zone: PermitZoneList): Pick<PermitHit, 'sc
   const council = entry.council?.code.toLowerCase();
   if (!types.length || !council) return { scope: 'unknown' };
   if (council !== zone.councilCode) return { scope: 'other_area' };
-  const area = parseArea(entry.rpa ?? '');
+  const areas = parseAreas(entry.rpa ?? '');
   // An area permit, or a community service / club permit, applies in its own parking area. A
   // resident permit (RP) also applies in a permit zone of its own area: on timed kerbs it applies
   // outside its address only (owner direction 9/12/2026; permit zones unchanged pending decision).
   const areaType = types.includes('RPA') ? 'RPA' : types.includes('CS') ? 'CS' : types.includes('RP') ? 'RP' : null;
-  if (areaType && area.area === zone.rpa && (!area.council || area.council === council))
+  // A border permit covers each of its areas (package 9).
+  if (areaType && areas.some((area) => area.area === zone.rpa && (!area.council || area.council === council)))
     return { scope: 'applies', basis: areaType };
   const streets = entry.address?.street ? [entry.address.street] : entry.streets ?? [];
   if (types.includes('RSP') && streets.some((street) => permitStreet(street) === permitStreet(zone.segment.street)))
@@ -229,8 +230,11 @@ export function findPermits(plate: string, list: TimedList | PermitZoneList, all
       }
       // Areas and foreshore rights are council-scoped: com 7 is not copp 7 (§13).
       const sameCouncil = !entry.council || !council || entry.council.code === council;
-      const permitArea = entry.rpa?.trim() ? parseArea(entry.rpa) : null;
-      const inArea = !!permitArea && !!listArea && permitArea.area === listArea.area && sameCouncil && (!listArea.council || !entry.council || listArea.council === entry.council.code);
+      // A border permit covers each of its areas (workplan 17/12/2026, package 9).
+      const permitAreas = parseAreas(entry.rpa ?? '');
+      const permitArea = permitAreas.length > 0;
+      const inArea = permitArea && !!listArea && sameCouncil && permitAreas.some((pa) => pa.area === listArea.area && (!pa.council || !council || pa.council === council))
+        && (!listArea.council || !entry.council || listArea.council === entry.council.code);
       const rawStreets = [...(entry.streets ?? []), ...(entry.address ? [entry.address.street] : [])].filter((x) => x.trim());
       const streets = rawStreets.map(streetKey).filter(Boolean);
       const onStreet = streets.includes(segStreet) && sameCouncil;
@@ -376,7 +380,7 @@ export function flagApplies(flag: PlateFlag, list: TimedList, at?: number): bool
   const council = here?.council ?? listCouncil(list);
   // Council-scoped like the permit itself: copp Smith St is not com Smith St, copp 25 not com 25.
   if (w.council && council && w.council !== council) return false;
-  if (w.rpa) return !!here && here.area === parseArea(w.rpa).area;
+  if (w.rpa) return !!here && parseAreas(w.rpa).some((a) => a.area === here.area);
   // Street type kept: a tag for Smith Rd is not one for Smith St.
   return !!w.street && permitStreet(w.street) === permitStreet(list.segment.street);
 }

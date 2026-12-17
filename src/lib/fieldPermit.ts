@@ -17,7 +17,7 @@
  * Pure: no storage, no UI.
  */
 import { normalisePlate, plateKey, comparePlates } from './plate';
-import { parsePermitNumber, parseArea, permitDatesInvalid, validPermitDate } from './permit';
+import { parsePermitNumber, parseAreas, permitDatesInvalid, validPermitDate } from './permit';
 import type { AllowEntry, AllowList, PermitType, PlateFlag } from './types';
 
 export const FIELD_PERMIT_LIST_ID = 'field-permits';
@@ -67,7 +67,7 @@ export function fieldPermitError(input: FieldPermitInput, today: string): string
   if (!types.length) return 'Choose the permit type.';
   if (!/^[a-z]{2,8}$/.test(input.council.trim().toLowerCase())) return 'The issuing council is not known for this kerb.';
   const area = input.area.trim();
-  if (area && !/^\d{1,2}[A-Z]?$/i.test(parseArea(area).area)) return 'Enter the area as printed, e.g. 7 or 4B.';
+  if (area && !parseAreas(area).every((a) => /^\d{1,2}[A-Z]?$/i.test(a.area))) return 'Enter the area as printed, e.g. 7, 4B or 23/24.';
   if ((types.includes('RPA') || types.includes('CS')) && !area) return 'Enter the parking area on the permit.';
   if (types.includes('RSP') && !input.street.trim()) return 'Enter the street on the permit.';
   if (types.includes('RP') && !area && !input.street.trim()) return 'Enter the area or the street on the permit.';
@@ -83,7 +83,8 @@ export function fieldPermitError(input: FieldPermitInput, today: string): string
 export function fieldPermitFlag(input: FieldPermitInput, at: number, sourceScanId: string): PlateFlag {
   const plate = normalisePlate(input.plate);
   const number = input.permitNo.trim().toUpperCase().replace(/\s+/g, '');
-  const area = input.area.trim() ? parseArea(input.area).area : '';
+  // A border permit keeps each area: "23/24".
+  const area = parseAreas(input.area).map((a) => a.area).join('/');
   const street = input.street.trim();
   return {
     key: plateKey(plate),

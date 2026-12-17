@@ -1000,9 +1000,17 @@ async function loadList(id) {
     const data = await api('GET', `/api/console/lists/${encodeURIComponent(id)}`);
     if (!S.listEdit || S.listEdit.id !== id) return;
     const l = data.list || {};
-    // An entry from an older import may have no ID: give it one here (the server keeps it on save),
-    // so the editor can follow each entry by ID.
-    if (Array.isArray(l.entries)) l.entries = l.entries.map((e, i) => (e && e.id ? e : { ...e, id: `e-loaded-${i}-${Math.random().toString(36).slice(2, 8)}` }));
+    // An entry from an older import may have no ID, or share one with another entry (two imports
+    // numbered the same way): give it its own here (the server keeps it on save), so the editor can
+    // follow each entry by ID.
+    if (Array.isArray(l.entries)) {
+      const seen = new Set();
+      l.entries = l.entries.map((e, i) => {
+        const id = e && e.id && !seen.has(e.id) ? e.id : `e-loaded-${i}-${Math.random().toString(36).slice(2, 8)}`;
+        seen.add(id);
+        return id === (e && e.id) ? e : { ...e, id };
+      });
+    }
     Object.assign(S.listEdit, {
       loading: false, data, error: null, form: null, deleted: [],
       draft: { name: l.name || '', notes: l.notes || '', entries: (Array.isArray(l.entries) ? l.entries : []).map((e) => ({ ...e })) },

@@ -26,6 +26,7 @@ import migration023 from './migrations/023_infringement_amendments.sql?raw';
 import migration024 from './migrations/024_public_notices.sql?raw';
 import migration025 from './migrations/025_capture_officer_case_class.sql?raw';
 import migration026 from './migrations/026_pay.sql?raw';
+import migration027 from './migrations/027_case_class_indexes.sql?raw';
 
 export type Db = pg.Pool;
 export type Tx = pg.PoolClient;
@@ -66,6 +67,7 @@ export const MIGRATIONS: Migration[] = [
   { id: '024_public_notices', sql: migration024 },
   { id: '025_capture_officer_case_class', sql: migration025 },
   { id: '026_pay', sql: migration026 },
+  { id: '027_case_class_indexes', sql: migration027 },
 ];
 
 /** The migration ids in the order they run (tests/migrations.test.ts). */

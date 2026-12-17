@@ -276,3 +276,16 @@ it('Review round 16: rows from before 1.6.7 go to the server then saved, though 
   await bindLegacyQueue();
   expect((await getOutbox()).find((o) => o.key === 'hotEvent:f1')?.dest).toBe(fresh);
 });
+
+it('Review round 18: Send everything binds to the server Settings shows, though it is not verified yet', async () => {
+  const fresh = 'https://new.example';
+  connect(fresh);
+  await putHotEvent(event('s1'));
+  expect((await getOutbox()).find((o) => o.key === 'hotEvent:s1')?.dest).toBe('');
+  await enqueueAll();
+  expect((await getOutbox()).find((o) => o.key === 'hotEvent:s1')?.dest).toBe(fresh);
+  // Switching to a verified server does not take them.
+  connect(A);
+  await syncNow();
+  expect(sentEvents(A)).not.toContain('s1');
+});

@@ -181,7 +181,8 @@ export function createApp(db: Db, cfg: Config) {
    */
   // Run on each class-filtered action (cheap when nothing is unclassed): it also classes what older
   // instances write during a rolling deploy, after the first pass (review round 15).
-  const classLegacy = () => classifyLegacyNotices(db, !!cfg.testIssues);
+  // A failure is logged, never the request's: the console reads on, and the next action classes again.
+  const classLegacy = () => classifyLegacyNotices(db, !!cfg.testIssues).catch((e: unknown) => { console.warn('[platewatch-server] classing notices failed', e); return 0; });
   const classRefusal = (cls: string) => cls === 'unknown'
     ? 'This notice is of unknown class (not signed as a test, issued on a test server or before classes were kept): it is not acted on.'
     : cfg.testIssues ? 'This server is in test issue mode: only test notices are acted on.' : 'This is a test notice: it is not acted on by a live server.';

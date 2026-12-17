@@ -453,9 +453,13 @@ export function escalatedCode1(): LiveAlert[] {
 }
 
 /** Earlier Code 1s this handset raised and has not cancelled: shown as the officer's own, with a cancel. */
-export function earlierCode1(): { id: string; officerNumber?: string }[] {
-  return (state.code1Earlier ?? []).filter((e) => !e.cancelRequested);
+export function earlierCode1(now = Date.now()): { id: string; officerNumber?: string }[] {
+  // With no live feed the host can never show it closed: kept (and cancellable) for an hour, then let go,
+  // so that it does not hold the screen for good (review round 18).
+  const live = !!host()?.liveAlerts;
+  return (state.code1Earlier ?? []).filter((e) => !e.cancelRequested && (live || e.at === RAISING || now - e.at < EARLIER_UNCONFIRMED_MS));
 }
+const EARLIER_UNCONFIRMED_MS = 60 * 60_000;
 
 async function shareCode1Location(): Promise<void> {
   const c = state.code1;

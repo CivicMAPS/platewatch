@@ -1092,7 +1092,10 @@ export function syncNow(): Promise<void> {
       await legacyBound;
       const area = await restoreDeviceArea();
       await reconcileIssued();
+      const sc = serverScope();
       const dev = (await getKv<BackendState['device']>(DEVICE_KEY())) ?? undefined;
+      // Registered with this server: it binds queued records, even if the start-up read failed.
+      if (dev && serverScope() === sc) verifiedScopes.add(sc);
       if (!dev || dev.status !== 'approved') await registerDevice();
       // Continue the officer's daily I-N sequence from what the backend already accepted (another handset).
       const officer = settingsRef().officerNumber?.trim();
@@ -1379,7 +1382,7 @@ export function bindLegacyQueue(): Promise<void> {
 /** Install the development host when a backend is configured and EnforcementMAPS is absent. */
 export function installBackend(getSettings: () => Settings): void {
   settingsRef = getSettings;
-  setOutboxDestination(destination);
+  setOutboxDestination(destination, shownScope);
   setSigningScope(serverScope);
   void loadVerified();
   void reconcileIssued().catch(() => undefined);
@@ -1490,7 +1493,7 @@ export async function resolveRefusedRecord(key: string, action: 'retry' | 'dismi
 /** Settings → held records: send them to the server connected now, or take them off the queue (review R03). */
 export async function releaseHeldRecords(action: 'here' | 'discard'): Promise<number> {
   // The server Settings shows (being verified or not): the officer chose it for these records.
-  const n = await releaseHeld(action, shownScope());
+  const n = await releaseHeld(action);
   await refreshQueueState();
   if (n && action === 'here') void syncNow();
   return n;

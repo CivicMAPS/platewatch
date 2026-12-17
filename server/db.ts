@@ -168,7 +168,13 @@ const SIGNED_TEST = "record->>'test' = 'true'";
 export async function classifyLegacyNotices(db: Db, testServer: boolean): Promise<number> {
   // Polled by every console: read-only checks first, through indexes; the lock only when there is work.
   const first = (await db.query<{ data: { testServer?: boolean } }>("select data from audit_log where action = 'legacy_notices_classified' order by id limit 1")).rows[0];
-  const lateLive = !!first && !testServer && first.data?.testServer === false;
+  // Review round 18: a deployment that has run in test issue mode since the first pass may hold notices
+  // written then that look like rolling-deploy ones: from then on they are left for a supervisor.
+  const ranTest = !!(await db.query("select 1 from audit_log where action = 'case_class_test_mode' limit 1")).rowCount;
+  if (testServer && first && !ranTest) {
+    await db.query("insert into audit_log (actor, role, action, entity, entity_id, data) select 'system', 'system', 'case_class_test_mode', 'infringements', 'case_class', '{}' where not exists (select 1 from audit_log where action = 'case_class_test_mode')");
+  }
+  const lateLive = !!first && !testServer && first.data?.testServer === false && !ranTest;
   // A notice signed as a test is a test notice, whoever wrote it (an older instance never sets the class).
   const late = lateLive ? ` or case_class = 'legacy' or not ${UNKNOWN_DECIDED_SQL('infringements.number')}` : '';
   const work = !first || (await db.query(`select 1 from infringements where ${UNCLASSED} and (${SIGNED_TEST}${late}) limit 1`)).rowCount;
@@ -189,6 +195,7 @@ export async function classifyLegacyNotices(db: Db, testServer: boolean): Promis
     // issued) operational too, unless something decided it is unknown. A test server, or a live one
     // classed first as a test server, leaves them for a supervisor.
     if (testServer || marked.data?.testServer !== false) return 0;
+    if ((await q.query("select 1 from audit_log where action = 'case_class_test_mode' limit 1")).rowCount) return 0;
     const n = (await q.query(
       `update infringements i set case_class = 'operational', updated_at = now(), change_no = nextval('change_seq')
         where i.status in ${ISSUED_STATUSES} and (i.case_class = 'legacy' or (i.case_class = 'unknown' and not ${UNKNOWN_DECIDED_SQL('i.number')}))`)).rowCount ?? 0;
@@ -199,8 +206,9 @@ export async function classifyLegacyNotices(db: Db, testServer: boolean): Promis
 
 /**
  * SQL: something decided this 'unknown' notice is unknown, so it is never classed operational by
- * itself: a supervisor's class (a case_classified event to unknown), or an issue on a test server (the
- * issued event records testServer). Left: an issue by an older instance during a rolling deploy.
+ * itself: a supervisor's class (a case_classified event to unknown), an issue on a test server (the
+ * issued event records testServer), or a record signed as a test (classed test by classifyLegacyNotices). Left: an issue by an older instance during a rolling deploy.
  */
-export const UNKNOWN_DECIDED_SQL = (number: string) => `exists (select 1 from infringement_events e where e.number = ${number} and (
-  (e.action = 'case_classified' and e.data->>'to' = 'unknown') or (e.action = 'issued' and (e.data->>'testServer')::boolean is true)))`;
+export const UNKNOWN_DECIDED_SQL = (number: string) => `(exists (select 1 from infringement_events e where e.number = ${number} and (
+  (e.action = 'case_classified' and e.data->>'to' = 'unknown') or (e.action = 'issued' and (e.data->>'testServer')::boolean is true)))
+  or exists (select 1 from infringements t where t.number = ${number} and t.record->>'test' = 'true'))`;

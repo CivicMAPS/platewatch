@@ -732,6 +732,13 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await call('POST', `/api/console/infringements/${decidedNo}/case-class`, { staff: sup, body: { caseClass: 'unknown', reason: 'Cannot tell' } });
     const r2 = await issue702({ reissueOf: decidedNo });
     expect((await call('GET', `/api/console/infringements/${r2}`, { staff: sup })).json.infringement).toMatchObject({ status: 'rejected', rejection: { code: 'reissue' } });
+    // Review round 18: nor one signed as a test (an older instance left it unknown).
+    const signed = await issue702({ test: true });
+    await db.query("update infringements set case_class = 'unknown' where number = $1", [signed]);
+    const r3 = await issue702({ reissueOf: signed });
+    expect((await call('GET', `/api/console/infringements/${r3}`, { staff: sup })).json.infringement).toMatchObject({ status: 'rejected', rejection: { code: 'reissue' } });
+    expect((await call('POST', `/api/console/infringements/${signed}/case-class`, { staff: sup, body: { caseClass: 'operational', reason: 'x' } })).status).toBe(409);
+    await db.query("update infringements set status = 'voided', case_class = 'test' where number = $1", [signed]);
   });
 
   it('review round 15: after the first live pass, what older instances write in a rolling deploy is classed too', async () => {
@@ -739,7 +746,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const unknown = await issue702();
     const decided = await issue702();
     // The first pass ran live (earlier tests); older instances then wrote these.
-    await db.query("delete from audit_log where action = 'legacy_notices_classified'");
+    await db.query("delete from audit_log where action in ('legacy_notices_classified', 'case_class_test_mode')");
     await db.query("insert into audit_log (actor, role, action, entity, entity_id, data) values ('system', 'system', 'legacy_notices_classified', 'infringements', 'case_class', $1)", [JSON.stringify({ to: 'operational', count: 0, testServer: false })]);
     await db.query("update infringements set case_class = 'legacy' where number = $1", [legacy]);
     await db.query("update infringements set case_class = 'unknown' where number = any($1)", [[unknown, decided]]);
@@ -763,6 +770,12 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await db.query("update infringements set case_class = 'legacy' where number = $1", [rolling]);
     const seen = await fetch(`${base}/api/public/com/notices/${rolling}/lookup`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.40' }, body: JSON.stringify({ plate: 'QXS987' }) });
     expect(await seen.json()).toMatchObject({ payOnline: true });
+    // Review round 18: once the deployment has run in test issue mode, what looks like a rolling-deploy notice may be a test-mode one: left.
+    await classifyLegacyNotices(db, true);
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [legacy]);
+    expect(await classifyLegacyNotices(db, false)).toBe(0);
+    expect(await cls(legacy)).toBe('legacy');
+    await db.query("delete from audit_log where action = 'case_class_test_mode'");
     // A server classed first as a test server leaves them.
     await db.query("update audit_log set data = $1 where action = 'legacy_notices_classified'", [JSON.stringify({ to: 'legacy', count: 0, testServer: true })]);
     await db.query("update infringements set case_class = 'legacy' where number = $1", [legacy]);

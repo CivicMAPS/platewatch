@@ -394,3 +394,15 @@ it('Review round 14: an earlier Code 1 still open is the officer\'s own, not a C
   expect(earlierCode1().map((e) => e.id)).toEqual(['c1']);
   expect(escalatedCode1().map((a) => a.id)).toEqual(['e9']);
 });
+
+it('Review round 18: with no live feed, an earlier Code 1 is let go after an hour (it can never be shown closed)', async () => {
+  const raiseCode1 = vi.fn(async () => ({ id: `c${raiseCode1.mock.calls.length}` }));
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1, cancelCode1: vi.fn(async () => undefined) } });
+  await respond('code1', '', '4471');
+  await respond('code1', '', '4471');
+  expect(earlierCode1().map((e) => e.id)).toEqual(['c1']);
+  expect(earlierCode1(Date.now() + 61 * 60_000)).toEqual([]);
+  // With a live feed it stays until dispatch shows it closed.
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1, liveAlerts: async () => ({ own: [{ id: 'c1', kind: 'code1', status: 'active' }], branch_code1: [] }) } });
+  expect(earlierCode1(Date.now() + 61 * 60_000).map((e) => e.id)).toEqual(['c1']);
+});

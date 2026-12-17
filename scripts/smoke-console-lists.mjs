@@ -39,6 +39,38 @@ async function findChrome() {
   throw new Error('Chrome not found (set CHROME_PATH)');
 }
 
+/**
+ * The console redraws as its data arrives, so a node found a moment ago can be gone: click whatever
+ * matches now, until `done` holds (or, without it, once the click lands).
+ */
+async function clickUntil(p, sel, done, timeout = 15000) {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const clicked = await p.evaluate((s) => { const el = document.querySelector(s); if (!el) return false; el.click(); return true; }, sel).catch(() => false);
+    if (clicked) {
+      if (!done) return;
+      const deadline = Date.now() + 1500;
+      while (Date.now() < deadline) {
+        if (await p.evaluate(done).catch(() => false)) return;
+        await sleep(100);
+      }
+    }
+    if (Date.now() > end) throw new Error(`timed out clicking ${sel}`);
+    await sleep(200);
+  }
+}
+const shown = (sel) => new Function(`const e = document.querySelector(${JSON.stringify(sel)}); return !!e && e.offsetParent !== null;`);
+const gone = (sel) => new Function(`return !document.querySelector(${JSON.stringify(sel)});`);
+
+async function until(fn, what, timeout = 15000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    if (await fn().catch(() => false)) return;
+    await sleep(200);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
 function check(ok, what, got) {
   if (!ok) throw new Error(`${what}: got ${JSON.stringify(got)}`);
   console.log(`  ✓ ${what}`);
@@ -94,19 +126,14 @@ async function main() {
     p.on('pageerror', (e) => errors.push(e.message));
     await p.goto(`${ORIGIN}/console/`);
     await p.waitForSelector('[data-testid=legacy-login]', { visible: true });
-    await p.click('[data-testid=legacy-login]');
+    await clickUntil(p, '[data-testid=legacy-login]', shown('input[type=password]'));
     await p.type('input[type=password]', TOKEN);
-    await p.click('button[type=submit]');
-    await p.waitForSelector('select', { visible: true });
+    await clickUntil(p, 'button[type=submit]', shown('select'));
     await p.select('select', 'S1');
-    await p.click('button[type=submit]');
-    await p.waitForSelector('nav.tabs', { visible: true });
-    await p.click('[data-menu=operational]');
-    await p.waitForSelector('[data-tab=lists]', { visible: true });
-    await p.click('[data-tab=lists]');
-    await p.waitForSelector('[data-testid=list-open]', { visible: true });
-    await p.click('[data-testid=list-open]');
-    await p.waitForSelector('[data-testid=list-repeats]', { visible: true });
+    await clickUntil(p, 'button[type=submit]', shown('nav.tabs'));
+    await clickUntil(p, '[data-menu=operational]', shown('[data-tab=lists]'));
+    await clickUntil(p, '[data-tab=lists]', shown('[data-testid=list-open]'));
+    await clickUntil(p, '[data-testid=list-open]', shown('[data-testid=list-repeats]'));
     console.log('Console list editor smoke test');
 
     const edit = (plate) => p.evaluate((plate) => [...document.querySelectorAll('[data-testid=entry-edit]')].find((b) => b.closest('tr')?.textContent.includes(plate))?.click(), plate);
@@ -116,25 +143,19 @@ async function main() {
     });
 
     // 1. Editing BBB222 (not repeated) with an unsaved change, then combining AAA111: the form stays.
-    await edit('BBB222');
-    await p.waitForSelector('[data-testid=entry-form]', { visible: true });
+    await until(() => edit('BBB222').then(() => p.evaluate(shown('[data-testid=entry-form]'))), 'the BBB222 edit form');
     await p.$eval('[data-testid=entry-label]', (e) => { e.value = 'pending edit'; e.dispatchEvent(new Event('input', { bubbles: true })); });
-    await p.click('[data-testid=list-combine]');
-    await sleep(300);
+    await clickUntil(p, '[data-testid=list-combine]', gone('[data-testid=list-repeats]'));
     const f1 = await form();
     check(f1?.heading === 'Edit BBB222' && f1.label === 'pending edit', 'combining other plates keeps the open edit and its changes', f1);
-    await p.click('[data-testid=entry-save]');
-    await sleep(300);
+    await clickUntil(p, '[data-testid=entry-save]', gone('[data-testid=entry-form]'));
     const rows = await p.$$eval('[data-testid=entry-edit]', (b) => b.map((x) => x.closest('tr')?.textContent ?? ''));
     check(rows.length === 2 && rows.some((t) => t.includes('BBB222') && t.includes('pending edit')), 'the edit saves onto BBB222 beside one AAA111', rows);
 
     // 2. Editing a repeated AAA111, then combining: its row is merged away, so the form closes.
-    await p.click('[data-testid=list-discard]');
-    await p.waitForSelector('[data-testid=list-repeats]', { visible: true });
-    await edit('AAA111');
-    await p.waitForSelector('[data-testid=entry-form]', { visible: true });
-    await p.click('[data-testid=list-combine]');
-    await sleep(300);
+    await clickUntil(p, '[data-testid=list-discard]', shown('[data-testid=list-repeats]'));
+    await until(() => edit('AAA111').then(() => p.evaluate(shown('[data-testid=entry-form]'))), 'the AAA111 edit form');
+    await clickUntil(p, '[data-testid=list-combine]', gone('[data-testid=list-repeats]'));
     const f2 = await form();
     check(f2 === null, 'combining the edited plate closes its form', f2);
     check(!errors.length, 'no page errors', errors);

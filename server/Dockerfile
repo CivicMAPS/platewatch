@@ -12,6 +12,7 @@ RUN --mount=type=secret,id=ca,required=false \
     mkdir /out && mv dist dist-server /out/ && \
     cp -r server/console /out/dist-server/console && \
     cp -r server/pay/public /out/dist-server/pay && \
+    cp -r server/public /out/dist-server/public && \
     cp -r src/styles/civicmaps /out/dist-server/civicmaps && \
     cp server/runtime-package.json /out/package.json && \
     rm -rf node_modules && npm cache clean --force

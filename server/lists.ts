@@ -435,7 +435,10 @@ export function registerLists(
         g.incoming.push(l);
         groups.set(k, g);
       }
-      for (const g of groups.values()) g.held = await sameName(q, g.type, g.incoming[0]!.name as string, []);
+      // A held list this file replaces is judged by its incoming name, not its stored one: excluded here, it
+      // is in the group of its new name via `incoming` (a file swapping two names is no duplicate).
+      const replaced = lists.map((l) => l.id);
+      for (const g of groups.values()) g.held = await sameName(q, g.type, g.incoming[0]!.name as string, replaced);
       // A list that replaces itself (same ID) is no duplicate.
       return [...groups.values()].filter((g) => new Set([...g.incoming.map((l) => l.id), ...g.held.map((h) => h.id)]).size > 1);
     };

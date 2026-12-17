@@ -1091,14 +1091,14 @@ function listEditor() {
     h('div', { class: 'row filters' },
       h('input', { type: 'search', class: 'grow', placeholder: 'Search plate, permit, label, RPA or vehicle', 'aria-label': 'Search entries', 'data-testid': 'entries-search', value: ed.q, oninput: (ev) => { ed.q = ev.target.value; draw(); document.querySelector('[data-testid="entries-search"]')?.focus(); } }),
       h('span', { class: 'small muted' }, `${rows.length} of ${draft.entries.length} entr${draft.entries.length === 1 ? 'y' : 'ies'}`),
-      can ? h('button', { class: 'btn primary', 'data-testid': 'entry-add', onclick: () => { ed.form = { index: -1, values: type === 'hot' ? { riskLevel: 'caution', risks: [] } : {} }; draw(); } }, '+ Add entry') : null),
+      can ? h('button', { class: 'btn primary', 'data-testid': 'entry-add', onclick: () => { ed.form = { entry: null, values: type === 'hot' ? { riskLevel: 'caution', risks: [] } : {} }; draw(); } }, '+ Add entry') : null),
     ed.form ? entryForm(ed, type, fields) : null,
     rows.length ? h('div', { class: 'table-scroll' }, table([...cols, ''], rows.slice(0, SHOW).map(({ e, i }) => [
       h('div', {}, plate(e.plate), ' ', status(e), repeats.has(plateKeyOf(e.plate)) ? h('span', {}, ' ', pill('alert', 'Repeated')) : null),
       ...cells(e),
       can ? h('div', { class: 'row nowrap' },
-        h('button', { class: 'btn', 'data-testid': 'entry-edit', onclick: () => { ed.form = { index: i, values: { ...e } }; draw(); } }, 'Edit'),
-        h('button', { class: 'btn danger', 'data-testid': 'entry-delete', onclick: () => { ed.deleted.push(draft.entries[i]); draft.entries.splice(i, 1); if (ed.form && ed.form.index === i) ed.form = null; draw(); } }, 'Delete')) : '',
+        h('button', { class: 'btn', 'data-testid': 'entry-edit', onclick: () => { ed.form = { entry: e, values: { ...e } }; draw(); } }, 'Edit'),
+        h('button', { class: 'btn danger', 'data-testid': 'entry-delete', onclick: () => { ed.deleted.push(draft.entries[i]); draft.entries.splice(i, 1); if (ed.form && ed.form.entry === e) ed.form = null; draw(); } }, 'Delete')) : '',
     ]))) : h('p', { class: 'muted' }, draft.entries.length ? 'No entries match the search.' : 'This list has no entries yet.'),
     rows.length > SHOW ? h('p', { class: 'muted small' }, `Showing the first ${SHOW}: search to find an entry.`) : null,
     can && ed.deleted.length ? h('div', { class: 'row small' }, h('span', { class: 'muted' }, `Deleted (not saved yet): ${ed.deleted.map((e) => e.plate).slice(0, 10).join(', ')}${ed.deleted.length > 10 ? ' …' : ''}`),
@@ -1115,7 +1115,13 @@ function listEditor() {
 /** Add or edit one entry. A plate already on the list is caught here: edit that entry instead. */
 function entryForm(ed, type, fields) {
   const f = ed.form; const v = f.values;
-  const others = ed.draft.entries.filter((_, i) => i !== f.index);
+  // Codex review of #106: the entry being edited is found each time (the draft's own object, as not
+  // every entry carries an ID), never by a remembered position, so deleting, restoring or combining
+  // other rows cannot point the form at another entry.
+  const editing = f.entry != null;
+  const at = () => (editing ? ed.draft.entries.indexOf(f.entry) : -1);
+  if (editing && at() < 0) { ed.form = null; return null; } // its entry was deleted or combined away
+  const others = ed.draft.entries.filter((e) => e !== f.entry);
   const key = plateKeyOf(v.plate);
   const clash = key ? others.find((e) => plateKeyOf(e.plate) === key) : null;
   const input = ([k, label, kind]) => {
@@ -1130,21 +1136,22 @@ function entryForm(ed, type, fields) {
     if (others.some((e) => plateKeyOf(e.plate) === p)) { draw(); return; }
     const clean = { ...v, plate: p, key: p };
     for (const k of Object.keys(clean)) if (typeof clean[k] === 'string') clean[k] = clean[k].trim();
-    if (f.index < 0) ed.draft.entries.unshift({ ...clean, id: `e-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, addedAt: Date.now() });
-    else ed.draft.entries[f.index] = clean;
+    const i = at();
+    if (!editing) ed.draft.entries.unshift({ ...clean, id: `e-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, addedAt: Date.now() });
+    else if (i >= 0) ed.draft.entries[i] = clean;
     ed.form = null;
     draw();
   };
   return h('div', { class: 'card inset', 'data-testid': 'entry-form' },
-    h('h3', {}, f.index < 0 ? 'Add entry' : `Edit ${ed.draft.entries[f.index].plate}`),
+    h('h3', {}, editing ? `Edit ${ed.draft.entries[at()].plate}` : 'Add entry'),
     h('div', { class: 'formgrid' }, fields.map(input)),
     type === 'hot' ? h('fieldset', { class: 'risks' }, h('legend', { class: 'small' }, 'Risks'),
       Object.entries(RISK_TAG).map(([k, t]) => h('label', { class: 'small' }, h('input', { type: 'checkbox', checked: (v.risks || []).includes(k) ? true : null,
         onchange: (e) => { v.risks = e.target.checked ? [...new Set([...(v.risks || []), k])] : (v.risks || []).filter((x) => x !== k); } }), ` ${t}`))) : null,
     clash ? h('div', { class: 'notice alert', 'data-testid': 'entry-clash' }, `${key} is already on this list${clash.permitNo ? ` (permit ${clash.permitNo})` : ''}. Each plate appears once: edit that entry instead.`,
-      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => { const i = ed.draft.entries.indexOf(clash); ed.form = { index: i, values: { ...clash } }; draw(); } }, `Edit ${clash.plate}`))) : null,
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => { ed.form = { entry: clash, values: { ...clash } }; draw(); } }, `Edit ${clash.plate}`))) : null,
     h('div', { class: 'row' },
-      h('button', { class: 'btn primary', 'data-testid': 'entry-save', disabled: clash ? true : null, onclick: save }, f.index < 0 ? 'Add to list' : 'Update entry'),
+      h('button', { class: 'btn primary', 'data-testid': 'entry-save', disabled: clash ? true : null, onclick: save }, editing ? 'Update entry' : 'Add to list'),
       h('button', { class: 'btn', 'data-testid': 'entry-cancel', onclick: () => { ed.form = null; draw(); } }, 'Cancel')),
     h('p', { class: 'muted small' }, 'Changes are kept here until you save the list.'));
 }

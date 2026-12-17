@@ -20,3 +20,7 @@ alter table infringements add column if not exists case_class text not null defa
 alter table infringements drop constraint if exists infringements_case_class_check;
 alter table infringements add constraint infringements_case_class_check check (case_class in ('operational', 'test', 'unknown', 'legacy'));
 update infringements set case_class = 'test' where record->>'test' = 'true' and case_class = 'legacy';
+
+-- Every console poll checks for unclassed notices and for the one-time classing record: both by index.
+create index if not exists infringements_unclassed on infringements (case_class) where case_class in ('legacy', 'unknown');
+create index if not exists audit_log_action on audit_log (action, id);

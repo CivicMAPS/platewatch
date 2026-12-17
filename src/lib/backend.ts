@@ -1334,7 +1334,8 @@ async function assignLegacyOwners(): Promise<void> {
 /** Call once the app's settings are loaded: binds the rows queued before 1.6.7 (see bindLegacyOutbox). */
 export function bindLegacyQueue(): Promise<void> {
   // Never rejects: syncNow waits on it, and one failed read must not stop every later sync.
-  legacyBound = loadVerified().then(() => bindLegacyOutbox(destination())).then(assignLegacyOwners).then(() => refreshQueueState()).catch((e: unknown) => console.warn('[backend] queue from before 1.6.7 not bound', e));
+  // Rows from before 1.6.7 were queued for the one server then saved, registered yet or not.
+  legacyBound = loadVerified().then(() => bindLegacyOutbox(shownScope())).then(assignLegacyOwners).then(() => refreshQueueState()).catch((e: unknown) => console.warn('[backend] queue from before 1.6.7 not bound', e));
   return legacyBound;
 }
 

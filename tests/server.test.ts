@@ -752,6 +752,17 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const late = (await db.query("select data from audit_log where action = 'late_notices_classified' order by id desc limit 1")).rows[0]!.data;
     expect(late).toMatchObject({ to: 'operational' });
     expect(late.count).toBeGreaterThanOrEqual(2);
+    // Review round 16: a notice signed as a test that an older instance accepted is a test notice, never operational.
+    const signedTest = await issue702({ test: true });
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [signedTest]);
+    await call('GET', '/api/console/summary', { staff: sup });
+    expect(await cls(signedTest)).toBe('test');
+    await db.query("update infringements set status = 'voided' where number = $1", [signedTest]); // out of later tests' counts
+    // The public look-up classes too: a rolling-deploy notice is payable online without a console open.
+    const rolling = await issue702();
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [rolling]);
+    const seen = await fetch(`${base}/api/public/com/notices/${rolling}/lookup`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.40' }, body: JSON.stringify({ plate: 'QXS987' }) });
+    expect(await seen.json()).toMatchObject({ payOnline: true });
     // A server classed first as a test server leaves them.
     await db.query("update audit_log set data = $1 where action = 'legacy_notices_classified'", [JSON.stringify({ to: 'legacy', count: 0, testServer: true })]);
     await db.query("update infringements set case_class = 'legacy' where number = $1", [legacy]);
@@ -1382,7 +1393,9 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
 
     it('R07: a notice not of the server\'s mode class is shown but not paid online', async () => {
       const number = await issue702();
-      for (const cls of ['unknown', 'legacy', 'test']) {
+      // An unknown class a supervisor decided (an undecided one may be classed operational by itself), and a test notice.
+      await db.query("insert into infringement_events (number, actor, actor_role, action, data) values ($1, 'S1', 'supervisor', 'case_classified', $2)", [number, JSON.stringify({ from: 'legacy', to: 'unknown' })]);
+      for (const cls of ['unknown', 'test']) {
         await db.query('update infringements set case_class = $2 where number = $1', [number, cls]);
         expect((await lookup(number, 'QXS987', '203.0.113.30')).json).toMatchObject({ status: 'unpaid', payOnline: false });
         const res = await fetch(`${base}/api/public/com/notices/${number}/checkout`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.30' }, body: JSON.stringify({ plate: 'QXS987' }) });

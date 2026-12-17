@@ -39,6 +39,8 @@ export interface PublicNoticesConfig {
   audit: (c: Ctx, action: string, entity: string, id: string, data?: unknown) => Promise<unknown>;
   /** Review R07: only notices of the server's mode class are paid online (test on a test server, operational on a live one). */
   caseClass: 'test' | 'operational';
+  /** Classes what is still unclassed (rolling-deploy notices) before a notice is looked up (review round 16). */
+  classify?: () => Promise<unknown>;
 }
 
 const FINDABLE = new Set(['issued', 'void_requested', 'paid']);
@@ -142,6 +144,8 @@ export function registerPublicNotices(r: Router, db: Db, cfg: PublicNoticesConfi
     if (!perAddress.take(clientAddress(c), now)) throw new HttpError(429, 'too_many', 'Too many attempts. Try again in 15 minutes.');
     const number = (c.params.number ?? '').replace(/\s+/g, '');
     const key = plateKey(str(plate, 16));
+    // Best effort: a failure here never stops a motorist seeing the notice.
+    await cfg.classify?.().catch(() => undefined);
     const row = /^\d{20}$/.test(number) && key
       ? (await db.query<Row>('select * from infringements where number = $1', [number])).rows[0]
       : undefined;

@@ -265,3 +265,14 @@ it('Review round 15: records made while the saved server is unverified or held w
   expect(sentEvents(A)).toEqual(expect.arrayContaining(['t1', 't2']));
   expect(await getOutbox()).toEqual([]);
 });
+
+it('Review round 16: rows from before 1.6.7 go to the server then saved, though this device has not registered with it yet', async () => {
+  const { db } = await import('../src/lib/db');
+  const { bindLegacyQueue } = await import('../src/lib/backend');
+  const fresh = 'https://fresh.example';
+  connect(fresh);
+  await putHotEvent(event('f1'));
+  await (await db()).put('outbox', { key: 'hotEvent:f1', kind: 'hotEvent' as const, id: 'f1', queuedAt: 5, attempts: 0 });
+  await bindLegacyQueue();
+  expect((await getOutbox()).find((o) => o.key === 'hotEvent:f1')?.dest).toBe(fresh);
+});

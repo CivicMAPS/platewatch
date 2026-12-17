@@ -1264,7 +1264,7 @@ export function createApp(db: Db, cfg: Config) {
   if (cfg.publicNotices && !cfg.principal) {
     registerPublicNotices(r, db, {
       council: cfg.council, councilName: councilName(cfg.council), timeZone: cfg.safety.timeZone, photos: cfg.photos, now,
-      linkSecret: cfg.publicNotices.linkSecret, stripe: cfg.publicNotices.stripe, audit, caseClass: modeClass(),
+      linkSecret: cfg.publicNotices.linkSecret, stripe: cfg.publicNotices.stripe, audit, caseClass: modeClass(), classify: classLegacy,
     });
   }
 

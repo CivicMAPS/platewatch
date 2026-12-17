@@ -157,14 +157,23 @@ export async function tx<T>(db: Db, fn: (c: Tx) => Promise<T>): Promise<T> {
  */
 /** Notices that were issued (not an allocation, a cancelled allocation or a rejected statement). */
 const ISSUED_STATUSES = "('issued', 'void_requested', 'paid', 'voided')";
+/** Unclassed rows (the partial index infringements_unclassed covers case_class). */
+const UNCLASSED = `case_class in ('legacy', 'unknown') and status in ${ISSUED_STATUSES}`;
+const SIGNED_TEST = "record->>'test' = 'true'";
 
 export async function classifyLegacyNotices(db: Db, testServer: boolean): Promise<number> {
-  // Nothing to class (the usual case): no lock, no transaction.
-  if (!(await db.query(`select 1 from infringements where case_class in ('legacy', 'unknown') and status in ${ISSUED_STATUSES} limit 1`)).rowCount) return 0;
+  // Polled by every console: read-only checks first, through indexes; the lock only when there is work.
+  const first = (await db.query<{ data: { testServer?: boolean } }>("select data from audit_log where action = 'legacy_notices_classified' order by id limit 1")).rows[0];
+  const lateLive = !!first && !testServer && first.data?.testServer === false;
+  // A notice signed as a test is a test notice, whoever wrote it (an older instance never sets the class).
+  const late = lateLive ? ` or case_class = 'legacy' or not ${UNKNOWN_DECIDED_SQL('infringements.number')}` : '';
+  const work = !first || (await db.query(`select 1 from infringements where ${UNCLASSED} and (${SIGNED_TEST}${late}) limit 1`)).rowCount;
+  if (!work) return 0;
   return tx(db, async (q) => {
     await q.query('select pg_advisory_xact_lock(hashtext($1))', ['platewatch:legacy_notices_classified']);
-    const first = (await q.query<{ data: { testServer?: boolean } }>("select data from audit_log where action = 'legacy_notices_classified' order by id limit 1")).rows[0];
-    if (!first) {
+    await q.query(`update infringements set case_class = 'test', updated_at = now(), change_no = nextval('change_seq') where ${UNCLASSED} and ${SIGNED_TEST}`);
+    const marked = (await q.query<{ data: { testServer?: boolean } }>("select data from audit_log where action = 'legacy_notices_classified' order by id limit 1")).rows[0];
+    if (!marked) {
       const n = testServer
         ? (await q.query<{ n: number }>("select count(*)::int as n from infringements where case_class = 'legacy'")).rows[0]!.n
         : (await q.query("update infringements set case_class = 'operational' where case_class = 'legacy'")).rowCount ?? 0;
@@ -175,7 +184,7 @@ export async function classifyLegacyNotices(db: Db, testServer: boolean): Promis
     // rolling deploy write ('legacy' by the column default, or 'unknown' from an allocation they then
     // issued) operational too, unless something decided it is unknown. A test server, or a live one
     // classed first as a test server, leaves them for a supervisor.
-    if (testServer || first.data?.testServer !== false) return 0;
+    if (testServer || marked.data?.testServer !== false) return 0;
     const n = (await q.query(
       `update infringements i set case_class = 'operational', updated_at = now(), change_no = nextval('change_seq')
         where i.status in ${ISSUED_STATUSES} and (i.case_class = 'legacy' or (i.case_class = 'unknown' and not ${UNKNOWN_DECIDED_SQL('i.number')}))`)).rowCount ?? 0;

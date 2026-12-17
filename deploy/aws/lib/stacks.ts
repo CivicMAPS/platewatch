@@ -207,6 +207,8 @@ export class AppStack extends cdk.Stack {
           PLATEWATCH_LIST_MODE: props.listMode,
           PLATEWATCH_SHARED_HISTORY: props.sharedHistory ? 'on' : 'off',
           PLATEWATCH_TEST_ISSUES: props.testIssues ? 'on' : 'off',
+          // Behind the load balancer: the pay portal limits failed look-ups by the payer's address.
+          PLATEWATCH_TRUST_PROXY: 'on',
           // Photos in S3 with the task role's credentials (no keys in the environment).
           PLATEWATCH_PHOTO_STORAGE: 's3',
           S3_REGION: this.region,

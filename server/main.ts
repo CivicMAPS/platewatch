@@ -16,6 +16,8 @@
  *   PLATEWATCH_LIST_MODE         development (lists sync both ways) or enforcementmaps (WS5)
  *   PLATEWATCH_TEST_ISSUES       on: a test server; handsets issue and print notices marked TEST (default off)
  *   PLATEWATCH_CONTROL_SCHEMA    control schema (default platewatch_control; WS4 S1a)
+ *   PLATEWATCH_PAYID_DOMAIN      pay portal: each council's default PayID is <council>@<this domain>
+ *   PLATEWATCH_TRUST_PROXY       on: behind a load balancer (the pay portal reads X-Forwarded-For); default off
  *   PORT                         default 8787
  *
  * `node server.mjs move-data --dry-run|--apply|--rollback` moves the data into its context's schema
@@ -111,6 +113,10 @@ if (testIssuesEnv !== 'on' && testIssuesEnv !== 'off') throw new Error('PLATEWAT
 const testIssues = testIssuesEnv === 'on';
 const appDirCandidate = resolve(env.PLATEWATCH_APP_DIR ?? resolve(here, '../dist'));
 const consoleDir = [resolve(here, 'console'), resolve(here, '../server/console')].find((d) => existsSync(d))!;
+const payDir = [resolve(here, 'pay'), resolve(here, '../server/pay/public')].find((d) => existsSync(resolve(d, 'index.html')));
+const payIdDomain = env.PLATEWATCH_PAYID_DOMAIN?.trim().toLowerCase() || undefined;
+const trustProxyEnv = env.PLATEWATCH_TRUST_PROXY?.trim() || 'off';
+if (trustProxyEnv !== 'on' && trustProxyEnv !== 'off') throw new Error('PLATEWATCH_TRUST_PROXY must be on or off.');
 const tokensDir = [resolve(here, 'civicmaps'), resolve(here, '../src/styles/civicmaps')].find((d) => existsSync(d));
 
 const intEnv = (name: string, fallback: number) => (Number.isFinite(Number(env[name])) && env[name] !== '' && env[name] !== undefined ? Number(env[name]) : fallback);
@@ -178,6 +184,8 @@ const front = createFront(opened.map((o) => ({
   legacy: o.legacy,
   db: o.db,
   councilId: o.councilId,
+  councilCode: o.council,
+  branchKey: o.branchKey,
   handler: createApp(o.db, {
     locationAccess: identity?.locationAccess,
     onDutySignOff: identity ? async ({ accountId, tokenHash }) => void (await identity.endSessions(tokenHash ? { tokenHash } : { accountId }, 'duty_sign_off')) : undefined,
@@ -195,6 +203,9 @@ const front = createFront(opened.map((o) => ({
     offences: offencesEnv(env.PLATEWATCH_OFFENCES),
     sharedHistory: env.PLATEWATCH_SHARED_HISTORY === 'on',
     testIssues,
+    // The pay-your-fine portal: every branch at its own link; each route stays off until switched on.
+    pay: { timeZone: o.safety.timeZone, branchKey: o.branchKey, branchName: o.branchKey.charAt(0).toUpperCase() + o.branchKey.slice(1), councilName: councilName(o.council), payIdDomain, testProvider: paymentMode === 'test', trustProxy: trustProxyEnv === 'on' },
+    payDir,
     listMode: listMode(env.PLATEWATCH_LIST_MODE),
     releases,
     updateDefaults: {

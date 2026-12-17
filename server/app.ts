@@ -26,6 +26,7 @@ import { principalOf, staffRoleOf, type Principal } from './principal';
 import { registerLists, type ListMode } from './lists';
 import { registerReleases, type UpdateDefaults } from './releases';
 import type { PaymentProvider } from './paymentProvider';
+import { registerPay, type PayConfig } from './pay/portal';
 import type { PhotoStorage } from './photoStorage';
 import type { EvidencePhoto, IssuedRecord, PatrolAreaAssignment, ServiceMethod, StreetSide } from '../src/lib/types';
 
@@ -70,6 +71,10 @@ export interface Config {
   locationAccess?: import('./identity').Identity['locationAccess'];
   /** Duty sign-off ends the officer's handset session (D32): the identity service does it. */
   onDutySignOff?: (e: { accountId: string; tokenHash?: string }) => Promise<void>;
+  /** The pay-your-fine portal (owner 17/12/2026) at /pay/<council>/<branch>/; off when absent. */
+  pay?: PayConfig;
+  /** The portal's static files (server/pay/public). */
+  payDir?: string;
 }
 
 const MB = 1024 * 1024;
@@ -1135,6 +1140,7 @@ export function createApp(db: Db, cfg: Config) {
   registerDuty(r, db, { locationAccess: cfg.locationAccess, hosted: !!cfg.principal, principal, deviceAuth, staffAuth, audit, onSignOff: cfg.onDutySignOff });
   registerLists(r, db, cfg.listMode ?? 'development', { needDevice, deviceOfficer, staffAuth, audit, council: cfg.council, now, timeZone: cfg.safety.timeZone });
   registerReleases((m, p, h) => r.on(m, p, h), cfg.releases, cfg.updateDefaults ?? {}, now);
+  if (cfg.pay) registerPay(r, db, cfg.pay, { council: cfg.council, now, photos: cfg.photos, staffAuth, audit });
 
   /* ─────────────────────────── Static ─────────────────────────── */
 
@@ -1144,6 +1150,8 @@ export function createApp(db: Db, cfg: Config) {
     '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.wasm': 'application/wasm', '.traineddata': 'application/octet-stream', '.gz': 'application/gzip',
   };
   const CONSOLE_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+  /** The portal: one page for every branch, at /pay/<council>/<branch>/ (this context's only). */
+  const payPage = cfg.pay ? `/pay/${cfg.council}/${cfg.pay.branchKey}` : null;
 
   async function serveFile(res: ServerResponse, root: string, rel: string, fallback?: string, headers: Record<string, string> = {}): Promise<boolean> {
     const base = resolve(root);
@@ -1190,6 +1198,14 @@ export function createApp(db: Db, cfg: Config) {
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'method', 'Method not allowed.');
       if (cfg.tokensDir && url.pathname.startsWith('/console/civicmaps/')) {
         if (await serveFile(res, cfg.tokensDir, decodeURIComponent(url.pathname.slice('/console/civicmaps/'.length)), undefined, { 'Cache-Control': 'public, max-age=86400' })) return;
+        throw new HttpError(404, 'not_found', 'Not found.');
+      }
+      if (url.pathname === '/pay' || url.pathname.startsWith('/pay/')) {
+        if (!payPage || !cfg.payDir) throw new HttpError(404, 'not_found', 'Not found.');
+        if (url.pathname === payPage) return send(res, 301, undefined, { Location: `${payPage}/` });
+        if (!url.pathname.startsWith(`${payPage}/`)) throw new HttpError(404, 'not_found', 'Not found.');
+        const rel = url.pathname.slice(payPage.length + 1) || 'index.html';
+        if (await serveFile(res, cfg.payDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': CONSOLE_CSP, 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer' })) return;
         throw new HttpError(404, 'not_found', 'Not found.');
       }
       if (url.pathname === '/console' || url.pathname.startsWith('/console/')) {

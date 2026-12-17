@@ -26,10 +26,15 @@ export interface FrontContext {
   /** Needed with identity: the context's pool (to check a device key for the Code 1 path). */
   db?: Pick<Db, 'query'>;
   councilId?: string;
+  /** The council's code and the branch's key: the public pay page's link, /pay/<council>/<branch>/. */
+  councilCode?: string;
+  branchKey?: string;
 }
 
 export const CONTEXT_HEADER = 'x-civicmaps-context';
 /** Raising or following a Code 1 or soft Code 1, on the old and the /api/safety names (D27, D32). */
+/** The public pay-your-fine portal and its API: no session, the context its link names (owner 17/12/2026). */
+const PAY = /^\/(?:pay|api\/public\/pay)\/([a-z][a-z0-9-]{1,15})\/([a-z][a-z0-9-]{1,31})(?:\/|$)/;
 const CODE1 = /^\/api\/(code1(\/[^/]+\/location)?|alerts\/soft-code1|safety\/code1(\/[^/]+\/location)?|safety\/hot-list-hits(\/[^/]+\/(soft-code1|response))?)$/;
 
 function refuse(res: ServerResponse, status: number, error: string, message: string): void {
@@ -69,6 +74,13 @@ export function createFront(contexts: readonly FrontContext[], identity?: Identi
         // A preflight carries no session or context: answer it here, the same for every route.
         applyCors(corsOrigins, req, res);
         return void res.writeHead(204).end();
+      }
+      const pay = PAY.exec(path);
+      if (pay || path === '/pay' || path.startsWith('/pay/') || path.startsWith('/api/public/pay/')) {
+        // A payer has no session and names no context header: the link chooses the branch.
+        const c = pay && contexts.find((x) => x.councilCode === pay[1] && x.branchKey === pay[2]);
+        if (!c) return refuse(res, 404, 'not_found', 'No such payment page.');
+        return await c.handler(req, res);
       }
       if (identity && (path.startsWith('/api/auth/') || path === '/api/accounts' || path.startsWith('/api/accounts/'))) {
         applyCors(corsOrigins, req, res);

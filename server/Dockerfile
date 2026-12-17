@@ -11,6 +11,7 @@ RUN --mount=type=secret,id=ca,required=false \
     npm ci --no-audit --no-fund && npm run build && npm run server:build && \
     mkdir /out && mv dist dist-server /out/ && \
     cp -r server/console /out/dist-server/console && \
+    cp -r server/pay/public /out/dist-server/pay && \
     cp -r src/styles/civicmaps /out/dist-server/civicmaps && \
     cp server/runtime-package.json /out/package.json && \
     rm -rf node_modules && npm cache clean --force

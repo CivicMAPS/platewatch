@@ -1391,6 +1391,14 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       // A renamed list that lands on a held list's name is still a duplicate.
       expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [allow('swap-a', 'swap_x', [])], checkOnly: true } })).json.duplicates)
         .toMatchObject({ count: 1, groups: [{ incoming: [{ id: 'swap-a' }], held: [{ id: 'swap-b' }] }] });
+      // Codex review of #108: an add-only publish skips a held list, which keeps its stored name, so a new
+      // list taking that name is still a duplicate even when the file renames the held one.
+      const addOnly = [allow('swap-a', 'SWAP RENAMED', []), allow('swap-new', 'SWAP Y', [])];
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: addOnly, addOnly: true, checkOnly: true } })).json.duplicates)
+        .toMatchObject({ count: 1, groups: [{ incoming: [{ id: 'swap-new' }], held: [{ id: 'swap-a' }] }] });
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: addOnly, addOnly: true } })).status).toBe(409);
+      // Without add-only, the rename is written, so the new list's name is free.
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: addOnly, checkOnly: true } })).json.duplicates).toBeUndefined();
     });
 
     it('council guard (CoPP setup): EnforcementMAPS refuses another council\'s lists; development publishes them with a warning', async () => {

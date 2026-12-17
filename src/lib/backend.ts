@@ -24,6 +24,8 @@ import { evidencePhotoBlob } from './evidencePhotos';
 import { allocateNumber, amendmentJob, closeNumber, deviceKey, getAmendments, getBundle, holdWizard, ifAbandoned, raisePoolFloors, setAmendmentResult, setSigningScope, evidenceJob, infringementPhotoJob, parseEvidenceJob, type StoredBundle } from './signer';
 import { reissueEvidence } from './evidenceAmend';
 import { policyContext, setBackendListMode } from './listPolicy';
+import { noticeTodos, type NoticeTodo } from './noticeJob';
+import { printStatus } from './printer';
 import { toLocalIso } from './time';
 import { serialPayment } from './paymentQueue';
 import { recordedPaymentOffer } from './recordSummary';
@@ -879,8 +881,43 @@ async function pushService(jobId: string): Promise<boolean> {
   const scan = b ? await getScan(b.scanId) : undefined;
   const inf = scan?.infringement?.number === number ? scan.infringement : scan?.infringementHistory?.find((r) => r.number === number);
   if (inf?.sync === 'pending') return false;
-  await request('POST', `/api/infringements/${encodeURIComponent(number)}/service`, { json: e });
+  const out = await request<{ status?: string; duplicate?: boolean } | undefined>('POST', `/api/infringements/${encodeURIComponent(number)}/service`, { json: e });
+  // The server's acknowledgement is kept apart from the service itself (P0.3). A re-send after a lost
+  // reply is acknowledged as a duplicate: the server holds the first and only one.
+  await putKv(SERVICE_ACK_KEY(number), { at: toLocalIso(Date.now()), ...(out?.duplicate ? { duplicate: true } : {}) });
   return true;
+}
+
+const SERVICE_ACK_KEY = (number: string) => `serviceAck:${number}`;
+
+/** When the server acknowledged this notice's service, if it has. */
+export function getServiceAck(number: string): Promise<{ at: string; duplicate?: boolean } | undefined> {
+  return getKv(SERVICE_ACK_KEY(number));
+}
+
+/**
+ * What is still to do on each of these notices (P0.3), from the facts kept apart: the issue and its
+ * sync, the print log, the service and whether it is still queued. Read fresh from storage, so jobs
+ * left pending when the app closed are listed again after a restart.
+ */
+export async function noticeJobs(entries: readonly { number: string; state: string; sync: InfringementRecord['sync'] }[]): Promise<Map<string, NoticeTodo[]>> {
+  const queued = new Set((await getOutbox()).filter((it) => it.kind === 'service').map((it) => it.id.slice(it.id.lastIndexOf('|') + 1)));
+  const out = new Map<string, NoticeTodo[]>();
+  for (const e of entries) {
+    const b = await getBundle(e.number);
+    const record = b?.record;
+    if (!record) continue;
+    const service = await getService(e.number);
+    const todos = noticeTodos({
+      issue: { status: e.state === 'paid' ? 'issued' : (e.state as InfringementRecord['status']), sync: e.sync },
+      ...(record.service ? { plannedService: record.service.method } : {}),
+      prints: await printStatus(record),
+      ...(service ? { service: { method: service.method, servedAt: service.servedAt } } : {}),
+      serviceQueued: queued.has(e.number),
+    });
+    if (todos.length) out.set(e.number, todos);
+  }
+  return out;
 }
 
 /** How long an evidence job waits for its scan to be saved (the hit is reported before the photo). */

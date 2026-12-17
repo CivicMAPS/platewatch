@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { choosePrinter, copies, inspectPrinter, printNotice, printSample, usableWidth } from '../src/lib/printer';
+import { choosePrinter, copies, inspectPrinter, printNotice, printSample, printStatus, reconcilePrint, usableWidth } from '../src/lib/printer';
 import { requireTestBackend, checkService } from '../src/lib/noticeApproval';
 import type { IssuedRecord } from '../src/lib/types';
-import { getKvsByPrefix } from '../src/lib/db';
+import { getKv, getKvsByPrefix, putKv } from '../src/lib/db';
+import type { PrintAttempt } from '../src/lib/noticeJob';
 
 const transport = vi.hoisted(() => ({ print: vi.fn(), inspect: vi.fn() }));
 vi.mock('@capacitor/core', () => ({
@@ -46,6 +47,10 @@ it('offline retry and reprint keep the original record and only count physical c
   await expect(printNotice(record,'test')).rejects.toThrow(/uncertain/);
   expect(transport.print).toHaveBeenCalledTimes(2);
   expect(await copies(record)).toMatchObject({ prints: 0, previous: 'uncertain' });
+  // No second copy after an uncertain transmission until the officer has checked the paper (P0.3).
+  await expect(printNotice(record,'test')).rejects.toMatchObject({ code: 'CHECK_PRINT' });
+  expect(transport.print).toHaveBeenCalledTimes(2);
+  await reconcilePrint(record, false);
   vi.stubGlobal('window', { confirm: vi.fn().mockReturnValueOnce(false).mockReturnValue(true) });
   expect(await printNotice(record,'test')).toBe(false);
   expect((await copies(record)).prints).toBe(0);
@@ -78,4 +83,37 @@ it('preserves posting on existing live records and requires positive physical co
     expect(() => checkService('http://localhost:3000',method,0)).toThrow(/physical/);
     expect(() => checkService('http://localhost:3000',method,1)).not.toThrow();
   }
+});
+
+const other: IssuedRecord = { ...record, number: '00001234567890129999', handoffId: 'p03' };
+const logOf = async (r: IssuedRecord) => (await getKv<PrintAttempt[]>('printLog:' + r.handoffId + ':' + r.number)) ?? [];
+
+it('a print cut off by a restart is checked on paper before a reprint, which keeps the number and is counted', async () => {
+  await prepare();
+  // The app closed while the first job was being written: only its start was saved.
+  await putKv('printLog:' + other.handoffId + ':' + other.number, [{ id: 'a1', at: '2026-12-17T09:00:00+11:00', outcome: 'started', attempt: 1 }]);
+  expect(await printStatus(other)).toMatchObject({ state: 'interrupted', needsReconcile: true, attempts: 1, copies: 0 });
+  await expect(printNotice(other, 'test')).rejects.toMatchObject({ code: 'CHECK_PRINT' });
+  expect(transport.print).not.toHaveBeenCalled();
+  // The officer finds the copy: it counts, and nothing more is sent on its own.
+  expect(await reconcilePrint(other, true)).toMatchObject({ state: 'confirmed', copies: 1, needsReconcile: false });
+  await expect(reconcilePrint(other, true)).rejects.toThrow(/no print outcome/);
+  expect(await printNotice(other, 'test')).toBe(true);
+  const log = await logOf(other);
+  expect(log.filter((a) => a.outcome === 'reconciled')).toEqual([expect.objectContaining({ id: 'a1', printed: true, attempt: 1 })]);
+  expect(log.filter((a) => a.outcome === 'confirmed')).toEqual([expect.objectContaining({ attempt: 2 })]);
+  expect(transport.print.mock.calls[0]![0].data).toContain('^FD>;' + other.number);
+  expect(await copies(other)).toMatchObject({ prints: 2 });
+});
+
+it('a transmission nobody answered (the app closed at the question) is not taken for a printed copy', async () => {
+  await prepare();
+  const third = { ...other, number: '00001234567890128888' };
+  vi.stubGlobal('window', { confirm: () => { throw new Error('closed'); } });
+  await expect(printNotice(third, 'test')).rejects.toThrow('closed');
+  expect(await printStatus(third)).toMatchObject({ state: 'awaiting_answer', transmissions: 1, copies: 0, needsReconcile: true });
+  vi.stubGlobal('window', { confirm: () => true });
+  await expect(printNotice(third, 'test')).rejects.toMatchObject({ code: 'CHECK_PRINT' });
+  expect(transport.print).toHaveBeenCalledTimes(1);
+  expect(await reconcilePrint(third, false)).toMatchObject({ state: 'unconfirmed', copies: 0, needsReconcile: false });
 });

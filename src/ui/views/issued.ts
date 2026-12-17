@@ -21,7 +21,8 @@ import { zplCopy, type CopyLine } from '../../lib/noticeCopy';
 import { offenceLabel } from '../../lib/offence';
 import { noticeWording, printedLabel } from '../../lib/printer';
 import { getAmendments, getBundle, signAmendment, type StoredAmendment } from '../../lib/signer';
-import { backendState, council, isConfigured, onBackendChange, reissue, syncNow } from '../../lib/backend';
+import { backendState, council, isConfigured, noticeJobs, onBackendChange, reissue, syncNow } from '../../lib/backend';
+import { NOTICE_TODO_TEXT, type NoticeTodo } from '../../lib/noticeJob';
 import { formatDateTime } from '../../lib/time';
 import { noticeZpl } from '../../lib/zpl';
 import type { IssuedRecord, ScanRecord, VoidReason } from '../../lib/types';
@@ -39,9 +40,13 @@ const roleLabel = (p: PackagePhoto) => EV_ROLE[p.role] ?? '';
 /** Every infringement this officer issued on this handset. */
 export function issuedListView(_p: Record<string, string>, app: App): View {
   let entries: IssuedEntry[] | null = null;
+  let jobs = new Map<string, NoticeTodo[]>();
   return {
     async mount() {
       entries = issuedByOfficer(await getAllScans(), officerNumber(app.settings.officerNumber));
+      app.update();
+      // Jobs left pending (a print cut off, service to do or still queued) show again after a restart (P0.3).
+      jobs = await noticeJobs(entries).catch(() => new Map());
       app.update();
     },
     render() {
@@ -49,11 +54,13 @@ export function issuedListView(_p: Record<string, string>, app: App): View {
         ${page(!entries
           ? html`<p class="text-neutral-600">Loading…</p>`
           : entries.length
-            ? html`<ul class="grid gap-2" data-testid="issued-list">${entries.map((e) => html`<li>
+            ? html`${jobs.size ? banner('pending', `${jobs.size} notice${jobs.size === 1 ? '' : 's'} to finish`, undefined, 'issued-jobs') : nothing}
+              <ul class="grid gap-2" data-testid="issued-list">${entries.map((e) => html`<li>
                 <a href="#/issued/${e.number}" class="card flex items-center gap-3" data-testid="issued-item" data-number=${e.number}>
                   <div class="min-w-0 flex-1">
                     <p class="font-plate text-sm font-bold">${formatInfringementNumber(e.number)}</p>
                     <p class="mt-1 flex flex-wrap items-center gap-2 text-sm">${plateBadge(e.plate, 'sm')}<span class="font-plate">${e.offenceCode}</span><span class="text-neutral-600">${formatDateTime(e.issuedAt)}</span></p>
+                    ${jobs.get(e.number)?.length ? html`<p class="mt-1 text-xs font-semibold text-pending-strong" data-testid="issued-todo">${jobs.get(e.number)!.map((t) => NOTICE_TODO_TEXT[t]).join(' · ')}</p>` : nothing}
                   </div>
                   ${stateChip(e.state)}${icon('chevron', 'h-4 w-4 text-neutral-500')}
                 </a></li>`)}</ul>`

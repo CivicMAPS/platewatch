@@ -26,7 +26,9 @@ export type AuditKind =
   | 'infringement_served'
   | 'infringement_error'
   | 'infringement_reissue'
-  | 'infringement_void_request';
+  | 'infringement_void_request'
+  | 'notice_reprint'
+  | 'notice_print_reconciled';
 
 export interface AuditEntry {
   seq: number;

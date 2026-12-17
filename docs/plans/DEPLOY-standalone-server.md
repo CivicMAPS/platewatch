@@ -368,3 +368,32 @@ clean worktree, Docker this time (the image build gets the proxy CA as the Docke
 
 **Rollback.** Set the service back to task definition `:14` (R3), or restore `pre-87809fb-20261216`
 (later writes are lost).
+
+## 13. Deploy log, 17/12/2026: `c1ccd1f` (1.6.7)
+
+Agent-run (Claude Code) on the owner's approval of 17/12/2026 ("yes deploy the server then tag
+v1.6.7"). It deploys `main` at `c1ccd1f61bcbd11c0a1afe77d913cca5d713cffd`: #95 (payments, public
+notice look-up, Stripe Connect), #94 (review R01–R13: capture officer, case classes, Code 1
+grouping), #97 (PayID pay portal) and #96 (field reliability workplan; version 1.6.7). It carries
+migrations `024_public_notices`, `025_capture_officer_case_class` and `026_pay`. Each was numbered
+024 on its own branch and renumbered when the three met on `main`; none had been deployed. Run as in
+§9 to §12: CDK from a clean worktree, Docker with the proxy CA as the Dockerfile's optional `ca`
+build secret (not kept in the image). AWS sign-in by `aws login --remote`.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `c1ccd1f` (test, apk, backend, infrastructure) | Green. Before merging, the combined branches also passed Vitest with PostgreSQL 16 (1,681), `smoke` (60) and `smoke:backend` (20) |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:15` (image `a83cc82a…`, rollout `COMPLETED`); manual snapshot `pre-c1ccd1f-20261217` | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, a field-by-field template comparison, then `--method=prepare-change-set` (`pw-c1ccd1f`) | `PlateWatchDns`: no differences. `PlateWatchApp`: image `a83cc82a…` → `981fedc045ff4abec87e4afd2a076806f049dd61fba928cf63fd79ac31f6488c` and one new variable, `PLATEWATCH_TRUST_PROXY=on` (#97: the pay portal's rate limit reads the load balancer's last `X-Forwarded-For` hop). Otherwise only three description texts whose `→` and `…` the live stack holds as `?`. Change set: task definition replaced, service modified; deleted unexecuted |
+| R1 | Restored `pre-c1ccd1f-20261217` to `platewatch-rehearsal-c1ccd1f` (same subnet group and security group, no public access) | Available |
+| R2 | One-off task, image `981fedc0…`, live configuration with `PGHOST` pointed at the copy | `data still in schema public`; `migrations applied: 024_public_notices, 025_capture_officer_case_class, 026_pay`; `listening`. No errors |
+| R3 | One-off task, live image `a83cc82a…` (1.6.6), against the migrated copy | `listening`; no errors |
+| R4 | Deleted the instance (no final snapshot) and both rehearsal task definitions | Deleting |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the synthesised image is the rehearsed `981fedc0…` | Stack updated; `TestIssues = on` |
+| P6 | Rollout | Task definition `:16`, rollout `COMPLETED`, 1 of 1 running; `:15` drained. Task log: the three migrations and `listening on :8787`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, version 1.6.7, features add `permit-dates`; `/` and `/console/` 200. The public look-up and Stripe are off (`PLATEWATCH_PUBLIC_LOOKUP` unset: `/api/public/…` 404); the pay portal's routes stay off until switched on |
+| P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets |
+| P10 | Tag `v1.6.7` on `c1ccd1f` (release gates: all 4 satisfied against the live 1.6.7) | Done 17/12/2026: the owner pushed the tag (the agent's git proxy refused it). Run 50001191925 green: release APK signed, signer checked, published for in-app updates |
+
+**Rollback.** Set the service back to task definition `:15` (the 1.6.6 image runs on the migrated
+schema, R3), or restore `pre-c1ccd1f-20261217` (later writes are lost).

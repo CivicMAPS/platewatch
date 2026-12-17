@@ -82,12 +82,33 @@ public class ThermalPacerTest {
         assertTrue(ThermalPacer.FPS_MODERATE>=2*(1000/ThermalPacer.GAP_MODERATE_MS));
     }
 
-    @Test public void idleOnlyWhenWalkingWithoutTorchAfterTenSeconds() {
+    @Test public void idleOnlyWhenWalkingWithoutTorchInHotHoursAfterTenSeconds() {
         long last = 1_000;
-        assertFalse(ThermalPacer.idle(last+9_999,last,false,false));
-        assertTrue(ThermalPacer.idle(last+10_000,last,false,false));
-        assertFalse(ThermalPacer.idle(last+60_000,last,true,false));
-        assertFalse(ThermalPacer.idle(last+60_000,last,false,true));
+        assertFalse(ThermalPacer.idle(last+9_999,last,false,false,true));
+        assertTrue(ThermalPacer.idle(last+10_000,last,false,false,true));
+        assertFalse(ThermalPacer.idle(last+60_000,last,true,false,true));
+        assertFalse(ThermalPacer.idle(last+60_000,last,false,true,true));
+        assertFalse("outside hot hours",ThermalPacer.idle(last+60_000,last,false,false,false));
+    }
+
+    @Test public void hotHoursAreTwoToSixPmOnTheDeviceClock() {
+        assertFalse(ThermalPacer.hotHours(13*60+59));
+        assertTrue(ThermalPacer.hotHours(14*60));
+        assertTrue(ThermalPacer.hotHours(17*60+59));
+        assertFalse(ThermalPacer.hotHours(18*60));
+        assertFalse(ThermalPacer.hotHours(0));
+    }
+
+    @Test public void hotHoursCountAWarmForecastSooner() {
+        ThermalPacer p = new ThermalPacer();
+        p.headroom(0.75f);
+        assertEquals(0,p.level());
+        p.hotHours(true);
+        assertEquals(1,p.level());
+        p.headroom(0.65f);
+        assertEquals(0,p.level());
+        p.headroom(0.96f);
+        assertEquals(2,p.level());
     }
 
     @Test public void rangePicksHighestTopUnderTheCapThenHighestBottom() {

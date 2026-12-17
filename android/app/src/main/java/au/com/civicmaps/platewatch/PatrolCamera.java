@@ -151,6 +151,7 @@ public class PatrolCamera extends Plugin {
     private int appliedFpsCap = -1;
     private int[] fpsRange;
     private Runnable headroomPoll;
+    private long hotHoursCheckedAt = Long.MIN_VALUE/2;
     /** Plate focus options, kept so the frame-rate range can be applied with them (one options set). */
     private MeteringRectangle focusRegion;
     private boolean focusContinuous, focusAf, focusAe;
@@ -397,7 +398,7 @@ public class PatrolCamera extends Plugin {
         showTorch();
         camera.getCameraInfo().getZoomState().observe(getActivity(),this::onZoomState);
         // A new binding starts at the camera's own frame rate, with a fresh 10 s before idle.
-        appliedFpsCap = -1; fpsRange = null; focusRegion = null;
+        appliedFpsCap = -1; fpsRange = null; focusRegion = null; hotHoursCheckedAt = Long.MIN_VALUE/2;
         lastPlateAt = SystemClock.elapsedRealtime();
         applyPlateFocus();
         updateFrameRate();
@@ -1237,7 +1238,16 @@ public class PatrolCamera extends Plugin {
     @OptIn(markerClass=ExperimentalCamera2Interop.class)
     private void updateFrameRate() {
         if (camera==null) return;
-        boolean idle = ThermalPacer.idle(SystemClock.elapsedRealtime(),lastPlateAt,"vehicle".equals(patrolMode),torchOn);
+        long now = SystemClock.elapsedRealtime();
+        // Hot hours follow the device clock; checked once a minute (and on each new binding).
+        if (now-hotHoursCheckedAt>=60_000) {
+            hotHoursCheckedAt = now;
+            java.util.Calendar c = java.util.Calendar.getInstance();
+            boolean wasHot = pacer.hot();
+            pacer.hotHours(ThermalPacer.hotHours(c.get(java.util.Calendar.HOUR_OF_DAY)*60+c.get(java.util.Calendar.MINUTE)));
+            if (wasHot!=pacer.hot()) showStatus();
+        }
+        boolean idle = ThermalPacer.idle(now,lastPlateAt,"vehicle".equals(patrolMode),torchOn,pacer.hotHours());
         int cap = pacer.fpsCap(panelHidden,idle);
         if (cap==appliedFpsCap) return;
         appliedFpsCap = cap;
@@ -1397,6 +1407,7 @@ public class PatrolCamera extends Plugin {
         e.put("outsideGuide",outsideGuide); e.put("notPlate",notPlate); e.put("variants",variants);
         // 17 Dec 2026 heat: the level used, the headroom forecast and the camera frame-rate cap.
         e.put("heatLevel",pacer.level());
+        e.put("hotHours",pacer.hotHours());
         float headroom = pacer.headroom();
         e.put("headroom",Float.isNaN(headroom) ? org.json.JSONObject.NULL : (Object)(double)headroom);
         e.put("fpsCap",Math.max(0,appliedFpsCap));

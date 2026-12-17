@@ -78,6 +78,8 @@ export interface PatrolStats extends DeviceStatus {
    * phone gives none), and the camera frame-rate cap applied (0 none) with its AE range ("15-15").
    */
   heatLevel?:number;
+  /** 14:00 to 18:00 on the device clock: sooner warm level and the no-plate slowdown (17 Dec 2026). */
+  hotHours?:boolean;
   headroom?:number|null;
   fpsCap?:number;
   fpsRange?:string|null;

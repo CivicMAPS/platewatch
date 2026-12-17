@@ -12,18 +12,29 @@ package au.com.civicmaps.platewatch;
  * sent ~25 full frames a second and 608 of 720 were discarded unread): the frames the pacer would
  * discard are not asked of the camera. Level 1 about 15 fps, level 2 or worse about 10 fps,
  * walking with no plate in view for 10 s about 15 fps, a result screen over the patrol about 5 fps.
+ *
+ * Hot hours (owner decision 17 Dec 2026): 14:00 to 18:00 on the device's own clock, the hottest part
+ * of a Victorian summer day (the device time zone carries daylight saving). Inside them the headroom
+ * forecast counts as warm from 0.70 instead of 0.80, and the no-plate-in-view slowdown applies.
+ * Outside them that slowdown is off, so a dusk or night patrol keeps full-rate, short exposures.
+ * Thermal status and the forecast still slow a hot phone at any hour.
  * Plain Java so it runs in JUnit.
  */
 final class ThermalPacer {
     static final long GAP_LIGHT_MS = 1000/6, GAP_MODERATE_MS = 1000/3;
     /** Thermal headroom forecast (1.0 = severe throttling) from which the phone counts as warm or hot. */
     static final float HEADROOM_LIGHT = 0.80f, HEADROOM_MODERATE = 0.95f;
+    /** Warm threshold during hot hours: slow down sooner on the afternoons most likely to overheat. */
+    static final float HEADROOM_LIGHT_HOT_HOURS = 0.70f;
+    /** Hot hours, minutes after local midnight: [14:00, 18:00). */
+    static final int HOT_HOURS_START = 14*60, HOT_HOURS_END = 18*60;
     /** Walking with no plate-shaped line read for this long: the camera slows until one appears. */
     static final long IDLE_AFTER_MS = 10_000;
     static final int FPS_LIGHT = 15, FPS_MODERATE = 10, FPS_IDLE = 15, FPS_HIDDEN = 5;
 
     private int thermal;
     private float headroom = Float.NaN;
+    private boolean hotHours;
     private long lastRead = Long.MIN_VALUE/2;
 
     void thermal(int status) { thermal = Math.max(0,status); }
@@ -35,9 +46,18 @@ final class ThermalPacer {
 
     float headroom() { return headroom; }
 
+    /** Whether the device clock is in hot hours (see {@link #hotHours(int)}). */
+    void hotHours(boolean in) { hotHours = in; }
+
+    boolean hotHours() { return hotHours; }
+
+    /** Minutes after local midnight (device clock) inside [14:00, 18:00). */
+    static boolean hotHours(int minuteOfDay) { return minuteOfDay>=HOT_HOURS_START && minuteOfDay<HOT_HOURS_END; }
+
     /** 0 cool, 1 warm, 2 hot or worse. */
     int level() {
-        int fromHeadroom = !(headroom>=HEADROOM_LIGHT) ? 0 : headroom>=HEADROOM_MODERATE ? 2 : 1;
+        float light = hotHours ? HEADROOM_LIGHT_HOT_HOURS : HEADROOM_LIGHT;
+        int fromHeadroom = !(headroom>=light) ? 0 : headroom>=HEADROOM_MODERATE ? 2 : 1;
         return Math.min(2,Math.max(thermal,fromHeadroom));
     }
 
@@ -67,11 +87,12 @@ final class ThermalPacer {
     }
 
     /**
-     * Walking with no plate-shaped line read for {@link #IDLE_AFTER_MS}. Never in vehicle mode
-     * (plates come into view fast) or with the torch on (in the dark a longer exposure blurs).
+     * Walking in hot hours with no plate-shaped line read for {@link #IDLE_AFTER_MS}. Never in
+     * vehicle mode (plates come into view fast), with the torch on, or outside hot hours (in low
+     * light a longer exposure blurs).
      */
-    static boolean idle(long now,long lastPlateAt,boolean vehicle,boolean torch) {
-        return !vehicle && !torch && now-lastPlateAt>=IDLE_AFTER_MS;
+    static boolean idle(long now,long lastPlateAt,boolean vehicle,boolean torch,boolean hotHours) {
+        return hotHours && !vehicle && !torch && now-lastPlateAt>=IDLE_AFTER_MS;
     }
 
     /**

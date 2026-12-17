@@ -124,6 +124,21 @@ export function parseArea(v: string): { area: string; council?: string } {
   return m ? { area: m[2]!.toUpperCase(), ...(m[1] && m[1].toLowerCase() !== 'rpa' ? { council: m[1].toLowerCase() } : {}) } : { area: v.trim().toUpperCase() };
 }
 
+/**
+ * Every area a permit covers (workplan 17/12/2026, package 9). A border permit is held for two or
+ * more adjoining areas: "23/24", "RPA 23 & 24", "23, 24" or "com-rpa23/24". Each part reads as
+ * parseArea; a council written on the first part covers the rest. One area gives one entry.
+ */
+export function parseAreas(v: string): { area: string; council?: string }[] {
+  const parts = v.split(/\s*(?:\/|,|&|\+|\band\b)\s*/i).map((x) => x.trim()).filter(Boolean);
+  if (parts.length < 2) return v.trim() ? [parseArea(v)] : [];
+  const first = parseArea(parts[0]!);
+  return parts.map((x, i) => {
+    const a = i === 0 ? first : parseArea(x);
+    return first.council && !a.council ? { ...a, council: first.council } : a;
+  });
+}
+
 /* ───────────────────────────── Permit JSON records ───────────────────────────── */
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);

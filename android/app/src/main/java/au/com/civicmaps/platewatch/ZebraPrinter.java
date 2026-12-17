@@ -9,6 +9,7 @@ import android.bluetooth.BluetoothSocket;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.SystemClock;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -64,10 +65,23 @@ public class ZebraPrinter extends Plugin {
         doPrint(call);
     }
 
+    /**
+     * A rejection with where it stopped (workplan 17/12/2026, P0.2): the stage, the milliseconds since
+     * the job reached the plugin and the exception's class name only. Its message is never passed on,
+     * as an IOException can carry the printer's address.
+     */
+    private static void fail(PluginCall call, String msg, String code, String stage, long started, Throwable e) {
+        JSObject data = new JSObject();
+        data.put("stage", stage);
+        data.put("ms", SystemClock.elapsedRealtime() - started);
+        if (e != null) data.put("error", e.getClass().getSimpleName());
+        call.reject(msg, code, null, data);
+    }
+
     @PermissionCallback
     private void afterPermission(PluginCall call) {
         if (needsPermission()) {
-            call.reject("Bluetooth permission is needed to print. Allow Nearby devices for PlateWatch.", "NOT_SENT");
+            fail(call, "Bluetooth permission is needed to print. Allow Nearby devices for PlateWatch.", "NOT_SENT", "permission", SystemClock.elapsedRealtime(), null);
             return;
         }
         if (!"listPaired".equals(call.getMethodName())) doPrint(call);
@@ -138,23 +152,34 @@ public class ZebraPrinter extends Plugin {
 
     @SuppressLint("MissingPermission")
     private void doPrint(PluginCall call) {
+        final long started = SystemClock.elapsedRealtime();
         io.execute(() -> {
             ZebraProtocol session = null;
+            String stage = "adapter";
             try {
                 BluetoothAdapter a = adapter();
                 if (a == null || !a.isEnabled()) {
-                    call.reject("Turn on Bluetooth before printing.", "NOT_SENT");
+                    fail(call, "Turn on Bluetooth before printing.", "NOT_SENT", stage, started, null);
                     return;
                 }
-                BluetoothDevice d = a.getRemoteDevice(call.getString("address", ""));
+                stage = "device";
+                String address = call.getString("address", "");
+                if (address == null || !BluetoothAdapter.checkBluetoothAddress(address)) {
+                    // No printer identity (none chosen, or a saved one unreadable): explicit, not a crash.
+                    fail(call, "Choose the paired Zebra printer again in Settings.", "NOT_SENT", stage, started, null);
+                    return;
+                }
+                BluetoothDevice d = a.getRemoteDevice(address);
+                stage = "bond";
                 if (d.getBondState() != BluetoothDevice.BOND_BONDED) {
-                    call.reject("Pair the Zebra printer in Android settings.", "NOT_SENT");
+                    fail(call, "Pair the Zebra printer in Android settings.", "NOT_SENT", stage, started, null);
                     return;
                 }
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S
                     || getContext().checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED) {
                     a.cancelDiscovery();
                 }
+                stage = "connect";
                 try (Guard guard = new Guard(d.createRfcommSocketToServiceRecord(SPP))) {
                     guard.socket.connect();
                     session = new ZebraProtocol(guard.socket.getInputStream(), guard.socket.getOutputStream(), () -> guard.arm(5));
@@ -181,11 +206,12 @@ public class ZebraPrinter extends Plugin {
                     call.resolve(result);
                 }
             } catch (IOException | RuntimeException e) {
+                String at = session != null ? session.stage : stage;
                 if (session != null && session.attempted)
-                    call.reject("Print outcome uncertain. Check the paper and queue before any reprint.", "UNCERTAIN");
-                else call.reject(e instanceof IllegalArgumentException ? e.getMessage()
+                    fail(call, "Print outcome uncertain. Check the paper and queue before any reprint.", "UNCERTAIN", at, started, e);
+                else fail(call, e instanceof IllegalArgumentException && session != null ? e.getMessage()
                     : e instanceof SecurityException ? "Allow Nearby devices in Android settings."
-                    : "Printer unavailable or no complete reply. Check range, power, media, cover and ZPL mode.", "NOT_SENT");
+                    : "Printer unavailable or no complete reply. Check range, power, media, cover and ZPL mode.", "NOT_SENT", at, started, e);
             }
         });
     }

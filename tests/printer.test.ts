@@ -1,11 +1,14 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { choosePrinter, copies, inspectPrinter, printNotice, printSample, printStatus, reconcilePrint, usableWidth } from '../src/lib/printer';
+import { checkChosenPrinter, choosePrinter, copies, inspectPrinter, printNotice, printSample, printStatus, reconcilePrint, usableWidth } from '../src/lib/printer';
+import { printFailure } from '../src/lib/printFailure';
+import { clearDiagnostics, configureDiagnostics, diagnosticsExport } from '../src/lib/diagnostics';
+import { deleteKv } from '../src/lib/db';
 import { requireTestBackend, checkService } from '../src/lib/noticeApproval';
 import type { IssuedRecord } from '../src/lib/types';
 import { getKv, getKvsByPrefix, putKv } from '../src/lib/db';
 import type { PrintAttempt } from '../src/lib/noticeJob';
 
-const transport = vi.hoisted(() => ({ print: vi.fn(), inspect: vi.fn() }));
+const transport = vi.hoisted(() => ({ print: vi.fn(), inspect: vi.fn(), checkPermissions: vi.fn(), listPaired: vi.fn() }));
 vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' },
   registerPlugin: () => transport,
@@ -116,4 +119,69 @@ it('a transmission nobody answered (the app closed at the question) is not taken
   await expect(printNotice(third, 'test')).rejects.toMatchObject({ code: 'CHECK_PRINT' });
   expect(transport.print).toHaveBeenCalledTimes(1);
   expect(await reconcilePrint(third, false)).toMatchObject({ state: 'unconfirmed', copies: 0, needsReconcile: false });
+});
+
+type Ev = { kind: string; [k: string]: unknown };
+const events = async () => JSON.parse(await (await diagnosticsExport('test')).text()).events as Ev[];
+
+it('a missing or zero-width inspection is renewed before the job, not failed in a millisecond (P0.2)', async () => {
+  await prepare();
+  configureDiagnostics(true);
+  await clearDiagnostics();
+  // The saved inspection is gone (a failed inspection deletes it): the job inspects again first.
+  await deleteKv('printer:' + paired.address);
+  expect(await printSample('test', 'calibration')).toBe(true);
+  expect(transport.inspect).toHaveBeenCalledTimes(2);
+  expect(transport.print).toHaveBeenCalledTimes(1);
+  // A zero width saved: renewed; the first renewal fails, the second (after a pause) is ready.
+  await putKv('printer:' + paired.address, { ...profile, width: 0, ready: false });
+  transport.inspect.mockRejectedValueOnce({ message: 'Printer unavailable', code: 'NOT_SENT', data: { stage: 'connect', ms: 3200, error: 'IOException' } }).mockResolvedValueOnce(profile);
+  expect(await printSample('test', 'calibration')).toBe(true);
+  expect(transport.print).toHaveBeenCalledTimes(2);
+  const jobs = (await events()).filter((e) => e.kind === 'printer_job');
+  expect(jobs.at(-1)).toMatchObject({ outcome: 'confirmed', refreshed: 2, job: expect.any(String) });
+  expect(typeof jobs.at(-1)!.ms).toBe('number');
+  expect((await events()).filter((e) => e.kind === 'printer_inspected')).toContainEqual(expect.objectContaining({ ok: false, native: 'connect', nativeMs: 3200, error: 'IOException' }));
+  configureDiagnostics(false);
+}, 15000);
+
+it('when the printer stays unavailable nothing is sent, the stage is kept and a retry is allowed (P0.2)', async () => {
+  await prepare();
+  configureDiagnostics(true);
+  await clearDiagnostics();
+  const fourth = { ...other, number: '00001234567890127777' };
+  await deleteKv('printer:' + paired.address);
+  transport.inspect.mockRejectedValue({ message: 'Turn on Bluetooth before printing.', code: 'NOT_SENT', data: { stage: 'adapter', ms: 2 } });
+  await expect(printNotice(fourth, 'test')).rejects.toMatchObject({ code: 'NOT_SENT' });
+  expect(transport.print).not.toHaveBeenCalled();
+  expect(transport.inspect).toHaveBeenCalledTimes(3); // prepare, then two bounded tries
+  const failed = (await events()).filter((e) => e.kind === 'printer_job').at(-1)!;
+  expect(failed).toMatchObject({ outcome: 'failed', stage: 'profile', native: 'adapter', handoff: fourth.handoffId, attempt: 1, refreshed: 2 });
+  expect(JSON.stringify(failed)).not.toContain(fourth.number);
+  // Failed before sending: not a print to reconcile, so the next job goes ahead.
+  expect(await printStatus(fourth)).toMatchObject({ needsReconcile: false, copies: 0 });
+  transport.inspect.mockResolvedValue(profile);
+  expect(await printNotice(fourth, 'test')).toBe(true);
+  configureDiagnostics(false);
+}, 15000);
+
+it('keeps the native stage and class name only, and says when the width was not reported (P0.2)', () => {
+  expect(printFailure('send', { message: 'Print outcome uncertain.', code: 'UNCERTAIN', data: { stage: 'write', ms: 812.4, error: 'IOException' } }))
+    .toEqual({ stage: 'send', code: 'UNCERTAIN', reason: 'Print outcome uncertain.', native: 'write', nativeMs: 812, error: 'IOException' });
+  expect(printFailure('send', { message: 'x', data: { stage: 'elsewhere', ms: -1, error: 'read failed: 00:11:22:33:44:55' } })).toEqual({ stage: 'send', reason: 'x' });
+  expect(() => usableWidth({ ...profile, width: 0 })).toThrow(/did not report its print width/);
+});
+
+it('on resume, says whether the chosen printer is still paired without asking for permission (P0.2)', async () => {
+  await choosePrinter(paired);
+  transport.checkPermissions.mockResolvedValue({ bluetooth: 'prompt' });
+  expect(await checkChosenPrinter()).toBe('unknown');
+  expect(transport.listPaired).not.toHaveBeenCalled();
+  transport.checkPermissions.mockResolvedValue({ bluetooth: 'granted' });
+  transport.listPaired.mockResolvedValue({ devices: [paired] });
+  expect(await checkChosenPrinter()).toBe('paired');
+  transport.listPaired.mockResolvedValue({ devices: [] });
+  expect(await checkChosenPrinter()).toBe('unpaired');
+  await choosePrinter(null);
+  expect(await checkChosenPrinter()).toBe('none');
 });

@@ -721,6 +721,43 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const liveReissue = await issue702({ reissueOf: original });
     expect((await call('GET', `/api/console/infringements/${liveReissue}`, { staff: sup })).json.infringement).toMatchObject({ status: 'issued', caseClass: 'operational' });
     expect((await call('GET', `/api/console/infringements/${original}`, { staff: sup })).json.infringement.status).toBe('voided');
+    // Review round 15: an unknown notice nothing decided (an older instance issued it) is replaced like a legacy one;
+    // one a supervisor classed unknown is not.
+    const undecided = await issue702();
+    await db.query("update infringements set case_class = 'unknown' where number = $1", [undecided]);
+    const r1 = await issue702({ reissueOf: undecided });
+    expect((await call('GET', `/api/console/infringements/${r1}`, { staff: sup })).json.infringement).toMatchObject({ status: 'issued', caseClass: 'operational' });
+    const decidedNo = await issue702();
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [decidedNo]);
+    await call('POST', `/api/console/infringements/${decidedNo}/case-class`, { staff: sup, body: { caseClass: 'unknown', reason: 'Cannot tell' } });
+    const r2 = await issue702({ reissueOf: decidedNo });
+    expect((await call('GET', `/api/console/infringements/${r2}`, { staff: sup })).json.infringement).toMatchObject({ status: 'rejected', rejection: { code: 'reissue' } });
+  });
+
+  it('review round 15: after the first live pass, what older instances write in a rolling deploy is classed too', async () => {
+    const legacy = await issue702();
+    const unknown = await issue702();
+    const decided = await issue702();
+    // The first pass ran live (earlier tests); older instances then wrote these.
+    await db.query("delete from audit_log where action = 'legacy_notices_classified'");
+    await db.query("insert into audit_log (actor, role, action, entity, entity_id, data) values ('system', 'system', 'legacy_notices_classified', 'infringements', 'case_class', $1)", [JSON.stringify({ to: 'operational', count: 0, testServer: false })]);
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [legacy]);
+    await db.query("update infringements set case_class = 'unknown' where number = any($1)", [[unknown, decided]]);
+    await db.query("insert into infringement_events (number, actor, actor_role, action, data) values ($1, 'S1', 'supervisor', 'case_classified', $2)", [decided, JSON.stringify({ from: 'legacy', to: 'unknown' })]);
+    // The next class-filtered action (the posting queue) classes the first two, audited.
+    expect((await call('GET', '/api/console/posting-queue', { staff: sup })).status).toBe(200);
+    const cls = async (n: string) => (await call('GET', `/api/console/infringements/${n}`, { staff: sup })).json.infringement.caseClass;
+    expect([await cls(legacy), await cls(unknown), await cls(decided)]).toEqual(['operational', 'operational', 'unknown']);
+    // (Other tests' unclassed notices in this database are counted too.)
+    const late = (await db.query("select data from audit_log where action = 'late_notices_classified' order by id desc limit 1")).rows[0]!.data;
+    expect(late).toMatchObject({ to: 'operational' });
+    expect(late.count).toBeGreaterThanOrEqual(2);
+    // A server classed first as a test server leaves them.
+    await db.query("update audit_log set data = $1 where action = 'legacy_notices_classified'", [JSON.stringify({ to: 'legacy', count: 0, testServer: true })]);
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [legacy]);
+    expect(await classifyLegacyNotices(db, false)).toBe(0);
+    expect(await cls(legacy)).toBe('legacy');
+    await db.query("update infringements set case_class = 'operational' where number = $1", [legacy]);
   });
 
   it('review R06: a scan keeps the officer who captured it, apart from the officer who uploaded it', async () => {

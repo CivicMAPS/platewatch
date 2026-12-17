@@ -14,7 +14,8 @@ alter table scans add column if not exists claimed_officer text;
 -- Notices from before this migration that are not signed as a test are 'legacy' until the server
 -- first starts (server/db.ts classifyLegacyNotices), once: operational when live; a test server leaves them 'legacy'.
 -- The default stays 'legacy': a notice an older instance issues during a rolling deploy (it never sets
--- the class) is left for a supervisor to class, not fixed as 'unknown'.
+-- the class) is not fixed as 'unknown'; a server classed live classes it at its next class-filtered
+-- action, and a test server leaves it for a supervisor.
 alter table infringements add column if not exists case_class text not null default 'legacy';
 alter table infringements drop constraint if exists infringements_case_class_check;
 alter table infringements add constraint infringements_case_class_check check (case_class in ('operational', 'test', 'unknown', 'legacy'));

@@ -1098,8 +1098,7 @@ export async function removeOutbox(key: string, queuedAt: number): Promise<void>
  * `here`: the officer's choice to send them to the server connected now; `discard`: off the queue
  * (the records stay on this device). Returns how many rows changed.
  */
-export async function releaseHeld(action: 'here' | 'discard'): Promise<number> {
-  const here = outboxDestination();
+export async function releaseHeld(action: 'here' | 'discard', here: string = outboxDestination()): Promise<number> {
   if (action === 'here' && !here) return 0;
   const tx = (await db()).transaction('outbox', 'readwrite');
   let n = 0;

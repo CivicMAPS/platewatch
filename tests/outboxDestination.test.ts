@@ -57,6 +57,7 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 it('keeps records queued under one server off another, and sends them when it is back', async () => {
+  await syncNow(); // registered with A: records queued now are A's
   await putHotEvent(event('e1'));
   await putFlag(tag('TAG1'));
   connect(B);
@@ -245,4 +246,22 @@ it('a notice signed with no backend set waits for none: listed apart, never as w
   await putKvsAndQueue([], [{ kind: 'infringement', id: 'N7', owner: '' }, { kind: 'service', id: '|N7' }]);
   expect((await getOutbox()).map((o) => o.owner)).toEqual(['', '']);
   expect(await outboxSummary(A)).toMatchObject({ waiting: 0, notices: 2 });
+});
+
+it('Review round 15: records made while the saved server is unverified or held wait for the next verified server', async () => {
+  // A typo server: it does not answer as PlateWatch, so this device never registers with it.
+  const typo = 'https://typo.example';
+  connect(typo);
+  await putHotEvent(event('t1'));
+  expect((await getOutbox()).map((o) => o.dest)).toEqual(['']);
+  // Save and verify holds sync: still not bound, even to a server registered with before.
+  connect(A);
+  await syncNow();
+  holdSync(true);
+  await putHotEvent(event('t2'));
+  expect((await getOutbox()).find((o) => o.key === 'hotEvent:t2')?.dest).toBe('');
+  holdSync(false);
+  await syncNow();
+  expect(sentEvents(A)).toEqual(expect.arrayContaining(['t1', 't2']));
+  expect(await getOutbox()).toEqual([]);
 });

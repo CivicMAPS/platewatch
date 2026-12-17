@@ -85,8 +85,27 @@ const TAG_CHANGE_KEY = serverKey(TAG_CURSOR_NAMES[3]);
 const LIST_CURSOR_KEY = () => `${LIST_CURSOR_PREFIX}${serverScope()}:${settingsRef().officerNumber?.trim() ?? ''}`;
 const LIST_MODE_KEY = serverKey('backendListMode');
 const LISTS_SEEDED_KEY = serverKey('backendListsSeeded');
-/** The server queued changes are for: this one while connected, '' while none is (review R03). */
-const destination = () => (isConfigured() ? serverScope() : '');
+/**
+ * Servers this device has registered with: a PlateWatch server answered and took the key. Only these
+ * bind queued records (review R03), so a mistyped or refused server never holds the officer's work.
+ */
+const verifiedScopes = new Set<string>();
+/**
+ * The server queued changes are for: this one while connected, verified and not held by Save and
+ * verify; '' otherwise (claimed by the next verified server). Read synchronously; see verifiedScopes.
+ */
+const destination = () => {
+  const sc = serverScope();
+  return isConfigured() && !syncHeld && verifiedScopes.has(sc) ? sc : '';
+};
+/** The server Settings counts the queue against: the one saved, verified or not. */
+const shownScope = () => (isConfigured() ? serverScope() : '');
+/** Marks the saved server verified when this device holds a registration with it. */
+const loadVerified = (): Promise<void> => {
+  const sc = serverScope();
+  const key = DEVICE_KEY();
+  return getKv<BackendState['device']>(key).then((d) => { if (d) verifiedScopes.add(sc); }).catch(() => undefined);
+};
 const profileScope = () => JSON.stringify([serverScope(), settingsRef().officerNumber?.trim(), settingsRef().backendToken?.trim()]);
 
 let settingsRef: () => Settings = () => ({}) as Settings;
@@ -214,6 +233,7 @@ export async function registerDevice(): Promise<NonNullable<BackendState['device
   // Stored only if the backend did not change while registering (the next sync registers again).
   if (DEVICE_KEY() !== key) return device;
   await putKv(key, device);
+  verifiedScopes.add(sc);
   setState({ device });
   return device;
 }
@@ -1068,7 +1088,7 @@ export function syncNow(): Promise<void> {
       const lastSyncAt = Date.now();
       await putKv(LAST_KEY(), lastSyncAt);
       setState({ lastSyncAt });
-      const left = await outboxSummary(destination());
+      const left = await outboxSummary(shownScope());
       const missing = left.refused.filter((it) => it.error.startsWith('Missing local record'));
       if (missing.length) throw new Error(`${missing.length} queued records are missing. Reconcile with the server.`);
       const blocking = left.refused.filter((it) => !it.superseded);
@@ -1314,7 +1334,7 @@ async function assignLegacyOwners(): Promise<void> {
 /** Call once the app's settings are loaded: binds the rows queued before 1.6.7 (see bindLegacyOutbox). */
 export function bindLegacyQueue(): Promise<void> {
   // Never rejects: syncNow waits on it, and one failed read must not stop every later sync.
-  legacyBound = bindLegacyOutbox(destination()).then(assignLegacyOwners).then(() => refreshQueueState()).catch((e: unknown) => console.warn('[backend] queue from before 1.6.7 not bound', e));
+  legacyBound = loadVerified().then(() => bindLegacyOutbox(destination())).then(assignLegacyOwners).then(() => refreshQueueState()).catch((e: unknown) => console.warn('[backend] queue from before 1.6.7 not bound', e));
   return legacyBound;
 }
 
@@ -1323,6 +1343,7 @@ export function installBackend(getSettings: () => Settings): void {
   settingsRef = getSettings;
   setOutboxDestination(destination);
   setSigningScope(serverScope);
+  void loadVerified();
   void reconcileIssued().catch(() => undefined);
   if (typeof window === 'undefined') return;
   const configured = isConfigured();
@@ -1430,7 +1451,8 @@ export async function resolveRefusedRecord(key: string, action: 'retry' | 'dismi
 
 /** Settings → held records: send them to the server connected now, or take them off the queue (review R03). */
 export async function releaseHeldRecords(action: 'here' | 'discard'): Promise<number> {
-  const n = await releaseHeld(action);
+  // The server Settings shows (being verified or not): the officer chose it for these records.
+  const n = await releaseHeld(action, shownScope());
   await refreshQueueState();
   if (n && action === 'here') void syncNow();
   return n;
@@ -1438,7 +1460,7 @@ export async function releaseHeldRecords(action: 'here' | 'discard'): Promise<nu
 
 /** The queue counts Settings shows: to send, refused, held for another server (review R10). */
 async function refreshQueueState(): Promise<void> {
-  const q = await outboxSummary(destination());
+  const q = await outboxSummary(shownScope());
   setState({ pending: q.waiting, refused: q.refused, elsewhere: q.elsewhere, notices: q.notices });
 }
 
@@ -1450,6 +1472,7 @@ export function backendSettingsChanged(opts: { sync?: boolean } = {}): void {
   setState({ configured: isConfigured(), device: undefined, lastSyncAt: undefined, lastDeliveredAt: undefined, lastError: undefined });
   // Show this server's registration (none yet for a new server: the next sync registers).
   void getKv<BackendState['device']>(DEVICE_KEY()).then((device) => device && setState({ device }));
+  void loadVerified().then(() => refreshQueueState());
   void getKv<number>(LAST_KEY()).then((lastSyncAt) => lastSyncAt && setState({ lastSyncAt }));
   void getKv<number>(DELIVERED_KEY()).then((lastDeliveredAt) => lastDeliveredAt && setState({ lastDeliveredAt }));
   void refreshQueueState();

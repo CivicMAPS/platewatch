@@ -155,14 +155,39 @@ export async function tx<T>(db: Db, fn: (c: Tx) => Promise<T>): Promise<T> {
  * server. A test server leaves them 'legacy' (never acted on) for staff to decide, and a later live
  * start does not class them: they may be test-mode notices. Audited; returns how many became operational.
  */
+/** Notices that were issued (not an allocation, a cancelled allocation or a rejected statement). */
+const ISSUED_STATUSES = "('issued', 'void_requested', 'paid', 'voided')";
+
 export async function classifyLegacyNotices(db: Db, testServer: boolean): Promise<number> {
+  // Nothing to class (the usual case): no lock, no transaction.
+  if (!(await db.query(`select 1 from infringements where case_class in ('legacy', 'unknown') and status in ${ISSUED_STATUSES} limit 1`)).rowCount) return 0;
   return tx(db, async (q) => {
     await q.query('select pg_advisory_xact_lock(hashtext($1))', ['platewatch:legacy_notices_classified']);
-    if ((await q.query("select 1 from audit_log where action = 'legacy_notices_classified' limit 1")).rowCount) return 0;
-    const n = testServer
-      ? (await q.query<{ n: number }>("select count(*)::int as n from infringements where case_class = 'legacy'")).rows[0]!.n
-      : (await q.query("update infringements set case_class = 'operational' where case_class = 'legacy'")).rowCount ?? 0;
-    await q.query("insert into audit_log (actor, role, action, entity, entity_id, data) values ('system', 'system', 'legacy_notices_classified', 'infringements', 'case_class', $1)", [JSON.stringify({ to: testServer ? 'legacy' : 'operational', count: n, testServer })]);
-    return testServer ? 0 : n;
+    const first = (await q.query<{ data: { testServer?: boolean } }>("select data from audit_log where action = 'legacy_notices_classified' order by id limit 1")).rows[0];
+    if (!first) {
+      const n = testServer
+        ? (await q.query<{ n: number }>("select count(*)::int as n from infringements where case_class = 'legacy'")).rows[0]!.n
+        : (await q.query("update infringements set case_class = 'operational' where case_class = 'legacy'")).rowCount ?? 0;
+      await q.query("insert into audit_log (actor, role, action, entity, entity_id, data) values ('system', 'system', 'legacy_notices_classified', 'infringements', 'case_class', $1)", [JSON.stringify({ to: testServer ? 'legacy' : 'operational', count: n, testServer })]);
+      return testServer ? 0 : n;
+    }
+    // Review round 15: once classed live, a live server classes what older instances still running in a
+    // rolling deploy write ('legacy' by the column default, or 'unknown' from an allocation they then
+    // issued) operational too, unless something decided it is unknown. A test server, or a live one
+    // classed first as a test server, leaves them for a supervisor.
+    if (testServer || first.data?.testServer !== false) return 0;
+    const n = (await q.query(
+      `update infringements i set case_class = 'operational', updated_at = now(), change_no = nextval('change_seq')
+        where i.status in ${ISSUED_STATUSES} and (i.case_class = 'legacy' or (i.case_class = 'unknown' and not ${UNKNOWN_DECIDED_SQL('i.number')}))`)).rowCount ?? 0;
+    if (n) await q.query("insert into audit_log (actor, role, action, entity, entity_id, data) values ('system', 'system', 'late_notices_classified', 'infringements', 'case_class', $1)", [JSON.stringify({ to: 'operational', count: n })]);
+    return n;
   });
 }
+
+/**
+ * SQL: something decided this 'unknown' notice is unknown, so it is never classed operational by
+ * itself: a supervisor's class (a case_classified event to unknown), or an issue on a test server (the
+ * issued event records testServer). Left: an issue by an older instance during a rolling deploy.
+ */
+export const UNKNOWN_DECIDED_SQL = (number: string) => `exists (select 1 from infringement_events e where e.number = ${number} and (
+  (e.action = 'case_classified' and e.data->>'to' = 'unknown') or (e.action = 'issued' and (e.data->>'testServer')::boolean is true)))`;

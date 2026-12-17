@@ -10,7 +10,7 @@ import { canonical, GENESIS_HASH, keyIdOf, sha256Hex, verifyStatement } from '..
 import { councilName } from '../src/lib/listIndex';
 import { buildEvidencePackage, handoffPhotoMeta, type PackagePhoto } from './evidencePackage';
 import { normalisePlate, plateKey } from '../src/lib/plate';
-import { classifyLegacyNotices, tx, txChanges, type Db, type Tx } from './db';
+import { classifyLegacyNotices, tx, UNKNOWN_DECIDED_SQL, txChanges, type Db, type Tx } from './db';
 import { applyCors, CONSOLE_ROLES, HttpError, MANAGER_ROLES, need, num, readBody, Router, send, STAFF_ROLES, str, type Ctx, type StaffRole } from './http';
 import { councilDay, recordResponse, registerSafety, upsertHit, type SafetyConfig } from './safety';
 import { acceptBundle, recordInfringementEvent, VOID_REASONS, type BundleIn } from './verify';
@@ -174,8 +174,9 @@ export function createApp(db: Db, cfg: Config) {
    * action by class. The standalone server does it at start; a host that runs migrate and createApp
    * itself (the CivicMAPS host) gets it here, on first use.
    */
-  let legacyClassed: Promise<unknown> | null = null;
-  const classLegacy = () => (legacyClassed ??= classifyLegacyNotices(db, !!cfg.testIssues).catch((e: unknown) => { legacyClassed = null; throw e; }));
+  // Run on each class-filtered action (cheap when nothing is unclassed): it also classes what older
+  // instances write during a rolling deploy, after the first pass (review round 15).
+  const classLegacy = () => classifyLegacyNotices(db, !!cfg.testIssues);
   const classRefusal = (cls: string) => cls === 'unknown'
     ? 'This notice is of unknown class (not signed as a test, issued on a test server or before classes were kept): it is not acted on.'
     : cfg.testIssues ? 'This server is in test issue mode: only test notices are acted on.' : 'This is a test notice: it is not acted on by a live server.';
@@ -934,10 +935,7 @@ export function createApp(db: Db, cfg: Config) {
       // An 'unknown' notice opens to operational on a live server only when nothing decided it is
       // unknown: not a supervisor (a case_classified event), and not an issue on a test server (the
       // issued event records the mode). Left: one an older instance issued during a rolling deploy.
-      const decided = x.case_class === 'unknown' && (await q.query(
-        `select 1 from infringement_events where number = $1 and (
-           (action = 'case_classified' and data->>'to' = 'unknown') or (action = 'issued' and (data->>'testServer')::boolean is true)) limit 1`,
-        [c.params.number])).rowCount;
+      const decided = x.case_class === 'unknown' && (await q.query(`select ${UNKNOWN_DECIDED_SQL('$1')} as d`, [c.params.number])).rows[0]!.d;
       const open = x.case_class === 'legacy' || (x.case_class === 'unknown' && !cfg.testIssues && b.caseClass === 'operational' && !decided);
       if (!open) throw new HttpError(409, 'case_class', decided ? 'This notice was classed unknown by a supervisor or issued on a test server; it stays unknown.' : `This notice is already classed ${x.case_class}.`);
       await q.query("update infringements set case_class = $2, updated_at = now(), change_no = nextval('change_seq') where number = $1", [c.params.number, b.caseClass]);

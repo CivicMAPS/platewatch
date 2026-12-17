@@ -1,7 +1,7 @@
 // Review 95a76e4, R01, R02 and R05: a hot-list answer or host result stays with its own group, and a
 // report meant for one host is kept for it, never dropped or sent to another.
 import { afterEach, expect, it, vi } from 'vitest';
-import { checkDeadline, flushDeliveries, openHotAlert, pollLiveNow, resetSafety, respond, safetyState } from '../src/lib/safety';
+import { cancelCode1, checkDeadline, flushDeliveries, openHotAlert, pollLiveNow, resetSafety, respond, safetyState } from '../src/lib/safety';
 import { hot } from './fixtures';
 
 const list = hot(['ABC123', 'XYZ789']);
@@ -307,4 +307,56 @@ it('R02 follow-up: a development host with no backend set up is no host: hits st
   await x;
   await flushDeliveries(Date.now() + 60_000);
   expect(safetyState().deliveries).toEqual([]);
+});
+
+it('Review round 13: a Code 1 raised again without live proof keeps the first one, and a cancel reaches both', async () => {
+  const raiseCode1 = vi.fn(async () => ({ id: `c${raiseCode1.mock.calls.length}` }));
+  const cancelCode1Host = vi.fn(async () => undefined);
+  // No live feed: whether the first is open at dispatch is not known.
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1, cancelCode1: cancelCode1Host } });
+  await respond('code1', '', '4471');
+  await respond('code1', '', '4471');
+  expect(raiseCode1).toHaveBeenCalledTimes(2);
+  expect(safetyState().code1).toMatchObject({ id: 'c2', status: 'sent' });
+  expect(safetyState().code1Earlier).toEqual([expect.objectContaining({ id: 'c1', officerNumber: '4471' })]);
+  await cancelCode1('raised in error');
+  await new Promise((r) => setTimeout(r, 0));
+  expect(cancelCode1Host.mock.calls.map((c) => (c as unknown[])[0]).sort()).toEqual(['c1', 'c2']);
+  expect(safetyState().code1).toBeNull();
+  expect(safetyState().code1Earlier).toEqual([]);
+});
+
+it('Review round 13: a pending cancel of the first Code 1 is kept when another is raised, and retried', async () => {
+  const raiseCode1 = vi.fn(async () => ({ id: `c${raiseCode1.mock.calls.length}` }));
+  let fail = true;
+  const cancelCode1Host = vi.fn(async () => { if (fail) throw Object.assign(new Error('offline'), { status: 0 }); });
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1, cancelCode1: cancelCode1Host } });
+  await respond('code1', '', '4471');
+  await cancelCode1('wrong plate');
+  expect(safetyState().code1).toMatchObject({ id: 'c1', cancelRequested: 'wrong plate' });
+  await respond('code1', '', '4471');
+  expect(safetyState().code1).toMatchObject({ id: 'c2' });
+  expect(safetyState().code1Earlier).toEqual([expect.objectContaining({ id: 'c1', cancelRequested: 'wrong plate' })]);
+  fail = false;
+  await cancelCode1('both in error');
+  await new Promise((r) => setTimeout(r, 0));
+  expect(cancelCode1Host).toHaveBeenCalledWith('c1', 'wrong plate', '4471');
+  expect(cancelCode1Host).toHaveBeenCalledWith('c2', 'both in error', '4471');
+  expect(safetyState().code1Earlier).toEqual([]);
+});
+
+it('Review round 13: a live poll drops an earlier Code 1 that dispatch shows closed or no longer lists', async () => {
+  const raiseCode1 = vi.fn(async () => ({ id: `c${raiseCode1.mock.calls.length}` }));
+  let own: { id: string; kind: string; status: string }[] = [{ id: 'c1', kind: 'code1', status: 'active' }];
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1 } });
+  await respond('code1', '', '4471');
+  await respond('code1', '', '4471');
+  expect(safetyState().code1Earlier?.map((e) => e.id)).toEqual(['c1']);
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1, liveAlerts: async () => ({ own, branch_code1: [] }) } });
+  await new Promise((r) => setTimeout(r, 2));
+  await pollLiveNow();
+  expect(safetyState().code1Earlier?.map((e) => e.id)).toEqual(['c1']);
+  own = [{ id: 'c1', kind: 'code1', status: 'closed' }];
+  await pollLiveNow();
+  expect(safetyState().code1Earlier).toEqual([]);
 });

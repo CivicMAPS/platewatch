@@ -231,7 +231,7 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
       r.officerNumber, r.offenceAt ? new Date(r.offenceAt) : null, caseClass(r, !!opts.testServer),
     ],
   );
-  await event(c, number, { actor: r.officerNumber, role: 'officer', action: 'issued', from: 'allocated', to: 'issued', data: { offenceCode: r.offenceCode, overridden: r.offenceOverridden, reissueOf: r.reissueOf ?? null, handoffContract: contract.profile } });
+  await event(c, number, { actor: r.officerNumber, role: 'officer', action: 'issued', from: 'allocated', to: 'issued', data: { offenceCode: r.offenceCode, overridden: r.offenceOverridden, reissueOf: r.reissueOf ?? null, handoffContract: contract.profile, testServer: !!opts.testServer } });
   return { number, status: 'issued' };
 }
 

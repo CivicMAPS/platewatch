@@ -690,6 +690,14 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await db.query("update infringements set case_class = 'unknown' where number = $1", [b]);
     expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'unknown', reason: 'x' } })).status).toBe(409);
     expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'operational', reason: 'Checked' } })).json).toEqual({ caseClass: 'operational' });
+    // Review round 13: not one a supervisor classed unknown, nor one issued on a test server.
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [b]);
+    expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'unknown', reason: 'Cannot tell' } })).json).toEqual({ caseClass: 'unknown' });
+    expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'operational', reason: 'Override' } })).status).toBe(409);
+    await db.query("delete from infringement_events where number = $1 and action = 'case_classified'", [b]);
+    await db.query("insert into infringement_events (number, actor, actor_role, action, from_status, to_status, data) values ($1, '4471', 'officer', 'issued', 'allocated', 'issued', $2)", [b, JSON.stringify({ testServer: true })]);
+    expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'operational', reason: 'Override' } })).status).toBe(409);
+    await db.query("delete from infringement_events where number = $1 and action = 'issued' and data->>'testServer' = 'true'", [b]);
     await db.query("update infringements set case_class = 'legacy' where number = $1", [b]);
     // First start live: operational, once.
     await db.query("delete from audit_log where action = 'legacy_notices_classified'");
@@ -1332,6 +1340,16 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       await db.query("update infringements set status = 'voided' where number = $1", [number]);
       expect((await webhook(paidEvent('evt_void', `cs_test_${checkouts.length}`, number, json.penaltyCents))).body).toEqual({ state: 'refund_required' });
       expect((await db.query('select status from infringements where number = $1', [number])).rows[0].status).toBe('voided');
+    });
+
+    it('R07: a notice not of the server\'s mode class is shown but not paid online', async () => {
+      const number = await issue702();
+      for (const cls of ['unknown', 'legacy', 'test']) {
+        await db.query('update infringements set case_class = $2 where number = $1', [number, cls]);
+        expect((await lookup(number, 'QXS987', '203.0.113.30')).json).toMatchObject({ status: 'unpaid', payOnline: false });
+        const res = await fetch(`${base}/api/public/com/notices/${number}/checkout`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.30' }, body: JSON.stringify({ plate: 'QXS987' }) });
+        expect(res.status).toBeGreaterThanOrEqual(400);
+      }
     });
 
     it('Review: one open request per notice, shown to the customer and in the console', async () => {

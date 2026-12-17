@@ -18,7 +18,7 @@ import { acceptAmendment, acceptedAmendments, type AmendmentIn } from './amendme
 import { applyAmendments, scanPhotoId } from '../src/lib/evidenceAmend';
 import { TAG_REMOVAL_REASONS } from '../src/lib/tagSync';
 import { officerDigits } from '../src/lib/inNumber';
-import { scanOfficer } from './scanOfficer';
+import { scanOfficer, verifiedOfficer } from './scanOfficer';
 import { validPermitDate } from '../src/lib/permit';
 
 import { developmentAuth, type Auth } from './auth';
@@ -272,8 +272,9 @@ export function createApp(db: Db, cfg: Config) {
     // captured: a shared handset may send another officer's earlier, offline captures.
     const uploader = officer ?? await deviceOfficer(c);
     // The officer the server knows is sending (OIDC, a session or the hosted principal): a capture
-    // officer that differs is kept as claimed, not verified.
-    const verified = principal(c)?.officerNumber?.trim() || officer;
+    // officer that differs is kept as claimed, not verified. 'unknown' (no number on the account or
+    // device) is no officer: it verifies nothing and never replaces the capture officer.
+    const verified = verifiedOfficer(principal(c)?.officerNumber, officer);
     const b = await c.body<{ scans?: unknown[]; observations?: unknown[]; hotEvents?: unknown[] }>();
     const accepted = { scans: [] as string[], observations: [] as string[], hotEvents: [] as string[] };
     const rejected: { kind: string; id: string; error: string }[] = [];
@@ -927,8 +928,15 @@ export function createApp(db: Db, cfg: Config) {
     const out = await txChanges(db, async (q) => {
       const x = (await q.query<{ case_class: string; status: string }>('select case_class, status from infringements where number = $1 for update', [c.params.number])).rows[0];
       if (!x) throw new HttpError(404, 'not_found', 'No such infringement.');
-      const open = x.case_class === 'legacy' || (x.case_class === 'unknown' && !cfg.testIssues && b.caseClass === 'operational');
-      if (!open) throw new HttpError(409, 'case_class', `This notice is already classed ${x.case_class}.`);
+      // An 'unknown' notice opens to operational on a live server only when nothing decided it is
+      // unknown: not a supervisor (a case_classified event), and not an issue on a test server (the
+      // issued event records the mode). Left: one an older instance issued during a rolling deploy.
+      const decided = x.case_class === 'unknown' && (await q.query(
+        `select 1 from infringement_events where number = $1 and (
+           (action = 'case_classified' and data->>'to' = 'unknown') or (action = 'issued' and (data->>'testServer')::boolean is true)) limit 1`,
+        [c.params.number])).rowCount;
+      const open = x.case_class === 'legacy' || (x.case_class === 'unknown' && !cfg.testIssues && b.caseClass === 'operational' && !decided);
+      if (!open) throw new HttpError(409, 'case_class', decided ? 'This notice was classed unknown by a supervisor or issued on a test server; it stays unknown.' : `This notice is already classed ${x.case_class}.`);
       await q.query("update infringements set case_class = $2, updated_at = now(), change_no = nextval('change_seq') where number = $1", [c.params.number, b.caseClass]);
       await recordInfringementEvent(q, c.params.number!, { actor: s.name, role: s.role, action: 'case_classified', from: x.status, to: x.status, reason, data: { from: x.case_class, to: b.caseClass } });
       return { caseClass: b.caseClass as string, from: x.case_class };
@@ -1255,7 +1263,7 @@ export function createApp(db: Db, cfg: Config) {
   if (cfg.publicNotices && !cfg.principal) {
     registerPublicNotices(r, db, {
       council: cfg.council, councilName: councilName(cfg.council), timeZone: cfg.safety.timeZone, photos: cfg.photos, now,
-      linkSecret: cfg.publicNotices.linkSecret, stripe: cfg.publicNotices.stripe, audit,
+      linkSecret: cfg.publicNotices.linkSecret, stripe: cfg.publicNotices.stripe, audit, caseClass: modeClass(),
     });
   }
 

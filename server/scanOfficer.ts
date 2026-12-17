@@ -19,6 +19,15 @@ export function sameOfficer(a: string, b: string): boolean {
   try { return officerDigits(a) === officerDigits(b); } catch { return a.trim() === b.trim(); }
 }
 
+/** The first officer the server knows is sending; 'unknown' (no number held) and blanks are none. */
+export function verifiedOfficer(...candidates: (string | undefined)[]): string | undefined {
+  for (const v of candidates) {
+    const t = v?.trim();
+    if (t && t.toLowerCase() !== 'unknown') return t;
+  }
+  return undefined;
+}
+
 export function scanOfficer(meta: { officerNumber?: unknown } | undefined, legacy: unknown, signedIn: string | undefined): { officer: string | null; source: OfficerSource | null; claimed?: string } {
   if (meta?.officerNumber !== undefined) {
     const value = str(meta.officerNumber, 12).trim();

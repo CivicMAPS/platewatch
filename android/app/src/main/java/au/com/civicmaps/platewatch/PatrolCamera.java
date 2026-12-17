@@ -21,6 +21,7 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Base64;
 import android.util.Rational;
+import android.util.Range;
 import android.util.Size;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -144,6 +145,15 @@ public class PatrolCamera extends Plugin {
     private static final long VARIANT_WINDOW_WALKING_MS = 10_000, VARIANT_WINDOW_VEHICLE_MS = 10_000;
     /** Owner decision 2026-12-06: OCR rate steps down as the phone heats up. */
     private final ThermalPacer pacer = new ThermalPacer();
+    /** 17 Dec 2026: last plate-shaped line read (elapsedRealtime); walking with none for 10 s slows the camera. */
+    private long lastPlateAt;
+    /** Camera frame-rate cap now applied (0 none, -1 not yet applied to this binding) and its AE range. */
+    private int appliedFpsCap = -1;
+    private int[] fpsRange;
+    private Runnable headroomPoll;
+    /** Plate focus options, kept so the frame-rate range can be applied with them (one options set). */
+    private MeteringRectangle focusRegion;
+    private boolean focusContinuous, focusAf, focusAe;
     private Object thermalListener;
     /**
      * Owner decision 2026-12-06 (5 Dec field test: a walking patrol got 0 frames): if no frame
@@ -386,7 +396,11 @@ public class PatrolCamera extends Plugin {
         if (flash) camera.getCameraControl().enableTorch(torchOn);
         showTorch();
         camera.getCameraInfo().getZoomState().observe(getActivity(),this::onZoomState);
+        // A new binding starts at the camera's own frame rate, with a fresh 10 s before idle.
+        appliedFpsCap = -1; fpsRange = null; focusRegion = null;
+        lastPlateAt = SystemClock.elapsedRealtime();
         applyPlateFocus();
+        updateFrameRate();
         // Closed with an error (another camera user took it): retry once.
         camera.getCameraInfo().getCameraState().observe(getActivity(),state -> {
             if (state.getError()!=null && current.equals(session)) retryCamera(current,vehicle,"error "+state.getError().getCode());
@@ -451,13 +465,37 @@ public class PatrolCamera extends Plugin {
         PowerManager.OnThermalStatusChangedListener l = status -> {
             boolean wasHot = pacer.hot();
             pacer.thermal(status);
-            if (wasHot!=pacer.hot()) getActivity().runOnUiThread(this::showStatus);
+            heatChanged(wasHot);
         };
         pm.addThermalStatusListener(ContextCompat.getMainExecutor(getContext()),l);
         thermalListener = l;
+        // API 30+: the headroom forecast lets the patrol slow down before the phone throttles.
+        // Android returns NaN when asked more than about once a second; every 10 s is plenty.
+        if (Build.VERSION.SDK_INT>=30) {
+            headroomPoll = new Runnable() {
+                @Override public void run() {
+                    if (session==null || headroomPoll!=this) return;
+                    boolean wasHot = pacer.hot();
+                    if (Build.VERSION.SDK_INT>=30) pacer.headroom(pm.getThermalHeadroom(HEADROOM_FORECAST_S));
+                    heatChanged(wasHot);
+                    later.postDelayed(this,HEADROOM_POLL_MS);
+                }
+            };
+            headroomPoll.run();
+        }
+    }
+
+    private static final int HEADROOM_FORECAST_S = 30;
+    private static final long HEADROOM_POLL_MS = 10_000;
+
+    /** The heat level may have moved: heat indicator and camera frame rate follow it. */
+    private void heatChanged(boolean wasHot) {
+        if (wasHot!=pacer.hot()) showStatus();
+        updateFrameRate();
     }
 
     private void unwatchThermal() {
+        if (headroomPoll!=null) { later.removeCallbacks(headroomPoll); headroomPoll = null; }
         if (Build.VERSION.SDK_INT<29 || thermalListener==null) return;
         PowerManager pm = (PowerManager)getContext().getSystemService(Context.POWER_SERVICE);
         pm.removeThermalStatusListener((PowerManager.OnThermalStatusChangedListener)thermalListener);
@@ -627,7 +665,7 @@ public class PatrolCamera extends Plugin {
         ring.setColor(Color.WHITE);
         ring.setStroke((int)dp(5),0xFF9CA3AF);
         shutter.setBackground(ring);
-        shutter.setOnClickListener(v -> shutterRequested = true);
+        shutter.setOnClickListener(v -> { shutterRequested = true; lastPlateAt = SystemClock.elapsedRealtime(); });
         shutterButton = shutter;
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams((int)dp(76),(int)dp(76));
         sp.setMargins((int)dp(16),0,(int)dp(16),0);
@@ -929,6 +967,7 @@ public class PatrolCamera extends Plugin {
         // 6.3: and not while an OCR run is in flight, so its completion lands in the window it started in.
         if (diagnostics && stats.canClose(SystemClock.elapsedRealtime(),STATS_INTERVAL_MS)) emitStats();
         framesSinceBind++;
+        updateFrameRate();
         // 1.6.0: a result screen is open over the patrol (camera kept bound for a quick return): no reads.
         if (panelHidden) {frame.close();return;}
         boolean manual = shutterRequested;
@@ -988,6 +1027,7 @@ public class PatrolCamera extends Plugin {
                 String plate = PlateRules.reading(PlateRules.registrationState(regState,areaState),plateText(line));
                 if (!PlateRules.autoCapture(plate)) {notPlate++;continue;}
                 plateLines++;
+                lastPlateAt = now;
                 if (!seen.add(plate)) continue;
                 ReadVotes.Car car = votes.add(plate,now,vehicle ? VARIANT_WINDOW_VEHICLE_MS : VARIANT_WINDOW_WALKING_MS);
                 if (recentlyCaptured(plate,now,vehicle,frame,rotation,visible,shifted(box,read.left,read.top))) { reportVotes(car,now); continue; }
@@ -1151,18 +1191,67 @@ public class PatrolCamera extends Plugin {
             float sx = sensor%180==0 ? fw : fh, sy = sensor%180==0 ? fh : fw;
             int rw = (int)(active.width()*sx), rh = (int)(active.height()*sy);
             MeteringRectangle region = new MeteringRectangle((active.width()-rw)/2,(active.height()-rh)/2,rw,rh,MeteringRectangle.METERING_WEIGHT_MAX);
-            CaptureRequestOptions.Builder options = new CaptureRequestOptions.Builder();
+            boolean continuous = false;
             int[] afModes = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
-            if (afModes!=null) for (int mode:afModes) if (mode==CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                options.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
+            if (afModes!=null) for (int mode:afModes) if (mode==CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) continuous = true;
             Integer maxAf = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_MAX_REGIONS_AF);
             Integer maxAe = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_MAX_REGIONS_AE);
-            if (maxAf!=null && maxAf>0) options.setCaptureRequestOption(CaptureRequest.CONTROL_AF_REGIONS,new MeteringRectangle[]{region});
-            if (maxAe!=null && maxAe>0) options.setCaptureRequestOption(CaptureRequest.CONTROL_AE_REGIONS,new MeteringRectangle[]{region});
-            Camera2CameraControl.from(camera.getCameraControl()).setCaptureRequestOptions(options.build());
+            focusContinuous = continuous;
+            focusAf = maxAf!=null && maxAf>0;
+            focusAe = maxAe!=null && maxAe>0;
+            focusRegion = region;
+            applyCaptureOptions();
         } catch (Exception ignored) {
             // Focus regions are an improvement only; the camera keeps CameraX's default focus.
         }
+    }
+
+    /**
+     * Plate focus and the frame-rate range in one options set: Camera2CameraControl replaces
+     * the whole set on each call, so neither may be applied alone.
+     */
+    @OptIn(markerClass=ExperimentalCamera2Interop.class)
+    private void applyCaptureOptions() {
+        if (camera==null) return;
+        try {
+            CaptureRequestOptions.Builder options = new CaptureRequestOptions.Builder();
+            if (focusRegion!=null) {
+                if (focusContinuous) options.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
+                if (focusAf) options.setCaptureRequestOption(CaptureRequest.CONTROL_AF_REGIONS,new MeteringRectangle[]{focusRegion});
+                if (focusAe) options.setCaptureRequestOption(CaptureRequest.CONTROL_AE_REGIONS,new MeteringRectangle[]{focusRegion});
+            }
+            if (fpsRange!=null) options.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,new Range<>(fpsRange[0],fpsRange[1]));
+            Camera2CameraControl.from(camera.getCameraControl()).setCaptureRequestOptions(options.build());
+        } catch (Exception ignored) {
+            // Both are improvements only; the camera keeps CameraX's defaults.
+        }
+    }
+
+    /* ───────────── Frame rate (17 Dec 2026, heat) ───────────── */
+
+    /**
+     * Ask the camera only for the frames the patrol can use: fewer when the phone is warm or hot,
+     * when a result screen is open over the patrol, or when walking with no plate in view.
+     * Cheap when nothing changed (called on every frame and on thermal changes).
+     */
+    @OptIn(markerClass=ExperimentalCamera2Interop.class)
+    private void updateFrameRate() {
+        if (camera==null) return;
+        boolean idle = ThermalPacer.idle(SystemClock.elapsedRealtime(),lastPlateAt,"vehicle".equals(patrolMode),torchOn);
+        int cap = pacer.fpsCap(panelHidden,idle);
+        if (cap==appliedFpsCap) return;
+        appliedFpsCap = cap;
+        int[][] available = new int[0][];
+        try {
+            Range<Integer>[] ranges = Camera2CameraInfo.from(camera.getCameraInfo())
+                .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+            if (ranges!=null) {
+                available = new int[ranges.length][];
+                for (int i=0;i<ranges.length;i++) available[i] = new int[]{ranges[i].getLower(),ranges[i].getUpper()};
+            }
+        } catch (Exception ignored) {}
+        fpsRange = ThermalPacer.range(available,cap);
+        applyCaptureOptions();
     }
 
     /* ───────────── Zoom ───────────── */
@@ -1306,6 +1395,12 @@ public class PatrolCamera extends Plugin {
         e.put("cropWidth",cropWidth); e.put("cropHeight",cropHeight);
         e.put("ocrWidth",ocrWidth); e.put("ocrHeight",ocrHeight);
         e.put("outsideGuide",outsideGuide); e.put("notPlate",notPlate); e.put("variants",variants);
+        // 17 Dec 2026 heat: the level used, the headroom forecast and the camera frame-rate cap.
+        e.put("heatLevel",pacer.level());
+        float headroom = pacer.headroom();
+        e.put("headroom",Float.isNaN(headroom) ? org.json.JSONObject.NULL : (Object)(double)headroom);
+        e.put("fpsCap",Math.max(0,appliedFpsCap));
+        e.put("fpsRange",fpsRange!=null ? fpsRange[0]+"-"+fpsRange[1] : org.json.JSONObject.NULL);
         notifyListeners("stats",e);
         int w = frameWidth, h = frameHeight, cw = cropWidth, ch = cropHeight, ow = ocrWidth, oh = ocrHeight;
         resetStats();
@@ -1550,6 +1645,7 @@ public class PatrolCamera extends Plugin {
         getActivity().runOnUiThread(() -> {
             if (panel==null) { call.reject("Patrol not active"); return; }
             panelHidden = false;
+            lastPlateAt = SystemClock.elapsedRealtime(); // full frame rate on return, idle again after 10 s
             panel.setVisibility(View.VISIBLE);
             if (backCallback!=null) backCallback.setEnabled(true);
             call.resolve();

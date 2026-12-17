@@ -10,7 +10,7 @@ import { canonical, GENESIS_HASH, keyIdOf, sha256Hex, verifyStatement } from '..
 import { councilName } from '../src/lib/listIndex';
 import { buildEvidencePackage, handoffPhotoMeta, type PackagePhoto } from './evidencePackage';
 import { normalisePlate, plateKey } from '../src/lib/plate';
-import { tx, txChanges, type Db, type Tx } from './db';
+import { classifyLegacyNotices, tx, txChanges, type Db, type Tx } from './db';
 import { applyCors, CONSOLE_ROLES, HttpError, MANAGER_ROLES, need, num, readBody, Router, send, STAFF_ROLES, str, type Ctx, type StaffRole } from './http';
 import { councilDay, recordResponse, registerSafety, upsertHit, type SafetyConfig } from './safety';
 import { acceptBundle, recordInfringementEvent, VOID_REASONS, type BundleIn } from './verify';
@@ -18,6 +18,8 @@ import { acceptAmendment, acceptedAmendments, type AmendmentIn } from './amendme
 import { applyAmendments, scanPhotoId } from '../src/lib/evidenceAmend';
 import { TAG_REMOVAL_REASONS } from '../src/lib/tagSync';
 import { officerDigits } from '../src/lib/inNumber';
+import { scanOfficer, verifiedOfficer } from './scanOfficer';
+import { validPermitDate } from '../src/lib/permit';
 
 import { developmentAuth, type Auth } from './auth';
 import { ON_DUTY_SQL, registerDuty } from './duty';
@@ -170,6 +172,18 @@ export function createApp(db: Db, cfg: Config) {
   };
   const audit = (c: Ctx, action: string, entity: string, id: string, data?: unknown) =>
     db.query('insert into audit_log (actor, role, action, entity, entity_id, data) values ($1,$2,$3,$4,$5,$6)', [c.staff ? `${c.staff.name} (${c.staff.id})` : 'system', c.staff?.role ?? 'system', action, entity, id, data === undefined ? null : JSON.stringify(data)]);
+  /** Review R07: the class of notice this server acts on (test notices in test issue mode). */
+  const modeClass = (): 'test' | 'operational' => (cfg.testIssues ? 'test' : 'operational');
+  /**
+   * Review R07: notices from before classes are classed (once, guarded in the database) before any
+   * action by class. The standalone server does it at start; a host that runs migrate and createApp
+   * itself (the CivicMAPS host) gets it here, on first use.
+   */
+  let legacyClassed: Promise<unknown> | null = null;
+  const classLegacy = () => (legacyClassed ??= classifyLegacyNotices(db, !!cfg.testIssues).catch((e: unknown) => { legacyClassed = null; throw e; }));
+  const classRefusal = (cls: string) => cls === 'unknown'
+    ? 'This notice is of unknown class (not signed as a test, issued on a test server or before classes were kept): it is not acted on.'
+    : cfg.testIssues ? 'This server is in test issue mode: only test notices are acted on.' : 'This is a test notice: it is not acted on by a live server.';
   const touchDevice = (keyId: string) => db.query('update devices set last_seen_at = now() where key_id = $1', [keyId]);
 
   /* ─────────────────────────── Public ─────────────────────────── */
@@ -188,12 +202,12 @@ export function createApp(db: Db, cfg: Config) {
     if (!cfg.sharedHistory) throw new HttpError(404, 'shared_history_off', 'Council plate history is not switched on for this backend.');
     const key = plateKey(normalisePlate(str(c.url.searchParams.get('plate'), 16)));
     if (!key) throw new HttpError(400, 'plate', 'plate required.');
-    const rows = await db.query<{ id: string; plate: string; outcome: string; captured_at: Date; officer_number: string | null; list_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null; device_key_id: string | null }>(
-      'select id, plate, outcome, captured_at, officer_number, list_id, lat, lng, accuracy_m, device_key_id from scans where plate_key = $1 order by captured_at desc limit 200',
+    const rows = await db.query<{ id: string; plate: string; outcome: string; captured_at: Date; officer_number: string | null; officer_source: string | null; claimed_officer: string | null; list_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null; device_key_id: string | null }>(
+      'select id, plate, outcome, captured_at, officer_number, officer_source, claimed_officer, list_id, lat, lng, accuracy_m, device_key_id from scans where plate_key = $1 order by captured_at desc limit 200',
       [key],
     );
     return {
-      sightings: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, mine: s.device_key_id === keyId })),
+      sightings: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, ...(s.officer_source === 'upload' ? { officerAtUpload: true } : {}), ...(s.officer_source === 'claimed' && s.claimed_officer ? { claimedOfficer: s.claimed_officer } : {}), listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, mine: s.device_key_id === keyId })),
     };
   });
 
@@ -205,7 +219,8 @@ export function createApp(db: Db, cfg: Config) {
     // field-permits: permits added at the vehicle keep their details (number, dates, types, area).
     // evidence-amendments: signed photo and note changes after the issue (server/amendments.ts).
     // test-issues: a test server; handsets issue and print test notices against it (owner 15/12/2026).
-    const features = ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times', 'evidence-amendments', ...(cfg.testIssues ? ['test-issues'] : [])];
+    // permit-dates: a tag's permit with a date that is not a real one keeps its invalidDate mark (review R04).
+    const features = ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates', ...(cfg.testIssues ? ['test-issues'] : [])];
     return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features };
   });
 
@@ -258,12 +273,19 @@ export function createApp(db: Db, cfg: Config) {
   r.on('POST', '/api/sync', async (c) => {
     const keyId = await needDevice(c);
     const officer = auth.mode === 'oidc' ? await deviceOfficer(c) : undefined;
+    // Review R06: the officer who uploads (signed in, else the handset's) is not the officer who
+    // captured: a shared handset may send another officer's earlier, offline captures.
+    const uploader = officer ?? await deviceOfficer(c);
+    // The officer the server knows is sending (OIDC, a session or the hosted principal): a capture
+    // officer that differs is kept as claimed, not verified. 'unknown' (no number on the account or
+    // device) is no officer: it verifies nothing and never replaces the capture officer.
+    const verified = verifiedOfficer(principal(c)?.officerNumber, officer);
     const b = await c.body<{ scans?: unknown[]; observations?: unknown[]; hotEvents?: unknown[] }>();
     const accepted = { scans: [] as string[], observations: [] as string[], hotEvents: [] as string[] };
     const rejected: { kind: string; id: string; error: string }[] = [];
     await tx(db, async (q) => {
       for (const raw of (b.scans ?? []).slice(0, 200)) {
-        const s = raw as Record<string, unknown> & { meta?: Record<string, unknown> & { location?: { latitude?: number; longitude?: number; accuracy?: number } | null }; thumbJpegBase64?: string };
+        const s = raw as Record<string, unknown> & { meta?: Record<string, unknown> & { officerNumber?: unknown; location?: { latitude?: number; longitude?: number; accuracy?: number } | null }; thumbJpegBase64?: string };
         const id = str(s.id, 64);
         const capturedAt = num(s.meta?.capturedAt);
         if (!id || !str(s.plate) || capturedAt === null || !/^[0-9a-f]{64}$/.test(str(s.sha256, 64))) {
@@ -275,17 +297,18 @@ export function createApp(db: Db, cfg: Config) {
         const thumb = thumbJpegBase64 ? Buffer.from(String(thumbJpegBase64), 'base64') : null;
         const thumbKey = cfg.photos && thumb ? `thumb-${createHash('sha256').update(thumb).digest('hex')}` : null;
         if (thumbKey && thumb) await cfg.photos!.put(thumbKey, thumb, 'image/jpeg');
+        const by = scanOfficer(s.meta, s.officerNumber, verified);
         const saved = await q.query(
-          `insert into scans (id, device_key_id, officer_number, list_id, plate, plate_key, outcome, captured_at, lat, lng, accuracy_m, sha256, observation_id, thumb_jpeg, data, thumb_key)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+          `insert into scans (id, device_key_id, officer_number, list_id, plate, plate_key, outcome, captured_at, lat, lng, accuracy_m, sha256, observation_id, thumb_jpeg, data, thumb_key, uploaded_by, officer_source, claimed_officer)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
            on conflict (id) do update set plate = excluded.plate, plate_key = excluded.plate_key, outcome = excluded.outcome, observation_id = excluded.observation_id,
              thumb_jpeg = case when excluded.thumb_key is not null then null else coalesce(excluded.thumb_jpeg, scans.thumb_jpeg) end,
              thumb_key = coalesce(excluded.thumb_key, scans.thumb_key), data = excluded.data, updated_at = now()
            where scans.sha256 = excluded.sha256 and scans.device_key_id = excluded.device_key_id`,
           [
-            id, keyId, (officer ?? str(s.officerNumber, 12)) || null, str(s.listId, 64), normalisePlate(str(s.plate, 16)), plateKey(str(s.plate, 16)), str(s.outcome, 40), new Date(capturedAt),
+            id, keyId, by.officer, str(s.listId, 64), normalisePlate(str(s.plate, 16)), plateKey(str(s.plate, 16)), str(s.outcome, 40), new Date(capturedAt),
             num(loc?.latitude), num(loc?.longitude), num(loc?.accuracy), str(s.sha256, 64), str(s.observationId, 64) || null,
-            thumbKey ? null : thumb, JSON.stringify(data), thumbKey,
+            thumbKey ? null : thumb, JSON.stringify(data), thumbKey, uploader, by.source, by.claimed ?? null,
           ],
         );
         if (saved.rowCount) accepted.scans.push(id);
@@ -342,7 +365,7 @@ export function createApp(db: Db, cfg: Config) {
     if (b.keyId !== keyId) throw new HttpError(422, 'key_mismatch', 'Bundle key does not match X-Device-Key.');
     if (!str(b.scanId, 64)) throw new HttpError(422, 'invalid', 'scanId is required.');
     const out = await txChanges(db, (q) => acceptBundle(q, b, {
-      council: cfg.council, now: now(), oidcOfficer: auth.mode === 'oidc' ? c.device?.officerNumber ?? '' : undefined,
+      council: cfg.council, now: now(), oidcOfficer: auth.mode === 'oidc' ? c.device?.officerNumber ?? '' : undefined, testServer: !!cfg.testIssues,
     }));
     await touchDevice(keyId);
     return out;
@@ -489,16 +512,21 @@ export function createApp(db: Db, cfg: Config) {
   /** The console's posting queue: notices to post, oldest first (owner 09/12/2026). */
   r.on('GET', '/api/console/posting-queue', async (c) => {
     await staffAuth(c);
-    const rows = await db.query("select * from infringements where service->>'method' = 'post' and posted_at is null and status in ('issued', 'void_requested') order by issued_at limit 500");
+    await classLegacy();
+    // Review R07: only notices of this server's mode (test notices on a test server, operational ones
+    // on a live server); a notice of unknown class is never put in the queue.
+    const rows = await db.query("select * from infringements where service->>'method' = 'post' and posted_at is null and status in ('issued', 'void_requested') and case_class = $1 order by issued_at limit 500", [modeClass()]);
     return { infringements: rows.rows.map((x) => ({ ...infJson(x), service: x.service })) };
   });
 
   r.on('POST', '/api/console/infringements/:number/posted', async (c) => {
     const s = await staffAuth(c);
+    await classLegacy();
     const out = await txChanges(db, async (q) => {
-      const x = (await q.query<{ status: string; service: { method?: string } | null; posted_at: Date | null }>('select status, service, posted_at from infringements where number = $1 for update', [c.params.number])).rows[0];
+      const x = (await q.query<{ status: string; service: { method?: string } | null; posted_at: Date | null; case_class: string }>('select status, service, posted_at, case_class from infringements where number = $1 for update', [c.params.number])).rows[0];
       if (!x) throw new HttpError(404, 'not_found', 'No such infringement.');
       if (x.service?.method !== 'post') throw new HttpError(409, 'state', 'This notice is not to be posted.');
+      if (x.case_class !== modeClass()) throw new HttpError(409, 'case_class', classRefusal(x.case_class));
       if (x.posted_at) return { status: 'posted', duplicate: true };
       if (!['issued', 'void_requested'].includes(x.status)) throw new HttpError(409, 'state', 'Notice no longer eligible for posting. Check the refreshed queue.');
       await q.query("update infringements set posted_at = now(), posted_by = $2, updated_at = now(), change_no = nextval('change_seq') where number = $1", [c.params.number, s.name]);
@@ -529,9 +557,12 @@ export function createApp(db: Db, cfg: Config) {
     const types = Array.isArray(src.types) ? [...new Set(src.types.filter((t): t is string => typeof t === 'string' && TAG_PERMIT_TYPES.includes(t)))] : [];
     if (number) out.number = number;
     if (TAG_STATES.includes(state)) out.state = state;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(expires)) out.expires = expires;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(validFrom)) out.validFrom = validFrom;
+    // Review R04: a real calendar date only; an impossible one marks the tag rather than vanishing,
+    // so that handsets do not take it for an undated tag (which applies).
+    if (validPermitDate(expires)) out.expires = expires;
+    if (validPermitDate(validFrom)) out.validFrom = validFrom;
     if (types.length) out.types = types;
+    if (src.invalidDate === true || [expires, validFrom].some((d) => d !== '' && !validPermitDate(d))) out.invalidDate = true;
     return Object.keys(out).length ? JSON.stringify(out) : null;
   };
   /** A permit tag's place (council, parking area, street), text fields only; null for other kinds. */
@@ -777,16 +808,19 @@ export function createApp(db: Db, cfg: Config) {
 
   /* ─────────────────────────── Console API (CommandMAPS stand-in) ─────────────────────────── */
 
-  r.on('GET', '/api/console/me', async (c) => ({ ...(await staffAuth(c)), council: cfg.council, version: cfg.version, hotAckSeconds: cfg.safety.hotAckSeconds, radioEscalateSeconds: cfg.safety.radioEscalateSeconds }));
+  r.on('GET', '/api/console/me', async (c) => ({ ...(await staffAuth(c)), council: cfg.council, version: cfg.version, hotAckSeconds: cfg.safety.hotAckSeconds, radioEscalateSeconds: cfg.safety.radioEscalateSeconds, testIssues: !!cfg.testIssues, timeZone: cfg.safety.timeZone }));
 
   r.on('GET', '/api/console/summary', async (c) => {
     await staffAuth(c);
+    await classLegacy();
+    // Today is the council's day (review R09), whatever the database session's time zone; notices are
+    // those of this server's mode (R07).
     const q = await db.query<{ k: string; n: string }>(`
       select 'alerts_active' k, count(*)::text n from alerts where status in ('active', 'radio_requested', 'acknowledged')
       union all select 'void_requests', count(*)::text from infringements where status = 'void_requested'
       union all select 'devices_pending', count(*)::text from devices where status = 'pending'
-      union all select 'issued_today', count(*)::text from infringements where issued_at >= date_trunc('day', now())
-      union all select 'scans_today', count(*)::text from scans where captured_at >= date_trunc('day', now())`);
+      union all select 'issued_today', count(*)::text from infringements where case_class = $2 and issued_at >= (date_trunc('day', now() at time zone $1) at time zone $1)
+      union all select 'scans_today', count(*)::text from scans where captured_at >= (date_trunc('day', now() at time zone $1) at time zone $1)`, [cfg.safety.timeZone, modeClass()]);
     return Object.fromEntries(q.rows.map((x) => [x.k, Number(x.n)]));
   });
 
@@ -795,6 +829,7 @@ export function createApp(db: Db, cfg: Config) {
     internalVariant: x.internal_variant, variantSource: x.variant_source, shortfallMinutes: x.shortfall_minutes,
     timeFrom: iso(x.time_from as Date | null), offenceAt: iso(x.offence_at as Date | null), timeTo: iso(x.time_to as Date | null), issuedAt: iso(x.issued_at as Date | null), allocatedAt: iso(x.allocated_at as Date),
     location: x.location, reissueOf: x.reissue_of, reissuedBy: x.reissued_by, voidRequest: x.void_request, paidAt: iso(x.paid_at as Date | null), updatedAt: iso(x.updated_at as Date), rejection: x.rejection ?? null,
+    caseClass: x.case_class ?? 'unknown',
   });
 
   r.on('GET', '/api/console/infringements', async (c) => {
@@ -883,18 +918,52 @@ export function createApp(db: Db, cfg: Config) {
     return out;
   });
 
+  /**
+   * Review R07: a supervisor classes a notice from before case classes ('legacy') after checking it:
+   * operational (acted on by a live server) or unknown (never acted on). Once, with a reason, audited.
+   * On a live server an 'unknown' notice (issued by an older instance during a rolling deploy) may be
+   * classed operational the same way.
+   */
+  r.on('POST', '/api/console/infringements/:number/case-class', async (c) => {
+    const s = await staffAuth(c, MANAGER_ROLES);
+    const b = await c.body<{ caseClass?: string; reason?: string }>();
+    if (b.caseClass !== 'operational' && b.caseClass !== 'unknown') throw new HttpError(422, 'invalid', 'caseClass must be operational or unknown.');
+    const reason = str(b.reason, 500).trim();
+    if (!reason) throw new HttpError(422, 'invalid', 'A reason is required.');
+    const out = await txChanges(db, async (q) => {
+      const x = (await q.query<{ case_class: string; status: string }>('select case_class, status from infringements where number = $1 for update', [c.params.number])).rows[0];
+      if (!x) throw new HttpError(404, 'not_found', 'No such infringement.');
+      // An 'unknown' notice opens to operational on a live server only when nothing decided it is
+      // unknown: not a supervisor (a case_classified event), and not an issue on a test server (the
+      // issued event records the mode). Left: one an older instance issued during a rolling deploy.
+      const decided = x.case_class === 'unknown' && (await q.query(
+        `select 1 from infringement_events where number = $1 and (
+           (action = 'case_classified' and data->>'to' = 'unknown') or (action = 'issued' and (data->>'testServer')::boolean is true)) limit 1`,
+        [c.params.number])).rowCount;
+      const open = x.case_class === 'legacy' || (x.case_class === 'unknown' && !cfg.testIssues && b.caseClass === 'operational' && !decided);
+      if (!open) throw new HttpError(409, 'case_class', decided ? 'This notice was classed unknown by a supervisor or issued on a test server; it stays unknown.' : `This notice is already classed ${x.case_class}.`);
+      await q.query("update infringements set case_class = $2, updated_at = now(), change_no = nextval('change_seq') where number = $1", [c.params.number, b.caseClass]);
+      await recordInfringementEvent(q, c.params.number!, { actor: s.name, role: s.role, action: 'case_classified', from: x.status, to: x.status, reason, data: { from: x.case_class, to: b.caseClass } });
+      return { caseClass: b.caseClass as string, from: x.case_class };
+    });
+    await audit(c, 'case_classified', 'infringement', c.params.number!, { from: out.from, to: out.caseClass, reason });
+    return { caseClass: out.caseClass };
+  });
+
   /** Development: simulate the customer paying (the council infringement system's event). */
   r.on('POST', '/api/console/infringements/:number/payment', async (c) => {
     const s = await staffAuth(c);
     const out = await txChanges(db, async (q) => {
-      const x = (await q.query<{ status: string }>('select status from infringements where number = $1 for update', [c.params.number])).rows[0];
+      const x = (await q.query<{ status: string; case_class: string }>('select status, case_class from infringements where number = $1 for update', [c.params.number])).rows[0];
       if (!x) throw new HttpError(404, 'not_found', 'No such infringement.');
+      // Review R08: a simulated payment is for test notices on a test server only.
+      if (!cfg.testIssues || x.case_class !== 'test') throw new HttpError(409, 'case_class', 'A simulated payment can be recorded only for a test notice on a server in test issue mode.');
       if (x.status !== 'issued') throw new HttpError(409, 'state', `A ${x.status} infringement cannot be paid.`);
       await q.query("update infringements set status = 'paid', paid_at = now(), updated_at = now(), change_no = nextval('change_seq') where number = $1", [c.params.number]);
       await recordInfringementEvent(q, c.params.number!, { actor: s.name, role: s.role, action: 'payment_recorded', from: 'issued', to: 'paid', reason: 'Simulated payment (development backend)' });
       return { status: 'paid' };
     });
-    await audit(c, 'payment_recorded', 'infringement', c.params.number!);
+    await audit(c, 'payment_recorded', 'infringement', c.params.number!, { simulated: true });
     return out;
   });
 
@@ -918,11 +987,11 @@ export function createApp(db: Db, cfg: Config) {
     await staffAuth(c);
     const limit = Math.min(500, Number(c.url.searchParams.get('limit')) || 100);
     const rows = await db.query(
-      `select s.id, s.plate, s.outcome, s.captured_at, s.officer_number, s.list_id, s.lat, s.lng, s.accuracy_m, (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, (e.scan_id is not null) as has_evidence, s.data->'payment' as payment, s.data->'warning' as warning
+      `select s.id, s.plate, s.outcome, s.captured_at, s.officer_number, s.officer_source, s.claimed_officer, s.list_id, s.lat, s.lng, s.accuracy_m, (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, (e.scan_id is not null) as has_evidence, s.data->'payment' as payment, s.data->'warning' as warning
        from scans s left join evidence e on e.scan_id = s.id order by s.captured_at desc limit $1`,
       [limit],
     );
-    return { scans: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning })) };
+    return { scans: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, officerSource: s.officer_source ?? null, ...(s.claimed_officer ? { claimedOfficer: s.claimed_officer } : {}), listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning })) };
   });
 
   r.on('GET', '/api/console/scans/:id/thumb', async (c) => {
@@ -1098,15 +1167,17 @@ export function createApp(db: Db, cfg: Config) {
   /** 701 / 702 with the derived 702 split (702 / 702e) — internal analytics only. */
   r.on('GET', '/api/console/analytics/offences', async (c) => {
     await staffAuth(c);
-    const where = "status in ('issued', 'void_requested', 'paid')";
+    await classLegacy();
+    // Notices of this server's mode only (review R07); hours in the council's time zone (R09).
+    const where = `status in ('issued', 'void_requested', 'paid') and case_class = '${modeClass()}'`;
     const [byCode, byZone, byHour, bySource, shortfall] = await Promise.all([
       db.query(`select offence_code, coalesce(internal_variant, '') as variant, count(*)::int n from infringements where ${where} group by 1, 2 order by 1, 2`),
       db.query(`select coalesce(location->>'patrolZone', '—') zone, coalesce(location->>'displayId', location->>'listId', '—') segment, coalesce(internal_variant, '') variant, count(*)::int n from infringements where ${where} and offence_code = '702' group by 1, 2, 3 order by 1, 2, 3`),
-      db.query(`select extract(hour from issued_at at time zone current_setting('TimeZone'))::int h, coalesce(internal_variant, '') variant, count(*)::int n from infringements where ${where} and offence_code = '702' group by 1, 2 order by 1, 2`),
+      db.query(`select extract(hour from issued_at at time zone $1)::int h, coalesce(internal_variant, '') variant, count(*)::int n from infringements where ${where} and offence_code = '702' group by 1, 2 order by 1, 2`, [cfg.safety.timeZone]),
       db.query(`select coalesce(record->'handoff'->'payment'->>'source', 'none') source, coalesce(internal_variant, '') variant, count(*)::int n from infringements where ${where} and offence_code = '702' group by 1, 2 order by 1, 2`),
       db.query(`select count(*)::int n, coalesce(round(avg(shortfall_minutes)), 0)::int avg, coalesce(percentile_cont(0.5) within group (order by shortfall_minutes), 0)::int median, coalesce(max(shortfall_minutes), 0)::int max from infringements where ${where} and internal_variant = 'expired_session' and shortfall_minutes is not null`),
     ]);
-    return { byCode: byCode.rows, byZone: byZone.rows, byHour: byHour.rows, bySource: bySource.rows, shortfall: shortfall.rows[0] };
+    return { byCode: byCode.rows, byZone: byZone.rows, byHour: byHour.rows, bySource: bySource.rows, shortfall: shortfall.rows[0], timeZone: cfg.safety.timeZone, caseClass: modeClass() };
   });
 
   r.on('GET', '/api/console/audit', async (c) => {
@@ -1198,7 +1269,7 @@ export function createApp(db: Db, cfg: Config) {
   if (cfg.publicNotices && !cfg.principal) {
     registerPublicNotices(r, db, {
       council: cfg.council, councilName: councilName(cfg.council), timeZone: cfg.safety.timeZone, photos: cfg.photos, now,
-      linkSecret: cfg.publicNotices.linkSecret, stripe: cfg.publicNotices.stripe, audit,
+      linkSecret: cfg.publicNotices.linkSecret, stripe: cfg.publicNotices.stripe, audit, caseClass: modeClass(),
     });
   }
 

@@ -24,6 +24,7 @@ import migration021 from './migrations/021_offence_time.sql?raw';
 import migration022 from './migrations/022_offence_728.sql?raw';
 import migration023 from './migrations/023_infringement_amendments.sql?raw';
 import migration024 from './migrations/024_public_notices.sql?raw';
+import migration025 from './migrations/025_capture_officer_case_class.sql?raw';
 import migration026 from './migrations/026_pay.sql?raw';
 
 export type Db = pg.Pool;
@@ -63,6 +64,7 @@ export const MIGRATIONS: Migration[] = [
   { id: '022_offence_728', sql: migration022 },
   { id: '023_infringement_amendments', sql: migration023 },
   { id: '024_public_notices', sql: migration024 },
+  { id: '025_capture_officer_case_class', sql: migration025 },
   { id: '026_pay', sql: migration026 },
 ];
 
@@ -147,4 +149,22 @@ export async function tx<T>(db: Db, fn: (c: Tx) => Promise<T>): Promise<T> {
   } finally {
     c.release();
   }
+}
+
+/**
+ * Review R07: notices issued before case classes were kept, not signed as tests ('legacy', migration
+ * 025), are classed once, by the mode of the first start after the migration: operational on a live
+ * server. A test server leaves them 'legacy' (never acted on) for staff to decide, and a later live
+ * start does not class them: they may be test-mode notices. Audited; returns how many became operational.
+ */
+export async function classifyLegacyNotices(db: Db, testServer: boolean): Promise<number> {
+  return tx(db, async (q) => {
+    await q.query('select pg_advisory_xact_lock(hashtext($1))', ['platewatch:legacy_notices_classified']);
+    if ((await q.query("select 1 from audit_log where action = 'legacy_notices_classified' limit 1")).rowCount) return 0;
+    const n = testServer
+      ? (await q.query<{ n: number }>("select count(*)::int as n from infringements where case_class = 'legacy'")).rows[0]!.n
+      : (await q.query("update infringements set case_class = 'operational' where case_class = 'legacy'")).rowCount ?? 0;
+    await q.query("insert into audit_log (actor, role, action, entity, entity_id, data) values ('system', 'system', 'legacy_notices_classified', 'infringements', 'case_class', $1)", [JSON.stringify({ to: testServer ? 'legacy' : 'operational', count: n, testServer })]);
+    return testServer ? 0 : n;
+  });
 }

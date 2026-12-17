@@ -3,6 +3,7 @@ import { paymentLines } from './payment';
 import { embedExif, readExifSummary } from './exif';
 import { geo } from './geo';
 import { sha256Hex } from './hash';
+import { currentOfficer } from './safety';
 import { canvasToJpegDataUrl, makeThumbnail, resizeCanvas } from './image';
 import { deviceTimeZone, toLocalIso } from './time';
 import type { CaptureMeta, PlateList } from './types';
@@ -29,8 +30,11 @@ export interface Evidence {
  * the recorded capture time.
  */
 export async function captureMeta(capturedAt = Date.now()): Promise<CaptureMeta> {
+  // The officer at the shutter, before anything is awaited (a handover cannot slip in between).
+  const officer = currentOfficer();
   const location = await geo.fixForCapture(capturedAt);
   return {
+    ...(officer ? { officerNumber: officer } : {}),
     capturedAt,
     capturedAtLocal: toLocalIso(capturedAt),
     timeZone: deviceTimeZone(),

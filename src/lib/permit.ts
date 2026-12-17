@@ -129,6 +129,15 @@ export function parseArea(v: string): { area: string; council?: string } {
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+/**
+ * Review R04: a tag's permit dates are not valid when marked so, or when a stored date (kept before
+ * the mark existed, on this handset or the server) is not a real date. Such a tag never applies.
+ */
+export function permitDatesInvalid(p: { expires?: string; validFrom?: string; invalidDate?: true } | undefined): boolean {
+  if (!p) return false;
+  return p.invalidDate === true || [p.expires, p.validFrom].some((d) => typeof d === 'string' && d !== '' && !validPermitDate(d));
+}
+
 export function validPermitDate(value: string): boolean {
   if (!DATE.test(value)) return false;
   const date = new Date(value);

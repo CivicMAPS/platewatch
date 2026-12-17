@@ -34,7 +34,7 @@ import { fileURLToPath } from 'node:url';
 import pkg from '../package.json' with { type: 'json' };
 import { createApp } from './app';
 import { listMode } from './lists';
-import { createPool, migrate, type Db } from './db';
+import { classifyLegacyNotices, createPool, migrate, type Db } from './db';
 import { createFront } from './front';
 import { moveDataCli } from './moveCli';
 import { createAccountCli } from './accountCli';
@@ -178,6 +178,12 @@ if (tenancy.mode === 'unmoved') {
   }
 }
 
+// Review R07: notices from before case classes are classed once, at the first start after migration 025:
+// operational when live; a test server leaves them for staff (audited).
+for (const o of opened) {
+  const n = await classifyLegacyNotices(o.db, testIssues);
+  if (n) console.log(`[platewatch-server] ${o.label}: ${n} notice(s) from before case classes classed operational`);
+}
 /*
  * Public notice look-up (owner 16/12/2026): PLATEWATCH_PUBLIC_LOOKUP=on serves /notices/ and
  * /api/public/<council>/notices/…. Pay now needs Stripe Connect (STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET,

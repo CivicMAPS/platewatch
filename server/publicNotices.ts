@@ -37,6 +37,8 @@ export interface PublicNoticesConfig {
   linkSecret: string;
   stripe?: { client: StripeClient; config: StripeConfig };
   audit: (c: Ctx, action: string, entity: string, id: string, data?: unknown) => Promise<unknown>;
+  /** Review R07: only notices of the server's mode class are paid online (test on a test server, operational on a live one). */
+  caseClass: 'test' | 'operational';
 }
 
 const FINDABLE = new Set(['issued', 'void_requested', 'paid']);
@@ -160,6 +162,7 @@ export function registerPublicNotices(r: Router, db: Db, cfg: PublicNoticesConfi
     const rec = row.record!;
     if (row.status === 'paid') return { ok: false, reason: 'paid' };
     if (row.status !== 'issued') return { ok: false, reason: 'unavailable' };
+    if (row.case_class !== cfg.caseClass) return { ok: false, reason: 'unavailable' };
     if (!rec.penalty?.cents || rec.penalty.cents <= 0) return { ok: false, reason: 'no_amount' };
     if (rec.dueDate && councilDate(cfg.now(), cfg.timeZone) > rec.dueDate) return { ok: false, reason: 'overdue' };
     if (!cfg.stripe || !cfg.stripe.config.accounts[cfg.council]) return { ok: false, reason: 'not_configured' };

@@ -77,8 +77,8 @@ describe('front router: each branch has its own pay link', () => {
   const answer = (label: string) => (_req: IncomingMessage, res: ServerResponse) => void res.end(label);
   const front = createFront([
     { id: randomUUID(), legacy: true, councilCode: 'com', branchKey: 'parking', handler: answer('com/parking') },
-    { id: randomUUID(), legacy: false, councilCode: 'copp', branchKey: 'parking', handler: answer('copp/parking') },
-    { id: randomUUID(), legacy: false, councilCode: 'copp', branchKey: 'local-laws', handler: answer('copp/local-laws') },
+    { id: randomUUID(), legacy: false, councilCode: 'copp', councilName: 'City of Port Phillip', branchKey: 'parking', branchName: 'Parking', handler: answer('copp/parking') },
+    { id: randomUUID(), legacy: false, councilCode: 'copp', councilName: 'City of Port Phillip', branchKey: 'local-laws', handler: answer('copp/local-laws') },
   ]);
   let server: Server;
   let base = '';
@@ -97,8 +97,29 @@ describe('front router: each branch has its own pay link', () => {
     expect(await get('/api/public/pay/copp/parking/notice', { method: 'POST', body: '{}' })).toEqual([200, 'copp/parking']);
   });
 
+  it('serves the council\'s Pay / Apply / Request page from one of its own contexts', async () => {
+    expect(await get('/pay/copp/')).toEqual([200, 'copp/parking']);
+    expect(await get('/pay/copp')).toEqual([200, 'copp/parking']);
+    expect(await get('/pay/copp/hub.js')).toEqual([200, 'copp/parking']);
+    expect(await get('/pay/com/pay.css')).toEqual([200, 'com/parking']);
+  });
+
+  it('lists the council\'s services and their pay links, and no other council\'s', async () => {
+    const [status, body] = await get('/api/public/pay/copp');
+    expect(status).toBe(200);
+    expect(JSON.parse(body as string)).toEqual({
+      council: 'copp', councilName: 'City of Port Phillip',
+      services: [
+        { branch: 'parking', branchName: 'Parking', link: '/pay/copp/parking/' },
+        { branch: 'local-laws', branchName: 'Local laws', link: '/pay/copp/local-laws/' },
+      ],
+    });
+    expect((await get('/api/public/pay/nope'))[0]).toBe(404);
+    expect((await get('/api/public/pay/copp', { method: 'POST', body: '{}' }))[0]).toBe(404);
+  });
+
   it('refuses a link that names no branch, and never falls back to the legacy context', async () => {
-    for (const path of ['/pay/copp/animals/', '/pay/', '/pay', '/api/public/pay/com/', '/api/public/pay/COPP/parking/info', '/pay/x/parking/']) {
+    for (const path of ['/pay/copp/animals/', '/pay/', '/pay', '/api/public/pay/COPP/parking/info', '/pay/x/parking/', '/pay/nope/', '/pay/copp/a/b.js', '/pay/copp/x.html']) {
       expect((await get(path))[0]).toBe(404);
     }
   });
@@ -176,9 +197,16 @@ describe.runIf(!!URL_)('pay-your-fine portal (PostgreSQL)', () => {
     expect(await page.text()).toContain('Pay an infringement notice');
     expect((await fetch(`${base}/pay/${council}/parking`, { redirect: 'manual' })).headers.get('location')).toBe(`/pay/${council}/parking/`);
     expect((await fetch(`${base}/pay/${council}/local-laws/`)).status).toBe(404);
+    const hub = await fetch(`${base}/pay/${council}/`);
+    expect(hub.status).toBe(200);
+    expect(await hub.text()).toContain('Pay, apply or request');
+    expect(hub.headers.get('content-security-policy')).toContain("script-src 'self'");
+    expect((await fetch(`${base}/pay/${council}/hub.js`)).status).toBe(200);
+    expect((await fetch(`${base}/pay/${council}`, { redirect: 'manual' })).headers.get('location')).toBe(`/pay/${council}/`);
+    expect((await fetch(`${base}/pay/${council}/index.html`)).status).toBe(404);
     expect((await call('GET', `/api/public/pay/com/parking/info`)).status).toBe(404);
     const info = await call('GET', `${API}/info`);
-    expect(info.json).toEqual({ council, councilName: 'City of Port Phillip', branch: 'parking', branchName: 'Parking', timeZone: 'Australia/Melbourne', providers: [] });
+    expect(info.json).toEqual({ council, councilName: 'City of Port Phillip', branch: 'parking', branchName: 'Parking', timeZone: 'Australia/Melbourne', reviewPath: null, providers: [] });
   });
 
   it('shows the notice, its copy and the photos taken at issue for the right number and plate only', async () => {

@@ -1267,7 +1267,7 @@ export function createApp(db: Db, cfg: Config) {
   registerDuty(r, db, { locationAccess: cfg.locationAccess, hosted: !!cfg.principal, principal, deviceAuth, staffAuth, audit, onSignOff: cfg.onDutySignOff });
   registerLists(r, db, cfg.listMode ?? 'development', { needDevice, deviceOfficer, staffAuth, audit, council: cfg.council, now, timeZone: cfg.safety.timeZone });
   registerReleases((m, p, h) => r.on(m, p, h), cfg.releases, cfg.updateDefaults ?? {}, now);
-  if (cfg.pay) registerPay(r, db, cfg.pay, { council: cfg.council, now, photos: cfg.photos, staffAuth, audit });
+  if (cfg.pay) registerPay(r, db, { ...cfg.pay, reviewPath: cfg.publicDir && cfg.publicNotices ? `/notices/?council=${encodeURIComponent(cfg.council)}` : undefined }, { council: cfg.council, now, photos: cfg.photos, staffAuth, audit });
   if (cfg.publicNotices && !cfg.principal) {
     registerPublicNotices(r, db, {
       council: cfg.council, councilName: councilName(cfg.council), timeZone: cfg.safety.timeZone, photos: cfg.photos, now,
@@ -1338,9 +1338,14 @@ export function createApp(db: Db, cfg: Config) {
       }
       if (url.pathname === '/pay' || url.pathname.startsWith('/pay/')) {
         if (!payPage || !cfg.payDir) throw new HttpError(404, 'not_found', 'Not found.');
-        if (url.pathname === payPage) return send(res, 301, undefined, { Location: `${payPage}/` });
-        if (!url.pathname.startsWith(`${payPage}/`)) throw new HttpError(404, 'not_found', 'Not found.');
-        const rel = url.pathname.slice(payPage.length + 1) || 'index.html';
+        // The council's Pay / Apply / Report page (hub.html) and this branch's own page share their files.
+        const hubPage = `/pay/${cfg.council}`;
+        if (url.pathname === payPage || url.pathname === hubPage) return send(res, 301, undefined, { Location: `${url.pathname}/` });
+        let rel: string;
+        if (url.pathname.startsWith(`${payPage}/`)) rel = url.pathname.slice(payPage.length + 1) || 'index.html';
+        else if (url.pathname === `${hubPage}/`) rel = 'hub.html';
+        else if (/^[a-z0-9-]+\.(?:css|js)$/.test(url.pathname.slice(hubPage.length + 1)) && url.pathname.startsWith(`${hubPage}/`)) rel = url.pathname.slice(hubPage.length + 1);
+        else throw new HttpError(404, 'not_found', 'Not found.');
         if (await serveFile(res, cfg.payDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': CONSOLE_CSP, 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer' })) return;
         throw new HttpError(404, 'not_found', 'Not found.');
       }

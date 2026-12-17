@@ -35,7 +35,7 @@ import pkg from '../package.json' with { type: 'json' };
 import { createApp } from './app';
 import { listMode } from './lists';
 import { classifyLegacyNotices, createPool, migrate, type Db } from './db';
-import { createFront } from './front';
+import { createFront, titleCase } from './front';
 import { moveDataCli } from './moveCli';
 import { createAccountCli } from './accountCli';
 import { createContextCli, listContextsCli } from './contextCli';
@@ -161,20 +161,20 @@ const tenancy = await resolveTenancy(control, {
   branch: { key: safetyDefaults.defaultBranch, name: safetyDefaults.defaultBranch.charAt(0).toUpperCase() + safetyDefaults.defaultBranch.slice(1) },
 }, { controlSchema, newId: randomUUID });
 
-interface Opened { id: string; legacy: boolean; label: string; db: Db; council: string; councilId: string; branchKey: string; safety: SafetyConfig }
+interface Opened { id: string; legacy: boolean; label: string; db: Db; council: string; councilId: string; councilName: string; branchKey: string; branchName: string; safety: SafetyConfig }
 const opened: Opened[] = [];
 if (tenancy.mode === 'unmoved') {
   console.warn(`[platewatch-server] data still in schema ${tenancy.source}: serving it there until the data move (WS4 D26, move-data).`);
   const db = createPool(databaseUrl, { ca: dbCa });
   const applied = await migrate(db);
   if (applied.length) console.log(`[platewatch-server] migrations applied: ${applied.join(', ')}`);
-  opened.push({ id: '', legacy: true, label: `${councilCode} (${tenancy.source})`, db, council: councilCode, councilId: '', branchKey: safetyDefaults.defaultBranch, safety: safetyDefaults });
+  opened.push({ id: '', legacy: true, label: `${councilCode} (${tenancy.source})`, db, council: councilCode, councilId: '', councilName: councilName(councilCode), branchKey: safetyDefaults.defaultBranch, branchName: titleCase(safetyDefaults.defaultBranch), safety: safetyDefaults });
 } else {
   for (const c of tenancy.contexts) {
     const { db, applied } = await openContext(conn, c.schema);
     const label = `${c.councilCode}/${c.branchKey}`;
     if (applied.length) console.log(`[platewatch-server] ${label} migrations applied: ${applied.join(', ')}`);
-    opened.push({ id: c.id, legacy: c.legacy, label, db, council: c.councilCode, councilId: c.councilId, branchKey: c.branchKey, safety: { ...safetyDefaults, timeZone: c.timeZone } });
+    opened.push({ id: c.id, legacy: c.legacy, label, db, council: c.councilCode, councilId: c.councilId, councilName: c.councilName, branchKey: c.branchKey, branchName: c.branchName, safety: { ...safetyDefaults, timeZone: c.timeZone } });
   }
 }
 
@@ -212,6 +212,8 @@ const front = createFront(opened.map((o) => ({
   councilId: o.councilId,
   councilCode: o.council,
   branchKey: o.branchKey,
+  councilName: o.councilName,
+  branchName: o.branchName,
   handler: createApp(o.db, {
     locationAccess: identity?.locationAccess,
     onDutySignOff: identity ? async ({ accountId, tokenHash }) => void (await identity.endSessions(tokenHash ? { tokenHash } : { accountId }, 'duty_sign_off')) : undefined,
@@ -232,7 +234,7 @@ const front = createFront(opened.map((o) => ({
     sharedHistory: env.PLATEWATCH_SHARED_HISTORY === 'on',
     testIssues,
     // The pay-your-fine portal: every branch at its own link; each route stays off until switched on.
-    pay: { timeZone: o.safety.timeZone, branchKey: o.branchKey, branchName: o.branchKey.charAt(0).toUpperCase() + o.branchKey.slice(1), councilName: councilName(o.council), payIdDomain, testProvider: paymentMode === 'test', trustProxy: trustProxyEnv === 'on' },
+    pay: { timeZone: o.safety.timeZone, branchKey: o.branchKey, branchName: o.branchName, councilName: o.councilName, payIdDomain, testProvider: paymentMode === 'test', trustProxy: trustProxyEnv === 'on' },
     payDir,
     listMode: listMode(env.PLATEWATCH_LIST_MODE),
     releases,

@@ -41,6 +41,7 @@ export interface ContextRow {
   councilName: string;
   timeZone: string;
   branchKey: string;
+  branchName: string;
   legacy: boolean;
 }
 
@@ -70,7 +71,7 @@ export async function openControl(conn: Connection, controlSchema = CONTROL_SCHE
 export async function listContexts(ctl: Pick<Db, 'query'>): Promise<ContextRow[]> {
   const rows = await ctl.query<ContextRow>(
     `select x.id, x.schema_name as "schema", c.id as "councilId", c.code as "councilCode", c.name as "councilName",
-            c.time_zone as "timeZone", b.key as "branchKey", x.legacy
+            c.time_zone as "timeZone", b.key as "branchKey", b.name as "branchName", x.legacy
        from contexts x join councils c on c.id = x.council_id join branches b on b.id = x.branch_id
       where x.status = 'active'
       order by x.legacy desc, c.code, b.key`,

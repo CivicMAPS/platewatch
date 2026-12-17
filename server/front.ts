@@ -30,13 +30,23 @@ export interface FrontContext {
    * public pay page's link is /pay/<council>/<branch>/ with the branch's key. */
   councilCode?: string;
   branchKey?: string;
+  /** Shown on the council's Pay / Apply / Report page (GET /api/public/pay/<council>). */
+  councilName?: string;
+  branchName?: string;
 }
 
 export const CONTEXT_HEADER = 'x-civicmaps-context';
 /** Raising or following a Code 1 or soft Code 1, on the old and the /api/safety names (D27, D32). */
 /** The public pay-your-fine portal and its API: no session, the context its link names (owner 17/12/2026). */
 const PAY = /^\/(?:pay|api\/public\/pay)\/([a-z][a-z0-9-]{1,15})\/([a-z][a-z0-9-]{1,31})(?:\/|$)/;
+/** The council's Pay / Apply / Report page and its own files: served by any context of the council. */
+const PAY_HUB = /^\/pay\/([a-z][a-z0-9-]{1,15})(?:\/(?:[a-z0-9-]+\.(?:css|js))?)?$/;
+/** The council's services, answered here: each branch's name and pay link. */
+const PAY_SERVICES = /^\/api\/public\/pay\/([a-z][a-z0-9-]{1,15})\/?$/;
 const CODE1 = /^\/api\/(code1(\/[^/]+\/location)?|alerts\/soft-code1|safety\/code1(\/[^/]+\/location)?|safety\/hot-list-hits(\/[^/]+\/(soft-code1|response))?)$/;
+
+/** 'local-laws' → 'Local laws': a branch's name when the control schema gives none. */
+export const titleCase = (key: string) => (key.charAt(0).toUpperCase() + key.slice(1)).replace(/-/g, ' ');
 
 function refuse(res: ServerResponse, status: number, error: string, message: string): void {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -85,8 +95,25 @@ export function createFront(contexts: readonly FrontContext[], identity?: Identi
       if (pay || path === '/pay' || path.startsWith('/pay/') || path.startsWith('/api/public/pay/')) {
         // A payer has no session and names no context header: the link chooses the branch.
         const c = pay && contexts.find((x) => x.councilCode === pay[1] && x.branchKey === pay[2]);
-        if (!c) return refuse(res, 404, 'not_found', 'No such payment page.');
-        return await c.handler(req, res);
+        if (c) return await c.handler(req, res);
+        const hub = PAY_HUB.exec(path);
+        const mine = hub ? contexts.filter((x) => x.councilCode === hub[1]) : [];
+        if (mine[0]) return await mine[0].handler(req, res);
+        const svc = PAY_SERVICES.exec(path);
+        const all = svc ? contexts.filter((x) => x.councilCode === svc[1]) : [];
+        if (all[0] && (req.method === 'GET' || req.method === 'HEAD')) {
+          const code = svc![1]!;
+          const body = {
+            council: code,
+            councilName: all[0].councilName ?? code.toUpperCase(),
+            services: all.filter((x) => x.branchKey).map((x) => ({
+              branch: x.branchKey!, branchName: x.branchName ?? titleCase(x.branchKey!), link: `/pay/${code}/${x.branchKey}/`,
+            })),
+          };
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+          return void res.end(req.method === 'HEAD' ? undefined : JSON.stringify(body));
+        }
+        return refuse(res, 404, 'not_found', 'No such payment page.');
       }
       if (identity && (path.startsWith('/api/auth/') || path === '/api/accounts' || path.startsWith('/api/accounts/'))) {
         applyCors(corsOrigins, req, res);

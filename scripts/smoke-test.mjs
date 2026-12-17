@@ -2460,7 +2460,16 @@ async function main() {
     await p2.waitForFunction(() => window.__patrol.calls.some((c) => c.method === 'start') && Object.values(window.__patrol.cbs).some((c) => c.event === 'alertAnswer'), { timeout: 15000 });
     const calls = (method) => p2.evaluate((m) => window.__patrol.calls.filter((c) => c.method === m).map((c) => c.options), method);
     const waitCalls = (method, n) => p2.waitForFunction((m, k) => window.__patrol.calls.filter((c) => c.method === m).length >= k, { timeout: 20000 }, method, n);
-    const sight = (plate) => p2.evaluate((plate) => {
+    // A walking handset gets a fresh fix every second; a fix older than 2 s is never accepted unseen
+    // (workplan 17/12/2026 package 8). Move the emulated position a hair so watchers get a new fix.
+    let jitter = 0;
+    const sight = async (plate) => {
+      jitter += 1e-7;
+      await p2.setGeolocation({ ...GPS, latitude: GPS.latitude + jitter });
+      await sleep(150);
+      return sightNow(plate);
+    };
+    const sightNow = (plate) => p2.evaluate((plate) => {
       const c = document.createElement('canvas');
       c.width = 1280; c.height = 720;
       const g = c.getContext('2d');

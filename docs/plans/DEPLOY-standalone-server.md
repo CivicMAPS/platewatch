@@ -393,7 +393,7 @@ build secret (not kept in the image). AWS sign-in by `aws login --remote`.
 | P6 | Rollout | Task definition `:16`, rollout `COMPLETED`, 1 of 1 running; `:15` drained. Task log: the three migrations and `listening on :8787`, no error lines |
 | P7 | Live checks | `GET /api/health` ok, version 1.6.7, features add `permit-dates`; `/` and `/console/` 200. The public look-up and Stripe are off (`PLATEWATCH_PUBLIC_LOOKUP` unset: `/api/public/…` 404); the pay portal's routes stay off until switched on |
 | P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets |
-| P10 | Tag `v1.6.7` on `c1ccd1f` (release gates: all 4 satisfied against the live 1.6.7) | **Open:** the agent's git proxy refused the tag push; pushed by the owner |
+| P10 | Tag `v1.6.7` on `c1ccd1f` (release gates: all 4 satisfied against the live 1.6.7) | Done 17/12/2026: the owner pushed the tag (the agent's git proxy refused it). Run 50001191925 green: release APK signed, signer checked, published for in-app updates |
 
 **Rollback.** Set the service back to task definition `:15` (the 1.6.6 image runs on the migrated
 schema, R3), or restore `pre-c1ccd1f-20261217` (later writes are lost).

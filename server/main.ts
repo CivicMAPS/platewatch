@@ -14,6 +14,7 @@
  *   PLATEWATCH_WATCHDOG_GRACE_SECONDS  extra wait before the server raises it itself (default 20)
  *   PLATEWATCH_RADIO_ESCALATE_SECONDS  auto-escalate to Code 1 with no radio response (default 0 = manual)
  *   PLATEWATCH_LIST_MODE         development (lists sync both ways) or enforcementmaps (WS5)
+ *   PLATEWATCH_PAYMENT_PROVIDER  off, test (console-entered sessions) or live (PLATEWATCH_PAYMENT_PROVIDERS gateways)
  *   PLATEWATCH_TEST_ISSUES       on: a test server; handsets issue and print notices marked TEST (default off)
  *   PLATEWATCH_CONTROL_SCHEMA    control schema (default platewatch_control; WS4 S1a)
  *   PORT                         default 8787
@@ -23,7 +24,7 @@
  * branch and its context, `list-contexts` lists them (server/contextCli.ts); `create-account` creates
  * a council's first compliance lead (WS4 D33; server/accountCli.ts).
  */
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
@@ -43,8 +44,10 @@ import { councilName } from '../src/lib/listIndex';
 import { S3Client } from '@aws-sdk/client-s3';
 import { developmentAuth, oidcAuth } from './auth';
 import { localPhotos, s3Photos } from './photoStorage';
-import { testPaymentProvider } from './paymentProvider';
+import { combinedProvider, gatewayProvider, gatewaysFromEnv, testPaymentProvider } from './paymentProvider';
 import { runWatchdog, type SafetyConfig } from './safety';
+import { settleStripeEvent } from './publicNotices';
+import { stripeClient, stripeFromEnv } from './stripe';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -104,8 +107,10 @@ if (apkUpdatesEnv && apkUpdatesEnv !== 'in_app' && apkUpdatesEnv !== 'managed') 
 const webUpdatesEnv = env.PLATEWATCH_WEB_UPDATES?.trim();
 if (webUpdatesEnv && webUpdatesEnv !== 'on' && webUpdatesEnv !== 'off') throw new Error('PLATEWATCH_WEB_UPDATES must be on or off.');
 const paymentMode = env.PLATEWATCH_PAYMENT_PROVIDER ?? 'off';
-if (paymentMode !== 'off' && paymentMode !== 'test') throw new Error('PLATEWATCH_PAYMENT_PROVIDER must be off or test.');
+if (paymentMode !== 'off' && paymentMode !== 'test' && paymentMode !== 'live') throw new Error('PLATEWATCH_PAYMENT_PROVIDER must be off, test or live.');
 if (paymentMode === 'test' && authMode !== 'development') throw new Error('The test payment provider requires development sign-in.');
+// Live (owner 16/12/2026): EasyPark, PayStay and the council's own pay system, each through its gateway.
+const liveGateways = paymentMode === 'live' ? gatewaysFromEnv(env.PLATEWATCH_PAYMENT_PROVIDERS, env) : [];
 const testIssuesEnv = env.PLATEWATCH_TEST_ISSUES?.trim() || 'off';
 if (testIssuesEnv !== 'on' && testIssuesEnv !== 'off') throw new Error('PLATEWATCH_TEST_ISSUES must be on or off.');
 const testIssues = testIssuesEnv === 'on';
@@ -167,12 +172,26 @@ if (tenancy.mode === 'unmoved') {
   }
 }
 
-// Review R07: notices from before case classes are classed once, at the first start after migration 024:
+// Review R07: notices from before case classes are classed once, at the first start after migration 025:
 // operational when live; a test server leaves them for staff (audited).
 for (const o of opened) {
   const n = await classifyLegacyNotices(o.db, testIssues);
   if (n) console.log(`[platewatch-server] ${o.label}: ${n} notice(s) from before case classes classed operational`);
 }
+/*
+ * Public notice look-up (owner 16/12/2026): PLATEWATCH_PUBLIC_LOOKUP=on serves /notices/ and
+ * /api/public/<council>/notices/…. Pay now needs Stripe Connect (STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET,
+ * PLATEWATCH_STRIPE_ACCOUNTS, PLATEWATCH_PUBLIC_URL; test keys only unless PLATEWATCH_STRIPE_LIVE=approved).
+ * PLATEWATCH_PUBLIC_LINK_SECRET signs photo links (≥ 32 chars; random per start when unset).
+ */
+const publicLookupEnv = env.PLATEWATCH_PUBLIC_LOOKUP?.trim() || 'off';
+if (publicLookupEnv !== 'on' && publicLookupEnv !== 'off') throw new Error('PLATEWATCH_PUBLIC_LOOKUP must be on or off.');
+const publicLookup = publicLookupEnv === 'on';
+const stripe = publicLookup ? stripeFromEnv(env) : undefined;
+const linkSecretEnv = env.PLATEWATCH_PUBLIC_LINK_SECRET?.trim() ?? '';
+if (linkSecretEnv && linkSecretEnv.length < 32) throw new Error('PLATEWATCH_PUBLIC_LINK_SECRET must be at least 32 characters.');
+const publicLinkSecret = linkSecretEnv || randomBytes(32).toString('hex');
+const publicDir = [resolve(here, 'public'), resolve(here, '../server/public')].find((d) => existsSync(d));
 
 // Accounts, sessions and grants (WS4 S1b) need the contexts: not before the data move.
 const identity: Identity | undefined = tenancy.mode === 'contexts'
@@ -185,6 +204,7 @@ const front = createFront(opened.map((o) => ({
   legacy: o.legacy,
   db: o.db,
   councilId: o.councilId,
+  councilCode: o.council,
   handler: createApp(o.db, {
     locationAccess: identity?.locationAccess,
     onDutySignOff: identity ? async ({ accountId, tokenHash }) => void (await identity.endSessions(tokenHash ? { tokenHash } : { accountId }, 'duty_sign_off')) : undefined,
@@ -193,7 +213,9 @@ const front = createFront(opened.map((o) => ({
     auth,
     // The legacy context keeps today's photo keys; any other context's photos sit under its own prefix.
     photos: o.legacy ? photos : prefixedPhotos(photos, `${o.id}/`),
-    payments: paymentMode === 'test' ? testPaymentProvider(o.db) : undefined,
+    publicNotices: publicLookup ? { linkSecret: publicLinkSecret, ...(stripe ? { stripe: { client: stripeClient(stripe), config: stripe } } : {}) } : undefined,
+    publicDir,
+    payments: paymentMode === 'test' ? testPaymentProvider(o.db) : paymentMode === 'live' ? combinedProvider(liveGateways.map((g) => gatewayProvider(g))) : undefined,
     corsOrigins,
     appDir: existsSync(resolve(appDirCandidate, 'index.html')) ? appDirCandidate : undefined,
     consoleDir,
@@ -209,7 +231,10 @@ const front = createFront(opened.map((o) => ({
       ...(webUpdatesEnv ? { webUpdates: webUpdatesEnv === 'on' } : {}),
     },
   }),
-})), identity, { corsOrigins });
+})), identity, {
+  corsOrigins,
+  ...(stripe ? { stripeWebhook: (raw: Buffer, sig: string | undefined) => settleStripeEvent(raw, sig, stripe, opened.map((o) => ({ council: o.council, db: o.db })), Date.now()) } : {}),
+});
 
 // Raise the soft Code 1 for hits the handset could not report (and auto-escalate if configured), per context.
 for (const o of opened) {

@@ -196,10 +196,10 @@ function bootstrapView(dir, error) {
 function render(node) { $app.replaceChildren(node); }
 
 /* ───────────── Shell ───────────── */
-const TABS = [['live', 'Live'], ['infringements', 'Infringements'], ['posting', 'To post'], ['sightings', 'Sightings'], ['analytics', '701 / 702'], ['payments', 'Paid sessions (test)'], ['roster', 'Roster'], ['lists', 'Lists'], ['tags', 'Tagged vehicles'], ['devices', 'Devices'], ['duty', 'Duty'], ['accounts', 'Accounts'], ['audit', 'Audit']];
+const TABS = [['live', 'Live'], ['infringements', 'Infringements'], ['posting', 'To post'], ['sightings', 'Sightings'], ['analytics', '701 / 702'], ['payments', 'Paid sessions (test)'], ['reviews', 'Review requests'], ['online', 'Online payments'], ['roster', 'Roster'], ['lists', 'Lists'], ['tags', 'Tagged vehicles'], ['devices', 'Devices'], ['duty', 'Duty'], ['accounts', 'Accounts'], ['audit', 'Audit']];
 /** Top bar: Live on its own (officer safety, one click), the rest in three menus. */
 const GROUPS = [
-  ['operational', 'Operational', ['infringements', 'posting', 'sightings', 'lists', 'tags', 'payments']],
+  ['operational', 'Operational', ['infringements', 'posting', 'reviews', 'online', 'sightings', 'lists', 'tags', 'payments']],
   ['staff', 'Staff', ['roster', 'duty', 'accounts', 'devices']],
   ['review', 'Audit / review', ['analytics', 'audit']],
 ];
@@ -218,6 +218,8 @@ async function refresh() {
     if (S.tab === 'devices') S.data.devices = (await api('GET', '/api/console/devices')).devices;
     if (S.tab === 'tags') S.data.tags = await api('GET', '/api/console/tags');
     if (S.tab === 'lists') S.data.lists = await api('GET', '/api/console/lists');
+    if (S.tab === 'reviews') S.data.reviews = (await api('GET', '/api/console/review-requests')).reviews;
+    if (S.tab === 'online') S.data.online = (await api('GET', '/api/console/online-payments')).payments;
     if (S.tab === 'payments') S.data.paid = (await api('GET', '/api/console/paid-sessions')).sessions;
     if (S.tab === 'analytics') S.data.analytics = await api('GET', '/api/console/analytics/offences');
     if (S.tab === 'audit' && isManager()) S.data.audit = (await api('GET', '/api/console/audit')).audit;
@@ -514,6 +516,23 @@ const VIEWS = {
       h('section', { class: 'card' }, h('h2', {}, '702 by zone and segment'), table(['Zone', 'Segment', 'Internal', 'Count'], a.byZone.map((x) => [x.zone, x.segment, VARIANT_LABEL[x.variant], x.n])),
         h('h2', { style: 'margin-top:16px' }, `702 by hour issued (${a.timeZone || 'council time'})`), table(['Hour', 'Internal', 'Count'], a.byHour.map((x) => [`${pad(x.h)}:00`, VARIANT_LABEL[x.variant], x.n])),
         h('h2', { style: 'margin-top:16px' }, '702 by payment source'), table(['Source', 'Internal', 'Count'], a.bySource.map((x) => [x.source, VARIANT_LABEL[x.variant], x.n]))));
+  },
+  reviews() {
+    const rows = S.data.reviews || [];
+    const open = rows.filter((r) => r.status === 'submitted').length;
+    return h('section', { class: 'card' }, h('h2', {}, `Review requests${open ? ` · ${open} open` : ''}`),
+      h('p', { class: 'muted small' }, 'Sent by customers from the public notice look-up. Closing a request records the outcome on the notice; write to the customer with the decision.'),
+      rows.length ? h('div', { class: 'stack' }, rows.map(reviewCard)) : h('p', { class: 'muted' }, 'No review requests.'));
+  },
+  online() {
+    const tone = { paid: 'active', refund_required: 'alert', expired: 'inactive', created: 'pending' };
+    const label = { paid: 'Paid', refund_required: 'Refund required', expired: 'Abandoned', created: 'At checkout' };
+    return h('section', { class: 'card' }, h('h2', {}, 'Online payments (Stripe)'),
+      h('p', { class: 'muted small' }, 'Payments from the public notice look-up, on the council’s connected Stripe account. A payment that arrives after a notice was voided or already paid is kept as Refund required: refund it in the Stripe dashboard.'),
+      table(['Notice', 'Plate', 'Amount', 'Status', 'Started', 'Settled', 'Stripe session', 'Note'], (S.data.online || []).map((p) => [
+        h('a', { href: '#', class: 'mono', onclick: (e) => { e.preventDefault(); openNotice(p.number); } }, fmtIN(p.number)), plate(p.plate), h('span', { class: 'mono' }, money(p.amountCents)),
+        pill(tone[p.status] || 'pending', `${label[p.status] || p.status}${p.livemode ? '' : ' (test)'}`), h('span', { class: 'mono small' }, stamp(p.createdAt)), h('span', { class: 'mono small' }, stamp(p.settledAt)),
+        h('span', { class: 'mono small' }, p.sessionId), p.problem || ''])));
   },
   payments() {
     const plateIn = h('input', { required: true, placeholder: '1QR6QX', autocomplete: 'off' });
@@ -922,6 +941,8 @@ async function loadDetail() {
         x.status === 'issued' && x.caseClass === 'test' && S.auth.testIssues ? h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn', 'data-testid': 'simulate-payment', onclick: () => pay(x.number) }, 'Record payment (simulated, test notice)')) : null,
         x.issuedAt ? h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn primary', 'data-testid': 'evidence-package', onclick: () => downloadPackage(x.number) }, 'Evidence package (A4 PDF)'),
           h('span', { class: 'muted small' }, ' Built now from everything the backend holds, for a review or a court hearing.')) : null,
+        (d.reviewRequests || []).length ? [h('h2', { style: 'margin-top:14px' }, 'Review requests (customer)'), h('div', { class: 'stack' }, d.reviewRequests.map(reviewCard))] : null,
+        (d.onlinePayments || []).length ? [h('h2', { style: 'margin-top:14px' }, 'Online payments'), table(['Amount', 'Status', 'Started', 'Settled', 'Note'], d.onlinePayments.map((p) => [money(p.amountCents), `${p.status}${p.livemode ? '' : ' (test)'}`, stamp(p.createdAt), stamp(p.settledAt), p.problem || '']))] : null,
         h('h2', { style: 'margin-top:14px' }, 'Life cycle'),
         h('ul', { class: 'timeline' }, d.events.map((e) => h('li', {}, h('strong', {}, e.action.replace(/_/g, ' ')), ` · ${stamp(e.at)} · ${e.actor} (${e.actor_role})${e.reason ? ` — ${VOID_LABEL[e.reason] || e.reason}` : ''}`))),
         h('h2', { style: 'margin-top:14px' }, 'Signed statements'),
@@ -936,6 +957,27 @@ async function classify(number, caseClass) {
   try { await api('POST', `/api/console/infringements/${encodeURIComponent(number)}/case-class`, { caseClass, reason }); toast(`Classed ${CASE_CLASS[caseClass]}.`); } catch (e) { toast(e.message); }
   await refresh();
   loadDetail();
+const money = (cents) => (cents === null || cents === undefined ? '—' : `$${(cents / 100).toFixed(2)}`);
+const GROUNDS_LABEL = { incorrect_details: 'Details on the notice are wrong', not_an_offence: 'No offence committed', exceptional_circumstances: 'Exceptional circumstances', person_unaware: 'Not aware of the notice', other: 'Other' };
+function openNotice(number) { S.tab = 'infringements'; S.selected = { kind: 'inf', id: number }; draw(); refresh(); loadDetail(); }
+function reviewCard(r) {
+  const outcome = h('textarea', { rows: 2, placeholder: 'Outcome, e.g. Withdrawn: signs obscured / Upheld: notice stands' });
+  return h('div', { class: 'card' },
+    h('div', { class: 'row' }, h('strong', { class: 'mono' }, r.reference), r.status === 'submitted' ? pill('pending', 'Open') : pill('inactive', 'Closed'),
+      h('a', { href: '#', class: 'mono small', onclick: (e) => { e.preventDefault(); openNotice(r.number); } }, fmtIN(r.number))),
+    h('dl', { class: 'kv' },
+      h('dt', {}, 'Grounds'), h('dd', {}, GROUNDS_LABEL[r.grounds] || r.grounds),
+      h('dt', {}, 'Explanation'), h('dd', { style: 'white-space:pre-wrap' }, r.explanation),
+      h('dt', {}, 'From'), h('dd', {}, `${r.name} · ${r.email}${r.phone ? ` · ${r.phone}` : ''}`),
+      h('dt', {}, 'Received'), h('dd', { class: 'mono' }, stamp(r.createdAt)),
+      r.closedAt ? [h('dt', {}, 'Closed'), h('dd', {}, `${stamp(r.closedAt)} · ${r.closedBy} — ${r.outcome}`)] : null),
+    r.status === 'submitted' && isManager() ? h('div', { style: 'margin-top:8px' }, h('label', { class: 'f' }, 'Outcome', outcome),
+      h('div', { class: 'row', style: 'margin-top:6px' }, h('button', { class: 'btn primary', onclick: () => closeReview(r.id, outcome.value) }, 'Close request'))) : null);
+}
+async function closeReview(id, outcome) {
+  try { await api('POST', `/api/console/review-requests/${encodeURIComponent(id)}/close`, { outcome }); toast('Review request closed.'); } catch (e) { toast(e.message); }
+  await refresh();
+  if (S.selected && S.selected.kind === 'inf') loadDetail();
 }
 
 async function voidDecision(number, approve, note) {

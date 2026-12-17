@@ -15,6 +15,8 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../server/app';
+import { settleStripeEvent } from '../server/publicNotices';
+import { signStripePayload, type CheckoutRequest, type StripeClient, type StripeConfig } from '../server/stripe';
 import { raiseOverdueSoftCode1, runWatchdog, type SafetyConfig } from '../server/safety';
 import { classifyLegacyNotices, createPool, migrate, txChanges, type Db } from '../server/db';
 import { acceptBundle } from '../server/verify';
@@ -49,6 +51,16 @@ const scan = (id: string, capturedAt: number, patch: Partial<ScanRecord> = {}): 
     image: new Blob(), thumb: new Blob(), sha256: 'a'.repeat(64), createdAt: capturedAt, ...patch,
   }) as ScanRecord;
 const VEH = { registrationType: 'Standard', make: 'Holden', bodyType: 'Hatchback', colour: 'White' };
+
+const LINK_SECRET = 'public-link-secret-for-tests-0123456789';
+const STRIPE: StripeConfig = { secretKey: 'sk_test_x', webhookSecret: 'whsec_test', accounts: { com: 'acct_com' }, publicUrl: 'https://pw.example', live: false };
+const checkouts: CheckoutRequest[] = [];
+const fakeStripe: StripeClient = {
+  async createCheckout(r) {
+    checkouts.push(r);
+    return { id: `cs_test_${checkouts.length}`, url: `https://checkout.stripe.com/c/pay/cs_test_${checkouts.length}`, livemode: false };
+  },
+};
 
 describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   let db: Db;
@@ -108,7 +120,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await db.query('drop schema public cascade; create schema public;');
     await migrate(db);
     photoDirectory = await mkdtemp(join(tmpdir(), 'platewatch-photos-test-'));
-    const handler = createApp(db, { photos: localPhotos(photoDirectory), payments: testPaymentProvider(db), council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', now: () => t(9), safety: SAFETY, offences: [{ code: '701', label: 'Overstay time limit' }], sharedHistory: true });
+    const handler = createApp(db, { publicNotices: { linkSecret: LINK_SECRET, stripe: { client: fakeStripe, config: STRIPE } }, publicDir: 'server/public', photos: localPhotos(photoDirectory), payments: testPaymentProvider(db), council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', now: () => t(9), safety: SAFETY, offences: [{ code: '701', label: 'Overstay time limit' }], sharedHistory: true });
     server = createServer((req, res) => void handler(req, res));
     await new Promise<void>((r) => server.listen(0, r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -1241,6 +1253,104 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       const removed = await call('GET', `/api/tags?after=${got.json.cursor}`);
       expect(removed.json.tags).toEqual([expect.objectContaining({ key: 'SHR001', removedAt: expect.any(Number) })]);
       expect((await call('GET', `/api/tags?after=${removed.json.cursor}`)).json.tags).toEqual([]);
+    });
+  });
+  describe('public notice look-up (owner 16/12/2026)', () => {
+    const lookup = (number: string, plate: string, ip = '203.0.113.1', council = 'com') =>
+      fetch(`${base}/api/public/${council}/notices/${number}/lookup`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': ip }, body: JSON.stringify({ plate }) })
+        .then(async (r) => ({ status: r.status, json: (await r.json()) as Record<string, any> }));
+    const webhook = (event: Record<string, unknown>, secret = STRIPE.webhookSecret) => {
+      const raw = JSON.stringify(event);
+      return settleStripeEvent(Buffer.from(raw), signStripePayload(raw, secret, Date.now()), STRIPE, [{ council: 'com', db }], Date.now());
+    };
+    const paidEvent = (id: string, session: string, number: string, amount: number, account = 'acct_com') => ({
+      id, type: 'checkout.session.completed', account, livemode: false,
+      data: { object: { id: session, payment_status: 'paid', amount_total: amount, currency: 'aud', metadata: { council: 'com', number } } },
+    });
+
+    it('needs the number and the registration together; every miss gives the same answer', async () => {
+      const number = await issue702();
+      const right = await lookup(number, 'qxs 987');
+      expect(right.status, JSON.stringify(right.json)).toBe(200);
+      const misses = [await lookup(number, 'ABC123'), await lookup('9'.repeat(20), 'QXS987'), await lookup(number, 'QXS987', '203.0.113.1', 'pp')];
+      expect(misses.map((m) => m.status)).toEqual([404, 404, 404]);
+      expect(new Set(misses.map((m) => m.json.message)).size).toBe(1);
+      // Wrong registrations for one number are limited, whoever sends them.
+      const tries = [];
+      for (let i = 0; i < 11; i++) tries.push((await lookup(number, `WRONG${i}`, `198.51.100.${i}`)).status);
+      expect(tries.at(-1)).toBe(429);
+    });
+
+    it('shows the notice copy, the issue photos and the place, and nothing internal', async () => {
+      const number = await issue702();
+      const { json } = await lookup(number, 'QXS987');
+      expect(json).toMatchObject({ number, offenceCode: '702', status: 'unpaid', payOnline: true, canRequestReview: true, review: null });
+      expect(json.penaltyCents).toBeGreaterThan(0);
+      expect(json.notice.map((l: { text?: string }) => l.text ?? '').join('\n')).toContain('QXS987');
+      expect(json.location.street).toBe('Little Bourke Street');
+      expect(json.photos.every((p: { id: string }) => p.id.startsWith('e.') || p.id.startsWith('p.'))).toBe(true);
+      const text = JSON.stringify(json);
+      for (const internal of ['internalVariant', 'no_payment', 'notes', 'officerNumber', 'evidenceOverride', 'Vehicle drove off']) expect(text).not.toContain(internal);
+      // A photo link only works as issued.
+      if (json.photos[0]) {
+        const forged = json.photos[0].url.replace(/t=\d+\./, 't=9999999999999.');
+        expect((await fetch(base + forged)).status).toBe(403);
+      }
+    });
+
+    it('Pay now: a checkout on the council account for the signed penalty; only a signed webhook marks it paid, once', async () => {
+      const number = await issue702();
+      const { json: before } = await lookup(number, 'QXS987');
+      const res = await fetch(`${base}/api/public/com/notices/${number}/checkout`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.9' }, body: JSON.stringify({ plate: 'QXS987' }) });
+      const out = (await res.json()) as { url: string };
+      expect(res.status).toBe(200);
+      expect(out.url).toMatch(/^https:\/\/checkout\.stripe\.com\//);
+      const req = checkouts.at(-1)!;
+      expect(req).toMatchObject({ account: 'acct_com', amountCents: before.penaltyCents, number, council: 'com' });
+      const session = `cs_test_${checkouts.length}`;
+      expect((await lookup(number, 'QXS987')).json.status).toBe('unpaid');
+
+      // Forged, wrong account, wrong amount: no change.
+      const raw = JSON.stringify(paidEvent('evt_forged', session, number, before.penaltyCents));
+      expect((await settleStripeEvent(Buffer.from(raw), signStripePayload(raw, 'whsec_other', Date.now()), STRIPE, [{ council: 'com', db }], Date.now())).status).toBe(400);
+      expect((await webhook(paidEvent('evt_acct', session, number, before.penaltyCents, 'acct_other'))).status).toBe(400);
+      expect((await lookup(number, 'QXS987')).json.status).toBe('unpaid');
+
+      expect((await webhook(paidEvent('evt_paid', session, number, before.penaltyCents))).body).toEqual({ state: 'paid' });
+      expect((await webhook(paidEvent('evt_paid', session, number, before.penaltyCents))).body).toMatchObject({ replay: true });
+      const after = (await lookup(number, 'QXS987')).json;
+      expect(after).toMatchObject({ status: 'paid', payOnline: false, canRequestReview: false });
+      const events = (await db.query("select action, actor from infringement_events where number = $1 and action = 'payment_recorded'", [number])).rows;
+      expect(events).toEqual([{ action: 'payment_recorded', actor: 'Stripe (online)' }]);
+      expect((await call('GET', '/api/console/online-payments', { staff: sup })).json.payments.find((p: { number: string }) => p.number === number).status).toBe('paid');
+    });
+
+    it('a payment for a notice voided meanwhile is kept for a refund, not applied', async () => {
+      const number = await issue702();
+      const { json } = await lookup(number, 'QXS987');
+      await fetch(`${base}/api/public/com/notices/${number}/checkout`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.10' }, body: JSON.stringify({ plate: 'QXS987' }) });
+      await db.query("update infringements set status = 'voided' where number = $1", [number]);
+      expect((await webhook(paidEvent('evt_void', `cs_test_${checkouts.length}`, number, json.penaltyCents))).body).toEqual({ state: 'refund_required' });
+      expect((await db.query('select status from infringements where number = $1', [number])).rows[0].status).toBe('voided');
+    });
+
+    it('Review: one open request per notice, shown to the customer and in the console', async () => {
+      const number = await issue702();
+      const post = (body: Record<string, unknown>) => fetch(`${base}/api/public/com/notices/${number}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.20' }, body: JSON.stringify({ plate: 'QXS987', ...body }) })
+        .then(async (r) => ({ status: r.status, json: (await r.json()) as Record<string, any> }));
+      const good = { grounds: 'exceptional_circumstances', explanation: 'I was taken ill and could not return.', name: 'A Driver', email: 'driver@example.com' };
+      expect((await post({ ...good, email: 'nope' })).status).toBe(422);
+      const first = await post(good);
+      expect(first.status, JSON.stringify(first.json)).toBe(200);
+      expect(first.json.reference).toMatch(/^RR-\d{4}-\d{6}$/);
+      expect((await post(good)).status).toBe(409);
+      expect((await lookup(number, 'QXS987')).json).toMatchObject({ status: 'under_review', canRequestReview: false, review: { reference: first.json.reference, status: 'submitted' } });
+      const list = (await call('GET', '/api/console/review-requests', { staff: sup })).json.reviews;
+      const mine = list.find((r: { number: string }) => r.number === number);
+      expect(mine).toMatchObject({ reference: first.json.reference, status: 'submitted', name: 'A Driver' });
+      expect((await call('POST', `/api/console/review-requests/${mine.id}/close`, { staff: 'D1', body: { outcome: 'x' } })).status).toBe(403);
+      expect((await call('POST', `/api/console/review-requests/${mine.id}/close`, { staff: sup, body: { outcome: 'Upheld: notice stands' } })).status).toBe(200);
+      expect((await call('GET', `/api/console/infringements/${number}`, { staff: sup })).json.reviewRequests[0]).toMatchObject({ status: 'closed', outcome: 'Upheld: notice stands' });
     });
   });
 });

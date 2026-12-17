@@ -29,6 +29,30 @@ is **development**, so a typo can never lock officers out during field testing.
 | Edit / delete an officer list | Yes | Yes, on the day it was created |
 | Officer list after its day | Kept | Hidden from Home; read-only if opened (boundary: local midnight) |
 
+## Editing lists in the console and duplicate lists (owner 18/12/2026)
+
+The CoPP RPA permit lists were imported twice under two spellings (COPP-RPA-9 and COPP-RPA-09),
+and the console could not open a list to see or fix its entries. Now:
+
+- **Open a list** (console → Lists → its name or Open): every entry is shown, with a search.
+  Team supervisors and the compliance lead can add, change and delete entries of permit and hot
+  lists, rename the list and edit its notes, then **Save and publish to all handsets**. In
+  EnforcementMAPS mode only system lists can be edited there; an officer's own list stays theirs.
+  Kerb lists open read-only (restrictions are edited on a handset or republished).
+- **One entry per plate**: a plate already on the list is caught while adding it (edit that entry
+  instead); repeats already in a list are flagged with a **Keep one entry per plate** button. The
+  server refuses a save with a repeated plate unless the editor agrees to combine them.
+- **One list per name**: permit and hot lists of one type are the same list when their names match
+  once case, punctuation and leading zeros are ignored (`src/lib/listDuplicates.ts`:
+  COPP-RPA-9 = COPP-RPA-09 = copp rpa 009; RPA 9.1 = RPA 09.01). The Lists page warns when names
+  repeat (**Show → Same name**), and **Merge…** combines a group into the list chosen to keep: one
+  entry per plate (the entry added last kept, its blank fields filled from the others; any field
+  that disagrees is shown first), the other lists deleted from every handset. A rename onto another
+  list's name is refused with an offer to merge, and a file published from the console that holds a
+  duplicate is merged on confirmation or not published at all.
+- Handsets in development mode can still create a list with a name already in use (they work
+  offline); the console flags it for merging.
+
 ## Plate tags (known disability / PX2 / emergency vehicles)
 
 | | Development (now) | EnforcementMAPS |

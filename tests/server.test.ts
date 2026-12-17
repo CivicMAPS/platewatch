@@ -1281,6 +1281,108 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       expect(audit.rows[0]).toMatchObject({ action: 'lists_deleted', data: { count: 1, missing: 1, reason: 'Duplicate' } });
     });
 
+    it('console list editing (owner 18/12/2026): open a permit list, add, change and delete entries; one entry per plate; stale edits refused', async () => {
+      const ent = (id: string, plate: string, addedAt: number, more: Record<string, unknown> = {}) => ({ id, plate, key: plate, label: '', permitNo: '', validFrom: '', validTo: '', addedAt, ...more });
+      const allow = (id: string, name: string, entries: unknown[]) => ({ id, type: 'allow', name, notes: '', createdAt: t(7), updatedAt: t(8), entries, source: { origin: 'system', importedFrom: 'rpa.json', importedAt: t(7) } });
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [allow('edit-rpa-3', 'EDIT-RPA-3', [ent('e1', 'AAA111', t(7), { permitNo: 'RPA-2026-0001' }), ent('e2', 'BBB222', t(7))]), allow('edit-rpa-4', 'EDIT-RPA-4', [])] } })).json).toEqual({ published: 2 });
+      expect((await call('GET', '/api/console/lists/no-such-list', { staff: sup })).status).toBe(404);
+      const opened = (await call('GET', '/api/console/lists/edit-rpa-3', { staff: sup })).json;
+      expect(opened).toMatchObject({ id: 'edit-rpa-3', type: 'allow', source: 'system', editable: true, repeated: [], list: { name: 'EDIT-RPA-3', entries: [{ plate: 'AAA111' }, { plate: 'BBB222' }] } });
+      expect((await call('GET', '/api/console/lists/edit-rpa-3', { staff: 'D1' })).json.editable).toBe(false);
+      const base = opened.updatedAt as number;
+      const entries = opened.list.entries as Record<string, unknown>[];
+      const save = (body: Record<string, unknown>, staff = sup) => call('PUT', '/api/console/lists/edit-rpa-3', { staff, body: { baseUpdatedAt: base, ...body } });
+      const edited = [{ ...entries[0], label: 'Flat 2', validFrom: '2026-01-01', validTo: '2026-12-31' }, { plate: 'ccc 333', permitNo: 'RPA-2026-0042' }];
+      // Officers and dispatch cannot; bad input is refused.
+      expect((await save({ list: { name: 'EDIT-RPA-3', entries: edited } }, 'O4471')).status).toBe(403);
+      expect((await save({ list: { name: '', entries: edited } })).status).toBe(400);
+      expect((await save({ list: { name: 'EDIT-RPA-3', entries: [{ plate: '' }] } })).status).toBe(400);
+      expect((await save({ list: { name: 'EDIT-RPA-3', entries: [{ plate: 'DDD444', validFrom: '2026-02-30' }] } })).status).toBe(400);
+      expect((await save({ list: { name: 'EDIT-RPA-3', entries: [{ plate: 'DDD444', validFrom: '2026-03-01', validTo: '2026-02-01' }] } })).status).toBe(400);
+      // A plate entered twice: refused until the editor agrees to keep one entry per plate.
+      const twice = await save({ list: { name: 'EDIT-RPA-3', entries: [...edited, { plate: 'AAA 111', label: 'Duplicate' }] } });
+      expect(twice.status).toBe(409);
+      expect(twice.json).toMatchObject({ error: 'duplicate_entries', details: { repeated: [{ plate: 'AAA111', count: 2 }], removed: 1 } });
+      // Renamed onto another list's name: merge instead.
+      const clash = await save({ list: { name: 'edit rpa 04', entries: edited } });
+      expect(clash.json).toMatchObject({ error: 'duplicate_name', details: { lists: [{ id: 'edit-rpa-4', name: 'EDIT-RPA-4' }] } });
+      // Saved: one changed, one added (plate normalised, permit types from the number), one deleted.
+      const ok = await save({ list: { name: 'EDIT-RPA-3', notes: 'Checked 18/12', entries: edited } });
+      expect(ok.json).toMatchObject({ id: 'edit-rpa-3', entries: 2, added: 1, changed: 1, removed: 1, merged: 0 });
+      const after = (await call('GET', '/api/console/lists/edit-rpa-3', { staff: sup })).json;
+      expect(after.list.notes).toBe('Checked 18/12');
+      expect(after.list.entries).toEqual([
+        expect.objectContaining({ id: 'e1', plate: 'AAA111', key: 'AAA111', label: 'Flat 2', permitNo: 'RPA-2026-0001', validFrom: '2026-01-01', validTo: '2026-12-31' }),
+        expect.objectContaining({ plate: 'CCC333', key: 'CCC333', permitNo: 'RPA-2026-0042', permitTypes: ['RPA'], id: expect.stringMatching(/^e-/) }),
+      ]);
+      expect(after.list.source).toMatchObject({ origin: 'system' });
+      // The version it was edited from is gone: a second save from the old copy is refused.
+      const stale = await save({ list: { name: 'EDIT-RPA-3', entries: [] } });
+      expect(stale.json).toMatchObject({ error: 'changed' });
+      // With dedupe, the repeat is merged into one entry.
+      const deduped = await call('PUT', '/api/console/lists/edit-rpa-3', { staff: sup, body: { baseUpdatedAt: after.updatedAt, dedupe: true, list: { name: 'EDIT-RPA-3', entries: [...after.list.entries, { plate: 'aaa111', colour: 'Red', addedAt: Date.now() }] } } });
+      expect(deduped.json).toMatchObject({ entries: 2, merged: 1 });
+      const final = (await call('GET', '/api/console/lists/edit-rpa-3', { staff: sup })).json.list.entries as Record<string, unknown>[];
+      expect(final.find((x) => x.plate === 'AAA111')).toMatchObject({ colour: 'Red', permitNo: 'RPA-2026-0001', label: 'Flat 2' });
+      // Handsets pull the edited list.
+      let cursor = 0; const seen: { id: string; list?: { entries: unknown[] } }[] = [];
+      for (;;) { const p = await pull(A, cursor); seen.push(...p.lists); cursor = p.cursor; if (!p.more) break; }
+      expect(seen.filter((l) => l.id === 'edit-rpa-3').at(-1)!.list!.entries).toHaveLength(2);
+      const audit = await db.query(`select data from audit_log where action = 'list_edited' and entity_id = 'edit-rpa-3' order by at`);
+      expect(audit.rows.map((r) => r.data)).toEqual([
+        expect.objectContaining({ added: 1, changed: 1, removed: 1, entries: 2 }),
+        expect.objectContaining({ duplicatesMerged: 1, entries: 2 }),
+      ]);
+    });
+
+    it('duplicate list names (owner 18/12/2026): flagged, merged on request, and never published as a second list', async () => {
+      const ent = (id: string, plate: string, addedAt: number, more: Record<string, unknown> = {}) => ({ id, plate, key: plate, label: '', permitNo: '', validFrom: '', validTo: '', addedAt, ...more });
+      const allow = (id: string, name: string, entries: unknown[], origin: 'system' | 'officer' = 'system') => ({ id, type: 'allow', name, notes: `notes ${id}`, createdAt: t(7), updatedAt: t(8), entries, source: origin === 'system' ? { origin, importedFrom: 'rpa.json', importedAt: t(7) } : { origin, serviceDay: '2026-11-21' } });
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [allow('dup-rpa-9', 'DUP-RPA-9', [ent('a1', 'ABC123', t(7), { permitNo: 'RPA-2026-0009' }), ent('a2', 'DEF456', t(7))])] } })).json).toEqual({ published: 1 });
+      // A second copy under a zero-padded name arrives from a handset (development: handsets may create lists).
+      expect((await call('PUT', '/api/lists/dup-rpa-09', { ...A, body: { list: { ...allow('dup-rpa-09', 'DUP-RPA-09', [ent('b1', 'ABC123', t(9), { label: 'Unit 4' }), ent('b2', 'GHI789', t(9))]), updatedAt: t(9) } } })).json.status).toBe('applied');
+      const summary = (await call('GET', '/api/console/lists', { staff: sup })).json;
+      expect(summary.nameDuplicates).toContainEqual({ type: 'allow', key: 'dup rpa 9', ids: expect.arrayContaining(['dup-rpa-9', 'dup-rpa-09']) });
+      // Merge: checked first (nothing changes), then done.
+      expect((await call('POST', '/api/console/lists/merge', { staff: 'O4471', body: { keepId: 'dup-rpa-9', ids: ['dup-rpa-09'] } })).status).toBe(403);
+      expect((await call('POST', '/api/console/lists/merge', { staff: sup, body: { keepId: 'dup-rpa-9', ids: [] } })).status).toBe(400);
+      const chk = (await call('POST', '/api/console/lists/merge', { staff: sup, body: { keepId: 'dup-rpa-9', ids: ['dup-rpa-09'], checkOnly: true } })).json;
+      expect(chk).toMatchObject({ keep: { id: 'dup-rpa-9', entries: 2 }, merging: [{ id: 'dup-rpa-09', entries: 2 }], entries: 3, duplicatesRemoved: 1, repeated: [{ plate: 'ABC123', count: 2 }], conflicts: [], scannedToday: 0 });
+      expect((await call('GET', '/api/console/lists/dup-rpa-09', { staff: sup })).status).toBe(200);
+      const done = (await call('POST', '/api/console/lists/merge', { staff: sup, body: { keepId: 'dup-rpa-9', ids: ['dup-rpa-09'] } })).json;
+      expect(done).toEqual({ keepId: 'dup-rpa-9', merged: 1, entries: 3, duplicatesRemoved: 1, conflicts: 0 });
+      const kept = (await call('GET', '/api/console/lists/dup-rpa-9', { staff: sup })).json.list;
+      // The kept list's entries first, then the other list's new plates.
+      expect(kept.entries.map((e: { plate: string }) => e.plate)).toEqual(['ABC123', 'DEF456', 'GHI789']);
+      expect(kept.entries.find((e: { plate: string }) => e.plate === 'ABC123')).toMatchObject({ id: 'b1', label: 'Unit 4', permitNo: 'RPA-2026-0009' });
+      expect(kept.notes).toBe('notes dup-rpa-9\nnotes dup-rpa-09');
+      expect((await call('GET', '/api/console/lists/dup-rpa-09', { staff: sup })).status).toBe(404);
+      expect((await call('GET', '/api/console/lists', { staff: sup })).json.nameDuplicates.filter((g: { key: string }) => g.key === 'dup rpa 9')).toEqual([]);
+      const audit = await db.query(`select data from audit_log where action = 'lists_merged' and entity_id = 'dup-rpa-9'`);
+      expect(audit.rows[0]!.data).toMatchObject({ entries: 3, duplicatesRemoved: 1, removedLists: [{ id: 'dup-rpa-09', name: 'DUP-RPA-09', entries: [{ plate: 'ABC123' }, { plate: 'GHI789' }] }] });
+      let cursor = 0; const seen: { id: string; deleted: boolean }[] = [];
+      for (;;) { const p = await pull(B, cursor); seen.push(...p.lists); cursor = p.cursor; if (!p.more) break; }
+      expect(seen.filter((l) => l.id === 'dup-rpa-09').at(-1)).toMatchObject({ deleted: true });
+      // A file holding the same list under a third spelling: reported by the check, refused without merging.
+      const file = [allow('dup-rpa-009', 'dup rpa 009', [ent('c1', 'ABC123', t(6), { permitNo: 'RPA-2026-0999' }), ent('c2', 'JKL012', t(6))]), allow('dup-other', 'DUP-OTHER', [])];
+      const check = (await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: file, checkOnly: true } })).json;
+      expect(check).toMatchObject({ checked: 2, duplicates: { count: 1, groups: [{ type: 'allow', incoming: [{ id: 'dup-rpa-009', entries: 2 }], held: [{ id: 'dup-rpa-9', entries: 3 }] }] } });
+      const refused = await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: file } });
+      expect(refused.status).toBe(409);
+      expect(refused.json).toMatchObject({ error: 'duplicate_names', details: { count: 1 } });
+      expect((await call('GET', '/api/console/lists/dup-other', { staff: sup })).status).toBe(404);
+      // Merged on publish: the held list keeps its ID; the file's entry wins where they disagree.
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: file, mergeDuplicates: true } })).json).toEqual({ published: 2, mergedDuplicates: 1 });
+      const merged = (await call('GET', '/api/console/lists/dup-rpa-9', { staff: sup })).json.list;
+      expect(merged.entries.map((e: { plate: string }) => e.plate).sort()).toEqual(['ABC123', 'DEF456', 'GHI789', 'JKL012']);
+      expect(merged.entries.find((e: { plate: string }) => e.plate === 'ABC123')).toMatchObject({ permitNo: 'RPA-2026-0999' });
+      expect(merged.source).toMatchObject({ origin: 'system' });
+      expect((await call('GET', '/api/console/lists/dup-rpa-009', { staff: sup })).status).toBe(404);
+      // Re-publishing a list under its own ID is no duplicate; two copies in one file are.
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [allow('dup-rpa-9', 'DUP-RPA-9', merged.entries)], checkOnly: true } })).json.duplicates).toBeUndefined();
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [allow('twin-1', 'TWIN 1', []), allow('twin-01', 'TWIN 01', [])], checkOnly: true } })).json.duplicates).toMatchObject({ count: 1 });
+    });
+
     it('council guard (CoPP setup): EnforcementMAPS refuses another council\'s lists; development publishes them with a warning', async () => {
       const seed = JSON.parse(readFileSync(new URL('../datasets/dev-seed/platewatch-dev-seed.backup.json', import.meta.url), 'utf8')) as { lists: { id: string; type: string; externalId?: string }[] };
       const copp = seed.lists.find((l) => l.type === 'timed' && l.externalId?.startsWith('copp-'))!;

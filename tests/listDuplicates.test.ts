@@ -64,6 +64,12 @@ describe('duplicate entries within a list', () => {
     expect(repeatedPlates(list)).toEqual([]);
   });
 
+  it('gives each kept entry its own ID when two lists numbered their entries the same way (Codex review, PR #107)', () => {
+    const r = dedupeEntries([e('1', 'AAA111', 1), e('2', 'BBB222', 1), e('1', 'CCC333', 1), e('1', 'DDD444', 1), e('1~2', 'EEE555', 1)]);
+    expect(r.entries.map((x) => [x.plate, x.id])).toEqual([['AAA111', '1'], ['BBB222', '2'], ['CCC333', '1~3'], ['DDD444', '1~4'], ['EEE555', '1~2']]);
+    expect(new Set(r.entries.map((x) => x.id)).size).toBe(5);
+  });
+
   it('merges notes once each', () => {
     expect(mergeNotes(['Imported 16/12', '', 'Imported 16/12', ' Imported 17/12 ', null])).toBe('Imported 16/12\nImported 17/12');
   });

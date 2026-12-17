@@ -1381,6 +1381,16 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       // Re-publishing a list under its own ID is no duplicate; two copies in one file are.
       expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [allow('dup-rpa-9', 'DUP-RPA-9', merged.entries)], checkOnly: true } })).json.duplicates).toBeUndefined();
       expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [allow('twin-1', 'TWIN 1', []), allow('twin-01', 'TWIN 01', [])], checkOnly: true } })).json.duplicates).toMatchObject({ count: 1 });
+      // A file that renames held lists is judged by their new names: swapping two names is no duplicate (Codex review, PR #106).
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [allow('swap-a', 'SWAP X', [ent('s1', 'SWP001', t(6))]), allow('swap-b', 'SWAP Y', [ent('s2', 'SWP002', t(6))])] } })).json).toEqual({ published: 2 });
+      const swapped = [allow('swap-a', 'SWAP Y', [ent('s1', 'SWP001', t(6))]), allow('swap-b', 'SWAP X', [ent('s2', 'SWP002', t(6))])];
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: swapped, checkOnly: true } })).json.duplicates).toBeUndefined();
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: swapped } })).json).toEqual({ published: 2 });
+      expect((await call('GET', '/api/console/lists/swap-a', { staff: sup })).json.list).toMatchObject({ name: 'SWAP Y', entries: [{ plate: 'SWP001' }] });
+      expect((await call('GET', '/api/console/lists/swap-b', { staff: sup })).json.list).toMatchObject({ name: 'SWAP X', entries: [{ plate: 'SWP002' }] });
+      // A renamed list that lands on a held list's name is still a duplicate.
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [allow('swap-a', 'swap_x', [])], checkOnly: true } })).json.duplicates)
+        .toMatchObject({ count: 1, groups: [{ incoming: [{ id: 'swap-a' }], held: [{ id: 'swap-b' }] }] });
     });
 
     it('council guard (CoPP setup): EnforcementMAPS refuses another council\'s lists; development publishes them with a warning', async () => {

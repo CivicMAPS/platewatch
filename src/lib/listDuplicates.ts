@@ -133,7 +133,22 @@ export function dedupeEntries<E extends Entry>(entries: readonly E[], prefer: 'l
     out.push({ e: kept as E, i: g.first });
   }
   out.sort((a, b) => a.i - b.i);
-  return { entries: out.map((x) => x.e), removed, repeated, conflicts };
+  // Two lists can number their entries the same way: every kept entry gets its own ID (the first
+  // keeps it; a later one with the same ID is renamed), so handsets and the console tell them apart.
+  // Every original ID is reserved first, so a renamed entry never takes the ID of a later one.
+  const taken = new Set(out.map(({ e }) => String(e.id ?? '')).filter(Boolean));
+  const used = new Set<string>();
+  const unique = out.map(({ e }) => {
+    let id = String(e.id ?? '');
+    if (id && !used.has(id)) { used.add(id); return e; }
+    const stem = id || 'e';
+    let n = 2;
+    while (taken.has(`${stem}~${n}`) || used.has(`${stem}~${n}`)) n++;
+    id = `${stem}~${n}`;
+    used.add(id);
+    return { ...e, id };
+  });
+  return { entries: unique, removed, repeated, conflicts };
 }
 
 /** Distinct non-empty notes, in order, one per line. */

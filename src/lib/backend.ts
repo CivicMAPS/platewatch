@@ -13,7 +13,7 @@
 import { requireTestBackend, isTestBackend, checkService, testIssueAllowed, TEST_ISSUES_FEATURE } from './noticeApproval';
 import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
-import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, countOutbox, getKvsByPrefix, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
+import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, outboxSummary, releaseHeld, resolveRefused, setOutboxOwner, OUTBOX_OWN, type RefusedOutboxItem, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
@@ -21,7 +21,7 @@ import { applyInfringementResult, openPermitSighting, type InfringementHandoff, 
 import { logAudit } from './audit';
 import { buildIssuedRecord, type WizardValues } from './issuance';
 import { evidencePhotoBlob } from './evidencePhotos';
-import { allocateNumber, amendmentJob, closeNumber, deviceKey, getAmendments, getBundle, holdWizard, ifAbandoned, raisePoolFloors, setAmendmentResult, setSigningScope, evidenceJob, infringementPhotoJob, parseEvidenceJob, type StoredBundle } from './signer';
+import { allocateNumber, amendmentJob, closeNumber, deviceKey, getAmendments, getBundle, scopeOfKey, holdWizard, ifAbandoned, raisePoolFloors, setAmendmentResult, setSigningScope, evidenceJob, infringementPhotoJob, parseEvidenceJob, type StoredBundle } from './signer';
 import { reissueEvidence } from './evidenceAmend';
 import { policyContext, setBackendListMode } from './listPolicy';
 import { toLocalIso } from './time';
@@ -41,9 +41,19 @@ function recordTimes(r: Pick<IssuedRecord, 'timeFrom' | 'offenceAt' | 'timeTo'>)
 export interface BackendState {
   configured: boolean;
   device?: { keyId: string; status: 'pending' | 'approved' | 'revoked' | 'unregistered'; council?: string; hotAckSeconds?: number };
+  /** The last sync that reached the server and finished (review R10: contact, not delivery). */
   lastSyncAt?: number;
+  /** The last sync after which nothing was left to send to this server and nothing was refused. */
+  lastDeliveredAt?: number;
   lastError?: string;
+  /** Records still to send to this server. */
   pending: number;
+  /** Records the server refused for good: not sent again by themselves; reconcile them (review R10). */
+  refused?: RefusedOutboxItem[];
+  /** Records held for another server the handset was connected to (review R03). */
+  elsewhere?: number;
+  /** Notice jobs waiting for the server they were issued on (another server): sent only there. */
+  notices?: number;
   syncing: boolean;
   /** WS5: bumped when lists or tags arrive from the backend, so open screens reload them. */
   remoteChanges?: number;
@@ -66,6 +76,7 @@ const serverKey = (name: string) => () => `${name}:${serverScope()}`;
 const DEVICE_KEY = serverKey('backendDevice');
 const CURSOR_KEY = serverKey('backendCursor');
 const LAST_KEY = serverKey('backendLast');
+const DELIVERED_KEY = serverKey('backendDelivered');
 const TAG_CURSOR_KEY = serverKey(TAG_CURSOR_NAMES[0]);
 const TAG_RECEIPT_KEY = serverKey(TAG_CURSOR_NAMES[1]);
 const TAG_CHANGE_KEY = serverKey(TAG_CURSOR_NAMES[3]);
@@ -74,6 +85,8 @@ const TAG_CHANGE_KEY = serverKey(TAG_CURSOR_NAMES[3]);
 const LIST_CURSOR_KEY = () => `${LIST_CURSOR_PREFIX}${serverScope()}:${settingsRef().officerNumber?.trim() ?? ''}`;
 const LIST_MODE_KEY = serverKey('backendListMode');
 const LISTS_SEEDED_KEY = serverKey('backendListsSeeded');
+/** The server queued changes are for: this one while connected, '' while none is (review R03). */
+const destination = () => (isConfigured() ? serverScope() : '');
 const profileScope = () => JSON.stringify([serverScope(), settingsRef().officerNumber?.trim(), settingsRef().backendToken?.trim()]);
 
 let settingsRef: () => Settings = () => ({}) as Settings;
@@ -111,10 +124,17 @@ export class BackendError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, opts: { json?: unknown; body?: BodyInit; headers?: Record<string, string>; timeoutMs?: number } = {}): Promise<T> {
+async function request<T>(method: string, path: string, opts: { json?: unknown; body?: BodyInit; headers?: Record<string, string>; timeoutMs?: number; bound?: string } = {}): Promise<T> {
+  // A queued record goes only to the server it was queued for: if the settings changed since the
+  // send began (or are being verified), it stays queued (review R03). Checked before the settings
+  // are read, with no await between.
+  if (opts.bound !== undefined && (opts.bound !== destination() || syncHeld)) {
+    throw new BackendError(0, 'destination_changed', 'The server settings changed during this sync; the rest waits for the server it was queued for.');
+  }
   const s = settingsRef();
   const base = s.backendUrl.trim().replace(/\/+$/, '');
-  const keyId = (await getKv<{ keyId: string }>(DEVICE_KEY()))?.keyId;
+  const deviceKey = DEVICE_KEY();
+  const keyId = (await getKv<{ keyId: string }>(deviceKey))?.keyId;
   const headers: Record<string, string> = {
     Authorization: `Bearer ${s.backendToken.trim()}`,
     ...(keyId ? { 'X-Device-Key': keyId } : {}),
@@ -214,12 +234,41 @@ async function scanJson(s: ScanRecord): Promise<Record<string, unknown>> {
   // A ticket photo stays on the device and in the evidence package; only its hash and time sync.
   const strip = (p: ScanRecord['payment']) => (p?.ticketPhoto ? { ...p, ticketPhoto: { sha256: p.ticketPhoto.sha256, capturedAt: p.ticketPhoto.capturedAt } } : p);
   const rest = { ...withPayment, ...(withPayment.payment ? { payment: strip(withPayment.payment) } : {}), ...(withPayment.paymentAlt ? { paymentAlt: strip(withPayment.paymentAlt) } : {}) };
-  return { ...rest, officerNumber: settingsRef().officerNumber, thumbJpegBase64: thumb && thumb.size < 200_000 ? await blobToBase64(thumb) : undefined };
+  // The officer who captured it (review R06), not whoever is signed in when it is sent. A scan from
+  // before 1.6.7 carries none: sent as empty in its metadata, its officer is unknown, and the server
+  // keeps it so. A server from before 1.6.7 reads only the top-level officer: the sender, as before.
+  return { ...rest, meta: { ...rest.meta, officerNumber: s.meta.officerNumber ?? '' }, officerNumber: s.meta.officerNumber || settingsRef().officerNumber || '', thumbJpegBase64: thumb && thumb.size < 200_000 ? await blobToBase64(thumb) : undefined };
 }
 
-/** Send what is queued, oldest first. Infringement statements go in chain order. */
+/** The server the running send is for; every request it makes is bound to it (review R03). */
+let pushing: string | null = null;
+const send = <T>(method: string, path: string, opts: Parameters<typeof request>[2] = {}) => request<T>(method, path, { ...opts, ...(pushing !== null ? { bound: pushing } : {}) });
+
+/**
+ * Send what is queued for this server, oldest first. Infringement statements go in chain order.
+ * Rows queued for another server wait for it; rows queued with none connected are claimed here.
+ */
 async function pushOutbox(): Promise<void> {
-  const items = (await getOutbox()).filter((item) => !item.rejected);
+  const scope = destination();
+  if (!scope) return;
+  const items: OutboxItem[] = [];
+  for (const item of await getOutbox()) {
+    // A notice job is tied to its server by its own scope: its send function decides.
+    if (item.dest === OUTBOX_OWN && !item.rejected) { items.push(item); continue; }
+    // Not yet bound (from before 1.6.7, settings not loaded yet): left for bindLegacyQueue.
+    if (item.rejected || item.dest === undefined || (item.dest && item.dest !== scope)) continue;
+    if (!item.dest && !(await claimOutbox(item.key, item.queuedAt, scope))) continue;
+    items.push({ ...item, dest: scope });
+  }
+  pushing = scope;
+  try {
+    await pushItems(items);
+  } finally {
+    pushing = null;
+  }
+}
+
+async function pushItems(items: OutboxItem[]): Promise<void> {
   // WS5: lists first, so the kerbs the sightings refer to are on the backend before them.
   const mode = await listSyncMode();
   for (const it of items) {
@@ -268,7 +317,7 @@ async function pushOutbox(): Promise<void> {
   async function flushBatch() {
     if (!batched.length) return;
     try {
-      const response = await request<{ rejected: { kind: string; id: string; error: string }[] }>('POST', '/api/sync', { json: batch });
+      const response = await send<{ rejected: { kind: string; id: string; error: string }[] }>('POST', '/api/sync', { json: batch });
       const rejected = new Map(response.rejected.map((row) => [`${row.kind}:${row.id}`, row.error]));
       for (const it of batched) {
         const error = rejected.get(it.key);
@@ -306,7 +355,7 @@ async function pushOutbox(): Promise<void> {
     if (it.kind !== 'voidRequest' && it.kind !== 'evidence' && it.kind !== 'infringementPhoto' && it.kind !== 'service' && it.kind !== 'restrictionReport' && it.kind !== 'flag') continue;
     try {
       const done =
-        it.kind === 'voidRequest' ? (await pushVoidRequest(it.id), true)
+        it.kind === 'voidRequest' ? await pushVoidRequest(it.id)
         : it.kind === 'service' ? await pushService(it.id)
         : it.kind === 'infringementPhoto' ? await pushInfringementPhoto(it.id)
         : it.kind === 'restrictionReport' ? await pushRestrictionReport(it.id)
@@ -315,9 +364,10 @@ async function pushOutbox(): Promise<void> {
       if (done) await removeOutbox(it.key, it.queuedAt);
     } catch (e) {
       // A service the server refuses because the notice is voided or cancelled can never be sent:
-      // keep it on the device as refused instead of retrying it on every sync.
+      // keep it on the device as refused instead of retrying it on every sync. The server's state
+      // makes it moot: listed, but not an error to reconcile (review R10).
       const final = it.kind === 'service' && e instanceof BackendError && e.code === 'state';
-      await markOutboxFailed(it.key, it.queuedAt, (e as Error).message, final);
+      await markOutboxFailed(it.key, it.queuedAt, (e as Error).message, final, final);
     }
   }
   if (chainError) throw chainError;
@@ -329,6 +379,7 @@ async function pushOutbox(): Promise<void> {
  */
 const TAG_PERMITS_WAIT = 'The server must be updated before PX2 tags and permit details are sent; they wait on this device.';
 const FIELD_PERMITS_WAIT = 'The server must be updated before permits added at the vehicle are sent; they wait on this device.';
+const PERMIT_DATES_WAIT = 'The server must be updated before permits with a date that is not valid are sent; they wait on this device.';
 /** Whether the server keeps PX2 tags and permit details (tag-permits), and field-permit details (field-permits), per server. */
 let tagPermitSupport: { scope: string; features: readonly string[]; at: number } | undefined;
 async function serverTagFeatures(): Promise<readonly string[]> {
@@ -407,7 +458,7 @@ async function pushFlag(item: OutboxItem): Promise<boolean> {
   if (!change) return false;
   const { flag: f, removal } = change;
   if (removal) {
-    await request('POST', `/api/tags/${encodeURIComponent(key)}/remove`, { json: { reason: removal.reason, at: removal.at } });
+    await send('POST', `/api/tags/${encodeURIComponent(key)}/remove`, { json: { reason: removal.reason, at: removal.at } });
     if (!(await acknowledgeFlagRemoval(item)) || !f) return false;
   }
   if (f) {
@@ -419,9 +470,11 @@ async function pushFlag(item: OutboxItem): Promise<boolean> {
     if (needsPermits) {
       const features = await serverTagFeatures();
       if (!features.includes('tag-permits')) throw new BackendError(0, 'server_update', TAG_PERMITS_WAIT);
+      // Review R04: an older server drops the invalid-date mark and keeps the tag as undated (which applies).
+      if (f.permit?.invalidDate && !features.includes('permit-dates')) throw new BackendError(0, 'server_update', PERMIT_DATES_WAIT);
       if (field && !features.includes('field-permits')) throw new BackendError(0, 'server_update', FIELD_PERMITS_WAIT);
     }
-    const res = await request<{ removed?: boolean; permits?: boolean; fieldPermits?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay, ...(f.where ? { where: f.where } : {}), ...(f.permit ? { permit: f.permit } : {}), ...(f.source ? { source: f.source } : {}) } });
+    const res = await send<{ removed?: boolean; permits?: boolean; fieldPermits?: boolean }>('PUT', `/api/tags/${encodeURIComponent(key)}`, { json: { plate: f.plate, kind: f.kind, createdAt: f.createdAt, sourceScanId: f.sourceScanId, confirmedDay: f.confirmedDay, ...(f.where ? { where: f.where } : {}), ...(f.permit ? { permit: f.permit } : {}), ...(f.source ? { source: f.source } : {}) } });
     if ((needsPermits && !res.permits) || (field && !res.fieldPermits)) {
       tagPermitSupport = undefined;
       throw new BackendError(0, 'server_update', field ? FIELD_PERMITS_WAIT : TAG_PERMITS_WAIT);
@@ -507,7 +560,7 @@ async function pushList(item: OutboxItem, mode: ListSyncMode): Promise<boolean> 
   const { list, deletedAt } = change;
   if (list && !listGoesUp(list, mode)) return true;
   if (!list && deletedAt === undefined) return true;
-  const res = await request<{ status: 'applied' | 'stale'; current?: WireList }>('PUT', `/api/lists/${encodeURIComponent(item.id)}`, {
+  const res = await send<{ status: 'applied' | 'stale'; current?: WireList }>('PUT', `/api/lists/${encodeURIComponent(item.id)}`, {
     json: list ? { list } : { deleted: { at: deletedAt } },
     timeoutMs: 60_000,
   });
@@ -588,7 +641,7 @@ async function pullTagRemovals(): Promise<void> {
 async function pushRestrictionReport(id: string): Promise<boolean> {
   const r = await getRestrictionReport(id);
   if (!r) return true;
-  await request('PUT', `/api/restriction-reports/${encodeURIComponent(id)}`, { json: await reportJson(r), timeoutMs: 60_000 });
+  await send('PUT', `/api/restriction-reports/${encodeURIComponent(id)}`, { json: await reportJson(r), timeoutMs: 60_000 });
   return true;
 }
 
@@ -711,7 +764,7 @@ async function storeSignedIssue(b: StoredBundle, repairEvidence = true): Promise
 
 /** Send one statement: the allocation alone, or the allocation with its closing (and record). */
 async function pushStatement(b: StoredBundle, withClosing: boolean): Promise<void> {
-  const out = await request<{ status: string; rejection?: { code: string; message: string } }>('POST', '/api/infringements/statements', {
+  const out = await send<{ status: string; rejection?: { code: string; message: string } }>('POST', '/api/infringements/statements', {
     json: { keyId: b.keyId, scanId: b.scanId, allocation: b.allocation, ...(withClosing ? { closing: b.closing, record: b.record } : {}) },
   });
   // Refused on a business rule (e.g. reissued offline after the original was paid): the server kept
@@ -748,7 +801,7 @@ async function pushAmendments(items: OutboxItem[]): Promise<void> {
       // The rest of this number's chain is that backend's too.
       if ((stored.scope ?? '') !== serverScope()) break;
       try {
-        const out = await request<{ status: 'accepted' | 'refused'; refusal?: string }>('POST', `/api/infringements/${encodeURIComponent(number)}/amendments`, { json: { amendment: stored.amendment, signed: stored.signed } });
+        const out = await send<{ status: 'accepted' | 'refused'; refusal?: string }>('POST', `/api/infringements/${encodeURIComponent(number)}/amendments`, { json: { amendment: stored.amendment, signed: stored.signed } });
         await setAmendmentResult(number, stored.amendment.id, out.status === 'refused' ? out.refusal ?? 'Refused by the backend.' : null);
         await removeOutbox(it.key, it.queuedAt);
       } catch (e) {
@@ -761,12 +814,15 @@ async function pushAmendments(items: OutboxItem[]): Promise<void> {
   if (failure) throw failure;
 }
 
-async function pushVoidRequest(number: string): Promise<void> {
+/** False (kept queued) while the notice was signed for another backend: the void goes to the server that holds it. */
+async function pushVoidRequest(number: string): Promise<boolean> {
   const b = await getBundle(number);
+  if (b && b.keyId !== (await deviceKey()).keyId) return false;
   const scan = b ? await getScan(b.scanId) : undefined;
   const v = scan?.infringement?.number === number ? scan.infringement.voidRequest : undefined;
-  if (!v) return;
-  await request('POST', `/api/infringements/${encodeURIComponent(number)}/void-request`, { json: { reason: v.reason, note: v.note, requestedAt: v.requestedAt, officerNumber: settingsRef().officerNumber } });
+  if (!v) return true;
+  await send('POST', `/api/infringements/${encodeURIComponent(number)}/void-request`, { json: { reason: v.reason, note: v.note, requestedAt: v.requestedAt, officerNumber: settingsRef().officerNumber } });
+  return true;
 }
 
 /**
@@ -799,7 +855,7 @@ async function pushInfringementPhoto(jobId: string): Promise<boolean> {
   if (inf?.sync === 'pending') return false;
   const blob = await evidencePhotoBlob(photoId);
   if (!blob) return true;
-  await request('PUT', `/api/infringements/${encodeURIComponent(number)}/photos/${encodeURIComponent(photoId)}`, { body: blob, headers: { 'Content-Type': photo.mime, 'X-Content-SHA256': photo.sha256 }, timeoutMs: 90_000 });
+  await send('PUT', `/api/infringements/${encodeURIComponent(number)}/photos/${encodeURIComponent(photoId)}`, { body: blob, headers: { 'Content-Type': photo.mime, 'X-Content-SHA256': photo.sha256 }, timeoutMs: 90_000 });
   return true;
 }
 
@@ -879,7 +935,7 @@ async function pushService(jobId: string): Promise<boolean> {
   const scan = b ? await getScan(b.scanId) : undefined;
   const inf = scan?.infringement?.number === number ? scan.infringement : scan?.infringementHistory?.find((r) => r.number === number);
   if (inf?.sync === 'pending') return false;
-  await request('POST', `/api/infringements/${encodeURIComponent(number)}/service`, { json: e });
+  await send('POST', `/api/infringements/${encodeURIComponent(number)}/service`, { json: e });
   return true;
 }
 
@@ -901,7 +957,7 @@ async function pushEvidence(jobId: string, queuedAt: number): Promise<boolean> {
   const s = await getScan(scanId);
   if (!s) return Date.now() - queuedAt > EVIDENCE_WAIT_MS;
   if (!s.image.size) return true;
-  await request('PUT', `/api/evidence/${encodeURIComponent(scanId)}`, { body: s.image, headers: { 'Content-Type': s.image.type || 'image/jpeg', 'X-Content-SHA256': s.sha256 }, timeoutMs: 60_000 });
+  await send('PUT', `/api/evidence/${encodeURIComponent(scanId)}`, { body: s.image, headers: { 'Content-Type': s.image.type || 'image/jpeg', 'X-Content-SHA256': s.sha256 }, timeoutMs: 60_000 });
   return true;
 }
 
@@ -976,6 +1032,7 @@ export function syncNow(): Promise<void> {
   running = (async () => {
     setState({ syncing: true });
     try {
+      await legacyBound;
       const area = await restoreDeviceArea();
       await reconcileIssued();
       const dev = (await getKv<BackendState['device']>(DEVICE_KEY())) ?? undefined;
@@ -1004,15 +1061,28 @@ export function syncNow(): Promise<void> {
       await pullLists().catch(notThere);
       if (await retryWaitingDeletions()) bumpRemote();
       if (pushError) throw pushError;
-      const missing = (await getOutbox()).filter(it => it.rejected && it.lastError?.startsWith('Missing local record'));
-      if (missing.length) throw new Error(`${missing.length} queued records are missing. Reconcile with the server.`);
+      // The server was reached and the run finished: that is contact. Delivery is complete only when
+      // nothing is left for this server; refused rows are never retried, so they keep the error up
+      // (review R10) until reconciled. A run that straddled a change of server records neither.
+      if (destination() !== asked) return;
       const lastSyncAt = Date.now();
       await putKv(LAST_KEY(), lastSyncAt);
-      setState({ lastSyncAt, lastError: undefined });
+      setState({ lastSyncAt });
+      const left = await outboxSummary(destination());
+      const missing = left.refused.filter((it) => it.error.startsWith('Missing local record'));
+      if (missing.length) throw new Error(`${missing.length} queued records are missing. Reconcile with the server.`);
+      const blocking = left.refused.filter((it) => !it.superseded);
+      if (blocking.length) throw new Error(`${blocking.length}${REFUSED_ERROR}`);
+      if (!left.waiting) {
+        await putKv(DELIVERED_KEY(), lastSyncAt);
+        setState({ lastDeliveredAt: lastSyncAt });
+      }
+      setState({ lastError: undefined });
     } catch (e) {
       setState({ lastError: (e as Error).message });
     } finally {
-      setState({ syncing: false, pending: await countOutbox() });
+      await refreshQueueState();
+      setState({ syncing: false });
       running = null;
     }
   })();
@@ -1191,7 +1261,7 @@ export async function requestVoid(scan: ScanRecord, reason: VoidReason, note: st
   if (b && b.keyId !== (await deviceKey()).keyId) throw new Error(OTHER_BACKEND);
   const next: ScanRecord = { ...scan, infringement: { ...cur, status: 'void_requested', voidRequest: { reason, ...(note.trim() ? { note: note.trim() } : {}), requestedAt: Date.now() } } };
   // The local status and the request to the supervisor are saved together: never one without the other.
-  await saveScan(next, undefined, [{ kind: 'voidRequest', id: cur.number }]);
+  await saveScan(next, undefined, [{ kind: 'voidRequest', id: cur.number, ...(b ? { owner: serverScope() } : {}) }]);
   requestSync(100);
   void logAudit('infringement_void_request', { scanId: scan.id, plate: scan.plate, number: cur.number, reason, hasNote: !!note.trim() });
   return next;
@@ -1208,9 +1278,50 @@ export async function paymentSessions(plate: string, at: number): Promise<Paymen
   return out.sessions ?? (out.session ? [out.session] : []);
 }
 
+/**
+ * Rows queued before 1.6.7 are bound once the settings are loaded (bindLegacyQueue), before any sync
+ * reads them: to the server connected then, or held when none is (review R03).
+ */
+let legacyBound: Promise<void> = Promise.resolve();
+
+const KEY_GONE = 'Signed with a key this device no longer holds: no server can accept it. Reconcile with the server, then dismiss it.';
+
+/**
+ * An issue, void or amendment queued before 1.6.7 names no server: it belongs to the server whose
+ * key signed it (review R03), and waits for that server. Signed with a key no longer on the device:
+ * refused here, listed with the reason, never retried in silence.
+ */
+async function assignLegacyOwners(): Promise<void> {
+  for (const row of await getOutbox()) {
+    if (row.dest !== OUTBOX_OWN || row.owner !== undefined || row.rejected) continue;
+    if (row.kind !== 'infringement' && row.kind !== 'voidRequest' && row.kind !== 'amendment') continue;
+    const number = row.kind === 'amendment' ? row.id.slice(0, row.id.indexOf('|')) : row.id;
+    let owner: string | undefined;
+    if (row.kind === 'amendment') {
+      const stored = (await getAmendments(number)).find((a) => amendmentJob(number, a.amendment.id) === row.id);
+      if (!stored) continue;
+      owner = stored.scope ?? '';
+    } else {
+      const b = await getBundle(number);
+      if (!b) continue; // nothing to send: the send drops it
+      owner = await scopeOfKey(b.keyId);
+    }
+    if (owner === undefined) await markOutboxFailed(row.key, row.queuedAt, KEY_GONE, true);
+    else await setOutboxOwner(row.key, row.queuedAt, owner);
+  }
+}
+
+/** Call once the app's settings are loaded: binds the rows queued before 1.6.7 (see bindLegacyOutbox). */
+export function bindLegacyQueue(): Promise<void> {
+  // Never rejects: syncNow waits on it, and one failed read must not stop every later sync.
+  legacyBound = bindLegacyOutbox(destination()).then(assignLegacyOwners).then(() => refreshQueueState()).catch((e: unknown) => console.warn('[backend] queue from before 1.6.7 not bound', e));
+  return legacyBound;
+}
+
 /** Install the development host when a backend is configured and EnforcementMAPS is absent. */
 export function installBackend(getSettings: () => Settings): void {
   settingsRef = getSettings;
+  setOutboxDestination(destination);
   setSigningScope(serverScope);
   void reconcileIssued().catch(() => undefined);
   if (typeof window === 'undefined') return;
@@ -1227,10 +1338,15 @@ export function installBackend(getSettings: () => Settings): void {
     setState({ device });
     if (device.hotAckSeconds) setAckSeconds(device.hotAckSeconds);
   });
-  void countOutbox().then((pending) => setState({ pending }));
+  void getKv<number>(DELIVERED_KEY()).then((lastDeliveredAt) => lastDeliveredAt && setState({ lastDeliveredAt }));
+  void refreshQueueState();
   if (installed || window.EnforcementMAPS) return;
   installed = true;
   const devHost: EnforcementMapsHost = {
+    // No backend set up: no host for safety reports (kept on the device only).
+    get destination() {
+      return isConfigured() ? `backend:${serverScope()}` : null;
+    },
     get officerNumber() {
       return isConfigured() ? settingsRef().officerNumber : undefined;
     },
@@ -1299,15 +1415,44 @@ let syncHeld = false;
  * Settings → Save and verify: no sync while a newly saved server and token are being checked, and
  * none after the server refused them, until they are verified or changed (or the app restarts).
  */
+const REFUSED_ERROR = ' record(s) refused by the server are not sent again. Send again or dismiss each under Refused by the server.';
+
+/**
+ * Settings → Refused by the server (review R10): send one refused record again, or dismiss it (it
+ * stays on the device, off the queue). Only that record changes; nothing is resent by itself.
+ */
+export async function resolveRefusedRecord(key: string, action: 'retry' | 'dismiss'): Promise<void> {
+  await resolveRefused(key, action);
+  await refreshQueueState();
+  if (!state.refused?.some((r) => !r.superseded) && state.lastError?.endsWith(REFUSED_ERROR)) setState({ lastError: undefined });
+  if (action === 'retry') void syncNow();
+}
+
+/** Settings → held records: send them to the server connected now, or take them off the queue (review R03). */
+export async function releaseHeldRecords(action: 'here' | 'discard'): Promise<number> {
+  const n = await releaseHeld(action);
+  await refreshQueueState();
+  if (n && action === 'here') void syncNow();
+  return n;
+}
+
+/** The queue counts Settings shows: to send, refused, held for another server (review R10). */
+async function refreshQueueState(): Promise<void> {
+  const q = await outboxSummary(destination());
+  setState({ pending: q.waiting, refused: q.refused, elsewhere: q.elsewhere, notices: q.notices });
+}
+
 export function holdSync(hold: boolean): void {
   syncHeld = hold;
 }
 
 export function backendSettingsChanged(opts: { sync?: boolean } = {}): void {
-  setState({ configured: isConfigured(), device: undefined, lastSyncAt: undefined, lastError: undefined });
+  setState({ configured: isConfigured(), device: undefined, lastSyncAt: undefined, lastDeliveredAt: undefined, lastError: undefined });
   // Show this server's registration (none yet for a new server: the next sync registers).
   void getKv<BackendState['device']>(DEVICE_KEY()).then((device) => device && setState({ device }));
   void getKv<number>(LAST_KEY()).then((lastSyncAt) => lastSyncAt && setState({ lastSyncAt }));
+  void getKv<number>(DELIVERED_KEY()).then((lastDeliveredAt) => lastDeliveredAt && setState({ lastDeliveredAt }));
+  void refreshQueueState();
   if (isConfigured() && opts.sync !== false) {
     syncHeld = false;
     void syncNow();

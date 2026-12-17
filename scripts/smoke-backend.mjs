@@ -104,8 +104,10 @@ async function main() {
   await resetDatabase();
   const dir = await mkdtempP(join(tmpdir(), 'platewatch-backend-smoke-'));
   const server = spawn(process.execPath, [join(root, 'dist-server', 'server.mjs')], {
+    // The handset issues test notices against a loopback server (noticeApproval.ts): the server is in
+    // test issue mode so that it acts on them (review R07: only the server's mode class is acted on).
     cwd: root,
-    env: { ...process.env, DATABASE_URL: DB, PLATEWATCH_DEVICE_TOKEN: DEVICE_TOKEN, PLATEWATCH_CONSOLE_TOKEN: CONSOLE_TOKEN, PORT: String(PORT), PLATEWATCH_AUTH_MODE: 'development', PLATEWATCH_PAYMENT_PROVIDER: 'test', PLATEWATCH_PHOTO_DIR: join(dir, 'photos'), PLATEWATCH_COUNCIL: 'com', PLATEWATCH_HOT_ACK_SECONDS: '10' },
+    env: { ...process.env, DATABASE_URL: DB, PLATEWATCH_DEVICE_TOKEN: DEVICE_TOKEN, PLATEWATCH_CONSOLE_TOKEN: CONSOLE_TOKEN, PORT: String(PORT), PLATEWATCH_AUTH_MODE: 'development', PLATEWATCH_PAYMENT_PROVIDER: 'test', PLATEWATCH_PHOTO_DIR: join(dir, 'photos'), PLATEWATCH_COUNCIL: 'com', PLATEWATCH_HOT_ACK_SECONDS: '10', PLATEWATCH_TEST_ISSUES: 'on' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let serverLog = '';

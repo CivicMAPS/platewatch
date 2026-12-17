@@ -7,6 +7,8 @@ const ROLE_LABEL = { officer: 'Officer', dispatch: 'Dispatch', team_supervisor: 
 /** The officer's answer on the hot-list pop-up (Dismiss sends safe_clear; Confirmed sends interaction). */
 const RESPONSE_LABEL = { safe_clear: 'SAFE & CLEAR', interaction: 'INTERACTION', code1: 'CODE 1' };
 const isManager = () => S.auth && (S.auth.role === 'team_supervisor' || S.auth.role === 'compliance_lead');
+/** Review R07: a notice's class, fixed when issued; only the server's mode class is acted on. */
+const CASE_CLASS = { operational: 'Operational', test: 'Test notice (not valid)', unknown: 'Unknown (not acted on)', legacy: 'From before classes (not acted on until a supervisor classes it)' };
 const ALERT_STATUS = { active: ['alert', 'Active'], radio_requested: ['alert', 'Radio response requested'], resolved: ['active', 'Resolved — officer OK'], escalated: ['inactive', 'Escalated to Code 1'], acknowledged: ['alert', 'Acknowledged'], cleared: ['active', 'Cleared'], cancelled: ['inactive', 'Cancelled'] };
 const OPEN = new Set(['active', 'radio_requested', 'acknowledged']);
 const INF_PILL = { allocated: ['pending', 'Allocated'], issued: ['issued', 'PIN issued'], cancelled: ['inactive', 'Cancelled'], void_requested: ['alert', 'Void requested'], voided: ['inactive', 'Voided'], paid: ['active', 'Paid'], rejected: ['alert', 'Rejected'] };
@@ -102,7 +104,7 @@ async function afterAccountLogin(current) {
   S.auth.context = S.auth.context || list[0].id;
   try {
     const me = await api('GET', '/api/console/me');
-    Object.assign(S.auth, { role: me.role, name: me.name, team: me.team, branch: me.branch, council: me.council, radioEscalateSeconds: me.radioEscalateSeconds });
+    Object.assign(S.auth, { role: me.role, name: me.name, team: me.team, branch: me.branch, council: me.council, radioEscalateSeconds: me.radioEscalateSeconds, testIssues: !!me.testIssues, timeZone: me.timeZone });
     sessionStorage.setItem('pw-console', JSON.stringify(S.auth));
     start();
   } catch (err) { S.auth = null; render(accountLoginView(err.message)); }
@@ -161,7 +163,7 @@ function pickView(dir, error) {
     S.auth.staffId = who.value;
     try {
       const me = await api('GET', '/api/console/me');
-      Object.assign(S.auth, { role: me.role, name: me.name, team: me.team, branch: me.branch, council: me.council, radioEscalateSeconds: me.radioEscalateSeconds });
+      Object.assign(S.auth, { role: me.role, name: me.name, team: me.team, branch: me.branch, council: me.council, radioEscalateSeconds: me.radioEscalateSeconds, testIssues: !!me.testIssues, timeZone: me.timeZone });
       sessionStorage.setItem('pw-console', JSON.stringify(S.auth));
       start();
     } catch (err) { render(pickView(dir, err.message)); }
@@ -492,7 +494,8 @@ const VIEWS = {
         h('tbody', {}, rows.map((x) => h('tr', {}, h('td', { class: 'mono small' }, stamp(x.capturedAt)), h('td', {}, plate(x.plate)), h('td', {}, x.outcome,
             x.warning && ['701', '702', '728'].includes(x.warning.offenceCode) && Number.isFinite(x.warning.at)
               ? h('div', { class: 'small' }, `Official warning · ${x.warning.offenceCode} · ${stamp(x.warning.at)} · Officer ${x.warning.officerNumber || '—'}`)
-              : null), h('td', { class: 'mono' }, x.officerNumber || '—'),
+              : null), h('td', { class: 'mono' }, x.officerNumber ? [x.officerNumber, x.officerSource === 'upload' ? h('span', { class: 'small', title: 'Sent by an older handset: the officer when it was sent, not necessarily at capture' }, ' (sender)') : null]
+                : x.claimedOfficer ? [x.claimedOfficer, h('span', { class: 'small', title: 'Recorded at capture on a handset another officer was signed in to send from: not verified' }, ' (unverified)')] : '—'),
           h('td', { class: 'small' }, where(x.location), ' ', mapLink(x.location)),
           h('td', { class: 'small' }, x.payment ? `${x.payment.status === 'paid' ? 'Paid' : 'Not found'} · ${x.payment.source}${x.payment.paidTo ? ` to ${clock(x.payment.paidTo)}` : ''}` : '—'),
           h('td', { class: 'small' }, x.hasEvidence ? 'Uploaded' : x.hasThumb ? 'Thumbnail' : '—')))))
@@ -503,7 +506,7 @@ const VIEWS = {
     if (!a) return h('p', { class: 'muted' }, 'Loading…');
     const total702 = a.byCode.filter((x) => x.offence_code === '702').reduce((n, x) => n + x.n, 0) || 1;
     return h('div', { class: 'grid2' },
-      h('section', { class: 'card' }, h('h2', {}, 'Offences issued'),
+      h('section', { class: 'card' }, h('h2', {}, a.caseClass === 'test' ? 'Offences issued · test notices' : 'Offences issued'),
         h('p', { class: 'muted small' }, 'Internal analytics. Legally and on every notice a payment offence is 702; the split below is derived by PlateWatch from the payment check, never chosen by the officer, and never sent to the customer or Fines Victoria.'),
         h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Code'), h('th', {}, 'Internal'), h('th', {}, 'Count'), h('th', {}, ''))),
           h('tbody', {}, a.byCode.map((x) => h('tr', {}, h('td', { class: 'mono' }, x.offence_code), h('td', {}, x.offence_code === '702' ? VARIANT_LABEL[x.variant] : '—'), h('td', { class: 'mono' }, x.n),
@@ -511,7 +514,7 @@ const VIEWS = {
         h('h2', { style: 'margin-top:16px' }, 'Paid session expired — shortfall'),
         h('dl', { class: 'kv' }, h('dt', {}, 'Infringements'), h('dd', { class: 'mono' }, a.shortfall.n), h('dt', {}, 'Average'), h('dd', { class: 'mono' }, `${a.shortfall.avg} min`), h('dt', {}, 'Median'), h('dd', { class: 'mono' }, `${a.shortfall.median} min`), h('dt', {}, 'Longest'), h('dd', { class: 'mono' }, `${a.shortfall.max} min`))),
       h('section', { class: 'card' }, h('h2', {}, '702 by zone and segment'), table(['Zone', 'Segment', 'Internal', 'Count'], a.byZone.map((x) => [x.zone, x.segment, VARIANT_LABEL[x.variant], x.n])),
-        h('h2', { style: 'margin-top:16px' }, '702 by hour issued'), table(['Hour', 'Internal', 'Count'], a.byHour.map((x) => [`${pad(x.h)}:00`, VARIANT_LABEL[x.variant], x.n])),
+        h('h2', { style: 'margin-top:16px' }, `702 by hour issued (${a.timeZone || 'council time'})`), table(['Hour', 'Internal', 'Count'], a.byHour.map((x) => [`${pad(x.h)}:00`, VARIANT_LABEL[x.variant], x.n])),
         h('h2', { style: 'margin-top:16px' }, '702 by payment source'), table(['Source', 'Internal', 'Count'], a.bySource.map((x) => [x.source, VARIANT_LABEL[x.variant], x.n]))));
   },
   reviews() {
@@ -887,6 +890,7 @@ async function loadDetail() {
           h('dt', {}, 'Time to'), h('dd', { class: 'mono' }, x.timeTo ? stamp(x.timeTo) : 'not applicable'),
           h('dt', {}, 'Issued'), h('dd', { class: 'mono' }, stamp(x.issuedAt)),
           h('dt', {}, 'Officer'), h('dd', { class: 'mono' }, x.officerNumber),
+          h('dt', {}, 'Class'), h('dd', { 'data-testid': 'case-class' }, CASE_CLASS[x.caseClass] || CASE_CLASS.unknown),
           h('dt', {}, 'Location'), h('dd', {}, x.location ? `${x.location.street}, ${x.location.fromStreet} – ${x.location.toStreet} (${x.location.side})${x.location.displayId ? ` · ${x.location.displayId}` : ''}` : '—'),
           h('dt', {}, 'Vehicle'), h('dd', {}, x.vehicle ? [x.vehicle.registrationState, x.vehicle.registrationType, x.vehicle.make, x.vehicle.type, x.vehicle.colour].filter(Boolean).join(' · ') : '—'),
           h('dt', {}, 'Notes'), h('dd', {}, x.notes || '—'),
@@ -920,12 +924,21 @@ async function loadDetail() {
             ? img(`/api/console/infringements/${encodeURIComponent(x.number)}/photos/${encodeURIComponent(p.id)}`, `${label}${where} · ${hash}`)
             : h('div', {}, h('strong', {}, `${label} · not uploaded yet`), h('p', { class: 'mono', title: p.sha256 }, hash));
         }))] : null,
+        // Review R07: a notice from before case classes is acted on only once a supervisor classes it.
+        (x.caseClass === 'legacy' || (x.caseClass === 'unknown' && !S.auth.testIssues)) && sup && ['issued', 'void_requested', 'paid'].includes(x.status) ? h('div', { class: 'card', style: 'margin-top:12px' }, h('h2', {}, 'Class this notice'),
+          h('p', { class: 'small' }, x.caseClass === 'legacy'
+            ? 'Issued before notice classes were kept. Check it, then class it: operational notices are posted and counted; unknown ones are never acted on.'
+            : 'Of unknown class on a live server (e.g. issued by an older server version). Check it, then class it operational if it is a real notice.'),
+          h('div', { class: 'row', style: 'margin-top:8px' },
+            h('button', { class: 'btn', 'data-testid': 'class-operational', onclick: () => classify(x.number, 'operational') }, 'Operational'),
+            x.caseClass === 'legacy' ? h('button', { class: 'btn', 'data-testid': 'class-unknown', onclick: () => classify(x.number, 'unknown') }, 'Unknown — never act on it') : null)) : null,
         x.status === 'void_requested' && sup ? h('div', { class: 'card', style: 'margin-top:12px' }, h('h2', {}, 'Void decision'), h('label', { class: 'f' }, 'Note', note),
           h('div', { class: 'row', style: 'margin-top:8px' },
             h('button', { class: 'btn primary', onclick: () => voidDecision(x.number, true, note.value) }, 'Approve void'),
             h('button', { class: 'btn', onclick: () => voidDecision(x.number, false, note.value) }, 'Reject — keep in force'))) : null,
         x.status === 'void_requested' && !sup ? h('div', { class: 'notice', style: 'margin-top:12px' }, 'Awaiting a supervisor’s void decision.') : null,
-        x.status === 'issued' ? h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: () => pay(x.number) }, 'Record payment (simulated)')) : null,
+        // Review R08: a simulated payment, for a test notice on a server in test issue mode only.
+        x.status === 'issued' && x.caseClass === 'test' && S.auth.testIssues ? h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn', 'data-testid': 'simulate-payment', onclick: () => pay(x.number) }, 'Record payment (simulated, test notice)')) : null,
         x.issuedAt ? h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn primary', 'data-testid': 'evidence-package', onclick: () => downloadPackage(x.number) }, 'Evidence package (A4 PDF)'),
           h('span', { class: 'muted small' }, ' Built now from everything the backend holds, for a review or a court hearing.')) : null,
         (d.reviewRequests || []).length ? [h('h2', { style: 'margin-top:14px' }, 'Review requests (customer)'), h('div', { class: 'stack' }, d.reviewRequests.map(reviewCard))] : null,
@@ -938,6 +951,13 @@ async function loadDetail() {
   } catch (e) { detailBox.replaceChildren(h('div', { class: 'notice alert' }, e.message)); }
 }
 
+async function classify(number, caseClass) {
+  const reason = prompt(`Class ${number} as ${CASE_CLASS[caseClass]}. Reason (required):`);
+  if (!reason || !reason.trim()) return;
+  try { await api('POST', `/api/console/infringements/${encodeURIComponent(number)}/case-class`, { caseClass, reason }); toast(`Classed ${CASE_CLASS[caseClass]}.`); } catch (e) { toast(e.message); }
+  await refresh();
+  loadDetail();
+}
 const money = (cents) => (cents === null || cents === undefined ? '—' : `$${(cents / 100).toFixed(2)}`);
 const GROUNDS_LABEL = { incorrect_details: 'Details on the notice are wrong', not_an_offence: 'No offence committed', exceptional_circumstances: 'Exceptional circumstances', person_unaware: 'Not aware of the notice', other: 'Other' };
 function openNotice(number) { S.tab = 'infringements'; S.selected = { kind: 'inf', id: number }; draw(); refresh(); loadDetail(); }

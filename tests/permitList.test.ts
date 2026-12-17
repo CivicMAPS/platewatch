@@ -42,7 +42,9 @@ describe('adding a disability or PX2 permit by hand (owner direction 09/12/2026)
 
   it('reads permit details from a backup or the backend, dropping bad values', () => {
     expect(flagPermit({ number: 'X1', state: 'qld', expires: '2027-01-01', extra: 1 })).toEqual({ permit: { number: 'X1', state: 'QLD', expires: '2027-01-01' } });
-    expect(flagPermit({ state: 'ZZ', expires: 'tomorrow' })).toEqual({});
+    // Review R04: a supplied date that is not a real one marks the tag (never applied), unlike no date.
+    expect(flagPermit({ state: 'ZZ', expires: 'tomorrow' })).toEqual({ permit: { invalidDate: true } });
+    expect(flagPermit({ state: 'ZZ' })).toEqual({});
     expect(flagPermit(null)).toEqual({});
   });
 

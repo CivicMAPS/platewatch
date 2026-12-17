@@ -6,7 +6,7 @@ import { createBackup, readBackup, restoreParsed, restoreSummary } from '../../l
 import { parseImportFile } from '../../lib/importer';
 import { manualPermitFlag, observedPermitKeys } from '../../lib/permitList';
 import { countDismissed, enqueueAll, purgeScansOlderThan, putPermitFlags } from '../../lib/db';
-import { BackendError, backendSettingsChanged, backendState, council, holdSync, onBackendChange, registerDevice, syncNow, testConnection } from '../../lib/backend';
+import { BackendError, backendSettingsChanged, backendState, council, holdSync, onBackendChange, registerDevice, releaseHeldRecords, resolveRefusedRecord, syncNow, testConnection } from '../../lib/backend';
 import { clearDiagnostics, countDiagnostics, diagnosticsExport } from '../../lib/diagnostics';
 import { auditExport, auditTrailEnabled } from '../../lib/audit';
 import { saveFile } from '../../lib/files';
@@ -423,8 +423,33 @@ export function settingsView(_p: Record<string, string>, app: App): View {
         ? html`<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
             <dt class="text-neutral-600">Device key</dt><dd>${dev ? html`<span class="font-plate">${dev.keyId}</span> ${dev.status === 'approved' ? statusPill('permit_valid', 'Approved') : dev.status === 'revoked' ? statusPill('not_valid', 'Revoked') : statusPill('timing', 'Awaiting approval')}` : '—'}</dd>
             <dt class="text-neutral-600">Waiting to send</dt><dd class="font-plate" data-testid="backend-pending">${b.pending}</dd>
-            <dt class="text-neutral-600">Last sync</dt><dd>${b.syncing ? 'syncing…' : b.lastSyncAt ? html`<span class="font-plate">${formatStamp(b.lastSyncAt)}</span>` : 'never'}</dd>
+            ${b.refused?.length ? html`<dt class="text-neutral-600">Refused by the server</dt><dd class="font-plate text-alert-strong" data-testid="backend-refused">${b.refused.length}</dd>` : nothing}
+            ${b.elsewhere ? html`<dt class="text-neutral-600" title="Queued for another server, or from before 1.6.7 with no server connected: sent there, or with Send every record">Held for another server</dt><dd class="font-plate" data-testid="backend-elsewhere">${b.elsewhere}</dd>` : nothing}
+            ${b.notices ? html`<dt class="text-neutral-600" title="Issued, voided, amended or served on another server: sent only to that server when it is connected again">Notice records for another server</dt><dd class="font-plate" data-testid="backend-notices">${b.notices}</dd>` : nothing}
+            <dt class="text-neutral-600">Last contact</dt><dd data-testid="backend-last-contact">${b.syncing ? 'syncing…' : b.lastSyncAt ? html`<span class="font-plate">${formatStamp(b.lastSyncAt)}</span>` : 'never'}</dd>
+            <dt class="text-neutral-600">All delivered</dt><dd data-testid="backend-last-delivered">${b.lastDeliveredAt ? html`<span class="font-plate">${formatStamp(b.lastDeliveredAt)}</span>` : 'not yet'}</dd>
           </dl>
+          ${b.elsewhere ? html`<div class="rounded-md border border-neutral-300 p-2 text-sm" data-testid="backend-held">
+            <p>${b.elsewhere} record(s) are held for another server, or from before 1.6.7 with no server known. They are not sent here unless you choose.</p>
+            <div class="mt-2 grid grid-cols-2 gap-2">
+              <button type="button" class="btn-secondary" data-testid="backend-held-here" @click=${async () => { const destination = app.settings.backendUrl;
+                if (!await app.confirm({ title: 'Send held records here?', body: `Confirm that these ${b.elsewhere} record(s) belong to ${destination}.`, confirmLabel: 'Send here' }) || destination !== app.settings.backendUrl) return;
+                app.toast(`${await releaseHeldRecords('here')} record(s) queued.`, 'info'); }}>Send them here</button>
+              <button type="button" class="btn-ghost" data-testid="backend-held-discard" @click=${async () => {
+                if (!await app.confirm({ title: 'Stop holding these records?', body: `The ${b.elsewhere} record(s) stay on this device but are no longer queued for any server.`, confirmLabel: 'Stop holding' })) return;
+                app.toast(`${await releaseHeldRecords('discard')} record(s) no longer queued.`, 'info'); }}>Stop holding</button>
+            </div>
+          </div>` : nothing}
+          ${b.refused?.length ? html`<details class="rounded-md border border-neutral-300 p-2 text-sm" data-testid="backend-refused-list">
+            <summary class="cursor-pointer font-medium">Refused by the server (${b.refused.length})</summary>
+            <p class="mt-1 text-xs text-neutral-600">Kept on this device and not sent again by themselves. Check each with the server: send it again once corrected, or dismiss it (it stays on this device, off the queue).</p>
+            <ul class="mt-1 divide-y divide-neutral-200">${b.refused.slice(0, 50).map((r) => html`<li class="flex flex-wrap items-center gap-2 py-1" data-testid="backend-refused-row">
+              <span class="min-w-0 flex-1"><span class="font-plate">${r.kind} ${r.id}</span> · ${r.error}${r.superseded ? ' (nothing to send: settled by the server)' : ''}${r.attempts > 1 ? ` · ${r.attempts} attempts` : ''}</span>
+              <button type="button" class="btn-ghost min-h-11 px-2" data-testid="backend-refused-retry" @click=${() => void resolveRefusedRecord(r.key, 'retry')}>Send again</button>
+              <button type="button" class="btn-ghost min-h-11 px-2" data-testid="backend-refused-dismiss" @click=${async () => { if (await app.confirm({ title: 'Dismiss refused record?', body: `${r.kind} ${r.id} stays on this device but is no longer queued for the server.`, confirmLabel: 'Dismiss' })) await resolveRefusedRecord(r.key, 'dismiss'); }}>Dismiss</button>
+            </li>`)}</ul>
+            ${b.refused.length > 50 ? html`<p class="mt-1 text-xs text-neutral-600">and ${b.refused.length - 50} more.</p>` : nothing}
+          </details>` : nothing}
           ${dev && dev.status !== 'approved' ? banner('pending', 'Awaiting approval', 'A supervisor approves this device in the console (Devices).') : nothing}
           ${b.lastError ? banner('alert', 'Last sync failed', b.lastError, 'backend-error') : nothing}
           ${!s.officerNumber ? banner('alert', 'Officer number required', 'Set it in Officer & patrol.') : nothing}`
@@ -462,7 +487,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       case 'printer': return printer ? printer.name : 'None chosen';
       case 'wording': return wording.leadIn || wording.terms ? 'Council wording' : 'Default wording';
       case 'device': return deviceNeedsAttention() ? 'Needs attention' : 'All permissions OK';
-      case 'connection': return !b.configured ? 'Not connected' : b.device?.status === 'approved' ? `Approved${b.lastSyncAt ? ` · synced ${formatStamp(b.lastSyncAt)}` : ''}` : 'Awaiting approval';
+      case 'connection': return !b.configured ? 'Not connected' : b.device?.status === 'approved' ? `Approved${b.refused?.length ? ` · ${b.refused.length} refused` : b.lastSyncAt ? ` · contact ${formatStamp(b.lastSyncAt)}` : ''}` : 'Awaiting approval';
       case 'data': return s.retentionDays ? `Keep scans ${s.retentionDays} days` : 'Keep all scans';
       case 'diagnostics': return s.diagnostics ? `On · ${diagCount || "no"} event${diagCount === 1 ? "" : "s"}` : 'Off';
       case 'maps': return 'Patrol zone map packs';

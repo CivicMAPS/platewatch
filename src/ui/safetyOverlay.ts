@@ -11,7 +11,7 @@ import { getHotEventsForEntry } from '../lib/db';
 import { CONFIRMED_HELP, CONFIRMED_LABEL, HOT_DISMISS_HELP, HOT_DISMISS_LABEL, responseLabel } from '../lib/hotlist';
 import type { HotHitResponse } from '../lib/types';
 import type { HotProfile, LiveAlert } from '../lib/host';
-import { cancelCode1, currentOfficer, escalatedCode1, hotProfile, onSafetyChange, receiveCode1, respond, ringingBranchCode1, safetyState, type PendingHit } from '../lib/safety';
+import { cancelCode1, currentOfficer, earlierCode1, escalatedCode1, hotProfile, onSafetyChange, receiveCode1, respond, ringingBranchCode1, safetyState, type PendingHit } from '../lib/safety';
 import { formatStamp } from '../lib/time';
 import { RISK_LEVEL_LABELS, RISK_TAG_LABELS, type HotListEvent, type RiskLevel, type RiskTag } from '../lib/types';
 import type { App } from './app';
@@ -47,6 +47,8 @@ export function mountSafetyOverlay(app: App): void {
   let shownAt = 0;
   /** The group on screen before the one that replaced it: a tap that lands just after is for it. */
   let previousId = '';
+  /** When the officer last answered: a hit that appears soon after, even with none between, is held. */
+  let answeredAt = 0;
   const settling = () => Date.now() - shownAt < SHOWN_GUARD_MS;
 
   const loadProfile = async (h: PendingHit) => {
@@ -70,6 +72,7 @@ export function mountSafetyOverlay(app: App): void {
     // CODE 1 is never blocked; Confirmed and Dismiss need the officer number for the log.
     if (!officer && response !== 'code1') return;
     busy = true;
+    answeredAt = Date.now();
     draw();
     try {
       const typed = !currentOfficer() && officerDraft.trim();
@@ -185,9 +188,16 @@ export function mountSafetyOverlay(app: App): void {
         ? html`<div class="rounded-b-md bg-emergency px-3 py-2 text-sm text-white shadow-lg" role="alert" data-testid="code1-own" data-status=${own.status}>
             <p class="font-extrabold tracking-[0.06em] text-white uppercase">${icon('alert', 'h-4 w-4 inline', 2.5)} Code 1 active</p>
             <p class="text-white">${own.cancelRequested ? 'Cancelling — waiting for dispatch to confirm.' : own.status === 'sent' ? (ownLive?.acknowledgedBy ? `Acknowledged by ${ownLive.acknowledgedBy}. Help is coming; your location is shared every 10 s.` : 'Sent to dispatch and your branch. Your location is shared every 10 s.') : own.status === 'unavailable' ? 'No connection to dispatch on this device: use the radio duress button now.' : 'Sending… use the radio duress button as well.'}</p>
+            ${earlierCode1().length ? html`<p class="text-white" data-testid="code1-earlier-note">An earlier Code 1 from this device may still be open; cancelling cancels both.</p>` : nothing}
             <button type="button" class="mt-1 text-white underline" data-testid="code1-cancel" @click=${() => { const r = window.prompt('Cancel this Code 1 — raised in error? Reason:'); if (r !== null) void cancelCode1(r || 'raised in error'); }}>Cancel — raised in error</button>
           </div>`
-        : nothing}
+        : earlierCode1().length
+          ? html`<div class="rounded-b-md bg-emergency px-3 py-2 text-sm text-white shadow-lg" role="alert" data-testid="code1-earlier">
+              <p class="font-extrabold tracking-[0.06em] text-white uppercase">${icon('alert', 'h-4 w-4 inline', 2.5)} Code 1 may still be open</p>
+              <p class="text-white">A Code 1 this device raised earlier may still be open at dispatch. Your location is shared every 10 s.</p>
+              <button type="button" class="mt-1 text-white underline" data-testid="code1-cancel" @click=${() => { const r = window.prompt('Cancel this Code 1 — raised in error? Reason:'); if (r !== null) void cancelCode1(r || 'raised in error'); }}>Cancel — raised in error</button>
+            </div>`
+          : nothing}
       ${escalatedCode1().map((a) => html`<div class="rounded-b-md bg-emergency px-3 py-2 text-sm text-white shadow-lg" role="alert" data-testid="code1-own-escalated" data-status=${a.status}>
           <p class="font-extrabold tracking-[0.06em] text-white uppercase">${icon('alert', 'h-4 w-4 inline', 2.5)} Code 1 raised for you</p>
           <p class="text-white">No radio response to the soft Code 1: your branch has been alerted and help is coming. Your location is shared every 10 s.${a.acknowledgedBy ? ` Dispatch: ${a.acknowledgedBy}.` : ''}</p></div>`)}
@@ -204,12 +214,13 @@ export function mountSafetyOverlay(app: App): void {
     const s = safetyState();
     const key = s.pending?.hits.map((h) => h.hit.id).join() ?? '';
     if (key !== lastPendingKey) {
-      // Held only when this hit takes the place of another on screen (the double-tap case).
-      const replaced = lastPendingKey !== '' && key !== '';
+      // Held when this hit takes the place of another on screen, or appears soon after an answer
+      // with the screen empty in between: either way a second tap was meant for the one before.
+      const replaced = key !== '' && (lastPendingKey !== '' || Date.now() - answeredAt < SHOWN_GUARD_MS);
       lastPendingKey = key;
       note = '';
       moreOpen = false;
-      previousId = shownId;
+      if (shownId) previousId = shownId;
       shownId = s.pending?.id ?? '';
       shownAt = replaced ? Date.now() : 0;
       if (replaced) setTimeout(draw, SHOWN_GUARD_MS + 50);

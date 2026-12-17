@@ -132,7 +132,7 @@ export async function startSafety(getSettings: typeof settingsRef): Promise<void
       ...g, id: g.id || uid(),
       ...(g.softCode1?.status === 'sending' ? { softCode1: { ...g.softCode1, status: 'failed' as const, at: 0 } } : {}),
     });
-    set({ pending: saved.pending ? restore(saved.pending) : null, waiting: (saved.waiting ?? []).map(restore), code1: saved.code1 ?? null, code1Earlier: saved.code1Earlier ?? [], deliveries: saved.deliveries ?? [], sentHits: saved.sentHits ?? [] }, false);
+    set({ pending: saved.pending ? restore(saved.pending) : null, waiting: (saved.waiting ?? []).map(restore), code1: saved.code1 ?? null, code1Earlier: (saved.code1Earlier ?? []).map((x) => (x.at === RAISING ? { ...x, at: Date.now() } : x)), deliveries: saved.deliveries ?? [], sentHits: saved.sentHits ?? [] }, false);
   }
   if (started || typeof window === 'undefined') return;
   started = true;
@@ -346,7 +346,7 @@ export async function raiseCode1(args: { cause: string; hit?: HotHitPayload; off
   // The Code 1 this one replaces may be open at the host (sent, or failed after a timeout the host
   // may have accepted): keep it, so that a cancel, a pending cancel included, still reaches it.
   const prev = state.code1;
-  const earlier = [...(state.code1Earlier ?? []), ...(prev && prev.status !== 'unavailable' ? [{ id: prev.id, ...(prev.officerNumber ? { officerNumber: prev.officerNumber } : {}), ...(prev.cancelRequested ? { cancelRequested: prev.cancelRequested } : {}), at: prev.at }] : [])];
+  const earlier = [...(state.code1Earlier ?? []), ...(prev && prev.status !== 'unavailable' ? [{ id: prev.id, ...(prev.officerNumber ? { officerNumber: prev.officerNumber } : {}), ...(prev.cancelRequested ? { cancelRequested: prev.cancelRequested } : {}), at: inFlight.has(prev.id) ? RAISING : prev.at }] : [])];
   set({ code1Earlier: earlier, code1: { id: uid(), cause: args.cause, ...(args.hit ? { hit: args.hit } : {}), ...(officer ? { officerNumber: officer } : {}), raisedAt, status: 'sending', at: raisedAt } });
   geo.start();
   await sendCode1();
@@ -354,6 +354,8 @@ export async function raiseCode1(args: { cause: string; hit?: HotHitPayload; off
 
 /** Raise requests still waiting for the host's answer (never two at once for one Code 1). */
 const inFlight = new Set<string>();
+/** An earlier Code 1's `at` while its raise is in flight: no live poll may drop it until it settles. */
+const RAISING = Number.MAX_SAFE_INTEGER;
 
 async function sendCode1(): Promise<void> {
   const c = state.code1;
@@ -372,12 +374,14 @@ async function sendCode1(): Promise<void> {
       set({ code1: { ...state.code1, id, status: 'sent', at: Date.now() } });
       // Ask dispatch at once: whether it is open decides if a second press is the same alert.
       void pollLive();
-    }
+    } else settledEarlier(c.id, out?.id || c.id);
   } catch (e) {
     if (state.code1?.id === c.id) set({ code1: { ...state.code1, status: 'failed', at: Date.now(), error: (e as Error).message } });
+    else settledEarlier(c.id, c.id);
   } finally {
     inFlight.delete(c.id);
   }
+  if (state.code1Earlier?.some((x) => x.cancelRequested)) void reconcileEarlier();
   // Cancelled while the raise was in flight: the host may now hold it, so cancel it there.
   if (state.code1?.id === id && state.code1.cancelRequested) await reconcileCancel();
 }
@@ -402,13 +406,21 @@ export async function cancelCode1(reason: string): Promise<void> {
   await reconcileCancel();
 }
 
+/** A raise that settled after another Code 1 replaced it: from now on a live poll can tell if it is open. */
+function settledEarlier(sentId: string, hostId: string): void {
+  const earlier = state.code1Earlier ?? [];
+  if (!earlier.some((x) => x.id === sentId)) return;
+  set({ code1Earlier: earlier.map((x) => (x.id === sentId ? { ...x, id: hostId, at: Date.now() } : x)) });
+}
+
 /** Cancels at the host the earlier Code 1s the officer cancelled; "not found" means it never arrived. */
 const cancelling = new Set<string>();
 async function reconcileEarlier(): Promise<void> {
   const cancel = host()?.cancelCode1;
   if (!cancel) return;
   for (const e of state.code1Earlier ?? []) {
-    if (!e.cancelRequested || cancelling.has(e.id)) continue;
+    // Not while its raise is in flight: the host may not hold it yet ("not found" would drop it).
+    if (!e.cancelRequested || cancelling.has(e.id) || inFlight.has(e.id)) continue;
     cancelling.add(e.id);
     try {
       await cancel(e.id, e.cancelRequested, e.officerNumber);
@@ -436,9 +448,18 @@ async function reconcileCancel(): Promise<void> {
 
 /** Open Code 1s about this officer that the handset did not raise (dispatch escalated a soft Code 1). */
 export function escalatedCode1(): LiveAlert[] {
-  const cancelled = new Set((state.code1Earlier ?? []).filter((e) => e.cancelRequested).map((e) => e.id));
-  return state.own.filter((a) => a.kind === 'code1' && OPEN.has(a.status) && a.id !== state.code1?.id && !cancelled.has(a.id));
+  const mine = new Set((state.code1Earlier ?? []).map((e) => e.id));
+  return state.own.filter((a) => a.kind === 'code1' && OPEN.has(a.status) && a.id !== state.code1?.id && !mine.has(a.id));
 }
+
+/** Earlier Code 1s this handset raised and has not cancelled: shown as the officer's own, with a cancel. */
+export function earlierCode1(now = Date.now()): { id: string; officerNumber?: string }[] {
+  // With no live feed the host can never show it closed: kept (and cancellable) for an hour, then let go,
+  // so that it does not hold the screen for good (review round 18).
+  const live = !!host()?.liveAlerts;
+  return (state.code1Earlier ?? []).filter((e) => !e.cancelRequested && (live || e.at === RAISING || now - e.at < EARLIER_UNCONFIRMED_MS));
+}
+const EARLIER_UNCONFIRMED_MS = 60 * 60_000;
 
 async function shareCode1Location(): Promise<void> {
   const c = state.code1;
@@ -462,7 +483,7 @@ export function ringingBranchCode1(): LiveAlert | undefined {
 
 /** Native modal dialogs sit above the safety overlay and must yield to these alerts. */
 export function safetyInterruptsModal(): boolean {
-  return !!(state.pending || state.waiting.length || state.code1 || ringingBranchCode1() || escalatedCode1().length);
+  return !!(state.pending || state.waiting.length || state.code1 || earlierCode1().length || ringingBranchCode1() || escalatedCode1().length);
 }
 
 let alarmTimer: ReturnType<typeof setInterval> | null = null;

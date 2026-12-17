@@ -253,7 +253,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await call('PUT', '/api/tags/DIS003', { body: { ...px2, plate: 'DIS003', kind: 'disability', permit: { number: 'D1', expires: '2027-02-31' } } })).status).toBe(200);
     expect((await call('PUT', '/api/tags/DIS004', { body: { ...px2, plate: 'DIS004', kind: 'disability', permit: { number: 'D2' } } })).status).toBe(200);
     const again = (await call('GET', '/api/tags?after=0&kinds=px2')).json.tags as { key: string; permit?: unknown }[];
-    expect(again.find((x) => x.key === 'DIS003')?.permit).toEqual({ number: 'D1', invalidDate: true });
+    // Kept as sent beside the mark: a handset before 1.6.7 compares the text.
+    expect(again.find((x) => x.key === 'DIS003')?.permit).toEqual({ number: 'D1', expires: '2027-02-31', invalidDate: true });
     expect(again.find((x) => x.key === 'DIS004')?.permit).toEqual({ number: 'D2' });
     const listed = (await call('GET', '/api/console/tags', { staff: sup })).json.tags as { key: string }[];
     expect(listed.find((x) => x.key === 'NSWPX2')).toMatchObject({ kind: 'px2', source: 'manual', permit: { state: 'NSW' } });
@@ -720,6 +721,67 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const liveReissue = await issue702({ reissueOf: original });
     expect((await call('GET', `/api/console/infringements/${liveReissue}`, { staff: sup })).json.infringement).toMatchObject({ status: 'issued', caseClass: 'operational' });
     expect((await call('GET', `/api/console/infringements/${original}`, { staff: sup })).json.infringement.status).toBe('voided');
+    // Review round 15: an unknown notice nothing decided (an older instance issued it) is replaced like a legacy one;
+    // one a supervisor classed unknown is not.
+    const undecided = await issue702();
+    await db.query("update infringements set case_class = 'unknown' where number = $1", [undecided]);
+    const r1 = await issue702({ reissueOf: undecided });
+    expect((await call('GET', `/api/console/infringements/${r1}`, { staff: sup })).json.infringement).toMatchObject({ status: 'issued', caseClass: 'operational' });
+    const decidedNo = await issue702();
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [decidedNo]);
+    await call('POST', `/api/console/infringements/${decidedNo}/case-class`, { staff: sup, body: { caseClass: 'unknown', reason: 'Cannot tell' } });
+    const r2 = await issue702({ reissueOf: decidedNo });
+    expect((await call('GET', `/api/console/infringements/${r2}`, { staff: sup })).json.infringement).toMatchObject({ status: 'rejected', rejection: { code: 'reissue' } });
+    // Review round 18: nor one signed as a test (an older instance left it unknown).
+    const signed = await issue702({ test: true });
+    await db.query("update infringements set case_class = 'unknown' where number = $1", [signed]);
+    const r3 = await issue702({ reissueOf: signed });
+    expect((await call('GET', `/api/console/infringements/${r3}`, { staff: sup })).json.infringement).toMatchObject({ status: 'rejected', rejection: { code: 'reissue' } });
+    expect((await call('POST', `/api/console/infringements/${signed}/case-class`, { staff: sup, body: { caseClass: 'operational', reason: 'x' } })).status).toBe(409);
+    await db.query("update infringements set status = 'voided', case_class = 'test' where number = $1", [signed]);
+  });
+
+  it('review round 15: after the first live pass, what older instances write in a rolling deploy is classed too', async () => {
+    const legacy = await issue702();
+    const unknown = await issue702();
+    const decided = await issue702();
+    // The first pass ran live (earlier tests); older instances then wrote these.
+    await db.query("delete from audit_log where action in ('legacy_notices_classified', 'case_class_test_mode')");
+    await db.query("insert into audit_log (actor, role, action, entity, entity_id, data) values ('system', 'system', 'legacy_notices_classified', 'infringements', 'case_class', $1)", [JSON.stringify({ to: 'operational', count: 0, testServer: false })]);
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [legacy]);
+    await db.query("update infringements set case_class = 'unknown' where number = any($1)", [[unknown, decided]]);
+    await db.query("insert into infringement_events (number, actor, actor_role, action, data) values ($1, 'S1', 'supervisor', 'case_classified', $2)", [decided, JSON.stringify({ from: 'legacy', to: 'unknown' })]);
+    // The next class-filtered action (the posting queue) classes the first two, audited.
+    expect((await call('GET', '/api/console/posting-queue', { staff: sup })).status).toBe(200);
+    const cls = async (n: string) => (await call('GET', `/api/console/infringements/${n}`, { staff: sup })).json.infringement.caseClass;
+    expect([await cls(legacy), await cls(unknown), await cls(decided)]).toEqual(['operational', 'operational', 'unknown']);
+    // (Other tests' unclassed notices in this database are counted too.)
+    const late = (await db.query("select data from audit_log where action = 'late_notices_classified' order by id desc limit 1")).rows[0]!.data;
+    expect(late).toMatchObject({ to: 'operational' });
+    expect(late.count).toBeGreaterThanOrEqual(2);
+    // Review round 16: a notice signed as a test that an older instance accepted is a test notice, never operational.
+    const signedTest = await issue702({ test: true });
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [signedTest]);
+    await call('GET', '/api/console/summary', { staff: sup });
+    expect(await cls(signedTest)).toBe('test');
+    await db.query("update infringements set status = 'voided' where number = $1", [signedTest]); // out of later tests' counts
+    // The public look-up classes too: a rolling-deploy notice is payable online without a console open.
+    const rolling = await issue702();
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [rolling]);
+    const seen = await fetch(`${base}/api/public/com/notices/${rolling}/lookup`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.40' }, body: JSON.stringify({ plate: 'QXS987' }) });
+    expect(await seen.json()).toMatchObject({ payOnline: true });
+    // Review round 18: once the deployment has run in test issue mode, what looks like a rolling-deploy notice may be a test-mode one: left.
+    await classifyLegacyNotices(db, true);
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [legacy]);
+    expect(await classifyLegacyNotices(db, false)).toBe(0);
+    expect(await cls(legacy)).toBe('legacy');
+    await db.query("delete from audit_log where action = 'case_class_test_mode'");
+    // A server classed first as a test server leaves them.
+    await db.query("update audit_log set data = $1 where action = 'legacy_notices_classified'", [JSON.stringify({ to: 'legacy', count: 0, testServer: true })]);
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [legacy]);
+    expect(await classifyLegacyNotices(db, false)).toBe(0);
+    expect(await cls(legacy)).toBe('legacy');
+    await db.query("update infringements set case_class = 'operational' where number = $1", [legacy]);
   });
 
   it('review R06: a scan keeps the officer who captured it, apart from the officer who uploaded it', async () => {
@@ -1344,7 +1406,9 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
 
     it('R07: a notice not of the server\'s mode class is shown but not paid online', async () => {
       const number = await issue702();
-      for (const cls of ['unknown', 'legacy', 'test']) {
+      // An unknown class a supervisor decided (an undecided one may be classed operational by itself), and a test notice.
+      await db.query("insert into infringement_events (number, actor, actor_role, action, data) values ($1, 'S1', 'supervisor', 'case_classified', $2)", [number, JSON.stringify({ from: 'legacy', to: 'unknown' })]);
+      for (const cls of ['unknown', 'test']) {
         await db.query('update infringements set case_class = $2 where number = $1', [number, cls]);
         expect((await lookup(number, 'QXS987', '203.0.113.30')).json).toMatchObject({ status: 'unpaid', payOnline: false });
         const res = await fetch(`${base}/api/public/com/notices/${number}/checkout`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.30' }, body: JSON.stringify({ plate: 'QXS987' }) });

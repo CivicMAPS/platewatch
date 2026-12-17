@@ -110,8 +110,10 @@ export function flagPermit(v: unknown): { permit?: FlagPermit } {
   const permit: FlagPermit = {
     ...(number ? { number } : {}),
     ...((PERMIT_STATES as readonly string[]).includes(state) ? { state } : {}),
-    ...(validPermitDate(expires) ? { expires } : {}),
-    ...(validPermitDate(validFrom) ? { validFrom } : {}),
+    // Kept as written when in the date shape, even impossible (marked invalid above): handsets before
+    // 1.6.7 ignore the mark and compare the text, so a past one still reads as expired there.
+    ...(/^\d{4}-\d{2}-\d{2}$/.test(expires) ? { expires } : {}),
+    ...(/^\d{4}-\d{2}-\d{2}$/.test(validFrom) ? { validFrom } : {}),
     ...(types.length ? { types } : {}),
     ...(invalidDate ? { invalidDate: true as const } : {}),
   };

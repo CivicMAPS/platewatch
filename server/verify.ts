@@ -21,7 +21,7 @@ import { canonical, GENESIS_HASH, numberFor, officerDigits, sha256Hex, verifySta
 import { offenceLocked, legacyTimeFromFor, noticeTimesFor, variantFor } from '../src/lib/issuance';
 import type { InfringementHandoff } from '../src/lib/infringement';
 import type { IssuedRecord, VoidReason } from '../src/lib/types';
-import type { Tx } from './db';
+import { UNKNOWN_DECIDED_SQL, type Tx } from './db';
 import { checkHandoff, positionCheckRefusal } from './handoffContract';
 import { HttpError } from './http';
 
@@ -215,7 +215,11 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
     // on a test server a supervisor classes it first.
     const cls = caseClass(r, !!opts.testServer);
     if (orig.case_class === 'legacy' && cls !== 'operational') return reject(c, number, officer, new HttpError(409, 'reissue', `${r.reissueOf} is from before notice classes; a supervisor must class it before it can be reissued here.`), r);
-    if (orig.case_class !== 'legacy' && orig.case_class !== cls) return reject(c, number, officer, new HttpError(409, 'reissue', `${r.reissueOf} is a ${orig.case_class} notice; a reissue must be of the same class.`), r);
+    // Review round 15: an 'unknown' notice nothing decided (an older instance issued it during a rolling
+    // deploy) may be replaced by a live server's operational reissue, as a 'legacy' one may.
+    const undecided = orig.case_class === 'unknown' && cls === 'operational' && !(await c.query<{ d: boolean }>(`select ${UNKNOWN_DECIDED_SQL('$1')} as d`, [r.reissueOf])).rows[0]!.d;
+    if (orig.case_class === 'unknown' && cls === 'operational' && !undecided) return reject(c, number, officer, new HttpError(409, 'reissue', `${r.reissueOf} is of unknown class (classed unknown by a supervisor or issued on a test server); it cannot be replaced by an operational notice.`), r);
+    if (orig.case_class !== 'legacy' && !undecided && orig.case_class !== cls) return reject(c, number, officer, new HttpError(409, 'reissue', `${r.reissueOf} is a ${orig.case_class} notice; a reissue must be of the same class.`), r);
     // Owner, 23/11/2026: a void followed by a reissue needs no approval.
     await c.query("update infringements set status = 'voided', reissued_by = $2, updated_at = now(), change_no = nextval('change_seq') where number = $1", [r.reissueOf, number]);
     await event(c, r.reissueOf, { actor: r.officerNumber, role: 'officer', action: 'voided_by_reissue', from: orig.status, to: 'voided', reason: r.reissueReason ?? null, data: { replacement: number } });

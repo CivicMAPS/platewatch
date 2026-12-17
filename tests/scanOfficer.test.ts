@@ -16,11 +16,15 @@ it('a scan captured before 1.6.7 has an unknown officer; an older handset sends 
   expect(scanOfficer(undefined, '', undefined)).toEqual({ officer: null, source: null });
 });
 
-it('review round 13: an account or device with no officer number ("unknown") verifies no officer', () => {
-  expect(verifiedOfficer(undefined, 'unknown')).toBeUndefined();
-  expect(verifiedOfficer('', ' unknown ')).toBeUndefined();
+it('review rounds 13-14: an authenticated sender with no officer number ("unknown") verifies no officer', () => {
+  expect(verifiedOfficer(undefined, undefined)).toBeUndefined();
+  expect(verifiedOfficer(undefined, 'unknown')).toBeNull();
+  expect(verifiedOfficer('', ' unknown ')).toBeNull();
   expect(verifiedOfficer('unknown', '4471')).toBe('4471');
   expect(verifiedOfficer(' 5123 ', '4471')).toBe('5123');
-  // A capture by 5123 sent where the sender's number is not held: the capture officer, not "claimed".
-  expect(scanOfficer({ officerNumber: '5123' }, '', verifiedOfficer(undefined, 'unknown'))).toEqual({ officer: '5123', source: 'capture' });
+  // Its capture is kept apart as claimed: neither "unknown" nor trusted as the scan's officer.
+  expect(scanOfficer({ officerNumber: '5123' }, '', verifiedOfficer(undefined, 'unknown'))).toEqual({ officer: null, source: 'claimed', claimed: '5123' });
+  expect(scanOfficer({}, '5123', null)).toEqual({ officer: null, source: 'claimed', claimed: '5123' });
+  expect(scanOfficer({}, '', null)).toEqual({ officer: null, source: null });
+  expect(scanOfficer({ officerNumber: '' }, '', null)).toEqual({ officer: null, source: null });
 });

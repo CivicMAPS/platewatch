@@ -26,7 +26,9 @@ import org.json.JSONObject;
  * - a full-screen-intent notification opens {@link AlarmActivity} over the lock screen; its channel
  *   plays the alarm sound (USAGE_ALARM, category alarm, so it sounds through Do Not Disturb) for a
  *   minute, then it stays on screen silently;
- * - no answer: it rings again 5 minutes after it started until expiry, then it is missed;
+ * - no answer: an alarm handed over with `repeat` false (the mark-up return, workplan 17/12/2026)
+ *   stays on screen silently until its end, then it is missed (unanswered); an older app's alarm
+ *   rings again 5 minutes after it started until expiry;
  * - several due: one at a time, soonest expiry first.
  * Field test 2026-12-08 item 1: each stage of a segment's alarm (Stage 1 heads-up "Expires HH:MM",
  * Stage 2 "Rescan now" at expiry) is handed over as its own alarm (ids `listId` and `listId#2`);
@@ -73,6 +75,8 @@ final class SegmentAlarms {
             JSONObject a = new JSONObject();
             a.put("at",p.getLong("at")); a.put("expiresAt",p.getLong("expiresAt"));
             a.put("title",p.optString("title")); a.put("body",p.optString("body"));
+            // Workplan 17/12/2026: a mark-up return rings once (repeat false); an older app's alarms repeat.
+            a.put("repeat",p.optBoolean("repeat",true));
             // The full-screen layout in parts (AlarmActivity); absent from alarms planned by an older app.
             JSONObject screen = p.optJSONObject("screen");
             if (screen!=null) a.put("screen",screen);
@@ -120,14 +124,15 @@ final class SegmentAlarms {
         long now = System.currentTimeMillis();
         long expiresAt = x.optLong("expiresAt");
         if (now>=expiresAt) { missed(c,id); return; }
+        boolean repeat = x.optBoolean("repeat",true);
         try {
             x.put("ringing",true); x.put("firedAt",now);
-            long next = AlarmQueue.nextRing(now,expiresAt);
+            long next = AlarmQueue.nextRing(now,expiresAt,repeat);
             x.put("at",next>0 ? next : expiresAt);
             saveAlarms(c,a);
         } catch (JSONException ignored) { return; }
         event(c,id,"fired",now);
-        long next = AlarmQueue.nextRing(now,expiresAt);
+        long next = AlarmQueue.nextRing(now,expiresAt,repeat);
         if (next>0) set(c,ACTION_FIRE,id,next);
         set(c,ACTION_QUIET,id,now+AlarmQueue.RING_MS);
         showHead(c,true);

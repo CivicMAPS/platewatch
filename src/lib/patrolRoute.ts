@@ -1,6 +1,8 @@
 /**
  * Timing returns: which kerbs to go back to, in what order, and how long it takes, walking or in a
- * vehicle (owner, 15/12/2026). One stop per list, at its earliest allowance. With the council's
+ * vehicle (owner, 15/12/2026). One stop per street side (workplan 17/12/2026: the side's return,
+ * the allowance end of its last first scan, as the return alarm), or per list when no side is
+ * given (each list's earliest allowance). With the council's
  * street network loaded (src/lib/routeGraph.ts) travel follows the streets, one-way streets for
  * vehicles and the slope for walking; without it, straight lines stand in and the plan says so.
  * The order comes from src/lib/routeOptimise.ts.
@@ -13,7 +15,7 @@ import { distanceToPoints, type LatLng } from './segmentPosition';
 export interface TimingStop {
   id: string;
   at: LatLng;
-  observation: { listId: string; paymentOnly?: boolean; allowanceEndsAt: number; windowEndsAt: number; status: string };
+  observation: { listId: string; paymentOnly?: boolean; allowanceEndsAt: number; windowEndsAt: number; status: string; startedAt?: number; id?: string };
 }
 
 export interface ReturnPlan<T extends TimingStop> {
@@ -38,14 +40,22 @@ export interface ReturnPlan<T extends TimingStop> {
   hills: boolean;
 }
 
-/** One return per kerb, at its earliest allowance; payments, closed timings and those past the window are left out. */
-export function returnStops<T extends TimingStop>(pins: readonly T[], now: number): T[] {
+/**
+ * One return per street side when `sideOf` names each list's side: the side's last first scan (the
+ * return alarm's anchor, sideAlarm.ts). Without it, one per list at its earliest allowance.
+ * Payments, closed timings and those past the window are left out.
+ */
+export function returnStops<T extends TimingStop>(pins: readonly T[], now: number, sideOf?: (listId: string) => string): T[] {
   const first = new Map<string, T>();
   for (const pin of pins) {
     const o = pin.observation;
     if (o.paymentOnly || o.status !== 'active' || o.windowEndsAt <= now || o.allowanceEndsAt >= o.windowEndsAt) continue;
-    const earlier = first.get(o.listId);
-    if (!earlier || earlier.observation.allowanceEndsAt > o.allowanceEndsAt) first.set(o.listId, pin);
+    const key = sideOf ? sideOf(o.listId) : o.listId;
+    const held = first.get(key)?.observation;
+    const better = !held || (sideOf
+      ? (o.startedAt ?? 0) > (held.startedAt ?? 0) || ((o.startedAt ?? 0) === (held.startedAt ?? 0) && (o.id ?? pin.id) > (held.id ?? ''))
+      : held.allowanceEndsAt > o.allowanceEndsAt);
+    if (better) first.set(key, pin);
   }
   return [...first.values()].sort((a, b) => a.observation.allowanceEndsAt - b.observation.allowanceEndsAt || a.id.localeCompare(b.id));
 }
@@ -71,8 +81,8 @@ export function routePlanner(graph: RouteGraph | null) {
 
   return {
     graph,
-    plan<T extends TimingStop>(origin: LatLng, pins: readonly T[], now: number, mode: TravelMode): ReturnPlan<T> {
-      const stops = returnStops(pins, now);
+    plan<T extends TimingStop>(origin: LatLng, pins: readonly T[], now: number, mode: TravelMode, sideOf?: (listId: string) => string): ReturnPlan<T> {
+      const stops = returnStops(pins, now, sideOf);
       const points = [origin, ...stops.map(s => s.at)];
       // Snap each point to the street network (the walk to and from the kerb is on the flat).
       const snaps = points.map(p => graph?.nearest(p, mode) ?? null);

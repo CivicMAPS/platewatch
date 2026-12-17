@@ -111,6 +111,14 @@ describe('timing returns plan', () => {
     expect(kept.map(k => k.id)).toEqual(['early', 'b']);
   });
 
+  it('one stop per street side: the last first scan on the side, across lists (workplan 17/12/2026)', () => {
+    const now = 0;
+    const o = (id: string, listId: string, startedAt: number) => ({ id, at: { lat: 0, lng: 0 }, observation: { id, listId, startedAt, allowanceEndsAt: startedAt + 60 * MIN, windowEndsAt: 600 * MIN, status: 'active' } });
+    const side = (listId: string) => (listId === 'south' ? 'S' : 'N');
+    const kept = returnStops([o('a', 'n1', 0), o('b', 'n2', 8 * MIN), o('c', 'n1', 4 * MIN), o('d', 'south', 5 * MIN)], now, side);
+    expect(kept.map(k => k.id)).toEqual(['d', 'b']);
+  });
+
   it('without street data, plans on straight lines and says so', () => {
     const plan = routePlanner(null).plan(at(0, 0), [stop('far', 600, 0), stop('near', 300, 10)], now, 'walking');
     expect(plan.streets).toBe(false);

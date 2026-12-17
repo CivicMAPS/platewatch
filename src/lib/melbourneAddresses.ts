@@ -71,3 +71,35 @@ export function matchMelbourneAddress(
   const match = addressMatch(first, fix, ageMs);
   return match.status === 'at_address' ? { ...match, source: 'melbourne_directory' } : match;
 }
+
+/**
+ * The resident permit's address check, with the reason no point could be used kept apart
+ * (workplan 17/12/2026 package 9; field export 16–17 Dec: seven checks all `no_address_point`):
+ * - the permit's own address point, when it has one;
+ * - else, for a City of Melbourne permit on a kerb with a council road segment, the street address
+ *   directory (`directory_unavailable` when it did not load: a lookup failure, not a missing point);
+ * - `no_address`: the permit has no registered address; `no_segment`: a Melbourne permit on a kerb
+ *   with no council road segment; `no_address_point`: an address with no point and no directory.
+ * Every outcome but `at_address` asks the officer to confirm by eye: missing location data never
+ * decides against the vehicle.
+ */
+export function resolvePermitAddress(args: {
+  address: AllowEntry['address'] | undefined;
+  council: string | undefined;
+  list: PlateList | null | undefined;
+  directory: MelbourneAddressIndex | null | undefined;
+  fix: GeoFix | null | undefined;
+  ageMs: number | null | undefined;
+}): AddressMatch & { path: 'point' | 'directory' | 'none' } {
+  const { address, fix, ageMs } = args;
+  if (!address) return { status: 'confirm', reason: 'no_address', path: 'none' };
+  if (address.location) return { ...addressMatch(address.location, fix, ageMs), path: 'point' };
+  const council = args.council?.toLowerCase();
+  if (!council || council === 'com') {
+    const segmentId = melbourneRoadSegment(args.list ?? null);
+    if (!segmentId) return { status: 'confirm', reason: council === 'com' ? 'no_segment' : 'no_address_point', path: 'none' };
+    if (!args.directory) return { status: 'confirm', reason: 'directory_unavailable', path: 'directory' };
+    return { ...matchMelbourneAddress(args.directory, address, segmentId, fix, ageMs), path: 'directory' };
+  }
+  return { status: 'confirm', reason: 'no_address_point', path: 'none' };
+}

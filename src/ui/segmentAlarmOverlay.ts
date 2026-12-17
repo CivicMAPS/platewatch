@@ -1,10 +1,11 @@
 /**
- * Field test 2026-12-07 item 4: the pre-expiry segment alarm in the app.
- * - Browser build: the alarm itself (Stage 1 "Expires HH:MM", Stage 2 "Rescan now", 8 Dec), full
- *   screen above every view, soonest expiry first, one at a time, with Confirm or Snooze 5 min; it sounds for a minute, then waits silently. (The Android
- *   app rings natively over the lock screen instead: SegmentAlarm.java.)
- * - Both: the silent notice for a segment whose timings expired after its restriction ended,
- *   shown at the next app open.
+ * The mark-up return alarm in the app (workplan 17/12/2026 package 5).
+ * - Browser build: the return itself ("Rescan now"), one per street side and pass, full screen
+ *   above every view, soonest first, one at a time, with Confirm or Snooze 5 min. It sounds once
+ *   for a minute, then waits silently; no automatic repeat. (The Android app rings natively over
+ *   the lock screen instead: SegmentAlarms.java.) The browser must be open for it to sound.
+ * - Both: silent notices: the optional heads-up, and a return the restriction end makes
+ *   unreachable (with the vehicles it covers).
  * Below the officer-safety overlay (z-index), which always stays on top.
  */
 import { html, nothing, render } from 'lit-html';
@@ -34,7 +35,7 @@ export function mountSegmentAlarmOverlay(app: App): void {
       ${a.between ? html`<p class="mt-1 text-lg text-balance text-neutral-800" data-testid="segment-alarm-between">${a.between}</p>` : nothing}
       <p class="text-lg text-neutral-800" data-testid="segment-alarm-detail">${a.detail}</p>
       ${a.time ? html`<p class="text-xl font-bold text-neutral-900" data-testid="segment-alarm-time">${a.time}</p>` : nothing}
-      ${waiting ? html`<p class="text-sm text-neutral-600" data-testid="segment-alarm-waiting">${waiting} more segment${waiting === 1 ? '' : 's'} due after this one</p>` : nothing}
+      ${waiting ? html`<p class="text-sm text-neutral-600" data-testid="segment-alarm-waiting">${waiting} more side${waiting === 1 ? '' : 's'} due after this one</p>` : nothing}
       <button class="btn-secondary mt-2 min-h-11 w-full text-balance" data-testid="alarm-map" @click=${async () => {
         await answerAlarm(e.key, 'confirm');
         app.navigate(`/map?list=${encodeURIComponent(e.listId)}`);
@@ -47,11 +48,13 @@ export function mountSegmentAlarmOverlay(app: App): void {
   </div>`;
 
   const notices = (list: AlarmEntry[]) => html`<div class="fixed inset-x-0 bottom-0 z-[60] grid gap-2 p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
-    ${list.map((e) => html`<div class="card flex items-start gap-3 border-2 border-neutral-300 shadow-lg" role="status" data-testid="alarm-notice" data-list=${e.listId}>
+    ${list.map((e) => html`<div class="card flex items-start gap-3 border-2 border-neutral-300 shadow-lg" role="status" data-testid="alarm-notice" data-list=${e.listId} data-kind=${e.status === 'shown' ? 'heads-up' : 'deferred'}>
       <span class="mt-0.5 text-neutral-600">${icon('clock', 'h-5 w-5')}</span>
       <div class="min-w-0 flex-1 text-sm">
         <p class="font-semibold text-neutral-900">${displayName(e.street)}${e.between ? ` · ${betweenText(e.between)}` : ''}</p>
-        <p class="text-neutral-700">${e.scanCount} ${e.restriction} ${e.scanCount === 1 ? 'timing' : 'timings'}: allowed time ends <span class="font-plate">${formatStamp(e.expiresAt)}</span>, after the restriction ends at <span class="font-plate">${hhmm(e.restrictionEndsAt)}</span>. No alarm sounds.</p>
+        ${e.status === 'shown'
+          ? html`<p class="text-neutral-700" data-testid="alarm-heads-up">Return <span class="font-plate">${hhmm(e.expiresAt)}</span> · ${e.scanCount} ${e.scanCount === 1 ? 'vehicle' : 'vehicles'}</p>`
+          : html`<p class="text-neutral-700">${e.scanCount} ${e.scanCount === 1 ? 'vehicle' : 'vehicles'}: return due <span class="font-plate">${formatStamp(e.expiresAt)}</span>, after the restriction ends at <span class="font-plate">${hhmm(e.restrictionEndsAt)}</span>. No alarm sounds.</p>`}
       </div>
       <button type="button" class="btn-secondary shrink-0" data-testid="alarm-notice-ok" @click=${() => dismissNotice(e.key)}>OK</button>
     </div>`)}

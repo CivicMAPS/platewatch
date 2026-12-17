@@ -959,6 +959,11 @@ export interface Settings {
   defaultState: string;
   /** Field test 2026-12-07 item 4: minutes before a segment's timings expire that its alarm rings (5–30). */
   alarmLeadMinutes: number;
+  /**
+   * Field reliability workplan 17/12/2026 package 5: a silent heads-up the lead time before a
+   * side's return (never a sound). The return itself always rings once.
+   */
+  alarmHeadsUp: boolean;
   /** Field test 2026-12-07 item 5: council in use for home search ('' = from the loaded lists, then GPS). */
   council: string;
 }
@@ -981,6 +986,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sharedHistory: false,
   defaultState: 'VIC',
   alarmLeadMinutes: 15,
+  alarmHeadsUp: true,
   council: '',
 };
 

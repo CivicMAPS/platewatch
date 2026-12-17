@@ -47,7 +47,8 @@ import { disabilityDoubles, evaluate, findPermits, isDisabilityOnlyRestriction, 
 import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked, DISMISS_LABEL, DISMISS_REASONS, dismissReasonsFor, OFFENCE_DISMISS_REASONS, offenceDismissedScan, warningBlocked, warningText, FLAG_CONFIRM_HINT, FLAG_LABEL, FLAG_MESSAGE, PERMIT_SCOPE_TEXT, PX2_DISABILITY_SPACE_TEXT } from '../../lib/dismissal';
 import { areaId, graceEnd, parseArea, PERMIT_TYPE_LABEL, permitTypesOf } from '../../lib/permit';
 import { feedback, unlockAudio } from '../../lib/feedback';
-import { accuracyTone, formatLatLng, FRESH_MS, geo, type GeoState } from '../../lib/geo';
+import { accuracyTone, formatLatLng, geo, type GeoState } from '../../lib/geo';
+import { autoAcceptable, FIX_BOUNDS, gradeFix } from '../../lib/fixQuality';
 import { cropCanvas, mapCoverRect, padRect, reviewRect } from '../../lib/image';
 import { onOcrStatus, recognisePlate, recogniseText, warmUpOcr, type OcrStatus, type PlateOcrResult } from '../../lib/ocr';
 import { comparePlates, isValidPlate, normalisePlate, plateKey, PLATE_STATE_CODES, plateTokens, reviewReadings, vicSeriesFix } from '../../lib/plate';
@@ -55,8 +56,8 @@ import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { hasNativeOcr, readMakeNative, recognisePlateNative } from '../../lib/nativeOcr';
-import { ADDRESS_MATCH_REASON, addressMatch, type AddressMatch } from '../../lib/addressMatch';
-import { loadMelbourneAddresses, matchMelbourneAddress, melbourneRoadSegment, type MelbourneAddressIndex } from '../../lib/melbourneAddresses';
+import { ADDRESS_MATCH_REASON, type AddressMatch } from '../../lib/addressMatch';
+import { loadMelbourneAddresses, melbourneRoadSegment, resolvePermitAddress, type MelbourneAddressIndex } from '../../lib/melbourneAddresses';
 import { diagnosticsEnabled, heartbeat, logDiag, statsProblems } from '../../lib/diagnostics';
 import { logAudit } from '../../lib/audit';
 import { tooEarlyEvent, tooEarlyRemainingMs, tooEarlyTitle } from '../../lib/tooEarly';
@@ -290,7 +291,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   /* ─────────────────────────── Diagnostics ─────────────────────────── */
 
   const fixInfo = (fix: GeoFix | null, at: number) =>
-    fix ? { accuracy: Math.round(fix.accuracy * 10) / 10, ageMs: at - fix.timestamp, speed: fix.speed } : null;
+    fix ? { accuracy: Math.round(fix.accuracy * 10) / 10, ageMs: at - fix.timestamp, speed: fix.speed, grade: gradeFix(fix, at).grade } : null;
 
   const deviceStatus = async (): Promise<Record<string, unknown>> => {
     try {
@@ -712,6 +713,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (hot.some((h) => h.entries.some((e) => comparePlates(q.s.plate, e.plate) !== 'none'))) return 'hot';
     if (q.rt.hotHits?.length) return 'hot';
     if (q.rt.verdict?.level === 'action') return 'action';
+    // Workplan 17/12/2026 package 8: never accepted unseen on a fix older than 2 s or worse than 5 m.
+    if (!autoAcceptable(gradeFix(q.meta.location, q.meta.capturedAt))) return 'location';
     const c = confidenceOf(q);
     return clearsThreshold(c, gate) ? null : 'confidence';
   };
@@ -1952,19 +1955,14 @@ export function scanView(params: Record<string, string>, app: App): View {
   /** As rpAddressMatch, for a capture not open on the screen (a patrol read). */
   const rpAddressMatchAt = (hit: PermitHit, location: GeoFix | null | undefined, age: number | null | undefined, l: PlateList | null | undefined): AddressMatch | null => {
     if (hit.validity !== 'valid' || hit.scope !== 'applies' || hit.basis !== 'RP') return null;
-    const address = hit.entry.address;
-    const segmentId = melbourneRoadSegment(l ?? null);
-    const council = hit.entry.council?.code.toLowerCase();
-    if (!address?.location && address && segmentId && melbourneAddresses && (!council || council === 'com')) {
-      return matchMelbourneAddress(melbourneAddresses, address, segmentId, location, age);
-    }
-    return addressMatch(address?.location, location, age);
+    // Package 9: the reason no address point could be used is kept (no address, no segment, directory not loaded).
+    return resolvePermitAddress({ address: hit.entry.address, council: hit.entry.council?.code, list: l, directory: melbourneAddresses, fix: location, ageMs: age });
   };
 
   /** `m`: the RP address match, where an RP is checked against its address (a timed kerb). */
   const permitExemption = (hit: PermitHit, m: AddressMatch | null = null): NonNullable<ScanRecord['exemption']> => {
     const address = m ? (m.status === 'at_address' ? ` · address auto ${m.distanceM} m ±${m.accuracyM} m${m.source ? ' · Melbourne street address directory' : ''}` : ` · address visual (${m.reason})`) : '';
-    if (m) void logDiag('permit_address', { status: m.status, ...(m.status === 'confirm' ? { reason: m.reason } : {}), distanceM: m.distanceM ?? null, accuracyM: m.accuracyM ?? null });
+    if (m) void logDiag('permit_address', { status: m.status, ...(m.status === 'confirm' ? { reason: m.reason } : {}), path: (m as { path?: string }).path ?? null, distanceM: m.distanceM ?? null, accuracyM: m.accuracyM ?? null });
     return {
       by: 'permit',
       permitNo: hit.entry.permitNo,
@@ -2433,7 +2431,8 @@ export function scanView(params: Record<string, string>, app: App): View {
   const metaSummary = (p: PendingCapture): TemplateResult => {
     const loc = p.meta.location;
     const warn = settings().accuracyWarnMetres;
-    const stale = (p.meta.locationAgeMs ?? 0) > FRESH_MS;
+    // Package 8: a fix older than the review bound (5 s) is flagged stale.
+    const stale = Math.abs(p.meta.locationAgeMs ?? 0) > FIX_BOUNDS.review[1];
     return html`<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
       <dt class="text-neutral-600">${p.meta.timeSource === 'file_selection' ? 'Photo selected' : p.meta.timeSource === 'typed' ? 'Entry started' : 'Capture time'}</dt>
       <dd class="font-plate text-neutral-900" title=${p.meta.capturedAtLocal}>${formatStamp(p.meta.capturedAt)}</dd>

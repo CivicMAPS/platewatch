@@ -21,7 +21,10 @@ export const ADDRESS_MATCH = {
   maxFixAgeMs: FRESH_MS,
 } as const;
 
-export type AddressMatchReason = 'no_address_point' | 'no_fix' | 'stale_fix' | 'poor_accuracy' | 'too_far' | 'ambiguous_address' | 'different_address';
+export type AddressMatchReason =
+  | 'no_address_point' | 'no_fix' | 'stale_fix' | 'poor_accuracy' | 'too_far' | 'ambiguous_address' | 'different_address'
+  // Workplan 17/12/2026 package 9: why no address point could be used, told apart.
+  | 'no_address' | 'directory_unavailable' | 'no_segment';
 
 export type AddressMatch =
   | { status: 'at_address'; distanceM: number; accuracyM: number; source?: 'melbourne_directory' }
@@ -53,4 +56,7 @@ export const ADDRESS_MATCH_REASON: Record<AddressMatchReason, string> = {
   too_far: 'scan not at the address',
   ambiguous_address: 'GPS also matches a nearby address',
   different_address: 'the closest mapped address differs from the registered address or segment',
+  no_address: 'no registered address on the permit',
+  directory_unavailable: 'street address directory not loaded',
+  no_segment: 'kerb has no council road segment for the address directory',
 };

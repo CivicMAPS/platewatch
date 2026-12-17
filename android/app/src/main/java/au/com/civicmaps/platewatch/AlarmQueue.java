@@ -21,6 +21,11 @@ final class AlarmQueue {
         return next<expiresAt ? next : -1;
     }
 
+    /** As {@link #nextRing(long,long)}, or -1 when the alarm does not repeat (a mark-up return rings once). */
+    static long nextRing(long firedAt,long expiresAt,boolean repeat) {
+        return repeat ? nextRing(firedAt,expiresAt) : -1;
+    }
+
     /** The ring after a snooze at `now`, or -1 when expiry comes first. */
     static long afterSnooze(long now,long expiresAt) {
         long next = now+SNOOZE_MS;

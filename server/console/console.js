@@ -964,7 +964,11 @@ function repeatedIn(entries) {
   return new Map([...by].filter(([, ix]) => ix.length > 1));
 }
 const isBlank = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
-/** Mirrors dedupeEntries (latest added kept, blanks filled from the others), for the editor's "Combine" button. */
+/**
+ * Mirrors dedupeEntries (latest added kept, blanks filled from the others), for the editor's "Combine" button.
+ * The kept entry of each plate keeps its ID, so an open edit of a plate that was not repeated stays open with
+ * its unsaved changes (Codex review, PR #108); the editor closes only an edit of a combined plate.
+ */
 function combineRepeats(entries) {
   const groups = new Map(); const order = [];
   entries.forEach((e, i) => {
@@ -1000,6 +1004,17 @@ async function loadList(id) {
     const data = await api('GET', `/api/console/lists/${encodeURIComponent(id)}`);
     if (!S.listEdit || S.listEdit.id !== id) return;
     const l = data.list || {};
+    // An entry from an older import may have no ID, or share one with another entry (two imports
+    // numbered the same way): give it its own here (the server keeps it on save), so the editor can
+    // follow each entry by ID.
+    if (Array.isArray(l.entries)) {
+      const seen = new Set();
+      l.entries = l.entries.map((e, i) => {
+        const id = e && e.id && !seen.has(e.id) ? e.id : `e-loaded-${i}-${Math.random().toString(36).slice(2, 8)}`;
+        seen.add(id);
+        return id === (e && e.id) ? e : { ...e, id };
+      });
+    }
     Object.assign(S.listEdit, {
       loading: false, data, error: null, form: null, deleted: [],
       draft: { name: l.name || '', notes: l.notes || '', entries: (Array.isArray(l.entries) ? l.entries : []).map((e) => ({ ...e })) },
@@ -1087,18 +1102,18 @@ function listEditor() {
     repeats.size ? h('div', { class: 'notice alert', 'data-testid': 'list-repeats' },
       h('strong', {}, `${repeats.size === 1 ? '1 plate is' : `${repeats.size} plates are`} on this list more than once: `),
       [...repeats].slice(0, 12).map(([p, ix]) => `${p} ×${ix.length}`).join(', '), repeats.size > 12 ? ' …' : '', '. Each plate should appear once. ',
-      can ? h('button', { class: 'btn primary', 'data-testid': 'list-combine', onclick: () => { const before = draft.entries.length; const editKey = ed.form && ed.form.entry ? plateKeyOf(ed.form.entry.plate) : null; draft.entries = combineRepeats(draft.entries); retargetForm(ed, editKey, repeats); toast(`${before - draft.entries.length} repeated entr${before - draft.entries.length === 1 ? 'y' : 'ies'} combined. Check the result, then save.`); draw(); } }, 'Keep one entry per plate') : null) : null,
+      can ? h('button', { class: 'btn primary', 'data-testid': 'list-combine', onclick: () => { const before = draft.entries.length; const editing = ed.form && ed.form.id ? draft.entries.find((x) => x.id === ed.form.id) : null; draft.entries = combineRepeats(draft.entries); if (editing && repeats.has(plateKeyOf(editing.plate))) ed.form = null; toast(`${before - draft.entries.length} repeated entr${before - draft.entries.length === 1 ? 'y' : 'ies'} combined. Check the result, then save.`); draw(); } }, 'Keep one entry per plate') : null) : null,
     h('div', { class: 'row filters' },
       h('input', { type: 'search', class: 'grow', placeholder: 'Search plate, permit, label, RPA or vehicle', 'aria-label': 'Search entries', 'data-testid': 'entries-search', value: ed.q, oninput: (ev) => { ed.q = ev.target.value; draw(); document.querySelector('[data-testid="entries-search"]')?.focus(); } }),
       h('span', { class: 'small muted' }, `${rows.length} of ${draft.entries.length} entr${draft.entries.length === 1 ? 'y' : 'ies'}`),
-      can ? h('button', { class: 'btn primary', 'data-testid': 'entry-add', onclick: () => { ed.form = { entry: null, values: type === 'hot' ? { riskLevel: 'caution', risks: [] } : {} }; draw(); } }, '+ Add entry') : null),
+      can ? h('button', { class: 'btn primary', 'data-testid': 'entry-add', onclick: () => { ed.form = { id: null, values: type === 'hot' ? { riskLevel: 'caution', risks: [] } : {} }; draw(); } }, '+ Add entry') : null),
     ed.form ? entryForm(ed, type, fields) : null,
     rows.length ? h('div', { class: 'table-scroll' }, table([...cols, ''], rows.slice(0, SHOW).map(({ e, i }) => [
       h('div', {}, plate(e.plate), ' ', status(e), repeats.has(plateKeyOf(e.plate)) ? h('span', {}, ' ', pill('alert', 'Repeated')) : null),
       ...cells(e),
       can ? h('div', { class: 'row nowrap' },
-        h('button', { class: 'btn', 'data-testid': 'entry-edit', onclick: () => { ed.form = { entry: e, values: { ...e } }; draw(); } }, 'Edit'),
-        h('button', { class: 'btn danger', 'data-testid': 'entry-delete', onclick: () => { ed.deleted.push(draft.entries[i]); draft.entries.splice(i, 1); if (ed.form && ed.form.entry === e) ed.form = null; draw(); } }, 'Delete')) : '',
+        h('button', { class: 'btn', 'data-testid': 'entry-edit', onclick: () => { ed.form = { id: e.id, values: { ...e } }; draw(); } }, 'Edit'),
+        h('button', { class: 'btn danger', 'data-testid': 'entry-delete', onclick: () => { const [gone] = draft.entries.splice(i, 1); ed.deleted.push(gone); if (ed.form && ed.form.id === gone.id) ed.form = null; draw(); } }, 'Delete')) : '',
     ]))) : h('p', { class: 'muted' }, draft.entries.length ? 'No entries match the search.' : 'This list has no entries yet.'),
     rows.length > SHOW ? h('p', { class: 'muted small' }, `Showing the first ${SHOW}: search to find an entry.`) : null,
     can && ed.deleted.length ? h('div', { class: 'row small' }, h('span', { class: 'muted' }, `Deleted (not saved yet): ${ed.deleted.map((e) => e.plate).slice(0, 10).join(', ')}${ed.deleted.length > 10 ? ' …' : ''}`),
@@ -1112,29 +1127,14 @@ function listEditor() {
         ed.saving ? 'Saving…' : 'Save and publish to all handsets')) : null);
 }
 
-/**
- * Codex review of #108: combining repeats makes a new object for every entry, so an open edit form
- * would lose its entry. An entry whose plate was not repeated is unchanged by the combine: the form
- * follows it and keeps its pending changes. A repeated plate's entry was merged into another: the form
- * closes, because its pending values would undo what the combine filled in.
- */
-function retargetForm(ed, editKey, repeats) {
-  if (!ed.form || !ed.form.entry) return;
-  if (!editKey || repeats.has(editKey)) { ed.form = null; return; }
-  ed.form.entry = ed.draft.entries.find((e) => plateKeyOf(e.plate) === editKey) || null;
-  if (!ed.form.entry) ed.form = null;
-}
-
 /** Add or edit one entry. A plate already on the list is caught here: edit that entry instead. */
 function entryForm(ed, type, fields) {
+  // The entry being edited is found by its ID each time, so deleting or adding other rows never
+  // points the form at another entry (Codex review, PR #106).
   const f = ed.form; const v = f.values;
-  // Codex review of #106: the entry being edited is found each time (the draft's own object, as not
-  // every entry carries an ID), never by a remembered position, so deleting, restoring or combining
-  // other rows cannot point the form at another entry.
-  const editing = f.entry != null;
-  const at = () => (editing ? ed.draft.entries.indexOf(f.entry) : -1);
-  if (editing && at() < 0) { ed.form = null; return null; } // its entry was deleted or combined away
-  const others = ed.draft.entries.filter((e) => e !== f.entry);
+  const at = f.id ? ed.draft.entries.findIndex((e) => e.id === f.id) : -1;
+  if (f.id && at < 0) { ed.form = null; return null; }
+  const others = ed.draft.entries.filter((_, i) => i !== at);
   const key = plateKeyOf(v.plate);
   const clash = key ? others.find((e) => plateKeyOf(e.plate) === key) : null;
   const input = ([k, label, kind]) => {
@@ -1149,22 +1149,23 @@ function entryForm(ed, type, fields) {
     if (others.some((e) => plateKeyOf(e.plate) === p)) { draw(); return; }
     const clean = { ...v, plate: p, key: p };
     for (const k of Object.keys(clean)) if (typeof clean[k] === 'string') clean[k] = clean[k].trim();
-    const i = at();
-    if (!editing) ed.draft.entries.unshift({ ...clean, id: `e-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, addedAt: Date.now() });
-    else if (i >= 0) ed.draft.entries[i] = clean;
+    const i = f.id ? ed.draft.entries.findIndex((e) => e.id === f.id) : -1;
+    if (f.id && i < 0) { ed.form = null; draw(); return; }
+    if (i < 0) ed.draft.entries.unshift({ ...clean, id: `e-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, addedAt: Date.now() });
+    else ed.draft.entries[i] = { ...clean, id: f.id };
     ed.form = null;
     draw();
   };
   return h('div', { class: 'card inset', 'data-testid': 'entry-form' },
-    h('h3', {}, editing ? `Edit ${ed.draft.entries[at()].plate}` : 'Add entry'),
+    h('h3', {}, at < 0 ? 'Add entry' : `Edit ${ed.draft.entries[at].plate}`),
     h('div', { class: 'formgrid' }, fields.map(input)),
     type === 'hot' ? h('fieldset', { class: 'risks' }, h('legend', { class: 'small' }, 'Risks'),
       Object.entries(RISK_TAG).map(([k, t]) => h('label', { class: 'small' }, h('input', { type: 'checkbox', checked: (v.risks || []).includes(k) ? true : null,
         onchange: (e) => { v.risks = e.target.checked ? [...new Set([...(v.risks || []), k])] : (v.risks || []).filter((x) => x !== k); } }), ` ${t}`))) : null,
     clash ? h('div', { class: 'notice alert', 'data-testid': 'entry-clash' }, `${key} is already on this list${clash.permitNo ? ` (permit ${clash.permitNo})` : ''}. Each plate appears once: edit that entry instead.`,
-      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => { ed.form = { entry: clash, values: { ...clash } }; draw(); } }, `Edit ${clash.plate}`))) : null,
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => { ed.form = { id: clash.id, values: { ...clash } }; draw(); } }, `Edit ${clash.plate}`))) : null,
     h('div', { class: 'row' },
-      h('button', { class: 'btn primary', 'data-testid': 'entry-save', disabled: clash ? true : null, onclick: save }, editing ? 'Update entry' : 'Add to list'),
+      h('button', { class: 'btn primary', 'data-testid': 'entry-save', disabled: clash ? true : null, onclick: save }, at < 0 ? 'Add to list' : 'Update entry'),
       h('button', { class: 'btn', 'data-testid': 'entry-cancel', onclick: () => { ed.form = null; draw(); } }, 'Cancel')),
     h('p', { class: 'muted small' }, 'Changes are kept here until you save the list.'));
 }

@@ -397,3 +397,29 @@ build secret (not kept in the image). AWS sign-in by `aws login --remote`.
 
 **Rollback.** Set the service back to task definition `:15` (the 1.6.6 image runs on the migrated
 schema, R3), or restore `pre-c1ccd1f-20261217` (later writes are lost).
+
+## 14. Deploy log, 17/12/2026: `73dff78` (1.6.8)
+
+Agent-run (Claude Code) on the owner's approval of 17/12/2026 ("yes take #100 through to deploy and
+1.6.8"). It deploys `main` at `73dff78528826a6084a80d48e043d37a86d0186b`: #100 (review 95a76e4
+rounds 14–18: Code 1 ownership and expiry, hot-hit double-tap guard, queue bound to a registered
+server, late classing of rolling-deploy notices) and the 1.6.8 version bump. It carries migration
+`027_case_class_indexes` (two indexes). Run as in §13.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `c23f37d` (#100 head: test, apk, backend, infrastructure); Codex review with no findings; CodeRabbit approved | Green |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:16` (image `981fedc0…`, rollout `COMPLETED`); manual snapshot `pre-v168-20261217` | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `--method=prepare-change-set` (`pw-73dff78`) | `PlateWatchDns`: no differences. `PlateWatchApp`: image `981fedc0…` → `d303a6b04e80daadbe85565ccf68d876388f8cbddf6b91aa9314913cb9e22fbd` only. Change set deleted unexecuted |
+| R1 | Restored `pre-v168-20261217` to `platewatch-rehearsal-v168` | Available |
+| R2 | Read-only counts, then a one-off task (image `d303a6b0…`) against the copy, then the counts again | Before: legacy issued 4, legacy cancelled 1, test issued 3; none unclassed and signed as a test; first classing recorded `testServer: true`. Server: `migrations applied: 027_case_class_indexes`; `listening`. After: no notice changed class; one new audit row `case_class_test_mode` (test issue mode is on); both indexes present |
+| R3 | One-off task, live image `981fedc0…` (1.6.7), against the migrated copy | `listening`; no errors |
+| R4 | Deleted the instance (no final snapshot) and both rehearsal task definitions | Deleting |
+| P5 | `cdk deploy PlateWatchApp --exclusively` (synthesised image checked as the rehearsed `d303a6b0…`) | Stack updated; `TestIssues = on` |
+| P6 | Rollout | Task definition `:17`, rollout `COMPLETED`, 1 of 1 running. Task log: `027_case_class_indexes` and `listening`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, version 1.6.8; `/` and `/console/` 200; `/api/public/…` 404 (public look-up off). Release gates: all 4 satisfied |
+| P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets |
+| P10 | Tag `v1.6.8` on `73dff78` | **Open:** pushed by the owner (the agent's git proxy refuses tag pushes) |
+
+**Rollback.** Set the service back to task definition `:16` (the 1.6.7 image runs on the migrated
+schema, R3), or restore `pre-v168-20261217` (later writes are lost).

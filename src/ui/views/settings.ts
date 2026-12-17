@@ -452,7 +452,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     const b = backendState();
     switch (id) {
       case 'display': return s.theme === 'dark' ? 'Low light' : 'Light';
-      case 'alarm': return `${leadMinutes(s.alarmLeadMinutes)} min before expiry`;
+      case 'alarm': return s.alarmHeadsUp === false ? 'Return only' : `Heads-up ${leadMinutes(s.alarmLeadMinutes)} min before`;
       case 'updates': {
         const u = updateStatus();
         return u.busy ? 'Checking…' : u.apk ? `${u.apk.version} ready to install` : u.webPending ? 'Update downloaded · restart to apply' : u.error ? 'Last check failed' : `v${__APP_VERSION__}`;
@@ -511,8 +511,14 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     </section>`,
 
     alarm: (s) => html`<section class="card grid gap-3">
+      <p class="text-sm text-neutral-600">One return alarm per street side, at the last mark-up's expiry. It sounds once.${isAndroidApp() ? '' : ' Keep the browser open to hear it.'}</p>
+      <label class="flex items-center justify-between gap-3">
+        <span class="field-label">Silent heads-up</span>
+        <input type="checkbox" class="h-6 w-6" data-testid="alarm-heads-up" .checked=${s.alarmHeadsUp !== false}
+          @change=${(e: Event) => void app.updateSettings({ alarmHeadsUp: (e.target as HTMLInputElement).checked })} />
+      </label>
       <label class="block">
-        <span class="field-label">Segment alarm before the timings expire</span>
+        <span class="field-label">Heads-up before the return</span>
         <select class="field" data-testid="alarm-lead" .value=${String(leadMinutes(s.alarmLeadMinutes))}
           @change=${(e: Event) => void app.updateSettings({ alarmLeadMinutes: leadMinutes(Number((e.target as HTMLSelectElement).value)) })}>
           ${Array.from({ length: (LEAD_MAX_MIN - LEAD_MIN_MIN) / 5 + 1 }, (_, i) => LEAD_MIN_MIN + i * 5).map((m) => html`<option value=${String(m)} ?selected=${m === leadMinutes(s.alarmLeadMinutes)}>${m} min</option>`)}
@@ -760,7 +766,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
 type SettingsPageId = 'display' | 'alarm' | 'updates' | 'patrol' | 'alerts' | 'printer' | 'wording' | 'device' | 'connection' | 'data' | 'diagnostics' | 'maps';
 const SETTINGS_PAGES: readonly { id: SettingsPageId; title: string; admin: boolean }[] = [
   { id: 'display', title: 'Display', admin: false },
-  { id: 'alarm', title: 'Segment alarm', admin: false },
+  { id: 'alarm', title: 'Return alarm', admin: false },
   { id: 'updates', title: 'App updates', admin: false },
   // Owner 12/12/2026 (1.6.0): officers set their own alert sound, volume and vibration.
   { id: 'alerts', title: 'Alert sound & vibration', admin: false },

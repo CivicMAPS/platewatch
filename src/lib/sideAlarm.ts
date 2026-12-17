@@ -73,7 +73,8 @@ export interface SidePass {
 export type PassBook = Record<string, SidePass[]>;
 
 export interface SidePlan {
-  side: string;
+  /** The side's key (sideOf). */
+  sideKey: string;
   local: boolean;
   passId: string;
   /** Changes whenever the anchor or its deadline changes: `<anchor id>@<expiresAt>`. */
@@ -84,7 +85,8 @@ export interface SidePlan {
   street: string;
   /** "between X and Y" */
   between: string;
-  sideName: string;
+  /** Kerb side as signed (north, south, both…). */
+  side: string;
   /** The anchor's restriction code. */
   restriction: string;
   /** Members (vehicles) the return covers. */
@@ -110,6 +112,11 @@ export interface SidePlan {
   laterThanReturn: number;
   /** Members whose restriction period closes before the shared return. */
   closesBeforeReturn: number;
+  /**
+   * Per list, its latest allowance end and that timing's period end: what the per-list planner
+   * before 1.7 rang at. Kept so a rollback does not replay a return already answered here.
+   */
+  listExpiries: Record<string, { expiresAt: number; windowEndsAt: number; startedAt: number }>;
 }
 
 const label = (list: TimedList) => {
@@ -117,9 +124,20 @@ const label = (list: TimedList) => {
   return {
     street: seg?.street || list.name,
     between: seg?.fromStreet || seg?.toStreet ? `between ${seg.fromStreet || '?'} and ${seg.toStreet || '?'}` : '',
-    sideName: seg?.side ?? '',
+    side: seg?.side ?? '',
   };
 };
+
+function listExpiries(members: readonly Observation[]): SidePlan['listExpiries'] {
+  const out: SidePlan['listExpiries'] = {};
+  for (const m of members) {
+    const e = out[m.listId];
+    if (!e || m.allowanceEndsAt > e.expiresAt || (m.allowanceEndsAt === e.expiresAt && m.startedAt > e.startedAt)) {
+      out[m.listId] = { expiresAt: m.allowanceEndsAt, windowEndsAt: m.windowEndsAt, startedAt: m.startedAt };
+    }
+  }
+  return out;
+}
 
 function planOf(side: SideOf, pass: SidePass, members: readonly Observation[], lists: ReadonlyMap<string, TimedList>, leadMs: number): SidePlan | null {
   const anchor = anchorOf(members);
@@ -128,7 +146,7 @@ function planOf(side: SideOf, pass: SidePass, members: readonly Observation[], l
   const expiresAt = anchor.allowanceEndsAt;
   const ends = members.map((m) => m.allowanceEndsAt);
   return {
-    side: side.key,
+    sideKey: side.key,
     local: side.local,
     passId: pass.id,
     revision: `${anchor.id}@${expiresAt}`,
@@ -149,6 +167,7 @@ function planOf(side: SideOf, pass: SidePass, members: readonly Observation[], l
     dueBeforeReturn: ends.filter((e) => e < expiresAt).length,
     laterThanReturn: ends.filter((e) => e > expiresAt).length,
     closesBeforeReturn: members.filter((m) => m.windowEndsAt < expiresAt).length,
+    listExpiries: listExpiries(members),
   };
 }
 
@@ -208,8 +227,8 @@ export function planSides(
 }
 
 /** Freeze a pass's membership (first due alert, or Finish side). Idempotent. */
-export function freezePass(book: PassBook, plan: Pick<SidePlan, 'side' | 'passId' | 'memberIds'>, now: number): PassBook {
-  const passes = book[plan.side];
+export function freezePass(book: PassBook, plan: Pick<SidePlan, 'sideKey' | 'passId' | 'memberIds'>, now: number): PassBook {
+  const passes = book[plan.sideKey];
   if (!passes) return book;
   let changed = false;
   const next = passes.map((p) => {
@@ -217,15 +236,15 @@ export function freezePass(book: PassBook, plan: Pick<SidePlan, 'side' | 'passId
     changed = true;
     return { ...p, frozenAt: now, members: [...plan.memberIds] };
   });
-  return changed ? { ...book, [plan.side]: next } : book;
+  return changed ? { ...book, [plan.sideKey]: next } : book;
 }
 
 /** Record a pass's outcome (confirm, Finish side, unanswered, suppressed). A closed pass stays closed. */
-export function closePass(book: PassBook, plan: Pick<SidePlan, 'side' | 'passId' | 'memberIds'>, outcome: Exclude<PassOutcome, 'open'>, now: number): PassBook {
+export function closePass(book: PassBook, plan: Pick<SidePlan, 'sideKey' | 'passId' | 'memberIds'>, outcome: Exclude<PassOutcome, 'open'>, now: number): PassBook {
   const frozen = freezePass(book, plan, now);
-  const passes = frozen[plan.side];
+  const passes = frozen[plan.sideKey];
   if (!passes) return frozen;
-  return { ...frozen, [plan.side]: passes.map((p) => (p.id === plan.passId && p.outcome === 'open' ? { ...p, outcome } : p)) };
+  return { ...frozen, [plan.sideKey]: passes.map((p) => (p.id === plan.passId && p.outcome === 'open' ? { ...p, outcome } : p)) };
 }
 
 /** Members whose own allowance has ended (each vehicle's due state stays visible, without sound). */

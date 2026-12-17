@@ -50,9 +50,9 @@ describe('package 4: the workplan example', () => {
   it('north 1P first scans at 09:00, 09:04, 09:08 (two lists) → one return at 10:08; south 09:05 → its own 10:05', () => {
     const { plans } = plan([a, b, c, south]);
     expect(plans).toHaveLength(2);
-    const north = plans.find((p) => p.side === sideOf(northA).key)!;
+    const north = plans.find((p) => p.sideKey === sideOf(northA).key)!;
     expect(north).toMatchObject({ expiresAt: T(10, 8), scanCount: 3, anchorId: 'c', listIds: ['nA', 'nA2'], dueBeforeReturn: 2, earliestExpiresAt: T(10) });
-    expect(plans.find((p) => p.side === sideOf(southA).key)!.expiresAt).toBe(T(10, 5));
+    expect(plans.find((p) => p.sideKey === sideOf(southA).key)!.expiresAt).toBe(T(10, 5));
   });
 
   it('a repeat at 09:12 (a rescan: the same observation) changes nothing; the first car is individually due at 10:00', () => {

@@ -31,6 +31,7 @@ import { autoSegmentName } from '../../lib/displayText';
 import { routePlanner, type ReturnPlan } from '../../lib/patrolRoute';
 import { loadRouteGraph } from '../../lib/routeGraph';
 import type { TravelMode } from '../../lib/routeCost';
+import { sideOf } from '../../lib/sideAlarm';
 import { pinStops, pinsChanged, segmentPins, type SegmentPin, type Timing } from '../../lib/patrolPins';
 import { distanceToPoints, type LatLng } from '../../lib/segmentPosition';
 import { nearbyPins } from '../../lib/patrolSelection';
@@ -119,6 +120,11 @@ export function mapView(_params: Record<string, string>, app: App): View {
   let timings: Timing[] = [];
   let pins: SegmentPin[] = [];
   let listsById = new Map<string, Kerb>();
+  /** The return alarm's street side of a timed list (workplan 17/12/2026): one return stop per side. */
+  const returnSide = (listId: string): string => {
+    const l = listsById.get(listId);
+    return l?.type === 'timed' ? sideOf(l).key : listId;
+  };
   let choice: { listId: string; pinId?: string } | null = restored?.choice ?? null;
   let candidates: string[] = [];
   let fix: GeoFix | null = null;
@@ -141,7 +147,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
 
   function replan() {
     const origin = here();
-    route = workLoaded && planning && origin && position.live ? planner.plan(origin, pinStops(pins), Date.now(), travelMode) : undefined;
+    route = workLoaded && planning && origin && position.live ? planner.plan(origin, pinStops(pins), Date.now(), travelMode, returnSide) : undefined;
     if (route && !route.ordered.length) {
       planning = false;
       route = undefined;

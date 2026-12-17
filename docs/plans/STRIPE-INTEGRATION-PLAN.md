@@ -1,6 +1,7 @@
 # Stripe integration plan: council payments
 
 Status: draft for owner review, 17/12/2026.
+Part of [CIVICMAPS-PAY-PLAN.md](CIVICMAPS-PAY-PLAN.md): Stripe Connect is the first transaction provider behind CivicMAPS Pay. Costs, other providers, the card surcharge ban and naming are covered there.
 Scope: Payments, Connect, Invoicing, Tax and Terminal for PlateWatch councils.
 Sources: owner decisions of 16–17/12/2026, Stripe's Connect guidance and current docs.stripe.com pages (linked inline).
 The Stripe implementation planner API is not enabled on the platform account, so this plan was put together by hand from the same guidance.
@@ -92,11 +93,11 @@ Re-check on each account-updated webhook. Never rely on the v1 `charges_enabled`
 
 **This conflicts with the owner's "no cost to council" goal.** Councils pay no PlateWatch fee, but they still pay Stripe's processing fees. There are three ways to resolve it, and the owner decides:
 
-1. **The payer covers the fee (surcharge).** The infringement amount stays whole for the council. Australian card-surcharging rules (RBA, ACCC) have been under review, and some councils don't surcharge on statutory penalties. Check the current rules before choosing this.
+1. **The payer covers the fee.** **A card surcharge is no longer allowed:** the Reserve Bank removed surcharging on eftpos, Mastercard and Visa from 1 October 2026. A flat fee charged however someone pays needs legal advice. Account-to-account payments are the lower-cost alternative. See CIVICMAPS-PAY-PLAN.md, sections 2 and 5.
 2. **PlateWatch absorbs the fee.** This needs platform-managed pricing (`fees_collector: "application"`). With the Full Dashboard that combination is sales-gated, so it needs a Stripe sales conversation. The self-serve alternative is Express, platform-managed pricing and Stripe negative balance liability with direct charges, which means giving up the Full Dashboard. Either way PlateWatch pays every council's processing fees.
 3. **The council absorbs the fee**, as it does with any existing payment provider. This is the current plan's default. The tender can still say "no PlateWatch charges for the payment system".
 
-The Dashboard choice is permanent for each account, so settle this before the first council is onboarded.
+The Dashboard choice is permanent for each account, so settle this before the first council is onboarded. Projected costs for City of Melbourne and City of Port Phillip are in CIVICMAPS-PAY-PLAN.md, section 6.
 
 ## I. PlateWatch revenue
 

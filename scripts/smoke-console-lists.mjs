@@ -1,0 +1,149 @@
+#!/usr/bin/env node
+/**
+ * Console list editor smoke test (Codex review of #108): an entry being edited keeps its form and
+ * pending changes when "Keep one entry per plate" combines other, repeated plates; the form closes
+ * when its own plate is one of those combined.
+ *
+ * Needs a built server (npm run server:build), PostgreSQL (PLATEWATCH_TEST_DATABASE_URL, whose
+ * PlateWatch schemas it drops) and Chrome (CHROME_PATH). Uses made-up plates only.
+ */
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdtemp, access } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+import puppeteer from 'puppeteer-core';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const DB = process.env.PLATEWATCH_TEST_DATABASE_URL;
+if (!DB) {
+  console.error('PLATEWATCH_TEST_DATABASE_URL is required (docs/BACKEND.md, Testing).');
+  process.exit(1);
+}
+const PORT = 4191;
+const ORIGIN = `http://localhost:${PORT}`;
+const TOKEN = randomBytes(24).toString('base64url');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function findChrome() {
+  for (const c of [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].filter(Boolean)) {
+    try {
+      await access(c);
+      return c;
+    } catch {
+      /* next */
+    }
+  }
+  throw new Error('Chrome not found (set CHROME_PATH)');
+}
+
+function check(ok, what, got) {
+  if (!ok) throw new Error(`${what}: got ${JSON.stringify(got)}`);
+  console.log(`  ✓ ${what}`);
+}
+
+async function main() {
+  const c = new pg.Client({ connectionString: DB });
+  await c.connect();
+  try {
+    for (const { nspname } of (await c.query(`select nspname from pg_namespace where nspname like 'platewatch\\_%'`)).rows) await c.query(`drop schema "${nspname}" cascade`);
+    await c.query('drop schema if exists public cascade; create schema public');
+  } finally {
+    await c.end();
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'platewatch-console-lists-'));
+  const server = spawn(process.execPath, [join(root, 'dist-server', 'server.mjs')], {
+    cwd: root,
+    env: { ...process.env, DATABASE_URL: DB, PLATEWATCH_DEVICE_TOKEN: randomBytes(24).toString('base64url'), PLATEWATCH_CONSOLE_TOKEN: TOKEN, PORT: String(PORT), PLATEWATCH_AUTH_MODE: 'development', PLATEWATCH_PHOTO_DIR: join(dir, 'photos'), PLATEWATCH_COUNCIL: 'com' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let log = '';
+  server.stdout.on('data', (d) => (log += d));
+  server.stderr.on('data', (d) => (log += d));
+  process.on('exit', () => server.kill('SIGTERM'));
+  for (let i = 0; ; i++) {
+    try {
+      if ((await fetch(`${ORIGIN}/api/health`)).ok) break;
+    } catch {
+      /* starting */
+    }
+    if (i > 60) throw new Error(`the backend did not start\n${log}`);
+    await sleep(300);
+  }
+  const api = async (path, staff, body) => {
+    const r = await fetch(ORIGIN + path, { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}`, ...(staff ? { 'X-Staff-Id': staff } : {}), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(`${path}: ${j.message}`);
+    return j;
+  };
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  await api('/api/console/staff', null, { id: 'S1', name: 'Demo Supervisor A', role: 'team_supervisor', team: 'A' });
+  await api('/api/console/staff/S1/shift', 'S1', { day, on: true });
+  const now = Date.now();
+  // A list held from before duplicate entries were refused: AAA111 twice, BBB222 once.
+  await api('/api/console/lists/publish', 'S1', { lists: [{ id: 'repeat-smoke', type: 'allow', name: 'Repeat smoke', notes: '', createdAt: now - 1000, updatedAt: now, source: { origin: 'system', importedFrom: 'smoke.json', importedAt: now }, entries: [
+    { id: 'a1', plate: 'AAA111', key: 'AAA111', label: 'first' }, { id: 'a2', plate: 'AAA111', key: 'AAA111', label: 'second' }, { id: 'b1', plate: 'BBB222', key: 'BBB222', label: 'unique' }] }] });
+
+  const browser = await puppeteer.launch({ executablePath: await findChrome(), args: ['--no-sandbox'] });
+  try {
+    const p = await browser.newPage();
+    p.on('dialog', (d) => void d.accept());
+    const errors = [];
+    p.on('pageerror', (e) => errors.push(e.message));
+    await p.goto(`${ORIGIN}/console/`);
+    await p.waitForSelector('[data-testid=legacy-login]', { visible: true });
+    await p.click('[data-testid=legacy-login]');
+    await p.type('input[type=password]', TOKEN);
+    await p.click('button[type=submit]');
+    await p.waitForSelector('select', { visible: true });
+    await p.select('select', 'S1');
+    await p.click('button[type=submit]');
+    await p.waitForSelector('nav.tabs', { visible: true });
+    await p.click('[data-menu=operational]');
+    await p.waitForSelector('[data-tab=lists]', { visible: true });
+    await p.click('[data-tab=lists]');
+    await p.waitForSelector('[data-testid=list-open]', { visible: true });
+    await p.click('[data-testid=list-open]');
+    await p.waitForSelector('[data-testid=list-repeats]', { visible: true });
+    console.log('Console list editor smoke test');
+
+    const edit = (plate) => p.evaluate((plate) => [...document.querySelectorAll('[data-testid=entry-edit]')].find((b) => b.closest('tr')?.textContent.includes(plate))?.click(), plate);
+    const form = () => p.evaluate(() => {
+      const f = document.querySelector('[data-testid=entry-form]');
+      return f ? { heading: f.querySelector('h3')?.textContent, label: f.querySelector('[data-testid=entry-label]')?.value } : null;
+    });
+
+    // 1. Editing BBB222 (not repeated) with an unsaved change, then combining AAA111: the form stays.
+    await edit('BBB222');
+    await p.waitForSelector('[data-testid=entry-form]', { visible: true });
+    await p.$eval('[data-testid=entry-label]', (e) => { e.value = 'pending edit'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+    await p.click('[data-testid=list-combine]');
+    await sleep(300);
+    const f1 = await form();
+    check(f1?.heading === 'Edit BBB222' && f1.label === 'pending edit', 'combining other plates keeps the open edit and its changes', f1);
+    await p.click('[data-testid=entry-save]');
+    await sleep(300);
+    const rows = await p.$$eval('[data-testid=entry-edit]', (b) => b.map((x) => x.closest('tr')?.textContent ?? ''));
+    check(rows.length === 2 && rows.some((t) => t.includes('BBB222') && t.includes('pending edit')), 'the edit saves onto BBB222 beside one AAA111', rows);
+
+    // 2. Editing a repeated AAA111, then combining: its row is merged away, so the form closes.
+    await p.click('[data-testid=list-discard]');
+    await p.waitForSelector('[data-testid=list-repeats]', { visible: true });
+    await edit('AAA111');
+    await p.waitForSelector('[data-testid=entry-form]', { visible: true });
+    await p.click('[data-testid=list-combine]');
+    await sleep(300);
+    const f2 = await form();
+    check(f2 === null, 'combining the edited plate closes its form', f2);
+    check(!errors.length, 'no page errors', errors);
+  } finally {
+    await browser.close();
+  }
+}
+
+main().then(() => process.exit(0), (e) => {
+  console.error(e);
+  process.exit(1);
+});

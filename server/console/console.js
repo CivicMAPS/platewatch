@@ -1087,7 +1087,7 @@ function listEditor() {
     repeats.size ? h('div', { class: 'notice alert', 'data-testid': 'list-repeats' },
       h('strong', {}, `${repeats.size === 1 ? '1 plate is' : `${repeats.size} plates are`} on this list more than once: `),
       [...repeats].slice(0, 12).map(([p, ix]) => `${p} ×${ix.length}`).join(', '), repeats.size > 12 ? ' …' : '', '. Each plate should appear once. ',
-      can ? h('button', { class: 'btn primary', 'data-testid': 'list-combine', onclick: () => { const before = draft.entries.length; draft.entries = combineRepeats(draft.entries); toast(`${before - draft.entries.length} repeated entr${before - draft.entries.length === 1 ? 'y' : 'ies'} combined. Check the result, then save.`); draw(); } }, 'Keep one entry per plate') : null) : null,
+      can ? h('button', { class: 'btn primary', 'data-testid': 'list-combine', onclick: () => { const before = draft.entries.length; const editKey = ed.form && ed.form.entry ? plateKeyOf(ed.form.entry.plate) : null; draft.entries = combineRepeats(draft.entries); retargetForm(ed, editKey, repeats); toast(`${before - draft.entries.length} repeated entr${before - draft.entries.length === 1 ? 'y' : 'ies'} combined. Check the result, then save.`); draw(); } }, 'Keep one entry per plate') : null) : null,
     h('div', { class: 'row filters' },
       h('input', { type: 'search', class: 'grow', placeholder: 'Search plate, permit, label, RPA or vehicle', 'aria-label': 'Search entries', 'data-testid': 'entries-search', value: ed.q, oninput: (ev) => { ed.q = ev.target.value; draw(); document.querySelector('[data-testid="entries-search"]')?.focus(); } }),
       h('span', { class: 'small muted' }, `${rows.length} of ${draft.entries.length} entr${draft.entries.length === 1 ? 'y' : 'ies'}`),
@@ -1110,6 +1110,19 @@ function listEditor() {
       h('button', { class: 'btn', 'data-testid': 'list-discard', disabled: ch.any ? null : true, onclick: () => { if (confirm('Discard your unsaved changes?')) openList(d.id); } }, 'Discard'),
       h('button', { class: 'btn primary', 'data-testid': 'list-save', disabled: ch.any && !repeats.size && !ed.saving ? null : true, title: repeats.size ? 'Keep one entry per plate first' : '', onclick: () => saveList() },
         ed.saving ? 'Saving…' : 'Save and publish to all handsets')) : null);
+}
+
+/**
+ * Codex review of #108: combining repeats makes a new object for every entry, so an open edit form
+ * would lose its entry. An entry whose plate was not repeated is unchanged by the combine: the form
+ * follows it and keeps its pending changes. A repeated plate's entry was merged into another: the form
+ * closes, because its pending values would undo what the combine filled in.
+ */
+function retargetForm(ed, editKey, repeats) {
+  if (!ed.form || !ed.form.entry) return;
+  if (!editKey || repeats.has(editKey)) { ed.form = null; return; }
+  ed.form.entry = ed.draft.entries.find((e) => plateKeyOf(e.plate) === editKey) || null;
+  if (!ed.form.entry) ed.form = null;
 }
 
 /** Add or edit one entry. A plate already on the list is caught here: edit that entry instead. */

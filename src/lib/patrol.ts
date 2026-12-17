@@ -72,6 +72,17 @@ export interface PatrolStats extends DeviceStatus {
   /** Size of the image OCR reads: the guide box cut from the native frame (field test item 2). */
   ocrWidth?:number;
   ocrHeight?:number;
+  /**
+   * Heat (17 Dec 2026): level used for pacing (0 cool, 1 warm, 2 hot; the larger of `thermal` and the
+   * headroom forecast), the 30 s thermal headroom forecast (1.0 = severe throttling; null when the
+   * phone gives none), and the camera frame-rate cap applied (0 none) with its AE range ("15-15").
+   */
+  heatLevel?:number;
+  /** 14:00 to 18:00 on the device clock: sooner warm level and the no-plate slowdown (17 Dec 2026). */
+  hotHours?:boolean;
+  headroom?:number|null;
+  fpsCap?:number;
+  fpsRange?:string|null;
   /** Plate-shaped lines ignored: outside the guide (walking) or the screen, or not plate-like (sign words). */
   outsideGuide?:number;
   notPlate?:number;

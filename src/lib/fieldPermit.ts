@@ -17,7 +17,7 @@
  * Pure: no storage, no UI.
  */
 import { normalisePlate, plateKey, comparePlates } from './plate';
-import { parsePermitNumber, parseArea, validPermitDate } from './permit';
+import { parsePermitNumber, parseArea, permitDatesInvalid, validPermitDate } from './permit';
 import type { AllowEntry, AllowList, PermitType, PlateFlag } from './types';
 
 export const FIELD_PERMIT_LIST_ID = 'field-permits';
@@ -47,7 +47,8 @@ export interface FieldPermitInput {
 
 /** A permit added at the vehicle: a manual permit tag carrying an expiry date. */
 export function isFieldPermit(f: Pick<PlateFlag, 'kind' | 'source' | 'permit'>): boolean {
-  return f.kind === 'permit' && f.source === 'manual' && !!f.permit?.expires;
+  // A permit that came with an impossible date is never held (review R04), even with a valid expiry.
+  return f.kind === 'permit' && f.source === 'manual' && !!f.permit?.expires && !permitDatesInvalid(f.permit);
 }
 
 /** The permit's types: from the number when it follows a known format, else as entered. */

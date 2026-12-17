@@ -3,7 +3,7 @@
  * kept in IndexedDB, a hash chain over every statement it signs, and the per-officer daily pools.
  * Allocation works offline; the backend verifies when the statements arrive (`docs/BACKEND.md`).
  */
-import { getKv, putKv, putKvsAndQueue } from './db';
+import { getKv, getKvEntriesByPrefix, putKv, putKvsAndQueue } from './db';
 import { allocate, generateSigningKey, GENESIS_HASH, type AllocationStatement, type AmendStatement, type IssueStatement, type Signed, signStatement, sha256Hex, canonical } from './inNumber';
 import type { Amendment, AmendmentChange } from './evidenceAmend';
 import { toLocalIso } from './time';
@@ -105,7 +105,7 @@ async function commit(sc: string, chainState: ChainState, b: StoredBundle, evide
   // Photos the officer added in the wizard: one upload job each ("<scope>|<number>|<photoId>"), in
   // the same transaction as the signed issue (Codex review, PR 27).
   const photos = (b.record?.photos ?? []).map((p) => ({ kind: 'infringementPhoto' as const, id: infringementPhotoJob(sc, b.number, p.id) }));
-  await putKvsAndQueue([[CHAIN(sc), chainState], [bundleKey(b.number), b]], [{ kind: 'infringement', id: b.number }, ...evidence.map((id) => ({ kind: 'evidence' as const, id: evidenceJob(sc, id) })), ...photos]);
+  await putKvsAndQueue([[CHAIN(sc), chainState], [bundleKey(b.number), b]], [{ kind: 'infringement', id: b.number, owner: sc }, ...evidence.map((id) => ({ kind: 'evidence' as const, id: evidenceJob(sc, id) })), ...photos]);
 }
 
 const poolKey = (officer: string, day: string) => `${officer.padStart(5, '0')}|${day}`;
@@ -240,6 +240,19 @@ const amendKey = (n: string) => `inAmend:${n}`;
 /** Outbox id of an amendment: "<number>|<amendment id>". */
 export const amendmentJob = (number: string, id: string) => `${number}|${id}`;
 
+/**
+ * The server scope whose signing key this is ('' with no backend), or undefined when this device no
+ * longer holds it. Review R03: finds the server a notice job from before 1.6.7 belongs to.
+ */
+export async function scopeOfKey(keyId: string): Promise<string | undefined> {
+  for (const [key, k] of await getKvEntriesByPrefix<StoredKey>(KEY(''))) {
+    if (k?.keyId !== keyId) continue;
+    if (key === KEY('')) return '';
+    if (key.startsWith(`${KEY('')}:`)) return key.slice(KEY('').length + 1);
+  }
+  return undefined;
+}
+
 export async function getAmendments(number: string): Promise<StoredAmendment[]> {
   return (await getKv<StoredAmendment[]>(amendKey(number))) ?? [];
 }
@@ -274,7 +287,7 @@ export function signAmendment(number: string, officerNumber: string, change: Ame
     };
     const stored: StoredAmendment = { amendment, signed: await signStatement(k.privateKey, statement), ...(sc ? { scope: sc } : {}) };
     await putKvsAndQueue([[amendKey(number), [...list, stored]]], [
-      { kind: 'amendment', id: amendmentJob(number, amendment.id) },
+      { kind: 'amendment', id: amendmentJob(number, amendment.id), owner: sc },
       ...(amendment.kind === 'photo_added' ? [{ kind: 'infringementPhoto' as const, id: infringementPhotoJob(sc, number, amendment.photo.id) }] : []),
     ]);
     return stored;

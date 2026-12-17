@@ -80,7 +80,15 @@ function matchesOfficer(value: unknown, officer: string): boolean {
   try { return officerDigits(value) === officer; } catch { return false; }
 }
 
-export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; now: number; oidcOfficer?: string }): Promise<BundleResult> {
+/**
+ * The class an issued notice keeps for good (review R07): a notice signed as a test is a test; an
+ * unsigned one is operational on a live server and unknown on a test server (never acted on).
+ */
+export function caseClass(record: { test?: unknown }, testServer: boolean): 'test' | 'operational' | 'unknown' {
+  return record.test === true ? 'test' : testServer ? 'unknown' : 'operational';
+}
+
+export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; now: number; oidcOfficer?: string; testServer?: boolean }): Promise<BundleResult> {
   const dev = (await c.query<{ public_jwk: JsonWebKey; status: string }>('select public_jwk, status from devices where key_id = $1 for update', [b.keyId])).rows[0];
   if (!dev) throw new HttpError(404, 'unknown_device', 'This device key is not registered.');
   if (dev.status !== 'approved') throw new HttpError(403, 'device_not_approved', `Device key ${b.keyId} is ${dev.status}; a supervisor must approve it before its numbers are accepted.`);
@@ -120,7 +128,8 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
     if (!problem && s.sequence !== expected) problem = new HttpError(409, 'sequence', `Sequence ${s.sequence} is not the next in pool ${s.officer}/${s.date} (expected ${expected}).`);
     await insertStatement(c, b.keyId, 'allocation', number, a);
     if (!problem) await c.query('insert into pools (officer, day, last_sequence) values ($1,$2,$3) on conflict (officer, day) do update set last_sequence = excluded.last_sequence', [s.officer, s.date, s.sequence]);
-    await c.query('insert into infringements (number, key_id, scan_id, officer_number, status, allocated_at) values ($1,$2,$3,$4,$5,$6)', [number, b.keyId, b.scanId, s.officer, 'allocated', new Date(Date.parse(s.timestamp) || opts.now)]);
+    // Review R07: no class until it is issued (the issue sets it); only rows from before classes are 'legacy'.
+    await c.query("insert into infringements (number, key_id, scan_id, officer_number, status, allocated_at, case_class) values ($1,$2,$3,$4,$5,$6,'unknown')", [number, b.keyId, b.scanId, s.officer, 'allocated', new Date(Date.parse(s.timestamp) || opts.now)]);
     await event(c, number, { actor: s.officer, role: 'officer', action: 'allocated', to: 'allocated', data: { sequence: s.sequence, date: s.date } });
     if (problem) {
       const out = await reject(c, number, s.officer, problem);
@@ -194,13 +203,19 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
   const shortfall = variant === 'expired_session' && paidTo ? Math.max(0, Math.floor((Date.parse(String(handoff.times.scanAt ?? r.timeTo ?? r.issuedAt)) - Date.parse(paidTo)) / 60_000)) : null;
 
   if (r.reissueOf) {
-    const orig = (await c.query<{ status: string; scan_id: string; key_id: string }>('select status, scan_id, key_id from infringements where number = $1 for update', [r.reissueOf])).rows[0];
+    const orig = (await c.query<{ status: string; scan_id: string; key_id: string; case_class: string }>('select status, scan_id, key_id, case_class from infringements where number = $1 for update', [r.reissueOf])).rows[0];
     // E.g. reissued offline while the original was paid or voided at the console: refused, chain kept.
     if (!orig) return reject(c, number, officer, new HttpError(422, 'reissue', `Reissue of unknown infringement ${r.reissueOf}.`), r);
     // Only the issuing device may void-and-reissue (as for a void request); anyone else goes through a supervisor.
     if (orig.key_id !== b.keyId) return reject(c, number, officer, new HttpError(403, 'reissue', `${r.reissueOf} was issued by another device; only that device can reissue it.`), r);
     if (!['issued', 'void_requested'].includes(orig.status)) return reject(c, number, officer, new HttpError(409, 'reissue', `${r.reissueOf} is ${orig.status}; only an issued infringement can be reissued.`), r);
     if (orig.scan_id !== b.scanId) return reject(c, number, officer, new HttpError(422, 'reissue', 'A reissue must come from the same sighting.'), r);
+    // Review R07: a test notice never voids a real one, nor a real one a test (classes are fixed). A
+    // notice from before classes ('legacy') may be replaced by a live server's operational reissue;
+    // on a test server a supervisor classes it first.
+    const cls = caseClass(r, !!opts.testServer);
+    if (orig.case_class === 'legacy' && cls !== 'operational') return reject(c, number, officer, new HttpError(409, 'reissue', `${r.reissueOf} is from before notice classes; a supervisor must class it before it can be reissued here.`), r);
+    if (orig.case_class !== 'legacy' && orig.case_class !== cls) return reject(c, number, officer, new HttpError(409, 'reissue', `${r.reissueOf} is a ${orig.case_class} notice; a reissue must be of the same class.`), r);
     // Owner, 23/11/2026: a void followed by a reissue needs no approval.
     await c.query("update infringements set status = 'voided', reissued_by = $2, updated_at = now(), change_no = nextval('change_seq') where number = $1", [r.reissueOf, number]);
     await event(c, r.reissueOf, { actor: r.officerNumber, role: 'officer', action: 'voided_by_reissue', from: orig.status, to: 'voided', reason: r.reissueReason ?? null, data: { replacement: number } });
@@ -208,15 +223,15 @@ export async function acceptBundle(c: Tx, b: BundleIn, opts: { council: string; 
 
   await c.query(
     `update infringements set status = 'issued', officer_number = $14, handoff_id = $2, plate = $3, offence_code = $4, internal_variant = $5, variant_source = $6, shortfall_minutes = $7,
-       time_from = $8, time_to = $9, issued_at = $10, offence_at = $15, location = $11, record = $12, reissue_of = $13, updated_at = now(), change_no = nextval('change_seq')
+       time_from = $8, time_to = $9, issued_at = $10, offence_at = $15, location = $11, record = $12, reissue_of = $13, case_class = $16, updated_at = now(), change_no = nextval('change_seq')
      where number = $1`,
     [
       number, r.handoffId, String((handoff.vehicle as { registration?: string }).registration ?? ''), r.offenceCode, variant, variant ? 'derived' : null, shortfall,
       new Date(r.timeFrom), r.timeTo ? new Date(r.timeTo) : null, new Date(r.issuedAt), JSON.stringify(handoff.location ?? null), JSON.stringify(r), r.reissueOf ?? null,
-      r.officerNumber, r.offenceAt ? new Date(r.offenceAt) : null,
+      r.officerNumber, r.offenceAt ? new Date(r.offenceAt) : null, caseClass(r, !!opts.testServer),
     ],
   );
-  await event(c, number, { actor: r.officerNumber, role: 'officer', action: 'issued', from: 'allocated', to: 'issued', data: { offenceCode: r.offenceCode, overridden: r.offenceOverridden, reissueOf: r.reissueOf ?? null, handoffContract: contract.profile } });
+  await event(c, number, { actor: r.officerNumber, role: 'officer', action: 'issued', from: 'allocated', to: 'issued', data: { offenceCode: r.offenceCode, overridden: r.offenceOverridden, reissueOf: r.reissueOf ?? null, handoffContract: contract.profile, testServer: !!opts.testServer } });
   return { number, status: 'issued' };
 }
 

@@ -13,7 +13,7 @@ import { backendState, onBackendChange } from '../../lib/backend';
 import { deleteFlag, getFlags, putPermitFlags, PROTECTED_TAG_KINDS } from '../../lib/db';
 import { FLAG_LABEL } from '../../lib/dismissal';
 import { canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
-import { MANUAL_PERMIT_KINDS, manualPermitError, manualPermitFlag, PERMIT_STATES, permitExpired, permitListEntries, type ManualPermitInput } from '../../lib/permitList';
+import { MANUAL_PERMIT_KINDS, manualPermitError, manualPermitFlag, PERMIT_STATES, permitDateInvalid, permitExpired, permitListEntries, type ManualPermitInput } from '../../lib/permitList';
 import { normalisePlate, plateKey } from '../../lib/plate';
 import { formatDateTime, formatIsoDate, localDateString } from '../../lib/time';
 import type { PlateFlag } from '../../lib/types';
@@ -131,10 +131,11 @@ export function tagsView(_p: Record<string, string>, app: App): View {
   const row = (t: PlateFlag, now: number) => {
     const p = t.permit;
     const expired = permitExpired(t, now);
-    const details = [p?.state, p?.number, p?.expires ? `expires ${formatIsoDate(p.expires)}` : ''].filter(Boolean).join(' · ');
+    const invalid = permitDateInvalid(t);
+    const details = [p?.state, p?.number, p?.expires ? `expires ${formatIsoDate(p.expires)}` : '', invalid ? 'date not valid: not applied, add the permit again' : ''].filter(Boolean).join(' · ');
     return html`<li class="flex items-center gap-3 py-3" data-testid="tag-row">
       <div class="min-w-0 flex-1">
-        <div class="flex flex-wrap items-center gap-2">${plateBadge(t.plate, 'sm')}${statusPill('reviewed', FLAG_LABEL[t.kind])}${expired ? statusPill('not_valid', 'Expired') : nothing}</div>
+        <div class="flex flex-wrap items-center gap-2">${plateBadge(t.plate, 'sm')}${statusPill('reviewed', FLAG_LABEL[t.kind])}${expired ? statusPill('not_valid', 'Expired') : nothing}${invalid ? html`<span data-testid="permit-invalid-date">${statusPill('not_valid', 'Date not valid')}</span>` : nothing}</div>
         ${details ? html`<p class="mt-1 text-sm text-neutral-800" data-testid="permit-details">${details}</p>` : nothing}
         <p class="mt-1 text-xs text-neutral-600">${t.source === 'manual' ? 'Added' : 'Tagged'} ${formatDateTime(t.createdAt)}${t.confirmedDay ? ` · last confirmed ${formatIsoDate(t.confirmedDay)}` : ''}</p>
       </div>

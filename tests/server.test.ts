@@ -18,7 +18,7 @@ import { createApp } from '../server/app';
 import { settleStripeEvent } from '../server/publicNotices';
 import { signStripePayload, type CheckoutRequest, type StripeClient, type StripeConfig } from '../server/stripe';
 import { raiseOverdueSoftCode1, runWatchdog, type SafetyConfig } from '../server/safety';
-import { createPool, migrate, txChanges, type Db } from '../server/db';
+import { classifyLegacyNotices, createPool, migrate, txChanges, type Db } from '../server/db';
 import { acceptBundle } from '../server/verify';
 import { newObservation } from '../src/lib/engine';
 import { allocate, canonical, generateSigningKey, GENESIS_HASH, sha256Hex, signStatement, type AmendStatement, type IssueStatement, type Signed, type AllocationStatement } from '../src/lib/inNumber';
@@ -103,11 +103,11 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   const values = (code: '701' | '702'): WizardValues => ({ offenceCode: code, notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'Vehicle drove off after one photo' });
 
   /** Allocate + issue one 702 and return its number. */
-  const issue702 = async (opts: { reissueOf?: string } = {}) => {
+  const issue702 = async (opts: { reissueOf?: string; test?: boolean } = {}) => {
     const now = t(8, 24);
     const { number, allocation } = await nextAllocation(now);
     commit(allocation);
-    const record = buildIssuedRecord({ number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 26)), council: 'com', ...(opts.reissueOf ? { reissueOf: opts.reissueOf, reissueReason: 'incorrect_vehicle_details' as const } : {}) });
+    const record = buildIssuedRecord({ number, handoff: handoff702(), values: values('702'), issuedAt: toLocalIso(t(8, 26)), council: 'com', ...(opts.test ? { test: true } : {}), ...(opts.reissueOf ? { reissueOf: opts.reissueOf, reissueReason: 'incorrect_vehicle_details' as const } : {}) });
     const closing = await close(number, allocation.hash, record, t(8, 26));
     const res = await call('POST', '/api/infringements/statements', { body: { keyId: key.keyId, scanId: 's1', allocation, closing, record } });
     expect(res.status, JSON.stringify(res.json)).toBe(200);
@@ -155,7 +155,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const dir = await call('GET', '/api/console/directory', { token: CONSOLE, device: false });
     expect(dir.json).toMatchObject({ bootstrap: false });
     expect(dir.json.staff.map((x: { id: string }) => x.id).sort()).toEqual(['CL1', 'D1', 'S1', 'S2']);
-    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times', 'evidence-amendments'] });
+    expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, council: 'com', features: ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates'] });
     // OQ30-8: the council's offence labels, for devices only.
     expect((await call('GET', '/api/offences', { token: 'wrong', device: false })).status).toBe(401);
     expect((await call('GET', '/api/offences')).json).toEqual({ offences: [{ code: '701', label: 'Overstay time limit' }] });
@@ -236,7 +236,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   it('disability and PX2 permits added on a handset sync with their details (owner direction 09/12/2026)', async () => {
     const px2 = { plate: 'NSWPX2', kind: 'px2', createdAt: t(10), sourceScanId: '', confirmedDay: '', source: 'manual', permit: { number: 'MPS-778812', state: 'nsw', expires: '2027-06-30', junk: 1 } };
     expect((await call('PUT', '/api/tags/NSWPX2', { body: px2 })).json).toEqual({ key: 'NSWPX2', removed: false, permits: true, fieldPermits: true });
-    // Details are kept for disability and PX2 permits only; a bad state or date is dropped.
+    // Details are kept for disability and PX2 permits only; a bad state is dropped, and a date that is
+    // not a real one marks the tag (review R04: not to be taken for an undated tag, which applies).
     expect((await call('PUT', '/api/tags/EMR002', { body: { ...px2, plate: 'EMR002', kind: 'emergency' } })).json).toEqual({ key: 'EMR002', removed: false, permits: true, fieldPermits: true });
     expect((await call('PUT', '/api/tags/DIS002', { body: { ...px2, plate: 'DIS002', kind: 'disability', permit: { state: 'ZZ', expires: 'soon' } } })).json).toEqual({ key: 'DIS002', removed: false, permits: true, fieldPermits: true });
     // A handset from before PX2 (no kinds=px2) would read PX2 as a full exemption: it never gets one.
@@ -248,7 +249,12 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(pulled.find((x) => x.key === 'EMR002')).toMatchObject({ kind: 'emergency' });
     expect(pulled.find((x) => x.key === 'EMR002')?.permit).toBeUndefined();
     expect(pulled.find((x) => x.key === 'EMR002')?.source).toBeUndefined();
-    expect(pulled.find((x) => x.key === 'DIS002')?.permit).toBeUndefined();
+    expect(pulled.find((x) => x.key === 'DIS002')?.permit).toEqual({ invalidDate: true });
+    expect((await call('PUT', '/api/tags/DIS003', { body: { ...px2, plate: 'DIS003', kind: 'disability', permit: { number: 'D1', expires: '2027-02-31' } } })).status).toBe(200);
+    expect((await call('PUT', '/api/tags/DIS004', { body: { ...px2, plate: 'DIS004', kind: 'disability', permit: { number: 'D2' } } })).status).toBe(200);
+    const again = (await call('GET', '/api/tags?after=0&kinds=px2')).json.tags as { key: string; permit?: unknown }[];
+    expect(again.find((x) => x.key === 'DIS003')?.permit).toEqual({ number: 'D1', invalidDate: true });
+    expect(again.find((x) => x.key === 'DIS004')?.permit).toEqual({ number: 'D2' });
     const listed = (await call('GET', '/api/console/tags', { staff: sup })).json.tags as { key: string }[];
     expect(listed.find((x) => x.key === 'NSWPX2')).toMatchObject({ kind: 'px2', source: 'manual', permit: { state: 'NSW' } });
   });
@@ -651,10 +657,123 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await send(await sign({ kind: 'note', text: 'late' }, { prev: remove.signed.hash }))).json).toMatchObject({ status: 'refused', refusal: expect.stringMatching(/voided/) });
   });
 
-  it('simulated customer payment closes the life cycle', async () => {
+  /** The council infringement system's payment event (outside PlateWatch): status paid, under the change lock. */
+  const paidOutside = (number: string) => txChanges(db, (q) => q.query("update infringements set status = 'paid', paid_at = now(), updated_at = now(), change_no = nextval('change_seq') where number = $1 and status = 'issued'", [number]));
+
+  it('review R08: a simulated payment is refused for an operational notice on a live server', async () => {
     const number = await issue702();
-    expect((await call('POST', `/api/console/infringements/${number}/payment`, { staff: 'CL1' })).json).toEqual({ status: 'paid' });
-    expect((await call('POST', `/api/console/infringements/${number}/payment`, { staff: sup })).status).toBe(409);
+    const res = await call('POST', `/api/console/infringements/${number}/payment`, { staff: 'CL1' });
+    expect(res.status).toBe(409);
+    expect(res.json.error).toBe('case_class');
+    const d = (await call('GET', `/api/console/infringements/${number}`, { staff: sup })).json;
+    expect(d.infringement).toMatchObject({ status: 'issued', caseClass: 'operational' });
+  });
+
+  it('review R07: notices from before classes take the mode the server starts in, once, audited', async () => {
+    const a = await issue702();
+    const b = await issue702();
+    await db.query("update infringements set case_class = 'legacy' where number = any($1)", [[a, b]]);
+    expect((await call('GET', `/api/console/infringements/${a}`, { staff: sup })).json.infringement.caseClass).toBe('legacy');
+    const decision = async () => (await db.query("select data from audit_log where action = 'legacy_notices_classified' order by id desc limit 1")).rows[0]?.data;
+    await db.query("delete from audit_log where action = 'legacy_notices_classified'");
+    // First start after the migration on a test server: left for staff, and a later live start does not class them.
+    expect(await classifyLegacyNotices(db, true)).toBe(0);
+    expect(await decision()).toEqual({ to: 'legacy', count: 2, testServer: true });
+    expect(await classifyLegacyNotices(db, false)).toBe(0);
+    expect((await call('GET', `/api/console/infringements/${b}`, { staff: sup })).json.infringement.caseClass).toBe('legacy');
+    // A supervisor classes one after checking it: with a reason, once, audited.
+    expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'operational' } })).status).toBe(422);
+    expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'operational', reason: 'Checked: issued on patrol' } })).json).toEqual({ caseClass: 'operational' });
+    expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'unknown', reason: 'again' } })).status).toBe(409);
+    expect((await db.query("select data from audit_log where action = 'case_classified' and entity_id = $1", [b])).rows[0]!.data).toEqual({ from: 'legacy', to: 'operational', reason: 'Checked: issued on patrol' });
+    // On a live server an unknown notice (an older instance's issue during a rolling deploy) may be classed operational.
+    await db.query("update infringements set case_class = 'unknown' where number = $1", [b]);
+    expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'unknown', reason: 'x' } })).status).toBe(409);
+    expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'operational', reason: 'Checked' } })).json).toEqual({ caseClass: 'operational' });
+    // Review round 13: not one a supervisor classed unknown, nor one issued on a test server.
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [b]);
+    expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'unknown', reason: 'Cannot tell' } })).json).toEqual({ caseClass: 'unknown' });
+    expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'operational', reason: 'Override' } })).status).toBe(409);
+    await db.query("delete from infringement_events where number = $1 and action = 'case_classified'", [b]);
+    await db.query("insert into infringement_events (number, actor, actor_role, action, from_status, to_status, data) values ($1, '4471', 'officer', 'issued', 'allocated', 'issued', $2)", [b, JSON.stringify({ testServer: true })]);
+    expect((await call('POST', `/api/console/infringements/${b}/case-class`, { staff: sup, body: { caseClass: 'operational', reason: 'Override' } })).status).toBe(409);
+    await db.query("delete from infringement_events where number = $1 and action = 'issued' and data->>'testServer' = 'true'", [b]);
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [b]);
+    // First start live: operational, once.
+    await db.query("delete from audit_log where action = 'legacy_notices_classified'");
+    expect(await classifyLegacyNotices(db, false)).toBe(2);
+    expect(await classifyLegacyNotices(db, false)).toBe(0);
+    expect((await call('GET', `/api/console/infringements/${a}`, { staff: sup })).json.infringement.caseClass).toBe('operational');
+    expect(await decision()).toEqual({ to: 'operational', count: 2, testServer: false });
+  });
+
+  it('review R07: a test notice cannot void a real one by reissuing it', async () => {
+    const original = await issue702();
+    const reissue = await issue702({ reissueOf: original, test: true });
+    const d = (await call('GET', `/api/console/infringements/${reissue}`, { staff: sup })).json;
+    expect(d.infringement).toMatchObject({ status: 'rejected', rejection: { code: 'reissue' } });
+    expect((await call('GET', `/api/console/infringements/${original}`, { staff: sup })).json.infringement).toMatchObject({ status: 'issued', caseClass: 'operational' });
+    // From before classes: a test reissue is refused (a supervisor classes it first); a live operational one replaces it.
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [original]);
+    const testReissue = await issue702({ reissueOf: original, test: true });
+    expect((await call('GET', `/api/console/infringements/${testReissue}`, { staff: sup })).json.infringement).toMatchObject({ status: 'rejected', rejection: { code: 'reissue' } });
+    const liveReissue = await issue702({ reissueOf: original });
+    expect((await call('GET', `/api/console/infringements/${liveReissue}`, { staff: sup })).json.infringement).toMatchObject({ status: 'issued', caseClass: 'operational' });
+    expect((await call('GET', `/api/console/infringements/${original}`, { staff: sup })).json.infringement.status).toBe('voided');
+  });
+
+  it('review R06: a scan keeps the officer who captured it, apart from the officer who uploaded it', async () => {
+    const strip = (x: ScanRecord) => { const { image: _i, thumb: _t, ...rest } = x; return rest; };
+    const captured = scan('sR06a', t(8, 10), { observationId: null, meta: { ...scan('x', t(8, 10)).meta, officerNumber: '5123' } });
+    // Before 1.6.7 the handset sent whoever was signed in at send time, outside the capture metadata.
+    const legacy = { ...strip(scan('sR06b', t(8, 11), { observationId: null })), officerNumber: '5123' };
+    // Captured on an older version, sent by 1.6.7: no capture officer, sent as empty in the metadata.
+    const unknown = { ...strip(scan('sR06c', t(8, 12), { observationId: null, meta: { ...scan('x', t(8, 12)).meta, officerNumber: '' } })), officerNumber: '' };
+    const up = await call('POST', '/api/sync', { body: { scans: [strip(captured), legacy, unknown], observations: [] }, headers: { 'X-Officer-Number': '4471' } });
+    expect(up.json.accepted.scans).toEqual(['sR06a', 'sR06b', 'sR06c']);
+    expect((await db.query("select officer_number, uploaded_by, officer_source from scans where id = 'sR06c'")).rows[0]).toEqual({ officer_number: null, uploaded_by: '4471', officer_source: null });
+    const rows = async () => Object.fromEntries((await db.query<{ id: string; officer_number: string | null; uploaded_by: string | null; officer_source: string | null }>("select id, officer_number, uploaded_by, officer_source from scans where id in ('sR06a', 'sR06b')")).rows.map((r) => [r.id, [r.officer_number, r.uploaded_by, r.officer_source]]));
+    // The older handset's officer is kept, marked as the officer when it was sent.
+    expect(await rows()).toEqual({ sR06a: ['5123', '4471', 'capture'], sR06b: ['5123', '4471', 'upload'] });
+    const history = (await call('GET', '/api/plate-history?plate=QXS987')).json.sightings as { id: string; officerNumber: string; officerAtUpload?: boolean }[];
+    expect(history.filter((x) => x.id.startsWith('sR06')).map((x) => [x.id, x.officerNumber, !!x.officerAtUpload]).sort()).toEqual([['sR06a', '5123', false], ['sR06b', '5123', true], ['sR06c', null, false]]);
+    // Sent again later (a payment check added): the capturing officer stays as first recorded.
+    const again = strip(scan('sR06a', t(8, 10), { observationId: null, meta: { ...scan('x', t(8, 10)).meta, officerNumber: '6001' } }));
+    await call('POST', '/api/sync', { body: { scans: [again], observations: [] }, headers: { 'X-Officer-Number': '6001' } });
+    expect((await rows()).sR06a).toEqual(['5123', '4471', 'capture']);
+  });
+
+  it('review R09: hours and today are the council\'s, whatever the database session time zone', async () => {
+    expect((await db.query<{ tz: string }>("select current_setting('TimeZone') tz")).rows[0]!.tz).not.toBe('Australia/Melbourne');
+    const hours = async () => {
+      const out = new Map<number, number>();
+      for (const r of (await call('GET', '/api/console/analytics/offences', { staff: sup })).json.byHour as { h: number; n: number }[]) out.set(r.h, (out.get(r.h) ?? 0) + r.n);
+      return out;
+    };
+    const before = await hours();
+    // Summer, winter, and both daylight-saving changes in Melbourne (02:30 twice in April; 02:xx skipped in October).
+    const cases: [string, number][] = [['2026-12-16T00:30:00Z', 11], ['2026-07-01T00:30:00Z', 10], ['2026-04-04T15:30:00Z', 2], ['2026-04-04T16:30:00Z', 2], ['2026-10-03T15:30:00Z', 1], ['2026-10-03T16:30:00Z', 3]];
+    const numbers: string[] = [];
+    for (const [at] of cases) {
+      const n = await issue702();
+      numbers.push(n);
+      await db.query('update infringements set issued_at = $2 where number = $1', [n, at]);
+    }
+    const after = await hours();
+    const want = new Map<number, number>();
+    for (const [, h] of cases) want.set(h, (want.get(h) ?? 0) + 1);
+    for (const h of new Set([...before.keys(), ...after.keys(), ...want.keys()])) expect((after.get(h) ?? 0) - (before.get(h) ?? 0), `hour ${h}`).toBe(want.get(h) ?? 0);
+    expect((await call('GET', '/api/console/analytics/offences', { staff: sup })).json).toMatchObject({ timeZone: 'Australia/Melbourne', caseClass: 'operational' });
+
+    // Today starts at the council's midnight: a notice just after it counts, one just before does not.
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const midnight = ['+11:00', '+10:00'].map((o) => Date.parse(`${day}T00:00:00${o}`)).find((ms) => new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Melbourne', hour: '2-digit', hourCycle: 'h23' }).format(ms) === '00')!;
+    const today = async () => (await call('GET', '/api/console/summary', { staff: sup })).json.issued_today as number;
+    await db.query("update infringements set issued_at = $2 where number = any($1)", [numbers, new Date(midnight - 86_400_000)]);
+    const base0 = await today();
+    await db.query('update infringements set issued_at = $2 where number = $1', [numbers[0], new Date(midnight + 60_000)]);
+    await db.query('update infringements set issued_at = $2 where number = $1', [numbers[1], new Date(midnight - 60_000)]);
+    expect(await today()).toBe(base0 + 1);
   });
 
   it('update cursors never pass a change that commits later than a higher-numbered one', async () => {
@@ -667,21 +786,21 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await c1.query('select pg_advisory_xact_lock(7101702)');
     await c1.query("update infringements set status = 'void_requested', updated_at = now(), change_no = nextval('change_seq') where number = $1", [held]);
     // A payment for another infringement waits for it rather than committing a higher number first.
-    const paying = call('POST', `/api/console/infringements/${other}/payment`, { staff: 'CL1' });
+    const paying = paidOutside(other);
     await new Promise((r) => setTimeout(r, 300));
     const mid = (await call('GET', `/api/updates?since=${since}`)).json;
     expect(mid.infringements).toEqual([]);
     expect(mid.cursor).toBe(since);
     await c1.query('commit');
     c1.release();
-    expect((await paying).json).toEqual({ status: 'paid' });
+    expect((await paying).rowCount).toBe(1);
     const after = (await call('GET', `/api/updates?since=${since}`)).json;
     expect(after.infringements.map((x: { number: string; status: string }) => [x.number, x.status])).toEqual([[held, 'void_requested'], [other, 'paid']]);
   });
 
   it('a reissue signed offline after the original was paid is rejected, and the device keeps syncing', async () => {
     const original = await issue702();
-    await call('POST', `/api/console/infringements/${original}/payment`, { staff: 'CL1' });
+    await paidOutside(original);
     const reissue = await issue702({ reissueOf: original }); // 200: kept in the chain
     const d = (await call('GET', `/api/console/infringements/${reissue}`, { staff: sup })).json;
     expect(d.infringement).toMatchObject({ status: 'rejected', rejection: { code: 'reissue' } });
@@ -1036,6 +1155,23 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       base = `http://127.0.0.1:${(testServer.address() as AddressInfo).port}`;
       try {
         expect((await call('GET', '/api/health', { device: false })).json.features).toContain('test-issues');
+        expect((await call('GET', '/api/console/me', { staff: sup })).json).toMatchObject({ testIssues: true, timeZone: 'Australia/Melbourne' });
+        // Review R07/R08: a test notice is acted on here (a simulated payment closes it); a notice not
+        // signed as a test is of unknown class on a test server, and nothing is done with it.
+        const testNotice = await issue702({ test: true });
+        const unsigned = await issue702();
+        const detail = async (n: string) => (await call('GET', `/api/console/infringements/${n}`, { staff: sup })).json.infringement;
+        expect(await detail(testNotice)).toMatchObject({ caseClass: 'test', status: 'issued' });
+        expect(await detail(unsigned)).toMatchObject({ caseClass: 'unknown', status: 'issued' });
+        const before = (await call('GET', '/api/console/analytics/offences', { staff: sup })).json;
+        expect(before.caseClass).toBe('test');
+        expect((before.byCode as { n: number }[]).reduce((a, x) => a + x.n, 0)).toBe(1);
+        expect((await call('POST', `/api/console/infringements/${testNotice}/payment`, { staff: 'CL1' })).json).toEqual({ status: 'paid' });
+        const refused = await call('POST', `/api/console/infringements/${unsigned}/payment`, { staff: 'CL1' });
+        expect([refused.status, refused.json.error]).toEqual([409, 'case_class']);
+        expect(await detail(unsigned)).toMatchObject({ status: 'issued' });
+        const audit = await db.query("select data from audit_log where action = 'payment_recorded' and entity_id = $1", [testNotice]);
+        expect(audit.rows[0]!.data).toEqual({ simulated: true });
       } finally {
         base = root;
         await new Promise((r) => testServer.close(r));
@@ -1204,6 +1340,16 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       await db.query("update infringements set status = 'voided' where number = $1", [number]);
       expect((await webhook(paidEvent('evt_void', `cs_test_${checkouts.length}`, number, json.penaltyCents))).body).toEqual({ state: 'refund_required' });
       expect((await db.query('select status from infringements where number = $1', [number])).rows[0].status).toBe('voided');
+    });
+
+    it('R07: a notice not of the server\'s mode class is shown but not paid online', async () => {
+      const number = await issue702();
+      for (const cls of ['unknown', 'legacy', 'test']) {
+        await db.query('update infringements set case_class = $2 where number = $1', [number, cls]);
+        expect((await lookup(number, 'QXS987', '203.0.113.30')).json).toMatchObject({ status: 'unpaid', payOnline: false });
+        const res = await fetch(`${base}/api/public/com/notices/${number}/checkout`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.30' }, body: JSON.stringify({ plate: 'QXS987' }) });
+        expect(res.status).toBeGreaterThanOrEqual(400);
+      }
     });
 
     it('Review: one open request per notice, shown to the customer and in the console', async () => {
@@ -1643,9 +1789,9 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
     await backend.syncNow();
     const values = (method: 'affix' | 'post') => ({ offenceCode: '702' as const, notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', service: { method } });
-    const issue = async (scanId: string, method: 'affix' | 'post') => {
+    const issue = async (scanId: string, method: 'affix' | 'post', test = false) => {
       const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId });
-      await signer.closeNumber(n.number, buildIssuedRecord({ number: n.number, handoff: handoff(), values: values(method), issuedAt: toLocalIso(t(8, 26)) }));
+      await signer.closeNumber(n.number, buildIssuedRecord({ number: n.number, handoff: handoff(), values: values(method), issuedAt: toLocalIso(t(8, 26)), ...(test ? { test: true } : {}) }));
       return n.number;
     };
     const detail = async (n: string) => (await (await fetch(`${base}/api/console/infringements/${n}`, { headers: staff })).json());
@@ -1690,6 +1836,16 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     expect(await queue()).not.toContain(posted);
     expect((await detail(posted)).service).toMatchObject({ method: 'post', postedBy: expect.any(String) });
 
+    // Review R07: a test notice that reaches a live server (a late upload after test mode ended) is not
+    // put in its posting queue, nor posted from it.
+    const testPost = await issue('sTestPost', 'post', true);
+    await drain(['infringement']);
+    await backend.serveInfringement(testPost);
+    await drain();
+    expect((await detail(testPost)).infringement.caseClass).toBe('test');
+    expect(await queue()).not.toContain(testPost);
+    expect((await (await fetch(`${base}/api/console/infringements/${testPost}/posted`, { method: 'POST', headers: staff })).json()).error).toBe('case_class');
+
     const stale = await issue('sStale', 'post');
     await drain(['infringement']);
     await backend.serveInfringement(stale);
@@ -1725,6 +1881,10 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     await backend.syncNow();
     await backend.syncNow();
     expect(await lateJob()).toMatchObject({ rejected: true, attempts: 1, lastError: expect.stringMatching(/voided/) });
+    // Moot, not an error to reconcile (review R10): listed as refused, the sync is not failed by it.
+    expect(await lateJob()).toMatchObject({ superseded: true });
+    expect(backend.backendState().refused?.find((r) => r.id.endsWith(`|${late}`))).toMatchObject({ superseded: true });
+    expect(backend.backendState().lastError ?? '').not.toMatch(/refused by the server/);
 
     // The A4 evidence package, built from what the backend holds now.
     const pkg = await fetch(`${base}/api/console/infringements/${affixed}/package.pdf`, { headers: staff });

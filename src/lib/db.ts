@@ -20,7 +20,7 @@ import {
 } from './types';
 
 const DB_NAME = 'platewatch';
-const DB_VERSION = 7;
+const DB_VERSION = 8;
 export const RESTRICTION_REPORT_PREFIX = 'restrictionReport:';
 /** WS5: the backend's list pull cursor, one per server and officer (`backendListCursor:<server>:<officer>`). */
 export const LIST_CURSOR_PREFIX = 'backendListCursor:';
@@ -43,7 +43,21 @@ export interface OutboxItem {
   attempts: number;
   lastError?: string;
   rejected?: boolean;
+  /** Refused because the server's state makes it moot (a service for a voided notice): listed, not an error (review R10). */
+  superseded?: boolean;
+  /**
+   * The server this change was queued for (review R03): the backend connected when the record was
+   * first queued, '' when none was. Only that server is sent it; a row queued with none goes to the
+   * next server the handset syncs with. A newer change to the same record keeps the first binding.
+   * Absent on rows queued before 1.6.7 (bound when the backend starts: see bindLegacyOutbox).
+   */
+  dest?: string;
+  /** A notice job's own server (dest OUTBOX_OWN), where known: it waits for that server only. */
+  owner?: string;
 }
+
+/** A row to queue; a notice job may name its own server (`owner`). */
+export type QueueItem = { kind: OutboxKind; id: string; owner?: string };
 
 interface PlateWatchDB extends DBSchema {
   lists: { key: string; value: PlateList; indexes: { 'by-type': string } };
@@ -66,6 +80,8 @@ interface PlateWatchDB extends DBSchema {
   hotEvents: { key: string; value: HotListEvent; indexes: { 'by-entry': string; 'by-at': number } };
   /** Version 7: records waiting for the PlateWatch backend (docs/BACKEND.md). */
   outbox: { key: string; value: OutboxItem; indexes: { 'by-queued': number } };
+  /** Version 8 (review R03): the server each record was last delivered to, by outbox key. */
+  delivered: { key: string; value: { key: string; dest: string } };
 }
 
 /** Vehicle details in the infringement structure (DB v5, backups): no model, no free-text vehicle. */
@@ -129,6 +145,9 @@ export function db(): Promise<IDBPDatabase<PlateWatchDB>> {
       if (oldVersion < 7) {
         database.createObjectStore('outbox', { keyPath: 'key' }).createIndex('by-queued', 'queuedAt');
       }
+      if (oldVersion < 8) {
+        database.createObjectStore('delivered', { keyPath: 'key' });
+      }
       if (oldVersion >= 1 && oldVersion < 6) {
         // Versions 5–6: vehicle details in the infringement structure (registration type, make,
         // type, colour). Hot-list model → notes; a permit's free-text vehicle → make; registration
@@ -143,6 +162,10 @@ export function db(): Promise<IDBPDatabase<PlateWatchDB>> {
     blocked() {
       console.warn('[db] upgrade blocked by another open tab');
     },
+  }).then(async (d) => {
+    // Read once: queue() binds an edit to where its record went, inside the caller's transaction.
+    deliveredTo = new Map((await d.getAll('delivered')).map((r) => [r.key, r.dest]));
+    return d;
   });
   return dbPromise;
 }
@@ -415,8 +438,13 @@ export async function enqueueLists(filter: (l: PlateList) => boolean = () => tru
   const tx = d.transaction(['lists', 'outbox'], 'readwrite');
   let n = 0;
   for (const l of await tx.objectStore('lists').getAll()) {
-    if (!filter(l) || await tx.objectStore('outbox').getKey(`list:${l.id}`)) continue;
-    await queue(tx.objectStore('outbox'), 'list', l.id);
+    if (!filter(l)) continue;
+    // Already on its way to this server (or to the next one connected, or not bound yet): as it is. A
+    // change still waiting for another server is sent here instead: seeding is for the server
+    // connected now, wherever the list went before (review R03).
+    const prev = await tx.objectStore('outbox').get(`list:${l.id}`);
+    if (prev && (prev.dest === undefined || prev.dest === '' || prev.dest === outboxDestination())) continue;
+    await queue(tx.objectStore('outbox'), 'list', l.id, Date.now(), true);
     n++;
   }
   await tx.done;
@@ -500,7 +528,7 @@ export async function expireObservations(ids: readonly string[], at: number): Pr
  * Field test 2026-12-07 1.2: a scan no longer closes the plate's timings elsewhere on its own; the
  * officer confirms (confirmSeenElsewhere).
  */
-export async function saveScan(scan: ScanRecord, observation?: Observation, alsoQueue: readonly { kind: OutboxKind; id: string }[] = [], review?: PatrolReviewEntry): Promise<void> {
+export async function saveScan(scan: ScanRecord, observation?: Observation, alsoQueue: readonly QueueItem[] = [], review?: PatrolReviewEntry): Promise<void> {
   const d = await db();
   const tx = d.transaction(['scans', 'observations', 'outbox', 'kv'], 'readwrite');
   try {
@@ -515,7 +543,7 @@ export async function saveScan(scan: ScanRecord, observation?: Observation, also
       await tx.objectStore('observations').put(observation);
       await queue(tx.objectStore('outbox'), 'observation', observation.id);
     }
-    for (const it of alsoQueue) await queue(tx.objectStore('outbox'), it.kind, it.id);
+    for (const it of alsoQueue) await queue(tx.objectStore('outbox'), it.kind, it.id, undefined, false, it.owner);
     await tx.done;
   } catch (e) {
     // Synchronous clone errors do not abort an IndexedDB transaction by themselves.
@@ -654,8 +682,10 @@ export async function purgeScansOlderThan(days: number, now = Date.now()): Promi
   if (days <= 0) return 0;
   const cutoff = now - days * 86_400_000;
   const d = await db();
-  const tx = d.transaction(['scans', 'observations', 'dismissed', 'outbox', 'kv'], 'readwrite');
+  const tx = d.transaction(['scans', 'observations', 'dismissed', 'outbox', 'kv', 'delivered'], 'readwrite');
   const jobs = tx.objectStore('outbox');
+  const sentTo = tx.objectStore('delivered');
+  const forget: string[] = [];
   const timings = await tx.objectStore('observations').getAll();
   const guard = await protection(await evidenceRows(tx.objectStore('scans')), timings, await jobs.getAll(), tx.objectStore('kv'));
   let n = 0;
@@ -665,7 +695,11 @@ export async function purgeScansOlderThan(days: number, now = Date.now()): Promi
       // An infringement's evidence is kept until the PIN's own retention allows (WF-S31 IR-23).
       const v = cursor.value as ScanRecord | DismissedCapture;
       if (store === 'dismissed' || !guard.scans.has(v.id)) {
-        if (store === 'scans') await jobs.delete('scan:' + v.id);
+        if (store === 'scans') {
+          await jobs.delete('scan:' + v.id);
+          await sentTo.delete('scan:' + v.id);
+          forget.push('scan:' + v.id);
+        }
         await cursor.delete();
         n++;
       }
@@ -677,9 +711,12 @@ export async function purgeScansOlderThan(days: number, now = Date.now()): Promi
     if (o.status !== 'active' && !guard.observations.has(o.id) && (o.closedAt ?? o.startedAt) < cutoff) {
       await obsStore.delete(o.id);
       await jobs.delete('observation:' + o.id);
+      await sentTo.delete('observation:' + o.id);
+      forget.push('observation:' + o.id);
     }
   }
   await tx.done;
+  for (const k of forget) deliveredTo.delete(k);
   return n;
 }
 
@@ -907,11 +944,84 @@ export const queued = () => outboxHook?.();
 
 type OutboxStore = { put(value: OutboxItem): Promise<unknown>; get(key: string): Promise<OutboxItem | undefined> };
 
-export async function queue(store: OutboxStore, kind: OutboxKind, id: string, now = Date.now()): Promise<void> {
+/**
+ * Where each record was last delivered (review R03): a later change to it goes to the same server,
+ * not to whichever is connected when it is changed. Loaded with the database; kept by removeOutbox.
+ */
+let deliveredTo = new Map<string, string>();
+
+/** A sentinel server for rows from before 1.6.7 found with no server connected: sent only when the officer sends everything. */
+export const OUTBOX_HELD = 'held:unbound';
+
+/**
+ * Notice jobs are tied to their server already (the signing key's scope, or the scope in the job
+ * id): their rows carry OUTBOX_OWN and the send functions decide, never the binding below.
+ */
+export const OUTBOX_OWN = 'own:scope';
+const SELF_SCOPED = new Set<OutboxKind>(['infringement', 'voidRequest', 'evidence', 'infringementPhoto', 'service', 'amendment']);
+/** The server a notice job names in its id (evidence, service, notice photo), if it names one. */
+function ownScope(kind: OutboxKind, id: string): string | undefined {
+  if (kind !== 'evidence' && kind !== 'service' && kind !== 'infringementPhoto') return undefined;
+  const i = id.indexOf('|');
+  return i >= 0 ? id.slice(0, i) : undefined;
+}
+/** Records made on this device and later changed here: a change follows the record to its server. */
+const FOLLOWS_DELIVERY = new Set<OutboxKind>(['scan', 'observation', 'hotEvent']);
+
+let outboxDestination: () => string = () => '';
+/** The backend client says which server queued changes are for (its server while connected, else ''). */
+export function setOutboxDestination(fn: () => string): void {
+  outboxDestination = fn;
+}
+
+/**
+ * Queue a record for the backend. `rebind`: an explicit choice to send it to the server connected now
+ * (Send everything, restoring a backup), whichever server it was queued for before.
+ */
+export async function queue(store: OutboxStore, kind: OutboxKind, id: string, now = Date.now(), rebind = false, owner?: string): Promise<void> {
   const key = `${kind}:${id}`;
   const prev = await store.get(key);
   // Strictly increasing, so a change made while a send is in flight is never dropped by removeOutbox.
-  await store.put({ key, kind, id, queuedAt: Math.max(now, (prev?.queuedAt ?? 0) + 1), attempts: 0 });
+  const queuedAt = Math.max(now, (prev?.queuedAt ?? 0) + 1);
+  if (SELF_SCOPED.has(kind)) {
+    // '' is a real owner: signed with no backend, sent only while none is set.
+    const own = ownScope(kind, id) ?? owner ?? prev?.owner;
+    await store.put({ key, kind, id, queuedAt, attempts: 0, dest: OUTBOX_OWN, ...(own !== undefined ? { owner: own } : {}) });
+    return;
+  }
+  const dest = rebind ? outboxDestination()
+    : prev?.dest ?? (FOLLOWS_DELIVERY.has(kind) ? deliveredTo.get(key) : undefined) ?? outboxDestination();
+  await store.put({ key, kind, id, queuedAt, attempts: 0, dest });
+}
+
+/**
+ * Rows queued before 1.6.7 carry no server: bind them to the one connected when the app starts with
+ * its settings loaded. With none connected it is not known which server they were for: held until
+ * the officer sends everything (Settings), never to the next server connected.
+ */
+export async function bindLegacyOutbox(dest: string): Promise<void> {
+  const tx = (await db()).transaction('outbox', 'readwrite');
+  for (const row of await tx.store.getAll()) {
+    if (row.dest !== undefined) continue;
+    // Before 1.6.7 only a service for a voided or cancelled notice was refused for good: moot (R10).
+    const moot = row.kind === 'service' && row.rejected ? { superseded: true } : {};
+    if (!SELF_SCOPED.has(row.kind)) await tx.store.put({ ...row, ...moot, dest: dest || OUTBOX_HELD });
+    else {
+      const own = ownScope(row.kind, row.id);
+      await tx.store.put({ ...row, ...moot, dest: OUTBOX_OWN, ...(own !== undefined ? { owner: own } : {}) });
+    }
+  }
+  await tx.done;
+}
+
+/** A row queued with no server connected goes to the first server it is sent to. */
+export async function claimOutbox(key: string, queuedAt: number, dest: string): Promise<boolean> {
+  const tx = (await db()).transaction('outbox', 'readwrite');
+  const cur = await tx.store.get(key);
+  const ok = !!cur && cur.queuedAt === queuedAt && (cur.dest === dest || cur.dest === '');
+  if (ok && cur.dest !== dest) await tx.store.put({ ...cur, dest });
+  await tx.done;
+  return ok;
 }
 
 export async function enqueue(kind: OutboxKind, id: string): Promise<void> {
@@ -948,18 +1058,83 @@ export async function countOutbox(): Promise<number> {
   return (await db()).count('outbox');
 }
 
-/** Remove a sent row, unless the record changed again after `queuedAt` was read. */
-export async function removeOutbox(key: string, queuedAt: number): Promise<void> {
-  const tx = (await db()).transaction('outbox', 'readwrite');
-  const cur = await tx.store.get(key);
-  if (cur && cur.queuedAt === queuedAt) await tx.store.delete(key);
-  await tx.done;
+/** A row the server refused for good: never sent again by itself (review R10). */
+export interface RefusedOutboxItem { key: string; kind: OutboxKind; id: string; error: string; attempts: number; queuedAt: number; superseded?: boolean }
+
+/**
+ * The queue as Settings shows it (review R10): rows still to send to `dest`, rows it refused (not
+ * retried: they need reconciling), rows held for another server (review R03), refused or not, and
+ * notice jobs waiting for the server they were issued on (`notices`: never moved or dropped here).
+ */
+export async function outboxSummary(dest: string): Promise<{ waiting: number; refused: RefusedOutboxItem[]; elsewhere: number; notices: number }> {
+  let waiting = 0;
+  let elsewhere = 0;
+  let notices = 0;
+  const refused: RefusedOutboxItem[] = [];
+  for (const it of await (await db()).getAll('outbox')) {
+    if (it.dest === OUTBOX_OWN && (it.owner ?? ownScope(it.kind, it.id) ?? dest) !== dest) notices++;
+    else if (it.dest && it.dest !== OUTBOX_OWN && it.dest !== dest) elsewhere++;
+    else if (it.rejected) refused.push({ key: it.key, kind: it.kind, id: it.id, error: it.lastError ?? 'Refused by the server.', attempts: it.attempts, queuedAt: it.queuedAt, ...(it.superseded ? { superseded: true } : {}) });
+    else waiting++;
+  }
+  refused.sort((a, b) => a.queuedAt - b.queuedAt);
+  return { waiting, refused, elsewhere, notices };
 }
 
-export async function markOutboxFailed(key: string, queuedAt: number, error: string, rejected = false): Promise<void> {
+/** Remove a sent row, unless the record changed again after `queuedAt` was read; remember its server. */
+export async function removeOutbox(key: string, queuedAt: number): Promise<void> {
+  const tx = (await db()).transaction(['outbox', 'delivered'], 'readwrite');
+  const cur = await tx.objectStore('outbox').get(key);
+  if (cur && cur.queuedAt === queuedAt) {
+    await tx.objectStore('outbox').delete(key);
+    if (cur.dest && FOLLOWS_DELIVERY.has(cur.kind)) await tx.objectStore('delivered').put({ key, dest: cur.dest });
+  }
+  await tx.done;
+  if (cur && cur.queuedAt === queuedAt && cur.dest && FOLLOWS_DELIVERY.has(cur.kind)) deliveredTo.set(key, cur.dest);
+}
+
+/**
+ * Settings → held records (review R03): rows queued for another server, or held with none known.
+ * `here`: the officer's choice to send them to the server connected now; `discard`: off the queue
+ * (the records stay on this device). Returns how many rows changed.
+ */
+export async function releaseHeld(action: 'here' | 'discard'): Promise<number> {
+  const here = outboxDestination();
+  if (action === 'here' && !here) return 0;
+  const tx = (await db()).transaction('outbox', 'readwrite');
+  let n = 0;
+  for (const row of await tx.store.getAll()) {
+    if (!row.dest || row.dest === here || row.dest === OUTBOX_OWN) continue;
+    if (action === 'discard') await tx.store.delete(row.key);
+    else await tx.store.put({ ...row, dest: here, rejected: false, attempts: 0, lastError: undefined, queuedAt: row.queuedAt + 1 });
+    n++;
+  }
+  await tx.done;
+  if (n && action === 'here') queued();
+  return n;
+}
+
+/**
+ * Settings → refused records (review R10): send the selected row again (`retry`), or take it off the
+ * queue for good (`dismiss`: the record stays on the device). Only the row named changes.
+ */
+export async function resolveRefused(key: string, action: 'retry' | 'dismiss'): Promise<boolean> {
   const tx = (await db()).transaction('outbox', 'readwrite');
   const cur = await tx.store.get(key);
-  if (cur && cur.queuedAt === queuedAt) await tx.store.put({ ...cur, attempts: cur.attempts + 1, lastError: error, rejected });
+  const ok = !!cur?.rejected;
+  if (cur && ok) {
+    if (action === 'dismiss') await tx.store.delete(key);
+    else await tx.store.put({ ...cur, rejected: false, superseded: undefined, attempts: 0, lastError: undefined, queuedAt: cur.queuedAt + 1 });
+  }
+  await tx.done;
+  if (ok && action === 'retry') queued();
+  return ok;
+}
+
+export async function markOutboxFailed(key: string, queuedAt: number, error: string, rejected = false, superseded = false): Promise<void> {
+  const tx = (await db()).transaction('outbox', 'readwrite');
+  const cur = await tx.store.get(key);
+  if (cur && cur.queuedAt === queuedAt) await tx.store.put({ ...cur, attempts: cur.attempts + 1, lastError: error, rejected, ...(superseded ? { superseded } : { superseded: undefined }) });
   await tx.done;
 }
 
@@ -968,11 +1143,15 @@ export async function enqueueAll(): Promise<number> {
   const d = await db();
   const [scans, obs, events, flags, lists] = await Promise.all([d.getAllKeys('scans'), d.getAllKeys('observations'), d.getAllKeys('hotEvents'), d.getAllKeys('flags'), d.getAllKeys('lists')]);
   const tx = d.transaction('outbox', 'readwrite');
-  for (const id of lists) await queue(tx.store, 'list', id);
-  for (const id of scans) await queue(tx.store, 'scan', id);
-  for (const id of obs) await queue(tx.store, 'observation', id);
-  for (const id of events) await queue(tx.store, 'hotEvent', id);
-  for (const id of flags) await queue(tx.store, 'flag', id);
+  // The officer's explicit choice: everything goes to the server connected now.
+  const now = Date.now();
+  for (const id of lists) await queue(tx.store, 'list', id, now, true);
+  for (const id of scans) await queue(tx.store, 'scan', id, now, true);
+  for (const id of obs) await queue(tx.store, 'observation', id, now, true);
+  for (const id of events) await queue(tx.store, 'hotEvent', id, now, true);
+  for (const id of flags) await queue(tx.store, 'flag', id, now, true);
+  // Rows of any other kind held with no known server (from before 1.6.7) go too (review R03).
+  for (const row of await tx.store.getAll()) if (row.dest === OUTBOX_HELD) await tx.store.put({ ...row, dest: SELF_SCOPED.has(row.kind) ? OUTBOX_OWN : outboxDestination() });
   await tx.done;
   return scans.length + obs.length + events.length + flags.length + lists.length;
 }
@@ -981,11 +1160,11 @@ export async function enqueueAll(): Promise<number> {
  * Several kv entries and one outbox row in a single transaction: all or nothing. The I-N signer
  * uses it so the chain head never advances past a statement that is not saved and queued.
  */
-export async function putKvsAndQueue(entries: readonly [string, unknown][], queueItems?: { kind: OutboxKind; id: string } | readonly { kind: OutboxKind; id: string }[]): Promise<void> {
+export async function putKvsAndQueue(entries: readonly [string, unknown][], queueItems?: QueueItem | readonly QueueItem[]): Promise<void> {
   const items = queueItems ? (Array.isArray(queueItems) ? queueItems : [queueItems]) : [];
   const tx = (await db()).transaction(['kv', 'outbox'], 'readwrite');
   for (const [key, value] of entries) await tx.objectStore('kv').put(value, key);
-  for (const it of items) await queue(tx.objectStore('outbox'), it.kind, it.id);
+  for (const it of items) await queue(tx.objectStore('outbox'), it.kind, it.id, undefined, false, it.owner);
   await tx.done;
   if (items.length) queued();
 }
@@ -997,6 +1176,25 @@ export async function getKv<T>(key: string): Promise<T | undefined> {
 /** Every kv value whose key starts with `prefix`. */
 export async function getKvsByPrefix<T>(prefix: string): Promise<T[]> {
   return (await (await db()).getAll('kv', IDBKeyRange.bound(prefix, `${prefix}\uffff`))) as T[];
+}
+
+/** Every kv entry whose key starts with `prefix`, with its key. */
+export async function getKvEntriesByPrefix<T>(prefix: string): Promise<[string, T][]> {
+  const d = await db();
+  const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`);
+  const [keys, values] = await Promise.all([d.getAllKeys('kv', range), d.getAll('kv', range)]);
+  return keys.map((k, i) => [String(k), values[i] as T]);
+}
+
+/**
+ * A notice job from before 1.6.7 whose server is now known (review R03): it waits for that server.
+ * Unchanged when the row changed meanwhile.
+ */
+export async function setOutboxOwner(key: string, queuedAt: number, owner: string): Promise<void> {
+  const tx = (await db()).transaction('outbox', 'readwrite');
+  const cur = await tx.store.get(key);
+  if (cur && cur.queuedAt === queuedAt && cur.dest === OUTBOX_OWN && !cur.owner) await tx.store.put({ ...cur, owner });
+  await tx.done;
 }
 
 /** Owner 15/12/2026: official warnings listed per plate, `warning:<plate key>:<scan id>` (see PlateWarning). */
@@ -1039,7 +1237,9 @@ export async function replaceAll(data: {
   merge: boolean;
 }): Promise<void> {
   const d = await db();
-  const tx = d.transaction(['lists', 'scans', 'observations', 'dismissed', 'flags', 'hotEvents', 'kv', 'outbox'], 'readwrite');
+  const tx = d.transaction(['lists', 'scans', 'observations', 'dismissed', 'flags', 'hotEvents', 'kv', 'outbox', 'delivered'], 'readwrite');
+  // Records the restore replaces lose where they went: a later change goes to the server connected then.
+  const forgotten: string[] = [];
   const jobs = await tx.objectStore('outbox').getAll();
   const guard = await protection(await evidenceRows(tx.objectStore('scans')), await tx.objectStore('observations').getAll(), jobs, tx.objectStore('kv'));
   if (guard.connected && data.merge) {
@@ -1078,7 +1278,7 @@ export async function replaceAll(data: {
         const key = RESTRICTION_REPORT_PREFIX + report.id;
         if (data.merge && await reports.getKey(key)) continue;
         await reports.put(report, key);
-        if (pending) await queue(outbox, 'restrictionReport', report.id);
+        if (pending) await queue(outbox, 'restrictionReport', report.id, Date.now(), true);
       }
     }
     if (data.hotEvents) {
@@ -1090,6 +1290,13 @@ export async function replaceAll(data: {
       for (const f of data.flags) await tx.objectStore('flags').put(f);
     }
     if (!data.merge) {
+      const sentTo = tx.objectStore('delivered');
+      for (const prefix of ['scan:', 'observation:', ...(data.hotEvents ? ['hotEvent:'] : [])]) {
+        for (const key of await sentTo.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`))) {
+          await sentTo.delete(key);
+          forgotten.push(String(key));
+        }
+      }
       await tx.objectStore('lists').clear();
       await tx.objectStore('scans').clear();
       await tx.objectStore('observations').clear();
@@ -1110,11 +1317,12 @@ export async function replaceAll(data: {
     for (const l of data.lists) {
       await tx.objectStore('lists').put(l);
       // WS5: restored lists go to the backend too (last edit wins there, by each list's updatedAt).
-      await queue(tx.objectStore('outbox'), 'list', l.id);
+      await queue(tx.objectStore('outbox'), 'list', l.id, Date.now(), true);
     }
     for (const o of data.observations) await tx.objectStore('observations').put(o);
     for (const s of data.scans) await tx.objectStore('scans').put(s);
     await tx.done;
+    for (const key of forgotten) deliveredTo.delete(key);
   } catch (error) {
     try { tx.abort(); } catch { /* already aborted */ }
     await tx.done.catch(() => undefined);

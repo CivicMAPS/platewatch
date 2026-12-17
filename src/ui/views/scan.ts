@@ -761,7 +761,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (hotAnswer) {
       // Confirmed and Dismiss are logged against the officer number: without one, the pop-up asks for it.
       if (hotAnswer !== 'code1' && !currentOfficer()) return openFromAlert(item, button);
-      const answered = respond(hotAnswer, '').catch((e: unknown) => app.toast(`Hot-list answer not logged: ${(e as Error).message}`, 'error'));
+      // This capture's own group: another hit may be on screen or waiting (R05 follow-up).
+      const answered = respond(hotAnswer, '', undefined, item.rt.hot?.map((h) => h.scanId) ?? []).catch((e: unknown) => app.toast(`Hot-list answer not logged: ${(e as Error).message}`, 'error'));
       // The next hot banner opens a new pop-up: this answer settles first, so it is logged against
       // its own hit (PR #46 review). Code 1 never waits.
       if (hotAnswer !== 'code1') await answered;
@@ -1016,7 +1017,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         // queued (older native builds still send it: drop it here too).
         if (isEmptyManualCapture(s)) { void patrol.release({path:s.path}); return; }
         void logDiag('sighting', { mode, listId: selected?.id ?? null, manual: !!s.manual, captureMode: s.captureMode, plate: s.plate, raw: s.raw ?? s.plate, badge: s.badge ?? '', state: s.state ?? '', stateSource: s.stateSource ?? null, zoom: s.zoom, fix: fixInfo(location, s.at) });
-        const item: (typeof queue)[number] = {s,list:selected,variants:[] as string[],variantFrames:[] as Required<PlateVariant>[],...(s.badge ? {badge:s.badge} : {}),meta:{capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
+        const item: (typeof queue)[number] = {s,list:selected,variants:[] as string[],variantFrames:[] as Required<PlateVariant>[],...(s.badge ? {badge:s.badge} : {}),meta:{...(currentOfficer() ? {officerNumber:currentOfficer()} : {}),capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
           locationAgeMs:location ? s.at-location.timestamp:null,userAgent:navigator.userAgent,
           ...captureContext(selected, s.at)}};
         // Owner decision 2026-12-06: dismissed earlier this session near here → not queued again.

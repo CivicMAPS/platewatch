@@ -10,12 +10,12 @@
 - No personal data in the repository: tests use synthetic plates, officers and lists only.
 - Response time: first page under 500 ms on 100,000 scans.
 
-## Decisions needed
+## Owner decisions, 18/12/2026
 
-1. **PE area** means the list's patrol zone (parking enforcement area). Confirm, or name the field it should use.
-2. **Infringement type** means the offence code of an infringement issued from that sighting (and an official warning for that code). Should sightings with no infringement be findable by their scan outcome too (e.g. "Overstay", "Valid permit")?
-3. **Officer** list: officers and patrolling supervisors with an officer number, active, in this console's branch. Include inactive officers so old sightings can still be found?
-4. Default page size 50: acceptable?
+1. **Area filters:** enforcement areas (shown by name or number, as the council uses them) and residential parking areas (RPA numbers, e.g. RPA-09), both built from this council's lists.
+2. **Infringement type:** offence codes of infringements issued from the sighting (and official warnings), plus the scan outcomes **Overstay** and **Valid permit**, so sightings with no infringement can be found too.
+3. **Officer:** searchable by officer number within the branch, including officers no longer with the branch. **Exception:** governance and audit staff can search sightings from every branch of their council (never another council). This needs a governance/audit grant in the control schema and a server query across that council's branch schemas; the officer list then shows each officer with their branch.
+4. **Page size:** 50 per page. On desktop the size can be raised in steps of 50 (50, 100, 150, 200; the server caps a page at 200).
 
 ## Done when
 

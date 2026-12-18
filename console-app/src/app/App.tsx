@@ -7,13 +7,17 @@ import { AuthProvider, useAuth } from '../features/auth/auth-context';
 import LoginPage from '../features/auth/LoginPage';
 import { ThemeProvider } from '../features/theme/ThemeProvider';
 import NotPorted from '../pages/NotPorted';
+import LivePage from '../features/live/LivePage';
+import { ToastProvider } from '../components/ui';
 import { allowed, PAGE_LABEL, type PageKey } from './nav';
 
 /** As CommandMAPS (app/App.tsx): one query client, auth, theme, router; sign-in until signed in. */
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, retry: 1 } } });
 
 /** Pages already ported replace NotPorted here, one commit each (WORKPLAN step 3). */
-const PAGES: Partial<Record<PageKey, () => ReactNode>> = {};
+const PAGES: Partial<Record<PageKey, () => ReactNode>> = {
+  live: () => <Routes><Route index element={<LivePage />} /><Route path=":id" element={<LivePage />} /></Routes>,
+};
 
 function Gate() {
   const { auth } = useAuth();
@@ -38,9 +42,11 @@ export function App() {
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
           <ThemeProvider>
-            <BrowserRouter basename="/console/next">
-              <Gate />
-            </BrowserRouter>
+            <ToastProvider>
+              <BrowserRouter basename="/console/next">
+                <Gate />
+              </BrowserRouter>
+            </ToastProvider>
           </ThemeProvider>
         </AuthProvider>
       </QueryClientProvider>

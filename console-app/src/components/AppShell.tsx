@@ -7,6 +7,7 @@ import { useAuth } from '../features/auth/auth-context';
 import { useTheme } from '../features/theme/ThemeProvider';
 import { api, ROLE_LABEL } from '../lib/api';
 import { Icon } from './Icon';
+import Banners from '../features/live/Banners';
 
 /**
  * The console frame, copied from CommandMAPS (components/AppShell.tsx): navy header with the
@@ -89,6 +90,7 @@ export default function AppShell() {
 
       {summary.error ? <div className="bg-status-emergency/10 px-4 py-2 text-sm text-status-emergency" role="alert">{(summary.error as Error).message}</div> : null}
       <main className="flex-1 overflow-auto">
+        <Banners />
         <Outlet />
       </main>
       <footer className="px-3 py-1 text-right text-[11px] text-civic-neutral-400">v{__APP_VERSION__}</footer>

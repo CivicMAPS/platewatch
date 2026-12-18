@@ -12,6 +12,13 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 18/12/2026 · Step 3: Live page (first ported page)
+
+- `features/live/`: `alerts.ts` (types, status labels, `useMyAlerts` every 4 s, `useAlertAction`), `Banners.tsx` (on every page, in `AppShell` above the page: Code 1 red, soft Code 1 amber, timers, Open, Acknowledge / Radio OK / No response / Clear as in the current console), `useSiren.ts` (Code 1 siren or soft chime while one is active for this console; sets `html[data-siren]` for tests), `LivePage.tsx` (alerts table, hot-list hits, alert detail at `/live/:id`).
+- `components/ui.tsx` and `ui.css`: shared parts carried over from the current console (pills, plate, hot banner, `dl.kv`, timeline, thumbs, `table.data`), `stamp`/`clock`/`elapsed`/`fmtIN`, `Where`/`MapLink`, `Card`, `Table`, `AuthImage` (evidence with the sign-in), `ToastProvider`/`useToast`.
+- Smoke: a handset key is registered and approved, raises a Code 1. The banner shows on another page with the siren; Open shows the detail; Acknowledge stops the siren; Clear (outcome by prompt) closes the banner and the life cycle shows it. Screenshots: `console-next-code1.png`, `console-next-live.png`.
+- Next: Infringements (list, detail with photos and evidence PDF, void decision, case class, payment), then To post.
+
 ### 18/12/2026 · Step 2: CommandMAPS shell and sign-in
 
 - `components/AppShell.tsx` follows CommandMAPS: a navy header with the product name in accent, the nav, who is signed in, a theme button and Sign out; on a phone a menu button. The current console's grouping is kept for now (Live on its own; Operational, Staff, Audit / review menus; `app/nav.ts`) until the owner organises the nav (step 5). Badges come from `/api/console/summary` every 4 s (Live: open alerts; Infringements: void requests; Devices: pending).

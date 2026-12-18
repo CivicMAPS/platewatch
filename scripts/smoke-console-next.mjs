@@ -24,6 +24,7 @@ if (!DB) {
 const PORT = 4192;
 const ORIGIN = `http://localhost:${PORT}`;
 const TOKEN = randomBytes(24).toString('base64url');
+const DEVICE = randomBytes(24).toString('base64url');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function findChrome() {
@@ -89,7 +90,7 @@ async function main() {
   const dir = await mkdtemp(join(tmpdir(), 'platewatch-console-next-'));
   const server = spawn(process.execPath, [join(root, 'dist-server', 'server.mjs')], {
     cwd: root,
-    env: { ...process.env, DATABASE_URL: DB, PLATEWATCH_DEVICE_TOKEN: randomBytes(24).toString('base64url'), PLATEWATCH_CONSOLE_TOKEN: TOKEN, PORT: String(PORT), PLATEWATCH_AUTH_MODE: 'development', PLATEWATCH_PHOTO_DIR: join(dir, 'photos'), PLATEWATCH_COUNCIL: 'com' },
+    env: { ...process.env, DATABASE_URL: DB, PLATEWATCH_DEVICE_TOKEN: DEVICE, PLATEWATCH_CONSOLE_TOKEN: TOKEN, PORT: String(PORT), PLATEWATCH_AUTH_MODE: 'development', PLATEWATCH_PHOTO_DIR: join(dir, 'photos'), PLATEWATCH_COUNCIL: 'com' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -112,6 +113,20 @@ async function main() {
     return j;
   };
   await api('/api/console/staff', null, { id: 'S1', name: 'Demo Supervisor A', role: 'team_supervisor', team: 'A' });
+  await api('/api/console/staff', 'S1', { id: 'O1', name: 'Demo Officer', role: 'officer', officerNumber: '4471', team: 'A' });
+  // A handset: its signing key registered and approved (the server takes the officer from it).
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const jwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
+  const reg = await fetch(`${ORIGIN}/api/devices/register`, { method: 'POST', headers: { Authorization: `Bearer ${DEVICE}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ publicJwk: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y }, label: 'Smoke handset', officerNumber: '4471' }) }).then((r) => r.json());
+  if (!reg.keyId) throw new Error(`device register: ${JSON.stringify(reg)}`);
+  await api(`/api/console/devices/${reg.keyId}/decision`, 'S1', { approve: true });
+  /** The handset raising a Code 1 (officer duress), as the field app does. */
+  const code1 = async (id) => {
+    const r = await fetch(`${ORIGIN}/api/code1`, { method: 'POST', headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': reg.keyId, 'X-Officer-Number': '4471', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, cause: 'officer_duress', at: Date.now(), location: { lat: -37.8136, lng: 144.9631, accuracyM: 5 } }) });
+    if (!r.ok) throw new Error(`code1: ${r.status} ${await r.text()}`);
+  };
 
   const shots = process.env.SMOKE_SCREENSHOTS ?? join(root, 'smoke-screenshots');
   await mkdir(shots, { recursive: true });
@@ -123,6 +138,8 @@ async function main() {
     p.on('pageerror', (e) => problems.push(e.message));
     p.on('console', (m) => { if (m.type() === 'error') problems.push(`${m.text()} ${m.location()?.url ?? ''}`); });
     const path = () => p.evaluate(() => location.pathname);
+    let answer = '';
+    p.on('dialog', (d) => void d.accept(answer));
     console.log('New console (React) smoke test');
 
     // Sign-in: the legacy console token, then who you are from the roster (development mode).
@@ -138,6 +155,28 @@ async function main() {
     check(who === 'Team supervisor · Demo Supervisor A · team A', 'signs in with the console token and the roster', who);
     await until(async () => (await path()) === '/console/next/live', 'the Live page');
     check(true, 'opens on Live', await path());
+
+    // Live (officer safety): a Code 1 from a handset shows on every page with its siren; Open shows its
+    // detail; Acknowledge stops the siren; Clear (with an outcome) closes it.
+    await p.goto(`${ORIGIN}/console/next/lists`);
+    await until(() => p.evaluate(shown('[data-testid=who]')), 'the console');
+    await code1('c1-smoke');
+    await until(() => p.evaluate(shown('.hot-banner[data-kind=code1][data-status=active]')), 'the Code 1 banner');
+    check((await p.evaluate(() => document.documentElement.dataset.siren)) === 'code1', 'a Code 1 from a handset shows its red banner on another page, with the siren', 'code1');
+    await p.screenshot({ path: join(shots, 'console-next-code1.png') });
+    await clickUntil(p, '.hot-banner[data-kind=code1] button.act', shown('[data-testid=alert-detail-body][data-alert=c1-smoke]'));
+    check((await path()) === '/console/next/live/c1-smoke', 'Open shows the alert on Live, at its own address', await path());
+    const row = await p.$eval('[data-alert-row=c1-smoke]', (r) => r.textContent);
+    check(row.includes('Code 1') && row.includes('4471'), 'the alert is listed on Live with the officer', row);
+    await clickUntil(p, '.hot-banner[data-kind=code1] button.act.ack', () => document.querySelector('.hot-banner[data-kind=code1]')?.dataset.status === 'acknowledged');
+    await until(() => p.evaluate(() => !document.documentElement.dataset.siren), 'the siren to stop');
+    check(true, 'Acknowledge stops the siren and the banner stays until cleared', 'acknowledged');
+    answer = 'Officer safe (smoke test)';
+    await clickUntil(p, '.hot-banner[data-kind=code1] button.act.ack', gone('.hot-banner[data-kind=code1]'));
+    await until(() => p.$eval('[data-testid=life-cycle]', (l) => l.textContent.includes('code1 cleared')), 'the life cycle to show the clearing');
+    const cycle = await p.$eval('[data-testid=life-cycle]', (l) => l.textContent);
+    check(cycle.includes('Officer safe (smoke test)'), 'Clear with an outcome closes the banner; the life cycle records it', cycle);
+    await p.screenshot({ path: join(shots, 'console-next-live.png') });
 
     // Every page of the current console opens from the new nav, at its own address.
     const opened = [];

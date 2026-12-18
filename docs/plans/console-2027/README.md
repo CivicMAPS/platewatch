@@ -24,7 +24,7 @@ Each workstream merges on its own, through the AGENTS.md workflow (branch and PR
 
 | # | Question | Answer |
 | --- | --- | --- |
-| 1 | Technology | **Open.** The owner asked which is better long term. Recommendation now: a React and TypeScript console, ported from CommandMAPS (see WS1). Awaiting the owner's choice. |
+| 1 | Technology | **React and TypeScript (owner approved 18/12/2026).** React, React Router, TanStack Query, Tailwind and Vite, ported from CommandMAPS. Built to static files served by the PlateWatch server under the same security policy. Work in small, regular commits; progress recorded for a second agent in `HANDOFF.md`. |
 | 2 | Map provider | Google Maps, as CommandMAPS has it (Map ID `aadaf0ce47fb616839a32e81`). |
 | 3 | Navigation | Copy the CommandMAPS console over first; organise the navigation after that, on the copied shell. The grouping table in WS1 is a starting point only. |
 | 4 | Area filters | Enforcement areas (by name or number, as the council uses) and residential parking areas. |

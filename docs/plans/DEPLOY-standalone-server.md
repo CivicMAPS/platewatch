@@ -423,3 +423,32 @@ server, late classing of rolling-deploy notices) and the 1.6.8 version bump. It 
 
 **Rollback.** Set the service back to task definition `:16` (the 1.6.7 image runs on the migrated
 schema, R3), or restore `pre-v168-20261217` (later writes are lost).
+
+## 15. Deploy log, 18/12/2026: `177beb1` (1.6.9)
+
+Agent-run (Claude Code) on the owner's approval of 18/12/2026 ("Merge once all green then start the
+build tag deploy workflow for latest version of main"). It deploys `main` at
+`177beb1cf0ea72bc7df7a316e4515486a25de337`: #102 and #104 (print reliability, border permits), #103,
+#105 (thermal and time-of-day camera pacing), #106 and #107 (console list editing: one list per
+name, one entry per plate), #108 (Codex fixes to the list editor and the add-only duplicate check,
+`AGENTS.md`, version 1.6.9). It carries no migrations. Run as in §13: CDK from a clean worktree,
+Docker with the proxy CA as the Dockerfile's optional `ca` build secret (not kept in the image).
+AWS sign-in by `aws login --remote`.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `177beb1` (test, apk, backend, infrastructure); Codex review of #108's head `3ac6cc9` with no findings | Green |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:17` (image `d303a6b0…`, rollout `COMPLETED`); manual snapshot `pre-v169-20261218` | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, a template comparison with the live stack, then `--method=prepare-change-set` (`pw-177beb1`) | `PlateWatchDns`: no differences. `PlateWatchApp`: image `d303a6b0…` → `1a4f632fc70eca0702b3421d4d414624081f989ae523da6392c1d7cab06058b5`; the only other differences are three `→`/`…` characters the live template holds as `?`. Change set (task definition replaced, service modified) deleted unexecuted |
+| R1 | Restored `pre-v169-20261218` to `platewatch-rehearsal-v169` (same subnet group and security group, no public access) | Available |
+| R2 | One-off task, image `1a4f632f…`, live configuration with `PGHOST` pointed at the copy | `data still in schema public` warning; no migrations pending; `listening`. No error lines |
+| R3 | One-off task, live image `d303a6b0…` (1.6.8), against the same copy | `listening`; no errors |
+| R4 | Deleted the instance (no final snapshot) and both rehearsal task definitions | Deleting |
+| P5 | `cdk deploy PlateWatchApp --exclusively` (synthesised image checked as the rehearsed `1a4f632f…`) | Stack updated; `TestIssues = on` |
+| P6 | Rollout | Task definition `:18`, rollout `COMPLETED`, 1 of 1 running on `1a4f632f…`. Task log: `listening`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, version 1.6.9, features unchanged; `/` and `/console/` 200. Release gates: all 4 satisfied |
+| P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets |
+| P10 | Tag `v1.6.9` on `177beb1` | **Open:** pushed by the owner (the agent's git proxy refuses tag pushes) |
+
+**Rollback.** Set the service back to task definition `:17` (the 1.6.8 image runs on this schema,
+R3), or restore `pre-v169-20261218` (later writes are lost).

@@ -60,7 +60,12 @@ async function api(method, path, body) {
   });
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
-  if (!res.ok) throw new Error((data && data.message) || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const err = new Error((data && data.message) || `HTTP ${res.status}`);
+    // The server's reason (e.g. duplicate_name) and details, for screens that answer a refusal.
+    err.status = res.status; err.code = data && data.error; err.details = data && data.details;
+    throw err;
+  }
   return data;
 }
 async function imageUrl(path) {
@@ -667,12 +672,17 @@ const VIEWS = {
   // (two lists on one kerb, side and part) and deleting many lists at once.
   lists() {
     const sup = isManager();
+    // Owner 18/12/2026: a list opens to show and edit its entries.
+    if (S.listEdit) return listEditor();
     if (!S.data.lists) return h('section', { class: 'card' }, h('h2', {}, 'Lists'), h('p', { class: 'muted', 'data-testid': 'lists-loading' }, 'Loading lists…'));
     const d = S.data.lists;
     const ui = listUi();
     const all = d.lists;
     const dup = duplicateGroups(all);
-    const shown = filterLists(all, ui, dup);
+    // Owner 18/12/2026: permit and hot lists with the same name ("COPP-RPA-9" / "COPP-RPA-09"), to merge.
+    const named = nameGroupsById(d.nameDuplicates || []);
+    const namedCount = (d.nameDuplicates || []).length;
+    const shown = filterLists(all, ui, dup, named);
     const pages = Math.max(1, Math.ceil(shown.length / ui.size));
     if (ui.page > pages) ui.page = pages;
     const rows = shown.slice((ui.page - 1) * ui.size, ui.page * ui.size);
@@ -700,7 +710,13 @@ const VIEWS = {
       h('button', { class: 'btn', 'data-testid': 'lists-next', disabled: ui.page >= pages ? true : null, onclick: () => set('page', ui.page + 1) }, 'Next ›'),
       h('label', { class: 'small' }, 'Per page ', h('select', { 'data-testid': 'lists-size', onchange: (e) => { ui.size = Number(e.target.value); ui.page = 1; draw(); } },
         [25, 50, 100, 200].map((n) => h('option', { value: n, selected: ui.size === n ? true : null }, String(n))))));
+    const firstGroup = namedCount ? (d.nameDuplicates[0].ids || []).map((id) => (all.find((l) => l.id === id) || {}).name || id) : [];
     return h('section', { class: 'card' }, h('h2', {}, 'Lists'),
+      S.listMerge ? mergeCard() : null,
+      namedCount && ui.show !== 'names' ? h('div', { class: 'notice alert', 'data-testid': 'lists-name-duplicates' },
+        h('strong', {}, `${namedCount} ${namedCount === 1 ? 'list name is' : 'list names are'} used more than once`),
+        ` (e.g. ${firstGroup.join(' and ')}). Each permit or hot list should exist once: merge them so every plate is on one list. `,
+        h('button', { class: 'btn', 'data-testid': 'lists-show-names', onclick: () => set('show', 'names') }, 'Review and merge')) : null,
       h('p', { class: 'muted small' }, d.mode === 'enforcementmaps'
         ? 'EnforcementMAPS mode: the lists published here reach every handset, read-only. Officers\' own lists are kept for each officer.'
         : 'Development mode: every list syncs both ways between all handsets; the latest edit wins. Lists published here reach every handset too.'),
@@ -716,9 +732,10 @@ const VIEWS = {
         select('source', 'Source', [['', 'All'], ['system', 'System'], ['officer', 'Officer']]),
         select('pea', 'PEA', [['', 'All'], ['-', 'None'], ...zones.map((z) => [z, z])]),
         select('rpa', 'RPA', [['', 'All'], ['-', 'None'], ...areas.map((a) => [a, a])]),
-        select('show', 'Show', [['', 'All lists'], ['duplicates', `Duplicates (${dupCount})`], ['unsigned', 'Kerbs with no signs'], ['selected', `Selected (${ui.selected.size})`]]),
+        select('show', 'Show', [['', 'All lists'], ['names', `Same name (${named.size})`], ['duplicates', `Duplicates (${dupCount})`], ['unsigned', 'Kerbs with no signs'], ['selected', `Selected (${ui.selected.size})`]]),
         ui.q || ui.type || ui.source || ui.pea || ui.rpa || ui.show ? h('button', { class: 'btn', 'data-testid': 'lists-clear', onclick: () => { Object.assign(ui, { q: '', type: '', source: '', pea: '', rpa: '', show: '', page: 1 }); draw(); } }, 'Clear') : null),
       ui.show === 'duplicates' ? h('p', { class: 'muted small' }, 'Two or more lists on the same kerb (street, cross streets, side and part). Each group is shown together; keep one list and delete the others.') : null,
+      ui.show === 'names' ? h('p', { class: 'muted small' }, 'Permit and hot lists whose names match when case, spacing and leading zeros are ignored (COPP-RPA-9 = COPP-RPA-09). Each group is shown together: Merge… combines its entries into one list, one entry per plate, and deletes the others.') : null,
       sup ? h('div', { class: 'row', 'data-testid': 'lists-bulk' },
         h('span', { class: 'small', 'data-testid': 'lists-selected' }, `${ui.selected.size} selected`),
         h('button', { class: 'btn', 'data-testid': 'lists-select-matching', disabled: shown.length ? null : true, onclick: () => { shown.forEach((l) => ui.selected.add(l.id)); draw(); } }, `Select all ${shown.length} matching`),
@@ -729,12 +746,17 @@ const VIEWS = {
       table([sup ? h('input', { type: 'checkbox', 'aria-label': 'Select this page', 'data-testid': 'lists-select-page', checked: pageAll ? true : null,
         onchange: (e) => { rows.forEach((l) => (e.target.checked ? ui.selected.add(l.id) : ui.selected.delete(l.id))); draw(); } }) : '', 'List', 'Type', 'Source', 'Entries', 'Updated', 'By', ''], rows.map((l) => [
         sup ? tick(l) : '',
-        h('div', {}, l.name || l.id, dup.has(l.id) ? h('span', {}, ' ', pill('pending', `Duplicate ×${dup.get(l.id)}`)) : null, where(l)),
+        h('div', {}, h('button', { class: 'linkish', 'data-testid': 'list-open', title: 'Open this list', onclick: () => openList(l.id) }, l.name || l.id),
+          dup.has(l.id) ? h('span', {}, ' ', pill('pending', `Duplicate ×${dup.get(l.id)}`)) : null,
+          named.has(l.id) ? h('span', {}, ' ', pill('alert', `Same name ×${named.get(l.id).length}`)) : null, where(l)),
         TYPE[l.type] || l.type,
         l.source === 'system' ? pill('active', 'System') : h('span', {}, pill('pending', 'Officer'), ' ', h('span', { class: 'mono small' }, l.ownerOfficer || '')),
         l.type === 'hot' || l.type === 'allow' ? String(l.entries ?? 0) : '—',
         h('span', { class: 'mono small' }, stamp(l.updatedAt)), l.updatedBy || '—',
-        sup ? h('button', { class: 'btn', 'data-testid': 'list-delete', onclick: () => deleteServerList(l) }, 'Delete') : '',
+        h('div', { class: 'row nowrap' },
+          h('button', { class: 'btn', 'data-testid': 'list-open-button', onclick: () => openList(l.id) }, 'Open'),
+          sup && named.has(l.id) ? h('button', { class: 'btn primary', 'data-testid': 'list-merge', onclick: () => openMerge(named.get(l.id)) }, 'Merge…') : null,
+          sup ? h('button', { class: 'btn', 'data-testid': 'list-delete', onclick: () => deleteServerList(l) }, 'Delete') : null),
       ])),
       rows.length ? pager() : null);
   },
@@ -777,14 +799,33 @@ async function publishLists(input) {
     const addOnly = data.schema === 'platewatch.melbourne_system_lists.v1';
     // Check the whole file first (valid lists, this context's council), so a refused batch publishes nothing.
     let otherCouncil = 0;
+    const dupNames = new Set();
     for (let i = 0; i < lists.length; i += 200) {
       const chk = await api('POST', '/api/console/lists/publish', { lists: lists.slice(i, i + 200), from: f.name, checkOnly: true });
       otherCouncil += chk.warning ? chk.warning.count : 0;
+      // Owner 18/12/2026: permit or hot lists that match a list already held by name (COPP-RPA-9 / COPP-RPA-09).
+      for (const g of (chk.duplicates && chk.duplicates.groups) || []) dupNames.add([...g.incoming, ...g.held].map((x) => x.name).filter((n, k, a) => a.indexOf(n) === k).join(' = '));
     }
+    // And lists in this file that match each other (the check sees one batch at a time).
+    const inFile = new Map();
+    for (const l of lists) {
+      if (!l || (l.type !== 'allow' && l.type !== 'hot')) continue;
+      const k = `${l.type} ${listNameKey(l.name)}`;
+      if (listNameKey(l.name)) inFile.set(k, [...(inFile.get(k) || []), l]);
+    }
+    for (const g of inFile.values()) if (new Set(g.map((l) => l.id)).size > 1) dupNames.add(g.map((l) => l.name).join(' = '));
     if (otherCouncil && !confirm(`${otherCouncil} of these lists belong to another council than ${publishTarget(S.data.lists && S.data.lists.council)}. Development mode publishes them to every handset on this server. Publish anyway?`)) return;
-    let published = 0;
-    for (let i = 0; i < lists.length; i += 200) published += (await api('POST', '/api/console/lists/publish', { lists: lists.slice(i, i + 200), from: f.name, ...(addOnly ? { addOnly } : {}) })).published;
-    toast(`${published} list${published === 1 ? '' : 's'} published to every handset.${addOnly ? ` ${lists.length - published} already held.` : ''}`);
+    const merge = dupNames.size > 0;
+    if (merge) {
+      const sample = [...dupNames].slice(0, 8).map((n) => `• ${n}`).join('\n');
+      if (!confirm(`${dupNames.size} list${dupNames.size === 1 ? ' has' : 's have'} the same name as another list:\n\n${sample}${dupNames.size > 8 ? `\n… and ${dupNames.size - 8} more` : ''}\n\nA list is never published twice. Merge each group into one list (one entry per plate; this file's entries win where they disagree)? Cancel publishes nothing.`)) return;
+    }
+    let published = 0; let merged = 0;
+    for (let i = 0; i < lists.length; i += 200) {
+      const r = await api('POST', '/api/console/lists/publish', { lists: lists.slice(i, i + 200), from: f.name, ...(addOnly ? { addOnly } : {}), ...(merge ? { mergeDuplicates: true } : {}) });
+      published += r.published; merged += r.mergedDuplicates || 0;
+    }
+    toast(`${published} list${published === 1 ? '' : 's'} published to every handset.${merged ? ` ${merged} duplicate list${merged === 1 ? '' : 's'} merged in.` : ''}${addOnly ? ` ${lists.length - published} already held.` : ''}`);
     await refresh();
   } catch (e) { toast(e.message); }
 }
@@ -828,7 +869,7 @@ function listHaystack(l) {
     ...(l.payStay || []), ...(l.meters || []), ...(l.codes || []).map(controlLabel), ...(l.codes || []), ...(l.plates || []), ...(l.permitNos || []), l.ownerOfficer, l.updatedBy]
     .filter(Boolean).join(' ').toLowerCase();
 }
-function filterLists(all, ui, dup) {
+function filterLists(all, ui, dup, named = new Map()) {
   const words = ui.q.toLowerCase().split(/\s+/).filter(Boolean);
   const out = all.filter((l) =>
     (!ui.type || l.type === ui.type) &&
@@ -836,10 +877,12 @@ function filterLists(all, ui, dup) {
     (!ui.pea || (ui.pea === '-' ? !l.patrolZone : l.patrolZone === ui.pea)) &&
     (!ui.rpa || (ui.rpa === '-' ? !l.rpa : String(l.rpa || '').toUpperCase() === ui.rpa)) &&
     (ui.show !== 'duplicates' || dup.has(l.id)) &&
+    (ui.show !== 'names' || named.has(l.id)) &&
     (ui.show !== 'unsigned' || ((l.type === 'timed') && !(l.codes || []).length)) &&
     (ui.show !== 'selected' || ui.selected.has(l.id)) &&
     (!words.length || (() => { const hay = listHaystack(l); return words.every((w) => hay.includes(w)); })()));
   if (ui.show === 'duplicates') out.sort((x, y) => (kerbKey(x) || '').localeCompare(kerbKey(y) || '') || (x.source === y.source ? 0 : x.source === 'system' ? -1 : 1));
+  if (ui.show === 'names') out.sort((x, y) => `${x.type} ${listNameKey(x.name)}`.localeCompare(`${y.type} ${listNameKey(y.name)}`, 'en', { numeric: true }) || (y.entries || 0) - (x.entries || 0));
   return out;
 }
 
@@ -896,6 +939,320 @@ async function deleteServerList(l) {
   try { const chk = await api('POST', '/api/console/lists/delete', { ids: [l.id], checkOnly: true }); warn = scannedWarning(chk.scannedToday || 0, chk.lastScanAt || 0); } catch { /* the delete itself reports errors */ }
   if (!confirm(`Delete "${l.name || l.id}" from every handset?${warn}`)) return;
   try { await api('POST', `/api/console/lists/${encodeURIComponent(l.id)}/delete`); toast('List deleted.'); } catch (e) { toast(e.message); }
+  await refresh();
+}
+
+/* ───────────── Owner 18/12/2026: open a list, edit its entries, merge lists with the same name ───────────── */
+
+/** Mirrors src/lib/listDuplicates.ts listNameKey: case, punctuation and leading zeros ignored (COPP-RPA-9 = COPP-RPA-09). */
+function listNameKey(name) {
+  const parts = String(name || '').replace(/İ/g, 'I').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/[a-z]+|[0-9]+/g) || [];
+  return parts.map((p) => (/^[0-9]+$/.test(p) ? p.replace(/^0+(?=[0-9])/, '') : p)).join(' ');
+}
+/** Mirrors src/lib/plate.ts plateKey: the plate for comparing (upper case, letters and digits only). */
+const plateKeyOf = (p) => String(p || '').replace(/İ/g, 'I').normalize('NFKD').replace(/\p{M}/gu, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+/** The server's same-name groups as list id → the ids in its group. */
+function nameGroupsById(groups) {
+  const out = new Map();
+  for (const g of groups) for (const id of g.ids) out.set(id, g.ids);
+  return out;
+}
+/** Plates entered more than once: plate → the entries' indexes. */
+function repeatedIn(entries) {
+  const by = new Map();
+  entries.forEach((e, i) => { const k = plateKeyOf(e.plate); if (k) by.set(k, [...(by.get(k) || []), i]); });
+  return new Map([...by].filter(([, ix]) => ix.length > 1));
+}
+const isBlank = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+/**
+ * Mirrors dedupeEntries (latest added kept, blanks filled from the others), for the editor's "Combine" button.
+ * The kept entry of each plate keeps its ID, so an open edit of a plate that was not repeated stays open with
+ * its unsaved changes (Codex review, PR #108); the editor closes only an edit of a combined plate.
+ */
+function combineRepeats(entries) {
+  const groups = new Map(); const order = [];
+  entries.forEach((e, i) => {
+    const k = plateKeyOf(e.plate) || `#${i}`;
+    if (!groups.has(k)) { groups.set(k, []); order.push(k); }
+    groups.get(k).push({ e, i });
+  });
+  return order.map((k) => {
+    const ranked = groups.get(k).sort((a, b) => ((b.e.addedAt || 0) - (a.e.addedAt || 0)) || (b.i - a.i));
+    const kept = { ...ranked[0].e, ...(plateKeyOf(ranked[0].e.plate) ? { plate: plateKeyOf(ranked[0].e.plate), key: plateKeyOf(ranked[0].e.plate) } : {}) };
+    for (const { e } of ranked.slice(1)) for (const [f, v] of Object.entries(e)) if (!['id', 'key', 'plate', 'addedAt'].includes(f) && isBlank(kept[f]) && !isBlank(v)) kept[f] = v;
+    return kept;
+  });
+}
+
+const ENTRY_FIELDS = {
+  allow: [['plate', 'Plate', 'text'], ['permitNo', 'Permit number', 'text'], ['label', 'Label (resident, address)', 'text'], ['validFrom', 'Valid from', 'date'], ['validTo', 'Valid to', 'date'],
+    ['rpa', 'RPA', 'text'], ['registrationState', 'State', 'text'], ['make', 'Make', 'text'], ['colour', 'Colour', 'text']],
+  hot: [['plate', 'Plate', 'text'], ['riskLevel', 'Risk level', 'risk'], ['alertMessage', 'Alert message (shown first on the pop-up)', 'text'], ['make', 'Make', 'text'], ['colour', 'Colour', 'text'], ['notes', 'Notes', 'textarea']],
+};
+const RISK_LEVEL = { caution: 'Caution', high: 'High risk', extreme: 'Extreme risk' };
+const RISK_TAG = { aggressive: 'Aggressive', previous_assault: 'Previous assault', spitting: 'Spitting', verbal_abuse: 'Verbal abuse', threats: 'Threats / intimidation', weapon_sighted: 'Weapon sighted', flees_evades: 'Flees / evades', other: 'Other' };
+const LIST_TYPE = { timed: 'Timed kerb', permit_zone: 'Permit zone', allow: 'Allow (permits)', hot: 'Hot list' };
+
+async function openList(id) {
+  S.listMerge = null;
+  S.listEdit = { id, loading: true, q: '', form: null, error: null, deleted: [] };
+  draw();
+  await loadList(id);
+}
+async function loadList(id) {
+  try {
+    const data = await api('GET', `/api/console/lists/${encodeURIComponent(id)}`);
+    if (!S.listEdit || S.listEdit.id !== id) return;
+    const l = data.list || {};
+    // An entry from an older import may have no ID, or share one with another entry (two imports
+    // numbered the same way): give it its own here (the server keeps it on save), so the editor can
+    // follow each entry by ID.
+    if (Array.isArray(l.entries)) {
+      const seen = new Set();
+      l.entries = l.entries.map((e, i) => {
+        const id = e && e.id && !seen.has(e.id) ? e.id : `e-loaded-${i}-${Math.random().toString(36).slice(2, 8)}`;
+        seen.add(id);
+        return id === (e && e.id) ? e : { ...e, id };
+      });
+    }
+    Object.assign(S.listEdit, {
+      loading: false, data, error: null, form: null, deleted: [],
+      draft: { name: l.name || '', notes: l.notes || '', entries: (Array.isArray(l.entries) ? l.entries : []).map((e) => ({ ...e })) },
+    });
+  } catch (e) {
+    if (S.listEdit && S.listEdit.id === id) Object.assign(S.listEdit, { loading: false, error: e.message });
+  }
+  draw();
+}
+/** What changed against the opened version: entries added, changed and deleted; name or notes. */
+function listChanges(ed) {
+  const base = new Map(((ed.data && ed.data.list && ed.data.list.entries) || []).map((e) => [e.id, JSON.stringify(e)]));
+  const ids = new Set(ed.draft.entries.map((e) => e.id));
+  const added = ed.draft.entries.filter((e) => !base.has(e.id)).length;
+  const changed = ed.draft.entries.filter((e) => base.has(e.id) && base.get(e.id) !== JSON.stringify(e)).length;
+  const removed = [...base.keys()].filter((id) => !ids.has(id)).length;
+  const l = ed.data.list;
+  const meta = ed.draft.name !== (l.name || '') || ed.draft.notes !== (l.notes || '');
+  return { added, changed, removed, meta, any: added + changed + removed > 0 || meta };
+}
+function closeList() {
+  const ed = S.listEdit;
+  if (ed && ed.data && ed.draft && ed.data.editable && listChanges(ed).any && !confirm('Discard your unsaved changes to this list?')) return;
+  S.listEdit = null;
+  draw();
+  refresh();
+}
+
+function listEditor() {
+  const ed = S.listEdit;
+  const back = h('button', { class: 'btn', 'data-testid': 'list-back', onclick: closeList }, '‹ All lists');
+  if (ed.loading) return h('section', { class: 'card' }, back, h('p', { class: 'muted' }, 'Loading list…'));
+  if (!ed.data) return h('section', { class: 'card' }, back, h('div', { class: 'notice alert' }, ed.error || 'This list could not be opened.'));
+  const d = ed.data; const l = d.list; const type = d.type;
+  const entryList = type === 'allow' || type === 'hot';
+  const can = d.editable;
+  const draft = ed.draft;
+  const ch = can ? listChanges(ed) : { any: false };
+  const repeats = repeatedIn(draft.entries);
+  const summaries = (S.data.lists && S.data.lists.lists) || [];
+  const key = listNameKey(draft.name);
+  const twins = entryList && key ? summaries.filter((x) => x.id !== d.id && x.type === type && listNameKey(x.name) === key) : [];
+  const header = h('div', { class: 'stack' },
+    h('div', { class: 'row' }, back, h('h2', { class: 'grow-title' }, l.name || d.id)),
+    h('div', { class: 'row small muted' }, LIST_TYPE[type] || type, ' · ', d.source === 'system' ? pill('active', 'System') : h('span', {}, pill('pending', 'Officer'), ' ', d.ownerOfficer || ''),
+      entryList ? ` · ${(l.entries || []).length} entr${(l.entries || []).length === 1 ? 'y' : 'ies'}` : '', ` · updated ${stamp(d.updatedAt)}${d.updatedBy ? ` by ${d.updatedBy}` : ''}`),
+    ed.error ? h('div', { class: 'notice alert', 'data-testid': 'list-error' }, ed.error.text || ed.error,
+      ed.error.reopen ? h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => openList(d.id) }, 'Reopen the current version')) : null,
+      ed.error.merge ? h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => { S.listEdit = null; openMerge([d.id, ...ed.error.merge.map((x) => x.id)]); } }, 'Merge them instead…')) : null) : null);
+  if (!entryList) {
+    const sum = summaries.find((x) => x.id === d.id) || {};
+    const g = l.segment || {};
+    return h('section', { class: 'card' }, header,
+      h('p', { class: 'notice' }, 'A kerb list has no plate entries. Its restrictions and signs are edited on a handset (Edit list) or republished from the kerb release.'),
+      h('dl', { class: 'kv' },
+        h('dt', {}, 'Street'), h('dd', {}, [g.side, g.street].filter(Boolean).join(' ') || '—'),
+        h('dt', {}, 'Between'), h('dd', {}, [g.fromStreet, g.toStreet].filter(Boolean).join(' and ') || '—'),
+        h('dt', {}, 'Suburb'), h('dd', {}, g.suburb || '—'),
+        h('dt', {}, 'PEA / RPA'), h('dd', {}, [l.patrolZone && `PEA ${l.patrolZone}`, l.rpa && `RPA ${l.rpa}`].filter(Boolean).join(' · ') || '—'),
+        h('dt', {}, 'Signs'), h('dd', {}, (sum.codes || []).map(controlLabel).join(' · ') || '—'),
+        h('dt', {}, 'Payment'), h('dd', {}, [...(sum.payStay || []).map((z) => `PayStay ${z}`), ...(sum.meters || []).map((m) => `Meter ${m}`)].join(' · ') || '—')));
+  }
+  const fields = ENTRY_FIELDS[type];
+  const q = ed.q.trim().toLowerCase();
+  const rows = draft.entries.map((e, i) => ({ e, i })).filter(({ e }) => !q || [e.plate, e.permitNo, e.label, e.rpa, e.make, e.colour, e.alertMessage, e.notes].filter(Boolean).join(' ').toLowerCase().includes(q));
+  const base = new Map(((l.entries) || []).map((e) => [e.id, JSON.stringify(e)]));
+  const status = (e) => (!base.has(e.id) ? pill('active', 'New') : base.get(e.id) !== JSON.stringify(e) ? pill('pending', 'Changed') : null);
+  const SHOW = 200;
+  const vehicle = (e) => [e.registrationState, e.colour, e.make].filter(Boolean).join(' ') || '—';
+  const cols = type === 'allow'
+    ? ['Plate', 'Permit', 'Label', 'Valid', 'RPA', 'Vehicle']
+    : ['Plate', 'Risk', 'Alert', 'Vehicle', 'Notes'];
+  const cells = (e) => (type === 'allow'
+    ? [e.permitNo || '—', e.label || '—', e.validFrom || e.validTo ? `${e.validFrom || '…'} – ${e.validTo || '…'}` : '—', e.rpa || '—', vehicle(e)]
+    : [RISK_LEVEL[e.riskLevel] || e.riskLevel || '—', e.alertMessage || '—', vehicle(e), e.notes || '—']);
+  const set = (k) => (ev) => { draft[k] = ev.target.value; };
+  return h('section', { class: 'card', 'data-testid': 'list-editor' }, header,
+    can ? h('div', { class: 'formgrid' },
+      h('label', { class: 'f' }, 'List name', h('input', { value: draft.name, 'data-testid': 'list-name', oninput: set('name'), onchange: () => draw() })),
+      h('label', { class: 'f' }, 'Notes', h('textarea', { rows: 2, 'data-testid': 'list-notes', oninput: set('notes') }, draft.notes)))
+      : h('p', { class: 'muted small' }, d.mode === 'enforcementmaps' && d.source === 'officer' ? 'An officer\'s own list: it can only be changed on their handset.' : 'Read only: team supervisors and the compliance lead can edit lists.'),
+    twins.length ? h('div', { class: 'notice alert', 'data-testid': 'list-name-twin' },
+      `Another ${type === 'hot' ? 'hot' : 'permit'} list has this name: ${twins.map((x) => `${x.name} (${x.entries ?? 0} entries)`).join(', ')}. A list should exist once. `,
+      can && isManager() ? (ch.any ? h('span', {}, 'Save or discard your changes, then merge them.') : h('button', { class: 'btn primary', 'data-testid': 'list-merge-twins', onclick: () => { S.listEdit = null; openMerge([d.id, ...twins.map((x) => x.id)]); } }, 'Merge these lists…')) : null) : null,
+    repeats.size ? h('div', { class: 'notice alert', 'data-testid': 'list-repeats' },
+      h('strong', {}, `${repeats.size === 1 ? '1 plate is' : `${repeats.size} plates are`} on this list more than once: `),
+      [...repeats].slice(0, 12).map(([p, ix]) => `${p} ×${ix.length}`).join(', '), repeats.size > 12 ? ' …' : '', '. Each plate should appear once. ',
+      can ? h('button', { class: 'btn primary', 'data-testid': 'list-combine', onclick: () => { const before = draft.entries.length; const editing = ed.form && ed.form.id ? draft.entries.find((x) => x.id === ed.form.id) : null; draft.entries = combineRepeats(draft.entries); if (editing && repeats.has(plateKeyOf(editing.plate))) ed.form = null; toast(`${before - draft.entries.length} repeated entr${before - draft.entries.length === 1 ? 'y' : 'ies'} combined. Check the result, then save.`); draw(); } }, 'Keep one entry per plate') : null) : null,
+    h('div', { class: 'row filters' },
+      h('input', { type: 'search', class: 'grow', placeholder: 'Search plate, permit, label, RPA or vehicle', 'aria-label': 'Search entries', 'data-testid': 'entries-search', value: ed.q, oninput: (ev) => { ed.q = ev.target.value; draw(); document.querySelector('[data-testid="entries-search"]')?.focus(); } }),
+      h('span', { class: 'small muted' }, `${rows.length} of ${draft.entries.length} entr${draft.entries.length === 1 ? 'y' : 'ies'}`),
+      can ? h('button', { class: 'btn primary', 'data-testid': 'entry-add', onclick: () => { ed.form = { id: null, values: type === 'hot' ? { riskLevel: 'caution', risks: [] } : {} }; draw(); } }, '+ Add entry') : null),
+    ed.form ? entryForm(ed, type, fields) : null,
+    rows.length ? h('div', { class: 'table-scroll' }, table([...cols, ''], rows.slice(0, SHOW).map(({ e, i }) => [
+      h('div', {}, plate(e.plate), ' ', status(e), repeats.has(plateKeyOf(e.plate)) ? h('span', {}, ' ', pill('alert', 'Repeated')) : null),
+      ...cells(e),
+      can ? h('div', { class: 'row nowrap' },
+        h('button', { class: 'btn', 'data-testid': 'entry-edit', onclick: () => { ed.form = { id: e.id, values: { ...e } }; draw(); } }, 'Edit'),
+        h('button', { class: 'btn danger', 'data-testid': 'entry-delete', onclick: () => { const [gone] = draft.entries.splice(i, 1); ed.deleted.push(gone); if (ed.form && ed.form.id === gone.id) ed.form = null; draw(); } }, 'Delete')) : '',
+    ]))) : h('p', { class: 'muted' }, draft.entries.length ? 'No entries match the search.' : 'This list has no entries yet.'),
+    rows.length > SHOW ? h('p', { class: 'muted small' }, `Showing the first ${SHOW}: search to find an entry.`) : null,
+    can && ed.deleted.length ? h('div', { class: 'row small' }, h('span', { class: 'muted' }, `Deleted (not saved yet): ${ed.deleted.map((e) => e.plate).slice(0, 10).join(', ')}${ed.deleted.length > 10 ? ' …' : ''}`),
+      h('button', { class: 'btn', 'data-testid': 'entry-restore', onclick: () => { draft.entries.push(ed.deleted.pop()); draw(); } }, 'Undo last delete')) : null,
+    can ? h('div', { class: 'savebar', 'data-testid': 'list-savebar' },
+      h('span', { class: 'small' }, ch.any
+        ? `Unsaved: ${[ch.added && `${ch.added} added`, ch.changed && `${ch.changed} changed`, ch.removed && `${ch.removed} deleted`, ch.meta && 'name or notes changed'].filter(Boolean).join(', ')}`
+        : 'No unsaved changes'),
+      h('button', { class: 'btn', 'data-testid': 'list-discard', disabled: ch.any ? null : true, onclick: () => { if (confirm('Discard your unsaved changes?')) openList(d.id); } }, 'Discard'),
+      h('button', { class: 'btn primary', 'data-testid': 'list-save', disabled: ch.any && !repeats.size && !ed.saving ? null : true, title: repeats.size ? 'Keep one entry per plate first' : '', onclick: () => saveList() },
+        ed.saving ? 'Saving…' : 'Save and publish to all handsets')) : null);
+}
+
+/** Add or edit one entry. A plate already on the list is caught here: edit that entry instead. */
+function entryForm(ed, type, fields) {
+  // The entry being edited is found by its ID each time, so deleting or adding other rows never
+  // points the form at another entry (Codex review, PR #106).
+  const f = ed.form; const v = f.values;
+  const at = f.id ? ed.draft.entries.findIndex((e) => e.id === f.id) : -1;
+  if (f.id && at < 0) { ed.form = null; return null; }
+  const others = ed.draft.entries.filter((_, i) => i !== at);
+  const key = plateKeyOf(v.plate);
+  const clash = key ? others.find((e) => plateKeyOf(e.plate) === key) : null;
+  const input = ([k, label, kind]) => {
+    if (kind === 'risk') return h('label', { class: 'f' }, label, h('select', { 'data-testid': `entry-${k}`, onchange: (e) => { v[k] = e.target.value; } }, Object.entries(RISK_LEVEL).map(([x, t]) => h('option', { value: x, selected: v[k] === x ? true : null }, t))));
+    if (kind === 'textarea') return h('label', { class: 'f' }, label, h('textarea', { rows: 2, 'data-testid': `entry-${k}`, oninput: (e) => { v[k] = e.target.value; } }, v[k] || ''));
+    return h('label', { class: 'f' }, label, h('input', { type: kind, value: v[k] || '', 'data-testid': `entry-${k}`, ...(k === 'plate' ? { autocapitalize: 'characters', required: true, onchange: () => draw() } : {}), oninput: (e) => { v[k] = e.target.value; } }));
+  };
+  const save = () => {
+    const p = plateKeyOf(v.plate);
+    if (!p || p.length > 10) { toast('Enter a plate of 1 to 10 letters and numbers.'); return; }
+    if (v.validFrom && v.validTo && v.validFrom > v.validTo) { toast('Valid from is after valid to.'); return; }
+    if (others.some((e) => plateKeyOf(e.plate) === p)) { draw(); return; }
+    const clean = { ...v, plate: p, key: p };
+    for (const k of Object.keys(clean)) if (typeof clean[k] === 'string') clean[k] = clean[k].trim();
+    const i = f.id ? ed.draft.entries.findIndex((e) => e.id === f.id) : -1;
+    if (f.id && i < 0) { ed.form = null; draw(); return; }
+    if (i < 0) ed.draft.entries.unshift({ ...clean, id: `e-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, addedAt: Date.now() });
+    else ed.draft.entries[i] = { ...clean, id: f.id };
+    ed.form = null;
+    draw();
+  };
+  return h('div', { class: 'card inset', 'data-testid': 'entry-form' },
+    h('h3', {}, at < 0 ? 'Add entry' : `Edit ${ed.draft.entries[at].plate}`),
+    h('div', { class: 'formgrid' }, fields.map(input)),
+    type === 'hot' ? h('fieldset', { class: 'risks' }, h('legend', { class: 'small' }, 'Risks'),
+      Object.entries(RISK_TAG).map(([k, t]) => h('label', { class: 'small' }, h('input', { type: 'checkbox', checked: (v.risks || []).includes(k) ? true : null,
+        onchange: (e) => { v.risks = e.target.checked ? [...new Set([...(v.risks || []), k])] : (v.risks || []).filter((x) => x !== k); } }), ` ${t}`))) : null,
+    clash ? h('div', { class: 'notice alert', 'data-testid': 'entry-clash' }, `${key} is already on this list${clash.permitNo ? ` (permit ${clash.permitNo})` : ''}. Each plate appears once: edit that entry instead.`,
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => { ed.form = { id: clash.id, values: { ...clash } }; draw(); } }, `Edit ${clash.plate}`))) : null,
+    h('div', { class: 'row' },
+      h('button', { class: 'btn primary', 'data-testid': 'entry-save', disabled: clash ? true : null, onclick: save }, at < 0 ? 'Add to list' : 'Update entry'),
+      h('button', { class: 'btn', 'data-testid': 'entry-cancel', onclick: () => { ed.form = null; draw(); } }, 'Cancel')),
+    h('p', { class: 'muted small' }, 'Changes are kept here until you save the list.'));
+}
+
+async function saveList(dedupe = false) {
+  const ed = S.listEdit;
+  if (!ed || ed.saving) return;
+  const d = ed.data;
+  ed.saving = true; ed.error = null; draw();
+  try {
+    const res = await api('PUT', `/api/console/lists/${encodeURIComponent(d.id)}`, { baseUpdatedAt: d.updatedAt, ...(dedupe ? { dedupe: true } : {}), list: { name: ed.draft.name.trim(), notes: ed.draft.notes, entries: ed.draft.entries } });
+    toast(`Saved: ${res.entries} entr${res.entries === 1 ? 'y' : 'ies'}${[res.added && `${res.added} added`, res.changed && `${res.changed} changed`, res.removed && `${res.removed} deleted`, res.merged && `${res.merged} repeats combined`].filter(Boolean).map((x) => `, ${x}`).join('')}. Handsets get it at their next sync.`);
+    ed.saving = false;
+    await loadList(d.id);
+    refresh();
+    return;
+  } catch (e) {
+    ed.saving = false;
+    if (e.code === 'duplicate_entries' && !dedupe) {
+      if (confirm(`${e.message}\n\nThe entry added last is kept; its blank fields are filled from the other.`)) return saveList(true);
+      ed.error = { text: 'Not saved: a plate is on the list more than once.' };
+    } else if (e.code === 'changed') ed.error = { text: e.message, reopen: true };
+    else if (e.code === 'duplicate_name') ed.error = { text: `Not saved: ${e.message}`, merge: (e.details && e.details.lists) || [] };
+    else ed.error = { text: `Not saved: ${e.message}` };
+  }
+  draw();
+}
+
+/** Merge lists with the same name: choose the one to keep, see the result, then merge. */
+function openMerge(ids) {
+  const summaries = (S.data.lists && S.data.lists.lists) || [];
+  const lists = ids.map((id) => summaries.find((l) => l.id === id)).filter(Boolean);
+  // Keep the list with most entries (then the latest), so handsets keep the ID that matters most.
+  const keep = [...lists].sort((a, b) => (b.entries || 0) - (a.entries || 0) || b.updatedAt - a.updatedAt)[0];
+  S.listMerge = { ids: [...ids], keepId: keep ? keep.id : ids[0], preview: null, error: null, busy: false };
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  draw();
+  loadMergePreview();
+}
+async function loadMergePreview() {
+  const m = S.listMerge;
+  if (!m) return;
+  m.preview = null; m.error = null; draw();
+  try {
+    const p = await api('POST', '/api/console/lists/merge', { keepId: m.keepId, ids: m.ids, checkOnly: true });
+    if (S.listMerge === m) m.preview = p;
+  } catch (e) { if (S.listMerge === m) m.error = e.message; }
+  draw();
+}
+const FIELD_LABEL = { permitNo: 'permit number', label: 'label', validFrom: 'valid from', validTo: 'valid to', rpa: 'RPA', make: 'make', colour: 'colour', riskLevel: 'risk level', alertMessage: 'alert', notes: 'notes' };
+function mergeCard() {
+  const m = S.listMerge;
+  const summaries = (S.data.lists && S.data.lists.lists) || [];
+  const p = m.preview;
+  const show = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
+  return h('div', { class: 'card inset merge', 'data-testid': 'merge-card' },
+    h('h3', {}, 'Merge lists with the same name'),
+    h('p', { class: 'small' }, 'Choose the list to keep. Every entry of the others is added to it, one entry per plate: where a plate is on both, the entry added last is kept and its blank fields are filled in. The other lists are deleted from every handset.'),
+    h('div', { class: 'stack small', role: 'radiogroup', 'aria-label': 'List to keep' }, m.ids.map((id) => {
+      const l = summaries.find((x) => x.id === id) || { id, name: id };
+      return h('label', { class: 'merge-option' }, h('input', { type: 'radio', name: 'merge-keep', value: id, 'data-testid': 'merge-keep', checked: m.keepId === id ? true : null, onchange: () => { m.keepId = id; loadMergePreview(); } }),
+        h('span', {}, h('strong', {}, l.name || id), m.keepId === id ? h('span', {}, ' ', pill('active', 'Keep')) : null,
+          h('span', { class: 'muted small block' }, `${l.entries ?? 0} entries · updated ${stamp(l.updatedAt)}`)));
+    })),
+    m.error ? h('div', { class: 'notice alert' }, m.error) : null,
+    !p && !m.error ? h('p', { class: 'muted small' }, 'Checking…') : null,
+    p ? h('div', { class: 'stack small', 'data-testid': 'merge-preview' },
+      h('div', {}, h('strong', {}, `After merging: ${p.keep.name} with ${p.entries} entr${p.entries === 1 ? 'y' : 'ies'}`),
+        ` (${p.keep.entries} + ${p.merging.reduce((n, x) => n + x.entries, 0)}${p.duplicatesRemoved ? `, ${p.duplicatesRemoved} repeated plate${p.duplicatesRemoved === 1 ? '' : 's'} combined` : ''}). Deleted: ${p.merging.map((x) => x.name).join(', ')}.`),
+      p.conflicts.length ? h('div', { class: 'notice' }, h('strong', {}, 'Entries that disagree (the entry added last is kept):'),
+        h('ul', {}, p.conflicts.slice(0, 12).map((c) => h('li', {}, h('span', { class: 'mono' }, c.plate), ` ${FIELD_LABEL[c.field] || c.field}: kept "${show(c.kept)}", not "${show(c.dropped)}"`))),
+        p.conflicts.length > 12 ? h('div', {}, `… and ${p.conflicts.length - 12} more`) : null) : null,
+      p.scannedToday ? h('div', { class: 'notice alert' }, `${p.scannedToday === 1 ? 'A list being deleted was' : `${p.scannedToday} lists being deleted were`} scanned today (last ${clock(p.lastScanAt)}).`) : null) : null,
+    h('div', { class: 'row' },
+      h('button', { class: 'btn primary', 'data-testid': 'merge-confirm', disabled: p && !m.busy ? null : true, onclick: () => doMerge() }, m.busy ? 'Merging…' : 'Merge and publish to all handsets'),
+      h('button', { class: 'btn', 'data-testid': 'merge-cancel', onclick: () => { S.listMerge = null; draw(); } }, 'Cancel')));
+}
+async function doMerge() {
+  const m = S.listMerge;
+  if (!m || m.busy) return;
+  m.busy = true; draw();
+  try {
+    const r = await api('POST', '/api/console/lists/merge', { keepId: m.keepId, ids: m.ids });
+    S.listMerge = null;
+    toast(`Merged ${r.merged + 1} lists into one with ${r.entries} entries${r.duplicatesRemoved ? ` (${r.duplicatesRemoved} repeated plates combined)` : ''}. Handsets get it at their next sync.`);
+    listUi().selected.clear();
+  } catch (e) { m.busy = false; m.error = e.message; draw(); return; }
   await refresh();
 }
 

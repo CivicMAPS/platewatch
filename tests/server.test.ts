@@ -253,7 +253,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await call('PUT', '/api/tags/DIS003', { body: { ...px2, plate: 'DIS003', kind: 'disability', permit: { number: 'D1', expires: '2027-02-31' } } })).status).toBe(200);
     expect((await call('PUT', '/api/tags/DIS004', { body: { ...px2, plate: 'DIS004', kind: 'disability', permit: { number: 'D2' } } })).status).toBe(200);
     const again = (await call('GET', '/api/tags?after=0&kinds=px2')).json.tags as { key: string; permit?: unknown }[];
-    expect(again.find((x) => x.key === 'DIS003')?.permit).toEqual({ number: 'D1', invalidDate: true });
+    // Kept as sent beside the mark: a handset before 1.6.7 compares the text.
+    expect(again.find((x) => x.key === 'DIS003')?.permit).toEqual({ number: 'D1', expires: '2027-02-31', invalidDate: true });
     expect(again.find((x) => x.key === 'DIS004')?.permit).toEqual({ number: 'D2' });
     const listed = (await call('GET', '/api/console/tags', { staff: sup })).json.tags as { key: string }[];
     expect(listed.find((x) => x.key === 'NSWPX2')).toMatchObject({ kind: 'px2', source: 'manual', permit: { state: 'NSW' } });
@@ -720,6 +721,67 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     const liveReissue = await issue702({ reissueOf: original });
     expect((await call('GET', `/api/console/infringements/${liveReissue}`, { staff: sup })).json.infringement).toMatchObject({ status: 'issued', caseClass: 'operational' });
     expect((await call('GET', `/api/console/infringements/${original}`, { staff: sup })).json.infringement.status).toBe('voided');
+    // Review round 15: an unknown notice nothing decided (an older instance issued it) is replaced like a legacy one;
+    // one a supervisor classed unknown is not.
+    const undecided = await issue702();
+    await db.query("update infringements set case_class = 'unknown' where number = $1", [undecided]);
+    const r1 = await issue702({ reissueOf: undecided });
+    expect((await call('GET', `/api/console/infringements/${r1}`, { staff: sup })).json.infringement).toMatchObject({ status: 'issued', caseClass: 'operational' });
+    const decidedNo = await issue702();
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [decidedNo]);
+    await call('POST', `/api/console/infringements/${decidedNo}/case-class`, { staff: sup, body: { caseClass: 'unknown', reason: 'Cannot tell' } });
+    const r2 = await issue702({ reissueOf: decidedNo });
+    expect((await call('GET', `/api/console/infringements/${r2}`, { staff: sup })).json.infringement).toMatchObject({ status: 'rejected', rejection: { code: 'reissue' } });
+    // Review round 18: nor one signed as a test (an older instance left it unknown).
+    const signed = await issue702({ test: true });
+    await db.query("update infringements set case_class = 'unknown' where number = $1", [signed]);
+    const r3 = await issue702({ reissueOf: signed });
+    expect((await call('GET', `/api/console/infringements/${r3}`, { staff: sup })).json.infringement).toMatchObject({ status: 'rejected', rejection: { code: 'reissue' } });
+    expect((await call('POST', `/api/console/infringements/${signed}/case-class`, { staff: sup, body: { caseClass: 'operational', reason: 'x' } })).status).toBe(409);
+    await db.query("update infringements set status = 'voided', case_class = 'test' where number = $1", [signed]);
+  });
+
+  it('review round 15: after the first live pass, what older instances write in a rolling deploy is classed too', async () => {
+    const legacy = await issue702();
+    const unknown = await issue702();
+    const decided = await issue702();
+    // The first pass ran live (earlier tests); older instances then wrote these.
+    await db.query("delete from audit_log where action in ('legacy_notices_classified', 'case_class_test_mode')");
+    await db.query("insert into audit_log (actor, role, action, entity, entity_id, data) values ('system', 'system', 'legacy_notices_classified', 'infringements', 'case_class', $1)", [JSON.stringify({ to: 'operational', count: 0, testServer: false })]);
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [legacy]);
+    await db.query("update infringements set case_class = 'unknown' where number = any($1)", [[unknown, decided]]);
+    await db.query("insert into infringement_events (number, actor, actor_role, action, data) values ($1, 'S1', 'supervisor', 'case_classified', $2)", [decided, JSON.stringify({ from: 'legacy', to: 'unknown' })]);
+    // The next class-filtered action (the posting queue) classes the first two, audited.
+    expect((await call('GET', '/api/console/posting-queue', { staff: sup })).status).toBe(200);
+    const cls = async (n: string) => (await call('GET', `/api/console/infringements/${n}`, { staff: sup })).json.infringement.caseClass;
+    expect([await cls(legacy), await cls(unknown), await cls(decided)]).toEqual(['operational', 'operational', 'unknown']);
+    // (Other tests' unclassed notices in this database are counted too.)
+    const late = (await db.query("select data from audit_log where action = 'late_notices_classified' order by id desc limit 1")).rows[0]!.data;
+    expect(late).toMatchObject({ to: 'operational' });
+    expect(late.count).toBeGreaterThanOrEqual(2);
+    // Review round 16: a notice signed as a test that an older instance accepted is a test notice, never operational.
+    const signedTest = await issue702({ test: true });
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [signedTest]);
+    await call('GET', '/api/console/summary', { staff: sup });
+    expect(await cls(signedTest)).toBe('test');
+    await db.query("update infringements set status = 'voided' where number = $1", [signedTest]); // out of later tests' counts
+    // The public look-up classes too: a rolling-deploy notice is payable online without a console open.
+    const rolling = await issue702();
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [rolling]);
+    const seen = await fetch(`${base}/api/public/com/notices/${rolling}/lookup`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.40' }, body: JSON.stringify({ plate: 'QXS987' }) });
+    expect(await seen.json()).toMatchObject({ payOnline: true });
+    // Review round 18: once the deployment has run in test issue mode, what looks like a rolling-deploy notice may be a test-mode one: left.
+    await classifyLegacyNotices(db, true);
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [legacy]);
+    expect(await classifyLegacyNotices(db, false)).toBe(0);
+    expect(await cls(legacy)).toBe('legacy');
+    await db.query("delete from audit_log where action = 'case_class_test_mode'");
+    // A server classed first as a test server leaves them.
+    await db.query("update audit_log set data = $1 where action = 'legacy_notices_classified'", [JSON.stringify({ to: 'legacy', count: 0, testServer: true })]);
+    await db.query("update infringements set case_class = 'legacy' where number = $1", [legacy]);
+    expect(await classifyLegacyNotices(db, false)).toBe(0);
+    expect(await cls(legacy)).toBe('legacy');
+    await db.query("update infringements set case_class = 'operational' where number = $1", [legacy]);
   });
 
   it('review R06: a scan keeps the officer who captured it, apart from the officer who uploaded it', async () => {
@@ -1116,6 +1178,38 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       expect((await pull(B)).lists.some((l: { id: string; list: unknown }) => l.id === inventory.id && l.list)).toBe(false);
     });
 
+    it('owner 18/12/2026: a system list\'s author is "system"; who did it stays in the audit log', async () => {
+      const author = async (id: string) => (await db.query<{ updated_by: string }>('select updated_by from lists where id = $1', [id])).rows[0]?.updated_by;
+      const permits = (id: string, name: string, plates: string[]) => ({ ...hot(id, t(8), name), type: 'allow', entries: plates.map((plate) => ({ plate })) });
+      // A handset pushing a system list (development mode) records "system"; its own list keeps the officer.
+      expect((await call('PUT', '/api/lists/author-hot', { ...A, body: { list: hot('author-hot', t(8)) } })).json.status).toBe('applied');
+      expect(await author('author-hot')).toBe('system');
+      expect((await call('PUT', '/api/lists/author-own', { ...A, body: { list: hot('author-own', t(8), 'My chalking', 'officer') } })).json.status).toBe('applied');
+      expect(await author('author-own')).toBe('officer 4471');
+      // Published, edited, merged and deleted from the console: "system", with the staff member in the audit log.
+      const pub = await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [permits('author-a', 'AUTHOR-RPA-1', ['AAA111']), permits('author-b', 'AUTHOR-RPA-2', ['BBB222'])] } });
+      expect(pub.json).toEqual({ published: 2 });
+      expect(await author('author-a')).toBe('system');
+      expect((await db.query("select actor from audit_log where action = 'lists_published' order by id desc limit 1")).rows[0]!.actor).toBe('Sgt Lee (S1)');
+      const opened = (await call('GET', '/api/console/lists/author-a', { staff: sup })).json;
+      expect(opened.updatedBy).toBe('system');
+      const edit = await call('PUT', '/api/console/lists/author-a', { staff: sup, body: { list: { name: 'AUTHOR-RPA-1', notes: 'checked', entries: [{ plate: 'AAA111' }, { plate: 'CCC333' }] }, baseUpdatedAt: opened.updatedAt } });
+      expect(edit.status).toBe(200);
+      expect(await author('author-a')).toBe('system');
+      await db.query("update lists set body = jsonb_set(body, '{name}', '\"AUTHOR-RPA-01\"') where id = 'author-b'");
+      expect((await call('POST', '/api/console/lists/merge', { staff: sup, body: { keepId: 'author-a', ids: ['author-b'] } })).status).toBe(200);
+      expect([await author('author-a'), await author('author-b')]).toEqual(['system', 'system']);
+      expect((await db.query("select actor from audit_log where action = 'lists_merged' order by id desc limit 1")).rows[0]!.actor).toBe('Sgt Lee (S1)');
+      expect((await call('POST', '/api/console/lists/author-hot/delete', { staff: sup })).json).toEqual({ id: 'author-hot', deleted: true });
+      expect(await author('author-hot')).toBe('system');
+      // Migration 028 relabels system lists held before this change; an officer's list keeps its author.
+      await db.query("update lists set updated_by = 'officer 629' where id in ('author-a', 'author-own')");
+      await db.query(readFileSync('server/migrations/028_system_list_author.sql', 'utf8'));
+      expect([await author('author-a'), await author('author-own')]).toEqual(['system', 'officer 629']);
+      const listed = (await call('GET', '/api/console/lists', { staff: sup })).json.lists;
+      expect(listed).toContainEqual(expect.objectContaining({ id: 'author-a', updatedBy: 'system' }));
+    });
+
     it('enforcementmaps: system lists come from the console only; officer lists stay with their officer', async () => {
       const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
       const enforce = createServer((req, res) => void handler(req, res));
@@ -1136,7 +1230,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
         const newHandsetA = handset('handset-a2', '4471');
         expect((await pull(newHandsetA, start)).lists.map((l: { id: string }) => l.id)).toEqual(['hot-sys', 'off-a']);
         const consoleLists = await call('GET', '/api/console/lists', { staff: 'D1' });
-        expect(consoleLists.json.lists).toContainEqual(expect.objectContaining({ id: 'hot-sys', source: 'system', name: 'Stolen vehicles', entries: 0, updatedBy: 'Sgt Lee (S1)' }));
+        expect(consoleLists.json.lists).toContainEqual(expect.objectContaining({ id: 'hot-sys', source: 'system', name: 'Stolen vehicles', entries: 0, updatedBy: 'system' }));
         expect(consoleLists.json.lists).toContainEqual(expect.objectContaining({ id: 'off-a', source: 'officer', ownerOfficer: '4471' }));
         expect((await call('POST', '/api/console/lists/hot-sys/delete', { staff: sup })).json).toEqual({ id: 'hot-sys', deleted: true });
         expect((await call('POST', '/api/console/lists/hot-sys/delete', { staff: sup })).status).toBe(404);
@@ -1217,6 +1311,126 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       expect(synced.filter((l) => l.id === 'cleanup-b').at(-1)).toMatchObject({ deleted: true });
       const audit = await db.query(`select action, data from audit_log where action = 'lists_deleted' order by at desc limit 1`);
       expect(audit.rows[0]).toMatchObject({ action: 'lists_deleted', data: { count: 1, missing: 1, reason: 'Duplicate' } });
+    });
+
+    it('console list editing (owner 18/12/2026): open a permit list, add, change and delete entries; one entry per plate; stale edits refused', async () => {
+      const ent = (id: string, plate: string, addedAt: number, more: Record<string, unknown> = {}) => ({ id, plate, key: plate, label: '', permitNo: '', validFrom: '', validTo: '', addedAt, ...more });
+      const allow = (id: string, name: string, entries: unknown[]) => ({ id, type: 'allow', name, notes: '', createdAt: t(7), updatedAt: t(8), entries, source: { origin: 'system', importedFrom: 'rpa.json', importedAt: t(7) } });
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [allow('edit-rpa-3', 'EDIT-RPA-3', [ent('e1', 'AAA111', t(7), { permitNo: 'RPA-2026-0001' }), ent('e2', 'BBB222', t(7))]), allow('edit-rpa-4', 'EDIT-RPA-4', [])] } })).json).toEqual({ published: 2 });
+      expect((await call('GET', '/api/console/lists/no-such-list', { staff: sup })).status).toBe(404);
+      const opened = (await call('GET', '/api/console/lists/edit-rpa-3', { staff: sup })).json;
+      expect(opened).toMatchObject({ id: 'edit-rpa-3', type: 'allow', source: 'system', editable: true, repeated: [], list: { name: 'EDIT-RPA-3', entries: [{ plate: 'AAA111' }, { plate: 'BBB222' }] } });
+      expect((await call('GET', '/api/console/lists/edit-rpa-3', { staff: 'D1' })).json.editable).toBe(false);
+      const base = opened.updatedAt as number;
+      const entries = opened.list.entries as Record<string, unknown>[];
+      const save = (body: Record<string, unknown>, staff = sup) => call('PUT', '/api/console/lists/edit-rpa-3', { staff, body: { baseUpdatedAt: base, ...body } });
+      const edited = [{ ...entries[0], label: 'Flat 2', validFrom: '2026-01-01', validTo: '2026-12-31' }, { plate: 'ccc 333', permitNo: 'RPA-2026-0042' }];
+      // Officers and dispatch cannot; bad input is refused.
+      expect((await save({ list: { name: 'EDIT-RPA-3', entries: edited } }, 'O4471')).status).toBe(403);
+      expect((await save({ list: { name: '', entries: edited } })).status).toBe(400);
+      expect((await save({ list: { name: 'EDIT-RPA-3', entries: [{ plate: '' }] } })).status).toBe(400);
+      expect((await save({ list: { name: 'EDIT-RPA-3', entries: [{ plate: 'DDD444', validFrom: '2026-02-30' }] } })).status).toBe(400);
+      expect((await save({ list: { name: 'EDIT-RPA-3', entries: [{ plate: 'DDD444', validFrom: '2026-03-01', validTo: '2026-02-01' }] } })).status).toBe(400);
+      // A plate entered twice: refused until the editor agrees to keep one entry per plate.
+      const twice = await save({ list: { name: 'EDIT-RPA-3', entries: [...edited, { plate: 'AAA 111', label: 'Duplicate' }] } });
+      expect(twice.status).toBe(409);
+      expect(twice.json).toMatchObject({ error: 'duplicate_entries', details: { repeated: [{ plate: 'AAA111', count: 2 }], removed: 1 } });
+      // Renamed onto another list's name: merge instead.
+      const clash = await save({ list: { name: 'edit rpa 04', entries: edited } });
+      expect(clash.json).toMatchObject({ error: 'duplicate_name', details: { lists: [{ id: 'edit-rpa-4', name: 'EDIT-RPA-4' }] } });
+      // Saved: one changed, one added (plate normalised, permit types from the number), one deleted.
+      const ok = await save({ list: { name: 'EDIT-RPA-3', notes: 'Checked 18/12', entries: edited } });
+      expect(ok.json).toMatchObject({ id: 'edit-rpa-3', entries: 2, added: 1, changed: 1, removed: 1, merged: 0 });
+      const after = (await call('GET', '/api/console/lists/edit-rpa-3', { staff: sup })).json;
+      expect(after.list.notes).toBe('Checked 18/12');
+      expect(after.list.entries).toEqual([
+        expect.objectContaining({ id: 'e1', plate: 'AAA111', key: 'AAA111', label: 'Flat 2', permitNo: 'RPA-2026-0001', validFrom: '2026-01-01', validTo: '2026-12-31' }),
+        expect.objectContaining({ plate: 'CCC333', key: 'CCC333', permitNo: 'RPA-2026-0042', permitTypes: ['RPA'], id: expect.stringMatching(/^e-/) }),
+      ]);
+      expect(after.list.source).toMatchObject({ origin: 'system' });
+      // The version it was edited from is gone: a second save from the old copy is refused.
+      const stale = await save({ list: { name: 'EDIT-RPA-3', entries: [] } });
+      expect(stale.json).toMatchObject({ error: 'changed' });
+      // With dedupe, the repeat is merged into one entry.
+      const deduped = await call('PUT', '/api/console/lists/edit-rpa-3', { staff: sup, body: { baseUpdatedAt: after.updatedAt, dedupe: true, list: { name: 'EDIT-RPA-3', entries: [...after.list.entries, { plate: 'aaa111', colour: 'Red', addedAt: Date.now() }] } } });
+      expect(deduped.json).toMatchObject({ entries: 2, merged: 1 });
+      const final = (await call('GET', '/api/console/lists/edit-rpa-3', { staff: sup })).json.list.entries as Record<string, unknown>[];
+      expect(final.find((x) => x.plate === 'AAA111')).toMatchObject({ colour: 'Red', permitNo: 'RPA-2026-0001', label: 'Flat 2' });
+      // Handsets pull the edited list.
+      let cursor = 0; const seen: { id: string; list?: { entries: unknown[] } }[] = [];
+      for (;;) { const p = await pull(A, cursor); seen.push(...p.lists); cursor = p.cursor; if (!p.more) break; }
+      expect(seen.filter((l) => l.id === 'edit-rpa-3').at(-1)!.list!.entries).toHaveLength(2);
+      const audit = await db.query(`select data from audit_log where action = 'list_edited' and entity_id = 'edit-rpa-3' order by at`);
+      expect(audit.rows.map((r) => r.data)).toEqual([
+        expect.objectContaining({ added: 1, changed: 1, removed: 1, entries: 2 }),
+        expect.objectContaining({ duplicatesMerged: 1, entries: 2 }),
+      ]);
+    });
+
+    it('duplicate list names (owner 18/12/2026): flagged, merged on request, and never published as a second list', async () => {
+      const ent = (id: string, plate: string, addedAt: number, more: Record<string, unknown> = {}) => ({ id, plate, key: plate, label: '', permitNo: '', validFrom: '', validTo: '', addedAt, ...more });
+      const allow = (id: string, name: string, entries: unknown[], origin: 'system' | 'officer' = 'system') => ({ id, type: 'allow', name, notes: `notes ${id}`, createdAt: t(7), updatedAt: t(8), entries, source: origin === 'system' ? { origin, importedFrom: 'rpa.json', importedAt: t(7) } : { origin, serviceDay: '2026-11-21' } });
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [allow('dup-rpa-9', 'DUP-RPA-9', [ent('a1', 'ABC123', t(7), { permitNo: 'RPA-2026-0009' }), ent('a2', 'DEF456', t(7))])] } })).json).toEqual({ published: 1 });
+      // A second copy under a zero-padded name arrives from a handset (development: handsets may create lists).
+      expect((await call('PUT', '/api/lists/dup-rpa-09', { ...A, body: { list: { ...allow('dup-rpa-09', 'DUP-RPA-09', [ent('b1', 'ABC123', t(9), { label: 'Unit 4' }), ent('b2', 'GHI789', t(9))]), updatedAt: t(9) } } })).json.status).toBe('applied');
+      const summary = (await call('GET', '/api/console/lists', { staff: sup })).json;
+      expect(summary.nameDuplicates).toContainEqual({ type: 'allow', key: 'dup rpa 9', ids: expect.arrayContaining(['dup-rpa-9', 'dup-rpa-09']) });
+      // Merge: checked first (nothing changes), then done.
+      expect((await call('POST', '/api/console/lists/merge', { staff: 'O4471', body: { keepId: 'dup-rpa-9', ids: ['dup-rpa-09'] } })).status).toBe(403);
+      expect((await call('POST', '/api/console/lists/merge', { staff: sup, body: { keepId: 'dup-rpa-9', ids: [] } })).status).toBe(400);
+      const chk = (await call('POST', '/api/console/lists/merge', { staff: sup, body: { keepId: 'dup-rpa-9', ids: ['dup-rpa-09'], checkOnly: true } })).json;
+      expect(chk).toMatchObject({ keep: { id: 'dup-rpa-9', entries: 2 }, merging: [{ id: 'dup-rpa-09', entries: 2 }], entries: 3, duplicatesRemoved: 1, repeated: [{ plate: 'ABC123', count: 2 }], conflicts: [], scannedToday: 0 });
+      expect((await call('GET', '/api/console/lists/dup-rpa-09', { staff: sup })).status).toBe(200);
+      const done = (await call('POST', '/api/console/lists/merge', { staff: sup, body: { keepId: 'dup-rpa-9', ids: ['dup-rpa-09'] } })).json;
+      expect(done).toEqual({ keepId: 'dup-rpa-9', merged: 1, entries: 3, duplicatesRemoved: 1, conflicts: 0 });
+      const kept = (await call('GET', '/api/console/lists/dup-rpa-9', { staff: sup })).json.list;
+      // The kept list's entries first, then the other list's new plates.
+      expect(kept.entries.map((e: { plate: string }) => e.plate)).toEqual(['ABC123', 'DEF456', 'GHI789']);
+      expect(kept.entries.find((e: { plate: string }) => e.plate === 'ABC123')).toMatchObject({ id: 'b1', label: 'Unit 4', permitNo: 'RPA-2026-0009' });
+      expect(kept.notes).toBe('notes dup-rpa-9\nnotes dup-rpa-09');
+      expect((await call('GET', '/api/console/lists/dup-rpa-09', { staff: sup })).status).toBe(404);
+      expect((await call('GET', '/api/console/lists', { staff: sup })).json.nameDuplicates.filter((g: { key: string }) => g.key === 'dup rpa 9')).toEqual([]);
+      const audit = await db.query(`select data from audit_log where action = 'lists_merged' and entity_id = 'dup-rpa-9'`);
+      expect(audit.rows[0]!.data).toMatchObject({ entries: 3, duplicatesRemoved: 1, removedLists: [{ id: 'dup-rpa-09', name: 'DUP-RPA-09', entries: [{ plate: 'ABC123' }, { plate: 'GHI789' }] }] });
+      let cursor = 0; const seen: { id: string; deleted: boolean }[] = [];
+      for (;;) { const p = await pull(B, cursor); seen.push(...p.lists); cursor = p.cursor; if (!p.more) break; }
+      expect(seen.filter((l) => l.id === 'dup-rpa-09').at(-1)).toMatchObject({ deleted: true });
+      // A file holding the same list under a third spelling: reported by the check, refused without merging.
+      const file = [allow('dup-rpa-009', 'dup rpa 009', [ent('c1', 'ABC123', t(6), { permitNo: 'RPA-2026-0999' }), ent('c2', 'JKL012', t(6))]), allow('dup-other', 'DUP-OTHER', [])];
+      const check = (await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: file, checkOnly: true } })).json;
+      expect(check).toMatchObject({ checked: 2, duplicates: { count: 1, groups: [{ type: 'allow', incoming: [{ id: 'dup-rpa-009', entries: 2 }], held: [{ id: 'dup-rpa-9', entries: 3 }] }] } });
+      const refused = await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: file } });
+      expect(refused.status).toBe(409);
+      expect(refused.json).toMatchObject({ error: 'duplicate_names', details: { count: 1 } });
+      expect((await call('GET', '/api/console/lists/dup-other', { staff: sup })).status).toBe(404);
+      // Merged on publish: the held list keeps its ID; the file's entry wins where they disagree.
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: file, mergeDuplicates: true } })).json).toEqual({ published: 2, mergedDuplicates: 1 });
+      const merged = (await call('GET', '/api/console/lists/dup-rpa-9', { staff: sup })).json.list;
+      expect(merged.entries.map((e: { plate: string }) => e.plate).sort()).toEqual(['ABC123', 'DEF456', 'GHI789', 'JKL012']);
+      expect(merged.entries.find((e: { plate: string }) => e.plate === 'ABC123')).toMatchObject({ permitNo: 'RPA-2026-0999' });
+      expect(merged.source).toMatchObject({ origin: 'system' });
+      expect((await call('GET', '/api/console/lists/dup-rpa-009', { staff: sup })).status).toBe(404);
+      // Re-publishing a list under its own ID is no duplicate; two copies in one file are.
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [allow('dup-rpa-9', 'DUP-RPA-9', merged.entries)], checkOnly: true } })).json.duplicates).toBeUndefined();
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [allow('twin-1', 'TWIN 1', []), allow('twin-01', 'TWIN 01', [])], checkOnly: true } })).json.duplicates).toMatchObject({ count: 1 });
+      // A file that renames held lists is judged by their new names: swapping two names is no duplicate (Codex review, PR #106).
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [allow('swap-a', 'SWAP X', [ent('s1', 'SWP001', t(6))]), allow('swap-b', 'SWAP Y', [ent('s2', 'SWP002', t(6))])] } })).json).toEqual({ published: 2 });
+      const swapped = [allow('swap-a', 'SWAP Y', [ent('s1', 'SWP001', t(6))]), allow('swap-b', 'SWAP X', [ent('s2', 'SWP002', t(6))])];
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: swapped, checkOnly: true } })).json.duplicates).toBeUndefined();
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: swapped } })).json).toEqual({ published: 2 });
+      expect((await call('GET', '/api/console/lists/swap-a', { staff: sup })).json.list).toMatchObject({ name: 'SWAP Y', entries: [{ plate: 'SWP001' }] });
+      expect((await call('GET', '/api/console/lists/swap-b', { staff: sup })).json.list).toMatchObject({ name: 'SWAP X', entries: [{ plate: 'SWP002' }] });
+      // A renamed list that lands on a held list's name is still a duplicate.
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [allow('swap-a', 'swap_x', [])], checkOnly: true } })).json.duplicates)
+        .toMatchObject({ count: 1, groups: [{ incoming: [{ id: 'swap-a' }], held: [{ id: 'swap-b' }] }] });
+      // Codex review of #108: an add-only publish skips a held list, which keeps its stored name, so a new
+      // list taking that name is still a duplicate even when the file renames the held one.
+      const addOnly = [allow('swap-a', 'SWAP RENAMED', []), allow('swap-new', 'SWAP Y', [])];
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: addOnly, addOnly: true, checkOnly: true } })).json.duplicates)
+        .toMatchObject({ count: 1, groups: [{ incoming: [{ id: 'swap-new' }], held: [{ id: 'swap-a' }] }] });
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: addOnly, addOnly: true } })).status).toBe(409);
+      // Without add-only, the rename is written, so the new list's name is free.
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: addOnly, checkOnly: true } })).json.duplicates).toBeUndefined();
     });
 
     it('council guard (CoPP setup): EnforcementMAPS refuses another council\'s lists; development publishes them with a warning', async () => {
@@ -1344,7 +1558,9 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
 
     it('R07: a notice not of the server\'s mode class is shown but not paid online', async () => {
       const number = await issue702();
-      for (const cls of ['unknown', 'legacy', 'test']) {
+      // An unknown class a supervisor decided (an undecided one may be classed operational by itself), and a test notice.
+      await db.query("insert into infringement_events (number, actor, actor_role, action, data) values ($1, 'S1', 'supervisor', 'case_classified', $2)", [number, JSON.stringify({ from: 'legacy', to: 'unknown' })]);
+      for (const cls of ['unknown', 'test']) {
         await db.query('update infringements set case_class = $2 where number = $1', [number, cls]);
         expect((await lookup(number, 'QXS987', '203.0.113.30')).json).toMatchObject({ status: 'unpaid', payOnline: false });
         const res = await fetch(`${base}/api/public/com/notices/${number}/checkout`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.30' }, body: JSON.stringify({ plate: 'QXS987' }) });

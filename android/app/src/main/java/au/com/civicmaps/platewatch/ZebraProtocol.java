@@ -11,6 +11,8 @@ final class ZebraProtocol {
     private final OutputStream out;
     private final Runnable deadline;
     boolean attempted;
+    /** The step in progress (workplan 17/12/2026, P0.2): reported with a failure, never a printer reply. */
+    String stage = "language";
 
     ZebraProtocol(InputStream in, OutputStream out, Runnable deadline) {
         this.in = in;
@@ -77,11 +79,13 @@ final class ZebraProtocol {
 
     Profile inspect(String manual, boolean diagnostics) throws IOException {
         Profile p = new Profile();
+        stage = "language";
         p.language = get("device.languages");
         if (!zpl(p.language)) return p;
         String width = get("ezpl.print_width");
         p.width = width.matches("[0-9]{1,4}") ? Integer.parseInt(width) : 0;
         p.media = get("ezpl.media_type");
+        stage = "identify";
         send("~HI\r\n");
         String[] id = frame(0, 10).split(",", -1);
         if (id.length < 4) throw new IOException("Incomplete identification");
@@ -93,6 +97,7 @@ final class ZebraProtocol {
             p.manual = true;
             p.maximum = maximum(manual);
         }
+        stage = "ready";
         p.ready = status();
         if (diagnostics) {
             // Optional query last. A missing reply must never shift subsequent responses.
@@ -113,6 +118,7 @@ final class ZebraProtocol {
     }
 
     boolean print(Profile p, int width, String media, String data) throws IOException {
+        stage = "validate";
         if (attempted) throw new IllegalStateException("Check the previous job before retrying.");
         if (!zpl(p.language)) throw new IllegalArgumentException("ZPL unverified. Ask an authorised administrator to select ZPL in Zebra Printer Setup Utility and reconnect.");
         if (!p.ready) throw new IllegalArgumentException("Printer busy or not ready. Check paper, cover, temperature and pause.");
@@ -121,7 +127,9 @@ final class ZebraProtocol {
                 || data.length() > 65536 || !data.endsWith("^PQ1^XZ\n") || data.indexOf("^XZ") != data.length()-4)
             throw new IllegalArgumentException("Check printer resolution, width, media and calibration in Settings.");
         attempted = true;
+        stage = "write";
         send(data);
+        stage = "status";
         return status(); // Readiness snapshot only, never a receipt.
     }
 }

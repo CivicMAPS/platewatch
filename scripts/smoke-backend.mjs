@@ -205,6 +205,12 @@ async function main() {
   };
   const change = async (p, sel, value) => (trace('change', sel), await focus(p), p.$eval(sel, (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }, value));
   const text = async (p, t, timeout = 30000) => (await focus(p), p.waitForSelector(`::-p-text(${t})`, { visible: true, timeout }));
+  // Choose an option once the select is on screen (a panel opened by a tap renders a moment later).
+  const pick = async (p, sel, value) => {
+    trace('pick', sel);
+    await p.waitForSelector(sel, { visible: true, timeout: 30000 });
+    await p.select(sel, value);
+  };
   const tap = async (p, sel) => {
     trace('tap', sel);
     await focus(p);
@@ -439,7 +445,7 @@ async function main() {
   // 6. Void without reissue: requested on the device, approved by the supervisor.
   await app.goto(`${ORIGIN}/#/record/${i1.infringement.scanId}`);
   await tap(app, '[data-testid=record-void]');
-  await app.select('[data-testid=record-lifecycle-reason]', 'permit_displayed');
+  await pick(app, '[data-testid=record-lifecycle-reason]', 'permit_displayed');
   await type(app, '[data-testid=record-lifecycle-note]', 'RPA permit found on the dashboard');
   await tap(app, '[data-testid=record-lifecycle-go]');
   await text(app, 'Void requested');
@@ -472,7 +478,7 @@ async function main() {
   });
   await app.goto(`${ORIGIN}/#/record/${i2.infringement.scanId}`);
   await tap(app, '[data-testid=record-reissue]');
-  await app.select('[data-testid=record-lifecycle-reason]', 'incorrect_vehicle_details');
+  await pick(app, '[data-testid=record-lifecycle-reason]', 'incorrect_vehicle_details');
   await tap(app, '[data-testid=record-lifecycle-go]');
   await app.waitForSelector('[data-testid=infringement-wizard]', { visible: true });
   await change(app, '[data-testid=wiz-colour]', 'Silver');
@@ -782,7 +788,7 @@ async function main() {
   await openTab(cons, 'tags');
   await cons.waitForSelector('[data-testid=tag-remove]', { visible: true, timeout: 15000 });
   await cons.click('[data-testid=tag-remove]');
-  await cons.select('[data-testid=tag-reason]', 'tagged_in_error');
+  await pick(cons, '[data-testid=tag-reason]', 'tagged_in_error');
   await cons.click('[data-testid=tag-remove-confirm]');
   await text(cons, 'Tagged in error');
   await shot(cons, 'console-tags');

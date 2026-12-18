@@ -57,6 +57,7 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 it('keeps records queued under one server off another, and sends them when it is back', async () => {
+  await syncNow(); // registered with A: records queued now are A's
   await putHotEvent(event('e1'));
   await putFlag(tag('TAG1'));
   connect(B);
@@ -245,4 +246,46 @@ it('a notice signed with no backend set waits for none: listed apart, never as w
   await putKvsAndQueue([], [{ kind: 'infringement', id: 'N7', owner: '' }, { kind: 'service', id: '|N7' }]);
   expect((await getOutbox()).map((o) => o.owner)).toEqual(['', '']);
   expect(await outboxSummary(A)).toMatchObject({ waiting: 0, notices: 2 });
+});
+
+it('Review round 15: records made while the saved server is unverified or held wait for the next verified server', async () => {
+  // A typo server: it does not answer as PlateWatch, so this device never registers with it.
+  const typo = 'https://typo.example';
+  connect(typo);
+  await putHotEvent(event('t1'));
+  expect((await getOutbox()).map((o) => o.dest)).toEqual(['']);
+  // Save and verify holds sync: still not bound, even to a server registered with before.
+  connect(A);
+  await syncNow();
+  holdSync(true);
+  await putHotEvent(event('t2'));
+  expect((await getOutbox()).find((o) => o.key === 'hotEvent:t2')?.dest).toBe('');
+  holdSync(false);
+  await syncNow();
+  expect(sentEvents(A)).toEqual(expect.arrayContaining(['t1', 't2']));
+  expect(await getOutbox()).toEqual([]);
+});
+
+it('Review round 16: rows from before 1.6.7 go to the server then saved, though this device has not registered with it yet', async () => {
+  const { db } = await import('../src/lib/db');
+  const { bindLegacyQueue } = await import('../src/lib/backend');
+  const fresh = 'https://fresh.example';
+  connect(fresh);
+  await putHotEvent(event('f1'));
+  await (await db()).put('outbox', { key: 'hotEvent:f1', kind: 'hotEvent' as const, id: 'f1', queuedAt: 5, attempts: 0 });
+  await bindLegacyQueue();
+  expect((await getOutbox()).find((o) => o.key === 'hotEvent:f1')?.dest).toBe(fresh);
+});
+
+it('Review round 18: Send everything binds to the server Settings shows, though it is not verified yet', async () => {
+  const fresh = 'https://new.example';
+  connect(fresh);
+  await putHotEvent(event('s1'));
+  expect((await getOutbox()).find((o) => o.key === 'hotEvent:s1')?.dest).toBe('');
+  await enqueueAll();
+  expect((await getOutbox()).find((o) => o.key === 'hotEvent:s1')?.dest).toBe(fresh);
+  // Switching to a verified server does not take them.
+  connect(A);
+  await syncNow();
+  expect(sentEvents(A)).not.toContain('s1');
 });

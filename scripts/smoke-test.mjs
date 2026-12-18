@@ -445,6 +445,118 @@ async function main() {
   if (!/on allow list/i.test(allowText) || !allowText.includes(longPermit) || allowText.length > 130) throw new Error('Allow list result should show a compact status and the permit number');
   await page.goto(listUrl);
   log('allow-list scan shows a compact result with the permit reference');
+  // Field test 18/12/2026: manual entry was 4 screens per plate. Now the plate box opens with no
+  // Retake, Enter checks, and a result needing nothing moves straight on to the next manual entry.
+  await click('Scan number plate');
+  await page.waitForSelector('[data-testid=manual-entry]:not([disabled])');
+  await page.click('[data-testid=manual-entry]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  {
+    const head = await page.$eval('[data-testid=manual-count]', (e) => e.textContent.trim());
+    if (head !== 'Entry 1') throw new Error(`manual entry count: ${head}`);
+    if (await page.evaluate(() => [...document.querySelectorAll('button')].some((b) => /Retake/.test(b.textContent)))) throw new Error('manual entry should not offer Retake');
+    if (!(await page.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'plate-input'))) throw new Error('manual entry should focus the plate box');
+  }
+  await page.keyboard.type('ZXQ241');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-testid=advance-countdown]', { visible: true, timeout: 15000 });
+  if (await page.$eval('[data-testid=advance-countdown]', (e) => e.textContent.trim()) !== 'Next plate now') throw new Error('manual photo result should offer the next plate');
+  await shot('manual-entry-advance');
+  // No tap: the camera comes back by itself. The next photo (with its time and GPS) is taken only
+  // when the officer, at the next vehicle, presses Manual (Codex P2 on PR #111).
+  await page.waitForSelector('[data-testid=manual-entry]:not([disabled])', { visible: true, timeout: 8000 });
+  if (await page.$('[data-testid=manual-count]')) throw new Error('the next photo should wait for Manual');
+  await page.click('[data-testid=manual-entry]');
+  await page.waitForFunction(() => document.querySelector('[data-testid=manual-count]')?.textContent.trim() === 'Entry 2', { timeout: 60000 });
+  if (!(await page.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'plate-input'))) throw new Error('next manual entry should focus the plate box');
+  await shot('manual-entry');
+  await page.keyboard.type('QWE987');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-testid=advance-stay]', { visible: true, timeout: 5000 });
+  await page.click('[data-testid=advance-stay]');
+  await sleep(3000);
+  if (!(await page.$('[data-testid=advance-stay], [data-testid=next-scan]'))) throw new Error('Stay should keep the manual result open');
+  const nextLabel = await page.$eval('[data-testid=next-scan]', (e) => e.textContent.replace(/\s+/g, ' ').trim());
+  if (nextLabel !== 'Next scan') throw new Error(`manual photo result button: ${nextLabel}`);
+  await page.click('[data-testid=next-scan]');
+  await page.waitForSelector('[data-testid=manual-entry]:not([disabled])', { visible: true, timeout: 15000 });
+  await page.click('[data-testid=manual-entry]');
+  await page.waitForFunction(() => document.querySelector('[data-testid=manual-count]')?.textContent.trim() === 'Entry 3', { timeout: 60000 });
+  // Leaving Scan during the countdown stops it (Codex P2 on PR #111).
+  await page.keyboard.type('ZXQ241');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-testid=advance-countdown]', { visible: true, timeout: 15000 });
+  const listHash = new URL(listUrl).hash;
+  await page.evaluate((h) => { location.hash = h; }, listHash);
+  await sleep(4000);
+  if (await page.evaluate(() => location.hash) !== listHash || await page.$('[data-testid=plate-input], [data-testid=manual-count]')) throw new Error('the countdown should stop when Scan is left');
+  await page.goto(listUrl);
+  log('manual entry: Enter checks, a result needing nothing returns to the camera by itself, Stay holds it, leaving Scan stops it');
+  // With no camera, a typed entry opens the next typed entry by itself; leaving Scan stops that
+  // countdown, and no entry or keyboard opens over the next screen (Codex P2 on PR #111).
+  await page.evaluate(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('no camera', 'NotFoundError')); });
+  await click('Scan number plate');
+  await page.waitForSelector('[data-testid=typed-capture]', { visible: true, timeout: 15000 });
+  await page.click('[data-testid=typed-capture]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 15000 });
+  await page.keyboard.type('ZXQ241');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-testid=advance-countdown]', { visible: true, timeout: 15000 });
+  if (await page.$eval('[data-testid=advance-countdown]', (e) => e.textContent.trim()) !== 'Next entry now') throw new Error('typed result should offer the next entry');
+  await page.waitForFunction(() => document.querySelector('[data-testid=manual-count]')?.textContent.trim() === 'Entry 2', { timeout: 8000 });
+  const advances = () => page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('platewatch-diagnostics');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const all = open.result.transaction('events').objectStore('events').getAll();
+      all.onsuccess = () => resolve(all.result.filter((e) => e.kind === 'review_advanced').length);
+      all.onerror = () => reject(all.error);
+    };
+  }));
+  await page.keyboard.type('QWE987');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-testid=advance-countdown]', { visible: true, timeout: 15000 });
+  const advancedBefore = await advances();
+  await page.evaluate((h) => { location.hash = h; }, listHash);
+  await sleep(4000);
+  if (await page.evaluate(() => location.hash) !== listHash || await page.$('[data-testid=plate-input], [data-testid=manual-count]')) throw new Error('leaving Scan should stop the typed entry countdown');
+  if (await advances() !== advancedBefore) throw new Error('the left Scan view still moved on to the next typed entry');
+  await page.goto(listUrl);
+  await page.reload();
+  log('typed entry: the next entry opens by itself; leaving Scan stops it');
+  // In the APK the PatrolCamera plugin is present: with no camera, the next typed entry must still
+  // open, not go back to the camera (Codex P2 on PR #111). A fake PatrolCamera stands in for it.
+  {
+    const p3 = await browser.newPage();
+    await p3.setViewport({ width: 412, height: 915, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    await p3.setGeolocation(GPS);
+    p3.on('pageerror', (e) => problems.push(`typed page: ${e.message}`));
+    await p3.evaluateOnNewDocument(() => {
+      navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('no camera', 'NotFoundError'));
+      const methods = ['start', 'stop', 'alert', 'release', 'readText', 'deviceStatus', 'permissionHealth', 'openAppSettings', 'showAlert', 'closeAlert', 'showConfirm', 'hidePanel', 'showPanel', 'removeListener'];
+      let n = 0;
+      window.Capacitor = {
+        PluginHeaders: [{ name: 'PatrolCamera', methods: [...methods.map((name) => ({ name, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }] }],
+        nativePromise: async (_plugin, method) => {
+          if (method === 'deviceStatus') return { battery: 0.9, charging: false, batteryTemperature: 30, thermal: 0 };
+          if (method === 'readText') throw new Error('no native OCR in the smoke test');
+          return undefined;
+        },
+        nativeCallback: () => String(++n),
+      };
+    });
+    await p3.goto(listUrl.replace('#/list/', '#/scan/'));
+    await p3.waitForSelector('[data-testid=typed-capture]', { visible: true, timeout: 20000 });
+    await p3.click('[data-testid=typed-capture]');
+    await p3.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 15000 });
+    await p3.type('[data-testid=plate-input]', 'ZXQ241');
+    await p3.keyboard.press('Enter');
+    await p3.waitForSelector('[data-testid=advance-countdown]', { visible: true, timeout: 15000 });
+    await p3.waitForFunction(() => document.querySelector('[data-testid=manual-count]')?.textContent.trim() === 'Entry 2', { timeout: 8000 })
+      .catch(() => { throw new Error('with PatrolCamera present, the next typed entry should open by itself'); });
+    await p3.close();
+  }
+  log('typed entry in the APK (PatrolCamera present, no camera): the next entry opens by itself');
 
   // Create and patrol a non-timed permit zone from the normal list picker.
   await page.goto(`${ORIGIN}/#/new`);
@@ -1135,6 +1247,8 @@ async function main() {
   await type('[data-testid=plate-input]', 'BAD999');
   await page.click('[data-testid=check]');
   await page.waitForSelector('[data-testid=hot-popup]', { visible: true, timeout: 20000 });
+  // A hit that appears within a second of the last answer is held briefly (a double tap is not an answer).
+  await page.waitForSelector('[data-testid=hot-interaction]:not([disabled])', { visible: true, timeout: 5000 });
   await page.click('[data-testid=hot-interaction]');
   await page.waitForSelector('[data-testid=hot-acked][data-response=interaction]', { visible: true });
   await waitText('INTERACTION');

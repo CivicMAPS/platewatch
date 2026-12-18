@@ -10,7 +10,7 @@ import { canonical, GENESIS_HASH, keyIdOf, sha256Hex, verifyStatement } from '..
 import { councilName } from '../src/lib/listIndex';
 import { buildEvidencePackage, handoffPhotoMeta, type PackagePhoto } from './evidencePackage';
 import { normalisePlate, plateKey } from '../src/lib/plate';
-import { classifyLegacyNotices, tx, txChanges, type Db, type Tx } from './db';
+import { classifyLegacyNotices, tx, UNKNOWN_DECIDED_SQL, txChanges, type Db, type Tx } from './db';
 import { applyCors, CONSOLE_ROLES, HttpError, MANAGER_ROLES, need, num, readBody, Router, send, STAFF_ROLES, str, type Ctx, type StaffRole } from './http';
 import { councilDay, recordResponse, registerSafety, upsertHit, type SafetyConfig } from './safety';
 import { acceptBundle, recordInfringementEvent, VOID_REASONS, type BundleIn } from './verify';
@@ -179,8 +179,10 @@ export function createApp(db: Db, cfg: Config) {
    * action by class. The standalone server does it at start; a host that runs migrate and createApp
    * itself (the CivicMAPS host) gets it here, on first use.
    */
-  let legacyClassed: Promise<unknown> | null = null;
-  const classLegacy = () => (legacyClassed ??= classifyLegacyNotices(db, !!cfg.testIssues).catch((e: unknown) => { legacyClassed = null; throw e; }));
+  // Run on each class-filtered action (cheap when nothing is unclassed): it also classes what older
+  // instances write during a rolling deploy, after the first pass (review round 15).
+  // A failure is logged, never the request's: the console reads on, and the next action classes again.
+  const classLegacy = () => classifyLegacyNotices(db, !!cfg.testIssues).catch((e: unknown) => { console.warn('[platewatch-server] classing notices failed', e); return 0; });
   const classRefusal = (cls: string) => cls === 'unknown'
     ? 'This notice is of unknown class (not signed as a test, issued on a test server or before classes were kept): it is not acted on.'
     : cfg.testIssues ? 'This server is in test issue mode: only test notices are acted on.' : 'This is a test notice: it is not acted on by a live server.';
@@ -277,9 +279,10 @@ export function createApp(db: Db, cfg: Config) {
     // captured: a shared handset may send another officer's earlier, offline captures.
     const uploader = officer ?? await deviceOfficer(c);
     // The officer the server knows is sending (OIDC, a session or the hosted principal): a capture
-    // officer that differs is kept as claimed, not verified. 'unknown' (no number on the account or
-    // device) is no officer: it verifies nothing and never replaces the capture officer.
-    const verified = verifiedOfficer(principal(c)?.officerNumber, officer);
+    // officer that differs is kept as claimed, not verified. An authenticated sender with no number
+    // ('unknown') verifies no officer: the capture officer is then claimed, not trusted.
+    const p = principal(c);
+    const verified = verifiedOfficer(p ? (p.officerNumber ?? '') : undefined, officer);
     const b = await c.body<{ scans?: unknown[]; observations?: unknown[]; hotEvents?: unknown[] }>();
     const accepted = { scans: [] as string[], observations: [] as string[], hotEvents: [] as string[] };
     const rejected: { kind: string; id: string; error: string }[] = [];
@@ -557,10 +560,12 @@ export function createApp(db: Db, cfg: Config) {
     const types = Array.isArray(src.types) ? [...new Set(src.types.filter((t): t is string => typeof t === 'string' && TAG_PERMIT_TYPES.includes(t)))] : [];
     if (number) out.number = number;
     if (TAG_STATES.includes(state)) out.state = state;
-    // Review R04: a real calendar date only; an impossible one marks the tag rather than vanishing,
-    // so that handsets do not take it for an undated tag (which applies).
-    if (validPermitDate(expires)) out.expires = expires;
-    if (validPermitDate(validFrom)) out.validFrom = validFrom;
+    // Review R04: an impossible date (2025-02-30) marks the tag rather than vanishing, so that
+    // handsets do not take it for an undated tag (which applies). A date in the YYYY-MM-DD shape is
+    // kept as sent: handsets before 1.6.7 ignore the mark and compare the text (a past one is expired).
+    const shaped = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d);
+    if (shaped(expires)) out.expires = expires;
+    if (shaped(validFrom)) out.validFrom = validFrom;
     if (types.length) out.types = types;
     if (src.invalidDate === true || [expires, validFrom].some((d) => d !== '' && !validPermitDate(d))) out.invalidDate = true;
     return Object.keys(out).length ? JSON.stringify(out) : null;
@@ -936,10 +941,7 @@ export function createApp(db: Db, cfg: Config) {
       // An 'unknown' notice opens to operational on a live server only when nothing decided it is
       // unknown: not a supervisor (a case_classified event), and not an issue on a test server (the
       // issued event records the mode). Left: one an older instance issued during a rolling deploy.
-      const decided = x.case_class === 'unknown' && (await q.query(
-        `select 1 from infringement_events where number = $1 and (
-           (action = 'case_classified' and data->>'to' = 'unknown') or (action = 'issued' and (data->>'testServer')::boolean is true)) limit 1`,
-        [c.params.number])).rowCount;
+      const decided = x.case_class === 'unknown' && (await q.query(`select ${UNKNOWN_DECIDED_SQL('$1')} as d`, [c.params.number])).rows[0]!.d;
       const open = x.case_class === 'legacy' || (x.case_class === 'unknown' && !cfg.testIssues && b.caseClass === 'operational' && !decided);
       if (!open) throw new HttpError(409, 'case_class', decided ? 'This notice was classed unknown by a supervisor or issued on a test server; it stays unknown.' : `This notice is already classed ${x.case_class}.`);
       await q.query("update infringements set case_class = $2, updated_at = now(), change_no = nextval('change_seq') where number = $1", [c.params.number, b.caseClass]);
@@ -1265,11 +1267,11 @@ export function createApp(db: Db, cfg: Config) {
   registerDuty(r, db, { locationAccess: cfg.locationAccess, hosted: !!cfg.principal, principal, deviceAuth, staffAuth, audit, onSignOff: cfg.onDutySignOff });
   registerLists(r, db, cfg.listMode ?? 'development', { needDevice, deviceOfficer, staffAuth, audit, council: cfg.council, now, timeZone: cfg.safety.timeZone });
   registerReleases((m, p, h) => r.on(m, p, h), cfg.releases, cfg.updateDefaults ?? {}, now);
-  if (cfg.pay) registerPay(r, db, cfg.pay, { council: cfg.council, now, photos: cfg.photos, staffAuth, audit });
+  if (cfg.pay) registerPay(r, db, { ...cfg.pay, reviewPath: cfg.publicDir && cfg.publicNotices ? `/notices/?council=${encodeURIComponent(cfg.council)}` : undefined }, { council: cfg.council, now, photos: cfg.photos, staffAuth, audit });
   if (cfg.publicNotices && !cfg.principal) {
     registerPublicNotices(r, db, {
       council: cfg.council, councilName: councilName(cfg.council), timeZone: cfg.safety.timeZone, photos: cfg.photos, now,
-      linkSecret: cfg.publicNotices.linkSecret, stripe: cfg.publicNotices.stripe, audit, caseClass: modeClass(),
+      linkSecret: cfg.publicNotices.linkSecret, stripe: cfg.publicNotices.stripe, audit, caseClass: modeClass(), classify: classLegacy,
     });
   }
 
@@ -1336,9 +1338,14 @@ export function createApp(db: Db, cfg: Config) {
       }
       if (url.pathname === '/pay' || url.pathname.startsWith('/pay/')) {
         if (!payPage || !cfg.payDir) throw new HttpError(404, 'not_found', 'Not found.');
-        if (url.pathname === payPage) return send(res, 301, undefined, { Location: `${payPage}/` });
-        if (!url.pathname.startsWith(`${payPage}/`)) throw new HttpError(404, 'not_found', 'Not found.');
-        const rel = url.pathname.slice(payPage.length + 1) || 'index.html';
+        // The council's Pay / Apply / Report page (hub.html) and this branch's own page share their files.
+        const hubPage = `/pay/${cfg.council}`;
+        if (url.pathname === payPage || url.pathname === hubPage) return send(res, 301, undefined, { Location: `${url.pathname}/` });
+        let rel: string;
+        if (url.pathname.startsWith(`${payPage}/`)) rel = url.pathname.slice(payPage.length + 1) || 'index.html';
+        else if (url.pathname === `${hubPage}/`) rel = 'hub.html';
+        else if (/^[a-z0-9-]+\.(?:css|js)$/.test(url.pathname.slice(hubPage.length + 1)) && url.pathname.startsWith(`${hubPage}/`)) rel = url.pathname.slice(hubPage.length + 1);
+        else throw new HttpError(404, 'not_found', 'Not found.');
         if (await serveFile(res, cfg.payDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': CONSOLE_CSP, 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer' })) return;
         throw new HttpError(404, 'not_found', 'Not found.');
       }

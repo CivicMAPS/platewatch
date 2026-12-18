@@ -970,8 +970,14 @@ const FOLLOWS_DELIVERY = new Set<OutboxKind>(['scan', 'observation', 'hotEvent']
 
 let outboxDestination: () => string = () => '';
 /** The backend client says which server queued changes are for (its server while connected, else ''). */
-export function setOutboxDestination(fn: () => string): void {
+/**
+ * The server the officer chose for an explicit rebind (Send everything, restoring a backup, held rows
+ * sent here): the one Settings shows, verified yet or not (review round 18).
+ */
+let outboxChosen: () => string = () => outboxDestination();
+export function setOutboxDestination(fn: () => string, chosen?: () => string): void {
   outboxDestination = fn;
+  outboxChosen = chosen ?? fn;
 }
 
 /**
@@ -989,7 +995,7 @@ export async function queue(store: OutboxStore, kind: OutboxKind, id: string, no
     await store.put({ key, kind, id, queuedAt, attempts: 0, dest: OUTBOX_OWN, ...(own !== undefined ? { owner: own } : {}) });
     return;
   }
-  const dest = rebind ? outboxDestination()
+  const dest = rebind ? outboxChosen()
     : prev?.dest ?? (FOLLOWS_DELIVERY.has(kind) ? deliveredTo.get(key) : undefined) ?? outboxDestination();
   await store.put({ key, kind, id, queuedAt, attempts: 0, dest });
 }
@@ -1098,8 +1104,7 @@ export async function removeOutbox(key: string, queuedAt: number): Promise<void>
  * `here`: the officer's choice to send them to the server connected now; `discard`: off the queue
  * (the records stay on this device). Returns how many rows changed.
  */
-export async function releaseHeld(action: 'here' | 'discard'): Promise<number> {
-  const here = outboxDestination();
+export async function releaseHeld(action: 'here' | 'discard', here: string = outboxChosen()): Promise<number> {
   if (action === 'here' && !here) return 0;
   const tx = (await db()).transaction('outbox', 'readwrite');
   let n = 0;
@@ -1151,7 +1156,7 @@ export async function enqueueAll(): Promise<number> {
   for (const id of events) await queue(tx.store, 'hotEvent', id, now, true);
   for (const id of flags) await queue(tx.store, 'flag', id, now, true);
   // Rows of any other kind held with no known server (from before 1.6.7) go too (review R03).
-  for (const row of await tx.store.getAll()) if (row.dest === OUTBOX_HELD) await tx.store.put({ ...row, dest: SELF_SCOPED.has(row.kind) ? OUTBOX_OWN : outboxDestination() });
+  for (const row of await tx.store.getAll()) if (row.dest === OUTBOX_HELD) await tx.store.put({ ...row, dest: SELF_SCOPED.has(row.kind) ? OUTBOX_OWN : outboxChosen() });
   await tx.done;
   return scans.length + obs.length + events.length + flags.length + lists.length;
 }

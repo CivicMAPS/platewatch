@@ -792,7 +792,7 @@ ${allowsPaidParking(l, policy) ? paymentFields(l) : nothing}
           ${text({ id: 'allow-street', label: 'Street (registered address)', value: allowDraft.street, onInput: (v) => (allowDraft.street = v), placeholder: 'e.g. Gladstone Street', required: true })}
         </div>
         <div class="grid grid-cols-2 gap-3">
-          ${text({ id: 'allow-rpa', label: 'Parking area (RPA)', value: allowDraft.rpa, onInput: (v) => (allowDraft.rpa = v), placeholder: 'e.g. 7, 4B, 15A', maxlength: 4, autocap: 'characters' })}
+          ${text({ id: 'allow-rpa', label: 'Parking area (RPA)', value: allowDraft.rpa, onInput: (v) => (allowDraft.rpa = v), placeholder: 'e.g. 7, 4B or 23/24', maxlength: 11, autocap: 'characters' })}
           ${text({ id: 'allow-label', label: 'Holder / label', value: allowDraft.label, onInput: (v) => (allowDraft.label = v), placeholder: 'Optional' })}
         </div>
         <p class="field-label -mb-1">Vehicle details</p>

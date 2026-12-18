@@ -10,16 +10,30 @@
     <link rel="stylesheet" href="./pay.css" />
   </head>
   <body>
-    <header class="top">
-      <div class="wrap">
-        <div class="council" id="council">&nbsp;</div>
-        <h1>Pay an infringement notice</h1>
+    <a class="skip" href="#app">Skip to main content</a>
+    <div class="util"><div class="wrap row-between"><span>Council payments and requests</span><span class="brand-mini">CivicMAPS</span></div></div>
+    <header class="site">
+      <div class="wrap row-between">
+        <span class="wordmark" id="council">&nbsp;</span>
+        <span class="tag small" id="branch"></span>
       </div>
     </header>
-    <main class="wrap" id="app" aria-live="polite"></main>
-    <footer class="wrap foot small muted">
-      Payments go straight to the council. This page never asks for your card or bank login.
-      <span class="powered">CivicMAPS</span>
+    <nav class="crumbs wrap" aria-label="Breadcrumb"><ol><li><a href="../" id="hub-link">Pay, apply or request</a></li><li aria-current="page" id="crumb-here">Pay an infringement notice</li></ol></nav>
+    <section class="hero hero-slim">
+      <div class="wrap">
+        <h1>Pay an infringement notice</h1>
+        <p class="lede">Find your notice with the number and plate printed on it. You can see what was recorded and the photos taken, then pay.</p>
+      </div>
+    </section>
+    <div class="wrap layout">
+      <main id="app" aria-live="polite"></main>
+      <aside class="side" id="side"></aside>
+    </div>
+    <footer class="site-foot">
+      <div class="wrap row-between small">
+        <span>Payments go straight to the council. This page never asks for your card number or bank login.</span>
+        <span class="brand-mini">CivicMAPS</span>
+      </div>
     </footer>
     <script type="module" src="./pay.js"></script>
   </body>

@@ -17,6 +17,7 @@ import { warmUpOcr } from './lib/ocr';
 import { installTimingSweep } from './lib/timingLife';
 import { installBackgroundSamples } from './lib/backgroundSample';
 import { alarmsChanged, installSegmentAlarms } from './lib/segmentAlarmRuntime';
+import { checkChosenPrinter } from './lib/printer';
 import { mountSegmentAlarmOverlay } from './ui/segmentAlarmOverlay';
 import { installUpdateChecks, markAppReady } from './lib/appUpdate';
 import { App } from './ui/app';
@@ -91,6 +92,9 @@ installUpdateChecks(() => app.settings.backendUrl, (version) => app.toast(`Plate
 installTimingSweep(() => app.update());
 // Field test 2026-12-07 item 4: the pre-expiry segment alarm (native on Android, in the app otherwise).
 installSegmentAlarms(() => ({ lead: app.settings.alarmLeadMinutes, headsUp: app.settings.alarmHeadsUp !== false }));
+// Printing (workplan 17/12/2026, P0.2): on start and resume, note in diagnostics if the chosen printer is no longer paired.
+void checkChosenPrinter();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void checkChosenPrinter(); });
 mountSegmentAlarmOverlay(app);
 // Field test 2026-12-08 item 5: a background sample every 5 min while any timing is open.
 installBackgroundSamples();

@@ -194,10 +194,32 @@ async function simulate(p) {
   S.busy = false; render();
 }
 
+// The help column beside the flow, as on the council's Pay / Apply / Request page.
+function renderSide() {
+  const i = S.info;
+  document.getElementById('side').replaceChildren(
+    h('section', { class: 'card side-card' },
+      h('h2', {}, 'You will need'),
+      h('ul', { class: 'ticks' },
+        h('li', {}, 'The 20-digit infringement number from your notice'),
+        h('li', {}, 'The number plate of the vehicle'))),
+    h('section', { class: 'card side-card' },
+      h('h2', {}, 'Other things you can do'),
+      h('ul', { class: 'links' },
+        i.reviewPath ? h('li', {}, h('a', { href: i.reviewPath }, 'Request a review of a notice')) : null,
+        h('li', {}, h('a', { href: '../' }, 'All payments and requests')))),
+    h('section', { class: 'card side-card' },
+      h('h2', {}, 'Paying safely'),
+      h('p', { class: 'small' }, 'Check the payee name your bank shows matches the one on this page. We never ask for your card number, bank login or a one-time code.')));
+}
+
 call('/info').then((info) => {
   S.info = info;
-  document.getElementById('council').textContent = [info.councilName, info.branchName].filter(Boolean).join(' · ');
+  document.getElementById('council').textContent = info.councilName;
+  document.getElementById('branch').textContent = info.branchName ? `${info.branchName} fines` : '';
+  if (info.branchName) document.getElementById('crumb-here').textContent = `Pay a ${info.branchName.toLowerCase()} fine`;
   document.title = `Pay an infringement notice · ${info.councilName}`;
+  renderSide();
   render();
 }).catch(() => {
   $app.replaceChildren(h('div', { class: 'card' }, h('h2', {}, 'Payment page not found'), h('p', {}, 'Check the link printed on your notice.')));

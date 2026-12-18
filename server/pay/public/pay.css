@@ -1,22 +1,75 @@
-/* Pay-your-fine portal: the same page for every council branch. CivicMAPS tokens. */
+/* Pay-your-fine portal: the council's Pay / Apply / Request page (hub.html) and each branch's page
+   (index.html). Page structure after a council services hub; colours and type are CivicMAPS tokens. */
 * { box-sizing: border-box; }
 html, body { margin: 0; }
 body { font-family: var(--font-primary); background: var(--civic-surface-raised); color: var(--civic-neutral-900); font-size: 16px; line-height: 1.5; }
 button, input { font: inherit; }
-.wrap { max-width: 720px; margin: 0 auto; padding: 0 16px; }
+a { color: var(--civic-primary-light); }
+a:focus-visible, summary:focus-visible { outline: 3px solid var(--civic-accent); outline-offset: 2px; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
 .small { font-size: 14px; }
 .muted { color: var(--civic-neutral-600); }
 .mono { font-family: var(--font-mono); }
+.row-between { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.skip { position: absolute; left: -9999px; top: 0; background: var(--civic-accent); color: var(--civic-primary-dark); padding: 8px 14px; font-weight: 700; z-index: 10; }
+.skip:focus { left: 8px; top: 8px; }
 
-.top { background: var(--civic-primary); color: #fff; padding: 18px 0 20px; }
-.top .council { font-size: 14px; opacity: .85; letter-spacing: .02em; }
-.top h1 { margin: 2px 0 0; font-size: 24px; line-height: 1.25; color: #fff; }
-main { padding: 20px 16px 32px; }
-.foot { padding-bottom: 32px; display: flex; gap: 12px; justify-content: space-between; flex-wrap: wrap; }
-.powered { font-weight: 700; color: var(--civic-primary); }
+/* Utility bar, header and breadcrumb */
+.util { background: var(--civic-primary-dark); color: rgba(255, 255, 255, .8); font-size: 13px; padding: 6px 0; }
+.brand-mini { font-weight: 800; letter-spacing: .04em; }
+.util .brand-mini { color: var(--civic-accent); }
+.site { background: var(--civic-surface); border-bottom: 3px solid var(--civic-secondary); padding: 16px 0; }
+.wordmark { font-size: 22px; font-weight: 800; color: var(--civic-primary); letter-spacing: -.01em; }
+.tag { color: var(--civic-neutral-600); font-weight: 600; }
+.crumbs ol { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 14px 0; font-size: 14px; color: var(--civic-neutral-600); }
+.crumbs li + li::before { content: '›'; margin-right: 6px; color: var(--civic-neutral-400); }
+.crumbs a { color: var(--civic-primary-light); }
+
+/* Hero, with the quick-links box */
+.hero { background: var(--civic-primary); color: #fff; padding: 36px 0 40px; }
+.hero h1 { margin: 0 0 10px; font-size: 34px; line-height: 1.15; color: #fff; letter-spacing: -.01em; }
+.hero .lede { margin: 0; font-size: 18px; max-width: 40em; color: rgba(255, 255, 255, .9); }
+.hero-slim { padding: 28px 0 30px; }
+.hero-slim h1 { font-size: 30px; }
+.hero-grid { display: grid; gap: 28px; grid-template-columns: 1fr; align-items: start; }
+@media (min-width: 860px) { .hero-grid { grid-template-columns: 1.4fr 1fr; } }
+.quick { background: var(--civic-surface); color: var(--civic-neutral-900); border-radius: 10px; padding: 18px 20px; border-top: 4px solid var(--civic-accent); }
+.quick h2 { margin: 0 0 6px; font-size: 18px; }
+.quick ul { list-style: none; margin: 0; padding: 0; }
+.quick li a { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 11px 0; border-bottom: 1px solid var(--civic-neutral-100); color: var(--civic-primary); font-weight: 600; text-decoration: none; min-height: 44px; }
+.quick li:last-child a { border-bottom: 0; }
+.quick li a:hover span:first-child { text-decoration: underline; }
+.chev-r { width: 9px; height: 9px; border-right: 2px solid var(--civic-secondary); border-top: 2px solid var(--civic-secondary); transform: rotate(45deg); flex: none; }
+
+/* Service sections (accordion) and action cards */
+#main { padding-top: 28px; padding-bottom: 40px; }
+.acc { background: var(--civic-surface); border: 1px solid var(--civic-neutral-200); border-radius: 10px; margin-bottom: 14px; }
+.acc summary { list-style: none; display: flex; align-items: center; gap: 14px; padding: 18px 20px; cursor: pointer; min-height: 64px; }
+.acc summary::-webkit-details-marker { display: none; }
+.acc .ico { color: var(--civic-secondary); flex: none; }
+.acc-title { font-size: 20px; font-weight: 700; color: var(--civic-primary); flex: 1; }
+.chev { width: 11px; height: 11px; border-right: 2px solid var(--civic-primary); border-bottom: 2px solid var(--civic-primary); transform: rotate(45deg); margin-right: 4px; transition: transform .15s; }
+.acc[open] .chev { transform: rotate(-135deg); }
+.acc[open] summary { border-bottom: 1px solid var(--civic-neutral-100); }
+.svc-grid { display: grid; gap: 16px; padding: 20px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.svc { border: 1px solid var(--civic-neutral-200); border-radius: 8px; padding: 18px; display: flex; flex-direction: column; gap: 10px; background: var(--civic-surface); border-left: 4px solid var(--civic-secondary); }
+.svc h3 { margin: 0; font-size: 18px; color: var(--civic-primary); }
+.svc p { margin: 0; flex: 1; color: var(--civic-neutral-700); }
+.svc .btn { align-self: flex-start; text-decoration: none; display: inline-flex; align-items: center; }
+.prose { padding: 4px 20px 12px; max-width: 46em; }
+
+/* Branch page: the flow with a help column */
+.layout { display: grid; gap: 20px; padding-top: 24px; padding-bottom: 40px; grid-template-columns: 1fr; }
+@media (min-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr) 320px; } }
+.card.side-card h2 { font-size: 17px; }
+.side-card p { margin: 0; }
+ul.ticks, ul.links { margin: 0; padding-left: 20px; }
+ul.ticks li, ul.links li { margin-bottom: 6px; }
+.site-foot { background: var(--civic-primary-dark); color: rgba(255, 255, 255, .85); padding: 20px 0; }
+.site-foot .brand-mini { color: var(--civic-accent); }
 
 .card { background: var(--civic-surface); border: 1px solid var(--civic-neutral-200); border-radius: 10px; padding: 20px; margin-bottom: 16px; }
-.card h2 { margin: 0 0 12px; font-size: 19px; }
+.card h2 { margin: 0 0 12px; font-size: 19px; color: var(--civic-primary); }
 .card h3 { margin: 16px 0 8px; font-size: 16px; }
 .stack { display: grid; gap: 14px; }
 label.f { display: grid; gap: 6px; font-weight: 600; font-size: 15px; }

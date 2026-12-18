@@ -13,9 +13,10 @@ const base = manualPermitFlag({ kind: 'px2', plate: 'ABC123' }, at);
 
 it('keeps a real date, marks an impossible one, and leaves an undated tag as it is', () => {
   expect(flagPermit({ expires: '2027-02-28' })).toEqual({ permit: { expires: '2027-02-28' } });
-  expect(flagPermit({ number: 'P1', expires: '2027-02-31' })).toEqual({ permit: { number: 'P1', invalidDate: true } });
-  expect(flagPermit({ expires: '2026-02-29' })).toEqual({ permit: { invalidDate: true } });
-  expect(flagPermit({ validFrom: '2026-13-01' })).toEqual({ permit: { invalidDate: true } });
+  // An impossible date in the date shape is kept as written (handsets before 1.6.7 compare the text) and marked.
+  expect(flagPermit({ number: 'P1', expires: '2027-02-31' })).toEqual({ permit: { number: 'P1', expires: '2027-02-31', invalidDate: true } });
+  expect(flagPermit({ expires: '2026-02-29' })).toEqual({ permit: { expires: '2026-02-29', invalidDate: true } });
+  expect(flagPermit({ validFrom: '2026-13-01' })).toEqual({ permit: { validFrom: '2026-13-01', invalidDate: true } });
   expect(flagPermit({ expires: 'soon' })).toEqual({ permit: { invalidDate: true } });
   expect(flagPermit({ invalidDate: true })).toEqual({ permit: { invalidDate: true } });
   expect(flagPermit({ number: 'P1', expires: '' })).toEqual({ permit: { number: 'P1' } });
@@ -34,7 +35,7 @@ it('a restored backup keeps the tag, quarantined; an undated one stays undated',
     { plate: 'ABC123', kind: 'px2', source: 'manual', permit: { number: 'P1', expires: '2027-02-31' } },
     { plate: 'XYZ789', kind: 'disability', source: 'manual' },
   ] }));
-  expect(flags?.map((f) => f.permit)).toEqual([{ number: 'P1', invalidDate: true }, undefined]);
+  expect(flags?.map((f) => f.permit)).toEqual([{ number: 'P1', expires: '2027-02-31', invalidDate: true }, undefined]);
   expect(flagApplies(flags![0]!, timed(), at)).toBe(false);
   expect(flagApplies(flags![1]!, timed(), at)).toBe(true);
 });
@@ -43,7 +44,7 @@ it('a field permit with an impossible start date is not held, though its expiry 
   const { fieldPermitList, isFieldPermit } = await import('../src/lib/fieldPermit');
   const tag = { key: 'FLD1', plate: 'FLD1', kind: 'permit' as const, createdAt: at, sourceScanId: '', confirmedDay: '', source: 'manual' as const, where: { council: 'com', rpa: '7' },
     ...flagPermit({ number: 'RPA-1', expires: '2027-03-31', validFrom: '2027-02-31' }) };
-  expect(tag.permit).toEqual({ number: 'RPA-1', expires: '2027-03-31', invalidDate: true });
+  expect(tag.permit).toEqual({ number: 'RPA-1', expires: '2027-03-31', validFrom: '2027-02-31', invalidDate: true });
   expect(isFieldPermit(tag)).toBe(false);
   expect(fieldPermitList([tag])).toEqual([]);
   expect(flagApplies(tag, timed(), at)).toBe(false);

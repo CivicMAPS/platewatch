@@ -31,6 +31,8 @@ export interface PayConfig {
   branchKey: string;
   branchName?: string;
   councilName: string;
+  /** Where a payer asks the council to review the notice (the public notices page), when it is on. */
+  reviewPath?: string;
   /** The council's time zone: the page shows every time in it, wherever the payer is. */
   timeZone?: string;
   /** PLATEWATCH_PAYID_DOMAIN: the council's default PayID is <council>@<domain>. */
@@ -179,6 +181,7 @@ export function registerPay(r: Router, db: Db, cfg: PayConfig, d: Deps): void {
     const s = await settingsOf();
     return {
       council: d.council, councilName: cfg.councilName, branch: cfg.branchKey, branchName: cfg.branchName ?? null, timeZone: cfg.timeZone ?? 'Australia/Melbourne',
+      reviewPath: cfg.reviewPath ?? null,
       providers: enabledProviders(s.providers, env).map((p) => ({ kind: p.kind, label: p.label })),
     };
   });

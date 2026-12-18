@@ -2,9 +2,10 @@
  * Where a kerb list is on the ground, and how far it is from the officer (owner 11/12/2026: Home
  * lists every kerb nearest first). A list's position comes from, in order:
  *   1. its bay positions (imported with the kerbside release);
- *   2. the council road reference: the road segment's principal axis (City of Melbourne, from the
+ *   2. the segment's own end points, published with the list (owner 18/12/2026);
+ *   3. the council road reference: the road segment's principal axis (City of Melbourne, from the
  *      CivicMAPS Rebuild road reference), by road segment ID, else by street and cross streets;
- *   3. a geocoded position cached on the device (both intersections, looked up once online).
+ *   4. a geocoded position cached on the device (both intersections, looked up once online).
  * A list with none of these has no distance and goes after those that do.
  */
 import type { PermitZoneList, StreetSegment, TimedList } from './types';
@@ -67,9 +68,32 @@ function roadSegmentIdOf(l: KerbList): string | undefined {
   return /^com-(\d+)$/i.exec(l.displayId ?? '')?.[1];
 }
 
+const isPoint = (p: unknown): p is LatLng => {
+  const q = p as Partial<LatLng> | null;
+  return !!q && Number.isFinite(q.lat) && Number.isFinite(q.lng) && Math.abs(q.lat!) <= 90 && Math.abs(q.lng!) <= 180 && !(q.lat === 0 && q.lng === 0);
+};
+
+/** A segment's own published end points, well formed (at most two), or null. */
+export function segmentPoints(seg: { points?: unknown } | undefined): LatLng[] | null {
+  const pts = Array.isArray(seg?.points) ? seg.points.filter(isPoint).slice(0, 2).map((p) => ({ lat: p.lat, lng: p.lng })) : [];
+  return pts.length ? pts : null;
+}
+
+/**
+ * A segment as saved after an edit: its published points are kept only while the street and cross
+ * streets are those they were placed for (`placedFor`, a segmentNameKey); otherwise they are dropped.
+ */
+export function keepPointsIfSameSegment<S extends Pick<StreetSegment, 'street' | 'fromStreet' | 'toStreet' | 'points'>>(seg: S, placedFor: string | null): S {
+  if (!seg.points || segmentNameKey(seg.street, seg.fromStreet, seg.toStreet) === placedFor) return seg;
+  const { points: _p, ...rest } = seg;
+  return rest as S;
+}
+
 /** The points that stand for a list on the ground, or null when its position is unknown. */
 export function kerbPoints(l: KerbList, ref: RoadReference | null, geocodes: ReadonlyMap<string, GeocodeEntry>): LatLng[] | null {
   if (l.type === 'timed' && l.bayPoints?.length) return l.bayPoints.map((p) => ({ lat: p.lat, lng: p.lng }));
+  const own = segmentPoints(l.segment);
+  if (own) return own;
   if (ref) {
     const id = roadSegmentIdOf(l);
     const axis = (id ? ref.byId.get(id) : undefined) ?? ref.byName.get(segmentNameKey(l.segment.street, l.segment.fromStreet, l.segment.toStreet));

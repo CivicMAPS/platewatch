@@ -117,6 +117,11 @@ async function main() {
   // A list held from before duplicate entries were refused: AAA111 twice, BBB222 once.
   await api('/api/console/lists/publish', 'S1', { lists: [{ id: 'repeat-smoke', type: 'allow', name: 'Repeat smoke', notes: '', createdAt: now - 1000, updatedAt: now, source: { origin: 'system', importedFrom: 'smoke.json', importedAt: now }, entries: [
     { id: 'a1', plate: 'AAA111', key: 'AAA111', label: 'first' }, { id: 'a2', plate: 'AAA111', key: 'AAA111', label: 'second' }, { id: 'b1', plate: 'BBB222', key: 'BBB222', label: 'unique' }] }] });
+  // Two kerbs (owner 18/12/2026): one with a published map position, one without.
+  const kerb = (id, name, points) => ({ id, type: 'timed', name, notes: '', createdAt: now - 1000, updatedAt: now, allowListIds: [], restrictions: [],
+    source: { origin: 'system', importedFrom: 'smoke.json', importedAt: now },
+    segment: { street: 'Smoke Street', fromStreet: `${name} Road`, toStreet: 'End Lane', side: 'north', suburb: 'Testville', ...(points ? { points } : {}) } });
+  await api('/api/console/lists/publish', 'S1', { lists: [kerb('kerb-placed', 'Placed', [{ lat: -37.83, lng: 144.95 }, { lat: -37.831, lng: 144.952 }]), kerb('kerb-unplaced', 'Unplaced', null)] });
 
   const browser = await puppeteer.launch({ executablePath: await findChrome(), args: ['--no-sandbox'] });
   try {
@@ -158,6 +163,17 @@ async function main() {
     await clickUntil(p, '[data-testid=list-combine]', gone('[data-testid=list-repeats]'));
     const f2 = await form();
     check(f2 === null, 'combining the edited plate closes its form', f2);
+
+    // 3. Kerbs with no map position (owner 18/12/2026): the filter finds only those, and the card says so.
+    await clickUntil(p, '[data-testid=list-discard]', shown('[data-testid=list-repeats]'));
+    await clickUntil(p, '[data-testid=list-back]', shown('[data-testid=lists-filter-show]'));
+    const label = await p.$eval('[data-testid=lists-filter-show]', (s) => [...s.options].find((o) => o.value === 'unplaced')?.textContent);
+    check(label === 'Kerbs with no map position (1)', 'the Show menu counts kerbs with no map position', label);
+    await p.select('[data-testid=lists-filter-show]', 'unplaced');
+    await until(() => p.$$eval('[data-testid=list-open]', (b) => b.length === 1 && b[0].textContent === 'Unplaced'), 'only the unplaced kerb listed');
+    await clickUntil(p, '[data-testid=list-open]', shown('[data-testid=list-map-position]'));
+    const unset = await p.$eval('[data-testid=list-map-position]', (e) => e.textContent);
+    check(unset === 'Not set', 'its card shows the map position is not set', unset);
     check(!errors.length, 'no page errors', errors);
   } finally {
     await browser.close();

@@ -5,6 +5,7 @@ import { blobText, JsonSyntaxError, streamJsonObject } from './jsonStream';
 import { plateKey } from './plate';
 import { normalisePayment, prunePaidBy } from './payment';
 import { SIDES } from './kerbsideRelease';
+import { segmentPoints } from './segmentPosition';
 import { PERMIT_TYPE_LABEL } from './permit';
 import { flagPermit } from './permitList';
 import type { RestrictionReport } from './restrictionReport';
@@ -272,6 +273,9 @@ function backupFromObject(raw: unknown, streamed?: { scans: ScanRecord[]; dismis
         || typeof seg.suburb !== 'string' || !['both', 'north', 'south', 'east', 'west', 'centre', 'odd', 'even'].includes(str(seg.side))
         || typeof l.councilCode !== 'string' || !/^[a-z]{2,8}$/.test(l.councilCode)
         || typeof l.rpa !== 'string' || !/^\d{1,2}[A-Z]?$/.test(l.rpa)) continue;
+      const pts = segmentPoints(seg);
+      if (pts) seg.points = pts;
+      else delete seg.points;
     }
     // Re-derive keys so tampered/old keys cannot cause false matches.
     if ((l.type === 'allow' || l.type === 'hot') && Array.isArray(l.entries)) {
@@ -312,6 +316,9 @@ function backupFromObject(raw: unknown, streamed?: { scans: ScanRecord[]; dismis
       for (const k of ['patrolZone', 'patrolZoneName', 'rpa', 'roadSegmentId', 'displayId'] as const) if (typeof l[k] !== 'string') delete l[k];
       const seg = l.segment as Record<string, unknown>;
       for (const k of ['subFrom', 'subTo'] as const) if (typeof seg[k] !== 'string') delete seg[k];
+      const pts = segmentPoints(seg);
+      if (pts) seg.points = pts;
+      else delete seg.points;
       if (Array.isArray(l.bays)) l.bays = (l.bays as unknown[]).filter((b): b is number => typeof b === 'number' && Number.isInteger(b) && b >= 0);
       else delete l.bays;
       if (typeof l.externalId !== 'string') delete l.externalId;

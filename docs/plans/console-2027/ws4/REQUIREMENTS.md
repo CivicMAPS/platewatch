@@ -1,0 +1,27 @@
+# WS4 · Expectations and requirements
+
+## Must
+
+- Code 1 and soft Code 1 handling works exactly as on today's Live page (same actions, same audit), and stays visible from every page.
+- Only this council's officers, alerts and data; officer positions only while on duty.
+- The panel collapses to give the map the full width, as in CommandMAPS.
+- Works on a phone (panel becomes a bottom sheet) and on a wall screen.
+- Owner UI rules: glanceable, no repeats, brief text.
+
+## Owner decisions, 18/12/2026
+
+1. **Map provider:** Google Maps (shared with WS1 and WS3).
+2. **KPI tiles: agreed in principle; detail for the owner.** Five tiles across the top of the operations panel, each one number with a short label, counted for this branch and today in the council's time zone, refreshed with the Live data (every few seconds). A tap opens the page behind it:
+   - **On duty:** officers signed on now → Duty.
+   - **Sightings today:** scans since midnight → Sightings, filtered to today.
+   - **Infringements today:** issued since midnight, warnings included → Infringements, today.
+   - **To post:** notices waiting to be posted → To post.
+   - **Open reviews:** review requests not yet decided → Review requests.
+   A tile turns amber only when it needs action (To post or Open reviews above zero). Code 1 is not a tile: it keeps its own alert, which always shows.
+3. **Sightings on the map: agreed in principle; detail for the owner.** A "Today's sightings" switch on the map, off when the page opens. Off, the map shows officers, Code 1 and zones only, so a busy day does not bury an officer's position. On, today's scans show as small dots, grouped into numbered clusters when zoomed out; a tap on a dot opens the same sighting drawer as WS3. The switch is remembered on that computer.
+
+## Done when
+
+- The owner has approved the designs and the built page matches them.
+- The Code 1 smoke checks pass unchanged from the Live page.
+- Checks pass locally and in CI; Codex clear on the head commit; merged on the owner's request.

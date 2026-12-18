@@ -2,7 +2,7 @@ import { html, nothing } from 'lit-html';
 import { icon } from './components';
 
 export function patrolControls(options: {
-  street?: { name: string; detail: string; distance: number; open: () => void };
+  street?: { heading: string; side?: string; name: string; detail: string; open: () => void };
   zone?: string;
   assigned: boolean;
   status: string;
@@ -25,8 +25,8 @@ export function patrolControls(options: {
         ${options.retry ? html`<button class="min-h-11 underline" @click=${options.retry}>Retry</button>` : nothing}
       </div>
       ${options.street ? html`<button class="max-w-full rounded-lg border border-primary-light bg-primary-dark px-3 py-2 text-left text-white shadow-lg"
-        data-testid="patrol-street" @click=${options.street.open}>
-        <span class="block text-accent">Nearest · ${options.street.distance} m</span>
+        data-testid="patrol-street" data-side=${options.street.side ?? ''} @click=${options.street.open}>
+        <span class="block text-accent">${options.street.heading}</span>
         <span class="block truncate">${options.street.name}</span>
         <span class="block truncate">${options.street.detail}</span>
       </button>` : nothing}

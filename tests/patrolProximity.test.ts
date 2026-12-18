@@ -63,3 +63,55 @@ it('pauses without a fresh, usable fix or a kerb within reach', () => {
   expect(at(50, 3, 5, 15001)).toBeNull();
   expect(at(50, 500)).toBeNull();
 });
+
+// Owner 18/12/2026 (EnforcementMAPS street bar): the side of the block the handset is on.
+import { streetSide } from '../src/lib/patrolProximity';
+type S = K & { segment: K['segment'] & { side: string } };
+const sided = (id: string, street: string, side: string, a: [number, number], b: [number, number], from = 'First St', to = 'Second St'): S => {
+  const base = k(id, street, from, to, a, b);
+  return { ...base, segment: { ...base.segment, side } };
+};
+// Both sides of each block share the centre line (two junctions), as published for Port Phillip.
+const blocks = [
+  sided('main-north', 'Main St', 'north', [0, 0], [100, 0]),
+  sided('main-south', 'Main St', 'south', [0, 0], [100, 0]),
+  sided('cross-east', 'First St', 'east', [0, 0], [0, 100], 'Main St', 'North Rd'),
+  sided('cross-west', 'First St', 'west', [0, 0], [0, 100], 'Main St', 'North Rd'),
+];
+const fixAt = (x: number, y: number, accuracy = 4) => ({ ...fix, latitude: y * M, longitude: x * M, accuracy });
+const line = (a: [number, number], b: [number, number]) => [{ lat: a[1] * M, lng: a[0] * M }, { lat: b[1] * M, lng: b[0] * M }];
+
+it('names the side from the fix against the centre line, only when the fix is clearly on it', () => {
+  expect(streetSide(fixAt(50, -8), line([0, 0], [100, 0]), ['north', 'south'])).toEqual({ side: 'south', metres: 8 });
+  expect(streetSide(fixAt(50, 8), line([0, 0], [100, 0]), ['north', 'south'])).toMatchObject({ side: 'north' });
+  expect(streetSide(fixAt(7, 50), line([0, 0], [0, 100]), ['east', 'west'])).toMatchObject({ side: 'east' });
+  // Within the fix's own accuracy of the centre line, or close to it however precise: not clear.
+  expect(streetSide(fixAt(50, -8, 12), line([0, 0], [100, 0]), ['north', 'south'])).toEqual({ side: null, accuracy: 12 });
+  expect(streetSide(fixAt(50, 2, 1), line([0, 0], [100, 0]), ['north', 'south'])).toEqual({ side: null, accuracy: 1 });
+  // At a corner the handset may be on the cross street.
+  expect(streetSide(fixAt(3, -8), line([0, 0], [100, 0]), ['north', 'south'])).toMatchObject({ side: null });
+  expect(streetSide(fixAt(105, -8), line([0, 0], [100, 0]), ['north', 'south'])).toMatchObject({ side: null });
+  // Nothing to say without a line or a list on a compass side.
+  expect(streetSide(fixAt(50, -8), line([0, 0], [100, 0]).slice(0, 1), ['north'])).toBeNull();
+  expect(streetSide(fixAt(50, -8), line([0, 0], [100, 0]), ['both'])).toBeNull();
+});
+
+it('uses the pair of sides the council labels the block with, whatever its direction', () => {
+  // A diagonal street the council labels east and west: the fix south-east of it is on the east side.
+  expect(streetSide(fixAt(60, 40), line([0, 0], [100, 100]), ['east', 'west'])).toMatchObject({ side: 'east' });
+  expect(streetSide(fixAt(60, 40), line([0, 0], [100, 100]), ['north', 'south'])).toMatchObject({ side: 'south' });
+  // One side listed: the other side is still named (the handset may be on the unlisted side).
+  expect(streetSide(fixAt(50, 8), line([0, 0], [100, 0]), ['south'])).toMatchObject({ side: 'north' });
+});
+
+it('puts the list on the handset\'s side first in Nearby, and none when the side is not clear', () => {
+  const r = nearbySegments(blocks, (b) => b.line, fixAt(50, -8), 0, 25)!;
+  expect(r.side).toEqual({ side: 'south', metres: 8 });
+  expect([...r.mine]).toEqual(['main-south']);
+  expect(r.order.slice(0, 2)).toEqual(['main-south', 'main-north']);
+  const north = nearbySegments(blocks, (b) => b.line, fixAt(50, 8), 0, 25)!;
+  expect(north.order[0]).toBe('main-north');
+  const unclear = nearbySegments(blocks, (b) => b.line, fixAt(50, -3, 9), 0, 25)!;
+  expect(unclear.side).toEqual({ side: null, accuracy: 9 });
+  expect(unclear.mine.size).toBe(0);
+});

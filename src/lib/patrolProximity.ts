@@ -29,7 +29,50 @@ const MEET_METRES = 20;
 /** Worst GPS accuracy the segment filter accepts; the officer's own warning level, if higher. */
 export const nearbyAccuracyFloor = 50;
 
-type Named = { id: string; segment: { street: string; fromStreet: string; toStreet: string } };
+type Named = { id: string; segment: { street: string; fromStreet: string; toStreet: string; side?: string } };
+
+export type CompassSide = 'north' | 'south' | 'east' | 'west';
+const COMPASS: readonly string[] = ['north', 'south', 'east', 'west'];
+export const SIDE_LABEL: Record<CompassSide, string> = { north: 'North side', south: 'South side', east: 'East side', west: 'West side' };
+/** The side of the street the handset is on, or that it cannot be told (with the fix's accuracy, for the officer). */
+export type SideReading = { side: CompassSide; metres: number } | { side: null; accuracy: number };
+/** A fix this close to the centre line names no side, however precise. */
+const MIN_SIDE_M = 3;
+/** Within this far of either end of the block (a corner) no side is named: the handset may be on the cross street. */
+const CORNER_M = 8;
+
+/**
+ * Owner 18/12/2026, as in EnforcementMAPS (civicmaps-preview `deriveSideOfStreet`): which side of the
+ * block the handset is on, from the fix against the block's centre line (its two cross-street junctions).
+ * Named only when the fix is further from the centre line than its own accuracy, and not at a corner;
+ * otherwise `{ side: null }`. Null when the line or the lists' sides cannot say (one point, or no list
+ * on a compass side). The side is a hint for ordering and display, never written into a record.
+ */
+export function streetSide(fix: GeoFix, line: readonly LatLng[], sides: readonly (string | undefined)[]): SideReading | null {
+  const listed = sides.filter((s): s is CompassSide => !!s && COMPASS.includes(s));
+  if (line.length < 2 || !listed.length) return null;
+  const kx = 111_320 * Math.cos((fix.latitude * Math.PI) / 180);
+  const xy = (q: LatLng) => [(q.lng - fix.longitude) * kx, (q.lat - fix.latitude) * 111_320] as const;
+  let best = { d: Infinity, at: 0, x: 0, y: 0 };
+  let along = 0;
+  for (let i = 0; i < line.length - 1; i++) {
+    const [ax, ay] = xy(line[i]!), [bx, by] = xy(line[i + 1]!);
+    const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy);
+    const t = len ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (len * len))) : 0;
+    const x = ax + t * dx, y = ay + t * dy, d = Math.hypot(x, y);
+    if (d < best.d) best = { d, at: along + t * len, x, y };
+    along += len;
+  }
+  const unclear: SideReading = { side: null, accuracy: Math.ceil(fix.accuracy) };
+  if (best.at < CORNER_M || along - best.at < CORNER_M || best.d < Math.max(MIN_SIDE_M, fix.accuracy)) return unclear;
+  // The handset is at (0, 0): the way from the line to it is minus the nearest point.
+  const vx = -best.x, vy = -best.y;
+  const ns = listed.some((s) => s === 'north' || s === 'south'), ew = listed.some((s) => s === 'east' || s === 'west');
+  const [sx, sy] = xy(line[0]!), [ex, ey] = xy(line[line.length - 1]!);
+  // The pair of sides the block's lists use (council labels); else the one the street's direction gives.
+  const northSouth = ns !== ew ? ns : Math.abs(ex - sx) >= Math.abs(ey - sy);
+  return { side: northSouth ? (vy > 0 ? 'north' : 'south') : (vx > 0 ? 'east' : 'west'), metres: Math.round(best.d) };
+}
 
 /** Cross-street names that end a segment without meeting another street. */
 const blank = (s: string) => !s || /^(dead end|end|cul de sac|no through road|none)$/.test(s);
@@ -45,6 +88,10 @@ export interface NearbySegments<T> {
   /** Every listed id in order: the segment first, then the others nearest first. */
   order: string[];
   metres: Map<string, number>;
+  /** Which side of the segment the handset is on (null: the lists or the line cannot say). */
+  side: SideReading | null;
+  /** Lists on that side, first in `order`. Empty unless a side is named. */
+  mine: Set<string>;
 }
 
 /**
@@ -89,7 +136,11 @@ export function nearbySegments<T extends Named>(
     const crossing = ends.includes(its) && itsEnds.includes(street);
     if (adjoining || crossing || meets(lines.get(item.id))) relatedIds.add(item.id);
   }
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const side = streetSide(fix, onLine, [...onIds].map((id) => byId.get(id)?.segment.side));
+  const mine = new Set(side?.side ? [...onIds].filter((id) => byId.get(id)?.segment.side === side.side) : []);
   const far = (id: string) => metres.get(id) ?? Infinity;
-  const order = [...[...onIds].sort((a, b) => far(a) - far(b)), ...[...relatedIds].sort((a, b) => far(a) - far(b))];
-  return { on, onIds, relatedIds, ids: new Set(order), order, metres };
+  const onOrder = [...onIds].sort((a, b) => Number(mine.has(b)) - Number(mine.has(a)) || far(a) - far(b));
+  const order = [...onOrder, ...[...relatedIds].sort((a, b) => far(a) - far(b))];
+  return { on, onIds, relatedIds, ids: new Set(order), order, metres, side, mine };
 }

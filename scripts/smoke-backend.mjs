@@ -214,8 +214,9 @@ async function main() {
   const tap = async (p, sel) => {
     trace('tap', sel);
     await focus(p);
-    await p.waitForSelector(sel, { visible: true, timeout: 30000 });
-    await p.click(sel);
+    // Pages settle while images and maps load, and a click aimed at a button that is still moving
+    // lands beside it. The locator waits until the target is visible, enabled and still, then clicks.
+    await p.locator(sel).setTimeout(30000).click();
     await sleep(120);
   };
   /** Console pages redraw every few seconds: find and click in one step, retrying. */

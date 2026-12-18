@@ -12,6 +12,14 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 18/12/2026 · Step 3: Infringements page
+
+- `features/infringements/`: `labels.ts` (status pills, case class, service, photo roles, void reasons, 702 variants, review grounds, `money`), `types.ts`, `ReviewCard.tsx` (a customer review request; Close with outcome), `InfringementsPage.tsx` (list; the notice at `/infringements/:number` with every row the current console shows, evidence and issue photos via `AuthImage`, the affixed-notice photo, Class this notice (managers, legacy or unknown), Void decision (managers; others see "Awaiting a supervisor's void decision"), simulated payment (test notices in test issue mode), Evidence package PDF, review requests, online payments, life cycle, signed statements).
+- The evidence package is fetched with `authHeaders(loadAuth())`, so it works for account sessions too (the current console sends only token headers there).
+- Smoke: `scripts/smoke-seed-infringement.ts` (loaded with `jiti`, now a direct devDependency) registers a second handset key, which the smoke approves, and issues a signed 702 through `/api/infringements/statements` as the field app does. Checks: listed with plate, offence and status; opens at its own address and after a reload; the detail shows location, officer, notes and override; the life cycle shows the issue; the PDF is built (200, application/pdf) and the button downloads without an error. Screenshot `console-next-infringement.png`.
+- Not covered by the smoke yet: void decision and case class (need a void statement or a legacy notice). They mirror `console.js` line for line.
+- Next: To post (`VIEWS.post` in `console.js`): notices to post, mark posted.
+
 ### 18/12/2026 · Step 3: Live page (first ported page)
 
 - `features/live/`: `alerts.ts` (types, status labels, `useMyAlerts` every 4 s, `useAlertAction`), `Banners.tsx` (on every page, in `AppShell` above the page: Code 1 red, soft Code 1 amber, timers, Open, Acknowledge / Radio OK / No response / Clear as in the current console), `useSiren.ts` (Code 1 siren or soft chime while one is active for this console; sets `html[data-siren]` for tests), `LivePage.tsx` (alerts table, hot-list hits, alert detail at `/live/:id`).

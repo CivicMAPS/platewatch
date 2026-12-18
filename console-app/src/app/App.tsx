@@ -8,6 +8,7 @@ import LoginPage from '../features/auth/LoginPage';
 import { ThemeProvider } from '../features/theme/ThemeProvider';
 import NotPorted from '../pages/NotPorted';
 import LivePage from '../features/live/LivePage';
+import InfringementsPage from '../features/infringements/InfringementsPage';
 import { ToastProvider } from '../components/ui';
 import { allowed, PAGE_LABEL, type PageKey } from './nav';
 
@@ -17,6 +18,7 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10
 /** Pages already ported replace NotPorted here, one commit each (WORKPLAN step 3). */
 const PAGES: Partial<Record<PageKey, () => ReactNode>> = {
   live: () => <Routes><Route index element={<LivePage />} /><Route path=":id" element={<LivePage />} /></Routes>,
+  infringements: () => <Routes><Route index element={<InfringementsPage />} /><Route path=":number" element={<InfringementsPage />} /></Routes>,
 };
 
 function Gate() {

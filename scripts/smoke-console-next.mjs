@@ -12,6 +12,7 @@ import { access, mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createJiti } from 'jiti';
 import pg from 'pg';
 import puppeteer from 'puppeteer-core';
 
@@ -127,6 +128,11 @@ async function main() {
       body: JSON.stringify({ id, cause: 'officer_duress', at: Date.now(), location: { lat: -37.8136, lng: 144.9631, accuracyM: 5 } }) });
     if (!r.ok) throw new Error(`code1: ${r.status} ${await r.text()}`);
   };
+  // A second handset issues a 702 through the signed statements API, as the field app does.
+  const { smokeHandset } = await createJiti(import.meta.url).import('./smoke-seed-infringement.ts');
+  const handset = await smokeHandset(ORIGIN, DEVICE, '4471');
+  await api(`/api/console/devices/${handset.keyId}/decision`, 'S1', { approve: true });
+  const n1 = await handset.issue702('SMK702');
 
   const shots = process.env.SMOKE_SCREENSHOTS ?? join(root, 'smoke-screenshots');
   await mkdir(shots, { recursive: true });
@@ -177,6 +183,29 @@ async function main() {
     const cycle = await p.$eval('[data-testid=life-cycle]', (l) => l.textContent);
     check(cycle.includes('Officer safe (smoke test)'), 'Clear with an outcome closes the banner; the life cycle records it', cycle);
     await p.screenshot({ path: join(shots, 'console-next-live.png') });
+
+    // Infringements: the list, a notice's detail at its own address, and its evidence package.
+    await p.goto(`${ORIGIN}/console/next/infringements`);
+    await until(() => p.evaluate((n) => !!document.querySelector(`[data-inf-row="${n}"]`), n1), 'the notice in the list');
+    const infRow = await p.$eval(`[data-inf-row="${n1}"]`, (r) => r.textContent);
+    check(infRow.includes('SMK702') && infRow.includes('702') && /issued/i.test(infRow), 'a notice issued on a handset is listed with its plate, offence and status', infRow);
+    await clickUntil(p, `[data-inf-row="${n1}"]`, shown(`[data-testid=inf-detail-body][data-number="${n1}"]`));
+    check((await path()) === `/console/next/infringements/${n1}`, 'a notice opens at its own address', await path());
+    const kv = await p.$eval('[data-testid=inf-detail-body] dl.kv', (d) => d.textContent);
+    check(kv.includes('Little Bourke Street') && kv.includes('4471') && kv.includes('Smoke test notice') && kv.includes('Vehicle drove off'), 'the detail shows the location, officer, notes and evidence override', kv.slice(0, 160));
+    check((await p.$eval('[data-testid=inf-life-cycle]', (l) => l.textContent)).includes('issued'), 'the life cycle shows the issue', 'issued');
+    await p.reload();
+    await until(() => p.evaluate(shown(`[data-testid=inf-detail-body][data-number="${n1}"]`)), 'the notice after a reload');
+    const pdf = await p.evaluate(async (n) => {
+      const a = JSON.parse(sessionStorage.getItem('pw-console'));
+      const r = await fetch(`/api/console/infringements/${n}/package.pdf`, { headers: { Authorization: `Bearer ${a.token}`, 'X-Staff-Id': a.staffId } });
+      return `${r.status} ${r.headers.get('content-type')}`;
+    }, n1);
+    check(pdf === '200 application/pdf', 'the evidence package is built for the signed-in supervisor', pdf);
+    await clickUntil(p, '[data-testid=evidence-package]', () => true);
+    await sleep(800);
+    check(!(await p.evaluate(() => document.querySelector('[data-testid=toast]')?.textContent ?? '')).includes('not built'), 'the evidence package button downloads without an error', 'downloaded');
+    await p.screenshot({ path: join(shots, 'console-next-infringement.png') });
 
     // Every page of the current console opens from the new nav, at its own address.
     const opened = [];

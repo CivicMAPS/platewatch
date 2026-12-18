@@ -1178,6 +1178,38 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       expect((await pull(B)).lists.some((l: { id: string; list: unknown }) => l.id === inventory.id && l.list)).toBe(false);
     });
 
+    it('owner 18/12/2026: a system list\'s author is "system"; who did it stays in the audit log', async () => {
+      const author = async (id: string) => (await db.query<{ updated_by: string }>('select updated_by from lists where id = $1', [id])).rows[0]?.updated_by;
+      const permits = (id: string, name: string, plates: string[]) => ({ ...hot(id, t(8), name), type: 'allow', entries: plates.map((plate) => ({ plate })) });
+      // A handset pushing a system list (development mode) records "system"; its own list keeps the officer.
+      expect((await call('PUT', '/api/lists/author-hot', { ...A, body: { list: hot('author-hot', t(8)) } })).json.status).toBe('applied');
+      expect(await author('author-hot')).toBe('system');
+      expect((await call('PUT', '/api/lists/author-own', { ...A, body: { list: hot('author-own', t(8), 'My chalking', 'officer') } })).json.status).toBe('applied');
+      expect(await author('author-own')).toBe('officer 4471');
+      // Published, edited, merged and deleted from the console: "system", with the staff member in the audit log.
+      const pub = await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [permits('author-a', 'AUTHOR-RPA-1', ['AAA111']), permits('author-b', 'AUTHOR-RPA-2', ['BBB222'])] } });
+      expect(pub.json).toEqual({ published: 2 });
+      expect(await author('author-a')).toBe('system');
+      expect((await db.query("select actor from audit_log where action = 'lists_published' order by id desc limit 1")).rows[0]!.actor).toBe('Sgt Lee (S1)');
+      const opened = (await call('GET', '/api/console/lists/author-a', { staff: sup })).json;
+      expect(opened.updatedBy).toBe('system');
+      const edit = await call('PUT', '/api/console/lists/author-a', { staff: sup, body: { list: { name: 'AUTHOR-RPA-1', notes: 'checked', entries: [{ plate: 'AAA111' }, { plate: 'CCC333' }] }, baseUpdatedAt: opened.updatedAt } });
+      expect(edit.status).toBe(200);
+      expect(await author('author-a')).toBe('system');
+      await db.query("update lists set body = jsonb_set(body, '{name}', '\"AUTHOR-RPA-01\"') where id = 'author-b'");
+      expect((await call('POST', '/api/console/lists/merge', { staff: sup, body: { keepId: 'author-a', ids: ['author-b'] } })).status).toBe(200);
+      expect([await author('author-a'), await author('author-b')]).toEqual(['system', 'system']);
+      expect((await db.query("select actor from audit_log where action = 'lists_merged' order by id desc limit 1")).rows[0]!.actor).toBe('Sgt Lee (S1)');
+      expect((await call('POST', '/api/console/lists/author-hot/delete', { staff: sup })).json).toEqual({ id: 'author-hot', deleted: true });
+      expect(await author('author-hot')).toBe('system');
+      // Migration 028 relabels system lists held before this change; an officer's list keeps its author.
+      await db.query("update lists set updated_by = 'officer 629' where id in ('author-a', 'author-own')");
+      await db.query(readFileSync('server/migrations/028_system_list_author.sql', 'utf8'));
+      expect([await author('author-a'), await author('author-own')]).toEqual(['system', 'officer 629']);
+      const listed = (await call('GET', '/api/console/lists', { staff: sup })).json.lists;
+      expect(listed).toContainEqual(expect.objectContaining({ id: 'author-a', updatedBy: 'system' }));
+    });
+
     it('enforcementmaps: system lists come from the console only; officer lists stay with their officer', async () => {
       const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
       const enforce = createServer((req, res) => void handler(req, res));
@@ -1198,7 +1230,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
         const newHandsetA = handset('handset-a2', '4471');
         expect((await pull(newHandsetA, start)).lists.map((l: { id: string }) => l.id)).toEqual(['hot-sys', 'off-a']);
         const consoleLists = await call('GET', '/api/console/lists', { staff: 'D1' });
-        expect(consoleLists.json.lists).toContainEqual(expect.objectContaining({ id: 'hot-sys', source: 'system', name: 'Stolen vehicles', entries: 0, updatedBy: 'Sgt Lee (S1)' }));
+        expect(consoleLists.json.lists).toContainEqual(expect.objectContaining({ id: 'hot-sys', source: 'system', name: 'Stolen vehicles', entries: 0, updatedBy: 'system' }));
         expect(consoleLists.json.lists).toContainEqual(expect.objectContaining({ id: 'off-a', source: 'officer', ownerOfficer: '4471' }));
         expect((await call('POST', '/api/console/lists/hot-sys/delete', { staff: sup })).json).toEqual({ id: 'hot-sys', deleted: true });
         expect((await call('POST', '/api/console/lists/hot-sys/delete', { staff: sup })).status).toBe(404);

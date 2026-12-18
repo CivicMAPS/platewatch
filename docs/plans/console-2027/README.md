@@ -20,11 +20,16 @@ The work is split into four workstreams, each on its own branch with its own ove
 
 Each workstream merges on its own, through the AGENTS.md workflow (branch and PR, local checks, CI and Codex clear, merge on the owner's request). The console ships inside the server image, so a merged workstream reaches users at the next server deploy.
 
-## Decisions needed from the owner before the build starts
+## Owner decisions, 18/12/2026
 
-These are listed in full in each workstream's requirements. The ones that shape everything:
-
-1. **Technology.** CommandMAPS is React, Vite and Tailwind. The PlateWatch console is plain JavaScript with no build step, served under a strict content security policy. Recommended: keep plain JavaScript and copy the CommandMAPS look, layout and behaviour (tokens, header, nav, panels, drawer). A React port is larger, adds a build step to the server image, and is better done when PlateWatch moves into the CivicMAPS host.
-2. **Map provider** for the drawer map and the dashboard. CommandMAPS uses Google Maps (Map ID `aadaf0ce47fb616839a32e81`); the handset uses Google Maps with OpenStreetMap fallback. Either needs the console security policy widened for that provider only.
-3. **Navigation grouping** (proposal in WS1).
-4. **Filter meanings**: what "PE area", "RP area" and "infringement type" map to (proposals in WS2).
+| # | Question | Answer |
+| --- | --- | --- |
+| 1 | Technology | **Open.** The owner asked which is better long term. Recommendation now: a React and TypeScript console, ported from CommandMAPS (see WS1). Awaiting the owner's choice. |
+| 2 | Map provider | Google Maps, as CommandMAPS has it (Map ID `aadaf0ce47fb616839a32e81`). |
+| 3 | Navigation | Copy the CommandMAPS console over first; organise the navigation after that, on the copied shell. The grouping table in WS1 is a starting point only. |
+| 4 | Area filters | Enforcement areas (by name or number, as the council uses) and residential parking areas. |
+| 5 | Infringement type | Offence codes, plus the scan outcomes Overstay and Valid permit. |
+| 6 | Officer filter | Officer number, within the branch, including officers no longer with the branch. Governance and audit staff can search every branch. |
+| 7 | Page size | 50 per page; on desktop adjustable upward in steps of 50. |
+| 8 | Segment scan set | Same plate, same segment, same timing; else the same council day. Confirmed. |
+| 9–11 | Drawer actions, KPI tiles, sightings layer | Owner agrees in principle and asked for more detail (in WS3 and WS4). |

@@ -11,11 +11,11 @@
 - Images are evidence: shown unaltered (no filters or re-crops); the full original is the stored evidence file.
 - Owner UI rules: glanceable cards, nothing repeated between cards, identifiers whole on one line.
 
-## Decisions needed
+## Owner decisions, 18/12/2026
 
-1. Segment scan set: same plate, same segment, same timing (observation), else same council day. Confirm or redefine.
-2. Map provider (shared with WS1 and WS4).
-3. Should the drawer also offer actions (open the infringement, open the plate's tags), or stay read-only for now? Proposal: read-only, with a link to the infringement when there is one.
+1. **Segment scan set: confirmed.** Same plate, same segment, same timing (observation); a scan with no timing is grouped with the same plate on the same segment on the same council day.
+2. **Map provider:** Google Maps (shared with WS1 and WS4).
+3. **Drawer actions: agreed in principle; detail for the owner.** Read-only for now. The drawer shows the evidence and history and changes nothing: no void, edit or tag action inside it, so nothing can be changed by a stray tap while reading. When an infringement was issued from the sighting, a single "Open infringement" link opens its existing page in the console, where void, reissue and the evidence package already sit behind their own checks. Actions can be added to the drawer later if the owner wants them.
 
 ## Done when
 

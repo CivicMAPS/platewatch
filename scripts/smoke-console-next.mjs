@@ -133,6 +133,8 @@ async function main() {
   const handset = await smokeHandset(ORIGIN, DEVICE, '4471');
   await api(`/api/console/devices/${handset.keyId}/decision`, 'S1', { approve: true });
   const n1 = await handset.issue702('SMK702');
+  const n2 = await handset.issue702('SMKPOST');
+  await handset.serve(n2, 'post');
 
   const shots = process.env.SMOKE_SCREENSHOTS ?? join(root, 'smoke-screenshots');
   await mkdir(shots, { recursive: true });
@@ -206,6 +208,18 @@ async function main() {
     await sleep(800);
     check(!(await p.evaluate(() => document.querySelector('[data-testid=toast]')?.textContent ?? '')).includes('not built'), 'the evidence package button downloads without an error', 'downloaded');
     await p.screenshot({ path: join(shots, 'console-next-infringement.png') });
+
+    // To post: a notice served by post is queued; Mark posted takes it off and records it on the notice.
+    await p.goto(`${ORIGIN}/console/next/posting`);
+    await until(() => p.evaluate((n) => !!document.querySelector(`[data-post-row="${n}"]`), n2), 'the notice to post');
+    const postRow = await p.$eval(`[data-post-row="${n2}"]`, (r) => r.textContent);
+    check(postRow.includes('SMKPOST') && postRow.includes('4471') && postRow.includes('Chosen at issue') && !(await p.$(`[data-post-row="${n1}"]`)), 'a notice served by post is queued with its officer and reason; others are not', postRow);
+    await p.screenshot({ path: join(shots, 'console-next-posting.png') });
+    await clickUntil(p, `[data-post-row="${n2}"] [data-testid=mark-posted]`, gone(`[data-post-row="${n2}"]`));
+    await p.goto(`${ORIGIN}/console/next/infringements/${n2}`);
+    await until(() => p.evaluate(shown('[data-testid=inf-detail-body]')), 'the posted notice');
+    const svc = await p.$eval('[data-testid=inf-detail-body] dl.kv', (d) => d.textContent);
+    check(/Post · .* · posted .* by /.test(svc), 'Mark posted takes it off the queue; the notice shows when and by whom', svc.match(/Post ·[^]*?by \S+/)?.[0]);
 
     // Every page of the current console opens from the new nav, at its own address.
     const opened = [];

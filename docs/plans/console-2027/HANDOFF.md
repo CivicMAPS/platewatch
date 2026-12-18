@@ -12,6 +12,12 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 18/12/2026 · Step 3: To post page
+
+- `features/posting/PostingPage.tsx`: the posting queue (`GET /api/console/posting-queue`), with columns I-N (links to the notice), plate, offence, issued, officer, why post, and Mark posted (`POST /api/console/infringements/:n/posted`). It refreshes every 4 s.
+- Smoke: the seed helper gained `serve(number, method)`, the handset's `/api/infringements/:n/service`. A second notice is served by post. It is queued (the first is not), Mark posted takes it off, and its detail shows "Post · … · posted … by …". Screenshot `console-next-posting.png`.
+- Next: Sightings (`VIEWS.sightings`, `GET /api/console/scans`). Port it as the current console has it first; the owner's sightings upgrade (pagination by 50, filters, side drawer) is ws2 and comes after the port.
+
 ### 18/12/2026 · Step 3: Infringements page
 
 - `features/infringements/`: `labels.ts` (status pills, case class, service, photo roles, void reasons, 702 variants, review grounds, `money`), `types.ts`, `ReviewCard.tsx` (a customer review request; Close with outcome), `InfringementsPage.tsx` (list; the notice at `/infringements/:number` with every row the current console shows, evidence and issue photos via `AuthImage`, the affixed-notice photo, Class this notice (managers, legacy or unknown), Void decision (managers; others see "Awaiting a supervisor's void decision"), simulated payment (test notices in test issue mode), Evidence package PDF, review requests, online payments, life cycle, signed statements).

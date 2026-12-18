@@ -46,5 +46,8 @@ export async function smokeHandset(origin: string, deviceToken: string, officer:
     sequence += 1;
     return number;
   };
-  return { keyId: key.keyId, issue702 };
+  /** Record how a notice was served (post needs no print), as the handset does after issue. */
+  const serve = (number: string, method: 'post' | 'hand', changeReason = '') =>
+    post(`/api/infringements/${encodeURIComponent(number)}/service`, { method, servedAt: toLocalIso(Date.now()), prints: method === 'post' ? 0 : 1, ...(changeReason ? { changeReason } : {}) });
+  return { keyId: key.keyId, issue702, serve };
 }

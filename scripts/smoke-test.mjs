@@ -445,6 +445,39 @@ async function main() {
   if (!/on allow list/i.test(allowText) || !allowText.includes(longPermit) || allowText.length > 130) throw new Error('Allow list result should show a compact status and the permit number');
   await page.goto(listUrl);
   log('allow-list scan shows a compact result with the permit reference');
+  // Field test 18/12/2026: manual entry was 4 screens per plate. Now the plate box opens with no
+  // Retake, Enter checks, and a result needing nothing moves straight on to the next manual entry.
+  await click('Scan number plate');
+  await page.waitForSelector('[data-testid=manual-entry]:not([disabled])');
+  await page.click('[data-testid=manual-entry]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  {
+    const head = await page.$eval('[data-testid=manual-count]', (e) => e.textContent.trim());
+    if (head !== 'Entry 1') throw new Error(`manual entry count: ${head}`);
+    if (await page.evaluate(() => [...document.querySelectorAll('button')].some((b) => /Retake/.test(b.textContent)))) throw new Error('manual entry should not offer Retake');
+    if (!(await page.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'plate-input'))) throw new Error('manual entry should focus the plate box');
+  }
+  await page.keyboard.type('ZXQ241');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-testid=advance-countdown]', { visible: true, timeout: 15000 });
+  if (await page.$eval('[data-testid=advance-countdown]', (e) => e.textContent.trim()) !== 'Next entry now') throw new Error('manual result should offer the next entry');
+  await shot('manual-entry-advance');
+  // No tap: the next manual entry opens by itself.
+  await page.waitForFunction(() => document.querySelector('[data-testid=manual-count]')?.textContent.trim() === 'Entry 2', { timeout: 8000 });
+  if (!(await page.evaluate(() => document.activeElement?.getAttribute('data-testid') === 'plate-input'))) throw new Error('next manual entry should focus the plate box');
+  await shot('manual-entry');
+  await page.keyboard.type('QWE987');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-testid=advance-stay]', { visible: true, timeout: 5000 });
+  await page.click('[data-testid=advance-stay]');
+  await sleep(3000);
+  if (await page.$('[data-testid=manual-count]')) throw new Error('Stay should keep the manual result open');
+  const nextLabel = await page.$eval('[data-testid=next-scan]', (e) => e.textContent.replace(/\s+/g, ' ').trim());
+  if (nextLabel !== 'Next manual entry') throw new Error(`manual result button: ${nextLabel}`);
+  await page.click('[data-testid=next-scan]');
+  await page.waitForFunction(() => document.querySelector('[data-testid=manual-count]')?.textContent.trim() === 'Entry 3', { timeout: 15000 });
+  await page.goto(listUrl);
+  log('manual entry: Enter checks, a result needing nothing opens the next entry by itself, Stay holds it, one tap moves on');
 
   // Create and patrol a non-timed permit zone from the normal list picker.
   await page.goto(`${ORIGIN}/#/new`);

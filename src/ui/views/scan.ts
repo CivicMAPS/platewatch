@@ -111,6 +111,7 @@ import { evidenceViewer } from '../evidenceViewer';
 import { clearsThreshold, PERMIT_CONFIDENCE_FLOOR, readConfidence, type ReadConfidence } from '../../lib/reviewConfidence';
 import { segmentLabel } from './home';
 import { isEmptyManualCapture, noReadEvent, regoCheckFor } from '../../lib/regoCheck';
+import { showSoftKeyboard } from '../../lib/softKeyboard';
 
 type Phase = 'starting' | 'live' | 'processing' | 'confirm' | 'saving' | 'result' | 'no_camera';
 
@@ -434,6 +435,13 @@ export function scanView(params: Record<string, string>, app: App): View {
   let advance: { scanId: string; due: number; timer: number } | null = null;
   const ADVANCE_MS = 2500;
   const advanceStayed = new Set<string>();
+  /**
+   * Field test 18/12/2026 ("4 screens to end one entry and start the next"): after a manual entry
+   * (Manual button, or typed without a camera) the result leads straight to the next manual entry,
+   * by itself when it needs nothing (same rule as the review above), else on one tap.
+   */
+  let manualChain: 'photo' | 'typed' | null = null;
+  let manualCount = 0;
   const autoReviewLogged = new WeakSet<Queued>();
   /**
    * One car, one queue entry: fold `dropped` into `kept` (its readings become variants, its badge and
@@ -973,6 +981,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       }
       fromPatrol = true;
       reviewing = item;
+      manualChain = null;
+      manualCount = 0;
       autoTiming = item.s.captureMode === 'multi';
       // A hot-list hit already put to the officer on the patrol banner is not asked again (1.6.0).
       for (const h of item.rt?.hot ?? []) hotAlerted.set(h.entryId, { answered: h.answered, scanId: h.scanId });
@@ -1129,9 +1139,14 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /** Decisions that, with no offer, hot hit, open question or sheet, need nothing from the officer. */
   const QUIET_DECISIONS = new Set<Decision['kind']>(['timed_new', 'timed_exempt', 'timed_flag_exempt', 'timed_not_in_force', 'timed_resighting', 'timed_dismissed', 'allow_member', 'allow_none', 'hot_none']);
-  /** A patrol review result the officer has nothing to do on (see `advance`). */
+  /** In the end-of-run review with plates still to review. */
+  const patrolReviewing = (): boolean => fromPatrol && !!reviewing && !nativeActive && queue.length > 0;
+  /** The next screen is another manual entry: the camera (or typed entry) it needs is still there. */
+  const manualNext = (): boolean => !fromPatrol && !nativeActive &&
+    (manualChain === 'photo' ? camera.active : manualChain === 'typed');
+  /** A patrol review or manual entry result the officer has nothing to do on (see `advance`). */
   const quietResult = (r: ResultState | null): r is ResultState & { saved: ScanRecord } =>
-    !!r?.saved && phase === 'result' && fromPatrol && !!reviewing && !nativeActive && queue.length > 0 &&
+    !!r?.saved && phase === 'result' && (patrolReviewing() || manualNext()) &&
     QUIET_DECISIONS.has(r.decision.kind) && !r.hotHits.length && !openDecision(r) && !currentOffer(r) &&
     lookupFor === null && !needsLookup(r) && (!r.elsewhere?.length || !!r.elsewhereConfirmed) &&
     !r.saved.infringement && !dismissOpen && !manualOpen && !permitForm && !handoffOffer && !positionAsk &&
@@ -1153,8 +1168,8 @@ export function scanView(params: Record<string, string>, app: App): View {
         const now = result;
         advance = null;
         if (!quietResult(now) || now.saved.id !== scanId) return void app.update();
-        void logDiag('review_advanced', { plate: now.plate, decision: now.decision.kind, scanId });
-        resetToLive();
+        void logDiag('review_advanced', { plate: now.plate, decision: now.decision.kind, scanId, ...(manualNext() ? { manual: true } : {}) });
+        nextScan();
       }, ADVANCE_MS),
     };
     app.update();
@@ -1163,6 +1178,14 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (advance) advanceStayed.add(advance.scanId);
     cancelAdvance();
     app.update();
+  };
+
+  /** The result's main button: the next manual entry after a manual one, else back to the camera. */
+  const nextScan = () => {
+    const kind = manualNext() ? manualChain : null;
+    resetToLive();
+    if (kind === 'photo' && phase === 'live') void capture(true);
+    else if (kind === 'typed' && phase === 'no_camera') void typedCapture();
   };
 
   const resetToLive = () => {
@@ -1260,6 +1283,8 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   const capture = async (manual = false) => {
     if (phase !== 'live') return;
+    manualChain = manual ? 'photo' : null;
+    manualCount = manual ? manualCount + 1 : 0;
     unlockAudio();
     const video = videoRef.value;
     const guide = guideRef.value;
@@ -1309,10 +1334,18 @@ export function scanView(params: Record<string, string>, app: App): View {
       phase = 'live';
     }
     app.update();
-    if (phase === 'confirm') queueMicrotask(() => plateInputRef.value?.focus());
+    if (phase === 'confirm') queueMicrotask(() => focusPlate(manual));
+  };
+
+  /** The plate box, with the keyboard up for a manual entry (it may open without a tap). */
+  const focusPlate = (keyboard: boolean) => {
+    plateInputRef.value?.focus();
+    if (keyboard) void showSoftKeyboard();
   };
 
   const captureFromFile = async (file: File) => {
+    manualChain = null;
+    manualCount = 0;
     unlockAudio();
     phase = 'processing';
     app.update();
@@ -1351,6 +1384,8 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   const typedCapture = async () => {
     const selected = list ? structuredClone(list) : null;
+    manualChain = 'typed';
+    manualCount += 1;
     phase = 'processing';
     app.update();
     const meta = await captureMeta();
@@ -1358,7 +1393,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     pending = { frame: null, crop: null, meta: { ...meta, ...captureContext(selected, meta.capturedAt), timeSource: 'typed' } };
     phase = 'confirm';
     app.update();
-    queueMicrotask(() => plateInputRef.value?.focus());
+    queueMicrotask(() => focusPlate(true));
   };
 
   /* ───────────────────────────── Check ───────────────────────────── */
@@ -2396,7 +2431,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       </div>` : nothing}
     ${zoomControls()}
     <div class="flex items-center justify-between">
-      <button type="button" class=${cameraButton} @click=${() => void capture(true)} ?disabled=${phase !== 'live'}>
+      <button type="button" class=${cameraButton} data-testid="manual-entry" @click=${() => void capture(true)} ?disabled=${phase !== 'live'}>
         ${icon('keyboard', 'h-6 w-6', 1.75)} Manual
       </button>
       <button type="button" aria-label="Capture number plate" data-testid="shutter"
@@ -2551,13 +2586,15 @@ export function scanView(params: Record<string, string>, app: App): View {
     const p = pending!;
     const busy = phase === 'saving';
     const block = checkBlock();
+    // A manual entry has no read to retake: back (or Dismiss) leaves it.
+    const manualEntry = !fromPatrol && !!manualChain;
     return html`${header({
-        title: 'Confirm plate',
+        title: manualEntry ? 'Manual entry' : 'Confirm plate',
         subtitle: list?.name,
         back: busy ? undefined : () => (fromPatrol ? void dismiss() : resetToLive()),
         actions: fromPatrol
           ? html`<span class="px-2 text-sm text-white/90" data-testid="review-remaining">${queue.length ? `${queue.length} more to review` : 'Last capture'}${autoAccepted ? ` · ${autoAccepted} accepted` : ''}</span>`
-          : nothing,
+          : manualEntry ? html`<span class="px-2 text-sm text-white/90" data-testid="manual-count">Entry ${manualCount}</span>` : nothing,
       })}
       <div class="mx-auto max-w-xl px-4 pt-4 pb-28">
         ${fromPatrol && reviewing?.rt?.note ? html`<p class="mb-3 rounded-md border border-neutral-200 bg-surface px-3 py-2 text-sm font-semibold" data-testid="patrol-note">On patrol: ${reviewing.rt.note}</p>` : nothing}
@@ -2620,8 +2657,8 @@ export function scanView(params: Record<string, string>, app: App): View {
         ${stateField()}
         <div class="mt-4 border-t border-neutral-200 pt-3">${metaSummary(p)}</div>
         ${block && !confirmError ? html`<div class="mt-4">${banner('alert', block.title, block.body, 'check-blocked')}</div>` : nothing}
-        <div class="mt-4 grid ${fromPatrol ? 'grid-cols-2' : 'grid-cols-3'} gap-3">
-          ${fromPatrol ? nothing : html`<button type="button" class="btn-secondary" @click=${resetToLive} ?disabled=${busy}>${icon('refresh')} Retake</button>`}
+        <div class="mt-4 grid ${fromPatrol || manualEntry ? 'grid-cols-2' : 'grid-cols-3'} gap-3">
+          ${fromPatrol || manualEntry ? nothing : html`<button type="button" class="btn-secondary" @click=${resetToLive} ?disabled=${busy}>${icon('refresh')} Retake</button>`}
           <button type="button" class="btn-secondary" data-testid="dismiss" @click=${() => void dismiss()} ?disabled=${busy}>${icon('archive')} Dismiss</button>
           <button type="submit" class="btn-primary" data-testid="check" ?disabled=${busy || !!block}>${busy ? spinner() : icon('check')} ${editing ? 'Save and recheck' : 'Check'}</button>
         </div>
@@ -3524,15 +3561,15 @@ export function scanView(params: Record<string, string>, app: App): View {
       <div class="fixed inset-x-0 bottom-0 z-30 border-t border-neutral-200 bg-surface px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] shadow-lg">
         ${advance && advance.scanId === r.saved?.id
           ? html`<div class="mx-auto grid w-full max-w-xl grid-cols-[1fr_auto] gap-3">
-              <button type="button" class="btn-primary flex py-4 text-md" data-testid="next-scan" @click=${resetToLive}>
-                ${icon('camera', 'h-6 w-6', 1.75)} <span data-testid="advance-countdown">Next plate now</span>
+              <button type="button" class="btn-primary flex py-4 text-md" data-testid="next-scan" @click=${nextScan}>
+                ${manualNext() ? html`${icon('keyboard', 'h-6 w-6', 1.75)} <span data-testid="advance-countdown">Next entry now</span>` : html`${icon('camera', 'h-6 w-6', 1.75)} <span data-testid="advance-countdown">Next plate now</span>`}
               </button>
               <button type="button" class="btn-secondary py-4" data-testid="advance-stay" @click=${stayOnResult}>Stay</button>
             </div>
             <div class="advance-bar mx-auto mt-2 h-1 w-full max-w-xl overflow-hidden rounded bg-neutral-200" aria-hidden="true"><div class="advance-fill h-full bg-primary"></div></div>
-            <p class="sr-only" role="status">Moving to the next plate in ${Math.round(ADVANCE_MS / 1000)} seconds</p>`
-          : html`<button type="button" class="btn-primary mx-auto flex w-full max-w-xl py-4 text-md" data-testid="next-scan" ?disabled=${phase === 'saving' || openDecision(r)} @click=${resetToLive}>
-              ${icon('camera', 'h-6 w-6', 1.75)} ${fromPatrol && reviewing && queue.length ? 'Next plate' : 'Next scan'}
+            <p class="sr-only" role="status">Moving to the next ${manualNext() ? 'manual entry' : 'plate'} in ${Math.round(ADVANCE_MS / 1000)} seconds</p>`
+          : html`<button type="button" class="btn-primary mx-auto flex w-full max-w-xl py-4 text-md" data-testid="next-scan" ?disabled=${phase === 'saving' || openDecision(r)} @click=${nextScan}>
+              ${manualNext() ? html`${icon('keyboard', 'h-6 w-6', 1.75)} Next manual entry` : html`${icon('camera', 'h-6 w-6', 1.75)} ${fromPatrol && reviewing && queue.length ? 'Next plate' : 'Next scan'}`}
             </button>`}
       </div>
       ${r.decision.kind === 'timed_flag_check' ? flagSheet(r.decision) : nothing}

@@ -448,7 +448,7 @@ AWS sign-in by `aws login --remote`.
 | P6 | Rollout | Task definition `:18`, rollout `COMPLETED`, 1 of 1 running on `1a4f632f…`. Task log: `listening`, no error lines |
 | P7 | Live checks | `GET /api/health` ok, version 1.6.9, features unchanged; `/` and `/console/` 200. Release gates: all 4 satisfied |
 | P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets |
-| P10 | Tag `v1.6.9` on `177beb1` | **Open:** pushed by the owner (the agent's git proxy refuses tag pushes) |
+| P10 | Tag `v1.6.9` on `177beb1`, pushed by the owner | Tag build green (test, backend, infrastructure, apk); APK signed with the release key and published for in-app updates: `latest.json` 1.6.9, version code 533, commit `177beb1` |
 
 **Rollback.** Set the service back to task definition `:17` (the 1.6.8 image runs on this schema,
 R3), or restore `pre-v169-20261218` (later writes are lost).

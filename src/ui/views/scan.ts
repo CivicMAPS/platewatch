@@ -1142,8 +1142,9 @@ export function scanView(params: Record<string, string>, app: App): View {
   /** In the end-of-run review with plates still to review. */
   const patrolReviewing = (): boolean => fromPatrol && !!reviewing && !nativeActive && queue.length > 0;
   /** The next screen is another manual entry: the camera (or typed entry) it needs is still there. */
-  const manualNext = (): boolean => !fromPatrol && !nativeActive &&
+  const manualNext = (): boolean => !disposed && !fromPatrol && !nativeActive &&
     (manualChain === 'photo' ? camera.active : manualChain === 'typed');
+  const typedNext = (): boolean => manualNext() && manualChain === 'typed';
   /** A patrol review or manual entry result the officer has nothing to do on (see `advance`). */
   const quietResult = (r: ResultState | null): r is ResultState & { saved: ScanRecord } =>
     !!r?.saved && phase === 'result' && (patrolReviewing() || manualNext()) &&
@@ -1180,16 +1181,23 @@ export function scanView(params: Record<string, string>, app: App): View {
     app.update();
   };
 
-  /** The result's main button: the next manual entry after a manual one, else back to the camera. */
+  /**
+   * The result's main button. After a typed entry it opens the next one; its time and GPS are
+   * read again when the officer starts typing (`refreshTypedMeta`), not when it opens. After a
+   * photo entry it goes back to the camera: the photo, time and GPS are evidence, taken only when
+   * the officer, at the next vehicle, presses Manual.
+   */
   const nextScan = () => {
-    const kind = manualNext() ? manualChain : null;
+    if (disposed) return;
+    const typed = manualNext() && manualChain === 'typed';
     resetToLive();
-    if (kind === 'photo' && phase === 'live') void capture(true);
-    else if (kind === 'typed' && phase === 'no_camera') void typedCapture();
+    if (typed && phase === 'no_camera') void typedCapture(true);
   };
 
   const resetToLive = () => {
     cancelAdvance();
+    typedStale = false;
+    typedRefresh = null;
     // Warnings are read again for the next result (one may have been recorded on this one).
     plateWarnings.clear();
     fromPatrol = false;
@@ -1339,6 +1347,7 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /** The plate box, with the keyboard up for a manual entry (it may open without a tap). */
   const focusPlate = (keyboard: boolean) => {
+    if (disposed) return;
     plateInputRef.value?.focus();
     if (keyboard) void showSoftKeyboard();
   };
@@ -1382,18 +1391,40 @@ export function scanView(params: Record<string, string>, app: App): View {
     app.update();
   };
 
-  const typedCapture = async () => {
+  /** `auto`: opened by the result's next button, before the officer is at the next vehicle. */
+  const typedCapture = async (auto = false) => {
+    if (disposed) return;
     const selected = list ? structuredClone(list) : null;
     manualChain = 'typed';
     manualCount += 1;
     phase = 'processing';
     app.update();
     const meta = await captureMeta();
+    if (disposed) return;
     captureList = selected ?? undefined;
     pending = { frame: null, crop: null, meta: { ...meta, ...captureContext(selected, meta.capturedAt), timeSource: 'typed' } };
+    typedStale = auto;
+    typedRefresh = null;
     phase = 'confirm';
     app.update();
     queueMicrotask(() => focusPlate(true));
+  };
+
+  /** An entry opened ahead of time: its time and GPS are read again at the first key, or at Check. */
+  let typedStale = false;
+  let typedRefresh: Promise<void> | null = null;
+  const refreshTypedMeta = (): Promise<void> | null => {
+    if (!typedStale) return typedRefresh;
+    typedStale = false;
+    const p = pending;
+    const selected = captureList ?? null;
+    typedRefresh = (async () => {
+      const meta = await captureMeta();
+      if (disposed || pending !== p || !p) return;
+      pending = { ...p, meta: { ...meta, ...captureContext(selected, meta.capturedAt), timeSource: 'typed' } };
+      app.update();
+    })();
+    return typedRefresh;
   };
 
   /* ───────────────────────────── Check ───────────────────────────── */
@@ -1588,6 +1619,12 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   const check = async () => {
     if (!pending || !list || phase !== 'confirm') return;
+    const refreshing = refreshTypedMeta();
+    if (refreshing) {
+      await refreshing;
+      typedRefresh = null;
+      if (disposed || !pending || phase !== 'confirm') return;
+    }
     const plate = normalisePlate(plateInput);
     const blockedBy = checkBlock();
     if (blockedBy) {
@@ -2631,6 +2668,7 @@ export function scanView(params: Record<string, string>, app: App): View {
           @change=${() => logPlateCorrection(normalisePlate(plateInput))}
           @input=${(e: Event) => {
             plateInput = (e.target as HTMLInputElement).value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+            void refreshTypedMeta();
             if (confirmError?.field === 'plate') confirmError = null;
             app.update();
           }} />
@@ -3562,14 +3600,14 @@ export function scanView(params: Record<string, string>, app: App): View {
         ${advance && advance.scanId === r.saved?.id
           ? html`<div class="mx-auto grid w-full max-w-xl grid-cols-[1fr_auto] gap-3">
               <button type="button" class="btn-primary flex py-4 text-md" data-testid="next-scan" @click=${nextScan}>
-                ${manualNext() ? html`${icon('keyboard', 'h-6 w-6', 1.75)} <span data-testid="advance-countdown">Next entry now</span>` : html`${icon('camera', 'h-6 w-6', 1.75)} <span data-testid="advance-countdown">Next plate now</span>`}
+                ${typedNext() ? html`${icon('keyboard', 'h-6 w-6', 1.75)} <span data-testid="advance-countdown">Next entry now</span>` : html`${icon('camera', 'h-6 w-6', 1.75)} <span data-testid="advance-countdown">Next plate now</span>`}
               </button>
               <button type="button" class="btn-secondary py-4" data-testid="advance-stay" @click=${stayOnResult}>Stay</button>
             </div>
             <div class="advance-bar mx-auto mt-2 h-1 w-full max-w-xl overflow-hidden rounded bg-neutral-200" aria-hidden="true"><div class="advance-fill h-full bg-primary"></div></div>
-            <p class="sr-only" role="status">Moving to the next ${manualNext() ? 'manual entry' : 'plate'} in ${Math.round(ADVANCE_MS / 1000)} seconds</p>`
+            <p class="sr-only" role="status">Moving to the next ${typedNext() ? 'manual entry' : 'plate'} in ${Math.round(ADVANCE_MS / 1000)} seconds</p>`
           : html`<button type="button" class="btn-primary mx-auto flex w-full max-w-xl py-4 text-md" data-testid="next-scan" ?disabled=${phase === 'saving' || openDecision(r)} @click=${nextScan}>
-              ${manualNext() ? html`${icon('keyboard', 'h-6 w-6', 1.75)} Next manual entry` : html`${icon('camera', 'h-6 w-6', 1.75)} ${fromPatrol && reviewing && queue.length ? 'Next plate' : 'Next scan'}`}
+              ${typedNext() ? html`${icon('keyboard', 'h-6 w-6', 1.75)} Next manual entry` : html`${icon('camera', 'h-6 w-6', 1.75)} ${fromPatrol && reviewing && queue.length ? 'Next plate' : 'Next scan'}`}
             </button>`}
       </div>
       ${r.decision.kind === 'timed_flag_check' ? flagSheet(r.decision) : nothing}
@@ -4010,6 +4048,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     },
     async unmount() {
       disposed = true;
+      cancelAdvance();
       unsubscribePaymentRetry?.();
       unsubscribeBackend?.();
       await Promise.all(listeners.splice(0).map(h => h.remove()));

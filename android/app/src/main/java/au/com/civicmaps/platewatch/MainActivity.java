@@ -15,6 +15,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ZebraPrinter.class);
         registerPlugin(ManagedConfig.class);
         registerPlugin(AppUpdate.class);
+        registerPlugin(SoftKeyboard.class);
         super.onCreate(state);
     }
 

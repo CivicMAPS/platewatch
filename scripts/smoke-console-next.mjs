@@ -1,0 +1,214 @@
+#!/usr/bin/env node
+/**
+ * The new React console (docs/plans/console-2027/ws1/WORKPLAN.md) at /console/next/: sign-in,
+ * the shell and nav, every page's address, menus, reload, theme, phone menu, sign-out, and no
+ * CSP violations. Needs a built server (npm run server:build) and console (npm run console:build),
+ * PostgreSQL (PLATEWATCH_TEST_DATABASE_URL, whose PlateWatch schemas it drops) and Chrome
+ * (CHROME_PATH). Uses made-up staff only.
+ */
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { access, mkdir, mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+import puppeteer from 'puppeteer-core';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const DB = process.env.PLATEWATCH_TEST_DATABASE_URL;
+if (!DB) {
+  console.error('PLATEWATCH_TEST_DATABASE_URL is required (docs/BACKEND.md, Testing).');
+  process.exit(1);
+}
+const PORT = 4192;
+const ORIGIN = `http://localhost:${PORT}`;
+const TOKEN = randomBytes(24).toString('base64url');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function findChrome() {
+  for (const c of [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].filter(Boolean)) {
+    try {
+      await access(c);
+      return c;
+    } catch {
+      /* next */
+    }
+  }
+  throw new Error('Chrome not found (set CHROME_PATH)');
+}
+
+/**
+ * The console redraws as its data arrives, so a node found a moment ago can be gone: click whatever
+ * matches now, until `done` holds (or, without it, once the click lands).
+ */
+async function clickUntil(p, sel, done, timeout = 15000) {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const clicked = await p.evaluate((s) => { const el = document.querySelector(s); if (!el) return false; el.click(); return true; }, sel).catch(() => false);
+    if (clicked) {
+      if (!done) return;
+      const deadline = Date.now() + 1500;
+      while (Date.now() < deadline) {
+        if (await p.evaluate(done).catch(() => false)) return;
+        await sleep(100);
+      }
+    }
+    if (Date.now() > end) throw new Error(`timed out clicking ${sel}`);
+    await sleep(200);
+  }
+}
+const shown = (sel) => new Function(`const e = document.querySelector(${JSON.stringify(sel)}); return !!e && e.offsetParent !== null;`);
+const gone = (sel) => new Function(`return !document.querySelector(${JSON.stringify(sel)});`);
+
+async function until(fn, what, timeout = 15000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    if (await fn().catch(() => false)) return;
+    await sleep(200);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+function check(ok, what, got) {
+  if (!ok) throw new Error(`${what}: got ${JSON.stringify(got)}`);
+  console.log(`  ✓ ${what}`);
+}
+
+
+async function main() {
+  try { await access(join(root, 'dist-console', 'index.html')); } catch { throw new Error('Build the new console first: npm run console:build'); }
+  const c = new pg.Client({ connectionString: DB });
+  await c.connect();
+  try {
+    for (const { nspname } of (await c.query(`select nspname from pg_namespace where nspname like 'platewatch\\_%'`)).rows) await c.query(`drop schema "${nspname}" cascade`);
+    await c.query('drop schema if exists public cascade; create schema public');
+  } finally {
+    await c.end();
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'platewatch-console-next-'));
+  const server = spawn(process.execPath, [join(root, 'dist-server', 'server.mjs')], {
+    cwd: root,
+    env: { ...process.env, DATABASE_URL: DB, PLATEWATCH_DEVICE_TOKEN: randomBytes(24).toString('base64url'), PLATEWATCH_CONSOLE_TOKEN: TOKEN, PORT: String(PORT), PLATEWATCH_AUTH_MODE: 'development', PLATEWATCH_PHOTO_DIR: join(dir, 'photos'), PLATEWATCH_COUNCIL: 'com' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let log = '';
+  server.stdout.on('data', (d) => (log += d));
+  server.stderr.on('data', (d) => (log += d));
+  process.on('exit', () => server.kill('SIGTERM'));
+  for (let i = 0; ; i++) {
+    try {
+      if ((await fetch(`${ORIGIN}/api/health`)).ok) break;
+    } catch {
+      /* starting */
+    }
+    if (i > 60) throw new Error(`the backend did not start\n${log}`);
+    await sleep(300);
+  }
+  const api = async (path, staff, body) => {
+    const r = await fetch(ORIGIN + path, { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}`, ...(staff ? { 'X-Staff-Id': staff } : {}), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(`${path}: ${j.message}`);
+    return j;
+  };
+  await api('/api/console/staff', null, { id: 'S1', name: 'Demo Supervisor A', role: 'team_supervisor', team: 'A' });
+
+  const shots = process.env.SMOKE_SCREENSHOTS ?? join(root, 'smoke-screenshots');
+  await mkdir(shots, { recursive: true });
+  const browser = await puppeteer.launch({ executablePath: await findChrome(), args: ['--no-sandbox'] });
+  try {
+    const p = await browser.newPage();
+    await p.setViewport({ width: 1440, height: 900 });
+    const problems = [];
+    p.on('pageerror', (e) => problems.push(e.message));
+    p.on('console', (m) => { if (m.type() === 'error') problems.push(`${m.text()} ${m.location()?.url ?? ''}`); });
+    const path = () => p.evaluate(() => location.pathname);
+    console.log('New console (React) smoke test');
+
+    // Sign-in: the legacy console token, then who you are from the roster (development mode).
+    await p.goto(`${ORIGIN}/console/next/`);
+    await until(() => p.evaluate(() => !!document.querySelector('[data-testid=token-login], [data-testid=account-login]')), 'the sign-in page');
+    if (await p.$('[data-testid=account-login]')) await clickUntil(p, '[data-testid=legacy-login]', shown('[data-testid=token-login]'));
+    await p.screenshot({ path: join(shots, 'console-next-sign-in.png') });
+    await p.type('[data-testid=token-login] input[type=password]', TOKEN);
+    await clickUntil(p, '[data-testid=token-login] button[type=submit]', shown('[data-testid=roster-pick]'));
+    await p.select('[data-testid=roster-pick] select', 'S1');
+    await clickUntil(p, '[data-testid=roster-pick] button[type=submit]', shown('[data-testid=who]'));
+    const who = await p.$eval('[data-testid=who]', (e) => e.textContent);
+    check(who === 'Team supervisor · Demo Supervisor A · team A', 'signs in with the console token and the roster', who);
+    await until(async () => (await path()) === '/console/next/live', 'the Live page');
+    check(true, 'opens on Live', await path());
+
+    // Every page of the current console opens from the new nav, at its own address.
+    const opened = [];
+    for (const group of ['operational', 'staff', 'review']) {
+      const pages = await (async () => {
+        await clickUntil(p, `[data-menu=${group}]`, shown('[role=menu]'));
+        return p.$$eval('[role=menu] [data-tab]', (a) => a.map((x) => x.dataset.tab));
+      })();
+      for (const k of pages) {
+        if (!(await p.evaluate(shown('[role=menu]')))) await clickUntil(p, `[data-menu=${group}]`, shown('[role=menu]'));
+        await clickUntil(p, `[role=menu] [data-tab=${k}]`, () => true);
+        await until(async () => (await path()) === `/console/next/${k}` && (await p.evaluate((k) => !!document.querySelector(`[data-page="${k}"], [data-testid="page-${k}"]`), k)), `the ${k} page`);
+        opened.push(k);
+      }
+    }
+    check(opened.length === 14 && !opened.includes('accounts'), 'every page a supervisor may open (14 beside Live) is in the nav and opens (accounts is for a lead signed in with an account)', opened);
+    await p.screenshot({ path: join(shots, 'console-next-shell.png') });
+
+    // A menu closes on Escape and gives focus back to its button.
+    await clickUntil(p, '[data-menu=staff]', shown('[role=menu]'));
+    await p.keyboard.press('Escape');
+    await until(() => p.evaluate(() => !document.querySelector('[role=menu]') && document.activeElement?.dataset.menu === 'staff'), 'the menu closed with focus on its button');
+    check(true, 'a group menu closes on Escape, focus back on its button', 'staff');
+
+    // A reload keeps the page and the sign-in.
+    await p.goto(`${ORIGIN}/console/next/lists`);
+    await until(() => p.evaluate(shown('[data-testid=who]')), 'signed in after reload');
+    check((await path()) === '/console/next/lists', 'a reload keeps the page and the sign-in', await path());
+
+    // The sign-in is shared with the current console during the port.
+    await p.goto(`${ORIGIN}/console/`);
+    await until(() => p.evaluate(shown('nav.tabs')), 'the current console signed in');
+    check(true, 'the current console opens signed in from the same sign-in', 'nav.tabs');
+
+    // Theme: light, dark, system.
+    await p.goto(`${ORIGIN}/console/next/live`);
+    await until(() => p.evaluate(shown('[data-testid=theme]')), 'the theme button');
+    const themes = [];
+    for (let i = 0; i < 3; i++) {
+      await p.click('[data-testid=theme]');
+      themes.push(await p.evaluate(() => document.documentElement.dataset.theme));
+    }
+    check(themes.join() === 'light,dark,light', 'the theme switches light → dark → system (light here)', themes);
+    await p.click('[data-testid=theme]');
+    await p.click('[data-testid=theme]');
+    await p.screenshot({ path: join(shots, 'console-next-dark.png') });
+    await p.click('[data-testid=theme]');
+
+    // Phone: the nav is behind the menu button.
+    await p.setViewport({ width: 412, height: 860 });
+    check(!(await p.evaluate(shown('nav[aria-label=Sections]'))), 'on a phone the nav is hidden', 'hidden');
+    await clickUntil(p, '[data-testid=menu-toggle]', shown('[data-testid=mobile-menu]'));
+    await p.screenshot({ path: join(shots, 'console-next-phone-menu.png') });
+    await clickUntil(p, '[data-testid=mobile-menu] a[href$="/duty"]', gone('[data-testid=mobile-menu]'));
+    check((await path()) === '/console/next/duty', 'the phone menu opens a page and closes', await path());
+
+    // Sign out.
+    await p.setViewport({ width: 1440, height: 900 });
+    await clickUntil(p, '[data-testid=sign-out]', shown('[data-testid=token-login], [data-testid=account-login]'));
+    check(!(await p.evaluate(() => sessionStorage.getItem('pw-console'))), 'sign out clears the sign-in', 'cleared');
+
+    const csp = problems.filter((x) => /Content Security Policy|Refused to/i.test(x));
+    check(!csp.length && !problems.length, 'no CSP violations or console errors', problems);
+  } finally {
+    await browser.close();
+    server.kill('SIGTERM');
+  }
+  console.log('\nNew console smoke test passed.');
+}
+
+main().catch((e) => {
+  console.error(`\n✗ ${e.message}`);
+  process.exit(1);
+});

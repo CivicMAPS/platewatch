@@ -1,9 +1,49 @@
-/** Placeholder until the CommandMAPS shell is copied over (WORKPLAN step 2). */
+import type { ReactNode } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import AppShell from '../components/AppShell';
+import { ErrorBoundary } from '../components/ErrorBoundary';
+import { AuthProvider, useAuth } from '../features/auth/auth-context';
+import LoginPage from '../features/auth/LoginPage';
+import { ThemeProvider } from '../features/theme/ThemeProvider';
+import NotPorted from '../pages/NotPorted';
+import { allowed, PAGE_LABEL, type PageKey } from './nav';
+
+/** As CommandMAPS (app/App.tsx): one query client, auth, theme, router; sign-in until signed in. */
+const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, retry: 1 } } });
+
+/** Pages already ported replace NotPorted here, one commit each (WORKPLAN step 3). */
+const PAGES: Partial<Record<PageKey, () => ReactNode>> = {};
+
+function Gate() {
+  const { auth } = useAuth();
+  if (!auth) return <LoginPage />;
+  if (auth.role === 'officer') return <p className="p-6 text-status-emergency">Officers use the handset, not the console.</p>;
+  return (
+    <Routes>
+      <Route element={<AppShell />}>
+        <Route index element={<Navigate to="/live" replace />} />
+        {(Object.keys(PAGE_LABEL) as PageKey[]).map((k) => (
+          <Route key={k} path={`/${k}/*`} element={allowed(auth, k) ? (PAGES[k]?.() ?? <NotPorted page={k} />) : <Navigate to="/live" replace />} />
+        ))}
+        <Route path="*" element={<Navigate to="/live" replace />} />
+      </Route>
+    </Routes>
+  );
+}
+
 export function App() {
   return (
-    <main className="p-6" data-testid="console-next">
-      <h1 className="font-display text-xl font-bold text-civic-primary">PlateWatch console</h1>
-      <p className="text-sm text-civic-neutral-600">New console, version {__APP_VERSION__}. Being built; the current console is at <a className="underline" href="/console/">/console/</a>.</p>
-    </main>
+    <ErrorBoundary label="root">
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <ThemeProvider>
+            <BrowserRouter basename="/console/next">
+              <Gate />
+            </BrowserRouter>
+          </ThemeProvider>
+        </AuthProvider>
+      </QueryClientProvider>
+    </ErrorBoundary>
   );
 }

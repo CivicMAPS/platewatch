@@ -20,6 +20,8 @@ export default defineConfig({
     // Under CONSOLE_CSP (script-src 'self') nothing may be inlined.
     assetsInlineLimit: 0,
     modulePreload: { polyfill: false },
+    // React Router and TanStack Query mark modules "use client" (React Server Components); meaningless here.
+    rolldownOptions: { onLog(level, log, handler) { if (log.code !== 'MODULE_LEVEL_DIRECTIVE') handler(level, log); } },
   },
   server: { proxy: { '/api': 'http://127.0.0.1:8787' } },
 });

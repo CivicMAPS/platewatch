@@ -12,6 +12,18 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 18/12/2026 · Step 2: CommandMAPS shell and sign-in
+
+- `components/AppShell.tsx` follows CommandMAPS: a navy header with the product name in accent, the nav, who is signed in, a theme button and Sign out; on a phone a menu button. The current console's grouping is kept for now (Live on its own; Operational, Staff, Audit / review menus; `app/nav.ts`) until the owner organises the nav (step 5). Badges come from `/api/console/summary` every 4 s (Live: open alerts; Infringements: void requests; Devices: pending).
+- `features/auth/`: `AuthProvider` and `LoginPage`, with every sign-in path the current console has (account, new password, context pick, legacy token, roster pick, first-manager setup). The sign-in is kept in `sessionStorage['pw-console']`, so the two consoles share it.
+- `lib/api.ts`: `api()`, `ApiError`, `imageUrl()`, auth headers as `console.js` sends them.
+- `features/theme/ThemeProvider.tsx`: light, dark or system, kept on this browser. Also `components/ErrorBoundary.tsx` (copied) and `components/Icon.tsx` (Lucide icons from the `lucide` package as inline SVG).
+- `pages/NotPorted.tsx`: each page not ported yet links to the same page in the current console. Port a page by adding it to `PAGES` in `app/App.tsx`.
+- Fix: the token CSS is imported into `layer(base)`. Its unlayered `h1` rule was beating Tailwind utilities.
+- Server quirk, found here and not fixed: with accounts on, `GET /api/auth/mode` is 404. The sign-in asks `/api/auth/accounts` first.
+- `scripts/smoke-console-next.mjs` (`npm run smoke:console-next`, also in CI) covers sign-in, the 14 pages beside Live, Escape on menus, reload, the shared sign-in, theme, the phone menu, sign-out, and no CSP or console errors. Screenshots are `smoke-screenshots/console-next-*.png`.
+- Next: step 3, port Live first (alert banners with Code 1 and soft Code 1 actions, siren, hits, alert detail). Read `server/console/console.js` `banners()`, `siren()`, `VIEWS.live` and `loadDetail()`.
+
 ### 18/12/2026 · Step 1: scaffold and `/console/next/`
 
 - `console-app/`: Vite, React 19, Tailwind with the CivicMAPS tokens (`index.css` copied from CommandMAPS). Placeholder `App`.

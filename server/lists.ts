@@ -424,9 +424,19 @@ export function registerLists(
     // Owner 18/12/2026: a permit or hot list whose name matches a list already held (or another list in
     // this file) is a duplicate ("COPP-RPA-9" / "COPP-RPA-09"). It is never published as a second list:
     // refused (`duplicate_names`) unless `mergeDuplicates`, which merges each group into one list.
+    // Codex review of #108: an add-only publish skips every list it already holds (by ID, deleted or not, or
+    // by external ID), so those keep their stored names. The duplicate check judges the lists it will write.
+    const addOnlySkips = async (q: Db | Tx, l: (typeof lists)[number]) => {
+      if (b.addOnly !== true) return false;
+      if ((await q.query('select 1 from lists where id = $1', [l.id])).rowCount) return true;
+      const extent = externalIdOf(l);
+      return !!extent && !!(await q.query('select 1 from lists where external_id = $1 limit 1', [extent])).rowCount;
+    };
     const findDuplicates = async (q: Db | Tx) => {
       const groups = new Map<string, { type: string; key: string; incoming: typeof lists; held: { id: string; name: string; entries: number; updatedAt: number }[] }>();
-      for (const l of lists) {
+      const written = [];
+      for (const l of lists) if (!(await addOnlySkips(q, l))) written.push(l);
+      for (const l of written) {
         if (!isEntryListType(l.type)) continue;
         const key = listNameKey(l.name as string);
         if (!key) continue;
@@ -437,7 +447,7 @@ export function registerLists(
       }
       // A held list this file replaces is represented by the file's version, under its new name: its
       // old name must not put it in another group (a file that swaps two names is no duplicate).
-      const replaced = lists.map((l) => l.id);
+      const replaced = written.map((l) => l.id);
       for (const g of groups.values()) g.held = await sameName(q, g.type, g.incoming[0]!.name as string, replaced);
       // A list that replaces itself (same ID) is no duplicate.
       return [...groups.values()].filter((g) => new Set([...g.incoming.map((l) => l.id), ...g.held.map((h) => h.id)]).size > 1);

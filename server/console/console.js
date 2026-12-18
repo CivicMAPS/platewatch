@@ -964,7 +964,11 @@ function repeatedIn(entries) {
   return new Map([...by].filter(([, ix]) => ix.length > 1));
 }
 const isBlank = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
-/** Mirrors dedupeEntries (latest added kept, blanks filled from the others), for the editor's "Combine" button. */
+/**
+ * Mirrors dedupeEntries (latest added kept, blanks filled from the others), for the editor's "Combine" button.
+ * The kept entry of each plate keeps its ID, so an open edit of a plate that was not repeated stays open with
+ * its unsaved changes (Codex review, PR #108); the editor closes only an edit of a combined plate.
+ */
 function combineRepeats(entries) {
   const groups = new Map(); const order = [];
   entries.forEach((e, i) => {
@@ -1098,7 +1102,7 @@ function listEditor() {
     repeats.size ? h('div', { class: 'notice alert', 'data-testid': 'list-repeats' },
       h('strong', {}, `${repeats.size === 1 ? '1 plate is' : `${repeats.size} plates are`} on this list more than once: `),
       [...repeats].slice(0, 12).map(([p, ix]) => `${p} ×${ix.length}`).join(', '), repeats.size > 12 ? ' …' : '', '. Each plate should appear once. ',
-      can ? h('button', { class: 'btn primary', 'data-testid': 'list-combine', onclick: () => { const before = draft.entries.length; draft.entries = combineRepeats(draft.entries); ed.form = null; toast(`${before - draft.entries.length} repeated entr${before - draft.entries.length === 1 ? 'y' : 'ies'} combined. Check the result, then save.`); draw(); } }, 'Keep one entry per plate') : null) : null,
+      can ? h('button', { class: 'btn primary', 'data-testid': 'list-combine', onclick: () => { const before = draft.entries.length; const editing = ed.form && ed.form.id ? draft.entries.find((x) => x.id === ed.form.id) : null; draft.entries = combineRepeats(draft.entries); if (editing && repeats.has(plateKeyOf(editing.plate))) ed.form = null; toast(`${before - draft.entries.length} repeated entr${before - draft.entries.length === 1 ? 'y' : 'ies'} combined. Check the result, then save.`); draw(); } }, 'Keep one entry per plate') : null) : null,
     h('div', { class: 'row filters' },
       h('input', { type: 'search', class: 'grow', placeholder: 'Search plate, permit, label, RPA or vehicle', 'aria-label': 'Search entries', 'data-testid': 'entries-search', value: ed.q, oninput: (ev) => { ed.q = ev.target.value; draw(); document.querySelector('[data-testid="entries-search"]')?.focus(); } }),
       h('span', { class: 'small muted' }, `${rows.length} of ${draft.entries.length} entr${draft.entries.length === 1 ? 'y' : 'ies'}`),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { permitZoneNow } from '../src/lib/listIndex';
-import { distanceToPoints, formatDistance, geocodeKey, kerbPoints, nearestFirst, roadReference, segmentNameKey, type GeocodeEntry, type RoadAxisRow } from '../src/lib/segmentPosition';
+import { distanceToPoints, formatDistance, geocodeKey, keepPointsIfSameSegment, kerbPoints, nearestFirst, roadReference, segmentNameKey, type GeocodeEntry, type RoadAxisRow } from '../src/lib/segmentPosition';
 import type { PermitZoneList, TimedList, UntimedControl } from '../src/lib/types';
 
 const pzControl = (days: UntimedControl['days'], allDay: boolean, startTime = '00:00', endTime = '24:00'): UntimedControl =>
@@ -61,6 +61,34 @@ describe('kerb positions and nearest first (owner 11/12/2026)', () => {
     expect(kerbPoints(byName, ref, none)?.[0]).toEqual({ lat: -37.816, lng: 144.965 });
     const imported = permitZone('com-pz', { externalId: 'com-20055:north:all' });
     expect(kerbPoints(imported, ref, none)?.[0]).toEqual({ lat: -37.816, lng: 144.965 });
+  });
+
+  it("a segment's published points (owner 18/12/2026) come after bay positions and before the road reference and geocodes", () => {
+    const pts = [{ lat: -37.8312, lng: 144.9581 }, { lat: -37.8318, lng: 144.9562 }];
+    const placed = timed('placed', { roadSegmentId: '20055', segment: { ...timed('x').segment, points: pts } });
+    const cache = new Map<string, GeocodeEntry>([[geocodeKey(placed.segment), { points: [{ lat: -37.9, lng: 145 }], at: 0 }]]);
+    expect(kerbPoints(placed, ref, cache)).toEqual(pts);
+    expect(kerbPoints(permitZone('pz-placed', { segment: { ...permitZone('y').segment, points: [pts[0]!] } }), null, none)).toEqual([pts[0]]);
+    expect(kerbPoints({ ...placed, bayPoints: [{ bay: 1, lat: -37.7, lng: 144.9 }] }, ref, none)).toEqual([{ lat: -37.7, lng: 144.9 }]);
+    // Malformed points are ignored, so the kerb falls back as before.
+    const broken = timed('broken', { segment: { ...timed('z').segment, points: [{ lat: Number.NaN, lng: 144.9 }, { lat: 0, lng: 0 }] } });
+    expect(kerbPoints(broken, ref, none)).toBeNull();
+  });
+
+  it('an edit that changes the street or a cross street drops the points; other edits keep them', () => {
+    const seg = { ...timed('e').segment, points: [{ lat: -37.83, lng: 144.95 }] };
+    const placed = segmentNameKey(seg.street, seg.fromStreet, seg.toStreet);
+    expect(keepPointsIfSameSegment({ ...seg, side: 'south' as const }, placed).points).toEqual(seg.points);
+    expect(keepPointsIfSameSegment({ ...seg, fromStreet: 'Halstead St', toStreet: 'Clarendon St' }, placed).points).toEqual(seg.points);
+    expect('points' in keepPointsIfSameSegment({ ...seg, toStreet: 'Moray Street' }, placed)).toBe(false);
+  });
+
+  it('with published points, a whole council orders nearest first with no lookups', () => {
+    const at = (id: string, lat: number, lng: number) => timed(id, { segment: { ...timed(id).segment, points: [{ lat, lng }] } });
+    const lists = [at('far', -37.86, 144.98), at('near', -37.8315, 144.957), at('mid', -37.84, 144.96)];
+    const ranked = nearestFirst(lists, { lat: -37.8314, lng: 144.9571 }, (l) => kerbPoints(l, null, none));
+    expect(ranked.map((r) => r.item.id)).toEqual(['near', 'mid', 'far']);
+    expect(ranked[0]!.distanceM).toBeLessThan(20);
   });
 
   it('falls back to a cached geocode; a miss or nothing cached leaves the kerb without a position', () => {

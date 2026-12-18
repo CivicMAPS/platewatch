@@ -34,6 +34,15 @@ describe('backup import', () => {
     expect(bad?.type === 'timed' && [bad.segment.subFrom, bad.segment.subTo, bad.roadSegmentId, bad.bays]).toEqual([undefined, undefined, undefined, [3]]);
   });
 
+  it("keeps a segment's published points and drops malformed ones (owner 18/12/2026)", () => {
+    const seg = { street: 'Ashley Street', fromStreet: 'Clarendon Street', toStreet: 'Halstead Street', side: 'north', suburb: 'South Melbourne' };
+    const pts = [{ lat: -37.8312, lng: 144.9581 }, { lat: -37.8318, lng: 144.9562 }];
+    const [ok] = parseBackup(file([{ ...timed(), segment: { ...seg, points: pts } }])).lists;
+    expect(ok?.type === 'timed' && ok.segment.points).toEqual(pts);
+    const [bad] = parseBackup(file([{ ...timed(), segment: { ...seg, points: [{ lat: 'x', lng: 1 }, { lat: 0, lng: 0 }, { lat: 95, lng: 144 }] } }])).lists;
+    expect(bad?.type === 'timed' && 'points' in bad.segment).toBe(false);
+  });
+
   it('keeps a parking area number and drops a malformed one', () => {
     const [ok] = parseBackup(file([{ ...timed(), payment: { parkingArea: '637', easyPark: [], payStay: [] } }])).lists;
     expect(ok?.type === 'timed' && ok.payment?.parkingArea).toBe('637');

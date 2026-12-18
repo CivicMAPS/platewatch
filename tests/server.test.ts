@@ -1279,12 +1279,21 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       const a = { ...kerb, id: 'cleanup-a', name: 'Cleanup kerb A', payment: { easyPark: [], payStay: [{ zone: '33882135' }], meters: [{ id: 'STP8', easyPark: [], payStay: ['33882135'] }] }, patrolZone: '2', rpa: '9',
         restrictions: [{ id: 'r1', code: '2P', limitMinutes: 120, graceMinutes: 0, days: [1, 2, 3, 4, 5], startTime: '08:00', endTime: '18:00', allDay: false, description: '' }] };
       const b = { ...kerb, id: 'cleanup-b', name: 'Cleanup kerb B (copy)' };
-      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [a, b] } })).json).toMatchObject({ published: 2 });
+      // Owner 18/12/2026: a kerb's published map position is kept as sent and flagged in the summary.
+      const pts = [{ lat: -37.8312, lng: 144.9581 }, { lat: -37.8318, lng: 144.9562 }];
+      const placed = { ...kerb, id: 'cleanup-placed', name: 'Cleanup kerb placed', segment: { ...(kerb.segment as object), points: pts } };
+      expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [a, b, placed] } })).json).toMatchObject({ published: 3 });
+      const summary = (await call('GET', '/api/console/lists', { staff: sup })).json.lists as Record<string, any>[];
+      expect(summary.find((l) => l.id === 'cleanup-placed')!.segment.placed).toBe(true);
+      expect(summary.find((l) => l.id === 'cleanup-a')!.segment.placed).toBe(false);
+      expect((await call('GET', '/api/console/lists/cleanup-placed', { staff: sup })).json.list.segment.points).toEqual(pts);
+      expect((await call('POST', '/api/console/lists/delete', { staff: sup, body: { ids: ['cleanup-placed'] } })).status).toBe(200);
       const got = (await call('GET', '/api/console/lists', { staff: sup })).json.lists as Record<string, any>[];
       const ga = got.find((l) => l.id === 'cleanup-a')!;
       expect(ga).toMatchObject({ patrolZone: '2', rpa: '9', payStay: ['33882135'], meters: ['STP8'], codes: ['2P'], externalId: kerb.externalId });
       expect(ga.segment).toMatchObject({ street: (kerb.segment as { street: string }).street });
       expect(got.find((l) => l.id === 'cleanup-b')!.segment).toEqual(ga.segment);
+      expect(got.find((l) => l.id === 'cleanup-placed')).toBeUndefined();
       // Officers cannot; a check deletes nothing and names what would go.
       expect((await call('POST', '/api/console/lists/delete', { staff: 'O4471', body: { ids: ['cleanup-a'] } })).status).toBe(403);
       expect((await call('POST', '/api/console/lists/delete', { staff: sup, body: { ids: [] } })).status).toBe(400);

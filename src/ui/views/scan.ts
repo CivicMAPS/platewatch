@@ -1190,11 +1190,12 @@ export function scanView(params: Record<string, string>, app: App): View {
   const nextScan = () => {
     if (disposed) return;
     const typed = manualNext() && manualChain === 'typed';
-    resetToLive();
+    resetToLive(typed);
     if (typed && phase === 'no_camera') void typedCapture(true);
   };
 
-  const resetToLive = () => {
+  /** `typedNext`: the next typed entry opens next, so stay off the camera (and the patrol restart). */
+  const resetToLive = (typedNext = false) => {
     cancelAdvance();
     typedStale = false;
     typedRefresh = null;
@@ -1247,6 +1248,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (next !== undefined && !takeRemoteList(next)) return;
     // 1.6.0: a plate opened from a patrol alert is done: back to the paused camera, then the next alert.
     if (alertHandoff && nativeActive) { alertHandoff = null; phase = 'live'; app.update(); void backToPatrol(); return; }
+    if (typedNext && !camera.active) { phase = 'no_camera'; return; }
     if (!camera.active && hasPatrol()) { void reviewNext(); return; }
     phase = camera.active ? 'live' : 'no_camera';
     app.update();
@@ -2696,7 +2698,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         <div class="mt-4 border-t border-neutral-200 pt-3">${metaSummary(p)}</div>
         ${block && !confirmError ? html`<div class="mt-4">${banner('alert', block.title, block.body, 'check-blocked')}</div>` : nothing}
         <div class="mt-4 grid ${fromPatrol || manualEntry ? 'grid-cols-2' : 'grid-cols-3'} gap-3">
-          ${fromPatrol || manualEntry ? nothing : html`<button type="button" class="btn-secondary" @click=${resetToLive} ?disabled=${busy}>${icon('refresh')} Retake</button>`}
+          ${fromPatrol || manualEntry ? nothing : html`<button type="button" class="btn-secondary" @click=${() => resetToLive()} ?disabled=${busy}>${icon('refresh')} Retake</button>`}
           <button type="button" class="btn-secondary" data-testid="dismiss" @click=${() => void dismiss()} ?disabled=${busy}>${icon('archive')} Dismiss</button>
           <button type="submit" class="btn-primary" data-testid="check" ?disabled=${busy || !!block}>${busy ? spinner() : icon('check')} ${editing ? 'Save and recheck' : 'Check'}</button>
         </div>

@@ -524,6 +524,39 @@ async function main() {
   await page.goto(listUrl);
   await page.reload();
   log('typed entry: the next entry opens by itself; leaving Scan stops it');
+  // In the APK the PatrolCamera plugin is present: with no camera, the next typed entry must still
+  // open, not go back to the camera (Codex P2 on PR #111). A fake PatrolCamera stands in for it.
+  {
+    const p3 = await browser.newPage();
+    await p3.setViewport({ width: 412, height: 915, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    await p3.setGeolocation(GPS);
+    p3.on('pageerror', (e) => problems.push(`typed page: ${e.message}`));
+    await p3.evaluateOnNewDocument(() => {
+      navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('no camera', 'NotFoundError'));
+      const methods = ['start', 'stop', 'alert', 'release', 'readText', 'deviceStatus', 'permissionHealth', 'openAppSettings', 'showAlert', 'closeAlert', 'showConfirm', 'hidePanel', 'showPanel', 'removeListener'];
+      let n = 0;
+      window.Capacitor = {
+        PluginHeaders: [{ name: 'PatrolCamera', methods: [...methods.map((name) => ({ name, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }] }],
+        nativePromise: async (_plugin, method) => {
+          if (method === 'deviceStatus') return { battery: 0.9, charging: false, batteryTemperature: 30, thermal: 0 };
+          if (method === 'readText') throw new Error('no native OCR in the smoke test');
+          return undefined;
+        },
+        nativeCallback: () => String(++n),
+      };
+    });
+    await p3.goto(listUrl.replace('#/list/', '#/scan/'));
+    await p3.waitForSelector('[data-testid=typed-capture]', { visible: true, timeout: 20000 });
+    await p3.click('[data-testid=typed-capture]');
+    await p3.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 15000 });
+    await p3.type('[data-testid=plate-input]', 'ZXQ241');
+    await p3.keyboard.press('Enter');
+    await p3.waitForSelector('[data-testid=advance-countdown]', { visible: true, timeout: 15000 });
+    await p3.waitForFunction(() => document.querySelector('[data-testid=manual-count]')?.textContent.trim() === 'Entry 2', { timeout: 8000 })
+      .catch(() => { throw new Error('with PatrolCamera present, the next typed entry should open by itself'); });
+    await p3.close();
+  }
+  log('typed entry in the APK (PatrolCamera present, no camera): the next entry opens by itself');
 
   // Create and patrol a non-timed permit zone from the normal list picker.
   await page.goto(`${ORIGIN}/#/new`);

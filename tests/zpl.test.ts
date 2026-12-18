@@ -131,7 +131,7 @@ describe('the notice layout (owner populated example, 15/12/2026)', () => {
 });
 
 describe('compact Zebra notice', () => {
-  it.each([384, 576, 832])('keeps every field and the numeric barcode within %i dots', (width) => {
+  it.each([380, 384, 576, 832])('keeps every field and the numeric barcode within %i dots', (width) => {
     const z = noticeZpl(record, { councilName: 'City of Port Phillip', widthDots: width,
       terms: 'Example only. Long terms with wide characters WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.' });
     expect(z).toContain('^PW' + width);
@@ -188,7 +188,15 @@ describe('compact Zebra notice', () => {
 
 describe('measured stationery', () => {
   const stock = developmentStock('test');
-  it.each([384, 576, 832])('packs ten complete pairs at %i dots with 10X quiet zones', (widthDots) => {
+  it("keeps saved stock intact and rejects invalid 380-dot geometry", () => {
+    const saved = { ...stock, revision: 3 };
+    expect(sampleLabel("representative", saved, 380)).toContain("^FB348,");
+    expect(saved.content).toBe(352);
+    expect(sampleLabel("representative", { ...saved, content: 340 }, 380)).toContain("^FB340,");
+    for (const content of [365, 348.5, NaN])
+      expect(() => sampleLabel("representative", { ...saved, content }, 380)).toThrow(/dimensions/);
+  });
+  it.each([380, 384, 576, 832])('packs ten complete pairs at %i dots with 10X quiet zones', (widthDots) => {
     const z = noticeZpl({ ...record, number: '00001234567890123456' }, { councilName: 'Test', widthDots });
     const m = /\^FO(\d+),\d+\^BY(\d)\^BCN,\d+,[YN],N,N,N\^FD>;(\d+)\^FS/.exec(z)!;
     expect(m[3]).toBe('00001234567890123456');
@@ -240,7 +248,7 @@ describe('the location on the notice (owner 15/12/2026)', () => {
     expect(locationLines({})).toEqual(['-']);
   });
 
-  it.each([384, 576, 832])('never splits a location line at %i dots: a long street takes a smaller font', (width) => {
+  it.each([380, 384, 576, 832])('never splits a location line at %i dots: a long street takes a smaller font', (width) => {
     const long = { ...record, handoff: { ...record.handoff, location: { street: 'Sir Rupert Hamer Memorial Boulevard West', suburb: 'Melbourne' } } } as IssuedRecord;
     const z = lines(noticeZpl(long, { councilName: 'C', widthDots: width }));
     for (const l of locationLines(long.handoff.location as Record<string, unknown>)) expect(z).toContain(l);

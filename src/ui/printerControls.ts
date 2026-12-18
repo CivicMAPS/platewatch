@@ -1,7 +1,7 @@
 import { html, nothing } from 'lit-html';
 import { council } from '../lib/backend';
 import { capabilities, inspectPrinter, lastPrint, printSample, saveStock, stockFor, usableWidth, type Capabilities, type PairedPrinter } from '../lib/printer';
-import { layout, type Stationery } from '../lib/stationery';
+import { effectiveContent, layout, type Stationery } from '../lib/stationery';
 
 const measurements = {
   mediaMm: 'Roll width (mm)', content: 'Content width', header: 'Header', footer: 'Footer',
@@ -54,6 +54,7 @@ export function printerControls(update: () => void) {
       ${c ? html`<p>Last inspection · ${c.model || 'Unknown'} · ${c.manual ? 'Manual (managed) ' + c.manual : c.maximum ? 'Detected' : 'Unverified, 384-dot limit'}
         <br>Firmware ${c.firmware || 'unknown'} · ${c.language || 'language unknown'} · ${c.dpm || '?'} dots/mm
         <br>Maximum ${c.maximum || '?'} · configured ${c.width || '?'} dots · ${c.media || 'unknown media'}
+        ${effectiveContent(s, c.width) !== s.content ? html`<br>Using 348 content dots to keep both 16-dot margins.` : nothing}
         <br>Battery ${c.battery || 'unknown'} · ${c.ready ? 'Ready' : 'Readiness unverified'}</p>` : nothing}
       <p>Last job · ${last ? last.outcome + ' ' + last.at : 'none'}</p>
       <details><summary>Stationery · ${s.council} · ${s.id} r${s.revision}</summary>

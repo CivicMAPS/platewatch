@@ -1,6 +1,12 @@
 # ZQ310 Plus field follow-up
 
-**P0 · Operational release blocked.** [PR #72](https://github.com/CivicMAPS/platewatch/pull/72) merged on 15 December 2026. This checkpoint starts from main c1ccd1f (1.6.7). It changes no runtime code, signing settings or printer configuration.
+## 380-dot handset reproduction (build 533)
+
+Inspection reported ZQ310 Plus-200dpi, firmware V101.21.26Z, hybrid_xml_zpl, 8 dots/mm, continuous media and 380 configured dots. The previous minimum of 384 blocked jobs at profile validation. The physical maximum remains 384. The updated Android build recognises this model and rechecks the configured width before writing.
+
+On an isolated test handset with the new APK, inspect again. Expect Detected, maximum 384 and configured 380. Keep the original printer configuration. On plain continuous stock with zero offsets and default uncalibrated width 352, check that Settings indicates 348 effective content dots. Print calibration once. Measure the 10 mm square, verify both edges, then test representative and stress notices. Scan 00001234567890123456 as text. Stop on raw commands, clipping, uncertainty or incorrect digits. The archived 384-dot PNG/ZPL pairs below are historical references and exceed this configuration. Use the in-app samples.
+
+**P0 · Operational release blocked.** [PR #72](https://github.com/CivicMAPS/platewatch/pull/72) merged on 15 December 2026. The initial checkpoint started from main c1ccd1f (1.6.7). The follow-up requires a new APK.
 
 ## Evidence and limits
 

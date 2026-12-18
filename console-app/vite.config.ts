@@ -1,0 +1,25 @@
+import { fileURLToPath } from 'node:url';
+import tailwindcss from '@tailwindcss/vite';
+import { defineConfig } from 'vite';
+import pkg from '../package.json' with { type: 'json' };
+
+/**
+ * The staff console (React), served by the PlateWatch server at /console/next/ during the port
+ * (docs/plans/console-2027/ws1/WORKPLAN.md). Vite compiles the JSX itself (automatic runtime), so
+ * no React plugin is needed for the build. Output: dist-console/, copied into the server image.
+ */
+export default defineConfig({
+  root: fileURLToPath(new URL('.', import.meta.url)),
+  base: '/console/next/',
+  plugins: [tailwindcss()],
+  oxc: { jsx: { runtime: 'automatic', importSource: 'react' } },
+  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
+  build: {
+    outDir: fileURLToPath(new URL('../dist-console', import.meta.url)),
+    emptyOutDir: true,
+    // Under CONSOLE_CSP (script-src 'self') nothing may be inlined.
+    assetsInlineLimit: 0,
+    modulePreload: { polyfill: false },
+  },
+  server: { proxy: { '/api': 'http://127.0.0.1:8787' } },
+});

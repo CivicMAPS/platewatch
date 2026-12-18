@@ -76,7 +76,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build && npm run server:build
+      - run: npm run build && npm run server:build && npm run console:build
       - run: CHROME_PATH=$(which google-chrome || which chromium) npm run smoke:backend
         env:
           PLATEWATCH_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/platewatch_test

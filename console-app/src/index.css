@@ -1,0 +1,106 @@
+@import "tailwindcss" source("../");
+
+/* Copied from CommandMAPS (CivicMaps-preview civicmaps/commandmaps/src/index.css).
+   Canonical CivicMAPS design tokens (colour, type, spacing, radius, shadow, motion). */
+@import "../../src/styles/civicmaps/colors_and_type.css";
+
+@theme {
+  /* Preserved production patrol navy scale -- retained for backwards compatibility with existing markup. */
+  --color-patrol-50: #eff6ff;
+  --color-patrol-100: #dbeafe;
+  --color-patrol-500: #3b82f6;
+  --color-patrol-600: #2563eb;
+  --color-patrol-700: #1d4ed8;
+  --color-patrol-800: #1e40af;
+  --color-patrol-900: #1e3a5f;
+
+  /* Canonical civic palette -- mirrors design-system tokens for Tailwind utility use. */
+  --color-civic-primary: #1b2a4a;
+  --color-civic-primary-light: #2c3e6b;
+  --color-civic-primary-dark: #0f1a32;
+  --color-civic-secondary: #1a7a6d;
+  --color-civic-secondary-light: #23a392;
+  --color-civic-secondary-dark: #115a50;
+  --color-civic-accent: #d4a843;
+  --color-civic-accent-light: #e8c46a;
+  --color-civic-accent-dark: #b08a2e;
+  --color-civic-neutral-50: #f7f8fa;
+  --color-civic-neutral-100: #eceef2;
+  --color-civic-neutral-200: #d5d9e0;
+  --color-civic-neutral-300: #b0b7c3;
+  --color-civic-neutral-400: #8892a2;
+  --color-civic-neutral-500: #636e80;
+  --color-civic-neutral-600: #4a5568;
+  --color-civic-neutral-700: #374151;
+  --color-civic-neutral-800: #1f2937;
+  --color-civic-neutral-900: #111827;
+
+  /* Surfaces -- required for `bg-civic-surface` / `bg-civic-surface-raised` /
+     `bg-civic-surface-sunken` Tailwind utilities. Without these registered,
+     `bg-civic-surface` produces no class and panels render transparent. */
+  --color-civic-surface: #ffffff;
+  --color-civic-surface-raised: #f7f8fa;
+  --color-civic-surface-sunken: #eceef2;
+
+  /* Status semantics -- never repurpose. */
+  --color-status-emergency: #dc2626;
+  --color-status-alert: #f59e0b;
+  --color-status-active: #16a34a;
+  --color-status-inactive: #9ca3af;
+  --color-status-issued: #7c3aed;
+  --color-status-pending: #2563eb;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    @apply h-full;
+  }
+
+  /* CivicMAPS default typography -- DM Sans UI with tabular numerics. */
+  body {
+    font-family: var(--font-primary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* JetBrains Mono for identifiers: officer numbers, zone codes, SR numbers, plates, amounts, lat/long. */
+  .font-mono,
+  code,
+  kbd,
+  samp,
+  .mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Focus ring -- triple-encoded accessibility, per design system. */
+  *:focus-visible {
+    outline: 2px solid var(--civic-accent);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+  }
+}
+
+/* Settings page -- display-theme overrides.
+   Setting `data-theme="dark"` on <html> rebinds the Tailwind `--color-civic-*`
+   variables so every `bg-civic-*` / `text-civic-*` utility across the
+   dispatcher chrome re-renders against the dark palette at runtime. */
+html[data-theme="dark"] {
+  --color-civic-primary: #4a6fa5;
+  --color-civic-primary-light: #6b8fbf;
+  --color-civic-primary-dark: #0f1a32;
+  --color-civic-neutral-50: #111827;
+  --color-civic-neutral-100: #1f2937;
+  --color-civic-neutral-200: #374151;
+  --color-civic-neutral-300: #4a5568;
+  --color-civic-neutral-400: #636e80;
+  --color-civic-neutral-500: #8892a2;
+  --color-civic-neutral-600: #b0b7c3;
+  --color-civic-neutral-700: #d5d9e0;
+  --color-civic-neutral-800: #eceef2;
+  --color-civic-neutral-900: #f7f8fa;
+  --color-civic-surface: #111827;
+  --color-civic-surface-raised: #1f2937;
+  --color-civic-surface-sunken: #0d1117;
+}

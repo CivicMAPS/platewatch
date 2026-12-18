@@ -47,6 +47,8 @@ export interface Config {
   appDir?: string;
   /** Console static files. */
   consoleDir: string;
+  /** The new React console (npm run console:build → dist-console/), served at /console/next/ during the port. */
+  consoleNextDir?: string;
   /** CivicMAPS design tokens and fonts (src/styles/civicmaps), served at /console/civicmaps/. */
   tokensDir?: string;
   version: string;
@@ -1352,6 +1354,15 @@ export function createApp(db: Db, cfg: Config) {
       if (cfg.publicDir && cfg.publicNotices && (url.pathname === '/notices' || url.pathname.startsWith('/notices/'))) {
         const rel = url.pathname.replace(/^\/notices\/?/, '') || 'index.html';
         if (await serveFile(res, cfg.publicDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': PUBLIC_CSP, 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' })) return;
+        throw new HttpError(404, 'not_found', 'Not found.');
+      }
+      if (url.pathname === '/console/next' || url.pathname.startsWith('/console/next/')) {
+        if (!cfg.consoleNextDir) throw new HttpError(404, 'not_found', 'Not found.');
+        if (url.pathname === '/console/next') return send(res, 301, undefined, { Location: '/console/next/' });
+        const rel = url.pathname.slice('/console/next/'.length) || 'index.html';
+        // Page addresses (no file extension) are the app's own routes: answer with its page. A missing file is a 404.
+        const fallback = extname(rel) ? undefined : 'index.html';
+        if (await serveFile(res, cfg.consoleNextDir, decodeURIComponent(rel), fallback, { 'Content-Security-Policy': CONSOLE_CSP, 'Cache-Control': rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache', 'Referrer-Policy': 'no-referrer' })) return;
         throw new HttpError(404, 'not_found', 'Not found.');
       }
       if (url.pathname === '/console' || url.pathname.startsWith('/console/')) {

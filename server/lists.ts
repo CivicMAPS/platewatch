@@ -109,6 +109,9 @@ function cleanEntries(type: 'allow' | 'hot', raw: unknown, now: number): Entry[]
 const entriesOf = (body: Record<string, unknown> | null): Entry[] =>
   (Array.isArray(body?.entries) ? (body!.entries as Entry[]) : []);
 
+/** The author recorded on every system list (owner 18/12/2026). */
+export const SYSTEM_AUTHOR = 'system';
+
 const wire = (row: Row) => ({
   id: row.id,
   deleted: !!row.deleted_at,
@@ -142,6 +145,11 @@ export function registerLists(
     const v = (body as { externalId?: unknown } | null)?.externalId;
     return typeof v === 'string' && v.trim() ? v.trim() : null;
   };
+  /**
+   * Owner 18/12/2026: a system list's author is always "system", never the staff member or officer who
+   * published, merged, edited or deleted it. Who did it stays in the audit log (console actions). An
+   * officer's own list keeps its author.
+   */
   const write = (q: Tx, a: { id: string; type: string; source: 'system' | 'officer'; owner: string | null; body: unknown; at: number; deleted: boolean; by: string }) =>
     q.query<Row>(
       `insert into lists (id, type, source, owner_officer, body, updated_at, deleted_at, updated_by, change_no, external_id)
@@ -152,7 +160,7 @@ export function registerLists(
          -- A deletion (no body) keeps the extent identity, so add-only publications skip the kerb.
          external_id = coalesce(excluded.external_id, lists.external_id)
        returning *`,
-      [a.id, a.type, a.source, a.owner, a.deleted ? null : JSON.stringify(a.body), a.at, a.deleted, a.by, a.deleted ? null : externalIdOf(a.body)],
+      [a.id, a.type, a.source, a.owner, a.deleted ? null : JSON.stringify(a.body), a.at, a.deleted, a.source === 'system' ? SYSTEM_AUTHOR : a.by, a.deleted ? null : externalIdOf(a.body)],
     );
 
   /** The console may change a list: any list in development; only system lists in EnforcementMAPS (officers' own stay theirs). */

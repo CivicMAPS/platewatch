@@ -115,3 +115,19 @@ it('puts the list on the handset\'s side first in Nearby, and none when the side
   expect(unclear.side).toEqual({ side: null, accuracy: 9 });
   expect(unclear.mine.size).toBe(0);
 });
+
+it('names the side from the street centre line, not from bay positions on either kerb (Codex, PR 118)', () => {
+  // Imported bays 10 m either side of the centre line; the handset 5 m north of centre (accuracy 4 m)
+  // is south of the north bays but on the north side of the street.
+  const bays = [
+    { ...sided('main-north', 'Main St', 'north', [0, 10], [100, 10]), centre: line([0, 0], [100, 0]) },
+    { ...sided('main-south', 'Main St', 'south', [0, -10], [100, -10]), centre: line([0, 0], [100, 0]) },
+  ];
+  const r = nearbySegments(bays, (b) => b.line, fixAt(50, 5), 0, 25, (b) => b.centre)!;
+  expect(r.side).toEqual({ side: 'north', metres: 5 });
+  expect(r.order[0]).toBe('main-north');
+  // With no centre line known, the side is not named from the bays.
+  const none = nearbySegments(bays, (b) => b.line, fixAt(50, 5), 0, 25, () => null)!;
+  expect(none.side).toBeNull();
+  expect(none.mine.size).toBe(0);
+});

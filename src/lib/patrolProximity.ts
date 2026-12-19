@@ -101,6 +101,12 @@ export interface NearbySegments<T> {
  */
 export function nearbySegments<T extends Named>(
   items: readonly T[], points: (item: T) => readonly LatLng[] | null, fix: GeoFix | null, now: number, accuracyLimit: number,
+  /**
+   * The street's centre line, for the side (Codex, PR 118): `points` may be bay positions on one kerb,
+   * which put a handset in the middle of the road on the wrong side. Null: the side is not named.
+   * Omitted: `points` is the centre line.
+   */
+  centre: (item: T) => readonly LatLng[] | null = points,
 ): NearbySegments<T> | null {
   if (!fix || !(fix.accuracy > 0 && fix.accuracy <= Math.max(accuracyLimit, nearbyAccuracyFloor)) ||
       !(now >= fix.timestamp && now - fix.timestamp <= FRESH_MS)) return null;
@@ -137,7 +143,9 @@ export function nearbySegments<T extends Named>(
     if (adjoining || crossing || meets(lines.get(item.id))) relatedIds.add(item.id);
   }
   const byId = new Map(items.map((item) => [item.id, item]));
-  const side = streetSide(fix, onLine, [...onIds].map((id) => byId.get(id)?.segment.side));
+  // The segment's centre line from its first list that has one, the nearest list first.
+  const axis = [on, ...[...onIds].map((id) => byId.get(id)!)].map(centre).find((l) => l && l.length >= 2) ?? null;
+  const side = axis ? streetSide(fix, axis, [...onIds].map((id) => byId.get(id)?.segment.side)) : null;
   const mine = new Set(side?.side ? [...onIds].filter((id) => byId.get(id)?.segment.side === side.side) : []);
   const far = (id: string) => metres.get(id) ?? Infinity;
   const onOrder = [...onIds].sort((a, b) => Number(mine.has(b)) - Number(mine.has(a)) || far(a) - far(b));

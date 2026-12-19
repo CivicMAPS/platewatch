@@ -11,7 +11,7 @@ import { addRecentSearch, clearRecentSearches, recentSearches } from '../../lib/
 import { betweenText, compareSegments, controlColour, controlLine, recentSearchLabel, restrictionColour, restrictionLine, segmentName, sideCode, type SignColour } from '../../lib/displayText';
 import { FRESH_MS, geo } from '../../lib/geo';
 import { nearbyMode, nearbySegments, SIDE_LABEL, type NearbySegments, type SideReading } from '../../lib/patrolProximity';
-import { loadRoadReference, placeUnknownKerbs, pointsFor } from '../../lib/kerbPositions';
+import { centreFor, loadRoadReference, placeUnknownKerbs, pointsFor } from '../../lib/kerbPositions';
 import { formatDistance, nearestFirst, type LatLng } from '../../lib/segmentPosition';
 import { isPlaceholderList } from '../../lib/restrictionReport';
 import { isAllOtherTimes, nextRestrictionStart, restrictionInForce } from '../../lib/restriction';
@@ -531,7 +531,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
       const shown = (l: PlateList) => !showOnly.size || (showOnly.has('pz') && permitZoneNow(l, now)) || (showOnly.has('lz') && hasLoadingZone(l));
       const nearby = nearbyMode.has(app);
       const near = nearby && !q && geo.state.status === 'fix'
-        ? nearbySegments(kerbs, pointsFor, geo.state.fix, now, app.settings.accuracyWarnMetres) : null;
+        ? nearbySegments(kerbs, pointsFor, geo.state.fix, now, app.settings.accuracyWarnMetres, centreFor) : null;
       const filter = near && kerbs.some(l => near.ids.has(l.id) && shown(l)) ? near : null;
       // Owner 16/12/2026: Nearby follows the handset over every kerb list, whatever area is chosen.
       const kinded = filter

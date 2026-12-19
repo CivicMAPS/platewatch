@@ -22,7 +22,7 @@ import { zoneDirectory, type ZoneDetail } from '../../lib/zoneDirectory';
 import type { ZoneFeature } from '../../lib/geometryImport';
 import { googleMapsConfigured, historyMapId, loadGoogleMaps, onMapsAuthFailure } from '../../lib/googleMaps';
 import { host } from '../../lib/host';
-import { loadRoadReference, pointsFor } from '../../lib/kerbPositions';
+import { centreFor, loadRoadReference, pointsFor } from '../../lib/kerbPositions';
 import {
   accuracyRadius, besideKerb, patrolFocus, patrolPosition, assignedZoneId, currentZoneId, frameAround, inZone, lineWithin, orderAlong, PIN_CLASSES, PIN_LABELS, pinState, SEGMENT_STYLES,
   segmentStatus, within, ZONE_STYLES, zoneName, zonePaths, zonesFromFile, zoneState, zoneStatus, type SegmentStatus, type ZoneMembership,
@@ -65,7 +65,7 @@ function paymentLabel(list?: Kerb) {
     p?.payStay?.length ? 'PayStay ' + p.payStay.map(z => z.zone).join(', ') : ''].filter(Boolean).join(' · ');
 }
 
-/** `centre`: the street's centre line where the list was placed on it (both sides share it), else null. */
+/** `centre`: the street's centre line (both sides share it; for bay positions, the segment's own line), else null. */
 interface Segment { id: string; name: string; points: LatLng[]; status: SegmentStatus; zone: ZoneMembership; block: string; side: string; centre: LatLng[] | null }
 /** A route stop: one open timing, placed at its segment's pin. */
 type Stop = ReturnType<typeof pinStops>[number];
@@ -308,9 +308,12 @@ export function mapView(_params: Record<string, string>, app: App): View {
       const pts = pointsFor(l);
       if (!pts || pts.length < 2) return [];
       const along = orderAlong(pts);
-      const centre = l.type === 'timed' && l.bayPoints?.length ? null : along;
+      // Bay positions are drawn where they are; the side still comes from the street's centre line.
+      const bays = l.type === 'timed' && !!l.bayPoints?.length;
+      const axis = bays ? centreFor(l) : along;
+      const centre = axis && axis.length >= 2 ? (bays ? orderAlong(axis) : axis) : null;
       return [{
-        id: l.id, name: autoSegmentName(l.segment), points: centre ? besideKerb(along, l.segment.side) : along, status: kerbStatus(l, now),
+        id: l.id, name: autoSegmentName(l.segment), points: bays ? along : besideKerb(along, l.segment.side), status: kerbStatus(l, now),
         zone: { patrolZone: l.patrolZone, patrolZoneName: l.patrolZoneName, rpa: l.rpa },
         block: segmentNameKey(l.segment.street, l.segment.fromStreet, l.segment.toStreet), side: l.segment.side, centre,
       }];

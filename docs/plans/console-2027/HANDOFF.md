@@ -104,6 +104,13 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 20/12/2026 03:30 AEDT · Camera smoke window is 00:00 to about 04:05 AEDT, not 03:00
+
+- CI on 792410a: `backend` and `infrastructure` passed, so the sign-in smoke fix works in CI. `test` failed at 00:32 AEDT, in the camera smoke at `comparison`, which is the known window. Failed jobs re-run at 03:16 AEDT (run 50493322996).
+- Local `npm run smoke` at 03:16 AEDT passed steps 1–59, then failed at the segment alarm (`[data-list=smoke-alarm]`, about line 2381). Same cause: the alarm step backdates a timing by its allowance plus 1 minute. That allowance is 240 min, because the earlier disability step doubled it from 2P. So before about 04:05 AEDT the timing starts the previous day and has already closed at midnight.
+- So the camera smoke cannot pass between 00:00 and about 04:05 AEDT. Every backdating step in `smoke-test.mjs` has this fault (also at about line 2562).
+- Waiting for the owner: fix the smoke by pinning its browser clock to a fixed daytime (recommended), or only run CI outside the window. E starts after the owner's answer.
+
 ### 20/12/2026 · CI failures explained; sign-in smoke follows decision 3g
 
 - **Sign-in smoke (regression, fixed):** `scripts/smoke-handset-sign-in.mjs` still expected the old branch-wide Audit list. Step 15 now checks that Audit opens blank, then searches for and picks officers 4471 (`pin.reset`, `login.email`, `device.claimed`), 4472 (`login.device_refused`) and 4473 (`account.disabled`), expecting each event in that person's trail.

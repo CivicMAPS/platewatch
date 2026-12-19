@@ -12,11 +12,18 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Step 3: 701 / 702 page
+
+- `features/analytics/AnalyticsPage.tsx`: offences issued with the derived 702 split and bars, the 702e shortfall (n, average, median, longest), and 702 by zone and segment, by hour (council time zone) and by payment source. Refreshes every 15 s.
+- Bars are SVG `rect` widths, not `style` widths, so nothing depends on inline styles under `CONSOLE_CSP` (`style-src 'self'`). Use the same for any other bar or meter.
+- Smoke: the two issued 702s (no payment check) are counted as `702:<variant>=2`, a bar is drawn, and there are no CSP violations. Screenshot `console-next-analytics.png`.
+- Next: Lists (`VIEWS.lists` in `console.js`, the largest page: list editor, publish, duplicate checks from PR #106/#108). Read `scripts/smoke-console-lists.mjs` for what the current console's lists flow must keep doing.
+
 ### 19/12/2026 · Step 3: Paid sessions page
 
 - `features/paid/PaidSessionsPage.tsx` (route `payments`, nav label "Paid sessions (test)"): a form to create a synthetic paid session for the test payment provider (`POST /api/console/paid-sessions`) and the list (`GET`). Times are kept on one line.
 - Smoke: the server now runs with `PLATEWATCH_PAYMENT_PROVIDER=test`, which the create needs (else 503 "PAYMENT API OFFLINE"). A session for SMK123 is created and listed with source, ref, side and author. Screenshot `console-next-paid-sessions.png`.
-- Next: 701 / 702 (`VIEWS.analytics`, `GET /api/console/analytics/offences`). Bars in it used inline `style` widths in the old console; under CONSOLE_CSP (`style-src 'self'`) React's `style` prop is allowed (CSSOM, not inline style attributes in HTML)? Check: React sets `element.style`, which CSP does not block. Verify in the smoke (no CSP violations).
+- Next: 701 / 702 (`VIEWS.analytics`, `GET /api/console/analytics/offences`).
 
 ### 19/12/2026 · Step 3: Pay portal page
 

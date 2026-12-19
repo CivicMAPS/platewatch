@@ -275,6 +275,13 @@ async function main() {
     check(paidRow.includes('easypark') && paidRow.includes('7514') && paidRow.includes('south') && paidRow.includes('Demo Supervisor A'), 'a paid session (test provider) is created and listed with its source, side and author', paidRow);
     await p.screenshot({ path: join(shots, 'console-next-paid-sessions.png') });
 
+    // 701 / 702: the derived 702 split counts the issued notices (two 702s with no payment check).
+    await p.goto(`${ORIGIN}/console/next/analytics`);
+    await until(() => p.evaluate(() => !!document.querySelector('[data-count]')), 'the offence counts');
+    const counts = await p.$$eval('[data-count]', (c) => c.map((x) => `${x.dataset.count}=${x.textContent}`).join(' '));
+    check(/^702:\w+=2$/.test(counts) && !!(await p.$('[data-testid=page-analytics] svg rect')), 'the 701 / 702 page counts the issued 702s with their bar', counts);
+    await p.screenshot({ path: join(shots, 'console-next-analytics.png') });
+
     // To post: a notice served by post is queued; Mark posted takes it off and records it on the notice.
     await p.goto(`${ORIGIN}/console/next/posting`);
     await until(() => p.evaluate((n) => !!document.querySelector(`[data-post-row="${n}"]`), n2), 'the notice to post');

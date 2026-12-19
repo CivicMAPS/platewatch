@@ -13,7 +13,7 @@ import {
   registerDevice, setPinOnServer, setSessionSource, unlockOnServer,
 } from './backend';
 import {
-  checkPinVerifier, lockKindFor, makePinVerifier, PIN_TRIES, sessionLive, shouldLock, type DutyView, type LockKind, type PinVerifier, type StoredSession,
+  checkPinVerifier, lockKindFor, lockNow, makePinVerifier, PIN_TRIES, restoredPhase, sessionLive, shouldLock, type DutyView, type LockKind, type PinVerifier, type StoredSession,
 } from './handsetAuth';
 import { confirmDeviceUnlock, deviceUnlockAvailable } from './deviceUnlock';
 import type { Settings } from './types';
@@ -85,7 +85,8 @@ export async function installAccount(o: { settings: () => Settings; save: (patch
     if (scope === backendScope()) void endLocally('Your session ended. Sign in to continue.');
   });
   if (typeof window !== 'undefined') {
-    const touch = () => { lastActive = Date.now(); };
+    // Only use of the app counts: touches on a lock screen do not shorten the time away.
+    const touch = () => { if (state.phase !== 'locked') lastActive = Date.now(); };
     window.addEventListener('pointerdown', touch, { capture: true, passive: true });
     window.addEventListener('keydown', touch, { capture: true });
     document.addEventListener('visibilitychange', () => {
@@ -114,6 +115,13 @@ export async function reload(): Promise<void> {
   const apply = async (enabled: boolean) => {
     if (!enabled) return set({ phase: 'legacy', session: live, assigned: assigned ?? null });
     if (!live) return set({ phase: 'signedOut', session: null, lock: null, assigned: assigned ?? null });
+    if (restoredPhase(live) === 'signedOut') {
+      // Setup not finished and its password is gone: end that session, then email sign-in again.
+      set({ phase: 'signedOut', session: live, lock: null, assigned: assigned ?? null });
+      await logoutOnServer().catch(() => undefined);
+      await deleteKv(K.session()).catch(() => undefined);
+      return set({ session: null, notice: 'Sign in again to finish setting up this handset.' });
+    }
     // Started again with a session: locked as after any time away.
     const kind = lockKindFor(Date.now() - lastActive, await deviceUnlockAvailable());
     set({ phase: 'locked', session: live, lock: kind, assigned: assigned ?? null });
@@ -180,6 +188,7 @@ async function afterSignIn(): Promise<void> {
 /* ───────────── lock and unlock ───────────── */
 
 function checkLock(): void {
+  if (state.phase === 'locked') return relock();
   if (state.phase !== 'ready') return;
   const now = Date.now();
   if (!sessionLive(state.session, now)) return void endLocally('Your session ended after 14 hours. Sign in to continue.');
@@ -188,6 +197,15 @@ function checkLock(): void {
   void deviceUnlockAvailable().then((device) => {
     if (state.phase !== 'ready') return;
     set({ phase: 'locked', lock: lockKindFor(Date.now() - lastActive, device) });
+  });
+}
+
+/** Still locked: from 15 minutes idle the phone's unlock is no longer enough (D51). */
+function relock(): void {
+  if (state.lock !== 'device') return;
+  void deviceUnlockAvailable().then((device) => {
+    const kind = lockNow(state.lock, Date.now() - lastActive, device);
+    if (state.phase === 'locked' && kind !== state.lock) set({ lock: kind });
   });
 }
 
@@ -201,9 +219,13 @@ function unlocked(): void {
 
 /** Fingerprint, face or the phone's screen lock (idle under 15 minutes). */
 export async function unlockWithDevice(): Promise<boolean> {
+  // Checked again before and after the prompt: the time away may have passed 15 minutes meanwhile.
+  if (lockNow(state.lock, Date.now() - lastActive, true) === 'pin') return usePin(), false;
   const ok = await confirmDeviceUnlock(`Officer ${state.session?.account.badgeNumber ?? ''}`.trim());
-  if (ok && state.phase === 'locked') unlocked();
-  return ok;
+  if (!ok || state.phase !== 'locked') return false;
+  if (lockNow(state.lock, Date.now() - lastActive, true) === 'pin') return usePin(), false;
+  unlocked();
+  return true;
 }
 
 /** The officer chose the PIN on the device-unlock screen (no fingerprint to hand). */

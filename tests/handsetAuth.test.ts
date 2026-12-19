@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { pinProblem as serverPinProblem } from '../server/passwords';
 import {
-  checkPinVerifier, dutyChip, IDLE_PIN_MS, keypad, lockKindFor, LOCK_AFTER_HIDDEN_MS, makePinVerifier, pinProblem, sessionLive, shouldLock, type DutyView,
+  checkPinVerifier, dutyChip, IDLE_PIN_MS, keypad, lockKindFor, lockNow, LOCK_AFTER_HIDDEN_MS, makePinVerifier, pinProblem, restoredPhase, sessionLive, shouldLock, type DutyView,
 } from '../src/lib/handsetAuth';
 
 describe('handset lock (D51)', () => {
@@ -22,6 +22,20 @@ describe('handset lock (D51)', () => {
     expect(shouldLock({ ...base, lastActive: now - IDLE_PIN_MS })).toBe(true);
     expect(shouldLock({ ...base, lastActive: now - IDLE_PIN_MS, patrolling: true })).toBe(false);
     expect(shouldLock({ ...base, lastActive: now - IDLE_PIN_MS, visible: false })).toBe(false); // decided when it comes back
+  });
+
+  it('while locked, the phone unlock turns into the PIN at 15 minutes idle, and stays the PIN', () => {
+    expect(lockNow('device', 14 * 60_000, true)).toBe('device');
+    expect(lockNow('device', IDLE_PIN_MS, true)).toBe('pin');
+    expect(lockNow('pin', 1000, true)).toBe('pin');
+    expect(lockNow(null, 1000, false)).toBe('pin');
+  });
+
+  it('a stored session with its setup unfinished needs email sign-in again; a finished one is locked', () => {
+    const s = (o: { pinSet: boolean; mustChangePassword: boolean }) => ({ token: 'x', expiresAt: 2000, signedInAt: 0, account: { id: 'a', email: 'e', name: 'n', badgeNumber: '4471', team: null, ...o } });
+    expect(restoredPhase(s({ pinSet: true, mustChangePassword: false }))).toBe('locked');
+    expect(restoredPhase(s({ pinSet: false, mustChangePassword: false }))).toBe('signedOut');
+    expect(restoredPhase(s({ pinSet: true, mustChangePassword: true }))).toBe('signedOut');
   });
 
   it('a session is live until it expires', () => {

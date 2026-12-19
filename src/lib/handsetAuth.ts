@@ -55,6 +55,19 @@ export function sessionLive(s: StoredSession | null | undefined, now: number): s
   return !!s && !!s.token && s.expiresAt > now;
 }
 
+/**
+ * A stored session on start: locked, or email sign-in again when the setup was not finished (a
+ * temporary password to change or no PIN yet): the password that setup needs is not kept.
+ */
+export function restoredPhase(s: StoredSession): 'locked' | 'signedOut' {
+  return s.account.mustChangePassword || !s.account.pinSet ? 'signedOut' : 'locked';
+}
+
+/** While locked, the unlock needed now: the phone's unlock gives way to the PIN at 15 minutes idle, never back. */
+export function lockNow(lock: LockKind | null, idleMs: number, deviceUnlock: boolean): LockKind {
+  return lock === 'pin' ? 'pin' : lockKindFor(idleMs, deviceUnlock);
+}
+
 /** The same rules as the server (server/passwords.ts pinProblem), so the officer hears at once. */
 export function pinProblem(pin: string, badgeNumber?: string | null): string | null {
   if (!/^\d{6}$/.test(pin)) return 'A PIN is 6 digits.';

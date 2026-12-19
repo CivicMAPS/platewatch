@@ -160,6 +160,16 @@ try {
   await until('the PIN screen', async () => (await phase()) === 'setPin');
   log('temporary password changed');
 
+  // Restarted before the PIN is set: the password that setup needs is gone, so email sign-in again.
+  await page.reload();
+  await until('email sign-in again', async () => (await phase()) === 'signedOut');
+  if (!(await text('[data-testid=gate-notice]')).includes('finish setting up')) throw new Error(`notice: ${await text('[data-testid=gate-notice]')}`);
+  await type('[data-testid=gate-email]', 'demo.officer@example.test');
+  await type('[data-testid=gate-password]', 'officer-password-01');
+  await tap('[data-testid=gate-sign-in]');
+  await until('the PIN screen again', async () => (await phase()) === 'setPin');
+  log('a restart before the PIN is set asks for email sign-in again');
+
   await pin('123456');
   await until('the PIN rule', async () => (await text('[data-testid=gate-error]')).includes('run'));
   await pin('582039');

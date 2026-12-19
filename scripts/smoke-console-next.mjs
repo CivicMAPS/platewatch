@@ -177,6 +177,8 @@ async function main() {
     // A second permit list named like the first, held from before such names were refused (publish refuses it now).
     await db.query(`insert into lists (id, type, source, owner_officer, body, updated_at, updated_by, change_no)
       select 'rpa-09', type, source, owner_officer, body || '{"id": "rpa-09", "name": "COPP-RPA-09", "entries": []}'::jsonb, updated_at, updated_by, nextval('list_change_no') from lists where id = 'rpa-9'`);
+    // Duty is for staff with an account: give the made-up officer one (development auth has no accounts).
+    await db.query("update staff set account_id = gen_random_uuid() where id = 'O1'");
     await db.end(); }
 
   const shots = process.env.SMOKE_SCREENSHOTS ?? join(root, 'smoke-screenshots');
@@ -379,6 +381,21 @@ async function main() {
     await until(async () => (await rowText('O2')).includes('B'), 'the updated team');
     check(button === 'Update' && (await rowText('O2')).includes('On shift'), 'Edit fills the form; Update changes the record and keeps the shift', await rowText('O2'));
     await p.screenshot({ path: join(shots, 'console-next-roster.png') });
+
+    // Duty: staff with an account are signed on and off by a supervisor; roster-only staff show as such.
+    await p.goto(`${ORIGIN}/console/next/duty`);
+    await until(() => p.evaluate(() => !!document.querySelector('[data-duty-row="O1"]')), 'the duty list');
+    const dutyRow = (id) => p.evaluate((x) => document.querySelector(`[data-duty-row="${x}"]`)?.closest('tr')?.textContent ?? '', id);
+    check((await dutyRow('S1')).includes('Roster only') && !(await p.evaluate(() => document.querySelector('[data-duty-row="S1"]').closest('tr').querySelector('[data-testid=duty-toggle]'))) && (await dutyRow('O1')).includes('Off'),
+      'Duty shows roster-only staff without a button, and an officer with an account as Off', `${await dutyRow('S1')} / ${await dutyRow('O1')}`);
+    const dutyToggle = () => p.evaluate(() => document.querySelector('[data-duty-row="O1"]').closest('tr').querySelector('[data-testid=duty-toggle]').click());
+    await dutyToggle();
+    await until(async () => (await dutyRow('O1')).includes('On since'), 'the officer signed on');
+    check((await p.$eval('[data-testid=page-duty] h2', (h) => h.textContent)) === 'Duty · 1 on', 'a supervisor signs an officer on; the title counts who is on', await dutyRow('O1'));
+    await p.screenshot({ path: join(shots, 'console-next-duty.png') });
+    await dutyToggle();
+    await until(async () => (await dutyRow('O1')).includes('Off'), 'the officer signed off');
+    check(true, 'and signs them off', 'O1');
 
     // 701 / 702: the derived 702 split counts the issued notices (two 702s with no payment check).
     await p.goto(`${ORIGIN}/console/next/analytics`);

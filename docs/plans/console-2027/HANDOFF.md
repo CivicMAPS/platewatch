@@ -12,6 +12,15 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Step 3: Duty
+
+- `features/duty/DutyPage.tsx` at `/duty`, reading `GET /api/console/duty` every 10 s (active staff, signed-on first).
+  - Columns: Name, Role, Team, Status ("On since HH:MM", plus "to HH:MM" when the officer declared an end; "Off"; "Roster only" for staff with no account). The title counts who is on ("Duty · 1 on").
+  - Supervisors and the compliance lead get Sign on / Sign off for staff with an account (`POST /api/duty/officers/:id/sign-on|sign-off`), with a toast.
+- **Smoke:** development auth has no accounts, so the smoke gives O1 one by SQL (`update staff set account_id = gen_random_uuid()`; there is no foreign key). It checks Roster only with no button for S1, Off for O1, signs O1 on (title "Duty · 1 on") and off. Screenshot `console-next-duty.png`.
+- **Checks:** typecheck, console:build, smoke:console-next, full Vitest on PG16 (134 files, 1,739 passed, 2 skipped), server:build.
+- **Next: Devices** (`VIEWS.devices` in `console.js`: approve / revoke handset keys). After it: Accounts (`/api/accounts`, compliance lead, needs identity mode), Audit.
+
 ### 19/12/2026 · Step 3: Roster
 
 - `features/roster/RosterPage.tsx` at `/roster`, reading `GET /api/console/staff` every 15 s.

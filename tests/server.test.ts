@@ -235,6 +235,26 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await db.query("delete from lists where id = 'kerb-trial'");
   });
 
+
+  it('decision 3h: a person\'s trail has two views, about them and by them, kept apart', async () => {
+    type Row = { action: string; actor: string; entity: string };
+    const view = (id: string, v?: string) => call('GET', `/api/console/staff/${id}/audit${v ? `?view=${v}` : ''}`, { staff: 'D1' });
+    // By them: what the supervisor did, on any record, and only that.
+    const bySup = (await view(sup, 'by')).json.audit as Row[];
+    expect(bySup.length).toBeGreaterThan(0);
+    expect(bySup.every((r) => r.actor.endsWith(`(${sup})`))).toBe(true);
+    expect(bySup.some((r) => r.entity === 'restriction_report')).toBe(true);
+    // An officer's own handset actions are theirs (actor "officer <number>"), not on their record.
+    const byOfficer = (await view('O4471', 'by')).json.audit as Row[];
+    expect(byOfficer.some((r) => r.action === 'report_received' && r.actor === 'officer 4471')).toBe(true);
+    const aboutOfficer = (await view('O4471')).json.audit as Row[];
+    expect(aboutOfficer.some((r) => r.action === 'report_received')).toBe(false);
+    expect(aboutOfficer.every((r) => r.entity === 'staff')).toBe(true);
+    expect((await view('O4471', 'about')).json.audit).toEqual(aboutOfficer);
+    expect((await view('O4471', 'all')).status).toBe(400);
+    // Officers may not read either view.
+    expect((await call('GET', `/api/console/staff/${sup}/audit?view=by`, { staff: 'O4471' })).status).toBe(403);
+  });
   it('decision 3c: a missing list is reported with no list named; a restrictions report still needs its list', async () => {
     const jpeg = Buffer.from('fake-sign-for-a-missing-list');
     const sha = createHash('sha256').update(jpeg).digest('hex');

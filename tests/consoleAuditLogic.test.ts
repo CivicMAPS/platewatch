@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { actionLabel, actorName, entityCounts, filterAudit, toneOf, type AuditRow } from '../console-app/src/features/audit/auditLogic';
+import { actionCounts, actionLabel, actorName, entityCounts, filterAudit, toneOf, type AuditRow } from '../console-app/src/features/audit/auditLogic';
 
 const row = (over: Partial<AuditRow>): AuditRow => ({ at: '2026-12-19T06:00:00.000Z', actor: 'Demo Lead (S1)', role: 'compliance_lead', action: 'x', entity: 'staff', entity_id: 'S2', data: null, ...over });
 
@@ -36,5 +36,10 @@ describe('console audit trail', () => {
     expect(filterAudit(rows, '', 'radio').map((r) => r.action)).toEqual(['duty_sign_on']);
     expect(filterAudit(rows, '', 'abc1').map((r) => r.action)).toEqual(['tag_removed']);
     expect(filterAudit(rows, 'staff', 'sup (s9)').map((r) => r.action)).toEqual(['duty_sign_off']);
+  });
+  it('lists a trail\'s action types with counts for its type filter, most first', () => {
+    expect(actionCounts([{ action: 'duty_sign_on' }, { action: 'duty_code26' }, { action: 'duty_sign_on' }])).toEqual([
+      ['duty_sign_on', 'duty sign on', 2], ['duty_code26', 'duty code 26', 1]]);
+    expect(actionCounts([])).toEqual([]);
   });
 });

@@ -1295,10 +1295,26 @@ export function createApp(db: Db, cfg: Config) {
     const account = accountId && cfg.accountAudit ? await cfg.accountAudit(accountId, 200) : [];
     return [...rows, ...account].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 200);
   };
+  /**
+   * What one person did themselves (owner decision 3h, "By them"): events whose actor is them, written
+   * as `Name (id)` from the console or `officer <number>` from their handset, whatever record they
+   * acted on. Kept apart from the trail about them for governance.
+   */
+  const byPerson = async (id: string, officerNumber: string | null) =>
+    (await db.query(
+      `select at, actor, role, action, entity, entity_id, data from audit_log
+        where right(actor, length($1) + 2) = '(' || $1 || ')' or ($2::text is not null and actor = 'officer ' || $2)
+        order by id desc limit 200`,
+      [id, officerNumber],
+    )).rows.map((a) => ({ ...a, at: iso(a.at as Date)! }));
   r.on('GET', '/api/console/staff/:id/audit', async (c) => {
     await staffAuth(c, CONSOLE_ROLES);
-    const s = (await db.query<{ id: string; account_id: string | null }>('select id, account_id from staff where id = $1', [c.params.id])).rows[0];
+    const s = (await db.query<{ id: string; account_id: string | null; officer_number: string | null }>(
+      "select id, account_id, nullif(trim(officer_number), '') as officer_number from staff where id = $1", [c.params.id])).rows[0];
     if (!s) throw new HttpError(404, 'not_found', 'No such staff member in this branch.');
+    const view = c.url.searchParams.get('view') ?? 'about';
+    if (view === 'by') return { audit: await byPerson(s.id, s.officer_number) };
+    if (view !== 'about') throw new HttpError(400, 'view', 'view is about or by.');
     return { audit: await personAudit([s.id], s.account_id) };
   });
   /** The compliance lead manages accounts across the council: an account's trail, with this branch's duty for it. */

@@ -7,7 +7,7 @@ import { isManager, useAuth } from '../auth/auth-context';
 import { ROLES, filterStaff, formOf, patrolLabel, patrolProblem, staffProblem, type RosterResponse, type Staff, type StaffForm } from './rosterLogic';
 import type { DutyRow } from '../duty/dutyLogic';
 import { Drawer } from '../../components/Drawer';
-import { PersonTrail } from '../audit/PersonTrail';
+import { StaffTrail } from '../audit/PersonTrail';
 
 const ROLE_LABEL = new Map(ROLES);
 /** The input look without its full width, for controls inside a table row. */
@@ -153,7 +153,7 @@ export default function RosterPage() {
       </Card>
       {trailFor ? (
         <Drawer title={`${trailFor.name} · ${trailFor.id}`} onClose={() => setTrailFor(null)} testId="staff-trail-drawer">
-          <PersonTrail path={`/api/console/staff/${encodeURIComponent(trailFor.id)}/audit`} startOpen emptyText="No audit events for this person yet." />
+          <StaffTrail staffId={trailFor.id} emptyText="No audit events for this person yet." />
         </Drawer>
       ) : null}
     </div>

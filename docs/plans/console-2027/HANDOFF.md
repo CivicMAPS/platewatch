@@ -59,7 +59,7 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 1. ~~Kerb list form designs~~: approved 19/12/2026 (decision 3f).
 2. ~~Map position for a list published from a report~~: start at the report's location until the council position replaces it (decision 3f).
-3. Person trail "About them / By them" switch: explained to the owner 19/12/2026, answer awaited. Today a person's trail shows only what was done to their record (duty, patrol area, account) and their sign-ins. It does not show what they did themselves (approvals, voids, closed reports, published lists).
+3. ~~Person trail "About them / By them" switch~~: included, for governance (decision 3h). Built 19/12/2026 with a type filter in each view.
 4. ~~Audit section~~: the page opens blank and lists nothing until a person is chosen (decision 3g). Built 19/12/2026.
 
 ### How to continue accurately
@@ -78,6 +78,13 @@ Read this section first. It is the whole state of the console rebuild and the wo
 - With every commit, add an entry to this log and record an Empirical memory (category build, tags platewatch, console-rebuild, work-history, handoff).
 
 ## Log
+
+### 19/12/2026 · Person trail: About them / By them, with a type filter (decision 3h)
+
+- Server: `GET /api/console/staff/:id/audit?view=by` returns what the person did themselves. These are events whose actor is `Name (id)` from the console, or `officer <number>` from their handset, on any record. `view=about` (the default) is the existing trail about them; any other view is 400. Same access as before: console roles only, own branch.
+- Console: `StaffTrail` in `features/audit/PersonTrail.tsx` holds the "About them / By them" switch, used on the Audit page and in the Roster trail drawer. "By them" lines show the record (type and id) in place of who acted. Each view has a type filter (`actionCounts` in `auditLogic.ts`), which resets when the view changes.
+- Tests: `tests/server.test.ts` "decision 3h…"; `tests/consoleAuditLogic.test.ts` (actionCounts). The smoke checks the type filter, and that the supervisor's "By them" view shows the reports they closed and published.
+- Next: E, the kerb list form.
 
 ### 19/12/2026 · Audit page opens blank (decision 3g)
 

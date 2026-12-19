@@ -39,3 +39,10 @@ export function filterAudit(rows: AuditRow[], entity: string, search: string): A
   const q = search.trim().toLowerCase();
   return rows.filter((r) => (!entity || r.entity === entity) && (!q || [r.actor, r.action, actionLabel(r), r.entity_id].some((v) => v.toLowerCase().includes(q))));
 }
+
+/** The action types in a trail, with counts, for its type filter (most first, then by name): [action, words, count]. */
+export function actionCounts(rows: Pick<AuditRow, 'action'>[]): [string, string, number][] {
+  const m = new Map<string, number>();
+  for (const r of rows) m.set(r.action, (m.get(r.action) ?? 0) + 1);
+  return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([a, n]) => [a, actionLabel({ action: a, data: null }), n]);
+}

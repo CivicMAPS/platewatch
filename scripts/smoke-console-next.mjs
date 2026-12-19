@@ -489,6 +489,20 @@ async function main() {
     await until(() => p.evaluate(() => document.querySelectorAll('[data-testid=audit-person] [data-trail-action]').length >= 3), "O1's trail");
     const auditTrail = await p.$$eval('[data-testid=audit-person] [data-trail-action]', (r) => r.map((x) => x.dataset.trailAction));
     check(auditTrail.slice(0, 3).join() === 'duty_sign_off,duty_code26,duty_sign_on', "Audit shows the chosen person's trail, newest first", auditTrail);
+    // The trail's type filter narrows the chosen person's events to one action.
+    await until(() => p.evaluate(() => [...document.querySelectorAll('[data-testid=trail-type] option')].some((o) => o.value === 'duty_code26')), 'the type filter');
+    await p.select('[data-testid=trail-type]', 'duty_code26');
+    await until(async () => (await p.$$eval('[data-testid=audit-person] [data-trail-action]', (r) => r.map((x) => x.dataset.trailAction))).join() === 'duty_code26', 'the filtered trail');
+    check(true, "the type filter narrows a person's trail to one kind of event", 'duty_code26');
+    // Decision 3h: "By them" shows what a person did themselves, on any record (the supervisor's report outcomes).
+    await p.click('[data-testid=audit-clear]');
+    await p.type('[data-testid=audit-search]', 'demo supervisor a');
+    await until(() => p.evaluate(() => !!document.querySelector('[data-testid=audit-pick][data-staff-id=S1]')), 'the supervisor in the search');
+    await p.click('[data-testid=audit-pick][data-staff-id=S1]');
+    await clickUntil(p, '[data-testid=trail-view-by]', () => document.querySelectorAll('[data-testid=trail-record]').length > 0);
+    const byS1 = await p.$$eval('[data-testid=audit-person] [data-trail-action]', (r) => r.map((x) => `${x.dataset.trailAction}:${x.querySelector('[data-testid=trail-record]')?.textContent}`));
+    check(byS1.some((x) => x.startsWith('report_closed:restriction_report')) && byS1.some((x) => x.startsWith('report_published:restriction_report')),
+      'the By them view shows what the supervisor did on other records (reports closed and linked)', byS1.slice(0, 4));
     await p.screenshot({ path: join(shots, 'console-next-audit.png') });
 
     // Devices: a pending key is approved; Revoke… confirms by name, then revokes it.

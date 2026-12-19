@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { inputClass } from '../../components/form';
 import { api, ROLE_LABEL, type Role } from '../../lib/api';
 import { filterStaff, type RosterResponse, type Staff } from '../roster/rosterLogic';
-import { PersonTrail } from './PersonTrail';
+import { StaffTrail } from './PersonTrail';
 
 /**
  * The audit trail (owner decision 3g, 19/12/2026): the page opens blank. A trail is viewed only by
@@ -26,7 +26,7 @@ export default function AuditPage() {
             <span className="font-semibold" data-testid="audit-person-name">{who(chosen)}</span>
             <button type="button" className="text-sm font-medium text-civic-secondary hover:underline" data-testid="audit-clear" onClick={() => { setChosen(null); setSearch(''); }}>Choose another person</button>
           </div>
-          <PersonTrail path={`/api/console/staff/${encodeURIComponent(chosen.id)}/audit`} startOpen emptyText="No events for this person." />
+          <StaffTrail staffId={chosen.id} emptyText="No events for this person." />
         </div>
       ) : (
         <>

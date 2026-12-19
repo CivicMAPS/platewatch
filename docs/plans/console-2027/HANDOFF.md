@@ -12,6 +12,15 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Merged PR #119's review fixes (no console change)
+
+- Brought in `claude/handset-sign-in-code2` up to 0d21ce4. It fixes three Codex findings:
+  - a PIN lockout now needs email sign-in;
+  - a handset session is valid only while that handset is assigned to its account;
+  - a refused sign-in releases its transaction client before auditing (the control pool has two connections).
+- Handset side (PR #120, 416acae): the unlock is re-checked while locked; a session restored with its setup unfinished needs email sign-in. Both PRs await Codex re-review.
+- Next here: the Accounts page (pinSet, Reset PIN…), then Audit.
+
 ### 19/12/2026 · Console: Duty radio calls, Roster "Now", Devices assignment, top-bar Code 2 (D51/D52)
 
 - **Merged `claude/handset-sign-in-code2` (PR #119, server)** into this branch for the D51/D52 routes. That merge also brings `main` up to d7a3bde. Once #119 merges, its files drop out of this PR's diff.

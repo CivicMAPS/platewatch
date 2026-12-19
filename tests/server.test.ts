@@ -200,6 +200,19 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(Buffer.from(await photo.arrayBuffer()).equals(jpeg)).toBe(true);
   });
 
+  it('decision 3c: a missing list is reported with no list named; a restrictions report still needs its list', async () => {
+    const jpeg = Buffer.from('fake-sign-for-a-missing-list');
+    const sha = createHash('sha256').update(jpeg).digest('hex');
+    const missing = { kind: 'missing_list', street: 'Acland Street', fromStreet: 'Barkly St', toStreet: 'Carlisle St', suburb: 'St Kilda', side: 'east', note: '2P 8am-6pm', officerNumber: '4471', reportedAt: t(9), location: null, photo: { sha256: sha, jpegBase64: jpeg.toString('base64') } };
+    expect((await call('PUT', '/api/restriction-reports/ml1', { body: { ...missing, kind: 'other' } })).status).toBe(400);
+    expect((await call('PUT', '/api/restriction-reports/ml1', { body: { ...missing, street: '' } })).status).toBe(422);
+    // Without the kind it is a restrictions report, which names its list.
+    expect((await call('PUT', '/api/restriction-reports/ml1', { body: { ...missing, kind: undefined } })).json).toMatchObject({ message: 'listedSide is required.' });
+    expect((await call('PUT', '/api/restriction-reports/ml1', { body: missing })).json).toEqual({ id: 'ml1', received: true });
+    const reports = (await call('GET', '/api/console/restriction-reports', { staff: sup })).json.reports;
+    expect(reports.find((r: { id: string }) => r.id === 'ml1')).toMatchObject({ kind: 'missing_list', listId: null, listedSide: null, side: 'east', sideCorrected: false, street: 'Acland Street', fromStreet: 'Barkly St', toStreet: 'Carlisle St' });
+  });
+
   it('known-vehicle tags sync; a supervisor removes one with a reason; handsets pull the removal (WS3 4.3)', async () => {
     const tag = { plate: 'TAG001', kind: 'disability', createdAt: t(8), sourceScanId: 'st1', confirmedDay: '2026-11-21' };
     expect((await call('PUT', '/api/tags/TAG001', { body: tag })).json).toEqual({ key: 'TAG001', removed: false, permits: true, fieldPermits: true });

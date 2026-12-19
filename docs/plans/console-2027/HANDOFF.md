@@ -12,6 +12,24 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · B (part 1): missing-list reports, server and handset logic, no screen yet
+
+- Migration `030_missing_list_reports.sql`:
+  - `restriction_reports.kind`: 'restrictions' or 'missing_list';
+  - `list_id` and `listed_side` may now be null;
+  - a check requires them for 'restrictions'.
+- `PUT /api/restriction-reports/:id` takes `kind: 'missing_list'`, which needs street, both cross streets, side and photo, and no list. `GET /api/console/restriction-reports` returns `kind`.
+- Handset (`src/lib/restrictionReport.ts`):
+  - `buildMissingListReport` checks the street, both cross streets and the photo;
+  - `missingListReports()` lists them;
+  - `reportJson` leaves out the list fields;
+  - backups keep the kind (`src/lib/backup.ts`).
+- Tests: `tests/server.test.ts` "decision 3c: a missing list…", `tests/restrictionReport.test.ts` "missing-list report", `tests/backup.test.ts` "restores a missing-list report".
+- Checked: typecheck; Vitest 140 files, 1,793 passed; server:build.
+- Next:
+  - designs for the B handset screen ("Report a missing list" from the Lists screen) and the C console Reports page go to the owner together;
+  - build both after approval.
+
 ### 19/12/2026 · A: handset lists stay on the handset once sign-in is on (decision 3c)
 
 - Server:

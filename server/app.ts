@@ -746,21 +746,29 @@ export function createApp(db: Db, cfg: Config) {
     return { key, removed: true };
   });
 
-  /** WS3 3.2 (OQ26-14): a missing-restrictions report with its sign photo. Idempotent per report id. */
+  /**
+   * WS3 3.2 (OQ26-14): a missing-restrictions report with its sign photo. Idempotent per report id.
+   * Decision 3c: `kind: 'missing_list'` reports a list that is not on the handset at all, so it names
+   * no list and no listed side.
+   */
   r.on('PUT', '/api/restriction-reports/:id', async (c) => {
     const keyId = await needDevice(c);
     const id = str(c.params.id, 64);
     if (!id) throw new HttpError(400, 'id', 'Report id required.');
     const b = await c.body<{
-      listId?: string; displayId?: string; roadSegmentId?: string; street?: string; fromStreet?: string; toStreet?: string; suburb?: string;
+      kind?: string; listId?: string; displayId?: string; roadSegmentId?: string; street?: string; fromStreet?: string; toStreet?: string; suburb?: string;
       listedSide?: string; side?: string; note?: string; officerNumber?: string; reportedAt?: number;
       location?: { lat?: number; lng?: number; accuracyM?: number } | null;
       photo?: { sha256?: string; jpegBase64?: string };
     }>();
+    const kind = b.kind === undefined || b.kind === 'restrictions' ? 'restrictions' : b.kind === 'missing_list' ? 'missing_list' : null;
+    if (!kind) throw new HttpError(400, 'kind', 'Unknown report kind.');
+    const missing = kind === 'missing_list';
     const sides = ['both', 'north', 'south', 'east', 'west', 'centre', 'odd', 'even'];
     const side = need(str(b.side, 8), 'side');
-    const listedSide = need(str(b.listedSide, 8), 'listedSide');
-    if (!sides.includes(side) || !sides.includes(listedSide)) throw new HttpError(400, 'side', 'Unknown side of street.');
+    const listedSide = missing ? null : need(str(b.listedSide, 8), 'listedSide');
+    if (!sides.includes(side) || (listedSide !== null && !sides.includes(listedSide))) throw new HttpError(400, 'side', 'Unknown side of street.');
+    const listId = missing ? null : need(str(b.listId, 64), 'listId');
     const bytes = Buffer.from(String(b.photo?.jpegBase64 ?? ''), 'base64');
     if (!bytes.length) throw new HttpError(400, 'photo', 'Sign photo required.');
     if (bytes.length > 12 * MB) throw new HttpError(413, 'photo', 'Photo too large.');
@@ -772,12 +780,12 @@ export function createApp(db: Db, cfg: Config) {
     if (photoKey) await cfg.photos!.put(photoKey, bytes, 'image/jpeg');
     const loc = b.location ?? null;
     await db.query(
-      `insert into restriction_reports (id, device_key_id, officer_number, list_id, display_id, road_segment_id, street, from_street, to_street, suburb, listed_side, side, note, lat, lng, accuracy_m, photo_sha256, photo_bytes, photo_key, reported_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,to_timestamp($20 / 1000.0))
+      `insert into restriction_reports (id, device_key_id, officer_number, list_id, display_id, road_segment_id, street, from_street, to_street, suburb, listed_side, side, note, lat, lng, accuracy_m, photo_sha256, photo_bytes, photo_key, reported_at, kind)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,to_timestamp($20 / 1000.0),$21)
        on conflict (id) do nothing`,
-      [id, keyId, str(c.device?.officerNumber ?? b.officerNumber, 16) || null, need(str(b.listId, 64), 'listId'), str(b.displayId, 64) || null, str(b.roadSegmentId, 64) || null,
+      [id, keyId, str(c.device?.officerNumber ?? b.officerNumber, 16) || null, listId, missing ? null : str(b.displayId, 64) || null, missing ? null : str(b.roadSegmentId, 64) || null,
         need(str(b.street, 200), 'street'), need(str(b.fromStreet, 200), 'fromStreet'), need(str(b.toStreet, 200), 'toStreet'), str(b.suburb, 120) || null,
-        listedSide, side, str(b.note, 500) || null, num(loc?.lat) ?? null, num(loc?.lng) ?? null, num(loc?.accuracyM) ?? null, sha, photoKey ? null : bytes, photoKey, reportedAt],
+        listedSide, side, str(b.note, 500) || null, num(loc?.lat) ?? null, num(loc?.lng) ?? null, num(loc?.accuracyM) ?? null, sha, photoKey ? null : bytes, photoKey, reportedAt, kind],
     );
     return { id, received: true };
   });
@@ -1141,11 +1149,11 @@ export function createApp(db: Db, cfg: Config) {
   /** WS3 3.2: missing-restrictions reports for CommandMAPS (newest first). */
   r.on('GET', '/api/console/restriction-reports', async (c) => {
     await staffAuth(c);
-    const rows = await db.query('select id, officer_number, list_id, display_id, road_segment_id, street, from_street, to_street, suburb, listed_side, side, note, lat, lng, accuracy_m, photo_sha256, reported_at, received_at, status from restriction_reports order by received_at desc limit 300');
+    const rows = await db.query('select id, kind, officer_number, list_id, display_id, road_segment_id, street, from_street, to_street, suburb, listed_side, side, note, lat, lng, accuracy_m, photo_sha256, reported_at, received_at, status from restriction_reports order by received_at desc limit 300');
     return {
       reports: rows.rows.map((x) => ({
-        id: x.id, officerNumber: x.officer_number, listId: x.list_id, displayId: x.display_id, roadSegmentId: x.road_segment_id, street: x.street, fromStreet: x.from_street, toStreet: x.to_street, suburb: x.suburb,
-        listedSide: x.listed_side, side: x.side, sideCorrected: x.side !== x.listed_side, note: x.note, location: x.lat === null ? null : { lat: x.lat, lng: x.lng, accuracyM: x.accuracy_m },
+        id: x.id, kind: x.kind, officerNumber: x.officer_number, listId: x.list_id, displayId: x.display_id, roadSegmentId: x.road_segment_id, street: x.street, fromStreet: x.from_street, toStreet: x.to_street, suburb: x.suburb,
+        listedSide: x.listed_side, side: x.side, sideCorrected: x.listed_side !== null && x.side !== x.listed_side, note: x.note, location: x.lat === null ? null : { lat: x.lat, lng: x.lng, accuracyM: x.accuracy_m },
         photoSha256: x.photo_sha256, reportedAt: ms(x.reported_at), receivedAt: ms(x.received_at), status: x.status,
       })),
     };

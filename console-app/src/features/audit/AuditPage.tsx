@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { inputClass } from '../../components/form';
 import { stamp } from '../../components/ui';
 import { api, ROLE_LABEL, type Role } from '../../lib/api';
-import { actionLabel, entityCounts, filterAudit, toneOf, type AuditRow, type Tone } from './auditLogic';
+import { actionLabel, actorName, entityCounts, filterAudit, toneOf, type AuditRow, type Tone } from './auditLogic';
 
 const TONE: Record<Tone, string> = {
   pending: 'bg-status-pending/10 text-status-pending border border-status-pending/30',
@@ -47,7 +47,7 @@ export default function AuditPage() {
                 {e.entity_id ? <span className="whitespace-nowrap font-mono text-xs text-civic-neutral-500">{e.entity_id}</span> : null}
               </div>
               <p className="mt-1 text-sm text-civic-neutral-600">
-                by {e.actor || 'System'}{e.role && e.role !== 'system' ? <span className="text-civic-neutral-400"> · {ROLE_LABEL[e.role as Role] ?? e.role}</span> : null} — <span className="whitespace-nowrap">{stamp(e.at)}</span>
+                by <span title={e.actor}>{e.actor ? actorName(e.actor) : 'System'}</span>{e.role && e.role !== 'system' ? <span className="text-civic-neutral-400"> · {ROLE_LABEL[e.role as Role] ?? e.role}</span> : null} — <span className="whitespace-nowrap">{stamp(e.at)}</span>
               </p>
             </div>
           </div>

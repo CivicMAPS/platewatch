@@ -12,6 +12,14 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Audit: who by name, "code 2" spaced
+
+- `actorName()` in `auditLogic.ts` drops the record id the server adds in brackets ("Demo Lead (6a42…)" → "Demo Lead"). The full actor stays in the tooltip and in search.
+- `actionLabel()` spaces code numbers: "duty code 2 · handset", "duty code 26".
+- Tests: `tests/consoleAuditLogic.test.ts` (4). Checks: typecheck, Vitest 139 files / 1,784 passed, builds, smoke:console-next, smoke:sign-in.
+- Still open: an officer's own handset sign-off is audited as "system" (`server/duty.ts`, device path).
+- Next: workplan step 4, navigation screen designs for the owner's approval.
+
 ### 19/12/2026 · Audit: the compliance lead also sees the council's sign-in and account events (server)
 
 - `GET /api/console/audit` now adds, for the **compliance lead only**, the council's events from the control schema's log (newest 300, merged by time with the branch's 300). These are `login.*`, `password.*`, `pin.reset`, `account.*`, `grant.*`, `device.claimed`, `unlock.*` and `context.*`. Accounts belong to the council, so team supervisors keep seeing their branch's events only. The old console's Audit tab reads the same route and gets them too.

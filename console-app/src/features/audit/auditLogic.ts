@@ -17,9 +17,14 @@ export function toneOf(action: string): Tone {
 
 /** "duty sign on · radio": the action in words, with where it came from when the record says. */
 export function actionLabel(r: Pick<AuditRow, 'action' | 'data'>): string {
-  const words = r.action.replace(/[_.]+/g, ' ').trim();
+  const words = r.action.replace(/[_.]+/g, ' ').replace(/\bcode(\d+)\b/g, 'code $1').trim();
   const source = typeof r.data?.source === 'string' ? r.data.source : null;
   return source ? `${words} · ${source}` : words;
+}
+
+/** "Demo Lead": the actor's name without the record id the server adds in brackets (the full text stays searchable). */
+export function actorName(actor: string): string {
+  return actor.replace(/\s*\([^()]*\)\s*$/, '').trim() || actor;
 }
 
 /** The record types present, with counts, for the type filter (most first, then by name). */

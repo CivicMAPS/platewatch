@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { actionLabel, entityCounts, filterAudit, toneOf, type AuditRow } from '../console-app/src/features/audit/auditLogic';
+import { actionLabel, actorName, entityCounts, filterAudit, toneOf, type AuditRow } from '../console-app/src/features/audit/auditLogic';
 
 const row = (over: Partial<AuditRow>): AuditRow => ({ at: '2026-12-19T06:00:00.000Z', actor: 'Demo Lead (S1)', role: 'compliance_lead', action: 'x', entity: 'staff', entity_id: 'S2', data: null, ...over });
 
@@ -20,6 +20,13 @@ describe('console audit trail', () => {
   it('writes the action in words, with its source', () => {
     expect(actionLabel(row({ action: 'duty_sign_on', data: { source: 'radio' } }))).toBe('duty sign on · radio');
     expect(actionLabel(row({ action: 'login.device_refused' }))).toBe('login device refused');
+    expect(actionLabel(row({ action: 'duty_code26', data: { source: 'handset' } }))).toBe('duty code 26 · handset');
+  });
+
+  it('shows who by name, without the id in brackets', () => {
+    expect(actorName('Demo Lead (6a4253ed-3c4d-49ad-b854-18dab0d850bc)')).toBe('Demo Lead');
+    expect(actorName('Demo Supervisor A (S1)')).toBe('Demo Supervisor A');
+    expect(actorName('system')).toBe('system');
   });
 
   it('counts record types and filters by type and search', () => {

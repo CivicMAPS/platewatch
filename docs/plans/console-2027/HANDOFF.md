@@ -12,6 +12,22 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Step 3: Audit (CommandMAPS Audit Trail layout)
+
+- `features/audit/AuditPage.tsx` at `/audit` (team supervisors and the compliance lead), logic in `auditLogic.ts`, tests in `tests/consoleAuditLogic.test.ts`.
+- **Layout:** as the CommandMAPS Audit Trail (`commandmaps/src/features/audit/AuditPage.tsx`).
+  - A type filter (record types present, with counts), plus a search over who, action and record.
+  - One line per event: a coloured action tag (`duty sign on · radio`), the record type, the record id (whole, not cut to 8 characters as CommandMAPS does), and "by Name (id) · role — time".
+- **Tag colours:**
+  - red: refused, failed, void, sign-off, removed, deleted;
+  - amber: requests, resets, Code 26, merged, edited;
+  - green: approved, claimed, sign-on, enabled, posted;
+  - blue: created, issued, published;
+  - grey: anything else.
+- **Data:** `GET /api/console/audit`, the branch's latest 300 events, unchanged. Sign-in, PIN and account events (`login.*`, `pin.reset`, `account.*`, `device.claimed`) go to the control schema's log and are not in it yet. That is the next commit (server).
+- **Smoke:** `smoke:console-next` opens Audit after the radio calls. It checks that the radio Code 2 is listed with who logged it, then the type filter and search.
+- **Checked:** typecheck; full Vitest on PG16 (139 files, 1,782 passed); server:build; console:build; smoke:console-next.
+
 ### 19/12/2026 · Step 3: Accounts (CommandMAPS Directory layout), and main merged with PR #120
 
 - **Merged `main`** (afa57ab) with PR #120 (handset sign-in screens) and #119. Conflicts were in `package.json` and `.github/workflows/android-apk.yml` (both `smoke:console-next` and `smoke:sign-in` are kept, each with its database URL).

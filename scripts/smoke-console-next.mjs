@@ -428,6 +428,17 @@ async function main() {
     await p.goto(`${ORIGIN}/console/next/roster`);
     await until(() => p.evaluate(() => document.querySelector('[data-roster-now="O2"]')?.textContent === 'CODE 2'), 'Code 2 on the Roster');
 
+    // Audit (CommandMAPS Audit Trail): the radio calls, by type and search.
+    await p.goto(`${ORIGIN}/console/next/audit`);
+    await until(() => p.evaluate(() => document.querySelectorAll('[data-audit-action=duty_sign_on]').length >= 2), 'the radio calls in Audit');
+    const firstOn = await p.$eval('[data-audit-action=duty_sign_on]', (el) => el.textContent.replace(/\s+/g, ' ').trim());
+    check(firstOn.includes('duty sign on · radio') && firstOn.includes('Demo Supervisor A'), 'Audit lists the radio Code 2 with who logged it', firstOn);
+    await p.select('[data-testid=audit-type]', 'staff');
+    await p.type('[data-testid=audit-search]', 'code26');
+    await until(async () => (await p.$$eval('[data-audit-action]', (r) => r.map((x) => x.dataset.auditAction))).join() === 'duty_code26', 'the type filter and search');
+    check(true, 'Audit filters by record type and searches', 'duty_code26');
+    await p.screenshot({ path: join(shots, 'console-next-audit.png') });
+
     // Devices: a pending key is approved; Revoke… confirms by name, then revokes it.
     await p.goto(`${ORIGIN}/console/next/devices`);
     const devRow = () => p.evaluate((k) => document.querySelector(`[data-device-row="${k}"]`)?.closest('tr')?.textContent ?? '', pending.keyId);

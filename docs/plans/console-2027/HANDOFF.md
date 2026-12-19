@@ -33,7 +33,7 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ### Outstanding work, in order
 
-0. **Audit page blank until a person is chosen** (decision 3g). Replace the recent-events list in `console-app/src/features/audit/AuditPage.tsx` with a person picker (name or officer number, from `/api/console/staff`) and that person's `PersonTrail`. Nothing is fetched or shown before a choice. Update the Audit step in `scripts/smoke-console-next.mjs`.
+0. ~~Audit page blank until a person is chosen~~ (decision 3g): done 19/12/2026, see the log.
 1. **E: the kerb list form** (designs approved, decision 3f). Build it as follows:
    - Server: one route for managers (MANAGER_ROLES) to publish a single kerb list from the console, as a system list. Use the same checks as `/api/console/lists/publish`: same-name refusal, and kerb direction east→west, south→north. Given a `reportId`, the same transaction marks that report published, records `published_list_id`, and writes `report_published` to the report's trail.
    - Console: turn `console-app/src/features/lists/ListEditor.tsx`'s read-only kerb view into the form, with fields modelled on the handset's `src/ui/views/listForm.ts`. Add "Publish list…" to the report drawer's actions (`ReportsPage.tsx`, beside Link and Close) to open it prefilled.
@@ -54,7 +54,7 @@ Read this section first. It is the whole state of the console rebuild and the wo
 1. ~~Kerb list form designs~~: approved 19/12/2026 (decision 3f).
 2. ~~Map position for a list published from a report~~: start at the report's location until the council position replaces it (decision 3f).
 3. Person trail "About them / By them" switch: explained to the owner 19/12/2026, answer awaited. Today a person's trail shows only what was done to their record (duty, patrol area, account) and their sign-ins. It does not show what they did themselves (approvals, voids, closed reports, published lists).
-4. ~~Audit section~~: the page opens blank and lists nothing until a person is chosen (decision 3g). **The current Audit page breaks this rule**: it shows the latest 300 events on opening. Fix it before E.
+4. ~~Audit section~~: the page opens blank and lists nothing until a person is chosen (decision 3g). Built 19/12/2026.
 
 ### How to continue accurately
 
@@ -72,6 +72,15 @@ Read this section first. It is the whole state of the console rebuild and the wo
 - With every commit, add an entry to this log and record an Empirical memory (category build, tags platewatch, console-rebuild, work-history, handoff).
 
 ## Log
+
+### 19/12/2026 · Audit page opens blank (decision 3g)
+
+- Owner answers: kerb form designs approved and the report location is the start position (3f); the Audit page opens blank (3g). Recorded in README.md.
+- `console-app/src/features/audit/AuditPage.tsx` no longer lists recent events. It shows a "Find a person: name or officer number" box only. Matches appear once something is typed; picking one shows that person's `PersonTrail` (`/api/console/staff/:id/audit`), opened. "Choose another person" clears it. The roster is fetched only once something is typed.
+- `auditLogic.filterAudit` and `entityCounts` are now unused by the page; they are kept with their tests. `GET /api/console/audit` stays for the current `/console/`.
+- Smoke: Audit opens blank; typing "demo officer" and picking O1 shows O1's trail, newest first.
+- Checked: typecheck; Vitest 141 files, 1,799 passed; console:build; server:build; smoke:console-next.
+- Next: E, the kerb list form (approved).
 
 ### 19/12/2026 · E: kerb list form designs sent to the owner (not built)
 

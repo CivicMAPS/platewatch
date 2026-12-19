@@ -1,54 +1,49 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { inputClass } from '../../components/form';
-import { stamp } from '../../components/ui';
 import { api, ROLE_LABEL, type Role } from '../../lib/api';
-import { actorName, entityCounts, filterAudit, type AuditRow } from './auditLogic';
-import { AuditTag } from './PersonTrail';
-
-let kept = { entity: '', search: '' };
+import { filterStaff, type RosterResponse, type Staff } from '../roster/rosterLogic';
+import { PersonTrail } from './PersonTrail';
 
 /**
- * The audit trail, for team supervisors and the compliance lead, laid out as the CommandMAPS Audit
- * Trail: a type filter, then one line per event with its action, record and who did it when.
- * The server returns the latest 300 events.
+ * The audit trail (owner decision 3g, 19/12/2026): the page opens blank. A trail is viewed only by
+ * choosing one person on purpose, so nothing is listed until a name or officer number is typed and a
+ * person picked. The trail belongs to the individual's record (decision 3b).
  */
 export default function AuditPage() {
-  const [entity, setEntity] = useState(kept.entity);
-  const [search, setSearch] = useState(kept.search);
-  const q = useQuery({ queryKey: ['audit'], refetchInterval: 30_000, queryFn: async () => (await api<{ audit: AuditRow[] }>('GET', '/api/console/audit')).audit });
-  const all = q.data ?? [];
-  const rows = filterAudit(all, entity, search);
-  const set = (e: string, s: string) => { kept = { entity: e, search: s }; setEntity(e); setSearch(s); };
+  const [search, setSearch] = useState('');
+  const [chosen, setChosen] = useState<Staff | null>(null);
+  const typed = search.trim().length > 0;
+  const roster = useQuery({ queryKey: ['roster'], enabled: typed && !chosen, queryFn: () => api<RosterResponse>('GET', '/api/console/staff') });
+  const matches = typed ? filterStaff(roster.data?.staff ?? [], search, '').slice(0, 8) : [];
+  const who = (s: Staff) => `${s.name} · ${s.officerNumber ? `${s.officerNumber} · ` : ''}${ROLE_LABEL[s.role as Role] ?? s.role}`;
   return (
-    <div className="mx-auto max-w-5xl p-4 md:p-6" data-testid="page-audit">
+    <div className="mx-auto max-w-3xl p-4 md:p-6" data-testid="page-audit">
       <h1 className="mb-4 font-display text-2xl font-bold">Audit trail</h1>
-      <div className="mb-4 flex flex-wrap gap-2">
-        <select className={`${inputClass.replace('w-full ', '')} py-2 text-sm`} data-testid="audit-type" value={entity} onChange={(e) => set(e.target.value, search)}>
-          <option value="">All types ({all.length})</option>
-          {entityCounts(all).map(([k, n]) => <option key={k} value={k}>{k} ({n})</option>)}
-        </select>
-        <input className={`${inputClass.replace('w-full ', '')} min-w-[260px] flex-1 py-2 text-sm`} data-testid="audit-search" placeholder="Search who, action or record…" value={search} onChange={(e) => set(entity, e.target.value)} />
-      </div>
-      {q.error ? <p className="text-sm text-status-emergency">{(q.error as Error).message}</p> : null}
-      <div className="space-y-2" data-testid="audit-list">
-        {rows.map((e, i) => (
-          <div key={`${e.at}-${i}`} className="flex flex-col gap-2 rounded-lg border border-civic-neutral-200 bg-civic-surface px-4 py-3 shadow-sm sm:flex-row sm:items-center" data-audit-action={e.action}>
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <AuditTag row={e} />
-                {e.entity ? <span className="rounded bg-civic-neutral-50 px-1.5 py-0.5 text-xs text-civic-neutral-700">{e.entity}</span> : null}
-                {e.entity_id ? <span className="whitespace-nowrap font-mono text-xs text-civic-neutral-500">{e.entity_id}</span> : null}
-              </div>
-              <p className="mt-1 text-sm text-civic-neutral-600">
-                by <span title={e.actor}>{e.actor ? actorName(e.actor) : 'System'}</span>{e.role && e.role !== 'system' ? <span className="text-civic-neutral-400"> · {ROLE_LABEL[e.role as Role] ?? e.role}</span> : null} — <span className="whitespace-nowrap">{stamp(e.at)}</span>
-              </p>
-            </div>
+      {chosen ? (
+        <div className="rounded-lg border border-civic-neutral-200 bg-civic-surface p-4 shadow-sm" data-testid="audit-person">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <span className="font-semibold" data-testid="audit-person-name">{who(chosen)}</span>
+            <button type="button" className="text-sm font-medium text-civic-secondary hover:underline" data-testid="audit-clear" onClick={() => { setChosen(null); setSearch(''); }}>Choose another person</button>
           </div>
-        ))}
-        {!q.isLoading && !rows.length ? <p className="py-8 text-center text-civic-neutral-400">{all.length ? 'No events match.' : 'No audit entries'}</p> : null}
-        {q.isLoading ? <p className="py-8 text-center text-civic-neutral-400">Loading…</p> : null}
-      </div>
+          <PersonTrail path={`/api/console/staff/${encodeURIComponent(chosen.id)}/audit`} startOpen emptyText="No events for this person." />
+        </div>
+      ) : (
+        <>
+          <input className={inputClass} data-testid="audit-search" aria-label="Find a person" placeholder="Find a person: name or officer number" value={search} onChange={(e) => setSearch(e.target.value)} />
+          {roster.error ? <p className="mt-2 text-sm text-status-emergency">{(roster.error as Error).message}</p> : null}
+          {typed && !roster.isLoading ? (
+            <ul className="mt-2 grid gap-1" data-testid="audit-matches">
+              {matches.map((s) => (
+                <li key={s.id}>
+                  <button type="button" className="w-full rounded-md px-3 py-2 text-left hover:bg-civic-neutral-50" data-testid="audit-pick" data-staff-id={s.id} onClick={() => setChosen(s)}>{who(s)}</button>
+                </li>
+              ))}
+              {!matches.length ? <li className="px-3 py-2 text-sm text-civic-neutral-500">No one matches.</li> : null}
+            </ul>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

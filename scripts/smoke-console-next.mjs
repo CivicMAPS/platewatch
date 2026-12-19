@@ -479,15 +479,16 @@ async function main() {
     await until(() => p.evaluate(() => !document.querySelector('[data-testid=staff-trail-drawer]')), 'the drawer closed');
     check(true, 'the drawer closes on Escape', 'closed');
 
-    // Audit (CommandMAPS Audit Trail): the radio calls, by type and search.
+    // Audit (decision 3g): the page opens blank; a trail shows only once a person is chosen on purpose.
     await p.goto(`${ORIGIN}/console/next/audit`);
-    await until(() => p.evaluate(() => document.querySelectorAll('[data-audit-action=duty_sign_on]').length >= 2), 'the radio calls in Audit');
-    const firstOn = await p.$eval('[data-audit-action=duty_sign_on]', (el) => el.textContent.replace(/\s+/g, ' ').trim());
-    check(firstOn.includes('duty sign on · radio') && firstOn.includes('Demo Supervisor A'), 'Audit lists the radio Code 2 with who logged it', firstOn);
-    await p.select('[data-testid=audit-type]', 'staff');
-    await p.type('[data-testid=audit-search]', 'code26');
-    await until(async () => (await p.$$eval('[data-audit-action]', (r) => r.map((x) => x.dataset.auditAction))).join() === 'duty_code26', 'the type filter and search');
-    check(true, 'Audit filters by record type and searches', 'duty_code26');
+    await until(() => p.evaluate(shown('[data-testid=audit-search]')), 'the audit page');
+    check(!(await p.$('[data-trail-action], [data-testid=audit-matches]')), 'Audit opens blank: nothing is listed before a person is chosen', 'blank');
+    await p.type('[data-testid=audit-search]', 'demo officer');
+    await until(() => p.evaluate(() => !!document.querySelector('[data-testid=audit-pick][data-staff-id=O1]')), 'the person search');
+    await p.click('[data-testid=audit-pick][data-staff-id=O1]');
+    await until(() => p.evaluate(() => document.querySelectorAll('[data-testid=audit-person] [data-trail-action]').length >= 3), "O1's trail");
+    const auditTrail = await p.$$eval('[data-testid=audit-person] [data-trail-action]', (r) => r.map((x) => x.dataset.trailAction));
+    check(auditTrail.slice(0, 3).join() === 'duty_sign_off,duty_code26,duty_sign_on', "Audit shows the chosen person's trail, newest first", auditTrail);
     await p.screenshot({ path: join(shots, 'console-next-audit.png') });
 
     // Devices: a pending key is approved; Revoke… confirms by name, then revokes it.

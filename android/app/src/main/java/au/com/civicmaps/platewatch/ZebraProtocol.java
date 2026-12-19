@@ -61,6 +61,8 @@ final class ZebraProtocol {
     }
 
     static int maximum(String model) {
+        // Field ~HI alias. The independent 8 dots/mm check still applies before transmission.
+        if ("ZQ310 Plus-200dpi".equalsIgnoreCase(model)) return 384;
         Matcher m = Pattern.compile("^(?:ZEBRA )?ZQ(310|610|320|620|510|511|520|521|630)(?:[ -]?(?:PLUS|\\+))?(?:[ -]203DPI)?$")
             .matcher(model.toUpperCase(Locale.ROOT));
         if (!m.matches()) return 0;
@@ -122,7 +124,7 @@ final class ZebraProtocol {
         if (attempted) throw new IllegalStateException("Check the previous job before retrying.");
         if (!zpl(p.language)) throw new IllegalArgumentException("ZPL unverified. Ask an authorised administrator to select ZPL in Zebra Printer Setup Utility and reconnect.");
         if (!p.ready) throw new IllegalArgumentException("Printer busy or not ready. Check paper, cover, temperature and pause.");
-        if (p.dpm != 8 || width < 384 || width > (p.maximum == 0 ? 384 : p.maximum)
+        if (p.dpm != 8 || (width != 380 && width < 384) || width > (p.maximum == 0 ? 384 : p.maximum)
                 || width > p.width || !p.media.equals(media) || !data.startsWith("^XA^CI0^PW" + width + "^LL")
                 || data.length() > 65536 || !data.endsWith("^PQ1^XZ\n") || data.indexOf("^XZ") != data.length()-4)
             throw new IllegalArgumentException("Check printer resolution, width, media and calibration in Settings.");

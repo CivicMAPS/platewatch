@@ -323,11 +323,11 @@ context, records the move on it (`contexts.move_record`), and revokes `CREATE` o
 
 ## 4b. Accounts, sessions and duty (WS4 S1b)
 
-Control tables (`server/migrations/control/C002_identity.sql`): `accounts` (email, badge number
+Control tables (`server/migrations/control/C002_identity.sql`, `C003_handset_sign_in.sql`): `accounts` (email, badge number
 unique per council, role `OFFICER` / `SUPERVISOR` / `DISPATCHER` and tier `TEAM_SUPERVISOR` /
 `COMPLIANCE_LEAD`, scrypt password hash), `context_grants`, `sessions` (token hash only),
 `audit_log`, `legacy_uses`. Per context: migration 018 links `staff` and `devices` to accounts (and
-adds `alerts.version` for S1c); 019 adds `duty_sessions`.
+adds `alerts.version` for S1c); 019 adds `duty_sessions`; 029 adds Code 2 / Code 26 and the source.
 
 - **Sign-in:** `POST /api/auth/login` `{ identifier: email | badge, password }` returns a session
   token, sent as `X-PlateWatch-Session`; `X-CivicMAPS-Context` picks the context (optional with one
@@ -342,10 +342,29 @@ adds `alerts.version` for S1c); 019 adds `duty_sessions`.
   in the legacy context (D31), each use counted.
 - **First compliance lead (D33):** `node dist-server/server.mjs create-account --council com
   --email … --name …` (DTS, as an ECS task) prints a temporary password once.
-- **Duty:** `GET /api/duty/me`, `POST /api/duty/me/sign-on` / `sign-off`, supervisors
-  `POST /api/duty/officers/:staffId/sign-on` / `sign-off`. Signing off ends the session. Soft
-  Code 1 recipients: staff with an account count when on duty, staff without one from today's
-  shifts (D35).
+- **Handset sign-in (D51, control migration C003):** a handset belongs to one person. The first
+  account to sign in with a device key claims it (`device_assignments`); anyone else is refused
+  with `403 device_assigned`, audited as `login.device_refused`. Compliance leads list handsets with
+  `GET /api/accounts/handsets` and reassign or release one with
+  `POST /api/accounts/handsets/:keyId/assign` `{ accountId | null }`, which ends that handset's
+  sessions. After email sign-in the officer sets a 6-digit PIN, `POST /api/auth/pin`
+  `{ pin, password }` (no single digit repeated, no run, no repeated pair or triple, not the
+  officer number). After 15 minutes idle the handset asks for officer number and PIN,
+  `POST /api/auth/unlock` `{ badge, pin }`, on the session and key it signed in with; five wrong
+  tries end that session (`401 email_login_required`). Under 15 minutes the device's own unlock is
+  enough (handset only). `POST /api/accounts/:id/reset-pin` (compliance lead) clears a PIN and ends
+  the account's sessions. The session still ends at duty sign-off, or after 14 hours.
+  Roll-out: handsets ask officers to sign in only when `PLATEWATCH_HANDSET_SIGN_IN=on`
+  (`GET /api/auth/accounts` reports `handsetSignIn`); turn it on once every officer has an account.
+- **Duty (Code 2, D52; migration 029):** `GET /api/duty/me`, `POST /api/duty/me/sign-on`
+  `{ note? }` / `sign-off` / `code26` `{ on, note? }`. On duty is Code 2 (available) or Code 26
+  (unavailable: still alerted for Code 1 and the hot list, not given service requests); views carry
+  `code` (`off`, `code2`, `code26`). By radio, dispatch and supervisors use
+  `POST /api/duty/officers/:staffId/sign-on` / `code26` / `sign-off` with a note; each session keeps
+  its source (`handset`, `console`, `radio`), who signed it on and the notes, and every change is
+  audited. Signing off ends the session. `GET /api/console/duty` lists the code, source, notes and
+  last sign-off. Soft Code 1 recipients: staff with an account count when on duty, staff without
+  one from today's shifts (D35).
 
 - **Peer directory (standalone, provisional)** — `GET /api/duty/peers` returns
   `{ peers: [{ id, name, officerNumber }] }` with the context's staff IDs. On-duty supervisors

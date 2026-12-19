@@ -17,6 +17,7 @@
  *   PLATEWATCH_PAYMENT_PROVIDER  off, test (console-entered sessions) or live (PLATEWATCH_PAYMENT_PROVIDERS gateways)
  *   PLATEWATCH_TEST_ISSUES       on: a test server; handsets issue and print notices marked TEST (default off)
  *   PLATEWATCH_CONTROL_SCHEMA    control schema (default platewatch_control; WS4 S1a)
+ *   PLATEWATCH_HANDSET_SIGN_IN   on: handsets ask officers to sign in (D51), once every officer has an account (default off)
  *   PLATEWATCH_PAYID_DOMAIN      pay portal: each council's default PayID is <council>@<this domain>
  *   PLATEWATCH_TRUST_PROXY       on: behind a load balancer (the pay portal reads X-Forwarded-For); default off
  *   PORT                         default 8787
@@ -200,9 +201,14 @@ if (linkSecretEnv && linkSecretEnv.length < 32) throw new Error('PLATEWATCH_PUBL
 const publicLinkSecret = linkSecretEnv || randomBytes(32).toString('hex');
 const publicDir = [resolve(here, 'public'), resolve(here, '../server/public')].find((d) => existsSync(d));
 
+function handsetSignIn(): boolean {
+  const v = env.PLATEWATCH_HANDSET_SIGN_IN?.trim() || 'off';
+  if (v !== 'on' && v !== 'off') throw new Error('PLATEWATCH_HANDSET_SIGN_IN must be on or off.');
+  return v === 'on';
+}
 // Accounts, sessions and grants (WS4 S1b) need the contexts: not before the data move.
 const identity: Identity | undefined = tenancy.mode === 'contexts'
-  ? createIdentity({ ctl: control, contexts: opened.map((o) => ({ id: o.id, db: o.db, councilId: o.councilId, branchKey: o.branchKey, legacy: o.legacy })) })
+  ? createIdentity({ ctl: control, contexts: opened.map((o) => ({ id: o.id, db: o.db, councilId: o.councilId, branchKey: o.branchKey, legacy: o.legacy })), handsetSignIn: handsetSignIn() })
   : undefined;
 
 const corsOrigins = (env.PLATEWATCH_CORS_ORIGINS ?? '*').split(',').map((s) => s.trim()).filter(Boolean);

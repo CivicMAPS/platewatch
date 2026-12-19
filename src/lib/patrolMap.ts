@@ -172,6 +172,20 @@ export function orderAlong(points: readonly LatLng[]): LatLng[] {
   return [...points].sort((p, q) => t(p) - t(q));
 }
 
+/** How far each side's line is drawn from the street's centre line, so both sides show. */
+export const SIDE_OFFSET_M = 3;
+
+/**
+ * Owner 18/12/2026: a kerb placed on the street's centre line (its two junctions) is drawn a few metres
+ * towards its own side, so the two sides of a block are two lines, not one. Other sides are drawn as given.
+ */
+export function besideKerb(points: readonly LatLng[], side: string | undefined, metres = SIDE_OFFSET_M): LatLng[] {
+  const dir = { north: [0, 1], south: [0, -1], east: [1, 0], west: [-1, 0] }[side ?? ''] as [number, number] | undefined;
+  if (!dir || !points.length) return [...points];
+  const k = 111_320 * Math.cos((points[0]!.lat * Math.PI) / 180);
+  return points.map((p) => ({ lat: p.lat + (dir[1] * metres) / 111_320, lng: p.lng + (dir[0] * metres) / k }));
+}
+
 /* ───────────────────────────── Timing pins ───────────────────────────── */
 
 export type PinState = 'running' | 'urgent' | 'lapsed';

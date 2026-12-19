@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { permitZoneNow } from '../src/lib/listIndex';
-import { distanceToPoints, formatDistance, geocodeKey, keepPointsIfSameSegment, kerbPoints, nearestFirst, roadReference, segmentNameKey, type GeocodeEntry, type RoadAxisRow } from '../src/lib/segmentPosition';
+import { distanceToPoints, formatDistance, geocodeKey, centrePoints, keepPointsIfSameSegment, kerbPoints, nearestFirst, roadReference, segmentNameKey, type GeocodeEntry, type RoadAxisRow } from '../src/lib/segmentPosition';
 import type { PermitZoneList, TimedList, UntimedControl } from '../src/lib/types';
 
 const pzControl = (days: UntimedControl['days'], allDay: boolean, startTime = '00:00', endTime = '24:00'): UntimedControl =>
@@ -56,6 +56,9 @@ describe('kerb positions and nearest first (owner 11/12/2026)', () => {
   it('bay positions win, then the road reference by segment ID, then by street and cross streets in either order', () => {
     const bays = timed('bays', { bayPoints: [{ bay: 1, lat: -37.9, lng: 144.9 }], roadSegmentId: '20055' });
     expect(kerbPoints(bays, ref, none)).toEqual([{ lat: -37.9, lng: 144.9 }]);
+    // The centre line for the side of the street skips bay positions (Codex, PR 118).
+    expect(centrePoints(bays, ref, none)).toEqual(kerbPoints(timed('axis', { roadSegmentId: '20055' }), ref, none));
+    expect(centrePoints(bays, ref, none)).not.toEqual(kerbPoints(bays, ref, none));
     expect(kerbPoints(timed('id', { roadSegmentId: '20056' }), ref, none)).toEqual([{ lat: -37.817, lng: 144.962 }, { lat: -37.818, lng: 144.959 }]);
     const byName = timed('name', { segment: { street: 'Collins St', fromStreet: 'Elizabeth St', toStreet: 'Swanston St', side: 'south', suburb: 'Melbourne' } });
     expect(kerbPoints(byName, ref, none)?.[0]).toEqual({ lat: -37.816, lng: 144.965 });

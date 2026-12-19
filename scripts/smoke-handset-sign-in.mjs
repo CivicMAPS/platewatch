@@ -339,12 +339,26 @@ try {
   await until('the search', async () => (await desk.$$('[data-account-card]')).length === 1);
   log('console Accounts: New account with its temporary password, Disable…, search');
 
-  // The lead's Audit adds the council's sign-in and account events to the branch's own.
+  // Audit (owner decision 3g, 19/12/2026): the page opens blank; a trail shows only for a person picked
+  // on purpose. Each officer's council account events are in their own trail (About them).
   await desk.goto(`${ORIGIN}/console/next/audit`);
-  await until('pin.reset in Audit', async () => (await desk.$$('[data-audit-action="pin.reset"]')).length === 1 && (await desk.$$('[data-audit-action="account.disabled"]')).length === 1);
-  await until('the handset claim and the refusal in Audit', async () => (await desk.$$('[data-audit-action="device.claimed"]')).length >= 1 && (await desk.$$('[data-audit-action="login.device_refused"]')).length >= 1);
+  await dshown('[data-testid=audit-search]');
+  if (await desk.$('[data-trail-action], [data-testid=audit-matches]')) throw new Error('Audit must open blank');
+  const trailOf = async (officer, want) => {
+    if (await desk.$('[data-testid=audit-clear]')) await dtap('[data-testid=audit-clear]');
+    await dtype('[data-testid=audit-search]', officer);
+    await until(`${officer} in the matches`, async () => (await desk.$$('[data-testid=audit-pick]')).length === 1);
+    await dtap('[data-testid=audit-pick]');
+    await until(`${want.join(', ')} on ${officer}'s trail`, async () => {
+      const acts = await desk.$$eval('[data-testid=person-trail-list] [data-trail-action]', (r) => r.map((x) => x.dataset.trailAction)).catch(() => []);
+      return want.every((a) => acts.includes(a));
+    });
+  };
+  await trailOf('4471', ['pin.reset', 'login.email', 'device.claimed']);
   await desk.screenshot({ path: join(shots, 'console-audit.png') });
-  log('console Audit shows PIN reset, disable, handset claim and refusal');
+  await trailOf('4472', ['login.device_refused']);
+  await trailOf('4473', ['account.disabled']);
+  log("console Audit opens blank; a picked officer's trail shows PIN reset, handset claim, refusal and disable");
 
   if (problems.length) throw new Error(problems.join('\n'));
   console.log(`\nHandset sign-in smoke passed. Screenshots: ${shots}`);

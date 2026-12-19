@@ -47,7 +47,9 @@ Read this section first. It is the whole state of the console rebuild and the wo
     3. Check for anything time-of-day dependent, for example the time-of-day activation windows the owner asked for (14:00–18:00 AEDT) or a council-day rule.
     4. Find and fix the real cause, with a test, before building E.
 
-### FIRST: a real regression to fix (found 20/12/2026 00:25 AEDT)
+**Resolved 20/12/2026:** both failures are explained and the sign-in smoke is fixed; see the newest log entry.
+
+### (Done) a real regression to fix (found 20/12/2026 00:25 AEDT)
 
 - The CI `backend` job on da4851d fails in `scripts/smoke-handset-sign-in.mjs` (about line 342), at "Timed out waiting for pin.reset in Audit". This is caused by the Audit page change (decision 3g, commit f5daa79).
 - That smoke still opens `/console/next/audit` and expects the old branch-wide list: `[data-audit-action="pin.reset"]`, `account.disabled`, `device.claimed` and `login.device_refused`. The page now opens blank; a trail shows only for a chosen person, as `[data-trail-action]` rows in `StaffTrail`.
@@ -101,6 +103,17 @@ Read this section first. It is the whole state of the console rebuild and the wo
 - With every commit, add an entry to this log and record an Empirical memory (category build, tags platewatch, console-rebuild, work-history, handoff).
 
 ## Log
+
+### 20/12/2026 · CI failures explained; sign-in smoke follows decision 3g
+
+- **Sign-in smoke (regression, fixed):** `scripts/smoke-handset-sign-in.mjs` still expected the old branch-wide Audit list. Step 15 now checks that Audit opens blank, then searches for and picks officers 4471 (`pin.reset`, `login.email`, `device.claimed`), 4472 (`login.device_refused`) and 4473 (`account.disabled`), expecting each event in that person's trail.
+- **Camera smoke (pre-existing, test only; not this branch):** `scripts/smoke-test.mjs` moves timings back in time: 2h05m at step 24 (overstay) and 3h at the EXPIRED step. A timing closes at local midnight (owner rule of 11/12/2026, `timingWindowEnd`), so between **00:00 and about 03:00 AEDT** the moved timing falls into the previous day:
+  - step 24 shows no comparison;
+  - the EXPIRED step finds the timing closed.
+  Reproduced locally at 00:27 AEDT. With the browser on Auckland time (02:29 there), step 24 passed and the 3-hour step still failed, as the cause predicts. `smoke:backend` passed at 00:26 AEDT.
+- Proposed fix (owner to choose): pin the smoke browser's clock to a fixed daytime, or accept that the smoke cannot pass between 00:00 and 03:00 AEDT and re-run CI outside that window.
+- Checked: typecheck; Vitest 141 files, 1,801 passed; build, server:build, console:build; smoke:sign-in, smoke:backend, smoke:console-next passed; smoke (camera) fails only in the window above.
+- Next: re-run CI after 03:00 AEDT; then E (the kerb list form) once the owner has heard these findings.
 
 ### 19/12/2026 · Person trail: About them / By them, with a type filter (decision 3h)
 

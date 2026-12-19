@@ -122,6 +122,12 @@ async function main() {
     body: JSON.stringify({ publicJwk: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y }, label: 'Smoke handset', officerNumber: '4471' }) }).then((r) => r.json());
   if (!reg.keyId) throw new Error(`device register: ${JSON.stringify(reg)}`);
   await api(`/api/console/devices/${reg.keyId}/decision`, 'S1', { approve: true });
+  // A third handset key, left pending, for the Devices page to approve and revoke.
+  const pendingKey = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const pendingJwk = await crypto.subtle.exportKey('jwk', pendingKey.publicKey);
+  const pending = await fetch(`${ORIGIN}/api/devices/register`, { method: 'POST', headers: { Authorization: `Bearer ${DEVICE}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ publicJwk: { kty: pendingJwk.kty, crv: pendingJwk.crv, x: pendingJwk.x, y: pendingJwk.y }, label: 'Smoke spare handset', officerNumber: '4471' }) }).then((r) => r.json());
+  if (!pending.keyId) throw new Error(`device register: ${JSON.stringify(pending)}`);
   /** The handset raising a Code 1 (officer duress), as the field app does. */
   const code1 = async (id) => {
     const r = await fetch(`${ORIGIN}/api/code1`, { method: 'POST', headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': reg.keyId, 'X-Officer-Number': '4471', 'Content-Type': 'application/json' },
@@ -396,6 +402,22 @@ async function main() {
     await dutyToggle();
     await until(async () => (await dutyRow('O1')).includes('Off'), 'the officer signed off');
     check(true, 'and signs them off', 'O1');
+
+    // Devices: a pending key is approved; Revoke… confirms by name, then revokes it.
+    await p.goto(`${ORIGIN}/console/next/devices`);
+    const devRow = () => p.evaluate((k) => document.querySelector(`[data-device-row="${k}"]`)?.closest('tr')?.textContent ?? '', pending.keyId);
+    await until(async () => (await devRow()).includes('Pending'), 'the pending key');
+    check((await p.$eval('[data-testid=page-devices] h2', (h) => h.textContent)) === 'Handset signing keys · 1 pending', 'Devices counts pending keys in the title', await devRow());
+    await p.select('[data-testid=devices-show]', 'pending');
+    await until(async () => (await p.$$eval('[data-device-row]', (r) => r.map((x) => x.dataset.deviceRow))).join() === pending.keyId, 'the Pending filter');
+    await p.evaluate((k) => document.querySelector(`[data-device-row="${k}"]`).closest('tr').querySelector('[data-testid=device-approve]').click(), pending.keyId);
+    await toastIs('Device approved.');
+    await p.select('[data-testid=devices-show]', '');
+    await until(async () => (await devRow()).includes('Approved'), 'the approved key');
+    await p.screenshot({ path: join(shots, 'console-next-devices.png') });
+    await p.evaluate((k) => document.querySelector(`[data-device-row="${k}"]`).closest('tr').querySelector('[data-testid=device-revoke]').click(), pending.keyId);
+    await until(async () => (await devRow()).includes('Revoked'), 'the revoked key');
+    check(dialogs.at(-1)?.startsWith('Revoke the key of "Smoke spare handset" (officer 4471)?'), 'a supervisor approves a pending key, and Revoke… confirms by name before revoking', dialogs.at(-1));
 
     // 701 / 702: the derived 702 split counts the issued notices (two 702s with no payment check).
     await p.goto(`${ORIGIN}/console/next/analytics`);

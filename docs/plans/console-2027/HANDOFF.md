@@ -12,6 +12,19 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Step 3: Devices, and owner feedback on sign-on
+
+- `features/devices/DevicesPage.tsx` at `/devices`, reading `GET /api/console/devices` every 10 s.
+  - Columns as the old console: Key, Device, Officer, Status (hover shows who decided and when), Registered, Last seen. The title counts pending keys. Show All / Pending / Approved / Revoked with counts.
+  - Supervisors and the compliance lead: Approve, and Revoke…, which now asks first, naming the handset and officer (revoking stops its notices being accepted). Both post `POST /api/console/devices/:keyId/decision`.
+- **Smoke:** registers a third, pending key ("Smoke spare handset"), checks "· 1 pending", the Pending filter, Approve, and Revoke… with its confirmation. Screenshot `console-next-devices.png`.
+- **Owner feedback (19/12/2026), not yet acted on:** "Having to manually check an on shift for a field officer is unrealistic and clunky. The sign on or Code 2 feature of civicmaps-preview was much more effective, a smoother more automated workflow and what was expected to be integrated."
+  - In civicmaps-preview the officer signs on from the field app: a "Code 2 — Available" button (optional note, "You are now ONLINE", dispatch notified); Settings toggles Code 2 (signed on / off) and Code 26 (on duty, unavailable); dispatch can log a Code 2 for an officer from a radio call (`officer-status.routes.ts`, `officer.routes.ts`, `enforcementmaps-web/.../Code2Button.tsx`, `SettingsPage.tsx`).
+  - PlateWatch already has duty sessions with handset routes (`/api/duty/me/sign-on|sign-off` in `server/duty.ts`), but the handset never calls them, and there is no Code 26. The Roster's On shift tick only stands in for staff without an account (`ON_DUTY_SQL`); it also decides which supervisors get Soft Code 1 alerts (`server/safety.ts`).
+  - Proposed to the owner (awaiting answers): handset Code 2 / Code 26 / sign off, the console's Duty and Roster showing that status read-only, and the manual tick removed for officers. Screen designs first. Do not build it before the owner answers.
+- **Checks:** typecheck, console:build, smoke:console-next, full Vitest on PG16 (134 files, 1,739 passed, 2 skipped), server:build.
+- **Next:** the owner's answers on sign-on; meanwhile Audit, then Accounts (`/api/accounts`, compliance lead, needs identity mode).
+
 ### 19/12/2026 · Step 3: Duty
 
 - `features/duty/DutyPage.tsx` at `/duty`, reading `GET /api/console/duty` every 10 s (active staff, signed-on first).

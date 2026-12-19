@@ -22,6 +22,7 @@ import MergeLists from '../features/lists/MergeLists';
 import TagsPage from '../features/tags/TagsPage';
 import RosterPage from '../features/roster/RosterPage';
 import DutyPage from '../features/duty/DutyPage';
+import DevicesPage from '../features/devices/DevicesPage';
 import { ToastProvider } from '../components/ui';
 import { allowed, PAGE_LABEL, type PageKey } from './nav';
 
@@ -42,6 +43,7 @@ const PAGES: Partial<Record<PageKey, () => ReactNode>> = {
   tags: () => <TagsPage />,
   roster: () => <RosterPage />,
   duty: () => <DutyPage />,
+  devices: () => <DevicesPage />,
   infringements: () => <Routes><Route index element={<InfringementsPage />} /><Route path=":number" element={<InfringementsPage />} /></Routes>,
 };
 

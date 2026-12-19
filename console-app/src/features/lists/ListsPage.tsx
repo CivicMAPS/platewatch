@@ -1,16 +1,26 @@
-import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, inputClass } from '../../components/form';
 import { Card, Muted, Pill, stamp, useToast } from '../../components/ui';
-import { api } from '../../lib/api';
+import { api, type Auth } from '../../lib/api';
 import { isManager, useAuth } from '../auth/auth-context';
 import {
-  LIST_TYPE, NO_FILTERS, areasOf, scannedWarning, duplicateGroups, filterLists, isUnplaced, nameGroupsById, whereLine, zonesOf,
+  LIST_TYPE, NO_FILTERS, areasOf, isAddOnlyFile, listsInFile, sameNamesInFile, scannedWarning, duplicateGroups, filterLists, isUnplaced, nameGroupsById, whereLine, zonesOf,
   type ListFilters, type ListSummary, type ListsResponse, type Show,
 } from './listLogic';
 
 type DeleteCheck = { found: number; missing: number; lists: { id: string; name: string | null }[]; scannedToday: number; lastScanAt?: number };
 const BATCH = 500;
+const PUBLISH_BATCH = 200;
+type PublishCheck = { checked: number; warning?: { count: number }; duplicates?: { groups: { incoming: { name: string }[]; held: { name: string }[] }[] } };
+
+/** The council and branch a publish reaches: the signed-in context, else the server's council. */
+export function publishTarget(auth: Auth | null, council: string | null) {
+  const ctx = auth?.contexts?.find((c) => c.id === auth.context);
+  if (ctx) return `${ctx.councilName} · ${ctx.branchName}${ctx.council ? ` (${ctx.council})` : ''}`;
+  const code = council || auth?.council || '';
+  return code ? `council ${code} handsets` : 'this server\u2019s handsets';
+}
 
 /** The page's search, filters, page and size, kept while the console is open (as the current console keeps S.listUi). */
 type Ui = ListFilters & { page: number; size: number };
@@ -72,6 +82,47 @@ export default function ListsPage() {
     void refresh();
   }
 
+  const publishFile = useRef<HTMLInputElement>(null);
+  const [pubName, setPubName] = useState('');
+  /** WS5: publish the lists in a PlateWatch backup (Settings → Export backup) or a JSON array of lists. */
+  async function publish() {
+    const f = publishFile.current?.files?.[0];
+    if (!f) { toast('Choose a PlateWatch backup or lists file first.'); return; }
+    setBusy(true);
+    try {
+      const data = JSON.parse(await f.text()) as unknown;
+      const lists = listsInFile(data);
+      if (!lists.length) throw new Error('No lists in this file.');
+      const addOnly = isAddOnlyFile(data);
+      // Check the whole file first (valid lists, this context's council), so a refused batch publishes nothing.
+      let otherCouncil = 0;
+      const sameNames = new Set<string>();
+      for (let i = 0; i < lists.length; i += PUBLISH_BATCH) {
+        const chk = await api<PublishCheck>('POST', '/api/console/lists/publish', { lists: lists.slice(i, i + PUBLISH_BATCH), from: f.name, checkOnly: true });
+        otherCouncil += chk.warning?.count ?? 0;
+        // Owner 18/12/2026: permit or hot lists that match a list already held by name (COPP-RPA-9 / COPP-RPA-09).
+        for (const g of chk.duplicates?.groups ?? []) sameNames.add([...new Set([...g.incoming, ...g.held].map((x) => x.name))].join(' = '));
+      }
+      sameNamesInFile(lists).forEach((n) => sameNames.add(n));
+      const target = publishTarget(auth, d?.council ?? null);
+      if (otherCouncil && !confirm(`${otherCouncil} of these lists belong to another council than ${target}. Development mode publishes them to every handset on this server. Publish anyway?`)) return;
+      const merge = sameNames.size > 0;
+      if (merge) {
+        const sample = [...sameNames].slice(0, 8).map((n) => `• ${n}`).join('\n');
+        if (!confirm(`${sameNames.size} list${sameNames.size === 1 ? ' has' : 's have'} the same name as another list:\n\n${sample}${sameNames.size > 8 ? `\n… and ${sameNames.size - 8} more` : ''}\n\nA list is never published twice. Merge each group into one list (one entry per plate; this file's entries win where they disagree)? Cancel publishes nothing.`)) return;
+      }
+      let published = 0; let merged = 0;
+      for (let i = 0; i < lists.length; i += PUBLISH_BATCH) {
+        const r = await api<{ published: number; mergedDuplicates?: number }>('POST', '/api/console/lists/publish',
+          { lists: lists.slice(i, i + PUBLISH_BATCH), from: f.name, ...(addOnly ? { addOnly } : {}), ...(merge ? { mergeDuplicates: true } : {}) });
+        published += r.published; merged += r.mergedDuplicates ?? 0;
+      }
+      if (publishFile.current) publishFile.current.value = '';
+      setPubName('');
+      toast(`${published} list${published === 1 ? '' : 's'} published to every handset.${merged ? ` ${merged} duplicate list${merged === 1 ? '' : 's'} merged in.` : ''}${addOnly ? ` ${lists.length - published} already held.` : ''}`);
+    } catch (e) { toast((e as Error).message); } finally { setBusy(false); void refresh(); }
+  }
+
   /** Ticks the lists named in a removal file ({ lists: [{ id, name }] } or an array of IDs) that are held. */
   async function selectFromFile(e: ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0];
@@ -129,6 +180,17 @@ export default function ListsPage() {
         <Muted small>{d.mode === 'enforcementmaps'
           ? 'EnforcementMAPS mode: lists published here reach every handset, read-only. Officers\u2019 own lists are kept for each officer.'
           : 'Development mode: every list syncs both ways between handsets; the latest edit wins.'}</Muted>
+        {sup ? (
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+            <span data-testid="lists-target">Publishing to <strong>{publishTarget(auth, d.council)}</strong></span>
+            <label className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-civic-neutral-200 px-4 py-2 font-semibold hover:bg-civic-neutral-50">
+              {pubName ? <span className="font-mono text-[13px]" data-testid="lists-file-name">{pubName}</span> : 'Choose lists file'}
+              <input ref={publishFile} type="file" accept=".json,application/json" className="sr-only" aria-label="PlateWatch backup or lists file" data-testid="lists-file"
+                onChange={(e) => setPubName(e.target.files?.[0]?.name ?? '')} />
+            </label>
+            <Button kind="primary" data-testid="lists-publish" disabled={busy || !pubName} onClick={() => void publish()}>Publish to all handsets</Button>
+          </div>
+        ) : null}
         <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="lists-filters">
           <input type="search" className={`${inputClass} min-w-[16rem] flex-1 py-1.5`} placeholder="Search street, zone, sign, plate or permit" title="Street, cross street, suburb, PEA, RPA, PayStay, meter, sign, plate or permit"
             aria-label="Search lists" data-testid="lists-search" value={ui.q} onChange={(e) => set('q', e.target.value)} />

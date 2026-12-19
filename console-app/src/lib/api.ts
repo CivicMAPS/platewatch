@@ -6,7 +6,7 @@
 export type Role = 'officer' | 'dispatch' | 'team_supervisor' | 'compliance_lead';
 export const ROLE_LABEL: Record<Role, string> = { officer: 'Officer', dispatch: 'Dispatch', team_supervisor: 'Team supervisor', compliance_lead: 'Compliance lead' };
 
-export type ContextOption = { id: string; councilName: string; branchName: string };
+export type ContextOption = { id: string; councilName: string; branchName: string; council?: string };
 export type Auth = {
   /** Legacy console token (development or OIDC access token), with the roster pick. */
   token?: string;

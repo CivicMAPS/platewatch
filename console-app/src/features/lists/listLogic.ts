@@ -104,3 +104,24 @@ export function scannedWarning(lists: number, last?: number) {
   if (!lists) return '';
   return `\n\n⚠ ${lists === 1 ? '1 list was' : `${lists} lists were`} scanned today${last ? ` (last ${hhmm(last)})` : ''}. Deleting ends any timings running on ${lists === 1 ? 'it' : 'them'}: wait until the patrol ends.`;
 }
+
+/** The lists in a publish file: a PlateWatch backup ({ lists }) or a JSON array of lists. */
+export function listsInFile(data: unknown): Record<string, unknown>[] {
+  const xs = Array.isArray(data) ? data : Array.isArray((data as { lists?: unknown })?.lists) ? (data as { lists: unknown[] }).lists : [];
+  return xs.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object');
+}
+/** The Melbourne system lists file adds only lists not already held (it never replaces one). */
+export const isAddOnlyFile = (data: unknown) => (data as { schema?: unknown })?.schema === 'platewatch.melbourne_system_lists.v1';
+/**
+ * Permit and hot lists in one file whose names match each other ("A = B"), which the server's check
+ * cannot see because it checks one batch at a time.
+ */
+export function sameNamesInFile(lists: Record<string, unknown>[]) {
+  const by = new Map<string, Record<string, unknown>[]>();
+  for (const l of lists) {
+    if (l.type !== 'allow' && l.type !== 'hot') continue;
+    const key = listNameKey(l.name);
+    if (key) by.set(`${String(l.type)} ${key}`, [...(by.get(`${String(l.type)} ${key}`) || []), l]);
+  }
+  return [...by.values()].filter((g) => new Set(g.map((l) => l.id)).size > 1).map((g) => g.map((l) => String(l.name)).join(' = '));
+}

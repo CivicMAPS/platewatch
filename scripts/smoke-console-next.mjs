@@ -324,6 +324,22 @@ async function main() {
     await p.select('[data-testid=lists-filter-show]', 'names');
     await until(async () => (await listRows()).join() === 'rpa-9,rpa-09', 'the two same-name lists, fuller first');
     check((await p.$eval('[data-list-row="rpa-09"]', (r) => r.textContent)).includes('Same name ×2'), 'Same name shows both permit lists together with their badge', 'rpa-9,rpa-09');
+    // Publish from a file: two hot lists in it share a name, so the console asks to merge them into one.
+    await clickUntil(p, '[data-testid=lists-clear]', gone('[data-testid=lists-clear]'));
+    const pubAt = Date.now();
+    const hot = (id, name, plate) => ({ id, type: 'hot', name, notes: '', createdAt: pubAt, updatedAt: pubAt, source: { origin: 'system', importedFrom: 'smoke.json', importedAt: pubAt },
+      entries: [{ id: `${id}-e`, plate, key: plate, riskLevel: 'caution', addedAt: pubAt }] });
+    const pubFile = join(dir, 'publish-smoke.json');
+    await writeFile(pubFile, JSON.stringify({ lists: [hot('hot-1', 'SMOKE-HOT-1', 'SMKHOT1'), hot('hot-01', 'smoke hot 01', 'SMKHOT2')] }));
+    check((await p.$eval('[data-testid=lists-target]', (t) => t.textContent)).startsWith('Publishing to council com'), 'the publish line names the council it reaches', await p.$eval('[data-testid=lists-target]', (t) => t.textContent));
+    await (await p.$('[data-testid=lists-file]')).uploadFile(pubFile);
+    await clickUntil(p, '[data-testid=lists-publish]', () => !!document.querySelector('[data-testid=toast]')?.textContent?.includes('published'));
+    const pubToast = await p.$eval('[data-testid=toast]', (t) => t.textContent);
+    check(dialogs.at(-1)?.includes('• SMOKE-HOT-1 = smoke hot 01') && pubToast.includes('merged in'), 'a file with two same-name hot lists asks to merge them, then publishes one list', pubToast);
+    await p.select('[data-testid=lists-filter-type]', 'hot');
+    await until(async () => (await listRows()).length === 1, 'one hot list');
+    const hotRow = await p.$eval('[data-list-row]', (r) => r.textContent);
+    check(hotRow.includes('2') && hotRow.includes('Hot list'), 'the merged hot list holds both plates', hotRow);
     await clickUntil(p, '[data-testid=lists-clear]', gone('[data-testid=lists-clear]'));
     await p.screenshot({ path: join(shots, 'console-next-lists.png') });
     // Delete selected: a check, then a confirmation naming the lists; Delete on a row; select from a removal file.

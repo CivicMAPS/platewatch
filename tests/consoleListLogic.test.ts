@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NO_FILTERS, scannedWarning, duplicateGroups, filterLists, kerbKey, listNameKey, nameGroupsById, whereLine, type ListSummary } from '../console-app/src/features/lists/listLogic';
+import { NO_FILTERS, isAddOnlyFile, listsInFile, sameNamesInFile, scannedWarning, duplicateGroups, filterLists, kerbKey, listNameKey, nameGroupsById, whereLine, type ListSummary } from '../console-app/src/features/lists/listLogic';
 
 const seg = (o: Partial<NonNullable<ListSummary['segment']>> = {}) => ({ street: 'Smoke Street', fromStreet: 'First Road', toStreet: 'End Lane', side: 'north', suburb: 'Testville', subFrom: '', subTo: '', placed: true, ...o });
 const list = (o: Partial<ListSummary>): ListSummary => ({ id: 'x', type: 'timed', source: 'system', name: 'X', entries: null, updatedAt: 0, payStay: [], meters: [], codes: [], ...o });
@@ -48,5 +48,15 @@ describe('new console list logic (same as the current console)', () => {
     const at = new Date(2026, 11, 19, 9, 5).getTime();
     expect(scannedWarning(1, at)).toContain('1 list was scanned today (last 09:05). Deleting ends any timings running on it');
     expect(scannedWarning(3, at)).toContain('3 lists were scanned today');
+  });
+
+  it('reads a publish file and finds same-name permit lists inside it', () => {
+    const lists = [{ id: '1', type: 'allow', name: 'COPP-RPA-9' }, { id: '2', type: 'allow', name: 'copp rpa 09' }, { id: '3', type: 'hot', name: 'COPP-RPA-9' }, { id: '4', type: 'timed', name: 'X' }, { id: '5', type: 'timed', name: 'X' }];
+    expect(listsInFile({ lists })).toHaveLength(5);
+    expect(listsInFile(lists)).toHaveLength(5);
+    expect(listsInFile({ nothing: true })).toEqual([]);
+    expect(sameNamesInFile(lists)).toEqual(['COPP-RPA-9 = copp rpa 09']);
+    expect(isAddOnlyFile({ schema: 'platewatch.melbourne_system_lists.v1', lists })).toBe(true);
+    expect(isAddOnlyFile({ lists })).toBe(false);
   });
 });

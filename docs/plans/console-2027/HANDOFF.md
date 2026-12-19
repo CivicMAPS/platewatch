@@ -12,6 +12,18 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Step 3: Lists, part 3 of 5 (publish from a file)
+
+- For supervisors: "Publishing to <council · branch>" (`publishTarget`), Choose lists file and Publish to all handsets. Publish stays off until a file is chosen.
+- Ported `publishLists` from `console.js`:
+  - It first runs a `checkOnly` pass over the whole file in batches of 200, so a refused batch publishes nothing. In EnforcementMAPS mode the server refuses other councils' lists (422).
+  - Lists for another council need a confirmation (development mode only).
+  - Same names need a merge confirmation: held lists the check reports, and lists in the file that match each other (`sameNamesInFile`). Publishing then sends `mergeDuplicates`. Cancel publishes nothing.
+  - The Melbourne system lists schema publishes add-only.
+- `listsInFile`, `isAddOnlyFile` and `sameNamesInFile` are in `listLogic.ts`, with Vitest tests. `ContextOption` gains an optional `council` code.
+- Smoke: publishes a file with two same-name hot lists (SMOKE-HOT-1 / smoke hot 01). It checks that the confirmation names them, the toast says one was merged in, and one hot list with both plates remains. Clear the filters before each Lists step: Show and Type carry over.
+- Next: part 4, the list editor (`openList`/`listEditor`/`loadList` in `console.js`, `GET`/`PUT /api/console/lists/:id`). Open it at `/lists/:id`. Keep the PR #106/#108 fixes: edits keyed by entry id, and Combine (Keep one entry per plate) keeps an unrelated open edit and closes the edit of a combined plate (see `scripts/smoke-console-lists.mjs`). Kerb lists show their map position (`list-map-position`, "Not set").
+
 ### 19/12/2026 · Step 3: Lists, part 2 of 5 (select and delete)
 
 - Supervisors (`isManager`) get a tick box on each row and one for the page, Select all matching, Clear selection, Select from removal file, Delete selected and Delete on each row.

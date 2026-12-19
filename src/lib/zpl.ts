@@ -9,7 +9,7 @@
  * (street and suburb), the vehicle (rego, make, type, state), penalty and due date, the barcode,
  * then the council's payment, review and court wording.
  */
-import { layout, type Stationery } from './stationery';
+import { layout, supportedWidth, type Stationery } from './stationery';
 import { abbrevStreet } from './displayText';
 import { formatInfringementNumber } from './infringement';
 import { catalogueOffence, dollars, legislationLines, sectionRef } from './offenceCatalogue';
@@ -139,7 +139,7 @@ const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
   const width = o.widthDots ?? 832;
-  if (!Number.isInteger(width) || width < 384 || width > 832) throw new Error('Unsupported print width.');
+  if (!supportedWidth(width) || width > 832) throw new Error('Unsupported print width.');
   if (!/^\d{20}$/.test(r.number)) throw new Error('A 20-digit infringement number is required.');
   const compact = width <= 576;
   const margin = compact ? 16 : 24;
@@ -151,8 +151,7 @@ export function noticeZpl(r: IssuedRecord, o: NoticeOptions): string {
     orientation: 'N', header, footer, x: 0, y: 0, sensor: 'continuous', length: 0, tear: 0, quiet: 20,
     branding: !!header, statutory: false, fields: 'all', overflow: 'reject',
   };
-  const { left, top, module, barcodeX } = layout(stock, width);
-  const W = stock.content;
+  const { left, top, module, barcodeX, content: W } = layout(stock, width);
   // 58 mm: labels and running text in D, values in F (the example's bold values); 104 mm: all F.
   const LABEL = compact ? D : F;
   const TEXT = compact ? D : F;

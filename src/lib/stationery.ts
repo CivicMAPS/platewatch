@@ -27,9 +27,21 @@ export function developmentStock(council: string): Stationery {
     quiet: 20, branding: false, statutory: false, fields: 'all', overflow: 'reject' };
 }
 
+// The field ZQ310 Plus reports 380 configured dots on a 384-dot head.
+export function supportedWidth(width: number) {
+  return width === 380 || (Number.isInteger(width) && width >= 384);
+}
+
+export function effectiveContent(s: Stationery, width: number) {
+  // Adapt only the development default. Preserve explicit stationery geometry and offsets.
+  return width === 380 && s.id === 'uncalibrated' && s.content === 352 && s.x === 0
+    ? width - 2 * 16 : s.content;
+}
+
 export function layout(s: Stationery, width: number) {
-  const { mediaMm, content, header, footer, x, y, length, quiet, tear } = s;
+  const { mediaMm, header, footer, x, y, length, quiet, tear } = s;
   const margin = width <= 576 ? 16 : 24;
+  const content = effectiveContent(s, width);
   const left = margin + x;
   const module = width <= 576 ? 2 : 3;
   const clearance = Math.max(quiet, module * 10);
@@ -43,5 +55,5 @@ export function layout(s: Stationery, width: number) {
   // Code C start + ten digit pairs + checksum at 11 modules each, then 13 for stop.
   const bars = 145 * module;
   if (content < bars + 2 * clearance) throw new Error('Barcode and both quiet zones must fit on the stationery.');
-  return { left, top: Math.max(24, header) + y, module, barcodeX: left + Math.floor((content - bars) / 2) };
+  return { left, content, top: Math.max(24, header) + y, module, barcodeX: left + Math.floor((content - bars) / 2) };
 }

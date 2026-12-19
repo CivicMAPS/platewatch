@@ -7,7 +7,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { deleteKv, getKv, putKv, putKvsAndQueue } from './db';
 import { councilName } from './listIndex';
 import { noticeZpl } from './zpl';
-import { developmentStock, layout, type Stationery } from './stationery';
+import { developmentStock, layout, supportedWidth, type Stationery } from './stationery';
 import { sampleLabel, type Sample } from './printFixture';
 import { logDiag } from './diagnostics';
 import { printFailure, type PrintFailure, type PrintStage } from './printFailure';
@@ -131,7 +131,7 @@ export function usableWidth(p?: Capabilities) {
   if (!p || !/^(zpl|hybrid_xml_zpl|epl_zpl)$/i.test(p.language))
     throw new Error('Inspect the printer in Settings. Only an authorised administrator should enable ZPL using Zebra Printer Setup Utility.');
   if (!p.width) throw new Error('The printer did not report its print width. Turn it on, close the cover and try again.');
-  if (p.dpm !== 8 || ![0,384,576,832].includes(p.maximum) || !Number.isInteger(p.width) || p.width < 384)
+  if (p.dpm !== 8 || ![0,384,576,832].includes(p.maximum) || !supportedWidth(p.width))
     throw new Error('Check the printer resolution and configured print width.');
   return Math.min(p.maximum || 384, p.width);
 }

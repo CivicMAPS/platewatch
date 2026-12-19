@@ -139,6 +139,19 @@ async function main() {
   const rr = await fetch(`${ORIGIN}/api/public/com/notices/${n1}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ plate: 'SMK702', grounds: 'not_an_offence', explanation: 'I paid by app before I left (smoke test).', name: 'Test Customer', email: 'customer@example.com' }) }).then((r) => r.json());
   if (!rr.reference) throw new Error(`review request: ${JSON.stringify(rr)}`);
+  // Lists (made-up): two kerbs on one kerb (cross streets in the other order), a kerb with no map position,
+  // and two permit lists whose names match (COPP-RPA-9 / COPP-RPA-09).
+  { const now = Date.now();
+    const base = (id, type, name, extra) => ({ id, type, name, notes: '', createdAt: now - 1000, updatedAt: now, source: { origin: 'system', importedFrom: 'smoke.json', importedAt: now }, ...extra });
+    const kerb = (id, name, from, to, points) => base(id, 'timed', name, { allowListIds: [], restrictions: [{ code: '2P' }], patrolZone: '12',
+      segment: { street: 'Smoke Street', fromStreet: from, toStreet: to, side: 'north', suburb: 'Testville', ...(points ? { points } : {}) } });
+    const pts = [{ lat: -37.83, lng: 144.95 }, { lat: -37.831, lng: 144.952 }];
+    await api('/api/console/lists/publish', 'S1', { lists: [
+      kerb('kerb-a', 'Smoke St A', 'First Road', 'End Lane', pts), kerb('kerb-b', 'Smoke St B', 'End Lane', 'First Rd', pts),
+      { ...kerb('kerb-u', 'Smoke St U', 'Other Road', 'End Lane', null), patrolZone: undefined }] });
+    await api('/api/console/lists/publish', 'S1', { lists: [base('rpa-9', 'allow', 'COPP-RPA-9', { entries: [{ id: 'e1', plate: 'SMKAAA', key: 'SMKAAA', permitNo: 'P-1' }] })] });
+  }
+
   // An online payment that arrived for a notice to be posted (test mode), as the Stripe webhook leaves it.
   { const db = new pg.Client({ connectionString: DB }); await db.connect();
     // The council's data is in its own schema (platewatch_<context>), the one holding infringements.
@@ -147,6 +160,9 @@ async function main() {
     await db.query("insert into notice_payments (id, number, provider, account, session_id, amount_cents, livemode, status, problem, settled_at) values (gen_random_uuid(), $1, 'stripe', 'acct_smoke', 'cs_test_smoke', 9900, false, 'refund_required', 'Notice already paid (smoke test)', now())", [n2]);
     // A PayID payment the payer started for the first notice, awaiting the bank (made-up reference).
     await db.query("insert into payments (id, number, provider, amount_cents, reference, status, instructions) values (gen_random_uuid(), $1, 'payid', 9900, 'PWSMOKE1', 'awaiting_payment', '{}')", [n1]);
+    // A second permit list named like the first, held from before such names were refused (publish refuses it now).
+    await db.query(`insert into lists (id, type, source, owner_officer, body, updated_at, updated_by, change_no)
+      select 'rpa-09', type, source, owner_officer, body || '{"id": "rpa-09", "name": "COPP-RPA-09", "entries": []}'::jsonb, updated_at, updated_by, nextval('list_change_no') from lists where id = 'rpa-9'`);
     await db.end(); }
 
   const shots = process.env.SMOKE_SCREENSHOTS ?? join(root, 'smoke-screenshots');
@@ -281,6 +297,33 @@ async function main() {
     const counts = await p.$$eval('[data-count]', (c) => c.map((x) => `${x.dataset.count}=${x.textContent}`).join(' '));
     check(/^702:\w+=2$/.test(counts) && !!(await p.$('[data-testid=page-analytics] svg rect')), 'the 701 / 702 page counts the issued 702s with their bar', counts);
     await p.screenshot({ path: join(shots, 'console-next-analytics.png') });
+
+    // Lists: search, filters, duplicates on one kerb, same-name permit lists and kerbs with no map position.
+    await p.goto(`${ORIGIN}/console/next/lists`);
+    await until(() => p.evaluate(() => !!document.querySelector('[data-list-row="kerb-a"]')), 'the lists table');
+    const listRows = () => p.$$eval('[data-list-row]', (r) => r.map((x) => x.dataset.listRow));
+    const showLabel = (v) => p.$eval('[data-testid=lists-filter-show]', (s, v) => [...s.options].find((o) => o.value === v)?.textContent, v);
+    check((await showLabel('duplicates')) === 'Duplicates (2)' && (await showLabel('unplaced')) === 'Kerbs with no map position (1)', 'the Show menu counts duplicates and kerbs with no map position', [await showLabel('duplicates'), await showLabel('unplaced')]);
+    const rowA = await p.$eval('[data-list-row="kerb-a"]', (r) => r.textContent);
+    check(rowA.includes('Duplicate ×2') && rowA.includes('Testville · PEA 12 · 2P') && rowA.includes('System'), 'a kerb shows its duplicate badge, where it is and its source', rowA);
+    await p.select('[data-testid=lists-filter-show]', 'duplicates');
+    await until(async () => (await listRows()).join() === 'kerb-a,kerb-b', 'only the two kerbs on one kerb');
+    check(true, 'Duplicates shows the two lists on one kerb together', 'kerb-a,kerb-b');
+    await p.select('[data-testid=lists-filter-show]', 'unplaced');
+    await until(async () => (await listRows()).join() === 'kerb-u', 'only the unplaced kerb');
+    check(true, 'Kerbs with no map position finds only that kerb', 'kerb-u');
+    await clickUntil(p, '[data-testid=lists-clear]', gone('[data-testid=lists-clear]'));
+    await p.type('[data-testid=lists-search]', 'smkaaa');
+    await until(async () => (await listRows()).join() === 'rpa-9', 'the permit list holding the plate');
+    const permit = await p.$eval('[data-list-row="rpa-9"]', (r) => r.textContent);
+    check(permit.includes('Allow (permits)') && permit.includes('1'), 'search finds a permit list by a plate on it, with its entry count', permit);
+    check((await showLabel('names')) === 'Same name (2)', 'the Show menu counts permit lists with the same name', await showLabel('names'));
+    await clickUntil(p, '[data-testid=lists-clear]', gone('[data-testid=lists-clear]'));
+    await p.select('[data-testid=lists-filter-show]', 'names');
+    await until(async () => (await listRows()).join() === 'rpa-9,rpa-09', 'the two same-name lists, fuller first');
+    check((await p.$eval('[data-list-row="rpa-09"]', (r) => r.textContent)).includes('Same name ×2'), 'Same name shows both permit lists together with their badge', 'rpa-9,rpa-09');
+    await clickUntil(p, '[data-testid=lists-clear]', gone('[data-testid=lists-clear]'));
+    await p.screenshot({ path: join(shots, 'console-next-lists.png') });
 
     // To post: a notice served by post is queued; Mark posted takes it off and records it on the notice.
     await p.goto(`${ORIGIN}/console/next/posting`);

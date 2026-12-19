@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest';
+import { NO_FILTERS, duplicateGroups, filterLists, kerbKey, listNameKey, nameGroupsById, whereLine, type ListSummary } from '../console-app/src/features/lists/listLogic';
+
+const seg = (o: Partial<NonNullable<ListSummary['segment']>> = {}) => ({ street: 'Smoke Street', fromStreet: 'First Road', toStreet: 'End Lane', side: 'north', suburb: 'Testville', subFrom: '', subTo: '', placed: true, ...o });
+const list = (o: Partial<ListSummary>): ListSummary => ({ id: 'x', type: 'timed', source: 'system', name: 'X', entries: null, updatedAt: 0, payStay: [], meters: [], codes: [], ...o });
+
+describe('new console list logic (same as the current console)', () => {
+  it('finds two lists on one kerb whatever the cross street order and street type spelling', () => {
+    const a = list({ id: 'a', segment: seg() });
+    const b = list({ id: 'b', segment: seg({ street: 'Smoke St', fromStreet: 'End Lane', toStreet: 'First Rd' }) });
+    const other = list({ id: 'c', segment: seg({ side: 'south' }) });
+    expect(kerbKey(a)).toBe(kerbKey(b));
+    expect([...duplicateGroups([a, b, other])]).toEqual([['a', 2], ['b', 2]]);
+    expect(kerbKey(list({ type: 'allow', segment: seg() }))).toBeNull();
+  });
+
+  it('matches names ignoring case, punctuation and leading zeros', () => {
+    expect(listNameKey('COPP-RPA-09')).toBe(listNameKey('copp rpa 9'));
+    expect(listNameKey('COPP-RPA-10')).not.toBe(listNameKey('COPP-RPA-1'));
+  });
+
+  it('filters by every search word, type, PEA none, and the Show choices', () => {
+    const lists = [
+      list({ id: 'k1', name: 'Placed', patrolZone: '12', codes: ['2P'], segment: seg() }),
+      list({ id: 'k2', name: 'Unplaced', segment: seg({ placed: false }) }),
+      list({ id: 'p1', type: 'allow', name: 'COPP-RPA-9', plates: ['ABC123'] }),
+      list({ id: 'p2', type: 'allow', name: 'COPP-RPA-09', plates: [] }),
+    ];
+    const named = nameGroupsById([{ type: 'allow', ids: ['p1', 'p2'] }]);
+    const ids = (f: Partial<typeof NO_FILTERS>, sel = new Set<string>()) => filterLists(lists, { ...NO_FILTERS, ...f }, duplicateGroups(lists), named, sel).map((l) => l.id);
+    expect(ids({ q: 'smoke first' })).toEqual(['k1', 'k2']);
+    expect(ids({ q: 'abc123' })).toEqual(['p1']);
+    expect(ids({ q: '2p' })).toEqual(['k1']);
+    expect(ids({ type: 'allow' })).toEqual(['p1', 'p2']);
+    expect(ids({ pea: '-' })).toEqual(['k2', 'p1', 'p2']);
+    expect(ids({ show: 'unplaced' })).toEqual(['k2']);
+    expect(ids({ show: 'unsigned' })).toEqual(['k2']);
+    expect(ids({ show: 'names' })).toEqual(['p1', 'p2']);
+    expect(ids({ show: 'selected' }, new Set(['p2']))).toEqual(['p2']);
+  });
+
+  it('describes where a kerb is on one line', () => {
+    expect(whereLine(list({ segment: seg(), patrolZone: '12', payStay: ['7514'], codes: ['2P', 'no_stopping'] }))).toBe('Testville · PEA 12 · PayStay 7514 · 2P · No stopping');
+  });
+});

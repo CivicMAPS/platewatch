@@ -12,6 +12,14 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Step 3: Lists, part 1 of 5 (table, search, filters)
+
+- The Lists page is split into five commits: 1 table, search and filters; 2 selection and delete; 3 publish from a file; 4 the list editor; 5 merge lists with the same name.
+- `features/lists/listLogic.ts`: the current console's search, filters, kerb duplicate check (`kerbKey`), same-name key (`listNameKey`) and "no map position", as plain TypeScript. `tests/consoleListLogic.test.ts` checks it with Vitest. Keep it in step with `server/console/console.js` until the switchover.
+- `features/lists/ListsPage.tsx`: search, Type, Source, PEA, RPA and Show filters, pages of 25–200, and badges for Duplicate ×n, Same name ×n and No map position. The search, filters and page are kept in a module variable, so they survive opening a list (part 4) and coming back.
+- Smoke: publishes made-up lists (two kerbs on one kerb with cross streets reversed, a kerb with no position, permit list COPP-RPA-9). It inserts COPP-RPA-09 straight into the council schema, because publishing a same-name list is now refused. It checks the Show counts, the Duplicates, No map position and Same name filters, and a search by plate. Screenshot `console-next-lists.png`.
+- Next: part 2. Add a tick box per row, select all matching, and select from a removal file. Add Delete selected and Delete per row, both with the `checkOnly` pass and the scanned-today warning (`POST /api/console/lists/delete`, `/api/console/lists/:id/delete`). These are for supervisors only (`isManager`).
+
 ### 19/12/2026 · Step 3: 701 / 702 page
 
 - `features/analytics/AnalyticsPage.tsx`: offences issued with the derived 702 split and bars, the 702e shortfall (n, average, median, longest), and 702 by zone and segment, by hour (council time zone) and by payment source. Refreshes every 15 s.

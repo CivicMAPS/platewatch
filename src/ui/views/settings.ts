@@ -28,6 +28,7 @@ import { currentUpdatePolicy, describeUpdatePolicy, isAndroidApp, onManagedConfi
 import { alarmPermissions, openAlarmSettings } from '../../lib/segmentAlarmRuntime';
 import { canImportOnDevice, canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
 import { feedback } from '../../lib/feedback';
+import { accountState, reload as reloadAccount, setCode26, signedInOfficer, signOffDuty, signOnCode2, signOutHere } from '../../lib/account';
 
 
 type PermState = PermissionState | 'unknown';
@@ -376,6 +377,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     draftUrl = null;
     draftToken = null;
     backendSettingsChanged({ sync: false });
+    void reloadAccount();
     if (await runBackendTest())
       app.toast(backendState().device?.status === 'pending' ? 'Backend saved · awaiting approval.' : 'Backend connected.', 'success');
   };
@@ -396,6 +398,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     backendTest = null;
     holdSync(false);
     backendSettingsChanged();
+    void reloadAccount();
     app.toast('Disconnected · sync off.', 'success');
     app.update();
   };
@@ -500,6 +503,69 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     return cameraPerm === 'denied' || geoPerm === 'denied' || !window.isSecureContext;
   }
 
+  /* D52 (design 3): Code 2, Code 26 and Sign off, first in Settings once signed in. */
+  let code26Draft: string | null = null;
+  let dutyBusy = false;
+  const dutyAct = async (fn: () => Promise<unknown>) => {
+    if (dutyBusy) return;
+    dutyBusy = true;
+    app.update();
+    try {
+      await fn();
+    } catch (e) {
+      app.toast(e instanceof BackendError && e.status === 0 ? 'No connection. Try again when connected.' : (e as Error).message, 'warn');
+    } finally {
+      dutyBusy = false;
+      app.update();
+    }
+  };
+  function dutySection() {
+    const a = accountState();
+    if (a.phase !== 'ready') return nothing;
+    const d = a.duty;
+    const on = d?.status === 'on' && !!d.session;
+    const c26 = on && d!.code === 'code26';
+    const t = (at: number) => new Date(at).toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const signOff = async () => {
+      if (!await app.confirm({ title: 'Sign off?', body: 'Ends your duty and location sharing. You sign in again at the start of your next shift.', confirmLabel: 'Sign off', danger: true })) return;
+      await dutyAct(signOffDuty);
+    };
+    return html`<h2 class="mb-2 px-1 text-xs font-bold tracking-wide text-neutral-600 uppercase">Duty</h2>
+      <ul class="card mb-6 divide-y divide-neutral-200 p-0" data-testid="settings-duty">
+        <li class="flex min-h-14 items-center gap-3 px-4 py-2">
+          <span class="min-w-0 flex-1"><span class="block font-semibold">Code 2</span>
+            <span class="block text-sm text-neutral-600" data-testid="duty-code2-state">${on ? `On · signed on ${t(d!.session!.signedOnAt)}` : 'Off duty'}</span></span>
+          <input type="checkbox" class="h-6 w-6 accent-primary" aria-label="Code 2" data-testid="duty-code2" .checked=${on} ?disabled=${dutyBusy}
+            @change=${(e: Event) => { const box = e.target as HTMLInputElement; if (box.checked) void dutyAct(() => signOnCode2('')); else { box.checked = true; void signOff(); } }} />
+        </li>
+        ${on ? html`<li class="grid gap-2 px-4 py-2">
+          <div class="flex min-h-10 items-center gap-3">
+            <span class="min-w-0 flex-1"><span class="block font-semibold">Code 26</span>
+              <span class="block text-sm text-neutral-600" data-testid="duty-code26-state">${c26 ? ['On', `unavailable since ${t(d!.session!.availabilitySince)}`, d!.session!.availabilityNote].filter(Boolean).join(' · ') : 'Off · available'}</span></span>
+            <input type="checkbox" class="h-6 w-6 accent-primary" aria-label="Code 26" data-testid="duty-code26" .checked=${c26 || code26Draft !== null} ?disabled=${dutyBusy}
+              @change=${(e: Event) => {
+                if ((e.target as HTMLInputElement).checked) { code26Draft = ''; app.update(); }
+                else if (code26Draft !== null) { code26Draft = null; app.update(); }
+                else void dutyAct(() => setCode26(false));
+              }} />
+          </div>
+          ${code26Draft !== null && !c26 ? html`<div class="flex gap-2">
+            <input class="field min-w-0 flex-1" maxlength="200" placeholder="Reason (optional)" data-testid="duty-code26-note" .value=${code26Draft}
+              @input=${(e: Event) => (code26Draft = (e.target as HTMLInputElement).value)} />
+            <button type="button" class="btn-primary shrink-0" data-testid="duty-code26-start" ?disabled=${dutyBusy}
+              @click=${() => void dutyAct(async () => { await setCode26(true, code26Draft ?? ''); code26Draft = null; })}>Start</button>
+          </div>` : nothing}
+        </li>
+        <li class="flex min-h-14 items-center gap-3 px-4 py-2">
+          <span class="min-w-0 flex-1"><span class="block font-semibold">Sign off</span><span class="block text-sm text-neutral-600">Ends duty and location sharing</span></span>
+          <button type="button" class="btn-secondary shrink-0" data-testid="duty-sign-off" ?disabled=${dutyBusy} @click=${() => void signOff()}>Sign off…</button>
+        </li>` : html`<li class="flex min-h-14 items-center gap-3 px-4 py-2">
+          <span class="min-w-0 flex-1"><span class="block font-semibold">Sign out</span><span class="block text-sm text-neutral-600">Officer ${a.session?.account.badgeNumber ?? ''} · this handset</span></span>
+          <button type="button" class="btn-secondary shrink-0" data-testid="duty-sign-out" ?disabled=${dutyBusy} @click=${() => void dutyAct(signOutHere)}>Sign out</button>
+        </li>`}
+      </ul>`;
+  }
+
   function renderIndex() {
     const row = (d: (typeof SETTINGS_PAGES)[number]) => html`<li>
       <button type="button" class="flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left" data-testid="settings-link" data-page=${d.id} @click=${() => app.navigate(`/settings/${d.id}`)}>
@@ -511,6 +577,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     const group = (admin: boolean) => html`<ul class="card divide-y divide-neutral-200 p-0">${SETTINGS_PAGES.filter((d) => d.admin === admin).map(row)}</ul>`;
     return html`${header({ title: 'Settings', back: () => app.back() })}
       ${page(html`
+        ${dutySection()}
         <div data-testid="settings-officer">${group(false)}</div>
         <h2 class="mt-6 mb-2 flex items-center justify-between px-1 text-xs font-bold tracking-wide text-neutral-600 uppercase">
           Administration (DTS)<span class="flex items-center gap-1 normal-case" data-testid="admin-lock">${icon('unlock', 'h-4 w-4')} Unlocked</span></h2>
@@ -557,7 +624,8 @@ export function settingsView(_p: Record<string, string>, app: App): View {
 
     patrol: (s) => html`<section class="card grid gap-4" data-testid="officer">
       <label class="block"><span class="field-label">Officer number</span>
-        <input class="field font-plate" data-testid="officer-number" inputmode="numeric" maxlength="12" autocomplete="off" .value=${s.officerNumber}
+        <input class="field font-plate" data-testid="officer-number" inputmode="numeric" maxlength="12" autocomplete="off" .value=${signedInOfficer() ?? s.officerNumber}
+          ?readonly=${!!signedInOfficer()} title=${signedInOfficer() ? 'From your sign-in' : nothing}
           @change=${async (e: Event) => {
             await app.updateSettings({ officerNumber: (e.target as HTMLInputElement).value.trim() });
             void syncNow();

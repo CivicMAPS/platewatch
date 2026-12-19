@@ -15,6 +15,7 @@ import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
 import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, outboxSummary, releaseHeld, resolveRefused, setOutboxOwner, OUTBOX_OWN, type RefusedOutboxItem, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
+import type { DutyView } from './handsetAuth';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
 import { applyInfringementResult, openPermitSighting, type InfringementHandoff, type InfringementResult } from './infringement';
@@ -111,6 +112,16 @@ const loadVerified = (): Promise<void> => {
 const profileScope = () => JSON.stringify([serverScope(), settingsRef().officerNumber?.trim(), settingsRef().backendToken?.trim()]);
 
 let settingsRef: () => Settings = () => ({}) as Settings;
+/** The server these settings point at (backend URL, lower case): sign-in is kept per server. */
+export const backendScope = (): string => serverScope();
+
+/* D51: the signed-in session, when the server has accounts (src/lib/account.ts holds it). */
+let sessionToken: () => string | null = () => null;
+let sessionEnded: (scope: string) => void = () => undefined;
+export function setSessionSource(token: () => string | null, ended: (scope: string) => void): void {
+  sessionToken = token;
+  sessionEnded = ended;
+}
 let state: BackendState = { configured: false, pending: 0, syncing: false };
 let areaProfile: { scope: string; area: PatrolAreaAssignment | null } | undefined;
 const listeners = new Set<() => void>();
@@ -154,11 +165,14 @@ async function request<T>(method: string, path: string, opts: { json?: unknown; 
   }
   const s = settingsRef();
   const base = s.backendUrl.trim().replace(/\/+$/, '');
-  const deviceKey = DEVICE_KEY();
-  const keyId = (await getKv<{ keyId: string }>(deviceKey))?.keyId;
+  const sc = serverScope();
+  const session = sessionToken();
+  // A session works only with the key it signed in on, registered yet or not (D51).
+  const keyId = (await getKv<{ keyId: string }>(DEVICE_KEY()))?.keyId ?? (session ? (await deviceKey(sc)).keyId : undefined);
   const headers: Record<string, string> = {
     Authorization: `Bearer ${s.backendToken.trim()}`,
     ...(keyId ? { 'X-Device-Key': keyId } : {}),
+    ...(session ? { 'X-PlateWatch-Session': session } : {}),
     ...(s.officerNumber?.trim() ? { 'X-Officer-Number': s.officerNumber.trim() } : {}),
     ...(opts.headers ?? {}),
   };
@@ -182,10 +196,45 @@ async function request<T>(method: string, path: string, opts: { json?: unknown; 
   }
   if (!res.ok) {
     const d = (data ?? {}) as { error?: string; message?: string };
+    // The session ended on the server (sign-off, 14 hours, reassigned handset): sign in again.
+    if (session && res.status === 401 && (d.error === 'sign_in' || d.error === 'email_login_required') && sessionToken() === session) sessionEnded(sc);
     throw new BackendError(res.status, d.error ?? 'http', d.message ?? `HTTP ${res.status}`);
   }
   return data as T;
 }
+
+/* ───────────── D51 sign-in and D52 duty ───────────── */
+
+/** Whether this server signs officers in with accounts (null: could not tell, e.g. offline). */
+export async function accountsEnabled(): Promise<boolean | null> {
+  if (!isConfigured()) return false;
+  try {
+    const out = await request<{ enabled?: boolean }>('GET', '/api/auth/accounts', { timeoutMs: 8000 });
+    return out?.enabled === true;
+  } catch (e) {
+    return e instanceof BackendError && e.status === 404 ? false : null;
+  }
+}
+
+export interface LoginResult {
+  token: string;
+  expiresInSeconds: number;
+  account: { id: string; email: string; name: string; badgeNumber: string | null; team: string | null; pinSet?: boolean; mustChangePassword: boolean };
+}
+/** Email (or badge) and password, sent with this handset's key, which the account then holds. */
+export async function login(identifier: string, password: string): Promise<LoginResult> {
+  const keyId = (await deviceKey(serverScope())).keyId;
+  return request<LoginResult>('POST', '/api/auth/login', { json: { identifier, password }, headers: { 'X-Device-Key': keyId }, timeoutMs: 15_000 });
+}
+export const changePassword = (currentPassword: string, newPassword: string) => request<{ ok: true }>('POST', '/api/auth/change-password', { json: { currentPassword, newPassword } });
+export const setPinOnServer = (pin: string, password: string) => request<{ ok: true; pinSet: true }>('POST', '/api/auth/pin', { json: { pin, password } });
+export const unlockOnServer = (badge: string, pin: string) => request<{ ok: true }>('POST', '/api/auth/unlock', { json: { badge, pin }, timeoutMs: 8000 });
+export const logoutOnServer = () => request<{ ok: true }>('POST', '/api/auth/logout', { timeoutMs: 5000 });
+
+export const dutyMe = () => request<DutyView>('GET', '/api/duty/me', { timeoutMs: 8000 });
+export const dutySignOn = (note: string) => request<DutyView>('POST', '/api/duty/me/sign-on', { json: { note } });
+export const dutyCode26 = (on: boolean, note = '') => request<DutyView>('POST', '/api/duty/me/code26', { json: { on, note } });
+export const dutySignOff = () => request<DutyView>('POST', '/api/duty/me/sign-off', { json: {} });
 
 type DeviceProfile = { pools?: { day: string; lastSequence: number }[]; patrolArea?: PatrolAreaAssignment | null; listMode?: ListSyncMode };
 

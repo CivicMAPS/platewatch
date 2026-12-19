@@ -9,7 +9,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DutyLocations } from './dutyLocations';
-import type { Db } from './db';
+import type { Db, Tx } from './db';
 import { HttpError, readBody, Router, send, str, type Ctx } from './http';
 import { hashPassword, passwordProblem, pinProblem, temporaryPassword, verifyOrBurn } from './passwords';
 import { staffRoleOf, type AccountRole, type Principal } from './principal';
@@ -219,17 +219,25 @@ export function createIdentity(o: IdentityOptions) {
     return { account, tokenHash, deviceKeyId, grants: await grantsOf(ctl, account.id) };
   }
 
-  async function endSessions(where: { tokenHash?: string; accountId?: string; deviceKeyId?: string | null }, reason: string, exceptTokenHash?: string): Promise<number> {
-    const out = await ctl.query(
+  type SessionWhere = { tokenHash?: string; accountId?: string; deviceKeyId?: string | null };
+  /** End sessions through `q` (the pool, or a transaction's client) and return whose ended; the
+   *  caller clears their live locations ({@link forgetLocations}) once any transaction commits. */
+  async function endSessionsVia(q: Db | Tx, where: SessionWhere, reason: string, exceptTokenHash?: string): Promise<string[]> {
+    const out = await q.query<{ account_id: string }>(
       `update sessions set ended_at = now(), ended_reason = $4
         where ended_at is null and ($1::text is null or token_hash = $1) and ($2::uuid is null or account_id = $2)
           and ($3::text is null or device_key_id = $3) and ($5::text is null or token_hash <> $5) returning account_id`,
       [where.tokenHash ?? null, where.accountId ?? null, where.deviceKeyId ?? null, reason, exceptTokenHash ?? null],
     );
-    for (const { account_id } of out.rows) {
-      for (const service of locations.values()) service.clear(account_id);
-    }
-    return out.rowCount ?? 0;
+    return out.rows.map((r) => r.account_id);
+  }
+  function forgetLocations(accountIds: readonly string[]): void {
+    for (const id of accountIds) for (const service of locations.values()) service.clear(id);
+  }
+  async function endSessions(where: SessionWhere, reason: string, exceptTokenHash?: string): Promise<number> {
+    const ended = await endSessionsVia(ctl, where, reason, exceptTokenHash);
+    forgetLocations(ended);
+    return ended.length;
   }
 
   async function linkEverywhere(a: Account): Promise<void> {
@@ -552,6 +560,7 @@ export function createIdentity(o: IdentityOptions) {
     let before: { account_id: string } | undefined;
     let done = false;
     let foreign = false;
+    let ended: string[] = [];
     try {
       await tx.query('begin');
       const held = (await tx.query<{ account_id: string; council_id: string }>('select account_id, council_id from device_assignments where device_key_id = $1 for update', [keyId])).rows[0];
@@ -568,6 +577,10 @@ export function createIdentity(o: IdentityOptions) {
           )).rows[0]
           : !!held && !!(await tx.query('delete from device_assignments where device_key_id = $1 and council_id = $2 returning device_key_id', [keyId, council])).rows[0];
       }
+      // End the handset's sessions in the same transaction, while the assignment row is locked: a
+      // sign-in waiting on that row then gets in only afterwards (its session survives), and a
+      // released key can't be claimed by another council before these sessions end.
+      if (done) ended = await endSessionsVia(tx, { deviceKeyId: keyId }, 'device_reassigned');
       await tx.query(done ? 'commit' : 'rollback');
     } catch (e) {
       await tx.query('rollback').catch(() => undefined);
@@ -577,8 +590,8 @@ export function createIdentity(o: IdentityOptions) {
     }
     // A conflict with another council's claim (made meanwhile) leaves `done` false too.
     if (!done) throw new HttpError(404, 'not_found', to || foreign ? 'No such handset in your council.' : 'That handset is not assigned.');
-    const ended = await endSessions({ deviceKeyId: keyId }, 'device_reassigned');
-    await auditControl(ctl, { councilId: s.account.council_id, accountId: s.account.id, actor: actorOf(s.account), action: to ? 'device.reassigned' : 'device.released', entity: 'device', entityId: keyId, data: { from: before?.account_id ?? null, to: to?.id ?? null, endedSessions: ended } });
+    forgetLocations(ended);
+    await auditControl(ctl, { councilId: s.account.council_id, accountId: s.account.id, actor: actorOf(s.account), action: to ? 'device.reassigned' : 'device.released', entity: 'device', entityId: keyId, data: { from: before?.account_id ?? null, to: to?.id ?? null, endedSessions: ended.length } });
     return { keyId, accountId: to?.id ?? null };
   });
 

@@ -9,6 +9,7 @@ import {
   ENTRY_FIELDS, LIST_TYPE, RISK_LEVEL, RISK_TAG, combineRepeats, controlLabel, listChanges, listNameKey, plateKeyOf, repeatedIn, withEntryIds,
   type Draft, type Entry, type ListsResponse,
 } from './listLogic';
+import { mergePath } from './MergeLists';
 
 type Opened = {
   id: string; type: string; source: string; ownerOfficer: string | null; updatedAt: number; updatedBy: string | null; mode: string; editable: boolean;
@@ -73,6 +74,7 @@ export default function ListEditor() {
         <div role="alert" className="rounded bg-status-emergency/10 px-4 py-2 text-sm text-status-emergency" data-testid="list-problem">
           {problem.text}
           {problem.reopen ? <div className="mt-2"><Button onClick={() => void reopen()}>Reopen the current version</Button></div> : null}
+          {problem.twins?.length ? <div className="mt-2"><Button kind="primary" data-testid="list-merge-instead" onClick={() => navigate(mergePath([d.id, ...problem.twins!.map((x) => x.id)]))}>Merge them instead…</Button></div> : null}
         </div>
       ) : null}
     </div>
@@ -160,7 +162,9 @@ export default function ListEditor() {
       ) : <div className="mt-2"><Muted small>{d.mode === 'enforcementmaps' && d.source === 'officer' ? 'An officer\u2019s own list: it can only be changed on their handset.' : 'Read only: team supervisors and the compliance lead can edit lists.'}</Muted></div>}
       {twins.length ? (
         <div role="alert" className="mt-3 rounded bg-status-emergency/10 px-4 py-2 text-sm text-status-emergency" data-testid="list-name-twin">
-          Another {type === 'hot' ? 'hot' : 'permit'} list has this name: {twins.map((x) => `${x.name} (${x.entries ?? 0} ${entryWord(x.entries ?? 0)})`).join(', ')}. A list should exist once.
+          Another {type === 'hot' ? 'hot' : 'permit'} list has this name: {twins.map((x) => `${x.name} (${x.entries ?? 0} ${entryWord(x.entries ?? 0)})`).join(', ')}. A list should exist once.{' '}
+          {can && isManager(auth) ? (ch?.any ? 'Save or discard your changes, then merge them.'
+            : <Button kind="primary" data-testid="list-merge-twins" onClick={() => navigate(mergePath([d.id, ...twins.map((x) => x.id)]))}>Merge these lists…</Button>) : null}
         </div>
       ) : null}
       {repeats.size ? (

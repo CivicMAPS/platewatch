@@ -12,6 +12,20 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Step 3: Lists, part 5 of 5 (merge lists with the same name). Lists is done
+
+- `features/lists/MergeLists.tsx` at `/lists/merge?ids=a,b`. The `merge` route sits before `:id`, so it ranks first. Use `mergePath(ids)` to link to it.
+  - The page keeps the list with the most entries by default; you can choose another.
+  - It shows a `checkOnly` preview: the result, what is deleted, entries that disagree, and a scanned-today warning.
+  - Merge and publish then sends `keepId` and returns to Lists with a toast. The audit log keeps the merged lists in full, so a merge can be undone by publishing them again.
+- **Where Merge… is offered:**
+  - the banner "n list names are used more than once (e.g. A and B)", with Review and merge, which sets Show to Same name;
+  - the Merge… button on Same name rows;
+  - the editor's same-name warning (Merge these lists…, only when there are no unsaved changes);
+  - the editor's `duplicate_name` save error (Merge them instead…).
+- **Smoke:** the banner names COPP-RPA-9 and COPP-RPA-09. The editor of COPP-RPA-09 offers the merge. The preview keeps COPP-RPA-9 (1 entry), and the merge deletes COPP-RPA-09 and clears the banner. Screenshot `console-next-list-merge.png`.
+- **Next: Tagged vehicles** (`VIEWS.tags` in `console.js`, `GET /api/console/tags`, Remove… with a reason and note for supervisors, `POST /api/console/tags/:key/remove`). After it: Roster, Duty, Devices, Accounts, Audit.
+
 ### 19/12/2026 · Step 3: Lists, part 4 of 5 (the list editor)
 
 - `features/lists/ListEditor.tsx` at `/lists/:id`. List names on Lists link to it, and ‹ All lists goes back, asking first if there are unsaved changes. The filters are kept.

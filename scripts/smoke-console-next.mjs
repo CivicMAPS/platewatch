@@ -376,6 +376,22 @@ async function main() {
     await clickUntil(p, '[data-list-row="kerb-a"] [data-testid=list-open]', shown('[data-testid=list-map-position]'));
     check((await p.$eval('[data-testid=list-map-position]', (e) => e.textContent)) === 'Set (both ends)', 'a kerb opens to its details with its map position', 'Set (both ends)');
     await clickUntil(p, '[data-testid=list-back]', shown('[data-testid=lists-search]'));
+    // Same name (owner 18/12/2026): the banner, the Merge… page with a preview, and the merge.
+    const banner = await p.$eval('[data-testid=lists-name-duplicates]', (b) => b.textContent);
+    check(banner.includes('1 list name is used more than once') && banner.includes('COPP-RPA-9') && banner.includes('COPP-RPA-09'), 'a banner says a list name is used twice, naming both', banner);
+    await clickUntil(p, '[data-testid=lists-show-names]', shown('[data-list-row="rpa-09"] [data-testid=list-merge]'));
+    await clickUntil(p, '[data-list-row="rpa-09"] [data-testid=list-open]', shown('[data-testid=list-name-twin]'));
+    check(!!(await p.$('[data-testid=list-merge-twins]')), 'the editor warns that another permit list has this name and offers a merge', 'list-merge-twins');
+    await clickUntil(p, '[data-testid=list-merge-twins]', shown('[data-testid=merge-preview]'));
+    const preview = await p.$eval('[data-testid=merge-preview]', (x) => x.textContent);
+    const keep = await p.$eval('[data-testid=merge-keep]:checked', (r) => r.value);
+    check((await path()) === '/console/next/lists/merge' && keep === 'rpa-9' && preview.includes('After merging: COPP-RPA-9 with 1 entry') && preview.includes('Deleted: COPP-RPA-09'),
+      'Merge… keeps the list with most entries and previews the result', preview);
+    await p.screenshot({ path: join(shots, 'console-next-list-merge.png') });
+    await clickUntil(p, '[data-testid=merge-confirm]', () => location.pathname === '/console/next/lists');
+    await until(() => p.evaluate(() => !document.querySelector('[data-list-row="rpa-09"]') && !document.querySelector('[data-testid=lists-name-duplicates]')), 'the merged list gone');
+    check((await p.$eval('[data-testid=toast]', (t) => t.textContent)).startsWith('Merged 2 lists into one with 1 entry'), 'merging deletes the other list and the banner goes', await p.$eval('[data-testid=toast]', (t) => t.textContent));
+    await clickUntil(p, '[data-testid=lists-clear]', gone('[data-testid=lists-clear]'));
     await p.screenshot({ path: join(shots, 'console-next-lists.png') });
     // Delete selected: a check, then a confirmation naming the lists; Delete on a row; select from a removal file.
     await clickUntil(p, '[data-list-row="kerb-b"] [data-testid=list-select]', () => document.querySelector('[data-testid=lists-delete-selected]')?.textContent === 'Delete selected (1)…');

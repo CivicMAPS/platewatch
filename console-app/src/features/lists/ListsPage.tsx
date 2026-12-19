@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { mergePath } from './MergeLists';
 import { Button, inputClass } from '../../components/form';
 import { Card, Muted, Pill, stamp, useToast } from '../../components/ui';
 import { api, type Auth } from '../../lib/api';
@@ -46,6 +47,7 @@ export default function ListsPage() {
   const toast = useToast();
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
+  const navigate = useNavigate();
   const refresh = () => qc.invalidateQueries({ queryKey: ['lists'] });
 
   /** Deletes the selected lists after a check and a confirmation naming how many and the first few. */
@@ -177,6 +179,13 @@ export default function ListsPage() {
 
   return (
     <div className="mx-auto grid max-w-[1280px] gap-4 p-3 sm:p-5" data-testid="page-lists">
+      {d.nameDuplicates.length && ui.show !== 'names' ? (
+        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg bg-status-emergency/10 px-4 py-2 text-sm text-status-emergency" data-testid="lists-name-duplicates">
+          <span><strong>{d.nameDuplicates.length} {d.nameDuplicates.length === 1 ? 'list name is' : 'list names are'} used more than once</strong>
+            {' '}(e.g. {(d.nameDuplicates[0]?.ids ?? []).map((id) => all.find((l) => l.id === id)?.name || id).join(' and ')}). Merge them so every plate is on one list.</span>
+          <Button data-testid="lists-show-names" onClick={() => set('show', 'names')}>Review and merge</Button>
+        </div>
+      ) : null}
       <Card title="Lists">
         <Muted small>{d.mode === 'enforcementmaps'
           ? 'EnforcementMAPS mode: lists published here reach every handset, read-only. Officers\u2019 own lists are kept for each officer.'
@@ -239,7 +248,12 @@ export default function ListsPage() {
                     <td className="font-mono">{l.type === 'hot' || l.type === 'allow' ? String(l.entries ?? 0) : '—'}</td>
                     <td className="whitespace-nowrap font-mono text-[13px]">{stamp(l.updatedAt)}</td>
                     <td className="whitespace-nowrap">{l.updatedBy || '—'}</td>
-                    {sup ? <td><Button data-testid="list-delete" onClick={() => void deleteOne(l)}>Delete</Button></td> : null}
+                    {sup ? (
+                      <td className="whitespace-nowrap">
+                        {named.has(l.id) ? <><Button kind="primary" data-testid="list-merge" onClick={() => navigate(mergePath(named.get(l.id)!))}>Merge…</Button>{' '}</> : null}
+                        <Button data-testid="list-delete" onClick={() => void deleteOne(l)}>Delete</Button>
+                      </td>
+                    ) : null}
                   </tr>
                 ))}
               </tbody>

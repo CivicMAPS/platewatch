@@ -92,6 +92,11 @@ export function keepPointsIfSameSegment<S extends Pick<StreetSegment, 'street' |
 /** The points that stand for a list on the ground, or null when its position is unknown. */
 export function kerbPoints(l: KerbList, ref: RoadReference | null, geocodes: ReadonlyMap<string, GeocodeEntry>): LatLng[] | null {
   if (l.type === 'timed' && l.bayPoints?.length) return l.bayPoints.map((p) => ({ lat: p.lat, lng: p.lng }));
+  return centrePoints(l, ref, geocodes);
+}
+
+/** The segment's centre line (its own points, the road reference or a geocode), never bay positions. */
+export function centrePoints(l: KerbList, ref: RoadReference | null, geocodes: ReadonlyMap<string, GeocodeEntry>): LatLng[] | null {
   const own = segmentPoints(l.segment);
   if (own) return own;
   if (ref) {

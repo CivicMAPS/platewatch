@@ -539,22 +539,44 @@ export function createIdentity(o: IdentityOptions) {
     const s = await lead(c);
     const keyId = str(c.params.keyId, 64).trim();
     const b = await c.body<{ accountId?: unknown }>();
-    const before = (await ctl.query<{ account_id: string; council_id: string }>('select account_id, council_id from device_assignments where device_key_id = $1', [keyId])).rows[0];
-    if (before && before.council_id !== s.account.council_id) throw new HttpError(404, 'not_found', 'No such handset in your council.');
     let to: Account | null = null;
     if (b.accountId !== null) {
       if (typeof b.accountId !== 'string' || !/^[0-9a-f-]{36}$/i.test(b.accountId)) throw new HttpError(422, 'invalid', 'Name an account, or null to release the handset.');
       to = await inCouncil(s, b.accountId);
       if (!to.active) throw new HttpError(422, 'invalid', 'That account is disabled.');
     }
-    if (!before && !to) throw new HttpError(404, 'not_found', 'That handset is not assigned.');
-    if (to) {
-      await ctl.query(
-        `insert into device_assignments (device_key_id, account_id, council_id, assigned_by) values ($1,$2,$3,$4)
-         on conflict (device_key_id) do update set account_id = excluded.account_id, assigned_at = now(), assigned_by = excluded.assigned_by`,
-        [keyId, to.id, s.account.council_id, actorOf(s.account)],
-      );
-    } else await ctl.query('delete from device_assignments where device_key_id = $1', [keyId]);
+    // One transaction, the council checked in each write: a handset claimed meanwhile by another
+    // council's sign-in is never taken over or released from here. Audit once the client is back.
+    const council = s.account.council_id;
+    const tx = await ctl.connect();
+    let before: { account_id: string } | undefined;
+    let done = false;
+    let foreign = false;
+    try {
+      await tx.query('begin');
+      const held = (await tx.query<{ account_id: string; council_id: string }>('select account_id, council_id from device_assignments where device_key_id = $1 for update', [keyId])).rows[0];
+      foreign = !!held && held.council_id !== council;
+      if (!foreign) {
+        before = held;
+        done = to
+          ? !!(await tx.query(
+            `insert into device_assignments (device_key_id, account_id, council_id, assigned_by) values ($1,$2,$3,$4)
+             on conflict (device_key_id) do update set account_id = excluded.account_id, assigned_at = now(), assigned_by = excluded.assigned_by
+               where device_assignments.council_id = excluded.council_id
+             returning device_key_id`,
+            [keyId, to.id, council, actorOf(s.account)],
+          )).rows[0]
+          : !!held && !!(await tx.query('delete from device_assignments where device_key_id = $1 and council_id = $2 returning device_key_id', [keyId, council])).rows[0];
+      }
+      await tx.query(done ? 'commit' : 'rollback');
+    } catch (e) {
+      await tx.query('rollback').catch(() => undefined);
+      throw e;
+    } finally {
+      tx.release();
+    }
+    // A conflict with another council's claim (made meanwhile) leaves `done` false too.
+    if (!done) throw new HttpError(404, 'not_found', to || foreign ? 'No such handset in your council.' : 'That handset is not assigned.');
     const ended = await endSessions({ deviceKeyId: keyId }, 'device_reassigned');
     await auditControl(ctl, { councilId: s.account.council_id, accountId: s.account.id, actor: actorOf(s.account), action: to ? 'device.reassigned' : 'device.released', entity: 'device', entityId: keyId, data: { from: before?.account_id ?? null, to: to?.id ?? null, endedSessions: ended } });
     return { keyId, accountId: to?.id ?? null };

@@ -1,0 +1,102 @@
+/**
+ * D51 handset sign-in state (src/lib/account.ts) against a stand-in server: the session token goes
+ * only to its own server, a restored session brings back its officer number, and wrong PINs count
+ * once for the handset, online and offline together.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Settings } from '../src/lib/types';
+
+const server = vi.hoisted(() => ({
+  url: 'https://a.example',
+  token: null as null | ((scope: string) => string | null),
+  unlock: vi.fn<(badge: string, pin: string) => Promise<void>>(),
+  logins: new Map<string, { id: string; badge: string }>(),
+}));
+
+vi.mock('../src/lib/backend', async (importActual) => {
+  const actual = await importActual<typeof import('../src/lib/backend')>();
+  return {
+    BackendError: actual.BackendError,
+    backendScope: () => server.url,
+    isConfigured: () => true,
+    accountsEnabled: async () => true,
+    setSessionSource: (token: (scope: string) => string | null) => { server.token = token; },
+    login: async (identifier: string) => {
+      const who = server.logins.get(`${server.url} ${identifier}`)!;
+      return { token: `token-${who.id}`, expiresInSeconds: 14 * 3600, account: { id: who.id, email: identifier, name: who.badge, badgeNumber: who.badge, team: null, pinSet: true, mustChangePassword: false } };
+    },
+    unlockOnServer: (badge: string, pin: string) => server.unlock(badge, pin),
+    logoutOnServer: async () => undefined,
+    registerDevice: async () => undefined,
+    dutyMe: async () => ({ status: 'on', code: 'code2', since: null }),
+    changePassword: async () => undefined,
+    setPinOnServer: async () => undefined,
+    dutyCode26: async () => undefined,
+    dutySignOff: async () => undefined,
+    dutySignOn: async () => undefined,
+  };
+});
+vi.mock('../src/lib/deviceUnlock', () => ({ deviceUnlockAvailable: async () => false, confirmDeviceUnlock: async () => false }));
+
+const { BackendError } = await import('../src/lib/backend');
+const account = await import('../src/lib/account');
+const { putKv } = await import('../src/lib/db');
+const { makePinVerifier } = await import('../src/lib/handsetAuth');
+
+let settings = { officerNumber: '' } as Settings;
+const save = async (patch: Partial<Settings>) => { settings = { ...settings, ...patch }; };
+
+beforeEach(async () => {
+  server.url = `https://a-${Math.random().toString(36).slice(2)}.example`;
+  server.unlock.mockReset();
+  settings = { officerNumber: '' } as Settings;
+  await account.installAccount({ settings: () => settings, save, patrolling: () => false });
+});
+
+describe('handset sign-in state (D51)', () => {
+  it('sends the session token only to the server it was made on', async () => {
+    const a = server.url;
+    server.logins.set(`${a} one@example.test`, { id: 'acc-1', badge: '4471' });
+    await account.signIn('one@example.test', 'password-123456');
+    expect(server.token!(a)).toBe('token-acc-1');
+    // Settings now point at another server; its state is not read yet.
+    server.url = 'https://b.example';
+    expect(server.token!('https://b.example')).toBeNull();
+  });
+
+  it('a restored session brings back its own officer number', async () => {
+    const a = server.url;
+    const b = `${a}.b`;
+    server.logins.set(`${a} one@example.test`, { id: 'acc-1', badge: '4471' });
+    server.logins.set(`${b} two@example.test`, { id: 'acc-2', badge: '5002' });
+    await account.signIn('one@example.test', 'password-123456');
+    expect(settings.officerNumber).toBe('4471');
+    server.url = b;
+    await account.reload();
+    await account.signIn('two@example.test', 'password-123456');
+    expect(settings.officerNumber).toBe('5002');
+    server.url = a;
+    await account.reload();
+    expect(account.accountState().phase).toBe('locked');
+    expect(settings.officerNumber).toBe('4471');
+    expect(server.token!(a)).toBe('token-acc-1');
+  });
+
+  it('five wrong PINs end the session, online and offline counted together', async () => {
+    const a = server.url;
+    server.logins.set(`${a} one@example.test`, { id: 'acc-1', badge: '4471' });
+    await account.signIn('one@example.test', 'password-123456');
+    await putKv(`handset:pin:${a}`, await makePinVerifier('acc-1', '582039'));
+    await account.reload();
+    expect(account.accountState().phase).toBe('locked');
+    server.unlock.mockRejectedValue(new BackendError(403, 'pin', 'Officer number or PIN is incorrect.'));
+    for (let i = 0; i < 3; i++) expect((await account.unlockWithPin('4471', '111111')).ok).toBe(false);
+    server.unlock.mockRejectedValue(new BackendError(0, 'network', 'Cannot reach the backend.'));
+    expect(await account.unlockWithPin('4471', '111111')).toEqual({ ok: false, message: 'Officer number or PIN is incorrect. 1 try left.' });
+    expect(account.accountState().phase).toBe('locked');
+    await account.unlockWithPin('4471', '111111');
+    expect(account.accountState()).toMatchObject({ phase: 'signedOut', session: null });
+    // Even the right PIN does not unlock now: email sign-in is needed.
+    expect((await account.unlockWithPin('4471', '582039')).ok).toBe(false);
+  });
+});

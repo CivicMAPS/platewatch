@@ -116,9 +116,10 @@ let settingsRef: () => Settings = () => ({}) as Settings;
 export const backendScope = (): string => serverScope();
 
 /* D51: the signed-in session, when the server has accounts (src/lib/account.ts holds it). */
-let sessionToken: () => string | null = () => null;
+/** The session token for a server scope: only the server the session was made on gets it. */
+let sessionToken: (scope: string) => string | null = () => null;
 let sessionEnded: (scope: string) => void = () => undefined;
-export function setSessionSource(token: () => string | null, ended: (scope: string) => void): void {
+export function setSessionSource(token: (scope: string) => string | null, ended: (scope: string) => void): void {
   sessionToken = token;
   sessionEnded = ended;
 }
@@ -166,7 +167,7 @@ async function request<T>(method: string, path: string, opts: { json?: unknown; 
   const s = settingsRef();
   const base = s.backendUrl.trim().replace(/\/+$/, '');
   const sc = serverScope();
-  const session = sessionToken();
+  const session = sessionToken(sc);
   // A session works only with the key it signed in on, registered yet or not (D51).
   const keyId = (await getKv<{ keyId: string }>(DEVICE_KEY()))?.keyId ?? (session ? (await deviceKey(sc)).keyId : undefined);
   const headers: Record<string, string> = {
@@ -197,7 +198,7 @@ async function request<T>(method: string, path: string, opts: { json?: unknown; 
   if (!res.ok) {
     const d = (data ?? {}) as { error?: string; message?: string };
     // The session ended on the server (sign-off, 14 hours, reassigned handset): sign in again.
-    if (session && res.status === 401 && (d.error === 'sign_in' || d.error === 'email_login_required') && sessionToken() === session) sessionEnded(sc);
+    if (session && res.status === 401 && (d.error === 'sign_in' || d.error === 'email_login_required') && sessionToken(sc) === session) sessionEnded(sc);
     throw new BackendError(res.status, d.error ?? 'http', d.message ?? `HTTP ${res.status}`);
   }
   return data as T;

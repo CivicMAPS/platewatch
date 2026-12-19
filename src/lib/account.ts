@@ -59,6 +59,8 @@ let lastActive = Date.now();
 let hiddenAt: number | null = null;
 let patrolling: () => boolean = () => false;
 let dutyTimer: number | undefined;
+/** The server scope `state.session` was read or made on: its token goes to that server only. */
+let sessionScope = '';
 
 export const accountState = (): AccountState => state;
 export function onAccountChange(fn: () => void): () => void {
@@ -81,8 +83,8 @@ export async function installAccount(o: { settings: () => Settings; save: (patch
   settingsRef = o.settings;
   saveSettings = o.save;
   patrolling = o.patrolling;
-  setSessionSource(() => (state.phase === 'legacy' ? null : state.session?.token ?? null), (scope) => {
-    if (scope === backendScope()) void endLocally('Your session ended. Sign in to continue.');
+  setSessionSource((scope) => (state.phase === 'legacy' || scope !== sessionScope ? null : state.session?.token ?? null), (scope) => {
+    if (scope === backendScope() && scope === sessionScope) void endLocally('Your session ended. Sign in to continue.');
   });
   if (typeof window !== 'undefined') {
     // Only use of the app counts: touches on a lock screen do not shorten the time away.
@@ -106,22 +108,29 @@ export async function installAccount(o: { settings: () => Settings; save: (patch
 
 /** Read this server's state again (start, or the server changed in Settings). */
 export async function reload(): Promise<void> {
+  const scope = backendScope();
   if (!isConfigured(settingsRef())) return set({ phase: 'legacy', session: null, lock: null, duty: null, offerCode2: false });
   const [cached, session, assigned, stored] = await Promise.all([
     getKv<boolean>(K.enabled()), getKv<StoredSession>(K.session()), getKv<AccountState['assigned']>(K.assigned()), getKv<number>(K.lastActive()),
   ]).catch(() => [undefined, undefined, undefined, undefined] as const);
+  // Settings changed again while this read: the newer reload applies its own server's state.
+  if (scope !== backendScope()) return;
   const live = sessionLive(session, Date.now()) ? session : null;
+  sessionScope = scope;
   if (stored) lastActive = stored;
   const apply = async (enabled: boolean) => {
     if (!enabled) return set({ phase: 'legacy', session: live, assigned: assigned ?? null });
     if (!live) return set({ phase: 'signedOut', session: null, lock: null, assigned: assigned ?? null });
     if (restoredPhase(live) === 'signedOut') {
       // Setup not finished and its password is gone: end that session, then email sign-in again.
-      set({ phase: 'signedOut', session: live, lock: null, assigned: assigned ?? null });
+      // The notice comes with the sign-in screen, not after the server answers.
+      set({ phase: 'signedOut', session: live, lock: null, assigned: assigned ?? null, notice: 'Sign in again to finish setting up this handset.' });
       await logoutOnServer().catch(() => undefined);
       await deleteKv(K.session()).catch(() => undefined);
-      return set({ session: null, notice: 'Sign in again to finish setting up this handset.' });
+      return set({ session: null });
     }
+    // The officer is the session's badge number (D13): another server's sign-in may have changed it.
+    await syncOfficer(live);
     // Started again with a session: locked as after any time away.
     const kind = lockKindFor(Date.now() - lastActive, await deviceUnlockAvailable());
     set({ phase: 'locked', session: live, lock: kind, assigned: assigned ?? null });
@@ -137,7 +146,9 @@ export async function reload(): Promise<void> {
 
 /** Email and password. The handset becomes this officer's (D51); another officer is refused. */
 export async function signIn(email: string, password: string): Promise<void> {
+  const scope = backendScope();
   const out = await login(email.trim(), password);
+  if (scope !== backendScope()) throw new Error('The server settings changed during sign-in. Sign in again.');
   const session: StoredSession = {
     token: out.token,
     expiresAt: Date.now() + out.expiresInSeconds * 1000,
@@ -148,14 +159,20 @@ export async function signIn(email: string, password: string): Promise<void> {
   const assigned = { badge: out.account.badgeNumber ?? '', name: out.account.name };
   await putKv(K.assigned(), assigned).catch(() => undefined);
   await putKv(K.failures(), 0).catch(() => undefined);
-  // The officer is the account's badge number from now on (D13).
-  if (out.account.badgeNumber && settingsRef().officerNumber !== out.account.badgeNumber) await saveSettings({ officerNumber: out.account.badgeNumber });
+  await syncOfficer(session);
+  sessionScope = scope;
   heldPassword = password;
   lastActive = Date.now();
   set({ session, assigned, lock: null, notice: '', phase: session.account.mustChangePassword ? 'changePassword' : session.account.pinSet ? 'ready' : 'setPin' });
   // The signing key goes to the server with the session, which links it to this account.
   void registerDevice().catch(() => undefined);
   if (state.phase === 'ready') await afterSignIn();
+}
+
+/** The officer is the account's badge number while signed in (D13). */
+async function syncOfficer(s: StoredSession): Promise<void> {
+  const badge = s.account.badgeNumber;
+  if (badge && settingsRef().officerNumber !== badge) await saveSettings({ officerNumber: badge });
 }
 
 /** A temporary password is changed before anything else. */
@@ -238,6 +255,8 @@ export const usePin = (): void => set({ lock: 'pin' });
 export async function unlockWithPin(badge: string, pin: string): Promise<{ ok: true } | { ok: false; message: string }> {
   const s = state.session;
   if (!s) return { ok: false, message: 'Sign in to continue.' };
+  // One count of wrong tries for the handset, online and offline together.
+  if (((await getKv<number>(K.failures())) ?? 0) >= PIN_TRIES) return tooManyTries();
   try {
     await unlockOnServer(badge, pin);
     await putKv(K.pin(), await makePinVerifier(s.account.id, pin)).catch(() => undefined);
@@ -249,9 +268,10 @@ export async function unlockWithPin(badge: string, pin: string): Promise<{ ok: t
       await endLocally(e.code === 'sign_in' ? 'Your session ended. Sign in to continue.' : 'Too many wrong tries. Sign in with your email and password.');
       return { ok: false, message: '' };
     }
+    if (e.code === 'pin') return wrongTry();
     if (e.status !== 0) return { ok: false, message: e.message };
   }
-  // No connection: the local check, with the same five tries.
+  // No connection: the local check, counted with the server's refusals.
   const v = await getKv<PinVerifier>(K.pin());
   if (!v || v.accountId !== s.account.id) return { ok: false, message: 'No connection. Try again when connected.' };
   const right = badge.trim() === (s.account.badgeNumber ?? '') && (await checkPinVerifier(v, pin));
@@ -259,14 +279,22 @@ export async function unlockWithPin(badge: string, pin: string): Promise<{ ok: t
     unlocked();
     return { ok: true };
   }
+  return wrongTry();
+}
+
+async function wrongTry(): Promise<{ ok: false; message: string }> {
   const failures = ((await getKv<number>(K.failures())) ?? 0) + 1;
   await putKv(K.failures(), failures).catch(() => undefined);
-  if (failures >= PIN_TRIES) {
-    await endLocally('Too many wrong tries. Sign in with your email and password.');
-    return { ok: false, message: '' };
-  }
+  if (failures >= PIN_TRIES) return tooManyTries();
   const left = PIN_TRIES - failures;
   return { ok: false, message: `Officer number or PIN is incorrect. ${left} ${left === 1 ? 'try' : 'tries'} left.` };
+}
+
+/** Five wrong tries, online or offline: the session ends here and, when it can, on the server. */
+async function tooManyTries(): Promise<{ ok: false; message: string }> {
+  await logoutOnServer().catch(() => undefined);
+  await endLocally('Too many wrong tries. Sign in with your email and password.');
+  return { ok: false, message: '' };
 }
 
 /** Back to the sign-in screen: the session is forgotten on this handset (and ended on the server when it can be). */

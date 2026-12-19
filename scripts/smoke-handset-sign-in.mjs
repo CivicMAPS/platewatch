@@ -209,6 +209,31 @@ try {
   await until('unlocked', async () => (await phase()) === null);
   log('locked after 16 minutes away; wrong PIN counted; right PIN unlocks');
 
+  // On the scan screen with no patrol camera running (here: no camera at all), 15 minutes without a
+  // touch still locks. A made-up hot list to scan against, written straight to the handset's store.
+  await page.evaluate(() => new Promise((ok, fail) => {
+    const open = indexedDB.open('platewatch');
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('lists', 'readwrite');
+      tx.objectStore('lists').put({ id: 'smoke-hot', type: 'hot', name: 'Smoke hot list', notes: '', createdAt: 0, updatedAt: 0, entries: [] });
+      tx.oncomplete = () => { open.result.close(); ok(); };
+      tx.onerror = () => fail(tx.error);
+    };
+  }));
+  await page.evaluate(() => { location.hash = '#/scan/smoke-hot'; });
+  await new Promise((ok) => setTimeout(ok, 1500));
+  if (!(await page.evaluate(() => location.hash)).startsWith('#/scan/smoke-hot')) throw new Error(`not on the scan screen: ${await page.evaluate(() => location.hash)}`);
+  await page.evaluate(() => {
+    window.__skew += 16 * 60_000;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await until('the idle lock on the scan screen', async () => (await phase()) === 'locked' && !!(await page.$('[data-testid=gate-badge]')));
+  await pin('582039');
+  await until('unlocked again', async () => (await phase()) === null);
+  await page.evaluate(() => { location.hash = '#/'; });
+  log('idle on the scan screen without a patrol running locks too');
+
   // Settings › Duty: Code 26 with a note, then back to Code 2.
   await tap('[data-testid=duty-chip]');
   await shown('[data-testid=settings-duty]');

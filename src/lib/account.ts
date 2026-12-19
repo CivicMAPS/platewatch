@@ -226,6 +226,13 @@ function relock(): void {
   });
 }
 
+/** A session past its 14 hours is not unlocked, online or offline: email sign-in again. */
+async function expired(): Promise<boolean> {
+  if (sessionLive(state.session, Date.now())) return false;
+  await endLocally('Your session ended after 14 hours. Sign in to continue.');
+  return true;
+}
+
 function unlocked(): void {
   lastActive = Date.now();
   hiddenAt = null;
@@ -236,11 +243,13 @@ function unlocked(): void {
 
 /** Fingerprint, face or the phone's screen lock (idle under 15 minutes). */
 export async function unlockWithDevice(): Promise<boolean> {
+  if (await expired()) return false;
   // Checked again before and after the prompt: the time away may have passed 15 minutes meanwhile.
   if (lockNow(state.lock, Date.now() - lastActive, true) === 'pin') return usePin(), false;
   const ok = await confirmDeviceUnlock(`Officer ${state.session?.account.badgeNumber ?? ''}`.trim());
   if (!ok || state.phase !== 'locked') return false;
   if (lockNow(state.lock, Date.now() - lastActive, true) === 'pin') return usePin(), false;
+  if (await expired()) return false;
   unlocked();
   return true;
 }
@@ -255,11 +264,13 @@ export const usePin = (): void => set({ lock: 'pin' });
 export async function unlockWithPin(badge: string, pin: string): Promise<{ ok: true } | { ok: false; message: string }> {
   const s = state.session;
   if (!s) return { ok: false, message: 'Sign in to continue.' };
+  if (await expired()) return { ok: false, message: '' };
   // One count of wrong tries for the handset, online and offline together.
   if (((await getKv<number>(K.failures())) ?? 0) >= PIN_TRIES) return tooManyTries();
   try {
     await unlockOnServer(badge, pin);
     await putKv(K.pin(), await makePinVerifier(s.account.id, pin)).catch(() => undefined);
+    if (await expired()) return { ok: false, message: '' };
     unlocked();
     return { ok: true };
   } catch (e) {
@@ -276,6 +287,7 @@ export async function unlockWithPin(badge: string, pin: string): Promise<{ ok: t
   if (!v || v.accountId !== s.account.id) return { ok: false, message: 'No connection. Try again when connected.' };
   const right = badge.trim() === (s.account.badgeNumber ?? '') && (await checkPinVerifier(v, pin));
   if (right) {
+    if (await expired()) return { ok: false, message: '' };
     unlocked();
     return { ok: true };
   }

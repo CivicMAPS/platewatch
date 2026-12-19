@@ -3,7 +3,7 @@
  * only to its own server, a restored session brings back its officer number, and wrong PINs count
  * once for the handset, online and offline together.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Settings } from '../src/lib/types';
 
 const server = vi.hoisted(() => ({
@@ -53,6 +53,8 @@ beforeEach(async () => {
   await account.installAccount({ settings: () => settings, save, patrolling: () => false });
 });
 
+afterEach(() => vi.restoreAllMocks());
+
 describe('handset sign-in state (D51)', () => {
   it('sends the session token only to the server it was made on', async () => {
     const a = server.url;
@@ -98,5 +100,20 @@ describe('handset sign-in state (D51)', () => {
     expect(account.accountState()).toMatchObject({ phase: 'signedOut', session: null });
     // Even the right PIN does not unlock now: email sign-in is needed.
     expect((await account.unlockWithPin('4471', '582039')).ok).toBe(false);
+  });
+
+  it('a session past its 14 hours is not unlocked, even offline with the right PIN', async () => {
+    const a = server.url;
+    server.logins.set(`${a} one@example.test`, { id: 'acc-1', badge: '4471' });
+    await account.signIn('one@example.test', 'password-123456');
+    await putKv(`handset:pin:${a}`, await makePinVerifier('acc-1', '582039'));
+    await account.reload();
+    expect(account.accountState().phase).toBe('locked');
+    const real = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(real + 15 * 3600_000);
+    server.unlock.mockRejectedValue(new BackendError(0, 'network', 'Cannot reach the backend.'));
+    expect((await account.unlockWithPin('4471', '582039')).ok).toBe(false);
+    expect(account.accountState()).toMatchObject({ phase: 'signedOut', session: null });
+    expect(server.unlock).not.toHaveBeenCalled();
   });
 });

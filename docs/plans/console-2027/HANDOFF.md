@@ -12,6 +12,14 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Merged main with PR #119 (no console change)
+
+- PR #119 (server sign-in, D51/D52) is merged into `main` as ea988c7. This branch merged `main` (f233edc), so the #119 files drop out of this PR's diff.
+- It brings the last #119 fix (93e22c7): a handset's sessions now end in the same transaction as its reassignment or release. The console's Devices "Reassign…" calls that route; nothing changes on the console side.
+- The handset screens (PR #120) are not merged here. The console does not use them.
+- Checked: typecheck; full Vitest on PG16 (135 files, 1,759 passed); server:build; console:build; smoke:console-next.
+- Next: Accounts page (pinSet, Reset PIN…), then Audit. See `docs/plans/WORKPLAN-2026-12-19.md` for the rest.
+
 ### 19/12/2026 · Merged PR #119's review fixes (no console change)
 
 - Brought in `claude/handset-sign-in-code2` up to 0d21ce4. It fixes three Codex findings:

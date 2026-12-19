@@ -364,8 +364,12 @@ async function main() {
     await clickUntil(p, '[data-shift="O2"]', () => document.querySelector('[data-shift="O2"]')?.checked);
     await p.select('[data-testid=roster-shift]', 'on');
     await until(async () => (await p.$$eval('[data-staff-row]', (r) => r.map((x) => x.dataset.staffRow))).join() === 'O2', 'the on-shift filter');
-    check(true, 'On shift ticks a staff member on for today, and Show On shift lists them', 'O2');
+    check(true, 'the shift tick is for roster-only staff (no account), and Show On duty lists them', 'O2');
     await p.select('[data-testid=roster-shift]', '');
+    // D52: an account holder has no tick: Now shows their live duty, read-only.
+    await until(() => p.evaluate(() => !!document.querySelector('[data-roster-now="O1"]')), `the duty of O1: ${await rowText('O1')}`);
+    check(!(await p.$('[data-shift="O1"]')) && (await p.$eval('[data-roster-now="O1"]', (e) => e.textContent)) === 'OFF',
+      'an officer with an account shows their duty under Now, with no tick', await rowText('O1'));
     await p.select('[data-patrol-area="O1"] select', 'rpa');
     await p.type('[data-patrol-area="O1"] input', '123');
     await p.click('[data-patrol-area="O1"] button[type=submit]');
@@ -388,20 +392,40 @@ async function main() {
     check(button === 'Update' && (await rowText('O2')).includes('On shift'), 'Edit fills the form; Update changes the record and keeps the shift', await rowText('O2'));
     await p.screenshot({ path: join(shots, 'console-next-roster.png') });
 
-    // Duty: staff with an account are signed on and off by a supervisor; roster-only staff show as such.
+    // Duty (D52): a supervisor logs radio calls for an officer with an account, with a note; roster-only staff have none.
     await p.goto(`${ORIGIN}/console/next/duty`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-duty-row="O1"]')), 'the duty list');
     const dutyRow = (id) => p.evaluate((x) => document.querySelector(`[data-duty-row="${x}"]`)?.closest('tr')?.textContent ?? '', id);
-    check((await dutyRow('S1')).includes('Roster only') && !(await p.evaluate(() => document.querySelector('[data-duty-row="S1"]').closest('tr').querySelector('[data-testid=duty-toggle]'))) && (await dutyRow('O1')).includes('Off'),
-      'Duty shows roster-only staff without a button, and an officer with an account as Off', `${await dutyRow('S1')} / ${await dutyRow('O1')}`);
-    const dutyToggle = () => p.evaluate(() => document.querySelector('[data-duty-row="O1"]').closest('tr').querySelector('[data-testid=duty-toggle]').click());
-    await dutyToggle();
-    await until(async () => (await dutyRow('O1')).includes('On since'), 'the officer signed on');
-    check((await p.$eval('[data-testid=page-duty] h2', (h) => h.textContent)) === 'Duty · 1 on', 'a supervisor signs an officer on; the title counts who is on', await dutyRow('O1'));
+    const title = () => p.$eval('[data-testid=page-duty] h2', (h) => h.textContent);
+    const radio = async (action, note) => {
+      await p.evaluate((a) => document.querySelector('[data-duty-row="O1"]').closest('tr').querySelector(`[data-testid=duty-${a}]`).click(), action);
+      await until(() => p.evaluate(() => !!document.querySelector('[data-testid=duty-confirm]')), 'the radio confirm');
+      const asked = await p.$eval('[data-testid=duty-confirm]', (e) => e.querySelector('span').textContent);
+      if (note) await p.type('[data-testid=duty-note]', note);
+      await p.click('[data-testid=duty-log]');
+      await until(() => p.evaluate(() => !document.querySelector('[data-testid=duty-confirm]')), 'the radio call logged');
+      return asked;
+    };
+    check((await dutyRow('S1')).includes('Roster only') && !(await p.evaluate(() => document.querySelector('[data-duty-row="S1"]').closest('tr').querySelector('button'))) && (await dutyRow('O1')).includes('OFF'),
+      'Duty shows roster-only staff without actions, and an officer with an account as OFF', `${await dutyRow('S1')} / ${await dutyRow('O1')}`);
+    const radioAsked = await radio('code2', 'called in from Fitzroy St');
+    await until(async () => (await dutyRow('O1')).includes('CODE 2 ·'), 'the officer on Code 2');
+    check(radioAsked === 'Log Code 2 for Demo Officer (4471) by radio?' && (await dutyRow('O1')).includes('called in from Fitzroy St') && (await dutyRow('O1')).includes('Radio · Demo Supervisor A') && (await title()) === 'Duty · 1 Code 2',
+      'a supervisor logs Code 2 by radio with a note; the row shows who set it and the title counts it', `${radioAsked} / ${await dutyRow('O1')}`);
+    await radio('code26', 'meal');
+    await until(async () => (await dutyRow('O1')).includes('CODE 26 ·'), 'the officer on Code 26');
+    check((await dutyRow('O1')).includes('meal') && (await title()) === 'Duty · 0 Code 2 · 1 Code 26', 'Code 26 by radio, with its note', await dutyRow('O1'));
     await p.screenshot({ path: join(shots, 'console-next-duty.png') });
-    await dutyToggle();
-    await until(async () => (await dutyRow('O1')).includes('Off'), 'the officer signed off');
-    check(true, 'and signs them off', 'O1');
+    await radio('sign-off');
+    await until(async () => (await dutyRow('O1')).includes('OFF since'), 'the officer signed off');
+    const adb = new pg.Client({ connectionString: DB });
+    await adb.connect();
+    // The context schema holding the roster (a fresh database runs one schema per context).
+    const audit = await (async () => {
+      const { rows: [where] } = await adb.query("select table_schema from information_schema.tables where table_name = 'staff' order by table_schema limit 1");
+      return (await adb.query(`select action, data->>'source' as source from "${where.table_schema}".audit_log where entity_id = 'O1' and action like 'duty_%' order by id`)).rows.map((r) => `${r.action}:${r.source}`);
+    })().finally(() => adb.end());
+    check(audit.join() === 'duty_sign_on:radio,duty_code26:radio,duty_sign_off:radio', 'and signs them off; each radio call is audited', audit);
 
     // Devices: a pending key is approved; Revoke… confirms by name, then revokes it.
     await p.goto(`${ORIGIN}/console/next/devices`);

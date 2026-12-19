@@ -5,6 +5,7 @@ import { Card, Muted, Pill, Table, useToast } from '../../components/ui';
 import { api } from '../../lib/api';
 import { isManager, useAuth } from '../auth/auth-context';
 import { ROLES, filterStaff, formOf, patrolLabel, patrolProblem, staffProblem, type RosterResponse, type Staff, type StaffForm } from './rosterLogic';
+import type { DutyRow } from '../duty/dutyLogic';
 
 const ROLE_LABEL = new Map(ROLES);
 /** The input look without its full width, for controls inside a table row. */
@@ -41,9 +42,12 @@ function PatrolAreaForm({ s, onSaved }: { s: Staff; onSaved: () => void }) {
   );
 }
 
+const DutyPill = ({ d }: { d: DutyRow }) =>
+  d.code === 'code2' ? <Pill tone="active">CODE 2</Pill> : d.code === 'code26' ? <Pill tone="pending">CODE 26</Pill> : <Pill tone="inactive">OFF</Pill>;
+
 /**
- * The roster: who works here, their role, officer number, team and branch, who is on shift today
- * and each officer's patrol area. Team supervisors and the compliance lead manage it.
+ * The roster: who works here, their role, officer number, team and branch, who is on duty now
+ * (read-only, from Duty) and each officer's patrol area. Team supervisors and the compliance lead manage it.
  */
 export default function RosterPage() {
   const { auth } = useAuth();
@@ -79,7 +83,14 @@ export default function RosterPage() {
     refresh();
   };
 
-  const staff = q.data?.staff ?? [];
+  // D52: account holders show their live duty (Code 2 / Code 26 from the handset or a radio call),
+  // read-only. Only roster-only staff (no account) are still ticked for today's shift.
+  const duty = useQuery({ queryKey: ['duty'], refetchInterval: 10_000, queryFn: async () => (await api<{ staff: DutyRow[] }>('GET', '/api/console/duty')).staff });
+  const dutyOf = new Map((duty.data ?? []).filter((d) => d.hasAccount).map((d) => [d.id, d]));
+  const staff = (q.data?.staff ?? []).map((s) => {
+    const d = dutyOf.get(s.id);
+    return d ? { ...s, onShift: d.code !== 'off' } : s;
+  });
   const shown = filterStaff(staff, ui.search, ui.shift);
   const onShift = staff.filter((s) => s.onShift).length;
 
@@ -111,7 +122,7 @@ export default function RosterPage() {
           <label className="flex items-center gap-1.5 whitespace-nowrap text-[13px]">Show
             <select className={`${inputClass} w-auto py-1.5`} data-testid="roster-shift" value={ui.shift} onChange={(e) => setUi({ ...ui, shift: e.target.value as '' | 'on' | 'off' })}>
               <option value="">All staff ({staff.length})</option>
-              <option value="on">On shift ({onShift})</option>
+              <option value="on">On duty ({onShift})</option>
               <option value="off">Off ({staff.length - onShift})</option>
             </select>
           </label>
@@ -120,7 +131,7 @@ export default function RosterPage() {
         <div className="mt-3" data-testid="roster-table">
           {q.isLoading ? <Muted>Loading…</Muted> : (
             <Table
-              heads={['Staff', 'Name', 'Role', 'Officer no.', 'Team', 'Branch', 'Patrol area', 'Today', ...(mgr ? [''] : [])]}
+              heads={['Staff', 'Name', 'Role', 'Officer no.', 'Team', 'Branch', 'Patrol area', 'Now', ...(mgr ? [''] : [])]}
               empty={staff.length ? 'No staff match.' : 'No staff yet.'}
               rows={shown.map((s) => [
                 <span className="whitespace-nowrap font-mono" data-staff-row={s.id}>{s.id}</span>,
@@ -130,9 +141,11 @@ export default function RosterPage() {
                 s.team || '—',
                 s.branch,
                 mgr && s.active && s.officerNumber ? <PatrolAreaForm key={`${s.id}:${s.patrolArea?.type ?? ''}:${s.patrolArea?.value ?? ''}`} s={s} onSaved={refresh} /> : patrolLabel(s.patrolArea),
-                mgr
-                  ? <label className="flex items-center gap-1.5 whitespace-nowrap"><input type="checkbox" data-shift={s.id} checked={s.onShift} onChange={(e) => void shift(s, e.target.checked)} />{s.onShift ? 'On shift' : 'Off'}</label>
-                  : s.onShift ? <Pill tone="active">On shift</Pill> : <Pill tone="inactive">Off</Pill>,
+                dutyOf.has(s.id)
+                  ? <span data-roster-now={s.id}><DutyPill d={dutyOf.get(s.id)!} /></span>
+                  : mgr
+                    ? <label className="flex items-center gap-1.5 whitespace-nowrap" title="No account: ticked for today's shift"><input type="checkbox" data-shift={s.id} checked={s.onShift} onChange={(e) => void shift(s, e.target.checked)} />{s.onShift ? 'On shift' : 'Off'}</label>
+                    : s.onShift ? <Pill tone="active">On shift</Pill> : <Pill tone="inactive">Off</Pill>,
                 ...(mgr ? [<Button data-testid="staff-edit" onClick={() => { setForm(formOf(s)); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Edit</Button>] : []),
               ])}
             />

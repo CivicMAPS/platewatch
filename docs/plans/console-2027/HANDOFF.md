@@ -12,6 +12,35 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Console: Duty radio calls, Roster "Now", Devices assignment, top-bar Code 2 (D51/D52)
+
+- **Merged `claude/handset-sign-in-code2` (PR #119, server)** into this branch for the D51/D52 routes. That merge also brings `main` up to d7a3bde. Once #119 merges, its files drop out of this PR's diff.
+- **Duty** (`features/duty/DutyPage.tsx`, logic in `dutyLogic.ts`, tests in `tests/consoleDutyLogic.test.ts`):
+  - Columns: Name, Officer, Team, Status (`CODE 2 · 07:02`, `CODE 26 · 12:30` with its note, `OFF since 16:00 yesterday`, `Roster only`), and Set by (Handset / Console / `Radio · name`).
+  - Title: `Duty · N Code 2 · N Code 26`.
+  - Dispatch, supervisors and the lead get per-row radio actions (Code 2… / Code 26… / Sign off…). Each opens an inline confirm, "Log Code 2 for Name (4471) by radio?", with an optional note, and calls `/api/duty/officers/:id/sign-on|code26|sign-off`.
+  - The old Sign on / Sign off toggle is gone.
+- **Roster:**
+  - Account holders show their live duty under **Now** (CODE 2 / CODE 26 / OFF), read-only.
+  - The shift tick stays only for roster-only staff (no account). They have no other way onto `ON_DUTY_SQL`, and the owner's complaint was about field officers. Ask the owner whether to drop it once every officer has an account.
+  - The "On shift" filter is now "On duty" and follows the duty status.
+- **Devices** (lead with an account session):
+  - Officer becomes **Assigned to** (`Name · 4471` from `/api/accounts/handsets`).
+  - **Reassign…** opens an inline picker (an account, or "No one (next sign-in claims it)"). It calls `/api/accounts/handsets/:keyId/assign`, which signs out that handset.
+  - Non-leads see the registered officer number, as before.
+- **Top bar:**
+  - `Code2Button` in `AppShell.tsx` is shown to dispatch, supervisors and the lead with an account session.
+  - Off: "Code 2" signs on with one tap. On: a green `CODE 2 · 07:02` chip.
+  - Tapping the chip asks first, then signs off. That also ends the console session (D32), so it signs out.
+- **Checked:**
+  - typecheck; full Vitest (135 files, 1,758 passed); server:build; console:build.
+  - `smoke:console-next` passed: the Roster Now with no tick for O1; a radio Code 2 with a note → Code 26 "meal" → sign off; the audit reads `duty_sign_on:radio, duty_code26:radio, duty_sign_off:radio`.
+  - A one-off account-mode run (not committed) passed: handset claimed → Devices shows `Demo Officer · 4471` → reassigned to 4472, after which the officer's handset session gets 401 → top-bar Code 2 → Duty shows "Console" → the chip's sign-off signs out.
+- **Next:**
+  - Accounts page: show `pinSet`, with Reset PIN… calling `/api/accounts/:id/reset-pin`.
+  - Audit page.
+  - Then nav designs and the `/console/` switchover (owner yes).
+
 ### 19/12/2026 · Owner: handset sign-in screen (D51) and Code 2 (D52) recorded (no code)
 
 - The owner asked for a PlateWatch sign-in screen. Each handset is assigned to one officer (government email + officer number). Code 2 stays a separate manual sign-on for safety compliance and Code 21 availability.

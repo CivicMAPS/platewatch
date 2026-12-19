@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Menu, Monitor, Moon, Sun, ChevronDown } from 'lucide';
 import { allowed, GROUPS, LIVE_ICON, PAGE_LABEL, pageCount, type PageKey, type Summary } from '../app/nav';
 import { useAuth } from '../features/auth/auth-context';
 import { useTheme } from '../features/theme/ThemeProvider';
-import { api, ROLE_LABEL } from '../lib/api';
+import { api, ROLE_LABEL, type Auth } from '../lib/api';
+import { hhmm } from '../features/duty/dutyLogic';
+import { useToast } from './ui';
 import { Icon } from './Icon';
 import Banners from '../features/live/Banners';
 
@@ -67,6 +69,7 @@ export default function AppShell() {
         </div>
         <div className="flex flex-shrink-0 items-center gap-2 sm:gap-3">
           <span className="hidden max-w-[220px] truncate text-xs text-white/80 sm:text-sm md:block lg:max-w-none" data-testid="who">{who}</span>
+          <Code2Button auth={auth} signOut={signOut} />
           <ThemeButton />
           <button type="button" data-testid="sign-out" onClick={() => void signOut()} className="px-2 py-1 text-xs text-white/70 hover:text-white sm:text-sm">Sign out</button>
         </div>
@@ -124,6 +127,42 @@ function GroupMenu({ open, onToggle, active, label, groupKey, children }: { open
       </button>
       {open ? <div role="menu" className="absolute left-0 z-20 mt-1 min-w-56 overflow-hidden rounded-lg border border-civic-neutral-200 bg-civic-surface py-1 text-civic-neutral-900 shadow-lg">{children}</div> : null}
     </div>
+  );
+}
+
+type DutyMe = { status: 'on' | 'off'; code: 'off' | 'code2' | 'code26'; session: { signedOnAt: number } | null };
+const CODE2_ROLES = new Set(['dispatch', 'team_supervisor', 'compliance_lead']);
+
+/**
+ * D52: dispatch and supervisors sign on with the same Code 2 as officers, from the top bar. Off:
+ * one tap signs on. On: the chip shows since when; tapping it signs off, which also ends this
+ * console session (D32), so it asks first. Needs an account session.
+ */
+function Code2Button({ auth, signOut }: { auth: Auth | null; signOut: () => unknown }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const show = !!auth?.session && !!auth.role && CODE2_ROLES.has(auth.role);
+  const me = useQuery({ queryKey: ['duty-me'], enabled: show, refetchInterval: 30_000, retry: false, queryFn: () => api<DutyMe>('GET', '/api/duty/me') });
+  if (!show || !me.data) return null;
+  const on = me.data.status === 'on';
+  const go = async () => {
+    if (on && !window.confirm('Sign off? This ends your duty and signs you out of the console.')) return;
+    setBusy(true);
+    try {
+      await api('POST', `/api/duty/me/${on ? 'sign-off' : 'sign-on'}`, {});
+      if (on) { void signOut(); return; }
+      toast('Code 2 logged · you are on duty.');
+    } catch (e) { toast((e as Error).message); } finally { setBusy(false); }
+    void qc.invalidateQueries({ queryKey: ['duty-me'] });
+    void qc.invalidateQueries({ queryKey: ['duty'] });
+  };
+  const label = !on ? 'Code 2' : `${me.data.code === 'code26' ? 'CODE 26' : 'CODE 2'} · ${hhmm(me.data.session!.signedOnAt)}`;
+  return (
+    <button type="button" data-testid="code2-top" disabled={busy} onClick={() => void go()} title={on ? 'On duty. Tap to sign off.' : 'Sign on for duty (Code 2)'}
+      className={`whitespace-nowrap rounded-full px-3 py-1 text-xs font-bold sm:text-sm ${on ? 'bg-status-active text-white' : 'border border-white/60 text-white hover:bg-white/10'}`}>
+      {label}
+    </button>
   );
 }
 

@@ -266,6 +266,24 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     const raced = randomBytes(32).toString('hex');
     await ctl.query("insert into sessions (token_hash, account_id, device_key_id, method, expires_at) values ($1,$2,$3,'email', now() + interval '1 hour')", [digest(raced), temps.secondId, temps.secondKey]);
     expect((await call('GET', '/api/auth/session', { session: raced, token: DEVICE, headers: { 'X-Device-Key': temps.secondKey } })).status).toBe(401);
+    // Another council's sign-in claims a handset while a lead here assigns it: the claim stands.
+    const elsewhere = (await ctl.query<{ council_id: string }>('select council_id from contexts where id = $1', [ctxB])).rows[0]!.council_id;
+    const otherId = (await ctl.query<{ id: string }>("insert into accounts (council_id, email, name, role, password_hash, created_by) values ($1, 'elsewhere@example.test', 'Officer Elsewhere', 'OFFICER', 'x', 'test') returning id", [elsewhere])).rows[0]!.id;
+    const racedKey = (await generateSigningKey()).keyId;
+    const claim = await ctl.connect();
+    try {
+      await claim.query('begin');
+      await claim.query("insert into device_assignments (device_key_id, account_id, council_id, assigned_by) values ($1,$2,$3,'sign-in: elsewhere')", [racedKey, otherId, elsewhere]);
+      const assigning = call('POST', `/api/accounts/handsets/${racedKey}/assign`, { session: temps.lead, body: { accountId: temps.officerId } });
+      await new Promise((ok) => setTimeout(ok, 300));
+      await claim.query('commit');
+      expect((await assigning).status).toBe(404);
+    } finally {
+      claim.release();
+    }
+    expect((await ctl.query('select account_id, council_id from device_assignments where device_key_id = $1', [racedKey])).rows[0]).toEqual({ account_id: otherId, council_id: elsewhere });
+    expect((await call('POST', `/api/accounts/handsets/${racedKey}/assign`, { session: temps.lead, body: { accountId: null } })).status).toBe(404);
+    expect((await ctl.query('select count(*)::int as n from device_assignments where device_key_id = $1', [racedKey])).rows[0].n).toBe(1);
     // Released: the next sign-in claims it again.
     expect((await call('POST', `/api/accounts/handsets/${temps.secondKey}/assign`, { session: temps.lead, body: { accountId: null } })).json).toEqual({ keyId: temps.secondKey, accountId: null });
     expect((await call('POST', `/api/accounts/handsets/${temps.secondKey}/assign`, { session: temps.lead, body: { accountId: null } })).status).toBe(404);

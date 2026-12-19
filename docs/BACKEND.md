@@ -354,6 +354,8 @@ adds `alerts.version` for S1c); 019 adds `duty_sessions`; 029 adds Code 2 / Code
   tries end that session (`401 email_login_required`). Under 15 minutes the device's own unlock is
   enough (handset only). `POST /api/accounts/:id/reset-pin` (compliance lead) clears a PIN and ends
   the account's sessions. The session still ends at duty sign-off, or after 14 hours.
+  Roll-out: handsets ask officers to sign in only when `PLATEWATCH_HANDSET_SIGN_IN=on`
+  (`GET /api/auth/accounts` reports `handsetSignIn`); turn it on once every officer has an account.
 - **Duty (Code 2, D52; migration 029):** `GET /api/duty/me`, `POST /api/duty/me/sign-on`
   `{ note? }` / `sign-off` / `code26` `{ on, note? }`. On duty is Code 2 (available) or Code 26
   (unavailable: still alerted for Code 1 and the hot list, not given service requests); views carry

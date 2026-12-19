@@ -13,13 +13,15 @@ interface Helpers {
   principal: (c: Ctx) => Principal | undefined;
   deviceAuth: (c: Ctx) => Promise<unknown>;
   staffAuth: (c: Ctx, roles?: readonly StaffRole[]) => Promise<NonNullable<Ctx['staff']>>;
-  audit: (c: Ctx, action: string, entity: string, id: string, data?: unknown) => Promise<unknown>;
+  audit: (c: Ctx, action: string, entity: string, id: string, data?: unknown, self?: { actor: string; role: string }) => Promise<unknown>;
   onSignOff?: (e: { accountId: string; tokenHash?: string }) => Promise<void>;
   /** The council day (YYYY-MM-DD), for the transitional Roster tick. */
   today?: () => string;
 }
 
 type Source = 'handset' | 'console' | 'radio';
+/** Who acted, for the audit, when it is the person themselves. */
+type Self = { actor: string; role: string };
 interface DutyRow {
   id: string; staff_id: string; status: 'on' | 'off'; signed_on_at: Date; signed_on_by: string; declared_end_at: Date | null; signed_off_at: Date | null;
   availability: 'available' | 'unavailable'; availability_since: Date; availability_note: string | null; availability_by: string | null;
@@ -59,19 +61,20 @@ export function registerDuty(r: Router, db: Db, h: Helpers): void {
   const notHosted = () => { if (h.hosted) throw new HttpError(404, 'not_found', 'Duty is kept by CivicMAPS.'); };
 
   /** The signed-in account's roster row in this context. Handsets also present the device token. */
-  async function me(c: Ctx): Promise<{ staffId: string; p: Principal }> {
+  async function me(c: Ctx): Promise<{ staffId: string; p: Principal; self: Self }> {
     notHosted();
     const p = h.principal(c);
     if (!p) throw new HttpError(401, 'sign_in', 'Sign in to go on duty.');
     if (c.req.headers['x-device-key']) await h.deviceAuth(c);
-    const row = (await db.query<{ id: string }>('select id from staff where account_id = $1 and active', [p.userId])).rows[0];
+    const row = (await db.query<{ id: string; role: string }>('select id, role from staff where account_id = $1 and active', [p.userId])).rows[0];
     if (!row) throw new HttpError(403, 'staff', 'Your account is not on this context\'s roster.');
-    return { staffId: row.id, p };
+    // From a handset there is no console staff member on the request: audit the person themselves.
+    return { staffId: row.id, p, self: { actor: `${p.name} (${row.id})`, role: row.role } };
   }
   const latest = async (staffId: string) =>
     (await db.query<DutyRow>('select * from duty_sessions where staff_id = $1 order by (status = \'on\') desc, signed_on_at desc limit 1', [staffId])).rows[0];
 
-  async function signOn(c: Ctx, staffId: string, by: string, source: Source): Promise<DutyRow> {
+  async function signOn(c: Ctx, staffId: string, by: string, source: Source, self?: Self): Promise<DutyRow> {
     const b = await c.body<{ declaredEndAt?: unknown; note?: unknown }>();
     const end = num(b.declaredEndAt);
     const declared = end && end > Date.now() && end - Date.now() <= 16 * 3600_000 ? new Date(end) : null;
@@ -81,20 +84,20 @@ export function registerDuty(r: Router, db: Db, h: Helpers): void {
        on conflict (staff_id) where status = 'on' do nothing returning *`,
       [staffId, source === 'handset' ? str(c.req.headers['x-device-key'], 64) || null : null, by, declared, source, note],
     );
-    if (ins.rows[0]) await h.audit(c, 'duty_sign_on', 'staff', staffId, { by, source, note, declaredEndAt: declared });
+    if (ins.rows[0]) await h.audit(c, 'duty_sign_on', 'staff', staffId, { by, source, note, declaredEndAt: declared }, self);
     return ins.rows[0] ?? (await latest(staffId))!;
   }
-  async function signOff(c: Ctx, staffId: string, by: string, source: Source): Promise<DutyRow | undefined> {
+  async function signOff(c: Ctx, staffId: string, by: string, source: Source, self?: Self): Promise<DutyRow | undefined> {
     const note = noteOf((await c.body<{ note?: unknown }>()).note);
     const up = await db.query<DutyRow>(
       "update duty_sessions set status = 'off', signed_off_at = now(), signed_off_by = $2, sign_off_source = $3, sign_off_note = $4 where staff_id = $1 and status = 'on' returning *",
       [staffId, by, source, note],
     );
-    if (up.rows[0]) await h.audit(c, 'duty_sign_off', 'staff', staffId, { by, source, note });
+    if (up.rows[0]) await h.audit(c, 'duty_sign_off', 'staff', staffId, { by, source, note }, self);
     return up.rows[0] ?? (await latest(staffId));
   }
   /** Code 26 on (unavailable) or off (back to Code 2). Only while on duty. */
-  async function code26(c: Ctx, staffId: string, by: string, source: Source): Promise<DutyRow> {
+  async function code26(c: Ctx, staffId: string, by: string, source: Source, self?: Self): Promise<DutyRow> {
     const b = await c.body<{ on?: unknown; note?: unknown }>();
     if (typeof b.on !== 'boolean') throw new HttpError(422, 'invalid', 'on must be true or false.');
     const availability = b.on ? 'unavailable' : 'available';
@@ -106,7 +109,7 @@ export function registerDuty(r: Router, db: Db, h: Helpers): void {
       [staffId, availability, note, by],
     );
     if (!up.rows[0]) throw new HttpError(409, 'off_duty', 'Sign on for duty first.');
-    await h.audit(c, b.on ? 'duty_code26' : 'duty_code2', 'staff', staffId, { by, source, note });
+    await h.audit(c, b.on ? 'duty_code26' : 'duty_code2', 'staff', staffId, { by, source, note }, self);
     return up.rows[0];
   }
 
@@ -132,16 +135,16 @@ export function registerDuty(r: Router, db: Db, h: Helpers): void {
 
   r.on('GET', '/api/duty/me', async (c) => view(await latest((await me(c)).staffId)));
   r.on('POST', '/api/duty/me/sign-on', async (c) => {
-    const { staffId, p } = await me(c);
-    return view(await signOn(c, staffId, `${p.name} (${staffId})`, selfSource(c)));
+    const { staffId, p, self } = await me(c);
+    return view(await signOn(c, staffId, `${p.name} (${staffId})`, selfSource(c), self));
   });
   r.on('POST', '/api/duty/me/code26', async (c) => {
-    const { staffId, p } = await me(c);
-    return view(await code26(c, staffId, `${p.name} (${staffId})`, selfSource(c)));
+    const { staffId, p, self } = await me(c);
+    return view(await code26(c, staffId, `${p.name} (${staffId})`, selfSource(c), self));
   });
   r.on('POST', '/api/duty/me/sign-off', async (c) => {
-    const { staffId, p } = await me(c);
-    const out = view(await signOff(c, staffId, `${p.name} (${staffId})`, selfSource(c)));
+    const { staffId, p, self } = await me(c);
+    const out = view(await signOff(c, staffId, `${p.name} (${staffId})`, selfSource(c), self));
     // D32: signing off ends this session (the handset signs in again for the next duty).
     await h.onSignOff?.({ accountId: p.userId, tokenHash: p.session?.tokenHash });
     return out;

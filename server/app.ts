@@ -174,8 +174,9 @@ export function createApp(db: Db, cfg: Config) {
     // Never refuse a Code 1 for want of an officer number: it is raised as "unknown" (device key kept).
     return row?.officer_number?.trim() || 'unknown';
   };
-  const audit = (c: Ctx, action: string, entity: string, id: string, data?: unknown) =>
-    db.query('insert into audit_log (actor, role, action, entity, entity_id, data) values ($1,$2,$3,$4,$5,$6)', [c.staff ? `${c.staff.name} (${c.staff.id})` : 'system', c.staff?.role ?? 'system', action, entity, id, data === undefined ? null : JSON.stringify(data)]);
+  /** Audited as the console staff member, else as `self` (an officer acting from their own handset), else "system". */
+  const audit = (c: Ctx, action: string, entity: string, id: string, data?: unknown, self?: { actor: string; role: string }) =>
+    db.query('insert into audit_log (actor, role, action, entity, entity_id, data) values ($1,$2,$3,$4,$5,$6)', [c.staff ? `${c.staff.name} (${c.staff.id})` : self?.actor ?? 'system', c.staff?.role ?? self?.role ?? 'system', action, entity, id, data === undefined ? null : JSON.stringify(data)]);
   /** Review R07: the class of notice this server acts on (test notices in test issue mode). */
   const modeClass = (): 'test' | 'operational' => (cfg.testIssues ? 'test' : 'operational');
   /**

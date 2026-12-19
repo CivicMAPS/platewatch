@@ -425,6 +425,10 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     const duty = async (id: string) => ((await call('GET', '/api/console/duty', { session: temps.sup })).json.staff as Record<string, unknown>[]).find((x) => x.id === id)!;
     expect(await duty(temps.officerId)).toMatchObject({ code: 'code26', source: 'handset', availabilityNote: 'Meal break', availabilityBy: expect.stringContaining('Officer 4471') });
     expect((await officer('/api/duty/me/code26', { on: false, note: 'ignored' })).json).toMatchObject({ code: 'code2', session: { availabilityNote: null } });
+    // The officer's own handset actions are audited as the officer, not "system".
+    const own = (await dbA.query("select action, actor, role from audit_log where entity = 'staff' and entity_id = $1 order by id", [temps.officerId])).rows;
+    expect(own.map((r) => r.action)).toEqual(expect.arrayContaining(['duty_sign_on', 'duty_code26', 'duty_code2']));
+    for (const r of own) expect(r).toMatchObject({ actor: expect.stringContaining('Officer 4471'), role: 'officer' });
     // An officer cannot log duty for others.
     expect((await officer(`/api/duty/officers/${temps.secondId}/sign-on`, {})).status).toBe(403);
     // Officer 4472 has no handset to hand: the supervisor logs Code 2, Code 26 and the sign-off by radio.

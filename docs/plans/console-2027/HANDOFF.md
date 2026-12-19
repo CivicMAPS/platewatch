@@ -12,6 +12,13 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Duty: an officer's own handset actions are audited as the officer
+
+- Before this, Code 2, Code 26 and sign-off from the officer's own handset were audited with actor "system", because a handset request carries no console staff member.
+- `server/app.ts` `audit(...)` takes an optional `self { actor, role }`, used only when no console staff member is on the request. In `server/duty.ts`, `me()` returns `self` (name, staff id and staff role), and `signOn`, `signOff` and `code26` pass it on. Radio and console paths are unchanged.
+- Test: in `tests/identity.test.ts` (Code 2 and Code 26 test), the officer's own rows have actor "Officer 4471 (…)" and role officer. It failed before the fix.
+- Checks: typecheck, Vitest 140 files / 1,786 passed, server:build, console:build, smoke:sign-in, smoke:console-next, smoke:backend.
+
 ### 19/12/2026 · Navigation built as approved
 
 - The owner approved the designs on 19/12/2026, with one caveat. "Payments" stays for now, but the section is to be renamed for the notice's life cycle after issue (reviews, court, payment), and Payments will become one page inside it. See README decision 3a.

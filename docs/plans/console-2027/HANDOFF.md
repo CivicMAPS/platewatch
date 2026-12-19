@@ -47,6 +47,19 @@ Read this section first. It is the whole state of the console rebuild and the wo
     3. Check for anything time-of-day dependent, for example the time-of-day activation windows the owner asked for (14:00–18:00 AEDT) or a council-day rule.
     4. Find and fix the real cause, with a test, before building E.
 
+### FIRST: a real regression to fix (found 20/12/2026 00:25 AEDT)
+
+- The CI `backend` job on da4851d fails in `scripts/smoke-handset-sign-in.mjs` (about line 342), at "Timed out waiting for pin.reset in Audit". This is caused by the Audit page change (decision 3g, commit f5daa79).
+- That smoke still opens `/console/next/audit` and expects the old branch-wide list: `[data-audit-action="pin.reset"]`, `account.disabled`, `device.claimed` and `login.device_refused`. The page now opens blank; a trail shows only for a chosen person, as `[data-trail-action]` rows in `StaffTrail`.
+- **Fix:** rewrite that step to follow decision 3g:
+  1. Check the page opens blank.
+  2. Type an officer (for example 4471) in `[data-testid=audit-search]`, then pick them (`[data-testid=audit-pick]`).
+  3. Expect their account events in About them (`pin.reset`, `login.email`, `device.claimed`). The trail includes the council account events only when the roster entry has `account_id`; check the smoke's data and adjust.
+  4. Check `account.disabled` on 4473's trail, or drop that check if 4473 has no roster entry.
+  5. Check `login.device_refused` on the person it concerns.
+- Rebuild before running it: `npm run build && npm run server:build && npm run console:build`, then `npm run smoke:sign-in` with the test database URL and `CHROME_PATH`.
+- Do not bring back a branch-wide list to make the old step pass. Decision 3g forbids it.
+
 ### Outstanding work, in order
 
 0. ~~Audit page blank until a person is chosen~~ (decision 3g): done 19/12/2026, see the log.

@@ -30,7 +30,7 @@ export default function PostingPage() {
               <tbody>
                 {rows.map((x) => (
                   <tr key={x.number} data-post-row={x.number} className="[&>td]:align-middle">
-                    <td className="whitespace-nowrap font-mono text-[13px]"><Link to={`/infringements/${encodeURIComponent(x.number)}`}>{fmtIN(x.number)}</Link></td>
+                    <td className="whitespace-nowrap font-mono text-[13px]"><Link className="text-civic-secondary underline" to={`/infringements/${encodeURIComponent(x.number)}`}>{fmtIN(x.number)}</Link></td>
                     <td>{x.plate ? <Plate plate={x.plate} /> : '—'}</td>
                     <td className="font-mono">{x.offenceCode || '—'}</td>
                     <td className="whitespace-nowrap font-mono text-[13px]">{stamp(x.issuedAt)}</td>

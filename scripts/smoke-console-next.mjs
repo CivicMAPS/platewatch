@@ -139,6 +139,13 @@ async function main() {
   const rr = await fetch(`${ORIGIN}/api/public/com/notices/${n1}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ plate: 'SMK702', grounds: 'not_an_offence', explanation: 'I paid by app before I left (smoke test).', name: 'Test Customer', email: 'customer@example.com' }) }).then((r) => r.json());
   if (!rr.reference) throw new Error(`review request: ${JSON.stringify(rr)}`);
+  // An online payment that arrived for a notice to be posted (test mode), as the Stripe webhook leaves it.
+  { const db = new pg.Client({ connectionString: DB }); await db.connect();
+    // The council's data is in its own schema (platewatch_<context>), the one holding infringements.
+    const { table_schema: schema } = (await db.query("select table_schema from information_schema.tables where table_name = 'infringements' and table_schema like 'platewatch\\_%'")).rows[0];
+    await db.query(`set search_path to "${schema}"`);
+    await db.query("insert into notice_payments (id, number, provider, account, session_id, amount_cents, livemode, status, problem, settled_at) values (gen_random_uuid(), $1, 'stripe', 'acct_smoke', 'cs_test_smoke', 9900, false, 'refund_required', 'Notice already paid (smoke test)', now())", [n2]);
+    await db.end(); }
 
   const shots = process.env.SMOKE_SCREENSHOTS ?? join(root, 'smoke-screenshots');
   await mkdir(shots, { recursive: true });
@@ -230,6 +237,17 @@ async function main() {
     await until(() => p.$eval('[data-testid=review-card]', (c) => c.textContent.includes('Upheld: notice stands')), 'the closed request');
     check((await p.$eval('[data-testid=review-card]', (c) => c.textContent)).includes('Closed'), 'Close request records the outcome and closes it', 'closed');
     await p.screenshot({ path: join(shots, 'console-next-reviews.png') });
+
+    // Online payments: refunds needed first, linked to the notice.
+    await p.goto(`${ORIGIN}/console/next/online`);
+    await until(() => p.evaluate(() => !!document.querySelector('[data-online-row=cs_test_smoke]')), 'the online payment');
+    const pay = await p.$eval('[data-online-row=cs_test_smoke]', (r) => r.textContent);
+    check(pay.includes('$99.00') && /refund required \(test\)/i.test(pay) && pay.includes('Notice already paid'), 'an online payment shows its amount, Refund required (test) and the note', pay);
+    await clickUntil(p, '[data-online-row=cs_test_smoke] a', () => location.pathname.includes('/infringements/'));
+    check((await path()) === `/console/next/infringements/${n2}`, 'its notice opens from the row', await path());
+    await p.goto(`${ORIGIN}/console/next/online`);
+    await until(() => p.evaluate(() => !!document.querySelector('[data-online-row=cs_test_smoke]')), 'the online payment');
+    await p.screenshot({ path: join(shots, 'console-next-online.png') });
 
     // To post: a notice served by post is queued; Mark posted takes it off and records it on the notice.
     await p.goto(`${ORIGIN}/console/next/posting`);

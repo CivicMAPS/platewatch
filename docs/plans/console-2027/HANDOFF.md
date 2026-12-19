@@ -12,6 +12,12 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Step 3: Online payments page
+
+- `features/online/OnlinePage.tsx`: Stripe payments from the public look-up (`GET /api/console/online-payments`), refunds needed first, with columns Notice (links to it), plate, amount, status pill ("(test)" when not live mode), started, settled, Stripe session and note. Notice links on To post and here are now styled as links.
+- Smoke: inserts a `refund_required` test payment straight into the council's schema. The council's tables are in `platewatch_<context>`, not `public`; look the schema up from `information_schema.tables` where `infringements` lives. The row shows "$99.00", "Refund required (test)" and the note, and its notice opens from the row. Screenshot `console-next-online.png`.
+- Next: Pay portal (`VIEWS.pay`, `GET /api/console/pay` and `/api/console/pay/payments?status=open`).
+
 ### 19/12/2026 · Step 3: Review requests page
 
 - `features/reviews/ReviewsPage.tsx`: customer review requests, open first, with "· N open" in the title. Each card is `features/infringements/ReviewCard.tsx`, the same card a notice shows. Close request is disabled until an outcome is written (testid `close-review`).

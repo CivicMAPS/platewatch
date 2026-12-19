@@ -12,6 +12,7 @@ import InfringementsPage from '../features/infringements/InfringementsPage';
 import PostingPage from '../features/posting/PostingPage';
 import SightingsPage from '../features/sightings/SightingsPage';
 import ReviewsPage from '../features/reviews/ReviewsPage';
+import OnlinePage from '../features/online/OnlinePage';
 import { ToastProvider } from '../components/ui';
 import { allowed, PAGE_LABEL, type PageKey } from './nav';
 
@@ -24,6 +25,7 @@ const PAGES: Partial<Record<PageKey, () => ReactNode>> = {
   posting: () => <PostingPage />,
   sightings: () => <SightingsPage />,
   reviews: () => <ReviewsPage />,
+  online: () => <OnlinePage />,
   infringements: () => <Routes><Route index element={<InfringementsPage />} /><Route path=":number" element={<InfringementsPage />} /></Routes>,
 };
 

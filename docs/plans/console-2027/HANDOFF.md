@@ -12,6 +12,13 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Step 3: Pay portal page
+
+- `features/pay/PayPage.tsx`: the branch's payment page link, one card per route (PayID, PayTo, Test) with On / On, not usable / Off and why it can't be used, PayID details, and Save / Switch (compliance lead only, `PUT /api/console/pay/settings`). Below is the Payments table (open by default; Show all), where managers have Confirm received (PayID, bank reference by prompt, amount must match) and Cancel (note by prompt).
+- Inputs are uppercase by the CivicMAPS rule in `colors_and_type.css` (all but password and email). Kept as the design system has it.
+- Smoke: inserts a made-up PayID payment (`PWSMOKE1`) in the council schema. The portal link and routes show, and there is no switch for a supervisor. Confirm received with a bank reference confirms it, and it shows under Show all. Screenshot `console-next-pay.png`.
+- Next: Paid sessions (`VIEWS.payments`, `GET/POST /api/console/paid-sessions`), then 701/702 (`VIEWS.analytics`).
+
 ### 19/12/2026 · Step 3: Online payments page
 
 - `features/online/OnlinePage.tsx`: Stripe payments from the public look-up (`GET /api/console/online-payments`), refunds needed first, with columns Notice (links to it), plate, amount, status pill ("(test)" when not live mode), started, settled, Stripe session and note. Notice links on To post and here are now styled as links.

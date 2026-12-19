@@ -145,6 +145,8 @@ async function main() {
     const { table_schema: schema } = (await db.query("select table_schema from information_schema.tables where table_name = 'infringements' and table_schema like 'platewatch\\_%'")).rows[0];
     await db.query(`set search_path to "${schema}"`);
     await db.query("insert into notice_payments (id, number, provider, account, session_id, amount_cents, livemode, status, problem, settled_at) values (gen_random_uuid(), $1, 'stripe', 'acct_smoke', 'cs_test_smoke', 9900, false, 'refund_required', 'Notice already paid (smoke test)', now())", [n2]);
+    // A PayID payment the payer started for the first notice, awaiting the bank (made-up reference).
+    await db.query("insert into payments (id, number, provider, amount_cents, reference, status, instructions) values (gen_random_uuid(), $1, 'payid', 9900, 'PWSMOKE1', 'awaiting_payment', '{}')", [n1]);
     await db.end(); }
 
   const shots = process.env.SMOKE_SCREENSHOTS ?? join(root, 'smoke-screenshots');
@@ -248,6 +250,18 @@ async function main() {
     await p.goto(`${ORIGIN}/console/next/online`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-online-row=cs_test_smoke]')), 'the online payment');
     await p.screenshot({ path: join(shots, 'console-next-online.png') });
+
+    // Pay portal: the branch's link and routes; a supervisor confirms a PayID payment from the bank statement.
+    await p.goto(`${ORIGIN}/console/next/pay`);
+    await until(() => p.evaluate(() => !!document.querySelector('[data-pay-row=PWSMOKE1]')), 'the PayID payment');
+    check((await p.$eval('[data-testid=portal-link]', (a) => a.textContent)).startsWith(ORIGIN) && !!(await p.$('[data-route=payid]')) && !(await p.$('[data-testid=route-switch]')),
+      'the pay portal shows the branch link and its routes; only the compliance lead may switch them', await p.$eval('[data-testid=portal-link]', (a) => a.textContent));
+    answer = 'BANK-SMOKE-1';
+    await clickUntil(p, '[data-pay-row=PWSMOKE1] [data-testid=confirm-pay]', () => !document.querySelector('[data-pay-row=PWSMOKE1]'));
+    await clickUntil(p, '[data-testid=pay-filter]', () => !!document.querySelector('[data-pay-row=PWSMOKE1]'));
+    const conf = await p.$eval('[data-pay-row=PWSMOKE1]', (r) => r.textContent);
+    check(conf.includes('Confirmed') && conf.includes('BANK-SMOKE-1'), 'Confirm received with the bank reference confirms it (shown under Show all)', conf);
+    await p.screenshot({ path: join(shots, 'console-next-pay.png') });
 
     // To post: a notice served by post is queued; Mark posted takes it off and records it on the notice.
     await p.goto(`${ORIGIN}/console/next/posting`);

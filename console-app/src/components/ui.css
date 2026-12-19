@@ -1,0 +1,51 @@
+/* Status parts carried over from the current console (server/console/console.css), on the CivicMAPS
+   status tokens. Red is reserved for Code 1: the soft Code 1 (hot-list) banner is amber. */
+@layer components {
+  .pill { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; border: 1px solid; white-space: nowrap; }
+  .pill::before { font-weight: 900; }
+  .pill.alert { color: var(--status-alert-strong); background: var(--status-alert-bg); border-color: var(--status-alert-border); }
+  .pill.alert::before { content: "!"; }
+  .pill.pending { color: var(--status-pending-strong); background: var(--status-pending-bg); border-color: var(--status-pending-border); }
+  .pill.pending::before { content: "◷"; }
+  .pill.active { color: var(--status-active-strong); background: var(--status-active-bg); border-color: var(--status-active-border); }
+  .pill.active::before { content: "✓"; }
+  .pill.inactive { color: var(--civic-neutral-600); background: var(--status-inactive-bg); border-color: var(--status-inactive-border); }
+  .pill.inactive::before { content: "–"; }
+  .pill.issued { color: var(--status-issued-strong); background: var(--status-issued-bg); border-color: var(--status-issued-border); }
+  .pill.issued::before { content: "✓"; }
+  .pill.code1 { color: #fff; background: var(--status-emergency); border-color: var(--status-emergency); }
+  .pill.code1::before { content: "!"; }
+  .plate { font-family: var(--font-mono); font-weight: 700; letter-spacing: .08em; border: 2px solid #111; border-radius: 4px; padding: 0 6px; background: #fff; color: #111; white-space: nowrap; }
+
+  .hot-banner { display: grid; grid-template-columns: auto 1fr auto auto; gap: 14px; align-items: center; padding: 10px 14px; border-radius: 8px; border: 3px solid var(--status-alert); background: var(--status-alert-bg); color: var(--civic-neutral-900); animation: hot-flash 1s steps(1, end) infinite; }
+  .hot-banner .beacon { width: 16px; height: 16px; border-radius: 50%; background: var(--status-alert); box-shadow: 0 0 0 4px var(--status-alert-border); }
+  .hot-banner .label { font-weight: 800; letter-spacing: .06em; color: var(--status-alert-text); }
+  .hot-banner .timer { font-family: var(--font-mono); font-weight: 700; font-size: 18px; color: var(--status-alert-text); }
+  .hot-banner .meta { color: var(--civic-neutral-800); font-size: 14px; }
+  .hot-banner .act { border-radius: 6px; padding: 8px 14px; font-weight: 600; min-height: 40px; border: 1px solid var(--civic-neutral-300); background: var(--civic-surface); color: var(--civic-neutral-900); }
+  .hot-banner .act.ack { background: var(--civic-primary-dark); color: #fff; border-color: var(--civic-primary-dark); letter-spacing: .04em; }
+  .hot-banner .act.ok { background: var(--status-active-strong); color: #fff; border-color: var(--status-active-strong); }
+  .hot-banner .act.danger { background: var(--status-emergency); color: #fff; border-color: var(--status-emergency); }
+  .hot-banner.code1 { border-color: var(--status-emergency-deep); background: var(--status-emergency); color: #fff; animation: code1-flash 1s steps(1, end) infinite; }
+  .hot-banner.code1 .beacon { background: #fff; box-shadow: 0 0 0 4px var(--status-emergency-border); }
+  .hot-banner.code1 .label, .hot-banner.code1 .timer, .hot-banner.code1 .meta, .hot-banner.code1 .meta a { color: #fff; }
+
+  dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 14px; }
+  dl.kv dt { color: var(--civic-neutral-600); }
+  dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+  .timeline li { border-left: 3px solid var(--civic-neutral-200); padding-left: 10px; font-size: inherit; line-height: 1.45; }
+  .thumbs { display: flex; gap: 8px; flex-wrap: wrap; }
+  .thumbs figure { margin: 0; }
+  .thumbs img { width: 220px; max-width: 100%; border-radius: 6px; border: 1px solid var(--civic-neutral-200); background: #000; display: block; }
+  .thumbs figcaption { font-size: 12px; color: var(--civic-neutral-600); margin-top: 2px; }
+  table.data { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table.data th { text-align: left; font-weight: 600; color: var(--civic-neutral-600); border-bottom: 1px solid var(--civic-neutral-200); padding: 6px 8px; white-space: nowrap; }
+  table.data td { border-bottom: 1px solid var(--civic-neutral-100); padding: 7px 8px; vertical-align: top; }
+  table.data tr.clickable { cursor: pointer; }
+  table.data tr.clickable:hover td, table.data tr.selected td { background: var(--civic-neutral-50); }
+}
+@keyframes hot-flash { 0% { background: var(--status-alert); } 50% { background: var(--status-alert-bg); } }
+@keyframes code1-flash { 0% { background: var(--status-emergency); } 50% { background: var(--status-emergency-deep); } }
+@media (prefers-reduced-motion: reduce) { .hot-banner, .hot-banner.code1 { animation: none; border-width: 4px; } }
+@media (max-width: 700px) { .hot-banner { grid-template-columns: auto 1fr; } }

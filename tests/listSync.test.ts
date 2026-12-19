@@ -127,6 +127,14 @@ describe('WS5: lists on the backend, device side', () => {
     expect(await enqueueLists()).toBe(1);
   });
 
+  it('decision 3c: once the server keeps lists local, no list goes up, not even the officer\'s own', async () => {
+    await applyRemoteList(hot({ id: 'mine', source: { origin: 'officer', serviceDay: '2026-12-19' } }));
+    const mine = (await getList('mine'))!;
+    expect(listGoesUp(mine, 'enforcementmaps')).toBe(true);
+    expect(listGoesUp(mine, 'enforcementmaps', true)).toBe(false);
+    expect(listGoesUp(mine, 'development', true)).toBe(false);
+  });
+
   it('a tag from another handset is applied unless this device has a newer tag or removal', async () => {
     const tag = { key: 'TAG1', plate: 'TAG1', kind: 'disability' as const, createdAt: 100, sourceScanId: 's', confirmedDay: '2026-12-07' };
     expect(await applyRemoteFlag(tag)).toBe(true);

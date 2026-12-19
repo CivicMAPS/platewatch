@@ -38,7 +38,7 @@ import { hotLogView } from './ui/views/hotLog';
 import { alertsView, dayView, historyView, plateView } from './ui/views/history';
 import { issuedListView, issuedPackageView } from './ui/views/issued';
 import { mapView } from './ui/views/map';
-import { reportRestrictionsView } from './ui/views/reportRestrictions';
+import { missingListView, reportRestrictionsView } from './ui/views/reportRestrictions';
 import { temporaryListsView } from './ui/views/temporaryLists';
 
 // A live web update that does not get this far is rolled back to the previous bundle.
@@ -54,6 +54,7 @@ const app = new App(root)
   .route('/list/:id', listDetailView)
   .route('/list/:id/edit', listFormView)
   .route('/list/:id/report', reportRestrictionsView)
+  .route('/report-list', missingListView)
   .route('/scan/:id', scanView)
   .route('/record/:id', recordView)
   .route('/text', textReaderView)

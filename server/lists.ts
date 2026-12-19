@@ -134,6 +134,12 @@ export function registerLists(
     /** The context's clock and time zone: a delete check names lists scanned since local midnight. */
     now?: () => number;
     timeZone?: string;
+    /**
+     * Owner 19/12/2026 (console decision 3c): once handsets are in authorised use (handset sign-in
+     * on), lists are published from the console only. A list an officer makes stays on that
+     * handset, so handset list writes are refused.
+     */
+    listsLocal?: boolean;
   },
 ): void {
   const change = <T>(fn: (q: Tx) => Promise<T>) => tx(db, async (q) => {
@@ -204,6 +210,7 @@ export function registerLists(
   r.on('PUT', '/api/lists/:id', async (c) => {
     await deps.needDevice(c);
     const officer = await deps.deviceOfficer(c);
+    if (deps.listsLocal) throw new HttpError(403, 'lists_local', 'Lists are published from the console. A list made on a handset stays on that handset.');
     const id = str(c.params.id, 128);
     if (!id) throw new HttpError(400, 'list', 'List id required.');
     const b = await c.body<{ list?: unknown; deleted?: { at?: unknown } }>();
@@ -237,7 +244,7 @@ export function registerLists(
     const { rows } = mode === 'development'
       ? await db.query<Row>('select * from lists where change_no > $1 order by change_no limit $2', [after, PAGE])
       : await db.query<Row>("select * from lists where change_no > $1 and (source = 'system' or owner_officer = $3) order by change_no limit $2", [after, PAGE, officer]);
-    return { mode, lists: rows.map(wire), cursor: rows.length ? Number(rows.at(-1)!.change_no) : after, more: rows.length === PAGE };
+    return { mode, listsLocal: deps.listsLocal === true, lists: rows.map(wire), cursor: rows.length ? Number(rows.at(-1)!.change_no) : after, more: rows.length === PAGE };
   });
 
   /* ─────────── Console (CommandMAPS stand-in) ─────────── */

@@ -200,6 +200,74 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(Buffer.from(await photo.arrayBuffer()).equals(jpeg)).toBe(true);
   });
 
+  it('decision 3c: a manager links a report to its published list or closes it with a reason; each report keeps its own trail', async () => {
+    const jpeg = Buffer.from('fake-sign-for-settling');
+    const sha = createHash('sha256').update(jpeg).digest('hex');
+    const send = (id: string, street: string) => call('PUT', `/api/restriction-reports/${id}`, { body: { kind: 'missing_list', street, fromStreet: 'Demo Rd', toStreet: 'Example Pde', suburb: 'Testville', side: 'north', officerNumber: '4471', reportedAt: t(9), location: null, photo: { sha256: sha, jpegBase64: jpeg.toString('base64') } } });
+    const open0 = Number((await call('GET', '/api/console/summary', { staff: sup })).json.reports_open);
+    await send('st1', 'Sample Street');
+    await send('st1', 'Sample Street');
+    await send('st2', 'Trial Street');
+    expect((await call('GET', '/api/console/summary', { staff: sup })).json.reports_open).toBe(open0 + 2);
+    const trail = (id: string) => call('GET', `/api/console/restriction-reports/${id}/audit`, { staff: 'D1' }).then((r) => r.json.audit as { action: string; actor: string; role: string }[]);
+    // Received once, as the officer who sent it, however often the handset resends.
+    expect(await trail('st1')).toEqual([expect.objectContaining({ action: 'report_received', actor: 'officer 4471', role: 'officer' })]);
+    // Dispatch reads; only managers settle.
+    expect((await call('POST', '/api/console/restriction-reports/st1/close', { staff: 'D1', body: { reason: 'duplicate' } })).status).toBe(403);
+    expect((await call('POST', '/api/console/restriction-reports/st1/close', { staff: sup, body: { reason: 'nope' } })).status).toBe(422);
+    expect((await call('POST', '/api/console/restriction-reports/st1/close', { staff: sup, body: { reason: 'other' } })).json).toMatchObject({ error: 'note' });
+    expect((await call('POST', '/api/console/restriction-reports/st1/close', { staff: sup, body: { reason: 'duplicate', note: 'Same as an earlier report' } })).json).toEqual({ id: 'st1', status: 'closed' });
+    expect((await call('POST', '/api/console/restriction-reports/st1/close', { staff: sup, body: { reason: 'duplicate' } })).status).toBe(409);
+    expect((await call('POST', '/api/console/restriction-reports/none/close', { staff: sup, body: { reason: 'duplicate' } })).status).toBe(404);
+    // Linked only to a kerb list published from the console.
+    expect((await call('POST', '/api/console/restriction-reports/st2/link', { staff: sup, body: { listId: 'not-a-list' } })).status).toBe(422);
+    const kerb = { id: 'kerb-trial', type: 'hot', name: 'Trial Street published', notes: '', createdAt: t(7), updatedAt: t(10), entries: [], source: { origin: 'system', importedFrom: 'kerb.json', importedAt: t(10) } };
+    expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [kerb], from: 'kerb.json' } })).json).toEqual({ published: 1 });
+    expect((await call('POST', '/api/console/restriction-reports/st2/link', { staff: sup, body: { listId: 'kerb-trial' } })).json).toEqual({ id: 'st2', status: 'published' });
+    const reports = (await call('GET', '/api/console/restriction-reports', { staff: 'D1' })).json;
+    expect(reports.closeReasons).toMatchObject({ duplicate: 'Duplicate report', other: 'Other' });
+    expect(reports.reports.find((r: { id: string }) => r.id === 'st1')).toMatchObject({ status: 'closed', closeReason: 'duplicate', closeNote: 'Same as an earlier report', resolvedBy: expect.stringContaining('(S1)') });
+    expect(reports.reports.find((r: { id: string }) => r.id === 'st2')).toMatchObject({ status: 'published', publishedListId: 'kerb-trial', publishedListName: 'Trial Street published' });
+    expect((await trail('st2')).map((e) => e.action)).toEqual(['report_published', 'report_received']);
+    expect((await call('GET', '/api/console/summary', { staff: sup })).json.reports_open).toBe(open0);
+    expect((await call('GET', '/api/console/restriction-reports/none/audit', { staff: sup })).status).toBe(404);
+    // Later tests count the published lists: this one goes.
+    await db.query("delete from lists where id = 'kerb-trial'");
+  });
+
+
+  it('decision 3h: a person\'s trail has two views, about them and by them, kept apart', async () => {
+    type Row = { action: string; actor: string; entity: string };
+    const view = (id: string, v?: string) => call('GET', `/api/console/staff/${id}/audit${v ? `?view=${v}` : ''}`, { staff: 'D1' });
+    // By them: what the supervisor did, on any record, and only that.
+    const bySup = (await view(sup, 'by')).json.audit as Row[];
+    expect(bySup.length).toBeGreaterThan(0);
+    expect(bySup.every((r) => r.actor.endsWith(`(${sup})`))).toBe(true);
+    expect(bySup.some((r) => r.entity === 'restriction_report')).toBe(true);
+    // An officer's own handset actions are theirs (actor "officer <number>"), not on their record.
+    const byOfficer = (await view('O4471', 'by')).json.audit as Row[];
+    expect(byOfficer.some((r) => r.action === 'report_received' && r.actor === 'officer 4471')).toBe(true);
+    const aboutOfficer = (await view('O4471')).json.audit as Row[];
+    expect(aboutOfficer.some((r) => r.action === 'report_received')).toBe(false);
+    expect(aboutOfficer.every((r) => r.entity === 'staff')).toBe(true);
+    expect((await view('O4471', 'about')).json.audit).toEqual(aboutOfficer);
+    expect((await view('O4471', 'all')).status).toBe(400);
+    // Officers may not read either view.
+    expect((await call('GET', `/api/console/staff/${sup}/audit?view=by`, { staff: 'O4471' })).status).toBe(403);
+  });
+  it('decision 3c: a missing list is reported with no list named; a restrictions report still needs its list', async () => {
+    const jpeg = Buffer.from('fake-sign-for-a-missing-list');
+    const sha = createHash('sha256').update(jpeg).digest('hex');
+    const missing = { kind: 'missing_list', street: 'Acland Street', fromStreet: 'Barkly St', toStreet: 'Carlisle St', suburb: 'St Kilda', side: 'east', note: '2P 8am-6pm', officerNumber: '4471', reportedAt: t(9), location: null, photo: { sha256: sha, jpegBase64: jpeg.toString('base64') } };
+    expect((await call('PUT', '/api/restriction-reports/ml1', { body: { ...missing, kind: 'other' } })).status).toBe(400);
+    expect((await call('PUT', '/api/restriction-reports/ml1', { body: { ...missing, street: '' } })).status).toBe(422);
+    // Without the kind it is a restrictions report, which names its list.
+    expect((await call('PUT', '/api/restriction-reports/ml1', { body: { ...missing, kind: undefined } })).json).toMatchObject({ message: 'listedSide is required.' });
+    expect((await call('PUT', '/api/restriction-reports/ml1', { body: missing })).json).toEqual({ id: 'ml1', received: true });
+    const reports = (await call('GET', '/api/console/restriction-reports', { staff: sup })).json.reports;
+    expect(reports.find((r: { id: string }) => r.id === 'ml1')).toMatchObject({ kind: 'missing_list', listId: null, listedSide: null, side: 'east', sideCorrected: false, street: 'Acland Street', fromStreet: 'Barkly St', toStreet: 'Carlisle St' });
+  });
+
   it('known-vehicle tags sync; a supervisor removes one with a reason; handsets pull the removal (WS3 4.3)', async () => {
     const tag = { plate: 'TAG001', kind: 'disability', createdAt: t(8), sourceScanId: 'st1', confirmedDay: '2026-11-21' };
     expect((await call('PUT', '/api/tags/TAG001', { body: tag })).json).toEqual({ key: 'TAG001', removed: false, permits: true, fieldPermits: true });
@@ -1238,6 +1306,34 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       } finally {
         base = root;
         await new Promise((r) => enforce.close(r));
+      }
+    });
+
+    it('decision 3c: with handset sign-in on, lists come from the console only and handset lists stay on the handset', async () => {
+      // listMode development is overridden: the EnforcementMAPS rules apply once lists are local.
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'development', listsLocal: true });
+      const local = createServer((req, res) => void handler(req, res));
+      await new Promise<void>((r) => local.listen(0, r));
+      const root = base;
+      base = `http://127.0.0.1:${(local.address() as AddressInfo).port}`;
+      try {
+        expect((await call('GET', '/api/devices/me')).json).toMatchObject({ listMode: 'enforcementmaps', listsLocal: true });
+        const start = (await pull(A)).cursor;
+        // Any handset write is refused: an officer's new list, an edit, a deletion.
+        for (const body of [{ list: hot('local-a', t(21), 'A chalking', 'officer') }, { list: hot('local-sys', t(21)) }, { deleted: { at: t(21) } }]) {
+          const res = await call('PUT', '/api/lists/local-a', { ...A, body });
+          expect(res.status).toBe(403);
+          expect(res.json).toMatchObject({ error: 'lists_local' });
+        }
+        expect((await call('GET', '/api/console/lists', { staff: sup })).json.lists).not.toContainEqual(expect.objectContaining({ id: 'local-a' }));
+        // Published from the console, it reaches every handset.
+        expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [hot('local-sys', t(22), 'Console published')], from: 'local.json' } })).json).toEqual({ published: 1 });
+        const pulled = await pull(B, start);
+        expect(pulled.listsLocal).toBe(true);
+        expect(pulled.lists.map((l: { id: string }) => l.id)).toEqual(['local-sys']);
+      } finally {
+        base = root;
+        await new Promise((r) => local.close(r));
       }
     });
 

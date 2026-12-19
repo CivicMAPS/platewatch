@@ -58,6 +58,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
   let ctxA = '';
   let ctxB = '';
   let identity: Identity;
+  const councilIds = { a: '', b: '' };
   let server: Server;
   let base = '';
   // From a second loopback address: sign-in is limited to 20 a minute per address.
@@ -110,10 +111,14 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     schemas.push(...contexts.map((x) => x.schema));
     dbA = (await openContext({ url: URL_ }, contexts.find((x) => x.id === ctxA)!.schema)).db;
     dbB = (await openContext({ url: URL_ }, contexts.find((x) => x.id === ctxB)!.schema)).db;
+    councilIds.a = contexts.find((x) => x.id === ctxA)!.councilId;
+    councilIds.b = contexts.find((x) => x.id === ctxB)!.councilId;
     identity = createIdentity({ ctl, flushEveryMs: 0, contexts: contexts.map((x) => ({ id: x.id, db: x.id === ctxA ? dbA : dbB, councilId: x.councilId, branchKey: x.branchKey, legacy: x.legacy })) });
     const app = (db: Db, council: string) => createApp(db, {
       council, deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY,
       locationAccess: identity.locationAccess,
+      councilAudit: (limit) => identity.councilAudit(council === codeA ? councilIds.a : councilIds.b, limit),
+      accountAudit: (accountId, limit) => identity.accountAudit(council === codeA ? councilIds.a : councilIds.b, accountId, limit),
       onDutySignOff: async ({ accountId, tokenHash }) => void (await identity.endSessions(tokenHash ? { tokenHash } : { accountId }, 'duty_sign_off')),
     });
     const front = createFront([
@@ -198,6 +203,18 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect((await ctl.query("select action from audit_log where account_id = $1 order by id", [officer.account.id])).rows.map((r) => r.action)).toEqual(
       expect.arrayContaining(['login.badge_refused', 'login.email', 'password.changed', 'login.badge']),
     );
+  });
+
+  it("the compliance lead's console audit adds the council's sign-in and account events; a team supervisor's does not", async () => {
+    const councilB = (await ctl.query<{ council_id: string }>('select council_id from contexts where id = $1', [ctxB])).rows[0]!.council_id;
+    await identity.audit({ councilId: councilB, actor: 'someone in B', action: 'login.failed' });
+    const lead = (await call('GET', '/api/console/audit', { session: temps.lead })).json.audit as { at: string; action: string; actor: string }[];
+    const actions = lead.map((a) => a.action);
+    expect(actions).toEqual(expect.arrayContaining(['account.created', 'password.changed', 'login.badge_refused']));
+    expect(lead.some((a) => a.actor === 'someone in B')).toBe(false);
+    expect(lead.map((a) => a.at)).toEqual([...lead.map((a) => a.at)].sort().reverse());
+    const sup = (await call('GET', '/api/console/audit', { session: temps.sup })).json.audit as { action: string }[];
+    expect(sup.some((a) => a.action.includes('.'))).toBe(false);
   });
 
   it('a handset session is tied to its device key, its officer comes from the session, and other councils are refused and audited', async () => {
@@ -388,8 +405,16 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect((await call('POST', '/api/duty/me/sign-on', { device: true, session: temps.officer, body: {} })).json.status).toBe('on'); // idempotent
     const duty = (await call('GET', '/api/console/duty', { session: temps.sup })).json.staff;
     expect(duty.find((x: { id: string }) => x.id === temps.officerId)).toMatchObject({ hasAccount: true, dutyId: expect.any(String) });
-    // Supervisors cannot put roster-only staff on duty.
-    expect((await call('POST', '/api/duty/officers/S-legacy/sign-on', { session: temps.sup })).status).toBe(422);
+    // D52 (owner 19/12/2026, no Roster tick): roster-only staff go on duty by radio like anyone else.
+    await dbA.query("insert into staff (id, name, role, team) values ('S-radio', 'Sgt Radio', 'team_supervisor', 'A')");
+    expect((await recipients()).staffIds).not.toContain('S-radio');
+    expect((await call('POST', '/api/duty/officers/S-radio/sign-on', { session: temps.sup, body: { note: 'no handset' } })).json).toMatchObject({ status: 'on', code: 'code2', session: { source: 'radio' } });
+    expect((await recipients()).staffIds).toContain('S-radio');
+    expect((await call('GET', '/api/console/duty', { session: temps.sup })).json.staff.find((x: { id: string }) => x.id === 'S-radio')).toMatchObject({ hasAccount: false, code: 'code2', shiftTick: false });
+    // The old console's tick still shows, until it is switched off.
+    expect((await call('GET', '/api/console/duty', { session: temps.sup })).json.staff.find((x: { id: string }) => x.id === 'S-legacy')).toMatchObject({ code: 'off', shiftTick: true });
+    expect((await call('POST', '/api/duty/officers/S-radio/sign-off', { session: temps.sup, body: {} })).json).toMatchObject({ status: 'off' });
+    expect((await recipients()).staffIds).not.toContain('S-radio');
   });
 
   it('Code 2 and Code 26 from the handset; dispatch and supervisors log them by radio, with notes, audited (D52)', async () => {
@@ -401,6 +426,10 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     const duty = async (id: string) => ((await call('GET', '/api/console/duty', { session: temps.sup })).json.staff as Record<string, unknown>[]).find((x) => x.id === id)!;
     expect(await duty(temps.officerId)).toMatchObject({ code: 'code26', source: 'handset', availabilityNote: 'Meal break', availabilityBy: expect.stringContaining('Officer 4471') });
     expect((await officer('/api/duty/me/code26', { on: false, note: 'ignored' })).json).toMatchObject({ code: 'code2', session: { availabilityNote: null } });
+    // The officer's own handset actions are audited as the officer, not "system".
+    const own = (await dbA.query("select action, actor, role from audit_log where entity = 'staff' and entity_id = $1 order by id", [temps.officerId])).rows;
+    expect(own.map((r) => r.action)).toEqual(expect.arrayContaining(['duty_sign_on', 'duty_code26', 'duty_code2']));
+    for (const r of own) expect(r).toMatchObject({ actor: expect.stringContaining('Officer 4471'), role: 'officer' });
     // An officer cannot log duty for others.
     expect((await officer(`/api/duty/officers/${temps.secondId}/sign-on`, {})).status).toBe(403);
     // Officer 4472 has no handset to hand: the supervisor logs Code 2, Code 26 and the sign-off by radio.
@@ -416,6 +445,34 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect(audit.rows.map((r) => [r.action, r.data.source, r.data.note])).toEqual([
       ['duty_sign_on', 'radio', 'Handset flat'], ['duty_code26', 'radio', 'Court'], ['duty_sign_off', 'radio', 'End of shift'],
     ]);
+  });
+
+  it("one person's audit trail follows the CommandMAPS tiers: console roles in their branch, not officers; the lead by account", async () => {
+    type Row = { at: string; action: string; entity: string; entity_id: string; actor: string };
+    const trail = async (session: string, path = `/api/console/staff/${temps.officerId}/audit`) => call('GET', path, { session });
+    // Dispatch reads it too (CommandMAPS: read-only roles, within their own branch).
+    await dbA.query("insert into staff (id, name, role, team) values ('S-disp', 'Disp One', 'dispatch', 'A') on conflict do nothing");
+    const asDispatch = await call('GET', `/api/console/staff/${temps.officerId}/audit`, { token: CONSOLE, headers: { 'X-Staff-Id': 'S-disp' } });
+    expect(asDispatch.status).toBe(200);
+    const seen = asDispatch.json.audit as Row[];
+    // Their duty, what was done to their account, and their own sign-ins; newest first.
+    expect(seen.map((r) => r.action)).toEqual(expect.arrayContaining(['duty_sign_on', 'duty_code26', 'account.created', 'password.changed', 'login.email']));
+    expect(seen.map((r) => r.at)).toEqual([...seen.map((r) => r.at)].sort().reverse());
+    expect(seen.filter((r) => r.entity === 'account').every((r) => r.entity_id === temps.officerId)).toBe(true);
+    expect((await trail(temps.sup)).status).toBe(200);
+    // Officers may not read anyone's trail (CommandMAPS security fix: officers off the directory).
+    expect((await call('GET', `/api/console/staff/${temps.secondId}/audit`, { device: true, session: temps.officer })).status).toBeGreaterThanOrEqual(401);
+    // Only within the branch signed in to: someone on another council's roster is not found.
+    await dbB.query("insert into staff (id, name, role) values ('S-B1', 'Someone in B', 'officer') on conflict do nothing");
+    expect((await trail(temps.sup, '/api/console/staff/S-B1/audit')).status).toBe(404);
+    // The lead's trail for the account itself, with this branch's duty for it. Not for a supervisor.
+    const lead = (await trail(temps.lead, `/api/console/accounts/${temps.officerId}/audit`)).json.audit as Row[];
+    expect(lead.map((r) => r.action)).toEqual(expect.arrayContaining(['duty_sign_on', 'account.created', 'login.email']));
+    expect((await trail(temps.sup, `/api/console/accounts/${temps.officerId}/audit`)).status).toBe(403);
+    // A lead's own trail holds what was done to them, not the accounts they created.
+    const leadId = (await ctl.query<{ id: string }>("select id from accounts where email = 'lead@example.test'")).rows[0]!.id;
+    const own = (await trail(temps.lead, `/api/console/accounts/${leadId}/audit`)).json.audit as Row[];
+    expect(own.some((r) => r.action === 'account.created' && r.entity_id !== leadId)).toBe(false);
   });
 
   it('limits the peer directory to current grants, branch, duty and approved handsets', async () => {

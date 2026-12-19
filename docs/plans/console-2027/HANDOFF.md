@@ -10,6 +10,66 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 - Reference implementation: CivicMaps-preview `civicmaps/commandmaps` (read only).
 - Owner UI rules: glanceable, nothing double-stacked, no repeated information, brief text, identifiers whole on one line.
 
+## Current position (19/12/2026, end of session: weekly usage allowance reached)
+
+Read this section first. It is the whole state of the console rebuild and the work around it. The log below has the detail of each commit.
+
+### Branches and PRs
+
+- Console work is all on `claude/console-ws1-commandmaps-shell` (**PR #112, draft; do not merge**). Head `f09017e`; CI green on it (test, backend, infrastructure, apk). Everything is committed and pushed; nothing is held locally.
+- `claude/console-ws2-sightings-filters` (#113), `-ws3-sighting-drawer` (#114) and `-ws4-dashboard` (#115) hold only plan documents. Drafts; do not merge.
+- PR #121 (another agent's draft) adds `docs/plans/WORKPLAN-2026-12-19.md`.
+- `main` is at `4a8ccd8` (PR #120, handset sign-in screens). v1.6.9 is deployed (task definition `:18`) and tagged.
+- **Release (version bump, deploy, tag) is on hold** until the owner says otherwise. Handset changes A and B below ship in the next APK.
+
+### Done on PR #112 (all checked locally: typecheck, full Vitest on PostgreSQL 16, server:build, console:build, smokes)
+
+- The React console at `/console/next/`: shell, nav (Live · Enforcement · Payments · Lists · Staff · Audit) and all 15 pages, including Lists (table, delete, publish from file, editor, merge), Tagged vehicles, Roster, Duty, Devices, Accounts and Audit with per-person trails.
+- Decision 3c (lists come from the console):
+  - **A**: once handset sign-in is on, lists a handset makes stay on that handset; the server refuses handset list writes (`lists_local`).
+  - **B**: the handset "Report a missing list" screen (`/report-list`) and its server kind `missing_list` (migration 030).
+  - **C**: report outcomes on the server (migration 031; Link and Close routes; per-report trail), and the console Lists › Reports page with Link published list and Close.
+- **E designs** (the kerb list form) are committed and sent to the owner. Nothing of E is built.
+
+### Outstanding work, in order
+
+1. **E: the kerb list form**, once the owner approves the designs. Build it as follows:
+   - Server: one route for managers (MANAGER_ROLES) to publish a single kerb list from the console, as a system list. Use the same checks as `/api/console/lists/publish`: same-name refusal, and kerb direction east→west, south→north. Given a `reportId`, the same transaction marks that report published, records `published_list_id`, and writes `report_published` to the report's trail.
+   - Console: turn `console-app/src/features/lists/ListEditor.tsx`'s read-only kerb view into the form, with fields modelled on the handset's `src/ui/views/listForm.ts`. Add "Publish list…" to the report drawer's actions (`ReportsPage.tsx`, beside Link and Close) to open it prefilled.
+   - Tests: a server test, logic tests and a smoke step in `scripts/smoke-console-next.mjs`.
+   - Afterwards, remove the sentence "Its restrictions and signs are published from the kerb release, not edited on handsets" from the editor if it no longer fits.
+2. **The switch from `/console/` to the new console** (needs the owner's yes):
+   - remove the Roster shift-tick fallback;
+   - port `smoke:backend` and `smoke:console-lists` to the new console.
+3. **WS2 sightings** (paged and filtered scans API, then its interface), then **WS3** (the sighting drawer) and **WS4** (the dashboard), per their branches' plans.
+4. Rename the "Payments" section to the notice life cycle (decision 3a); Payments becomes a page inside it.
+5. Service request (Code 21) trails, when service requests exist (decision 3b).
+6. Turn `PLATEWATCH_HANDSET_SIGN_IN` on, together with a new APK (this is what makes A take effect).
+7. Update PR #112's title and body to describe everything on the branch before it is marked ready for review.
+8. Outside the console: 50 kerb lists are not yet placed on the map. They wait for the owner's KMZ geocoding (council data stays in the scratchpad and is never committed).
+
+### Open questions for the owner
+
+1. Approve the kerb list form designs (`ws1/designs/kerb-form-*`) for building?
+2. May a list published from a report start on the map at the report's location, until the council position replaces it? Or should it have no map position until then?
+3. Person trail: should it have an "About them / By them" switch?
+4. Audit section: should it be a "find a person" search, rather than one long list?
+
+### How to continue accurately
+
+- Follow AGENTS.md exactly:
+  - branch, local checks, push;
+  - CI and Codex clear (fix every Codex finding, P2 and optional ones too);
+  - merge only when the owner asks;
+  - the owner pushes tags.
+- Run the checks as in the log entries:
+  - `PLATEWATCH_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/platewatch_test STRIPE_SECRET_KEY= npx vitest run`;
+  - `npm run typecheck`, `npm run console:build` and `npm run server:build`;
+  - `CHROME_PATH=/opt/pw-browsers/chromium` with the same database URL, then `npm run smoke:console-next`.
+  - If PostgreSQL has stopped, start it with `pg_ctlcluster 16 main start`.
+- Send a new screen's design to the owner for approval before building it. Use made-up data only in designs, tests and smokes.
+- With every commit, add an entry to this log and record an Empirical memory (category build, tags platewatch, console-rebuild, work-history, handoff).
+
 ## Log
 
 ### 19/12/2026 · E: kerb list form designs sent to the owner (not built)

@@ -12,6 +12,19 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · B and C designs sent to the owner; B screen built, waiting for approval
+
+- B, handset: "Report a missing list" card on Add list (`src/ui/views/home.ts`, `type-report-missing`). It opens `#/report-list` (`missingListView` in `src/ui/views/reportRestrictions.ts`).
+  - Fields: Street; From and To (hints "East/south end" and "West/north end", the council direction); Suburb (optional); side; sign photo (required); note.
+  - It saves through `buildMissingListReport` and the outbox.
+  - **Not yet approved by the owner.** Change it to match their answer.
+- C, console Reports page: mock only (`ws1/designs/reports-mock.html`, PNGs `reports-*`). It is a third tab under Lists with Open, Published, Closed and All filters. Status shows only under All, so it doesn't repeat the filter.
+  - The drawer shows the photo, details, other reports of the same street, the record's audit trail, and three actions: Publish list…, Link published list…, Close… (reason and note).
+- Question to the owner: "Publish list…" needs a kerb-list form in the console (restrictions, hours, days). Today kerb lists come only from the kerb release file. Either build that form, or start with "Link published list" and Close.
+- Designs: `ws1/designs/missing-list-handset-*.png`, `reports-*.png`. Made-up data only.
+- Checked: typecheck; Vitest 140 files, 1,793 passed.
+- Next: the owner's answer, then the C server routes (close, link, publish), the page and smoke checks.
+
 ### 19/12/2026 · B (part 1): missing-list reports, server and handset logic, no screen yet
 
 - Migration `030_missing_list_reports.sql`:

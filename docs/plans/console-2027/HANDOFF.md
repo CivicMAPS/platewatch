@@ -12,6 +12,13 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Step 3: Review requests page
+
+- `features/reviews/ReviewsPage.tsx`: customer review requests, open first, with "· N open" in the title. Each card is `features/infringements/ReviewCard.tsx`, the same card a notice shows. Close request is disabled until an outcome is written (testid `close-review`).
+- Smoke: the server starts with `PLATEWATCH_PUBLIC_LOOKUP=on` and `STRIPE_SECRET_KEY` blanked, because this container may carry a Stripe key and a live key stops the server unless Stripe is approved. A made-up customer sends a review of the first notice through `/api/public/com/notices/:n/review`. The request is listed as open with its reference; Close with an outcome records it. Screenshot `console-next-reviews.png`.
+- Also on PR #118 (not this branch): Codex P2 fixed in c393f01. The side of the street now comes from the centre line, not bay positions.
+- Next: Online payments (`VIEWS.online`, `GET /api/console/online-payments`), then Pay portal.
+
 ### 19/12/2026 · Step 3: Sightings page
 
 - `features/sightings/SightingsPage.tsx`: the latest 200 scans (`GET /api/console/scans?limit=200`, every 4 s), with captured time, plate, outcome (plus any official warning), officer ("(sender)" or "(unverified)" as now), location with Map, the payment check and evidence. Ported as it is today. The owner's upgrade (pages of 50, date, area, type and officer filters, a side drawer with map and scan cards) is ws2 and builds on this page.

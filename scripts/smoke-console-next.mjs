@@ -91,7 +91,7 @@ async function main() {
   const dir = await mkdtemp(join(tmpdir(), 'platewatch-console-next-'));
   const server = spawn(process.execPath, [join(root, 'dist-server', 'server.mjs')], {
     cwd: root,
-    env: { ...process.env, DATABASE_URL: DB, PLATEWATCH_DEVICE_TOKEN: DEVICE, PLATEWATCH_CONSOLE_TOKEN: TOKEN, PORT: String(PORT), PLATEWATCH_AUTH_MODE: 'development', PLATEWATCH_PHOTO_DIR: join(dir, 'photos'), PLATEWATCH_COUNCIL: 'com' },
+    env: { ...process.env, DATABASE_URL: DB, PLATEWATCH_DEVICE_TOKEN: DEVICE, PLATEWATCH_CONSOLE_TOKEN: TOKEN, PORT: String(PORT), PLATEWATCH_AUTH_MODE: 'development', PLATEWATCH_PHOTO_DIR: join(dir, 'photos'), PLATEWATCH_COUNCIL: 'com', PLATEWATCH_PUBLIC_LOOKUP: 'on', STRIPE_SECRET_KEY: '' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -135,6 +135,10 @@ async function main() {
   const n1 = await handset.issue702('SMK702');
   const n2 = await handset.issue702('SMKPOST');
   await handset.serve(n2, 'post');
+  // A customer asks for a review of the first notice from the public look-up (made-up person).
+  const rr = await fetch(`${ORIGIN}/api/public/com/notices/${n1}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ plate: 'SMK702', grounds: 'not_an_offence', explanation: 'I paid by app before I left (smoke test).', name: 'Test Customer', email: 'customer@example.com' }) }).then((r) => r.json());
+  if (!rr.reference) throw new Error(`review request: ${JSON.stringify(rr)}`);
 
   const shots = process.env.SMOKE_SCREENSHOTS ?? join(root, 'smoke-screenshots');
   await mkdir(shots, { recursive: true });
@@ -215,6 +219,17 @@ async function main() {
     const scanRow = await p.$eval('[data-scan-row="smoke-scan-SMK702"]', (r) => r.textContent);
     check(scanRow.includes('SMK702') && scanRow.includes('4471') && scanRow.includes('Not found · easypark') && scanRow.includes('Map'), 'a synced scan is listed with its officer, payment check and map link', scanRow);
     await p.screenshot({ path: join(shots, 'console-next-sightings.png') });
+
+    // Review requests: a customer's request is open; a supervisor closes it with an outcome.
+    await p.goto(`${ORIGIN}/console/next/reviews`);
+    await until(() => p.evaluate(shown('[data-testid=review-card]')), 'the review request');
+    const card = await p.$eval('[data-testid=review-card]', (c) => c.textContent);
+    check(card.includes(rr.reference) && card.includes('Open') && card.includes('Test Customer') && (await p.$eval('[data-testid=page-reviews] h2', (h) => h.textContent)).includes('1 open'), 'a customer review request is listed as open with the customer and reference', rr.reference);
+    await p.type('[data-testid=review-card] textarea', 'Upheld: notice stands (smoke test)');
+    await clickUntil(p, '[data-testid=close-review]', () => !document.querySelector('[data-testid=close-review]'));
+    await until(() => p.$eval('[data-testid=review-card]', (c) => c.textContent.includes('Upheld: notice stands')), 'the closed request');
+    check((await p.$eval('[data-testid=review-card]', (c) => c.textContent)).includes('Closed'), 'Close request records the outcome and closes it', 'closed');
+    await p.screenshot({ path: join(shots, 'console-next-reviews.png') });
 
     // To post: a notice served by post is queued; Mark posted takes it off and records it on the notice.
     await p.goto(`${ORIGIN}/console/next/posting`);

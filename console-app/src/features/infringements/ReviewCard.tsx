@@ -38,7 +38,7 @@ export default function ReviewCard({ r }: { r: ReviewRequest }) {
           <label className="block text-[13px] font-semibold text-civic-neutral-700">Outcome
             <textarea rows={2} className={`${inputClass} mt-1`} value={outcome} onChange={(e) => setOutcome(e.target.value)} placeholder="Outcome, e.g. Withdrawn: signs obscured / Upheld: notice stands" />
           </label>
-          <Button kind="primary" className="mt-1.5" disabled={close.isPending} onClick={() => close.mutate()}>Close request</Button>
+          <Button kind="primary" className="mt-1.5" data-testid="close-review" disabled={close.isPending || !outcome.trim()} onClick={() => close.mutate()}>Close request</Button>
         </div>
       ) : null}
     </div>

@@ -17,6 +17,7 @@ import PayPage from '../features/pay/PayPage';
 import PaidSessionsPage from '../features/paid/PaidSessionsPage';
 import AnalyticsPage from '../features/analytics/AnalyticsPage';
 import ListsPage from '../features/lists/ListsPage';
+import ListEditor from '../features/lists/ListEditor';
 import { ToastProvider } from '../components/ui';
 import { allowed, PAGE_LABEL, type PageKey } from './nav';
 
@@ -33,7 +34,7 @@ const PAGES: Partial<Record<PageKey, () => ReactNode>> = {
   pay: () => <PayPage />,
   payments: () => <PaidSessionsPage />,
   analytics: () => <AnalyticsPage />,
-  lists: () => <ListsPage />,
+  lists: () => <Routes><Route index element={<ListsPage />} /><Route path=":id" element={<ListEditor />} /></Routes>,
   infringements: () => <Routes><Route index element={<InfringementsPage />} /><Route path=":number" element={<InfringementsPage />} /></Routes>,
 };
 

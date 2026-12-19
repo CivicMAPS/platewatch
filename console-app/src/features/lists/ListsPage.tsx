@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { Button, inputClass } from '../../components/form';
 import { Card, Muted, Pill, stamp, useToast } from '../../components/ui';
 import { api, type Auth } from '../../lib/api';
@@ -227,7 +228,7 @@ export default function ListsPage() {
                   <tr key={l.id} data-list-row={l.id}>
                     {sup ? <td><input type="checkbox" aria-label={`Select ${l.name || l.id}`} data-testid="list-select" checked={selected.has(l.id)} onChange={(e) => pick([l.id], e.target.checked)} /></td> : null}
                     <td>
-                      <span className="font-semibold" data-testid="list-name">{l.name || l.id}</span>
+                      <Link className="font-semibold text-civic-secondary underline" data-testid="list-open" to={`/lists/${encodeURIComponent(l.id)}`}>{l.name || l.id}</Link>
                       {dup.has(l.id) ? <> <Pill tone="pending">Duplicate ×{dup.get(l.id)}</Pill></> : null}
                       {named.has(l.id) ? <> <Pill tone="alert">Same name ×{named.get(l.id)!.length}</Pill></> : null}
                       {isUnplaced(l) ? <> <Pill tone="inactive">No map position</Pill></> : null}

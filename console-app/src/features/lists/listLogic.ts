@@ -125,3 +125,73 @@ export function sameNamesInFile(lists: Record<string, unknown>[]) {
   }
   return [...by.values()].filter((g) => new Set(g.map((l) => l.id)).size > 1).map((g) => g.map((l) => String(l.name)).join(' = '));
 }
+
+/* ───────────── The list editor (owner 18/12/2026), ported from console.js ───────────── */
+
+export type Entry = { id: string; plate?: string; key?: string; addedAt?: number; risks?: string[]; [k: string]: unknown };
+export type FieldKind = 'text' | 'date' | 'risk' | 'textarea';
+export const ENTRY_FIELDS: Record<'allow' | 'hot', [string, string, FieldKind][]> = {
+  allow: [['plate', 'Plate', 'text'], ['permitNo', 'Permit number', 'text'], ['label', 'Label (resident, address)', 'text'], ['validFrom', 'Valid from', 'date'], ['validTo', 'Valid to', 'date'],
+    ['rpa', 'RPA', 'text'], ['registrationState', 'State', 'text'], ['make', 'Make', 'text'], ['colour', 'Colour', 'text']],
+  hot: [['plate', 'Plate', 'text'], ['riskLevel', 'Risk level', 'risk'], ['alertMessage', 'Alert message (shown first on the pop-up)', 'text'], ['make', 'Make', 'text'], ['colour', 'Colour', 'text'], ['notes', 'Notes', 'textarea']],
+};
+export const RISK_LEVEL: Record<string, string> = { caution: 'Caution', high: 'High risk', extreme: 'Extreme risk' };
+export const RISK_TAG: Record<string, string> = { aggressive: 'Aggressive', previous_assault: 'Previous assault', spitting: 'Spitting', verbal_abuse: 'Verbal abuse', threats: 'Threats / intimidation', weapon_sighted: 'Weapon sighted', flees_evades: 'Flees / evades', other: 'Other' };
+
+/** Mirrors src/lib/plate.ts plateKey: the plate for comparing (upper case, letters and digits only). */
+export const plateKeyOf = (p: unknown) => String(p || '').replace(/İ/g, 'I').normalize('NFKD').replace(/\p{M}/gu, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+/**
+ * An entry from an older import may have no ID, or share one with another entry (two imports numbered
+ * the same way): give it its own (the server keeps it on save), so the editor can follow each entry by ID.
+ */
+export function withEntryIds(entries: unknown, random = () => Math.random().toString(36).slice(2, 8)): Entry[] {
+  if (!Array.isArray(entries)) return [];
+  const seen = new Set<string>();
+  return entries.filter((e): e is Record<string, unknown> => !!e && typeof e === 'object').map((e, i) => {
+    const own = typeof e.id === 'string' && e.id && !seen.has(e.id) ? e.id : `e-loaded-${i}-${random()}`;
+    seen.add(own);
+    return { ...e, id: own } as Entry;
+  });
+}
+
+/** Plates entered more than once: plate → the entries' indexes. */
+export function repeatedIn(entries: Entry[]) {
+  const by = new Map<string, number[]>();
+  entries.forEach((e, i) => { const k = plateKeyOf(e.plate); if (k) by.set(k, [...(by.get(k) || []), i]); });
+  return new Map([...by].filter(([, ix]) => ix.length > 1));
+}
+
+const isBlank = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+/**
+ * Mirrors the server's dedupeEntries (latest added kept, blanks filled from the others), for "Keep one entry
+ * per plate". The kept entry of each plate keeps its ID, so an open edit of a plate that was not repeated stays
+ * open with its unsaved changes (Codex review, PR #108).
+ */
+export function combineRepeats(entries: Entry[]): Entry[] {
+  const groups = new Map<string, { e: Entry; i: number }[]>(); const order: string[] = [];
+  entries.forEach((e, i) => {
+    const k = plateKeyOf(e.plate) || `#${i}`;
+    if (!groups.has(k)) { groups.set(k, []); order.push(k); }
+    groups.get(k)!.push({ e, i });
+  });
+  return order.map((k) => {
+    const ranked = groups.get(k)!.sort((a, b) => ((b.e.addedAt || 0) - (a.e.addedAt || 0)) || (b.i - a.i));
+    const top = ranked[0]!.e; const p = plateKeyOf(top.plate);
+    const kept: Entry = { ...top, ...(p ? { plate: p, key: p } : {}) };
+    for (const { e } of ranked.slice(1)) for (const [f, v] of Object.entries(e)) if (!['id', 'key', 'plate', 'addedAt'].includes(f) && isBlank(kept[f]) && !isBlank(v)) kept[f] = v;
+    return kept;
+  });
+}
+
+export type Draft = { name: string; notes: string; entries: Entry[] };
+/** What changed against the opened version: entries added, changed and deleted; name or notes. */
+export function listChanges(opened: { name?: unknown; notes?: unknown; entries?: Entry[] }, draft: Draft) {
+  const base = new Map((opened.entries || []).map((e) => [e.id, JSON.stringify(e)]));
+  const ids = new Set(draft.entries.map((e) => e.id));
+  const added = draft.entries.filter((e) => !base.has(e.id)).length;
+  const changed = draft.entries.filter((e) => base.has(e.id) && base.get(e.id) !== JSON.stringify(e)).length;
+  const removed = [...base.keys()].filter((id) => !ids.has(id)).length;
+  const meta = draft.name !== String(opened.name || '') || draft.notes !== String(opened.notes || '');
+  return { added, changed, removed, meta, any: added + changed + removed > 0 || meta };
+}

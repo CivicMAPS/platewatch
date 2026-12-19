@@ -150,6 +150,9 @@ async function main() {
       kerb('kerb-a', 'Smoke St A', 'First Road', 'End Lane', pts), kerb('kerb-b', 'Smoke St B', 'End Lane', 'First Rd', pts),
       { ...kerb('kerb-u', 'Smoke St U', 'Other Road', 'End Lane', null), patrolZone: undefined }] });
     await api('/api/console/lists/publish', 'S1', { lists: [base('rpa-9', 'allow', 'COPP-RPA-9', { entries: [{ id: 'e1', plate: 'SMKAAA', key: 'SMKAAA', permitNo: 'P-1' }] })] });
+    // A list held from before repeated plates were refused: AAA111 twice, BBB222 once (the editor's Combine).
+    await api('/api/console/lists/publish', 'S1', { lists: [base('repeat-smoke', 'allow', 'Repeat smoke', { entries: [
+      { id: 'a1', plate: 'AAA111', key: 'AAA111', label: 'first' }, { id: 'a2', plate: 'AAA111', key: 'AAA111', label: 'second' }, { id: 'b1', plate: 'BBB222', key: 'BBB222', label: 'unique' }] })] });
   }
 
   // An online payment that arrived for a notice to be posted (test mode), as the Stripe webhook leaves it.
@@ -340,7 +343,39 @@ async function main() {
     await until(async () => (await listRows()).length === 1, 'one hot list');
     const hotRow = await p.$eval('[data-list-row]', (r) => r.textContent);
     check(hotRow.includes('2') && hotRow.includes('Hot list'), 'the merged hot list holds both plates', hotRow);
+
+    // The list editor (owner 18/12/2026; Codex review of #106/#108): open a list at its own address, edit by
+    // entry ID, combine repeated plates without losing an unrelated open edit, and save.
     await clickUntil(p, '[data-testid=lists-clear]', gone('[data-testid=lists-clear]'));
+    await p.type('[data-testid=lists-search]', 'repeat smoke');
+    await clickUntil(p, '[data-list-row="repeat-smoke"] [data-testid=list-open]', shown('[data-testid=list-repeats]'));
+    check((await path()) === '/console/next/lists/repeat-smoke', 'a list opens at its own address and flags its repeated plate', await path());
+    const editRow = (plate) => p.evaluate((plate) => [...document.querySelectorAll('[data-testid=entry-edit]')].find((b) => b.closest('tr')?.textContent.includes(plate))?.click(), plate);
+    const form = () => p.evaluate(() => { const f = document.querySelector('[data-testid=entry-form]'); return f ? { heading: f.querySelector('h3')?.textContent, label: f.querySelector('[data-testid=entry-label]')?.value } : null; });
+    await until(() => editRow('BBB222').then(() => p.evaluate(shown('[data-testid=entry-form]'))), 'the BBB222 edit form');
+    await p.$eval('[data-testid=entry-label]', (e) => { e.focus(); e.select(); });
+    await p.type('[data-testid=entry-label]', 'pending edit');
+    await clickUntil(p, '[data-testid=list-combine]', gone('[data-testid=list-repeats]'));
+    const f1 = await form();
+    check(f1?.heading === 'Edit BBB222' && f1.label === 'pending edit', 'combining other plates keeps the open edit and its changes', f1);
+    await clickUntil(p, '[data-testid=entry-save]', gone('[data-testid=entry-form]'));
+    const entryRows = await p.$$eval('[data-entry-row]', (r) => r.map((x) => x.textContent));
+    check(entryRows.length === 2 && entryRows.some((t) => t.includes('BBB222') && t.includes('pending edit')), 'the edit saves onto BBB222 beside one AAA111', entryRows);
+    await clickUntil(p, '[data-testid=list-discard]', shown('[data-testid=list-repeats]'));
+    await until(() => editRow('AAA111').then(() => p.evaluate(shown('[data-testid=entry-form]'))), 'the AAA111 edit form');
+    await clickUntil(p, '[data-testid=list-combine]', gone('[data-testid=list-repeats]'));
+    check((await form()) === null, 'combining the edited plate closes its form', await form());
+    await clickUntil(p, '[data-testid=list-save]', () => document.querySelector('[data-testid=list-savebar]')?.textContent?.includes('No unsaved changes'));
+    const saved = await (await fetch(`${ORIGIN}/api/console/lists/repeat-smoke`, { headers: { Authorization: `Bearer ${TOKEN}`, 'X-Staff-Id': 'S1' } })).json();
+    const keptEntries = saved.list.entries.map((e) => `${e.plate}:${e.label}`).sort().join();
+    check(keptEntries === 'AAA111:second,BBB222:unique', 'Save and publish stores one entry per plate (the later AAA111 kept)', keptEntries);
+    await p.screenshot({ path: join(shots, 'console-next-list-editor.png') });
+    // A kerb opens to its details, with whether it has a map position.
+    await clickUntil(p, '[data-testid=list-back]', shown('[data-testid=lists-search]'));
+    await clickUntil(p, '[data-testid=lists-clear]', gone('[data-testid=lists-clear]'));
+    await clickUntil(p, '[data-list-row="kerb-a"] [data-testid=list-open]', shown('[data-testid=list-map-position]'));
+    check((await p.$eval('[data-testid=list-map-position]', (e) => e.textContent)) === 'Set (both ends)', 'a kerb opens to its details with its map position', 'Set (both ends)');
+    await clickUntil(p, '[data-testid=list-back]', shown('[data-testid=lists-search]'));
     await p.screenshot({ path: join(shots, 'console-next-lists.png') });
     // Delete selected: a check, then a confirmation naming the lists; Delete on a row; select from a removal file.
     await clickUntil(p, '[data-list-row="kerb-b"] [data-testid=list-select]', () => document.querySelector('[data-testid=lists-delete-selected]')?.textContent === 'Delete selected (1)…');

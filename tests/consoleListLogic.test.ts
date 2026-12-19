@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NO_FILTERS, isAddOnlyFile, listsInFile, sameNamesInFile, scannedWarning, duplicateGroups, filterLists, kerbKey, listNameKey, nameGroupsById, whereLine, type ListSummary } from '../console-app/src/features/lists/listLogic';
+import { NO_FILTERS, combineRepeats, listChanges, repeatedIn, withEntryIds, isAddOnlyFile, listsInFile, sameNamesInFile, scannedWarning, duplicateGroups, filterLists, kerbKey, listNameKey, nameGroupsById, whereLine, type ListSummary } from '../console-app/src/features/lists/listLogic';
 
 const seg = (o: Partial<NonNullable<ListSummary['segment']>> = {}) => ({ street: 'Smoke Street', fromStreet: 'First Road', toStreet: 'End Lane', side: 'north', suburb: 'Testville', subFrom: '', subTo: '', placed: true, ...o });
 const list = (o: Partial<ListSummary>): ListSummary => ({ id: 'x', type: 'timed', source: 'system', name: 'X', entries: null, updatedAt: 0, payStay: [], meters: [], codes: [], ...o });
@@ -58,5 +58,31 @@ describe('new console list logic (same as the current console)', () => {
     expect(sameNamesInFile(lists)).toEqual(['COPP-RPA-9 = copp rpa 09']);
     expect(isAddOnlyFile({ schema: 'platewatch.melbourne_system_lists.v1', lists })).toBe(true);
     expect(isAddOnlyFile({ lists })).toBe(false);
+  });
+});
+
+describe('new console list editor logic', () => {
+  it('gives entries with no ID or a shared ID their own, keeping the others', () => {
+    const out = withEntryIds([{ id: 'a', plate: 'A1' }, { id: 'a', plate: 'A2' }, { plate: 'B1' }, null], () => 'r');
+    expect(out.map((e) => e.id)).toEqual(['a', 'e-loaded-1-r', 'e-loaded-2-r']);
+    expect(withEntryIds(undefined)).toEqual([]);
+  });
+
+  it('keeps the latest of a repeated plate with its ID, fills its blanks, and leaves other entries alone', () => {
+    const entries = [
+      { id: 'a1', plate: 'aaa 111', label: 'first', permitNo: 'P1', addedAt: 1 },
+      { id: 'b1', plate: 'BBB222', label: 'unique' },
+      { id: 'a2', plate: 'AAA111', label: '', addedAt: 2 },
+    ];
+    expect([...repeatedIn(entries)]).toEqual([['AAA111', [0, 2]]]);
+    const out = combineRepeats(entries);
+    expect(out).toEqual([{ id: 'a2', plate: 'AAA111', key: 'AAA111', label: 'first', permitNo: 'P1', addedAt: 2 }, { id: 'b1', plate: 'BBB222', key: 'BBB222', label: 'unique' }]);
+  });
+
+  it('counts what changed since the list was opened', () => {
+    const opened = { name: 'L', notes: '', entries: [{ id: 'a', plate: 'A' }, { id: 'b', plate: 'B' }] };
+    expect(listChanges(opened, { name: 'L', notes: '', entries: opened.entries }).any).toBe(false);
+    expect(listChanges(opened, { name: 'L2', notes: '', entries: [{ id: 'a', plate: 'A', label: 'x' }, { id: 'c', plate: 'C' }] }))
+      .toEqual({ added: 1, changed: 1, removed: 1, meta: true, any: true });
   });
 });

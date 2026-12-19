@@ -12,6 +12,29 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Step 3: Lists, part 4 of 5 (the list editor)
+
+- `features/lists/ListEditor.tsx` at `/lists/:id`. List names on Lists link to it, and ‹ All lists goes back, asking first if there are unsaved changes. The filters are kept.
+  - **Kerb lists:** street, cross streets, suburb, map position (`list-map-position`: "Set (both ends)" or "Not set"), PEA/RPA, signs and payment.
+  - **Permit and hot lists:** name and notes, search, + Add entry, Edit and Delete per entry, Undo last delete, a warning for repeated plates with Keep one entry per plate, a warning when another list has the same name, and a save bar (Discard / Save and publish to all handsets).
+  - **Save** sends `PUT /api/console/lists/:id` with `baseUpdatedAt`. `duplicate_entries` asks, then resends with `dedupe`. `changed` offers Reopen the current version. `duplicate_name` is shown; its merge button comes in part 5.
+- **PR #106/#108 fixes kept:**
+  - The entry form finds its entry by ID each time.
+  - The form is keyed by entry ID, so Combine keeps an unrelated open edit and its typed changes. It closes the form only when the edited plate was combined.
+- **Logic:** `withEntryIds`, `repeatedIn`, `combineRepeats` and `listChanges` are in `listLogic.ts`, with Vitest tests.
+  - Discard resets the draft directly, because a refetch that returns the same data keeps the same object.
+  - System lists keep "system" as their author on save (PR #110).
+- **Smoke:** the checks from `smoke-console-lists.mjs`, ported:
+  - Combine keeps the BBB222 edit, then closes the AAA111 edit.
+  - Save stores AAA111:second and BBB222:unique.
+  - The kerb shows "Set (both ends)".
+  - Set a React input by `e.select()` and then typing. A triple-click does not select. Screenshot `console-next-list-editor.png`.
+- Inputs show upper case by the CivicMAPS rule, including list names. Only the display changes; the stored name is unchanged. Raise this with the owner at the design review if it confuses.
+- **Next: part 5, merge lists with the same name** (`openMerge`/`mergeCard`, `POST /api/console/lists/merge` with `checkOnly`, then `keepId`). It is opened from:
+  - Same name rows (Merge…);
+  - the banner "n list names are used more than once";
+  - the editor's same-name warning and the `duplicate_name` save error.
+
 ### 19/12/2026 · Step 3: Lists, part 3 of 5 (publish from a file)
 
 - For supervisors: "Publishing to <council · branch>" (`publishTarget`), Choose lists file and Publish to all handsets. Publish stays off until a file is chosen.

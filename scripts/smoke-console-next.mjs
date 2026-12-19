@@ -7,7 +7,7 @@
  * (CHROME_PATH). Uses made-up staff only.
  */
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { access, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -145,6 +145,15 @@ async function main() {
   await tagUp('SMKTAG3', { kind: 'disability', permit: { number: 'D55', state: 'NSW' }, source: 'manual' });
   const offTag = await fetch(`${ORIGIN}/api/tags/SMKTAG3/remove`, { method: 'POST', headers: handsetHeaders, body: JSON.stringify({ reason: 'not_confirmed', at: Date.now() }) });
   if (!offTag.ok) throw new Error(`tag remove: ${offTag.status} ${await offTag.text()}`);
+  // Restriction reports (made-up streets): a missing list, and a wrong-restrictions report on a kerb list (published below).
+  const reportUp = async (id, body) => {
+    const photo = Buffer.from(`smoke sign photo ${id}`);
+    const r = await fetch(`${ORIGIN}/api/restriction-reports/${id}`, { method: 'PUT', headers: handsetHeaders, body: JSON.stringify({
+      side: 'north', officerNumber: '4471', reportedAt: Date.now() - 120_000, photo: { sha256: createHash('sha256').update(photo).digest('hex'), jpegBase64: photo.toString('base64') }, ...body }) });
+    if (!r.ok) throw new Error(`report ${id}: ${r.status} ${await r.text()}`);
+  };
+  await reportUp('smk-missing', { kind: 'missing_list', street: 'Smoke Street', fromStreet: 'First Road', toStreet: 'End Lane', suburb: 'Testville', note: 'New 2P sign (smoke)' });
+  await reportUp('smk-wrong', { listId: 'kerb-a', listedSide: 'north', street: 'Other Street', fromStreet: 'Low Road', toStreet: 'High Road', suburb: 'Testville' });
   // A second handset issues a 702 through the signed statements API, as the field app does.
   const { smokeHandset } = await createJiti(import.meta.url).import('./smoke-seed-infringement.ts');
   const handset = await smokeHandset(ORIGIN, DEVICE, '4471');
@@ -344,6 +353,38 @@ async function main() {
       'a supervisor removes a tag with a reason and note (Other needs one); handset removals read as such', removals);
     await p.screenshot({ path: join(shots, 'console-next-tags.png') });
     await p.select('[data-testid=tags-show]', 'active');
+
+    // Reports (Lists › Reports, decision 3c/3d): open reports from handsets; a manager links one to its
+    // published list and closes another with a reason (Other needs a note). Each report keeps its own trail.
+    await p.goto(`${ORIGIN}/console/next/reports`);
+    const reportRows = () => p.$$eval('[data-testid=reports-table] table tbody tr', (rs) => rs.map((r) => r.querySelector('[data-testid=report-open]')?.textContent).filter(Boolean));
+    await until(async () => (await reportRows()).length === 2, 'the two open reports');
+    const openReport = async (street) => {
+      await p.evaluate((st) => [...document.querySelectorAll('[data-testid=reports-table] table [data-testid=report-open]')].find((b) => b.textContent === st).click(), street);
+      await until(() => p.evaluate(shown('[data-testid=report-drawer]')), `the ${street} report`);
+    };
+    await openReport('Smoke Street');
+    await clickUntil(p, '[data-testid=report-close]', shown('[data-testid=report-close-form]'));
+    await p.select('[data-testid=report-reason]', 'other');
+    await p.click('[data-testid=report-close-confirm]');
+    await until(() => p.$eval('[data-testid=toast]', (t) => t.textContent === 'A note is required for "Other".').catch(() => false), 'the report note required');
+    await p.type('[data-testid=report-close-note]', 'smoke close');
+    await p.click('[data-testid=report-close-confirm]');
+    await until(() => p.evaluate(() => document.querySelector('[data-testid=report-outcome]')?.textContent === 'Closed · Other · smoke close'), 'the report closed');
+    await p.keyboard.press('Escape');
+    await until(async () => (await reportRows()).join() === 'Other Street', 'the closed report gone from Open');
+    await openReport('Other Street');
+    await clickUntil(p, '[data-testid=report-link]', shown('[data-testid=report-link-form]'));
+    await until(() => p.evaluate(() => [...document.querySelectorAll('[data-testid=report-link-list] option')].some((o) => o.value === 'kerb-a')), 'the published lists');
+    await p.select('[data-testid=report-link-list]', 'kerb-a');
+    await p.click('[data-testid=report-link-confirm]');
+    await until(() => p.evaluate(() => document.querySelector('[data-testid=report-outcome]')?.textContent === 'Published · Smoke St A'), 'the report linked');
+    await p.screenshot({ path: join(shots, 'console-next-reports.png') });
+    await p.keyboard.press('Escape');
+    await p.click('[data-testid=reports-show-all]');
+    await until(async () => (await reportRows()).length === 2, 'all reports');
+    const statuses = await p.$$eval('[data-testid=reports-table] table tbody tr', (rs) => rs.map((r) => r.lastElementChild?.textContent).sort().join());
+    check(statuses === 'closed,published', 'a manager closes a report with a reason (Other needs a note) and links another to its published list; each shows under All', statuses);
 
     // Roster: add an officer (an officer number is required), set a patrol area, and update a record. No shift tick (D52).
     await p.goto(`${ORIGIN}/console/next/roster`);
@@ -605,7 +646,7 @@ async function main() {
         if (k !== 'live') opened.push(k);
       }
     }
-    check(opened.length === 14 && !opened.includes('accounts'), 'every page a supervisor may open (14 beside Live) is in the nav and opens (accounts is for a lead signed in with an account)', opened);
+    check(opened.length === 15 && !opened.includes('accounts'), 'every page a supervisor may open (15 beside Live) is in the nav and opens (accounts is for a lead signed in with an account)', opened);
     await clickUntil(p, '[data-section=enforcement]', () => true);
     await until(() => p.evaluate(() => !!document.querySelector('[data-testid=section-tabs] [data-tab=infringements][aria-current=page]')), 'Infringements tab current');
     await p.screenshot({ path: join(shots, 'console-next-shell.png') });

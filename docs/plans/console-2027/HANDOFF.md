@@ -12,6 +12,18 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · C (part 2): console Lists › Reports page
+
+- The owner answered the open question: one form. The console list editor's read-only kerb view becomes an editable kerb form. It edits a kerb list and, prefilled from a report, publishes a new one. Approved to proceed; design first (task E).
+- New `console-app/src/features/reports/`:
+  - `reportLogic.ts`: filters (Open, Published, Closed, All), counts, side and cross-street text, other reports of the same kerb (street names normalised, cross streets in either order), outcome line, close checks, and link candidates (published lists, same street first).
+  - `ReportsPage.tsx`: the approved design. Status shows only under All. A drawer holds the photo, details, outcome, other reports of the same kerb and the report's own trail. Managers get "Link published list…" and "Close…" on open reports.
+- Nav: Lists has three tabs, Kerb lists, Tagged vehicles and Reports. The tab count is `reports_open`.
+- Tests: `tests/consoleReportLogic.test.ts`; `tests/consoleNav.test.ts` checks the Lists tabs.
+- `scripts/smoke-console-next.mjs` seeds two made-up reports. It closes one (Other needs a note) and links the other to a published kerb list. 15 pages now open from the nav.
+- Checked: typecheck; Vitest 141 files, 1,799 passed; console:build; server:build; smoke:console-next.
+- Next: E. Design the editable kerb form (edit, and Publish list from a report with the photo beside it), send it to the owner, then build. It needs a server route to publish one kerb list from the console and to mark the report published.
+
 ### 19/12/2026 · C (part 1): report outcomes on the server
 
 - The owner approved both report designs (decision 3d). Publishing from a report must not need a file upload.

@@ -20,6 +20,7 @@ import ListsPage from '../features/lists/ListsPage';
 import ListEditor from '../features/lists/ListEditor';
 import MergeLists from '../features/lists/MergeLists';
 import TagsPage from '../features/tags/TagsPage';
+import ReportsPage from '../features/reports/ReportsPage';
 import RosterPage from '../features/roster/RosterPage';
 import DutyPage from '../features/duty/DutyPage';
 import DevicesPage from '../features/devices/DevicesPage';
@@ -43,6 +44,7 @@ const PAGES: Partial<Record<PageKey, () => ReactNode>> = {
   analytics: () => <AnalyticsPage />,
   lists: () => <Routes><Route index element={<ListsPage />} /><Route path="merge" element={<MergeLists />} /><Route path=":id" element={<ListEditor />} /></Routes>,
   tags: () => <TagsPage />,
+  reports: () => <ReportsPage />,
   roster: () => <RosterPage />,
   duty: () => <DutyPage />,
   devices: () => <DevicesPage />,

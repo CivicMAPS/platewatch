@@ -14,6 +14,7 @@ describe('console navigation (owner approved 19/12/2026)', () => {
     expect(sectionOf('live')?.pages).toEqual(['live']);
     expect(sectionOf('analytics')?.key).toBe('enforcement');
     expect(sectionOf('reviews')?.key).toBe('payments');
+    expect(sectionOf('reports')?.pages).toEqual(['lists', 'tags', 'reports']);
   });
 
   it('shows Audit to managers and Accounts to a lead with an account', () => {

@@ -31,6 +31,12 @@ Read this section first. It is the whole state of the console rebuild and the wo
   - **C**: report outcomes on the server (migration 031; Link and Close routes; per-report trail), and the console Lists › Reports page with Link published list and Close.
 - **E designs** (the kerb list form) are committed and sent to the owner. Nothing of E is built.
 
+### CI note (19/12/2026, 23:50 AEDT)
+
+- The `backend` and `test` jobs failed on c76c930 and f5daa79, in the handset smokes (`smoke:backend` step 17 waiting for `plate-input`; the camera smoke waiting for `shutter`). Those commits changed no handset code, and f09017e passed every check at about 23:20 AEDT.
+- A local `smoke:backend` started at 23:50 AEDT also failed, at the wizard. Likely cause: the run crosses midnight in the council's time zone, so the council day rolls over mid-test and earlier scans no longer count.
+- A re-run is scheduled for after 00:15 AEDT to confirm. If it passes, this is a pre-existing time-of-day fragility in the smokes, not this branch. If it fails, investigate before anything else.
+
 ### Outstanding work, in order
 
 0. ~~Audit page blank until a person is chosen~~ (decision 3g): done 19/12/2026, see the log.

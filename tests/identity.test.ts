@@ -13,7 +13,7 @@ import { createAccountCli } from '../server/accountCli';
 import { createApp } from '../server/app';
 import type { Db } from '../server/db';
 import { createFront } from '../server/front';
-import { createIdentity, principalFor, routeLabel, type Identity } from '../server/identity';
+import { createIdentity, digest, principalFor, routeLabel, type Identity } from '../server/identity';
 import { councilDay, softCode1Recipients, type SafetyConfig } from '../server/safety';
 import { insertContext, listContexts, openContext, openControl } from '../server/tenancy';
 import { generateSigningKey } from '../src/lib/inNumber';
@@ -60,6 +60,18 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
   let identity: Identity;
   let server: Server;
   let base = '';
+  // From a second loopback address: sign-in is limited to 20 a minute per address.
+  const on = (keyId: string, identifier: string, password: string) => new Promise<{ status: number; json: Record<string, any> }>((ok, fail) => {
+    const body = JSON.stringify({ identifier, password });
+    const req = request(`${base}/api/auth/login`, {
+      method: 'POST', localAddress: '127.0.0.2',
+      headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': keyId, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+    }, (res) => {
+      let text = '';
+      res.on('data', (d) => (text += d)).on('end', () => ok({ status: res.statusCode ?? 0, json: JSON.parse(text) }));
+    });
+    req.on('error', fail).end(body);
+  });
   let key: Awaited<ReturnType<typeof generateSigningKey>>;
   const temps = { lead: '', officer: '', sup: '', supId: '', officerId: '', officerPassword: '', second: '', secondId: '', secondPassword: 'second-password-01', secondKey: '' };
 
@@ -216,18 +228,6 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     const made = (await call('POST', '/api/accounts', { session: temps.lead, body: { email: 'second@example.test', name: 'Officer 4472', role: 'OFFICER', badgeNumber: '4472', team: 'A', contextIds: [ctxA] } })).json;
     temps.secondId = made.account.id;
     await firstSignIn('second@example.test', made.temporaryPassword, temps.secondPassword);
-    // From a second loopback address: sign-in is limited to 20 a minute per address.
-    const on = (keyId: string, identifier: string, password: string) => new Promise<{ status: number; json: Record<string, any> }>((ok, fail) => {
-      const body = JSON.stringify({ identifier, password });
-      const req = request(`${base}/api/auth/login`, {
-        method: 'POST', localAddress: '127.0.0.2',
-        headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': keyId, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
-      }, (res) => {
-        let text = '';
-        res.on('data', (d) => (text += d)).on('end', () => ok({ status: res.statusCode ?? 0, json: JSON.parse(text) }));
-      });
-      req.on('error', fail).end(body);
-    });
     // Officer 4471's handset (claimed at their badge sign-in): refused, by email or by badge, and audited.
     for (const id of ['second@example.test', '4472']) {
       const refused = await on(key.keyId, id, temps.secondPassword);
@@ -252,6 +252,10 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect((await call('POST', `/api/accounts/handsets/${temps.secondKey}/assign`, { session: temps.lead, body: { accountId: temps.officerId } })).json).toEqual({ keyId: temps.secondKey, accountId: temps.officerId });
     expect((await call('GET', '/api/auth/session', { session: first.json.token, token: DEVICE, headers: { 'X-Device-Key': temps.secondKey } })).status).toBe(401);
     expect((await on(temps.secondKey, 'second@example.test', temps.secondPassword)).json.error).toBe('device_assigned');
+    // A sign-in that raced the reassignment keeps no session on a handset that is no longer its account's.
+    const raced = randomBytes(32).toString('hex');
+    await ctl.query("insert into sessions (token_hash, account_id, device_key_id, method, expires_at) values ($1,$2,$3,'email', now() + interval '1 hour')", [digest(raced), temps.secondId, temps.secondKey]);
+    expect((await call('GET', '/api/auth/session', { session: raced, token: DEVICE, headers: { 'X-Device-Key': temps.secondKey } })).status).toBe(401);
     // Released: the next sign-in claims it again.
     expect((await call('POST', `/api/accounts/handsets/${temps.secondKey}/assign`, { session: temps.lead, body: { accountId: null } })).json).toEqual({ keyId: temps.secondKey, accountId: null });
     expect((await call('POST', `/api/accounts/handsets/${temps.secondKey}/assign`, { session: temps.lead, body: { accountId: null } })).status).toBe(404);
@@ -293,6 +297,11 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect((await second('/api/auth/unlock', { badge: '4472', pin: '730415' })).status).toBe(401);
     expect((await ctl.query("select action from audit_log where account_id = $1 and action like 'unlock.%' order by id", [temps.secondId])).rows.map((r) => r.action))
       .toEqual([...Array(4).fill('unlock.failed'), 'unlock.pin', ...Array(4).fill('unlock.failed'), 'unlock.locked']);
+    // The lockout closes the badge sign-in window: email and password first, then the badge works again.
+    const badge = await on(temps.secondKey, '4472', temps.secondPassword);
+    expect([badge.status, badge.json.error]).toEqual([403, 'email_login_required']);
+    expect((await on(temps.secondKey, 'second@example.test', temps.secondPassword)).status).toBe(200);
+    expect((await on(temps.secondKey, '4472', temps.secondPassword)).status).toBe(200);
     // A compliance lead resets the PIN: sessions end, the officer sets a new one after email sign-in.
     expect((await call('POST', `/api/accounts/${temps.secondId}/reset-pin`, { session: temps.sup })).status).toBe(403);
     expect((await call('POST', `/api/accounts/${temps.secondId}/reset-pin`, { session: temps.lead })).json).toEqual({ ok: true });

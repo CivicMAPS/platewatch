@@ -208,7 +208,9 @@ export function createIdentity(o: IdentityOptions) {
     const tokenHash = digest(token);
     const row = await ctl.query<Account & { device_key_id: string | null }>(
       `select a.*, s.device_key_id from sessions s join accounts a on a.id = s.account_id
-        where s.token_hash = $1 and s.ended_at is null and s.expires_at > now() and a.active`,
+        where s.token_hash = $1 and s.ended_at is null and s.expires_at > now() and a.active
+          -- D51: a handset session lasts only while that handset is assigned to its account.
+          and (s.device_key_id is null or exists (select 1 from device_assignments d where d.device_key_id = s.device_key_id and d.account_id = s.account_id))`,
       [tokenHash],
     );
     const hit = row.rows[0];
@@ -323,24 +325,40 @@ export function createIdentity(o: IdentityOptions) {
       }
     }
     const deviceKeyId = str(c.req.headers['x-device-key'], 64).trim() || null;
-    if (deviceKeyId) {
-      // D51: a handset belongs to one person. The first account to sign in on a key claims it;
-      // anyone else is refused until a compliance lead reassigns it.
-      const claim = (await ctl.query<{ account_id: string; inserted: boolean }>(
-        `insert into device_assignments (device_key_id, account_id, council_id, assigned_by) values ($1,$2,$3,$4)
-         on conflict (device_key_id) do update set device_key_id = excluded.device_key_id returning account_id, (xmax = 0) as inserted`,
-        [deviceKeyId, account.id, account.council_id, `sign-in: ${actorOf(account)}`],
-      )).rows[0]!;
-      if (claim.account_id !== account.id) {
-        await auditControl(ctl, { councilId: account.council_id, accountId: account.id, actor: actorOf(account), action: 'login.device_refused', entity: 'device', entityId: deviceKeyId, data: { assignedTo: claim.account_id } });
-        throw new HttpError(403, 'device_assigned', 'This handset is assigned to another officer. Ask a compliance lead to reassign it.');
-      }
-      if (claim.inserted) await auditControl(ctl, { councilId: account.council_id, accountId: account.id, actor: actorOf(account), action: 'device.claimed', entity: 'device', entityId: deviceKeyId });
-    }
     const token = randomBytes(32).toString('hex');
-    await ctl.query(`insert into sessions (token_hash, account_id, device_key_id, method, expires_at) values ($1,$2,$3,$4, now() + make_interval(hours => $5))`, [
-      digest(token), account.id, deviceKeyId, byEmail ? 'email' : 'badge', SESSION_HOURS,
-    ]);
+    // The handset claim and the session in one transaction: the claim's row lock is held until the
+    // session exists, so a reassignment either comes first (and refuses this sign-in) or after
+    // (and ends this session).
+    const tx = await ctl.connect();
+    let claimed = false;
+    try {
+      await tx.query('begin');
+      if (deviceKeyId) {
+        // D51: a handset belongs to one person. The first account to sign in on a key claims it;
+        // anyone else is refused until a compliance lead reassigns it.
+        const claim = (await tx.query<{ account_id: string; inserted: boolean }>(
+          `insert into device_assignments (device_key_id, account_id, council_id, assigned_by) values ($1,$2,$3,$4)
+           on conflict (device_key_id) do update set device_key_id = excluded.device_key_id returning account_id, (xmax = 0) as inserted`,
+          [deviceKeyId, account.id, account.council_id, `sign-in: ${actorOf(account)}`],
+        )).rows[0]!;
+        if (claim.account_id !== account.id) {
+          await tx.query('rollback');
+          await auditControl(ctl, { councilId: account.council_id, accountId: account.id, actor: actorOf(account), action: 'login.device_refused', entity: 'device', entityId: deviceKeyId, data: { assignedTo: claim.account_id } });
+          throw new HttpError(403, 'device_assigned', 'This handset is assigned to another officer. Ask a compliance lead to reassign it.');
+        }
+        claimed = claim.inserted;
+      }
+      await tx.query(`insert into sessions (token_hash, account_id, device_key_id, method, expires_at) values ($1,$2,$3,$4, now() + make_interval(hours => $5))`, [
+        digest(token), account.id, deviceKeyId, byEmail ? 'email' : 'badge', SESSION_HOURS,
+      ]);
+      await tx.query('commit');
+    } catch (e) {
+      await tx.query('rollback').catch(() => undefined);
+      throw e;
+    } finally {
+      tx.release();
+    }
+    if (claimed) await auditControl(ctl, { councilId: account.council_id, accountId: account.id, actor: actorOf(account), action: 'device.claimed', entity: 'device', entityId: deviceKeyId! });
     if (byEmail) await ctl.query('update accounts set last_email_sign_in_at = now(), pin_failures = 0 where id = $1', [account.id]);
     await auditControl(ctl, { councilId: account.council_id, accountId: account.id, actor: actorOf(account), action: byEmail ? 'login.email' : 'login.badge', data: deviceKeyId ? { deviceKeyId } : undefined });
     await linkEverywhere(account);
@@ -381,7 +399,8 @@ export function createIdentity(o: IdentityOptions) {
     }
     const failures = (await ctl.query<{ pin_failures: number }>('update accounts set pin_failures = pin_failures + 1 where id = $1 returning pin_failures', [a.id])).rows[0]!.pin_failures;
     if (failures >= PIN_TRIES) {
-      await ctl.query('update accounts set pin_failures = 0 where id = $1', [a.id]);
+      // Email and password again: the badge sign-in window (D23) closes until the next email sign-in.
+      await ctl.query('update accounts set pin_failures = 0, last_email_sign_in_at = null where id = $1', [a.id]);
       await endSessions({ accountId: a.id, deviceKeyId: s.deviceKeyId }, 'pin_failures');
       await auditControl(ctl, { councilId: a.council_id, accountId: a.id, actor: actorOf(a), action: 'unlock.locked', entity: 'device', entityId: s.deviceKeyId });
       throw new HttpError(401, 'email_login_required', 'Too many wrong tries. Sign in with your email and password.');

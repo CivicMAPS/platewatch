@@ -5,7 +5,7 @@
  * Schemas have random names, so this runs beside the other database tests.
  */
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createServer, type Server } from 'node:http';
+import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -17,6 +17,7 @@ import { createIdentity, principalFor, routeLabel, type Identity } from '../serv
 import { councilDay, softCode1Recipients, type SafetyConfig } from '../server/safety';
 import { insertContext, listContexts, openContext, openControl } from '../server/tenancy';
 import { generateSigningKey } from '../src/lib/inNumber';
+import { pinProblem } from '../server/passwords';
 
 const URL_ = process.env.PLATEWATCH_TEST_DATABASE_URL;
 const DEVICE = 'device-token-for-tests-0123456789';
@@ -30,6 +31,18 @@ describe('route labels for legacy-use counts', () => {
     expect(routeLabel('POST', '/api/code1/3f2a9b1c-0000-4000-8000-000000000000/location')).toBe('POST /api/code1/:id/location');
     expect(routeLabel('GET', '/api/alerts/live')).toBe('GET /api/alerts/live');
     expect(routeLabel('POST', '/api/alerts/soft-code1')).toBe('POST /api/alerts/soft-code1');
+  });
+});
+
+describe('handset PIN rules (D51)', () => {
+  it('takes 6 digits and refuses easy guesses and the officer number', () => {
+    expect(pinProblem('582039', '4471')).toBeNull();
+    for (const bad of ['12345', '1234567', 'abcdef', 582039, '58 039']) expect(pinProblem(bad)).toBe('A PIN is 6 digits.');
+    for (const easy of ['000000', '777777']) expect(pinProblem(easy)).toMatch(/repeated/);
+    for (const run of ['123456', '345678', '987654', '890123']) expect(pinProblem(run)).toMatch(/run/);
+    for (const pattern of ['121212', '582582']) expect(pinProblem(pattern)).toMatch(/pattern/);
+    expect(pinProblem('944719', '4471')).toMatch(/officer number/);
+    expect(pinProblem('944719', '71')).toBeNull(); // too short to matter
   });
 });
 
@@ -48,7 +61,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
   let server: Server;
   let base = '';
   let key: Awaited<ReturnType<typeof generateSigningKey>>;
-  const temps = { lead: '', officer: '', sup: '', supId: '', officerId: '', officerPassword: '' };
+  const temps = { lead: '', officer: '', sup: '', supId: '', officerId: '', officerPassword: '', second: '', secondId: '', secondPassword: 'second-password-01', secondKey: '' };
 
   const call = async (method: string, path: string, o: { body?: unknown; session?: string; context?: string; device?: boolean; token?: string; headers?: Record<string, string> } = {}) => {
     const headers: Record<string, string> = { ...(o.headers ?? {}) };
@@ -198,6 +211,95 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect((await dbA.query("select officer_number from alerts where id = 'c1-session'")).rows[0].officer_number).toBe('4471');
   });
 
+  it('a handset belongs to one officer: another account is refused and audited; a compliance lead reassigns or releases it (D51)', async () => {
+    const made = (await call('POST', '/api/accounts', { session: temps.lead, body: { email: 'second@example.test', name: 'Officer 4472', role: 'OFFICER', badgeNumber: '4472', team: 'A', contextIds: [ctxA] } })).json;
+    temps.secondId = made.account.id;
+    await firstSignIn('second@example.test', made.temporaryPassword, temps.secondPassword);
+    // From a second loopback address: sign-in is limited to 20 a minute per address.
+    const on = (keyId: string, identifier: string, password: string) => new Promise<{ status: number; json: Record<string, any> }>((ok, fail) => {
+      const body = JSON.stringify({ identifier, password });
+      const req = request(`${base}/api/auth/login`, {
+        method: 'POST', localAddress: '127.0.0.2',
+        headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': keyId, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+      }, (res) => {
+        let text = '';
+        res.on('data', (d) => (text += d)).on('end', () => ok({ status: res.statusCode ?? 0, json: JSON.parse(text) }));
+      });
+      req.on('error', fail).end(body);
+    });
+    // Officer 4471's handset (claimed at their badge sign-in): refused, by email or by badge, and audited.
+    for (const id of ['second@example.test', '4472']) {
+      const refused = await on(key.keyId, id, temps.secondPassword);
+      expect([refused.status, refused.json.error]).toEqual([403, 'device_assigned']);
+    }
+    expect((await ctl.query("select count(*)::int as n from audit_log where action = 'login.device_refused' and account_id = $1 and entity_id = $2", [temps.secondId, key.keyId])).rows[0].n).toBe(2);
+    // A wrong password learns nothing about the handset.
+    expect((await on(key.keyId, '4472', 'wrong-password-123')).json.error).toBe('sign_in');
+    // A new handset is claimed by its first sign-in.
+    temps.secondKey = (await generateSigningKey()).keyId;
+    const first = await on(temps.secondKey, 'second@example.test', temps.secondPassword);
+    expect(first.status).toBe(200);
+    const assignments = async () => (await call('GET', '/api/accounts/handsets', { session: temps.lead })).json.assignments as { keyId: string; accountId: string }[];
+    expect(await assignments()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ keyId: key.keyId, accountId: temps.officerId, badgeNumber: '4471' }),
+      expect.objectContaining({ keyId: temps.secondKey, accountId: temps.secondId, assignedBy: expect.stringContaining('sign-in') }),
+    ]));
+    expect((await call('POST', `/api/accounts/handsets/${temps.secondKey}/assign`, { session: temps.lead, body: {} })).status).toBe(422);
+    // Only a compliance lead reassigns.
+    expect((await call('POST', `/api/accounts/handsets/${temps.secondKey}/assign`, { session: temps.sup, body: { accountId: temps.supId } })).status).toBe(403);
+    // Reassigned to officer 4471: the session on that handset ends and 4472 is refused there.
+    expect((await call('POST', `/api/accounts/handsets/${temps.secondKey}/assign`, { session: temps.lead, body: { accountId: temps.officerId } })).json).toEqual({ keyId: temps.secondKey, accountId: temps.officerId });
+    expect((await call('GET', '/api/auth/session', { session: first.json.token, token: DEVICE, headers: { 'X-Device-Key': temps.secondKey } })).status).toBe(401);
+    expect((await on(temps.secondKey, 'second@example.test', temps.secondPassword)).json.error).toBe('device_assigned');
+    // Released: the next sign-in claims it again.
+    expect((await call('POST', `/api/accounts/handsets/${temps.secondKey}/assign`, { session: temps.lead, body: { accountId: null } })).json).toEqual({ keyId: temps.secondKey, accountId: null });
+    expect((await call('POST', `/api/accounts/handsets/${temps.secondKey}/assign`, { session: temps.lead, body: { accountId: null } })).status).toBe(404);
+    const again = await on(temps.secondKey, 'second@example.test', temps.secondPassword);
+    expect(again.status).toBe(200);
+    temps.second = again.json.token;
+    expect((await ctl.query("select action from audit_log where entity = 'device' and entity_id = $1 order by id", [temps.secondKey])).rows.map((r) => r.action))
+      .toEqual(['device.claimed', 'device.reassigned', 'login.device_refused', 'device.released', 'device.claimed']);
+    // Officer 4471's own session on their handset is untouched.
+    expect((await call('GET', '/api/auth/session', { device: true, session: temps.officer })).status).toBe(200);
+  });
+
+  it('the officer sets a 6-digit PIN with their password; officer number and PIN unlock the handset; five wrong tries end the session (D51)', async () => {
+    const officer = (path: string, body?: unknown) => call('POST', path, { device: true, session: temps.officer, body });
+    expect((await call('GET', '/api/auth/session', { device: true, session: temps.officer })).json.account.pinSet).toBe(false);
+    expect((await officer('/api/auth/unlock', { badge: '4471', pin: '582039' })).status).toBe(409);
+    expect((await officer('/api/auth/pin', { pin: '123456', password: temps.officerPassword })).status).toBe(422);
+    expect((await officer('/api/auth/pin', { pin: '944719', password: temps.officerPassword })).json.message).toMatch(/officer number/);
+    expect((await officer('/api/auth/pin', { pin: '582039', password: 'wrong-password-123' })).status).toBe(400);
+    expect((await officer('/api/auth/pin', { pin: '582039', password: temps.officerPassword })).json).toEqual({ ok: true, pinSet: true });
+    expect((await call('GET', '/api/auth/session', { device: true, session: temps.officer })).json.account.pinSet).toBe(true);
+    // Only on the handset the session was made on.
+    expect((await call('POST', '/api/auth/unlock', { session: temps.officer, body: { badge: '4471', pin: '582039' } })).status).toBe(401);
+    const wrong = await officer('/api/auth/unlock', { badge: '4471', pin: '582030' });
+    expect([wrong.status, wrong.json.error, wrong.json.message]).toEqual([403, 'pin', 'Officer number or PIN is incorrect. 4 tries left.']);
+    expect((await officer('/api/auth/unlock', { badge: '4472', pin: '582039' })).json.message).toMatch(/3 tries left/); // someone else's number
+    expect((await officer('/api/auth/unlock', { badge: '4471', pin: '582039' })).json).toEqual({ ok: true });
+    expect((await ctl.query('select pin_failures, pin_hash like $2 as hashed from accounts where id = $1', [temps.officerId, '%:%'])).rows[0]).toEqual({ pin_failures: 0, hashed: true });
+
+    // Officer 4472 on their own handset: five wrong tries end that session; email sign-in again.
+    const second = (path: string, body?: unknown) => call('POST', path, { token: DEVICE, headers: { 'X-Device-Key': temps.secondKey }, session: temps.second, body });
+    expect((await second('/api/auth/pin', { pin: '730415', password: temps.secondPassword })).json.pinSet).toBe(true);
+    for (const left of [4, 3, 2, 1]) expect((await second('/api/auth/unlock', { badge: '4472', pin: '000001' })).json.message).toContain(`${left} tr`);
+    // The right PIN before the fifth wrong one resets the count.
+    expect((await second('/api/auth/unlock', { badge: '4472', pin: '730415' })).json).toEqual({ ok: true });
+    for (let i = 0; i < 4; i++) await second('/api/auth/unlock', { badge: '4472', pin: '000001' });
+    const fifth = await second('/api/auth/unlock', { badge: '4472', pin: '000001' });
+    expect([fifth.status, fifth.json.error]).toEqual([401, 'email_login_required']);
+    expect((await second('/api/auth/unlock', { badge: '4472', pin: '730415' })).status).toBe(401);
+    expect((await ctl.query("select action from audit_log where account_id = $1 and action like 'unlock.%' order by id", [temps.secondId])).rows.map((r) => r.action))
+      .toEqual([...Array(4).fill('unlock.failed'), 'unlock.pin', ...Array(4).fill('unlock.failed'), 'unlock.locked']);
+    // A compliance lead resets the PIN: sessions end, the officer sets a new one after email sign-in.
+    expect((await call('POST', `/api/accounts/${temps.secondId}/reset-pin`, { session: temps.sup })).status).toBe(403);
+    expect((await call('POST', `/api/accounts/${temps.secondId}/reset-pin`, { session: temps.lead })).json).toEqual({ ok: true });
+    const list = (await call('GET', '/api/accounts', { session: temps.lead })).json.accounts as { id: string; pinSet: boolean }[];
+    expect(list.find((a) => a.id === temps.secondId)?.pinSet).toBe(false);
+    expect(JSON.stringify(list)).not.toContain('pin_hash');
+  });
+
   it('duty: sign-on and sign-off; soft Code 1 recipients follow duty for account holders and the roster for the rest (D35)', async () => {
     const day = councilDay(Date.now(), SAFETY.timeZone);
     const recipients = () => softCode1Recipients(dbA, '4471', day, 'parking');
@@ -220,6 +322,32 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect(duty.find((x: { id: string }) => x.id === temps.officerId)).toMatchObject({ hasAccount: true, dutyId: expect.any(String) });
     // Supervisors cannot put roster-only staff on duty.
     expect((await call('POST', '/api/duty/officers/S-legacy/sign-on', { session: temps.sup })).status).toBe(422);
+  });
+
+  it('Code 2 and Code 26 from the handset; dispatch and supervisors log them by radio, with notes, audited (D52)', async () => {
+    const officer = (path: string, body?: unknown) => call('POST', path, { device: true, session: temps.officer, body });
+    const me = (await call('GET', '/api/duty/me', { device: true, session: temps.officer })).json;
+    expect(me).toMatchObject({ status: 'on', code: 'code2', session: { source: 'handset', availability: 'available' } });
+    expect((await officer('/api/duty/me/code26', { on: 'yes' })).status).toBe(422);
+    expect((await officer('/api/duty/me/code26', { on: true, note: '  Meal break  ' })).json).toMatchObject({ code: 'code26', session: { availability: 'unavailable', availabilityNote: 'Meal break' } });
+    const duty = async (id: string) => ((await call('GET', '/api/console/duty', { session: temps.sup })).json.staff as Record<string, unknown>[]).find((x) => x.id === id)!;
+    expect(await duty(temps.officerId)).toMatchObject({ code: 'code26', source: 'handset', availabilityNote: 'Meal break', availabilityBy: expect.stringContaining('Officer 4471') });
+    expect((await officer('/api/duty/me/code26', { on: false, note: 'ignored' })).json).toMatchObject({ code: 'code2', session: { availabilityNote: null } });
+    // An officer cannot log duty for others.
+    expect((await officer(`/api/duty/officers/${temps.secondId}/sign-on`, {})).status).toBe(403);
+    // Officer 4472 has no handset to hand: the supervisor logs Code 2, Code 26 and the sign-off by radio.
+    const radio = (path: string, body?: unknown) => call('POST', `/api/duty/officers/${temps.secondId}/${path}`, { session: temps.sup, body });
+    expect((await radio('code26', { on: true })).status).toBe(409); // not on duty yet
+    expect((await radio('sign-on', { note: 'Handset flat' })).json).toMatchObject({ code: 'code2', session: { source: 'radio', note: 'Handset flat', signedOnBy: expect.stringContaining('Sgt Lee') } });
+    expect((await radio('code26', { on: true, note: 'Court' })).json.code).toBe('code26');
+    expect(await duty(temps.secondId)).toMatchObject({ code: 'code26', source: 'radio', note: 'Handset flat', availabilityNote: 'Court' });
+    expect((await radio('sign-off', { note: 'End of shift' })).json).toMatchObject({ status: 'off', code: 'off' });
+    expect(await duty(temps.secondId)).toMatchObject({ code: 'off', lastSignedOffAt: expect.anything() });
+    expect((await dbA.query("select sign_off_source, sign_off_note from duty_sessions where staff_id = $1", [temps.secondId])).rows).toEqual([{ sign_off_source: 'radio', sign_off_note: 'End of shift' }]);
+    const audit = await dbA.query("select action, data from audit_log where entity = 'staff' and entity_id = $1 order by id", [temps.secondId]);
+    expect(audit.rows.map((r) => [r.action, r.data.source, r.data.note])).toEqual([
+      ['duty_sign_on', 'radio', 'Handset flat'], ['duty_code26', 'radio', 'Court'], ['duty_sign_off', 'radio', 'End of shift'],
+    ]);
   });
 
   it('limits the peer directory to current grants, branch, duty and approved handsets', async () => {

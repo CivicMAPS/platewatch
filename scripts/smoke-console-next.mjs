@@ -337,6 +337,49 @@ async function main() {
     await p.screenshot({ path: join(shots, 'console-next-tags.png') });
     await p.select('[data-testid=tags-show]', 'active');
 
+    // Roster: add an officer (an officer number is required), put them on shift, set a patrol area, and update a record.
+    await p.goto(`${ORIGIN}/console/next/roster`);
+    await until(() => p.evaluate(() => !!document.querySelector('[data-staff-row="O1"]')), 'the roster');
+    const toastIs = (text) => until(() => p.$eval('[data-testid=toast]', (t, x) => t.textContent === x, text).catch(() => false), `the toast "${text}"`);
+    await p.type('[data-testid=staff-form] input[name=id]', 'O2');
+    await p.type('[data-testid=staff-form] input[name=name]', 'Demo Officer Two');
+    await p.click('[data-testid=staff-save]');
+    await toastIs('An officer needs an officer number.');
+    await p.type('[data-testid=staff-form] input[name=officerNumber]', '4472');
+    await p.type('[data-testid=staff-form] input[name=team]', 'A');
+    await p.click('[data-testid=staff-save]');
+    await until(() => p.evaluate(() => !!document.querySelector('[data-staff-row="O2"]')), 'the new officer');
+    await toastIs('Demo Officer Two added.');
+    const rowText = (id) => p.evaluate((x) => document.querySelector(`[data-staff-row="${x}"]`)?.closest('tr')?.textContent ?? '', id);
+    check((await rowText('O2')).includes('4472') && (await p.$eval('[data-testid=staff-form] input[name=id]', (e) => e.value)) === '',
+      'a supervisor adds an officer (an officer number is required) and the form clears', await rowText('O2'));
+    await clickUntil(p, '[data-shift="O2"]', () => document.querySelector('[data-shift="O2"]')?.checked);
+    await p.select('[data-testid=roster-shift]', 'on');
+    await until(async () => (await p.$$eval('[data-staff-row]', (r) => r.map((x) => x.dataset.staffRow))).join() === 'O2', 'the on-shift filter');
+    check(true, 'On shift ticks a staff member on for today, and Show On shift lists them', 'O2');
+    await p.select('[data-testid=roster-shift]', '');
+    await p.select('[data-patrol-area="O1"] select', 'rpa');
+    await p.type('[data-patrol-area="O1"] input', '123');
+    await p.click('[data-patrol-area="O1"] button[type=submit]');
+    await toastIs('Enter a patrol zone or residential parking area.');
+    await p.$eval('[data-patrol-area="O1"] input', (e) => { e.focus(); e.select(); });
+    await p.type('[data-patrol-area="O1"] input', '9');
+    await p.click('[data-patrol-area="O1"] button[type=submit]');
+    await toastIs('Patrol area saved.');
+    await until(() => p.evaluate(() => !document.querySelector('[data-patrol-area="O1"] button')), 'the saved patrol area');
+    const area = await p.$eval('[data-patrol-area="O1"]', (f) => `${f.querySelector('select').value} ${f.querySelector('input').value}`);
+    check(area === 'rpa 9', 'a patrol area is checked as the server does, then saved', area);
+    await p.evaluate(() => document.querySelector('[data-staff-row="O2"]').closest('tr').querySelector('[data-testid=staff-edit]').click());
+    await until(() => p.$eval('[data-testid=staff-form] input[name=name]', (e) => e.value === 'Demo Officer Two'), 'the form filled');
+    await p.$eval('[data-testid=staff-form] input[name=team]', (e) => { e.focus(); e.select(); });
+    await p.type('[data-testid=staff-form] input[name=team]', 'B');
+    const button = await p.$eval('[data-testid=staff-save]', (b) => b.textContent);
+    await p.click('[data-testid=staff-save]');
+    await toastIs('Demo Officer Two updated.');
+    await until(async () => (await rowText('O2')).includes('B'), 'the updated team');
+    check(button === 'Update' && (await rowText('O2')).includes('On shift'), 'Edit fills the form; Update changes the record and keeps the shift', await rowText('O2'));
+    await p.screenshot({ path: join(shots, 'console-next-roster.png') });
+
     // 701 / 702: the derived 702 split counts the issued notices (two 702s with no payment check).
     await p.goto(`${ORIGIN}/console/next/analytics`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-count]')), 'the offence counts');

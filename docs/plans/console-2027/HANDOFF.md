@@ -12,6 +12,18 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Step 3: Roster
+
+- `features/roster/RosterPage.tsx` at `/roster`, reading `GET /api/console/staff` every 15 s.
+  - **Managers** (team supervisor, compliance lead) get the Add staff form (staff number, name, role, officer number, team, branch; branch defaults to the sign-in's). Typing a staff number already on the roster turns it into Update. Edit on a row fills the form. An update sends the record's own `active` flag, because the server would otherwise make an inactive record active again (the old console did that).
+  - Each row: staff number, name (struck through when inactive), role, officer number, team, branch, patrol area, Today. Managers tick On shift (`POST /api/console/staff/:id/shift` with the day) and set an officer's patrol area in the row (`POST .../patrol-area`; Save shows only when it changed). Others see pills and labels.
+  - Added: a search and Show All / On shift / Off with counts, kept while the console is open.
+- **Logic:** `rosterLogic.ts` (`patrolLabel`, `patrolProblem` and `staffProblem` with the server's own checks, `formOf`, `filterStaff`), tested in `tests/consoleRosterLogic.test.ts`.
+- **Smoke:** adds officer O2 (refused first without an officer number), ticks On shift and filters by it, refuses RPA 123 then saves RPA 9 for O1, and edits O2's team keeping the shift. Screenshot `console-next-roster.png`.
+- Controls inside table rows use `inputClass` without `w-full` (`inlineInput`); with `w-full` they stretch across the cell.
+- **Checks:** typecheck, console:build, smoke:console-next, full Vitest on PG16 (134 files, 1,739 passed, 2 skipped), server:build.
+- **Next: Duty** (`VIEWS.duty` in `console.js`). After it: Devices, Accounts, Audit.
+
 ### 19/12/2026 · Step 3: Tagged vehicles
 
 - `features/tags/TagsPage.tsx` at `/tags`, reading `GET /api/console/tags` every 10 s.

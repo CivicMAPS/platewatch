@@ -10,7 +10,9 @@ const server = vi.hoisted(() => ({
   url: 'https://a.example',
   token: null as null | ((scope: string) => string | null),
   unlock: vi.fn<(badge: string, pin: string) => Promise<void>>(),
-  logins: new Map<string, { id: string; badge: string }>(),
+  logins: new Map<string, { id: string; badge: string; pinSet?: boolean }>(),
+  enabled: async (): Promise<boolean | null> => true,
+  logout: async (): Promise<void> => undefined,
 }));
 
 vi.mock('../src/lib/backend', async (importActual) => {
@@ -19,14 +21,14 @@ vi.mock('../src/lib/backend', async (importActual) => {
     BackendError: actual.BackendError,
     backendScope: () => server.url,
     isConfigured: () => true,
-    accountsEnabled: async () => true,
+    accountsEnabled: () => server.enabled(),
     setSessionSource: (token: (scope: string) => string | null) => { server.token = token; },
     login: async (identifier: string) => {
       const who = server.logins.get(`${server.url} ${identifier}`)!;
-      return { token: `token-${who.id}`, expiresInSeconds: 14 * 3600, account: { id: who.id, email: identifier, name: who.badge, badgeNumber: who.badge, team: null, pinSet: true, mustChangePassword: false } };
+      return { token: `token-${who.id}`, expiresInSeconds: 14 * 3600, account: { id: who.id, email: identifier, name: who.badge, badgeNumber: who.badge, team: null, pinSet: who.pinSet ?? true, mustChangePassword: false } };
     },
     unlockOnServer: (badge: string, pin: string) => server.unlock(badge, pin),
-    logoutOnServer: async () => undefined,
+    logoutOnServer: () => server.logout(),
     registerDevice: async () => undefined,
     dutyMe: async () => ({ status: 'on', code: 'code2', since: null }),
     changePassword: async () => undefined,
@@ -49,6 +51,8 @@ const save = async (patch: Partial<Settings>) => { settings = { ...settings, ...
 beforeEach(async () => {
   server.url = `https://a-${Math.random().toString(36).slice(2)}.example`;
   server.unlock.mockReset();
+  server.enabled = async () => true;
+  server.logout = async () => undefined;
   settings = { officerNumber: '' } as Settings;
   await account.installAccount({ settings: () => settings, save, patrolling: () => false });
 });
@@ -115,5 +119,48 @@ describe('handset sign-in state (D51)', () => {
     expect((await account.unlockWithPin('4471', '582039')).ok).toBe(false);
     expect(account.accountState()).toMatchObject({ phase: 'signedOut', session: null });
     expect(server.unlock).not.toHaveBeenCalled();
+  });
+
+  it("a slow answer from the server left behind does not undo the current server's session", async () => {
+    const a = server.url;
+    const b = `${a}.b`;
+    server.url = b;
+    server.logins.set(`${b} two@example.test`, { id: 'acc-2', badge: '5002' });
+    await account.reload();
+    await account.signIn('two@example.test', 'password-123456');
+    // Server A, never seen: its answer is slow. Meanwhile back to B, which restores its session.
+    server.url = `${a}.new`;
+    let answer: (v: boolean) => void = () => undefined;
+    server.enabled = () => new Promise((ok) => { answer = ok; });
+    const toA = account.reload();
+    await new Promise((ok) => setTimeout(ok, 20));
+    server.url = b;
+    server.enabled = async () => true;
+    await account.reload();
+    expect(account.accountState()).toMatchObject({ phase: 'locked', session: { token: 'token-acc-2' } });
+    answer(true);
+    await toA;
+    expect(account.accountState()).toMatchObject({ phase: 'locked', session: { token: 'token-acc-2' } });
+  });
+
+  it('signing in again while the unfinished session is being ended keeps the new session', async () => {
+    const a = server.url;
+    server.logins.set(`${a} one@example.test`, { id: 'acc-1', badge: '4471', pinSet: false });
+    await account.signIn('one@example.test', 'password-123456');
+    expect(account.accountState().phase).toBe('setPin');
+    // Restarted with setup unfinished: email sign-in again, while the old session's logout is slow.
+    let loggedOut: () => void = () => undefined;
+    server.logout = () => new Promise((ok) => { loggedOut = ok; });
+    const restart = account.reload();
+    await new Promise((ok) => setTimeout(ok, 20));
+    expect(account.accountState().phase).toBe('signedOut');
+    server.logins.set(`${a} one@example.test`, { id: 'acc-1', badge: '4471', pinSet: true });
+    await account.signIn('one@example.test', 'password-123456');
+    loggedOut();
+    await restart;
+    expect(account.accountState()).toMatchObject({ phase: 'ready', session: { token: 'token-acc-1', account: { pinSet: true } } });
+    expect(server.token!(a)).toBe('token-acc-1');
+    const { getKv } = await import('../src/lib/db');
+    expect(await getKv(`handset:session:${a}`)).toMatchObject({ account: { pinSet: true } });
   });
 });

@@ -124,10 +124,13 @@ export async function reload(): Promise<void> {
     if (restoredPhase(live) === 'signedOut') {
       // Setup not finished and its password is gone: end that session, then email sign-in again.
       // The notice comes with the sign-in screen, not after the server answers.
+      // The stored copy goes first: a sign-in made while the server logout is pending keeps its own.
+      await deleteKv(K.session()).catch(() => undefined);
       set({ phase: 'signedOut', session: live, lock: null, assigned: assigned ?? null, notice: 'Sign in again to finish setting up this handset.' });
       await logoutOnServer().catch(() => undefined);
-      await deleteKv(K.session()).catch(() => undefined);
-      return set({ session: null });
+      // Only the discarded session is cleared: a new sign-in meanwhile is left as it is.
+      if (state.session === live) set({ session: null });
+      return;
     }
     // The officer is the session's badge number (D13): another server's sign-in may have changed it.
     await syncOfficer(live);
@@ -137,6 +140,8 @@ export async function reload(): Promise<void> {
   };
   await apply(cached === true);
   const fresh = await accountsEnabled();
+  // The server changed while this was asked: the newer reload applies its own server's answer.
+  if (scope !== backendScope()) return;
   if (fresh === null || fresh === (cached === true)) return;
   await putKv(K.enabled(), fresh).catch(() => undefined);
   await apply(fresh);

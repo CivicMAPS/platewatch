@@ -202,11 +202,21 @@ try {
   await until('the PIN lock', async () => (await phase()) === 'locked' && !!(await page.$('[data-testid=gate-badge]')));
   if ((await page.$eval('[data-testid=gate-badge]', (el) => el.value)) !== '4471') throw new Error('officer number not filled in');
   if (!(await page.$('[data-testid=lock-sos]'))) throw new Error('SOS missing on the lock screen');
+  // Under the lock nothing is reachable by keyboard: the app is inert and focus is in the gate.
+  {
+    const under = await page.evaluate(() => ({
+      app: document.getElementById('app')?.inert === true,
+      safety: document.getElementById('safety-overlay')?.inert === true,
+      focus: !!document.getElementById('sign-in-gate')?.contains(document.activeElement),
+    }));
+    if (!under.app || under.safety || !under.focus) throw new Error(`under the lock: ${JSON.stringify(under)}`);
+  }
   await pin('582030');
   await until('the wrong-PIN message', async () => (await text('[data-testid=gate-error]')).includes('4 tries left'));
   await shot('D-pin-unlock');
   await pin('582039');
   await until('unlocked', async () => (await phase()) === null);
+  if (await page.evaluate(() => document.getElementById('app')?.inert)) throw new Error('the app stayed inert after unlocking');
   log('locked after 16 minutes away; wrong PIN counted; right PIN unlocks');
 
   // On the scan screen with no patrol camera running (here: no camera at all), 15 minutes without a

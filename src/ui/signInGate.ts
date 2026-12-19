@@ -61,7 +61,7 @@ export function mountSignInGate(app: App): void {
   const sos = () => html`<button type="button" class="btn min-h-11 min-w-11 bg-emergency px-3 font-bold text-white" aria-label="Raise Code 1" data-testid="lock-sos"
     @click=${() => void raiseCode1({ cause: 'duress' })}>SOS</button>`;
 
-  const shell = (body: TemplateResult, opts: { sos?: boolean } = {}) => html`<div class="fixed inset-0 z-[72] flex flex-col overflow-auto bg-surface" role="dialog" aria-modal="true" data-testid="sign-in-gate" data-phase=${accountState().phase}>
+  const shell = (body: TemplateResult, opts: { sos?: boolean } = {}) => html`<div class="fixed inset-0 z-[72] flex flex-col overflow-auto bg-surface" role="dialog" aria-modal="true" tabindex="-1" data-testid="sign-in-gate" data-phase=${accountState().phase}>
     <div class="bg-primary pt-[env(safe-area-inset-top)] text-white">
       <div class="mx-auto flex max-w-md items-center gap-2 px-4 py-3">
         <span class="flex-1 text-md font-bold">PlateWatch</span>${opts.sos ? sos() : nothing}
@@ -264,6 +264,29 @@ export function mountSignInGate(app: App): void {
     else if (s.phase === 'ready' && s.offerCode2) view = code2Sheet();
     const recent = Date.now() - confirmation < 4000;
     render(html`${view}${recent && s.phase === 'ready' ? confirmed() : nothing}`, host);
+    shield(view !== nothing && s.phase !== 'ready');
+  }
+
+  /**
+   * While sign-in or unlock is needed, everything under the gate is inert (no Tab, no Enter, no
+   * screen reader) and focus moves into the gate. The safety overlay stays live above it.
+   */
+  function shield(on: boolean): void {
+    for (const el of Array.from(document.body.children) as HTMLElement[]) {
+      if (el === host || el.id === 'safety-overlay') continue;
+      if (on && !el.inert) {
+        el.inert = true;
+        el.dataset.gateInert = '';
+      } else if (!on && el.dataset.gateInert !== undefined) {
+        el.inert = false;
+        delete el.dataset.gateInert;
+      }
+    }
+    if (on && !host.contains(document.activeElement)) {
+      // The first field, else the gate itself: never a button such as SOS, which Enter would press.
+      const target = host.querySelector<HTMLElement>('input:not([disabled])') ?? host.querySelector<HTMLElement>('[data-testid=sign-in-gate]');
+      target?.focus({ preventScroll: true });
+    }
   }
 
   onAccountChange(() => {

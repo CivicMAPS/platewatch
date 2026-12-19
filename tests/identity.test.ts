@@ -149,6 +149,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     const res = await fetch(`${base}/api/auth/accounts`, { headers: { Origin: 'https://console.example.test' } });
     expect(res.status).toBe(200);
     expect(res.headers.get('access-control-allow-origin')).toBe('https://console.example.test');
+    expect(await res.json()).toEqual({ enabled: true, handsetSignIn: false }); // D51 roll-out switch, off by default
     const other = await fetch(`${base}/api/auth/accounts`, { headers: { Origin: 'https://elsewhere.example.test' } });
     expect(other.headers.get('access-control-allow-origin')).toBeNull();
     const ctxPre = await fetch(`${base}/api/alerts/live`, { method: 'OPTIONS', headers: { Origin: 'https://console.example.test', 'Access-Control-Request-Method': 'GET' } });

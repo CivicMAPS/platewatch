@@ -119,6 +119,11 @@ export interface IdentityOptions {
   now?: () => number;
   /** How often counted legacy uses are written (ms); 0 = only on flush(). */
   flushEveryMs?: number;
+  /**
+   * D51 roll-out: handsets ask officers to sign in only once this is on (PLATEWATCH_HANDSET_SIGN_IN),
+   * after every officer has an account. Until then they work as today (D25).
+   */
+  handsetSignIn?: boolean;
 }
 
 export function createIdentity(o: IdentityOptions) {
@@ -387,7 +392,7 @@ export function createIdentity(o: IdentityOptions) {
   });
 
   /** Whether accounts are on (after the data move); the console offers account sign-in when they are. */
-  r.on('GET', '/api/auth/accounts', async () => ({ enabled: true }));
+  r.on('GET', '/api/auth/accounts', async () => ({ enabled: true, handsetSignIn: o.handsetSignIn === true }));
 
   r.on('POST', '/api/auth/logout', async (c) => {
     const s = await session(c, { allowPasswordChange: true });

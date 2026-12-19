@@ -12,6 +12,20 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Owner: handset sign-in screen (D51) and Code 2 (D52) recorded (no code)
+
+- The owner asked for a PlateWatch sign-in screen. Each handset is assigned to one officer (government email + officer number). Code 2 stays a separate manual sign-on for safety compliance and Code 21 availability.
+- **Answers** (in `docs/plans/WS4-live-location-map.md` as D51 and D52; D51 replaces D13's "No PIN"):
+  - Email + password once a shift: sign-off or 14 h ends the session.
+  - Idle under 15 min: device unlock. Idle 15 min or more: officer number + a 6-digit PIN (set by the officer, hashed on the server, 5 tries, a compliance lead can reset it).
+  - Another officer signing in on an assigned handset is refused and audited. Compliance leads reassign handsets in Devices.
+- **Updated designs sent for approval** (scratchpad `design/signin-code2.html`):
+  - A–D handset sign-in: email + password; set PIN; device unlock; officer number + PIN.
+  - 1–3 handset Code 2.
+  - 4–6 console: Duty with radio actions, Roster without the tick, Devices with Assigned to and Reassign….
+- **Build only after approval.** Server parts that exist (WS4 S1b): accounts, `POST /api/auth/login`, sessions tied to the device key, duty sessions. New: the PIN, the device-unlock check, refusing other officers, Code 26 with source and note, radio logging, `ON_DUTY_SQL` for officers.
+- Meanwhile, console pages still to port: Audit, Accounts.
+
 ### 19/12/2026 · Owner's answers on Code 2 sign-on (no code)
 
 - **Answers:**

@@ -12,6 +12,15 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Step 3: Lists, part 2 of 5 (select and delete)
+
+- Supervisors (`isManager`) get a tick box on each row and one for the page, Select all matching, Clear selection, Select from removal file, Delete selected and Delete on each row.
+- Deleting runs `POST /api/console/lists/delete` with `checkOnly` first, in batches of 500. The confirmation names the lists, the first eight, and adds `scannedWarning` (in `listLogic.ts`, with a Vitest test) when any were scanned today: deleting ends timings running on them (16/12/2026). Delete on a row does the same check, then `POST /api/console/lists/:id/delete`.
+- A removal file (`{ lists: [{ id }] }` or an array of IDs) ticks the lists it names that are held, then switches Show to Selected.
+- The selection is kept in a module variable, like the filters. No separate "n selected" text: the Delete selected (n) button carries the count.
+- Smoke: deletes Smoke St B by tick box (the confirmation names it), selects Smoke St U from a removal file (one ID not held), then deletes it from its row.
+- Next: part 3, Publish to all handsets from a file (`POST /api/console/lists/publish`). Run a `checkOnly` pass over the whole file in batches of 200. Confirm when lists belong to another council. Confirm a merge when names match a held list or each other in the file (`mergeDuplicates`). The melbourne system lists schema publishes add-only. Port `publishLists` and `publishTarget` from `console.js`.
+
 ### 19/12/2026 · Step 3: Lists, part 1 of 5 (table, search, filters)
 
 - The Lists page is split into five commits: 1 table, search and filters; 2 selection and delete; 3 publish from a file; 4 the list editor; 5 merge lists with the same name.

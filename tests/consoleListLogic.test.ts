@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NO_FILTERS, duplicateGroups, filterLists, kerbKey, listNameKey, nameGroupsById, whereLine, type ListSummary } from '../console-app/src/features/lists/listLogic';
+import { NO_FILTERS, scannedWarning, duplicateGroups, filterLists, kerbKey, listNameKey, nameGroupsById, whereLine, type ListSummary } from '../console-app/src/features/lists/listLogic';
 
 const seg = (o: Partial<NonNullable<ListSummary['segment']>> = {}) => ({ street: 'Smoke Street', fromStreet: 'First Road', toStreet: 'End Lane', side: 'north', suburb: 'Testville', subFrom: '', subTo: '', placed: true, ...o });
 const list = (o: Partial<ListSummary>): ListSummary => ({ id: 'x', type: 'timed', source: 'system', name: 'X', entries: null, updatedAt: 0, payStay: [], meters: [], codes: [], ...o });
@@ -41,5 +41,12 @@ describe('new console list logic (same as the current console)', () => {
 
   it('describes where a kerb is on one line', () => {
     expect(whereLine(list({ segment: seg(), patrolZone: '12', payStay: ['7514'], codes: ['2P', 'no_stopping'] }))).toBe('Testville · PEA 12 · PayStay 7514 · 2P · No stopping');
+  });
+
+  it('warns before deleting lists scanned today, and says nothing otherwise', () => {
+    expect(scannedWarning(0)).toBe('');
+    const at = new Date(2026, 11, 19, 9, 5).getTime();
+    expect(scannedWarning(1, at)).toContain('1 list was scanned today (last 09:05). Deleting ends any timings running on it');
+    expect(scannedWarning(3, at)).toContain('3 lists were scanned today');
   });
 });

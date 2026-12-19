@@ -1,16 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, inputClass } from '../../components/form';
-import { Card, Muted, Pill, stamp } from '../../components/ui';
+import { Card, Muted, Pill, stamp, useToast } from '../../components/ui';
 import { api } from '../../lib/api';
+import { isManager, useAuth } from '../auth/auth-context';
 import {
-  LIST_TYPE, NO_FILTERS, areasOf, duplicateGroups, filterLists, isUnplaced, nameGroupsById, whereLine, zonesOf,
-  type ListFilters, type ListsResponse, type Show,
+  LIST_TYPE, NO_FILTERS, areasOf, scannedWarning, duplicateGroups, filterLists, isUnplaced, nameGroupsById, whereLine, zonesOf,
+  type ListFilters, type ListSummary, type ListsResponse, type Show,
 } from './listLogic';
+
+type DeleteCheck = { found: number; missing: number; lists: { id: string; name: string | null }[]; scannedToday: number; lastScanAt?: number };
+const BATCH = 500;
 
 /** The page's search, filters, page and size, kept while the console is open (as the current console keeps S.listUi). */
 type Ui = ListFilters & { page: number; size: number };
 let kept: Ui = { ...NO_FILTERS, page: 1, size: 50 };
+let keptSelection = new Set<string>();
 
 /**
  * Lists (WS5, owner 07/12/2026 and 16–18/12/2026): every list the handsets share. Search and filters as on
@@ -22,7 +27,68 @@ export default function ListsPage() {
   const [ui, setUi] = useState<Ui>(kept);
   useEffect(() => { kept = ui; }, [ui]);
   const set = <K extends keyof Ui>(k: K, v: Ui[K]) => setUi((u) => ({ ...u, [k]: v, ...(k === 'page' ? {} : { page: 1 }) }));
-  const selected = useMemo(() => new Set<string>(), []);
+  const [selected, setSelected] = useState<Set<string>>(keptSelection);
+  useEffect(() => { keptSelection = selected; }, [selected]);
+  const pick = (ids: string[], on: boolean) => setSelected((cur) => { const next = new Set(cur); ids.forEach((id) => (on ? next.add(id) : next.delete(id))); return next; });
+  const { auth } = useAuth();
+  const sup = isManager(auth);
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const refresh = () => qc.invalidateQueries({ queryKey: ['lists'] });
+
+  /** Deletes the selected lists after a check and a confirmation naming how many and the first few. */
+  async function deleteSelected() {
+    const ids = [...selected];
+    if (!ids.length) return;
+    setBusy(true);
+    try {
+      let found = 0; let scanned = 0; let last = 0; const names: string[] = [];
+      for (let i = 0; i < ids.length; i += BATCH) {
+        const chk = await api<DeleteCheck>('POST', '/api/console/lists/delete', { ids: ids.slice(i, i + BATCH), checkOnly: true });
+        found += chk.found; scanned += chk.scannedToday; last = Math.max(last, chk.lastScanAt ?? 0);
+        names.push(...chk.lists.map((l) => l.name || l.id));
+      }
+      if (!found) { toast('None of the selected lists is held any more.'); setSelected(new Set()); return; }
+      const sample = names.slice(0, 8).map((n) => `• ${n}`).join('\n');
+      if (!confirm(`Delete ${found} list${found === 1 ? '' : 's'} from every handset?\n\n${sample}${found > 8 ? `\n… and ${found - 8} more` : ''}${scannedWarning(scanned, last)}\n\nThis cannot be undone here: publish the lists again to restore them.`)) return;
+      let deleted = 0;
+      for (let i = 0; i < ids.length; i += BATCH) deleted += (await api<{ deleted: number }>('POST', '/api/console/lists/delete', { ids: ids.slice(i, i + BATCH), reason: 'Console clean-up' })).deleted;
+      setSelected(new Set());
+      setUi((u) => ({ ...u, show: u.show === 'selected' ? '' : u.show, page: 1 }));
+      toast(`${deleted} list${deleted === 1 ? '' : 's'} deleted.`);
+    } catch (e) { toast((e as Error).message); } finally { setBusy(false); void refresh(); }
+  }
+
+  async function deleteOne(l: ListSummary) {
+    let warn = '';
+    try { const chk = await api<DeleteCheck>('POST', '/api/console/lists/delete', { ids: [l.id], checkOnly: true }); warn = scannedWarning(chk.scannedToday, chk.lastScanAt); } catch { /* the delete itself reports errors */ }
+    if (!confirm(`Delete "${l.name || l.id}" from every handset?${warn}`)) return;
+    try {
+      await api('POST', `/api/console/lists/${encodeURIComponent(l.id)}/delete`);
+      pick([l.id], false);
+      toast('List deleted.');
+    } catch (e) { toast((e as Error).message); }
+    void refresh();
+  }
+
+  /** Ticks the lists named in a removal file ({ lists: [{ id, name }] } or an array of IDs) that are held. */
+  async function selectFromFile(e: ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const data = JSON.parse(await f.text()) as unknown;
+      const items: unknown[] = Array.isArray(data) ? data : Array.isArray((data as { lists?: unknown[] })?.lists) ? (data as { lists: unknown[] }).lists : [];
+      const ids = items.map((x) => (typeof x === 'string' ? x : (x as { id?: unknown })?.id)).filter((x): x is string => typeof x === 'string' && x !== '');
+      if (!ids.length) throw new Error('No list IDs in this file.');
+      const held = new Set(all.map((l) => l.id));
+      const found = ids.filter((id) => held.has(id));
+      pick(found, true);
+      setUi((u) => ({ ...u, show: 'selected', page: 1 }));
+      toast(`${found.length} of ${ids.length} list${ids.length === 1 ? '' : 's'} in the file selected${ids.length - found.length ? `; ${ids.length - found.length} not held (already deleted?)` : ''}. Review them, then Delete selected.`);
+    } catch (err) { toast((err as Error).message); }
+  }
 
   const d = q.data;
   const all = d?.lists ?? [];
@@ -76,16 +142,28 @@ export default function ListsPage() {
         </div>
         {ui.show === 'duplicates' ? <Muted small>Two or more lists on the same kerb (street, cross streets, side and part), shown together. Keep one and delete the others.</Muted> : null}
         {ui.show === 'names' ? <Muted small>Permit and hot lists whose names match ignoring case, spacing and leading zeros (COPP-RPA-9 = COPP-RPA-09), shown together.</Muted> : null}
+        {sup ? (
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-civic-neutral-200 pt-3 text-[13px]" data-testid="lists-bulk">
+            <Button data-testid="lists-select-matching" disabled={!shown.length} onClick={() => pick(shown.map((l) => l.id), true)}>Select all {shown.length} matching</Button>
+            {selected.size ? <Button data-testid="lists-select-none" onClick={() => setSelected(new Set())}>Clear selection</Button> : null}
+            <label className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-civic-neutral-200 px-4 py-2 text-sm font-semibold hover:bg-civic-neutral-50">
+              Select from removal file
+              <input type="file" accept=".json,application/json" className="sr-only" aria-label="List removal file" data-testid="lists-removal-file" onChange={(e) => void selectFromFile(e)} />
+            </label>
+            <Button kind="danger" data-testid="lists-delete-selected" disabled={!selected.size || busy} onClick={() => void deleteSelected()}>Delete selected ({selected.size})…</Button>
+          </div>
+        ) : null}
       </Card>
       <Card>
         {pager}
         {rows.length ? (
           <div className="mt-3 overflow-x-auto">
             <table className="data">
-              <thead><tr><th>List</th><th>Type</th><th>Source</th><th>Entries</th><th>Updated</th><th>By</th></tr></thead>
+              <thead><tr>{sup ? <th><input type="checkbox" aria-label="Select this page" data-testid="lists-select-page" checked={rows.length > 0 && rows.every((l) => selected.has(l.id))} onChange={(e) => pick(rows.map((l) => l.id), e.target.checked)} /></th> : null}<th>List</th><th>Type</th><th>Source</th><th>Entries</th><th>Updated</th><th>By</th>{sup ? <th /> : null}</tr></thead>
               <tbody>
                 {rows.map((l) => (
                   <tr key={l.id} data-list-row={l.id}>
+                    {sup ? <td><input type="checkbox" aria-label={`Select ${l.name || l.id}`} data-testid="list-select" checked={selected.has(l.id)} onChange={(e) => pick([l.id], e.target.checked)} /></td> : null}
                     <td>
                       <span className="font-semibold" data-testid="list-name">{l.name || l.id}</span>
                       {dup.has(l.id) ? <> <Pill tone="pending">Duplicate ×{dup.get(l.id)}</Pill></> : null}
@@ -98,6 +176,7 @@ export default function ListsPage() {
                     <td className="font-mono">{l.type === 'hot' || l.type === 'allow' ? String(l.entries ?? 0) : '—'}</td>
                     <td className="whitespace-nowrap font-mono text-[13px]">{stamp(l.updatedAt)}</td>
                     <td className="whitespace-nowrap">{l.updatedBy || '—'}</td>
+                    {sup ? <td><Button data-testid="list-delete" onClick={() => void deleteOne(l)}>Delete</Button></td> : null}
                   </tr>
                 ))}
               </tbody>

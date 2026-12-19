@@ -8,7 +8,7 @@
  */
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { access, mkdir, mkdtemp } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -177,6 +177,8 @@ async function main() {
     const path = () => p.evaluate(() => location.pathname);
     let answer = '';
     p.on('dialog', (d) => void d.accept(answer));
+    const dialogs = [];
+    p.on('dialog', (d) => dialogs.push(d.message()));
     console.log('New console (React) smoke test');
 
     // Sign-in: the legacy console token, then who you are from the roster (development mode).
@@ -324,6 +326,20 @@ async function main() {
     check((await p.$eval('[data-list-row="rpa-09"]', (r) => r.textContent)).includes('Same name ×2'), 'Same name shows both permit lists together with their badge', 'rpa-9,rpa-09');
     await clickUntil(p, '[data-testid=lists-clear]', gone('[data-testid=lists-clear]'));
     await p.screenshot({ path: join(shots, 'console-next-lists.png') });
+    // Delete selected: a check, then a confirmation naming the lists; Delete on a row; select from a removal file.
+    await clickUntil(p, '[data-list-row="kerb-b"] [data-testid=list-select]', () => document.querySelector('[data-testid=lists-delete-selected]')?.textContent === 'Delete selected (1)…');
+    await clickUntil(p, '[data-testid=lists-delete-selected]', gone('[data-list-row="kerb-b"]'));
+    const asked = dialogs.at(-1) ?? '';
+    check(asked.startsWith('Delete 1 list from every handset?') && asked.includes('• Smoke St B') && !(await p.$('[data-list-row="kerb-a"] [data-testid=list-select]:checked')),
+      'Delete selected confirms with the list named, then deletes only that list', asked.split('\n')[0]);
+    const removal = join(dir, 'removal-smoke.json');
+    await writeFile(removal, JSON.stringify({ lists: [{ id: 'kerb-u', name: 'Smoke St U' }, { id: 'held-nowhere' }] }));
+    await (await p.$('[data-testid=lists-removal-file]')).uploadFile(removal);
+    await until(async () => (await listRows()).join() === 'kerb-u', 'the removal file\'s held list selected and shown');
+    check((await p.$eval('[data-testid=lists-filter-show]', (s) => s.value)) === 'selected', 'a removal file selects the lists it names that are held, and shows them', 'kerb-u');
+    await clickUntil(p, '[data-list-row="kerb-u"] [data-testid=list-delete]', gone('[data-list-row="kerb-u"]'));
+    check(dialogs.at(-1) === 'Delete "Smoke St U" from every handset?', 'Delete on a row confirms by name and deletes it', dialogs.at(-1));
+    await clickUntil(p, '[data-testid=lists-clear]', gone('[data-testid=lists-clear]'));
 
     // To post: a notice served by post is queued; Mark posted takes it off and records it on the notice.
     await p.goto(`${ORIGIN}/console/next/posting`);

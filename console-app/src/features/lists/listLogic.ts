@@ -97,3 +97,10 @@ export function whereLine(l: ListSummary) {
   return [l.segment?.suburb, l.patrolZone && `PEA ${l.patrolZone}`, l.rpa && `RPA ${l.rpa}`, l.payStay?.length && `PayStay ${l.payStay.join(', ')}`,
     l.meters?.length && `Meter ${l.meters.join(', ')}`, l.codes?.length && l.codes.map(controlLabel).join(' · ')].filter(Boolean).join(' · ');
 }
+
+const hhmm = (v: number) => { const d = new Date(v); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+/** A delete check's warning when lists were scanned today: officers may have timings running on them (16/12/2026). */
+export function scannedWarning(lists: number, last?: number) {
+  if (!lists) return '';
+  return `\n\n⚠ ${lists === 1 ? '1 list was' : `${lists} lists were`} scanned today${last ? ` (last ${hhmm(last)})` : ''}. Deleting ends any timings running on ${lists === 1 ? 'it' : 'them'}: wait until the patrol ends.`;
+}

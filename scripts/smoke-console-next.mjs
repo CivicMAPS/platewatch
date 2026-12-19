@@ -128,6 +128,17 @@ async function main() {
       body: JSON.stringify({ id, cause: 'officer_duress', at: Date.now(), location: { lat: -37.8136, lng: 144.9631, accuracyM: 5 } }) });
     if (!r.ok) throw new Error(`code1: ${r.status} ${await r.text()}`);
   };
+  // Tagged vehicles (made-up plates): two tags from the handset, one then removed on the handset.
+  const handsetHeaders = { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': reg.keyId, 'X-Officer-Number': '4471', 'Content-Type': 'application/json' };
+  const tagUp = async (key, body) => {
+    const r = await fetch(`${ORIGIN}/api/tags/${key}`, { method: 'PUT', headers: handsetHeaders, body: JSON.stringify({ plate: key, createdAt: Date.now() - 60_000, ...body }) });
+    if (!r.ok) throw new Error(`tag ${key}: ${r.status} ${await r.text()}`);
+  };
+  await tagUp('SMKTAG1', { kind: 'permit', source: 'manual', where: { council: 'Smoke Council', rpa: '9' }, permit: { number: 'RP77', state: 'VIC', expires: '2027-06-30' } });
+  await tagUp('SMKTAG2', { kind: 'emergency' });
+  await tagUp('SMKTAG3', { kind: 'disability', permit: { number: 'D55', state: 'NSW' }, source: 'manual' });
+  const offTag = await fetch(`${ORIGIN}/api/tags/SMKTAG3/remove`, { method: 'POST', headers: handsetHeaders, body: JSON.stringify({ reason: 'not_confirmed', at: Date.now() }) });
+  if (!offTag.ok) throw new Error(`tag remove: ${offTag.status} ${await offTag.text()}`);
   // A second handset issues a 702 through the signed statements API, as the field app does.
   const { smokeHandset } = await createJiti(import.meta.url).import('./smoke-seed-infringement.ts');
   const handset = await smokeHandset(ORIGIN, DEVICE, '4471');
@@ -295,6 +306,36 @@ async function main() {
     const paidRow = await p.evaluate(() => [...document.querySelectorAll('[data-testid=page-payments] table.data tbody tr')].find((r) => r.textContent.includes('SMK123')).textContent);
     check(paidRow.includes('easypark') && paidRow.includes('7514') && paidRow.includes('south') && paidRow.includes('Demo Supervisor A'), 'a paid session (test provider) is created and listed with its source, side and author', paidRow);
     await p.screenshot({ path: join(shots, 'console-next-paid-sessions.png') });
+
+    // Tagged vehicles: active tags with where they apply; a supervisor removes one with a reason (Other needs a note).
+    await p.goto(`${ORIGIN}/console/next/tags`);
+    const tagRows = () => p.$$eval('[data-testid=tags-table] tbody tr', (rs) => rs.map((r) => r.querySelector('[data-testid=tag-plate]')?.textContent));
+    await until(async () => (await tagRows()).length === 2, 'the two active tags');
+    const showText = await p.$eval('[data-testid=tags-show]', (s) => [...s.options].map((o) => o.textContent).join('|'));
+    const tag1 = await p.evaluate(() => [...document.querySelectorAll('[data-testid=tags-table] tbody tr')].find((r) => r.textContent.includes('SMKTAG1'))?.querySelector('[data-testid=tag-line]')?.textContent);
+    check(showText === 'Active (2)|Removed (1)|All (3)' && tag1 === 'Resident permit · Smoke Council RPA 9 · VIC · RP77 · exp 2027-06-30 · added at the vehicle',
+      'Tagged vehicles shows active tags with where a permit applies, and counts removed ones', `${showText} / ${tag1}`);
+    await p.type('[data-testid=tags-search]', 'smk tag 2');
+    await until(async () => (await tagRows()).join() === 'SMKTAG2', 'the plate search');
+    await p.$eval('[data-testid=tags-search]', (e) => { e.focus(); e.select(); });
+    await p.keyboard.press('Backspace');
+    await until(async () => (await tagRows()).length === 2, 'the search cleared');
+    const rowOf = (plate) => p.evaluateHandle((pl) => [...document.querySelectorAll('[data-testid=tags-table] tbody tr')].find((r) => r.textContent.includes(pl)), plate);
+    await (await (await rowOf('SMKTAG2')).asElement().$('[data-testid=tag-remove]')).click();
+    await until(() => p.evaluate(shown('[data-testid=tag-remove-form]')), 'the removal form');
+    await p.select('[data-testid=tag-reason]', 'other');
+    await p.click('[data-testid=tag-remove-confirm]');
+    await until(() => p.$eval('[data-testid=toast]', (t) => t.textContent === 'A note is required for Other.').catch(() => false), 'the note required');
+    await p.type('[data-testid=tag-note]', 'smoke removal');
+    await p.click('[data-testid=tag-remove-confirm]');
+    await until(async () => (await tagRows()).join() === 'SMKTAG1', 'the removed tag gone from Active');
+    await p.select('[data-testid=tags-show]', 'removed');
+    await until(async () => (await tagRows()).length === 2, 'the removed tags');
+    const removals = await p.$$eval('[data-testid=tag-removal]', (e) => e.map((x) => x.textContent).join(' | '));
+    check(removals.includes('Other — smoke removal · Demo Supervisor A (S1)') && removals.includes('Not confirmed at a vehicle check · officer'),
+      'a supervisor removes a tag with a reason and note (Other needs one); handset removals read as such', removals);
+    await p.screenshot({ path: join(shots, 'console-next-tags.png') });
+    await p.select('[data-testid=tags-show]', 'active');
 
     // 701 / 702: the derived 702 split counts the issued notices (two 702s with no payment check).
     await p.goto(`${ORIGIN}/console/next/analytics`);

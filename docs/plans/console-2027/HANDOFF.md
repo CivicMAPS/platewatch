@@ -12,6 +12,19 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Step 3: Tagged vehicles
+
+- `features/tags/TagsPage.tsx` at `/tags`, reading `GET /api/console/tags` every 10 s.
+  - Columns as the old console: Plate, Tag (kind · where a permit applies · its number, state and dates · how it was added), Tagged, Officer, Status, and Remove… for supervisors and above.
+  - Added: a search (plate whatever its spacing, or words in the tag, officer or removal) and Show Active / Removed / All with counts. Active is the default, so removed tags no longer fill the list. Both are kept while the console is open.
+  - Removed rows show the time, the reason (console or handset), the note and who removed it.
+  - Remove… opens a form in the row: reason, note, Remove tag / Cancel. Other needs a note; this is checked before sending, and the server checks it too. It posts `POST /api/console/tags/:key/remove`.
+- **Logic:** `tagLogic.ts` (`tagLine`, `tagPlace`, `removalLine`, `filterTags`, `tagCounts`, `removalProblem`), tested in `tests/consoleTagLogic.test.ts`.
+- **Smoke:** seeds three made-up tags through the handset API (`PUT /api/tags/:key`) and removes one on the handset. It checks the counts, the permit line, the plate search, the "Other needs a note" toast, the removal with a note, and both removal lines. Screenshot `console-next-tags.png`.
+  - In development auth a handset removal reads "officer" with no number, because that route takes the officer from the sign-in identity. The old console shows the same; it is not a console bug.
+- **Checks:** typecheck, console:build, smoke:console-next, full Vitest on PG16 (133 files, 1,735 passed, 2 skipped), server:build.
+- **Next: Roster** (`VIEWS.roster` in `console.js`). After it: Duty, Devices, Accounts, Audit.
+
 ### 19/12/2026 · Step 3: Lists, part 5 of 5 (merge lists with the same name). Lists is done
 
 - `features/lists/MergeLists.tsx` at `/lists/merge?ids=a,b`. The `merge` route sits before `:id`, so it ranks first. Use `mergePath(ids)` to link to it.

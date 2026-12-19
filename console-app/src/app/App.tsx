@@ -19,6 +19,7 @@ import AnalyticsPage from '../features/analytics/AnalyticsPage';
 import ListsPage from '../features/lists/ListsPage';
 import ListEditor from '../features/lists/ListEditor';
 import MergeLists from '../features/lists/MergeLists';
+import TagsPage from '../features/tags/TagsPage';
 import { ToastProvider } from '../components/ui';
 import { allowed, PAGE_LABEL, type PageKey } from './nav';
 
@@ -36,6 +37,7 @@ const PAGES: Partial<Record<PageKey, () => ReactNode>> = {
   payments: () => <PaidSessionsPage />,
   analytics: () => <AnalyticsPage />,
   lists: () => <Routes><Route index element={<ListsPage />} /><Route path="merge" element={<MergeLists />} /><Route path=":id" element={<ListEditor />} /></Routes>,
+  tags: () => <TagsPage />,
   infringements: () => <Routes><Route index element={<InfringementsPage />} /><Route path=":number" element={<InfringementsPage />} /></Routes>,
 };
 

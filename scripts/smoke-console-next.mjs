@@ -579,28 +579,29 @@ async function main() {
     const svc = await p.$eval('[data-testid=inf-detail-body] dl.kv', (d) => d.textContent);
     check(/Post · .* · posted .* by /.test(svc), 'Mark posted takes it off the queue; the notice shows when and by whom', svc.match(/Post ·[^]*?by \S+/)?.[0]);
 
-    // Every page of the current console opens from the new nav, at its own address.
+    // Every page of the current console opens from the new nav (owner approved 19/12/2026): a
+    // section opens its first page, and the section's pages are tabs under the header.
     const opened = [];
-    for (const group of ['operational', 'staff', 'review']) {
-      const pages = await (async () => {
-        await clickUntil(p, `[data-menu=${group}]`, shown('[role=menu]'));
-        return p.$$eval('[role=menu] [data-tab]', (a) => a.map((x) => x.dataset.tab));
-      })();
+    const sections = await p.$$eval('nav[aria-label=Sections] [data-section]', (a) => a.map((x) => x.dataset.section));
+    check(sections.join() === 'live,enforcement,payments,lists,staff,audit', 'the top bar has the approved sections, Live first', sections);
+    for (const sec of sections) {
+      await clickUntil(p, `[data-section=${sec}]`, () => true);
+      await until(() => p.evaluate((sec) => document.querySelector(`[data-section=${sec}]`)?.getAttribute('aria-current') === 'page', sec), `the ${sec} section open`);
+      const tabs = await p.$$eval('[data-testid=section-tabs] [data-tab]', (a) => a.map((x) => x.dataset.tab));
+      const pages = tabs.length ? tabs : [(await path()).split('/')[3]];
       for (const k of pages) {
-        if (!(await p.evaluate(shown('[role=menu]')))) await clickUntil(p, `[data-menu=${group}]`, shown('[role=menu]'));
-        await clickUntil(p, `[role=menu] [data-tab=${k}]`, () => true);
+        if (tabs.length) await clickUntil(p, `[data-testid=section-tabs] [data-tab=${k}]`, () => true);
         await until(async () => (await path()) === `/console/next/${k}` && (await p.evaluate((k) => !!document.querySelector(`[data-page="${k}"], [data-testid="page-${k}"]`), k)), `the ${k} page`);
-        opened.push(k);
+        if (k !== 'live') opened.push(k);
       }
     }
     check(opened.length === 14 && !opened.includes('accounts'), 'every page a supervisor may open (14 beside Live) is in the nav and opens (accounts is for a lead signed in with an account)', opened);
+    await clickUntil(p, '[data-section=enforcement]', () => true);
+    await until(() => p.evaluate(() => !!document.querySelector('[data-testid=section-tabs] [data-tab=infringements][aria-current=page]')), 'Infringements tab current');
     await p.screenshot({ path: join(shots, 'console-next-shell.png') });
-
-    // A menu closes on Escape and gives focus back to its button.
-    await clickUntil(p, '[data-menu=staff]', shown('[role=menu]'));
-    await p.keyboard.press('Escape');
-    await until(() => p.evaluate(() => !document.querySelector('[role=menu]') && document.activeElement?.dataset.menu === 'staff'), 'the menu closed with focus on its button');
-    check(true, 'a group menu closes on Escape, focus back on its button', 'staff');
+    await clickUntil(p, '[data-section=audit]', () => true);
+    await until(async () => (await path()) === '/console/next/audit', 'the audit page');
+    check(!(await p.$('[data-testid=section-tabs]')), 'a one-page section shows no page tabs', 'audit');
 
     // A reload keeps the page and the sign-in.
     await p.goto(`${ORIGIN}/console/next/lists`);

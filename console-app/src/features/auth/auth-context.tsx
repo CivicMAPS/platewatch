@@ -46,5 +46,4 @@ export function useAuth(): AuthValue {
   return v;
 }
 
-export const isManager = (a: Auth | null) => a?.role === 'team_supervisor' || a?.role === 'compliance_lead';
-export const isLead = (a: Auth | null) => !!a?.session && a.role === 'compliance_lead';
+export { isLead, isManager } from './roles';

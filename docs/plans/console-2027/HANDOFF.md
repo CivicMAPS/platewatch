@@ -12,6 +12,16 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Navigation built as approved
+
+- The owner approved the designs on 19/12/2026, with one caveat. "Payments" stays for now, but the section is to be renamed for the notice's life cycle after issue (reviews, court, payment), and Payments will become one page inside it. See README decision 3a.
+- `app/nav.ts`: `SECTIONS` (Live, Enforcement, Payments, Lists, Staff, Audit), `sectionOf`, `sectionPages`. 701 / 702 moves to Enforcement. The labels "Kerb lists" and "Audit trail" are new. Route keys are unchanged.
+- `components/AppShell.tsx`: section links (`data-section`, `aria-current`, counts summed) and a page-tab strip (`data-testid=section-tabs`, `data-tab`), with no strip for a one-page section. The phone menu lists every page by section. `GroupMenu` is removed.
+- `features/auth/roles.ts`: `isManager` and `isLead` in plain TS, so the nav and its test don't need React. `auth-context` re-exports them.
+- Tests: `tests/consoleNav.test.ts`. smoke:console-next now walks every section and tab.
+- Checks: typecheck, Vitest 140 files / 1,786 passed, server:build, console:build, smoke:console-next, smoke:backend, smoke:console-lists, smoke:sign-in.
+- Next: workplan step 5, the `/console/` switchover (needs the owner's yes), then WS2.
+
 ### 19/12/2026 · Navigation screen designs, awaiting the owner's approval
 
 - Designs in `docs/plans/console-2027/ws1/designs/`: `nav-desktop-light.png`, `nav-desktop-dark.png` (1440 px), `nav-phone-light.png`, `nav-phone-menu-dark.png` (412 px), with the mock-up `nav-mock.html`. All data is made up.

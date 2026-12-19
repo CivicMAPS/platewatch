@@ -12,6 +12,12 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Navigation screen designs, awaiting the owner's approval
+
+- Designs in `docs/plans/console-2027/ws1/designs/`: `nav-desktop-light.png`, `nav-desktop-dark.png` (1440 px), `nav-phone-light.png`, `nav-phone-menu-dark.png` (412 px), with the mock-up `nav-mock.html`. All data is made up.
+- Proposal: the CommandMAPS top bar (flat sections, icon + name, counts), with the section's pages as tabs below it. No dropdowns. Sections: Live (one click) · Enforcement (Infringements, To post, Sightings, 701 / 702) · Payments (Review requests, Online payments, Pay portal, Paid sessions (test)) · Lists (Kerb lists, Tagged vehicles) · Staff (Roster, Duty, Devices, Accounts) · Audit (Audit trail). On the phone, the menu button opens every page grouped by section.
+- **Nothing is built until the owner approves.** Once approved: `GROUPS` in `console-app/src/app/nav.ts` and the header in `components/AppShell.tsx`. Keep the route keys, because old `#tab` links map onto them.
+
 ### 19/12/2026 · Audit: who by name, "code 2" spaced
 
 - `actorName()` in `auditLogic.ts` drops the record id the server adds in brackets ("Demo Lead (6a42…)" → "Demo Lead"). The full actor stays in the tooltip and in search.

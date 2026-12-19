@@ -12,6 +12,27 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · A: handset lists stay on the handset once sign-in is on (decision 3c)
+
+- Server:
+  - New config `listsLocal` (`server/app.ts`), set in `server/main.ts` from `PLATEWATCH_HANDSET_SIGN_IN=on` when accounts exist.
+  - With it on, the EnforcementMAPS list rules apply whatever `PLATEWATCH_LIST_MODE` says.
+  - `PUT /api/lists/:id` refuses every handset write with 403 `lists_local`.
+  - `/api/devices/me` and `GET /api/lists` report `listsLocal: true`.
+- Handset (`src/lib/backend.ts`):
+  - The profile's `listsLocal` is stored per server (`backendListsLocal`).
+  - `listGoesUp(list, mode, local)` is false for every list when it is on.
+  - Queued list changes are dropped from the outbox, not sent. The first-sync seed is skipped.
+  - A `lists_local` refusal stores the flag and drops the change.
+- Handset list screen: an officer's own list shows a grey "This handset only" tag (`handset-only-tag`, new `phone` icon).
+- Tests: `tests/server.test.ts` "decision 3c…" and `tests/listSync.test.ts` "decision 3c…". Both fail without the change.
+- Checked:
+  - typecheck;
+  - Vitest 140 files, 1,789 passed;
+  - server:build;
+  - smoke:sign-in and smoke:backend.
+- Next: B, "Report a missing list" from the handset Lists screen.
+
 ### 19/12/2026 · Lists are published from the console (decision 3c)
 
 - Owner rule: lists are added only through the console (management). The app is for field work. Once handset sign-in is on, a list an officer makes stays on that handset only. Missing lists are reported from the app.

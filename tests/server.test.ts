@@ -1241,6 +1241,34 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       }
     });
 
+    it('decision 3c: with handset sign-in on, lists come from the console only and handset lists stay on the handset', async () => {
+      // listMode development is overridden: the EnforcementMAPS rules apply once lists are local.
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'development', listsLocal: true });
+      const local = createServer((req, res) => void handler(req, res));
+      await new Promise<void>((r) => local.listen(0, r));
+      const root = base;
+      base = `http://127.0.0.1:${(local.address() as AddressInfo).port}`;
+      try {
+        expect((await call('GET', '/api/devices/me')).json).toMatchObject({ listMode: 'enforcementmaps', listsLocal: true });
+        const start = (await pull(A)).cursor;
+        // Any handset write is refused: an officer's new list, an edit, a deletion.
+        for (const body of [{ list: hot('local-a', t(21), 'A chalking', 'officer') }, { list: hot('local-sys', t(21)) }, { deleted: { at: t(21) } }]) {
+          const res = await call('PUT', '/api/lists/local-a', { ...A, body });
+          expect(res.status).toBe(403);
+          expect(res.json).toMatchObject({ error: 'lists_local' });
+        }
+        expect((await call('GET', '/api/console/lists', { staff: sup })).json.lists).not.toContainEqual(expect.objectContaining({ id: 'local-a' }));
+        // Published from the console, it reaches every handset.
+        expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [hot('local-sys', t(22), 'Console published')], from: 'local.json' } })).json).toEqual({ published: 1 });
+        const pulled = await pull(B, start);
+        expect(pulled.listsLocal).toBe(true);
+        expect(pulled.lists.map((l: { id: string }) => l.id)).toEqual(['local-sys']);
+      } finally {
+        base = root;
+        await new Promise((r) => local.close(r));
+      }
+    });
+
     it('test issue mode (owner 15/12/2026): health lists test-issues only when it is on', async () => {
       const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, testIssues: true });
       const testServer = createServer((req, res) => void handler(req, res));

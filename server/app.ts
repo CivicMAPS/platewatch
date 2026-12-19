@@ -65,6 +65,11 @@ export interface Config {
   testIssues?: boolean;
   /** WS5: how lists sync (PLATEWATCH_LIST_MODE). Development unless set to enforcementmaps. */
   listMode?: ListMode;
+  /**
+   * Handset sign-in is on (console decision 3c): lists come from the console only, handset lists
+   * stay on the handset, and the EnforcementMAPS list rules apply whatever `listMode` says.
+   */
+  listsLocal?: boolean;
   /** Published app releases for in-app updates (owner 10/12/2026): latest.json, apk/, web/. */
   releases?: PhotoStorage;
   /** The council's update defaults; a device's own device management (e.g. Intune) overrides them. */
@@ -106,6 +111,8 @@ const ms = (d: Date | null | undefined) => (d ? d.getTime() : null);
 export function createApp(db: Db, cfg: Config) {
   const now = () => (cfg.now ? cfg.now() : Date.now());
   const r = new Router();
+  // Decision 3c: with handset sign-in on, the EnforcementMAPS list rules apply.
+  const listMode: ListMode = cfg.listsLocal ? 'enforcementmaps' : cfg.listMode ?? 'development';
 
   const auth = cfg.auth ?? developmentAuth(cfg.deviceToken ?? '', cfg.consoleToken ?? '');
   /** The signed-in account (standalone session) or the host's principal (hosted); none on the legacy paths. */
@@ -276,7 +283,7 @@ export function createApp(db: Db, cfg: Config) {
     const staff = (await db.query<{ patrol_area: PatrolAreaAssignment | null }>(
       'select patrol_area from staff where officer_number = $1 and active', [officer],
     )).rows[0];
-    return { keyId, status: row.status, council: cfg.council, hotAckSeconds: cfg.safety.hotAckSeconds, pools: await poolsFor(officer), patrolArea: staff?.patrol_area ?? null, listMode: cfg.listMode ?? 'development' };
+    return { keyId, status: row.status, council: cfg.council, hotAckSeconds: cfg.safety.hotAckSeconds, pools: await poolsFor(officer), patrolArea: staff?.patrol_area ?? null, listMode, listsLocal: cfg.listsLocal === true };
   });
 
   r.on('POST', '/api/sync', async (c) => {
@@ -1303,7 +1310,7 @@ export function createApp(db: Db, cfg: Config) {
   // The rebuild-shaped /api/safety/* routes (D27); hosted, CivicMAPS answers them itself (D34).
   if (!cfg.principal) registerSafetyAliases(r, db, cfg.safety, { now, needDevice, deviceOfficer, staffAuth, audit });
   registerDuty(r, db, { locationAccess: cfg.locationAccess, hosted: !!cfg.principal, principal, deviceAuth, staffAuth, audit, onSignOff: cfg.onDutySignOff, today });
-  registerLists(r, db, cfg.listMode ?? 'development', { needDevice, deviceOfficer, staffAuth, audit, council: cfg.council, now, timeZone: cfg.safety.timeZone });
+  registerLists(r, db, listMode, { needDevice, deviceOfficer, staffAuth, audit, council: cfg.council, now, timeZone: cfg.safety.timeZone, listsLocal: cfg.listsLocal === true });
   registerReleases((m, p, h) => r.on(m, p, h), cfg.releases, cfg.updateDefaults ?? {}, now);
   if (cfg.pay) registerPay(r, db, { ...cfg.pay, reviewPath: cfg.publicDir && cfg.publicNotices ? `/notices/?council=${encodeURIComponent(cfg.council)}` : undefined }, { council: cfg.council, now, photos: cfg.photos, staffAuth, audit });
   if (cfg.publicNotices && !cfg.principal) {

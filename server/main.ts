@@ -17,7 +17,8 @@
  *   PLATEWATCH_PAYMENT_PROVIDER  off, test (console-entered sessions) or live (PLATEWATCH_PAYMENT_PROVIDERS gateways)
  *   PLATEWATCH_TEST_ISSUES       on: a test server; handsets issue and print notices marked TEST (default off)
  *   PLATEWATCH_CONTROL_SCHEMA    control schema (default platewatch_control; WS4 S1a)
- *   PLATEWATCH_HANDSET_SIGN_IN   on: handsets ask officers to sign in (D51), once every officer has an account (default off)
+ *   PLATEWATCH_HANDSET_SIGN_IN   on: handsets ask officers to sign in (D51), once every officer has an account (default off).
+ *                                Also lists from the console only: handset lists stay on the handset (decision 3c)
  *   PLATEWATCH_PAYID_DOMAIN      pay portal: each council's default PayID is <council>@<this domain>
  *   PLATEWATCH_TRUST_PROXY       on: behind a load balancer (the pay portal reads X-Forwarded-For); default off
  *   PORT                         default 8787
@@ -247,6 +248,7 @@ const front = createFront(opened.map((o) => ({
     pay: { timeZone: o.safety.timeZone, branchKey: o.branchKey, branchName: o.branchName, councilName: o.councilName, payIdDomain, testProvider: paymentMode === 'test', trustProxy: trustProxyEnv === 'on' },
     payDir,
     listMode: listMode(env.PLATEWATCH_LIST_MODE),
+    listsLocal: !!identity && handsetSignIn(),
     releases,
     updateDefaults: {
       ...(apkUpdatesEnv ? { apkUpdates: apkUpdatesEnv as 'in_app' | 'managed' } : {}),

@@ -91,7 +91,7 @@ async function main() {
   const dir = await mkdtemp(join(tmpdir(), 'platewatch-console-next-'));
   const server = spawn(process.execPath, [join(root, 'dist-server', 'server.mjs')], {
     cwd: root,
-    env: { ...process.env, DATABASE_URL: DB, PLATEWATCH_DEVICE_TOKEN: DEVICE, PLATEWATCH_CONSOLE_TOKEN: TOKEN, PORT: String(PORT), PLATEWATCH_AUTH_MODE: 'development', PLATEWATCH_PHOTO_DIR: join(dir, 'photos'), PLATEWATCH_COUNCIL: 'com', PLATEWATCH_PUBLIC_LOOKUP: 'on', STRIPE_SECRET_KEY: '' },
+    env: { ...process.env, DATABASE_URL: DB, PLATEWATCH_DEVICE_TOKEN: DEVICE, PLATEWATCH_CONSOLE_TOKEN: TOKEN, PORT: String(PORT), PLATEWATCH_AUTH_MODE: 'development', PLATEWATCH_PHOTO_DIR: join(dir, 'photos'), PLATEWATCH_COUNCIL: 'com', PLATEWATCH_PUBLIC_LOOKUP: 'on', STRIPE_SECRET_KEY: '', PLATEWATCH_PAYMENT_PROVIDER: 'test' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -262,6 +262,18 @@ async function main() {
     const conf = await p.$eval('[data-pay-row=PWSMOKE1]', (r) => r.textContent);
     check(conf.includes('Confirmed') && conf.includes('BANK-SMOKE-1'), 'Confirm received with the bank reference confirms it (shown under Show all)', conf);
     await p.screenshot({ path: join(shots, 'console-next-pay.png') });
+
+    // Paid sessions (test provider): a supervisor creates one and it is listed.
+    await p.goto(`${ORIGIN}/console/next/payments`);
+    await until(() => p.evaluate(shown('[data-testid=paid-form] input[name=plate]')), 'the paid session form');
+    await p.type('[data-testid=paid-form] input[name=plate]', 'smk123');
+    await p.type('[data-testid=paid-form] input[name=sourceRef]', '7514');
+    await p.select('[data-testid=paid-form] select[name=side]', 'south');
+    await p.click('[data-testid=paid-form] button[type=submit]');
+    await until(() => p.evaluate(() => [...document.querySelectorAll('[data-testid=page-payments] table.data tbody tr')].some((r) => r.textContent.includes('SMK123'))), 'the paid session');
+    const paidRow = await p.evaluate(() => [...document.querySelectorAll('[data-testid=page-payments] table.data tbody tr')].find((r) => r.textContent.includes('SMK123')).textContent);
+    check(paidRow.includes('easypark') && paidRow.includes('7514') && paidRow.includes('south') && paidRow.includes('Demo Supervisor A'), 'a paid session (test provider) is created and listed with its source, side and author', paidRow);
+    await p.screenshot({ path: join(shots, 'console-next-paid-sessions.png') });
 
     // To post: a notice served by post is queued; Mark posted takes it off and records it on the notice.
     await p.goto(`${ORIGIN}/console/next/posting`);

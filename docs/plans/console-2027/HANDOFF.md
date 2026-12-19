@@ -12,6 +12,12 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Step 3: Paid sessions page
+
+- `features/paid/PaidSessionsPage.tsx` (route `payments`, nav label "Paid sessions (test)"): a form to create a synthetic paid session for the test payment provider (`POST /api/console/paid-sessions`) and the list (`GET`). Times are kept on one line.
+- Smoke: the server now runs with `PLATEWATCH_PAYMENT_PROVIDER=test`, which the create needs (else 503 "PAYMENT API OFFLINE"). A session for SMK123 is created and listed with source, ref, side and author. Screenshot `console-next-paid-sessions.png`.
+- Next: 701 / 702 (`VIEWS.analytics`, `GET /api/console/analytics/offences`). Bars in it used inline `style` widths in the old console; under CONSOLE_CSP (`style-src 'self'`) React's `style` prop is allowed (CSSOM, not inline style attributes in HTML)? Check: React sets `element.style`, which CSP does not block. Verify in the smoke (no CSP violations).
+
 ### 19/12/2026 · Step 3: Pay portal page
 
 - `features/pay/PayPage.tsx`: the branch's payment page link, one card per route (PayID, PayTo, Test) with On / On, not usable / Off and why it can't be used, PayID details, and Save / Switch (compliance lead only, `PUT /api/console/pay/settings`). Below is the Payments table (open by default; Show all), where managers have Confirm received (PayID, bank reference by prompt, amount must match) and Cancel (note by prompt).

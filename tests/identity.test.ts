@@ -296,6 +296,36 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect((await call('GET', '/api/auth/session', { device: true, session: temps.officer })).status).toBe(200);
   });
 
+  it('a sign-in that waits on a reassignment keeps its session: the old sessions end before the assignment commits (D51)', async () => {
+    const racedKey = (await generateSigningKey()).keyId;
+    const old = await on(racedKey, 'second@example.test', temps.secondPassword, '127.0.0.3');
+    expect(old.status).toBe(200);
+    // Hold the old session's row (outside the server's two-connection pool) so the reassignment's
+    // session update waits; meanwhile the new owner signs in on that handset and keeps its session.
+    const hold = await admin.connect();
+    try {
+      await hold.query('begin');
+      await hold.query(`select 1 from ${controlSchema}.sessions where token_hash = $1 for update`, [digest(old.json.token)]);
+      const assigning = call('POST', `/api/accounts/handsets/${racedKey}/assign`, { session: temps.lead, body: { accountId: temps.officerId } });
+      const waiting = async () => (await admin.query("select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()")).rows[0].n as number;
+      for (let i = 0; i < 50 && (await waiting()) < 1; i++) await new Promise((ok) => setTimeout(ok, 50));
+      await new Promise((ok) => setTimeout(ok, 300));
+      // Ending the old sessions is part of the reassignment: until they end, it is not committed,
+      // so no sign-in can claim the handset in between and have its new session ended afterwards.
+      expect((await admin.query(`select account_id from ${controlSchema}.device_assignments where device_key_id = $1`, [racedKey])).rows[0]?.account_id).toBe(temps.secondId);
+      const signingIn = on(racedKey, 'officer@example.test', temps.officerPassword, '127.0.0.3');
+      await new Promise((ok) => setTimeout(ok, 300));
+      await hold.query('commit');
+      expect((await assigning).status).toBe(200);
+      const fresh = await signingIn;
+      expect(fresh.status).toBe(200);
+      expect((await call('GET', '/api/auth/session', { session: fresh.json.token, token: DEVICE, headers: { 'X-Device-Key': racedKey } })).status).toBe(200);
+      expect((await call('GET', '/api/auth/session', { session: old.json.token, token: DEVICE, headers: { 'X-Device-Key': racedKey } })).status).toBe(401);
+    } finally {
+      hold.release();
+    }
+  });
+
   it('the officer sets a 6-digit PIN with their password; officer number and PIN unlock the handset; five wrong tries end the session (D51)', async () => {
     const officer = (path: string, body?: unknown) => call('POST', path, { device: true, session: temps.officer, body });
     expect((await call('GET', '/api/auth/session', { device: true, session: temps.officer })).json.account.pinSet).toBe(false);

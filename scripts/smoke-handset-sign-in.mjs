@@ -332,6 +332,13 @@ try {
   await until('the search', async () => (await desk.$$('[data-account-card]')).length === 1);
   log('console Accounts: New account with its temporary password, Disable…, search');
 
+  // The lead's Audit adds the council's sign-in and account events to the branch's own.
+  await desk.goto(`${ORIGIN}/console/next/audit`);
+  await until('pin.reset in Audit', async () => (await desk.$$('[data-audit-action="pin.reset"]')).length === 1 && (await desk.$$('[data-audit-action="account.disabled"]')).length === 1);
+  await until('the handset claim and the refusal in Audit', async () => (await desk.$$('[data-audit-action="device.claimed"]')).length >= 1 && (await desk.$$('[data-audit-action="login.device_refused"]')).length >= 1);
+  await desk.screenshot({ path: join(shots, 'console-audit.png') });
+  log('console Audit shows PIN reset, disable, handset claim and refusal');
+
   if (problems.length) throw new Error(problems.join('\n'));
   console.log(`\nHandset sign-in smoke passed. Screenshots: ${shots}`);
 } finally {

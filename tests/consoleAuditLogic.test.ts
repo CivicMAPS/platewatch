@@ -8,6 +8,7 @@ describe('console audit trail', () => {
     expect(toneOf('duty_sign_on')).toBe('active');
     expect(toneOf('duty_sign_off')).toBe('emergency');
     expect(toneOf('duty_code26')).toBe('alert');
+    expect(toneOf('duty_code2')).toBe('active');
     expect(toneOf('login.device_refused')).toBe('emergency');
     expect(toneOf('pin.reset')).toBe('alert');
     expect(toneOf('device.claimed')).toBe('active');

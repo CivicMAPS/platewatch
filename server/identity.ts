@@ -677,6 +677,12 @@ export function createIdentity(o: IdentityOptions) {
     countLegacy,
     flush,
     audit: (e: Parameters<typeof auditControl>[1]) => auditControl(ctl, e),
+    /** The council's own events (sign-in, PIN, accounts, handsets), newest first, for the compliance lead's console Audit. */
+    async councilAudit(councilId: string, limit: number): Promise<CouncilAuditRow[]> {
+      const rows = await ctl.query<{ at: Date; actor: string; action: string; entity: string; entity_id: string; data: unknown }>(
+        'select at, actor, action, entity, entity_id, data from audit_log where council_id = $1 order by id desc limit $2', [councilId, limit]);
+      return rows.rows.map((r) => ({ at: r.at.toISOString(), actor: r.actor, role: '', action: r.action, entity: r.entity, entity_id: r.entity_id, data: r.data }));
+    },
     /** Stop the legacy-use timer and write what is pending. */
     async close() {
       clearInterval(expiry);
@@ -687,3 +693,4 @@ export function createIdentity(o: IdentityOptions) {
 }
 
 export type Identity = ReturnType<typeof createIdentity>;
+export type CouncilAuditRow = { at: string; actor: string; role: string; action: string; entity: string; entity_id: string; data: unknown };

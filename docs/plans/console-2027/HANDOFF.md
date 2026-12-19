@@ -12,6 +12,32 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Audit: the compliance lead also sees the council's sign-in and account events (server)
+
+- `GET /api/console/audit` now adds, for the **compliance lead only**, the council's events from the control schema's log (newest 300, merged by time with the branch's 300). These are `login.*`, `password.*`, `pin.reset`, `account.*`, `grant.*`, `device.claimed`, `unlock.*` and `context.*`. Accounts belong to the council, so team supervisors keep seeing their branch's events only. The old console's Audit tab reads the same route and gets them too.
+- **Wiring:**
+  - `identity.councilAudit(councilId, limit)` reads the log for one council;
+  - `Config.councilAudit` in `server/app.ts`;
+  - `server/main.ts` passes each context's council.
+  - A server without accounts is unchanged.
+- **Test:** `tests/identity.test.ts`, "the compliance lead's console audit adds the council's sign-in and account events". It fails without the change. It checks:
+  - the lead sees `account.created`, `password.changed` and `login.badge_refused`;
+  - the lead does not see another council's event;
+  - events are newest first;
+  - a team supervisor sees none of them.
+- **Smoke:** `smoke:sign-in` step 15. After the console steps, the lead's Audit shows `pin.reset`, `account.disabled`, `device.claimed` and `login.device_refused`.
+- **Console:** "duty code2" (back to Code 2 from Code 26) is now green, like sign-on.
+- **Seen, not changed:** an officer's own sign-off from the handset is logged by the branch as actor `system` (the device path has no console staff row). Worth recording the officer instead; that is a server follow-up for `server/duty.ts`.
+- **Checked:**
+  - typecheck;
+  - full Vitest on PG16 (139 files, 1,783 passed);
+  - server:build and console:build;
+  - smoke:console-next, smoke:backend, smoke:console-lists and smoke:sign-in (15 steps).
+- **Next (WORKPLAN step 2.3 onward):**
+  - Shared parts as WS2–WS4 need them.
+  - Navigation screen designs for the owner's approval.
+  - The `/console/` switchover (owner yes), which also removes the shift tick fallback.
+
 ### 19/12/2026 · Step 3: Audit (CommandMAPS Audit Trail layout)
 
 - `features/audit/AuditPage.tsx` at `/audit` (team supervisors and the compliance lead), logic in `auditLogic.ts`, tests in `tests/consoleAuditLogic.test.ts`.

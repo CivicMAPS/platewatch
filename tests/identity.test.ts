@@ -58,6 +58,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
   let ctxA = '';
   let ctxB = '';
   let identity: Identity;
+  const councilIds = { a: '', b: '' };
   let server: Server;
   let base = '';
   // From a second loopback address: sign-in is limited to 20 a minute per address.
@@ -110,10 +111,13 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     schemas.push(...contexts.map((x) => x.schema));
     dbA = (await openContext({ url: URL_ }, contexts.find((x) => x.id === ctxA)!.schema)).db;
     dbB = (await openContext({ url: URL_ }, contexts.find((x) => x.id === ctxB)!.schema)).db;
+    councilIds.a = contexts.find((x) => x.id === ctxA)!.councilId;
+    councilIds.b = contexts.find((x) => x.id === ctxB)!.councilId;
     identity = createIdentity({ ctl, flushEveryMs: 0, contexts: contexts.map((x) => ({ id: x.id, db: x.id === ctxA ? dbA : dbB, councilId: x.councilId, branchKey: x.branchKey, legacy: x.legacy })) });
     const app = (db: Db, council: string) => createApp(db, {
       council, deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY,
       locationAccess: identity.locationAccess,
+      councilAudit: (limit) => identity.councilAudit(council === codeA ? councilIds.a : councilIds.b, limit),
       onDutySignOff: async ({ accountId, tokenHash }) => void (await identity.endSessions(tokenHash ? { tokenHash } : { accountId }, 'duty_sign_off')),
     });
     const front = createFront([
@@ -198,6 +202,18 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect((await ctl.query("select action from audit_log where account_id = $1 order by id", [officer.account.id])).rows.map((r) => r.action)).toEqual(
       expect.arrayContaining(['login.badge_refused', 'login.email', 'password.changed', 'login.badge']),
     );
+  });
+
+  it("the compliance lead's console audit adds the council's sign-in and account events; a team supervisor's does not", async () => {
+    const councilB = (await ctl.query<{ council_id: string }>('select council_id from contexts where id = $1', [ctxB])).rows[0]!.council_id;
+    await identity.audit({ councilId: councilB, actor: 'someone in B', action: 'login.failed' });
+    const lead = (await call('GET', '/api/console/audit', { session: temps.lead })).json.audit as { at: string; action: string; actor: string }[];
+    const actions = lead.map((a) => a.action);
+    expect(actions).toEqual(expect.arrayContaining(['account.created', 'password.changed', 'login.badge_refused']));
+    expect(lead.some((a) => a.actor === 'someone in B')).toBe(false);
+    expect(lead.map((a) => a.at)).toEqual([...lead.map((a) => a.at)].sort().reverse());
+    const sup = (await call('GET', '/api/console/audit', { session: temps.sup })).json.audit as { action: string }[];
+    expect(sup.some((a) => a.action.includes('.'))).toBe(false);
   });
 
   it('a handset session is tied to its device key, its officer comes from the session, and other councils are refused and audited', async () => {

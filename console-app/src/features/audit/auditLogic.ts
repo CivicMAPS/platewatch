@@ -10,7 +10,7 @@ export function toneOf(action: string): Tone {
   if (a.endsWith('_requested')) return 'alert';
   if (/(refused|failed|locked|revoke|void|disabled|deleted|removed|rejected|cancel|sign_off|refund)/.test(a)) return 'emergency';
   if (/(reset|code26|reassign|merged|edited)/.test(a)) return 'alert';
-  if (/(approved|claimed|sign_on|enabled|given|recorded|closed|posted|unlock)/.test(a)) return 'active';
+  if (/(approved|claimed|sign_on|code2(?!6)|enabled|given|recorded|closed|posted|unlock)/.test(a)) return 'active';
   if (/(created|issued|published|allocated|saved|request|lookup|checkout|package)/.test(a)) return 'pending';
   return 'neutral';
 }

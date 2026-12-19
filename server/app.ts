@@ -75,6 +75,8 @@ export interface Config {
    */
   principal?: Principal;
   locationAccess?: import('./identity').Identity['locationAccess'];
+  /** Standalone with accounts: the council's sign-in and account events, which the compliance lead's Audit adds. */
+  councilAudit?: (limit: number) => Promise<import('./identity').CouncilAuditRow[]>;
   /** Duty sign-off ends the officer's handset session (D32): the identity service does it. */
   onDutySignOff?: (e: { accountId: string; tokenHash?: string }) => Promise<void>;
   /** The pay-your-fine portal (owner 17/12/2026) at /pay/<council>/<branch>/; off when absent. */
@@ -1185,9 +1187,12 @@ export function createApp(db: Db, cfg: Config) {
   });
 
   r.on('GET', '/api/console/audit', async (c) => {
-    await staffAuth(c, MANAGER_ROLES);
+    const s = await staffAuth(c, MANAGER_ROLES);
     const rows = await db.query('select at, actor, role, action, entity, entity_id, data from audit_log order by id desc limit 300');
-    return { audit: rows.rows.map((a) => ({ ...a, at: iso(a.at as Date) })) };
+    const branch = rows.rows.map((a) => ({ ...a, at: iso(a.at as Date)! }));
+    // Accounts belong to the council, so its sign-in and account events are for the compliance lead only.
+    const council = s.role === 'compliance_lead' && cfg.councilAudit ? await cfg.councilAudit(300) : [];
+    return { audit: [...branch, ...council].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 300) };
   });
 
   /* ─────────────────────────── Roster (staff and shifts) ─────────────────────────── */

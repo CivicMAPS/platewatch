@@ -37,6 +37,15 @@ Read this section first. It is the whole state of the console rebuild and the wo
 - The `backend` and `test` jobs failed on c76c930 and f5daa79, in the handset smokes (`smoke:backend` step 17 waiting for `plate-input`; the camera smoke waiting for `shutter`). Those commits changed no handset code, and f09017e passed every check at about 23:20 AEDT.
 - A local `smoke:backend` started at 23:50 AEDT also failed, at the wizard. Likely cause: the run crosses midnight in the council's time zone, so the council day rolls over mid-test and earlier scans no longer count.
 - A re-run is scheduled for after 00:15 AEDT to confirm. If it passes, this is a pre-existing time-of-day fragility in the smokes, not this branch. If it fails, investigate before anything else.
+- **Follow-up at 00:20 AEDT (20/12):**
+  - A local `smoke:backend` passed all 20 checks after midnight. That supports the midnight theory for the backend smoke.
+  - The CI `test` job on da4851d, started at 00:18 AEDT, still failed, in the camera smoke at `[data-testid=comparison]`, after step 16. Its 1,801 unit tests passed.
+  - So the camera smoke failures are NOT explained by the midnight theory alone.
+  - **First job for the next agent:**
+    1. Run the camera smoke locally (the command CI's `test` job uses; see `.github/workflows`).
+    2. Compare against f09017e, which passed at 23:20 AEDT.
+    3. Check for anything time-of-day dependent, for example the time-of-day activation windows the owner asked for (14:00–18:00 AEDT) or a council-day rule.
+    4. Find and fix the real cause, with a test, before building E.
 
 ### Outstanding work, in order
 

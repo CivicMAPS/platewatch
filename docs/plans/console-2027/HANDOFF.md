@@ -12,6 +12,22 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Roster: no shift tick for anyone (owner decision D52)
+
+- The owner confirmed the decision of 19/12/2026: the Roster's manual "On shift" tick goes with the Code 2 sign-on workflow. The earlier entry kept it for roster-only staff; that was wrong.
+- **Roster:** Now shows every person's live duty, read-only (CODE 2, CODE 26, OFF). There is no tick, and `shift()` and its `POST /api/console/staff/:id/shift` call are gone from the new console.
+- **Duty:** roster-only staff (no account) get the same radio actions: Code 2…, Code 26…, Sign off…. "Roster only" is gone.
+- **Server** (`server/duty.ts`):
+  - The radio routes no longer refuse staff with no account (`422 no_account`). Sign-off ends an account's sessions only when there is an account.
+  - `ON_DUTY_SQL` counts a duty session for anyone.
+  - **Transitional:** a roster-only member ticked for today in the *old* console still counts, so live soft Code 1 routing is unchanged while the old console is the one in use. `/api/console/duty` returns `shiftTick`, and the new console shows such a row as "ON SHIFT (old console)".
+  - Remove the tick from `ON_DUTY_SQL`, the `shifts` route and the old console's checkbox at the switchover (WORKPLAN step 6).
+- **Checked:**
+  - typecheck; full Vitest on PG16 (135 files, 1,759 passed); server:build; console:build.
+  - smoke:console-next: no tick; O2 (no account) goes on Code 2 by radio and the Roster shows it.
+  - smoke:backend; smoke:console-lists.
+  - The tests fail without the change: identity "roster-only staff go on duty by radio" and consoleDutyLogic.
+
 ### 19/12/2026 · Merged main with PR #119 (no console change)
 
 - PR #119 (server sign-in, D51/D52) is merged into `main` as ea988c7. This branch merged `main` (f233edc), so the #119 files drop out of this PR's diff.

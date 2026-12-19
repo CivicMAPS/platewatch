@@ -388,8 +388,16 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect((await call('POST', '/api/duty/me/sign-on', { device: true, session: temps.officer, body: {} })).json.status).toBe('on'); // idempotent
     const duty = (await call('GET', '/api/console/duty', { session: temps.sup })).json.staff;
     expect(duty.find((x: { id: string }) => x.id === temps.officerId)).toMatchObject({ hasAccount: true, dutyId: expect.any(String) });
-    // Supervisors cannot put roster-only staff on duty.
-    expect((await call('POST', '/api/duty/officers/S-legacy/sign-on', { session: temps.sup })).status).toBe(422);
+    // D52 (owner 19/12/2026, no Roster tick): roster-only staff go on duty by radio like anyone else.
+    await dbA.query("insert into staff (id, name, role, team) values ('S-radio', 'Sgt Radio', 'team_supervisor', 'A')");
+    expect((await recipients()).staffIds).not.toContain('S-radio');
+    expect((await call('POST', '/api/duty/officers/S-radio/sign-on', { session: temps.sup, body: { note: 'no handset' } })).json).toMatchObject({ status: 'on', code: 'code2', session: { source: 'radio' } });
+    expect((await recipients()).staffIds).toContain('S-radio');
+    expect((await call('GET', '/api/console/duty', { session: temps.sup })).json.staff.find((x: { id: string }) => x.id === 'S-radio')).toMatchObject({ hasAccount: false, code: 'code2', shiftTick: false });
+    // The old console's tick still shows, until it is switched off.
+    expect((await call('GET', '/api/console/duty', { session: temps.sup })).json.staff.find((x: { id: string }) => x.id === 'S-legacy')).toMatchObject({ code: 'off', shiftTick: true });
+    expect((await call('POST', '/api/duty/officers/S-radio/sign-off', { session: temps.sup, body: {} })).json).toMatchObject({ status: 'off' });
+    expect((await recipients()).staffIds).not.toContain('S-radio');
   });
 
   it('Code 2 and Code 26 from the handset; dispatch and supervisors log them by radio, with notes, audited (D52)', async () => {

@@ -15,6 +15,8 @@ interface Helpers {
   staffAuth: (c: Ctx, roles?: readonly StaffRole[]) => Promise<NonNullable<Ctx['staff']>>;
   audit: (c: Ctx, action: string, entity: string, id: string, data?: unknown) => Promise<unknown>;
   onSignOff?: (e: { accountId: string; tokenHash?: string }) => Promise<void>;
+  /** The council day (YYYY-MM-DD), for the transitional Roster tick. */
+  today?: () => string;
 }
 
 type Source = 'handset' | 'console' | 'radio';
@@ -45,7 +47,12 @@ const noteOf = (v: unknown) => str(v, 200).trim() || null;
 const selfSource = (c: Ctx): Source => (c.req.headers['x-device-key'] ? 'handset' : 'console');
 
 /** Who is on duty right now: staff with an account by their duty session; staff without one by today's roster (D35). */
-export const ON_DUTY_SQL = `((s.account_id is not null and exists (select 1 from duty_sessions d where d.staff_id = s.id and d.status = 'on'))
+/**
+ * On duty: a Code 2 or Code 26 session, for anyone (D52; dispatch logs it by radio for staff with no
+ * account). Until the old console with its Roster tick is switched off (console WS1 step 6), a
+ * roster-only member ticked for today still counts, so live soft Code 1 routing is unchanged.
+ */
+export const ON_DUTY_SQL = `(exists (select 1 from duty_sessions d where d.staff_id = s.id and d.status = 'on')
    or (s.account_id is null and exists (select 1 from shifts h where h.staff_id = s.id and h.day = $1)))`;
 
 export function registerDuty(r: Router, db: Db, h: Helpers): void {
@@ -147,7 +154,6 @@ export function registerDuty(r: Router, db: Db, h: Helpers): void {
     const sup = await h.staffAuth(c, CONSOLE_ROLES);
     const row = (await db.query<{ id: string; account_id: string | null }>('select id, account_id from staff where id = $1 and active', [c.params.officerId])).rows[0];
     if (!row) throw new HttpError(404, 'not_found', 'No such staff member.');
-    if (!row.account_id) throw new HttpError(422, 'no_account', 'Duty is for staff with an account; this one is on the roster only.');
     return { sup, row };
   };
   const radio = (row: { id: string }, sup: { id: string }): Source => (row.id === sup.id ? 'console' : 'radio');
@@ -162,11 +168,11 @@ export function registerDuty(r: Router, db: Db, h: Helpers): void {
   r.on('POST', '/api/duty/officers/:officerId/sign-off', async (c) => {
     const { sup, row } = await officer(c);
     const out = view(await signOff(c, row.id, `${sup.name} (${sup.id})`, radio(row, sup)));
-    await h.onSignOff?.({ accountId: row.account_id! });
+    if (row.account_id) await h.onSignOff?.({ accountId: row.account_id });
     return out;
   });
 
-  /** Console: everyone on the roster with their duty (or, without an account, today's roster). */
+  /** Console: everyone on the roster with their duty, and roster-only staff ticked today in the old console. */
   r.on('GET', '/api/console/duty', async (c) => {
     notHosted();
     await h.staffAuth(c);
@@ -176,9 +182,11 @@ export function registerDuty(r: Router, db: Db, h: Helpers): void {
               case when d.id is null then 'off' when d.availability = 'unavailable' then 'code26' else 'code2' end as code,
               d.sign_on_source as "source", d.signed_on_by as "signedOnBy", d.sign_on_note as "note",
               d.availability_since as "availabilitySince", d.availability_note as "availabilityNote", d.availability_by as "availabilityBy",
-              (select max(o.signed_off_at) from duty_sessions o where o.staff_id = s.id and o.status = 'off') as "lastSignedOffAt"
+              (select max(o.signed_off_at) from duty_sessions o where o.staff_id = s.id and o.status = 'off') as "lastSignedOffAt",
+              (d.id is null and s.account_id is null and exists (select 1 from shifts h where h.staff_id = s.id and h.day = $1)) as "shiftTick"
          from staff s left join duty_sessions d on d.staff_id = s.id and d.status = 'on'
         where s.active order by (d.id is null), s.role, s.name`,
+      [h.today?.() ?? ''],
     );
     return { staff: rows.rows };
   });

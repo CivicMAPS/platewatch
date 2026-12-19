@@ -345,7 +345,7 @@ async function main() {
     await p.screenshot({ path: join(shots, 'console-next-tags.png') });
     await p.select('[data-testid=tags-show]', 'active');
 
-    // Roster: add an officer (an officer number is required), put them on shift, set a patrol area, and update a record.
+    // Roster: add an officer (an officer number is required), set a patrol area, and update a record. No shift tick (D52).
     await p.goto(`${ORIGIN}/console/next/roster`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-staff-row="O1"]')), 'the roster');
     const toastIs = (text) => until(() => p.$eval('[data-testid=toast]', (t, x) => t.textContent === x, text).catch(() => false), `the toast "${text}"`);
@@ -361,15 +361,10 @@ async function main() {
     const rowText = (id) => p.evaluate((x) => document.querySelector(`[data-staff-row="${x}"]`)?.closest('tr')?.textContent ?? '', id);
     check((await rowText('O2')).includes('4472') && (await p.$eval('[data-testid=staff-form] input[name=id]', (e) => e.value)) === '',
       'a supervisor adds an officer (an officer number is required) and the form clears', await rowText('O2'));
-    await clickUntil(p, '[data-shift="O2"]', () => document.querySelector('[data-shift="O2"]')?.checked);
-    await p.select('[data-testid=roster-shift]', 'on');
-    await until(async () => (await p.$$eval('[data-staff-row]', (r) => r.map((x) => x.dataset.staffRow))).join() === 'O2', 'the on-shift filter');
-    check(true, 'the shift tick is for roster-only staff (no account), and Show On duty lists them', 'O2');
-    await p.select('[data-testid=roster-shift]', '');
-    // D52: an account holder has no tick: Now shows their live duty, read-only.
-    await until(() => p.evaluate(() => !!document.querySelector('[data-roster-now="O1"]')), `the duty of O1: ${await rowText('O1')}`);
-    check(!(await p.$('[data-shift="O1"]')) && (await p.$eval('[data-roster-now="O1"]', (e) => e.textContent)) === 'OFF',
-      'an officer with an account shows their duty under Now, with no tick', await rowText('O1'));
+    // D52 (owner 19/12/2026): no shift tick for anyone; Now shows each person's live duty, read-only.
+    await until(() => p.evaluate(() => !!document.querySelector('[data-roster-now="O1"]') && !!document.querySelector('[data-roster-now="O2"]')), `the duty of O1 and O2: ${await rowText('O1')}`);
+    check(!(await p.$('[data-shift]')) && (await p.$eval('[data-roster-now="O1"]', (e) => e.textContent)) === 'OFF' && (await p.$eval('[data-roster-now="O2"]', (e) => e.textContent)) === 'OFF',
+      'no shift tick: Now shows live duty for staff with and without an account', `${await rowText('O1')} / ${await rowText('O2')}`);
     await p.select('[data-patrol-area="O1"] select', 'rpa');
     await p.type('[data-patrol-area="O1"] input', '123');
     await p.click('[data-patrol-area="O1"] button[type=submit]');
@@ -389,16 +384,16 @@ async function main() {
     await p.click('[data-testid=staff-save]');
     await toastIs('Demo Officer Two updated.');
     await until(async () => (await rowText('O2')).includes('B'), 'the updated team');
-    check(button === 'Update' && (await rowText('O2')).includes('On shift'), 'Edit fills the form; Update changes the record and keeps the shift', await rowText('O2'));
+    check(button === 'Update' && (await rowText('O2')).includes('OFF'), 'Edit fills the form; Update changes the record', await rowText('O2'));
     await p.screenshot({ path: join(shots, 'console-next-roster.png') });
 
-    // Duty (D52): a supervisor logs radio calls for an officer with an account, with a note; roster-only staff have none.
+    // Duty (D52): a supervisor logs radio calls with a note, for staff with an account and roster-only staff alike.
     await p.goto(`${ORIGIN}/console/next/duty`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-duty-row="O1"]')), 'the duty list');
     const dutyRow = (id) => p.evaluate((x) => document.querySelector(`[data-duty-row="${x}"]`)?.closest('tr')?.textContent ?? '', id);
     const title = () => p.$eval('[data-testid=page-duty] h2', (h) => h.textContent);
-    const radio = async (action, note) => {
-      await p.evaluate((a) => document.querySelector('[data-duty-row="O1"]').closest('tr').querySelector(`[data-testid=duty-${a}]`).click(), action);
+    const radio = async (action, note, who = 'O1') => {
+      await p.evaluate((a, w) => document.querySelector(`[data-duty-row="${w}"]`).closest('tr').querySelector(`[data-testid=duty-${a}]`).click(), action, who);
       await until(() => p.evaluate(() => !!document.querySelector('[data-testid=duty-confirm]')), 'the radio confirm');
       const asked = await p.$eval('[data-testid=duty-confirm]', (e) => e.querySelector('span').textContent);
       if (note) await p.type('[data-testid=duty-note]', note);
@@ -406,8 +401,8 @@ async function main() {
       await until(() => p.evaluate(() => !document.querySelector('[data-testid=duty-confirm]')), 'the radio call logged');
       return asked;
     };
-    check((await dutyRow('S1')).includes('Roster only') && !(await p.evaluate(() => document.querySelector('[data-duty-row="S1"]').closest('tr').querySelector('button'))) && (await dutyRow('O1')).includes('OFF'),
-      'Duty shows roster-only staff without actions, and an officer with an account as OFF', `${await dutyRow('S1')} / ${await dutyRow('O1')}`);
+    check(!(await dutyRow('O2')).includes('Roster only') && (await p.evaluate(() => !!document.querySelector('[data-duty-row="O2"]').closest('tr').querySelector('[data-testid=duty-code2]'))) && (await dutyRow('O1')).includes('OFF'),
+      'Duty offers Code 2 by radio for roster-only staff too, and shows an officer with an account as OFF', `${await dutyRow('O2')} / ${await dutyRow('O1')}`);
     const radioAsked = await radio('code2', 'called in from Fitzroy St');
     await until(async () => (await dutyRow('O1')).includes('CODE 2 ·'), 'the officer on Code 2');
     check(radioAsked === 'Log Code 2 for Demo Officer (4471) by radio?' && (await dutyRow('O1')).includes('called in from Fitzroy St') && (await dutyRow('O1')).includes('Radio · Demo Supervisor A') && (await title()) === 'Duty · 1 Code 2',
@@ -426,6 +421,12 @@ async function main() {
       return (await adb.query(`select action, data->>'source' as source from "${where.table_schema}".audit_log where entity_id = 'O1' and action like 'duty_%' order by id`)).rows.map((r) => `${r.action}:${r.source}`);
     })().finally(() => adb.end());
     check(audit.join() === 'duty_sign_on:radio,duty_code26:radio,duty_sign_off:radio', 'and signs them off; each radio call is audited', audit);
+    // A roster-only officer (no account) goes on Code 2 by radio, which the Roster then shows.
+    await radio('code2', 'no handset today', 'O2');
+    await until(async () => (await dutyRow('O2')).includes('CODE 2 ·'), 'the roster-only officer on Code 2');
+    check((await dutyRow('O2')).includes('no handset today'), 'a roster-only officer goes on Code 2 by radio', await dutyRow('O2'));
+    await p.goto(`${ORIGIN}/console/next/roster`);
+    await until(() => p.evaluate(() => document.querySelector('[data-roster-now="O2"]')?.textContent === 'CODE 2'), 'Code 2 on the Roster');
 
     // Devices: a pending key is approved; Revoke… confirms by name, then revokes it.
     await p.goto(`${ORIGIN}/console/next/devices`);

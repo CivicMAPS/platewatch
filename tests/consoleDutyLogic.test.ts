@@ -11,14 +11,17 @@ const row = (o: Partial<DutyRow>): DutyRow => ({
 const code2 = (o: Partial<DutyRow> = {}) => row({ dutyId: 'd1', code: 'code2', signedOnAt: at(7, 2), availabilitySince: at(7, 2), source: 'handset', signedOnBy: 'Demo Officer (S1)', ...o });
 
 describe('console duty (D52)', () => {
-  it('shows Code 2, Code 26 with its note, off since when, or roster only', () => {
+  it('shows Code 2, Code 26 with its note, off since when, or on shift by the old console', () => {
     expect(statusOf(code2({ note: 'from depot' }), NOW)).toEqual({ code: 'code2', text: 'CODE 2 · 07:02', note: 'from depot' });
     expect(statusOf(code2({ code: 'code26', availabilitySince: at(12, 30), availabilityNote: 'meal' }), NOW)).toEqual({ code: 'code26', text: 'CODE 26 · 12:30', note: 'meal' });
     expect(statusOf(row({ lastSignedOffAt: at(16, 0, 1) }), NOW).text).toBe('OFF since 16:00 yesterday');
     expect(statusOf(row({ lastSignedOffAt: at(9, 5) }), NOW).text).toBe('OFF since 09:05');
     expect(statusOf(row({ lastSignedOffAt: at(9, 5, 3) }), NOW).text).toBe('OFF since 09:05 16/12');
     expect(statusOf(row({}), NOW).text).toBe('OFF');
-    expect(statusOf(row({ hasAccount: false }), NOW)).toMatchObject({ code: 'roster', text: 'Roster only' });
+    // Roster-only staff have a duty like anyone else (no "Roster only"); an old-console tick still shows.
+    expect(statusOf(row({ hasAccount: false }), NOW)).toMatchObject({ code: 'off', text: 'OFF' });
+    expect(statusOf(row({ hasAccount: false, shiftTick: true }), NOW)).toMatchObject({ code: 'shift', text: 'ON SHIFT (old console)' });
+    expect(statusOf(code2({ hasAccount: false }), NOW)).toMatchObject({ code: 'code2' });
     expect(dayWord(at(0, 0), NOW)).toBe('');
   });
 
@@ -35,11 +38,12 @@ describe('console duty (D52)', () => {
     expect(actorOf('Name (with) brackets (S2)')).toEqual({ name: 'Name (with) brackets', id: 'S2' });
   });
 
-  it('offers the radio actions for the status, and none for roster-only staff', () => {
+  it('offers the radio actions for the status, roster-only staff included', () => {
     expect(actionsOf(row({}))).toEqual(['code2']);
     expect(actionsOf(code2())).toEqual(['code26', 'sign-off']);
     expect(actionsOf(code2({ code: 'code26' }))).toEqual(['code2', 'sign-off']);
-    expect(actionsOf(row({ hasAccount: false }))).toEqual([]);
+    expect(actionsOf(row({ hasAccount: false }))).toEqual(['code2']);
+    expect(actionsOf(code2({ hasAccount: false }))).toEqual(['code26', 'sign-off']);
     expect(confirmOf(row({ name: 'Demo Officer Four', officerNumber: '4474' }), 'code2')).toBe('Log Code 2 for Demo Officer Four (4474) by radio?');
   });
 

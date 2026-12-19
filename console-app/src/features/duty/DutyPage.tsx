@@ -6,7 +6,7 @@ import { api } from '../../lib/api';
 import { useAuth } from '../auth/auth-context';
 import { ACTION_LABEL, actionsOf, confirmOf, requestOf, setByOf, statusOf, titleOf, type DutyRow, type RadioAction } from './dutyLogic';
 
-const TONE = { code2: 'active', code26: 'pending', off: 'inactive', roster: 'inactive' } as const;
+const TONE = { code2: 'active', code26: 'pending', off: 'inactive', shift: 'active' } as const;
 /** Dispatch, supervisors and the compliance lead log radio calls (the server's console roles). */
 const RADIO_ROLES = new Set(['dispatch', 'team_supervisor', 'compliance_lead']);
 

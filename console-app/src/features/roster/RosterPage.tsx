@@ -42,8 +42,9 @@ function PatrolAreaForm({ s, onSaved }: { s: Staff; onSaved: () => void }) {
   );
 }
 
-const DutyPill = ({ d }: { d: DutyRow }) =>
-  d.code === 'code2' ? <Pill tone="active">CODE 2</Pill> : d.code === 'code26' ? <Pill tone="pending">CODE 26</Pill> : <Pill tone="inactive">OFF</Pill>;
+const DutyPill = ({ d }: { d: DutyRow | undefined }) =>
+  d?.code === 'code2' ? <Pill tone="active">CODE 2</Pill> : d?.code === 'code26' ? <Pill tone="pending">CODE 26</Pill>
+    : d?.shiftTick ? <Pill tone="active">ON SHIFT</Pill> : <Pill tone="inactive">OFF</Pill>;
 
 /**
  * The roster: who works here, their role, officer number, team and branch, who is on duty now
@@ -78,18 +79,13 @@ export default function RosterPage() {
       refresh();
     } catch (err) { toast((err as Error).message); } finally { setBusy(false); }
   };
-  const shift = async (s: Staff, on: boolean) => {
-    try { await api('POST', `/api/console/staff/${encodeURIComponent(s.id)}/shift`, { day: q.data?.day, on }); } catch (err) { toast((err as Error).message); }
-    refresh();
-  };
-
-  // D52: account holders show their live duty (Code 2 / Code 26 from the handset or a radio call),
-  // read-only. Only roster-only staff (no account) are still ticked for today's shift.
+  // D52 (owner 19/12/2026): everyone's live duty, read-only; there is no shift tick. Code 2, Code 26
+  // and sign-off come from the handset, or by radio on the Duty page (staff with no account too).
   const duty = useQuery({ queryKey: ['duty'], refetchInterval: 10_000, queryFn: async () => (await api<{ staff: DutyRow[] }>('GET', '/api/console/duty')).staff });
-  const dutyOf = new Map((duty.data ?? []).filter((d) => d.hasAccount).map((d) => [d.id, d]));
+  const dutyOf = new Map((duty.data ?? []).map((d) => [d.id, d]));
   const staff = (q.data?.staff ?? []).map((s) => {
     const d = dutyOf.get(s.id);
-    return d ? { ...s, onShift: d.code !== 'off' } : s;
+    return { ...s, onShift: !!d && (d.code !== 'off' || !!d.shiftTick) };
   });
   const shown = filterStaff(staff, ui.search, ui.shift);
   const onShift = staff.filter((s) => s.onShift).length;
@@ -141,11 +137,7 @@ export default function RosterPage() {
                 s.team || '—',
                 s.branch,
                 mgr && s.active && s.officerNumber ? <PatrolAreaForm key={`${s.id}:${s.patrolArea?.type ?? ''}:${s.patrolArea?.value ?? ''}`} s={s} onSaved={refresh} /> : patrolLabel(s.patrolArea),
-                dutyOf.has(s.id)
-                  ? <span data-roster-now={s.id}><DutyPill d={dutyOf.get(s.id)!} /></span>
-                  : mgr
-                    ? <label className="flex items-center gap-1.5 whitespace-nowrap" title="No account: ticked for today's shift"><input type="checkbox" data-shift={s.id} checked={s.onShift} onChange={(e) => void shift(s, e.target.checked)} />{s.onShift ? 'On shift' : 'Off'}</label>
-                    : s.onShift ? <Pill tone="active">On shift</Pill> : <Pill tone="inactive">Off</Pill>,
+                <span data-roster-now={s.id}><DutyPill d={dutyOf.get(s.id)} /></span>,
                 ...(mgr ? [<Button data-testid="staff-edit" onClick={() => { setForm(formOf(s)); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Edit</Button>] : []),
               ])}
             />

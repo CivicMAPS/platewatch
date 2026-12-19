@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * D51/D52 end to end in headless Chrome: the handset app served by a real backend with accounts on
- * (a fresh database, so the server starts in contexts mode with identity).
+ * (a fresh database, so the server starts in contexts mode with identity) and PLATEWATCH_HANDSET_SIGN_IN=on.
  *
  *   npm run build && npm run server:build
  *   PLATEWATCH_TEST_DATABASE_URL=postgres://… npm run smoke:sign-in   (CHROME_PATH overrides browser)
@@ -86,7 +86,7 @@ const DB = url.toString();
 let server;
 let browser;
 try {
-  const env = { ...process.env, DATABASE_URL: DB, PLATEWATCH_DEVICE_TOKEN: DEVICE_TOKEN, PLATEWATCH_CONSOLE_TOKEN: CONSOLE_TOKEN, PORT: String(PORT), PLATEWATCH_AUTH_MODE: 'development', PLATEWATCH_COUNCIL: 'com', PLATEWATCH_PHOTO_DIR: join(shots, '.photos') };
+  const env = { ...process.env, DATABASE_URL: DB, PLATEWATCH_DEVICE_TOKEN: DEVICE_TOKEN, PLATEWATCH_CONSOLE_TOKEN: CONSOLE_TOKEN, PORT: String(PORT), PLATEWATCH_AUTH_MODE: 'development', PLATEWATCH_COUNCIL: 'com', PLATEWATCH_HANDSET_SIGN_IN: 'on', PLATEWATCH_PHOTO_DIR: join(shots, '.photos') };
   delete env.STRIPE_SECRET_KEY;
   server = spawn(process.execPath, [join(root, 'dist-server', 'server.mjs')], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let serverLog = '';
@@ -96,7 +96,8 @@ try {
     console.error(serverLog);
     throw e;
   });
-  if (!(await fetch(`${ORIGIN}/api/auth/accounts`)).ok) throw new Error('accounts are not on (expected a fresh database in contexts mode)');
+  const accounts = await fetch(`${ORIGIN}/api/auth/accounts`).then((r) => r.json()).catch(() => ({}));
+  if (!accounts.enabled || !accounts.handsetSignIn) throw new Error('accounts or handset sign-in are not on (expected a fresh database in contexts mode)');
   log('backend with accounts');
 
   // The first compliance lead, then an officer with a temporary password.

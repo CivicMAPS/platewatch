@@ -205,12 +205,15 @@ async function request<T>(method: string, path: string, opts: { json?: unknown; 
 
 /* ───────────── D51 sign-in and D52 duty ───────────── */
 
-/** Whether this server signs officers in with accounts (null: could not tell, e.g. offline). */
+/**
+ * Whether this server asks handsets to sign in (accounts on and the D51 roll-out switch on; null:
+ * could not tell, e.g. offline).
+ */
 export async function accountsEnabled(): Promise<boolean | null> {
   if (!isConfigured()) return false;
   try {
-    const out = await request<{ enabled?: boolean }>('GET', '/api/auth/accounts', { timeoutMs: 8000 });
-    return out?.enabled === true;
+    const out = await request<{ enabled?: boolean; handsetSignIn?: boolean }>('GET', '/api/auth/accounts', { timeoutMs: 8000 });
+    return out?.enabled === true && out.handsetSignIn === true;
   } catch (e) {
     return e instanceof BackendError && e.status === 404 ? false : null;
   }

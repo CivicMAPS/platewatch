@@ -12,6 +12,23 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · C (part 1): report outcomes on the server
+
+- The owner approved both report designs (decision 3d). Publishing from a report must not need a file upload.
+- Migration `031_report_resolution.sql`:
+  - new columns `resolved_at`, `resolved_by`, `published_list_id`, `close_reason`, `close_note`;
+  - status limited to open, published or closed.
+- Routes in `server/app.ts` (managers only):
+  - `POST /api/console/restriction-reports/:id/link {listId}` takes a live system list only; anything else is 422.
+  - `POST /api/console/restriction-reports/:id/close {reason, note}`, with reasons in `REPORT_CLOSE_REASONS`; `other` needs a note.
+  - Both answer 409 once a report is settled, and 404 for an unknown report.
+- `GET /api/console/restriction-reports/:id/audit` (console roles) returns the report's own trail, `{ audit }` as for a person. `report_received` is written once when the handset's report first arrives, as `officer <number>`.
+- `GET /api/console/restriction-reports` adds the outcome fields, `publishedListName` and `closeReasons`. `/api/console/summary` adds `reports_open`.
+- Test: `tests/server.test.ts` "decision 3c: a manager links a report…".
+- Checked: typecheck; Vitest 140 files, 1,794 passed; server:build.
+- Open question to the owner: can the existing console list editor also publish a new kerb list, or is a separate form needed? Today it shows kerb lists read-only; the restriction fields are in the handset's `src/ui/views/listForm.ts`.
+- Next: the console Reports page (Link and Close), then Publish list once the form is agreed.
+
 ### 19/12/2026 · B and C designs sent to the owner; B screen built, waiting for approval
 
 - B, handset: "Report a missing list" card on Add list (`src/ui/views/home.ts`, `type-report-missing`). It opens `#/report-list` (`missingListView` in `src/ui/views/reportRestrictions.ts`).

@@ -200,6 +200,41 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(Buffer.from(await photo.arrayBuffer()).equals(jpeg)).toBe(true);
   });
 
+  it('decision 3c: a manager links a report to its published list or closes it with a reason; each report keeps its own trail', async () => {
+    const jpeg = Buffer.from('fake-sign-for-settling');
+    const sha = createHash('sha256').update(jpeg).digest('hex');
+    const send = (id: string, street: string) => call('PUT', `/api/restriction-reports/${id}`, { body: { kind: 'missing_list', street, fromStreet: 'Demo Rd', toStreet: 'Example Pde', suburb: 'Testville', side: 'north', officerNumber: '4471', reportedAt: t(9), location: null, photo: { sha256: sha, jpegBase64: jpeg.toString('base64') } } });
+    const open0 = Number((await call('GET', '/api/console/summary', { staff: sup })).json.reports_open);
+    await send('st1', 'Sample Street');
+    await send('st1', 'Sample Street');
+    await send('st2', 'Trial Street');
+    expect((await call('GET', '/api/console/summary', { staff: sup })).json.reports_open).toBe(open0 + 2);
+    const trail = (id: string) => call('GET', `/api/console/restriction-reports/${id}/audit`, { staff: 'D1' }).then((r) => r.json.audit as { action: string; actor: string; role: string }[]);
+    // Received once, as the officer who sent it, however often the handset resends.
+    expect(await trail('st1')).toEqual([expect.objectContaining({ action: 'report_received', actor: 'officer 4471', role: 'officer' })]);
+    // Dispatch reads; only managers settle.
+    expect((await call('POST', '/api/console/restriction-reports/st1/close', { staff: 'D1', body: { reason: 'duplicate' } })).status).toBe(403);
+    expect((await call('POST', '/api/console/restriction-reports/st1/close', { staff: sup, body: { reason: 'nope' } })).status).toBe(422);
+    expect((await call('POST', '/api/console/restriction-reports/st1/close', { staff: sup, body: { reason: 'other' } })).json).toMatchObject({ error: 'note' });
+    expect((await call('POST', '/api/console/restriction-reports/st1/close', { staff: sup, body: { reason: 'duplicate', note: 'Same as an earlier report' } })).json).toEqual({ id: 'st1', status: 'closed' });
+    expect((await call('POST', '/api/console/restriction-reports/st1/close', { staff: sup, body: { reason: 'duplicate' } })).status).toBe(409);
+    expect((await call('POST', '/api/console/restriction-reports/none/close', { staff: sup, body: { reason: 'duplicate' } })).status).toBe(404);
+    // Linked only to a kerb list published from the console.
+    expect((await call('POST', '/api/console/restriction-reports/st2/link', { staff: sup, body: { listId: 'not-a-list' } })).status).toBe(422);
+    const kerb = { id: 'kerb-trial', type: 'hot', name: 'Trial Street published', notes: '', createdAt: t(7), updatedAt: t(10), entries: [], source: { origin: 'system', importedFrom: 'kerb.json', importedAt: t(10) } };
+    expect((await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [kerb], from: 'kerb.json' } })).json).toEqual({ published: 1 });
+    expect((await call('POST', '/api/console/restriction-reports/st2/link', { staff: sup, body: { listId: 'kerb-trial' } })).json).toEqual({ id: 'st2', status: 'published' });
+    const reports = (await call('GET', '/api/console/restriction-reports', { staff: 'D1' })).json;
+    expect(reports.closeReasons).toMatchObject({ duplicate: 'Duplicate report', other: 'Other' });
+    expect(reports.reports.find((r: { id: string }) => r.id === 'st1')).toMatchObject({ status: 'closed', closeReason: 'duplicate', closeNote: 'Same as an earlier report', resolvedBy: expect.stringContaining('(S1)') });
+    expect(reports.reports.find((r: { id: string }) => r.id === 'st2')).toMatchObject({ status: 'published', publishedListId: 'kerb-trial', publishedListName: 'Trial Street published' });
+    expect((await trail('st2')).map((e) => e.action)).toEqual(['report_published', 'report_received']);
+    expect((await call('GET', '/api/console/summary', { staff: sup })).json.reports_open).toBe(open0);
+    expect((await call('GET', '/api/console/restriction-reports/none/audit', { staff: sup })).status).toBe(404);
+    // Later tests count the published lists: this one goes.
+    await db.query("delete from lists where id = 'kerb-trial'");
+  });
+
   it('decision 3c: a missing list is reported with no list named; a restrictions report still needs its list', async () => {
     const jpeg = Buffer.from('fake-sign-for-a-missing-list');
     const sha = createHash('sha256').update(jpeg).digest('hex');

@@ -108,6 +108,15 @@ const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 const ms = (d: Date | null | undefined) => (d ? d.getTime() : null);
 
 
+/** Decision 3c: why a manager closes a report without linking a list. */
+export const REPORT_CLOSE_REASONS: Record<string, string> = {
+  already_published: 'Already published',
+  duplicate: 'Duplicate report',
+  no_restriction: 'No restriction applies',
+  not_council: 'Not council-managed',
+  other: 'Other',
+};
+
 export function createApp(db: Db, cfg: Config) {
   const now = () => (cfg.now ? cfg.now() : Date.now());
   const r = new Router();
@@ -779,14 +788,19 @@ export function createApp(db: Db, cfg: Config) {
     const photoKey = cfg.photos ? `restriction-report-${sha}` : null;
     if (photoKey) await cfg.photos!.put(photoKey, bytes, 'image/jpeg');
     const loc = b.location ?? null;
-    await db.query(
+    const inserted = await db.query(
       `insert into restriction_reports (id, device_key_id, officer_number, list_id, display_id, road_segment_id, street, from_street, to_street, suburb, listed_side, side, note, lat, lng, accuracy_m, photo_sha256, photo_bytes, photo_key, reported_at, kind)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,to_timestamp($20 / 1000.0),$21)
-       on conflict (id) do nothing`,
+       on conflict (id) do nothing returning id`,
       [id, keyId, str(c.device?.officerNumber ?? b.officerNumber, 16) || null, listId, missing ? null : str(b.displayId, 64) || null, missing ? null : str(b.roadSegmentId, 64) || null,
         need(str(b.street, 200), 'street'), need(str(b.fromStreet, 200), 'fromStreet'), need(str(b.toStreet, 200), 'toStreet'), str(b.suburb, 120) || null,
         listedSide, side, str(b.note, 500) || null, num(loc?.lat) ?? null, num(loc?.lng) ?? null, num(loc?.accuracyM) ?? null, sha, photoKey ? null : bytes, photoKey, reportedAt, kind],
     );
+    // The report's own trail (decision 3b/3c) starts with its receipt, as the officer who sent it.
+    if (inserted.rowCount) {
+      const officer = str(c.device?.officerNumber ?? b.officerNumber, 16) || 'unknown';
+      await audit(c, 'report_received', 'restriction_report', id, { kind }, { actor: `officer ${officer}`, role: 'officer' });
+    }
     return { id, received: true };
   });
 
@@ -846,6 +860,7 @@ export function createApp(db: Db, cfg: Config) {
       select 'alerts_active' k, count(*)::text n from alerts where status in ('active', 'radio_requested', 'acknowledged')
       union all select 'void_requests', count(*)::text from infringements where status = 'void_requested'
       union all select 'devices_pending', count(*)::text from devices where status = 'pending'
+      union all select 'reports_open', count(*)::text from restriction_reports where status = 'open'
       union all select 'issued_today', count(*)::text from infringements where case_class = $2 and issued_at >= (date_trunc('day', now() at time zone $1) at time zone $1)
       union all select 'scans_today', count(*)::text from scans where captured_at >= (date_trunc('day', now() at time zone $1) at time zone $1)`, [cfg.safety.timeZone, modeClass()]);
     return Object.fromEntries(q.rows.map((x) => [x.k, Number(x.n)]));
@@ -1149,14 +1164,68 @@ export function createApp(db: Db, cfg: Config) {
   /** WS3 3.2: missing-restrictions reports for CommandMAPS (newest first). */
   r.on('GET', '/api/console/restriction-reports', async (c) => {
     await staffAuth(c);
-    const rows = await db.query('select id, kind, officer_number, list_id, display_id, road_segment_id, street, from_street, to_street, suburb, listed_side, side, note, lat, lng, accuracy_m, photo_sha256, reported_at, received_at, status from restriction_reports order by received_at desc limit 300');
+    const rows = await db.query(`select r.id, r.kind, r.officer_number, r.list_id, r.display_id, r.road_segment_id, r.street, r.from_street, r.to_street, r.suburb, r.listed_side, r.side, r.note, r.lat, r.lng, r.accuracy_m,
+        r.photo_sha256, r.reported_at, r.received_at, r.status, r.resolved_at, r.resolved_by, r.published_list_id, r.close_reason, r.close_note, l.body->>'name' as published_list_name
+      from restriction_reports r left join lists l on l.id = r.published_list_id order by r.received_at desc limit 300`);
     return {
       reports: rows.rows.map((x) => ({
         id: x.id, kind: x.kind, officerNumber: x.officer_number, listId: x.list_id, displayId: x.display_id, roadSegmentId: x.road_segment_id, street: x.street, fromStreet: x.from_street, toStreet: x.to_street, suburb: x.suburb,
         listedSide: x.listed_side, side: x.side, sideCorrected: x.listed_side !== null && x.side !== x.listed_side, note: x.note, location: x.lat === null ? null : { lat: x.lat, lng: x.lng, accuracyM: x.accuracy_m },
         photoSha256: x.photo_sha256, reportedAt: ms(x.reported_at), receivedAt: ms(x.received_at), status: x.status,
+        resolvedAt: ms(x.resolved_at), resolvedBy: x.resolved_by, publishedListId: x.published_list_id, publishedListName: x.published_list_name ?? null,
+        closeReason: x.close_reason, closeNote: x.close_note,
       })),
+      closeReasons: REPORT_CLOSE_REASONS,
     };
+  });
+
+  /**
+   * Decision 3c: a manager settles an open report. Linked: the kerb list published for it (a system
+   * list on this server). Closed: with a reason, and a note when the reason is "other".
+   */
+  const settleReport = async (c: Ctx, id: string, set: { status: 'published' | 'closed'; listId?: string; reason?: string; note?: string }) => {
+    const s = await staffAuth(c, MANAGER_ROLES);
+    const by = `${s.name} (${s.id})`;
+    const row = (await db.query<{ status: string }>(
+      `update restriction_reports set status = $2, resolved_at = now(), resolved_by = $3, published_list_id = $4, close_reason = $5, close_note = $6
+       where id = $1 and status = 'open' returning status`,
+      [id, set.status, by, set.listId ?? null, set.reason ?? null, set.note || null],
+    )).rows[0];
+    if (!row) {
+      const exists = (await db.query('select 1 from restriction_reports where id = $1', [id])).rowCount;
+      throw exists ? new HttpError(409, 'not_open', 'This report has already been settled.') : new HttpError(404, 'not_found', 'No such report.');
+    }
+    await audit(c, set.status === 'published' ? 'report_published' : 'report_closed', 'restriction_report', id,
+      set.status === 'published' ? { listId: set.listId } : { reason: set.reason, note: set.note || undefined });
+    return { id, status: set.status };
+  };
+
+  r.on('POST', '/api/console/restriction-reports/:id/link', async (c) => {
+    const id = need(str(c.params.id, 64), 'id');
+    const b = await c.body<{ listId?: string }>();
+    const listId = need(str(b.listId, 128), 'listId');
+    const list = (await db.query("select 1 from lists where id = $1 and source = 'system' and deleted_at is null", [listId])).rowCount;
+    if (!list) throw new HttpError(422, 'list', 'Link a kerb list published from the console.');
+    return settleReport(c, id, { status: 'published', listId });
+  });
+
+  r.on('POST', '/api/console/restriction-reports/:id/close', async (c) => {
+    const id = need(str(c.params.id, 64), 'id');
+    const b = await c.body<{ reason?: string; note?: string }>();
+    const reason = need(str(b.reason, 32), 'reason');
+    if (!(reason in REPORT_CLOSE_REASONS)) throw new HttpError(422, 'reason', 'Unknown reason.');
+    const note = str(b.note, 500);
+    if (reason === 'other' && !note) throw new HttpError(422, 'note', 'A note is required for "Other".');
+    return settleReport(c, id, { status: 'closed', reason, note });
+  });
+
+  /** One report's own trail, newest first (decision 3b: a record keeps its own audit trail). */
+  r.on('GET', '/api/console/restriction-reports/:id/audit', async (c) => {
+    await staffAuth(c);
+    const id = need(str(c.params.id, 64), 'id');
+    if (!(await db.query('select 1 from restriction_reports where id = $1', [id])).rowCount) throw new HttpError(404, 'not_found', 'No such report.');
+    const rows = await db.query("select at, actor, role, action, entity, entity_id, data from audit_log where entity = 'restriction_report' and entity_id = $1 order by id desc limit 200", [id]);
+    return { audit: rows.rows.map((a) => ({ ...a, at: iso(a.at as Date)! })) };
   });
 
   r.on('GET', '/api/console/restriction-reports/:id/photo', async (c) => {

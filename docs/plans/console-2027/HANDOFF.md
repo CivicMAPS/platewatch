@@ -12,6 +12,14 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · E: kerb list form designs sent to the owner (not built)
+
+- `docs/plans/console-2027/ws1/designs/kerb-form-mock.html` (`?m=edit`, `?w=phone`, `?t=dark`) and its PNGs: kerb-form-publish-desktop, kerb-form-edit-desktop, kerb-form-publish-dark, kerb-form-publish-phone. All made-up data.
+- One page form in two uses. Publish list opens from a report, with fields prefilled from it (gold outline) and the report's photo, note and officer beside it; on a phone the report sits at the top. Edit opens from Kerb lists, with the list's facts and trail beside it.
+- Sections follow the handset's `listForm.ts`: street segment (cross streets east or south end first), enforcement area and the two "no restrictions" flags, parking restrictions as rows, paid parking, linked permit lists, and map position.
+- Open design question: may a list published from a report start at the report's location until the council position replaces it?
+- Waiting for the owner's approval before building. To build: a server route to publish one kerb list from the console, which marks the report published in the same transaction.
+
 ### 19/12/2026 · C (part 2): console Lists › Reports page
 
 - The owner answered the open question: one form. The console list editor's read-only kerb view becomes an editable kerb form. It edits a kerb list and, prefilled from a report, publishes a new one. Approved to proceed; design first (task E).

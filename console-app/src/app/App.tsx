@@ -10,6 +10,7 @@ import NotPorted from '../pages/NotPorted';
 import LivePage from '../features/live/LivePage';
 import InfringementsPage from '../features/infringements/InfringementsPage';
 import PostingPage from '../features/posting/PostingPage';
+import SightingsPage from '../features/sightings/SightingsPage';
 import { ToastProvider } from '../components/ui';
 import { allowed, PAGE_LABEL, type PageKey } from './nav';
 
@@ -20,6 +21,7 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10
 const PAGES: Partial<Record<PageKey, () => ReactNode>> = {
   live: () => <Routes><Route index element={<LivePage />} /><Route path=":id" element={<LivePage />} /></Routes>,
   posting: () => <PostingPage />,
+  sightings: () => <SightingsPage />,
   infringements: () => <Routes><Route index element={<InfringementsPage />} /><Route path=":number" element={<InfringementsPage />} /></Routes>,
 };
 

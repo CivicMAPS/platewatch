@@ -12,6 +12,13 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Step 3: Sightings page
+
+- `features/sightings/SightingsPage.tsx`: the latest 200 scans (`GET /api/console/scans?limit=200`, every 4 s), with captured time, plate, outcome (plus any official warning), officer ("(sender)" or "(unverified)" as now), location with Map, the payment check and evidence. Ported as it is today. The owner's upgrade (pages of 50, date, area, type and officer filters, a side drawer with map and scan cards) is ws2 and builds on this page.
+- Seed helper: each notice's scan now syncs first through `/api/sync`, as the handset does. The payment check is at the top of the scan (`payment`), and the payment areas are in `meta.payment`.
+- Smoke: the synced scan is listed with its officer, payment check and map link. Screenshot `console-next-sightings.png`.
+- Next: Review requests (`VIEWS.reviews`, reuse `features/infringements/ReviewCard.tsx`), then Online payments.
+
 ### 18/12/2026 · Step 3: To post page
 
 - `features/posting/PostingPage.tsx`: the posting queue (`GET /api/console/posting-queue`), with columns I-N (links to the notice), plate, offence, issued, officer, why post, and Mark posted (`POST /api/console/infringements/:n/posted`). It refreshes every 4 s.

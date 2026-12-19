@@ -31,8 +31,11 @@ export async function smokeHandset(origin: string, deviceToken: string, officer:
     const loc = { latitude: -37.81277, longitude: 144.96443, accuracy: 4, altitude: null, altitudeAccuracy: null, heading: null, speed: null, timestamp: seen };
     const scanId = `smoke-scan-${plate}`;
     const scan = { id: scanId, listId: list.id, observationId: 'o1', plate, key: plate, ocrText: plate, ocrConfidence: 90, corrected: false, outcome: 'recorded',
-      meta: { capturedAt: seen, capturedAtLocal: '', timeZone: 'Australia/Melbourne', location: loc, locationAgeMs: 0, userAgent: 'smoke', payment: { status: 'not_found', source: 'easypark', sourceRef: '7514', checkedAt: seen + 60_000, checkedBy: officer, parkingArea: '645', easyPark: ['7514'], payStay: [] } },
+      meta: { capturedAt: seen, capturedAtLocal: '', timeZone: 'Australia/Melbourne', location: loc, locationAgeMs: 0, userAgent: 'smoke', payment: { parkingArea: '645', easyPark: ['7514'], payStay: [] } },
+      payment: { status: 'not_found', source: 'easypark', sourceRef: '7514', checkedAt: seen + 60_000, checkedBy: officer },
       image: new Blob(), thumb: new Blob(), sha256: 'a'.repeat(64), createdAt: seen } as unknown as ScanRecord;
+    // The scan syncs first, as the handset sends it (no photo: the evidence shows as not uploaded).
+    await post('/api/sync', { scans: [{ id: scanId, plate, outcome: 'recorded', listId: list.id, observationId: 'o1', sha256: scan.sha256, payment: scan.payment, meta: { ...scan.meta, officerNumber: officer } }] });
     const day = new Date(now); day.setHours(0, 0, 0, 0);
     const observation = { ...newObservation({ id: 'o1', list, plate, scanId, at: seen, instance: { restriction: list.restrictions[0]!, start: day.getTime(), end: day.getTime() + 86_400_000 - 1 } }), payment: { status: 'not_found' as const } };
     const offer = offenceFor(observation, seen);

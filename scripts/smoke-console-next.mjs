@@ -209,6 +209,13 @@ async function main() {
     check(!(await p.evaluate(() => document.querySelector('[data-testid=toast]')?.textContent ?? '')).includes('not built'), 'the evidence package button downloads without an error', 'downloaded');
     await p.screenshot({ path: join(shots, 'console-next-infringement.png') });
 
+    // Sightings: scans synced from handsets, newest first, with the payment check and officer.
+    await p.goto(`${ORIGIN}/console/next/sightings`);
+    await until(() => p.evaluate(() => !!document.querySelector('[data-scan-row="smoke-scan-SMK702"]')), 'the synced scan');
+    const scanRow = await p.$eval('[data-scan-row="smoke-scan-SMK702"]', (r) => r.textContent);
+    check(scanRow.includes('SMK702') && scanRow.includes('4471') && scanRow.includes('Not found · easypark') && scanRow.includes('Map'), 'a synced scan is listed with its officer, payment check and map link', scanRow);
+    await p.screenshot({ path: join(shots, 'console-next-sightings.png') });
+
     // To post: a notice served by post is queued; Mark posted takes it off and records it on the notice.
     await p.goto(`${ORIGIN}/console/next/posting`);
     await until(() => p.evaluate((n) => !!document.querySelector(`[data-post-row="${n}"]`), n2), 'the notice to post');

@@ -77,6 +77,8 @@ export interface Config {
   locationAccess?: import('./identity').Identity['locationAccess'];
   /** Standalone with accounts: the council's sign-in and account events, which the compliance lead's Audit adds. */
   councilAudit?: (limit: number) => Promise<import('./identity').CouncilAuditRow[]>;
+  /** One account's trail in this council (identity.accountAudit). */
+  accountAudit?: (accountId: string, limit: number) => Promise<import('./identity').CouncilAuditRow[]>;
   /** Duty sign-off ends the officer's handset session (D32): the identity service does it. */
   onDutySignOff?: (e: { accountId: string; tokenHash?: string }) => Promise<void>;
   /** The pay-your-fine portal (owner 17/12/2026) at /pay/<council>/<branch>/; off when absent. */
@@ -1194,6 +1196,34 @@ export function createApp(db: Db, cfg: Config) {
     // Accounts belong to the council, so its sign-in and account events are for the compliance lead only.
     const council = s.role === 'compliance_lead' && cfg.councilAudit ? await cfg.councilAudit(300) : [];
     return { audit: [...branch, ...council].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 300) };
+  });
+
+  /**
+   * One person's audit trail, with the CommandMAPS permission tiers (officers.routes.ts `/:id/audit`):
+   * every console role may read it, officers may not, and a read is limited to the branch the caller
+   * is signed in to (the roster of this context). Their branch events (duty, patrol area) and, when
+   * they have an account, what was done to it and their own sign-ins.
+   */
+  const personAudit = async (staffIds: string[], accountId: string | null) => {
+    const rows = staffIds.length
+      ? (await db.query("select at, actor, role, action, entity, entity_id, data from audit_log where entity = 'staff' and entity_id = any($1) order by id desc limit 200", [staffIds])).rows.map((a) => ({ ...a, at: iso(a.at as Date)! }))
+      : [];
+    const account = accountId && cfg.accountAudit ? await cfg.accountAudit(accountId, 200) : [];
+    return [...rows, ...account].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 200);
+  };
+  r.on('GET', '/api/console/staff/:id/audit', async (c) => {
+    await staffAuth(c, CONSOLE_ROLES);
+    const s = (await db.query<{ id: string; account_id: string | null }>('select id, account_id from staff where id = $1', [c.params.id])).rows[0];
+    if (!s) throw new HttpError(404, 'not_found', 'No such staff member in this branch.');
+    return { audit: await personAudit([s.id], s.account_id) };
+  });
+  /** The compliance lead manages accounts across the council: an account's trail, with this branch's duty for it. */
+  r.on('GET', '/api/console/accounts/:accountId/audit', async (c) => {
+    await staffAuth(c, ['compliance_lead']);
+    if (!cfg.accountAudit) throw new HttpError(404, 'not_found', 'Accounts are not enabled.');
+    const id = str(c.params.accountId, 64);
+    const staff = (await db.query<{ id: string }>('select id from staff where account_id::text = $1', [id])).rows.map((r) => r.id);
+    return { audit: await personAudit(staff, id) };
   });
 
   /* ─────────────────────────── Roster (staff and shifts) ─────────────────────────── */

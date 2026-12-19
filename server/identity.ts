@@ -683,6 +683,18 @@ export function createIdentity(o: IdentityOptions) {
         'select at, actor, action, entity, entity_id, data from audit_log where council_id = $1 order by id desc limit $2', [councilId, limit]);
       return rows.rows.map((r) => ({ at: r.at.toISOString(), actor: r.actor, role: '', action: r.action, entity: r.entity, entity_id: r.entity_id, data: r.data }));
     },
+    /**
+     * One person's trail, as CommandMAPS shows it in the Directory: what was done to their account
+     * (created, password and PIN resets, branches, disabled) and their own sign-ins, unlocks and
+     * handset claims. Not what they did to others. Newest first, within the council.
+     */
+    async accountAudit(councilId: string, accountId: string, limit: number): Promise<CouncilAuditRow[]> {
+      const rows = await ctl.query<{ at: Date; actor: string; action: string; entity: string; entity_id: string; data: unknown }>(
+        `select at, actor, action, entity, entity_id, data from audit_log
+          where council_id = $1 and ((entity = 'account' and entity_id = $2) or (account_id::text = $2 and entity in ('', 'device')))
+          order by id desc limit $3`, [councilId, accountId, limit]);
+      return rows.rows.map((r) => ({ at: r.at.toISOString(), actor: r.actor, role: '', action: r.action, entity: r.entity, entity_id: r.entity_id, data: r.data }));
+    },
     /** Stop the legacy-use timer and write what is pending. */
     async close() {
       clearInterval(expiry);

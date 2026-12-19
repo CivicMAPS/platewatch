@@ -118,6 +118,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
       council, deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY,
       locationAccess: identity.locationAccess,
       councilAudit: (limit) => identity.councilAudit(council === codeA ? councilIds.a : councilIds.b, limit),
+      accountAudit: (accountId, limit) => identity.accountAudit(council === codeA ? councilIds.a : councilIds.b, accountId, limit),
       onDutySignOff: async ({ accountId, tokenHash }) => void (await identity.endSessions(tokenHash ? { tokenHash } : { accountId }, 'duty_sign_off')),
     });
     const front = createFront([
@@ -444,6 +445,34 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect(audit.rows.map((r) => [r.action, r.data.source, r.data.note])).toEqual([
       ['duty_sign_on', 'radio', 'Handset flat'], ['duty_code26', 'radio', 'Court'], ['duty_sign_off', 'radio', 'End of shift'],
     ]);
+  });
+
+  it("one person's audit trail follows the CommandMAPS tiers: console roles in their branch, not officers; the lead by account", async () => {
+    type Row = { at: string; action: string; entity: string; entity_id: string; actor: string };
+    const trail = async (session: string, path = `/api/console/staff/${temps.officerId}/audit`) => call('GET', path, { session });
+    // Dispatch reads it too (CommandMAPS: read-only roles, within their own branch).
+    await dbA.query("insert into staff (id, name, role, team) values ('S-disp', 'Disp One', 'dispatch', 'A') on conflict do nothing");
+    const asDispatch = await call('GET', `/api/console/staff/${temps.officerId}/audit`, { token: CONSOLE, headers: { 'X-Staff-Id': 'S-disp' } });
+    expect(asDispatch.status).toBe(200);
+    const seen = asDispatch.json.audit as Row[];
+    // Their duty, what was done to their account, and their own sign-ins; newest first.
+    expect(seen.map((r) => r.action)).toEqual(expect.arrayContaining(['duty_sign_on', 'duty_code26', 'account.created', 'password.changed', 'login.email']));
+    expect(seen.map((r) => r.at)).toEqual([...seen.map((r) => r.at)].sort().reverse());
+    expect(seen.filter((r) => r.entity === 'account').every((r) => r.entity_id === temps.officerId)).toBe(true);
+    expect((await trail(temps.sup)).status).toBe(200);
+    // Officers may not read anyone's trail (CommandMAPS security fix: officers off the directory).
+    expect((await call('GET', `/api/console/staff/${temps.secondId}/audit`, { device: true, session: temps.officer })).status).toBeGreaterThanOrEqual(401);
+    // Only within the branch signed in to: someone on another council's roster is not found.
+    await dbB.query("insert into staff (id, name, role) values ('S-B1', 'Someone in B', 'officer') on conflict do nothing");
+    expect((await trail(temps.sup, '/api/console/staff/S-B1/audit')).status).toBe(404);
+    // The lead's trail for the account itself, with this branch's duty for it. Not for a supervisor.
+    const lead = (await trail(temps.lead, `/api/console/accounts/${temps.officerId}/audit`)).json.audit as Row[];
+    expect(lead.map((r) => r.action)).toEqual(expect.arrayContaining(['duty_sign_on', 'account.created', 'login.email']));
+    expect((await trail(temps.sup, `/api/console/accounts/${temps.officerId}/audit`)).status).toBe(403);
+    // A lead's own trail holds what was done to them, not the accounts they created.
+    const leadId = (await ctl.query<{ id: string }>("select id from accounts where email = 'lead@example.test'")).rows[0]!.id;
+    const own = (await trail(temps.lead, `/api/console/accounts/${leadId}/audit`)).json.audit as Row[];
+    expect(own.some((r) => r.action === 'account.created' && r.entity_id !== leadId)).toBe(false);
   });
 
   it('limits the peer directory to current grants, branch, duty and approved handsets', async () => {

@@ -427,6 +427,16 @@ async function main() {
     check((await dutyRow('O2')).includes('no handset today'), 'a roster-only officer goes on Code 2 by radio', await dutyRow('O2'));
     await p.goto(`${ORIGIN}/console/next/roster`);
     await until(() => p.evaluate(() => document.querySelector('[data-roster-now="O2"]')?.textContent === 'CODE 2'), 'Code 2 on the Roster');
+    // One person's audit trail from the Roster (CommandMAPS Directory trail; any console role, own branch).
+    await p.evaluate(() => document.querySelector('[data-staff-row="O1"]').closest('tr').querySelector('[data-testid=staff-trail]').click());
+    await until(() => p.evaluate(() => document.querySelectorAll('[data-testid=staff-trail-drawer] [data-trail-action]').length >= 3), "O1's trail in the drawer");
+    const trail = await p.$$eval('[data-testid=staff-trail-drawer] [data-trail-action]', (r) => r.map((x) => x.dataset.trailAction));
+    const trailText = await p.$eval('[data-testid=staff-trail-drawer]', (d) => d.textContent.replace(/\s+/g, ' '));
+    check(trail.join() === 'duty_sign_off,duty_code26,duty_sign_on,patrol_area_saved,staff_saved' && trailText.includes('Demo Officer · O1') && trailText.includes('Demo Supervisor A'), "the Roster opens one person's trail, newest first, with who did it", trail);
+    await p.screenshot({ path: join(shots, 'console-next-person-trail.png') });
+    await p.keyboard.press('Escape');
+    await until(() => p.evaluate(() => !document.querySelector('[data-testid=staff-trail-drawer]')), 'the drawer closed');
+    check(true, 'the drawer closes on Escape', 'closed');
 
     // Audit (CommandMAPS Audit Trail): the radio calls, by type and search.
     await p.goto(`${ORIGIN}/console/next/audit`);

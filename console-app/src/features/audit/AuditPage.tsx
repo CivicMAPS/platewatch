@@ -3,15 +3,9 @@ import { useQuery } from '@tanstack/react-query';
 import { inputClass } from '../../components/form';
 import { stamp } from '../../components/ui';
 import { api, ROLE_LABEL, type Role } from '../../lib/api';
-import { actionLabel, actorName, entityCounts, filterAudit, toneOf, type AuditRow, type Tone } from './auditLogic';
+import { actorName, entityCounts, filterAudit, type AuditRow } from './auditLogic';
+import { AuditTag } from './PersonTrail';
 
-const TONE: Record<Tone, string> = {
-  pending: 'bg-status-pending/10 text-status-pending border border-status-pending/30',
-  active: 'bg-status-active/10 text-status-active border border-status-active/30',
-  alert: 'bg-status-alert/10 text-status-alert border border-status-alert/30',
-  emergency: 'bg-status-emergency/10 text-status-emergency border border-status-emergency/30',
-  neutral: 'bg-civic-neutral-100 text-civic-neutral-700 border border-civic-neutral-200',
-};
 let kept = { entity: '', search: '' };
 
 /**
@@ -42,7 +36,7 @@ export default function AuditPage() {
           <div key={`${e.at}-${i}`} className="flex flex-col gap-2 rounded-lg border border-civic-neutral-200 bg-civic-surface px-4 py-3 shadow-sm sm:flex-row sm:items-center" data-audit-action={e.action}>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className={`rounded px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wide ${TONE[toneOf(e.action)]}`}>{actionLabel(e)}</span>
+                <AuditTag row={e} />
                 {e.entity ? <span className="rounded bg-civic-neutral-50 px-1.5 py-0.5 text-xs text-civic-neutral-700">{e.entity}</span> : null}
                 {e.entity_id ? <span className="whitespace-nowrap font-mono text-xs text-civic-neutral-500">{e.entity_id}</span> : null}
               </div>

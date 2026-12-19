@@ -307,7 +307,14 @@ try {
   await until('the PIN cleared', async () => (await dtext('[data-testid=account-pin]')) === 'Not set');
   const after = (await api('GET', '/api/accounts', { session: lead })).accounts.find((a) => a.badgeNumber === '4471');
   if (after.pinSet) throw new Error('reset PIN did not clear it on the server');
-  log('console Accounts: directory groups, live Code 2, Reset PIN…');
+  // The account's own trail (CommandMAPS Directory "Audit trail (N)"): the PIN reset just made, and their sign-ins and duty.
+  await until('the trail shows the PIN reset', async () => {
+    if (!(await desk.$('[data-testid=person-trail-toggle][aria-expanded=true]'))) await desk.click('[data-testid=person-trail-toggle]').catch(() => {});
+    const acts = await desk.$$eval('[data-testid=person-trail-list] [data-trail-action]', (r) => r.map((x) => x.dataset.trailAction)).catch(() => []);
+    return acts[0] === 'pin.reset' && ['login.email', 'device.claimed', 'duty_sign_on'].every((a) => acts.includes(a));
+  });
+  await desk.screenshot({ path: join(shots, 'console-account-trail.png') });
+  log('console Accounts: directory groups, live Code 2, Reset PIN…, the account\'s audit trail');
 
   await dtap('[data-testid=account-new-open]');
   await dtype('[data-testid=account-name]', 'Demo Officer Three');

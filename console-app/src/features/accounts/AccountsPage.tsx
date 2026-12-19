@@ -5,6 +5,7 @@ import { stamp, useToast } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useAuth } from '../auth/auth-context';
 import type { DutyRow } from '../duty/dutyLogic';
+import { PersonTrail } from '../audit/PersonTrail';
 import {
   ROLE_CHOICES, contextName, grantChanges, groupAccounts, headline, newAccountBody, newAccountProblem, passwordState, pinState, roleBadge, roleLabel,
   type Account, type Ctx, type NewAccount,
@@ -40,7 +41,7 @@ export default function AccountsPage() {
   const contexts = q.data?.contexts ?? [];
   const selected = accounts.find((a) => a.id === selectedId) ?? null;
   const dutyOf = (a: Account) => (duty.data ?? []).find((d) => d.hasAccount && (a.badgeNumber ? d.officerNumber === a.badgeNumber : d.name === a.name));
-  const refresh = () => qc.invalidateQueries({ queryKey: ['accounts'] });
+  const refresh = () => { void qc.invalidateQueries({ queryKey: ['audit'] }); return qc.invalidateQueries({ queryKey: ['accounts'] }); };
 
   const reset = () => { setConfirm(null); setTemp(null); setBranches(null); setError(''); };
   const choose = (id: string) => { setSelectedId(id); setCreating(false); setCreated(null); reset(); };
@@ -183,6 +184,7 @@ export default function AccountsPage() {
                     : <Button kind="primary" data-testid="account-enable" disabled={busy} onClick={() => enable(selected)}>Enable</Button>}
                 </div>
               )}
+              <PersonTrail path={`/api/console/accounts/${encodeURIComponent(selected.id)}/audit`} />
             </div>
           </div>
         ) : (

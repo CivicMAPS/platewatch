@@ -6,6 +6,8 @@ import { api } from '../../lib/api';
 import { isManager, useAuth } from '../auth/auth-context';
 import { ROLES, filterStaff, formOf, patrolLabel, patrolProblem, staffProblem, type RosterResponse, type Staff, type StaffForm } from './rosterLogic';
 import type { DutyRow } from '../duty/dutyLogic';
+import { Drawer } from '../../components/Drawer';
+import { PersonTrail } from '../audit/PersonTrail';
 
 const ROLE_LABEL = new Map(ROLES);
 /** The input look without its full width, for controls inside a table row. */
@@ -60,6 +62,7 @@ export default function RosterPage() {
   const blank = (): StaffForm => ({ id: '', name: '', role: 'officer', officerNumber: '', team: '', branch: auth?.branch || 'parking' });
   const [form, setForm] = useState<StaffForm>(blank);
   const [busy, setBusy] = useState(false);
+  const [trailFor, setTrailFor] = useState<Staff | null>(null);
   const q = useQuery({ queryKey: ['roster'], refetchInterval: 15_000, queryFn: () => api<RosterResponse>('GET', '/api/console/staff') });
   const refresh = () => void qc.invalidateQueries({ queryKey: ['roster'] });
   const existing = q.data?.staff.find((s) => s.id === form.id.trim());
@@ -127,7 +130,7 @@ export default function RosterPage() {
         <div className="mt-3" data-testid="roster-table">
           {q.isLoading ? <Muted>Loading…</Muted> : (
             <Table
-              heads={['Staff', 'Name', 'Role', 'Officer no.', 'Team', 'Branch', 'Patrol area', 'Now', ...(mgr ? [''] : [])]}
+              heads={['Staff', 'Name', 'Role', 'Officer no.', 'Team', 'Branch', 'Patrol area', 'Now', '']}
               empty={staff.length ? 'No staff match.' : 'No staff yet.'}
               rows={shown.map((s) => [
                 <span className="whitespace-nowrap font-mono" data-staff-row={s.id}>{s.id}</span>,
@@ -138,12 +141,22 @@ export default function RosterPage() {
                 s.branch,
                 mgr && s.active && s.officerNumber ? <PatrolAreaForm key={`${s.id}:${s.patrolArea?.type ?? ''}:${s.patrolArea?.value ?? ''}`} s={s} onSaved={refresh} /> : patrolLabel(s.patrolArea),
                 <span data-roster-now={s.id}><DutyPill d={dutyOf.get(s.id)} /></span>,
-                ...(mgr ? [<Button data-testid="staff-edit" onClick={() => { setForm(formOf(s)); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Edit</Button>] : []),
+                <span className="flex gap-1.5">
+                  {/* CommandMAPS tiers: any console role reads a person's trail in its own branch. */}
+                  <Button data-testid="staff-trail" onClick={() => setTrailFor(s)}>Audit</Button>
+                  {mgr ? <Button data-testid="staff-edit" onClick={() => { setForm(formOf(s)); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Edit</Button> : null}
+                </span>,
               ])}
             />
           )}
         </div>
       </Card>
+      {trailFor ? (
+        <Drawer title={`${trailFor.name} · ${trailFor.id}`} onClose={() => setTrailFor(null)} testId="staff-trail-drawer">
+          <PersonTrail path={`/api/console/staff/${encodeURIComponent(trailFor.id)}/audit`} startOpen emptyText="No audit events for this person yet." />
+        </Drawer>
+      ) : null}
     </div>
   );
 }
+

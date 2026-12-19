@@ -12,6 +12,24 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · One person's audit trail, with the CommandMAPS tiers
+
+- The owner asked for the per-person trail with CommandMAPS's permission tiers (`officers.routes.ts` `GET /:id/audit`): every console role may read it, officers may not; read-only roles (dispatch) only in their own branch.
+- Server:
+  - `GET /api/console/staff/:id/audit` (`CONSOLE_ROLES`): staff on this branch's roster only, so 404 otherwise. It returns branch events about them (duty, patrol area, staff saves) plus, when they have an account, `identity.accountAudit`.
+  - `GET /api/console/accounts/:accountId/audit` (compliance lead): the account's council-wide trail, with this branch's events for it.
+  - `identity.accountAudit(councilId, accountId, limit)`: what was done to the account (entity `account`, entity_id = the account) and their own sign-ins, unlocks and handset claims (account_id = the account, entity '' or 'device'). It leaves out what they did to others.
+  - New config hook `Config.accountAudit`, wired in `main.ts`.
+- Console:
+  - `features/audit/PersonTrail.tsx`: the collapsed "Audit trail (N)" line, as in the CommandMAPS Directory, plus `AuditTag` and `TONE`, now shared with the Audit page.
+  - The Accounts detail shows the account's trail.
+  - Roster rows have an **Audit** button for every console role. It opens `components/Drawer.tsx`, the first WS1 shared part: Escape, close button or shade closes it, and focus returns.
+- Tests:
+  - `tests/identity.test.ts`: dispatch (legacy staff), supervisor, officer refused, another council 404, lead by account, and the lead's own trail leaves out accounts they created.
+  - smoke:console-next: the Roster drawer trail. smoke:sign-in: the account trail after the PIN reset.
+- Checks: Vitest 140 files / 1,787 passed, builds, smoke:console-next, smoke:sign-in, smoke:backend, smoke:console-lists.
+- **Owner direction, received during this work:** the branch-wide Audit list is not suitable for record keeping. See README decision 3b. The Audit section is to be reworked around individual records, awaiting the owner's answers. Service requests get their own searchable trail when they come to PlateWatch.
+
 ### 19/12/2026 · Duty: an officer's own handset actions are audited as the officer
 
 - Before this, Code 2, Code 26 and sign-off from the officer's own handset were audited with actor "system", because a handset request carries no console staff member.

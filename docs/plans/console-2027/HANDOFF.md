@@ -12,6 +12,21 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Owner's answers on Code 2 sign-on (no code)
+
+- **Answers:**
+  - Officers sign on with **Code 2 at handset sign-in**: a one-tap "Code 2 — Available" prompt with an optional note.
+  - **Code 26** (on duty, unavailable) and **Sign off** are in Settings › Duty. A chip in the handset top bar shows the state.
+  - The console Roster's manual **On shift tick is removed**. Roster and Duty show the live status read-only.
+  - **Dispatch and supervisors log Code 2, Code 26 or sign-off by radio** from the console Duty page, with a note. It is audited and shown as "Radio · name".
+- **Screen designs were sent to the owner for approval.** The source is in the session scratchpad (`design/code2.html`, not in the repo). Five screens: the sign-on prompt, signed on, Settings › Duty, console Duty, Roster.
+- **Build only after approval.** Notes for the build:
+  - The handset has no account sign-in yet; field handsets send `X-Officer-Number`. So the "sign-in" moment is opening PlateWatch while off duty.
+  - Duty needs a device-authenticated path that finds the officer's staff row by officer number.
+  - Duty also needs a Code 26 state and a source (handset / radio), with a note.
+  - `ON_DUTY_SQL` and `server/safety.ts` must use duty for officers.
+  - The `shifts` tick goes from the Roster page.
+
 ### 19/12/2026 · Step 3: Devices, and owner feedback on sign-on
 
 - `features/devices/DevicesPage.tsx` at `/devices`, reading `GET /api/console/devices` every 10 s.

@@ -88,7 +88,7 @@ export default function ListEditor() {
     return shell(
       <Card>
         {header}
-        <Muted small>A kerb list has no plate entries. Its restrictions and signs are edited on a handset (Edit list) or republished from the kerb release.</Muted>
+        <Muted small>A kerb list has no plate entries. Its restrictions and signs are published from the kerb release, not edited on handsets. Officers report a missing or wrong list from the handset.</Muted>
         <dl className="mt-3 grid grid-cols-[10rem_1fr] gap-x-4 gap-y-1.5 text-sm">
           {row('Street', [g.side, g.street].filter(Boolean).join(' ') || '—')}
           {row('Between', [g.fromStreet, g.toStreet].filter(Boolean).join(' and ') || '—')}

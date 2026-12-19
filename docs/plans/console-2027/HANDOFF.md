@@ -12,6 +12,17 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Lists are published from the console (decision 3c)
+
+- Owner rule: lists are added only through the console (management). The app is for field work. Once handset sign-in is on, a list an officer makes stays on that handset only. Missing lists are reported from the app.
+- This commit: decision 3c in `README.md`. Both consoles' kerb-list notice no longer says restrictions "are edited on a handset".
+- Checked: `npm run typecheck`, `npm run console:build`.
+- Plan approved by the owner, in this order (each its own commit):
+  - **A.** Handset: officer lists are not uploaded once sign-in is on (`listGoesUp` in `src/lib/backend.ts`). Server: `PUT /api/lists/:id` refuses handset writes when sign-in is on. The list screen says "Kept on this handset only".
+  - **B.** Handset: "Report a missing list" on the Lists screen, not only on placeholder segments. Same report and outbox. The server accepts a report with no list.
+  - **C.** Console: Reports page under Lists (managers). Design to the owner first, then build: photo, location, officer, Publish list / Close with reason, both on the record trail.
+- Next: A.
+
 ### 19/12/2026 · One person's audit trail, with the CommandMAPS tiers
 
 - The owner asked for the per-person trail with CommandMAPS's permission tiers (`officers.routes.ts` `GET /:id/audit`): every console role may read it, officers may not; read-only roles (dispatch) only in their own branch.

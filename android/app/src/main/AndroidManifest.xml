@@ -70,6 +70,8 @@
     <!-- WebView origin (https://localhost) is served locally; INTERNET is only used by the
          "open in Maps" link and is required by Capacitor's bridge. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- D51: unlock PlateWatch with the phone's fingerprint, face or screen lock. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- In-app updates (owner 10/12/2026): the officer installs a newer signed APK from the PlateWatch server. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Live plate scanning (getUserMedia) and native camera fallback. -->

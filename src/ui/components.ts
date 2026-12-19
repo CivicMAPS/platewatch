@@ -306,6 +306,12 @@ function bellButton(): TemplateResult {
   </button>`;
 }
 
+/** D52: the duty chip, shown in every top bar once signed in (set by main.ts; none otherwise). */
+let headerChip: () => TemplateResult | typeof nothing = () => nothing;
+export function setHeaderChip(fn: () => TemplateResult | typeof nothing): void {
+  headerChip = fn;
+}
+
 export function header(opts: {
   title: string;
   subtitle?: string;
@@ -323,6 +329,7 @@ export function header(opts: {
         <h1 class=${opts.hideTitle ? 'sr-only' : 'truncate text-md font-bold leading-tight text-white'}>${opts.title}</h1>
         ${opts.subtitle && !opts.hideTitle ? html`<p class="truncate text-sm text-white/80">${opts.subtitle}</p>` : nothing}
       </div>
+      ${headerChip()}
       ${opts.actions ?? nothing}
       ${bellButton()}
     </div>

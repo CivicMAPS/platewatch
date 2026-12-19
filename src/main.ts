@@ -21,13 +21,16 @@ import { checkChosenPrinter } from './lib/printer';
 import { mountSegmentAlarmOverlay } from './ui/segmentAlarmOverlay';
 import { installUpdateChecks, markAppReady } from './lib/appUpdate';
 import { App } from './ui/app';
+import { installAccount } from './lib/account';
+import { dutyChipButton, mountSignInGate } from './ui/signInGate';
+import { setHeaderChip } from './ui/components';
 import { homeView, newListTypeView } from './ui/views/home';
 import { dismissedView } from './ui/views/dismissed';
 import { importView } from './ui/views/importView';
 import { listDetailView } from './ui/views/listDetail';
 import { listFormView } from './ui/views/listForm';
 import { recordView } from './ui/views/record';
-import { scanView } from './ui/views/scan';
+import { patrolRunning, scanView } from './ui/views/scan';
 import { settingsView } from './ui/views/settings';
 import { textReaderView } from './ui/views/textReader';
 import { tagsView } from './ui/views/tags';
@@ -83,6 +86,10 @@ setServiceFlow(openServiceSheet);
 setOutboxHook(() => { requestSync(); void alarmsChanged(); });
 
 await app.start();
+// D51/D52: on a server with accounts, the officer signs in, unlocks after idle and signs on for duty.
+setHeaderChip(() => dutyChipButton(app));
+mountSignInGate(app);
+await installAccount({ settings: () => app.settings, save: (patch) => app.updateSettings(patch), patrolling: patrolRunning });
 // Review R03: rows queued before 1.6.7 go to the server connected now that settings are loaded.
 await bindLegacyQueue();
 startSyncLoop();

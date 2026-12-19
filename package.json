@@ -20,6 +20,7 @@
     "smoke:backend": "node scripts/smoke-backend.mjs",
     "smoke:console-lists": "node scripts/smoke-console-lists.mjs",
     "smoke:console-next": "node scripts/smoke-console-next.mjs",
+    "smoke:sign-in": "node scripts/smoke-handset-sign-in.mjs",
     "smoke:map": "node scripts/check-patrol-map.mjs",
     "android:sync": "npm run build && npx cap sync android",
     "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug",

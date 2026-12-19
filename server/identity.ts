@@ -329,8 +329,10 @@ export function createIdentity(o: IdentityOptions) {
     // The handset claim and the session in one transaction: the claim's row lock is held until the
     // session exists, so a reassignment either comes first (and refuses this sign-in) or after
     // (and ends this session).
+    // The control pool is small (two connections): nothing else uses the pool while `tx` is held.
     const tx = await ctl.connect();
     let claimed = false;
+    let refusedFor: string | null = null;
     try {
       await tx.query('begin');
       if (deviceKeyId) {
@@ -341,22 +343,25 @@ export function createIdentity(o: IdentityOptions) {
            on conflict (device_key_id) do update set device_key_id = excluded.device_key_id returning account_id, (xmax = 0) as inserted`,
           [deviceKeyId, account.id, account.council_id, `sign-in: ${actorOf(account)}`],
         )).rows[0]!;
-        if (claim.account_id !== account.id) {
-          await tx.query('rollback');
-          await auditControl(ctl, { councilId: account.council_id, accountId: account.id, actor: actorOf(account), action: 'login.device_refused', entity: 'device', entityId: deviceKeyId, data: { assignedTo: claim.account_id } });
-          throw new HttpError(403, 'device_assigned', 'This handset is assigned to another officer. Ask a compliance lead to reassign it.');
-        }
-        claimed = claim.inserted;
+        if (claim.account_id !== account.id) refusedFor = claim.account_id;
+        else claimed = claim.inserted;
       }
-      await tx.query(`insert into sessions (token_hash, account_id, device_key_id, method, expires_at) values ($1,$2,$3,$4, now() + make_interval(hours => $5))`, [
-        digest(token), account.id, deviceKeyId, byEmail ? 'email' : 'badge', SESSION_HOURS,
-      ]);
-      await tx.query('commit');
+      if (refusedFor) await tx.query('rollback');
+      else {
+        await tx.query(`insert into sessions (token_hash, account_id, device_key_id, method, expires_at) values ($1,$2,$3,$4, now() + make_interval(hours => $5))`, [
+          digest(token), account.id, deviceKeyId, byEmail ? 'email' : 'badge', SESSION_HOURS,
+        ]);
+        await tx.query('commit');
+      }
     } catch (e) {
       await tx.query('rollback').catch(() => undefined);
       throw e;
     } finally {
       tx.release();
+    }
+    if (refusedFor) {
+      await auditControl(ctl, { councilId: account.council_id, accountId: account.id, actor: actorOf(account), action: 'login.device_refused', entity: 'device', entityId: deviceKeyId!, data: { assignedTo: refusedFor } });
+      throw new HttpError(403, 'device_assigned', 'This handset is assigned to another officer. Ask a compliance lead to reassign it.');
     }
     if (claimed) await auditControl(ctl, { councilId: account.council_id, accountId: account.id, actor: actorOf(account), action: 'device.claimed', entity: 'device', entityId: deviceKeyId! });
     if (byEmail) await ctl.query('update accounts set last_email_sign_in_at = now(), pin_failures = 0 where id = $1', [account.id]);

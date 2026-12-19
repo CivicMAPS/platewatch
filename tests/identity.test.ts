@@ -61,10 +61,10 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
   let server: Server;
   let base = '';
   // From a second loopback address: sign-in is limited to 20 a minute per address.
-  const on = (keyId: string, identifier: string, password: string) => new Promise<{ status: number; json: Record<string, any> }>((ok, fail) => {
+  const on = (keyId: string, identifier: string, password: string, localAddress = '127.0.0.2') => new Promise<{ status: number; json: Record<string, any> }>((ok, fail) => {
     const body = JSON.stringify({ identifier, password });
     const req = request(`${base}/api/auth/login`, {
-      method: 'POST', localAddress: '127.0.0.2',
+      method: 'POST', localAddress,
       headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': keyId, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
     }, (res) => {
       let text = '';
@@ -233,7 +233,17 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
       const refused = await on(key.keyId, id, temps.secondPassword);
       expect([refused.status, refused.json.error]).toEqual([403, 'device_assigned']);
     }
-    expect((await ctl.query("select count(*)::int as n from audit_log where action = 'login.device_refused' and account_id = $1 and entity_id = $2", [temps.secondId, key.keyId])).rows[0].n).toBe(2);
+    // Refusals at the same time do not hold the (two-connection) control pool while they audit.
+    // With one of its two connections taken elsewhere, a refusal still finishes (its audit waits for none).
+    const held = await ctl.connect();
+    try {
+      const late = new Promise<'stuck'>((ok) => setTimeout(() => ok('stuck'), 3000));
+      const refused = await Promise.race([on(key.keyId, '4472', temps.secondPassword), late]);
+      expect(refused === 'stuck' ? refused : refused.json.error).toBe('device_assigned');
+    } finally {
+      held.release();
+    }
+    expect((await ctl.query("select count(*)::int as n from audit_log where action = 'login.device_refused' and account_id = $1 and entity_id = $2", [temps.secondId, key.keyId])).rows[0].n).toBe(3);
     // A wrong password learns nothing about the handset.
     expect((await on(key.keyId, '4472', 'wrong-password-123')).json.error).toBe('sign_in');
     // A new handset is claimed by its first sign-in.

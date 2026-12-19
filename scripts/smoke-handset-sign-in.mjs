@@ -3,14 +3,15 @@
  * D51/D52 end to end in headless Chrome: the handset app served by a real backend with accounts on
  * (a fresh database, so the server starts in contexts mode with identity) and PLATEWATCH_HANDSET_SIGN_IN=on.
  *
- *   npm run build && npm run server:build
+ *   npm run build && npm run server:build && npm run console:build
  *   PLATEWATCH_TEST_DATABASE_URL=postgres://… npm run smoke:sign-in   (CHROME_PATH overrides browser)
  *
  * Flow: the first compliance lead (create-account) makes an officer → the handset connects → the
  * sign-in screen → temporary password changed → PIN set (typed twice) → "Sign on for duty" → Code 2
  * → the console duty list shows Code 2 from the handset → away 16 minutes → officer number + PIN
  * (one wrong, then right) → Code 26 with a note in Settings › Duty → back to Code 2 → Sign off →
- * sign-in screen → a second officer is refused on this handset. Made-up officers only.
+ * sign-in screen → a second officer is refused on this handset → the console's Accounts page as the
+ * compliance lead (Reset PIN…, New account, Disable…). Made-up officers only.
  */
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -275,6 +276,61 @@ try {
   const handsets = (await api('GET', '/api/accounts/handsets', { session: lead })).assignments;
   if (handsets.length !== 1 || handsets[0].badgeNumber !== '4471') throw new Error(`handset assignment: ${JSON.stringify(handsets)}`);
   log('another officer refused on this handset');
+
+  // The console's Accounts page (D18, D51), as the compliance lead: the CommandMAPS directory layout.
+  const four72 = (await api('GET', '/api/console/duty', { session: lead })).staff.find((x) => x.officerNumber === '4472');
+  await api('POST', `/api/duty/officers/${four72.id}/sign-on`, { session: lead, body: { note: 'radio' } });
+  const desk = await browser.newPage();
+  await desk.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 });
+  desk.on('pageerror', (e) => problems.push(`console page error: ${e.message}`));
+  const dshown = (sel) => desk.waitForSelector(sel, { visible: true, timeout: 15000 });
+  const dtap = async (sel) => { await dshown(sel); await desk.click(sel); };
+  const dtype = async (sel, value) => { await dshown(sel); await desk.$eval(sel, (el) => { el.value = ''; }); await desk.type(sel, value); };
+  const dtext = (sel) => desk.$eval(sel, (el) => el.textContent.replace(/\s+/g, ' ').trim());
+  await desk.goto(`${ORIGIN}/console/next/`);
+  await dtype('[data-testid=account-login] input[name=identifier]', 'lead@example.test');
+  await dtype('[data-testid=account-login] input[name=password]', 'lead-password-0001');
+  await desk.click('[data-testid=account-login] button[type=submit]');
+  await dshown('[data-testid=app-shell], nav');
+  await desk.goto(`${ORIGIN}/console/next/accounts`);
+  await dshown('[data-testid=page-accounts]');
+  await dshown('[data-account-card="4471"]');
+  const groupsSeen = await desk.$$eval('[data-testid=page-accounts] p.uppercase', (els) => els.map((e) => e.textContent.trim()));
+  if (groupsSeen.join(',') !== 'Management,Officers') throw new Error(`directory groups: ${groupsSeen}`);
+  await until('4472 on Code 2 in the directory', async () => (await desk.$eval('[data-account-card="4472"]', (el) => el.textContent)).includes('Code 2'));
+  await dtap('[data-account-card="4471"]');
+  if ((await dtext('[data-testid=account-headline]')) !== 'OFFICER 4471 / Demo Officer') throw new Error(`headline: ${await dtext('[data-testid=account-headline]')}`);
+  if ((await dtext('[data-testid=account-pin]')) !== 'Set') throw new Error('4471 should have a PIN');
+  await desk.screenshot({ path: join(shots, 'console-accounts.png') });
+  await dtap('[data-testid=account-reset-pin]');
+  await dtap('[data-testid=account-confirm-yes]');
+  await until('the PIN cleared', async () => (await dtext('[data-testid=account-pin]')) === 'Not set');
+  const after = (await api('GET', '/api/accounts', { session: lead })).accounts.find((a) => a.badgeNumber === '4471');
+  if (after.pinSet) throw new Error('reset PIN did not clear it on the server');
+  log('console Accounts: directory groups, live Code 2, Reset PIN…');
+
+  await dtap('[data-testid=account-new-open]');
+  await dtype('[data-testid=account-name]', 'Demo Officer Three');
+  await dtype('[data-testid=account-email]', 'demo.three@example.test');
+  await dtap('[data-testid=account-create]');
+  await until('the officer number rule', async () => (await dtext('[data-testid=account-new] [role=alert]')).includes('officer number'));
+  await dtype('[data-testid=account-badge]', '4473');
+  await dtap('[data-testid=account-create]');
+  await dshown('[data-testid=account-temp-password]');
+  const temp3 = await dtext('[data-testid=account-temp-password]');
+  await desk.screenshot({ path: join(shots, 'console-accounts-created.png') });
+  const three = await api('POST', '/api/auth/login', { body: { identifier: 'demo.three@example.test', password: temp3 } });
+  if (!three.account.mustChangePassword) throw new Error('a new account must change its temporary password');
+  await dtap('[data-testid=account-new-done]');
+  await until('the new account shown', async () => (await dtext('[data-testid=account-headline]')) === 'OFFICER 4473 / Demo Officer Three');
+  await dtap('[data-testid=account-disable]');
+  await dtap('[data-testid=account-confirm-yes]');
+  await until('disabled', async () => (await dtext('[data-testid=account-status]')) === 'Disabled');
+  const refused = await fetch(`${ORIGIN}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identifier: 'demo.three@example.test', password: temp3 }) });
+  if (refused.ok) throw new Error('a disabled account signed in');
+  await dtype('[data-testid=accounts-search]', '4472');
+  await until('the search', async () => (await desk.$$('[data-account-card]')).length === 1);
+  log('console Accounts: New account with its temporary password, Disable…, search');
 
   if (problems.length) throw new Error(problems.join('\n'));
   console.log(`\nHandset sign-in smoke passed. Screenshots: ${shots}`);

@@ -12,6 +12,28 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 ## Log
 
+### 19/12/2026 · Step 3: Accounts (CommandMAPS Directory layout), and main merged with PR #120
+
+- **Merged `main`** (afa57ab) with PR #120 (handset sign-in screens) and #119. Conflicts were in `package.json` and `.github/workflows/android-apk.yml` (both `smoke:console-next` and `smoke:sign-in` are kept, each with its database URL).
+- **Accounts** (`features/accounts/AccountsPage.tsx`, logic in `accountsLogic.ts`, tests in `tests/consoleAccountsLogic.test.ts`), compliance lead with an account session only, as before.
+  - **Owner (19/12/2026):** model it on the civicmaps-preview console. It follows the CommandMAPS Directory (`commandmaps/src/features/directory/DirectoryPage.tsx`).
+  - **Right:** the directory. It has a search (name, number, email, team), "+ New account", and the groups Management (compliance lead, dispatch), Supervisors and Officers. Each card shows the name, number · team, the role badge (CL/DSP/TS/OFC), and live duty (CODE 2 / CODE 26 from `/api/console/duty`, where CommandMAPS shows ONLINE) or DISABLED.
+  - **Left:** the chosen account. The header reads "OFFICER 4471 / Name"; the details are Email, Officer number, Role, Team, Status, Last email sign-in, Password, Handset PIN and Branches.
+  - Actions: Reset password…, Reset PIN… (only when a PIN is set; D51), Branches… (grant and revoke), and Disable… or Enable.
+  - Each reset or disable asks first in a red box, as CommandMAPS does. A temporary password is shown once in an amber box, never in an alert.
+  - New account uses the same pane: name, officer number (required for officers), email, role, team and branches. The temporary password is then shown with Done.
+  - Not ported: CommandMAPS's Update (editing details) and its per-person audit trail. There is no server route to edit an account. The audit trail can follow the Audit page.
+- **Smoke:** `smoke:sign-in` now ends with the console as the lead. It checks:
+  - the directory groups and 4472 on Code 2 by radio;
+  - Reset PIN… on 4471, cleared on the server;
+  - New account, refused without an officer number, then created; its temporary password signs in and must be changed;
+  - Disable…, after which sign-in is refused;
+  - search.
+  It needs `npm run console:build` first. CI builds it.
+- **Note:** text inputs show in capitals. That is the CivicMAPS rule in `colors_and_type.css` (`input:not([type=password]):not([type=email])`), as in CommandMAPS; the value is sent as typed.
+- **Checked:** typecheck; full Vitest on PG16 (138 files, 1,779 passed); server:build; console:build; smoke:sign-in (14 steps); smoke:console-next; smoke:backend; smoke:console-lists.
+- **Next:** Audit (all old Audit tab events plus `login.device_refused`, `device.*`, `pin.reset`, `duty_*:radio`), then the shared parts, navigation designs and the switchover (`docs/plans/WORKPLAN-2026-12-19.md`, PR #121).
+
 ### 19/12/2026 · Roster: no shift tick for anyone (owner decision D52)
 
 - The owner confirmed the decision of 19/12/2026: the Roster's manual "On shift" tick goes with the Code 2 sign-on workflow. The earlier entry kept it for roster-only staff; that was wrong.

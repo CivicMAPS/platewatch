@@ -16,7 +16,7 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ### Branches and PRs
 
-- Console work is all on `claude/console-ws1-commandmaps-shell` (**PR #112, draft; do not merge**). Head `f09017e`; CI green on it (test, backend, infrastructure, apk). Everything is committed and pushed; nothing is held locally.
+- Console work is all on `claude/console-ws1-commandmaps-shell` (**PR #112, draft; do not merge**). Head `8348669` or later (see `git log`). CI was green on `f09017e`. Later runs failed only in the handset smokes around midnight AEDT (see the CI note below); confirm them green after re-running away from midnight. Everything is committed and pushed; nothing is held locally.
 - `claude/console-ws2-sightings-filters` (#113), `-ws3-sighting-drawer` (#114) and `-ws4-dashboard` (#115) hold only plan documents. Drafts; do not merge.
 - PR #121 (another agent's draft) adds `docs/plans/WORKPLAN-2026-12-19.md`.
 - `main` is at `4a8ccd8` (PR #120, handset sign-in screens). v1.6.9 is deployed (task definition `:18`) and tagged.
@@ -29,7 +29,8 @@ Read this section first. It is the whole state of the console rebuild and the wo
   - **A**: once handset sign-in is on, lists a handset makes stay on that handset; the server refuses handset list writes (`lists_local`).
   - **B**: the handset "Report a missing list" screen (`/report-list`) and its server kind `missing_list` (migration 030).
   - **C**: report outcomes on the server (migration 031; Link and Close routes; per-report trail), and the console Lists › Reports page with Link published list and Close.
-- **E designs** (the kerb list form) are committed and sent to the owner. Nothing of E is built.
+- The Audit page opens blank, with a person search (3g). A person's trail has About them / By them views, each with a type filter (3h).
+- **E designs** (the kerb list form) are approved (3f). Nothing of E is built yet: **E is the next task.**
 
 ### CI note (19/12/2026, 23:50 AEDT)
 

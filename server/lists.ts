@@ -264,7 +264,9 @@ export function registerLists(
     const seg = (s: Record<string, unknown> | null) => {
       if (!s || typeof s !== 'object') return undefined;
       const f = (k: string) => (typeof s[k] === 'string' ? (s[k] as string) : '');
-      return { street: f('street'), fromStreet: f('fromStreet'), toStreet: f('toStreet'), side: f('side'), suburb: f('suburb'), subFrom: f('subFrom'), subTo: f('subTo') };
+      // Owner 18/12/2026: whether the kerb has a map position, so the console can find those without one.
+      const placed = Array.isArray(s.points) && s.points.length > 0;
+      return { street: f('street'), fromStreet: f('fromStreet'), toStreet: f('toStreet'), side: f('side'), suburb: f('suburb'), subFrom: f('subFrom'), subTo: f('subTo'), placed };
     };
     return {
       mode,

@@ -122,7 +122,16 @@ export interface StreetSegment {
    */
   subFrom?: string;
   subTo?: string;
+  /**
+   * Where the segment is on the ground: its end points (the intersections with the cross streets),
+   * published with the list so every handset can order kerbs nearest first without looking them up
+   * (owner 18/12/2026). One point when only one end is known. Dropped when the street or a cross
+   * street is changed, since the points would then be for another segment.
+   */
+  points?: SegmentPoint[];
 }
+
+export interface SegmentPoint { lat: number; lng: number }
 
 /** 0 = Sunday … 6 = Saturday (matches Date#getDay). */
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;

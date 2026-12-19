@@ -2733,6 +2733,58 @@ async function main() {
     log('real-time patrol alerts: hot list pauses the run (Dismiss → SAFE & CLEAR, plate kept for review); overstay waits, then Issue opens the result over the paused camera and returns; valid permit recorded at the read and left out of the review; a confident timing accepted with no review screen, a plate read two ways kept; first sighting timed at the read; after the app is closed mid-review, that plate comes back for review on the next start');
   }
 
+  {
+    // Owner 18/12/2026 (as in EnforcementMAPS): the side of the street the handset is on, from the fix
+    // against the block's centre line. Two sides of one block with a published map position, in an
+    // area no other smoke list is in; the officer 8 m south of the centre line, GPS ±4 m.
+    const centre = [{ lat: -37.87, lng: 144.98 }, { lat: -37.87, lng: 144.9811 }];
+    await page.evaluate((points) => new Promise((res, rej) => {
+      indexedDB.open('platewatch').onsuccess = (e) => {
+        const tx = e.target.result.transaction('lists', 'readwrite');
+        const lists = tx.objectStore('lists');
+        lists.get('smoke-elsewhere').onsuccess = (lv) => {
+          const base = lv.target.result;
+          for (const side of ['north', 'south']) {
+            lists.put({ ...base, id: `smoke-side-${side}`, name: `Side Test St ${side}`, roadSegmentId: undefined, bayPoints: undefined,
+              segment: { ...base.segment, street: 'Side Test Street', fromStreet: 'West Rd', toStreet: 'East Rd', side, points } });
+          }
+        };
+        tx.oncomplete = () => res(undefined);
+        tx.onerror = () => rej(tx.error);
+      };
+    }), centre);
+    const south = { latitude: -37.87 - 8 / 111_320, longitude: 144.98055, accuracy: 4 };
+    await page.setGeolocation(south);
+    await page.goto(`${ORIGIN}/#/`);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid=home-nearby]', { visible: true, timeout: 15000 });
+    if (await page.$eval('[data-testid=home-nearby]', (b) => b.getAttribute('aria-pressed')) !== 'true') await page.click('[data-testid=home-nearby]');
+    await page.waitForSelector('[data-testid=nearby-side][data-side=south]', { visible: true, timeout: 15000 });
+    const first = await page.$eval('[data-testid=nearby-on] [data-testid=timed-row]', (r) => `${r.dataset.listId}:${r.dataset.yourSide}`);
+    if (first !== 'smoke-side-south:true') throw new Error(`your side's list first: ${first}`);
+    await shot('nearby-side-of-street');
+    await page.click('[data-testid=header-map]');
+    await page.waitForSelector('[data-testid=patrol-street][data-side=south]', { visible: true, timeout: 15000 });
+    const bar = await page.$eval('[data-testid=patrol-street]', (b) => b.textContent.replace(/\s+/g, ' ').trim());
+    if (!bar.includes('South side') || !/side test st/i.test(bar)) throw new Error(`patrol street bar: ${bar}`);
+    await shot('patrol-side-of-street');
+    // Within the fix's accuracy of the centre line no side is named.
+    await page.setGeolocation({ ...south, latitude: -37.87 - 2 / 111_320 });
+    await page.waitForSelector('[data-testid=patrol-street]:not([data-side=south])', { timeout: 15000 });
+    await page.goto(`${ORIGIN}/#/`);
+    await page.waitForSelector('[data-testid=nearby-side][data-side=unclear]', { visible: true, timeout: 15000 });
+    if (await page.$eval('[data-testid=home-nearby]', (b) => b.getAttribute('aria-pressed')) === 'true') await page.click('[data-testid=home-nearby]');
+    await page.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => {
+        const tx = e.target.result.transaction('lists', 'readwrite');
+        for (const side of ['north', 'south']) tx.objectStore('lists').delete(`smoke-side-${side}`);
+        tx.oncomplete = () => res(undefined);
+      };
+    }));
+    await page.setGeolocation(GPS);
+    log('side of street: 8 m south of the block\'s centre line names the South side on Home and the patrol map, your side\'s list first; within the GPS accuracy no side is named');
+  }
+
   const cspIssues = problems.filter((p) => /Content Security Policy|CSP violation|Refused to/i.test(p));
   const otherErrors = problems.filter((p) => !cspIssues.includes(p));
   if (cspIssues.length) throw new Error(`CSP violations:\n${cspIssues.join('\n')}`);

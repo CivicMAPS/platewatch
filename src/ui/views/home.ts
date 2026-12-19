@@ -10,8 +10,8 @@ import {
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../../lib/recentSearches';
 import { betweenText, compareSegments, controlColour, controlLine, recentSearchLabel, restrictionColour, restrictionLine, segmentName, sideCode, type SignColour } from '../../lib/displayText';
 import { FRESH_MS, geo } from '../../lib/geo';
-import { nearbyMode, nearbySegments, type NearbySegments } from '../../lib/patrolProximity';
-import { loadRoadReference, placeUnknownKerbs, pointsFor } from '../../lib/kerbPositions';
+import { nearbyMode, nearbySegments, SIDE_LABEL, type NearbySegments, type SideReading } from '../../lib/patrolProximity';
+import { centreFor, loadRoadReference, placeUnknownKerbs, pointsFor } from '../../lib/kerbPositions';
 import { formatDistance, nearestFirst, type LatLng } from '../../lib/segmentPosition';
 import { isPlaceholderList } from '../../lib/restrictionReport';
 import { isAllOtherTimes, nextRestrictionStart, restrictionInForce } from '../../lib/restriction';
@@ -228,12 +228,13 @@ export function homeView(_p: Record<string, string>, app: App): View {
   };
 
   /** Distance from the officer, on rows ordered nearest first. */
-  const distanceTag = (m: number | null | undefined) => m == null ? nothing : html`<p class="font-plate text-xs font-bold text-secondary" data-testid="kerb-distance">${formatDistance(m)}</p>`;
+  const distanceTag = (m: number | null | undefined, yours = false) => m == null ? nothing
+    : html`<p class="font-plate text-xs font-bold text-secondary" data-testid="kerb-distance">${formatDistance(m)}${yours ? html` · <span class="text-primary" data-testid="kerb-your-side">your side</span>` : nothing}</p>`;
 
   /** Nearest first when the officer's position is known (owner 11/12/2026); otherwise as given. */
   const nearest = <T extends PlateList>(ls: readonly T[]) => nearestFirst(ls, here, (l) => (l.type === 'timed' || l.type === 'permit_zone' ? pointsFor(l) : null));
 
-  const timedRow = (l: TimedList, now: number, matches: FieldMatch[], flat = false, distanceM?: number | null): TemplateResult => {
+  const timedRow = (l: TimedList, now: number, matches: FieldMatch[], flat = false, distanceM?: number | null, yours = false): TemplateResult => {
     const c = counts(l, now);
     const ids = kerbIdLines(l.payment, l.rpa);
     // A search match already shown on the card (street, cross streets, a number below) is not repeated.
@@ -244,9 +245,9 @@ export function homeView(_p: Record<string, string>, app: App): View {
     };
     // Owner 11/12/2026: the status pill sits top right, on the street-name line; on a narrow screen
     // it drops to its own line, still on the right, rather than squeezing the street name.
-    return html`<li class="py-2" data-testid="timed-row" data-list-id=${l.id}>
+    return html`<li class="py-2 ${yours ? 'border-l-4 border-primary pl-2' : ''}" data-testid="timed-row" data-list-id=${l.id} data-your-side=${yours ? 'true' : 'false'}>
       <div class="flex flex-wrap items-end justify-between gap-x-2 gap-y-1">
-        <button type="button" class="min-w-0 flex-[1_1_8rem] text-left" data-testid="kerb-open" @click=${open}>${distanceTag(distanceM)}${kerbHead(l.segment)}</button>
+        <button type="button" class="min-w-0 flex-[1_1_8rem] text-left" data-testid="kerb-open" @click=${open}>${distanceTag(distanceM, yours)}${kerbHead(l.segment)}</button>
         <span class="ml-auto flex-none" data-testid="kerb-status">${(l.restrictions.length || l.untimedControls?.length || l.noTimedRestrictions) ? statusChip(l, now) : statusPill('restrictions_to_enter')}</span>
       </div>
       <div class="flex items-center gap-2">
@@ -295,18 +296,23 @@ export function homeView(_p: Record<string, string>, app: App): View {
 
   /** Owner 16/12/2026: a visible sign that Nearby is filtering, and which segment it takes the handset to be on. */
   const nearbyStatus = (f: NearbySegments<TimedList | PermitZoneList> | null, q: string) => html`<p role="status"
-      class="mb-2 rounded-md border-2 px-3 py-2 text-sm ${f ? 'border-primary bg-primary/10' : 'border-alert'}" data-testid="nearby-status" data-active=${f ? 'true' : 'false'}>
+      class="mb-2 rounded-md border-2 px-3 py-2 text-sm ${f && f.side?.side !== null ? 'border-primary bg-primary/10' : 'border-alert'}" data-testid="nearby-status" data-active=${f ? 'true' : 'false'}>
       ${f
         ? html`<span class="font-semibold">Nearby filter on</span> · on <span class="font-semibold">${segmentName(f.on.segment.street)}</span>
-            ${betweenText(f.on.segment.fromStreet, f.on.segment.toStreet)} · ${f.ids.size} list${f.ids.size === 1 ? '' : 's'}`
+            ${betweenText(f.on.segment.fromStreet, f.on.segment.toStreet)}${sideTag(f.side)} · ${f.ids.size} list${f.ids.size === 1 ? '' : 's'}`
         : html`<span class="font-semibold">Nearby filter paused</span> · ${q ? 'clear the search to filter by location'
             : geo.state.status === 'fix' ? 'no listed segment within reach, or GPS not precise enough' : 'waiting for a GPS fix'}. Showing all lists.`}
     </p>`;
 
+  /** Owner 18/12/2026 (EnforcementMAPS street bar): the side the handset is on, or that it is not clear. */
+  const sideTag = (r: SideReading | null) => !r ? nothing : r.side
+    ? html` · <span class="whitespace-nowrap rounded bg-primary px-1.5 font-semibold text-white" data-testid="nearby-side" data-side=${r.side}>${SIDE_LABEL[r.side]}</span>`
+    : html` · <span class="whitespace-nowrap" data-testid="nearby-side" data-side="unclear">side not clear (GPS ±${r.accuracy} m)</span>`;
+
   /** Nearby: the segment the handset is on first, then its from, to and adjoining segments, each nearest first. */
   const nearbySection = (now: number, f: NearbySegments<TimedList | PermitZoneList>, results: readonly SearchResult[]): TemplateResult | typeof nothing => {
     const byId = new Map(results.map((r) => [r.list.id, r.list]));
-    const rows = (ids: string[]) => ids.flatMap((id) => { const l = byId.get(id); return l ? [timedRow(l, now, [], false, f.metres.get(id))] : []; });
+    const rows = (ids: string[]) => ids.flatMap((id) => { const l = byId.get(id); return l ? [timedRow(l, now, [], false, f.metres.get(id), f.mine.has(id))] : []; });
     const onRows = rows(f.order.filter((id) => f.onIds.has(id)));
     const nextRows = rows(f.order.filter((id) => f.relatedIds.has(id)));
     if (!onRows.length && !nextRows.length) return nothing;
@@ -525,7 +531,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
       const shown = (l: PlateList) => !showOnly.size || (showOnly.has('pz') && permitZoneNow(l, now)) || (showOnly.has('lz') && hasLoadingZone(l));
       const nearby = nearbyMode.has(app);
       const near = nearby && !q && geo.state.status === 'fix'
-        ? nearbySegments(kerbs, pointsFor, geo.state.fix, now, app.settings.accuracyWarnMetres) : null;
+        ? nearbySegments(kerbs, pointsFor, geo.state.fix, now, app.settings.accuracyWarnMetres, centreFor) : null;
       const filter = near && kerbs.some(l => near.ids.has(l.id) && shown(l)) ? near : null;
       // Owner 16/12/2026: Nearby follows the handset over every kerb list, whatever area is chosen.
       const kinded = filter

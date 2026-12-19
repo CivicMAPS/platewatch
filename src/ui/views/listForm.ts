@@ -35,6 +35,7 @@ import { compactVehicle, describeVehicle, EMPTY_VEHICLE, hasVehicle, vehicleComp
 import { parsePermitNumber } from '../../lib/permit';
 import { vehicleFields } from '../vehicleFields';
 import { autoSegmentName } from '../../lib/displayText';
+import { keepPointsIfSameSegment, segmentNameKey } from '../../lib/segmentPosition';
 
 export const SIDES: { value: StreetSide; label: string }[] = [
   { value: 'both', label: 'Both sides' },
@@ -134,6 +135,8 @@ export function listFormView(params: Record<string, string>, app: App): View {
   let nameSuffix = '';
   const fromSide = query.get('side') ?? '';
   let list: PlateList | null = null;
+  /** The street and cross streets the segment's published points belong to, as loaded. */
+  let pointsFor: string | null = null;
   let allowLists: AllowList[] = [];
   /** Patrol zones and RPAs already used, offered as suggestions so the same zone is typed one way. */
   let knownZones: string[] = [];
@@ -242,6 +245,8 @@ export function listFormView(params: Record<string, string>, app: App): View {
         toStreet: cleaned.segment.toStreet.trim(),
         suburb: cleaned.segment.suburb.trim(),
       };
+      // Points placed for another street or cross street would put the kerb in the wrong place.
+      cleaned.segment = keepPointsIfSameSegment(cleaned.segment, pointsFor);
     }
     if (cleaned.type === 'timed') {
       if (cleaned.payment) {
@@ -996,6 +1001,7 @@ ${allowsPaidParking(l, policy) ? paymentFields(l) : nothing}
           if (from.patrolZone) list.patrolZone = from.patrolZone;
         }
       }
+      if (list.type === 'timed' || list.type === 'permit_zone') pointsFor = segmentNameKey(list.segment.street, list.segment.fromStreet, list.segment.toStreet);
       if (prefillPlate) {
         if (list.type === 'allow') allowDraft.plate = normalisePlate(prefillPlate);
         if (list.type === 'hot') {

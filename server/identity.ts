@@ -9,15 +9,17 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DutyLocations } from './dutyLocations';
-import type { Db } from './db';
+import type { Db, Tx } from './db';
 import { HttpError, readBody, Router, send, str, type Ctx } from './http';
-import { hashPassword, passwordProblem, temporaryPassword, verifyOrBurn } from './passwords';
+import { hashPassword, passwordProblem, pinProblem, temporaryPassword, verifyOrBurn } from './passwords';
 import { staffRoleOf, type AccountRole, type Principal } from './principal';
 
 type Q = Pick<Db, 'query'>;
 
 export const SESSION_HEADER = 'x-platewatch-session';
 export const SESSION_HOURS = 14;
+/** Wrong PINs before the handset session ends and email sign-in is needed again (D51). */
+export const PIN_TRIES = 5;
 const ROLES: readonly AccountRole[] = ['OFFICER', 'SUPERVISOR', 'DISPATCHER'];
 const TIERS = ['TEAM_SUPERVISOR', 'COMPLIANCE_LEAD'] as const;
 
@@ -35,6 +37,8 @@ export interface Account {
   password_hash: string;
   must_change_password: boolean;
   active: boolean;
+  pin_hash: string | null;
+  pin_failures: number;
 }
 
 export interface Resolved {
@@ -49,7 +53,7 @@ export const digest = (token: string) => createHash('sha256').update(token).dige
 
 const accountView = (a: Account) => ({
   id: a.id, email: a.email, badgeNumber: a.badge_number, name: a.name, role: a.role, roleTier: a.role_tier, team: a.team,
-  staffRole: staffRoleOf(a.role, a.role_tier), mustChangePassword: a.must_change_password, active: a.active,
+  staffRole: staffRoleOf(a.role, a.role_tier), mustChangePassword: a.must_change_password, active: a.active, pinSet: !!a.pin_hash,
 });
 
 export function principalFor(r: Resolved, contextId: string): Principal {
@@ -115,6 +119,11 @@ export interface IdentityOptions {
   now?: () => number;
   /** How often counted legacy uses are written (ms); 0 = only on flush(). */
   flushEveryMs?: number;
+  /**
+   * D51 roll-out: handsets ask officers to sign in only once this is on (PLATEWATCH_HANDSET_SIGN_IN),
+   * after every officer has an account. Until then they work as today (D25).
+   */
+  handsetSignIn?: boolean;
 }
 
 export function createIdentity(o: IdentityOptions) {
@@ -122,6 +131,8 @@ export function createIdentity(o: IdentityOptions) {
   const now = () => (o.now ? o.now() : Date.now());
   const byId = new Map(o.contexts.map((c) => [c.id, c]));
   const allow = throttle();
+  // PIN set and unlock: an account already signed in, counted apart from sign-in by address.
+  const allowPin = throttle();
   const r = new Router();
 
   /* ───────────── sessions ───────────── */
@@ -197,7 +208,9 @@ export function createIdentity(o: IdentityOptions) {
     const tokenHash = digest(token);
     const row = await ctl.query<Account & { device_key_id: string | null }>(
       `select a.*, s.device_key_id from sessions s join accounts a on a.id = s.account_id
-        where s.token_hash = $1 and s.ended_at is null and s.expires_at > now() and a.active`,
+        where s.token_hash = $1 and s.ended_at is null and s.expires_at > now() and a.active
+          -- D51: a handset session lasts only while that handset is assigned to its account.
+          and (s.device_key_id is null or exists (select 1 from device_assignments d where d.device_key_id = s.device_key_id and d.account_id = s.account_id))`,
       [tokenHash],
     );
     const hit = row.rows[0];
@@ -206,17 +219,25 @@ export function createIdentity(o: IdentityOptions) {
     return { account, tokenHash, deviceKeyId, grants: await grantsOf(ctl, account.id) };
   }
 
-  async function endSessions(where: { tokenHash?: string; accountId?: string; deviceKeyId?: string | null }, reason: string, exceptTokenHash?: string): Promise<number> {
-    const out = await ctl.query(
+  type SessionWhere = { tokenHash?: string; accountId?: string; deviceKeyId?: string | null };
+  /** End sessions through `q` (the pool, or a transaction's client) and return whose ended; the
+   *  caller clears their live locations ({@link forgetLocations}) once any transaction commits. */
+  async function endSessionsVia(q: Db | Tx, where: SessionWhere, reason: string, exceptTokenHash?: string): Promise<string[]> {
+    const out = await q.query<{ account_id: string }>(
       `update sessions set ended_at = now(), ended_reason = $4
         where ended_at is null and ($1::text is null or token_hash = $1) and ($2::uuid is null or account_id = $2)
           and ($3::text is null or device_key_id = $3) and ($5::text is null or token_hash <> $5) returning account_id`,
       [where.tokenHash ?? null, where.accountId ?? null, where.deviceKeyId ?? null, reason, exceptTokenHash ?? null],
     );
-    for (const { account_id } of out.rows) {
-      for (const service of locations.values()) service.clear(account_id);
-    }
-    return out.rowCount ?? 0;
+    return out.rows.map((r) => r.account_id);
+  }
+  function forgetLocations(accountIds: readonly string[]): void {
+    for (const id of accountIds) for (const service of locations.values()) service.clear(id);
+  }
+  async function endSessions(where: SessionWhere, reason: string, exceptTokenHash?: string): Promise<number> {
+    const ended = await endSessionsVia(ctl, where, reason, exceptTokenHash);
+    forgetLocations(ended);
+    return ended.length;
   }
 
   async function linkEverywhere(a: Account): Promise<void> {
@@ -311,20 +332,99 @@ export function createIdentity(o: IdentityOptions) {
         throw new HttpError(403, 'email_login_required', 'Sign in with your email first: badge sign-in works for 24 hours after it.');
       }
     }
+    const deviceKeyId = str(c.req.headers['x-device-key'], 64).trim() || null;
     const token = randomBytes(32).toString('hex');
-    const deviceKeyId = str(c.req.headers['x-device-key'], 64) || null;
-    await ctl.query(`insert into sessions (token_hash, account_id, device_key_id, method, expires_at) values ($1,$2,$3,$4, now() + make_interval(hours => $5))`, [
-      digest(token), account.id, deviceKeyId, byEmail ? 'email' : 'badge', SESSION_HOURS,
-    ]);
-    if (byEmail) await ctl.query('update accounts set last_email_sign_in_at = now() where id = $1', [account.id]);
+    // The handset claim and the session in one transaction: the claim's row lock is held until the
+    // session exists, so a reassignment either comes first (and refuses this sign-in) or after
+    // (and ends this session).
+    // The control pool is small (two connections): nothing else uses the pool while `tx` is held.
+    const tx = await ctl.connect();
+    let claimed = false;
+    let refusedFor: string | null = null;
+    try {
+      await tx.query('begin');
+      if (deviceKeyId) {
+        // D51: a handset belongs to one person. The first account to sign in on a key claims it;
+        // anyone else is refused until a compliance lead reassigns it.
+        const claim = (await tx.query<{ account_id: string; inserted: boolean }>(
+          `insert into device_assignments (device_key_id, account_id, council_id, assigned_by) values ($1,$2,$3,$4)
+           on conflict (device_key_id) do update set device_key_id = excluded.device_key_id returning account_id, (xmax = 0) as inserted`,
+          [deviceKeyId, account.id, account.council_id, `sign-in: ${actorOf(account)}`],
+        )).rows[0]!;
+        if (claim.account_id !== account.id) refusedFor = claim.account_id;
+        else claimed = claim.inserted;
+      }
+      if (refusedFor) await tx.query('rollback');
+      else {
+        await tx.query(`insert into sessions (token_hash, account_id, device_key_id, method, expires_at) values ($1,$2,$3,$4, now() + make_interval(hours => $5))`, [
+          digest(token), account.id, deviceKeyId, byEmail ? 'email' : 'badge', SESSION_HOURS,
+        ]);
+        await tx.query('commit');
+      }
+    } catch (e) {
+      await tx.query('rollback').catch(() => undefined);
+      throw e;
+    } finally {
+      tx.release();
+    }
+    if (refusedFor) {
+      await auditControl(ctl, { councilId: account.council_id, accountId: account.id, actor: actorOf(account), action: 'login.device_refused', entity: 'device', entityId: deviceKeyId!, data: { assignedTo: refusedFor } });
+      throw new HttpError(403, 'device_assigned', 'This handset is assigned to another officer. Ask a compliance lead to reassign it.');
+    }
+    if (claimed) await auditControl(ctl, { councilId: account.council_id, accountId: account.id, actor: actorOf(account), action: 'device.claimed', entity: 'device', entityId: deviceKeyId! });
+    if (byEmail) await ctl.query('update accounts set last_email_sign_in_at = now(), pin_failures = 0 where id = $1', [account.id]);
     await auditControl(ctl, { councilId: account.council_id, accountId: account.id, actor: actorOf(account), action: byEmail ? 'login.email' : 'login.badge', data: deviceKeyId ? { deviceKeyId } : undefined });
     await linkEverywhere(account);
     const grants = await grantsOf(ctl, account.id);
     return { token, expiresInSeconds: SESSION_HOURS * 3600, account: accountView(account), contexts: await contextView(grants) };
   });
 
+  /* ───────────── handset PIN (D51) ───────────── */
+
+  // Set or change the PIN. The password is asked again, so a handset left unlocked cannot change it.
+  r.on('POST', '/api/auth/pin', async (c) => {
+    const s = await session(c);
+    const b = await c.body<{ pin?: unknown; password?: unknown }>();
+    allowPin(`account:${s.account.id}`, `pin-set:${s.tokenHash}`, now());
+    const problem = pinProblem(b.pin, s.account.badge_number);
+    if (problem) throw new HttpError(422, 'pin', problem);
+    if (!(await verifyOrBurn(str(b.password, 256), s.account.password_hash))) throw new HttpError(400, 'password', 'The password is incorrect.');
+    await ctl.query('update accounts set pin_hash = $2, pin_set_at = now(), pin_failures = 0 where id = $1', [s.account.id, await hashPassword(b.pin as string)]);
+    await auditControl(ctl, { councilId: s.account.council_id, accountId: s.account.id, actor: actorOf(s.account), action: s.account.pin_hash ? 'pin.changed' : 'pin.set', data: s.deviceKeyId ? { deviceKeyId: s.deviceKeyId } : undefined });
+    return { ok: true, pinSet: true };
+  });
+
+  // Unlock a live handset session after 15 minutes idle: officer number and PIN. Five wrong tries
+  // end the handset's session; the officer then signs in with email and password.
+  r.on('POST', '/api/auth/unlock', async (c) => {
+    const s = await session(c);
+    if (!s.deviceKeyId) throw new HttpError(422, 'device', 'PIN unlock is for a signed-in handset.');
+    const b = await c.body<{ badge?: unknown; pin?: unknown }>();
+    allowPin(`account:${s.account.id}`, `unlock:${s.account.id}`, now());
+    const a = s.account;
+    if (!a.pin_hash) throw new HttpError(409, 'pin_not_set', 'Set a PIN first.');
+    const badgeOk = !!a.badge_number && str(b.badge, 12).trim() === a.badge_number;
+    const pinOk = await verifyOrBurn(str(b.pin, 12), a.pin_hash);
+    if (badgeOk && pinOk) {
+      await ctl.query('update accounts set pin_failures = 0 where id = $1', [a.id]);
+      await auditControl(ctl, { councilId: a.council_id, accountId: a.id, actor: actorOf(a), action: 'unlock.pin', entity: 'device', entityId: s.deviceKeyId });
+      return { ok: true };
+    }
+    const failures = (await ctl.query<{ pin_failures: number }>('update accounts set pin_failures = pin_failures + 1 where id = $1 returning pin_failures', [a.id])).rows[0]!.pin_failures;
+    if (failures >= PIN_TRIES) {
+      // Email and password again: the badge sign-in window (D23) closes until the next email sign-in.
+      await ctl.query('update accounts set pin_failures = 0, last_email_sign_in_at = null where id = $1', [a.id]);
+      await endSessions({ accountId: a.id, deviceKeyId: s.deviceKeyId }, 'pin_failures');
+      await auditControl(ctl, { councilId: a.council_id, accountId: a.id, actor: actorOf(a), action: 'unlock.locked', entity: 'device', entityId: s.deviceKeyId });
+      throw new HttpError(401, 'email_login_required', 'Too many wrong tries. Sign in with your email and password.');
+    }
+    const left = PIN_TRIES - failures;
+    await auditControl(ctl, { councilId: a.council_id, accountId: a.id, actor: actorOf(a), action: 'unlock.failed', entity: 'device', entityId: s.deviceKeyId, data: { triesLeft: left } });
+    throw new HttpError(403, 'pin', `Officer number or PIN is incorrect. ${left} ${left === 1 ? 'try' : 'tries'} left.`);
+  });
+
   /** Whether accounts are on (after the data move); the console offers account sign-in when they are. */
-  r.on('GET', '/api/auth/accounts', async () => ({ enabled: true }));
+  r.on('GET', '/api/auth/accounts', async () => ({ enabled: true, handsetSignIn: o.handsetSignIn === true }));
 
   r.on('POST', '/api/auth/logout', async (c) => {
     const s = await session(c, { allowPasswordChange: true });
@@ -418,6 +518,81 @@ export function createIdentity(o: IdentityOptions) {
     const ended = await endSessions({ accountId: a.id }, 'password_reset');
     await auditControl(ctl, { councilId: a.council_id, accountId: s.account.id, actor: actorOf(s.account), action: 'password.reset', entity: 'account', entityId: a.id, data: { endedSessions: ended } });
     return { temporaryPassword: temp };
+  });
+
+  r.on('POST', '/api/accounts/:id/reset-pin', async (c) => {
+    const s = await lead(c);
+    const a = await inCouncil(s, c.params.id!);
+    await ctl.query('update accounts set pin_hash = null, pin_set_at = null, pin_failures = 0 where id = $1', [a.id]);
+    const ended = await endSessions({ accountId: a.id }, 'pin_reset');
+    await auditControl(ctl, { councilId: a.council_id, accountId: s.account.id, actor: actorOf(s.account), action: 'pin.reset', entity: 'account', entityId: a.id, data: { endedSessions: ended } });
+    return { ok: true };
+  });
+
+  /* ───────────── handset assignment (D51): compliance leads ───────────── */
+
+  r.on('GET', '/api/accounts/handsets', async (c) => {
+    const s = await lead(c);
+    const rows = await ctl.query(
+      `select d.device_key_id as "keyId", d.account_id as "accountId", a.name, a.badge_number as "badgeNumber", d.assigned_at as "assignedAt", d.assigned_by as "assignedBy"
+         from device_assignments d join accounts a on a.id = d.account_id where d.council_id = $1 order by a.name, d.assigned_at`,
+      [s.account.council_id],
+    );
+    return { assignments: rows.rows };
+  });
+
+  // Reassign a handset to another account, or release it (accountId null) so the next sign-in
+  // claims it. Either way the sessions on that handset end.
+  r.on('POST', '/api/accounts/handsets/:keyId/assign', async (c) => {
+    const s = await lead(c);
+    const keyId = str(c.params.keyId, 64).trim();
+    const b = await c.body<{ accountId?: unknown }>();
+    let to: Account | null = null;
+    if (b.accountId !== null) {
+      if (typeof b.accountId !== 'string' || !/^[0-9a-f-]{36}$/i.test(b.accountId)) throw new HttpError(422, 'invalid', 'Name an account, or null to release the handset.');
+      to = await inCouncil(s, b.accountId);
+      if (!to.active) throw new HttpError(422, 'invalid', 'That account is disabled.');
+    }
+    // One transaction, the council checked in each write: a handset claimed meanwhile by another
+    // council's sign-in is never taken over or released from here. Audit once the client is back.
+    const council = s.account.council_id;
+    const tx = await ctl.connect();
+    let before: { account_id: string } | undefined;
+    let done = false;
+    let foreign = false;
+    let ended: string[] = [];
+    try {
+      await tx.query('begin');
+      const held = (await tx.query<{ account_id: string; council_id: string }>('select account_id, council_id from device_assignments where device_key_id = $1 for update', [keyId])).rows[0];
+      foreign = !!held && held.council_id !== council;
+      if (!foreign) {
+        before = held;
+        done = to
+          ? !!(await tx.query(
+            `insert into device_assignments (device_key_id, account_id, council_id, assigned_by) values ($1,$2,$3,$4)
+             on conflict (device_key_id) do update set account_id = excluded.account_id, assigned_at = now(), assigned_by = excluded.assigned_by
+               where device_assignments.council_id = excluded.council_id
+             returning device_key_id`,
+            [keyId, to.id, council, actorOf(s.account)],
+          )).rows[0]
+          : !!held && !!(await tx.query('delete from device_assignments where device_key_id = $1 and council_id = $2 returning device_key_id', [keyId, council])).rows[0];
+      }
+      // End the handset's sessions in the same transaction, while the assignment row is locked: a
+      // sign-in waiting on that row then gets in only afterwards (its session survives), and a
+      // released key can't be claimed by another council before these sessions end.
+      if (done) ended = await endSessionsVia(tx, { deviceKeyId: keyId }, 'device_reassigned');
+      await tx.query(done ? 'commit' : 'rollback');
+    } catch (e) {
+      await tx.query('rollback').catch(() => undefined);
+      throw e;
+    } finally {
+      tx.release();
+    }
+    // A conflict with another council's claim (made meanwhile) leaves `done` false too.
+    if (!done) throw new HttpError(404, 'not_found', to || foreign ? 'No such handset in your council.' : 'That handset is not assigned.');
+    forgetLocations(ended);
+    await auditControl(ctl, { councilId: s.account.council_id, accountId: s.account.id, actor: actorOf(s.account), action: to ? 'device.reassigned' : 'device.released', entity: 'device', entityId: keyId, data: { from: before?.account_id ?? null, to: to?.id ?? null, endedSessions: ended.length } });
+    return { keyId, accountId: to?.id ?? null };
   });
 
   r.on('POST', '/api/accounts/:id/active', async (c) => {

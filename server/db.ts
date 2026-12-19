@@ -28,6 +28,7 @@ import migration025 from './migrations/025_capture_officer_case_class.sql?raw';
 import migration026 from './migrations/026_pay.sql?raw';
 import migration027 from './migrations/027_case_class_indexes.sql?raw';
 import migration028 from './migrations/028_system_list_author.sql?raw';
+import migration029 from './migrations/029_duty_code2.sql?raw';
 
 export type Db = pg.Pool;
 export type Tx = pg.PoolClient;
@@ -70,6 +71,7 @@ export const MIGRATIONS: Migration[] = [
   { id: '026_pay', sql: migration026 },
   { id: '027_case_class_indexes', sql: migration027 },
   { id: '028_system_list_author', sql: migration028 },
+  { id: '029_duty_code2', sql: migration029 },
 ];
 
 /** The migration ids in the order they run (tests/migrations.test.ts). */

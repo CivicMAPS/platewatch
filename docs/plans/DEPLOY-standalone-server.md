@@ -484,6 +484,6 @@ tag and release phase on latest main"). It deploys `main` at
 | P6 | Rollout | Task definition `:19`, rollout `COMPLETED`, 1 of 1 running on `7d0e42f6…`. Task log: the four migrations and `listening on :8787`, no error lines |
 | P7 | Live checks | `GET /api/health` ok, version 1.7.0, features unchanged; `/`, `/console/` and `/console/next/` 200. Release gates: all 4 satisfied |
 | P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets |
-| P10 | Tag `v1.7.0` on `7af3407` | **Open:** the owner pushes the tag (the agent's git proxy refuses tag pushes) |
+| P10 | Tag `v1.7.0` on `7af3407` | Done 20/12/2026: the owner pushed the tag and published the GitHub release "PlateWatch 1.7.0". Tag build (run 50577711716) green (test, backend, infrastructure, apk): APK signed with the release key and published for in-app updates (`latest.json` 1.7.0, version code 647, commit `7af3407`, published 03:56 UTC) |
 
 **Rollback.** Set the service back to task definition `:18`: the 1.6.9 image runs on this schema (R3). Or restore `pre-v170-20261220`, losing later writes.

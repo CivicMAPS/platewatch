@@ -301,6 +301,10 @@ describe.runIf(!!URL_)('tenancy (PostgreSQL)', () => {
       for (const staff of ['D1', 'S1']) expect(JSON.stringify((await B.call('GET', '/api/console/alerts', { staff })).json)).not.toContain('c1-isolation');
       expect(JSON.stringify((await B.call('GET', '/api/alerts/live')).json)).not.toContain('c1-isolation');
       expect((await B.call('GET', '/api/console/alerts/c1-isolation', { staff: 'D1' })).status).toBe(404);
+      // WS3: a sighting's detail is only this council's: another council's scan id is not found.
+      await dbA.query("insert into scans (id, plate, plate_key, outcome, captured_at, sha256, data) values ('scan-isolation', 'WSD320', 'WSD320', 'recorded', now(), $1, '{}')", ['e'.repeat(64)]);
+      expect((await A.call('GET', '/api/console/scans/scan-isolation/detail', { staff: 'D1' })).status).toBe(200);
+      expect((await B.call('GET', '/api/console/scans/scan-isolation/detail', { staff: 'D1' })).status).toBe(404);
       expect(await runWatchdog(dbB, SAFETY, Date.now() + 3_600_000)).toEqual({ softCode1: [], escalated: [] });
       expect((await dbB.query('select count(*)::int as n from alerts')).rows[0].n).toBe(0);
     } finally {

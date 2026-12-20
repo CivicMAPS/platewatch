@@ -104,6 +104,23 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 21/12/2026 · WS3 server: sighting detail route (#114)
+
+- `GET /api/console/scans/:id/detail` in `server/app.ts`, for console roles. It returns:
+  - the scan;
+  - its segment, taken from the kerb list;
+  - the restriction its timing runs under;
+  - the timing;
+  - the infringement in force issued from the scan: a reissue wins over the one it voided, and cancelled numbers are left out;
+  - the segment scan set (at most 50, newest first) with `setTotal`.
+- The set is the same plate, the same segment and the same timing. A scan with no timing is grouped with untimed scans of the same plate and segment on the same council day. A scan with no segment is alone.
+- Officers by number only (owner, 21/12).
+- Tests:
+  - `tests/server.test.ts`: two new tests. They failed before the route existed.
+  - `tests/tenancy.test.ts`: the isolation test now checks that another council's scan id is a 404.
+- Checks: typecheck; Vitest 142 files, 1,821 passed; build, server:build, console:build; smoke:console-next.
+- Next: the drawer itself, once WS2's Sightings rows exist (#113, another session).
+
 ### 21/12/2026 · WS3 drawer designs approved (#114)
 
 - The owner approved the WS3 designs: the earlier scans card starts from the third scan, and "On segment" stays.

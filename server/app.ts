@@ -1033,6 +1033,73 @@ export function createApp(db: Db, cfg: Config) {
     return { scans: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, officerSource: s.officer_source ?? null, ...(s.claimed_officer ? { claimedOfficer: s.claimed_officer } : {}), listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning })) };
   });
 
+  /**
+   * WS3 sighting drawer: one scan with its segment (the kerb list), the restriction its timing
+   * runs under, the infringement in force issued from it, and its segment scan set.
+   * The set (owner 18/12/2026) is the same plate on the same segment in the same timing; a scan
+   * with no timing is grouped with untimed scans of the same plate and segment on the same council
+   * day. Newest first, at most 50; setTotal says how many there are. Officers by number only
+   * (owner 21/12/2026). Council scoping is the context's schema: another council's id is a 404.
+   */
+  r.on('GET', '/api/console/scans/:id/detail', async (c) => {
+    await staffAuth(c);
+    const s = (await db.query(
+      `select s.id, s.plate, s.plate_key, s.outcome, s.captured_at, s.officer_number, s.list_id, s.observation_id, s.lat, s.lng, s.accuracy_m,
+         (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, (e.scan_id is not null) as has_evidence, s.data->'payment' as payment, s.data->'warning' as warning
+       from scans s left join evidence e on e.scan_id = s.id where s.id = $1`,
+      [c.params.id],
+    )).rows[0];
+    if (!s) throw new HttpError(404, 'not_found', 'No such sighting.');
+    const where = (x: { lat: number | null; lng: number | null; accuracy_m: number | null }) => (x.lat === null ? null : { lat: x.lat, lng: x.lng, accuracyM: x.accuracy_m });
+    const tz = cfg.safety.timeZone;
+    const inSet = `s.plate_key = $1 and s.list_id is not distinct from $2 and (
+        ($3::text is not null and s.observation_id = $3)
+        or ($3::text is null and s.observation_id is null and $2::text is not null
+            and (s.captured_at at time zone $4)::date = ($5::timestamptz at time zone $4)::date)
+        or ($3::text is null and $2::text is null and s.id = $6))`;
+    const args = [s.plate_key, s.list_id, s.observation_id, tz, s.captured_at, s.id];
+    const [set, total, list, obs, inf] = await Promise.all([
+      db.query(
+        `select s.id, s.outcome, s.captured_at, s.officer_number, s.lat, s.lng, s.accuracy_m,
+           (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, (e.scan_id is not null) as has_evidence
+         from scans s left join evidence e on e.scan_id = s.id where ${inSet} order by s.captured_at desc, s.id desc limit 50`,
+        args,
+      ),
+      db.query<{ n: number }>(`select count(*)::int as n from scans s where ${inSet}`, args),
+      s.list_id ? db.query<{ body: Record<string, any> | null }>('select body from lists where id = $1', [s.list_id]) : null,
+      s.observation_id ? db.query<{ id: string; status: string; started_at: Date; data: Record<string, any> }>('select id, status, started_at, data from observations where id = $1', [s.observation_id]) : null,
+      db.query<{ number: string; status: string; offence_code: string | null }>(
+        `select number, status, offence_code from infringements
+         where scan_id = $1 and status in ('issued', 'void_requested', 'voided', 'paid')
+         order by (reissued_by is null) desc, issued_at desc nulls last limit 1`,
+        [s.id],
+      ),
+    ]);
+    const body = list?.rows[0]?.body ?? null;
+    const g = body?.segment as Record<string, unknown> | undefined;
+    const segment = body && g
+      ? {
+          listId: s.list_id, displayId: body.displayId ?? null, street: g.street, fromStreet: g.fromStreet, toStreet: g.toStreet, side: g.side, suburb: g.suburb,
+          ...(g.subFrom ? { subFrom: g.subFrom } : {}), ...(g.subTo ? { subTo: g.subTo } : {}), ...(Array.isArray(g.points) && g.points.length ? { points: g.points } : {}),
+        }
+      : null;
+    const o = obs?.rows[0];
+    const rule = o ? ((body?.restrictions as Record<string, any>[] | undefined) ?? []).find((x) => x.id === o.data?.restrictionId) : undefined;
+    const restriction = rule
+      ? { code: rule.code, limitMinutes: rule.limitMinutes, days: rule.days, startTime: rule.startTime, endTime: rule.endTime, allDay: !!rule.allDay, description: rule.description ?? '' }
+      : o?.data?.restrictionCode ? { code: o.data.restrictionCode, limitMinutes: o.data.limitMinutes ?? null } : null;
+    const i = inf.rows[0];
+    return {
+      scan: { id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, location: where(s), hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning },
+      segment,
+      restriction,
+      timing: o ? { observationId: o.id, startedAt: ms(o.started_at), status: o.status } : null,
+      infringement: i ? { number: i.number, status: i.status, offenceCode: i.offence_code } : null,
+      set: set.rows.map((x) => ({ id: x.id, capturedAt: ms(x.captured_at), outcome: x.outcome, officerNumber: x.officer_number, location: where(x), hasThumb: x.has_thumb, hasEvidence: x.has_evidence })),
+      setTotal: total.rows[0]!.n,
+    };
+  });
+
   r.on('GET', '/api/console/scans/:id/thumb', async (c) => {
     await staffAuth(c);
     const row = (await db.query<{ thumb_jpeg: Buffer | null; thumb_key: string | null }>('select thumb_jpeg, thumb_key from scans where id = $1', [c.params.id])).rows[0];

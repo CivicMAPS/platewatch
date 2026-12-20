@@ -3,7 +3,7 @@ import { BACKUP_SCHEMA, createBackup, parseBackup, restoreBackup, sanitisePaymen
 import { clearDismissed, closeDb, getDismissed, getOutbox, getScan, removeOutbox, saveDismissed, saveScan } from '../src/lib/db';
 import { findPermits, flagApplies } from '../src/lib/engine';
 import { GeoTracker } from '../src/lib/geo';
-import { buildReport, getRestrictionReport, reportJson, saveRestrictionReport } from '../src/lib/restrictionReport';
+import { buildMissingListReport, buildReport, getRestrictionReport, reportJson, saveRestrictionReport } from '../src/lib/restrictionReport';
 import type { AllowList, DismissedCapture, GeoFix, PaymentCheck, ScanRecord } from '../src/lib/types';
 import { timed } from './fixtures';
 
@@ -192,6 +192,20 @@ describe('backup: patrol zone, RPA and dismissed captures', () => {
     expect(await reportJson(restored)).toEqual(await reportJson(pending));
     expect(await getRestrictionReport(delivered.id)).toBeDefined();
     expect(await getOutbox()).toEqual([expect.objectContaining({ kind: 'restrictionReport', id: pending.id })]);
+  });
+
+  it('restores a missing-list report (decision 3c), which names no list', async () => {
+    const r = buildMissingListReport({ street: 'Acland Street', fromStreet: 'Barkly St', toStreet: 'Carlisle St', suburb: 'St Kilda', side: 'east', note: '', officerNumber: '4471',
+      photo: { image: new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' }), sha256: 'b'.repeat(64), capturedAt: 9 }, location: null });
+    if ('error' in r) throw new Error(r.error);
+    await saveRestrictionReport(r);
+    const full = await (await createBackup(true, 'test')).text();
+    await closeDb();
+    await new Promise<void>((res) => { const d = indexedDB.deleteDatabase('platewatch'); d.onsuccess = () => res(); d.onerror = () => res(); });
+    await restoreBackup(full, false);
+    const restored = (await getRestrictionReport(r.id))!;
+    expect(restored.kind).toBe('missing_list');
+    expect(await reportJson(restored)).toEqual(await reportJson(r));
   });
 
   it('drops malformed dismissed entries', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getOutbox } from '../src/lib/db';
-import { buildReport, isPlaceholderList, reportJson, reportsForList, saveRestrictionReport } from '../src/lib/restrictionReport';
+import { buildMissingListReport, buildReport, isPlaceholderList, missingListReports, reportJson, reportsForList, saveRestrictionReport } from '../src/lib/restrictionReport';
 import { timed } from './fixtures';
 
 // WS3 3.2 (OQ26-14): placeholder segments are reported, not scanned.
@@ -35,5 +35,27 @@ describe('missing-restrictions report (OQ26-14)', () => {
       ...r, location: { latitude: 0, longitude: 144.96, accuracy: 4, altitude: null,
         altitudeAccuracy: null, heading: null, speed: null, timestamp: 1 },
     })).location).toEqual({ lat: 0, lng: 144.96, accuracyM: 4 });
+  });
+});
+
+describe('missing-list report (decision 3c)', () => {
+  const ask = { street: ' Acland Street ', fromStreet: 'Barkly St', toStreet: 'Carlisle St', suburb: 'St Kilda', side: 'east' as const, note: '', photo, location: null, officerNumber: '4471', now: 7 };
+
+  it('needs the street, both cross streets and the sign photo', () => {
+    expect(buildMissingListReport({ ...ask, street: ' ' })).toEqual({ error: 'Street required.' });
+    expect(buildMissingListReport({ ...ask, toStreet: '' })).toEqual({ error: 'Both cross streets required.' });
+    expect(buildMissingListReport({ ...ask, photo: undefined })).toEqual({ error: 'Photo of the parking sign required.' });
+    expect(buildMissingListReport(ask)).toMatchObject({ kind: 'missing_list', listId: '', street: 'Acland Street', side: 'east', reportedAt: 7 });
+  });
+
+  it('is queued like any report and sent naming no list', async () => {
+    const r = buildMissingListReport({ ...ask, note: ' 2P 8-6 ' });
+    if ('error' in r) throw new Error(r.error);
+    await saveRestrictionReport(r);
+    expect((await missingListReports()).map((x) => x.id)).toEqual([r.id]);
+    expect((await getOutbox()).some((o) => o.kind === 'restrictionReport' && o.id === r.id)).toBe(true);
+    const json = await reportJson(r);
+    expect(json).toMatchObject({ kind: 'missing_list', street: 'Acland Street', fromStreet: 'Barkly St', toStreet: 'Carlisle St', side: 'east', note: '2P 8-6' });
+    for (const k of ['listId', 'listName', 'listedSide']) expect(json).not.toHaveProperty(k);
   });
 });

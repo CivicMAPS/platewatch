@@ -160,6 +160,10 @@ function fixOf(loc: GeoFix | null | undefined): { lat: number; lng: number; accu
   return loc ? { lat: loc.latitude, lng: loc.longitude, accuracyM: loc.accuracy } : null;
 }
 
+/** Whether the hands-free patrol camera runs now: only then is the 15-minute idle lock held off (D51). */
+let patrolCameraRunning = false;
+export const patrolRunning = (): boolean => patrolCameraRunning;
+
 export function scanView(params: Record<string, string>, app: App): View {
   const listId = params.id ?? '';
   const camera = new CameraController();
@@ -991,7 +995,7 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   const beginPatrol = async (mode:'walking'|'vehicle') => {
     if (nativeActive || !list) return;
-    nativeActive = true;
+    nativeActive = patrolCameraRunning = true;
     autoAccepted = 0;
     // Owner 12/12/2026: Android 15+ will not let the app lift Do Not Disturb, so the officer is told
     // before the run when it blocks alarms (the banner then only vibrates).
@@ -1002,7 +1006,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       confirmLabel: 'Allow alarms',
       cancelLabel: 'Start without sound',
     })) {
-      nativeActive = false;
+      nativeActive = patrolCameraRunning = false;
       void patrol.openDndSettings();
       return;
     }
@@ -1105,7 +1109,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         void logDiag('torch', { surface: 'patrol', mode, requested: t.requested, on: t.on });
       }));
       listeners.push(await patrol.addListener('finished',async () => {
-        nativeActive=false;
+        nativeActive = patrolCameraRunning = false;
         void logDiag('patrol_end', { mode, queued: queue.length, alertsWaiting: alerts.pending, permitsRecorded: queue.filter((q) => q.rt?.permit).length,
           timingsAtRead: queue.filter((q) => q.rt?.auto).length, autoReviewThreshold: settings().autoReviewThreshold,
           confidence: queue.map((q) => confidenceOf(q).score) });
@@ -1128,7 +1132,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       const regoCheck = regoCheckFor(areaState);
       await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: true, torch: torchWanted, state: areaState, ...(regoCheck ? {regoCheck} : {})});
     } catch(e) {
-      nativeActive=false;
+      nativeActive = patrolCameraRunning = false;
       alerts.reset();
       rtLists = null;
       await Promise.all(listeners.splice(0).map(h => h.remove()));
@@ -4050,6 +4054,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     },
     async unmount() {
       disposed = true;
+      patrolCameraRunning = false;
       cancelAdvance();
       unsubscribePaymentRetry?.();
       unsubscribeBackend?.();

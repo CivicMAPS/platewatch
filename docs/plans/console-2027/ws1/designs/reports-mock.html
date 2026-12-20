@@ -1,0 +1,69 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<!-- Status shows only under All: under Open, Published or Closed it would repeat the filter. -->
+<!-- Design mock for the owner (decision 3c): Lists › Reports. Made-up data only. ?w=phone, ?t=dark, ?d=close -->
+<style>
+:root{--p:#1b2a4a;--acc:#d4a843;--bg:#f7f8fa;--surf:#fff;--line:#d5d9e0;--tx:#111827;--mut:#636e80;--sub:#eceef2;--act:#16a34a;--em:#dc2626;--al:#d97706;--inf:#2563eb}
+html.dark{--p:#0f1a32;--bg:#111827;--surf:#1f2937;--line:#374151;--tx:#f7f8fa;--mut:#b0b7c3;--sub:#111827}
+*{box-sizing:border-box}body{margin:0;font-family:"DM Sans",system-ui,sans-serif;background:var(--bg);color:var(--tx);font-size:14px}
+header{background:var(--p);color:#fff;display:flex;align-items:center;justify-content:space-between;padding:10px 16px;gap:8px}
+.l,.r{display:flex;align-items:center;gap:6px}.brand{color:var(--acc);font-weight:700;font-size:18px;margin-right:18px;white-space:nowrap}
+.tab{display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border-radius:8px;color:rgba(255,255,255,.72);font-weight:500;white-space:nowrap}
+.tab.on{background:rgba(255,255,255,.2);color:#fff}
+.b{border-radius:99px;padding:0 6px;font-size:12px;font-weight:700;background:var(--acc);color:#0f1a32}.b.u{background:var(--em);color:#fff}
+.who{color:rgba(255,255,255,.8);margin-right:6px;white-space:nowrap}.code{border:1px solid rgba(255,255,255,.6);border-radius:99px;padding:4px 12px;font-weight:700}.code.on{background:var(--act);border-color:var(--act)}
+.sub{display:flex;gap:4px;padding:0 16px;background:var(--surf);border-bottom:1px solid var(--line)}
+.st{padding:11px 12px;color:var(--mut);font-weight:500;border-bottom:3px solid transparent;display:inline-flex;gap:6px;align-items:center;white-space:nowrap}.st.on{color:var(--tx);border-color:var(--acc);font-weight:700}
+main{padding:20px 24px;max-width:1240px;margin:0 auto}h1{margin:0 0 12px;font-size:26px}
+.filters{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}.chip{border:1px solid var(--line);background:var(--surf);border-radius:99px;padding:5px 12px;font-weight:500;white-space:nowrap}.chip.on{background:var(--p);color:#fff;border-color:var(--p)}
+table{width:100%;border-collapse:collapse;background:var(--surf);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+th{text-align:left;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);padding:9px 12px;border-bottom:1px solid var(--line);font-weight:600}
+td{padding:11px 12px;border-bottom:1px solid var(--line);white-space:nowrap}tr.sel td{background:rgba(212,168,67,.14)}
+.mono{font-family:ui-monospace,monospace;font-weight:700;white-space:nowrap}.tag{border-radius:5px;padding:2px 7px;font-size:12px;font-weight:700;text-transform:uppercase;white-space:nowrap}
+.g{color:var(--act);background:rgba(22,163,74,.12)}.a{color:var(--al);background:rgba(217,119,6,.14)}.i{color:var(--inf);background:rgba(37,99,235,.12)}.n{color:var(--mut);background:var(--sub)}
+.m{color:var(--mut)}.seg{font-weight:600}
+.shade{position:fixed;inset:0;background:rgba(15,26,50,.35)}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:440px;background:var(--surf);border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(0,0,0,.15);display:flex;flex-direction:column}
+.dh{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line)}.dh b{font-size:17px}
+.db{padding:16px 18px;overflow:auto;flex:1}.ph{width:100%;height:210px;border-radius:8px;border:1px solid var(--line);background:#788ca0;display:flex;align-items:center;justify-content:center}
+.sign{background:#fff;border:3px solid #111;width:92px;padding:6px 0;text-align:center;color:#111;font-weight:800;font-size:12px;line-height:1.5}.sign span{display:block;color:#0a7a3c;font-size:34px;line-height:1.1}
+dl{display:grid;grid-template-columns:110px 1fr;gap:8px 10px;margin:14px 0}dt{color:var(--mut)}dd{margin:0;font-weight:500}
+.btns{display:flex;gap:8px;padding:14px 18px;border-top:1px solid var(--line)}.btn{border-radius:8px;padding:9px 14px;font-weight:700;border:1px solid var(--line);background:var(--surf);color:var(--tx)}.btn.pr{background:var(--p);color:#fff;border-color:var(--p)}
+.trail{border-top:1px solid var(--line);padding-top:10px;margin-top:6px}.trail p{margin:6px 0}
+.field{border:1px solid var(--line);border-radius:8px;padding:9px 10px;background:var(--surf);margin-top:6px}
+.ic{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.phone main{padding:14px}.phone .card{background:var(--surf);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:8px;display:grid;grid-template-columns:1fr auto;gap:6px 10px}
+.phone .sub{overflow-x:auto}.phone .drawer{width:100%}
+</style></head><body>
+<div id="root"></div>
+<script>
+const P=new URLSearchParams(location.search),phone=P.get('w')==='phone',close=P.get('d')==='close',noDrawer=P.get('d')==='none';
+if(phone)document.body.classList.add('phone');if(P.get('t')==='dark')document.documentElement.classList.add('dark');
+const I={live:'<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',enf:'<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M9 7h6M9 11h6M9 15h4"/>',pay:'<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',lists:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',staff:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',audit:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',x:'<path d="M18 6 6 18M6 6l12 12"/>'};
+const ic=k=>`<svg class="ic" viewBox="0 0 24 24">${I[k]}</svg>`;
+const badge=(n,u)=>n?`<span class="b${u?' u':''}">${n}</span>`:'';
+const G=[['live','Live',2,1],['enf','Enforcement',3],['pay','Payments',1],['lists','Lists',3],['staff','Staff',1],['audit','Audit',0]];
+let h=`<header><div class="l">${phone?`<span class="tab" style="padding:6px">${ic('menu')}</span>`:''}<span class="brand">PlateWatch</span>`;
+if(!phone)h+=G.map(g=>`<span class="tab${g[0]==='lists'?' on':''}">${ic(g[0])}${g[1]}${badge(g[2],g[3])}</span>`).join('');
+h+=`</div><div class="r">${phone?'':'<span class="who">Team supervisor · Demo Supervisor</span>'}<span class="code on">Code 2</span>${phone?'':'<span class="tab">Sign out</span>'}</div></header>`;
+h+=`<div class="sub"><span class="st">Kerb lists</span><span class="st">Tagged vehicles</span><span class="st on">Reports${badge(3)}</span></div>`;
+const R=[
+ ['19/12 10:42','Missing list','i','Sample Street','Demo Rd – Example Pde','Testville','North','4471 · Demo Officer','Open','a'],
+ ['19/12 09:15','Missing restrictions','n','Mock Avenue','Trial St – Sample Rd','Testville','East (listed West)','5123 · Test Officer','Open','a'],
+ ['18/12 15:03','Missing list','i','Example Parade','Mock Ave – Demo Rd','Northtest','Both','4471 · Demo Officer','Open','a'],
+ ['17/12 11:20','Missing list','i','Trial Street','Demo Rd – Sample St','Testville','South','6020 · Sample Officer','Published','g'],
+ ['16/12 08:47','Missing list','i','Sample Street','Demo Rd – Example Pde','Testville','North','5123 · Test Officer','Closed','n'],
+];
+h+='<main><h1>Reports</h1><div class="filters"><span class="chip on">Open 3</span><span class="chip">Published</span><span class="chip">Closed</span><span class="chip">All</span></div>';
+if(phone){h+=R.slice(0,3).map((r,i)=>`<div class="card"${i===0?' style="border-color:var(--acc)"':''}><span class="seg">${r[3]}</span><span class="m">${r[0]}</span><span class="m">${r[4]} · ${r[6]}</span><span></span><span><span class="tag ${r[2]}">${r[1]}</span></span><span class="m">${r[7].split(' · ')[0]}</span></div>`).join('')}
+else{h+='<table><tr><th>Received</th><th>Report</th><th>Street</th><th>From – To</th><th>Side</th><th>Officer</th></tr>'+R.slice(0,3).map((r,i)=>`<tr${i===0&&!noDrawer?' class="sel"':''}><td class="m">${r[0]}</td><td><span class="tag ${r[2]}">${r[1]}</span></td><td class="seg">${r[3]}<span class="m"> · ${r[5]}</span></td><td>${r[4]}</td><td>${r[6]}</td><td>${r[7]}</td></tr>`).join('')+'</table>'}
+h+='</main>';
+if(!noDrawer){
+h+=`<div class="shade"></div><aside class="drawer"><div class="dh"><b>Missing list · Sample Street</b><span>${ic('x')}</span></div><div class="db">
+<div class="ph"><div class="sign"><span>2P</span>8AM–6PM<br>MON–SAT<br>&larr; &rarr;</div></div>
+<dl><dt>Street</dt><dd>Sample Street, Testville</dd><dt>From – To</dt><dd>Demo Rd – Example Pde</dd><dt>Side</dt><dd>North</dd><dt>Note</dt><dd>2P 8am–6pm Mon–Sat, whole block</dd><dt>Officer</dt><dd>4471 · Demo Officer</dd><dt>Reported</dt><dd>19/12/2026 10:42 · ±6 m <a href="#">Map</a></dd>
+<dt>Also reported</dt><dd>16/12 by 5123 (closed: duplicate)</dd></dl>`;
+if(close)h+=`<div class="trail"><b>Close report</b><div class="field">Reason: Already published ▾</div><div class="field m">Note (optional)</div></div>`;
+else h+=`<div class="trail"><b class="m" style="font-size:12px;text-transform:uppercase;letter-spacing:.05em">Audit trail (1)</b><p><span class="tag n">Received</span> 19/12 10:42 · 4471 · Demo Officer</p></div>`;
+h+=`</div><div class="btns">${close?'<span class="btn pr">Close report</span><span class="btn">Cancel</span>':'<span class="btn pr">Publish list…</span><span class="btn">Link published list…</span><span class="btn">Close…</span>'}</div></aside>`}
+document.getElementById('root').innerHTML=h;
+</script></body></html>

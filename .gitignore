@@ -20,3 +20,4 @@ dist-server/
 
 # Local backend photo objects
 /platewatch-photos/
+dist-console/

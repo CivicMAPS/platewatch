@@ -16,6 +16,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ManagedConfig.class);
         registerPlugin(AppUpdate.class);
         registerPlugin(SoftKeyboard.class);
+        registerPlugin(DeviceUnlock.class);
         super.onCreate(state);
     }
 

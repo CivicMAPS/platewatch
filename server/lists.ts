@@ -18,7 +18,8 @@ import {
 import { councilName } from '../src/lib/listIndex';
 import { parsePermitNumber, validPermitDate } from '../src/lib/permit';
 import { isValidPlate, normalisePlate, plateKey } from '../src/lib/plate';
-import { RISK_TAGS } from '../src/lib/types';
+import { RISK_TAGS, type TimedList } from '../src/lib/types';
+import { buildKerbList, directionProblem, kerbKey, kerbProblems, paymentProblem, readKerbDraft } from '../src/lib/kerbForm';
 import { tx, type Db, type Tx } from './db';
 import { councilDay } from './safety';
 import { HttpError, MANAGER_ROLES, num, str, type Ctx, type Router, type StaffRole } from './http';
@@ -134,6 +135,12 @@ export function registerLists(
     /** The context's clock and time zone: a delete check names lists scanned since local midnight. */
     now?: () => number;
     timeZone?: string;
+    /**
+     * Owner 19/12/2026 (console decision 3c): once handsets are in authorised use (handset sign-in
+     * on), lists are published from the console only. A list an officer makes stays on that
+     * handset, so handset list writes are refused.
+     */
+    listsLocal?: boolean;
   },
 ): void {
   const change = <T>(fn: (q: Tx) => Promise<T>) => tx(db, async (q) => {
@@ -204,6 +211,7 @@ export function registerLists(
   r.on('PUT', '/api/lists/:id', async (c) => {
     await deps.needDevice(c);
     const officer = await deps.deviceOfficer(c);
+    if (deps.listsLocal) throw new HttpError(403, 'lists_local', 'Lists are published from the console. A list made on a handset stays on that handset.');
     const id = str(c.params.id, 128);
     if (!id) throw new HttpError(400, 'list', 'List id required.');
     const b = await c.body<{ list?: unknown; deleted?: { at?: unknown } }>();
@@ -237,7 +245,7 @@ export function registerLists(
     const { rows } = mode === 'development'
       ? await db.query<Row>('select * from lists where change_no > $1 order by change_no limit $2', [after, PAGE])
       : await db.query<Row>("select * from lists where change_no > $1 and (source = 'system' or owner_officer = $3) order by change_no limit $2", [after, PAGE, officer]);
-    return { mode, lists: rows.map(wire), cursor: rows.length ? Number(rows.at(-1)!.change_no) : after, more: rows.length === PAGE };
+    return { mode, listsLocal: deps.listsLocal === true, lists: rows.map(wire), cursor: rows.length ? Number(rows.at(-1)!.change_no) : after, more: rows.length === PAGE };
   });
 
   /* ─────────── Console (CommandMAPS stand-in) ─────────── */
@@ -291,12 +299,37 @@ export function registerLists(
     const id = str(c.params.id, 128);
     const row = (await db.query<Row>('select * from lists where id = $1', [id])).rows[0];
     if (!row || row.deleted_at || !row.body) throw new HttpError(404, 'not_found', 'No such list (it may have been deleted).');
-    const editable = MANAGER_ROLES.includes(s.role) && isEntryListType(row.type) && consoleMayEdit(row);
+    // Decision 3e: kerb lists are edited in the console's kerb form, as permit and hot lists are.
+    const editable = MANAGER_ROLES.includes(s.role) && (isEntryListType(row.type) || row.type === 'timed') && consoleMayEdit(row);
     return {
       id: row.id, type: row.type, source: row.source, ownerOfficer: row.owner_officer, updatedAt: row.updated_at.getTime(), updatedBy: row.updated_by,
       mode, editable, list: row.body,
       ...(isEntryListType(row.type) ? { repeated: repeatedPlates(entriesOf(row.body)) } : {}),
+      ...(row.type === 'timed' ? { facts: await kerbFacts(id) } : {}),
     };
+  });
+
+  /** Beside the kerb form (design kerb-form-edit): today's scans on the list and the reports it answers. */
+  const kerbFacts = async (id: string) => {
+    const tz = deps.timeZone ?? 'Australia/Melbourne';
+    const day = councilDay((deps.now ?? Date.now)(), tz);
+    const scans = (await db.query<{ scans: number; officers: number }>(
+      `select count(*)::int as scans, count(distinct officer_number)::int as officers from scans
+        where list_id = $1 and captured_at >= ($2::date)::timestamp at time zone $3`, [id, day, tz])).rows[0];
+    const reports = (await db.query<{ n: number }>('select count(*)::int as n from restriction_reports where published_list_id = $1', [id])).rows[0];
+    return { scansToday: scans?.scans ?? 0, officersToday: scans?.officers ?? 0, reports: reports?.n ?? 0 };
+  };
+
+  /** One list's own trail, newest first (decision 3b: a record keeps its own audit trail). */
+  r.on('GET', '/api/console/lists/:id/audit', async (c) => {
+    await deps.staffAuth(c);
+    const id = str(c.params.id, 128);
+    const rows = await db.query<{ at: Date; actor: string; role: string; action: string; entity: string; entity_id: string; data: unknown }>(
+      "select at, actor, role, action, entity, entity_id, data from audit_log where entity = 'list' and (entity_id = $1 or entity_id like $2) order by id desc limit 200",
+      [id, `%${id.replace(/[\\%_]/g, (m) => `\\${m}`)}%`]);
+    // A bulk publish names its lists comma-separated (up to 200 characters).
+    const mine = rows.rows.filter((a) => a.entity_id === id || a.entity_id.split(',').includes(id));
+    return { audit: mine.map((a) => ({ ...a, at: a.at.toISOString() })) };
   });
 
   /**
@@ -529,6 +562,102 @@ export function registerLists(
     });
     await deps.audit(c, 'lists_published', 'list', lists.map((l) => l.id).join(',').slice(0, 200), { count: published, from, ...(warning ? { otherCouncil: warning.count } : {}), ...(mergedLists ? { mergedDuplicates: mergedLists } : {}) });
     return { published, ...(mergedLists ? { mergedDuplicates: mergedLists } : {}), ...(warning ? { warning } : {}) };
+  });
+
+  /**
+   * Decisions 3e and 3f (owner 19/12/2026): one kerb list from the console's kerb form, published as a
+   * system list to every handset. The server builds the list from the form again (`kerbForm.ts`) and
+   * applies the publish checks: the same kerb (street, cross streets in either order, side) is never
+   * published twice, and a segment runs east to west or south to north, so From is its east or
+   * south end where both end points are known. Each write and its trail entries are one transaction.
+   */
+  const kerbChecks = async (q: Tx, list: TimedList, exceptId: string) => {
+    const dir = directionProblem(list.segment.points);
+    if (dir) throw new HttpError(422, 'direction', dir);
+    // The payment as saved: an edit keeps existing meters' links, which the draft alone does not show.
+    const pay = paymentProblem(list.payment);
+    if (pay) throw new HttpError(422, 'kerb', pay, { problems: { payment: pay } });
+    const key = kerbKey(list.segment);
+    const { rows } = await q.query<{ id: string; name: string | null; source: 'system' | 'officer'; segment: TimedList['segment'] | null }>(
+      "select id, body->>'name' as name, source, body->'segment' as segment from lists where deleted_at is null and type = 'timed' and id <> $1", [exceptId]);
+    const twins = rows.filter((r) => r.segment && consoleMayEdit(r) && kerbKey(r.segment) === key);
+    if (twins.length) {
+      throw new HttpError(409, 'duplicate_name', `"${twins[0]!.name ?? twins[0]!.id}" is already published for this kerb. Open it and edit it instead.`,
+        { lists: twins.map((t) => ({ id: t.id, name: t.name ?? '' })) });
+    }
+    if (list.allowListIds.length) {
+      const held = (await q.query<{ id: string }>("select id from lists where id = any($1::text[]) and type = 'allow' and deleted_at is null", [list.allowListIds])).rows;
+      if (held.length !== list.allowListIds.length) throw new HttpError(422, 'allow_lists', 'A linked permit list no longer exists. Reload the page.');
+    }
+  };
+  const kerbDraftOf = (v: unknown) => {
+    const d = readKerbDraft(v);
+    const problems = kerbProblems(d);
+    const first = Object.values(problems)[0];
+    if (first) throw new HttpError(422, 'kerb', first, { problems });
+    return d;
+  };
+  const auditIn = (q: Tx, s: { name: string; id: string; role: string }, action: string, entity: string, id: string, data: unknown) =>
+    q.query('insert into audit_log (actor, role, action, entity, entity_id, data) values ($1,$2,$3,$4,$5,$6)', [`${s.name} (${s.id})`, s.role, action, entity, id, JSON.stringify(data)]);
+
+  /** A new kerb list; with `reportId`, the open report it answers is marked published (decision 3f). */
+  r.on('POST', '/api/console/lists/kerb', async (c) => {
+    const s = await deps.staffAuth(c, MANAGER_ROLES);
+    const b = await c.body<{ kerb?: unknown; reportId?: unknown }>();
+    const d = kerbDraftOf(b.kerb);
+    const reportId = b.reportId === undefined || b.reportId === null || b.reportId === '' ? null : str(b.reportId, 64);
+    const now = (deps.now ?? Date.now)();
+    return change(async (q) => {
+      let report: { lat: number | null; lng: number | null; accuracy_m: number | null } | undefined;
+      if (reportId) {
+        const row = (await q.query<{ status: string; lat: number | null; lng: number | null; accuracy_m: number | null }>(
+          'select status, lat, lng, accuracy_m from restriction_reports where id = $1 for update', [reportId])).rows[0];
+        if (!row) throw new HttpError(404, 'not_found', 'No such report.');
+        if (row.status !== 'open') throw new HttpError(409, 'not_open', 'This report has already been settled.');
+        report = row;
+      }
+      const id = `kerb-${randomUUID()}`;
+      const location = report && report.lat !== null && report.lng !== null ? { lat: report.lat, lng: report.lng, accuracyM: report.accuracy_m } : null;
+      const list = buildKerbList(d, { id, now, from: 'CommandMAPS console', ...(report ? { report: { location } } : {}) });
+      await kerbChecks(q, list, id);
+      await write(q, { id, type: 'timed', source: 'system', owner: null, body: list, at: now, deleted: false, by: `${s.name} (${s.id})` });
+      const startsAtReport = !!location && d.startAtReport;
+      await auditIn(q, s, 'list_published', 'list', id, { name: list.name, ...(reportId ? { reportId } : {}), ...(startsAtReport ? { position: 'report' } : {}) });
+      if (reportId) {
+        await q.query(`update restriction_reports set status = 'published', resolved_at = now(), resolved_by = $2, published_list_id = $3, close_reason = null, close_note = null where id = $1`,
+          [reportId, `${s.name} (${s.id})`, id]);
+        await auditIn(q, s, 'report_published', 'restriction_report', reportId, { listId: id });
+      }
+      return { id, name: list.name, updatedAt: now, ...(reportId ? { reportId } : {}), ...(startsAtReport ? { position: 'report' } : {}) };
+    });
+  });
+
+  /** A published kerb list edited in the form; refused when it changed since it was opened (`changed`). */
+  r.on('PUT', '/api/console/lists/:id/kerb', async (c) => {
+    const s = await deps.staffAuth(c, MANAGER_ROLES);
+    const id = str(c.params.id, 128);
+    const b = await c.body<{ kerb?: unknown; baseUpdatedAt?: unknown }>();
+    const d = kerbDraftOf(b.kerb);
+    const base = num(b.baseUpdatedAt);
+    if (base === null) throw new HttpError(400, 'base', 'baseUpdatedAt: the version of the list that was edited is required.');
+    const now = (deps.now ?? Date.now)();
+    return change(async (q) => {
+      const row = await current(q, id);
+      if (!row || row.deleted_at || !row.body) throw new HttpError(404, 'not_found', 'This list has been deleted.');
+      if (row.type !== 'timed') throw new HttpError(400, 'type', 'Only kerb lists are edited in the kerb form.');
+      if (!consoleMayEdit(row)) throw new HttpError(403, 'officer_list', 'This is an officer\'s own list: it can only be changed on their handset.');
+      if (row.updated_at.getTime() !== base) {
+        throw new HttpError(409, 'changed', `This list was changed${row.updated_by ? ` by ${row.updated_by}` : ''} after you opened it. Reopen it to see the current version, then make your changes again.`,
+          { updatedAt: row.updated_at.getTime(), updatedBy: row.updated_by });
+      }
+      const stamp = Math.max(now, row.updated_at.getTime() + 1);
+      const was = row.body as unknown as TimedList;
+      const list = buildKerbList(d, { id, now: stamp, base: was, from: 'CommandMAPS console' });
+      await kerbChecks(q, list, id);
+      await write(q, { id, type: 'timed', source: row.source, owner: row.owner_officer, body: list, at: stamp, deleted: false, by: `${s.name} (${s.id})` });
+      await auditIn(q, s, 'list_edited', 'list', id, { name: list.name, ...(was.name !== list.name ? { renamed: true } : {}), restrictions: list.restrictions.length });
+      return { id, name: list.name, updatedAt: stamp };
+    });
   });
 
   /**

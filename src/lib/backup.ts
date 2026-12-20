@@ -146,7 +146,8 @@ function importPayment(value: unknown): PaymentCheck | undefined {
 function importReport(value: unknown): RestrictionReportBackup | undefined {
   if (!isObj(value) || !isObj(value.report)) return undefined;
   const r = value.report;
-  if (typeof r.id !== 'string' || !/^[a-z0-9-]{1,64}$/i.test(r.id) || typeof r.listId !== 'string' || !r.listId
+  const missing = r.kind === 'missing_list';
+  if (typeof r.id !== 'string' || !/^[a-z0-9-]{1,64}$/i.test(r.id) || typeof r.listId !== 'string' || (!r.listId && !missing)
     || typeof r.street !== 'string' || typeof r.fromStreet !== 'string' || typeof r.toStreet !== 'string'
     || !isSide(r.listedSide) || !isSide(r.side) || !finite(r.reportedAt)) return undefined;
   const photo = importJpeg(r.photo);
@@ -159,6 +160,7 @@ function importReport(value: unknown): RestrictionReportBackup | undefined {
         heading: finite(loc.heading) ? loc.heading : null, speed: finite(loc.speed) ? loc.speed : null }
     : null;
   return { pending: value.pending === true, report: {
+    ...(missing ? { kind: 'missing_list' as const } : {}),
     id: r.id, listId: r.listId, listName: str(r.listName), street: r.street, fromStreet: r.fromStreet, toStreet: r.toStreet,
     suburb: str(r.suburb), listedSide: r.listedSide, side: r.side, officerNumber: str(r.officerNumber), reportedAt: r.reportedAt,
     ...(typeof r.displayId === 'string' ? { displayId: r.displayId } : {}), ...(typeof r.roadSegmentId === 'string' ? { roadSegmentId: r.roadSegmentId } : {}),

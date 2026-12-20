@@ -104,6 +104,14 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 20/12/2026 · Camera smoke runs on a fixed clock: noon in Melbourne (owner: "Fix the test")
+
+- `scripts/smoke-test.mjs`: every app page gets `pinClock`, which shifts `Date` (and GPS fix timestamps, which the browser stamps on the real clock) to noon in Melbourne on the current day. The clock still ticks from there. Node-side "today" uses the same clock (`appNow`). The fake camera page is not pinned. `SMOKE_REAL_CLOCK=1` keeps the real clock.
+- Why: the steps that move timings back up to 4 hours crossed local midnight between 00:00 and about 04:05 AEDT (see the two entries below).
+- Proof: at about 12:05 AEDT, 64/64 checks passed. A throwaway copy pinned at 01:30 failed at `comparison`, as the night runs did. One pinned at 22:00 (a 10-hour shift) passed 64/64.
+- Checked: typecheck; Vitest 141 files, 1,801 passed; server:build; console:build; smoke:console-next; smoke 64/64.
+- Next: confirm CI is green on this commit, then E (the kerb list form).
+
 ### 20/12/2026 03:30 AEDT · Camera smoke window is 00:00 to about 04:05 AEDT, not 03:00
 
 - CI on 792410a: `backend` and `infrastructure` passed, so the sign-in smoke fix works in CI. `test` failed at 00:32 AEDT, in the camera smoke at `comparison`, which is the known window. Failed jobs re-run at 03:16 AEDT (run 50493322996).

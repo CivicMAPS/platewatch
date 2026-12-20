@@ -212,12 +212,14 @@ describe.runIf(!!URL_)('sightings paging and filters (PostgreSQL)', () => {
     expect(r.json.types.map((t: { value: string }) => t.value)).toEqual(['701', '702', '728', 'overstay', 'permit_valid', 'within_allowance', 'recorded']);
     expect(r.json.types[0]).toEqual({ value: '701', label: 'Parked longer than indicated', group: 'offence' });
     expect(r.json.officers).toEqual([
-      { number: '4402', name: 'Trial Officer', left: true },
-      { number: '4471', name: 'Demo Officer', left: false },
-      { number: '5123', name: 'Test Officer', left: false },
+      { number: '4402', left: true },
+      { number: '4471', left: false },
+      { number: '5123', left: false },
       { number: '7000', left: true },
       { number: '9999', left: true },
     ]);
+    // Owner 21/12/2026: an operational view shows officers by number only, never by name.
+    expect(JSON.stringify(r.json)).not.toMatch(/Demo Officer|Test Officer|Trial Officer/);
   });
 
   it('needs a console sign-in', async () => {

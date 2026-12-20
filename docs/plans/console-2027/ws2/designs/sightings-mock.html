@@ -58,14 +58,14 @@ h+=`<div class="sub"><span class="st">Infringements${badge(3)}</span><span class
 
 // Filters in this view. Default: Today and the area RPA-09 set.
 const noF=f==='none',offF=f==='officer'||f==='empty';
-const F={date:noF?null:'Today',area:noF?null:'RPA-09',type:f==='empty'?'728 · Permit zone':null,officer:offF?'4471 · Demo Officer':null};
+const F={date:noF?null:'Today',area:noF?null:'RPA-09',type:f==='empty'?'728 · Permit zone':null,officer:offF?'4471':null};
 const n=Object.values(F).filter(Boolean).length;
 const ctl=(k,icon,label)=>`<span class="ctl${F[k]?' set':''}" data-ctl="${k}">${ic(icon)}${F[k]?`<b>${F[k]}</b><span class="x">${ic('x')}</span>`:`${label}${ic('dn')}`}${open===k?pop(k):''}</span>`;
 function pop(k){
  if(k==='date')return `<div class="pop"><div class="ck"><span class="box">✓</span>Today only</div><div class="row2"><label>From<div class="in m">19/12/2026</div></label><label>To<div class="in m">19/12/2026</div></label></div><div class="m" style="font-size:12px;margin:8px 2px 0">Council time (Melbourne). Untick Today only to choose dates.</div></div>`;
  if(k==='area')return `<div class="pop"><input value="09"><div class="grp">PE areas</div><div class="opt">PE <mark>09</mark> · Sample Central</div><div class="grp">RP areas</div><div class="opt hi">RPA-<mark>09</mark><span class="m">Testville North</span></div><div class="opt">RPA-1<mark>09</mark><span class="m">Mockton</span></div></div>`;
  if(k==='type')return `<div class="pop"><input placeholder="Code or name"><div class="grp">Offences (infringement or warning)</div><div class="opt">701 · Parked longer than indicated</div><div class="opt">702 · Failed to pay</div><div class="opt">728 · Permit zone, no valid permit</div><div class="grp">Scan outcomes</div><div class="opt">Overstay</div><div class="opt">Valid permit</div></div>`;
- if(k==='officer')return `<div class="pop"><input value="44"><div class="grp">Officers${gov?' · every branch':' · this branch'}</div><div class="opt hi"><mark>44</mark>71 · Demo Officer${gov?'<span class="m">Testville</span>':''}</div><div class="opt"><mark>44</mark>02 · Trial Officer<span class="m">${gov?'Northtest · ':''}left 03/2026</span></div></div>`;
+ if(k==='officer')return `<div class="pop"><input value="44"><div class="grp">Officers${gov?' · every branch':' · this branch'}</div><div class="opt hi"><mark>44</mark>71${gov?'<span class="m">Testville</span>':''}</div><div class="opt"><mark>44</mark>02<span class="m">${gov?'Northtest · ':''}left 03/2026</span></div></div>`;
  return '';
 }
 const branchCtl=gov?`<span class="ctl set">${ic('br')}<b>Every branch</b>${ic('dn')}</span>`:'';

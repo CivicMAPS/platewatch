@@ -79,6 +79,12 @@ describe('kerb list form (decisions 3e, 3f)', () => {
     expect(buildKerbList({ ...d, noPermitRestrictions: true }, { id: 'k1', now: 9, base, from: 'c' }).allowListIds).toEqual([]);
   });
 
+  it('opens a list published from a file that leaves restriction fields out', () => {
+    const d = draftFromList({ segment: { street: 'S', fromStreet: 'A', toStreet: 'B', side: 'north', suburb: '' }, restrictions: [{ code: '2P' } as never] });
+    expect(d.restrictions).toEqual([expect.objectContaining({ id: 'r-1', code: '2P', limit: '', days: [], allDay: false, startTime: '', endTime: '', grace: '0' })]);
+    expect(draftFromList({})).toMatchObject({ street: '', side: 'both', restrictions: [], allowListIds: [] });
+  });
+
   it('council direction: From is the east or south end', () => {
     expect(directionProblem([{ lat: -37.8, lng: 144.97 }, { lat: -37.8, lng: 144.96 }])).toBeUndefined();
     expect(directionProblem([{ lat: -37.8, lng: 144.96 }, { lat: -37.8, lng: 144.97 }])).toContain('east end');

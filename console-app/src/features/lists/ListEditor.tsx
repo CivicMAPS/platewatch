@@ -10,10 +10,12 @@ import {
   type Draft, type Entry, type ListsResponse,
 } from './listLogic';
 import { mergePath } from './MergeLists';
+import { KerbEdit, positionText, type KerbFacts } from './KerbEdit';
 
 type Opened = {
   id: string; type: string; source: string; ownerOfficer: string | null; updatedAt: number; updatedBy: string | null; mode: string; editable: boolean;
-  list: { name?: string; notes?: string; entries?: unknown; segment?: { street?: string; fromStreet?: string; toStreet?: string; side?: string; suburb?: string; points?: unknown[] }; patrolZone?: string; rpa?: string };
+  list: { name?: string; notes?: string; entries?: unknown; segment?: { street?: string; fromStreet?: string; toStreet?: string; side?: string; suburb?: string; points?: { lat: number; lng: number }[] }; patrolZone?: string; rpa?: string };
+  facts?: KerbFacts;
 };
 type Saved = { entries: number; added: number; changed: number; removed: number; merged: number };
 type Form = { id: string | null; values: Entry };
@@ -81,19 +83,21 @@ export default function ListEditor() {
   );
 
   if (!entryList) {
+    // Decision 3e: a manager edits a kerb list in the kerb form; everyone else reads its details.
+    if (can && type === 'timed') return shell(<KerbEdit d={d as Parameters<typeof KerbEdit>[0]['d']} header={header} />);
     const g = d.list.segment ?? {};
     const sum = all.find((x) => x.id === d.id);
-    const pts = Array.isArray(g.points) ? g.points.length : 0;
     const row = (k: string, v: React.ReactNode, testId?: string) => <><dt className="text-civic-neutral-600">{k}</dt><dd data-testid={testId}>{v}</dd></>;
     return shell(
       <Card>
         {header}
-        <Muted small>A kerb list has no plate entries. Its restrictions and signs are published from the kerb release, not edited on handsets. Officers report a missing or wrong list from the handset.</Muted>
+        <Muted small>{type === 'timed' ? 'Team supervisors and the compliance lead edit kerb lists. Officers report a missing or wrong list from the handset.'
+          : 'Officers report a missing or wrong list from the handset.'}</Muted>
         <dl className="mt-3 grid grid-cols-[10rem_1fr] gap-x-4 gap-y-1.5 text-sm">
           {row('Street', [g.side, g.street].filter(Boolean).join(' ') || '—')}
           {row('Between', [g.fromStreet, g.toStreet].filter(Boolean).join(' and ') || '—')}
           {row('Suburb', g.suburb || '—')}
-          {row('Map position', pts ? `Set (${pts === 2 ? 'both ends' : 'one end'})` : 'Not set', 'list-map-position')}
+          {row('Map position', positionText(Array.isArray(g.points) ? g.points : undefined), 'list-map-position')}
           {row('PEA / RPA', [d.list.patrolZone && `PEA ${d.list.patrolZone}`, d.list.rpa && `RPA ${d.list.rpa}`].filter(Boolean).join(' · ') || '—')}
           {row('Signs', (sum?.codes ?? []).map(controlLabel).join(' · ') || '—')}
           {row('Payment', [...(sum?.payStay ?? []).map((z) => `PayStay ${z}`), ...(sum?.meters ?? []).map((m) => `Meter ${m}`)].join(' · ') || '—')}

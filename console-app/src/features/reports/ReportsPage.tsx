@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
 import { Drawer } from '../../components/Drawer';
 import { Button, Input, Select, inputClass } from '../../components/form';
 import { AuthImage, Card, MapLink, Muted, Pill, Table, stamp, useToast, type Tone } from '../../components/ui';
@@ -22,8 +23,9 @@ const KindTag = ({ r }: { r: Report }) =>
 
 /**
  * Lists › Reports (decision 3c; designs approved as decision 3d, `ws1/designs/reports-*`). Officers
- * report a missing list, or a kerb list's missing restrictions, from the handset. A manager links
- * the report to the kerb list published for it, or closes it with a reason; each report keeps its
+ * report a missing list, or a kerb list's missing restrictions, from the handset. A manager publishes
+ * the kerb list from the report (decision 3f), links the report to a list already published, or
+ * closes it with a reason; each report keeps its
  * own audit trail. Status shows only under All: elsewhere it would repeat the filter.
  */
 export default function ReportsPage() {
@@ -103,6 +105,7 @@ export default function ReportsPage() {
 function ReportDetail({ r, all, reasons, officer, mgr }: { r: Report; all: Report[]; reasons: Record<string, string>; officer: (n: string | null) => string; mgr: boolean }) {
   const toast = useToast();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const [mode, setMode] = useState<'view' | 'link' | 'close'>('view');
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
@@ -179,7 +182,8 @@ function ReportDetail({ r, all, reasons, officer, mgr }: { r: Report; all: Repor
 
       {mgr && r.status === 'open' && mode === 'view' ? (
         <div className="flex flex-wrap gap-2 border-t border-civic-neutral-200 pt-3" data-testid="report-actions">
-          <Button kind="primary" data-testid="report-link" onClick={() => { setSearch(''); setListId(''); setMode('link'); }}>Link published list…</Button>
+          <Button kind="primary" data-testid="report-publish" onClick={() => navigate(`/reports/${encodeURIComponent(r.id)}/publish`)}>Publish list…</Button>
+          <Button data-testid="report-link" onClick={() => { setSearch(''); setListId(''); setMode('link'); }}>Link published list…</Button>
           <Button data-testid="report-close" onClick={() => { setReason(''); setNote(''); setMode('close'); }}>Close…</Button>
         </div>
       ) : null}

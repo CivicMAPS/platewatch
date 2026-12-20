@@ -138,9 +138,10 @@ export function draftFromList(l: Partial<TimedList>): KerbDraft {
     subFrom: g?.subFrom ?? '', subTo: g?.subTo ?? '', bays: bayText(l.bays), roadSegmentId: l.roadSegmentId ?? '',
     patrolZone: l.patrolZone ?? '', patrolZoneName: l.patrolZoneName ?? '', rpa: l.rpa ?? '',
     noTimedRestrictions: l.noTimedRestrictions === true, noPermitRestrictions: l.noPermitRestrictions === true,
-    restrictions: (l.restrictions ?? []).map((r) => ({
-      id: r.id, code: r.code, limit: String(r.limitMinutes ?? ''), days: [...r.days], allDay: r.allDay,
-      startTime: r.startTime, endTime: r.endTime, grace: String(r.graceMinutes ?? 0), spaceType: r.spaceType ?? 'timed', description: r.description ?? '',
+    // Read defensively: lists published from files may leave restriction fields out.
+    restrictions: (l.restrictions ?? []).map((r, i) => ({
+      id: r.id || `r-${i + 1}`, code: r.code ?? '', limit: Number.isFinite(r.limitMinutes) ? String(r.limitMinutes) : '', days: [...(r.days ?? [])], allDay: r.allDay === true,
+      startTime: r.startTime ?? '', endTime: r.endTime ?? '', grace: String(r.graceMinutes ?? 0), spaceType: r.spaceType ?? 'timed', description: r.description ?? '',
     })),
     ...paymentText(l.payment),
     allowListIds: [...(l.allowListIds ?? [])],

@@ -386,6 +386,57 @@ async function main() {
     const statuses = await p.$$eval('[data-testid=reports-table] table tbody tr', (rs) => rs.map((r) => r.lastElementChild?.textContent).sort().join());
     check(statuses === 'closed,published', 'a manager closes a report with a reason (Other needs a note) and links another to its published list; each shows under All', statuses);
 
+    // Publish list… (decisions 3e/3f, design kerb-form-publish): the kerb form prefilled from a report
+    // (gold outline), the report beside it; publishing marks the report published and the list
+    // starts at the report's location. The published list then opens in the same form to edit.
+    await reportUp('smk-new', { kind: 'missing_list', street: 'Trial Street', fromStreet: 'Demo Road', toStreet: 'Example Parade', suburb: 'Testville', note: '2P 8am-6pm Mon-Sat (smoke)', location: { lat: -37.835, lng: 144.955, accuracyM: 6 } });
+    await p.click('[data-testid=reports-show-open]');
+    await until(async () => (await reportRows()).join() === 'Trial Street', 'the new open report');
+    await openReport('Trial Street');
+    await clickUntil(p, '[data-testid=report-publish]', shown('[data-testid=kerb-form][data-mode=publish]'));
+    const pre = await p.$$eval('[data-prefilled=true]', (e) => e.map((x) => x.dataset.testid).sort().join());
+    check(pre === 'kerb-fromStreet,kerb-side-select,kerb-street,kerb-suburb,kerb-toStreet', 'Publish list… opens the kerb form prefilled from the report, outlined in gold', pre);
+    check((await p.$eval('[data-testid=kerb-report-note]', (e) => e.textContent)) === '2P 8am-6pm Mon-Sat (smoke)', 'the report\'s note and photo sit beside the form', 'note');
+    await p.click('[data-testid=kerb-submit]');
+    await until(() => p.evaluate(shown('[data-testid=kerb-r-error]')), 'the sign code required');
+    await p.type('[data-testid=kerb-r-code]', '2p');
+    await p.type('[data-testid=kerb-patrolZone]', '12');
+    const kerbName = await p.$eval('[data-testid=kerb-name]', (e) => e.textContent);
+    check(kerbName === 'N TRIAL ST, demo rd & example pde', 'the list is named from the segment', kerbName);
+    check(await p.$eval('[data-testid=kerb-startAtReport]', (e) => e.checked), 'the list starts at the report\'s location', 'checked');
+    await p.screenshot({ path: join(shots, 'console-next-kerb-publish.png') });
+    // On a phone the report sits above the form (design kerb-form-publish-phone), with no sideways scroll.
+    await p.setViewport({ width: 412, height: 860 });
+    const phone = await p.evaluate(() => ({
+      reportFirst: document.querySelector('[data-testid=kerb-report]').getBoundingClientRect().top < document.querySelector('[data-testid=kerb-segment]').getBoundingClientRect().top,
+      scroll: document.documentElement.scrollWidth,
+    }));
+    check(phone.reportFirst && phone.scroll <= 412, 'on a phone the report is above the form, with no sideways scroll', JSON.stringify(phone));
+    await p.screenshot({ path: join(shots, 'console-next-kerb-publish-phone.png'), fullPage: true });
+    await p.setViewport({ width: 1440, height: 900 });
+    await clickUntil(p, '[data-testid=kerb-submit]', shown('[data-testid=kerb-form][data-mode=edit]'));
+    check((await p.$eval('[data-testid=list-map-position]', (e) => e.textContent)) === 'Set (one end)', 'Publish list publishes it and opens it in the form: placed at the report', 'Set (one end)');
+    await until(() => p.evaluate(() => [...document.querySelectorAll('[data-testid=kerb-facts] [data-trail-action]')].some((r) => r.dataset.trailAction === 'list_published')
+      || !!document.querySelector('[data-testid=kerb-facts] [data-testid=person-trail-toggle]')), 'the list\'s trail');
+    check((await p.$eval('[data-testid=kerb-facts-reports]', (e) => e.textContent)) === '1 linked', 'the list\'s facts show its report', '1 linked');
+    // Edit: the allowance typed, saved and published.
+    await p.$eval('[data-testid=kerb-r-limit]', (e) => e.select());
+    await p.type('[data-testid=kerb-r-limit]', '90');
+    // The "Published" toast may still cover the button: click it in the page, not at its position.
+    await clickUntil(p, '[data-testid=kerb-submit]', () => !!document.querySelector('[data-testid=toast]')?.textContent.startsWith('Saved N TRIAL ST'));
+    const read = (path) => fetch(ORIGIN + path, { headers: { Authorization: `Bearer ${TOKEN}`, 'X-Staff-Id': 'S1' } }).then((r) => r.json());
+    const kerbList = (await read('/api/console/lists')).lists.find((l) => l.name === kerbName);
+    const kerbSaved = await read(`/api/console/lists/${kerbList.id}`);
+    check(kerbSaved.list.restrictions[0].limitMinutes === 90 && kerbSaved.list.restrictions[0].code === '2P' && kerbSaved.list.patrolZone === '12',
+      'Save and publish stores the edit', JSON.stringify(kerbSaved.list.restrictions[0]));
+    await p.screenshot({ path: join(shots, 'console-next-kerb-edit.png') });
+    await p.goto(`${ORIGIN}/console/next/reports`);
+    await p.click('[data-testid=reports-show-all]');
+    await openReport('Trial Street');
+    await until(() => p.evaluate((n) => document.querySelector('[data-testid=report-outcome]')?.textContent === `Published · ${n}`, kerbName), 'the report marked published');
+    check(true, 'the report is marked published with its new list', kerbName);
+    await p.keyboard.press('Escape');
+
     // Roster: add an officer (an officer number is required), set a patrol area, and update a record. No shift tick (D52).
     await p.goto(`${ORIGIN}/console/next/roster`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-staff-row="O1"]')), 'the roster');

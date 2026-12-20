@@ -104,6 +104,26 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 20/12/2026 · E (part 2): the console kerb list form, built to the approved designs
+
+- `console-app/src/features/lists/KerbForm.tsx` is one form for both uses, with the fields of the handset's `listForm.ts` and the checks in `src/lib/kerbForm.ts`:
+  - street segment (From is the east or south end), parts, bays, road segment ID and the list name from the segment;
+  - enforcement area and the two "no restrictions" flags;
+  - restriction rows: sign code, allowance (from the code unless typed), days with All day, HH:MM hours, grace, space type, and notes on the row's own line;
+  - paid parking, linked permit lists and map position.
+- Report fields prefilled from a report have a gold outline while they keep the report's value.
+- Layout:
+  - On wide screens each restriction row is one table line. Notes moved to their own line under the row, because the design's single line has no room left for them at this width.
+  - Below that, rows are two-column cards. On a phone the report sits above the form.
+- Publish: "Publish list…" in the report drawer (`ReportsPage.tsx`, beside Link and Close) opens `/reports/:id/publish` (`PublishFromReport.tsx`). The report's photo, note, officer, time and Map link are beside the form, and "Start from where the report was made" is ticked. Publishing opens the new list in the edit form.
+- Edit: `ListEditor.tsx` shows `KerbEdit.tsx` to managers. It has the list's facts (published, scanned today, reports) and its own trail beside the form, and handles `changed` (Reopen) and `duplicate_name` (Open the other list). Others still see the read-only details, with new wording.
+- Input text shows in capitals: the CivicMAPS stylesheet's owner rule (all text entry after sign-in is uppercase), as everywhere in the console.
+- Observation: a toast sits over the bottom-right Save button for its 4 seconds. The smoke clicks in the page; to raise with the owner if it bothers users.
+- Smoke (`smoke-console-next.mjs`): a third made-up report goes from Publish list… to the prefilled form (gold fields, note beside it) to the sign code required. Then it checks the name from the segment, the phone layout (report first, no sideways scroll), the publish (placed at the report, "1 linked"), an edit saved and stored, and the report marked "Published · <name>".
+- Tests: `tests/kerbForm.test.ts` (10).
+- Checked: typecheck; Vitest 142 files, 1,811 passed; server:build; console:build; smoke:console-next; smoke:sign-in.
+- Next: update PR #112's title and body. The remaining items need the owner (see Outstanding work).
+
 ### 20/12/2026 · E (part 1): server routes for the kerb list form
 
 - New shared module `src/lib/kerbForm.ts`, used by the server now and by the console form next. It holds the form draft, `kerbProblems` (the handset's checks), `buildKerbList`, `draftFromReport` / `draftFromList`, `directionProblem` and `kerbKey`.

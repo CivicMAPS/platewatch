@@ -104,6 +104,12 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 20/12/2026 · WS2 sightings designs sent for approval (#113)
+
+- `ws2/designs/`: `sightings-mock.html` and 11 screenshots (desktop light, dark, each filter open, one officer, empty, new scans on page 2, governance across branches; phone list and filter sheet). Made-up data only.
+- The design and the owner's four open questions are in `ws2/designs/README.md`.
+- Nothing is built. Next: the owner's answers, then WS2 part A (the server: paged and filtered `GET /api/console/scans`, the filter options route, and indexes).
+
 ### 20/12/2026 · v1.7.0 tagged and published
 
 - The owner pushed `v1.7.0` on `7af3407` and published the GitHub release.

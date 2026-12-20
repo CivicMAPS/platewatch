@@ -3,7 +3,7 @@ import { BACKUP_SCHEMA, createBackup, parseBackup, restoreBackup, sanitisePaymen
 import { clearDismissed, closeDb, getDismissed, getOutbox, getScan, removeOutbox, saveDismissed, saveScan } from '../src/lib/db';
 import { findPermits, flagApplies } from '../src/lib/engine';
 import { GeoTracker } from '../src/lib/geo';
-import { buildReport, getRestrictionReport, reportJson, saveRestrictionReport } from '../src/lib/restrictionReport';
+import { buildMissingListReport, buildReport, getRestrictionReport, reportJson, saveRestrictionReport } from '../src/lib/restrictionReport';
 import type { AllowList, DismissedCapture, GeoFix, PaymentCheck, ScanRecord } from '../src/lib/types';
 import { timed } from './fixtures';
 
@@ -32,6 +32,15 @@ describe('backup import', () => {
     expect(ok?.type === 'timed' && [ok.segment.subFrom, ok.segment.subTo, ok.roadSegmentId, ok.bays]).toEqual(['Bay 58', 'Bay 72', '20055', [58, 59]]);
     const [bad] = parseBackup(file([{ ...timed(), segment: { ...seg, subFrom: 5, subTo: null }, roadSegmentId: 20055, bays: ['x', 3] }])).lists;
     expect(bad?.type === 'timed' && [bad.segment.subFrom, bad.segment.subTo, bad.roadSegmentId, bad.bays]).toEqual([undefined, undefined, undefined, [3]]);
+  });
+
+  it("keeps a segment's published points and drops malformed ones (owner 18/12/2026)", () => {
+    const seg = { street: 'Ashley Street', fromStreet: 'Clarendon Street', toStreet: 'Halstead Street', side: 'north', suburb: 'South Melbourne' };
+    const pts = [{ lat: -37.8312, lng: 144.9581 }, { lat: -37.8318, lng: 144.9562 }];
+    const [ok] = parseBackup(file([{ ...timed(), segment: { ...seg, points: pts } }])).lists;
+    expect(ok?.type === 'timed' && ok.segment.points).toEqual(pts);
+    const [bad] = parseBackup(file([{ ...timed(), segment: { ...seg, points: [{ lat: 'x', lng: 1 }, { lat: 0, lng: 0 }, { lat: 95, lng: 144 }] } }])).lists;
+    expect(bad?.type === 'timed' && 'points' in bad.segment).toBe(false);
   });
 
   it('keeps a parking area number and drops a malformed one', () => {
@@ -183,6 +192,20 @@ describe('backup: patrol zone, RPA and dismissed captures', () => {
     expect(await reportJson(restored)).toEqual(await reportJson(pending));
     expect(await getRestrictionReport(delivered.id)).toBeDefined();
     expect(await getOutbox()).toEqual([expect.objectContaining({ kind: 'restrictionReport', id: pending.id })]);
+  });
+
+  it('restores a missing-list report (decision 3c), which names no list', async () => {
+    const r = buildMissingListReport({ street: 'Acland Street', fromStreet: 'Barkly St', toStreet: 'Carlisle St', suburb: 'St Kilda', side: 'east', note: '', officerNumber: '4471',
+      photo: { image: new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' }), sha256: 'b'.repeat(64), capturedAt: 9 }, location: null });
+    if ('error' in r) throw new Error(r.error);
+    await saveRestrictionReport(r);
+    const full = await (await createBackup(true, 'test')).text();
+    await closeDb();
+    await new Promise<void>((res) => { const d = indexedDB.deleteDatabase('platewatch'); d.onsuccess = () => res(); d.onerror = () => res(); });
+    await restoreBackup(full, false);
+    const restored = (await getRestrictionReport(r.id))!;
+    expect(restored.kind).toBe('missing_list');
+    expect(await reportJson(restored)).toEqual(await reportJson(r));
   });
 
   it('drops malformed dismissed entries', () => {

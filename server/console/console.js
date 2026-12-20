@@ -732,7 +732,7 @@ const VIEWS = {
         select('source', 'Source', [['', 'All'], ['system', 'System'], ['officer', 'Officer']]),
         select('pea', 'PEA', [['', 'All'], ['-', 'None'], ...zones.map((z) => [z, z])]),
         select('rpa', 'RPA', [['', 'All'], ['-', 'None'], ...areas.map((a) => [a, a])]),
-        select('show', 'Show', [['', 'All lists'], ['names', `Same name (${named.size})`], ['duplicates', `Duplicates (${dupCount})`], ['unsigned', 'Kerbs with no signs'], ['selected', `Selected (${ui.selected.size})`]]),
+        select('show', 'Show', [['', 'All lists'], ['names', `Same name (${named.size})`], ['duplicates', `Duplicates (${dupCount})`], ['unsigned', 'Kerbs with no signs'], ['unplaced', `Kerbs with no map position (${all.filter(isUnplaced).length})`], ['selected', `Selected (${ui.selected.size})`]]),
         ui.q || ui.type || ui.source || ui.pea || ui.rpa || ui.show ? h('button', { class: 'btn', 'data-testid': 'lists-clear', onclick: () => { Object.assign(ui, { q: '', type: '', source: '', pea: '', rpa: '', show: '', page: 1 }); draw(); } }, 'Clear') : null),
       ui.show === 'duplicates' ? h('p', { class: 'muted small' }, 'Two or more lists on the same kerb (street, cross streets, side and part). Each group is shown together; keep one list and delete the others.') : null,
       ui.show === 'names' ? h('p', { class: 'muted small' }, 'Permit and hot lists whose names match when case, spacing and leading zeros are ignored (COPP-RPA-9 = COPP-RPA-09). Each group is shown together: Merge… combines its entries into one list, one entry per plate, and deletes the others.') : null,
@@ -879,6 +879,7 @@ function filterLists(all, ui, dup, named = new Map()) {
     (ui.show !== 'duplicates' || dup.has(l.id)) &&
     (ui.show !== 'names' || named.has(l.id)) &&
     (ui.show !== 'unsigned' || ((l.type === 'timed') && !(l.codes || []).length)) &&
+    (ui.show !== 'unplaced' || isUnplaced(l)) &&
     (ui.show !== 'selected' || ui.selected.has(l.id)) &&
     (!words.length || (() => { const hay = listHaystack(l); return words.every((w) => hay.includes(w)); })()));
   if (ui.show === 'duplicates') out.sort((x, y) => (kerbKey(x) || '').localeCompare(kerbKey(y) || '') || (x.source === y.source ? 0 : x.source === 'system' ? -1 : 1));
@@ -943,6 +944,9 @@ async function deleteServerList(l) {
 }
 
 /* ───────────── Owner 18/12/2026: open a list, edit its entries, merge lists with the same name ───────────── */
+
+/** A kerb list with no published map position (owner 18/12/2026): it cannot be ordered nearest first on a handset. */
+const isUnplaced = (l) => (l.type === 'timed' || l.type === 'permit_zone') && !(l.segment && l.segment.placed);
 
 /** Mirrors src/lib/listDuplicates.ts listNameKey: case, punctuation and leading zeros ignored (COPP-RPA-9 = COPP-RPA-09). */
 function listNameKey(name) {
@@ -1068,11 +1072,12 @@ function listEditor() {
     const sum = summaries.find((x) => x.id === d.id) || {};
     const g = l.segment || {};
     return h('section', { class: 'card' }, header,
-      h('p', { class: 'notice' }, 'A kerb list has no plate entries. Its restrictions and signs are edited on a handset (Edit list) or republished from the kerb release.'),
+      h('p', { class: 'notice' }, 'A kerb list has no plate entries. Its restrictions and signs are published from the kerb release, not edited on handsets. Officers report a missing or wrong list from the handset.'),
       h('dl', { class: 'kv' },
         h('dt', {}, 'Street'), h('dd', {}, [g.side, g.street].filter(Boolean).join(' ') || '—'),
         h('dt', {}, 'Between'), h('dd', {}, [g.fromStreet, g.toStreet].filter(Boolean).join(' and ') || '—'),
         h('dt', {}, 'Suburb'), h('dd', {}, g.suburb || '—'),
+        h('dt', {}, 'Map position'), h('dd', { 'data-testid': 'list-map-position' }, Array.isArray(g.points) && g.points.length ? `Set (${g.points.length === 2 ? 'both ends' : 'one end'})` : 'Not set'),
         h('dt', {}, 'PEA / RPA'), h('dd', {}, [l.patrolZone && `PEA ${l.patrolZone}`, l.rpa && `RPA ${l.rpa}`].filter(Boolean).join(' · ') || '—'),
         h('dt', {}, 'Signs'), h('dd', {}, (sum.codes || []).map(controlLabel).join(' · ') || '—'),
         h('dt', {}, 'Payment'), h('dd', {}, [...(sum.payStay || []).map((z) => `PayStay ${z}`), ...(sum.meters || []).map((m) => `Meter ${m}`)].join(' · ') || '—')));

@@ -48,3 +48,19 @@ export function temporaryPassword(): string {
   const bytes = randomBytes(16);
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
 }
+
+/**
+ * A handset PIN (D51): exactly 6 digits, set by the officer. Refused: one digit repeated, a run up
+ * or down (123456, 987654), a repeated pair or triple (121212, 123123) and the officer's own
+ * badge number. The PIN only unlocks a live session; five wrong tries end it.
+ */
+export function pinProblem(pin: unknown, badgeNumber?: string | null): string | null {
+  if (typeof pin !== 'string' || !/^\d{6}$/.test(pin)) return 'A PIN is 6 digits.';
+  const d = [...pin].map(Number);
+  const steps = d.slice(1).map((x, i) => (x - d[i]! + 10) % 10);
+  if (steps.every((s) => s === 0)) return 'Choose a PIN that is not one digit repeated.';
+  if (steps.every((s) => s === 1) || steps.every((s) => s === 9)) return 'Choose a PIN that is not a run of digits.';
+  if (pin === pin.slice(0, 2).repeat(3) || pin === pin.slice(0, 3).repeat(2)) return 'Choose a PIN that is not a repeated pattern.';
+  if (badgeNumber && badgeNumber.length >= 4 && pin.includes(badgeNumber)) return 'Choose a PIN that does not contain your officer number.';
+  return null;
+}

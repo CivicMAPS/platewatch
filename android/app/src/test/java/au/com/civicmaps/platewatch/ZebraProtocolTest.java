@@ -99,4 +99,17 @@ public class ZebraProtocolTest {
         assertEquals(832, ZebraProtocol.maximum("ZQ521"));
         assertEquals(0, ZebraProtocol.maximum("Other ZQ630"));
     }
+
+    @Test public void fieldPrinterUsesConfiguredWidthWithinPhysicalMaximum() throws Exception {
+        String probe = PROBE.replace("384", "380").replace("Plus,V1,", "Plus-200dpi,V101.21.26Z,");
+        ZebraProtocol s = session(probe + READY + READY);
+        ZebraProtocol.Profile p = s.inspect("", false);
+        assertEquals(384, p.maximum);
+        assertEquals(380, p.width);
+        assertThrows(IllegalArgumentException.class, () -> s.print(p,384,"continuous",JOB));
+        assertThrows(IllegalArgumentException.class, () -> s.print(p,380,"continuous",JOB));
+        assertThrows(IllegalArgumentException.class, () -> s.print(p,379,"continuous",JOB.replace("384","379")));
+        assertFalse(out.toString().contains("^XA"));
+        assertTrue(s.print(p,380,"continuous",JOB.replace("384","380")));
+    }
 }

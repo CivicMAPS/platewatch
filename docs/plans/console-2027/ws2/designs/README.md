@@ -42,9 +42,11 @@ All data in them is made up. The mock is `sightings-mock.html`. Open it with `?w
   - On any other page the rows stay put. A bar says "N new sightings since this page opened", with "Back to newest".
 - **Not in WS2.** Clicking a row opens the sighting drawer, which is WS3. Export is out of scope.
 
-## Questions for the owner
+## Approved, 20/12/2026
 
-1. **Live updates:** is a "N new sightings" bar on page 2 and later right, instead of rows moving while you read?
-2. **Hidden columns:** is hiding the Officer column when one officer is chosen, and the date when Today is set, right?
-3. **Type filter:** besides offence codes, Overstay and Valid permit, should the outcomes Within allowance and Recorded also be filters?
-4. **Governance:** is Every branch the default for governance and audit staff, or their own branch first?
+The owner approved these designs and answered yes to all four questions:
+
+1. **New scans:** on page 2 and later, a "N new sightings" bar; the rows do not move.
+2. **Repeated columns:** the Officer column is hidden when one officer is chosen, and the date is hidden when Today is set.
+3. **Type filter:** Within allowance and Recorded are filters too, beside the offence codes, Overstay and Valid permit.
+4. **Governance and audit staff** start on Every branch.

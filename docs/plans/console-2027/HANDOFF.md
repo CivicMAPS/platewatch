@@ -104,6 +104,24 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 20/12/2026 · WS2 part A1: Sightings paged and filtered on the server (#113)
+
+- The owner approved the WS2 designs and said yes to all four questions. Governance and audit staff start on Every branch.
+- `server/sightings.ts`:
+  - `GET /api/console/scans` now pages and filters, moved out of `app.ts`.
+    - Parameters: `page`, `size` (50, 100, 150 or 200), `from`/`to` (council days) or `today=1`, `area` (`pe:` or `rp:`), `type` (offence code or outcome) and `officer`.
+    - The response adds `total`, `page` and `size`.
+    - Any bad value gives 400.
+    - `limit` alone keeps the old answer.
+  - `GET /api/console/sightings/filters` returns the PE areas, RP areas, types and officers. Officers who have left, and numbers no longer on the roster, are included as `left: true`.
+- Migration `032_sightings_indexes`: additive indexes only.
+- Tests: `tests/sightings.test.ts` (34). They cover each filter, all filters together, paging edges, the Melbourne day across the start of daylight saving, bad input, the filter choices, and another council's data never returned.
+- Timing on 100,000 synthetic scans:
+  - first page 3–14 ms;
+  - with an offence code, about 140 ms, because of the warning check in the scan's data;
+  - filter choices 13 ms.
+- Next: part A2, governance across branches. Then part B, the interface on the WS1 parts.
+
 ### 20/12/2026 · WS2 sightings designs sent for approval (#113)
 
 - `ws2/designs/`: `sightings-mock.html` and 11 screenshots (desktop light, dark, each filter open, one officer, empty, new scans on page 2, governance across branches; phone list and filter sheet). Made-up data only.

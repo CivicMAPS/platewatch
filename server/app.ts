@@ -26,6 +26,7 @@ import { ON_DUTY_SQL, registerDuty } from './duty';
 import { registerSafetyAliases } from './safetyAliases';
 import { principalOf, staffRoleOf, type Principal } from './principal';
 import { registerLists, type ListMode } from './lists';
+import { registerSightings } from './sightings';
 import { registerReleases, type UpdateDefaults } from './releases';
 import { ProviderUnavailable, type PaymentProvider } from './paymentProvider';
 import { registerPay, type PayConfig } from './pay/portal';
@@ -1022,16 +1023,7 @@ export function createApp(db: Db, cfg: Config) {
     return { status: row.status };
   });
 
-  r.on('GET', '/api/console/scans', async (c) => {
-    await staffAuth(c);
-    const limit = Math.min(500, Number(c.url.searchParams.get('limit')) || 100);
-    const rows = await db.query(
-      `select s.id, s.plate, s.outcome, s.captured_at, s.officer_number, s.officer_source, s.claimed_officer, s.list_id, s.lat, s.lng, s.accuracy_m, (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, (e.scan_id is not null) as has_evidence, s.data->'payment' as payment, s.data->'warning' as warning
-       from scans s left join evidence e on e.scan_id = s.id order by s.captured_at desc limit $1`,
-      [limit],
-    );
-    return { scans: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, officerSource: s.officer_source ?? null, ...(s.claimed_officer ? { claimedOfficer: s.claimed_officer } : {}), listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning })) };
-  });
+  registerSightings(r, db, { staffAuth, timeZone: cfg.safety.timeZone, now });
 
   r.on('GET', '/api/console/scans/:id/thumb', async (c) => {
     await staffAuth(c);

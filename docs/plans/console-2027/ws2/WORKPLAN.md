@@ -2,6 +2,14 @@
 
 Branch: `claude/console-ws2-sightings-filters`. AGENTS.md workflow applies.
 
+## Progress
+
+- 20/12/2026: designs approved (`designs/README.md`).
+- 20/12/2026: Part A1 is built. It covers the API, filter options, indexes and tests, for one branch.
+  - The type parameter is `type`: `701`, `702`, `728`, `overstay`, `permit_valid`, `within_allowance` or `recorded`.
+  - Timing on 100,000 scans, first page: 3–14 ms, or about 140 ms with an offence code.
+- Next is Part A2: governance and audit staff search every branch of their council, Every branch by default. That needs a control-schema grant and a query across that council's branch schemas.
+
 ## Part A: server (can start before WS1 is built)
 
 1. **API.** Extend `GET /api/console/scans` in `server/app.ts` with `page`, `size`, `from`, `to` (council dates, `YYYY-MM-DD`), `today=1`, `area` (`pe:<zone>` or `rp:<rpa>`), `offence`, `officer`. All parameters validated; unknown values give 400. Response adds `total`, `page`, `size`. The existing `limit` keeps working for older callers.

@@ -104,6 +104,14 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 20/12/2026 · v1.7.0 tagged and published
+
+- The owner pushed `v1.7.0` on `7af3407` and published the GitHub release.
+- The tag build (run 50577711716) is green. The signed APK is published for in-app updates: `latest.json` reads 1.7.0, version code 647, commit `7af3407`.
+- #122 (the 1.7.0 deploy log) was merged as `bc98324` on the owner's word, after a clean Codex review and green CI.
+- The release is complete. Only the P8 handset smoke checks remain open, and they need the owner's handsets.
+- Next: the "Update, 20/12/2026" list in the #121 workplan.
+
 ### 20/12/2026 · #112 merged; 1.7.0 deployed; tag waiting on the owner
 
 - Codex's fifth review of `ea82434` found nothing; CI was green; no threads were open. #112 was merged as `7af3407`, on the owner's word of 20/12 ("If all come back clear … complete tag and release phase on latest main").

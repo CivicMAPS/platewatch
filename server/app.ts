@@ -47,6 +47,8 @@ export interface Config {
   appDir?: string;
   /** Console static files. */
   consoleDir: string;
+  /** The new React console (npm run console:build → dist-console/), served at /console/next/ during the port. */
+  consoleNextDir?: string;
   /** CivicMAPS design tokens and fonts (src/styles/civicmaps), served at /console/civicmaps/. */
   tokensDir?: string;
   version: string;
@@ -63,6 +65,11 @@ export interface Config {
   testIssues?: boolean;
   /** WS5: how lists sync (PLATEWATCH_LIST_MODE). Development unless set to enforcementmaps. */
   listMode?: ListMode;
+  /**
+   * Handset sign-in is on (console decision 3c): lists come from the console only, handset lists
+   * stay on the handset, and the EnforcementMAPS list rules apply whatever `listMode` says.
+   */
+  listsLocal?: boolean;
   /** Published app releases for in-app updates (owner 10/12/2026): latest.json, apk/, web/. */
   releases?: PhotoStorage;
   /** The council's update defaults; a device's own device management (e.g. Intune) overrides them. */
@@ -73,6 +80,10 @@ export interface Config {
    */
   principal?: Principal;
   locationAccess?: import('./identity').Identity['locationAccess'];
+  /** Standalone with accounts: the council's sign-in and account events, which the compliance lead's Audit adds. */
+  councilAudit?: (limit: number) => Promise<import('./identity').CouncilAuditRow[]>;
+  /** One account's trail in this council (identity.accountAudit). */
+  accountAudit?: (accountId: string, limit: number) => Promise<import('./identity').CouncilAuditRow[]>;
   /** Duty sign-off ends the officer's handset session (D32): the identity service does it. */
   onDutySignOff?: (e: { accountId: string; tokenHash?: string }) => Promise<void>;
   /** The pay-your-fine portal (owner 17/12/2026) at /pay/<council>/<branch>/; off when absent. */
@@ -97,9 +108,20 @@ const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 const ms = (d: Date | null | undefined) => (d ? d.getTime() : null);
 
 
+/** Decision 3c: why a manager closes a report without linking a list. */
+export const REPORT_CLOSE_REASONS: Record<string, string> = {
+  already_published: 'Already published',
+  duplicate: 'Duplicate report',
+  no_restriction: 'No restriction applies',
+  not_council: 'Not council-managed',
+  other: 'Other',
+};
+
 export function createApp(db: Db, cfg: Config) {
   const now = () => (cfg.now ? cfg.now() : Date.now());
   const r = new Router();
+  // Decision 3c: with handset sign-in on, the EnforcementMAPS list rules apply.
+  const listMode: ListMode = cfg.listsLocal ? 'enforcementmaps' : cfg.listMode ?? 'development';
 
   const auth = cfg.auth ?? developmentAuth(cfg.deviceToken ?? '', cfg.consoleToken ?? '');
   /** The signed-in account (standalone session) or the host's principal (hosted); none on the legacy paths. */
@@ -170,8 +192,9 @@ export function createApp(db: Db, cfg: Config) {
     // Never refuse a Code 1 for want of an officer number: it is raised as "unknown" (device key kept).
     return row?.officer_number?.trim() || 'unknown';
   };
-  const audit = (c: Ctx, action: string, entity: string, id: string, data?: unknown) =>
-    db.query('insert into audit_log (actor, role, action, entity, entity_id, data) values ($1,$2,$3,$4,$5,$6)', [c.staff ? `${c.staff.name} (${c.staff.id})` : 'system', c.staff?.role ?? 'system', action, entity, id, data === undefined ? null : JSON.stringify(data)]);
+  /** Audited as the console staff member, else as `self` (an officer acting from their own handset), else "system". */
+  const audit = (c: Ctx, action: string, entity: string, id: string, data?: unknown, self?: { actor: string; role: string }) =>
+    db.query('insert into audit_log (actor, role, action, entity, entity_id, data) values ($1,$2,$3,$4,$5,$6)', [c.staff ? `${c.staff.name} (${c.staff.id})` : self?.actor ?? 'system', c.staff?.role ?? self?.role ?? 'system', action, entity, id, data === undefined ? null : JSON.stringify(data)]);
   /** Review R07: the class of notice this server acts on (test notices in test issue mode). */
   const modeClass = (): 'test' | 'operational' => (cfg.testIssues ? 'test' : 'operational');
   /**
@@ -269,7 +292,7 @@ export function createApp(db: Db, cfg: Config) {
     const staff = (await db.query<{ patrol_area: PatrolAreaAssignment | null }>(
       'select patrol_area from staff where officer_number = $1 and active', [officer],
     )).rows[0];
-    return { keyId, status: row.status, council: cfg.council, hotAckSeconds: cfg.safety.hotAckSeconds, pools: await poolsFor(officer), patrolArea: staff?.patrol_area ?? null, listMode: cfg.listMode ?? 'development' };
+    return { keyId, status: row.status, council: cfg.council, hotAckSeconds: cfg.safety.hotAckSeconds, pools: await poolsFor(officer), patrolArea: staff?.patrol_area ?? null, listMode, listsLocal: cfg.listsLocal === true };
   });
 
   r.on('POST', '/api/sync', async (c) => {
@@ -732,21 +755,29 @@ export function createApp(db: Db, cfg: Config) {
     return { key, removed: true };
   });
 
-  /** WS3 3.2 (OQ26-14): a missing-restrictions report with its sign photo. Idempotent per report id. */
+  /**
+   * WS3 3.2 (OQ26-14): a missing-restrictions report with its sign photo. Idempotent per report id.
+   * Decision 3c: `kind: 'missing_list'` reports a list that is not on the handset at all, so it names
+   * no list and no listed side.
+   */
   r.on('PUT', '/api/restriction-reports/:id', async (c) => {
     const keyId = await needDevice(c);
     const id = str(c.params.id, 64);
     if (!id) throw new HttpError(400, 'id', 'Report id required.');
     const b = await c.body<{
-      listId?: string; displayId?: string; roadSegmentId?: string; street?: string; fromStreet?: string; toStreet?: string; suburb?: string;
+      kind?: string; listId?: string; displayId?: string; roadSegmentId?: string; street?: string; fromStreet?: string; toStreet?: string; suburb?: string;
       listedSide?: string; side?: string; note?: string; officerNumber?: string; reportedAt?: number;
       location?: { lat?: number; lng?: number; accuracyM?: number } | null;
       photo?: { sha256?: string; jpegBase64?: string };
     }>();
+    const kind = b.kind === undefined || b.kind === 'restrictions' ? 'restrictions' : b.kind === 'missing_list' ? 'missing_list' : null;
+    if (!kind) throw new HttpError(400, 'kind', 'Unknown report kind.');
+    const missing = kind === 'missing_list';
     const sides = ['both', 'north', 'south', 'east', 'west', 'centre', 'odd', 'even'];
     const side = need(str(b.side, 8), 'side');
-    const listedSide = need(str(b.listedSide, 8), 'listedSide');
-    if (!sides.includes(side) || !sides.includes(listedSide)) throw new HttpError(400, 'side', 'Unknown side of street.');
+    const listedSide = missing ? null : need(str(b.listedSide, 8), 'listedSide');
+    if (!sides.includes(side) || (listedSide !== null && !sides.includes(listedSide))) throw new HttpError(400, 'side', 'Unknown side of street.');
+    const listId = missing ? null : need(str(b.listId, 64), 'listId');
     const bytes = Buffer.from(String(b.photo?.jpegBase64 ?? ''), 'base64');
     if (!bytes.length) throw new HttpError(400, 'photo', 'Sign photo required.');
     if (bytes.length > 12 * MB) throw new HttpError(413, 'photo', 'Photo too large.');
@@ -757,14 +788,19 @@ export function createApp(db: Db, cfg: Config) {
     const photoKey = cfg.photos ? `restriction-report-${sha}` : null;
     if (photoKey) await cfg.photos!.put(photoKey, bytes, 'image/jpeg');
     const loc = b.location ?? null;
-    await db.query(
-      `insert into restriction_reports (id, device_key_id, officer_number, list_id, display_id, road_segment_id, street, from_street, to_street, suburb, listed_side, side, note, lat, lng, accuracy_m, photo_sha256, photo_bytes, photo_key, reported_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,to_timestamp($20 / 1000.0))
-       on conflict (id) do nothing`,
-      [id, keyId, str(c.device?.officerNumber ?? b.officerNumber, 16) || null, need(str(b.listId, 64), 'listId'), str(b.displayId, 64) || null, str(b.roadSegmentId, 64) || null,
+    const inserted = await db.query(
+      `insert into restriction_reports (id, device_key_id, officer_number, list_id, display_id, road_segment_id, street, from_street, to_street, suburb, listed_side, side, note, lat, lng, accuracy_m, photo_sha256, photo_bytes, photo_key, reported_at, kind)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,to_timestamp($20 / 1000.0),$21)
+       on conflict (id) do nothing returning id`,
+      [id, keyId, str(c.device?.officerNumber ?? b.officerNumber, 16) || null, listId, missing ? null : str(b.displayId, 64) || null, missing ? null : str(b.roadSegmentId, 64) || null,
         need(str(b.street, 200), 'street'), need(str(b.fromStreet, 200), 'fromStreet'), need(str(b.toStreet, 200), 'toStreet'), str(b.suburb, 120) || null,
-        listedSide, side, str(b.note, 500) || null, num(loc?.lat) ?? null, num(loc?.lng) ?? null, num(loc?.accuracyM) ?? null, sha, photoKey ? null : bytes, photoKey, reportedAt],
+        listedSide, side, str(b.note, 500) || null, num(loc?.lat) ?? null, num(loc?.lng) ?? null, num(loc?.accuracyM) ?? null, sha, photoKey ? null : bytes, photoKey, reportedAt, kind],
     );
+    // The report's own trail (decision 3b/3c) starts with its receipt, as the officer who sent it.
+    if (inserted.rowCount) {
+      const officer = str(c.device?.officerNumber ?? b.officerNumber, 16) || 'unknown';
+      await audit(c, 'report_received', 'restriction_report', id, { kind }, { actor: `officer ${officer}`, role: 'officer' });
+    }
     return { id, received: true };
   });
 
@@ -824,6 +860,7 @@ export function createApp(db: Db, cfg: Config) {
       select 'alerts_active' k, count(*)::text n from alerts where status in ('active', 'radio_requested', 'acknowledged')
       union all select 'void_requests', count(*)::text from infringements where status = 'void_requested'
       union all select 'devices_pending', count(*)::text from devices where status = 'pending'
+      union all select 'reports_open', count(*)::text from restriction_reports where status = 'open'
       union all select 'issued_today', count(*)::text from infringements where case_class = $2 and issued_at >= (date_trunc('day', now() at time zone $1) at time zone $1)
       union all select 'scans_today', count(*)::text from scans where captured_at >= (date_trunc('day', now() at time zone $1) at time zone $1)`, [cfg.safety.timeZone, modeClass()]);
     return Object.fromEntries(q.rows.map((x) => [x.k, Number(x.n)]));
@@ -1127,14 +1164,68 @@ export function createApp(db: Db, cfg: Config) {
   /** WS3 3.2: missing-restrictions reports for CommandMAPS (newest first). */
   r.on('GET', '/api/console/restriction-reports', async (c) => {
     await staffAuth(c);
-    const rows = await db.query('select id, officer_number, list_id, display_id, road_segment_id, street, from_street, to_street, suburb, listed_side, side, note, lat, lng, accuracy_m, photo_sha256, reported_at, received_at, status from restriction_reports order by received_at desc limit 300');
+    const rows = await db.query(`select r.id, r.kind, r.officer_number, r.list_id, r.display_id, r.road_segment_id, r.street, r.from_street, r.to_street, r.suburb, r.listed_side, r.side, r.note, r.lat, r.lng, r.accuracy_m,
+        r.photo_sha256, r.reported_at, r.received_at, r.status, r.resolved_at, r.resolved_by, r.published_list_id, r.close_reason, r.close_note, l.body->>'name' as published_list_name
+      from restriction_reports r left join lists l on l.id = r.published_list_id order by r.received_at desc limit 300`);
     return {
       reports: rows.rows.map((x) => ({
-        id: x.id, officerNumber: x.officer_number, listId: x.list_id, displayId: x.display_id, roadSegmentId: x.road_segment_id, street: x.street, fromStreet: x.from_street, toStreet: x.to_street, suburb: x.suburb,
-        listedSide: x.listed_side, side: x.side, sideCorrected: x.side !== x.listed_side, note: x.note, location: x.lat === null ? null : { lat: x.lat, lng: x.lng, accuracyM: x.accuracy_m },
+        id: x.id, kind: x.kind, officerNumber: x.officer_number, listId: x.list_id, displayId: x.display_id, roadSegmentId: x.road_segment_id, street: x.street, fromStreet: x.from_street, toStreet: x.to_street, suburb: x.suburb,
+        listedSide: x.listed_side, side: x.side, sideCorrected: x.listed_side !== null && x.side !== x.listed_side, note: x.note, location: x.lat === null ? null : { lat: x.lat, lng: x.lng, accuracyM: x.accuracy_m },
         photoSha256: x.photo_sha256, reportedAt: ms(x.reported_at), receivedAt: ms(x.received_at), status: x.status,
+        resolvedAt: ms(x.resolved_at), resolvedBy: x.resolved_by, publishedListId: x.published_list_id, publishedListName: x.published_list_name ?? null,
+        closeReason: x.close_reason, closeNote: x.close_note,
       })),
+      closeReasons: REPORT_CLOSE_REASONS,
     };
+  });
+
+  /**
+   * Decision 3c: a manager settles an open report. Linked: the kerb list published for it (a system
+   * list on this server). Closed: with a reason, and a note when the reason is "other".
+   */
+  const settleReport = async (c: Ctx, id: string, set: { status: 'published' | 'closed'; listId?: string; reason?: string; note?: string }) => {
+    const s = await staffAuth(c, MANAGER_ROLES);
+    const by = `${s.name} (${s.id})`;
+    const row = (await db.query<{ status: string }>(
+      `update restriction_reports set status = $2, resolved_at = now(), resolved_by = $3, published_list_id = $4, close_reason = $5, close_note = $6
+       where id = $1 and status = 'open' returning status`,
+      [id, set.status, by, set.listId ?? null, set.reason ?? null, set.note || null],
+    )).rows[0];
+    if (!row) {
+      const exists = (await db.query('select 1 from restriction_reports where id = $1', [id])).rowCount;
+      throw exists ? new HttpError(409, 'not_open', 'This report has already been settled.') : new HttpError(404, 'not_found', 'No such report.');
+    }
+    await audit(c, set.status === 'published' ? 'report_published' : 'report_closed', 'restriction_report', id,
+      set.status === 'published' ? { listId: set.listId } : { reason: set.reason, note: set.note || undefined });
+    return { id, status: set.status };
+  };
+
+  r.on('POST', '/api/console/restriction-reports/:id/link', async (c) => {
+    const id = need(str(c.params.id, 64), 'id');
+    const b = await c.body<{ listId?: string }>();
+    const listId = need(str(b.listId, 128), 'listId');
+    const list = (await db.query("select 1 from lists where id = $1 and source = 'system' and deleted_at is null", [listId])).rowCount;
+    if (!list) throw new HttpError(422, 'list', 'Link a kerb list published from the console.');
+    return settleReport(c, id, { status: 'published', listId });
+  });
+
+  r.on('POST', '/api/console/restriction-reports/:id/close', async (c) => {
+    const id = need(str(c.params.id, 64), 'id');
+    const b = await c.body<{ reason?: string; note?: string }>();
+    const reason = need(str(b.reason, 32), 'reason');
+    if (!(reason in REPORT_CLOSE_REASONS)) throw new HttpError(422, 'reason', 'Unknown reason.');
+    const note = str(b.note, 500);
+    if (reason === 'other' && !note) throw new HttpError(422, 'note', 'A note is required for "Other".');
+    return settleReport(c, id, { status: 'closed', reason, note });
+  });
+
+  /** One report's own trail, newest first (decision 3b: a record keeps its own audit trail). */
+  r.on('GET', '/api/console/restriction-reports/:id/audit', async (c) => {
+    await staffAuth(c);
+    const id = need(str(c.params.id, 64), 'id');
+    if (!(await db.query('select 1 from restriction_reports where id = $1', [id])).rowCount) throw new HttpError(404, 'not_found', 'No such report.');
+    const rows = await db.query("select at, actor, role, action, entity, entity_id, data from audit_log where entity = 'restriction_report' and entity_id = $1 order by id desc limit 200", [id]);
+    return { audit: rows.rows.map((a) => ({ ...a, at: iso(a.at as Date)! })) };
   });
 
   r.on('GET', '/api/console/restriction-reports/:id/photo', async (c) => {
@@ -1183,9 +1274,56 @@ export function createApp(db: Db, cfg: Config) {
   });
 
   r.on('GET', '/api/console/audit', async (c) => {
-    await staffAuth(c, MANAGER_ROLES);
+    const s = await staffAuth(c, MANAGER_ROLES);
     const rows = await db.query('select at, actor, role, action, entity, entity_id, data from audit_log order by id desc limit 300');
-    return { audit: rows.rows.map((a) => ({ ...a, at: iso(a.at as Date) })) };
+    const branch = rows.rows.map((a) => ({ ...a, at: iso(a.at as Date)! }));
+    // Accounts belong to the council, so its sign-in and account events are for the compliance lead only.
+    const council = s.role === 'compliance_lead' && cfg.councilAudit ? await cfg.councilAudit(300) : [];
+    return { audit: [...branch, ...council].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 300) };
+  });
+
+  /**
+   * One person's audit trail, with the CommandMAPS permission tiers (officers.routes.ts `/:id/audit`):
+   * every console role may read it, officers may not, and a read is limited to the branch the caller
+   * is signed in to (the roster of this context). Their branch events (duty, patrol area) and, when
+   * they have an account, what was done to it and their own sign-ins.
+   */
+  const personAudit = async (staffIds: string[], accountId: string | null) => {
+    const rows = staffIds.length
+      ? (await db.query("select at, actor, role, action, entity, entity_id, data from audit_log where entity = 'staff' and entity_id = any($1) order by id desc limit 200", [staffIds])).rows.map((a) => ({ ...a, at: iso(a.at as Date)! }))
+      : [];
+    const account = accountId && cfg.accountAudit ? await cfg.accountAudit(accountId, 200) : [];
+    return [...rows, ...account].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 200);
+  };
+  /**
+   * What one person did themselves (owner decision 3h, "By them"): events whose actor is them, written
+   * as `Name (id)` from the console or `officer <number>` from their handset, whatever record they
+   * acted on. Kept apart from the trail about them for governance.
+   */
+  const byPerson = async (id: string, officerNumber: string | null) =>
+    (await db.query(
+      `select at, actor, role, action, entity, entity_id, data from audit_log
+        where right(actor, length($1) + 2) = '(' || $1 || ')' or ($2::text is not null and actor = 'officer ' || $2)
+        order by id desc limit 200`,
+      [id, officerNumber],
+    )).rows.map((a) => ({ ...a, at: iso(a.at as Date)! }));
+  r.on('GET', '/api/console/staff/:id/audit', async (c) => {
+    await staffAuth(c, CONSOLE_ROLES);
+    const s = (await db.query<{ id: string; account_id: string | null; officer_number: string | null }>(
+      "select id, account_id, nullif(trim(officer_number), '') as officer_number from staff where id = $1", [c.params.id])).rows[0];
+    if (!s) throw new HttpError(404, 'not_found', 'No such staff member in this branch.');
+    const view = c.url.searchParams.get('view') ?? 'about';
+    if (view === 'by') return { audit: await byPerson(s.id, s.officer_number) };
+    if (view !== 'about') throw new HttpError(400, 'view', 'view is about or by.');
+    return { audit: await personAudit([s.id], s.account_id) };
+  });
+  /** The compliance lead manages accounts across the council: an account's trail, with this branch's duty for it. */
+  r.on('GET', '/api/console/accounts/:accountId/audit', async (c) => {
+    await staffAuth(c, ['compliance_lead']);
+    if (!cfg.accountAudit) throw new HttpError(404, 'not_found', 'Accounts are not enabled.');
+    const id = str(c.params.accountId, 64);
+    const staff = (await db.query<{ id: string }>('select id from staff where account_id::text = $1', [id])).rows.map((r) => r.id);
+    return { audit: await personAudit(staff, id) };
   });
 
   /* ─────────────────────────── Roster (staff and shifts) ─────────────────────────── */
@@ -1264,8 +1402,8 @@ export function createApp(db: Db, cfg: Config) {
   registerSafety(r, db, cfg.safety, { now, needDevice, deviceOfficer, staffAuth, audit });
   // The rebuild-shaped /api/safety/* routes (D27); hosted, CivicMAPS answers them itself (D34).
   if (!cfg.principal) registerSafetyAliases(r, db, cfg.safety, { now, needDevice, deviceOfficer, staffAuth, audit });
-  registerDuty(r, db, { locationAccess: cfg.locationAccess, hosted: !!cfg.principal, principal, deviceAuth, staffAuth, audit, onSignOff: cfg.onDutySignOff });
-  registerLists(r, db, cfg.listMode ?? 'development', { needDevice, deviceOfficer, staffAuth, audit, council: cfg.council, now, timeZone: cfg.safety.timeZone });
+  registerDuty(r, db, { locationAccess: cfg.locationAccess, hosted: !!cfg.principal, principal, deviceAuth, staffAuth, audit, onSignOff: cfg.onDutySignOff, today });
+  registerLists(r, db, listMode, { needDevice, deviceOfficer, staffAuth, audit, council: cfg.council, now, timeZone: cfg.safety.timeZone, listsLocal: cfg.listsLocal === true });
   registerReleases((m, p, h) => r.on(m, p, h), cfg.releases, cfg.updateDefaults ?? {}, now);
   if (cfg.pay) registerPay(r, db, { ...cfg.pay, reviewPath: cfg.publicDir && cfg.publicNotices ? `/notices/?council=${encodeURIComponent(cfg.council)}` : undefined }, { council: cfg.council, now, photos: cfg.photos, staffAuth, audit });
   if (cfg.publicNotices && !cfg.principal) {
@@ -1352,6 +1490,15 @@ export function createApp(db: Db, cfg: Config) {
       if (cfg.publicDir && cfg.publicNotices && (url.pathname === '/notices' || url.pathname.startsWith('/notices/'))) {
         const rel = url.pathname.replace(/^\/notices\/?/, '') || 'index.html';
         if (await serveFile(res, cfg.publicDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': PUBLIC_CSP, 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' })) return;
+        throw new HttpError(404, 'not_found', 'Not found.');
+      }
+      if (url.pathname === '/console/next' || url.pathname.startsWith('/console/next/')) {
+        if (!cfg.consoleNextDir) throw new HttpError(404, 'not_found', 'Not found.');
+        if (url.pathname === '/console/next') return send(res, 301, undefined, { Location: '/console/next/' });
+        const rel = url.pathname.slice('/console/next/'.length) || 'index.html';
+        // Page addresses (no file extension) are the app's own routes: answer with its page. A missing file is a 404.
+        const fallback = extname(rel) ? undefined : 'index.html';
+        if (await serveFile(res, cfg.consoleNextDir, decodeURIComponent(rel), fallback, { 'Content-Security-Policy': CONSOLE_CSP, 'Cache-Control': rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache', 'Referrer-Policy': 'no-referrer' })) return;
         throw new HttpError(404, 'not_found', 'Not found.');
       }
       if (url.pathname === '/console' || url.pathname.startsWith('/console/')) {

@@ -648,6 +648,10 @@ export function newListTypeView(_p: Record<string, string>, app: App): View {
           <span class="mt-2 block text-neutral-600">View the permit list and add interstate permits.</span></span>
           <span class="flex shrink-0 items-center gap-2"><span class="font-plate font-semibold" data-testid="permits-count">${permitCount ?? ''}</span><span class="text-neutral-500">${icon('chevron')}</span></span>
         </button></li>
+        <li><button type="button" class="card block w-full text-left transition hover:border-primary" data-testid="type-report-missing" @click=${() => app.navigate('/report-list')}>
+          <div class="flex items-center gap-2"><span class="text-primary">${icon('camera')}</span><span class="text-md font-bold">Report a missing list</span></div>
+          <p class="mt-2 text-neutral-600">Not on this handset? Send the sign for the console to publish.</p>
+        </button></li>
         ${canImportOnDevice(policy) ? html`<li><button type="button" class="card block w-full text-left transition hover:border-primary" data-testid="type-import" @click=${() => app.navigate('/import')}>
           <div class="flex items-center gap-2"><span class="text-primary">${icon('upload')}</span><span class="text-md font-bold">Import from file</span></div>
           <p class="mt-2 text-neutral-600">Many segments, permits or hot-list plates at once, from the CSV templates or CivicMAPS data files.</p>

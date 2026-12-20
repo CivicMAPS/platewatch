@@ -87,6 +87,8 @@ const TAG_CHANGE_KEY = serverKey(TAG_CURSOR_NAMES[3]);
 // officer's cursor would skip another's older lists on a shared handset.
 const LIST_CURSOR_KEY = () => `${LIST_CURSOR_PREFIX}${serverScope()}:${settingsRef().officerNumber?.trim() ?? ''}`;
 const LIST_MODE_KEY = serverKey('backendListMode');
+/** Decision 3c: the server publishes lists from the console only, so this handset's lists stay here. */
+const LISTS_LOCAL_KEY = serverKey('backendListsLocal');
 const LISTS_SEEDED_KEY = serverKey('backendListsSeeded');
 /**
  * Servers this device has registered with: a PlateWatch server answered and took the key. Only these
@@ -240,7 +242,7 @@ export const dutySignOn = (note: string) => request<DutyView>('POST', '/api/duty
 export const dutyCode26 = (on: boolean, note = '') => request<DutyView>('POST', '/api/duty/me/code26', { json: { on, note } });
 export const dutySignOff = () => request<DutyView>('POST', '/api/duty/me/sign-off', { json: {} });
 
-type DeviceProfile = { pools?: { day: string; lastSequence: number }[]; patrolArea?: PatrolAreaAssignment | null; listMode?: ListSyncMode };
+type DeviceProfile = { pools?: { day: string; lastSequence: number }[]; patrolArea?: PatrolAreaAssignment | null; listMode?: ListSyncMode; listsLocal?: boolean };
 
 async function restoreDeviceArea() {
   const scope = profileScope();
@@ -346,12 +348,19 @@ async function pushOutbox(): Promise<void> {
 async function pushItems(items: OutboxItem[]): Promise<void> {
   // WS5: lists first, so the kerbs the sightings refer to are on the backend before them.
   const mode = await listSyncMode();
+  const local = await listsLocal();
   for (const it of items) {
     if (it.kind !== 'list') continue;
     try {
-      if (await pushList(it, mode)) await removeOutbox(it.key, it.queuedAt);
+      if (await pushList(it, mode, local)) await removeOutbox(it.key, it.queuedAt);
     } catch (e) {
       const err = e as BackendError;
+      // Lists turned local on the server since this sync began: the change stays on the handset.
+      if (err.code === 'lists_local') {
+        await putKv(LISTS_LOCAL_KEY(), true).catch(() => undefined);
+        await removeOutbox(it.key, it.queuedAt);
+        continue;
+      }
       await markOutboxFailed(it.key, it.queuedAt, err.message, err.code === 'system_list' || err.code === 'not_yours' || err.status === 400);
     }
   }
@@ -592,8 +601,20 @@ function cachedListMode(): ListSyncMode | undefined {
   }
 }
 
-/** In EnforcementMAPS only the officer's own lists go up; system lists come from CommandMAPS. */
-export const listGoesUp = (l: PlateList, mode: ListSyncMode): boolean => mode === 'development' || l.source?.origin !== 'system';
+/**
+ * Whether the server publishes lists from the console only (decision 3c, handset sign-in on). Then
+ * no list goes up: one the officer makes stays on this handset.
+ */
+export async function listsLocal(): Promise<boolean> {
+  return (await getKv<boolean>(LISTS_LOCAL_KEY())) === true;
+}
+
+/**
+ * In EnforcementMAPS only the officer's own lists go up; system lists come from CommandMAPS. With
+ * lists kept local (decision 3c) none go up.
+ */
+export const listGoesUp = (l: PlateList, mode: ListSyncMode, local = false): boolean =>
+  !local && (mode === 'development' || l.source?.origin !== 'system');
 
 type WireList = { id: string; deleted: boolean; updatedAt: number; list?: PlateList };
 
@@ -629,10 +650,11 @@ async function retryWaitingDeletions(): Promise<boolean> {
 }
 
 /** Send one list change. True when the row is done (sent, superseded, or nothing to send). */
-async function pushList(item: OutboxItem, mode: ListSyncMode): Promise<boolean> {
+async function pushList(item: OutboxItem, mode: ListSyncMode, local: boolean): Promise<boolean> {
   const change = await getQueuedList(item);
   if (!change) return false;
   const { list, deletedAt } = change;
+  if (local) return true;
   if (list && !listGoesUp(list, mode)) return true;
   if (!list && deletedAt === undefined) return true;
   const res = await send<{ status: 'applied' | 'stale'; current?: WireList }>('PUT', `/api/lists/${encodeURIComponent(item.id)}`, {
@@ -692,9 +714,11 @@ async function pullTags(): Promise<void> {
 }
 
 /** First sync with a backend: this device's lists go up once (then every change is queued as made). */
-async function seedLists(mode: ListSyncMode): Promise<void> {
+async function seedLists(mode: ListSyncMode, local: boolean): Promise<void> {
   const key = LISTS_SEEDED_KEY();
   if (await getKv<boolean>(key)) return;
+  // Kept local: nothing goes up, and the seed is left for a server that takes lists again.
+  if (local) return;
   await enqueueLists((l) => listGoesUp(l, mode));
   await putKv(key, true);
 }
@@ -1156,9 +1180,12 @@ export function syncNow(): Promise<void> {
       const me = await refreshDeviceProfile(area);
       if (officer && me?.pools?.length) await raisePoolFloors(officer, me.pools, asked);
       // WS5: the backend's list mode, then (first time with this backend) this device's lists go up.
-      if (me && serverScope() === asked) await putKv(LIST_MODE_KEY(), me.listMode === 'enforcementmaps' ? 'enforcementmaps' : 'development');
+      if (me && serverScope() === asked) {
+        await putKv(LIST_MODE_KEY(), me.listMode === 'enforcementmaps' ? 'enforcementmaps' : 'development');
+        await putKv(LISTS_LOCAL_KEY(), me.listsLocal === true);
+      }
       if (applyListMode(await listSyncMode())) bumpRemote();
-      await seedLists(await listSyncMode());
+      await seedLists(await listSyncMode(), await listsLocal());
       // Updates (void decisions, payments) are pulled even when sending failed, then the error shows.
       let pushError: unknown = null;
       try {

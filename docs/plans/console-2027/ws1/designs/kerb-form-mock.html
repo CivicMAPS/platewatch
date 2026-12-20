@@ -1,0 +1,98 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<!-- Design mock for the owner (task E): one kerb list form in the console, to edit a kerb list and to publish a new one
+     from a report. Made-up data only. ?m=edit (default: publish from a report), ?w=phone, ?t=dark -->
+<style>
+:root{--p:#1b2a4a;--acc:#d4a843;--bg:#f7f8fa;--surf:#fff;--line:#d5d9e0;--tx:#111827;--mut:#636e80;--sub:#eceef2;--act:#16a34a;--em:#dc2626;--al:#d97706;--inf:#2563eb}
+html.dark{--p:#0f1a32;--bg:#111827;--surf:#1f2937;--line:#374151;--tx:#f7f8fa;--mut:#b0b7c3;--sub:#111827}
+*{box-sizing:border-box}body{margin:0;font-family:"DM Sans",system-ui,sans-serif;background:var(--bg);color:var(--tx);font-size:14px}
+header{background:var(--p);color:#fff;display:flex;align-items:center;justify-content:space-between;padding:10px 16px;gap:8px}
+.l,.r{display:flex;align-items:center;gap:6px}.brand{color:var(--acc);font-weight:700;font-size:18px;margin-right:18px;white-space:nowrap}
+.tab{display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border-radius:8px;color:rgba(255,255,255,.72);font-weight:500;white-space:nowrap}
+.tab.on{background:rgba(255,255,255,.2);color:#fff}
+.b{border-radius:99px;padding:0 6px;font-size:12px;font-weight:700;background:var(--acc);color:#0f1a32}.b.u{background:var(--em);color:#fff}
+.who{color:rgba(255,255,255,.8);margin-right:6px;white-space:nowrap}.code{border:1px solid rgba(255,255,255,.6);border-radius:99px;padding:4px 12px;font-weight:700}.code.on{background:var(--act);border-color:var(--act)}
+.sub{display:flex;gap:4px;padding:0 16px;background:var(--surf);border-bottom:1px solid var(--line)}
+.st{padding:11px 12px;color:var(--mut);font-weight:500;border-bottom:3px solid transparent;display:inline-flex;gap:6px;align-items:center;white-space:nowrap}.st.on{color:var(--tx);border-color:var(--acc);font-weight:700}
+main{padding:16px 24px 24px;max-width:1280px;margin:0 auto}
+.crumb{color:var(--mut);margin-bottom:4px}.crumb a{color:var(--inf);text-decoration:none}
+h1{margin:0 0 14px;font-size:24px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.grid{display:grid;grid-template-columns:1fr 360px;gap:16px;align-items:start}
+.card{background:var(--surf);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:12px}
+h2{margin:0 0 10px;font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)}
+.row{display:grid;gap:10px;margin-bottom:10px}.c2{grid-template-columns:1fr 1fr}.c3{grid-template-columns:2fr 1fr 1fr}.c4{grid-template-columns:repeat(4,1fr)}
+label{display:block;font-size:12px;color:var(--mut);font-weight:600;margin-bottom:4px}label i{color:var(--em);font-style:normal}
+.in{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--surf);min-height:38px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.in.pre{border-color:var(--acc);background:rgba(212,168,67,.08)}.in.ep{color:var(--mut)}
+.hint{font-size:12px;color:var(--mut);margin:0}
+.flag{display:flex;gap:8px;align-items:center;padding:6px 0}.box{width:18px;height:18px;border:2px solid var(--line);border-radius:4px;flex:none}.box.on{background:var(--p);border-color:var(--p)}
+table{width:100%;border-collapse:collapse}th{white-space:nowrap;text-align:left;font-size:12px;color:var(--mut);font-weight:600;padding:0 6px 6px}td{padding:4px 6px;vertical-align:middle}
+td .in{min-height:34px;padding:6px 8px}
+.days{display:flex;gap:3px}.d{border:1px solid var(--line);border-radius:6px;padding:5px 0;width:34px;text-align:center;font-size:12px;font-weight:600;color:var(--mut)}.d.on{background:var(--p);border-color:var(--p);color:#fff}
+.mono{font-family:ui-monospace,monospace;font-weight:700;white-space:nowrap}
+.btn{display:inline-flex;align-items:center;gap:6px;border-radius:8px;padding:8px 14px;font-weight:700;border:1px solid var(--line);background:var(--surf);color:var(--tx);white-space:nowrap}.btn.pr{background:var(--p);color:#fff;border-color:var(--p)}.btn.sm{padding:5px 10px;font-weight:600}
+.chipx{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:99px;padding:4px 10px;margin:0 6px 6px 0;white-space:nowrap}
+.tag{border-radius:5px;padding:2px 7px;font-size:12px;font-weight:700;text-transform:uppercase;white-space:nowrap}.i{color:var(--inf);background:rgba(37,99,235,.12)}.g{color:var(--act);background:rgba(22,163,74,.12)}.n{color:var(--mut);background:var(--sub)}.a{color:var(--al);background:rgba(217,119,6,.14)}
+aside .card{position:sticky;top:12px}
+.ph{width:100%;height:220px;border-radius:8px;border:1px solid var(--line);background:#788ca0;display:flex;align-items:center;justify-content:center}
+.sign{background:#fff;border:3px solid #111;width:92px;padding:6px 0;text-align:center;color:#111;font-weight:800;font-size:12px;line-height:1.5}.sign span{display:block;color:#0a7a3c;font-size:34px;line-height:1.1}
+dl{display:grid;grid-template-columns:92px 1fr;gap:7px 10px;margin:12px 0 0}dt{color:var(--mut)}dd{margin:0;font-weight:500}
+.trail p{margin:6px 0;font-size:12px;color:var(--mut)}
+.bar{position:sticky;bottom:0;background:var(--surf);border-top:1px solid var(--line);padding:12px 24px;display:flex;justify-content:flex-end;align-items:center;gap:10px}
+.bar .m{margin-right:auto;color:var(--mut)}
+.ic{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.phone main{padding:12px}.phone .grid{grid-template-columns:1fr}.phone .c4,.phone .c3{grid-template-columns:1fr 1fr}.phone .sub{overflow-x:auto}
+.phone .bar{flex-wrap:wrap;padding:10px 12px}.phone .bar .m{width:100%;margin:0 0 4px}.phone .bar .btn{flex:1;justify-content:center}
+.mini{display:grid;grid-template-columns:84px 1fr;gap:10px;align-items:start}.mini .ph{height:84px}.mini .sign{transform:scale(.55);transform-origin:center}
+.rcard{border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:8px}
+</style></head><body>
+<div id="root"></div>
+<script>
+const P=new URLSearchParams(location.search),phone=P.get('w')==='phone',edit=P.get('m')==='edit';
+if(phone)document.body.classList.add('phone');if(P.get('t')==='dark')document.documentElement.classList.add('dark');
+const I={live:'<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',enf:'<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M9 7h6M9 11h6M9 15h4"/>',pay:'<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',lists:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',staff:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',audit:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',x:'<path d="M18 6 6 18M6 6l12 12"/>',plus:'<path d="M12 5v14M5 12h14"/>',trash:'<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>'};
+const ic=k=>`<svg class="ic" viewBox="0 0 24 24">${I[k]}</svg>`;
+const badge=(n,u)=>n?`<span class="b${u?' u':''}">${n}</span>`:'';
+const G=[['live','Live',2,1],['enf','Enforcement',3],['pay','Payments',1],['lists','Lists',3],['staff','Staff',1],['audit','Audit',0]];
+let h=`<header><div class="l">${phone?`<span class="tab" style="padding:6px">${ic('menu')}</span>`:''}<span class="brand">PlateWatch</span>`;
+if(!phone)h+=G.map(g=>`<span class="tab${g[0]==='lists'?' on':''}">${ic(g[0])}${g[1]}${badge(g[2],g[3])}</span>`).join('');
+h+=`</div><div class="r">${phone?'':'<span class="who">Team supervisor · Demo Supervisor</span>'}<span class="code on">Code 2</span>${phone?'':'<span class="tab">Sign out</span>'}</div></header>`;
+h+=`<div class="sub"><span class="st${edit?' on':''}">Kerb lists</span><span class="st">Tagged vehicles</span><span class="st${edit?'':' on'}">Reports${badge(3)}</span></div>`;
+// Prefilled from the report (publish) or the list as published (edit).
+const pre=edit?'':' pre';
+const f=(lab,val,{req,cls='',ph}={})=>`<div><label>${lab}${req?' <i>*</i>':''}</label><div class="in${val?cls:' ep'}">${val||ph||''}</div></div>`;
+h+=`<main><div class="crumb">${edit?'<a href="#">Kerb lists</a> ›':'<a href="#">Reports</a> › Missing list ›'}</div>`;
+h+=`<h1>${edit?'Sample Street':'Publish list'}${edit?' <span class="tag g">Published</span>':''}</h1>`;
+h+=`<div class="grid"><div>`;
+if(phone&&!edit)h+=`<div class="card"><h2>From the report</h2><div class="mini"><div class="ph"><div class="sign"><span>2P</span>8AM–6PM<br>MON–SAT</div></div><div><b>2P 8am–6pm Mon–Sat, whole block</b><p class="hint" style="margin-top:4px">4471 · Demo Officer · 19/12 10:42</p></div></div></div>`;
+h+=`<div class="card"><h2>Street segment</h2>
+<div class="row c2">${f('Street','Sample Street',{req:1,cls:pre})}${f('Suburb','Testville',{cls:pre})}</div>
+<div class="row c3">${f('From (east or south end)','Demo Road',{req:1,cls:pre})}${f('To (west or north end)','Example Parade',{req:1,cls:pre})}${f('Side','North ▾',{req:1,cls:pre})}</div>
+<div class="row c4">${f('Part from','',{ph:'e.g. Bay 58'})}${f('Part to','',{ph:'e.g. Bay 72'})}${f('Bays','',{ph:'e.g. 58-72;80'})}${f('Road segment ID',edit?'RS-10442':'',{ph:'Optional'})}</div>
+<p class="hint">List name: <b>Sample Street, Demo Rd – Example Pde, North</b> (from the segment)</p></div>`;
+h+=`<div class="card"><h2>Enforcement area</h2><div class="row c3">${f('Patrol zone no.','9')}${f('Zone name','Flagstaff')}${f('RPA','',{ph:'Optional'})}</div>
+<div class="flag"><span class="box"></span>No timed restrictions</div><div class="flag"><span class="box"></span>No residential permit restrictions</div></div>`;
+const rr=[['2P','120','12345 6'.split(''),'08:00 – 18:00','5','Normal','']];
+if(edit)rr.push(['P15','15',['7'],'All day','','Loading zone','Deliveries']);
+const days=['M','T','W','T','F','S','S'];
+const daysOf=(r)=>`<div class="days">${days.map((d,i)=>`<span class="d${(r[2].includes(String(i+1)))?' on':''}">${d}</span>`).join('')}</div>`;
+h+=`<div class="card"><h2>Parking restrictions</h2>`;
+if(phone){h+=rr.map(r=>`<div class="rcard"><div class="row c2">${f('Sign code',`<span class="mono">${r[0]}</span>`,{req:1,cls:pre})}${f('Allowance (min)',r[1],{req:1,cls:pre})}</div>${daysOf(r)}<div class="row c2" style="margin-top:8px">${f('Hours',r[3],{cls:pre})}${f('Grace (min)',r[4],{ph:'0'})}</div></div>`).join('')}
+else{h+=`<table><tr><th>Sign code <i style="color:var(--em);font-style:normal">*</i></th><th>Allowance</th><th>Days</th><th>Hours</th><th>Grace</th><th>Space type</th><th>Notes</th><th></th></tr>`+
+rr.map(r=>`<tr><td style="width:86px"><div class="in${pre} mono">${r[0]}</div></td><td style="width:82px"><div class="in${pre}">${r[1]} min</div></td><td>${daysOf(r)}</td><td style="width:130px"><div class="in${pre}">${r[3]}</div></td><td style="width:62px"><div class="in${r[4]?'':' ep'}">${r[4]||'0'}</div></td><td style="width:120px"><div class="in">${r[5]} ▾</div></td><td><div class="in${r[6]?'':' ep'}">${r[6]||'Optional'}</div></td><td style="width:36px;color:var(--mut)">${ic('trash')}</td></tr>`).join('')+`</table>`}
+h+=`<span class="btn sm" style="margin-top:8px">${ic('plus')}Add restriction</span></div>`;
+h+=`<div class="card"><h2>Paid parking</h2><div class="row c3">${f('Parking area','',{ph:'e.g. 637'})}${f('EasyPark area','',{ph:'Optional'})}${f('PayStay zone','',{ph:'Optional'})}</div><span class="btn sm">${ic('plus')}Add meter</span></div>`;
+h+=`<div class="card"><h2>Linked permit lists</h2><span class="chipx">COPP-RPA-9 ${ic('x')}</span><span class="btn sm">${ic('plus')}Link a permit list</span></div>`;
+h+=`<div class="card"><h2>Map position</h2>${edit?'<p class="hint">Placed from the council segment data · <a href="#">Map</a></p>':'<div class="flag"><span class="box on"></span>Start from where the report was made (±6 m) · <a href="#">Map</a></div><p class="hint">Replaced by the council position when the segment data is next published.</p>'}</div>`;
+h+=`</div>`;
+if(!phone){
+ h+=`<aside><div class="card">`;
+ if(edit)h+=`<h2>This list</h2><dl><dt>Published</dt><dd>12/11/2026</dd><dt>Changed</dt><dd>18/12 10:05 · Demo Supervisor</dd><dt>Scanned today</dt><dd>14 scans · 2 officers</dd><dt>Reports</dt><dd>1 linked</dd></dl>
+ <div class="trail" style="border-top:1px solid var(--line);margin-top:12px;padding-top:8px"><b class="m" style="font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut)">Audit trail (3)</b><p><span class="tag g">Published</span> 18/12 10:05 · Demo Supervisor</p><p><span class="tag n">Report linked</span> 17/12 11:31 · Demo Supervisor</p><p><span class="tag g">Published</span> 12/11 09:00 · Kerb release</p></div>`;
+ else h+=`<h2>From the report</h2><div class="ph"><div class="sign"><span>2P</span>8AM–6PM<br>MON–SAT<br>&larr; &rarr;</div></div>
+ <dl><dt>Note</dt><dd>2P 8am–6pm Mon–Sat, whole block</dd><dt>Officer</dt><dd>4471 · Demo Officer</dd><dt>Reported</dt><dd>19/12/2026 10:42 · <a href="#">Map</a></dd><dt>Also reported</dt><dd>16/12 by 5123 (closed)</dd></dl>`;
+ h+=`</div></aside>`;
+}
+h+=`</div></main>`;
+h+=`<div class="bar"><span class="m">${edit?'Officers get the change at their next sync.':'Officers get it at their next sync. The report is marked published.'}</span><span class="btn">Cancel</span><span class="btn pr">${edit?'Save and publish':'Publish list'}</span></div>`;
+document.getElementById('root').innerHTML=h;
+</script></body></html>

@@ -38,6 +38,41 @@ async function findChrome() {
   throw new Error('Chrome not found (set CHROME_PATH)');
 }
 
+/**
+ * The app's clock in this smoke: noon in Melbourne today, ticking from there. Steps backdate timings
+ * by up to 4 hours (overstay, EXPIRED, segment alarm), and a timing closes at local midnight (owner
+ * rule 11/12/2026), so on the real clock the smoke failed between 00:00 and about 04:05 AEDT
+ * (handoff log 20/12/2026). SMOKE_REAL_CLOCK=1 keeps the real clock.
+ */
+function noonOffsetMs(now = Date.now()) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Melbourne', hourCycle: 'h23', hour: 'numeric', minute: 'numeric', second: 'numeric' })
+    .formatToParts(now).map((p) => [p.type, Number(p.value)]));
+  return (12 * 3600 - (parts.hour * 3600 + parts.minute * 60 + parts.second)) * 1000;
+}
+const CLOCK_OFFSET = process.env.SMOKE_REAL_CLOCK === '1' ? 0 : noonOffsetMs();
+/** The smoke's "now", as the app sees it. */
+const appNow = () => Date.now() + CLOCK_OFFSET;
+/** Gives a page the smoke's clock; call before anything else is added to the page. */
+async function pinClock(p) {
+  if (!CLOCK_OFFSET) return;
+  await p.evaluateOnNewDocument((offset) => {
+    const RealDate = Date;
+    class SmokeDate extends RealDate {
+      constructor(...args) { if (args.length) super(...args); else super(RealDate.now() + offset); }
+      static now() { return RealDate.now() + offset; }
+    }
+    globalThis.Date = SmokeDate;
+    // GPS fixes are stamped by the browser on the real clock; move them onto the same clock.
+    const geo = navigator.geolocation;
+    if (!geo) return;
+    const shift = (pos) => ({ coords: pos.coords, timestamp: pos.timestamp + offset, toJSON: () => ({ coords: pos.coords.toJSON?.() ?? pos.coords, timestamp: pos.timestamp + offset }) });
+    const wrap = (ok) => (typeof ok === 'function' ? (pos) => ok(shift(pos)) : ok);
+    const get = geo.getCurrentPosition.bind(geo), watch = geo.watchPosition.bind(geo);
+    geo.getCurrentPosition = (ok, err, opts) => get(wrap(ok), err, opts);
+    geo.watchPosition = (ok, err, opts) => watch(wrap(ok), err, opts);
+  }, CLOCK_OFFSET);
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const redactMapsKey = (message) => message.replace(/([?&]key=)[^&\s'"]+/g, '$1[redacted]');
 let step = 0;
@@ -168,6 +203,7 @@ async function main() {
   const ctx = browser.defaultBrowserContext();
   await ctx.overridePermissions(ORIGIN, ['geolocation', 'camera']);
   const page = await browser.newPage();
+  await pinClock(page);
   await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await page.setGeolocation(GPS);
   await page.emulateTimezone('Australia/Melbourne');
@@ -528,6 +564,7 @@ async function main() {
   // open, not go back to the camera (Codex P2 on PR #111). A fake PatrolCamera stands in for it.
   {
     const p3 = await browser.newPage();
+    await pinClock(p3);
     await p3.setViewport({ width: 412, height: 915, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await p3.setGeolocation(GPS);
     p3.on('pageerror', (e) => problems.push(`typed page: ${e.message}`));
@@ -981,6 +1018,7 @@ async function main() {
   // WS3 2.6 (30h.1): the record of a scan on an open timing offers its own manual payment check.
   {
     const rec = await browser.newPage();
+    await pinClock(rec);
     await rec.goto(gpsRecordUrl);
     await rec.waitForSelector('[data-testid=record-manual-open]', { visible: true, timeout: 20000 });
     await rec.click('[data-testid=record-manual-open]');
@@ -2449,8 +2487,8 @@ async function main() {
         e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.find((x) => x.plate === 'ELS001')?.id ?? '');
       };
     }));
-    const d = new Date();
-    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    // The app's day: Melbourne, on the smoke's clock (en-CA formats as YYYY-MM-DD).
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne' }).format(appNow());
     const routes = ['/', '/new', '/new/timed', '/list/smoke-elsewhere', '/list/smoke-elsewhere/edit', '/list/smoke-elsewhere/report',
       `/record/${scanId}`, '/text', '/dismissed', '/temporary', '/tags', '/alerts', '/history', `/history/day/${today}`,
       '/plate/ELS001', '/plate/ELS001/scans', '/plate/ELS001/lists', '/import', '/settings', '/map',
@@ -2500,6 +2538,7 @@ async function main() {
   // calls come out. The banner itself is native and checked on the phone (PR field-test list).
   {
     const p2 = await browser.newPage();
+    await pinClock(p2);
     await p2.setViewport({ width: 412, height: 915, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await p2.setGeolocation(GPS);
     await p2.emulateTimezone('Australia/Melbourne');

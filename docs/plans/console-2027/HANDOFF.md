@@ -104,6 +104,12 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 21/12/2026 · WS3 sighting drawer designs sent for approval (#114)
+
+- `ws3/designs/`: `drawer-mock.html` and 12 screenshots: desktop with one, two and five scans, dark, an infringement issued, no location, the enlarged map, the image viewer and the original not uploaded yet; phone drawer, map and viewer. Made-up data only.
+- The design and four questions for the owner are in `ws3/designs/README.md`.
+- Nothing is built. Next: the owner's answers. Then the WS3 API (`GET /api/console/scans/:id/detail`), after WS2 Part A, which another session is building on #113.
+
 ### 20/12/2026 · v1.7.0 tagged and published
 
 - The owner pushed `v1.7.0` on `7af3407` and published the GitHub release.

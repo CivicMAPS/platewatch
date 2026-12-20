@@ -104,6 +104,20 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 20/12/2026 · #112 merged; 1.7.0 deployed; tag waiting on the owner
+
+- Codex's fifth review of `ea82434` found nothing; CI was green; no threads were open. #112 was merged as `7af3407`, on the owner's word of 20/12 ("If all come back clear … complete tag and release phase on latest main").
+- Deployed to the live server, following `docs/plans/DEPLOY-standalone-server.md`. Its §16 is the deploy log.
+  - Snapshot `pre-v170-20261220` was taken first.
+  - `cdk diff` showed only the image changing.
+  - An R1–R4 rehearsal on a restored copy applied migrations 028–031 and C003, and the 1.6.9 image still ran on the migrated copy.
+  - The deploy rolled out as task definition `:19`. `/api/health` reports 1.7.0, and the release gates are all satisfied.
+- Open:
+  - The owner pushes tag `v1.7.0` on `7af3407`; CI then signs and publishes the APK.
+  - P8 handset smoke checks, which need the owner's handsets.
+- Rollback: task definition `:18`.
+- After 1.7.0: see "Update, 20/12/2026" in `docs/plans/WORKPLAN-2026-12-19.md` (#121).
+
 ### 20/12/2026 · Codex's fourth round on #112: bay positions follow the kerb
 
 - Codex P2 on 85a96b2: an edit kept the imported `bayPoints`, which `kerbPoints` puts first, so an edited kerb stayed at its old place on the handset.

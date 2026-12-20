@@ -165,6 +165,27 @@ describe.runIf(!!URL_)('sightings across branches for governance (PostgreSQL)', 
     expect((await scans('branch=all&branch=traffic')).status).toBe(400);
   });
 
+  it('WS3: the sighting drawer opens a row of another branch of the council, never another council\'s', async () => {
+    const detail = (id: string, q = '', session = sessions.auditor) => call('GET', `/api/console/scans/${id}/detail${q}`, { session });
+    const t2 = await detail('t2', '?branch=traffic');
+    expect(t2.status, JSON.stringify(t2.json)).toBe(200);
+    expect(t2.json).toMatchObject({ branch: { key: 'traffic', name: 'Traffic' }, scan: { id: 't2', outcome: 'overstay', officerNumber: '6011' }, set: [{ id: 't2', officerNumber: '6011' }], setTotal: 1 });
+    // The same scan ID in two branches: each branch answers with its own sighting.
+    expect((await detail('p2')).json.scan).toMatchObject({ officerNumber: '4471', capturedAt: Date.parse('2026-12-20T09:10:00+11:00') });
+    expect((await detail('p2')).json.branch).toBeUndefined();
+    expect((await detail('p2', '?branch=traffic')).json.scan).toMatchObject({ officerNumber: '6020', capturedAt: Date.parse('2026-12-19T09:00:00+11:00') });
+    // Without a branch, only this branch: the traffic row is not here.
+    expect((await detail('t2')).status).toBe(404);
+    // Another council's scan is never found, whichever branch is named.
+    for (const q of ['', '?branch=parking', '?branch=traffic']) expect((await detail('x1', q)).status).toBe(404);
+    expect((await detail('t2', '?branch=nope')).status).toBe(400);
+    expect((await detail('t2', '?branch=all')).status).toBe(400);
+    // Officers by number only (owner 21/12/2026).
+    expect(JSON.stringify(t2.json)).not.toMatch(/Sample Officer|Trial Officer/);
+    // The legacy roster sign-in has no account, so no other branch.
+    expect((await call('GET', '/api/console/scans/t2/detail?branch=traffic', { legacy: true })).status).toBe(403);
+  });
+
   it('offers every branch\'s areas and officers, each officer with their branch', async () => {
     const f = await call('GET', '/api/console/sightings/filters', { session: sessions.auditor });
     expect(f.json.governance).toEqual({ branches: [{ key: 'parking', name: 'Parking' }, { key: 'traffic', name: 'Traffic' }] });

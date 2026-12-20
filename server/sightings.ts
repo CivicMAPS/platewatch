@@ -195,6 +195,75 @@ async function filterChoices(q: Pick<Db, 'query'>, branches: readonly (SearchBra
   };
 }
 
+/**
+ * WS3 sighting drawer: one scan with its segment (the kerb list), the restriction its timing runs
+ * under, the timing, the infringement in force issued from it, and its segment scan set.
+ * The set (owner 18/12/2026) is the same plate on the same segment in the same timing; a scan with
+ * no timing is grouped with untimed scans of the same plate and segment on the same council day; a
+ * scan with no segment is alone. Newest first, at most 50; setTotal says how many there are.
+ * Officers by number only (owner 21/12/2026). With `schema`, it reads that branch's tables.
+ * Returns null when the scan is not in that branch.
+ */
+export async function sightingDetail(q: Pick<Db, 'query'>, id: string, timeZone: string, schema?: string) {
+  const t = tableIn(schema);
+  const s = (await q.query(
+    `select s.id, s.plate, s.plate_key, s.outcome, s.captured_at, s.officer_number, s.list_id, s.observation_id, s.lat, s.lng, s.accuracy_m,
+       (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, exists (select 1 from ${t('evidence')} e where e.scan_id = s.id) as has_evidence,
+       s.data->'payment' as payment, s.data->'warning' as warning
+     from ${t('scans')} s where s.id = $1`,
+    [id],
+  )).rows[0];
+  if (!s) return null;
+  const where = (x: { lat: number | null; lng: number | null; accuracy_m: number | null }) => (x.lat === null ? null : { lat: x.lat, lng: x.lng, accuracyM: x.accuracy_m });
+  const inSet = `s.plate_key = $1 and s.list_id is not distinct from $2 and (
+      ($3::text is not null and s.observation_id = $3)
+      or ($3::text is null and s.observation_id is null and $2::text is not null
+          and (s.captured_at at time zone $4)::date = ($5::timestamptz at time zone $4)::date)
+      or ($3::text is null and $2::text is null and s.id = $6))`;
+  const args = [s.plate_key, s.list_id, s.observation_id, timeZone, s.captured_at, s.id];
+  const [set, total, list, obs, inf] = await Promise.all([
+    q.query(
+      `select s.id, s.outcome, s.captured_at, s.officer_number, s.lat, s.lng, s.accuracy_m,
+         (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, exists (select 1 from ${t('evidence')} e where e.scan_id = s.id) as has_evidence
+       from ${t('scans')} s where ${inSet} order by s.captured_at desc, s.id desc limit 50`,
+      args,
+    ),
+    q.query<{ n: number }>(`select count(*)::int as n from ${t('scans')} s where ${inSet}`, args),
+    s.list_id ? q.query<{ body: Record<string, any> | null }>(`select body from ${t('lists')} where id = $1`, [s.list_id]) : null,
+    s.observation_id ? q.query<{ id: string; status: string; started_at: Date; data: Record<string, any> }>(`select id, status, started_at, data from ${t('observations')} where id = $1`, [s.observation_id]) : null,
+    q.query<{ number: string; status: string; offence_code: string | null }>(
+      `select number, status, offence_code from ${t('infringements')}
+       where scan_id = $1 and status in ('issued', 'void_requested', 'voided', 'paid')
+       order by (reissued_by is null) desc, issued_at desc nulls last limit 1`,
+      [s.id],
+    ),
+  ]);
+  const body = list?.rows[0]?.body ?? null;
+  const g = body?.segment as Record<string, unknown> | undefined;
+  const segment = body && g
+    ? {
+        listId: s.list_id as string, displayId: (body.displayId as string | undefined) ?? null, street: g.street, fromStreet: g.fromStreet, toStreet: g.toStreet, side: g.side, suburb: g.suburb,
+        ...(g.subFrom ? { subFrom: g.subFrom } : {}), ...(g.subTo ? { subTo: g.subTo } : {}), ...(Array.isArray(g.points) && g.points.length ? { points: g.points } : {}),
+      }
+    : null;
+  const o = obs?.rows[0];
+  const rule = o ? ((body?.restrictions as Record<string, any>[] | undefined) ?? []).find((x) => x.id === o.data?.restrictionId) : undefined;
+  const restriction = rule
+    ? { code: rule.code, limitMinutes: rule.limitMinutes, days: rule.days, startTime: rule.startTime, endTime: rule.endTime, allDay: !!rule.allDay, description: rule.description ?? '' }
+    : o?.data?.restrictionCode ? { code: o.data.restrictionCode as string, limitMinutes: (o.data.limitMinutes as number | undefined) ?? null } : null;
+  const i = inf.rows[0];
+  const ms = (d: Date) => d.getTime();
+  return {
+    scan: { id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, location: where(s), hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning },
+    segment,
+    restriction,
+    timing: o ? { observationId: o.id, startedAt: ms(o.started_at), status: o.status } : null,
+    infringement: i ? { number: i.number, status: i.status, offenceCode: i.offence_code } : null,
+    set: set.rows.map((x) => ({ id: x.id, capturedAt: ms(x.captured_at), outcome: x.outcome, officerNumber: x.officer_number, location: where(x), hasThumb: x.has_thumb, hasEvidence: x.has_evidence })),
+    setTotal: total.rows[0]!.n,
+  };
+}
+
 export interface SightingsHelpers {
   staffAuth: (c: Ctx) => Promise<unknown>;
   timeZone: string;
@@ -247,6 +316,21 @@ export function registerSightings(r: Router, db: Db, h: SightingsHelpers): void 
     );
     const total = (await db.query<{ n: number }>(`select count(*)::int n from scans s ${w.sql}`, w.params)).rows[0]!.n;
     return { scans: rows.rows.map(scanOut), total, page: q.page, size: q.size };
+  });
+
+  /**
+   * WS3: the sighting drawer's detail. With `branch` (one branch key, never all), a governance
+   * account reads that branch of its own council, as the Sightings search does; the answer then
+   * names the branch. Another council's scan, or an id not in the branch, is a 404.
+   */
+  r.on('GET', '/api/console/scans/:id/detail', async (c) => {
+    await h.staffAuth(c);
+    if (c.url.searchParams.get('branch') === 'all') throw bad('branch must be one branch key.');
+    const branches = await scope(c);
+    const b = branches?.[0];
+    const out = b ? await sightingDetail(h.governance!.db, c.params.id!, h.timeZone, b.schema) : await sightingDetail(db, c.params.id!, h.timeZone);
+    if (!out) throw new HttpError(404, 'not_found', 'No such sighting.');
+    return b ? { ...out, branch: { key: b.key, name: b.name } } : out;
   });
 
   r.on('GET', '/api/console/sightings/filters', async (c) => {

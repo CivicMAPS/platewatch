@@ -104,6 +104,15 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 21/12/2026 · WS3 server: the drawer opens other branches' rows for governance (#114)
+
+- On the owner's word, #113's branch (WS2 parts A1 and A2) was merged into #114. The merge is 6f38790; the HANDOFF log conflict was resolved by keeping both entries.
+- The detail route moved from `server/app.ts` to `server/sightings.ts`, as `sightingDetail()` (reads any branch schema) plus its route in `registerSightings`.
+- `?branch=<key>` (one branch, never `all`) reads that branch of the account's own council, using the same governance check as the Sightings search. The answer then names the branch. Another council's scan, or an id not in the branch, is a 404. The legacy roster sign-in gets 403.
+- Test in `tests/sightingsGovernance.test.ts`. It fails without the branch handling (404).
+- Checks: typecheck; Vitest 144 files, 1,863 passed; build, server:build, console:build; smoke:console-next.
+- The WS2 officer filter still returns and shows officer names, which the owner's numbers-only rule of 21/12 forbids. Raised with the owner; it is #113's to change.
+
 ### 21/12/2026 · WS3 server: sighting detail route (#114)
 
 - `GET /api/console/scans/:id/detail` in `server/app.ts`, for console roles. It returns:

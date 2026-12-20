@@ -185,3 +185,19 @@ it('on resume, says whether the chosen printer is still paired without asking fo
   await choosePrinter(null);
   expect(await checkChosenPrinter()).toBe('none');
 });
+
+it('sends the 380-dot ZQ310 Plus samples and workflow with centred bars and preserved margins', async () => {
+  await prepare();
+  transport.inspect.mockResolvedValue({ ...profile, model: 'ZQ310 Plus-200dpi', width: 380 });
+  await inspectPrinter(paired);
+  for (const kind of ['calibration', 'representative', 'stress'] as const) await printSample('field380', kind);
+  await printNotice({ ...record, handoffId: 'field380' }, 'field380');
+  expect(transport.print).toHaveBeenCalledTimes(4);
+  for (const [job] of transport.print.mock.calls) {
+    expect(job.width).toBe(380);
+    expect(job.data).toContain('^PW380^LL');
+    expect(job.data).toMatch(/\^FO45,\d+\^BY2\^BCN.*\^FD>;00001234567890123456/);
+  }
+  expect(transport.print.mock.calls[0]![0].data).toMatch(/\^FO361,\d+\^GB3,80,3/);
+  expect(() => usableWidth({ ...profile, width: 379 })).toThrow();
+});

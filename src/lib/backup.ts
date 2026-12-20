@@ -5,6 +5,7 @@ import { blobText, JsonSyntaxError, streamJsonObject } from './jsonStream';
 import { plateKey } from './plate';
 import { normalisePayment, prunePaidBy } from './payment';
 import { SIDES } from './kerbsideRelease';
+import { segmentPoints } from './segmentPosition';
 import { PERMIT_TYPE_LABEL } from './permit';
 import { flagPermit } from './permitList';
 import type { RestrictionReport } from './restrictionReport';
@@ -145,7 +146,8 @@ function importPayment(value: unknown): PaymentCheck | undefined {
 function importReport(value: unknown): RestrictionReportBackup | undefined {
   if (!isObj(value) || !isObj(value.report)) return undefined;
   const r = value.report;
-  if (typeof r.id !== 'string' || !/^[a-z0-9-]{1,64}$/i.test(r.id) || typeof r.listId !== 'string' || !r.listId
+  const missing = r.kind === 'missing_list';
+  if (typeof r.id !== 'string' || !/^[a-z0-9-]{1,64}$/i.test(r.id) || typeof r.listId !== 'string' || (!r.listId && !missing)
     || typeof r.street !== 'string' || typeof r.fromStreet !== 'string' || typeof r.toStreet !== 'string'
     || !isSide(r.listedSide) || !isSide(r.side) || !finite(r.reportedAt)) return undefined;
   const photo = importJpeg(r.photo);
@@ -158,6 +160,7 @@ function importReport(value: unknown): RestrictionReportBackup | undefined {
         heading: finite(loc.heading) ? loc.heading : null, speed: finite(loc.speed) ? loc.speed : null }
     : null;
   return { pending: value.pending === true, report: {
+    ...(missing ? { kind: 'missing_list' as const } : {}),
     id: r.id, listId: r.listId, listName: str(r.listName), street: r.street, fromStreet: r.fromStreet, toStreet: r.toStreet,
     suburb: str(r.suburb), listedSide: r.listedSide, side: r.side, officerNumber: str(r.officerNumber), reportedAt: r.reportedAt,
     ...(typeof r.displayId === 'string' ? { displayId: r.displayId } : {}), ...(typeof r.roadSegmentId === 'string' ? { roadSegmentId: r.roadSegmentId } : {}),
@@ -272,6 +275,9 @@ function backupFromObject(raw: unknown, streamed?: { scans: ScanRecord[]; dismis
         || typeof seg.suburb !== 'string' || !['both', 'north', 'south', 'east', 'west', 'centre', 'odd', 'even'].includes(str(seg.side))
         || typeof l.councilCode !== 'string' || !/^[a-z]{2,8}$/.test(l.councilCode)
         || typeof l.rpa !== 'string' || !/^\d{1,2}[A-Z]?$/.test(l.rpa)) continue;
+      const pts = segmentPoints(seg);
+      if (pts) seg.points = pts;
+      else delete seg.points;
     }
     // Re-derive keys so tampered/old keys cannot cause false matches.
     if ((l.type === 'allow' || l.type === 'hot') && Array.isArray(l.entries)) {
@@ -312,6 +318,9 @@ function backupFromObject(raw: unknown, streamed?: { scans: ScanRecord[]; dismis
       for (const k of ['patrolZone', 'patrolZoneName', 'rpa', 'roadSegmentId', 'displayId'] as const) if (typeof l[k] !== 'string') delete l[k];
       const seg = l.segment as Record<string, unknown>;
       for (const k of ['subFrom', 'subTo'] as const) if (typeof seg[k] !== 'string') delete seg[k];
+      const pts = segmentPoints(seg);
+      if (pts) seg.points = pts;
+      else delete seg.points;
       if (Array.isArray(l.bays)) l.bays = (l.bays as unknown[]).filter((b): b is number => typeof b === 'number' && Number.isInteger(b) && b >= 0);
       else delete l.bays;
       if (typeof l.externalId !== 'string') delete l.externalId;

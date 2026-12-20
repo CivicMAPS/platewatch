@@ -452,3 +452,38 @@ AWS sign-in by `aws login --remote`.
 
 **Rollback.** Set the service back to task definition `:17` (the 1.6.8 image runs on this schema,
 R3), or restore `pre-v169-20261218` (later writes are lost).
+
+## 16. Deploy log, 20/12/2026: `7af3407` (1.7.0)
+
+Agent-run (Claude Code) on the owner's approval of 20/12/2026 ("If all come back clear … complete
+tag and release phase on latest main"). It deploys `main` at
+`7af3407b77602d530f0906836144844460cb8f9b`.
+
+**What it contains:**
+- #112: console WS1 at `/console/next/`, including Lists › Reports and the console kerb list form. The old `/console/` is unchanged; the switchover comes later.
+- #110 and #111: manual entry.
+- #117 and #118: kerb lists, side of street.
+- #101: ZQ310 380-dot printing, shipped switched on.
+- #119 and #120: handset sign-in. `PLATEWATCH_HANDSET_SIGN_IN` stays off, and the live server is still in tenancy mode `unmoved`.
+
+**Migrations:** `028_system_list_author`, `029_duty_code2`, `030_missing_list_reports`,
+`031_report_resolution` and `control/C003_handset_sign_in`.
+
+**How it was run:** as in §13. CDK ran from a clean worktree, with Docker (`dockerd` in the agent's container). The proxy CA was passed as the Dockerfile's optional `ca` build secret through a `CDK_DOCKER` wrapper, and is not kept in the image. AWS sign-in by `aws login --remote`.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `7af3407` (test, backend, infrastructure, apk). Codex review of #112's head `ea82434`: no findings, after five rounds whose findings were all fixed | Green |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:18` (image `1a4f632f…`, rollout `COMPLETED`, 1.6.9); manual snapshot `pre-v170-20261220` | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `--method=prepare-change-set` (`pw-7af3407`) to publish the image | `PlateWatchDns`: no differences. `PlateWatchApp`: image `1a4f632f…` → `7d0e42f6fa4552b5ceb6a629208775c53d18ec185f3be02a6a98a30afa8b7614` and nothing else; 3 changes omitted as mangled non-ASCII text, as before. Change set (task definition replaced, service modified) deleted unexecuted |
+| R1 | Restored `pre-v170-20261220` to `platewatch-rehearsal-v170` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `7d0e42f6…`, live configuration with `PGHOST` pointed at the copy | `data still in schema public`; `migrations applied: 028_system_list_author, 029_duty_code2, 030_missing_list_reports, 031_report_resolution`; `listening`. No error lines. A second one-off query confirmed `platewatch_control.schema_migrations` holds `C003_handset_sign_in`: the server applies control migrations without logging them |
+| R3 | One-off task, live image `1a4f632f…` (1.6.9), against the migrated copy | `listening`; no errors |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleting |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking that the synthesised template holds the rehearsed image `7d0e42f6…` | Stack updated; `TestIssues = on` |
+| P6 | Rollout | Task definition `:19`, rollout `COMPLETED`, 1 of 1 running on `7d0e42f6…`. Task log: the four migrations and `listening on :8787`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, version 1.7.0, features unchanged; `/`, `/console/` and `/console/next/` 200. Release gates: all 4 satisfied |
+| P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets |
+| P10 | Tag `v1.7.0` on `7af3407` | Done 20/12/2026: the owner pushed the tag and published the GitHub release "PlateWatch 1.7.0". Tag build (run 50577711716) green (test, backend, infrastructure, apk): APK signed with the release key and published for in-app updates (`latest.json` 1.7.0, version code 647, commit `7af3407`, published 03:56 UTC) |
+
+**Rollback.** Set the service back to task definition `:18`: the 1.6.9 image runs on this schema (R3). Or restore `pre-v170-20261220`, losing later writes.

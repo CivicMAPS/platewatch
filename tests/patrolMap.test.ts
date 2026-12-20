@@ -207,3 +207,21 @@ it('keeps a panned centre on return and releases it when following GPS', () => {
   expect(patrolFocus(false, panned, initial)).toEqual(panned);
   expect(patrolFocus(true, panned, initial)).toBeUndefined();
 });
+
+// Owner 18/12/2026: both sides of a block placed on the centre line are drawn as two lines.
+import { besideKerb, SIDE_OFFSET_M } from '../src/lib/patrolMap';
+describe('besideKerb', () => {
+  const pts = [{ lat: -37.86, lng: 144.98 }, { lat: -37.86, lng: 144.981 }];
+  const metres = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) =>
+    Math.hypot((b.lat - a.lat) * 111_320, (b.lng - a.lng) * 111_320 * Math.cos((a.lat * Math.PI) / 180));
+  it('moves a compass side towards that side, and leaves other sides as given', () => {
+    const n = besideKerb(pts, 'north'), s = besideKerb(pts, 'south'), e = besideKerb(pts, 'east');
+    expect(n[0]!.lat).toBeGreaterThan(pts[0]!.lat);
+    expect(s[0]!.lat).toBeLessThan(pts[0]!.lat);
+    expect(e[0]!.lng).toBeGreaterThan(pts[0]!.lng);
+    expect(metres(pts[0]!, n[0]!)).toBeCloseTo(SIDE_OFFSET_M, 5);
+    expect(metres(pts[0]!, e[0]!)).toBeCloseTo(SIDE_OFFSET_M, 5);
+    expect(besideKerb(pts, 'both')).toEqual(pts);
+    expect(besideKerb(pts, undefined)).toEqual(pts);
+  });
+});

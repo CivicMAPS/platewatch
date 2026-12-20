@@ -212,6 +212,7 @@ async function main() {
     p.on('dialog', (d) => dialogs.push(d.message()));
     console.log('New console (React) smoke test');
 
+    let kerbListId = '';
     // Sign-in: the legacy console token, then who you are from the roster (development mode).
     await p.goto(`${ORIGIN}/console/next/`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-testid=token-login], [data-testid=account-login]')), 'the sign-in page');
@@ -434,6 +435,7 @@ async function main() {
     const read = (path) => fetch(ORIGIN + path, { headers: { Authorization: `Bearer ${TOKEN}`, 'X-Staff-Id': 'S1' } }).then((r) => r.json());
     const kerbList = (await read('/api/console/lists')).lists.find((l) => l.name === kerbName);
     const kerbSaved = await read(`/api/console/lists/${kerbList.id}`);
+    kerbListId = kerbList.id;
     check(kerbSaved.list.restrictions[0].limitMinutes === 90 && kerbSaved.list.restrictions[0].code === '2P' && kerbSaved.list.patrolZone === '12',
       'Save and publish stores the edit', JSON.stringify(kerbSaved.list.restrictions[0]));
     await p.screenshot({ path: join(shots, 'console-next-kerb-edit.png') });
@@ -759,10 +761,26 @@ async function main() {
     await clickUntil(p, '[data-testid=mobile-menu] a[href$="/duty"]', gone('[data-testid=mobile-menu]'));
     check((await path()) === '/console/next/duty', 'the phone menu opens a page and closes', await path());
 
-    // Sign out.
+    // Sign out. A list opened before signing out is fetched again after the next sign-in, not shown
+    // from the last sign-in's cache (Codex P1 on PR #112: query keys name no account or branch).
     await p.setViewport({ width: 1440, height: 900 });
+    await p.goto(`${ORIGIN}/console/next/lists/${kerbListId}`);
+    await until(() => p.evaluate(shown('[data-testid=kerb-form]')), 'the kerb list before signing out');
     await clickUntil(p, '[data-testid=sign-out]', shown('[data-testid=token-login], [data-testid=account-login]'));
     check(!(await p.evaluate(() => sessionStorage.getItem('pw-console'))), 'sign out clears the sign-in', 'cleared');
+    let refetched = 0;
+    const countList = (req) => { if (req.url().endsWith(`/api/console/lists/${kerbListId}`)) refetched++; };
+    p.on('request', countList);
+    if (await p.$('[data-testid=account-login]')) await clickUntil(p, '[data-testid=legacy-login]', shown('[data-testid=token-login]'));
+    await p.type('[data-testid=token-login] input[type=password]', TOKEN);
+    await clickUntil(p, '[data-testid=token-login] button[type=submit]', shown('[data-testid=roster-pick]'));
+    await p.select('[data-testid=roster-pick] select', 'S1');
+    await clickUntil(p, '[data-testid=roster-pick] button[type=submit]', shown('[data-testid=who]'));
+    await p.evaluate((to) => { history.pushState({}, '', to); dispatchEvent(new PopStateEvent('popstate')); }, `/console/next/lists/${kerbListId}`);
+    await until(() => p.evaluate(shown('[data-testid=kerb-form]')), 'the kerb list after signing in again');
+    p.off('request', countList);
+    check(refetched > 0, 'after signing in again, a list is fetched afresh, not shown from the last sign-in', `${refetched} request(s)`);
+    await clickUntil(p, '[data-testid=sign-out]', shown('[data-testid=token-login], [data-testid=account-login]'));
 
     const csp = problems.filter((x) => /Content Security Policy|Refused to/i.test(x));
     check(!csp.length && !problems.length, 'no CSP violations or console errors', problems);

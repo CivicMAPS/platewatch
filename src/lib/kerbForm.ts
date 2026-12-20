@@ -5,7 +5,7 @@
  * and the server (which builds and checks the list again), so both apply the same rules.
  */
 import { autoSegmentName } from './displayText';
-import { paymentConfigurationError } from './payment';
+import { paymentConfigurationError, prunePaidBy } from './payment';
 import { minutesFromCode, validateRestriction } from './restriction';
 import { segmentNameKey } from './segmentPosition';
 import type { PaymentAreas, SegmentPoint, SpaceType, StreetSide, TimedList, TimedRestriction, Weekday } from './types';
@@ -155,9 +155,14 @@ export function rowLimit(r: Pick<RestrictionDraft, 'code' | 'limit'>): number | 
   return minutesFromCode(r.code);
 }
 
-function restrictionOf(r: RestrictionDraft, kept?: TimedRestriction): TimedRestriction {
+function restrictionOf(r: RestrictionDraft, kept: TimedRestriction | undefined, payment: PaymentAreas | undefined): TimedRestriction {
+  // Which EasyPark areas or PayStay zones pay this sign is not on the form: kept, but only those the
+  // list's payment still has (as the handset list form does), or payments to new numbers go unseen.
+  const { paidBy: was, ...rest } = kept ?? ({} as Partial<TimedRestriction>);
+  const paidBy = prunePaidBy(was, payment);
   return {
-    ...(kept ?? {}),
+    ...rest,
+    ...(paidBy ? { paidBy } : {}),
     id: r.id, code: r.code.trim().toUpperCase(), limitMinutes: rowLimit(r) ?? NaN, graceMinutes: r.grace.trim() ? Number(r.grace) : 0,
     days: [...new Set(r.days)].sort((a, b) => a - b), allDay: r.allDay, startTime: r.allDay ? '00:00' : r.startTime, endTime: r.allDay ? '24:00' : r.endTime,
     description: r.description.trim(), spaceType: r.spaceType,
@@ -222,7 +227,7 @@ export function kerbProblems(d: KerbDraft): Record<string, string> {
   if (!d.noTimedRestrictions) {
     for (const r of d.restrictions) {
       const limit = rowLimit(r);
-      const errs = limit === null ? ['Enter the allowance: the sign code does not give one.'] : validateRestriction(restrictionOf(r));
+      const errs = limit === null ? ['Enter the allowance: the sign code does not give one.'] : validateRestriction(restrictionOf(r, undefined, undefined));
       if (r.grace.trim() && !/^\d+$/.test(r.grace.trim())) errs.push('Grace is a whole number of minutes.');
       if (errs.length) e[`r-${r.id}`] = [...new Set(errs)].join(' ');
     }
@@ -267,7 +272,7 @@ export function buildKerbList(d: KerbDraft, a: { id: string; now: number; base?:
     id: a.id, type: 'timed', name: kerbName(d), notes: base?.notes ?? '', createdAt: base?.createdAt ?? a.now, updatedAt: a.now,
     source: { origin: 'system', importedFrom: a.from, importedAt: a.now },
     segment,
-    restrictions: d.noTimedRestrictions ? [] : d.restrictions.map((r) => restrictionOf(r, kept.get(r.id))),
+    restrictions: d.noTimedRestrictions ? [] : d.restrictions.map((r) => restrictionOf(r, kept.get(r.id), payment)),
     ...(payment ? { payment } : {}),
     ...(bays.length ? { bays } : {}),
     ...optional('patrolZone', d.patrolZone), ...optional('patrolZoneName', d.patrolZoneName), ...optional('rpa', d.rpa), ...optional('roadSegmentId', d.roadSegmentId),

@@ -79,6 +79,24 @@ describe('kerb list form (decisions 3e, 3f)', () => {
     expect(buildKerbList({ ...d, noPermitRestrictions: true }, { id: 'k1', now: 9, base, from: 'c' }).allowListIds).toEqual([]);
   });
 
+  it('a sign keeps only the payment numbers the list still has (Codex P1, PR #112)', () => {
+    const base: TimedList = {
+      id: 'k1', type: 'timed', name: 'old', notes: '', createdAt: 5, updatedAt: 6, untimedControls: [],
+      segment: { street: 'Sample Street', fromStreet: 'Demo Rd', toStreet: 'Example Pde', side: 'north', suburb: 'Testville' },
+      restrictions: [{ id: 'r1', code: '2P', limitMinutes: 120, graceMinutes: 0, days: [1], startTime: '08:00', endTime: '18:00', allDay: false, description: '',
+        paidBy: { easyPark: ['7636', '7637'], payStay: ['3388'] } }],
+      payment: { easyPark: ['7636', '7637'], payStay: [{ zone: '3388' }], meters: [{ id: 'GLP1', easyPark: [], payStay: ['3388'] }] },
+      allowListIds: [],
+    };
+    const d = draftFromList(base);
+    // One area renamed: the sign keeps the area still listed and the zone.
+    expect(buildKerbList({ ...d, easyPark: '7636, 9001' }, { id: 'k1', now: 9, base, from: 'c' }).restrictions[0]?.paidBy).toEqual({ easyPark: ['7636'], payStay: ['3388'] });
+    // Every number it named is gone: the sign is paid by whatever the list's payment has.
+    const moved = buildKerbList({ ...d, easyPark: '9001', payStay: '' }, { id: 'k1', now: 9, base, from: 'c' }).restrictions[0]!;
+    expect(moved.paidBy).toBeUndefined();
+    expect('paidBy' in moved).toBe(false);
+  });
+
   it('opens a list published from a file that leaves restriction fields out', () => {
     const d = draftFromList({ segment: { street: 'S', fromStreet: 'A', toStreet: 'B', side: 'north', suburb: '' }, restrictions: [{ code: '2P' } as never] });
     expect(d.restrictions).toEqual([expect.objectContaining({ id: 'r-1', code: '2P', limit: '', days: [], allDay: false, startTime: '', endTime: '', grace: '0' })]);

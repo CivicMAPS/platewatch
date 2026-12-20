@@ -104,6 +104,19 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 20/12/2026 · Version 1.7.0; PR #112 ready for review; Codex's two P1 findings fixed
+
+- `Version 1.7.0` (2526301) changes `package.json`, `package-lock.json` and `versionName`, at the owner's choice of 1.7.0. #112 is the last PR before the release.
+- #112 was marked ready for review on the owner's yes. Codex reviewed 2526301 and found two P1 issues; both are fixed:
+  1. **Sign-out kept the last sign-in's data.** Query keys name no account or branch, and an opened list is cached with `staleTime: Infinity`. So after signing out and in again, possibly to another branch, the old list showed without asking the server.
+     - Fix: `auth-context.tsx` cancels and clears the query cache at sign-out and at sign-in.
+     - Test: a smoke step opens a list, signs out and in, opens it again and checks it is fetched afresh. It fails without the fix.
+  2. **A sign kept old payment numbers.** When an edit changed a list's EasyPark areas or PayStay zones, a sign kept its old `paidBy`, so `paymentFor` found nothing and the handset missed valid payments.
+     - Fix: `restrictionOf` in `src/lib/kerbForm.ts` prunes `paidBy` against the rebuilt payment (`prunePaidBy`), as the handset list form does.
+     - Test: in `tests/kerbForm.test.ts`; it fails without the fix.
+- Checked: typecheck; Vitest 142 files, 1,813 passed; server:build; console:build; smoke:console-next; smoke:sign-in.
+- Next: Codex's re-review of the new head, and CI; then the owner's go-ahead to merge, followed by the deploy and the release gates. The owner pushes the tag.
+
 ### 20/12/2026 · Release scope agreed with the owner; the console message moved off the save bar
 
 - Owner's answers, 20/12/2026:

@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { api, clearAuth, loadAuth, saveAuth, setRequestAuth, type Auth } from '../../lib/api';
 
@@ -14,6 +15,9 @@ interface AuthValue {
 const AuthContext = createContext<AuthValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const qc = useQueryClient();
+  /** Query keys carry no account or branch, so nothing cached may outlive the sign-in that fetched it. */
+  const dropCache = useCallback(async () => { await qc.cancelQueries(); qc.clear(); }, [qc]);
   const [auth, setAuth] = useState<Auth | null>(() => {
     const stored = loadAuth();
     setRequestAuth(stored);
@@ -24,17 +28,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const me = await api<Me>('GET', '/api/console/me', undefined, partial);
     const next: Auth = { ...partial, role: me.role, name: me.name, team: me.team, branch: me.branch, council: me.council,
       radioEscalateSeconds: me.radioEscalateSeconds, testIssues: !!me.testIssues, timeZone: me.timeZone };
+    await dropCache();
     saveAuth(next);
     setRequestAuth(next);
     setAuth(next);
-  }, []);
+  }, [dropCache]);
 
   const signOut = useCallback(async () => {
     if (auth?.session) await api('POST', '/api/auth/logout').catch(() => undefined);
     clearAuth();
     setRequestAuth(null);
+    await dropCache();
     setAuth(null);
-  }, [auth]);
+  }, [auth, dropCache]);
 
   const value = useMemo(() => ({ auth, complete, signOut }), [auth, complete, signOut]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -104,6 +104,22 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 20/12/2026 · Release scope agreed with the owner; the console message moved off the save bar
+
+- Owner's answers, 20/12/2026:
+  - This release is WS1 (PR #112). The new console stays at `/console/next/`; the `/console/` switchover waits for a later release.
+  - `PLATEWATCH_HANDSET_SIGN_IN` stays off in this release's APK.
+  - The message covering Save is fixed.
+- WS2–WS4 were checked at the owner's request.
+  - The owner answered their requirement questions on 18/12, recorded as decisions 4–8 in README.
+  - Decisions 9–11 (drawer actions, KPI tiles, sightings layer) were "agree in principle, more detail".
+  - No screen designs for them exist or were approved: only the nav, Reports and kerb form designs are in `ws1/designs/`. They need designs first and are not in this release.
+- Fix: the console's message (toast) now shows at the top centre, under the header, and lets clicks through (`components/ui.tsx`). Before, it sat bottom right over the sticky Save / Publish bars for 4 seconds.
+  - The smoke checks that the message after publishing does not cover the kerb form's save bar, then clicks Save at its position.
+- CI passed on c409ce0 (test, backend, infrastructure, apk).
+- Checked: typecheck; Vitest 142 files, 1,812 passed; server:build; console:build; smoke:console-next.
+- Next: Codex review of #112, then merge and the release when the owner asks.
+
 ### 20/12/2026 · E (part 2): the console kerb list form, built to the approved designs
 
 - `console-app/src/features/lists/KerbForm.tsx` is one form for both uses, with the fields of the handset's `listForm.ts` and the checks in `src/lib/kerbForm.ts`:

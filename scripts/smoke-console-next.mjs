@@ -422,8 +422,15 @@ async function main() {
     // Edit: the allowance typed, saved and published.
     await p.$eval('[data-testid=kerb-r-limit]', (e) => e.select());
     await p.type('[data-testid=kerb-r-limit]', '90');
-    // The "Published" toast may still cover the button: click it in the page, not at its position.
-    await clickUntil(p, '[data-testid=kerb-submit]', () => !!document.querySelector('[data-testid=toast]')?.textContent.startsWith('Saved N TRIAL ST'));
+    // The "Published" message is still showing: it must not cover the save bar, so a real click at the button works.
+    const covered = await p.evaluate(() => {
+      const t = document.querySelector('[data-testid=toast]')?.getBoundingClientRect();
+      const b = document.querySelector('[data-testid=kerb-bar]').getBoundingClientRect();
+      return !!t && t.bottom > b.top && t.top < b.bottom && t.right > b.left && t.left < b.right;
+    });
+    check(!covered, 'the message after publishing does not cover the save bar', String(covered));
+    await p.click('[data-testid=kerb-submit]');
+    await until(() => p.evaluate(() => !!document.querySelector('[data-testid=toast]')?.textContent.startsWith('Saved N TRIAL ST')), 'the Saved message');
     const read = (path) => fetch(ORIGIN + path, { headers: { Authorization: `Bearer ${TOKEN}`, 'X-Staff-Id': 'S1' } }).then((r) => r.json());
     const kerbList = (await read('/api/console/lists')).lists.find((l) => l.name === kerbName);
     const kerbSaved = await read(`/api/console/lists/${kerbList.id}`);

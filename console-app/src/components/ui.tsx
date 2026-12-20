@@ -73,7 +73,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={show}>
       {children}
-      {msg ? <div role="status" data-testid="toast" className="fixed bottom-4 right-4 z-30 max-w-[420px] rounded-lg bg-civic-neutral-900 px-3.5 py-2.5 text-civic-neutral-50">{msg.text}</div> : null}
+      {msg ? <div role="status" data-testid="toast" className="pointer-events-none fixed left-1/2 top-16 z-30 w-max max-w-[min(420px,calc(100vw-2rem))] -translate-x-1/2 rounded-lg shadow-lg bg-civic-neutral-900 px-3.5 py-2.5 text-civic-neutral-50">{msg.text}</div> : null}
     </ToastContext.Provider>
   );
 }

@@ -205,6 +205,24 @@ function pointsOf(d: KerbDraft, base: Partial<TimedList> | undefined, report: Re
 }
 
 /**
+ * Bay positions belong to the kerb and the bays they were found for. They come first when the
+ * handset places a kerb (`kerbPoints`), so they are dropped when the street, cross streets or side
+ * change, and kept only for bays the list still has.
+ */
+function bayPointsOf(d: KerbDraft, base: Partial<TimedList> | undefined, bays: readonly number[]): TimedList['bayPoints'] {
+  const g = base?.segment;
+  const was = base?.bayPoints;
+  if (!g || !was?.length || g.side !== d.side || !sameName(g.street, d.street)) return undefined;
+  const sameEnds = (sameName(g.fromStreet, d.fromStreet) && sameName(g.toStreet, d.toStreet))
+    || (sameName(g.fromStreet, d.toStreet) && sameName(g.toStreet, d.fromStreet));
+  if (!sameEnds) return undefined;
+  // A list with no bay range keeps its positions while it still has none.
+  if (!bays.length && !(base?.bays?.length)) return was;
+  const kept = was.filter((p) => bays.includes(p.bay));
+  return kept.length ? kept : undefined;
+}
+
+/**
  * Council direction (handset report, decision 3c): a segment runs east to west or south to north, so
  * "From" is its east or south end. Checked where both end points are known (points[0] is From).
  */
@@ -271,6 +289,7 @@ export function buildKerbList(d: KerbDraft, a: { id: string; now: number; base?:
     ...(points ? { points } : {}),
   };
   const payment = paymentOf(d, base?.payment);
+  const bayPoints = bayPointsOf(d, base, bays);
   const restrictions = d.noTimedRestrictions ? [] : d.restrictions.map((r) => restrictionOf(r, kept.get(r.id), payment));
   // "PZ at all other times" is worked out from the restrictions: worked out again from the saved
   // ones, as the handset list form does. Permit zone hours entered on their own are kept as they are.
@@ -281,7 +300,7 @@ export function buildKerbList(d: KerbDraft, a: { id: string; now: number; base?:
   const optional = (k: string, v: string) => (v.trim() ? { [k]: v.trim() } : {});
   const {
     segment: _s, restrictions: _r, payment: _p, bays: _b, patrolZone: _z, patrolZoneName: _zn, rpa: _rpa, roadSegmentId: _rs,
-    noTimedRestrictions: _nt, noPermitRestrictions: _np, allowListIds: _al, untimedControls: _uc, ...rest
+    noTimedRestrictions: _nt, noPermitRestrictions: _np, allowListIds: _al, untimedControls: _uc, bayPoints: _bp, ...rest
   } = base ?? {};
   return {
     ...rest,
@@ -292,6 +311,7 @@ export function buildKerbList(d: KerbDraft, a: { id: string; now: number; base?:
     ...(untimedControls ? { untimedControls } : {}),
     ...(payment ? { payment } : {}),
     ...(bays.length ? { bays } : {}),
+    ...(bayPoints ? { bayPoints } : {}),
     ...optional('patrolZone', d.patrolZone), ...optional('patrolZoneName', d.patrolZoneName), ...optional('rpa', d.rpa), ...optional('roadSegmentId', d.roadSegmentId),
     ...(d.noTimedRestrictions ? { noTimedRestrictions: true } : {}), ...(d.noPermitRestrictions ? { noPermitRestrictions: true } : {}),
     allowListIds: d.noPermitRestrictions ? [] : [...new Set(d.allowListIds)],

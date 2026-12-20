@@ -147,6 +147,23 @@ describe('kerb list form (decisions 3e, 3f)', () => {
     expect(kerbProblems({ ...d, meters: 'M-A, M-B' }, base)).not.toHaveProperty('payment');
   });
 
+  it('keeps bay positions only for the same kerb and the bays it still has (Codex P2, PR #112)', () => {
+    const base: TimedList = {
+      id: 'k1', type: 'timed', name: 'old', notes: '', createdAt: 5, updatedAt: 6, untimedControls: [], restrictions: [], allowListIds: [],
+      segment: { street: 'Sample Street', fromStreet: 'Demo Rd', toStreet: 'Example Pde', side: 'north', suburb: 'Testville' },
+      bays: [1, 2, 3], bayPoints: [{ bay: 1, lat: -37.81, lng: 144.95 }, { bay: 2, lat: -37.81, lng: 144.951 }, { bay: 3, lat: -37.81, lng: 144.952 }],
+    };
+    const d = draftFromList(base);
+    const build = (over: Partial<KerbDraft>) => buildKerbList({ ...d, ...over }, { id: 'k1', now: 9, base, from: 'c' }).bayPoints;
+    expect(build({})).toEqual(base.bayPoints);
+    expect(build({ fromStreet: 'Example Pde', toStreet: 'Demo Rd' })).toEqual(base.bayPoints);
+    expect(build({ bays: '1-2' })).toEqual(base.bayPoints!.slice(0, 2));
+    expect(build({ bays: '7-9' })).toBeUndefined();
+    expect(build({ street: 'Other Street' })).toBeUndefined();
+    expect(build({ toStreet: 'Other Pde' })).toBeUndefined();
+    expect(build({ side: 'south' })).toBeUndefined();
+  });
+
   it('opens a list published from a file that leaves restriction fields out', () => {
     const d = draftFromList({ segment: { street: 'S', fromStreet: 'A', toStreet: 'B', side: 'north', suburb: '' }, restrictions: [{ code: '2P' } as never] });
     expect(d.restrictions).toEqual([expect.objectContaining({ id: 'r-1', code: '2P', limit: '', days: [], allDay: false, startTime: '', endTime: '', grace: '0' })]);

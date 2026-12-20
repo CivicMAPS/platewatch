@@ -104,6 +104,14 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 20/12/2026 · Codex's fourth round on #112: bay positions follow the kerb
+
+- Codex P2 on 85a96b2: an edit kept the imported `bayPoints`, which `kerbPoints` puts first, so an edited kerb stayed at its old place on the handset.
+  - Fix: the new `bayPointsOf` in `src/lib/kerbForm.ts`. Positions are dropped when the street, cross streets (either order) or side change, and kept only for bays the list still has.
+  - Test: in `tests/kerbForm.test.ts`; it fails without the fix.
+- Checked: typecheck; Vitest 1,819; both builds; smoke:console-next.
+- Next: the fifth Codex review. Then, as the owner said, merge and release. The deploy needs the owner's AWS sign-in (`aws login --remote` link).
+
 ### 20/12/2026 · Codex's third round on #112: one P1 and two P2 fixed
 
 Codex re-reviewed c4435c0. Each fix has a test that fails without it.

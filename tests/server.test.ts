@@ -282,6 +282,14 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     // Swapping From and To swaps the end points with them: now east to west.
     expect((await edit({ kerb: { ...draft, fromStreet: 'Example Pde', toStreet: 'Demo Rd' }, baseUpdatedAt: third.updatedAt })).status).toBe(200);
     expect((await call('GET', `/api/console/lists/${out.id}`, { staff: sup })).json.list.segment).toMatchObject({ fromStreet: 'Example Pde', points: [{ lng: 144.96 }, { lng: 144.95 }] });
+    // Codex P2 on #112: the payment is checked as it will be saved. Meters keep their links, so a
+    // zone whose only meter is removed is refused, though the draft alone looks fine.
+    await db.query(`update lists set body = jsonb_set(body, '{payment}', $2::jsonb) where id = $1`, [out.id,
+      JSON.stringify({ easyPark: [], payStay: [{ zone: 'Z-A' }, { zone: 'Z-B' }], meters: [{ id: 'M-A', easyPark: [], payStay: ['Z-A'] }, { id: 'M-B', easyPark: [], payStay: ['Z-B'] }] })]);
+    const fourth = (await call('GET', `/api/console/lists/${out.id}`, { staff: sup })).json;
+    const paid = { ...draft, fromStreet: 'Example Pde', toStreet: 'Demo Rd', payStay: 'Z-A, Z-B' };
+    expect((await edit({ kerb: { ...paid, meters: 'M-A' }, baseUpdatedAt: fourth.updatedAt })).json).toMatchObject({ error: 'kerb', details: { problems: { payment: expect.any(String) } } });
+    expect((await edit({ kerb: { ...paid, meters: 'M-A, M-B' }, baseUpdatedAt: fourth.updatedAt })).status).toBe(200);
     // Permit and hot lists are not edited here.
     expect((await call('PUT', '/api/console/lists/none/kerb', { staff: sup, body: { kerb: draft, baseUpdatedAt: 1 } })).status).toBe(404);
     // Later tests count the published lists: this one goes.

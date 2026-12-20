@@ -7,7 +7,7 @@ import {
   KERB_SIDES, SPACE_TYPES, emptyRestriction, kerbName, kerbProblems, rowLimit,
   type KerbDraft, type RestrictionDraft,
 } from '../../../../src/lib/kerbForm';
-import type { SpaceType, Weekday } from '../../../../src/lib/types';
+import type { PaymentAreas, SpaceType, Weekday } from '../../../../src/lib/types';
 import type { ListsResponse } from './listLogic';
 
 const SIDE_LABEL: Record<string, string> = { north: 'North', south: 'South', east: 'East', west: 'West', both: 'Both sides', odd: 'Odd numbers', even: 'Even numbers', centre: 'Centre' };
@@ -23,6 +23,8 @@ export type KerbFormProps = {
   prefilled?: Partial<Record<keyof KerbDraft, string>>;
   /** The report's location, when publishing from a report. */
   reportLocation?: { lat: number; lng: number; accuracyM: number | null } | null;
+  /** In edit mode, the list's saved payment: its meters keep their links, so the check uses them. */
+  basePayment?: PaymentAreas;
   /** Map position line in edit mode. */
   position?: ReactNode;
   /** Beside the form (on a phone: above it). */
@@ -40,12 +42,12 @@ export type KerbFormProps = {
  * edits a published kerb list and publishes a new one prefilled from an officer's report. Its fields
  * and checks are the handset's list form (`src/lib/kerbForm.ts`, shared with the server).
  */
-export function KerbForm({ mode, initial, prefilled = {}, reportLocation, position, side, sideFirst, problem, busy, onSubmit, onCancel }: KerbFormProps) {
+export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePayment, position, side, sideFirst, problem, busy, onSubmit, onCancel }: KerbFormProps) {
   const [d, setD] = useState<KerbDraft>(initial);
   const [tried, setTried] = useState(false);
   const lists = useQuery({ queryKey: ['lists'], queryFn: () => api<ListsResponse>('GET', '/api/console/lists') });
   const permitLists = useMemo(() => (lists.data?.lists ?? []).filter((l) => l.type === 'allow').sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '')), [lists.data]);
-  const problems = kerbProblems(d);
+  const problems = kerbProblems(d, basePayment);
   const shown = tried ? problems : {};
   const set = (p: Partial<KerbDraft>) => setD((x) => ({ ...x, ...p }));
   const setRow = (id: string, p: Partial<RestrictionDraft>) => set({ restrictions: d.restrictions.map((r) => (r.id === id ? { ...r, ...p } : r)) });

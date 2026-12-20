@@ -66,7 +66,7 @@ export function KerbEdit({ d, header }: { d: OpenedKerb; header: ReactNode }) {
   return (
     <div className="grid gap-3">
       {header}
-      <KerbForm key={d.updatedAt} mode="edit" initial={initial} side={side} busy={busy} onSubmit={(k) => void save(k)} onCancel={() => navigate('/lists')}
+      <KerbForm key={d.updatedAt} mode="edit" initial={initial} basePayment={d.list.payment} side={side} busy={busy} onSubmit={(k) => void save(k)} onCancel={() => navigate('/lists')}
         position={<><span data-testid="list-map-position">{positionText(points)}</span>{points?.length ? <> · <MapLink l={points[0]} /></> : null}</>}
         problem={problem ? (
           <div role="alert" className="flex flex-wrap items-center gap-2 rounded bg-status-emergency/10 px-4 py-2 text-sm text-status-emergency" data-testid="kerb-problem">

@@ -6,7 +6,7 @@
  */
 import { autoSegmentName } from './displayText';
 import { normalisePayment, paymentConfigurationError, prunePaidBy } from './payment';
-import { minutesFromCode, spaceTypeOf, validateRestriction } from './restriction';
+import { allOtherTimes, isAllOtherTimes, minutesFromCode, spaceTypeOf, validateRestriction } from './restriction';
 import { segmentNameKey } from './segmentPosition';
 import type { PaymentAreas, SegmentPoint, SpaceType, StreetSide, TimedList, TimedRestriction, Weekday } from './types';
 
@@ -219,7 +219,13 @@ export function directionProblem(points: readonly SegmentPoint[] | undefined): s
 }
 
 /** The form's problems, by field (`r-<id>` for a restriction row). Empty when it can be published. */
-export function kerbProblems(d: KerbDraft): Record<string, string> {
+/** The payment check on the payment as it will be saved (a published list's meters keep their links). */
+export function paymentProblem(pay: PaymentAreas | undefined): string | null {
+  const e = paymentConfigurationError(pay);
+  return !e ? null : e === 'Meter ID is required when a PayStay ParkingZone is set.' ? 'Add the meter for the PayStay zone.' : e;
+}
+
+export function kerbProblems(d: KerbDraft, basePayment?: PaymentAreas): Record<string, string> {
   const e: Record<string, string> = {};
   if (!d.street.trim()) e.street = 'Street is required.';
   if (!d.fromStreet.trim()) e.fromStreet = 'Required.';
@@ -236,9 +242,8 @@ export function kerbProblems(d: KerbDraft): Record<string, string> {
       if (errs.length) e[`r-${r.id}`] = [...new Set(errs)].join(' ');
     }
   }
-  const pay = paymentOf(d);
-  const payError = paymentConfigurationError(pay);
-  if (payError) e.payment = payError === 'Meter ID is required when a PayStay ParkingZone is set.' ? 'Add the meter for the PayStay zone.' : payError;
+  const payError = paymentProblem(paymentOf(d, basePayment));
+  if (payError) e.payment = payError;
   if (d.noPermitRestrictions && (d.rpa.trim() || d.allowListIds.length)) e.rpa = 'No residential permit restrictions: remove the RPA and linked permit lists, or untick it.';
   return e;
 }
@@ -266,17 +271,25 @@ export function buildKerbList(d: KerbDraft, a: { id: string; now: number; base?:
     ...(points ? { points } : {}),
   };
   const payment = paymentOf(d, base?.payment);
+  const restrictions = d.noTimedRestrictions ? [] : d.restrictions.map((r) => restrictionOf(r, kept.get(r.id), payment));
+  // "PZ at all other times" is worked out from the restrictions: worked out again from the saved
+  // ones, as the handset list form does. Permit zone hours entered on their own are kept as they are.
+  const pz = (base?.untimedControls ?? []).filter((c) => c.control === 'permit_zone');
+  const untimedControls = pz.length && pz.every(isAllOtherTimes)
+    ? [...(base?.untimedControls ?? []).filter((c) => c.control !== 'permit_zone'), ...allOtherTimes(restrictions)]
+    : base?.untimedControls;
   const optional = (k: string, v: string) => (v.trim() ? { [k]: v.trim() } : {});
   const {
     segment: _s, restrictions: _r, payment: _p, bays: _b, patrolZone: _z, patrolZoneName: _zn, rpa: _rpa, roadSegmentId: _rs,
-    noTimedRestrictions: _nt, noPermitRestrictions: _np, allowListIds: _al, ...rest
+    noTimedRestrictions: _nt, noPermitRestrictions: _np, allowListIds: _al, untimedControls: _uc, ...rest
   } = base ?? {};
   return {
     ...rest,
     id: a.id, type: 'timed', name: kerbName(d), notes: base?.notes ?? '', createdAt: base?.createdAt ?? a.now, updatedAt: a.now,
     source: { origin: 'system', importedFrom: a.from, importedAt: a.now },
     segment,
-    restrictions: d.noTimedRestrictions ? [] : d.restrictions.map((r) => restrictionOf(r, kept.get(r.id), payment)),
+    restrictions,
+    ...(untimedControls ? { untimedControls } : {}),
     ...(payment ? { payment } : {}),
     ...(bays.length ? { bays } : {}),
     ...optional('patrolZone', d.patrolZone), ...optional('patrolZoneName', d.patrolZoneName), ...optional('rpa', d.rpa), ...optional('roadSegmentId', d.roadSegmentId),

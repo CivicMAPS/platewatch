@@ -9,6 +9,7 @@ import { isManager, useAuth } from '../auth/auth-context';
 import {
   LIST_TYPE, NO_FILTERS, areasOf, isAddOnlyFile, listsInFile, sameNamesInFile, scannedWarning, duplicateGroups, filterLists, isUnplaced, nameGroupsById, whereLine, zonesOf,
   type ListFilters, type ListSummary, type ListsResponse, type Show,
+  refreshLists,
 } from './listLogic';
 
 type DeleteCheck = { found: number; missing: number; lists: { id: string; name: string | null }[]; scannedToday: number; lastScanAt?: number };
@@ -48,7 +49,7 @@ export default function ListsPage() {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
-  const refresh = () => qc.invalidateQueries({ queryKey: ['lists'] });
+  const refresh = () => refreshLists(qc);
 
   /** Deletes the selected lists after a check and a confirmation naming how many and the first few. */
   async function deleteSelected() {

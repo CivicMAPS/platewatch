@@ -104,6 +104,23 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 20/12/2026 · Codex's third round on #112: one P1 and two P2 fixed
+
+Codex re-reviewed c4435c0. Each fix has a test that fails without it.
+
+1. **P1, "PZ at all other times".** It is worked out from the restrictions, but an edit kept the old hours. Shortening a 2P to 17:00 left the permit zone starting at 18:00, so 17:30 had no rule.
+   - Fix: `buildKerbList` works the hours out again from the saved restrictions when every permit-zone control is "all other times", as the handset list form does. Hours entered on their own are kept.
+2. **P2, payment check.** It ignored the meters' saved links, so removing a zone's only meter passed.
+   - Fix: a new `paymentProblem` runs on the payment as it will be saved. The form gets `basePayment`, and the server's `kerbChecks` checks the built list (422 `kerb`).
+   - Test: also in `server.test`.
+3. **P2, stale list after a publish or merge.** An opened list stayed cached after a file publish or a merge.
+   - Fix: `refreshLists` (`listLogic.ts`) marks every opened list stale along with the table; ListsPage and MergeLists use it.
+   - Test: `consoleListLogic.test`, with a real QueryClient.
+
+Checked: typecheck; Vitest 142 files, 1,818 passed; both builds; smoke:console-next, sign-in, backend and console-lists.
+
+Next: the fourth Codex review. If CI and Codex are both clear, the owner said (20/12) to merge and go on to the release.
+
 ### 20/12/2026 · Codex's second round on #112: three P2 findings fixed
 
 Codex re-reviewed 4fa8fbd. Three P2 findings, each fixed with a test that fails without the fix:

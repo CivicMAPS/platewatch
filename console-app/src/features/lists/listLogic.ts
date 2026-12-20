@@ -195,3 +195,12 @@ export function listChanges(opened: { name?: unknown; notes?: unknown; entries?:
   const meta = draft.name !== String(opened.name || '') || draft.notes !== String(opened.notes || '');
   return { added, changed, removed, meta, any: added + changed + removed > 0 || meta };
 }
+
+/**
+ * After lists change on the server (published from a file, merged, deleted): the table and every
+ * opened list. An opened list is cached without expiry while it is edited, so it must be marked stale
+ * here or reopening it shows the version before the change.
+ */
+export function refreshLists(qc: { invalidateQueries: (f: { queryKey: readonly unknown[] }) => Promise<void> }): Promise<void> {
+  return Promise.all([qc.invalidateQueries({ queryKey: ['lists'] }), qc.invalidateQueries({ queryKey: ['list'] })]).then(() => undefined);
+}

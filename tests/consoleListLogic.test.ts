@@ -86,3 +86,18 @@ describe('new console list editor logic', () => {
       .toEqual({ added: 1, changed: 1, removed: 1, meta: true, any: true });
   });
 });
+
+describe('refreshLists (Codex P2 on #112)', () => {
+  it('marks every opened list stale with the table, so reopening one after a publish or merge fetches it again', async () => {
+    const { QueryClient } = await import('@tanstack/query-core');
+    const { refreshLists } = await import('../console-app/src/features/lists/listLogic');
+    const qc = new QueryClient();
+    qc.setQueryData(['lists'], { lists: [] });
+    qc.setQueryData(['list', 'a'], { id: 'a' });
+    qc.setQueryData(['audit', 'x'], {});
+    await refreshLists(qc);
+    expect(qc.getQueryState(['list', 'a'])?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(['lists'])?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(['audit', 'x'])?.isInvalidated).toBe(false);
+  });
+});

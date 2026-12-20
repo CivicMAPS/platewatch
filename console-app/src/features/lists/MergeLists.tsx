@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/form';
 import { Card, Muted, Pill, clock, stamp, useToast } from '../../components/ui';
 import { api } from '../../lib/api';
-import type { ListsResponse } from './listLogic';
+import { refreshLists, type ListsResponse } from './listLogic';
 
 type Side = { id: string; name: string; entries: number; updatedAt: number };
 type Preview = {
@@ -48,7 +48,7 @@ export default function MergeLists() {
     try {
       const r = await api<{ merged: number; entries: number; duplicatesRemoved: number }>('POST', '/api/console/lists/merge', { keepId, ids });
       toast(`Merged ${r.merged + 1} lists into one with ${r.entries} ${entryWord(r.entries)}${r.duplicatesRemoved ? ` (${r.duplicatesRemoved} repeated plates combined)` : ''}. Handsets get it at their next sync.`);
-      await qc.invalidateQueries({ queryKey: ['lists'] });
+      await refreshLists(qc);
       navigate('/lists');
     } catch (e) { setError((e as Error).message); setBusy(false); }
   }

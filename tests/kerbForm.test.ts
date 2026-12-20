@@ -3,7 +3,8 @@ import {
   bayText, buildKerbList, directionProblem, draftFromList, draftFromReport, emptyKerbDraft, emptyRestriction, kerbKey, kerbName, kerbProblems, parseBayText, readKerbDraft, rowLimit,
   type KerbDraft,
 } from '../src/lib/kerbForm';
-import type { TimedList } from '../src/lib/types';
+import { allOtherTimes } from '../src/lib/restriction';
+import type { TimedList, Weekday } from '../src/lib/types';
 
 const filled = (over: Partial<KerbDraft> = {}): KerbDraft => ({
   ...emptyKerbDraft(), street: 'Sample Street', fromStreet: 'Demo Rd', toStreet: 'Example Pde', side: 'north', suburb: 'Testville',
@@ -123,6 +124,27 @@ describe('kerb list form (decisions 3e, 3f)', () => {
       segment: { street: 'Sample Street', fromStreet: 'Demo Rd', toStreet: 'Example Pde', side: 'north', suburb: 'Testville' },
       restrictions: [r('a', 'Meter 2P'), r('b', 'Ticket 2P'), r('c', '')], allowListIds: [] } as unknown as TimedList;
     expect(draftFromList(old).restrictions.map((x) => x.spaceType)).toEqual(['meter', 'ticket', 'timed']);
+  });
+
+  it('"PZ at all other times" follows the restrictions as saved; permit hours entered on their own are kept (Codex P1, PR #112)', () => {
+    const r1 = { id: 'r1', code: '2P', limitMinutes: 120, graceMinutes: 0, days: [1, 2, 3, 4, 5] as Weekday[], startTime: '08:00', endTime: '18:00', allDay: false, description: '' };
+    const segment = { street: 'Sample Street', fromStreet: 'Demo Rd', toStreet: 'Example Pde', side: 'north' as const, suburb: 'Testville' };
+    const base: TimedList = { id: 'k1', type: 'timed', name: 'old', notes: '', createdAt: 5, updatedAt: 6, segment, restrictions: [r1], allowListIds: [],
+      untimedControls: [{ control: 'no_stopping', days: [0], startTime: '00:00', endTime: '24:00', description: 'kept' } as never, ...allOtherTimes([r1])] };
+    const d = draftFromList(base);
+    const shorter = buildKerbList({ ...d, restrictions: d.restrictions.map((x) => ({ ...x, endTime: '17:00' })) }, { id: 'k1', now: 9, base, from: 'c' });
+    expect(shorter.untimedControls).toEqual([base.untimedControls![0], ...allOtherTimes(shorter.restrictions)]);
+    expect(shorter.untimedControls!.some((c) => c.control === 'permit_zone' && c.startTime === '17:00')).toBe(true);
+    // Permit zone hours that are not "all other times" stay as entered.
+    const own = { ...base, untimedControls: [{ control: 'permit_zone', days: [6], startTime: '09:00', endTime: '12:00', description: 'Sat PZ' } as never] };
+    expect(buildKerbList(draftFromList(own), { id: 'k1', now: 9, base: own, from: 'c' }).untimedControls).toEqual(own.untimedControls);
+  });
+
+  it('checks the payment as it will be saved, with the meters\' links (Codex P2, PR #112)', () => {
+    const base = { easyPark: [], payStay: [{ zone: 'Z-A' }, { zone: 'Z-B' }], meters: [{ id: 'M-A', easyPark: [], payStay: ['Z-A'] }, { id: 'M-B', easyPark: [], payStay: ['Z-B'] }] };
+    const d = { ...filled({ payStay: 'Z-A, Z-B', meters: 'M-A' }) };
+    expect(kerbProblems(d, base)).toHaveProperty('payment');
+    expect(kerbProblems({ ...d, meters: 'M-A, M-B' }, base)).not.toHaveProperty('payment');
   });
 
   it('opens a list published from a file that leaves restriction fields out', () => {

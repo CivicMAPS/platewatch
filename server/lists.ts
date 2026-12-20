@@ -19,7 +19,7 @@ import { councilName } from '../src/lib/listIndex';
 import { parsePermitNumber, validPermitDate } from '../src/lib/permit';
 import { isValidPlate, normalisePlate, plateKey } from '../src/lib/plate';
 import { RISK_TAGS, type TimedList } from '../src/lib/types';
-import { buildKerbList, directionProblem, kerbKey, kerbProblems, readKerbDraft } from '../src/lib/kerbForm';
+import { buildKerbList, directionProblem, kerbKey, kerbProblems, paymentProblem, readKerbDraft } from '../src/lib/kerbForm';
 import { tx, type Db, type Tx } from './db';
 import { councilDay } from './safety';
 import { HttpError, MANAGER_ROLES, num, str, type Ctx, type Router, type StaffRole } from './http';
@@ -574,6 +574,9 @@ export function registerLists(
   const kerbChecks = async (q: Tx, list: TimedList, exceptId: string) => {
     const dir = directionProblem(list.segment.points);
     if (dir) throw new HttpError(422, 'direction', dir);
+    // The payment as saved: an edit keeps existing meters' links, which the draft alone does not show.
+    const pay = paymentProblem(list.payment);
+    if (pay) throw new HttpError(422, 'kerb', pay, { problems: { payment: pay } });
     const key = kerbKey(list.segment);
     const { rows } = await q.query<{ id: string; name: string | null; source: 'system' | 'officer'; segment: TimedList['segment'] | null }>(
       "select id, body->>'name' as name, source, body->'segment' as segment from lists where deleted_at is null and type = 'timed' and id <> $1", [exceptId]);

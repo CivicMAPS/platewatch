@@ -97,6 +97,34 @@ describe('kerb list form (decisions 3e, 3f)', () => {
     expect('paidBy' in moved).toBe(false);
   });
 
+  it('a payment edit keeps each meter tied to the numbers it pays (Codex P2, PR #112)', () => {
+    const base: TimedList = {
+      id: 'k1', type: 'timed', name: 'old', notes: '', createdAt: 5, updatedAt: 6, untimedControls: [],
+      segment: { street: 'Sample Street', fromStreet: 'Demo Rd', toStreet: 'Example Pde', side: 'north', suburb: 'Testville' },
+      restrictions: [],
+      payment: { parkingArea: '637', easyPark: ['7001', '7002'], payStay: [{ zone: '3388' }],
+        meters: [{ id: 'M-A', easyPark: ['7001'], payStay: [] }, { id: 'M-B', easyPark: ['7002'], payStay: ['3388'] }] },
+      allowListIds: [],
+    };
+    const d = draftFromList(base);
+    // Only the parking area changes: both meters keep their own numbers.
+    expect(buildKerbList({ ...d, parkingArea: '638' }, { id: 'k1', now: 9, base, from: 'c' }).payment?.meters).toEqual([
+      { id: 'M-A', easyPark: ['7001'], payStay: [] }, { id: 'M-B', easyPark: ['7002'], payStay: ['3388'] },
+    ]);
+    // 7002 removed and a meter added: M-B keeps its zone, the new meter pays for the whole segment.
+    expect(buildKerbList({ ...d, easyPark: '7001', meters: 'M-A, M-B, M-C' }, { id: 'k1', now: 9, base, from: 'c' }).payment?.meters).toEqual([
+      { id: 'M-A', easyPark: ['7001'], payStay: [] }, { id: 'M-B', easyPark: [], payStay: ['3388'] }, { id: 'M-C', easyPark: [], payStay: [] },
+    ]);
+  });
+
+  it('opens a list saved before space types with the space type its sign text gives (Codex P2, PR #112)', () => {
+    const r = (id: string, description: string) => ({ id, code: '2P', limitMinutes: 120, graceMinutes: 0, days: [1], startTime: '08:00', endTime: '18:00', allDay: false, description });
+    const old = { id: 'k1', type: 'timed', name: 'old', notes: '', createdAt: 5, updatedAt: 6, untimedControls: [],
+      segment: { street: 'Sample Street', fromStreet: 'Demo Rd', toStreet: 'Example Pde', side: 'north', suburb: 'Testville' },
+      restrictions: [r('a', 'Meter 2P'), r('b', 'Ticket 2P'), r('c', '')], allowListIds: [] } as unknown as TimedList;
+    expect(draftFromList(old).restrictions.map((x) => x.spaceType)).toEqual(['meter', 'ticket', 'timed']);
+  });
+
   it('opens a list published from a file that leaves restriction fields out', () => {
     const d = draftFromList({ segment: { street: 'S', fromStreet: 'A', toStreet: 'B', side: 'north', suburb: '' }, restrictions: [{ code: '2P' } as never] });
     expect(d.restrictions).toEqual([expect.objectContaining({ id: 'r-1', code: '2P', limit: '', days: [], allDay: false, startTime: '', endTime: '', grace: '0' })]);

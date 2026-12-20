@@ -94,6 +94,12 @@ export function registerDuty(r: Router, db: Db, h: Helpers): void {
       [staffId, by, source, note],
     );
     if (up.rows[0]) await h.audit(c, 'duty_sign_off', 'staff', staffId, { by, source, note }, self);
+    // A sign-off also ends today's tick from the old console's Roster, or ON_DUTY_SQL would keep a
+    // roster-only member on duty (and receiving soft Code 1) after they signed off.
+    const day = h.today?.();
+    if (day && (await db.query('delete from shifts where staff_id = $1 and day = $2', [staffId, day])).rowCount) {
+      await h.audit(c, 'shift_removed', 'staff', staffId, { day, by, source, reason: 'sign_off' }, self);
+    }
     return up.rows[0] ?? (await latest(staffId));
   }
   /** Code 26 on (unavailable) or off (back to Code 2). Only while on duty. */

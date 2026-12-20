@@ -415,6 +415,12 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect((await call('GET', '/api/console/duty', { session: temps.sup })).json.staff.find((x: { id: string }) => x.id === 'S-legacy')).toMatchObject({ code: 'off', shiftTick: true });
     expect((await call('POST', '/api/duty/officers/S-radio/sign-off', { session: temps.sup, body: {} })).json).toMatchObject({ status: 'off' });
     expect((await recipients()).staffIds).not.toContain('S-radio');
+    // Codex P2 on #112: a sign-off ends the old console's tick too, or the member stays on duty.
+    expect((await recipients()).staffIds).toContain('S-legacy');
+    expect((await call('POST', '/api/duty/officers/S-legacy/sign-off', { session: temps.sup, body: { note: 'end of shift' } })).json).toMatchObject({ status: 'off' });
+    expect((await recipients()).staffIds).not.toContain('S-legacy');
+    expect((await call('GET', '/api/console/duty', { session: temps.sup })).json.staff.find((x: { id: string }) => x.id === 'S-legacy')).toMatchObject({ code: 'off', shiftTick: false });
+    expect((await dbA.query("select data from audit_log where action = 'shift_removed' and entity_id = 'S-legacy'")).rows[0]?.data).toMatchObject({ reason: 'sign_off', source: 'radio' });
   });
 
   it('Code 2 and Code 26 from the handset; dispatch and supervisors log them by radio, with notes, audited (D52)', async () => {

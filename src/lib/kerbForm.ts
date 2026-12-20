@@ -5,8 +5,8 @@
  * and the server (which builds and checks the list again), so both apply the same rules.
  */
 import { autoSegmentName } from './displayText';
-import { paymentConfigurationError, prunePaidBy } from './payment';
-import { minutesFromCode, validateRestriction } from './restriction';
+import { normalisePayment, paymentConfigurationError, prunePaidBy } from './payment';
+import { minutesFromCode, spaceTypeOf, validateRestriction } from './restriction';
 import { segmentNameKey } from './segmentPosition';
 import type { PaymentAreas, SegmentPoint, SpaceType, StreetSide, TimedList, TimedRestriction, Weekday } from './types';
 
@@ -141,7 +141,7 @@ export function draftFromList(l: Partial<TimedList>): KerbDraft {
     // Read defensively: lists published from files may leave restriction fields out.
     restrictions: (l.restrictions ?? []).map((r, i) => ({
       id: r.id || `r-${i + 1}`, code: r.code ?? '', limit: Number.isFinite(r.limitMinutes) ? String(r.limitMinutes) : '', days: [...(r.days ?? [])], allDay: r.allDay === true,
-      startTime: r.startTime ?? '', endTime: r.endTime ?? '', grace: String(r.graceMinutes ?? 0), spaceType: r.spaceType ?? 'timed', description: r.description ?? '',
+      startTime: r.startTime ?? '', endTime: r.endTime ?? '', grace: String(r.graceMinutes ?? 0), spaceType: spaceTypeOf({ spaceType: r.spaceType, description: r.description ?? '' }), description: r.description ?? '',
     })),
     ...paymentText(l.payment),
     allowListIds: [...(l.allowListIds ?? [])],
@@ -177,11 +177,15 @@ function paymentOf(d: KerbDraft, base?: PaymentAreas): PaymentAreas | undefined 
   if (base && typed.parkingArea === was.parkingArea.trim() && typed.easyPark === list(was.easyPark).join(', ')
     && typed.payStay === list(was.payStay).join(', ') && typed.meters === list(was.meters).join(', ')) return base;
   if (!typed.parkingArea && !typed.easyPark && !typed.payStay && !typed.meters) return undefined;
-  return {
+  const next: PaymentAreas = {
     ...(typed.parkingArea ? { parkingArea: typed.parkingArea } : {}),
     easyPark: list(d.easyPark), payStay: list(d.payStay).map((zone) => ({ zone })),
-    meters: list(d.meters).map((id) => ({ id, easyPark: [], payStay: [] })),
   };
+  // A meter that was already there keeps the numbers it pays for that the list still has (as the
+  // handset list form prunes them); a new meter pays for the whole segment.
+  const wasMeters = new Map((base ? normalisePayment(base).meters ?? [] : []).map((m) => [m.id, m]));
+  next.meters = list(d.meters).map((id) => ({ id, ...(prunePaidBy(wasMeters.get(id), next) ?? { easyPark: [], payStay: [] }) }));
+  return next;
 }
 
 const sameName = (a: string, b: string) => segmentNameKey(a, '', '') === segmentNameKey(b, '', '');

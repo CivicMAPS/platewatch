@@ -104,6 +104,22 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 20/12/2026 · Codex's second round on #112: three P2 findings fixed
+
+Codex re-reviewed 4fa8fbd. Three P2 findings, each fixed with a test that fails without the fix:
+
+1. **Meter links reset on payment edits.** Changing any payment number on a kerb list rebuilt every meter with empty links, which means a whole-segment meter, so a sign started accepting another area's meter.
+   - Fix: `paymentOf` (`src/lib/kerbForm.ts`). A meter already on the list keeps the numbers it pays for that the list still has (pruned with `prunePaidBy`, as the handset list form does). A new meter pays for the whole segment.
+2. **Lists saved before space types.** Opening such a list defaulted meter and ticket signs to `timed`, and saving rewrote them.
+   - Fix: `draftFromList` now uses `spaceTypeOf` (the sign text), as the handset editor does.
+3. **Sign-off did not end the old Roster tick.** A roster-only member ticked in the old console stayed on duty after a sign-off, so `softCode1Recipients` kept choosing them.
+   - Fix: `signOff` (`server/duty.ts`) deletes today's `shifts` tick and audits `shift_removed` with `reason: 'sign_off'`.
+   - Test: in `tests/identity.test.ts`.
+
+Checked: typecheck; Vitest 142 files, 1,815 passed; server:build; console:build; smoke:console-next; smoke:sign-in; smoke:backend.
+
+Next: Codex's third review and CI; then the owner's go-ahead to merge.
+
 ### 20/12/2026 · Version 1.7.0; PR #112 ready for review; Codex's two P1 findings fixed
 
 - `Version 1.7.0` (2526301) changes `package.json`, `package-lock.json` and `versionName`, at the owner's choice of 1.7.0. #112 is the last PR before the release.

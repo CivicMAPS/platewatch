@@ -235,6 +235,59 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await db.query("delete from lists where id = 'kerb-trial'");
   });
 
+  it('decisions 3e and 3f: a manager publishes one kerb list from the console form; from a report, the report is marked published in the same transaction', async () => {
+    const jpeg = Buffer.from('fake-sign-for-the-kerb-form');
+    const sha = createHash('sha256').update(jpeg).digest('hex');
+    const report = { kind: 'missing_list', street: 'Sample Street', fromStreet: 'Demo Rd', toStreet: 'Example Pde', suburb: 'Testville', side: 'north', note: '2P 8am-6pm Mon-Sat', officerNumber: '4471', reportedAt: t(9), location: { lat: -37.81, lng: 144.96, accuracyM: 6 }, photo: { sha256: sha, jpegBase64: jpeg.toString('base64') } };
+    expect((await call('PUT', '/api/restriction-reports/kf1', { body: report })).json).toEqual({ id: 'kf1', received: true });
+    const row = { id: 'r1', code: '2P', limit: '', days: [1, 2, 3, 4, 5, 6], allDay: false, startTime: '08:00', endTime: '18:00', grace: '5', spaceType: 'timed', description: '' };
+    const kerb = { street: 'Sample Street', fromStreet: 'Demo Rd', toStreet: 'Example Pde', side: 'north', suburb: 'Testville', patrolZone: '9', patrolZoneName: 'Flagstaff', restrictions: [row], startAtReport: true };
+    const publish = (body: unknown, staff = sup) => call('POST', '/api/console/lists/kerb', { staff, body });
+    // Managers only; the form's own checks apply on the server too.
+    expect((await publish({ kerb, reportId: 'kf1' }, 'D1')).status).toBe(403);
+    expect((await publish({ kerb: { ...kerb, toStreet: '' }, reportId: 'kf1' })).json).toMatchObject({ error: 'kerb', details: { problems: { toStreet: 'Required.' } } });
+    expect((await publish({ kerb: { ...kerb, restrictions: [{ ...row, code: 'NS', limit: '' }] } })).json).toMatchObject({ error: 'kerb', message: expect.stringContaining('allowance') });
+    expect((await publish({ kerb, reportId: 'none' })).status).toBe(404);
+    const out = (await publish({ kerb, reportId: 'kf1' })).json;
+    expect(out).toMatchObject({ id: expect.stringMatching(/^kerb-/), name: 'N SAMPLE ST, demo rd & example pde', reportId: 'kf1', position: 'report' });
+    // A system list, with the allowance from the sign code and the report's location as its start position.
+    const opened = (await call('GET', `/api/console/lists/${out.id}`, { staff: sup })).json;
+    expect(opened).toMatchObject({ type: 'timed', source: 'system', editable: true, facts: { scansToday: 0, reports: 1 } });
+    expect(opened.list).toMatchObject({ patrolZone: '9', segment: { side: 'north', points: [{ lat: -37.81, lng: 144.96 }] }, restrictions: [{ code: '2P', limitMinutes: 120, graceMinutes: 5, spaceType: 'timed' }], allowListIds: [] });
+    expect((await call('GET', `/api/console/lists/${out.id}`, { staff: 'D1' })).json.editable).toBe(false);
+    // The report: published, with the list, by whom; its trail and the list's trail both record it.
+    const rep = (await call('GET', '/api/console/restriction-reports', { staff: sup })).json.reports.find((r: { id: string }) => r.id === 'kf1');
+    expect(rep).toMatchObject({ status: 'published', publishedListId: out.id, publishedListName: out.name, resolvedBy: expect.stringContaining('(S1)') });
+    expect((await call('GET', '/api/console/restriction-reports/kf1/audit', { staff: sup })).json.audit.map((e: { action: string }) => e.action)).toEqual(['report_published', 'report_received']);
+    expect((await call('GET', `/api/console/lists/${out.id}/audit`, { staff: 'D1' })).json.audit).toEqual([expect.objectContaining({ action: 'list_published', data: { name: out.name, reportId: 'kf1', position: 'report' } })]);
+    // Settled once: a second publish for the report is refused and publishes nothing.
+    expect((await publish({ kerb: { ...kerb, side: 'south' }, reportId: 'kf1' })).json).toMatchObject({ error: 'not_open' });
+    // The same kerb (cross streets in either order) is never published twice.
+    expect((await publish({ kerb: { ...kerb, fromStreet: 'Example Parade', toStreet: 'Demo Road' } })).json).toMatchObject({ error: 'duplicate_name', details: { lists: [{ id: out.id }] } });
+    const kerbs = async () => (await db.query("select count(*)::int as n from lists where type = 'timed' and deleted_at is null and body->'segment'->>'street' = 'Sample Street'")).rows[0].n;
+    expect(await kerbs()).toBe(1);
+
+    // Edit: from the version opened; From is the east end where both end points are known.
+    const edit = (body: unknown) => call('PUT', `/api/console/lists/${out.id}/kerb`, { staff: sup, body });
+    const draft = { ...kerb, startAtReport: false, restrictions: [{ ...row, limit: '90' }], rpa: '12' };
+    expect((await edit({ kerb: draft, baseUpdatedAt: opened.updatedAt - 1 })).json).toMatchObject({ error: 'changed' });
+    const saved = (await edit({ kerb: draft, baseUpdatedAt: opened.updatedAt })).json;
+    expect(saved).toMatchObject({ id: out.id, name: out.name });
+    const again = (await call('GET', `/api/console/lists/${out.id}`, { staff: sup })).json;
+    expect(again.list).toMatchObject({ rpa: '12', restrictions: [{ id: 'r1', limitMinutes: 90 }], segment: { points: [{ lat: -37.81, lng: 144.96 }] } });
+    // Two end points with From at the west end: refused, nothing written.
+    await db.query(`update lists set body = jsonb_set(body, '{segment,points}', '[{"lat":-37.81,"lng":144.95},{"lat":-37.81,"lng":144.96}]') where id = $1`, [out.id]);
+    const third = (await call('GET', `/api/console/lists/${out.id}`, { staff: sup })).json;
+    expect((await edit({ kerb: draft, baseUpdatedAt: third.updatedAt })).json).toMatchObject({ error: 'direction', message: expect.stringContaining('east end') });
+    // Swapping From and To swaps the end points with them: now east to west.
+    expect((await edit({ kerb: { ...draft, fromStreet: 'Example Pde', toStreet: 'Demo Rd' }, baseUpdatedAt: third.updatedAt })).status).toBe(200);
+    expect((await call('GET', `/api/console/lists/${out.id}`, { staff: sup })).json.list.segment).toMatchObject({ fromStreet: 'Example Pde', points: [{ lng: 144.96 }, { lng: 144.95 }] });
+    // Permit and hot lists are not edited here.
+    expect((await call('PUT', '/api/console/lists/none/kerb', { staff: sup, body: { kerb: draft, baseUpdatedAt: 1 } })).status).toBe(404);
+    // Later tests count the published lists: this one goes.
+    await db.query('delete from lists where id = $1', [out.id]);
+  });
+
 
   it('decision 3h: a person\'s trail has two views, about them and by them, kept apart', async () => {
     type Row = { action: string; actor: string; entity: string };

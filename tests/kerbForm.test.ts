@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest';
+import {
+  bayText, buildKerbList, directionProblem, draftFromList, draftFromReport, emptyKerbDraft, emptyRestriction, kerbKey, kerbName, kerbProblems, parseBayText, readKerbDraft, rowLimit,
+  type KerbDraft,
+} from '../src/lib/kerbForm';
+import type { TimedList } from '../src/lib/types';
+
+const filled = (over: Partial<KerbDraft> = {}): KerbDraft => ({
+  ...emptyKerbDraft(), street: 'Sample Street', fromStreet: 'Demo Rd', toStreet: 'Example Pde', side: 'north', suburb: 'Testville',
+  restrictions: [{ ...emptyRestriction('r1'), code: '2P' }], ...over,
+});
+
+describe('kerb list form (decisions 3e, 3f)', () => {
+  it('prefills from a report: segment fields, and the report location as the start position', () => {
+    const d = draftFromReport({ street: ' Sample Street ', fromStreet: 'Demo Rd', toStreet: 'Example Pde', suburb: 'Testville', side: 'north', location: { lat: -37.8, lng: 144.9 } });
+    expect(d).toMatchObject({ street: 'Sample Street', side: 'north', startAtReport: true, restrictions: [expect.objectContaining({ code: '' })] });
+    expect(draftFromReport({ side: 'sideways', location: null })).toMatchObject({ side: 'both', startAtReport: false });
+  });
+
+  it('checks the form as the handset does', () => {
+    expect(kerbProblems(filled())).toEqual({});
+    expect(kerbProblems(filled({ street: '', toStreet: 'demo road' }))).toMatchObject({ street: 'Street is required.', toStreet: 'From and To must be different streets.' });
+    expect(kerbProblems(filled({ restrictions: [] }))).toMatchObject({ restrictions: expect.stringContaining('No timed restrictions') });
+    expect(kerbProblems(filled({ restrictions: [], noTimedRestrictions: true }))).toEqual({});
+    // No allowance from the sign code: it must be typed.
+    expect(kerbProblems(filled({ restrictions: [{ ...emptyRestriction('r1'), code: 'LZ' }] }))['r-r1']).toContain('allowance');
+    expect(kerbProblems(filled({ restrictions: [{ ...emptyRestriction('r1'), code: 'LZ', limit: '30' }] }))).toEqual({});
+    expect(kerbProblems(filled({ restrictions: [{ ...emptyRestriction('r1'), code: '2P', days: [] }] }))['r-r1']).toContain('day');
+    expect(kerbProblems(filled({ bays: '58-x' }))).toMatchObject({ bays: expect.any(String) });
+    expect(kerbProblems(filled({ payStay: '338851200001' }))).toMatchObject({ payment: 'Add the meter for the PayStay zone.' });
+    expect(kerbProblems(filled({ payStay: '338851200001', meters: 'GLP1' }))).toEqual({});
+    expect(kerbProblems(filled({ noPermitRestrictions: true, rpa: '12' }))).toMatchObject({ rpa: expect.any(String) });
+  });
+
+  it('reads the allowance from the sign code unless one is typed', () => {
+    expect(rowLimit({ code: '2P', limit: '' })).toBe(120);
+    expect(rowLimit({ code: '1/2P', limit: '' })).toBe(30);
+    expect(rowLimit({ code: 'P15', limit: '' })).toBe(15);
+    expect(rowLimit({ code: '2P', limit: '90' })).toBe(90);
+    expect(rowLimit({ code: 'LZ', limit: '' })).toBeNull();
+  });
+
+  it('bays round-trip between text and numbers', () => {
+    expect(parseBayText('58-60;80')).toEqual([58, 59, 60, 80]);
+    expect(parseBayText('60-58')).toBeNull();
+    expect(bayText([80, 58, 59, 60])).toBe('58-60;80');
+  });
+
+  it('builds a system kerb list named from the segment, starting at the report', () => {
+    const l = buildKerbList(filled({ startAtReport: true, bays: '58-60', patrolZone: '9', meters: 'GLP1' }), { id: 'k1', now: 1000, from: 'CommandMAPS console', report: { location: { lat: -37.8, lng: 144.9 } } });
+    expect(l).toMatchObject({
+      id: 'k1', type: 'timed', name: kerbName(filled()), source: { origin: 'system', importedFrom: 'CommandMAPS console', importedAt: 1000 },
+      segment: { street: 'Sample Street', points: [{ lat: -37.8, lng: 144.9 }] }, bays: [58, 59, 60], patrolZone: '9',
+      restrictions: [{ id: 'r1', code: '2P', limitMinutes: 120, graceMinutes: 0, days: [1, 2, 3, 4, 5, 6] }],
+      payment: { easyPark: [], payStay: [], meters: [{ id: 'GLP1', easyPark: [], payStay: [] }] }, allowListIds: [],
+    });
+    expect(l.name).toBe('N SAMPLE ST, demo rd & example pde');
+    // Not ticked: no start position.
+    expect(buildKerbList(filled(), { id: 'k1', now: 1, from: 'x', report: { location: { lat: 1, lng: 2 } } }).segment.points).toBeUndefined();
+  });
+
+  it('an edit keeps what the form does not show, and the published payment unless its numbers change', () => {
+    const base: TimedList = {
+      id: 'k1', type: 'timed', name: 'old', notes: 'kept', createdAt: 5, updatedAt: 6, externalId: '20055:north:1', untimedControls: [],
+      segment: { street: 'Sample Street', fromStreet: 'Demo Rd', toStreet: 'Example Pde', side: 'north', suburb: 'Testville', points: [{ lat: 1, lng: 2 }, { lat: 1, lng: 1 }] },
+      restrictions: [{ id: 'r1', code: '2P', limitMinutes: 120, graceMinutes: 0, days: [1], startTime: '08:00', endTime: '18:00', allDay: false, description: '', paidBy: { easyPark: ['7636'], payStay: [] } }],
+      payment: { easyPark: ['7636'], payStay: [{ zone: '3388' }], meters: [{ id: 'GLP1', easyPark: [], payStay: ['3388'] }] },
+      allowListIds: ['a1'],
+    };
+    const d = draftFromList(base);
+    expect(d).toMatchObject({ easyPark: '7636', payStay: '3388', meters: 'GLP1', allowListIds: ['a1'], restrictions: [{ id: 'r1', limit: '120' }] });
+    const same = buildKerbList(d, { id: 'k1', now: 9, base, from: 'c' });
+    expect(same).toMatchObject({ notes: 'kept', createdAt: 5, externalId: '20055:north:1', payment: base.payment, restrictions: [{ paidBy: { easyPark: ['7636'] } }] });
+    expect(same.segment.points).toEqual(base.segment.points);
+    // From and To swapped: the end points swap with them. Another cross street: they are dropped.
+    expect(buildKerbList({ ...d, fromStreet: 'Example Pde', toStreet: 'Demo Rd' }, { id: 'k1', now: 9, base, from: 'c' }).segment.points).toEqual([{ lat: 1, lng: 1 }, { lat: 1, lng: 2 }]);
+    expect(buildKerbList({ ...d, toStreet: 'Other St' }, { id: 'k1', now: 9, base, from: 'c' }).segment.points).toBeUndefined();
+    expect(buildKerbList({ ...d, meters: 'GLP2' }, { id: 'k1', now: 9, base, from: 'c' }).payment?.meters).toEqual([{ id: 'GLP2', easyPark: [], payStay: [] }]);
+    expect(buildKerbList({ ...d, noPermitRestrictions: true }, { id: 'k1', now: 9, base, from: 'c' }).allowListIds).toEqual([]);
+  });
+
+  it('council direction: From is the east or south end', () => {
+    expect(directionProblem([{ lat: -37.8, lng: 144.97 }, { lat: -37.8, lng: 144.96 }])).toBeUndefined();
+    expect(directionProblem([{ lat: -37.8, lng: 144.96 }, { lat: -37.8, lng: 144.97 }])).toContain('east end');
+    expect(directionProblem([{ lat: -37.81, lng: 144.96 }, { lat: -37.80, lng: 144.96 }])).toBeUndefined();
+    expect(directionProblem([{ lat: -37.80, lng: 144.96 }, { lat: -37.81, lng: 144.96 }])).toContain('south end');
+    expect(directionProblem([{ lat: 1, lng: 1 }])).toBeUndefined();
+  });
+
+  it('the same kerb whichever order the cross streets are in', () => {
+    expect(kerbKey({ street: 'Sample St', fromStreet: 'Demo Rd', toStreet: 'Example Pde', side: 'north' }))
+      .toBe(kerbKey({ street: 'sample street', fromStreet: 'Example Parade', toStreet: 'Demo Road', side: 'north' }));
+    expect(kerbKey({ street: 'Sample St', fromStreet: 'Demo Rd', toStreet: 'Example Pde', side: 'north' }))
+      .not.toBe(kerbKey({ street: 'Sample St', fromStreet: 'Demo Rd', toStreet: 'Example Pde', side: 'south' }));
+  });
+
+  it('reads a draft sent to the server defensively', () => {
+    const d = readKerbDraft({ street: '  X St ', side: 'up', restrictions: [{ code: '2P', days: [1, 9, 'x', 1] }, null], allowListIds: ['a', 'a', 3], startAtReport: 'yes' });
+    expect(d).toMatchObject({ street: 'X St', side: 'both', allowListIds: ['a'], startAtReport: false });
+    expect(d.restrictions[0]).toMatchObject({ code: '2P', days: [1], spaceType: 'timed' });
+    expect(d.restrictions).toHaveLength(2);
+    expect(readKerbDraft(null)).toMatchObject({ street: '', restrictions: [] });
+  });
+});

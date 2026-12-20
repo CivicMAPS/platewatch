@@ -104,6 +104,22 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 20/12/2026 · E (part 1): server routes for the kerb list form
+
+- New shared module `src/lib/kerbForm.ts`, used by the server now and by the console form next. It holds the form draft, `kerbProblems` (the handset's checks), `buildKerbList`, `draftFromReport` / `draftFromList`, `directionProblem` and `kerbKey`.
+- `buildKerbList` rules:
+  - The list is named from the segment.
+  - Fields the form does not show are kept: bay points, signs without an allowance, the release IDs and which meter pays which zone (the payment is kept unless its numbers change).
+  - End points are kept when the streets are unchanged, swapped when From and To are swapped, and dropped otherwise.
+- `server/lists.ts` (managers only, one transaction each):
+  - `POST /api/console/lists/kerb {kerb, reportId?}` publishes a new system list. With `reportId`, the open report is marked published (status, `published_list_id`, `resolved_by`/`resolved_at`) and `report_published` is written to its trail, beside `list_published` on the list. With "start at report" ticked, the list starts at the report's location (decision 3f).
+  - `PUT /api/console/lists/:id/kerb {kerb, baseUpdatedAt}` edits a kerb list (`changed` if it moved on since it was opened).
+  - Checks on both: the same kerb (street, cross streets in either order, side, part) is refused (`duplicate_name`); where both end points are known, From must be the east or south end (`direction`); linked permit lists must exist.
+- `GET /api/console/lists/:id`: kerb lists are now `editable` for managers, with `facts` (scans and officers today, linked reports). New `GET /api/console/lists/:id/audit` returns the list's own trail.
+- Tests: `tests/kerbForm.test.ts` (9); `tests/server.test.ts` "decisions 3e and 3f…".
+- Checked: typecheck; Vitest 142 files, 1,811 passed; server:build; console:build; smoke:console-next.
+- Next: E part 2, the console form (ListEditor kerb view; Publish list… in the report drawer) and its smoke step.
+
 ### 20/12/2026 · Camera smoke runs on a fixed clock: noon in Melbourne (owner: "Fix the test")
 
 - `scripts/smoke-test.mjs`: every app page gets `pinClock`, which shifts `Date` (and GPS fix timestamps, which the browser stamps on the real clock) to noon in Melbourne on the current day. The clock still ticks from there. Node-side "today" uses the same clock (`appNow`). The fake camera page is not pinned. `SMOKE_REAL_CLOCK=1` keeps the real clock.

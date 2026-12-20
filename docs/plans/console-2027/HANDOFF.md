@@ -95,7 +95,7 @@ Read this section first. It is the whole state of the console rebuild and the wo
   - merge only when the owner asks;
   - the owner pushes tags.
 - Run the checks as in the log entries:
-  - `PLATEWATCH_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/platewatch_test STRIPE_SECRET_KEY= npx vitest run`;
+  - `PLATEWATCH_TEST_DATABASE_URL=postgres://pwtest:pwtest@localhost/platewatch_test STRIPE_SECRET_KEY= npx vitest run`;
   - `npm run typecheck`, `npm run console:build` and `npm run server:build`;
   - `CHROME_PATH=/opt/pw-browsers/chromium` with the same database URL, then `npm run smoke:console-next`.
   - If PostgreSQL has stopped, start it with `pg_ctlcluster 16 main start`.
@@ -103,6 +103,48 @@ Read this section first. It is the whole state of the console rebuild and the wo
 - With every commit, add an entry to this log and record an Empirical memory (category build, tags platewatch, console-rebuild, work-history, handoff).
 
 ## Log
+
+### 20/12/2026 · WS2 part A2: Sightings across branches for governance (#113)
+
+- Control migration `C004_governance`: table `governance_grants`, at most one open grant per account.
+- `server/identity.ts`:
+  - `POST /api/accounts/:id/governance {on: true|false}`, compliance leads only, same council only. Audited as `governance.given` or `governance.revoked`, only when something changed.
+  - `GET /api/accounts` adds `governance` to each account.
+  - `governanceBranches(accountId)` lists the active branches of the account's council that this server serves. It returns null with no open grant, or when the account is disabled.
+- `server/sightings.ts`:
+  - `branch=all` or `branch=<key>` on `GET /api/console/scans` and `/api/console/sightings/filters`.
+  - One statement across the branch schemas, on the control pool, newest first. Each row and officer carries its `branch`, and the answer lists `branches`.
+  - No grant, or a legacy sign-in: 403. An unknown branch key: 400. A revoke applies on the next request.
+  - The plain filters answer adds `governance.branches` for an account with the grant, so the console starts on Every branch.
+- Tests: `tests/sightingsGovernance.test.ts` (7). Two branches of one council and a second council: merge order, filters in each branch, paging total, never another council, grant and revoke audited, non-lead refused, disabled account.
+- Checks: typecheck; Vitest 144 files, 1,860 passed; build, server:build and console:build; smoke:console-next; smoke:backend 20/20.
+- Deploy note: `C004` is a control-schema migration, so the next deploy needs the R1–R4 rehearsal.
+- The test database URL above is corrected to the `pwtest` role.
+- Next: part B, the interface on the WS1 parts.
+
+### 20/12/2026 · WS2 part A1: Sightings paged and filtered on the server (#113)
+
+- The owner approved the WS2 designs and said yes to all four questions. Governance and audit staff start on Every branch.
+- `server/sightings.ts`:
+  - `GET /api/console/scans` now pages and filters, moved out of `app.ts`.
+    - Parameters: `page`, `size` (50, 100, 150 or 200), `from`/`to` (council days) or `today=1`, `area` (`pe:` or `rp:`), `type` (offence code or outcome) and `officer`.
+    - The response adds `total`, `page` and `size`.
+    - Any bad value gives 400.
+    - `limit` alone keeps the old answer.
+  - `GET /api/console/sightings/filters` returns the PE areas, RP areas, types and officers. Officers who have left, and numbers no longer on the roster, are included as `left: true`.
+- Migration `032_sightings_indexes`: additive indexes only.
+- Tests: `tests/sightings.test.ts` (34). They cover each filter, all filters together, paging edges, the Melbourne day across the start of daylight saving, bad input, the filter choices, and another council's data never returned.
+- Timing on 100,000 synthetic scans:
+  - first page 3–14 ms;
+  - with an offence code, about 140 ms, because of the warning check in the scan's data;
+  - filter choices 13 ms.
+- Next: part A2, governance across branches. Then part B, the interface on the WS1 parts.
+
+### 20/12/2026 · WS2 sightings designs sent for approval (#113)
+
+- `ws2/designs/`: `sightings-mock.html` and 11 screenshots (desktop light, dark, each filter open, one officer, empty, new scans on page 2, governance across branches; phone list and filter sheet). Made-up data only.
+- The design and the owner's four open questions are in `ws2/designs/README.md`.
+- Nothing is built. Next: the owner's answers, then WS2 part A (the server: paged and filtered `GET /api/console/scans`, the filter options route, and indexes).
 
 ### 20/12/2026 · v1.7.0 tagged and published
 

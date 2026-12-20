@@ -472,14 +472,15 @@ export function createIdentity(o: IdentityOptions) {
 
   r.on('GET', '/api/accounts', async (c) => {
     const s = await lead(c);
-    const rows = await ctl.query<Account & { grants: { id: string; contextId: string; endsAt: string | null }[] | null; last_email_sign_in_at: Date | null }>(
+    const rows = await ctl.query<Account & { grants: { id: string; contextId: string; endsAt: string | null }[] | null; last_email_sign_in_at: Date | null; governance: boolean }>(
       `select a.*, (select json_agg(json_build_object('id', g.id, 'contextId', g.context_id, 'endsAt', g.ends_at) order by g.created_at)
-                      from context_grants g where g.account_id = a.id and g.revoked_at is null and (g.ends_at is null or g.ends_at > now())) as grants
+                      from context_grants g where g.account_id = a.id and g.revoked_at is null and (g.ends_at is null or g.ends_at > now())) as grants,
+              exists (select 1 from governance_grants v where v.account_id = a.id and v.revoked_at is null) as governance
          from accounts a where a.council_id = $1 order by a.active desc, a.name`,
       [s.account.council_id],
     );
     const contexts = await contextView([...byId.values()].filter((x) => x.councilId === s.account.council_id).map((x) => x.id));
-    return { accounts: rows.rows.map((a) => ({ ...accountView(a), lastEmailSignInAt: a.last_email_sign_in_at, grants: a.grants ?? [] })), contexts };
+    return { accounts: rows.rows.map((a) => ({ ...accountView(a), lastEmailSignInAt: a.last_email_sign_in_at, grants: a.grants ?? [], governance: a.governance })), contexts };
   });
 
   r.on('POST', '/api/accounts', async (c) => {
@@ -642,6 +643,22 @@ export function createIdentity(o: IdentityOptions) {
     return { ok: true };
   });
 
+  /*
+   * WS2 part A2: governance and audit staff search sightings in every branch of their own council.
+   * A compliance lead gives or revokes the grant, never for another council's account; both audited.
+   */
+  r.on('POST', '/api/accounts/:id/governance', async (c) => {
+    const s = await lead(c);
+    const a = await inCouncil(s, c.params.id!);
+    const { on } = await c.body<{ on?: unknown }>();
+    if (typeof on !== 'boolean') throw new HttpError(422, 'invalid', 'on must be true or false.');
+    const changed = on
+      ? (await ctl.query('insert into governance_grants (account_id, granted_by) values ($1, $2) on conflict (account_id) where revoked_at is null do nothing', [a.id, actorOf(s.account)])).rowCount
+      : (await ctl.query('update governance_grants set revoked_at = now(), revoked_by = $2 where account_id = $1 and revoked_at is null', [a.id, actorOf(s.account)])).rowCount;
+    if (changed) await auditControl(ctl, { councilId: a.council_id, accountId: s.account.id, actor: actorOf(s.account), action: on ? 'governance.given' : 'governance.revoked', entity: 'account', entityId: a.id });
+    return { governance: on };
+  });
+
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://localhost');
     try {
@@ -695,6 +712,25 @@ export function createIdentity(o: IdentityOptions) {
           order by id desc limit $3`, [councilId, accountId, limit]);
       return rows.rows.map((r) => ({ at: r.at.toISOString(), actor: r.actor, role: '', action: r.action, entity: r.entity, entity_id: r.entity_id, data: r.data }));
     },
+    /**
+     * WS2 part A2: the branches an account may search sightings in across its council: every active
+     * context of its own council that this server serves, or null without an open governance grant
+     * (or a disabled account). Checked on each request, so a revoke takes effect at once.
+     */
+    async governanceBranches(accountId: string): Promise<GovernanceBranch[] | null> {
+      const rows = await ctl.query<{ id: string; schema_name: string; key: string; name: string; council_id: string }>(
+        `select x.id, x.schema_name, b.key, b.name, x.council_id
+           from accounts a
+           join governance_grants v on v.account_id = a.id and v.revoked_at is null
+           join contexts x on x.council_id = a.council_id and x.status = 'active'
+           join branches b on b.id = x.branch_id
+          where a.id = $1 and a.active
+          order by b.name, b.key`,
+        [accountId],
+      );
+      const out = rows.rows.filter((x) => byId.get(x.id)?.councilId === x.council_id).map((x) => ({ contextId: x.id, schema: x.schema_name, key: x.key, name: x.name }));
+      return out.length ? out : null;
+    },
     /** Stop the legacy-use timer and write what is pending. */
     async close() {
       clearInterval(expiry);
@@ -705,4 +741,5 @@ export function createIdentity(o: IdentityOptions) {
 }
 
 export type Identity = ReturnType<typeof createIdentity>;
+export type GovernanceBranch = { contextId: string; schema: string; key: string; name: string };
 export type CouncilAuditRow = { at: string; actor: string; role: string; action: string; entity: string; entity_id: string; data: unknown };

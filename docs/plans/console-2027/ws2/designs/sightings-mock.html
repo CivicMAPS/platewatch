@@ -1,0 +1,104 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<!-- Design mock for the owner (WS2, decisions 4–7): Enforcement › Sightings, paged and filtered on the server. Made-up data only.
+     ?w=phone  ?t=dark  ?s=date|area|type|officer (open control)  ?f=none|officer|empty|new  ?r=gov (governance: every branch) -->
+<style>
+:root{--p:#1b2a4a;--acc:#d4a843;--bg:#f7f8fa;--surf:#fff;--line:#d5d9e0;--tx:#111827;--mut:#636e80;--sub:#eceef2;--act:#16a34a;--em:#dc2626;--al:#d97706;--inf:#2563eb}
+html.dark{--p:#0f1a32;--bg:#111827;--surf:#1f2937;--line:#374151;--tx:#f7f8fa;--mut:#b0b7c3;--sub:#111827}
+*{box-sizing:border-box}body{margin:0;font-family:"DM Sans",system-ui,sans-serif;background:var(--bg);color:var(--tx);font-size:14px}
+header{background:var(--p);color:#fff;display:flex;align-items:center;justify-content:space-between;padding:10px 16px;gap:8px}
+.l,.r{display:flex;align-items:center;gap:6px}.brand{color:var(--acc);font-weight:700;font-size:18px;margin-right:18px;white-space:nowrap}
+.tab{display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border-radius:8px;color:rgba(255,255,255,.72);font-weight:500;white-space:nowrap}
+.tab.on{background:rgba(255,255,255,.2);color:#fff}
+.b{border-radius:99px;padding:0 6px;font-size:12px;font-weight:700;background:var(--acc);color:#0f1a32}.b.u{background:var(--em);color:#fff}
+.who{color:rgba(255,255,255,.8);margin-right:6px;white-space:nowrap}.code{border:1px solid rgba(255,255,255,.6);border-radius:99px;padding:4px 12px;font-weight:700}.code.on{background:var(--act);border-color:var(--act)}
+.sub{display:flex;gap:4px;padding:0 16px;background:var(--surf);border-bottom:1px solid var(--line)}
+.st{padding:11px 12px;color:var(--mut);font-weight:500;border-bottom:3px solid transparent;display:inline-flex;gap:6px;align-items:center;white-space:nowrap}.st.on{color:var(--tx);border-color:var(--acc);font-weight:700}
+main{padding:20px 24px;max-width:1280px;margin:0 auto}h1{margin:0 0 12px;font-size:26px}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;position:relative}
+.ctl{position:relative;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surf);border-radius:8px;padding:7px 11px;font-weight:500;white-space:nowrap;color:var(--mut)}
+.ctl b{color:var(--tx);font-weight:600}.ctl.set{border-color:var(--p);box-shadow:inset 0 0 0 1px var(--p)}html.dark .ctl.set{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
+.ctl .x{color:var(--mut);margin-left:2px}.clear{color:var(--inf);font-weight:600;white-space:nowrap}
+.pop{position:absolute;top:calc(100% + 6px);left:0;z-index:5;background:var(--surf);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 28px rgba(0,0,0,.18);padding:10px;min-width:290px;color:var(--tx);font-weight:400}
+.pop input{width:100%;border:1px solid var(--line);border-radius:7px;padding:8px 10px;font:inherit;background:var(--surf);color:var(--tx)}
+.grp{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);font-weight:700;margin:10px 6px 4px}
+.opt{padding:7px 8px;border-radius:6px;white-space:nowrap}.opt.hi{background:rgba(212,168,67,.18)}.opt mark{background:none;color:inherit;font-weight:800;text-decoration:underline}
+.opt .m{margin-left:6px}.row2{display:flex;gap:8px;margin-top:8px}.row2 label{flex:1;color:var(--mut);font-size:12px}.row2 .in{border:1px solid var(--line);border-radius:7px;padding:8px 10px;color:var(--tx);font-size:14px;margin-top:3px}
+.ck{display:flex;align-items:center;gap:8px;padding:4px 2px;font-weight:600}.box{width:16px;height:16px;border:2px solid var(--p);border-radius:4px;background:var(--p);color:#fff;font-size:11px;line-height:12px;text-align:center}
+.new{display:flex;justify-content:space-between;align-items:center;background:rgba(37,99,235,.1);color:var(--inf);border:1px solid rgba(37,99,235,.3);border-radius:8px;padding:8px 12px;margin-bottom:8px;font-weight:600}
+table{width:100%;border-collapse:collapse;background:var(--surf);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+th{text-align:left;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);padding:9px 12px;border-bottom:1px solid var(--line);font-weight:600;white-space:nowrap}
+td{padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+.mono{font-family:ui-monospace,monospace;font-weight:700;white-space:nowrap}.plate{font-family:ui-monospace,monospace;font-weight:800;border:1.5px solid var(--tx);border-radius:4px;padding:1px 6px;letter-spacing:.04em}
+.tag{border-radius:5px;padding:2px 7px;font-size:12px;font-weight:700;text-transform:uppercase;white-space:nowrap}
+.g{color:var(--act);background:rgba(22,163,74,.12)}.a{color:var(--al);background:rgba(217,119,6,.14)}.e{color:var(--em);background:rgba(220,38,38,.12)}.i{color:var(--inf);background:rgba(37,99,235,.12)}.n{color:var(--mut);background:var(--sub)}
+.m{color:var(--mut)}a{color:var(--inf);text-decoration:none;font-weight:600}
+.pager{display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:12px;flex-wrap:wrap}
+.pg{display:flex;gap:4px;align-items:center}.pg span{min-width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:7px;background:var(--surf);font-weight:600;padding:0 8px}.pg span.on{background:var(--p);color:#fff;border-color:var(--p)}.pg span.dots{border:none;background:none}
+.empty{background:var(--surf);border:1px solid var(--line);border-radius:10px;padding:40px;text-align:center}.empty b{display:block;font-size:16px;margin-bottom:6px}
+.ic{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.phone main{padding:14px}.phone .sub{overflow-x:auto}
+.phone .card{background:var(--surf);border:1px solid var(--line);border-radius:10px;padding:11px 12px;margin-bottom:8px;display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px;align-items:center}
+.phone .card .tag{justify-self:start}.phone .card .w{grid-column:1/-1;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sheet{position:fixed;left:0;right:0;bottom:0;background:var(--surf);border-top:1px solid var(--line);border-radius:14px 14px 0 0;box-shadow:0 -8px 24px rgba(0,0,0,.2);padding:14px 16px 18px}
+.sheet .ctl{display:flex;margin-top:8px;padding:11px 12px}.sheet .ctl svg:last-child{margin-left:auto}.shade{position:fixed;inset:0;background:rgba(15,26,50,.35)}
+.btn{border-radius:8px;padding:10px 14px;font-weight:700;border:1px solid var(--line);background:var(--surf);color:var(--tx);text-align:center}.btn.pr{background:var(--p);color:#fff;border-color:var(--p)}
+</style></head><body>
+<div id="root"></div>
+<script>
+const P=new URLSearchParams(location.search),phone=P.get('w')==='phone',open=P.get('s')||'',f=P.get('f')||'',gov=P.get('r')==='gov';
+if(phone)document.body.classList.add('phone');if(P.get('t')==='dark')document.documentElement.classList.add('dark');
+const I={live:'<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',enf:'<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M9 7h6M9 11h6M9 15h4"/>',pay:'<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',lists:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',staff:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',audit:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',cal:'<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',pin:'<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/>',doc:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',user:'<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',dn:'<path d="m6 9 6 6 6-6"/>',x:'<path d="M18 6 6 18M6 6l12 12"/>',flt:'<path d="M22 3H2l8 9.46V19l4 2v-8.54z"/>',br:'<path d="M3 21h18M5 21V7l7-4 7 4v14M9 9h1M14 9h1M9 13h1M14 13h1"/>'};
+const ic=k=>`<svg class="ic" viewBox="0 0 24 24">${I[k]}</svg>`;
+const badge=(n,u)=>n?`<span class="b${u?' u':''}">${n}</span>`:'';
+const G=[['live','Live',2,1],['enf','Enforcement',3],['pay','Payments',1],['lists','Lists',3],['staff','Staff',1],['audit','Audit',0]];
+let h=`<header><div class="l">${phone?`<span class="tab" style="padding:6px">${ic('menu')}</span>`:''}<span class="brand">PlateWatch</span>`;
+if(!phone)h+=G.map(g=>`<span class="tab${g[0]==='enf'?' on':''}">${ic(g[0])}${g[1]}${badge(g[2],g[3])}</span>`).join('');
+h+=`</div><div class="r">${phone?'':`<span class="who">${gov?'Governance · Demo Auditor':'Team supervisor · Demo Supervisor'}</span>`}<span class="code on">Code 2</span>${phone?'':'<span class="tab">Sign out</span>'}</div></header>`;
+h+=`<div class="sub"><span class="st">Infringements${badge(3)}</span><span class="st">To post</span><span class="st on">Sightings</span><span class="st">701 / 702</span></div>`;
+
+// Filters in this view. Default: Today and the area RPA-09 set.
+const noF=f==='none',offF=f==='officer'||f==='empty';
+const F={date:noF?null:'Today',area:noF?null:'RPA-09',type:f==='empty'?'728 · Permit zone':null,officer:offF?'4471 · Demo Officer':null};
+const n=Object.values(F).filter(Boolean).length;
+const ctl=(k,icon,label)=>`<span class="ctl${F[k]?' set':''}" data-ctl="${k}">${ic(icon)}${F[k]?`<b>${F[k]}</b><span class="x">${ic('x')}</span>`:`${label}${ic('dn')}`}${open===k?pop(k):''}</span>`;
+function pop(k){
+ if(k==='date')return `<div class="pop"><div class="ck"><span class="box">✓</span>Today only</div><div class="row2"><label>From<div class="in m">19/12/2026</div></label><label>To<div class="in m">19/12/2026</div></label></div><div class="m" style="font-size:12px;margin:8px 2px 0">Council time (Melbourne). Untick Today only to choose dates.</div></div>`;
+ if(k==='area')return `<div class="pop"><input value="09"><div class="grp">PE areas</div><div class="opt">PE <mark>09</mark> · Sample Central</div><div class="grp">RP areas</div><div class="opt hi">RPA-<mark>09</mark><span class="m">Testville North</span></div><div class="opt">RPA-1<mark>09</mark><span class="m">Mockton</span></div></div>`;
+ if(k==='type')return `<div class="pop"><input placeholder="Code or name"><div class="grp">Offences (infringement or warning)</div><div class="opt">701 · Parked longer than indicated</div><div class="opt">702 · Failed to pay</div><div class="opt">728 · Permit zone, no valid permit</div><div class="grp">Scan outcomes</div><div class="opt">Overstay</div><div class="opt">Valid permit</div></div>`;
+ if(k==='officer')return `<div class="pop"><input value="44"><div class="grp">Officers${gov?' · every branch':' · this branch'}</div><div class="opt hi"><mark>44</mark>71 · Demo Officer${gov?'<span class="m">Testville</span>':''}</div><div class="opt"><mark>44</mark>02 · Trial Officer<span class="m">${gov?'Northtest · ':''}left 03/2026</span></div></div>`;
+ return '';
+}
+const branchCtl=gov?`<span class="ctl set">${ic('br')}<b>Every branch</b>${ic('dn')}</span>`:'';
+const bar=`<div class="bar">${branchCtl}${ctl('date','cal','Date')}${ctl('area','pin','Area')}${ctl('type','doc','Type')}${ctl('officer','user','Officer')}${n?`<span class="clear">Clear ${n}</span>`:''}</div>`;
+
+// Rows (made-up). Outcome is one tag on one line; a warning or infringement shows its code in the tag.
+const R=[
+ ['10:42','DEM 401','Overstay','a','4471','Sample St, Testville','Not found · EasyPark','Uploaded','Testville'],
+ ['10:39','TST 118','702 · Warning','e','4471','Sample St, Testville','Not found · PayStay','Uploaded','Testville'],
+ ['10:31','MCK 772','Valid permit','g','5123','Demo Rd, Testville','—','—','Testville'],
+ ['10:27','EXA 305','Within allowance','n','4471','Example Pde, Testville','Paid · EasyPark to 11:30','Thumbnail','Testville'],
+ ['10:20','SMP 640','701 · Infringement','e','6020','Mock Ave, Testville','—','Uploaded','Northtest'],
+ ['10:14','TRL 029','Recorded','n','5123','Trial St, Testville','—','Thumbnail','Testville'],
+ ['10:08','DEM 977','Valid permit','g','4471','Sample St, Testville','—','—','Testville'],
+ ['10:02','TST 563','Recorded','n','6020','Demo Rd, Testville','Paid · PayStay to 12:00','Thumbnail','Northtest'],
+];
+const showOfficer=!F.officer, showDate=!F.date, showBranch=gov;
+const rows=(f==='officer'?R.filter(r=>r[4]==='4471'):R);
+let body;
+if(f==='empty')body=`<div class="empty"><b>No sightings match these filters</b><span class="m">Today · RPA-09 · 728 · 4471. Widen the dates or clear a filter.</span><div style="margin-top:12px"><span class="clear">Clear ${n}</span></div></div>`;
+else if(phone)body=rows.slice(0,6).map(r=>`<div class="card"><span class="plate">${r[1]}</span><span class="tag ${r[3]}">${r[2]}</span><span class="m mono" style="font-weight:600">${r[0]}</span><span class="w">${r[5]}${showOfficer?` · ${r[4]}`:''}</span></div>`).join('');
+else body=`<table><tr><th>${showDate?'Captured':'Time'}</th><th>Plate</th><th>Outcome</th>${showOfficer?'<th>Officer</th>':''}${showBranch?'<th>Branch</th>':''}<th>Location</th><th>Payment</th><th>Evidence</th></tr>`+rows.map(r=>`<tr><td class="mono" style="font-weight:600">${showDate?'19/12 ':''}${r[0]}</td><td><span class="plate">${r[1]}</span></td><td><span class="tag ${r[3]}">${r[2]}</span></td>${showOfficer?`<td class="mono">${r[4]}</td>`:''}${showBranch?`<td>${r[8]}</td>`:''}<td>${r[5]} <a href="#">Map</a></td><td>${r[6]}</td><td>${r[7]}</td></tr>`).join('')+'</table>';
+const total=f==='officer'?'186':f==='none'?'12,904':'1,240';
+const pager=f==='empty'?'':phone?`<div class="pager"><span class="m">1–50 of ${total}</span><div class="pg"><span>‹</span><span>›</span></div></div>`
+ :`<div class="pager"><span class="m">${f==='new'?'51–100':'1–50'} of ${total}</span><div class="pg"><span>‹</span><span${f==='new'?'':' class="on"'}>1</span><span${f==='new'?' class="on"':''}>2</span><span>3</span><span class="dots">…</span><span>${f==='officer'?'4':f==='none'?'259':'25'}</span><span>›</span></div><span class="ctl">50 per page${ic('dn')}</span></div>`;
+const fresh=f==='new'?`<div class="new"><span>6 new sightings since this page opened</span><span>Back to newest</span></div>`:'';
+
+h+='<main><h1>Sightings</h1>';
+if(phone)h+=`<div class="bar"><span class="ctl set">${ic('flt')}<b>Filters · ${n}</b></span><span class="m">${[F.date,F.area,F.type,F.officer].filter(Boolean).join(' · ')}</span></div>`;
+else h+=bar;
+h+=fresh+body+pager+'</main>';
+if(phone&&open==='sheet'){h+=`<div class="shade"></div><div class="sheet"><b style="font-size:17px">Filters</b>
+<span class="ctl set">${ic('cal')}<b>Today</b>${ic('dn')}</span><span class="ctl set">${ic('pin')}<b>RPA-09</b>${ic('dn')}</span><span class="ctl">${ic('doc')}Type${ic('dn')}</span><span class="ctl">${ic('user')}Officer${ic('dn')}</span>
+<div class="row2" style="margin-top:14px"><span class="btn" style="flex:1">Clear 2</span><span class="btn pr" style="flex:2">Show 1,240</span></div></div>`}
+document.getElementById('root').innerHTML=h;
+</script></body></html>

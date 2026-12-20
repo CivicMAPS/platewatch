@@ -15,6 +15,7 @@ import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
 import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, outboxSummary, releaseHeld, resolveRefused, setOutboxOwner, OUTBOX_OWN, type RefusedOutboxItem, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
+import type { DutyView } from './handsetAuth';
 import { sha256Hex } from './hash';
 import { setAckSeconds } from './safety';
 import { applyInfringementResult, openPermitSighting, type InfringementHandoff, type InfringementResult } from './infringement';
@@ -86,6 +87,8 @@ const TAG_CHANGE_KEY = serverKey(TAG_CURSOR_NAMES[3]);
 // officer's cursor would skip another's older lists on a shared handset.
 const LIST_CURSOR_KEY = () => `${LIST_CURSOR_PREFIX}${serverScope()}:${settingsRef().officerNumber?.trim() ?? ''}`;
 const LIST_MODE_KEY = serverKey('backendListMode');
+/** Decision 3c: the server publishes lists from the console only, so this handset's lists stay here. */
+const LISTS_LOCAL_KEY = serverKey('backendListsLocal');
 const LISTS_SEEDED_KEY = serverKey('backendListsSeeded');
 /**
  * Servers this device has registered with: a PlateWatch server answered and took the key. Only these
@@ -111,6 +114,17 @@ const loadVerified = (): Promise<void> => {
 const profileScope = () => JSON.stringify([serverScope(), settingsRef().officerNumber?.trim(), settingsRef().backendToken?.trim()]);
 
 let settingsRef: () => Settings = () => ({}) as Settings;
+/** The server these settings point at (backend URL, lower case): sign-in is kept per server. */
+export const backendScope = (): string => serverScope();
+
+/* D51: the signed-in session, when the server has accounts (src/lib/account.ts holds it). */
+/** The session token for a server scope: only the server the session was made on gets it. */
+let sessionToken: (scope: string) => string | null = () => null;
+let sessionEnded: (scope: string) => void = () => undefined;
+export function setSessionSource(token: (scope: string) => string | null, ended: (scope: string) => void): void {
+  sessionToken = token;
+  sessionEnded = ended;
+}
 let state: BackendState = { configured: false, pending: 0, syncing: false };
 let areaProfile: { scope: string; area: PatrolAreaAssignment | null } | undefined;
 const listeners = new Set<() => void>();
@@ -154,11 +168,14 @@ async function request<T>(method: string, path: string, opts: { json?: unknown; 
   }
   const s = settingsRef();
   const base = s.backendUrl.trim().replace(/\/+$/, '');
-  const deviceKey = DEVICE_KEY();
-  const keyId = (await getKv<{ keyId: string }>(deviceKey))?.keyId;
+  const sc = serverScope();
+  const session = sessionToken(sc);
+  // A session works only with the key it signed in on, registered yet or not (D51).
+  const keyId = (await getKv<{ keyId: string }>(DEVICE_KEY()))?.keyId ?? (session ? (await deviceKey(sc)).keyId : undefined);
   const headers: Record<string, string> = {
     Authorization: `Bearer ${s.backendToken.trim()}`,
     ...(keyId ? { 'X-Device-Key': keyId } : {}),
+    ...(session ? { 'X-PlateWatch-Session': session } : {}),
     ...(s.officerNumber?.trim() ? { 'X-Officer-Number': s.officerNumber.trim() } : {}),
     ...(opts.headers ?? {}),
   };
@@ -182,12 +199,50 @@ async function request<T>(method: string, path: string, opts: { json?: unknown; 
   }
   if (!res.ok) {
     const d = (data ?? {}) as { error?: string; message?: string };
+    // The session ended on the server (sign-off, 14 hours, reassigned handset): sign in again.
+    if (session && res.status === 401 && (d.error === 'sign_in' || d.error === 'email_login_required') && sessionToken(sc) === session) sessionEnded(sc);
     throw new BackendError(res.status, d.error ?? 'http', d.message ?? `HTTP ${res.status}`);
   }
   return data as T;
 }
 
-type DeviceProfile = { pools?: { day: string; lastSequence: number }[]; patrolArea?: PatrolAreaAssignment | null; listMode?: ListSyncMode };
+/* ───────────── D51 sign-in and D52 duty ───────────── */
+
+/**
+ * Whether this server asks handsets to sign in (accounts on and the D51 roll-out switch on; null:
+ * could not tell, e.g. offline).
+ */
+export async function accountsEnabled(): Promise<boolean | null> {
+  if (!isConfigured()) return false;
+  try {
+    const out = await request<{ enabled?: boolean; handsetSignIn?: boolean }>('GET', '/api/auth/accounts', { timeoutMs: 8000 });
+    return out?.enabled === true && out.handsetSignIn === true;
+  } catch (e) {
+    return e instanceof BackendError && e.status === 404 ? false : null;
+  }
+}
+
+export interface LoginResult {
+  token: string;
+  expiresInSeconds: number;
+  account: { id: string; email: string; name: string; badgeNumber: string | null; team: string | null; pinSet?: boolean; mustChangePassword: boolean };
+}
+/** Email (or badge) and password, sent with this handset's key, which the account then holds. */
+export async function login(identifier: string, password: string): Promise<LoginResult> {
+  const keyId = (await deviceKey(serverScope())).keyId;
+  return request<LoginResult>('POST', '/api/auth/login', { json: { identifier, password }, headers: { 'X-Device-Key': keyId }, timeoutMs: 15_000 });
+}
+export const changePassword = (currentPassword: string, newPassword: string) => request<{ ok: true }>('POST', '/api/auth/change-password', { json: { currentPassword, newPassword } });
+export const setPinOnServer = (pin: string, password: string) => request<{ ok: true; pinSet: true }>('POST', '/api/auth/pin', { json: { pin, password } });
+export const unlockOnServer = (badge: string, pin: string) => request<{ ok: true }>('POST', '/api/auth/unlock', { json: { badge, pin }, timeoutMs: 8000 });
+export const logoutOnServer = () => request<{ ok: true }>('POST', '/api/auth/logout', { timeoutMs: 5000 });
+
+export const dutyMe = () => request<DutyView>('GET', '/api/duty/me', { timeoutMs: 8000 });
+export const dutySignOn = (note: string) => request<DutyView>('POST', '/api/duty/me/sign-on', { json: { note } });
+export const dutyCode26 = (on: boolean, note = '') => request<DutyView>('POST', '/api/duty/me/code26', { json: { on, note } });
+export const dutySignOff = () => request<DutyView>('POST', '/api/duty/me/sign-off', { json: {} });
+
+type DeviceProfile = { pools?: { day: string; lastSequence: number }[]; patrolArea?: PatrolAreaAssignment | null; listMode?: ListSyncMode; listsLocal?: boolean };
 
 async function restoreDeviceArea() {
   const scope = profileScope();
@@ -293,12 +348,19 @@ async function pushOutbox(): Promise<void> {
 async function pushItems(items: OutboxItem[]): Promise<void> {
   // WS5: lists first, so the kerbs the sightings refer to are on the backend before them.
   const mode = await listSyncMode();
+  const local = await listsLocal();
   for (const it of items) {
     if (it.kind !== 'list') continue;
     try {
-      if (await pushList(it, mode)) await removeOutbox(it.key, it.queuedAt);
+      if (await pushList(it, mode, local)) await removeOutbox(it.key, it.queuedAt);
     } catch (e) {
       const err = e as BackendError;
+      // Lists turned local on the server since this sync began: the change stays on the handset.
+      if (err.code === 'lists_local') {
+        await putKv(LISTS_LOCAL_KEY(), true).catch(() => undefined);
+        await removeOutbox(it.key, it.queuedAt);
+        continue;
+      }
       await markOutboxFailed(it.key, it.queuedAt, err.message, err.code === 'system_list' || err.code === 'not_yours' || err.status === 400);
     }
   }
@@ -539,8 +601,20 @@ function cachedListMode(): ListSyncMode | undefined {
   }
 }
 
-/** In EnforcementMAPS only the officer's own lists go up; system lists come from CommandMAPS. */
-export const listGoesUp = (l: PlateList, mode: ListSyncMode): boolean => mode === 'development' || l.source?.origin !== 'system';
+/**
+ * Whether the server publishes lists from the console only (decision 3c, handset sign-in on). Then
+ * no list goes up: one the officer makes stays on this handset.
+ */
+export async function listsLocal(): Promise<boolean> {
+  return (await getKv<boolean>(LISTS_LOCAL_KEY())) === true;
+}
+
+/**
+ * In EnforcementMAPS only the officer's own lists go up; system lists come from CommandMAPS. With
+ * lists kept local (decision 3c) none go up.
+ */
+export const listGoesUp = (l: PlateList, mode: ListSyncMode, local = false): boolean =>
+  !local && (mode === 'development' || l.source?.origin !== 'system');
 
 type WireList = { id: string; deleted: boolean; updatedAt: number; list?: PlateList };
 
@@ -576,10 +650,11 @@ async function retryWaitingDeletions(): Promise<boolean> {
 }
 
 /** Send one list change. True when the row is done (sent, superseded, or nothing to send). */
-async function pushList(item: OutboxItem, mode: ListSyncMode): Promise<boolean> {
+async function pushList(item: OutboxItem, mode: ListSyncMode, local: boolean): Promise<boolean> {
   const change = await getQueuedList(item);
   if (!change) return false;
   const { list, deletedAt } = change;
+  if (local) return true;
   if (list && !listGoesUp(list, mode)) return true;
   if (!list && deletedAt === undefined) return true;
   const res = await send<{ status: 'applied' | 'stale'; current?: WireList }>('PUT', `/api/lists/${encodeURIComponent(item.id)}`, {
@@ -639,9 +714,11 @@ async function pullTags(): Promise<void> {
 }
 
 /** First sync with a backend: this device's lists go up once (then every change is queued as made). */
-async function seedLists(mode: ListSyncMode): Promise<void> {
+async function seedLists(mode: ListSyncMode, local: boolean): Promise<void> {
   const key = LISTS_SEEDED_KEY();
   if (await getKv<boolean>(key)) return;
+  // Kept local: nothing goes up, and the seed is left for a server that takes lists again.
+  if (local) return;
   await enqueueLists((l) => listGoesUp(l, mode));
   await putKv(key, true);
 }
@@ -1103,9 +1180,12 @@ export function syncNow(): Promise<void> {
       const me = await refreshDeviceProfile(area);
       if (officer && me?.pools?.length) await raisePoolFloors(officer, me.pools, asked);
       // WS5: the backend's list mode, then (first time with this backend) this device's lists go up.
-      if (me && serverScope() === asked) await putKv(LIST_MODE_KEY(), me.listMode === 'enforcementmaps' ? 'enforcementmaps' : 'development');
+      if (me && serverScope() === asked) {
+        await putKv(LIST_MODE_KEY(), me.listMode === 'enforcementmaps' ? 'enforcementmaps' : 'development');
+        await putKv(LISTS_LOCAL_KEY(), me.listsLocal === true);
+      }
       if (applyListMode(await listSyncMode())) bumpRemote();
-      await seedLists(await listSyncMode());
+      await seedLists(await listSyncMode(), await listsLocal());
       // Updates (void decisions, payments) are pulled even when sending failed, then the error shows.
       let pushError: unknown = null;
       try {

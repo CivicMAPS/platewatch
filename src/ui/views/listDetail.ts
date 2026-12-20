@@ -35,6 +35,7 @@ import { banner, header, icon, inlineItems, LIST_TYPE_META, page, plateBadge, ri
 import { segmentLabel } from './home';
 import { isPlaceholderList, reportsForList, type RestrictionReport } from '../../lib/restrictionReport';
 import { getOutbox } from '../../lib/db';
+import { listsLocal } from '../../lib/backend';
 import { sightingExpired, timingDisplay } from '../../lib/timingLife';
 import { useListToday } from './temporaryLists';
 
@@ -71,6 +72,10 @@ export function outcomeChip(o: ScanRecord['outcome'], scan?: Pick<ScanRecord, 'a
 const systemTag = (): TemplateResult =>
   html`<span class="chip border-neutral-300 bg-surface-sunken text-xs font-semibold tracking-[0.04em] text-neutral-700 uppercase" data-testid="system-tag">${icon('lock', 'h-3.5 w-3.5', 2.5)}System</span>`;
 
+/** Decision 3c: an officer's own list once lists are published from the console only. */
+const handsetOnlyTag = (): TemplateResult =>
+  html`<span class="chip border-neutral-300 bg-surface-sunken text-xs font-semibold text-neutral-700" data-testid="handset-only-tag">${icon('phone', 'h-3.5 w-3.5', 2.5)}This handset only</span>`;
+
 /** "Imported from file · date" for system lists; "Created for date" for officer lists. */
 function provenance(l: PlateList): TemplateResult | typeof nothing {
   const src = l.source;
@@ -88,6 +93,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
   const policy = policyContext();
   const id = params.id ?? '';
   let list: PlateList | null = null;
+  let local = false;
   /** WS3 3.2: missing-restrictions reports for a placeholder segment, and which are still to send. */
   let reports: { r: RestrictionReport; waiting: boolean }[] = [];
   let allowLists: AllowList[] = [];
@@ -111,6 +117,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
     }
     list = found;
     markListUsed(found.id);
+    local = await listsLocal().catch(() => false);
     if (isPlaceholderList(found)) {
       const waiting = new Set((await getOutbox()).filter((o) => o.kind === 'restrictionReport').map((o) => o.id));
       reports = (await reportsForList(found.id)).map((r) => ({ r, waiting: waiting.has(r.id) }));
@@ -384,7 +391,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
           ${perm.edit ? html`<button type="button" class="btn-chrome" aria-label="Edit list" data-testid="edit-list" @click=${() => app.navigate(`/list/${l.id}/edit`)}>${icon('edit')}</button>` : nothing}`,
         })}
         ${page(html`
-          <div class="flex flex-wrap items-center gap-2">${typeChip(l.type)}${perm.origin === 'system' ? systemTag() : nothing}${l.notes ? html`<p class="text-sm text-neutral-600">${l.notes}</p>` : nothing}</div>
+          <div class="flex flex-wrap items-center gap-2">${typeChip(l.type)}${perm.origin === 'system' ? systemTag() : local ? handsetOnlyTag() : nothing}${l.notes ? html`<p class="text-sm text-neutral-600">${l.notes}</p>` : nothing}</div>
           ${provenance(l)}
           ${perm.locked === 'system'
             ? html`<div class="mt-3">${banner('pending', 'Read-only system list', 'This list was imported or created in CommandMAPS. Its settings cannot be changed on this device.', 'system-locked')}</div>`

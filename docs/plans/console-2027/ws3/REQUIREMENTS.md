@@ -17,6 +17,11 @@
 2. **Map provider:** Google Maps (shared with WS1 and WS4).
 3. **Drawer actions: agreed in principle; detail for the owner.** Read-only for now. The drawer shows the evidence and history and changes nothing: no void, edit or tag action inside it, so nothing can be changed by a stray tap while reading. When an infringement was issued from the sighting, a single "Open infringement" link opens its existing page in the console, where void, reissue and the evidence package already sit behind their own checks. Actions can be added to the drawer later if the owner wants them.
 
+## Owner decisions, 21/12/2026
+
+4. **Designs approved** (`designs/`). The earlier scans card starts from the third scan; "On segment" stays.
+5. **Officer by number only.** An operational view never shows an officer's name, only the officer number (`4471`, or `PEO-4471`).
+
 ## Done when
 
 - The owner has approved the designs and the built drawer matches them.

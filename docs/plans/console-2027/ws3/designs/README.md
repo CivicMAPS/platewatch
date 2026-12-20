@@ -1,6 +1,6 @@
 # WS3 designs: the sighting drawer
 
-These designs are for the owner's approval. Nothing is built until they are approved.
+**Approved by the owner, 21/12/2026,** with the answers below. The officer is shown by number only.
 
 All data in them is made up. The mock is `drawer-mock.html`. Open it with these parameters to see each state:
 
@@ -51,9 +51,9 @@ The page behind the drawer is the WS2 Sightings design.
   - Until the handset uploads the original, the crop is marked "Original not uploaded yet" and the viewer says the handset still holds it.
 - **Read-only.** The drawer changes nothing (decision 3 of 18/12). When an infringement was issued, "Open infringement" opens its existing page. Otherwise the drawer has no footer.
 
-## Questions for the owner
+## Owner's answers, 21/12/2026
 
-1. **Earlier scans card.** It starts from the third scan, because the second is already shown as the "Last seen" crop. Is that right, or should it list every earlier scan, the second included?
-2. **On segment.** Is "3 h 11 m since 07:31" (time since the first scan of the set) useful here, or should it be left out?
-3. **Officer names.** The drawer shows the most recent scan's officer as number and name, and earlier scans by number only. Is that right?
-4. **Drawer width.** On a desktop the drawer is 520 px, wider than the Reports drawer (440 px), so the two crops can be read side by side. Is that right?
+1. **Earlier scans card:** starts from the third scan. Approved as designed.
+2. **On segment:** keep it.
+3. **Officer:** never show an officer's name in an operational view, only the officer number: `Officer: 4471` (or `PEO-4471`). The drawer shows the number only.
+4. **Drawer width:** 520 px, approved with the design.

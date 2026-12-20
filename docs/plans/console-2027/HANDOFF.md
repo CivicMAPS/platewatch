@@ -104,6 +104,12 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 21/12/2026 · WS3 drawer designs approved (#114)
+
+- The owner approved the WS3 designs: the earlier scans card starts from the third scan, and "On segment" stays.
+- Owner rule: an operational view never shows an officer's name, only the number (`4471` or `PEO-4471`). The mock's Officer line now shows the number only; screenshots regenerated. Recorded in `ws3/REQUIREMENTS.md` (decisions 4 and 5).
+- Next: the WS3 API (`GET /api/console/scans/:id/detail`) after WS2 Part A (#113, another session).
+
 ### 21/12/2026 · WS3 sighting drawer designs sent for approval (#114)
 
 - `ws3/designs/`: `drawer-mock.html` and 12 screenshots: desktop with one, two and five scans, dark, an infringement issued, no location, the enlarged map, the image viewer and the original not uploaded yet; phone drawer, map and viewer. Made-up data only.

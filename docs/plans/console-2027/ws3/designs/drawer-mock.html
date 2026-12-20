@@ -130,7 +130,7 @@ const mostRecent=`<div class="card"><div class="ch">Most recent scan</div><div c
 <div class="crops">${cropBox(L,0,'Most recent')}${prevScan?cropBox(prevScan,1,'Last seen for segment'):`<div class="crop"><div class="na">Last seen for segment:<br>Not available</div></div>`}</div>
 <dl class="kv"><dt>Captured</dt><dd class="mono" style="font-weight:600">${L.d} ${L.t}:07</dd>
 <dt>Result</dt><dd>${result}</dd>
-<dt>Officer</dt><dd><span class="mono">${L.off}</span> · Demo Officer</dd>
+<dt>Officer</dt><dd><span class="mono">${L.off}</span></dd>
 <dt>Segment</dt><dd>Sample St, Testville · North side</dd>
 <dt>Between</dt><dd>Demo Rd – Example Pde</dd>
 <dt>Restriction</dt><dd>2P 8am–6pm Mon–Sat</dd>${N>1?`<dt>On segment</dt><dd>${span(S[N-1].t,L.t)} since ${S[N-1].t}</dd>`:''}

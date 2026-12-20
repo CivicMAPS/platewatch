@@ -85,6 +85,8 @@ export interface Config {
   councilAudit?: (limit: number) => Promise<import('./identity').CouncilAuditRow[]>;
   /** One account's trail in this council (identity.accountAudit). */
   accountAudit?: (accountId: string, limit: number) => Promise<import('./identity').CouncilAuditRow[]>;
+  /** WS2 part A2: sightings across every branch of the council, for an account with a governance grant. */
+  governance?: import('./sightings').SightingsHelpers['governance'];
   /** Duty sign-off ends the officer's handset session (D32): the identity service does it. */
   onDutySignOff?: (e: { accountId: string; tokenHash?: string }) => Promise<void>;
   /** The pay-your-fine portal (owner 17/12/2026) at /pay/<council>/<branch>/; off when absent. */
@@ -1023,7 +1025,7 @@ export function createApp(db: Db, cfg: Config) {
     return { status: row.status };
   });
 
-  registerSightings(r, db, { staffAuth, timeZone: cfg.safety.timeZone, now });
+  registerSightings(r, db, { staffAuth, timeZone: cfg.safety.timeZone, now, governance: cfg.governance, accountOf: (c) => principalOf(c.req)?.userId });
 
   r.on('GET', '/api/console/scans/:id/thumb', async (c) => {
     await staffAuth(c);

@@ -8,7 +8,12 @@ Branch: `claude/console-ws2-sightings-filters`. AGENTS.md workflow applies.
 - 20/12/2026: Part A1 is built. It covers the API, filter options, indexes and tests, for one branch.
   - The type parameter is `type`: `701`, `702`, `728`, `overstay`, `permit_valid`, `within_allowance` or `recorded`.
   - Timing on 100,000 scans, first page: 3–14 ms, or about 140 ms with an offence code.
-- Next is Part A2: governance and audit staff search every branch of their council, Every branch by default. That needs a control-schema grant and a query across that council's branch schemas.
+- 20/12/2026: Part A2 is built: governance and audit staff search every branch of their own council.
+  - A compliance lead gives or revokes the grant with `POST /api/accounts/:id/governance {on}`. It is audited, and `GET /api/accounts` shows `governance`.
+  - `branch=all` or `branch=<key>` on the scans and filters routes. Rows and officers carry their `branch`. Without a grant, or on a legacy sign-in, the answer is 403.
+  - The filters route returns `governance.branches` for an account with the grant, so the console starts on Every branch.
+  - Control migration `C004_governance` needs the R1–R4 rehearsal at the next deploy.
+- Next is Part B: the interface, on the WS1 parts.
 
 ## Part A: server (can start before WS1 is built)
 

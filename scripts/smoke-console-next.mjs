@@ -1049,7 +1049,12 @@ async function main() {
     // Sign out. A list opened before signing out is fetched again after the next sign-in, not shown
     // from the last sign-in's cache (Codex P1 on PR #112: query keys name no account or branch).
     await p.setViewport({ width: 1440, height: 900 });
-    await p.goto(`${ORIGIN}/console/lists/${kerbListId}`);
+    // Review F4: a search and a selection made before signing out are not handed to the next sign-in.
+    await p.goto(`${ORIGIN}/console/lists`);
+    await until(() => p.evaluate(shown('[data-testid=lists-search]')), 'the lists before signing out');
+    await p.type('[data-testid=lists-search]', 'repeat smoke');
+    await clickUntil(p, '[data-list-row="repeat-smoke"] [data-testid=list-select]', () => document.querySelector('[data-testid=lists-delete-selected]')?.textContent.includes('(1)'));
+    await p.evaluate((to) => { history.pushState({}, '', to); dispatchEvent(new PopStateEvent('popstate')); }, `/console/lists/${kerbListId}`);
     await until(() => p.evaluate(shown('[data-testid=kerb-form]')), 'the kerb list before signing out');
     await clickUntil(p, '[data-testid=sign-out]', shown('[data-testid=token-login], [data-testid=account-login]'));
     check(!(await p.evaluate(() => sessionStorage.getItem('pw-console'))), 'sign out clears the sign-in', 'cleared');
@@ -1065,6 +1070,10 @@ async function main() {
     await until(() => p.evaluate(shown('[data-testid=kerb-form]')), 'the kerb list after signing in again');
     p.off('request', countList);
     check(refetched > 0, 'after signing in again, a list is fetched afresh, not shown from the last sign-in', `${refetched} request(s)`);
+    await p.evaluate((to) => { history.pushState({}, '', to); dispatchEvent(new PopStateEvent('popstate')); }, '/console/lists');
+    await until(() => p.evaluate(shown('[data-testid=lists-delete-selected]')), 'the lists after signing in again');
+    const after = await p.evaluate(() => ({ search: document.querySelector('[data-testid=lists-search]').value, del: document.querySelector('[data-testid=lists-delete-selected]').textContent, disabled: document.querySelector('[data-testid=lists-delete-selected]').disabled }));
+    check(after.search === '' && after.del.includes('(0)') && after.disabled, 'the next sign-in starts with no search and nothing selected (review F4)', after);
     await clickUntil(p, '[data-testid=sign-out]', shown('[data-testid=token-login], [data-testid=account-login]'));
 
     const csp = problems.filter((x) => /Content Security Policy|Refused to/i.test(x));

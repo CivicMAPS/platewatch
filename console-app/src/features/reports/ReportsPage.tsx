@@ -13,9 +13,10 @@ import {
   alsoReported, betweenText, closeProblem, filterReports, kindLabel, linkCandidates, outcomeLine, reportCounts, SHOWS, sideText,
   type Report, type ReportShow, type ReportsResponse,
 } from './reportLogic';
+import { keptState } from '../../lib/kept';
 
 /** The Show choice, kept while the console is open. */
-let kept: ReportShow = 'open';
+const kept = keptState<ReportShow>(() => 'open');
 
 const STATUS_TONE: Record<Report['status'], Tone> = { open: 'alert', published: 'active', closed: 'inactive' };
 const KindTag = ({ r }: { r: Report }) =>
@@ -31,8 +32,8 @@ const KindTag = ({ r }: { r: Report }) =>
 export default function ReportsPage() {
   const { auth } = useAuth();
   const mgr = isManager(auth);
-  const [show, setShow] = useState<ReportShow>(kept);
-  useEffect(() => { kept = show; }, [show]);
+  const [show, setShow] = useState<ReportShow>(kept.get);
+  useEffect(() => { kept.set(show); }, [show]);
   const [openId, setOpenId] = useState<string | null>(null);
   const q = useQuery({ queryKey: ['reports'], refetchInterval: 15_000, queryFn: () => api<ReportsResponse>('GET', '/api/console/restriction-reports') });
   const roster = useQuery({ queryKey: ['roster'], staleTime: 60_000, queryFn: () => api<RosterResponse>('GET', '/api/console/staff') });

@@ -11,6 +11,7 @@ import {
   type ListFilters, type ListSummary, type ListsResponse, type Show,
   refreshLists,
 } from './listLogic';
+import { keptState } from '../../lib/kept';
 
 type DeleteCheck = { found: number; missing: number; lists: { id: string; name: string | null }[]; scannedToday: number; lastScanAt?: number };
 const BATCH = 500;
@@ -27,8 +28,8 @@ export function publishTarget(auth: Auth | null, council: string | null) {
 
 /** The page's search, filters, page and size, kept while the console is open (as the current console keeps S.listUi). */
 type Ui = ListFilters & { page: number; size: number };
-let kept: Ui = { ...NO_FILTERS, page: 1, size: 50 };
-let keptSelection = new Set<string>();
+const kept = keptState<Ui>(() => ({ ...NO_FILTERS, page: 1, size: 50 }));
+const keptSelection = keptState(() => new Set<string>());
 
 /**
  * Lists (WS5, owner 07/12/2026 and 16–18/12/2026): every list the handsets share. Search and filters as on
@@ -37,11 +38,11 @@ let keptSelection = new Set<string>();
  */
 export default function ListsPage() {
   const q = useQuery({ queryKey: ['lists'], refetchInterval: 15000, queryFn: () => api<ListsResponse>('GET', '/api/console/lists') });
-  const [ui, setUi] = useState<Ui>(kept);
-  useEffect(() => { kept = ui; }, [ui]);
+  const [ui, setUi] = useState<Ui>(kept.get);
+  useEffect(() => { kept.set(ui); }, [ui]);
   const set = <K extends keyof Ui>(k: K, v: Ui[K]) => setUi((u) => ({ ...u, [k]: v, ...(k === 'page' ? {} : { page: 1 }) }));
-  const [selected, setSelected] = useState<Set<string>>(keptSelection);
-  useEffect(() => { keptSelection = selected; }, [selected]);
+  const [selected, setSelected] = useState<Set<string>>(keptSelection.get);
+  useEffect(() => { keptSelection.set(selected); }, [selected]);
   const pick = (ids: string[], on: boolean) => setSelected((cur) => { const next = new Set(cur); ids.forEach((id) => (on ? next.add(id) : next.delete(id))); return next; });
   const { auth } = useAuth();
   const sup = isManager(auth);

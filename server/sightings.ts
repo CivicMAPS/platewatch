@@ -233,22 +233,25 @@ export async function sightingDetail(q: Pick<Db, 'query'>, id: string, timeZone:
           and (s.captured_at at time zone $4)::date = ($5::timestamptz at time zone $4)::date)
       or ($3::text is null and $2::text is null and s.id = $6))`;
   const args = [s.plate_key, s.list_id, s.observation_id, timeZone, s.captured_at, s.id];
+  // The infringement in force issued from a scan (a reissue before the one it voided).
+  const inForce = (scan: string) => `select number, status, offence_code from ${t('infringements')}
+       where scan_id = ${scan} and status in ('issued', 'void_requested', 'voided', 'paid')
+       order by (reissued_by is null) desc, issued_at desc nulls last limit 1`;
   const [set, total, list, obs, inf] = await Promise.all([
+    // Each scan of the set with its warning and infringement, so the history shows "702 · Warning"
+    // or "702 · Infringement" as the Sightings rows do (Codex P2 on #114).
     q.query(
-      `select s.id, s.outcome, s.captured_at, s.officer_number, s.lat, s.lng, s.accuracy_m,
+      `select s.id, s.outcome, s.captured_at, s.officer_number, s.lat, s.lng, s.accuracy_m, s.data->'warning' as warning,
+         (select jsonb_build_object('offenceCode', i.offence_code, 'status', i.status) from (${inForce('s.id')}) i) as infringement,
          (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, exists (select 1 from ${t('evidence')} e where e.scan_id = s.id) as has_evidence
        from ${t('scans')} s where ${inSet} order by s.captured_at desc, s.id desc limit 50`,
       args,
     ),
-    q.query<{ n: number }>(`select count(*)::int as n from ${t('scans')} s where ${inSet}`, args),
+    // The whole set's count and first scan: "On segment" counts from the first, not the 50th (Codex P2 on #114).
+    q.query<{ n: number; first: Date }>(`select count(*)::int as n, min(s.captured_at) as first from ${t('scans')} s where ${inSet}`, args),
     s.list_id ? q.query<{ body: Record<string, any> | null }>(`select body from ${t('lists')} where id = $1`, [s.list_id]) : null,
     s.observation_id ? q.query<{ id: string; status: string; started_at: Date; data: Record<string, any> }>(`select id, status, started_at, data from ${t('observations')} where id = $1`, [s.observation_id]) : null,
-    q.query<{ number: string; status: string; offence_code: string | null }>(
-      `select number, status, offence_code from ${t('infringements')}
-       where scan_id = $1 and status in ('issued', 'void_requested', 'voided', 'paid')
-       order by (reissued_by is null) desc, issued_at desc nulls last limit 1`,
-      [s.id],
-    ),
+    q.query<{ number: string; status: string; offence_code: string | null }>(inForce('$1'), [s.id]),
   ]);
   const body = list?.rows[0]?.body ?? null;
   const g = body?.segment as Record<string, unknown> | undefined;
@@ -271,8 +274,12 @@ export async function sightingDetail(q: Pick<Db, 'query'>, id: string, timeZone:
     restriction,
     timing: o ? { observationId: o.id, startedAt: ms(o.started_at), status: o.status } : null,
     infringement: i ? { number: i.number, status: i.status, offenceCode: i.offence_code } : null,
-    set: set.rows.map((x) => ({ id: x.id, capturedAt: ms(x.captured_at), outcome: x.outcome, officerNumber: x.officer_number, location: where(x), hasThumb: x.has_thumb, hasEvidence: x.has_evidence })),
+    set: set.rows.map((x) => ({
+      id: x.id, capturedAt: ms(x.captured_at), outcome: x.outcome, officerNumber: x.officer_number, location: where(x), hasThumb: x.has_thumb, hasEvidence: x.has_evidence,
+      warning: x.warning ?? null, infringement: x.infringement ?? null,
+    })),
     setTotal: total.rows[0]!.n,
+    setFirstAt: ms(total.rows[0]!.first),
   };
 }
 

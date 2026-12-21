@@ -43,7 +43,7 @@ export function SightingDrawer({ opened, onClose }: { opened: Opened; onClose: (
     const note = noLocationNote(d.set, d.setTotal);
     const latest = d.set[0]!;
     const prev = d.set[1];
-    const span = onSegment(d.set, tz);
+    const span = onSegment(d.set, tz, d.setFirstAt);
     const earlier = d.set.slice(2);
     const t = outcomeTag({ outcome: d.scan.outcome, infringement: d.infringement, warning: d.scan.warning });
     body = (

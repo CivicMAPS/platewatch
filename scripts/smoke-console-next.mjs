@@ -453,6 +453,15 @@ async function main() {
     const drawerText = () => p.$eval(drawer, (e) => e.textContent);
     await p.goto(`${ORIGIN}/console/next/sightings`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-scan-row="smk-set-2"]')), 'the sighting rows');
+    // The row's Map link keeps its own Enter and click: the drawer does not open (Codex P2 on #114).
+    // The link opens a new tab: close any that opened.
+    await p.focus('[data-scan-row="smk-set-1"] a');
+    await p.keyboard.press('Enter');
+    await p.evaluate(() => document.querySelector('[data-scan-row="smk-set-1"] a').click());
+    await sleep(600);
+    for (const t of (await browser.pages()).filter((x) => x !== p)) await t.close();
+    await p.bringToFront();
+    check(await p.evaluate(gone(drawer)), 'Enter or a click on a row\'s Map link follows the link and does not open the drawer', 'closed');
     // A real click (it focuses the row, which the drawer gives the focus back to).
     await p.click('[data-scan-row="smk-set-2"]');
     await until(() => p.evaluate(shown(drawer)), 'the drawer');

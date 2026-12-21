@@ -5,7 +5,10 @@
 /** A recorded position (as components/ui's Fix). */
 export type Fix = { lat: number; lng: number; accuracyM?: number | null };
 
-export type SetScan = { id: string; capturedAt: number; outcome: string; officerNumber: string | null; location: Fix | null; hasThumb: boolean; hasEvidence: boolean };
+export type SetScan = {
+  id: string; capturedAt: number; outcome: string; officerNumber: string | null; location: Fix | null; hasThumb: boolean; hasEvidence: boolean;
+  warning?: { offenceCode?: string } | null; infringement?: { offenceCode: string | null; status?: string } | null;
+};
 export type Restriction = { code: string; limitMinutes?: number | null; days?: number[]; startTime?: string; endTime?: string; allDay?: boolean; description?: string };
 export type Detail = {
   scan: SetScan & { plate: string; payment?: { status: string; source: string; paidTo?: number | null } | null; warning?: { offenceCode?: string } | null };
@@ -15,6 +18,8 @@ export type Detail = {
   infringement: { number: string; status: string; offenceCode: string | null } | null;
   set: SetScan[];
   setTotal: number;
+  /** When the whole set's first scan was taken (the set lists at most the latest 50). */
+  setFirstAt?: number;
   branch?: { key: string; name: string };
 };
 
@@ -81,12 +86,16 @@ export function restrictionText(r: Restriction | null): string {
   return [r.code, hours, r.days ? daysText(r.days) : ''].filter(Boolean).join(' ');
 }
 
-/** "3 h 11 m since 07:31": from the set's first scan to its most recent; null with one scan. */
-export function onSegment(set: readonly SetScan[], tz: string): string | null {
+/**
+ * "3 h 11 m since 07:31": from the set's first scan to its most recent; null with one scan. The set
+ * lists at most the latest 50, so the first scan's time comes from the whole set (`firstAt`) when
+ * the server gives it (Codex P2 on #114).
+ */
+export function onSegment(set: readonly SetScan[], tz: string, firstAt?: number): string | null {
   if (set.length < 2) return null;
-  const first = set[set.length - 1]!, last = set[0]!;
-  const mins = Math.max(0, Math.round((last.capturedAt - first.capturedAt) / 60000));
-  return `${mins >= 60 ? `${Math.floor(mins / 60)} h ` : ''}${mins % 60} m since ${clock(first.capturedAt, tz)}`;
+  const first = firstAt ?? set[set.length - 1]!.capturedAt, last = set[0]!.capturedAt;
+  const mins = Math.max(0, Math.round((last - first) / 60000));
+  return `${mins >= 60 ? `${Math.floor(mins / 60)} h ` : ''}${mins % 60} m since ${clock(first, tz)}`;
 }
 
 export const gpsText = (l: Fix | null) => (!l ? 'No location' : l.accuracyM != null ? `±${Math.round(l.accuracyM)} m` : 'Recorded');

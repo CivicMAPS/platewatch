@@ -1225,7 +1225,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(d.infringement).toBeNull();
     expect(d.set.map((x: { id: string }) => x.id)).toEqual(['ws3-5', 'ws3-4', 'ws3-3', 'ws3-2', 'ws3-1']);
     expect(d.setTotal).toBe(5);
-    expect(d.set[0]).toEqual({ id: 'ws3-5', capturedAt: t(10, 42), outcome: 'overstay', officerNumber: '4471', location: { lat: -37.81, lng: 144.96, accuracyM: 6 }, hasThumb: false, hasEvidence: true });
+    expect(d.set[0]).toEqual({ id: 'ws3-5', capturedAt: t(10, 42), outcome: 'overstay', officerNumber: '4471', location: { lat: -37.81, lng: 144.96, accuracyM: 6 }, hasThumb: false, hasEvidence: true, warning: null, infringement: null });
+    expect(d.setFirstAt).toBe(t(7, 31));
     expect(d.set[3]).toMatchObject({ id: 'ws3-2', location: null });
     // Owner 21/12/2026: an operational view shows officers by number only, never by name.
     expect(JSON.stringify(d)).not.toMatch(/Officer 4471|Officer 5123|Sgt Lee|Dispatcher Kim/);
@@ -1251,6 +1252,15 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(big.set).toHaveLength(50);
     expect(big.set[0].id).toBe('ws3-b54');
     expect(big.setTotal).toBe(55);
+    // "On segment" counts from the set's first scan, which is beyond the 50 listed (Codex P2 on #114).
+    expect(big.setFirstAt).toBe(t(6));
+    // An earlier scan keeps its warning and infringement, so the history shows them (Codex P2 on #114).
+    await db.query(`update scans set data = data || '{"warning": {"offenceCode": "702", "at": 0}}' where id = 'ws3-b52'`);
+    await db.query("insert into infringements (number, key_id, scan_id, officer_number, status, offence_code, issued_at, allocated_at) values ('WS3-702-B', $1, 'ws3-b51', '4471', 'issued', '702', $2, $2)", [key.keyId, new Date(t(7))]);
+    const marked = (await call('GET', '/api/console/scans/ws3-b54/detail', { staff: 'D1' })).json.set;
+    expect(marked[2]).toMatchObject({ id: 'ws3-b52', warning: { offenceCode: '702' }, infringement: null });
+    expect(marked[3]).toMatchObject({ id: 'ws3-b51', warning: null, infringement: { offenceCode: '702', status: 'issued' } });
+    await db.query("delete from infringements where number = 'WS3-702-B'");
     expect(big.scan.id).toBe('ws3-b00');
 
     // Unknown scan: 404. Staff auth applies.

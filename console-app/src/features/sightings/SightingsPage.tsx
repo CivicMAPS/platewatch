@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { Building2, Calendar, FileText, Funnel, MapPin, User } from 'lucide';
@@ -132,10 +132,16 @@ export default function SightingsPage() {
   // The row open in the drawer stays marked; closing it returns the focus to the row (Drawer).
   const [opened, setOpened] = useState<Opened | null>(null);
   const isOpen = (s: Scan) => opened?.id === s.id && (opened.branch ?? '') === (s.branch ?? '');
+  const open = (s: Scan) => setOpened({ id: s.id, plate: s.plate, ...(s.branch ? { branch: s.branch } : {}) });
+  // A link or button inside the row (its Map link) keeps its own click and Enter (Codex P2 on #114).
+  const inner = (e: { target: EventTarget; currentTarget: Element }) => {
+    const hit = (e.target as Element).closest?.('a, button, input, select, textarea');
+    return !!hit && hit !== e.currentTarget && e.currentTarget.contains(hit);
+  };
   const rowProps = (s: Scan) => ({
     tabIndex: 0, 'aria-selected': isOpen(s), 'aria-label': `Open sighting ${s.plate}`,
-    onClick: () => setOpened({ id: s.id, plate: s.plate, ...(s.branch ? { branch: s.branch } : {}) }),
-    onKeyDown: (e: ReactKeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpened({ id: s.id, plate: s.plate, ...(s.branch ? { branch: s.branch } : {}) }); } },
+    onClick: (e: ReactMouseEvent) => { if (!inner(e)) open(s); },
+    onKeyDown: (e: ReactKeyboardEvent) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(s); } },
   });
 
   const branchControl = (cur: Filters, change: (g: Partial<Filters>) => void, block = false) => (governance ? (

@@ -104,6 +104,13 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 21/12/2026 · WS3: three Codex P2 findings fixed (#114)
+
+- A row's Map link keeps its own Enter and click: the row opens the drawer only for keys on the row itself and clicks outside its links and buttons. Smoke check added; it fails on the previous build.
+- The detail's set gives each earlier scan its warning and the infringement in force, so the history shows "702 · Warning" or "702 · Infringement" as the rows do. Server test added.
+- "On segment" counts from the whole set's first scan (`setFirstAt`), not the 50th listed. Server and unit tests added.
+- Checks: typecheck; Vitest 147 files, 1,906 passed; build, server:build, console:build; smoke:console-next.
+
 ### 21/12/2026 · WS3 drawer, map and image viewer built (#114)
 
 - A Sightings row opens the drawer by click, tap, Enter or Space. The row stays marked, and closing by ×, Escape or the backdrop returns the focus to it. Files: `features/sightings/SightingDrawer.tsx`, `drawerLogic.ts`, and the row wiring in `SightingsPage.tsx`.

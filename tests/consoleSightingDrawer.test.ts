@@ -30,6 +30,8 @@ describe('sighting drawer', () => {
     expect(onSegment(set.slice(0, 2), TZ)).toBe('2 h 14 m since 08:28');
     expect(onSegment([scan('a', '10:42', null), scan('b', '10:30', null)], TZ)).toBe('12 m since 10:30');
     expect(onSegment([set[0]!], TZ)).toBeNull();
+    // The set lists the latest 50: the whole set's first scan counts (Codex P2 on #114).
+    expect(onSegment(set, TZ, Date.parse('2026-12-19T06:00:07+11:00'))).toBe('4 h 42 m since 06:00');
   });
 
   it('shows times in the council time zone', () => {

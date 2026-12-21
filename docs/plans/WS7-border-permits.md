@@ -73,3 +73,9 @@ npm run border:kerbs -- ~/ws7/armstrong-street.backup.json ~/ws7/copp-lists.back
   - a kerb has another RPA or is marked "no residential permit restrictions";
   - the count isn't 17 (`--expect N` changes it).
 - **Before writing,** it checks that the file restores through `parseBackup` with the same kerbs.
+
+### 21/12/2026 · Codex P2 on #126: release export kept only `rpa`
+
+- **Problem:** the handset's Release (JSON) and Tables (CSV) exports wrote only the kerb's own RPA. A re-import therefore turned a boundary kerb into a single-area one.
+- **Fix:** the export now assigns the kerb's own RPA zone first, then one zone per accepted area. The import reads the first RPA as `rpa` and the rest as `acceptedAreas`. A split by RPA keeps them too.
+- **Test:** `tests/kerbsideRelease.test.ts` (fails without the fix).

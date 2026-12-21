@@ -410,3 +410,18 @@ describe('payment numbers tied to rules, and meters', () => {
     expect(linked.rule_assignments[0]!.provider_area_ids[0]).toMatch(/^482771930-paystay-/);
   });
 });
+
+describe('WS7: a boundary kerb\'s other accepted areas survive export and import (Codex P2 on #126)', () => {
+  it('own RPA first, the others after; a single-area kerb is unchanged', () => {
+    const seg = (street: string) => ({ street, fromStreet: 'A Street', toStreet: 'B Street', side: 'east' as const, suburb: 'Middle Park' });
+    const east = timedFixture({ id: 'e', externalId: 'copp-armstrong:east:all', segment: seg('Armstrong Street'), rpa: '23', acceptedAreas: ['24', '23B', '24B'] });
+    const nimmo = timedFixture({ id: 'n', externalId: 'copp-nimmo:east:all', segment: seg('Nimmo Street'), rpa: '24' });
+    const exported = listsToRelease([east, nimmo], { municipality: 'City of Port Phillip', timezone: 'Australia/Melbourne', generatedAt: '2026-12-21T00:00:00Z' });
+    valid(exported);
+    const back = toLists(exported);
+    expect(back.find((l) => l.segment.street === 'Armstrong Street')).toMatchObject({ rpa: '23', acceptedAreas: ['24', '23B', '24B'] });
+    expect(back.find((l) => l.segment.street === 'Nimmo Street')).not.toHaveProperty('acceptedAreas');
+    const zone23b = splitByZone(exported, 'rpa').releases.find((r) => r.zones.some((z) => z.code === '23B'))!;
+    expect(toLists(zone23b)[0]).toMatchObject({ rpa: '23', acceptedAreas: ['24', '23B', '24B'] });
+  });
+});

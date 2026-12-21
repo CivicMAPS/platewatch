@@ -141,6 +141,8 @@ export function releaseToDrafts(r: KerbsideRelease): { drafts: ReleaseDraft[]; s
     let patrolZone: string | undefined;
     let patrolZoneName: string | undefined;
     let rpa: string | undefined;
+    // WS7: the first RPA assigned is the kerb's own; any others are the other areas it accepts.
+    const acceptedAreas: string[] = [];
     const payment: PaymentAreas = { easyPark: [], payStay: [] };
     for (const a of zoneAs.get(e.extent_id) ?? []) {
       const z = zones.get(a.zone_id)!;
@@ -148,7 +150,10 @@ export function releaseToDrafts(r: KerbsideRelease): { drafts: ReleaseDraft[]; s
       if (kind === 'patrol') {
         patrolZone ??= z.code;
         if (z.name) patrolZoneName ??= z.name;
-      } else if (kind === 'rpa') rpa ??= z.code;
+      } else if (kind === 'rpa') {
+        if (!rpa) rpa = z.code;
+        else if (z.code.toUpperCase() !== rpa.toUpperCase() && !acceptedAreas.includes(z.code.toUpperCase())) acceptedAreas.push(z.code.toUpperCase());
+      }
       else if (kind === 'parking_area') payment.parkingArea ??= z.code;
     }
     for (const a of provAs.get(e.extent_id) ?? []) {
@@ -188,6 +193,7 @@ export function releaseToDrafts(r: KerbsideRelease): { drafts: ReleaseDraft[]; s
         ...(patrolZone ? { patrolZone } : {}),
         ...(patrolZoneName ? { patrolZoneName } : {}),
         ...(rpa ? { rpa } : {}),
+        ...(acceptedAreas.length ? { acceptedAreas } : {}),
         ...(s.asset_id ? { roadSegmentId: s.asset_id } : {}),
         ...(payment.parkingArea || payment.easyPark.length || payment.payStay.length || payment.meters ? { payment } : {}),
         ...(extentBays.length ? { bays: [...new Set(extentBays.map((b) => b.bay_number))].sort((x, y) => x - y) } : {}),
@@ -247,6 +253,8 @@ export function listsToRelease(
     });
     if (l.patrolZone || l.patrolZoneName) b.zone(extentId, 'patrol', l.patrolZone || l.patrolZoneName!, l.patrolZoneName ?? null, { source_id: src });
     const rpaZone = l.rpa ? b.zone(extentId, 'rpa', l.rpa, null, { source_id: src }) : null;
+    // WS7: the other areas the kerb accepts follow its own, in order (the first RPA reads back as its own).
+    if (rpaZone) for (const a of l.acceptedAreas ?? []) b.zone(extentId, 'rpa', a, null, { source_id: src });
     if (l.payment?.parkingArea) b.zone(extentId, 'parking_area', l.payment.parkingArea, null, { source_id: src });
     const pay = l.payment ? normalisePayment(l.payment) : undefined;
     const area = { easyPark: new Map<string, string>(), payStay: new Map<string, string>() };

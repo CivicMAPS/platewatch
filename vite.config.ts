@@ -6,6 +6,7 @@ import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import pkg from './package.json' with { type: 'json' };
 import { appBuild } from './scripts/build-info.mjs';
+import { NAVIGATE_FALLBACK_DENYLIST } from './scripts/sw-navigation.mjs';
 
 /**
  * Content Security Policy applied to the production build.
@@ -146,8 +147,8 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         globIgnores: ['ocr/**'],
         navigateFallback: 'index.html',
-        // When the backend serves this app, its API and the CommandMAPS console share the origin.
-        navigateFallbackDenylist: [/\/api\//, /\/console(\/|$)/],
+        // When the backend serves this app, its API, the console and the public pages share the origin.
+        navigateFallbackDenylist: NAVIGATE_FALLBACK_DENYLIST,
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {

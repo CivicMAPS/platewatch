@@ -1448,6 +1448,31 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       expect((await pull(B)).lists.some((l: { id: string; list: unknown }) => l.id === inventory.id && l.list)).toBe(false);
     });
 
+    it('review F5: past the 5,000-list cap the console is told the summary is incomplete; the order is stable', async () => {
+      const before = Number((await db.query<{ n: string }>('select count(*) n from lists where deleted_at is null')).rows[0]!.n);
+      const seed = async (n: number) => db.query(
+        `insert into lists (id, type, source, body, updated_at, change_no)
+         select 'cap-' || lpad(g::text, 5, '0'), 'hot', 'system', jsonb_build_object('name', 'CAP SAME NAME', 'entries', '[]'::jsonb), now(), 0
+         from generate_series(1, $1) g on conflict (id) do nothing`, [n]);
+      try {
+        await seed(5000 - before);
+        let res = (await call('GET', '/api/console/lists', { staff: sup })).json;
+        expect(res).toMatchObject({ total: 5000, truncated: false });
+        expect(res.lists).toHaveLength(5000);
+        await seed(5001 - before);
+        res = (await call('GET', '/api/console/lists', { staff: sup })).json;
+        expect(res).toMatchObject({ total: 5001, truncated: true });
+        expect(res.lists).toHaveLength(5000);
+        // Equal names: the id breaks the tie, so the same 5,000 come back every time.
+        const caps = res.lists.filter((l: { id: string }) => l.id.startsWith('cap-')).map((l: { id: string }) => l.id);
+        expect(caps).toEqual([...caps].sort());
+        const again = (await call('GET', '/api/console/lists', { staff: sup })).json.lists.map((l: { id: string }) => l.id);
+        expect(again).toEqual(res.lists.map((l: { id: string }) => l.id));
+      } finally {
+        await db.query("delete from lists where id like 'cap-%'");
+      }
+    });
+
     it('owner 18/12/2026: a system list\'s author is "system"; who did it stays in the audit log', async () => {
       const author = async (id: string) => (await db.query<{ updated_by: string }>('select updated_by from lists where id = $1', [id])).rows[0]?.updated_by;
       const permits = (id: string, name: string, plates: string[]) => ({ ...hot(id, t(8), name), type: 'allow', entries: plates.map((plate) => ({ plate })) });

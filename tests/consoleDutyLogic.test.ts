@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { actionsOf, actorOf, confirmOf, dayWord, requestOf, setByOf, statusOf, titleOf, type DutyRow } from '../console-app/src/features/duty/dutyLogic';
 
-const at = (h: number, m: number, daysAgo = 0) => { const d = new Date(2026, 11, 19 - daysAgo, h, m); return d.toISOString(); };
-const NOW = new Date(2026, 11, 19, 13, 0).getTime();
+/** A Melbourne wall-clock time (AEDT, UTC+11, in December): duty times are the council's (review F8). */
+const at = (h: number, m: number, daysAgo = 0) => new Date(Date.UTC(2026, 11, 19 - daysAgo, h - 11, m)).toISOString();
+const NOW = new Date(at(13, 0)).getTime();
 const row = (o: Partial<DutyRow>): DutyRow => ({
   id: 'S1', name: 'Demo Officer', role: 'officer', team: 'A', officerNumber: '4471', hasAccount: true,
   dutyId: null, signedOnAt: null, declaredEndAt: null, code: 'off', source: null, signedOnBy: null, note: null,
@@ -56,5 +57,23 @@ describe('console duty (D52)', () => {
   it('counts Code 2 and Code 26 for the title', () => {
     expect(titleOf([code2(), code2({ id: 'S2' }), code2({ id: 'S3', code: 'code26' }), row({ id: 'S4' })])).toBe('Duty · 2 Code 2 · 1 Code 26');
     expect(titleOf([row({})])).toBe('Duty · 0 Code 2');
+  });
+});
+
+describe('duty times are the council\'s, whatever the desk\'s clock (review F8)', () => {
+  it('a 05:24 AEDT sign-on reads 05:24, not the browser zone\'s 18:24 the day before', () => {
+    const t = '2026-12-21T18:24:00.000Z'; // 05:24 AEDT on 22/12
+    expect(statusOf(row({ dutyId: 'd1', code: 'code2', signedOnAt: t }), Date.parse(t)).text).toBe('CODE 2 · 05:24');
+    expect(statusOf(row({ dutyId: 'd1', code: 'code2', signedOnAt: t }), Date.parse(t), 'UTC').text).toBe('CODE 2 · 18:24');
+  });
+  it('days turn at the council\'s midnight, across a daylight-saving change', () => {
+    // 23:30 AEDT on 21/12, read at 00:10 AEDT on 22/12: yesterday, though both are 21/12 in UTC.
+    expect(dayWord('2026-12-21T12:30:00.000Z', Date.parse('2026-12-21T13:10:00.000Z'))).toBe('yesterday');
+    expect(dayWord('2026-12-21T12:30:00.000Z', Date.parse('2026-12-21T13:10:00.000Z'), 'UTC')).toBe('');
+    // Daylight saving starts 03/10/2027 at 02:00 AEST: 23:00 AEST on 02/10, read at 09:00 AEDT on 03/10.
+    const off = row({ lastSignedOffAt: '2027-10-02T13:00:00.000Z' });
+    expect(statusOf(off, Date.parse('2027-10-02T22:00:00.000Z')).text).toBe('OFF since 23:00 yesterday');
+    // And it ends 02/04/2028 at 03:00 AEDT: 22:00 AEDT on 01/04, read at 10:00 AEST on 03/04.
+    expect(statusOf(row({ lastSignedOffAt: '2028-04-01T11:00:00.000Z' }), Date.parse('2028-04-03T00:00:00.000Z')).text).toBe('OFF since 22:00 01/04');
   });
 });

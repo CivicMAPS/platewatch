@@ -11,6 +11,7 @@ import {
   type ListFilters, type ListSummary, type ListsResponse, type Show,
   refreshLists,
 } from './listLogic';
+import { keptState } from '../../lib/kept';
 
 type DeleteCheck = { found: number; missing: number; lists: { id: string; name: string | null }[]; scannedToday: number; lastScanAt?: number };
 const BATCH = 500;
@@ -27,8 +28,8 @@ export function publishTarget(auth: Auth | null, council: string | null) {
 
 /** The page's search, filters, page and size, kept while the console is open (as the current console keeps S.listUi). */
 type Ui = ListFilters & { page: number; size: number };
-let kept: Ui = { ...NO_FILTERS, page: 1, size: 50 };
-let keptSelection = new Set<string>();
+const kept = keptState<Ui>(() => ({ ...NO_FILTERS, page: 1, size: 50 }));
+const keptSelection = keptState(() => new Set<string>());
 
 /**
  * Lists (WS5, owner 07/12/2026 and 16–18/12/2026): every list the handsets share. Search and filters as on
@@ -37,11 +38,11 @@ let keptSelection = new Set<string>();
  */
 export default function ListsPage() {
   const q = useQuery({ queryKey: ['lists'], refetchInterval: 15000, queryFn: () => api<ListsResponse>('GET', '/api/console/lists') });
-  const [ui, setUi] = useState<Ui>(kept);
-  useEffect(() => { kept = ui; }, [ui]);
+  const [ui, setUi] = useState<Ui>(kept.get);
+  useEffect(() => { kept.set(ui); }, [ui]);
   const set = <K extends keyof Ui>(k: K, v: Ui[K]) => setUi((u) => ({ ...u, [k]: v, ...(k === 'page' ? {} : { page: 1 }) }));
-  const [selected, setSelected] = useState<Set<string>>(keptSelection);
-  useEffect(() => { keptSelection = selected; }, [selected]);
+  const [selected, setSelected] = useState<Set<string>>(keptSelection.get);
+  useEffect(() => { keptSelection.set(selected); }, [selected]);
   const pick = (ids: string[], on: boolean) => setSelected((cur) => { const next = new Set(cur); ids.forEach((id) => (on ? next.add(id) : next.delete(id))); return next; });
   const { auth } = useAuth();
   const sup = isManager(auth);
@@ -180,6 +181,12 @@ export default function ListsPage() {
 
   return (
     <div className="mx-auto grid max-w-[1280px] gap-4 p-3 sm:p-5" data-testid="page-lists">
+      {d.truncated ? (
+        <div role="alert" className="rounded-lg bg-status-emergency/10 px-4 py-2 text-sm text-status-emergency" data-testid="lists-truncated">
+          <strong>Showing {all.length.toLocaleString('en-AU')} of {(d.total ?? all.length).toLocaleString('en-AU')} lists.</strong>
+          {' '}Search, duplicate checks and “select all matching” cover only these, so select all matching is off. Tell the PlateWatch administrator.
+        </div>
+      ) : null}
       {d.nameDuplicates.length && ui.show !== 'names' ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg bg-status-emergency/10 px-4 py-2 text-sm text-status-emergency" data-testid="lists-name-duplicates">
           <span><strong>{d.nameDuplicates.length} {d.nameDuplicates.length === 1 ? 'list name is' : 'list names are'} used more than once</strong>
@@ -217,7 +224,7 @@ export default function ListsPage() {
         {ui.show === 'names' ? <Muted small>Permit and hot lists whose names match ignoring case, spacing and leading zeros (COPP-RPA-9 = COPP-RPA-09), shown together.</Muted> : null}
         {sup ? (
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-civic-neutral-200 pt-3 text-[13px]" data-testid="lists-bulk">
-            <Button data-testid="lists-select-matching" disabled={!shown.length} onClick={() => pick(shown.map((l) => l.id), true)}>Select all {shown.length} matching</Button>
+            <Button data-testid="lists-select-matching" disabled={!shown.length || !!d.truncated} onClick={() => pick(shown.map((l) => l.id), true)}>Select all {shown.length} matching</Button>
             {selected.size ? <Button data-testid="lists-select-none" onClick={() => setSelected(new Set())}>Clear selection</Button> : null}
             <label className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-civic-neutral-200 px-4 py-2 text-sm font-semibold hover:bg-civic-neutral-50">
               Select from removal file

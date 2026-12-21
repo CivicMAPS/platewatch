@@ -14,7 +14,9 @@ export type ListSummary = {
   payStay: string[]; meters: string[]; codes: string[]; plates?: string[]; permitNos?: string[];
 };
 export type NameGroup = { type: string; key?: string; ids: string[] };
-export type ListsResponse = { mode: 'enforcementmaps' | 'development' | string; council: string | null; nameDuplicates: NameGroup[]; lists: ListSummary[] };
+export type ListsResponse = { mode: 'enforcementmaps' | 'development' | string; council: string | null; nameDuplicates: NameGroup[]; lists: ListSummary[];
+  /** Review F5: every list on the server, and whether `lists` stops short of it (the server summarises at most 5,000). */
+  total?: number; truncated?: boolean };
 
 export type Show = '' | 'names' | 'duplicates' | 'unsigned' | 'unplaced' | 'selected';
 export type ListFilters = { q: string; type: string; source: string; pea: string; rpa: string; show: Show };

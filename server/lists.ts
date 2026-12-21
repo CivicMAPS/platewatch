@@ -30,6 +30,8 @@ export const listMode = (v: string | undefined): ListMode => (v?.trim() === 'enf
 const LIST_LOCK = 7_101_512;
 const LIST_TYPES = ['allow', 'timed', 'hot', 'permit_zone'];
 const PAGE = 200;
+/** Review F5: the most lists GET /api/console/lists summarises; past it the response says it is incomplete. */
+const CONSOLE_LIST_CAP = 5000;
 
 interface Row {
   id: string;
@@ -257,7 +259,7 @@ export function registerLists(
     const { rows } = await db.query<Row & {
       entries: number | null; name: string | null; segment: Record<string, unknown> | null; external_id: string | null; display_id: string | null;
       patrol_zone: string | null; patrol_zone_name: string | null; rpa: string | null; accepted_areas: unknown[] | null; council_code: string | null;
-      pay_stay: unknown[]; meters: unknown[]; codes: unknown[]; controls: unknown[]; plates: unknown[]; permit_nos: unknown[];
+      pay_stay: unknown[]; meters: unknown[]; codes: unknown[]; controls: unknown[]; plates: unknown[]; permit_nos: unknown[]; total: string;
     }>(
       `select id, type, source, owner_officer, updated_at, deleted_at, updated_by, change_no,
               body->>'name' as name, jsonb_array_length(coalesce(body->'entries', '[]'::jsonb)) as entries,
@@ -265,9 +267,12 @@ export function registerLists(
               body->>'patrolZone' as patrol_zone, body->>'patrolZoneName' as patrol_zone_name, body->>'rpa' as rpa, body->'acceptedAreas' as accepted_areas, body->>'councilCode' as council_code,
               jsonb_path_query_array(body, '$.payment.payStay[*].zone') as pay_stay, jsonb_path_query_array(body, '$.payment.meters[*].id') as meters,
               jsonb_path_query_array(body, '$.restrictions[*].code') as codes, jsonb_path_query_array(body, '$.untimedControls[*].control') as controls,
-              jsonb_path_query_array(body, '$.entries[*].plate') as plates, jsonb_path_query_array(body, '$.entries[*].permitNo') as permit_nos
-       from lists where deleted_at is null order by source, type, body->>'name' limit 5000`,
+              jsonb_path_query_array(body, '$.entries[*].plate') as plates, jsonb_path_query_array(body, '$.entries[*].permitNo') as permit_nos,
+              count(*) over () as total
+       from lists where deleted_at is null order by source, type, body->>'name', id limit ${CONSOLE_LIST_CAP}`,
     );
+    // Review F5: past the cap the summary is incomplete; say so, so the console does not treat it as every list.
+    const total = rows.length ? Number(rows[0]!.total) : 0;
     const strs = (xs: unknown[] | null) => [...new Set((xs ?? []).filter((x): x is string => typeof x === 'string' && x.trim() !== ''))];
     const seg = (s: Record<string, unknown> | null) => {
       if (!s || typeof s !== 'object') return undefined;
@@ -279,6 +284,7 @@ export function registerLists(
     return {
       mode,
       council: deps.council ?? null,
+      total, truncated: total > rows.length,
       // Owner 18/12/2026: permit and hot lists that share a name ("COPP-RPA-9" / "COPP-RPA-09"), to merge.
       nameDuplicates: nameDuplicateGroups(rows.filter((l) => consoleMayEdit(l)).map((l) => ({ id: l.id, type: l.type, name: l.name }))),
       lists: rows.map((l) => ({

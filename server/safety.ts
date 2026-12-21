@@ -500,8 +500,13 @@ export function registerSafety(
   r.on('POST', '/api/alerts/:id/receipt', async (c) => {
     await h.needDevice(c);
     const officer = await h.deviceOfficer(c);
-    await db.query('insert into alert_receipts (alert_id, officer_number) values ($1,$2) on conflict do nothing', [c.params.id, officer]);
-    await event(db, c.params.id!, officer, 'officer', 'alarm_received');
+    // One statement: the receipt and its timeline event are written together, and a retried receipt
+    // (a lost response) adds neither a second receipt nor a second event (review F6, 22/12/2026).
+    await db.query(
+      `with r as (insert into alert_receipts (alert_id, officer_number) values ($1,$2) on conflict do nothing returning alert_id)
+       insert into alert_events (alert_id, actor, role, action) select alert_id, $2, 'officer', 'alarm_received' from r`,
+      [c.params.id, officer],
+    );
     return { ok: true };
   });
 
@@ -518,8 +523,15 @@ export function registerSafety(
   r.on('GET', '/api/console/alerts', async (c) => {
     const s = await h.staffAuth(c, CONSOLE);
     const all = c.url.searchParams.get('scope') === 'all';
+    // Every open alert, however many, is returned: the banners and the siren have no other source
+    // (review F2, 22/12/2026). Only closed history (scope=all) is bounded, so it can never push an open
+    // alert off the console. Full Code 1s first, newest first, the id breaking ties.
+    const sees = consoleSeesSql('$1', '$2', '$3');
     const rows = await db.query(
-      `select ${ALERT_COLS} from alerts a where ${consoleSeesSql('$1', '$2', '$3')} ${all ? '' : `and ${OPEN}`} order by (a.kind = 'code1') desc, a.raised_at desc limit 200`,
+      `select * from (
+         (select ${ALERT_COLS} from alerts a where ${sees} and ${OPEN})
+         ${all ? `union all (select ${ALERT_COLS} from alerts a where ${sees} and not ${OPEN} order by a.raised_at desc, a.id desc limit 200)` : ''}
+       ) x order by (x.kind = 'code1') desc, x.raised_at desc, x.id desc`,
       [s.id, s.officerNumber, s.role === 'dispatch'],
     );
     return {

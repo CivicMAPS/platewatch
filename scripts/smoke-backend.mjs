@@ -168,8 +168,15 @@ async function main() {
   // WS4 item 4: a short timing (the pack's P5 kerbs) is already inside the pre-expiry alarm's lead, so
   // its full-screen alarm can open at any moment over the flow under test. The officer confirms it and
   // carries on; the alarm itself is checked in smoke-test.mjs.
+  // Within a restriction's last hour (on a 1P kerb, 23:00 to midnight on an all-day sign) a scan's
+  // return falls after the restriction ends, and the handset says so in a notice over the bottom of
+  // the scanner ("No alarm sounds. OK"), where the shutter is. The officer taps OK; so does the smoke.
+  // Without this the smoke failed at step 17 every night from 23:00 AEDT (review F8, 22/12/2026).
   const confirmAlarms = (p) => p.evaluateOnNewDocument(() => {
-    setInterval(() => document.querySelector('[data-testid=alarm-confirm]')?.click(), 150);
+    setInterval(() => {
+      document.querySelector('[data-testid=alarm-confirm]')?.click();
+      for (const ok of document.querySelectorAll('[data-testid=alarm-notice-ok]')) ok.click();
+    }, 150);
   });
   const app = await browser.newPage();
   await confirmAlarms(app);

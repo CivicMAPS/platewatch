@@ -8,12 +8,13 @@ import { ROLES, filterStaff, formOf, patrolLabel, patrolProblem, staffProblem, t
 import type { DutyRow } from '../duty/dutyLogic';
 import { Drawer } from '../../components/Drawer';
 import { StaffTrail } from '../audit/PersonTrail';
+import { keptState } from '../../lib/kept';
 
 const ROLE_LABEL = new Map(ROLES);
 /** The input look without its full width, for controls inside a table row. */
 const inlineInput = inputClass.replace('w-full ', '');
 /** The search and shift choice, kept while the console is open. */
-let kept: { search: string; shift: '' | 'on' | 'off' } = { search: '', shift: '' };
+const kept = keptState<{ search: string; shift: '' | 'on' | 'off' }>(() => ({ search: '', shift: '' }));
 
 /** One officer's patrol area: a zone or RPA, saved on its own (managers, active officers only). */
 function PatrolAreaForm({ s, onSaved }: { s: Staff; onSaved: () => void }) {
@@ -57,8 +58,8 @@ export default function RosterPage() {
   const mgr = isManager(auth);
   const toast = useToast();
   const qc = useQueryClient();
-  const [ui, setUi] = useState(kept);
-  useEffect(() => { kept = ui; }, [ui]);
+  const [ui, setUi] = useState(kept.get);
+  useEffect(() => { kept.set(ui); }, [ui]);
   const blank = (): StaffForm => ({ id: '', name: '', role: 'officer', officerNumber: '', team: '', branch: auth?.branch || 'parking' });
   const [form, setForm] = useState<StaffForm>(blank);
   const [busy, setBusy] = useState(false);

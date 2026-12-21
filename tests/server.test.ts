@@ -1046,6 +1046,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(other.json.branch_code1[0].hit).toMatchObject({ plate: 'ZQF907' });
     expect((await call('GET', '/api/alerts/live', asOfficer('4471'))).json.own.map((a: { id: string }) => a.id)).toContain(c1);
     await call('POST', `/api/alerts/${c1}/receipt`, asOfficer('5123'));
+    // A retried receipt (lost response) is still one receipt and one timeline event (review F6).
+    expect((await call('POST', `/api/alerts/${c1}/receipt`, asOfficer('5123'))).json).toEqual({ ok: true });
     expect((await call('GET', '/api/alerts/live', asOfficer('5123'))).json.branch_code1[0].received).toBe(true);
     await call('POST', `/api/code1/${c1}/location`, { body: { lat: -37.8131, lng: 144.9650, accuracyM: 6, at: t(8, 44) } });
     expect((await call('POST', `/api/console/alerts/${c1}/acknowledge`, { staff: 'D1' })).json).toEqual({ status: 'acknowledged' });
@@ -1137,6 +1139,29 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await c1.query('commit');
     c1.release();
     expect((await soft).json).toMatchObject({ id: null, status: 'not_needed', response: 'safe_clear' });
+  });
+
+  it('review F2: every open alert reaches the console, however many; only closed history is bounded', async () => {
+    const softs: string[] = [];
+    for (const id of ['hcap1', 'hcap2']) softs.push((await call('POST', '/api/alerts/soft-code1', { body: { hit: hit(id, t(8, 40), '4471', { plate: `CAP${id.slice(-1)}00`, hotListEntryId: `e-${id}` }) } })).json.id);
+    // 201 open full Code 1s (acknowledged, newer than the soft ones) and 201 closed ones, cloned from a soft alert.
+    const clone = (prefix: string, status: string, closed: boolean) => db.query(
+      `insert into alerts select (jsonb_populate_record(null::alerts, to_jsonb(a) || jsonb_build_object(
+         'id', $2 || g, 'kind', 'code1', 'status', $3::text, 'hit_id', null, 'raised_at', a.raised_at + (g || ' seconds')::interval,
+         'closed_at', case when $4 then a.raised_at + (g || ' seconds')::interval end))).*
+       from alerts a, generate_series(1, 201) g where a.id = $1`, [softs[0], prefix, status, closed]);
+    await clone('cap-open-', 'acknowledged', false);
+    await clone('cap-closed-', 'cleared', true);
+    const ids = async (q: string) => (await call('GET', `/api/console/alerts${q}`, { staff: 'D1' })).json.alerts.map((a: { id: string }) => a.id) as string[];
+    const open = await ids('');
+    for (const id of softs) expect(open).toContain(id);
+    expect(open.filter((x) => x.startsWith('cap-open-'))).toHaveLength(201);
+    expect(new Set(open).size).toBe(open.length);
+    const all = await ids('?scope=all');
+    for (const id of softs) expect(all).toContain(id);
+    expect(all.filter((x) => x.startsWith('cap-open-'))).toHaveLength(201);
+    expect(all.filter((x) => x.startsWith('cap-closed-')).length).toBeLessThanOrEqual(200);
+    await db.query(`update alerts set status = 'cleared', closed_at = now() where id like 'cap-open-%' or id = any($1)`, [softs]);
   });
 
   it('the watchdog raises nothing for a hit answered after its overdue check (stale row)', async () => {
@@ -1421,6 +1446,31 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       expect((await call('POST', `/api/console/lists/${existing.id}/delete`, { staff: sup })).status).toBe(200);
       expect((await publish([inventory], true)).json).toEqual({ published: 0 });
       expect((await pull(B)).lists.some((l: { id: string; list: unknown }) => l.id === inventory.id && l.list)).toBe(false);
+    });
+
+    it('review F5: past the 5,000-list cap the console is told the summary is incomplete; the order is stable', async () => {
+      const before = Number((await db.query<{ n: string }>('select count(*) n from lists where deleted_at is null')).rows[0]!.n);
+      const seed = async (n: number) => db.query(
+        `insert into lists (id, type, source, body, updated_at, change_no)
+         select 'cap-' || lpad(g::text, 5, '0'), 'hot', 'system', jsonb_build_object('name', 'CAP SAME NAME', 'entries', '[]'::jsonb), now(), 0
+         from generate_series(1, $1) g on conflict (id) do nothing`, [n]);
+      try {
+        await seed(5000 - before);
+        let res = (await call('GET', '/api/console/lists', { staff: sup })).json;
+        expect(res).toMatchObject({ total: 5000, truncated: false });
+        expect(res.lists).toHaveLength(5000);
+        await seed(5001 - before);
+        res = (await call('GET', '/api/console/lists', { staff: sup })).json;
+        expect(res).toMatchObject({ total: 5001, truncated: true });
+        expect(res.lists).toHaveLength(5000);
+        // Equal names: the id breaks the tie, so the same 5,000 come back every time.
+        const caps = res.lists.filter((l: { id: string }) => l.id.startsWith('cap-')).map((l: { id: string }) => l.id);
+        expect(caps).toEqual([...caps].sort());
+        const again = (await call('GET', '/api/console/lists', { staff: sup })).json.lists.map((l: { id: string }) => l.id);
+        expect(again).toEqual(res.lists.map((l: { id: string }) => l.id));
+      } finally {
+        await db.query("delete from lists where id like 'cap-%'");
+      }
     });
 
     it('owner 18/12/2026: a system list\'s author is "system"; who did it stays in the audit log', async () => {

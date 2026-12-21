@@ -5,9 +5,10 @@ import { Card, Muted, Pill, Plate, Table, stamp, useToast } from '../../componen
 import { api } from '../../lib/api';
 import { isManager, useAuth } from '../auth/auth-context';
 import { filterTags, removalLine, removalProblem, tagCounts, tagLine, type Tag, type TagShow, type TagsResponse } from './tagLogic';
+import { keptState } from '../../lib/kept';
 
 /** The search and Show choice, kept while the console is open. */
-let kept: { search: string; show: TagShow } = { search: '', show: 'active' };
+const kept = keptState<{ search: string; show: TagShow }>(() => ({ search: '', show: 'active' }));
 
 /**
  * WS3 4.3: plates tagged on handsets (disability, resident permit, emergency services, and permits
@@ -19,8 +20,8 @@ export default function TagsPage() {
   const sup = isManager(auth);
   const toast = useToast();
   const qc = useQueryClient();
-  const [ui, setUi] = useState(kept);
-  useEffect(() => { kept = ui; }, [ui]);
+  const [ui, setUi] = useState(kept.get);
+  useEffect(() => { kept.set(ui); }, [ui]);
   const [form, setForm] = useState<{ key: string; reason: string; note: string } | null>(null);
   const q = useQuery({ queryKey: ['tags'], refetchInterval: 10_000, queryFn: () => api<TagsResponse>('GET', '/api/console/tags') });
   const remove = useMutation({

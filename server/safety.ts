@@ -500,8 +500,13 @@ export function registerSafety(
   r.on('POST', '/api/alerts/:id/receipt', async (c) => {
     await h.needDevice(c);
     const officer = await h.deviceOfficer(c);
-    await db.query('insert into alert_receipts (alert_id, officer_number) values ($1,$2) on conflict do nothing', [c.params.id, officer]);
-    await event(db, c.params.id!, officer, 'officer', 'alarm_received');
+    // One statement: the receipt and its timeline event are written together, and a retried receipt
+    // (a lost response) adds neither a second receipt nor a second event (review F6, 22/12/2026).
+    await db.query(
+      `with r as (insert into alert_receipts (alert_id, officer_number) values ($1,$2) on conflict do nothing returning alert_id)
+       insert into alert_events (alert_id, actor, role, action) select alert_id, $2, 'officer', 'alarm_received' from r`,
+      [c.params.id, officer],
+    );
     return { ok: true };
   });
 

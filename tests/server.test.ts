@@ -1046,6 +1046,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(other.json.branch_code1[0].hit).toMatchObject({ plate: 'ZQF907' });
     expect((await call('GET', '/api/alerts/live', asOfficer('4471'))).json.own.map((a: { id: string }) => a.id)).toContain(c1);
     await call('POST', `/api/alerts/${c1}/receipt`, asOfficer('5123'));
+    // A retried receipt (lost response) is still one receipt and one timeline event (review F6).
+    expect((await call('POST', `/api/alerts/${c1}/receipt`, asOfficer('5123'))).json).toEqual({ ok: true });
     expect((await call('GET', '/api/alerts/live', asOfficer('5123'))).json.branch_code1[0].received).toBe(true);
     await call('POST', `/api/code1/${c1}/location`, { body: { lat: -37.8131, lng: 144.9650, accuracyM: 6, at: t(8, 44) } });
     expect((await call('POST', `/api/console/alerts/${c1}/acknowledge`, { staff: 'D1' })).json).toEqual({ status: 'acknowledged' });

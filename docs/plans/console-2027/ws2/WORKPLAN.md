@@ -13,7 +13,12 @@ Branch: `claude/console-ws2-sightings-filters`. AGENTS.md workflow applies.
   - `branch=all` or `branch=<key>` on the scans and filters routes. Rows and officers carry their `branch`. Without a grant, or on a legacy sign-in, the answer is 403.
   - The filters route returns `governance.branches` for an account with the grant, so the console starts on Every branch.
   - Control migration `C004_governance` needs the R1–R4 rehearsal at the next deploy.
-- Next is Part B: the interface, on the WS1 parts.
+- 21/12/2026: Part B is built: the Sightings page in the new console.
+  - WS1 shared parts, new in `console-app/src/components/`: `FilterBar` and `FilterControl`, `Combo` (type-to-complete), `DateRange`, `Pager`. Their pure parts are in `filterParts.ts`.
+  - `features/sightings/`: the page and `sightingsLogic.ts` (filters in the address, the server query, the choices, the outcome tag).
+  - Officers are shown by number only (owner, 21/12/2026), whatever the server sends.
+  - Each row gains its infringement in force and its kerb list's street (server, additive), for the one outcome tag and the Location column.
+  - Opening a row is WS3 (the drawer). Rows carry `data-scan-row`; `Scan` is exported.
 
 ## Part A: server (can start before WS1 is built)
 

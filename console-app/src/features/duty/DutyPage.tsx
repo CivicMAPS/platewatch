@@ -57,7 +57,7 @@ export default function DutyPage() {
               heads={['Name', 'Officer', 'Team', 'Status', 'Set by', ...(radio ? [''] : [])]}
               empty="No active staff."
               rows={rows.map((x) => {
-                const s = statusOf(x);
+                const s = statusOf(x, Date.now(), auth?.timeZone);
                 return [
                   <span className="whitespace-nowrap" data-duty-row={x.id}>{x.name}</span>,
                   <span className="font-mono">{x.officerNumber || '—'}</span>,

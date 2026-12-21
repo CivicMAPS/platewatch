@@ -575,3 +575,30 @@ Agent-run (Claude Code) on the owner's word of 22/12/2026 ("Merge and deploy" fo
 | P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets |
 
 **Rollback.** Set the service back to task definition `:21`: that image runs on this schema (R3). Or restore `pre-review-fixes-20261222`, losing later writes.
+
+## 20. Deploy log, 22/12/2026: `759b054` (soft Code 1 to staff on duty, server only)
+
+Agent-run (Claude Code) on the owner's word of 22/12/2026 ("Merge #134 and deploy"). It deploys
+`main` at `759b054a763a6b5b7a24acf8953cca2c8becb39b`. Server-only deploy: no version bump and no tag; `/api/health` still reports 1.7.1.
+
+**What it contains:** #134, review F1: a soft Code 1 notifies only staff on duty (every dispatcher and team supervisor of the branch on duty; no supervisor on duty → the compliance lead on duty; nobody on duty → every dispatcher signed in and the compliance lead, marked "no one was on duty"). Staff coming on duty see open soft Code 1s without a new chime. Full Code 1 unchanged.
+
+**Migrations:** none.
+
+**How it was run:** as in §19 (Docker daemon with the `mirror.gcr.io` registry mirror).
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `759b054` (test, backend, infrastructure, apk). #134's head `c6487a9`: CI green, Codex completed with no findings | Green |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:22` (image `b85bb4e7…`, rollout `COMPLETED`); manual snapshot `pre-f1-routing-20261222` | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `--method=prepare-change-set` (`pw-759b054`) | `PlateWatchDns`: no differences. `PlateWatchApp`: image `b85bb4e7…` → `41a63c13d23a1dcbcc349cc8aca3a0a306a20cc21520b3181838e0fb62404efe` and nothing else; 3 changes omitted as mangled non-ASCII text. Change set (task definition replaced, service modified) deleted unexecuted |
+| R1 | Restored `pre-f1-routing-20261222` to `platewatch-rehearsal-f1` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `41a63c13…`, against the copy | `listening`; no migrations pending; no error lines |
+| R3 | One-off task, previous image `b85bb4e7…`, against the copy | `listening`; no errors |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the synthesised template holds `41a63c13…` | Stack `UPDATE_COMPLETE` |
+| P6 | Rollout | Task definition `:23`, rollout `COMPLETED`, 1 of 1 running. Task log: `listening on :8787`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, 1.7.1; `/`, `/console/`, `/console/live` 200; `/api/console/alerts` 401 without sign-in; the live console bundle carries the new recipients text. Release gates: may go (3 of 4); live issuance stays blocked by `zq310-field-validation` |
+| P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets. Check a soft Code 1 reaches a dispatcher on Code 2, and not one signed off |
+
+**Rollback.** Set the service back to task definition `:22`: that image runs on this schema (R3). Or restore `pre-f1-routing-20261222`, losing later writes.

@@ -1023,18 +1023,20 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await runWatchdog(db, SAFETY, t(9))).softCode1).toEqual([]);
   });
 
-  it("no acknowledgement: soft Code 1 to dispatch and the officer's own supervisor on shift; radio requested; no response → branch Code 1 with its life cycle", async () => {
+  it("no acknowledgement: soft Code 1 to dispatch and the team supervisors on duty; radio requested; no response → branch Code 1 with its life cycle", async () => {
     const out = await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h2', t(8, 40)), at: t(8, 41), location: { lat: -37.8128, lng: 144.9644, accuracyM: 5 } } });
     // Server-made alerts have UUIDs (D38); the soft Code 1 is one per hit, however often it is sent.
     expect(out.json).toEqual({ id: expect.stringMatching(UUID), status: 'raised' });
     const soft = out.json.id as string;
     expect((await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h2', t(8, 40)) } })).json.id).toBe(soft); // idempotent
     const list = (staff: string) => call('GET', '/api/console/alerts', { staff }).then((r) => r.json.alerts.find((a: { id: string }) => a.id === soft));
-    expect(await list('S1')).toMatchObject({ kind: 'soft_code1', status: 'active', forMe: true, recipients: { staffIds: ['S1'], fallback: false } });
+    // Review F1 (owner 22/12/2026): every dispatcher and team supervisor on duty, whatever their team.
+    expect(await list('S1')).toMatchObject({ kind: 'soft_code1', status: 'active', forMe: true, recipients: { roles: [], staffIds: ['D1', 'S1', 'S2'], fallback: false } });
     expect(await list('D1')).toMatchObject({ forMe: true });
-    expect(await list('S2')).toBeUndefined(); // BE-19: not addressed to S2, so not on S2's console
-    expect((await call('GET', `/api/console/alerts/${soft}`, { staff: 'S2' })).status).toBe(404);
-    expect((await call('POST', `/api/console/alerts/${soft}/acknowledge`, { staff: 'S2' })).status).toBe(403);
+    expect(await list('S2')).toMatchObject({ forMe: true });
+    expect(await list('CL1')).toBeUndefined(); // BE-19: the compliance lead is off duty and not addressed
+    expect((await call('GET', `/api/console/alerts/${soft}`, { staff: 'CL1' })).status).toBe(404);
+    expect((await call('POST', `/api/console/alerts/${soft}/acknowledge`, { staff: 'CL1' })).status).toBe(403);
     expect((await call('POST', `/api/console/alerts/${soft}/acknowledge`, { staff: 'D1' })).json).toEqual({ status: 'radio_requested' });
     const esc = await call('POST', `/api/console/alerts/${soft}/escalate`, { staff: 'S1', body: { note: 'No answer on channel 2' } });
     expect(esc.json).toEqual({ status: 'escalated', code1: expect.stringMatching(UUID) });
@@ -1063,13 +1065,57 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(d.json.events.map((e: { action: string }) => e.action)).toEqual(['code1_raised', 'alarm_received', 'code1_acknowledged', 'code1_cleared']);
   });
 
-  it("own supervisor not on shift: every team supervisor on shift and the compliance lead; radio OK resolves", async () => {
-    expect((await call('POST', '/api/duty/officers/S1/sign-off', { staff: 'S2', body: {} })).json).toMatchObject({ status: 'off' });
-    const soft = (await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h3', t(8, 50)) } })).json.id as string;
-    const a = (await call('GET', '/api/console/alerts', { staff: 'CL1' })).json.alerts.find((x: { id: string }) => x.id === soft);
-    expect(a).toMatchObject({ forMe: true, recipients: { fallback: true, staffIds: ['S2', 'CL1'] } });
-    expect((await call('POST', `/api/console/alerts/${soft}/radio-ok`, { staff: 'S2', body: { note: 'Officer answered, safe' } })).json).toEqual({ status: 'resolved' });
-    expect((await call('POST', '/api/duty/officers/S1/sign-on', { staff: 'S2', body: {} })).json).toMatchObject({ status: 'on' });
+  it("no team supervisor on duty: dispatch and the compliance lead on duty; radio OK resolves", async () => {
+    const duty = (id: string, act: string) => call('POST', `/api/duty/officers/${id}/${act}`, { staff: 'CL1', body: {} });
+    await duty('CL1', 'sign-on');
+    await duty('S1', 'sign-off');
+    await duty('S2', 'sign-off');
+    try {
+      const soft = (await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h3', t(8, 50)) } })).json.id as string;
+      const a = (await call('GET', '/api/console/alerts', { staff: 'CL1' })).json.alerts.find((x: { id: string }) => x.id === soft);
+      expect(a).toMatchObject({ forMe: true, recipients: { fallback: true, staffIds: ['D1', 'CL1'] } });
+      expect(a.recipients.uncovered).toBeUndefined();
+      expect((await call('POST', `/api/console/alerts/${soft}/radio-ok`, { staff: 'CL1', body: { note: 'Officer answered, safe' } })).json).toEqual({ status: 'resolved' });
+    } finally {
+      await duty('S1', 'sign-on');
+      await duty('S2', 'sign-on');
+      await duty('CL1', 'sign-off');
+    }
+  });
+
+  it('review F1: only staff on duty are notified; nobody on duty falls back to every dispatcher and the lead; staff coming on duty see open alerts', async () => {
+    const duty = (id: string, act: string) => call('POST', `/api/duty/officers/${id}/${act}`, { staff: 'CL1', body: {} });
+    // Its own plate, so the hits stay out of ZQF907's history that later tests read.
+    const raise = async (id: string, at: number) => (await call('POST', '/api/alerts/soft-code1', { body: { hit: hit(id, at, '4471', { plate: 'QF1F01', hotListEntryId: 'ef1' }) } })).json.id as string;
+    const seen = (staff: string, id: string) => call('GET', '/api/console/alerts', { staff }).then((r) => r.json.alerts.find((a: { id: string }) => a.id === id));
+    try {
+      // A dispatcher on Code 26 is still on duty and notified.
+      expect((await call('POST', '/api/duty/officers/D1/code26', { staff: 'CL1', body: { on: true, note: 'Meal break' } })).status).toBe(200);
+      const a = await raise('hf1', t(9, 10));
+      expect((await seen('D1', a)).recipients.staffIds).toEqual(['D1', 'S1', 'S2']);
+      // A dispatcher signed off: no banner or chime (forMe false), but dispatch still sees every alert.
+      await duty('D1', 'sign-off');
+      const b = await raise('hf2', t(9, 12));
+      expect(await seen('D1', b)).toMatchObject({ forMe: false, recipients: { roles: [], staffIds: ['S1', 'S2'], fallback: false } });
+      expect(await seen('S1', b)).toMatchObject({ forMe: true });
+      // Nobody on duty: today's routing, marked uncovered, so the officer is never left without a contact.
+      await duty('S1', 'sign-off');
+      await duty('S2', 'sign-off');
+      const c = await raise('hf3', t(9, 14));
+      expect(await seen('D1', c)).toMatchObject({ forMe: true, recipients: { roles: ['dispatch'], staffIds: ['CL1'], fallback: true, uncovered: true } });
+      expect(await seen('CL1', c)).toMatchObject({ forMe: true });
+      expect(await seen('S2', c)).toBeUndefined();
+      // Handover: S2 comes on duty and sees the open alert without a new chime; the recipients kept are those notified at the time.
+      await duty('S2', 'sign-on');
+      expect(await seen('S2', c)).toMatchObject({ forMe: false, recipients: { staffIds: ['CL1'] } });
+      expect((await call('GET', `/api/console/alerts/${c}`, { staff: 'S2' })).status).toBe(200);
+      // Once closed, it leaves the incoming supervisor's console.
+      expect((await call('POST', `/api/console/alerts/${c}/radio-ok`, { staff: 'D1' })).json).toEqual({ status: 'resolved' });
+      expect(await seen('S2', c)).toBeUndefined();
+      for (const id of [a, b]) await call('POST', `/api/console/alerts/${id}/radio-ok`, { staff: 'D1' });
+    } finally {
+      for (const id of ['S1', 'S2', 'D1']) await duty(id, 'sign-on');
+    }
   });
 
   it('watchdog raises the soft Code 1 when the handset could not, once, after the grace period', async () => {

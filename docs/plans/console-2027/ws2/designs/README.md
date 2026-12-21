@@ -37,6 +37,7 @@ All data in them is made up. The mock is `sightings-mock.html`. Open it with `?w
 - **One line per row.**
   - The outcome is one tag. A warning or infringement shows its code in the tag ("702 · Warning"), instead of the second line the current page has.
   - Plates and officer numbers stay whole.
+- **Officers by number only** (owner, 21/12/2026). An operational view never shows an officer's name: the Officer control, its list and its chip show the number (`4471`). The filter choices route returns no names.
 - **Live updates.**
   - Page 1 refreshes every 4 seconds, as today.
   - On any other page the rows stay put. A bar says "N new sightings since this page opened", with "Back to newest".

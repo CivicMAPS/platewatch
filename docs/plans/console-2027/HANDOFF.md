@@ -104,6 +104,13 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 21/12/2026 · WS2: officers by number only (branch `claude/ws2-officer-numbers`)
+
+- Owner rule (21/12/2026): an operational view never shows an officer's name, only the number.
+- `server/sightings.ts`: `GET /api/console/sightings/filters` no longer returns officer names, on this branch or across branches.
+- Tests in `tests/sightings.test.ts` and `tests/sightingsGovernance.test.ts` expect numbers only. They failed before the change.
+- The WS2 mock's officer chip and picker show numbers. `sightings-desktop-officer`, `-empty` and `-governance` were regenerated.
+
 ### 21/12/2026 · WS2 part B: the Sightings page, paged and filtered
 
 - Branch `claude/console-ws2-sightings-ui`, from `main` after #113. Checked first for overlap with the other agents:

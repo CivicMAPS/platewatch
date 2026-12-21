@@ -182,15 +182,16 @@ async function filterChoices(q: Pick<Db, 'query'>, branches: readonly (SearchBra
     `select distinct value from (${branches.map((b) => `select body->>'rpa' as value from ${tableIn(b.schema)('lists')} where body is not null and coalesce(body->>'rpa', '') <> ''`).join(' union all ')}) a order by 1`,
   );
   // Officers of each branch, those who have left included, and any number a scan was credited to
-  // that is no longer on the roster.
-  const officers = await q.query<{ number: string; name: string | null; active: boolean | null; branch: string }>(
+  // that is no longer on the roster. By number only: an operational view never shows an officer's
+  // name (owner 21/12/2026).
+  const officers = await q.query<{ number: string; active: boolean | null; branch: string }>(
     branches.map((b) => {
       const t = tableIn(b.schema);
-      return `select o.number, st.name, st.active, $${params.push(b.key)}::text as branch from (
+      return `select o.number, st.active, $${params.push(b.key)}::text as branch from (
          select officer_number as number from ${t('staff')} where officer_number is not null
          union select distinct officer_number from ${t('scans')} where officer_number is not null
        ) o left join ${t('staff')} st on st.officer_number = o.number`;
-    }).join(' union all ') + ' order by 1, 4',
+    }).join(' union all ') + ' order by 1, 3',
     params,
   );
   const several = branches.length > 1 || !!branches[0]?.schema;
@@ -201,7 +202,7 @@ async function filterChoices(q: Pick<Db, 'query'>, branches: readonly (SearchBra
       ...OFFENCE_TYPES.map((code) => ({ value: code, label: offenceLabel(code), group: 'offence' as const })),
       ...Object.entries(OUTCOME_TYPES).map(([value, label]) => ({ value, label, group: 'outcome' as const })),
     ],
-    officers: officers.rows.map((x) => ({ number: x.number, ...(x.name ? { name: x.name } : {}), left: x.active !== true, ...(several ? { branch: x.branch } : {}) })),
+    officers: officers.rows.map((x) => ({ number: x.number, left: x.active !== true, ...(several ? { branch: x.branch } : {}) })),
   };
 }
 

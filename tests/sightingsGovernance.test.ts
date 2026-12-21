@@ -172,9 +172,9 @@ describe.runIf(!!URL_)('sightings across branches for governance (PostgreSQL)', 
     expect(all.json.peAreas).toEqual([{ value: '4' }, { value: '9', name: 'Sample Central' }]);
     expect(all.json.rpAreas).toEqual([{ value: '12' }]);
     expect(all.json.officers).toEqual([
-      { number: '4471', name: 'Demo Officer', left: false, branch: 'parking' },
-      { number: '6011', name: 'Trial Officer', left: true, branch: 'traffic' },
-      { number: '6020', name: 'Sample Officer', left: false, branch: 'traffic' },
+      { number: '4471', left: false, branch: 'parking' },
+      { number: '6011', left: true, branch: 'traffic' },
+      { number: '6020', left: false, branch: 'traffic' },
     ]);
   });
 

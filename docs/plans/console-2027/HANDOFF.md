@@ -102,6 +102,12 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 22/12/2026 · Soft Code 1 reaches staff on duty only (review F1)
+
+- Owner's policy, 22/12/2026: every dispatcher and team supervisor on duty in the branch (Code 2 or Code 26); no supervisor on duty → the compliance lead on duty; nobody on duty → every dispatcher signed in and the compliance lead, marked "no one was on duty". Staff coming on duty see open soft Code 1s without a new chime; recipients stay as notified (audit). Full Code 1 unchanged.
+- Live's alert detail names the recipients (`features/live/recipients.ts`) instead of a blanket "Dispatch".
+- Deployed the review fixes (#133) server-only: task definition `:22` (deploy log §19).
+
 ### 22/12/2026 · Review fixes (PR #132 findings)
 
 - **F2:** `GET /api/console/alerts` returns every open alert; only closed history (`?all=1`) is capped at 200. Code 1 first.

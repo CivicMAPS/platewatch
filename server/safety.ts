@@ -37,6 +37,8 @@ export interface Recipients {
   roles: StaffRole[];
   staffIds: string[];
   fallback: boolean;
+  /** Review F1: nobody eligible was on duty, so it went to every dispatcher and the compliance lead. */
+  uncovered?: boolean;
   branch: string;
   reason: string;
 }
@@ -51,28 +53,35 @@ export async function officerOf(q: Q, officerNumber: string): Promise<{ id: stri
 }
 
 /**
- * Soft Code 1 recipients: dispatch, plus the officer's own team supervisor when on duty;
- * otherwise every team supervisor of the branch on duty and the compliance lead.
+ * Soft Code 1 recipients (review F1, owner 22/12/2026). Only staff on duty (a duty session: Code 2 or
+ * Code 26) are notified:
+ * - every dispatcher on duty;
+ * - every team supervisor on duty in the officer's branch, whatever their team;
+ * - when no supervisor of the branch is on duty, the compliance leads on duty in the branch.
+ * If nobody at all is on duty, it falls back to the earlier routing so the officer is never left
+ * uncovered: every dispatcher signed in and the branch's compliance leads, marked `uncovered`.
+ * Recipients are kept with the alert as notified at the time (the audit record); staff who come on
+ * duty later see it while it is open, without a new chime (consoleSeesSql).
  */
 export async function softCode1Recipients(q: Q, officerNumber: string, defaultBranch: string): Promise<Recipients & { officer: Awaited<ReturnType<typeof officerOf>> }> {
   const officer = await officerOf(q, officerNumber);
   const branch = officer?.branch ?? defaultBranch;
-  const onShift = (extra: string, params: unknown[]) =>
-    // D24, D52: on duty means a duty session (Code 2 or Code 26), for every member.
-    q.query<{ id: string }>(`select s.id from staff s where s.active and s.branch = $1 and ${ON_DUTY_SQL} ${extra}`, [branch, ...params]);
-  if (officer?.team) {
-    const own = await onShift("and s.role = 'team_supervisor' and s.team = $2", [officer.team]);
-    if (own.rows.length) return { officer, roles: ['dispatch'], staffIds: own.rows.map((r) => r.id), fallback: false, branch, reason: `Team ${officer.team} supervisor on shift` };
+  const onDuty = async (where: string, params: unknown[]) =>
+    (await q.query<{ id: string }>(`select s.id from staff s where s.active and ${where} and ${ON_DUTY_SQL} order by s.id`, params)).rows.map((r) => r.id);
+  const dispatch = await onDuty("s.role = 'dispatch'", []);
+  const sups = await onDuty("s.branch = $1 and s.role = 'team_supervisor'", [branch]);
+  const leads = sups.length ? [] : await onDuty("s.branch = $1 and s.role = 'compliance_lead'", [branch]);
+  const staffIds = [...dispatch, ...sups, ...leads];
+  if (staffIds.length) {
+    return {
+      officer, roles: [], staffIds, fallback: !sups.length, branch,
+      reason: sups.length ? `On duty: dispatch and the team supervisors of branch ${branch}` : `No team supervisor on duty in branch ${branch}: dispatch and the compliance lead on duty`,
+    };
   }
-  const sups = await onShift("and s.role = 'team_supervisor'", []);
-  const leads = await q.query<{ id: string }>("select id from staff where active and branch = $1 and role = 'compliance_lead'", [branch]);
+  const allLeads = (await q.query<{ id: string }>("select id from staff where active and branch = $1 and role = 'compliance_lead' order by id", [branch])).rows.map((r) => r.id);
   return {
-    officer,
-    roles: ['dispatch'],
-    staffIds: [...sups.rows, ...leads.rows].map((r) => r.id),
-    fallback: true,
-    branch,
-    reason: officer?.team ? `Team ${officer.team} supervisor not on shift: all team supervisors on shift and the compliance lead` : 'Officer not in the roster: all team supervisors on shift and the compliance lead',
+    officer, roles: ['dispatch'], staffIds: allLeads, fallback: true, uncovered: true, branch,
+    reason: `No one on duty: every dispatcher and the compliance lead of branch ${branch}`,
   };
 }
 
@@ -192,7 +201,7 @@ export async function raiseAlert(
   const r = await softCode1Recipients(q, a.officerNumber, cfg.defaultBranch);
   // A Code 1 goes to the whole branch: every console role and every officer handset.
   const recipients: Recipients =
-    a.kind === 'code1' ? { roles: ['dispatch', 'team_supervisor', 'compliance_lead'], staffIds: [], fallback: false, branch: r.branch, reason: `Code 1: all staff and officers of branch ${r.branch}` } : { roles: r.roles, staffIds: r.staffIds, fallback: r.fallback, branch: r.branch, reason: r.reason };
+    a.kind === 'code1' ? { roles: ['dispatch', 'team_supervisor', 'compliance_lead'], staffIds: [], fallback: false, branch: r.branch, reason: `Code 1: all staff and officers of branch ${r.branch}` } : { roles: r.roles, staffIds: r.staffIds, fallback: r.fallback, ...(r.uncovered ? { uncovered: true } : {}), branch: r.branch, reason: r.reason };
   const inserted = await q.query(
     `insert into alerts (id, kind, hit_id, escalated_from, cause, raised_by, officer_number, officer_name, team, branch, device_key_id, lat, lng, accuracy_m, location_at, raised_at, recipients, status)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'active') on conflict do nothing`,
@@ -302,11 +311,13 @@ export const ownAlert = (s: Staff, a: { officer_number: string }): boolean => !!
 
 /**
  * BE-19, as in the rebuild: dispatch sees every alert; a supervisor or compliance lead sees every
- * Code 1, alerts about themselves, and the soft Code 1s addressed to them. $1 staff ID, $2 their
- * officer number, $3 whether they are dispatch.
+ * Code 1, alerts about themselves, and the soft Code 1s addressed to them. Review F1 (owner,
+ * 22/12/2026): staff on duty in the alert's branch also see an open soft Code 1 raised before they
+ * came on duty (handover). $1 staff ID, $2 their officer number, $3 whether they are dispatch.
  */
 export const consoleSeesSql = (staffId: string, officer: string, dispatch: string) =>
-  `(${dispatch} or a.kind = 'code1' or a.officer_number = ${officer} or coalesce(a.recipients->'staffIds', '[]'::jsonb) ? ${staffId})`;
+  `(${dispatch} or a.kind = 'code1' or a.officer_number = ${officer} or coalesce(a.recipients->'staffIds', '[]'::jsonb) ? ${staffId}
+    or (${OPEN} and exists (select 1 from staff s where s.id = ${staffId} and s.active and s.branch = a.branch and ${ON_DUTY_SQL})))`;
 type ActionFn = (q: Q, a: AlertRow, s: Staff, b: Record<string, unknown>, id: string) => Promise<Record<string, unknown>>;
 
 /**

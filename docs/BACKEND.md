@@ -8,7 +8,7 @@ owner_decisions_applied:
   - "Offence rules 701 / 702, 702e derived and internal only (25/11/2026)"
   - "I-N generated and signed on the handset; the server verifies and accepts, never creates (17/11/2026)"
   - "Void with reissue: no approval; void without reissue: supervisor approval in CommandMAPS; offline issuing queues and never blocks (23/11/2026)"
-  - "Hot-list officer safety: blocking pop-up, CODE 1 or SAFE & CLEAR, soft Code 1 on no answer to dispatch + the officer's team supervisor (fallback: every team supervisor on shift + the compliance lead), radio response, Code 1 for the whole branch (25/11/2026, supersedes 23/11)"
+  - "Hot-list officer safety: blocking pop-up, CODE 1 or SAFE & CLEAR, soft Code 1 on no answer to dispatch + the officer's team supervisor (fallback: every team supervisor on shift + the compliance lead; superseded 22/12/2026 by review F1, see BE-7), radio response, Code 1 for the whole branch (25/11/2026, supersedes 23/11)"
   - "Officer identity: one handset per officer; council account sign-in at the start of shift, then a 6-digit PIN; the officer number from sign-in is used everywhere (25/11/2026; EnforcementMAPS supplies it, the development build uses Settings)"
 stack: [Node.js 22, PostgreSQL 16, pg 8, ajv 8, rolldown (bundle), vanilla JS console]
 source: [server/, src/lib/backend.ts, src/lib/signer.ts, src/lib/inNumber.ts, src/lib/issuance.ts, src/ui/infringementWizard.ts]
@@ -136,8 +136,9 @@ hit (scanned or typed plate) ─▶ pop-up blocks the handset (survives a reload
    ├─ CODE 1 ────────────▶ Code 1 (red) for the whole branch
    ├─ SAFE & CLEAR (+note) ▶ logged on the plate's history (time, location, officer)
    └─ no answer by the deadline (PLATEWATCH_HOT_ACK_SECONDS, default 60)
-        ─▶ soft Code 1 (amber): dispatch + the officer's team supervisor on duty
-           (not on duty → every team supervisor on duty + the compliance lead)
+        ─▶ soft Code 1 (amber): every dispatcher and team supervisor of the branch on duty
+           (no supervisor on duty → the compliance lead on duty; nobody on duty → every
+           dispatcher signed in + the compliance lead, marked "no one was on duty")
            ─ acknowledge = radio response requested ─▶ RADIO OK (resolved)
                                                     └─ NO RESPONSE ─▶ Code 1 (red)
 Code 1: every officer handset and console in the branch: alarm + location pin; dispatch
@@ -583,7 +584,7 @@ the analytics (14 checks, two officer handsets, production CSP, no console error
 | BE-4 | Deadline before the soft Code 1 | **DECISION REQUIRED**: 60 s default (`PLATEWATCH_HOT_ACK_SECONDS`) |
 | BE-5 | Device key approval | One manager (production: attestation + two-person approval) |
 | BE-6 | Customer payment status | Simulated from the console (no council infringement system) |
-| BE-7 | Soft Code 1 recipients | **Resolved 25/11**: dispatch + the officer's team supervisor on shift; otherwise every team supervisor on shift + the compliance lead. Since 21/12/2026 "on shift" means on duty (a Code 2/26 session), not the Roster tick |
+| BE-7 | Soft Code 1 recipients | **Resolved 25/11**: dispatch + the officer's team supervisor on shift; otherwise every team supervisor on shift + the compliance lead. Since 21/12/2026 "on shift" means on duty (a Code 2/26 session), not the Roster tick. **Changed 22/12/2026 (owner, review F1):** only staff on duty are notified: every dispatcher on duty and every team supervisor on duty in the officer's branch, whatever their team; with no supervisor on duty, the compliance leads on duty in the branch. With nobody on duty it falls back to every dispatcher signed in and the branch's compliance leads, marked `uncovered`. Recipients are kept as notified at the time; staff who come on duty in the branch see an open soft Code 1 without a new chime. Who may act on it is unchanged (dispatch, or a recipient). Full Code 1 is unchanged |
 | BE-8 | Grace after paid to | 5 minutes (as built; OQ30 open) |
 | BE-9 | Background location for Code 1 | PWA stops GPS in the background: native background location needed (**DECISION REQUIRED** for the APK) |
 | BE-10 | Name of the safe answer | **OWNER VALIDATION REQUIRED**: "SAFE & CLEAR" (alternatives: "Code 4", "OSC — officer safe & clear") |
@@ -594,5 +595,5 @@ the analytics (14 checks, two officer handsets, production CSP, no console error
 | BE-16 | A list deleted elsewhere (WS5) | Applied on each handset as if deleted there (its sightings on that list go too, as on a local delete), but only once those sightings have been sent; a later local edit keeps the list |
 | BE-17 | Publishing system lists in EnforcementMAPS mode (WS5) | Console **Lists** publishes the lists in a PlateWatch backup file. A CSV / CivicMAPS import in the console itself is not built yet |
 | BE-18 | Shared handsets in EnforcementMAPS mode (WS5) | The list cursor is kept per officer, so an officer who signs in on a handset another officer used receives all of their own lists. The previous officer's lists stay on the handset (the server refuses changes to them: `not_yours`). **DECISION REQUIRED**: on a change of officer, should the handset hide or remove the previous officer's lists once they are sent? |
-| BE-19 | Safety rules where PlateWatch and the rebuild differed (WS4 S1c) | **ANSWERED (owner, 13/12/2026, WS4 D41): adopt the rebuild's rules on both route names.** (1) **Own alert:** the officer an alert is about (a staff member whose officer number is the alert's) never acknowledges, resolves, escalates or clears it from the console; they may only cancel their own Code 1 as raised in error (403 `own_alert` otherwise), so a coerced officer cannot make the alarm go away. (2) **Console visibility:** dispatch sees every alert; a supervisor or compliance lead sees every Code 1, alerts about themselves and the soft Code 1s addressed to them, on `/api/safety/alerts` (open and recent), `/api/console/alerts` and its detail (404 otherwise). `forMe` stays on the old list. |
+| BE-19 | Safety rules where PlateWatch and the rebuild differed (WS4 S1c) | **ANSWERED (owner, 13/12/2026, WS4 D41): adopt the rebuild's rules on both route names.** (1) **Own alert:** the officer an alert is about (a staff member whose officer number is the alert's) never acknowledges, resolves, escalates or clears it from the console; they may only cancel their own Code 1 as raised in error (403 `own_alert` otherwise), so a coerced officer cannot make the alarm go away. (2) **Console visibility:** dispatch sees every alert; a supervisor or compliance lead sees every Code 1, alerts about themselves and the soft Code 1s addressed to them (and, since 22/12/2026, an open soft Code 1 of their branch while they are on duty), on `/api/safety/alerts` (open and recent), `/api/console/alerts` and its detail (404 otherwise). `forMe` stays on the old list. |
 | BE-14 | Handset swapped mid-shift | The new handset continues the officer's daily I-N sequence from the backend on its first sync; one that issues **before** that sync (offline) can collide with the old handset's numbers and is refused (`sequence`) |

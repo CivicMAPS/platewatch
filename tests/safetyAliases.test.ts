@@ -270,7 +270,7 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
     await call('POST', '/api/safety/hot-list-hits', { officer: '9901', body: h });
     clock += 60_000;
     const soft = (await call('POST', `/api/safety/hot-list-hits/${h.id}/soft-code1`, { officer: '9901', body: {} })).json.alert;
-    expect(soft.recipients).toMatchObject({ fallback: false }); // addressed to S9: their own team's supervisor on shift
+    expect(soft.recipients).toMatchObject({ fallback: false }); // addressed to the team supervisors on duty, S9 among them (review F1)
     const seen = (await consoleFeed('S9')).json.alerts.find((a: { id: string }) => a.id === soft.id);
     expect(seen).toMatchObject({ kind: 'soft_code1', actions: [] });
     for (const action of ['acknowledge', 'radio_ok', 'escalate']) {
@@ -288,6 +288,8 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
   });
 
   it('BE-19: a supervisor sees every Code 1, their own alerts and the soft Code 1s addressed to them; dispatch sees all', async () => {
+    // Review F1: every team supervisor on duty is addressed, so S9 (team B) is off duty here.
+    expect((await call('POST', '/api/duty/officers/S9/sign-off', { staff: 'S1', body: {} })).json).toMatchObject({ status: 'off' });
     const h = newHit();
     await call('POST', '/api/safety/hot-list-hits', { body: h }); // officer 4471, team A: addressed to S1
     clock += 60_000;
@@ -308,6 +310,7 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
     expect(await old('S9')).not.toContain(soft);
     expect(await old('D1')).toContain(soft);
     expect((await call('POST', `/api/safety/code1/${c1}/cancel`, { officer: '5123', body: { reason: 'test' } })).status).toBe(200);
+    expect((await call('POST', '/api/duty/officers/S9/sign-on', { staff: 'S1', body: {} })).json).toMatchObject({ status: 'on' });
   });
 
   it("an officer's CODE 1 and a console escalation of the same soft Code 1 at once: no deadlock, one Code 1", async () => {

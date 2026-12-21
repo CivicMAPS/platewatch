@@ -548,3 +548,30 @@ Agent-run (Claude Code) on the owner's word of 21/12/2026 ("Merge #130, now is a
 | P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets. Also check a soft Code 1 reaches dispatch signed on by Code 2 |
 
 **Rollback.** Set the service back to task definition `:20`: the 1.7.1 image runs on this schema (R3), and serves the old console. Staff on Code 2 stay on duty; the Roster tick would count again. Or restore `pre-console-switchover-20261221`, losing later writes.
+
+## 19. Deploy log, 22/12/2026: `bdf77c1` (review fixes, server only)
+
+Agent-run (Claude Code) on the owner's word of 22/12/2026 ("Merge and deploy" for #133). It deploys
+`main` at `bdf77c1acb08c6f28f9bec03f9fed092c3ab2394`. Server-only deploy: no version bump and no tag; `/api/health` still reports 1.7.1.
+
+**What it contains:** #131 (smoke and console fixes after the switchover) and #133: the smoke's midnight fix and review fixes F2–F8 (every open alert reaches the console; one receipt event per Code 1 receipt; the handset service worker leaves `/pay` and `/notices` to the server; console page state cleared at sign-out; the lists summary says when it is cut at 5,000; release-gates summary; duty times in the council's zone).
+
+**Migrations:** none.
+
+**How it was run:** as in §17. Docker Hub refused the base image pull (`429 Too Many Requests`), so the Docker daemon ran with `--registry-mirror https://mirror.gcr.io` (Google's mirror of the official `node:22-bookworm-slim`).
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `bdf77c1` (test, backend, infrastructure, apk). #133's head `7b77c3b`: CI green, Codex completed with no unresolved findings | Green |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:21` (image `41466ebe…`, rollout `COMPLETED`, 1.7.1); manual snapshot `pre-review-fixes-20261222` | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `--method=prepare-change-set` (`pw-bdf77c1`) to publish the image | `PlateWatchDns`: no differences. `PlateWatchApp`: image `41466ebe…` → `b85bb4e7c52f09f17e21093542e3a97ae5785cf0eae6597dab7e684007713a0e` and nothing else; 3 changes omitted as mangled non-ASCII text, as before. Change set (task definition replaced, service modified) deleted unexecuted |
+| R1 | Restored `pre-review-fixes-20261222` to `platewatch-rehearsal-review` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `b85bb4e7…`, live configuration with `PGHOST` pointed at the copy, public IP as the live service | `listening on :8787 (console /console/ …)`; no migrations pending; no error lines |
+| R3 | One-off task, live image `41466ebe…`, against the copy | `listening`; no errors |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking that the synthesised template holds the rehearsed image `b85bb4e7…` | Stack `UPDATE_COMPLETE` |
+| P6 | Rollout | Task definition `:22`, rollout `COMPLETED`, 1 of 1 running on `b85bb4e7…`. Task log: `listening on :8787 (console /console/ …)`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, 1.7.1; `/`, `/console/`, `/console/live`, `/notices/`, `/notices?council=com` 200; `/api/console/staff` 401 without sign-in; live `sw.js` carries the `([/?]|$)` navigation denylist. Release gates: the release may go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation`, as before (the new summary says so) |
+| P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets |
+
+**Rollback.** Set the service back to task definition `:21`: that image runs on this schema (R3). Or restore `pre-review-fixes-20261222`, losing later writes.

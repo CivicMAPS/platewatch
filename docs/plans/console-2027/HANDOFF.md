@@ -104,6 +104,12 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 21/12/2026 · WS3: two more Codex P2 findings fixed (#114)
+
+- The drawer's restriction is now the one the handset saw at capture (`scans.data.meta.restriction`), which the infringement builder also uses first. The list as it is now is used only for older scans without that copy. Server test added.
+- A voided notice is no longer shown as in force. The set leaves it out of each scan's result, as the Sightings rows do. The detail still names it, so "Open infringement" can open it, and the footer marks it Voided. The result tag (`resultOf`) ignores a voided notice. Server and unit tests added.
+- Checks: typecheck; Vitest 147 files, 1,907 passed; builds; smoke:console-next.
+
 ### 21/12/2026 · WS3: three Codex P2 findings fixed (#114)
 
 - A row's Map link keeps its own Enter and click: the row opens the drawer only for keys on the row itself and clicks outside its links and buttons. Smoke check added; it fails on the previous build.

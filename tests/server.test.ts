@@ -1231,6 +1231,12 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     // Owner 21/12/2026: an operational view shows officers by number only, never by name.
     expect(JSON.stringify(d)).not.toMatch(/Officer 4471|Officer 5123|Sgt Lee|Dispatcher Kim/);
 
+    // The restriction the handset saw at capture wins over the list as it is now (Codex P2 on #114).
+    await db.query(`update scans set data = data || '{"meta": {"restriction": {"id": "ws3-r", "code": "1P", "limitMinutes": 60, "days": [1, 2, 3, 4, 5], "startTime": "09:00", "endTime": "17:00", "description": ""}}}' where id = 'ws3-3'`);
+    expect((await call('GET', '/api/console/scans/ws3-3/detail', { staff: 'D1' })).json.restriction).toMatchObject({ code: '1P', limitMinutes: 60, startTime: '09:00', endTime: '17:00' });
+    // Without a snapshot (an older scan), the list's restriction.
+    expect((await call('GET', '/api/console/scans/ws3-4/detail', { staff: 'D1' })).json.restriction).toMatchObject({ code: '2P', limitMinutes: 120 });
+
     // A scan with no timing: grouped with untimed scans of the same plate on the same segment on the same council day.
     await put('ws3-u1', t(11), { obs: null });
     await put('ws3-u2', t(11, 30), { obs: null });
@@ -1283,6 +1289,15 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await inf('WS3-702-2', 'issued', { at: t(9, 10) });
     await inf('WS3-702-1', 'voided', { at: t(9, 5), reissuedBy: 'WS3-702-2' });
     expect((await call('GET', '/api/console/scans/ws3-inf/detail', { staff: 'D1' })).json.infringement).toEqual({ number: 'WS3-702-2', status: 'issued', offenceCode: '702' });
+
+    // Voided on its own (no reissue): the detail still names it, voided, for the drawer to open, but
+    // it is not in force, so the set does not give it as the scan's result (Codex P2 on #114).
+    await db.query("insert into scans (id, list_id, plate, plate_key, outcome, captured_at, sha256, data) values ('ws3-void', null, 'WSD311', 'WSD311', 'overstay', $1, $2, '{}')", [new Date(t(9)), 'd'.repeat(64)]);
+    await db.query("insert into infringements (number, key_id, scan_id, officer_number, status, offence_code, issued_at, allocated_at) values ('WS3-701-V', $1, 'ws3-void', '4471', 'voided', '701', $2, $2)", [key.keyId, new Date(t(9, 5))]);
+    const voided = (await call('GET', '/api/console/scans/ws3-void/detail', { staff: 'D1' })).json;
+    expect(voided.infringement).toEqual({ number: 'WS3-701-V', status: 'voided', offenceCode: '701' });
+    expect(voided.set).toEqual([expect.objectContaining({ id: 'ws3-void', infringement: null })]);
+    await db.query("delete from infringements where number in ('WS3-701-V', 'WS3-702-1', 'WS3-702-2', 'WS3-702-C')");
   });
 
   it('payment lookup finds a paid session testers created', async () => {

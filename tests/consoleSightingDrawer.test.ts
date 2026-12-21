@@ -1,7 +1,7 @@
 // WS3: the sighting drawer's text and pins (ws3/designs, approved 21/12/2026). Made-up data only.
 import { describe, expect, it } from 'vitest';
 import {
-  betweenLine, clock, rowTime, daysText, gpsText, imagePath, noLocationNote, onSegment, paymentText, pinsOf, restrictionText, segmentLine, stamp, type SetScan,
+  betweenLine, clock, resultOf, rowTime, daysText, gpsText, imagePath, noLocationNote, onSegment, paymentText, pinsOf, restrictionText, segmentLine, stamp, type SetScan,
 } from '../console-app/src/features/sightings/drawerLogic';
 
 const TZ = 'Australia/Melbourne';
@@ -48,6 +48,13 @@ describe('sighting drawer', () => {
     expect(rowTime(Date.parse('2025-12-31T14:30:00Z'), false, TZ, now)).toBe('01/01 01:30');
     expect(rowTime(Date.parse('2025-12-31T12:30:00Z'), false, TZ, now)).toBe('31/12/2025 23:30');
     expect(rowTime(Date.parse('2026-12-19T23:05:00Z'), false, 'Australia/Perth', now)).toBe('20/12 07:05');
+  });
+
+  it('gives the result as the row does: a voided notice is not in force (Codex P2 on #114)', () => {
+    const scan0 = { ...set[0]!, plate: 'SMP001', outcome: 'overstay' };
+    expect(resultOf({ scan: scan0, infringement: { number: 'N1', status: 'issued', offenceCode: '702' } })).toEqual({ text: '702 · Infringement', tone: 'issued' });
+    expect(resultOf({ scan: scan0, infringement: { number: 'N1', status: 'voided', offenceCode: '702' } })).toEqual({ text: 'Overstay', tone: 'alert' });
+    expect(resultOf({ scan: { ...scan0, warning: { offenceCode: '702' } }, infringement: { number: 'N1', status: 'voided', offenceCode: '701' } })).toEqual({ text: '702 · Warning', tone: 'alert' });
   });
 
   it('writes the segment, cross streets and restriction as the design does', () => {

@@ -9,7 +9,7 @@ import { Pill, Plate } from '../../components/ui';
 import { api, imageUrl } from '../../lib/api';
 import { useAuth } from '../auth/auth-context';
 import {
-  betweenLine, dayMonth, gpsText, imagePath, noLocationNote, onSegment, paymentText, pinsOf, restrictionText, segmentLine, stamp, clock,
+  betweenLine, dayMonth, resultOf, gpsText, imagePath, noLocationNote, onSegment, paymentText, pinsOf, restrictionText, segmentLine, stamp, clock,
   type Detail, type SetScan,
 } from './drawerLogic';
 import { outcomeTag } from './sightingsLogic';
@@ -45,7 +45,7 @@ export function SightingDrawer({ opened, onClose }: { opened: Opened; onClose: (
     const prev = d.set[1];
     const span = onSegment(d.set, tz, d.setFirstAt);
     const earlier = d.set.slice(2);
-    const t = outcomeTag({ outcome: d.scan.outcome, infringement: d.infringement, warning: d.scan.warning });
+    const t = resultOf(d);
     body = (
       <div className="grid gap-3">
         <section className="overflow-hidden rounded-xl border border-civic-neutral-200" data-testid="sighting-map-card">
@@ -119,6 +119,7 @@ export function SightingDrawer({ opened, onClose }: { opened: Opened; onClose: (
           <Icon node={ExternalLink} size={16} />Open infringement
         </Link>
         <span className="font-mono text-sm font-semibold text-civic-neutral-600">{d.infringement.number}</span>
+        {d.infringement.status === 'voided' ? <Pill tone="inactive">Voided</Pill> : null}
       </>
   ) : null;
 

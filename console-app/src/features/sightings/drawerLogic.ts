@@ -3,6 +3,8 @@
  * so Vitest can test it. Officers are shown by number only (owner, 21/12/2026).
  */
 /** A recorded position (as components/ui's Fix). */
+import { outcomeTag, type Tag } from './sightingsLogic';
+
 export type Fix = { lat: number; lng: number; accuracyM?: number | null };
 
 export type SetScan = {
@@ -108,3 +110,11 @@ export function paymentText(p: Detail['scan']['payment'], tz: string): string {
 /** The address of a scan's crop or original, in its branch when it is another branch's. */
 export const imagePath = (kind: 'thumb' | 'original', id: string, branch?: string) =>
   `${kind === 'thumb' ? `/api/console/scans/${encodeURIComponent(id)}/thumb` : `/api/console/evidence/${encodeURIComponent(id)}`}${branch ? `?branch=${encodeURIComponent(branch)}` : ''}`;
+
+/**
+ * The most recent scan's result, as the Sightings row shows it: a voided notice is not in force, so
+ * the result is the warning or the scan's own outcome (Codex P2 on #114).
+ */
+export function resultOf(d: Pick<Detail, 'scan' | 'infringement'>): Tag {
+  return outcomeTag({ outcome: d.scan.outcome, infringement: d.infringement && d.infringement.status !== 'voided' ? d.infringement : null, warning: d.scan.warning });
+}

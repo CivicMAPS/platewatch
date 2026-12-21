@@ -221,7 +221,7 @@ export async function sightingDetail(q: Pick<Db, 'query'>, id: string, timeZone:
   const s = (await q.query(
     `select s.id, s.plate, s.plate_key, s.outcome, s.captured_at, s.officer_number, s.list_id, s.observation_id, s.lat, s.lng, s.accuracy_m,
        (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, exists (select 1 from ${t('evidence')} e where e.scan_id = s.id) as has_evidence,
-       s.data->'payment' as payment, s.data->'warning' as warning
+       s.data->'payment' as payment, s.data->'warning' as warning, s.data->'meta'->'restriction' as captured_restriction
      from ${t('scans')} s where s.id = $1`,
     [id],
   )).rows[0];
@@ -233,16 +233,18 @@ export async function sightingDetail(q: Pick<Db, 'query'>, id: string, timeZone:
           and (s.captured_at at time zone $4)::date = ($5::timestamptz at time zone $4)::date)
       or ($3::text is null and $2::text is null and s.id = $6))`;
   const args = [s.plate_key, s.list_id, s.observation_id, timeZone, s.captured_at, s.id];
-  // The infringement in force issued from a scan (a reissue before the one it voided).
+  // The latest infringement issued from a scan (a reissue before the one it voided). The detail keeps
+  // a voided one, so the drawer can open it, and says it is voided; it is not the scan's result.
   const inForce = (scan: string) => `select number, status, offence_code from ${t('infringements')}
        where scan_id = ${scan} and status in ('issued', 'void_requested', 'voided', 'paid')
        order by (reissued_by is null) desc, issued_at desc nulls last limit 1`;
   const [set, total, list, obs, inf] = await Promise.all([
     // Each scan of the set with its warning and infringement, so the history shows "702 · Warning"
-    // or "702 · Infringement" as the Sightings rows do (Codex P2 on #114).
+    // or "702 · Infringement" as the Sightings rows do (Codex P2 on #114). A voided notice is not in
+    // force: left out here, as the rows leave it out.
     q.query(
       `select s.id, s.outcome, s.captured_at, s.officer_number, s.lat, s.lng, s.accuracy_m, s.data->'warning' as warning,
-         (select jsonb_build_object('offenceCode', i.offence_code, 'status', i.status) from (${inForce('s.id')}) i) as infringement,
+         (select jsonb_build_object('offenceCode', i.offence_code, 'status', i.status) from (${inForce('s.id')}) i where i.status <> 'voided') as infringement,
          (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, exists (select 1 from ${t('evidence')} e where e.scan_id = s.id) as has_evidence
        from ${t('scans')} s where ${inSet} order by s.captured_at desc, s.id desc limit 50`,
       args,
@@ -262,7 +264,10 @@ export async function sightingDetail(q: Pick<Db, 'query'>, id: string, timeZone:
       }
     : null;
   const o = obs?.rows[0];
-  const rule = o ? ((body?.restrictions as Record<string, any>[] | undefined) ?? []).find((x) => x.id === o.data?.restrictionId) : undefined;
+  // The restriction the handset saw at capture (scan.meta.restriction), as the infringement builder
+  // uses it; the list as it is now only for older scans without one (Codex P2 on #114).
+  const captured = s.captured_restriction && typeof s.captured_restriction === 'object' && typeof s.captured_restriction.code === 'string' ? s.captured_restriction as Record<string, any> : undefined;
+  const rule = captured ?? (o ? ((body?.restrictions as Record<string, any>[] | undefined) ?? []).find((x) => x.id === o.data?.restrictionId) : undefined);
   const restriction = rule
     ? { code: rule.code, limitMinutes: rule.limitMinutes, days: rule.days, startTime: rule.startTime, endTime: rule.endTime, allDay: !!rule.allDay, description: rule.description ?? '' }
     : o?.data?.restrictionCode ? { code: o.data.restrictionCode as string, limitMinutes: (o.data.limitMinutes as number | undefined) ?? null } : null;

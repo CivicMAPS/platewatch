@@ -11,7 +11,11 @@ import pkg from '../package.json' with { type: 'json' };
 export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
   base: '/console/next/',
+  // The Google Maps key and Map ID (VITE_GOOGLE_MAPS_*) are the handset's: the repository's .env, or the image build's arguments.
+  envDir: fileURLToPath(new URL('..', import.meta.url)),
   plugins: [tailwindcss()],
+  // The server puts a nonce made for each page here (server/app.ts, consoleNextCsp); Google Maps reuses it.
+  html: { cspNonce: '__PW_CSP_NONCE__' },
   oxc: { jsx: { runtime: 'automatic', importSource: 'react' } },
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   build: {

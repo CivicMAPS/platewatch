@@ -226,7 +226,10 @@ const front = createFront(opened.map((o) => ({
     locationAccess: identity?.locationAccess,
     councilAudit: identity ? (limit) => identity.councilAudit(o.councilId, limit) : undefined,
     accountAudit: identity ? (accountId, limit) => identity.accountAudit(o.councilId, accountId, limit) : undefined,
-    governance: identity ? { branches: identity.governanceBranches, db: control } : undefined,
+    governance: identity ? {
+      branches: identity.governanceBranches, db: control,
+      photos: (contextId: string) => { const x = opened.find((y) => y.id === contextId); return x ? (x.legacy ? photos : prefixedPhotos(photos, `${x.id}/`)) : undefined; },
+    } : undefined,
     onDutySignOff: identity ? async ({ accountId, tokenHash }) => void (await identity.endSessions(tokenHash ? { tokenHash } : { accountId }, 'duty_sign_off')) : undefined,
     safety: o.safety,
     council: o.council,

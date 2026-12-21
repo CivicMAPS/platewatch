@@ -15,7 +15,8 @@
  * `limit` without `page` or `size` keeps the old shape (the latest N scans) for older callers.
  */
 import type { Db } from './db';
-import { HttpError, type Ctx, type Router } from './http';
+import { HttpError, send, type Ctx, type Router } from './http';
+import type { PhotoStorage } from './photoStorage';
 import { councilDay } from './safety';
 import { offenceLabel, type OffenceCode } from '../src/lib/offence';
 
@@ -145,7 +146,7 @@ const scanOut = (s: ScanRow) => ({
 });
 
 /** A branch a governance search reads: its schema, and the key and name it is shown by. */
-export type SearchBranch = { schema: string; key: string; name: string };
+export type SearchBranch = { schema: string; key: string; name: string; contextId?: string };
 
 /**
  * One page across several branch schemas of one council, in one statement: each branch's rows are
@@ -206,6 +207,89 @@ async function filterChoices(q: Pick<Db, 'query'>, branches: readonly (SearchBra
   };
 }
 
+/**
+ * WS3 sighting drawer: one scan with its segment (the kerb list), the restriction its timing runs
+ * under, the timing, the infringement in force issued from it, and its segment scan set.
+ * The set (owner 18/12/2026) is the same plate on the same segment in the same timing; a scan with
+ * no timing is grouped with untimed scans of the same plate and segment on the same council day; a
+ * scan with no segment is alone. Newest first, at most 50; setTotal says how many there are.
+ * Officers by number only (owner 21/12/2026). With `schema`, it reads that branch's tables.
+ * Returns null when the scan is not in that branch.
+ */
+export async function sightingDetail(q: Pick<Db, 'query'>, id: string, timeZone: string, schema?: string) {
+  const t = tableIn(schema);
+  const s = (await q.query(
+    `select s.id, s.plate, s.plate_key, s.outcome, s.captured_at, s.officer_number, s.officer_source, s.claimed_officer, s.list_id, s.observation_id, s.lat, s.lng, s.accuracy_m,
+       (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, exists (select 1 from ${t('evidence')} e where e.scan_id = s.id) as has_evidence,
+       s.data->'payment' as payment, s.data->'warning' as warning, s.data->'meta'->'restriction' as captured_restriction
+     from ${t('scans')} s where s.id = $1`,
+    [id],
+  )).rows[0];
+  if (!s) return null;
+  const where = (x: { lat: number | null; lng: number | null; accuracy_m: number | null }) => (x.lat === null ? null : { lat: x.lat, lng: x.lng, accuracyM: x.accuracy_m });
+  const inSet = `s.plate_key = $1 and s.list_id is not distinct from $2 and (
+      ($3::text is not null and s.observation_id = $3)
+      or ($3::text is null and s.observation_id is null and $2::text is not null
+          and (s.captured_at at time zone $4)::date = ($5::timestamptz at time zone $4)::date)
+      or ($3::text is null and $2::text is null and s.id = $6))`;
+  const args = [s.plate_key, s.list_id, s.observation_id, timeZone, s.captured_at, s.id];
+  // The latest infringement issued from a scan (a reissue before the one it voided). The detail keeps
+  // a voided one, so the drawer can open it, and says it is voided; it is not the scan's result.
+  const inForce = (scan: string) => `select number, status, offence_code from ${t('infringements')}
+       where scan_id = ${scan} and status in ('issued', 'void_requested', 'voided', 'paid')
+       order by (reissued_by is null) desc, issued_at desc nulls last limit 1`;
+  const [set, total, list, obs, inf] = await Promise.all([
+    // Each scan of the set with its warning and infringement, so the history shows "702 · Warning"
+    // or "702 · Infringement" as the Sightings rows do (Codex P2 on #114). A voided notice is not in
+    // force: left out here, as the rows leave it out.
+    q.query(
+      `select s.id, s.outcome, s.captured_at, s.officer_number, s.officer_source, s.claimed_officer, s.lat, s.lng, s.accuracy_m, s.data->'warning' as warning,
+         (select jsonb_build_object('offenceCode', i.offence_code, 'status', i.status) from (${inForce('s.id')}) i where i.status <> 'voided') as infringement,
+         (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, exists (select 1 from ${t('evidence')} e where e.scan_id = s.id) as has_evidence
+       from ${t('scans')} s where ${inSet} order by s.captured_at desc, s.id desc limit 50`,
+      args,
+    ),
+    // The whole set's count and first scan: "On segment" counts from the first, not the 50th (Codex P2 on #114).
+    q.query<{ n: number; first: Date }>(`select count(*)::int as n, min(s.captured_at) as first from ${t('scans')} s where ${inSet}`, args),
+    s.list_id ? q.query<{ body: Record<string, any> | null }>(`select body from ${t('lists')} where id = $1`, [s.list_id]) : null,
+    s.observation_id ? q.query<{ id: string; status: string; started_at: Date; data: Record<string, any> }>(`select id, status, started_at, data from ${t('observations')} where id = $1`, [s.observation_id]) : null,
+    q.query<{ number: string; status: string; offence_code: string | null }>(inForce('$1'), [s.id]),
+  ]);
+  const body = list?.rows[0]?.body ?? null;
+  const g = body?.segment as Record<string, unknown> | undefined;
+  const segment = body && g
+    ? {
+        listId: s.list_id as string, displayId: (body.displayId as string | undefined) ?? null, street: g.street, fromStreet: g.fromStreet, toStreet: g.toStreet, side: g.side, suburb: g.suburb,
+        ...(g.subFrom ? { subFrom: g.subFrom } : {}), ...(g.subTo ? { subTo: g.subTo } : {}), ...(Array.isArray(g.points) && g.points.length ? { points: g.points } : {}),
+      }
+    : null;
+  const o = obs?.rows[0];
+  // The restriction the handset saw at capture (scan.meta.restriction), as the infringement builder
+  // uses it; the list as it is now only for older scans without one (Codex P2 on #114).
+  const captured = s.captured_restriction && typeof s.captured_restriction === 'object' && typeof s.captured_restriction.code === 'string' ? s.captured_restriction as Record<string, any> : undefined;
+  const rule = captured ?? (o ? ((body?.restrictions as Record<string, any>[] | undefined) ?? []).find((x) => x.id === o.data?.restrictionId) : undefined);
+  const restriction = rule
+    ? { code: rule.code, limitMinutes: rule.limitMinutes, days: rule.days, startTime: rule.startTime, endTime: rule.endTime, allDay: !!rule.allDay, description: rule.description ?? '' }
+    : o?.data?.restrictionCode ? { code: o.data.restrictionCode as string, limitMinutes: (o.data.limitMinutes as number | undefined) ?? null } : null;
+  const i = inf.rows[0];
+  const ms = (d: Date) => d.getTime();
+  return {
+    // With how the officer was recorded, as the Sightings rows show it (Codex P2 on #114).
+    scan: { id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, officerSource: s.officer_source ?? null, ...(s.claimed_officer ? { claimedOfficer: s.claimed_officer } : {}), location: where(s), hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning },
+    segment,
+    restriction,
+    timing: o ? { observationId: o.id, startedAt: ms(o.started_at), status: o.status } : null,
+    infringement: i ? { number: i.number, status: i.status, offenceCode: i.offence_code } : null,
+    set: set.rows.map((x) => ({
+      id: x.id, capturedAt: ms(x.captured_at), outcome: x.outcome, officerNumber: x.officer_number, officerSource: x.officer_source ?? null, ...(x.claimed_officer ? { claimedOfficer: x.claimed_officer } : {}),
+      location: where(x), hasThumb: x.has_thumb, hasEvidence: x.has_evidence,
+      warning: x.warning ?? null, infringement: x.infringement ?? null,
+    })),
+    setTotal: total.rows[0]!.n,
+    setFirstAt: ms(total.rows[0]!.first),
+  };
+}
+
 export interface SightingsHelpers {
   staffAuth: (c: Ctx) => Promise<unknown>;
   timeZone: string;
@@ -215,7 +299,13 @@ export interface SightingsHelpers {
    * governance grant; and the connection that reads them (the control pool, which can name every
    * branch schema of this database). Absent on a server without accounts (legacy paths, hosted).
    */
-  governance?: { branches: (accountId: string) => Promise<SearchBranch[] | null>; db: Pick<Db, 'query'> };
+  governance?: {
+    branches: (accountId: string) => Promise<SearchBranch[] | null>; db: Pick<Db, 'query'>;
+    /** WS3: a branch's photo store (each context keeps its photos under its own prefix). */
+    photos?: (contextId: string) => PhotoStorage | undefined;
+  };
+  /** This branch's photo store; absent, photos are only in the database. */
+  photos?: PhotoStorage;
   accountOf: (c: Ctx) => string | undefined;
 }
 
@@ -258,6 +348,49 @@ export function registerSightings(r: Router, db: Db, h: SightingsHelpers): void 
     );
     const total = (await db.query<{ n: number }>(`select count(*)::int n from scans s ${w.sql}`, w.params)).rows[0]!.n;
     return { scans: rows.rows.map(scanOut), total, page: q.page, size: q.size };
+  });
+
+  /**
+   * WS3: the sighting drawer's detail. With `branch` (one branch key, never all), a governance
+   * account reads that branch of its own council, as the Sightings search does; the answer then
+   * names the branch. Another council's scan, or an id not in the branch, is a 404.
+   */
+  r.on('GET', '/api/console/scans/:id/detail', async (c) => {
+    await h.staffAuth(c);
+    const b = await oneBranch(c);
+    const out = await sightingDetail(b.q, c.params.id!, h.timeZone, b.schema);
+    if (!out) throw new HttpError(404, 'not_found', 'No such sighting.');
+    return b.branch ? { ...out, branch: { key: b.branch.key, name: b.branch.name } } : out;
+  });
+
+  /**
+   * One branch to read, for the drawer and its images: with `branch` (a key, never all), that branch
+   * of the account's council, read on the governance connection with that branch's photos; without
+   * it, this branch.
+   */
+  async function oneBranch(c: Ctx): Promise<{ q: Pick<Db, 'query'>; schema?: string; photos?: PhotoStorage; branch?: SearchBranch }> {
+    if (c.url.searchParams.get('branch') === 'all') throw bad('branch must be one branch key.');
+    const b = (await scope(c))?.[0];
+    if (!b) return { q: db, photos: h.photos };
+    return { q: h.governance!.db, schema: b.schema, photos: b.contextId ? h.governance!.photos?.(b.contextId) : undefined, branch: b };
+  }
+
+  r.on('GET', '/api/console/scans/:id/thumb', async (c) => {
+    await h.staffAuth(c);
+    const b = await oneBranch(c);
+    const row = (await b.q.query<{ thumb_jpeg: Buffer | null; thumb_key: string | null }>(`select thumb_jpeg, thumb_key from ${tableIn(b.schema)('scans')} where id = $1`, [c.params.id])).rows[0];
+    const bytes = row?.thumb_key && b.photos ? await b.photos.get(row.thumb_key) : row?.thumb_jpeg;
+    if (!bytes) throw new HttpError(404, 'not_found', 'No thumbnail.');
+    send(c.res, 200, bytes, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600' });
+  });
+
+  r.on('GET', '/api/console/evidence/:scanId', async (c) => {
+    await h.staffAuth(c);
+    const b = await oneBranch(c);
+    const row = (await b.q.query<{ bytes: Buffer | null; storage_key: string | null; mime: string; sha256: string }>(`select bytes, storage_key, mime, sha256 from ${tableIn(b.schema)('evidence')} where scan_id = $1`, [c.params.scanId])).rows[0];
+    const bytes = row?.storage_key && b.photos ? await b.photos.get(row.storage_key) : row?.bytes;
+    if (!row || !bytes) throw new HttpError(404, 'not_found', 'Evidence not uploaded yet.');
+    send(c.res, 200, bytes, { 'Content-Type': row.mime, 'X-Content-SHA256': row.sha256, 'Cache-Control': 'private, max-age=3600' });
   });
 
   r.on('GET', '/api/console/sightings/filters', async (c) => {

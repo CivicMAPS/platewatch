@@ -1,0 +1,156 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<!-- Design mock for the owner (WS3): the sighting drawer opened from Enforcement › Sightings. Made-up data only.
+     ?w=phone  ?t=dark  ?n=1|2|5 (scans in the segment set)  ?v=map|image (enlarged map, full image viewer)
+     ?e=pending (original not uploaded yet)  ?x=inf (an infringement was issued)  ?g=none (latest scan has no location) -->
+<style>
+:root{--p:#1b2a4a;--acc:#d4a843;--bg:#f7f8fa;--surf:#fff;--line:#d5d9e0;--tx:#111827;--mut:#636e80;--sub:#eceef2;--act:#16a34a;--em:#dc2626;--al:#d97706;--inf:#2563eb;
+ --land:#eef0e8;--road:#ffffff;--roadln:#d8dbe2;--blk:#e3e6dc;--park:#d6e8cf}
+html.dark{--p:#0f1a32;--bg:#111827;--surf:#1f2937;--line:#374151;--tx:#f7f8fa;--mut:#b0b7c3;--sub:#111827;
+ --land:#1b2433;--road:#2c3647;--roadln:#3a4558;--blk:#222c3c;--park:#1f3328}
+*{box-sizing:border-box}body{margin:0;font-family:"DM Sans",system-ui,sans-serif;background:var(--bg);color:var(--tx);font-size:14px}
+header{background:var(--p);color:#fff;display:flex;align-items:center;justify-content:space-between;padding:10px 16px;gap:8px}
+.l,.r{display:flex;align-items:center;gap:6px}.brand{color:var(--acc);font-weight:700;font-size:18px;margin-right:18px;white-space:nowrap}
+.tab{display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border-radius:8px;color:rgba(255,255,255,.72);font-weight:500;white-space:nowrap}
+.tab.on{background:rgba(255,255,255,.2);color:#fff}
+.b{border-radius:99px;padding:0 6px;font-size:12px;font-weight:700;background:var(--acc);color:#0f1a32}.b.u{background:var(--em);color:#fff}
+.who{color:rgba(255,255,255,.8);margin-right:6px;white-space:nowrap}.code{border:1px solid rgba(255,255,255,.6);border-radius:99px;padding:4px 12px;font-weight:700}.code.on{background:var(--act);border-color:var(--act)}
+.sub{display:flex;gap:4px;padding:0 16px;background:var(--surf);border-bottom:1px solid var(--line)}
+.st{padding:11px 12px;color:var(--mut);font-weight:500;border-bottom:3px solid transparent;display:inline-flex;gap:6px;align-items:center;white-space:nowrap}.st.on{color:var(--tx);border-color:var(--acc);font-weight:700}
+main{padding:20px 24px;max-width:1280px;margin:0 auto}h1{margin:0 0 12px;font-size:26px}
+.bar{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+.ctl{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surf);border-radius:8px;padding:7px 11px;font-weight:500;white-space:nowrap;color:var(--mut)}
+.ctl b{color:var(--tx);font-weight:600}.ctl.set{border-color:var(--p);box-shadow:inset 0 0 0 1px var(--p)}
+table{width:100%;border-collapse:collapse;background:var(--surf);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+th{text-align:left;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);padding:9px 12px;border-bottom:1px solid var(--line);font-weight:600;white-space:nowrap}
+td{padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}tr.sel td{background:rgba(212,168,67,.16)}
+.mono{font-family:ui-monospace,monospace;font-weight:700;white-space:nowrap}
+.plate{font-family:ui-monospace,monospace;font-weight:800;border:1.5px solid var(--tx);border-radius:4px;padding:1px 6px;letter-spacing:.04em;white-space:nowrap}
+.tag{border-radius:5px;padding:2px 7px;font-size:12px;font-weight:700;text-transform:uppercase;white-space:nowrap}
+.g{color:var(--act);background:rgba(22,163,74,.12)}.a{color:var(--al);background:rgba(217,119,6,.14)}.e{color:var(--em);background:rgba(220,38,38,.12)}.i{color:var(--inf);background:rgba(37,99,235,.12)}.n{color:var(--mut);background:var(--sub)}
+.m{color:var(--mut)}a{color:var(--inf);text-decoration:none;font-weight:600}
+.ic{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.shade{position:fixed;inset:0;background:rgba(15,26,50,.35)}
+/* Drawer (WS1 Drawer) */
+.drawer{position:fixed;top:0;right:0;bottom:0;width:520px;background:var(--surf);border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(0,0,0,.15);display:flex;flex-direction:column}
+.phone .drawer{width:100%;border-left:none}
+.dh{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--line);gap:10px}
+.dh h2{margin:0;font-size:18px;display:flex;align-items:center;gap:10px;white-space:nowrap}
+.db{flex:1;overflow:auto;padding:14px 18px;display:flex;flex-direction:column;gap:12px}
+.df{border-top:1px solid var(--line);padding:12px 18px;display:flex;gap:8px;align-items:center}
+.btn{display:inline-flex;align-items:center;gap:7px;border-radius:8px;padding:9px 14px;font-weight:700;border:1px solid var(--line);background:var(--surf);color:var(--tx);white-space:nowrap}.btn.pr{background:var(--p);color:#fff;border-color:var(--p)}
+html.dark .btn.pr{background:var(--acc);color:#0f1a32;border-color:var(--acc)}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--surf);overflow:hidden}
+.ch{display:flex;justify-content:space-between;align-items:center;padding:9px 12px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);font-weight:700;border-bottom:1px solid var(--line);white-space:nowrap}
+.cb{padding:12px}
+/* Map */
+.map{position:relative;height:210px;background:var(--land)}.map svg.base{position:absolute;inset:0;width:100%;height:100%}
+.mapbtn{position:absolute;top:8px;right:8px;width:34px;height:34px;border-radius:8px;background:var(--surf);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;color:var(--tx);box-shadow:0 2px 6px rgba(0,0,0,.15)}
+.mapnote{position:absolute;left:8px;bottom:8px;background:var(--surf);border:1px solid var(--line);border-radius:7px;padding:4px 8px;font-size:12px;color:var(--mut);white-space:nowrap}
+.attr{position:absolute;right:6px;bottom:4px;font-size:10px;color:var(--mut)}
+.pin{position:absolute;transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center}
+.pin span{min-width:24px;height:24px;border-radius:12px;background:var(--p);color:#fff;font-weight:800;font-size:12px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;padding:0 6px;box-shadow:0 2px 5px rgba(0,0,0,.3)}
+.pin i{width:2px;height:8px;background:var(--p)}
+.pin.hi span{background:var(--acc);color:#0f1a32;min-width:30px;height:30px;border-radius:15px;font-size:13px}.pin.hi i{background:var(--acc)}
+/* Fields */
+.kv{display:grid;grid-template-columns:110px 1fr;gap:7px 12px;margin:0}.kv dt{color:var(--mut)}.kv dd{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.crops{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+.crop{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--sub)}
+.crop .img{height:110px;display:flex;align-items:center;justify-content:center;background:#2b2f36;position:relative}
+.crop .img svg{height:100%;width:100%}
+.crop .cap{padding:6px 8px;font-size:12px;white-space:nowrap;display:flex;justify-content:space-between;gap:6px}
+.crop .na{height:110px;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--mut);font-weight:600;padding:10px;background:repeating-linear-gradient(135deg,var(--sub) 0 8px,transparent 8px 16px)}
+.badge{position:absolute;left:6px;top:6px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;font-weight:700;padding:2px 6px;border-radius:5px;white-space:nowrap}
+.zoom{position:absolute;right:6px;bottom:6px;background:rgba(0,0,0,.55);color:#fff;border-radius:6px;width:24px;height:24px;display:flex;align-items:center;justify-content:center}
+/* Earlier scans */
+.prev{display:grid;grid-template-columns:96px 1fr auto;gap:4px 12px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}.prev:last-child{border-bottom:none}
+.prev .th{grid-row:1/3;height:48px;border-radius:6px;overflow:hidden;background:#2b2f36}.prev .th svg{width:100%;height:100%}
+.prev .w{color:var(--mut);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;grid-column:2/4}
+.noloc{font-size:11px;font-weight:700;color:var(--mut);border:1px dashed var(--line);border-radius:5px;padding:1px 6px;white-space:nowrap}
+/* Enlarged map */
+.pip{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(940px,calc(100vw - 80px));height:min(600px,calc(100vh - 80px));background:var(--surf);border:1px solid var(--line);border-radius:14px;box-shadow:0 20px 50px rgba(0,0,0,.35);display:flex;flex-direction:column;overflow:hidden;z-index:20}
+.phone .pip{inset:0;transform:none;width:auto;height:auto;border-radius:0;border:none;left:0;top:0}
+.pip .map{flex:1;height:auto}.pip .ph{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);font-weight:700;gap:10px;white-space:nowrap}
+.legend{display:flex;gap:16px;padding:10px 16px;border-top:1px solid var(--line);font-size:13px;color:var(--mut);white-space:nowrap;overflow-x:auto}
+.legend b{color:var(--tx)}
+.shade2{position:fixed;inset:0;background:rgba(15,26,50,.45);z-index:19}
+/* Image viewer */
+.viewer{position:fixed;inset:0;background:rgba(5,8,15,.92);z-index:30;display:flex;flex-direction:column;color:#fff}
+.vh{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;gap:12px;white-space:nowrap}
+.vh .plate{border-color:#fff}
+.vb{flex:1;display:flex;align-items:center;justify-content:center;padding:0 20px 20px;min-height:0}
+.vb svg{max-width:100%;max-height:100%;border-radius:6px}
+.vf{padding:0 20px 18px;color:rgba(255,255,255,.7);font-size:13px;display:flex;justify-content:space-between;gap:12px;white-space:nowrap}
+.pend{max-width:420px;text-align:center;border:1px dashed rgba(255,255,255,.35);border-radius:12px;padding:36px 28px;color:rgba(255,255,255,.85)}
+.pend b{display:block;font-size:17px;margin-bottom:8px;color:#fff}
+</style></head><body>
+<div id="root"></div>
+<script>
+const P=new URLSearchParams(location.search),phone=P.get('w')==='phone',N=+(P.get('n')||2),V=P.get('v')||'',pend=P.get('e')==='pending',inf=P.get('x')==='inf',noloc=P.get('g')==='none';
+if(phone)document.body.classList.add('phone');if(P.get('t')==='dark')document.documentElement.classList.add('dark');
+const I={live:'<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',enf:'<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M9 7h6M9 11h6M9 15h4"/>',pay:'<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',lists:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',staff:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',audit:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',cal:'<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',pin:'<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/>',x:'<path d="M18 6 6 18M6 6l12 12"/>',grow:'<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',shrink:'<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',zoom:'<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M11 8v6M8 11h6"/>',ext:'<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14 21 3"/>',clock:'<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>'};
+const ic=k=>`<svg class="ic" viewBox="0 0 24 24">${I[k]}</svg>`;
+const badge=(n,u)=>n?`<span class="b${u?' u':''}">${n}</span>`:'';
+
+// The segment scan set (made-up): same plate, same segment, same timing (observation). Newest first.
+const ALL=[
+ {t:'10:42',d:'19/12/2026',o:'Overstay',c:'a',off:'4471',x:62,y:56,acc:6},
+ {t:'08:28',d:'19/12/2026',o:'Recorded',c:'n',off:'4471',x:47,y:57,acc:9},
+ {t:'08:05',d:'19/12/2026',o:'Recorded',c:'n',off:'5123',x:38,y:58,acc:5},
+ {t:'07:52',d:'19/12/2026',o:'Recorded',c:'n',off:'5123',x:0,y:0,acc:null},
+ {t:'07:31',d:'19/12/2026',o:'Recorded',c:'n',off:'6020',x:30,y:59,acc:12},
+];
+const S=ALL.slice(0,N).map((s,i)=>i===0&&inf?{...s,o:'702 · Infringement',c:'e'}:s);
+if(noloc)S[0]={...S[0],x:0,y:0,acc:null};
+const PL='DEM 401';
+
+// A made-up plate crop (thumbnail): the plate on a dark bumper, as cropped on the handset.
+function crop(seed){const s=seed%3;return `<svg viewBox="0 0 240 92" preserveAspectRatio="xMidYMid slice"><rect width="240" height="92" fill="${['#3a3f47','#2f3440','#44403a'][s]}"/><rect x="0" y="62" width="240" height="30" fill="rgba(0,0,0,.25)"/><rect x="52" y="24" width="136" height="44" rx="4" fill="#f4f4f0" stroke="#1a1a1a" stroke-width="2"/><text x="120" y="38" font-size="8" text-anchor="middle" fill="#1b3a8a" font-family="sans-serif" font-weight="700">TESTVILLE · DEMO</text><text x="120" y="60" font-size="22" text-anchor="middle" fill="#111" font-family="ui-monospace,monospace" font-weight="800" letter-spacing="2">${PL}</text></svg>`}
+// A made-up full original: rear of a car in the street.
+function full(){return `<svg viewBox="0 0 1200 800" width="1200" height="800"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9fb4c8"/><stop offset="1" stop-color="#d9e1e8"/></linearGradient></defs><rect width="1200" height="800" fill="url(#sky)"/><rect y="430" width="1200" height="370" fill="#6b6f74"/><rect y="410" width="1200" height="30" fill="#a9a59c"/><rect x="40" y="120" width="300" height="300" fill="#b9b2a5"/><rect x="860" y="80" width="320" height="340" fill="#a79f92"/><rect x="900" y="140" width="60" height="80" fill="#6f7d8c"/><rect x="1000" y="140" width="60" height="80" fill="#6f7d8c"/><rect x="380" y="300" width="18" height="160" fill="#555"/><rect x="352" y="250" width="74" height="70" fill="#fff" stroke="#222" stroke-width="3"/><text x="389" y="285" text-anchor="middle" font-size="28" font-family="sans-serif" font-weight="800" fill="#16803c">2P</text><text x="389" y="308" text-anchor="middle" font-size="11" font-family="sans-serif" font-weight="700" fill="#111">8AM–6PM</text><path d="M330 690 Q330 420 600 400 Q870 420 870 690 Z" fill="#40464f"/><rect x="360" y="470" width="480" height="200" rx="30" fill="#4a515b"/><rect x="390" y="440" width="420" height="80" rx="20" fill="#28303a"/><rect x="380" y="540" width="90" height="34" rx="8" fill="#b8302c"/><rect x="730" y="540" width="90" height="34" rx="8" fill="#b8302c"/><rect x="500" y="590" width="200" height="62" rx="5" fill="#f4f4f0" stroke="#111" stroke-width="3"/><text x="600" y="608" font-size="11" text-anchor="middle" fill="#1b3a8a" font-family="sans-serif" font-weight="700">TESTVILLE · DEMO</text><text x="600" y="640" font-size="32" text-anchor="middle" fill="#111" font-family="ui-monospace,monospace" font-weight="800" letter-spacing="3">${PL}</text><rect x="360" y="690" width="110" height="40" rx="10" fill="#1d1f22"/><rect x="730" y="690" width="110" height="40" rx="10" fill="#1d1f22"/><text x="20" y="785" font-size="16" fill="#fff" font-family="ui-monospace,monospace">19/12/2026 10:42:07 AEDT · -37.8xxx, 144.9xxx · ±6 m</text></svg>`}
+
+// A stylised map (in the build: Google Maps, Map ID aadaf0ce47fb616839a32e81). The segment is highlighted.
+function mapSvg(){return `<svg class="base" viewBox="0 0 100 100" preserveAspectRatio="none"><rect width="100" height="100" fill="var(--land)"/>
+<rect x="3" y="6" width="22" height="40" fill="var(--blk)"/><rect x="29" y="6" width="36" height="40" fill="var(--park)"/><rect x="69" y="6" width="28" height="40" fill="var(--blk)"/>
+<rect x="3" y="66" width="22" height="30" fill="var(--blk)"/><rect x="29" y="66" width="36" height="30" fill="var(--blk)"/><rect x="69" y="66" width="28" height="30" fill="var(--blk)"/>
+<rect x="0" y="48" width="100" height="16" fill="var(--road)" stroke="var(--roadln)" stroke-width=".3"/>
+<rect x="25.5" y="0" width="3" height="100" fill="var(--road)" stroke="var(--roadln)" stroke-width=".3"/><rect x="65.5" y="0" width="3" height="100" fill="var(--road)" stroke="var(--roadln)" stroke-width=".3"/>
+<rect x="28.5" y="48.8" width="37" height="2.2" fill="var(--acc)" opacity=".85"/></svg>
+<div class="lbl" style="position:absolute;left:44%;top:58%;font-size:11px;color:var(--mut);font-weight:600;white-space:nowrap">Sample St</div>
+<div style="position:absolute;left:17%;top:20%;font-size:11px;color:var(--mut);font-weight:600;transform:rotate(-90deg);white-space:nowrap">Demo Rd</div>
+<div style="position:absolute;left:69%;top:20%;font-size:11px;color:var(--mut);font-weight:600;transform:rotate(-90deg);white-space:nowrap">Example Pde</div>`}
+function pins(big){return S.map((s,i)=>({s,i})).filter(o=>o.s.acc!==null).reverse().map(({s,i})=>`<div class="pin${i===0?' hi':''}" style="left:${s.x}%;top:${s.y-2}%"><span>${i+1}</span><i></i></div>`).join('')}
+const located=S.filter(s=>s.acc!==null).length,missing=S.length-located;
+function mapCard(){return `<div class="card"><div class="map">${mapSvg()}${pins()}<span class="mapbtn" title="Enlarge map">${ic('grow')}</span>${missing?`<span class="mapnote">${missing} of ${S.length} with no location</span>`:''}<span class="attr">Map data © Google</span></div></div>`}
+
+const L=S[0],prevScan=S[1];
+const span=(a,b)=>{const m=x=>+x.slice(0,2)*60+ +x.slice(3);const d=m(b)-m(a);return `${Math.floor(d/60)} h ${d%60} m`};
+const result=`<span class="tag ${L.c}">${L.o}</span>`;
+const cropBox=(s,i,label)=>`<div class="crop"><div class="img">${crop(i)}<span class="badge">${label}${i?` · ${s.t}`:''}</span>${i===0&&pend?'<span class="badge" style="top:auto;bottom:6px;background:rgba(217,119,6,.9)">Original not uploaded yet</span>':''}<span class="zoom">${ic('zoom')}</span></div></div>`;
+const mostRecent=`<div class="card"><div class="ch">Most recent scan</div><div class="cb">
+<div class="crops">${cropBox(L,0,'Most recent')}${prevScan?cropBox(prevScan,1,'Last seen for segment'):`<div class="crop"><div class="na">Last seen for segment:<br>Not available</div></div>`}</div>
+<dl class="kv"><dt>Captured</dt><dd class="mono" style="font-weight:600">${L.d} ${L.t}:07</dd>
+<dt>Result</dt><dd>${result}</dd>
+<dt>Officer</dt><dd><span class="mono">${L.off}</span></dd>
+<dt>Segment</dt><dd>Sample St, Testville · North side</dd>
+<dt>Between</dt><dd>Demo Rd – Example Pde</dd>
+<dt>Restriction</dt><dd>2P 8am–6pm Mon–Sat</dd>${N>1?`<dt>On segment</dt><dd>${span(S[N-1].t,L.t)} since ${S[N-1].t}</dd>`:''}
+<dt>GPS</dt><dd>${L.acc===null?'<span class="noloc">No location</span>':`±${L.acc} m`}</dd>
+<dt>Payment</dt><dd>Not found · EasyPark, checked ${L.t}</dd></dl></div></div>`;
+const earlier=S.slice(2);
+const earlierCard=earlier.length?`<div class="card"><div class="ch">Earlier on this segment · ${earlier.length}</div>${earlier.map((s,j)=>`<div class="prev"><div class="th">${crop(j+2)}</div><span class="mono" style="font-weight:600">${s.t} · ${s.d.slice(0,5)}</span><span class="tag ${s.c}" style="justify-self:end">${s.o}</span><span class="w"><span class="mono" style="font-weight:600">${s.off}</span>${s.acc===null?' · <span class="noloc">No location</span>':` · pin ${j+3}`}</span></div>`).join('')}</div>`:'';
+const footer=inf?`<div class="df"><span class="btn pr">${ic('ext')}Open infringement</span><span class="m mono" style="font-weight:600">TV-702-004318</span></div>`:'';
+const drawer=`<div class="shade"></div><aside class="drawer"><div class="dh"><h2><span class="plate">${PL}</span><span class="m" style="font-weight:500;font-size:15px">Sighting</span></h2>${ic('x')}</div><div class="db">${mapCard()}${mostRecent}${earlierCard}</div>${footer}</aside>`;
+
+// The page behind: Enforcement › Sightings (WS2 design), with the clicked row marked.
+const G=[['live','Live',2,1],['enf','Enforcement',3],['pay','Payments',1],['lists','Lists',3],['staff','Staff',1],['audit','Audit',0]];
+let h=`<header><div class="l">${phone?`<span class="tab" style="padding:6px">${ic('menu')}</span>`:''}<span class="brand">PlateWatch</span>`;
+if(!phone)h+=G.map(g=>`<span class="tab${g[0]==='enf'?' on':''}">${ic(g[0])}${g[1]}${badge(g[2],g[3])}</span>`).join('');
+h+=`</div><div class="r">${phone?'':'<span class="who">Team supervisor · Demo Supervisor</span>'}<span class="code on">Code 2</span>${phone?'':'<span class="tab">Sign out</span>'}</div></header>`;
+h+=`<div class="sub"><span class="st">Infringements${badge(3)}</span><span class="st">To post</span><span class="st on">Sightings</span><span class="st">701 / 702</span></div>`;
+const R=[['10:42',PL,L.o,L.c,'4471','Sample St, Testville'],['10:39','TST 118','702 · Warning','e','4471','Sample St, Testville'],['10:31','MCK 772','Valid permit','g','5123','Demo Rd, Testville'],['10:27','EXA 305','Within allowance','n','4471','Example Pde, Testville'],['10:20','SMP 640','701 · Infringement','e','6020','Mock Ave, Testville'],['10:14','TRL 029','Recorded','n','5123','Trial St, Testville']];
+h+=`<main><h1>Sightings</h1><div class="bar"><span class="ctl set">${ic('cal')}<b>Today</b></span><span class="ctl set">${ic('pin')}<b>RPA-09</b></span></div><table><tr><th>Time</th><th>Plate</th><th>Outcome</th><th>Officer</th><th>Location</th></tr>${R.map((r,i)=>`<tr${i===0?' class="sel"':''}><td class="mono" style="font-weight:600">${r[0]}</td><td><span class="plate">${r[1]}</span></td><td><span class="tag ${r[3]}">${r[2]}</span></td><td class="mono">${r[4]}</td><td>${r[5]}</td></tr>`).join('')}</table></main>`;
+h+=drawer;
+if(V==='map')h+=`<div class="shade2"></div><div class="pip"><div class="ph"><span><span class="plate">${PL}</span> <span class="m" style="font-weight:500">· Sample St, Demo Rd – Example Pde</span></span><span class="mapbtn" style="position:static" title="Back to the card">${ic('shrink')}</span></div><div class="map">${mapSvg()}${pins(1)}<span class="attr">Map data © Google</span></div><div class="legend">${S.map((s,i)=>`<span><b>${i+1}</b> ${s.t}${s.acc===null?' · no location':''}</span>`).join('')}</div></div>`;
+if(V==='image')h+=`<div class="viewer"><div class="vh"><span style="display:flex;gap:10px;align-items:center"><span class="plate">${PL}</span><span>${L.d} ${L.t}:07 · Original image</span></span>${ic('x')}</div><div class="vb">${pend?`<div class="pend"><b>Original not uploaded yet</b>The handset still holds this image. It appears here once the handset uploads it.</div>`:full()}</div><div class="vf"><span>${pend?'':'Shown as stored: not filtered or re-cropped.'}</span><span>Esc to close</span></div></div>`;
+document.getElementById('root').innerHTML=h;
+</script></body></html>

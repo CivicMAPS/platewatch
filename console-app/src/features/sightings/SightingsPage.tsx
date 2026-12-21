@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { Building2, Calendar, FileText, Funnel, MapPin, User } from 'lucide';
@@ -10,6 +10,9 @@ import { MapLink, Pill, Plate, type Fix } from '../../components/ui';
 import { Icon } from '../../components/Icon';
 import { ApiError, api } from '../../lib/api';
 import { useAuth } from '../auth/auth-context';
+import { SightingDrawer, type Opened } from './SightingDrawer';
+import { paymentText, rowTime } from './drawerLogic';
+import { Officer } from './Officer';
 import {
   apiQuery, areaOptions, cleared, councilToday, filterCount, officerOptions, outcomeTag, readFilters, SIZES, typeOptions, valueLabel, viewFor, writeFilters,
   type Choices, type Filters,
@@ -26,26 +29,8 @@ export type Scan = {
 };
 type Page = { scans: Scan[]; total: number; page: number; size: number; branches?: { key: string; name: string }[] };
 
-const pad = (n: number) => String(n).padStart(2, '0');
-const hm = (ms: number) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-const when = (ms: number, timeOnly: boolean) => {
-  if (timeOnly) return hm(ms);
-  const d = new Date(ms);
-  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}${d.getFullYear() === new Date().getFullYear() ? '' : `/${d.getFullYear()}`} ${hm(ms)}`;
-};
-const payment = (p: Scan['payment']) => (p ? `${p.status === 'paid' ? 'Paid' : 'Not found'} · ${p.source}${p.paidTo ? ` to ${hm(p.paidTo)}` : ''}` : '—');
 const evidence = (s: Scan) => (s.hasEvidence ? 'Uploaded' : s.hasThumb ? 'Thumbnail' : '—');
 const place = (s: Scan) => (s.place?.street ? [s.place.street, s.place.suburb].filter(Boolean).join(', ') : '—');
-
-/** The officer by number only (owner, 21/12/2026); a number not verified at capture says so on hover. */
-function Officer({ s }: { s: Scan }) {
-  if (s.officerNumber) {
-    return s.officerSource === 'upload'
-      ? <span className="underline decoration-dotted" title="Sent by an older handset: the officer when it was sent, not necessarily at capture">{s.officerNumber}</span>
-      : <>{s.officerNumber}</>;
-  }
-  return s.claimedOfficer ? <span className="underline decoration-dotted" title="Recorded at capture on a handset another officer was signed in to send from: not verified">{s.claimedOfficer}</span> : <>—</>;
-}
 
 function usePhone() {
   const q = '(max-width: 639px)';
@@ -87,7 +72,7 @@ function Controls({ f, set, choices, today, every, branchName, block = false }: 
  * Enforcement › Sightings (WS2 part B, ws2/designs approved 20/12/2026): scans paged and filtered on
  * the server, newest first. The filters and page are in the address. Page 1 refreshes every 4
  * seconds; on a later page the rows stay put and a bar counts new sightings. Governance staff start
- * on Every branch. Opening a row (the sighting drawer) is WS3.
+ * on Every branch. One click, tap or Enter on a row opens it in the sighting drawer (WS3).
  */
 export default function SightingsPage() {
   const { auth } = useAuth();
@@ -96,6 +81,8 @@ export default function SightingsPage() {
   // A phone pages by 50 whatever the address says, starting at the page that holds its first row.
   const f = viewFor(readFilters(params), phone);
   const today = councilToday(auth?.timeZone);
+  // Times in the council's time zone, as the drawer shows them (owner, 21/12/2026).
+  const tz = auth?.timeZone ?? 'Australia/Melbourne';
   const go = (g: Filters) => setParams(writeFilters(g));
   const set = (g: Partial<Filters>) => go({ ...f, ...g, page: 'page' in g ? g.page! : 1 });
 
@@ -133,6 +120,20 @@ export default function SightingsPage() {
   const timeOnly = f.date.today;
   const showOfficer = !f.officer;
   const [sheet, setSheet] = useState(false);
+  // The row open in the drawer stays marked; closing it returns the focus to the row (Drawer).
+  const [opened, setOpened] = useState<Opened | null>(null);
+  const isOpen = (s: Scan) => opened?.id === s.id && (opened.branch ?? '') === (s.branch ?? '');
+  const open = (s: Scan) => setOpened({ id: s.id, plate: s.plate, ...(s.branch ? { branch: s.branch } : {}) });
+  // A link or button inside the row (its Map link) keeps its own click and Enter (Codex P2 on #114).
+  const inner = (e: { target: EventTarget; currentTarget: Element }) => {
+    const hit = (e.target as Element).closest?.('a, button, input, select, textarea');
+    return !!hit && hit !== e.currentTarget && e.currentTarget.contains(hit);
+  };
+  const rowProps = (s: Scan) => ({
+    tabIndex: 0, 'aria-selected': isOpen(s), 'aria-label': `Open sighting ${s.plate}`,
+    onClick: (e: ReactMouseEvent) => { if (!inner(e)) open(s); },
+    onKeyDown: (e: ReactKeyboardEvent) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(s); } },
+  });
 
   const branchControl = (cur: Filters, change: (g: Partial<Filters>) => void, block = false) => (governance ? (
     <BranchControl branches={branches} value={cur.branch ?? 'all'} block={block}
@@ -164,10 +165,11 @@ export default function SightingsPage() {
         {data.scans.map((s) => {
           const t = outcomeTag(s);
           return (
-            <li key={`${s.branch ?? ''}:${s.id}`} data-scan-row={s.id} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2.5 gap-y-1.5 rounded-xl border border-civic-neutral-200 bg-civic-surface px-3 py-2.5">
+            <li key={`${s.branch ?? ''}:${s.id}`} data-scan-row={s.id} {...rowProps(s)}
+              className={`grid cursor-pointer grid-cols-[auto_1fr_auto] items-center gap-x-2.5 gap-y-1.5 rounded-xl border bg-civic-surface px-3 py-2.5 focus-visible:outline-2 focus-visible:outline-civic-accent ${isOpen(s) ? 'border-civic-accent ring-1 ring-inset ring-civic-accent' : 'border-civic-neutral-200'}`}>
               <Plate plate={s.plate} />
               <span className="justify-self-start"><Pill tone={t.tone}>{t.text}</Pill></span>
-              <span className="font-mono text-[13px] font-semibold text-civic-neutral-600">{when(s.capturedAt, timeOnly)}</span>
+              <span className="font-mono text-[13px] font-semibold text-civic-neutral-600">{rowTime(s.capturedAt, timeOnly, tz)}</span>
               <span className="col-span-3 truncate text-civic-neutral-600">
                 {[s.place?.street ? place(s) : null, showOfficer ? <Officer key="o" s={s} /> : null, every && s.branch ? branchName(s.branch) : null]
                   .filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x]))} <MapLink l={s.location} />
@@ -189,14 +191,15 @@ export default function SightingsPage() {
             {data.scans.map((s) => {
               const t = outcomeTag(s);
               return (
-                <tr key={`${s.branch ?? ''}:${s.id}`} data-scan-row={s.id} className="whitespace-nowrap">
-                  <td className="font-mono text-[13px] font-semibold">{when(s.capturedAt, timeOnly)}</td>
+                <tr key={`${s.branch ?? ''}:${s.id}`} data-scan-row={s.id} {...rowProps(s)}
+                  className={`cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-civic-accent ${isOpen(s) ? 'bg-civic-accent/15' : 'hover:bg-civic-neutral-50'}`}>
+                  <td className="font-mono text-[13px] font-semibold">{rowTime(s.capturedAt, timeOnly, tz)}</td>
                   <td><Plate plate={s.plate} /></td>
                   <td><Pill tone={t.tone}>{t.text}</Pill></td>
                   {showOfficer ? <td className="font-mono"><Officer s={s} /></td> : null}
                   {every ? <td>{s.branch ? branchName(s.branch) : '—'}</td> : null}
                   <td>{place(s)} <MapLink l={s.location} /></td>
-                  <td>{payment(s.payment)}</td>
+                  <td>{paymentText(s.payment, tz)}</td>
                   <td>{evidence(s)}</td>
                 </tr>
               );
@@ -235,6 +238,7 @@ export default function SightingsPage() {
         <Pager page={f.page} size={f.size} total={data.total} compact={phone} sizes={SIZES} testId="sightings-pager"
           onPage={(page) => set({ page })} onSize={(size) => set({ size, page: 1 })} />
       ) : null}
+      {opened ? <SightingDrawer key={`${opened.branch ?? ''}:${opened.id}`} opened={opened} onClose={() => setOpened(null)} /> : null}
       {phone && sheet ? (
         <FilterSheet f={f} governance={governance} branchControl={branchControl} branchName={branchName} today={today}
           onClose={() => setSheet(false)} onShow={(g) => { go({ ...g, page: 1, size: 50 }); setSheet(false); }} />

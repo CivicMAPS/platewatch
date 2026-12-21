@@ -104,6 +104,90 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 21/12/2026 · WS3: two more Codex P2 findings fixed (#114)
+
+- The drawer now marks an officer number that may not belong to the officer at capture, as the Sightings rows do: a number sent by an older handset, and a number claimed on another officer's handset. The detail and its set carry `officerSource` and `claimedOfficer`. Rows and drawer share one component (`features/sightings/Officer.tsx`, with `officerOf` in `drawerLogic.ts`). Server and unit tests added.
+- A rule ending at 24:00 now reads "midnight" instead of "12pm"; one starting at 00:00 also reads "midnight". Unit test added.
+- Checks: typecheck; Vitest 147 files, 1,908 passed; builds; smoke:console-next.
+
+### 21/12/2026 · WS3: two more Codex P2 findings fixed (#114)
+
+- The drawer's restriction is now the one the handset saw at capture (`scans.data.meta.restriction`), which the infringement builder also uses first. The list as it is now is used only for older scans without that copy. Server test added.
+- A voided notice is no longer shown as in force. The set leaves it out of each scan's result, as the Sightings rows do. The detail still names it, so "Open infringement" can open it, and the footer marks it Voided. The result tag (`resultOf`) ignores a voided notice. Server and unit tests added.
+- Checks: typecheck; Vitest 147 files, 1,907 passed; builds; smoke:console-next.
+
+### 21/12/2026 · WS3: three Codex P2 findings fixed (#114)
+
+- A row's Map link keeps its own Enter and click: the row opens the drawer only for keys on the row itself and clicks outside its links and buttons. Smoke check added; it fails on the previous build.
+- The detail's set gives each earlier scan its warning and the infringement in force, so the history shows "702 · Warning" or "702 · Infringement" as the rows do. Server test added.
+- "On segment" counts from the whole set's first scan (`setFirstAt`), not the 50th listed. Server and unit tests added.
+- Checks: typecheck; Vitest 147 files, 1,906 passed; build, server:build, console:build; smoke:console-next.
+
+### 21/12/2026 · WS3 drawer, map and image viewer built (#114)
+
+- A Sightings row opens the drawer by click, tap, Enter or Space. The row stays marked, and closing by ×, Escape or the backdrop returns the focus to it. Files: `features/sightings/SightingDrawer.tsx`, `drawerLogic.ts`, and the row wiring in `SightingsPage.tsx`.
+- The drawer is 520 px, and full screen on a phone. Its cards: map, most recent scan, and earlier on this segment (from the third scan). Officers are shown by number only. Its only action is "Open infringement"; for another branch's infringement it shows the number without a link, because the Infringements page reads only this branch.
+- An earlier row opens the sighting at its most recent scan (a second detail request), as the design's "Most recent scan" card needs.
+- `components/MapTile.tsx`, WS1's map tile, built here:
+  - Google Maps, with Map ID `aadaf0ce47fb616839a32e81` unless the build sets `VITE_GOOGLE_MAPS_MAP_ID`.
+  - Numbered pins, newest first, with the latest gold and larger; the segment drawn in gold.
+  - Without Maps (no key, offline or refused), a plain plan of the pins and line.
+  - Enlarged: in the middle of the screen on a desktop and full screen on a phone, with a key. Escape or its corner control returns it.
+- Image viewer: shows the stored original as stored. When the original is not uploaded yet, it says the handset still holds it.
+- `Drawer` gained `width`, `label` and `footer`. It now keeps the focus when the page redraws (Sightings refreshes every 4 s).
+- Server:
+  - The crop and original routes (`/api/console/scans/:id/thumb`, `/api/console/evidence/:scanId`) moved to `server/sightings.ts`. They take `?branch=` for governance, reading that branch's own photo store (`governance.photos(contextId)` in `server/main.ts`).
+  - `/console/next/` pages get a fresh nonce for each request, and a CSP widened for Google Maps as Google lists it.
+  - The page's empty `<style>` carries that nonce: Maps copies it onto the styles it adds. This was checked against the real Maps script, with no violations. The current `/console/` keeps its own CSP.
+  - The referrer for `/console/next/` is now `strict-origin` (origin only) so the Maps key's site restriction works.
+- CI: the console is built with a stand-in Maps key, and `smoke:console-next` serves a Maps stand-in at Google's address and requires the Google path.
+- Tests:
+  - `tests/consoleSightingDrawer.test.ts`.
+  - The branch images test in `tests/sightingsGovernance.test.ts`, which fails without the change.
+  - The nonce test in `tests/consoleNext.test.ts`.
+- Checks: typecheck; Vitest 147 files, 1,905 passed; build, server:build, console:build; smoke:console-next.
+- Owner, 21/12/2026: keep `'unsafe-eval'` in the CSP (Google lists it), and show the Sightings rows' times in the council's time zone too, as the drawer does.
+  - Done: `rowTime()` in `drawerLogic.ts`, with a unit test; the smoke check compares a row's time with the drawer's while the browser runs in UTC. Payment times in the rows use the council's zone too.
+  - Checks: typecheck; Vitest 147 files, 1,906 passed; builds; smoke:console-next.
+
+### 21/12/2026 · WS3 server: the drawer opens other branches' rows for governance (#114)
+
+- On the owner's word, #113's branch (WS2 parts A1 and A2) was merged into #114. The merge is 6f38790; the HANDOFF log conflict was resolved by keeping both entries.
+- The detail route moved from `server/app.ts` to `server/sightings.ts`, as `sightingDetail()` (reads any branch schema) plus its route in `registerSightings`.
+- `?branch=<key>` (one branch, never `all`) reads that branch of the account's own council, using the same governance check as the Sightings search. The answer then names the branch. Another council's scan, or an id not in the branch, is a 404. The legacy roster sign-in gets 403.
+- Test in `tests/sightingsGovernance.test.ts`. It fails without the branch handling (404).
+- Checks: typecheck; Vitest 144 files, 1,863 passed; build, server:build, console:build; smoke:console-next.
+- The WS2 officer filter still returns and shows officer names, which the owner's numbers-only rule of 21/12 forbids. Raised with the owner; it is #113's to change.
+
+### 21/12/2026 · WS3 server: sighting detail route (#114)
+
+- `GET /api/console/scans/:id/detail` in `server/app.ts`, for console roles. It returns:
+  - the scan;
+  - its segment, taken from the kerb list;
+  - the restriction its timing runs under;
+  - the timing;
+  - the infringement in force issued from the scan: a reissue wins over the one it voided, and cancelled numbers are left out;
+  - the segment scan set (at most 50, newest first) with `setTotal`.
+- The set is the same plate, the same segment and the same timing. A scan with no timing is grouped with untimed scans of the same plate and segment on the same council day. A scan with no segment is alone.
+- Officers by number only (owner, 21/12).
+- Tests:
+  - `tests/server.test.ts`: two new tests. They failed before the route existed.
+  - `tests/tenancy.test.ts`: the isolation test now checks that another council's scan id is a 404.
+- Checks: typecheck; Vitest 142 files, 1,821 passed; build, server:build, console:build; smoke:console-next.
+- Next: the drawer itself, once WS2's Sightings rows exist (#113, another session).
+
+### 21/12/2026 · WS3 drawer designs approved (#114)
+
+- The owner approved the WS3 designs: the earlier scans card starts from the third scan, and "On segment" stays.
+- Owner rule: an operational view never shows an officer's name, only the number (`4471` or `PEO-4471`). The mock's Officer line now shows the number only; screenshots regenerated. Recorded in `ws3/REQUIREMENTS.md` (decisions 4 and 5).
+- Next: the WS3 API (`GET /api/console/scans/:id/detail`) after WS2 Part A (#113, another session).
+
+### 21/12/2026 · WS3 sighting drawer designs sent for approval (#114)
+
+- `ws3/designs/`: `drawer-mock.html` and 12 screenshots: desktop with one, two and five scans, dark, an infringement issued, no location, the enlarged map, the image viewer and the original not uploaded yet; phone drawer, map and viewer. Made-up data only.
+- The design and four questions for the owner are in `ws3/designs/README.md`.
+- Nothing is built. Next: the owner's answers. Then the WS3 API (`GET /api/console/scans/:id/detail`), after WS2 Part A, which another session is building on #113.
+
 ### 21/12/2026 · WS2: officers by number only (branch `claude/ws2-officer-numbers`)
 
 - Owner rule (21/12/2026): an operational view never shows an officer's name, only the number.

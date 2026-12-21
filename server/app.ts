@@ -2,7 +2,7 @@
  * PlateWatch backend: device API (sync, soft Code 1 alerts, I-N statements, evidence, updates,
  * payment lookup) and the CommandMAPS console API. See docs/BACKEND.md.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
@@ -1025,23 +1025,7 @@ export function createApp(db: Db, cfg: Config) {
     return { status: row.status };
   });
 
-  registerSightings(r, db, { staffAuth, timeZone: cfg.safety.timeZone, now, governance: cfg.governance, accountOf: (c) => principalOf(c.req)?.userId });
-
-  r.on('GET', '/api/console/scans/:id/thumb', async (c) => {
-    await staffAuth(c);
-    const row = (await db.query<{ thumb_jpeg: Buffer | null; thumb_key: string | null }>('select thumb_jpeg, thumb_key from scans where id = $1', [c.params.id])).rows[0];
-    const bytes = row?.thumb_key && cfg.photos ? await cfg.photos.get(row.thumb_key) : row?.thumb_jpeg;
-    if (!bytes) throw new HttpError(404, 'not_found', 'No thumbnail.');
-    send(c.res, 200, bytes, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600' });
-  });
-
-  r.on('GET', '/api/console/evidence/:scanId', async (c) => {
-    await staffAuth(c);
-    const row = (await db.query<{ bytes: Buffer | null; storage_key: string | null; mime: string; sha256: string }>('select bytes, storage_key, mime, sha256 from evidence where scan_id = $1', [c.params.scanId])).rows[0];
-    const bytes = row?.storage_key && cfg.photos ? await cfg.photos.get(row.storage_key) : row?.bytes;
-    if (!row || !bytes) throw new HttpError(404, 'not_found', 'Evidence not uploaded yet.');
-    send(c.res, 200, bytes, { 'Content-Type': row.mime, 'X-Content-SHA256': row.sha256, 'Cache-Control': 'private, max-age=3600' });
-  });
+  registerSightings(r, db, { staffAuth, timeZone: cfg.safety.timeZone, now, governance: cfg.governance, photos: cfg.photos, accountOf: (c) => principalOf(c.req)?.userId });
 
   r.on('GET', '/api/console/infringements/:number/photos/:photoId', async (c) => {
     await staffAuth(c);
@@ -1415,6 +1399,27 @@ export function createApp(db: Db, cfg: Config) {
     '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.wasm': 'application/wasm', '.traineddata': 'application/octet-stream', '.gz': 'application/gzip',
   };
   const CONSOLE_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+  /**
+   * The new console (/console/next/) also shows Google Maps (WS3 sighting drawer, WS4 dashboard):
+   * CONSOLE_CSP widened for the Maps JavaScript API as Google's strict policy lists it
+   * (developers.google.com/maps/documentation/javascript/content-security-policy), with a nonce
+   * made for each page. The API copies the nonce of the page's first nonced <style> (an empty one in
+   * console-app/index.html) onto the styles it adds. Nothing inline of our own: the page's only
+   * nonced elements are its built script, its style sheet and that empty <style>. Checked against the
+   * real API (21/12/2026): no violations. 'unsafe-eval' and blob: are kept as Google lists them.
+   */
+  const CONSOLE_NEXT_NONCE = '__PW_CSP_NONCE__';
+  const consoleNextCsp = (nonce: string) => [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'unsafe-eval' blob: https://*.googleapis.com https://*.gstatic.com *.google.com https://*.ggpht.com *.googleusercontent.com`,
+    `style-src 'self' 'nonce-${nonce}' https://fonts.googleapis.com`,
+    "img-src 'self' blob: data: https://*.googleapis.com https://*.gstatic.com *.google.com *.googleusercontent.com",
+    "connect-src 'self' https://*.googleapis.com *.google.com https://*.gstatic.com data: blob:",
+    "font-src 'self' https://fonts.gstatic.com",
+    'frame-src *.google.com',
+    'worker-src blob:',
+    "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'",
+  ].join('; ');
   /** The portal: one page for every branch, at /pay/<council>/<branch>/ (this context's only). */
   const payPage = cfg.pay ? `/pay/${cfg.council}/${cfg.pay.branchKey}` : null;
 
@@ -1490,9 +1495,18 @@ export function createApp(db: Db, cfg: Config) {
         if (!cfg.consoleNextDir) throw new HttpError(404, 'not_found', 'Not found.');
         if (url.pathname === '/console/next') return send(res, 301, undefined, { Location: '/console/next/' });
         const rel = url.pathname.slice('/console/next/'.length) || 'index.html';
-        // Page addresses (no file extension) are the app's own routes: answer with its page. A missing file is a 404.
-        const fallback = extname(rel) ? undefined : 'index.html';
-        if (await serveFile(res, cfg.consoleNextDir, decodeURIComponent(rel), fallback, { 'Content-Security-Policy': CONSOLE_CSP, 'Cache-Control': rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache', 'Referrer-Policy': 'no-referrer' })) return;
+        // Page addresses (no file extension) are the app's own routes: answer with its page, with this
+        // response's nonce in its policy and on its script and style sheet. A missing file is a 404.
+        if (!extname(rel) || rel === 'index.html') {
+          const page = await readFile(join(resolve(cfg.consoleNextDir), 'index.html'), 'utf8').catch(() => null);
+          if (!page) throw new HttpError(404, 'not_found', 'Not found.');
+          const nonce = randomBytes(18).toString('base64');
+          // Referrer: the origin only, which Google checks against the Maps key's allowed sites; never the address.
+          return send(res, 200, Buffer.from(page.replaceAll(CONSOLE_NEXT_NONCE, nonce)), {
+            'Content-Type': TYPES['.html']!, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': consoleNextCsp(nonce), 'Cache-Control': 'no-cache', 'Referrer-Policy': 'strict-origin',
+          });
+        }
+        if (await serveFile(res, cfg.consoleNextDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': CONSOLE_CSP, 'Cache-Control': rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache', 'Referrer-Policy': 'no-referrer' })) return;
         throw new HttpError(404, 'not_found', 'Not found.');
       }
       if (url.pathname === '/console' || url.pathname.startsWith('/console/')) {

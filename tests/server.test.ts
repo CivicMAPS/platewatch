@@ -1193,6 +1193,121 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(feed.json.scans[0]).toMatchObject({ id: 's9', plate: 'ZQF907', hasThumb: true, hasEvidence: true, warning: s.warning });
   });
 
+  it('WS3: a sighting\'s detail holds its segment, restriction and segment scan set, newest first, officers by number only', async () => {
+    const seg = timed({ id: 'ws3-list', displayId: 'com-30001', segment: { street: 'Sample Street', fromStreet: 'Demo Road', toStreet: 'Example Parade', side: 'north', suburb: 'Testville' }, restrictions: [r2P({ id: 'ws3-r', description: '' })] });
+    const other = timed({ id: 'ws3-other', segment: { street: 'Mock Avenue', fromStreet: 'Trial Street', toStreet: 'Sample Road', side: 'east', suburb: 'Testville' } });
+    for (const l of [seg, other]) await db.query("insert into lists (id, type, source, body, updated_at, change_no) values ($1, 'timed', 'system', $2, now(), nextval('list_change_no'))", [l.id, l]);
+    await db.query("insert into observations (id, list_id, plate, status, started_at, data) values ('ws3-o', 'ws3-list', 'WSD301', 'overstay', $1, $2)", [new Date(t(7, 31)), { restrictionId: 'ws3-r', restrictionCode: '2P', startedAt: t(7, 31) }]);
+    const put = (id: string, at: number, o: { list?: string | null; obs?: string | null; plate?: string; outcome?: string; officer?: string; where?: [number, number, number] | null } = {}) =>
+      db.query(
+        `insert into scans (id, list_id, plate, plate_key, outcome, captured_at, lat, lng, accuracy_m, sha256, observation_id, officer_number, data)
+         values ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+        [id, o.list === undefined ? 'ws3-list' : o.list, o.plate ?? 'WSD301', o.outcome ?? 'recorded', new Date(at), o.where === null ? null : (o.where?.[0] ?? -37.81), o.where === null ? null : (o.where?.[1] ?? 144.96), o.where === null ? null : (o.where?.[2] ?? 6), 'c'.repeat(64), o.obs === undefined ? 'ws3-o' : o.obs, o.officer ?? '4471', { payment: { status: 'not_found', source: 'easypark' } }],
+      );
+    await put('ws3-1', t(7, 31), { officer: '6001' });
+    await put('ws3-2', t(7, 52), { officer: '5123', where: null });
+    await put('ws3-3', t(8, 5), { officer: '5123' });
+    await put('ws3-4', t(8, 28));
+    await put('ws3-5', t(10, 42), { outcome: 'overstay' });
+    // Left out: the same plate on another segment, another plate on this segment, and the same plate here in another timing.
+    await put('ws3-x-seg', t(9), { list: 'ws3-other', obs: 'ws3-o2' });
+    await put('ws3-x-plate', t(9, 1), { plate: 'WSD302' });
+    await put('ws3-x-obs', t(9, 2), { obs: 'ws3-o3' });
+    await db.query("insert into evidence (scan_id, sha256, mime, bytes) values ('ws3-5', $1, 'image/jpeg', $2)", ['c'.repeat(64), Buffer.from('jpeg')]);
+
+    const res = await call('GET', '/api/console/scans/ws3-3/detail', { staff: 'D1' });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    const d = res.json;
+    expect(d.scan).toMatchObject({ id: 'ws3-3', plate: 'WSD301', outcome: 'recorded', capturedAt: t(8, 5), officerNumber: '5123', location: { lat: -37.81, lng: 144.96, accuracyM: 6 }, hasEvidence: false, payment: { status: 'not_found' } });
+    expect(d.segment).toEqual({ listId: 'ws3-list', displayId: 'com-30001', street: 'Sample Street', fromStreet: 'Demo Road', toStreet: 'Example Parade', side: 'north', suburb: 'Testville' });
+    expect(d.restriction).toMatchObject({ code: '2P', limitMinutes: 120, days: expect.any(Array), startTime: expect.any(String), endTime: expect.any(String) });
+    expect(d.timing).toEqual({ observationId: 'ws3-o', startedAt: t(7, 31), status: 'overstay' });
+    expect(d.infringement).toBeNull();
+    expect(d.set.map((x: { id: string }) => x.id)).toEqual(['ws3-5', 'ws3-4', 'ws3-3', 'ws3-2', 'ws3-1']);
+    expect(d.setTotal).toBe(5);
+    expect(d.set[0]).toEqual({ id: 'ws3-5', capturedAt: t(10, 42), outcome: 'overstay', officerNumber: '4471', location: { lat: -37.81, lng: 144.96, accuracyM: 6 }, hasThumb: false, hasEvidence: true, warning: null, infringement: null, officerSource: null });
+    expect(d.setFirstAt).toBe(t(7, 31));
+    expect(d.set[3]).toMatchObject({ id: 'ws3-2', location: null });
+    // Owner 21/12/2026: an operational view shows officers by number only, never by name.
+    expect(JSON.stringify(d)).not.toMatch(/Officer 4471|Officer 5123|Sgt Lee|Dispatcher Kim/);
+
+    // How the officer was recorded travels with the number, as the Sightings rows show it (Codex P2 on #114).
+    await db.query("update scans set officer_source = 'upload' where id = 'ws3-4'");
+    await db.query("update scans set officer_number = null, claimed_officer = '6001' where id = 'ws3-1'");
+    const who = (await call('GET', '/api/console/scans/ws3-4/detail', { staff: 'D1' })).json;
+    expect(who.scan).toMatchObject({ officerNumber: '4471', officerSource: 'upload' });
+    expect(who.set.find((x: { id: string }) => x.id === 'ws3-1')).toMatchObject({ officerNumber: null, claimedOfficer: '6001' });
+    expect(who.set.find((x: { id: string }) => x.id === 'ws3-4')).toMatchObject({ officerSource: 'upload' });
+
+    // The restriction the handset saw at capture wins over the list as it is now (Codex P2 on #114).
+    await db.query(`update scans set data = data || '{"meta": {"restriction": {"id": "ws3-r", "code": "1P", "limitMinutes": 60, "days": [1, 2, 3, 4, 5], "startTime": "09:00", "endTime": "17:00", "description": ""}}}' where id = 'ws3-3'`);
+    expect((await call('GET', '/api/console/scans/ws3-3/detail', { staff: 'D1' })).json.restriction).toMatchObject({ code: '1P', limitMinutes: 60, startTime: '09:00', endTime: '17:00' });
+    // Without a snapshot (an older scan), the list's restriction.
+    expect((await call('GET', '/api/console/scans/ws3-4/detail', { staff: 'D1' })).json.restriction).toMatchObject({ code: '2P', limitMinutes: 120 });
+
+    // A scan with no timing: grouped with untimed scans of the same plate on the same segment on the same council day.
+    await put('ws3-u1', t(11), { obs: null });
+    await put('ws3-u2', t(11, 30), { obs: null });
+    await put('ws3-u0', t(11) - 86_400_000, { obs: null });
+    const untimed = (await call('GET', '/api/console/scans/ws3-u1/detail', { staff: 'D1' })).json;
+    expect(untimed.set.map((x: { id: string }) => x.id)).toEqual(['ws3-u2', 'ws3-u1']);
+    expect(untimed.timing).toBeNull();
+    expect(untimed.restriction).toBeNull();
+
+    // A scan with no segment: only itself.
+    await put('ws3-n', t(12), { list: null, obs: null });
+    const alone = (await call('GET', '/api/console/scans/ws3-n/detail', { staff: 'D1' })).json;
+    expect(alone).toMatchObject({ segment: null, set: [{ id: 'ws3-n' }], setTotal: 1 });
+
+    // At most 50 in the set, newest first; setTotal tells how many there are.
+    await db.query("insert into observations (id, list_id, plate, status, started_at, data) values ('ws3-big', 'ws3-list', 'WSD399', 'active', $1, '{}')", [new Date(t(6))]);
+    for (let i = 0; i < 55; i++) await put(`ws3-b${String(i).padStart(2, '0')}`, t(6) + i * 60_000, { plate: 'WSD399', obs: 'ws3-big' });
+    const big = (await call('GET', '/api/console/scans/ws3-b00/detail', { staff: 'D1' })).json;
+    expect(big.set).toHaveLength(50);
+    expect(big.set[0].id).toBe('ws3-b54');
+    expect(big.setTotal).toBe(55);
+    // "On segment" counts from the set's first scan, which is beyond the 50 listed (Codex P2 on #114).
+    expect(big.setFirstAt).toBe(t(6));
+    // An earlier scan keeps its warning and infringement, so the history shows them (Codex P2 on #114).
+    await db.query(`update scans set data = data || '{"warning": {"offenceCode": "702", "at": 0}}' where id = 'ws3-b52'`);
+    await db.query("insert into infringements (number, key_id, scan_id, officer_number, status, offence_code, issued_at, allocated_at) values ('WS3-702-B', $1, 'ws3-b51', '4471', 'issued', '702', $2, $2)", [key.keyId, new Date(t(7))]);
+    const marked = (await call('GET', '/api/console/scans/ws3-b54/detail', { staff: 'D1' })).json.set;
+    expect(marked[2]).toMatchObject({ id: 'ws3-b52', warning: { offenceCode: '702' }, infringement: null });
+    expect(marked[3]).toMatchObject({ id: 'ws3-b51', warning: null, infringement: { offenceCode: '702', status: 'issued' } });
+    await db.query("delete from infringements where number = 'WS3-702-B'");
+    expect(big.scan.id).toBe('ws3-b00');
+
+    // Unknown scan: 404. Staff auth applies.
+    expect((await call('GET', '/api/console/scans/nope/detail', { staff: 'D1' })).status).toBe(404);
+    expect((await call('GET', '/api/console/scans/ws3-3/detail', { token: 'wrong-token', device: false })).status).toBe(401);
+    // The lists here are only for this test: later tests count the lists the server holds.
+    await db.query("delete from lists where id in ('ws3-list', 'ws3-other')");
+  });
+
+  it('WS3: a sighting\'s detail names the infringement issued from it, so the drawer can open it', async () => {
+    await db.query("insert into scans (id, list_id, plate, plate_key, outcome, captured_at, sha256, data) values ('ws3-inf', null, 'WSD310', 'WSD310', 'overstay', $1, $2, '{}')", [new Date(t(9)), 'd'.repeat(64)]);
+    const inf = (number: string, status: string, o: { reissuedBy?: string; at?: number } = {}) =>
+      db.query("insert into infringements (number, key_id, scan_id, officer_number, status, offence_code, issued_at, allocated_at, reissued_by) values ($1, $2, 'ws3-inf', '4471', $3, '702', $4, $5, $6)", [number, key.keyId, status, o.at === undefined ? null : new Date(o.at), new Date(o.at ?? t(9)), o.reissuedBy ?? null]);
+    const none = (await call('GET', '/api/console/scans/ws3-inf/detail', { staff: 'D1' })).json;
+    expect(none.infringement).toBeNull();
+    // A number allocated and then cancelled is not an infringement.
+    await inf('WS3-702-C', 'cancelled');
+    expect((await call('GET', '/api/console/scans/ws3-inf/detail', { staff: 'D1' })).json.infringement).toBeNull();
+    // Issued, then voided by a reissue: the drawer opens the reissue, the infringement in force.
+    await inf('WS3-702-2', 'issued', { at: t(9, 10) });
+    await inf('WS3-702-1', 'voided', { at: t(9, 5), reissuedBy: 'WS3-702-2' });
+    expect((await call('GET', '/api/console/scans/ws3-inf/detail', { staff: 'D1' })).json.infringement).toEqual({ number: 'WS3-702-2', status: 'issued', offenceCode: '702' });
+
+    // Voided on its own (no reissue): the detail still names it, voided, for the drawer to open, but
+    // it is not in force, so the set does not give it as the scan's result (Codex P2 on #114).
+    await db.query("insert into scans (id, list_id, plate, plate_key, outcome, captured_at, sha256, data) values ('ws3-void', null, 'WSD311', 'WSD311', 'overstay', $1, $2, '{}')", [new Date(t(9)), 'd'.repeat(64)]);
+    await db.query("insert into infringements (number, key_id, scan_id, officer_number, status, offence_code, issued_at, allocated_at) values ('WS3-701-V', $1, 'ws3-void', '4471', 'voided', '701', $2, $2)", [key.keyId, new Date(t(9, 5))]);
+    const voided = (await call('GET', '/api/console/scans/ws3-void/detail', { staff: 'D1' })).json;
+    expect(voided.infringement).toEqual({ number: 'WS3-701-V', status: 'voided', offenceCode: '701' });
+    expect(voided.set).toEqual([expect.objectContaining({ id: 'ws3-void', infringement: null })]);
+    await db.query("delete from infringements where number in ('WS3-701-V', 'WS3-702-1', 'WS3-702-2', 'WS3-702-C')");
+  });
+
   it('payment lookup finds a paid session testers created', async () => {
     expect((await call('POST', '/api/console/paid-sessions', { staff: 'D1', body: { plate: '1qr6qx', source: 'easypark', sourceRef: '7514', segmentId: 'synthetic-1', parkingAreaId: '645', side: 'south', paidFrom: t(8, 0), paidTo: t(10, 15) } })).status).toBe(200);
     expect((await call('GET', `/api/payments/lookup?plate=1QR6QX&at=${t(9)}`)).json.sessions).toMatchObject([

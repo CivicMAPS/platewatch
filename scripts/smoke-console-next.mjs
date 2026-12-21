@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * The new React console (docs/plans/console-2027/ws1/WORKPLAN.md) at /console/next/: sign-in,
- * the shell and nav, every page's address, menus, reload, theme, phone menu, sign-out, and no
- * CSP violations. Needs a built server (npm run server:build) and console (npm run console:build),
+ * the shell and nav, every page's address, menus, reload, theme, phone menu, the sighting drawer
+ * (WS3), sign-out, and no CSP violations. Needs a built server (npm run server:build) and console (npm run console:build),
  * PostgreSQL (PLATEWATCH_TEST_DATABASE_URL, whose PlateWatch schemas it drops) and Chrome
  * (CHROME_PATH). Uses made-up staff only.
  */
@@ -61,6 +61,8 @@ async function clickUntil(p, sel, done, timeout = 15000) {
   }
 }
 const shown = (sel) => new Function(`const e = document.querySelector(${JSON.stringify(sel)}); return !!e && e.offsetParent !== null;`);
+// A fixed panel has no offsetParent: whether it is there at all.
+const there = (sel) => new Function(`return !!document.querySelector(${JSON.stringify(sel)});`);
 const gone = (sel) => new Function(`return !document.querySelector(${JSON.stringify(sel)});`);
 
 async function until(fn, what, timeout = 15000) {
@@ -70,6 +72,36 @@ async function until(fn, what, timeout = 15000) {
     await sleep(200);
   }
   throw new Error(`timed out waiting for ${what}`);
+}
+
+/** A made-up plate crop (48 × 18 JPEG), for the sighting drawer's crops and original. */
+const CROP = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAASADADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDlq6rRfB39q6VDff2h5Xm7vk8ndjDEddw9K5WvSvCWp6fb+GrSK4v7WKRd+UeZVI+dj0JqmIzf+Fe/9RX/AMl//sqP+Fe/9RX/AMl//sq6r+2dJ/6Cdl/4EJ/jR/bOk/8AQTsv/AhP8am7A46+8C/ZLC4uv7S3+TE0m3yMZwCcZ3e1cdXq2s6tpkmi30ceo2ju1vIqqs6kklTgAZrymqQMKKKKYgooooAKKKKAP//Z', 'base64');
+
+/**
+ * A stand-in for the Google Maps JavaScript API (served at its address, so the console's CSP is
+ * tested): a map that counts its pins and lines on its canvas.
+ */
+function googleMapsFixture() {
+  class LatLngBounds { points = []; extend(p) { this.points.push(p); } }
+  class Map {
+    constructor(canvas, o) { this.canvas = canvas; canvas.dataset.mapId = o.mapId; canvas.dataset.gestures = o.gestureHandling; }
+    fitBounds(b) { this.canvas.dataset.fitted = String(b.points.length); }
+  }
+  class Polyline {
+    constructor(o) { this.map = null; this.setMap(o.map); }
+    setMap(m) {
+      if (this.map) this.map.canvas.dataset.lines = String(Number(this.map.canvas.dataset.lines) - 1);
+      this.map = m;
+      if (m) m.canvas.dataset.lines = String(Number(m.canvas.dataset.lines ?? 0) + 1);
+    }
+  }
+  class Marker extends HTMLElement {
+    constructor({ map, title, content }) { super(); this.setAttribute('title', title); if (content) this.append(content); this.map = map; }
+    set map(m) { if (m) m.canvas.append(this); else this.remove(); }
+  }
+  customElements.define('fixture-map-marker', Marker);
+  window.google = { maps: { LatLngBounds, importLibrary: async (n) => (n === 'maps' ? { Map, Polyline } : { AdvancedMarkerElement: Marker }) } };
+  window.plateWatchGoogleMapsReady();
 }
 
 function check(ok, what, got) {
@@ -394,6 +426,143 @@ async function main() {
     check(sideways <= 390, 'on a phone the cards fit, with no sideways scroll', sideways);
     await p.screenshot({ path: join(shots, 'console-next-sightings-phone.png') });
     await p.setViewport({ width: 1440, height: 900 });
+
+    // The sighting drawer (WS3, ws3/designs approved 21/12/2026): a set of five scans of one plate on
+    // one segment, one with no location and one whose original is not uploaded yet; and a one-scan sighting.
+    { const db = new pg.Client({ connectionString: DB }); await db.connect();
+      const { table_schema: schema } = (await db.query("select table_schema from information_schema.tables where table_name = 'scans' and table_schema like 'platewatch\\_%'")).rows[0];
+      await db.query(`set search_path to "${schema}"`);
+      await db.query(`insert into observations (id, list_id, plate, status, started_at, data) values ('smk-obs', 'smk-l1', 'SMKSET', 'open', now() - interval '3 hours', '{"restrictionCode": "2P", "limitMinutes": 120}')`);
+      const fixes = [[-37.8401, 144.9605, 6], [-37.8403, 144.9608, 9], null, [-37.8405, 144.9612, 5], [-37.8406, 144.9614, 12]];
+      for (const [i, f] of fixes.entries()) {
+        await db.query(`insert into scans (id, plate, plate_key, outcome, captured_at, sha256, data, officer_number, list_id, observation_id, lat, lng, accuracy_m, thumb_jpeg)
+          values ($1, 'SMKSET', 'SMKSET', $2, now() - make_interval(mins => $3) - interval '5 seconds', 'x', $4, $5, 'smk-l1', 'smk-obs', $6, $7, $8, $9)`,
+          [`smk-set-${i + 1}`, i ? 'recorded' : 'overstay', i * 40, i ? '{}' : '{"payment": {"status": "not_found", "source": "easypark"}}', i % 2 ? '5123' : '4471', f?.[0] ?? null, f?.[1] ?? null, f?.[2] ?? null, CROP]);
+      }
+      await db.query("insert into evidence (scan_id, sha256, mime, bytes) values ('smk-set-1', $1, 'image/jpeg', $2)", [createHash('sha256').update(CROP).digest('hex'), CROP]);
+      await db.query(`insert into scans (id, plate, plate_key, outcome, captured_at, sha256, data, officer_number, lat, lng, accuracy_m, thumb_jpeg)
+        values ('smk-one', 'SMKONE', 'SMKONE', 'recorded', now() - interval '3 seconds', 'x', '{}', '4471', -37.84, 144.96, 4, $1)`, [CROP]);
+      await db.end(); }
+    // Google Maps, from its own address, through the console's CSP (a build with a Maps key).
+    const mapsCdp = await p.createCDPSession();
+    await mapsCdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://maps.googleapis.com/maps/api/js?*' }] });
+    mapsCdp.on('Fetch.requestPaused', ({ requestId }) => void mapsCdp.send('Fetch.fulfillRequest', {
+      requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'application/javascript' }], body: Buffer.from(`(${googleMapsFixture})();`).toString('base64'),
+    }).catch(() => undefined));
+    const drawer = '[data-testid=sighting-drawer]';
+    const drawerText = () => p.$eval(drawer, (e) => e.textContent);
+    await p.goto(`${ORIGIN}/console/next/sightings`);
+    await until(() => p.evaluate(() => !!document.querySelector('[data-scan-row="smk-set-2"]')), 'the sighting rows');
+    // The row's Map link keeps its own Enter and click: the drawer does not open (Codex P2 on #114).
+    // The link opens a new tab: close any that opened.
+    await p.focus('[data-scan-row="smk-set-1"] a');
+    await p.keyboard.press('Enter');
+    await p.evaluate(() => document.querySelector('[data-scan-row="smk-set-1"] a').click());
+    await sleep(600);
+    for (const t of (await browser.pages()).filter((x) => x !== p)) await t.close();
+    await p.bringToFront();
+    check(await p.evaluate(gone(drawer)), 'Enter or a click on a row\'s Map link follows the link and does not open the drawer', 'closed');
+    // A real click (it focuses the row, which the drawer gives the focus back to).
+    await p.click('[data-scan-row="smk-set-2"]');
+    await until(() => p.evaluate(shown(drawer)), 'the drawer');
+    await until(() => p.evaluate(shown('[data-testid=sighting-earlier]')), 'the drawer cards');
+    check((await p.$eval('[data-scan-row="smk-set-2"]', (r) => r.getAttribute('aria-selected'))) === 'true', 'one click on a row opens the drawer, and the row stays marked', 'marked');
+    const fields = await p.$eval('[data-testid=sighting-fields]', (e) => e.textContent);
+    check((await p.$eval(`${drawer} h2`, (e) => e.textContent)).includes('SMKSET') && fields.includes('Overstay') && fields.includes('Officer4471') && fields.includes('Sample St, Testville')
+      && fields.includes('Restriction2P') && /On segment2 h 40 m since \d\d:\d\d/.test(fields) && fields.includes('GPS±6 m') && fields.includes('Not found · easypark'),
+      'an earlier row opens the sighting at its most recent scan: captured, result, officer number, segment, restriction, time on segment, GPS and payment', fields);
+    check(!(await drawerText()).includes('Demo Officer'), 'the drawer shows officers by number only', 'numbers');
+    check(await p.evaluate(() => !!document.querySelector('style[nonce]')), 'the page has the nonced <style> that Google Maps takes its nonce from', 'style[nonce]');
+    const mapState = await p.$eval('[data-testid=sighting-map]', (e) => e.dataset.map);
+    if (process.env.PLATEWATCH_SMOKE_GOOGLE_MAPS) check(mapState === 'google', 'the map is Google Maps', mapState);
+    await until(() => p.$$eval('[data-testid=sighting-map] [data-pin]', (x) => x.length === 4), 'the pins');
+    const pins = await p.$$eval('[data-testid=sighting-map] [data-pin]', (x) => x.map((e) => e.dataset.pin).sort());
+    check(JSON.stringify(pins) === '["1","2","4","5"]' && (await p.$eval('[data-testid=map-no-location]', (e) => e.textContent)) === '1 of 5 with no location',
+      `the map card (${mapState}): a numbered pin for each scan with a location, and how many have none`, pins);
+    if (mapState === 'google') check((await p.$eval('[data-testid=sighting-map] [data-lines]', (e) => e.dataset.lines)) === '1', 'the segment is drawn on the map', 'line');
+    const earlier = await p.$eval('[data-testid=sighting-earlier]', (e) => e.textContent);
+    check(earlier.includes('Earlier on this segment · 3') && earlier.includes('No location') && earlier.includes('pin 4') && earlier.includes('pin 5') && earlier.includes('5123'),
+      'the earlier scans from the third, each with its officer and pin or No location', earlier);
+    await until(() => p.$eval('[data-testid=crop-latest] img', (i) => i.complete && i.naturalWidth > 0), 'the latest crop');
+    check((await p.$eval('[data-testid=crop-previous]', (e) => e.textContent)).includes('Last seen for segment') && !!(await p.$('[data-testid=crop-previous] [data-testid=crop-pending]')),
+      'two crops; the one whose original is not uploaded is marked', 'pending');
+    await p.screenshot({ path: join(shots, 'console-next-sighting-drawer.png') });
+
+    await clickUntil(p, '[data-testid=crop-latest]', there('[data-testid=image-viewer]'));
+    await until(() => p.$eval('[data-testid=image-original]', (i) => i.complete && i.naturalWidth === 48), 'the original');
+    check((await p.$eval('[data-testid=image-viewer]', (e) => e.textContent)).includes('Shown as stored'), 'a crop opens the stored original, as stored', 'original');
+    await p.screenshot({ path: join(shots, 'console-next-sighting-image.png') });
+    await p.keyboard.press('Escape');
+    await until(() => p.evaluate(gone('[data-testid=image-viewer]')), 'the viewer to close');
+    check(await p.evaluate(shown(drawer)), 'Escape closes the viewer and leaves the drawer open', 'open');
+    await clickUntil(p, '[data-testid=crop-previous]', shown('[data-testid=image-pending]'));
+    check((await p.$eval('[data-testid=image-pending]', (e) => e.textContent)).includes('The handset still holds this image'), 'an original not yet uploaded: the viewer says the handset holds it', 'pending');
+    await clickUntil(p, '[data-testid=image-close]', gone('[data-testid=image-viewer]'));
+
+    // By keyboard, so the focus can be seen to come back to the control.
+    await p.focus('[data-testid=map-enlarge]');
+    await p.keyboard.press('Enter');
+    await until(() => p.evaluate(there('[data-testid=map-big]')), 'the enlarged map');
+    await until(() => p.$$eval('[data-testid=map-big-tile] [data-pin]', (x) => x.length === 4), 'the enlarged pins');
+    const key = await p.$$eval('[data-testid=map-key] li', (x) => x.map((e) => e.textContent));
+    const box = await p.$eval('[data-testid=map-big] [role=dialog]', (e) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), w: Math.round(r.width) }; });
+    check(key.length === 5 && key[2].includes('no location') && box.x === 720 && box.w < 1440, 'the map enlarges to the middle of the screen, with a key to its pins', { key, box });
+    await p.screenshot({ path: join(shots, 'console-next-sighting-map.png') });
+    await p.keyboard.press('Escape');
+    await until(() => p.evaluate(gone('[data-testid=map-big]')), 'the map to return');
+    check(await p.evaluate(shown(drawer)) && (await p.evaluate(() => document.activeElement?.dataset.testid)) === 'map-enlarge', 'Escape returns the map to the card; the drawer stays', 'restored');
+    await clickUntil(p, '[data-testid=map-enlarge]', there('[data-testid=map-big]'));
+    await clickUntil(p, '[data-testid=map-restore]', gone('[data-testid=map-big]'));
+    check(true, 'its corner control returns it too', 'restored');
+
+    await p.keyboard.press('Escape');
+    await until(() => p.evaluate(gone(drawer)), 'the drawer to close');
+    check((await p.evaluate(() => document.activeElement?.dataset.scanRow)) === 'smk-set-2', 'Escape closes the drawer and the focus returns to the row', 'row');
+
+    // One scan: the second crop is "Not available", no time on segment and no earlier card; the backdrop closes it.
+    // Rows and drawer both show the council's time (owner 21/12/2026), though this browser runs in UTC.
+    const oneRow = await p.$eval('[data-scan-row="smk-one"] td', (e) => e.textContent.trim());
+    await p.focus('[data-scan-row="smk-one"]');
+    await p.keyboard.press('Enter');
+    await until(() => p.evaluate(shown('[data-testid=crop-none]')), 'the one-scan drawer');
+    const one = await drawerText();
+    check(one.includes('Last seen for segment:Not available') && !one.includes('On segment') && !(await p.$('[data-testid=sighting-earlier]')) && !(await p.$('[data-testid=map-no-location]')),
+      'with one scan: "Not available", no time on segment and no earlier scans (Enter opens a row)', one.slice(0, 120));
+    const captured = await p.$eval('[data-testid=sighting-fields] dd', (e) => e.textContent);
+    check(captured.slice(0, 5) === oneRow.slice(0, 5) && captured.slice(11, 16) === oneRow.slice(6, 11), 'the row shows the council\'s time, as the drawer does', { oneRow, captured });
+    await p.screenshot({ path: join(shots, 'console-next-sighting-one.png') });
+    await p.mouse.click(200, 450);
+    await until(() => p.evaluate(gone(drawer)), 'the drawer to close');
+    check((await p.evaluate(() => document.activeElement?.dataset.scanRow)) === 'smk-one', 'the shaded page closes the drawer; the focus returns to the row', 'row');
+
+    // An infringement issued from the sighting: its only action opens the notice.
+    await p.click('[data-scan-row="smoke-scan-SMK702"]');
+    await until(() => p.evaluate(shown('[data-testid=open-infringement]')), 'Open infringement');
+    check((await p.$eval(`${drawer} footer`, (e) => e.textContent)).includes(n1), 'an infringement issued from it: Open infringement, with its number', n1);
+    await clickUntil(p, '[data-testid=drawer-close]', gone(drawer));
+    check((await p.evaluate(() => document.activeElement?.dataset.scanRow)) === 'smoke-scan-SMK702', 'the close button closes it; the focus returns to the row', 'row');
+    await clickUntil(p, '[data-scan-row="smoke-scan-SMK702"]', shown('[data-testid=open-infringement]'));
+    await clickUntil(p, '[data-testid=open-infringement]', shown(`[data-testid=inf-detail-body][data-number="${n1}"]`));
+    check((await path()) === `/console/next/infringements/${n1}`, 'Open infringement opens its page', await path());
+
+    // Phone: the drawer fills the screen, and so does the enlarged map.
+    await p.setViewport({ width: 390, height: 844 });
+    await p.goto(`${ORIGIN}/console/next/sightings`);
+    await until(() => p.evaluate(() => !!document.querySelector('[data-scan-row="smk-set-1"]')), 'the phone cards');
+    await clickUntil(p, '[data-scan-row="smk-set-1"]', shown(drawer));
+    await until(() => p.evaluate(shown('[data-testid=sighting-earlier]')), 'the phone drawer');
+    const wide = await p.$eval(drawer, (e) => Math.round(e.getBoundingClientRect().width));
+    check(wide === 390, 'on a phone the drawer fills the screen', wide);
+    await p.screenshot({ path: join(shots, 'console-next-sighting-phone.png') });
+    await clickUntil(p, '[data-testid=map-enlarge]', there('[data-testid=map-big]'));
+    const full = await p.$eval('[data-testid=map-big] [role=dialog]', (e) => { const r = e.getBoundingClientRect(); return `${Math.round(r.width)}×${Math.round(r.height)}`; });
+    check(full === '390×844', 'on a phone the enlarged map fills the screen', full);
+    await p.screenshot({ path: join(shots, 'console-next-sighting-phone-map.png') });
+    await p.keyboard.press('Escape');
+    await p.keyboard.press('Escape');
+    await until(() => p.evaluate(gone(drawer)), 'the phone drawer to close');
+    await p.setViewport({ width: 1440, height: 900 });
+    await mapsCdp.detach();
 
     // Review requests: a customer's request is open; a supervisor closes it with an outcome.
     await p.goto(`${ORIGIN}/console/next/reviews`);

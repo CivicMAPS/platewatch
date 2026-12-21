@@ -104,6 +104,12 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 21/12/2026 · Switchover plan (`SWITCHOVER.md`)
+
+- The owner asked for a plan to make `/console/` the new console (WS1 step 6). It is in `SWITCHOVER.md`; nothing is built.
+- **Findings:** every old tab is ported; the only old-console API the new one does not call is the branch-wide `GET /api/console/audit` (3g). The Roster shift-tick fallback in `ON_DUTY_SQL` is the one behaviour still tied to the old console.
+- **Next:** the owner's answers to `SWITCHOVER.md` §6 (Q1–Q5), then one PR as in §3.
+
 ### 21/12/2026 · WS3: two more Codex P2 findings fixed (#114)
 
 - The drawer now marks an officer number that may not belong to the officer at capture, as the Sightings rows do: a number sent by an older handset, and a number claimed on another officer's handset. The detail and its set carry `officerSource` and `claimedOfficer`. Rows and drawer share one component (`features/sightings/Officer.tsx`, with `officerOf` in `drawerLogic.ts`). Server and unit tests added.

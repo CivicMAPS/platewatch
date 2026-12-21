@@ -27,6 +27,11 @@ describe('WS7: the Armstrong St republish', () => {
       ['a2', 'copp-a2:west:all', '24', ['23', '23B', '24B'], ['p23', 'p23b', 'p24', 'p24b']],
     ]);
   });
+  it('an onboarded kerb (linking ID in its external ID) is found by its display ID (Codex P2 on #126)', () => {
+    const onboarded = { ...kerb('a4', 'Armstrong Street', '23', 'east'), externalId: '482771930-a4:east:all', displayId: 'copp-a4' };
+    const noDisplay = { ...kerb('a5', 'Armstrong Street', '24', 'west'), displayId: undefined };
+    expect(borderStreetKerbs([...lists(), onboarded, noDisplay], ARMSTRONG_STREET).kerbs.map((k) => k.id)).toEqual(['a1', 'a2', 'a4', 'a5']);
+  });
   it('stops on a missing or doubled permit list, or a kerb of another area', () => {
     const ls = lists().filter((l) => l.id !== 'p24b');
     ls.push(permitList('p23x', 'copp-rpa-23 '), kerb('a3', 'Armstrong Street', '25', 'east'));

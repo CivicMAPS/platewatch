@@ -24,7 +24,8 @@ export interface BorderStreetResult {
   problems: string[];
 }
 
-const councilOf = (l: TimedList) => /^(?:\d+-)?([a-z]{2,8})-/.exec(l.externalId ?? l.displayId ?? '')?.[1];
+/** The kerb's council: from its display ID (which keeps the council code), else its external ID, as the engine does. */
+const councilOf = (l: TimedList) => [l.displayId, l.externalId].map((x) => /^(?:\d+-)?([a-z]{2,8})-/.exec(x ?? '')?.[1]).find(Boolean);
 const nameKey = (s: string) => s.trim().toUpperCase().replace(/\s+/g, ' ');
 
 export function borderStreetKerbs(lists: readonly PlateList[], plan: BorderStreetPlan): BorderStreetResult {

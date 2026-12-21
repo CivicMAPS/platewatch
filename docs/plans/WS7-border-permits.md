@@ -79,3 +79,9 @@ npm run border:kerbs -- ~/ws7/armstrong-street.backup.json ~/ws7/copp-lists.back
 - **Problem:** the handset's Release (JSON) and Tables (CSV) exports wrote only the kerb's own RPA. A re-import therefore turned a boundary kerb into a single-area one.
 - **Fix:** the export now assigns the kerb's own RPA zone first, then one zone per accepted area. The import reads the first RPA as `rpa` and the rest as `acceptedAreas`. A split by RPA keeps them too.
 - **Test:** `tests/kerbsideRelease.test.ts` (fails without the fix).
+
+### 21/12/2026 · Codex P2 on #126: onboarded kerbs missed by the republish script
+
+- **Problem:** the script read the council from `externalId` first. On an onboarded kerb that ID starts with the linking ID (`482771930-…`), so the kerb was skipped.
+- **Fix:** the script now reads `displayId` first, as the engine does.
+- **Test:** `tests/borderKerbs.test.ts` (fails without the fix).

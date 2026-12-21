@@ -70,7 +70,7 @@ Read this section first. It is the whole state of the console rebuild and the wo
    - Console: turn `console-app/src/features/lists/ListEditor.tsx`'s read-only kerb view into the form, with fields modelled on the handset's `src/ui/views/listForm.ts`. Add "Publish list…" to the report drawer's actions (`ReportsPage.tsx`, beside Link and Close) to open it prefilled.
    - Tests: a server test, logic tests and a smoke step in `scripts/smoke-console-next.mjs`.
    - Afterwards, remove the sentence "Its restrictions and signs are published from the kerb release, not edited on handsets" from the editor if it no longer fits.
-2. ~~**The switch from `/console/` to the new console**~~: approved and built 21/12/2026 (PR #130, `SWITCHOVER.md`); deploy pending.
+2. ~~**The switch from `/console/` to the new console**~~: built (PR #130) and deployed 21/12/2026 (deploy plan §18).
 3. **WS2 sightings** (paged and filtered scans API, then its interface), then **WS3** (the sighting drawer) and **WS4** (the dashboard), per their branches' plans.
 4. Rename the "Payments" section to the notice life cycle (decision 3a); Payments becomes a page inside it.
 5. Service request (Code 21) trails, when service requests exist (decision 3b).
@@ -101,6 +101,11 @@ Read this section first. It is the whole state of the console rebuild and the wo
 - With every commit, add an entry to this log and record an Empirical memory (category build, tags platewatch, console-rebuild, work-history, handoff).
 
 ## Log
+
+### 21/12/2026 · Switchover deployed
+
+- #130 merged (`3efd6a2`) and deployed server-only (task definition `:21`, no tag). `/console/` is the React console live; `/console/next/…` redirects. Details and rollback in `DEPLOY-standalone-server.md` §18.
+- **Open:** P8 handset checks (owner), including a soft Code 1 reaching dispatch signed on by Code 2.
 
 ### 21/12/2026 · Switchover built: `/console/` is the new console (PR #130)
 

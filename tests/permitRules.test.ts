@@ -163,3 +163,48 @@ it('checks calendar dates before treating a permit as current', async () => {
     expect(permitValidity({ validFrom: '', validTo }, at(2026, 1, 1)).status).toBe('expired');
   }
 });
+
+describe('WS7: a boundary kerb accepts the areas it is signed for (owner 21/12/2026)', () => {
+  // Made-up permits; Armstrong St: east side RPA 23, west side RPA 24, both accept 23, 23B, 24, 24B.
+  const kerb = (rpa: string, street: string, acceptedAreas?: string[]) =>
+    timed({ rpa, externalId: 'copp-seg-7', segment: { ...timed().segment, street }, ...(acceptedAreas ? { acceptedAreas } : {}) });
+  const east = kerb('23', 'Armstrong Street', ['24', '23B', '24B']);
+  const west = kerb('24', 'Armstrong Street', ['23', '23B', '24B']);
+  const nimmo = kerb('24', 'Nimmo Street');
+  const permit = (no: string, rpa: string, council = 'copp') => {
+    const a = allow(['BRD001']);
+    Object.assign(a.entries[0]!, { permitNo: no, rpa, council: { code: council }, validFrom: '2026-01-01', validTo: '2026-12-31', address: { streetNumber: '9', street: 'Pickles Street' } });
+    return [a];
+  };
+  const t = at(2026, 12, 21, 10, 0);
+  const scope = (l: Parameters<typeof findPermits>[1], p: ReturnType<typeof permit>) => findPermits('BRD001', l, p, t)[0]?.scope;
+
+  it('a border permit (23B) applies on both sides of Armstrong St, not on another street of either area', () => {
+    const border = permit('PKCB/09999/2026', '23B');
+    expect(scope(east, border)).toBe('applies');
+    expect(scope(west, border)).toBe('applies');
+    expect(scope(nimmo, border)).toBe('other_area');
+    expect(scope(kerb('23', 'Pickles Street'), border)).toBe('other_area');
+  });
+  it('an RPA 24 permit applies on the east side (RPA 23); an RPA 23 permit on the west side (RPA 24)', () => {
+    expect(scope(east, permit('PKRP/09998/2026', '24'))).toBe('applies');
+    expect(scope(west, permit('PKRP/09997/2026', '23'))).toBe('applies');
+  });
+  it('unchanged elsewhere: an RPA 23 permit on Nimmo St (RPA 24); a single-area kerb accepts only its own area', () => {
+    expect(scope(nimmo, permit('PKRP/09997/2026', '23'))).toBe('other_area');
+    expect(scope(kerb('23', 'Armstrong Street'), permit('PKRP/09998/2026', '24'))).toBe('other_area');
+  });
+  it('council-scoped: another council\'s area 24 does not apply', () => {
+    expect(scope(east, permit('', '24', 'com'))).toBe('other_area');
+  });
+  it('the kerb as a permit zone accepts the same areas', () => {
+    expect(scope(kerbPermitZone(east), permit('PKRP/09998/2026', '24'))).toBe('applies');
+    expect(scope(kerbPermitZone(east), permit('PKCB/09999/2026', '24B'))).toBe('applies');
+    expect(scope(kerbPermitZone(nimmo), permit('PKCB/09999/2026', '23B'))).toBe('other_area');
+  });
+  it('an area permit tag applies on a kerb that accepts its area', () => {
+    const tag: PlateFlag = { key: 'BRD001', plate: 'BRD001', kind: 'permit', createdAt: 0, sourceScanId: 's', confirmedDay: '', where: { council: 'copp', rpa: '24' } };
+    expect(flagApplies(tag, east)).toBe(true);
+    expect(flagApplies(tag, kerb('23', 'Pickles Street'))).toBe(false);
+  });
+});

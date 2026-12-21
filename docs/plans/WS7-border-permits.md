@@ -24,12 +24,17 @@ Q4, answered 21/12/2026 with the owner's CoPP permit code table. It replaces the
 
 Owner's words: "area permits are applicable anywhere within the applicable area except outside commercial properties".
 
+Q1, answered 21/12/2026 ("build acceptedAreas"):
+
+- a kerb keeps `rpa` as its own area and lists the other areas it accepts in `acceptedAreas`;
+- a border permit (23B) then counts only on kerbs that list 23B, which gives decision 3 without a street check;
+- this makes Q2 unnecessary.
+
 ## Open
 
-- Q1: the data model for the areas a kerb accepts.
-- Q2: where a border permit's street(s) come from.
-- Q3: whether the other border areas are done now.
+- Q3: whether the other border areas are done now. It's a data job: the `permit_area` column or the kerb editor.
 - Commercial-frontage exception: not modelled yet (no kerb flag exists).
+- The Armstrong St republish file: built from the server's lists, never committed.
 
 ## Log
 
@@ -43,3 +48,11 @@ Owner's words: "area permits are applicable anywhere within the applicable area 
 - Side effects:
   - CoPP resident permits no longer go through the GPS address match;
   - a PKRP, PKRC or PKCB record now needs `parkingAreaCode` to pass `validatePermitRecord`.
+
+### 21/12/2026 · `acceptedAreas` on kerbs
+
+- **Engine:** `kerbAreas()` gives a kerb's own area and its other accepted areas. `findPermits`, `zoneScope` (through `kerbPermitZone`, and permit-zone lists) and `flagApplies` all use it.
+- **Importer:** `permit_area` = `23;24;23B;24B`. The first value is `rpa`; the rest become `acceptedAreas`. A bad code is reported and left out. A re-import that gives `permit_area` replaces the list or clears it. The geometry importer takes the first value as the zone.
+- **Backup:** keeps area codes only, in upper case, without repeats or the kerb's own area.
+- **Kerb form:** the console editor has an "Also accepts" field, which needs the kerb's own RPA. "No residential permit restrictions" clears the list, on the handset form too.
+- **Console:** the list summary includes `acceptedAreas`. The RPA filter, its choices, the search and the row text all show the other areas, e.g. `RPA 23 (+24, 23B, 24B)`. The handset search index includes them too.

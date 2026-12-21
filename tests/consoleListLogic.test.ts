@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NO_FILTERS, combineRepeats, listChanges, repeatedIn, withEntryIds, isAddOnlyFile, listsInFile, sameNamesInFile, scannedWarning, duplicateGroups, filterLists, kerbKey, listNameKey, nameGroupsById, whereLine, type ListSummary } from '../console-app/src/features/lists/listLogic';
+import { NO_FILTERS, combineRepeats, listChanges, repeatedIn, withEntryIds, isAddOnlyFile, listsInFile, sameNamesInFile, scannedWarning, duplicateGroups, filterLists, kerbKey, listNameKey, nameGroupsById, whereLine, areasOf, type ListSummary } from '../console-app/src/features/lists/listLogic';
 
 const seg = (o: Partial<NonNullable<ListSummary['segment']>> = {}) => ({ street: 'Smoke Street', fromStreet: 'First Road', toStreet: 'End Lane', side: 'north', suburb: 'Testville', subFrom: '', subTo: '', placed: true, ...o });
 const list = (o: Partial<ListSummary>): ListSummary => ({ id: 'x', type: 'timed', source: 'system', name: 'X', entries: null, updatedAt: 0, payStay: [], meters: [], codes: [], ...o });
@@ -99,5 +99,19 @@ describe('refreshLists (Codex P2 on #112)', () => {
     expect(qc.getQueryState(['list', 'a'])?.isInvalidated).toBe(true);
     expect(qc.getQueryState(['lists'])?.isInvalidated).toBe(true);
     expect(qc.getQueryState(['audit', 'x'])?.isInvalidated).toBe(false);
+  });
+});
+
+describe('WS7: the RPA filter shows every area a kerb accepts', () => {
+  it('filters, offers and shows the other areas', () => {
+    const east = list({ id: 'e', rpa: '23', acceptedAreas: ['24', '23B', '24B'], segment: seg({ street: 'Armstrong Street' }) });
+    const nimmo = list({ id: 'n', rpa: '24', segment: seg({ street: 'Nimmo Street' }) });
+    const by = (rpa: string) => filterLists([east, nimmo], { ...NO_FILTERS, rpa }, new Map(), new Map(), new Set()).map((l) => l.id);
+    expect(by('24')).toEqual(['e', 'n']);
+    expect(by('23B')).toEqual(['e']);
+    expect(by('23')).toEqual(['e']);
+    expect(areasOf([east, nimmo])).toEqual(['23', '23B', '24', '24B']);
+    expect(whereLine(east)).toContain('RPA 23 (+24, 23B, 24B)');
+    expect(filterLists([east, nimmo], { ...NO_FILTERS, q: 'rpa 23b' }, new Map(), new Map(), new Set()).map((l) => l.id)).toEqual(['e']);
   });
 });

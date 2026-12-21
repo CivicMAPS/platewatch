@@ -56,7 +56,7 @@ placeholder: officers can find it and scan against it, and it shows *Restriction
 | `between_from`, `between_to` | ✔ | `Montague Street`, `Ferrars Street` | Cross streets or boundaries, in either order. |
 | `side` | | `north` | `both` (default), `north`, `south`, `east`, `west`, `centre` (median), `odd`, `even`. |
 | `part_from`, `part_to` | | `Bay 58`, `Bay 72` | Where signs change part way along: a bay, an address or a cross street. |
-| `permit_area` | | `7` | Residential permit area code (exported as `copp-rpa-7`, so the same number in another council stays distinct). |
+| `permit_area` | | `7` or `23;24;23B;24B` | Residential permit area code (exported as `copp-rpa-7`, so the same number in another council stays distinct). A boundary kerb lists its own area first, then the other areas it accepts, separated by `;` (border permits included). The first value is the kerb's area; the rest are stored as `acceptedAreas`. |
 | `parking_area` | | `645` | Parking area number (one per segment). Kerb plate = area + bay (`64558`). |
 | `easypark_areas` | | `7514;7515` | Separated by `;`. |
 | `paystay_zones` | | `338851200001` or `33883296:GLP1` | Separated by `;`. Add `:meter` to tie a meter to the zone (repeat the zone for each meter: `33883296:GLP1;33883296:GLP4`). |

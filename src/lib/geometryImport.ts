@@ -721,7 +721,8 @@ export function catalogueFromSegmentCsv(rows: readonly (readonly string[])[], co
     if (!id) continue;
     const s = out.get(id) ?? { segmentId: id, street: r[c.road]?.trim() ?? '', fromStreet: r[c.from]?.trim() ?? '', toStreet: r[c.to]?.trim() ?? '', zoneIds: [] };
     for (const [i, scheme] of [[c.zone, 'patrol'], [c.rpa, 'rpa']] as const) {
-      const code = i >= 0 ? r[i]?.trim().toLowerCase() : '';
+      // permit_area may list other accepted areas after the kerb's own (WS7: "23;24;23B"): the zone is the first.
+      const code = i >= 0 ? (r[i]?.split(/[;,|]/)[0] ?? '').trim().toLowerCase() : '';
       if (code && /^[a-z0-9-]+$/.test(code)) { const z = `${council}-${scheme}-${code}`; if (!s.zoneIds.includes(z)) s.zoneIds.push(z); }
     }
     out.set(id, s);

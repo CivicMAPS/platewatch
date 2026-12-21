@@ -42,6 +42,13 @@ export function readFilters(p: URLSearchParams): Filters {
   };
 }
 
+/**
+ * The view to show: on a phone, 50 a page (it has no page size), at the page holding the first row
+ * of the address's page; elsewhere, the address as it is.
+ */
+export const viewFor = (f: Filters, phone: boolean): Filters =>
+  phone && f.size !== 50 ? { ...f, size: 50, page: Math.floor(((f.page - 1) * f.size) / 50) + 1 } : f;
+
 /** The address for these filters: only what is set, page 1 and 50 left out. */
 export function writeFilters(f: Filters): URLSearchParams {
   const p = new URLSearchParams();

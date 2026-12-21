@@ -354,6 +354,14 @@ async function main() {
     check((await p.$eval('[data-testid=sightings-new]', (e) => e.textContent)).startsWith('1 new sighting since this page opened') && (await range()).startsWith('51–'),
       'on page 2 a new scan shows a bar, and the rows stay put', await p.$eval('[data-testid=sightings-new]', (e) => e.textContent));
     await p.screenshot({ path: join(shots, 'console-next-sightings-new.png') });
+    // Returning to the window does not refresh a later page (Codex P2 on #125): wait until its rows are
+    // stale, then focus the window; the rows and the bar stay.
+    const firstRow = await p.$eval('[data-scan-row]', (r) => r.dataset.scanRow);
+    await sleep(11000);
+    await p.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await sleep(2500);
+    check((await p.$eval('[data-scan-row]', (r) => r.dataset.scanRow)) === firstRow && (await p.evaluate(shown('[data-testid=sightings-new]'))),
+      'returning to the window keeps page 2 and its new-sightings bar', firstRow);
     await p.goBack();
     await until(async () => (await qs()) === '', 'back to page 1');
     check((await range()).startsWith('1–50'), 'Back returns to page 1', await range());
@@ -366,6 +374,12 @@ async function main() {
 
     // Phone: cards, the Filters button, and the sheet's Show N.
     await p.setViewport({ width: 390, height: 844 });
+    await p.goto(`${ORIGIN}/console/next/sightings`);
+    await until(() => p.evaluate(shown('[data-testid=sightings-cards]')), 'the phone cards');
+    // An address with 100 a page opens on a phone at 50 a page (Codex P2 on #125).
+    await p.goto(`${ORIGIN}/console/next/sightings?size=100`);
+    await until(async () => (await range()).startsWith('1–50 of'), 'the phone range');
+    check((await p.$$eval('[data-scan-row]', (r) => r.length)) === 50, 'a phone shows 50 a page, as its pager counts, whatever the address says', await range());
     await p.goto(`${ORIGIN}/console/next/sightings`);
     await until(() => p.evaluate(shown('[data-testid=sightings-cards]')), 'the phone cards');
     await clickUntil(p, '[data-testid=filters-open]', shown('[data-testid=filters-sheet] [role=dialog]'));

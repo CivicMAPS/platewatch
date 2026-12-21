@@ -11,7 +11,7 @@ import { Icon } from '../../components/Icon';
 import { ApiError, api } from '../../lib/api';
 import { useAuth } from '../auth/auth-context';
 import {
-  apiQuery, areaOptions, cleared, councilToday, filterCount, officerOptions, outcomeTag, readFilters, SIZES, typeOptions, valueLabel, writeFilters,
+  apiQuery, areaOptions, cleared, councilToday, filterCount, officerOptions, outcomeTag, readFilters, SIZES, typeOptions, valueLabel, viewFor, writeFilters,
   type Choices, type Filters,
 } from './sightingsLogic';
 
@@ -92,8 +92,9 @@ function Controls({ f, set, choices, today, every, branchName, block = false }: 
 export default function SightingsPage() {
   const { auth } = useAuth();
   const [params, setParams] = useSearchParams();
-  const f = readFilters(params);
   const phone = usePhone();
+  // A phone pages by 50 whatever the address says, starting at the page that holds its first row.
+  const f = viewFor(readFilters(params), phone);
   const today = councilToday(auth?.timeZone);
   const go = (g: Filters) => setParams(writeFilters(g));
   const set = (g: Partial<Filters>) => go({ ...f, ...g, page: 'page' in g ? g.page! : 1 });
@@ -115,7 +116,8 @@ export default function SightingsPage() {
   const ready = own.isSuccess || own.isError;
   const pageQ = useQuery({
     queryKey: ['sightings', qs], enabled: ready, placeholderData: keepPreviousData,
-    refetchInterval: f.page === 1 ? 4000 : false,
+    // Page 1 stays live; a later page keeps its rows until Back to newest, so nothing else refreshes it.
+    refetchInterval: f.page === 1 ? 4000 : false, refetchOnWindowFocus: f.page === 1, refetchOnReconnect: f.page === 1,
     queryFn: () => api<Page>('GET', `/api/console/scans?${qs}`),
   });
   // On a later page, how many sightings have arrived since it opened.
@@ -230,7 +232,7 @@ export default function SightingsPage() {
       ) : null}
       {body}
       {data && data.total ? (
-        <Pager page={f.page} size={phone ? 50 : f.size} total={data.total} compact={phone} sizes={SIZES} testId="sightings-pager"
+        <Pager page={f.page} size={f.size} total={data.total} compact={phone} sizes={SIZES} testId="sightings-pager"
           onPage={(page) => set({ page })} onSize={(size) => set({ size, page: 1 })} />
       ) : null}
       {phone && sheet ? (

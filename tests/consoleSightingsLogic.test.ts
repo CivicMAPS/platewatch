@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { dateLabel, pageList } from '../console-app/src/components/filterParts';
 import {
-  apiQuery, areaOptions, cleared, councilToday, filterCount, officerOptions, outcomeTag, readFilters, typeOptions, valueLabel, writeFilters, type Choices,
+  apiQuery, areaOptions, cleared, councilToday, filterCount, officerOptions, outcomeTag, readFilters, typeOptions, valueLabel, viewFor, writeFilters, type Choices,
 } from '../console-app/src/features/sightings/sightingsLogic';
 
 const P = (s: string) => new URLSearchParams(s);
@@ -32,6 +32,14 @@ describe('sightings filters in the address', () => {
     expect(apiQuery(f, false)).toBe('today=1&page=2&size=50');
     expect(apiQuery(f, true)).toBe('today=1&branch=all&page=2&size=50');
     expect(apiQuery(readFilters(P('branch=parking')), true, 1, 50)).toBe('branch=parking&page=1&size=50');
+  });
+
+  it('pages by 50 on a phone, at the page holding the first row (Codex P2 on #125)', () => {
+    const f = readFilters(P('size=100&page=2'));
+    expect(viewFor(f, true)).toMatchObject({ size: 50, page: 3 });
+    expect(apiQuery(viewFor(f, true), false)).toBe('page=3&size=50');
+    expect(viewFor(readFilters(P('size=150&page=1')), true)).toMatchObject({ size: 50, page: 1 });
+    expect(viewFor(f, false)).toBe(f);
   });
 
   it('counts and clears the four filters, keeping the branch and page size', () => {

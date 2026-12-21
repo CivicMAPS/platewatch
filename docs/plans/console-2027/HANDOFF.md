@@ -122,6 +122,10 @@ Read this section first. It is the whole state of the console rebuild and the wo
 - Tests: `tests/consoleSightingsLogic.test.ts` (10), one more in `tests/sightings.test.ts`. Smoke: 18 new Sightings checks (each control, address, reload, clear, paging, the new-sightings bar, back and forward, page size, phone sheet); screenshots `console-next-sightings-*.png`.
 - Not in the smoke: the governance branch control in the browser (the smoke signs in with the roster). The server side is in `tests/sightingsGovernance.test.ts`; the query in the logic test.
 - Checks: typecheck; Vitest 145 files, 1,871 passed; build, server:build, console:build; smoke:console-next; smoke:backend 20/20.
+- Codex on `5b48a68`, two P2 findings, both fixed:
+  - A phone opened at `size=100` or more fetched that many rows but paged by 50. It now pages by 50 from the page holding the first row (`viewFor`).
+  - A later page still refreshed when the window regained focus or the network came back, moving its rows. Only page 1 refreshes now.
+  - Each has a check that fails without its fix: a logic test and a smoke check for the phone, and a smoke check for the focus refresh.
 
 ### 20/12/2026 · WS2 part A2: Sightings across branches for governance (#113)
 

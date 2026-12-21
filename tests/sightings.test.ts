@@ -89,7 +89,7 @@ describe.runIf(!!URL_)('sightings paging and filters (PostgreSQL)', () => {
     await staff({ id: 'O4402', name: 'Trial Officer', role: 'officer', officerNumber: '4402' });
     await db.query("update staff set active = false where id = 'O4402'");
 
-    await list(db, 'L1', { type: 'timed', name: 'Sample St', patrolZone: '9', patrolZoneName: 'Sample Central' });
+    await list(db, 'L1', { type: 'timed', name: 'Sample St', patrolZone: '9', patrolZoneName: 'Sample Central', segment: { street: 'Sample St', suburb: 'Testville', side: 'N' } });
     await list(db, 'L2', { type: 'permit_zone', name: 'Demo Rd', patrolZone: '3', rpa: '12' });
     await list(db, 'L3', null);
     await db.query("insert into devices (key_id, public_jwk) values ('k1', '{}')");
@@ -177,6 +177,16 @@ describe.runIf(!!URL_)('sightings paging and filters (PostgreSQL)', () => {
     expect((await ids('today=1&type=recorded')).ids).toEqual(['a2', 'a7']);
   });
 
+  it('gives each row its infringement in force and its street, for the one-line row', async () => {
+    const rows = (await get('/api/console/scans?today=1')).json.scans as Record<string, any>[];
+    const by = (id: string) => rows.find((x) => x.id === id)!;
+    expect(by('a1')).toMatchObject({ infringement: { offenceCode: '701', status: 'paid' }, place: { street: 'Sample St', suburb: 'Testville' } });
+    expect(by('a4').infringement).toEqual({ offenceCode: '728', status: 'issued' });
+    // A cancelled allocation is not in force; a list with no segment has no street.
+    expect(by('a5').infringement).toBeUndefined();
+    expect(by('a3').place).toBeUndefined();
+  });
+
   it('filters by officer, one who has left included', async () => {
     expect((await ids('officer=4402')).ids).toEqual(['a4']);
     expect((await ids('officer=5123')).ids).toEqual(['a3']);
@@ -212,12 +222,14 @@ describe.runIf(!!URL_)('sightings paging and filters (PostgreSQL)', () => {
     expect(r.json.types.map((t: { value: string }) => t.value)).toEqual(['701', '702', '728', 'overstay', 'permit_valid', 'within_allowance', 'recorded']);
     expect(r.json.types[0]).toEqual({ value: '701', label: 'Parked longer than indicated', group: 'offence' });
     expect(r.json.officers).toEqual([
-      { number: '4402', name: 'Trial Officer', left: true },
-      { number: '4471', name: 'Demo Officer', left: false },
-      { number: '5123', name: 'Test Officer', left: false },
+      { number: '4402', left: true },
+      { number: '4471', left: false },
+      { number: '5123', left: false },
       { number: '7000', left: true },
       { number: '9999', left: true },
     ]);
+    // Owner 21/12/2026: an operational view shows officers by number only, never by name.
+    expect(JSON.stringify(r.json)).not.toMatch(/Demo Officer|Test Officer|Trial Officer/);
   });
 
   it('needs a console sign-in', async () => {

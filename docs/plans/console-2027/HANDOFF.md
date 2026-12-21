@@ -142,6 +142,36 @@ Read this section first. It is the whole state of the console rebuild and the wo
 - The design and four questions for the owner are in `ws3/designs/README.md`.
 - Nothing is built. Next: the owner's answers. Then the WS3 API (`GET /api/console/scans/:id/detail`), after WS2 Part A, which another session is building on #113.
 
+### 21/12/2026 · WS2: officers by number only (branch `claude/ws2-officer-numbers`)
+
+- Owner rule (21/12/2026): an operational view never shows an officer's name, only the number.
+- `server/sightings.ts`: `GET /api/console/sightings/filters` no longer returns officer names, on this branch or across branches.
+- Tests in `tests/sightings.test.ts` and `tests/sightingsGovernance.test.ts` expect numbers only. They failed before the change.
+- The WS2 mock's officer chip and picker show numbers. `sightings-desktop-officer`, `-empty` and `-governance` were regenerated.
+
+### 21/12/2026 · WS2 part B: the Sightings page, paged and filtered
+
+- Branch `claude/console-ws2-sightings-ui`, from `main` after #113. Checked first for overlap with the other agents:
+  - WS3 (#114) has the drawer's server route and will build the drawer in `features/sightings/`, opened from these rows. Part B does not build the drawer.
+  - The WS2 officer-name fix on the server is with the WS3 agent. Part B does not touch the filter choices on the server; the page shows numbers only whatever it gets.
+  - WS4 (#115) is a plan only.
+- `console-app/src/components/`: `FilterBar` (with `FilterControl`, a control that opens a panel), `Combo` (matches anywhere, keyboard up, down, Enter, Escape), `DateRange` (Today only, From, To in council days), `Pager` (range, page numbers, page size; ‹ › only on a phone), `filterParts.ts` (their pure parts).
+- `features/sightings/SightingsPage.tsx`, as designed and approved on 20/12:
+  - Date, Area, Type and Officer controls; × on each and Clear N; the filters and page in the address, so reload, back and forward keep the view.
+  - Governance staff get a Branch control and start on Every branch, with a Branch column.
+  - One line per row and one outcome tag ("701 · Infringement", "702 · Warning"). The date is hidden with Today, the Officer column with one officer.
+  - Page 1 refreshes every 4 seconds. On a later page the rows stay put and a bar counts new sightings, with Back to newest.
+  - Phone: cards, a Filters button with the filters beside it, and a sheet whose Show N applies them.
+  - Officers by number only (owner, 21/12/2026).
+- `server/sightings.ts` (additive): each row adds `infringement` (offence code and status, in force: issued, void requested or paid) and `place` (its kerb list's street and suburb).
+- Tests: `tests/consoleSightingsLogic.test.ts` (10), one more in `tests/sightings.test.ts`. Smoke: 18 new Sightings checks (each control, address, reload, clear, paging, the new-sightings bar, back and forward, page size, phone sheet); screenshots `console-next-sightings-*.png`.
+- Not in the smoke: the governance branch control in the browser (the smoke signs in with the roster). The server side is in `tests/sightingsGovernance.test.ts`; the query in the logic test.
+- Checks: typecheck; Vitest 145 files, 1,871 passed; build, server:build, console:build; smoke:console-next; smoke:backend 20/20.
+- Codex on `5b48a68`, two P2 findings, both fixed:
+  - A phone opened at `size=100` or more fetched that many rows but paged by 50. It now pages by 50 from the page holding the first row (`viewFor`).
+  - A later page still refreshed when the window regained focus or the network came back, moving its rows. Only page 1 refreshes now.
+  - Each has a check that fails without its fix: a logic test and a smoke check for the phone, and a smoke check for the focus refresh.
+
 ### 20/12/2026 · WS2 part A2: Sightings across branches for governance (#113)
 
 - Control migration `C004_governance`: table `governance_grants`, at most one open grant per account.

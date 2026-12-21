@@ -146,8 +146,9 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
           ), 'kerb-segment')}
           {section('Enforcement area', (
             <div className="grid gap-1">
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[1fr_2fr_1fr]">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[1fr_2fr_1fr_1.5fr]">
                 {text('patrolZone', 'Patrol zone no.')}{text('patrolZoneName', 'Zone name')}{text('rpa', 'RPA', { ph: 'Optional' })}
+                {text('acceptedAreas', 'Also accepts', { ph: 'e.g. 24, 23B' })}
               </div>
               {flag('noTimedRestrictions', 'No timed restrictions')}
               {flag('noPermitRestrictions', 'No residential permit restrictions')}

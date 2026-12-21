@@ -286,6 +286,8 @@ export function listFormView(params: Record<string, string>, app: App): View {
       // Owner 11/12/2026: a segment checked as having none keeps its place in the coverage, without rules.
       if (cleaned.noTimedRestrictions) cleaned.restrictions = [];
       else delete cleaned.noTimedRestrictions;
+      // The other accepted areas (WS7, edited in the console) go with the RPA.
+      if (cleaned.noPermitRestrictions || !cleaned.rpa) delete cleaned.acceptedAreas;
       if (cleaned.noPermitRestrictions) {
         delete cleaned.rpa;
         cleaned.allowListIds = [];

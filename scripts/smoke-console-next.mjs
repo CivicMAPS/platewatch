@@ -192,6 +192,15 @@ async function main() {
     // A second permit list named like the first, held from before such names were refused (publish refuses it now).
     await db.query(`insert into lists (id, type, source, owner_officer, body, updated_at, updated_by, change_no)
       select 'rpa-09', type, source, owner_officer, body || '{"id": "rpa-09", "name": "COPP-RPA-09", "entries": []}'::jsonb, updated_at, updated_by, nextval('list_change_no') from lists where id = 'rpa-9'`);
+    // Sightings to page and filter (WS2 part B): 60 made-up scans over the last hour, on two kerb lists.
+    await db.query(`insert into lists (id, type, source, body, updated_at, change_no) values
+      ('smk-l1', 'timed', 'system', '{"name": "Sample St", "patrolZone": "09", "patrolZoneName": "Sample Central", "rpa": "09", "segment": {"street": "Sample St", "suburb": "Testville", "side": "N", "points": [{"lat": -37.84, "lng": 144.96}, {"lat": -37.841, "lng": 144.962}]}}', now(), nextval('list_change_no')),
+      ('smk-l2', 'timed', 'system', '{"name": "Demo Rd", "patrolZone": "4", "rpa": "12", "segment": {"street": "Demo Rd", "suburb": "Testville", "side": "S", "points": [{"lat": -37.84, "lng": 144.96}, {"lat": -37.841, "lng": 144.962}]}}', now(), nextval('list_change_no'))`);
+    await db.query(`insert into scans (id, plate, plate_key, outcome, captured_at, sha256, data, officer_number, list_id)
+      select 'smk-s' || lpad(g::text, 2, '0'), 'SMS' || lpad(g::text, 3, '0'), 'SMS' || lpad(g::text, 3, '0'),
+        (array['recorded', 'overstay', 'permit_valid', 'within_allowance'])[1 + (g / 2) % 4], now() - (g || ' minutes')::interval - interval '30 seconds', 'x', '{}',
+        case when g % 3 = 0 then '5123' else '4471' end, case when g % 2 = 0 then 'smk-l1' else 'smk-l2' end
+      from generate_series(1, 60) g`);
     // Duty is for staff with an account: give the made-up officer one (development auth has no accounts).
     await db.query("update staff set account_id = gen_random_uuid() where id = 'O1'");
     await db.end(); }
@@ -278,6 +287,113 @@ async function main() {
     const scanRow = await p.$eval('[data-scan-row="smoke-scan-SMK702"]', (r) => r.textContent);
     check(scanRow.includes('SMK702') && scanRow.includes('4471') && scanRow.includes('Not found · easypark') && scanRow.includes('Map'), 'a synced scan is listed with its officer, payment check and map link', scanRow);
     await p.screenshot({ path: join(shots, 'console-next-sightings.png') });
+
+    // Sightings filters and paging (WS2 part B, ws2/designs): each control, the address, reload,
+    // back and forward, the new-sightings bar on page 2, and the phone's filter sheet.
+    const qs = () => p.evaluate(() => new URLSearchParams(location.search).toString());
+    const rowsText = () => p.$$eval('[data-scan-row]', (r) => r.map((x) => x.textContent));
+    const heads = () => p.$$eval('[data-testid=sightings-table] th', (h) => h.map((x) => x.textContent));
+    const pick = async (ctl, typed, value, shot) => {
+      await clickUntil(p, `[data-testid=${ctl}] > span > button`, () => !!document.querySelector('[role=dialog] [role=combobox]'));
+      await p.type('[role=dialog] [role=combobox]', typed);
+      if (shot) await p.screenshot({ path: join(shots, shot) });
+      await clickUntil(p, `[role=dialog] [role=option][data-value="${value}"]`, () => !document.querySelector('[role=dialog] [role=combobox]'));
+    };
+    const range = () => p.$eval('[data-testid=page-range]', (e) => e.textContent);
+    await until(async () => (await range()).startsWith('1–50 of '), 'the pager');
+    const all = Number((await range()).split(' of ')[1].replace(/,/g, ''));
+    check(all >= 61 && (await rowsText()).length === 50, 'Sightings shows 50 a page, newest first, with the total', await range());
+    check(!(await p.$('[data-testid=filter-branch]')), 'no branch control without a governance grant', 'none');
+
+    await pick('filter-area', '09', 'rp:09', 'console-next-sightings-area.png');
+    check((await qs()) === 'area=rp%3A09', 'Area: typing 09 finds RPA-09, and the address keeps it', await qs());
+    await until(async () => (await rowsText()).length > 0 && (await rowsText()).every((t) => t.includes('Sample St')), 'the area rows');
+    check((await p.$eval('[data-testid=filter-area]', (e) => e.textContent)).includes('RPA-09'), 'the set control shows RPA-09', 'RPA-09');
+
+    await pick('filter-type', 'over', 'overstay');
+    await until(async () => (await rowsText()).length > 0 && (await rowsText()).every((t) => t.includes('Overstay')), 'the overstay rows');
+    check((await qs()) === 'area=rp%3A09&type=overstay', 'Type: Overstay, with the area, meets both', await qs());
+
+    // Officer by keyboard: type, then Enter on the first match; the Officer column hides.
+    await clickUntil(p, '[data-testid=filter-officer] > span > button', () => !!document.querySelector('[role=dialog] [role=combobox]'));
+    await p.type('[role=dialog] [role=combobox]', '447');
+    const officerOpts = await p.$$eval('[role=dialog] [role=option]', (o) => o.map((x) => x.textContent));
+    check(officerOpts.length === 1 && officerOpts[0] === '4471', 'officers are offered by number only', officerOpts);
+    await p.keyboard.press('Enter');
+    await until(async () => (await qs()).includes('officer=4471'), 'the officer filter');
+    await until(async () => !(await heads()).includes('Officer'), 'the Officer column hidden');
+    check(!(await heads()).includes('Officer'), 'with one officer chosen, the Officer column is hidden', await heads());
+
+    await clickUntil(p, '[data-testid=filter-date] > span > button', shown('[data-testid=date-today]'));
+    await clickUntil(p, '[data-testid=date-today]', () => new URLSearchParams(location.search).get('today') === '1');
+    await p.keyboard.press('Escape');
+    await until(async () => (await heads())[0] === 'Time', 'the Time column');
+    check((await heads())[0] === 'Time', 'Today only: the first column shows the time only', await heads());
+    const filtered = await rowsText();
+    await p.screenshot({ path: join(shots, 'console-next-sightings-filtered.png') });
+
+    await p.reload();
+    await until(async () => (await rowsText()).length === filtered.length && (await heads())[0] === 'Time', 'the reloaded view');
+    check(JSON.stringify(await rowsText()) === JSON.stringify(filtered) && (await p.$eval('[data-testid=filters-clear]', (e) => e.textContent)) === 'Clear 4',
+      'reload keeps the four filters and their rows', await qs());
+
+    await clickUntil(p, '[data-testid=filter-type-remove]', () => !new URLSearchParams(location.search).has('type'));
+    check(!(await qs()).includes('type'), '× removes one filter', await qs());
+    await clickUntil(p, '[data-testid=filters-clear]', () => location.search === '');
+    await until(async () => (await rowsText()).length === 50, 'every sighting again');
+    check((await qs()) === '', 'Clear removes them all', await qs());
+
+    await clickUntil(p, '[data-testid=page-2]', () => new URLSearchParams(location.search).get('page') === '2');
+    await until(async () => (await range()).startsWith('51–'), 'page 2');
+    check((await range()).startsWith('51–'), 'page 2 shows the next 50', await range());
+    { const db = new pg.Client({ connectionString: DB }); await db.connect();
+      const { table_schema: schema } = (await db.query("select table_schema from information_schema.tables where table_name = 'scans' and table_schema like 'platewatch\\_%'")).rows[0];
+      await db.query(`insert into "${schema}".scans (id, plate, plate_key, outcome, captured_at, sha256, data, officer_number) values ('smk-new', 'SMSNEW', 'SMSNEW', 'recorded', now(), 'x', '{}', '4471')`);
+      await db.end(); }
+    await until(() => p.evaluate(shown('[data-testid=sightings-new]')), 'the new sightings bar', 20000);
+    check((await p.$eval('[data-testid=sightings-new]', (e) => e.textContent)).startsWith('1 new sighting since this page opened') && (await range()).startsWith('51–'),
+      'on page 2 a new scan shows a bar, and the rows stay put', await p.$eval('[data-testid=sightings-new]', (e) => e.textContent));
+    await p.screenshot({ path: join(shots, 'console-next-sightings-new.png') });
+    // Returning to the window does not refresh a later page (Codex P2 on #125): wait until its rows are
+    // stale, then focus the window; the rows and the bar stay.
+    const firstRow = await p.$eval('[data-scan-row]', (r) => r.dataset.scanRow);
+    await sleep(11000);
+    await p.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await sleep(2500);
+    check((await p.$eval('[data-scan-row]', (r) => r.dataset.scanRow)) === firstRow && (await p.evaluate(shown('[data-testid=sightings-new]'))),
+      'returning to the window keeps page 2 and its new-sightings bar', firstRow);
+    await p.goBack();
+    await until(async () => (await qs()) === '', 'back to page 1');
+    check((await range()).startsWith('1–50'), 'Back returns to page 1', await range());
+    await p.goForward();
+    await until(async () => (await qs()) === 'page=2', 'forward to page 2');
+    check(true, 'Forward returns to page 2', await qs());
+    await p.select('[data-testid=page-size]', '100');
+    await until(async () => (await range()).startsWith(`1–${Math.min(100, all + 1)} `), '100 a page');
+    check((await qs()) === 'size=100', 'a larger page size starts again at page 1', await qs());
+
+    // Phone: cards, the Filters button, and the sheet's Show N.
+    await p.setViewport({ width: 390, height: 844 });
+    await p.goto(`${ORIGIN}/console/next/sightings`);
+    await until(() => p.evaluate(shown('[data-testid=sightings-cards]')), 'the phone cards');
+    // An address with 100 a page opens on a phone at 50 a page (Codex P2 on #125).
+    await p.goto(`${ORIGIN}/console/next/sightings?size=100`);
+    await until(async () => (await range()).startsWith('1–50 of'), 'the phone range');
+    check((await p.$$eval('[data-scan-row]', (r) => r.length)) === 50, 'a phone shows 50 a page, as its pager counts, whatever the address says', await range());
+    await p.goto(`${ORIGIN}/console/next/sightings`);
+    await until(() => p.evaluate(shown('[data-testid=sightings-cards]')), 'the phone cards');
+    await clickUntil(p, '[data-testid=filters-open]', shown('[data-testid=filters-sheet] [role=dialog]'));
+    await p.screenshot({ path: join(shots, 'console-next-sightings-phone-filters.png') });
+    await pick('filter-type', 'valid', 'permit_valid');
+    await until(async () => /^Show \d/.test(await p.$eval('[data-testid=filters-show]', (e) => e.textContent)), 'the count');
+    check((await qs()) === '', 'the sheet waits for Show', await qs());
+    await clickUntil(p, '[data-testid=filters-show]', gone('[data-testid=filters-sheet]'));
+    await until(async () => (await rowsText()).length > 0 && (await rowsText()).every((t) => t.includes('Valid permit')), 'the valid permit cards');
+    check((await qs()) === 'type=permit_valid', 'Show applies the sheet\'s filters', await qs());
+    const sideways = await p.evaluate(() => document.documentElement.scrollWidth);
+    check(sideways <= 390, 'on a phone the cards fit, with no sideways scroll', sideways);
+    await p.screenshot({ path: join(shots, 'console-next-sightings-phone.png') });
+    await p.setViewport({ width: 1440, height: 900 });
 
     // Review requests: a customer's request is open; a supervisor closes it with an outcome.
     await p.goto(`${ORIGIN}/console/next/reviews`);

@@ -122,15 +122,25 @@ const ms = (d: Date | null | undefined) => (d ? d.getTime() : null);
 type ScanRow = {
   id: string; plate: string; outcome: string; captured_at: Date; officer_number: string | null; officer_source: string | null; claimed_officer: string | null;
   list_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null; has_thumb: boolean; has_evidence: boolean; payment: unknown; warning: unknown;
+  infringement: { offenceCode: string | null; status: string } | null; place: { street: string | null; suburb: string | null } | null;
   branch?: string;
 };
+/**
+ * A row's columns. WS2 part B: the infringement in force issued from the scan (for the one outcome
+ * tag, e.g. "701 · Infringement") and the street of its kerb list (the Location column).
+ */
 const columns = (schema?: string) => `s.id, s.plate, s.outcome, s.captured_at, s.officer_number, s.officer_source, s.claimed_officer, s.list_id, s.lat, s.lng, s.accuracy_m,
   (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, exists (select 1 from ${tableIn(schema)('evidence')} e where e.scan_id = s.id) as has_evidence,
-  s.data->'payment' as payment, s.data->'warning' as warning`;
+  s.data->'payment' as payment, s.data->'warning' as warning,
+  (select json_build_object('offenceCode', i.offence_code, 'status', i.status) from ${tableIn(schema)('infringements')} i
+    where i.scan_id = s.id and i.status in ('issued', 'void_requested', 'paid') order by i.issued_at desc nulls last limit 1) as infringement,
+  (select json_build_object('street', l.body->'segment'->>'street', 'suburb', l.body->'segment'->>'suburb') from ${tableIn(schema)('lists')} l
+    where l.id = s.list_id and l.body is not null and coalesce(l.body->'segment'->>'street', '') <> '') as place`;
 const scanOut = (s: ScanRow) => ({
   id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, officerSource: s.officer_source ?? null,
   ...(s.claimed_officer ? { claimedOfficer: s.claimed_officer } : {}), listId: s.list_id,
   location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning,
+  ...(s.infringement ? { infringement: s.infringement } : {}), ...(s.place ? { place: s.place } : {}),
   ...(s.branch ? { branch: s.branch } : {}),
 });
 
@@ -172,15 +182,16 @@ async function filterChoices(q: Pick<Db, 'query'>, branches: readonly (SearchBra
     `select distinct value from (${branches.map((b) => `select body->>'rpa' as value from ${tableIn(b.schema)('lists')} where body is not null and coalesce(body->>'rpa', '') <> ''`).join(' union all ')}) a order by 1`,
   );
   // Officers of each branch, those who have left included, and any number a scan was credited to
-  // that is no longer on the roster.
-  const officers = await q.query<{ number: string; name: string | null; active: boolean | null; branch: string }>(
+  // that is no longer on the roster. By number only: an operational view never shows an officer's
+  // name (owner 21/12/2026).
+  const officers = await q.query<{ number: string; active: boolean | null; branch: string }>(
     branches.map((b) => {
       const t = tableIn(b.schema);
-      return `select o.number, st.name, st.active, $${params.push(b.key)}::text as branch from (
+      return `select o.number, st.active, $${params.push(b.key)}::text as branch from (
          select officer_number as number from ${t('staff')} where officer_number is not null
          union select distinct officer_number from ${t('scans')} where officer_number is not null
        ) o left join ${t('staff')} st on st.officer_number = o.number`;
-    }).join(' union all ') + ' order by 1, 4',
+    }).join(' union all ') + ' order by 1, 3',
     params,
   );
   const several = branches.length > 1 || !!branches[0]?.schema;
@@ -191,7 +202,7 @@ async function filterChoices(q: Pick<Db, 'query'>, branches: readonly (SearchBra
       ...OFFENCE_TYPES.map((code) => ({ value: code, label: offenceLabel(code), group: 'offence' as const })),
       ...Object.entries(OUTCOME_TYPES).map(([value, label]) => ({ value, label, group: 'outcome' as const })),
     ],
-    officers: officers.rows.map((x) => ({ number: x.number, ...(x.name ? { name: x.name } : {}), left: x.active !== true, ...(several ? { branch: x.branch } : {}) })),
+    officers: officers.rows.map((x) => ({ number: x.number, left: x.active !== true, ...(several ? { branch: x.branch } : {}) })),
   };
 }
 

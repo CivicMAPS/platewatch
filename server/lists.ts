@@ -256,13 +256,13 @@ export function registerLists(
     // street, cross streets, suburb, side and part, PEA, RPA, payment numbers, sign codes, permits).
     const { rows } = await db.query<Row & {
       entries: number | null; name: string | null; segment: Record<string, unknown> | null; external_id: string | null; display_id: string | null;
-      patrol_zone: string | null; patrol_zone_name: string | null; rpa: string | null; council_code: string | null;
+      patrol_zone: string | null; patrol_zone_name: string | null; rpa: string | null; accepted_areas: unknown[] | null; council_code: string | null;
       pay_stay: unknown[]; meters: unknown[]; codes: unknown[]; controls: unknown[]; plates: unknown[]; permit_nos: unknown[];
     }>(
       `select id, type, source, owner_officer, updated_at, deleted_at, updated_by, change_no,
               body->>'name' as name, jsonb_array_length(coalesce(body->'entries', '[]'::jsonb)) as entries,
               body->'segment' as segment, body->>'externalId' as external_id, body->>'displayId' as display_id,
-              body->>'patrolZone' as patrol_zone, body->>'patrolZoneName' as patrol_zone_name, body->>'rpa' as rpa, body->>'councilCode' as council_code,
+              body->>'patrolZone' as patrol_zone, body->>'patrolZoneName' as patrol_zone_name, body->>'rpa' as rpa, body->'acceptedAreas' as accepted_areas, body->>'councilCode' as council_code,
               jsonb_path_query_array(body, '$.payment.payStay[*].zone') as pay_stay, jsonb_path_query_array(body, '$.payment.meters[*].id') as meters,
               jsonb_path_query_array(body, '$.restrictions[*].code') as codes, jsonb_path_query_array(body, '$.untimedControls[*].control') as controls,
               jsonb_path_query_array(body, '$.entries[*].plate') as plates, jsonb_path_query_array(body, '$.entries[*].permitNo') as permit_nos
@@ -286,7 +286,7 @@ export function registerLists(
         ...(l.segment ? { segment: seg(l.segment) } : {}),
         ...(l.external_id ? { externalId: l.external_id } : {}), ...(l.display_id ? { displayId: l.display_id } : {}),
         ...(l.patrol_zone ? { patrolZone: l.patrol_zone } : {}), ...(l.patrol_zone_name ? { patrolZoneName: l.patrol_zone_name } : {}),
-        ...(l.rpa ? { rpa: l.rpa } : {}), ...(l.council_code ? { councilCode: l.council_code } : {}),
+        ...(l.rpa ? { rpa: l.rpa } : {}), ...(Array.isArray(l.accepted_areas) && strs(l.accepted_areas).length ? { acceptedAreas: strs(l.accepted_areas) } : {}), ...(l.council_code ? { councilCode: l.council_code } : {}),
         payStay: strs(l.pay_stay), meters: strs(l.meters), codes: strs([...(l.codes ?? []), ...(l.controls ?? [])]),
         ...(l.type === 'allow' || l.type === 'hot' ? { plates: strs(l.plates), permitNos: strs(l.permit_nos) } : {}),
       })),

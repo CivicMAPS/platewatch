@@ -279,6 +279,16 @@ function backupFromObject(raw: unknown, streamed?: { scans: ScanRecord[]; dismis
       if (pts) seg.points = pts;
       else delete seg.points;
     }
+    // Other accepted permit areas (WS7): area codes only, the kerb's own area left out.
+    if (l.type === 'timed' || l.type === 'permit_zone') {
+      const own = typeof l.rpa === 'string' ? l.rpa.trim().toUpperCase() : '';
+      const areas = Array.isArray(l.acceptedAreas)
+        ? [...new Set((l.acceptedAreas as unknown[]).filter((x): x is string => typeof x === 'string').map((x) => x.trim().toUpperCase()))]
+          .filter((x) => /^\d{1,2}[A-Z]?$/.test(x) && x !== own)
+        : [];
+      if (areas.length) l.acceptedAreas = areas;
+      else delete l.acceptedAreas;
+    }
     // Re-derive keys so tampered/old keys cannot cause false matches.
     if ((l.type === 'allow' || l.type === 'hot') && Array.isArray(l.entries)) {
       l.entries = (l.entries as Record<string, unknown>[])

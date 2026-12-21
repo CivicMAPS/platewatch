@@ -102,6 +102,14 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 22/12/2026 · Review fixes (PR #132 findings)
+
+- **F2:** `GET /api/console/alerts` returns every open alert; only closed history (`?all=1`) is capped at 200. Code 1 first.
+- **F4:** page state kept across navigation (`lib/kept.ts`) is cleared at sign-out, so the next person starts with no search or selection.
+- **F5 (interim):** `GET /api/console/lists` returns `total` and `truncated` and orders by id after the name. Past 5,000 lists the Lists page warns and turns off "select all matching". Server pagination is still to do.
+- **F8:** duty times and day words ("today", "yesterday") use the council's zone (`auth.timeZone`, default Australia/Melbourne), not the browser's. Other `stamp`/`clock` displays still use the browser's zone: owner to decide.
+- **Open:** F1 (who a soft Code 1 reaches) waits on the owner's policy answer.
+
 ### 21/12/2026 · Switchover deployed
 
 - #130 merged (`3efd6a2`) and deployed server-only (task definition `:21`, no tag). `/console/` is the React console live; `/console/next/…` redirects. Details and rollback in `DEPLOY-standalone-server.md` §18.

@@ -104,6 +104,33 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 21/12/2026 · WS3 drawer, map and image viewer built (#114)
+
+- A Sightings row opens the drawer by click, tap, Enter or Space. The row stays marked, and closing by ×, Escape or the backdrop returns the focus to it. Files: `features/sightings/SightingDrawer.tsx`, `drawerLogic.ts`, and the row wiring in `SightingsPage.tsx`.
+- The drawer is 520 px, and full screen on a phone. Its cards: map, most recent scan, and earlier on this segment (from the third scan). Officers are shown by number only. Its only action is "Open infringement"; for another branch's infringement it shows the number without a link, because the Infringements page reads only this branch.
+- An earlier row opens the sighting at its most recent scan (a second detail request), as the design's "Most recent scan" card needs.
+- `components/MapTile.tsx`, WS1's map tile, built here:
+  - Google Maps, with Map ID `aadaf0ce47fb616839a32e81` unless the build sets `VITE_GOOGLE_MAPS_MAP_ID`.
+  - Numbered pins, newest first, with the latest gold and larger; the segment drawn in gold.
+  - Without Maps (no key, offline or refused), a plain plan of the pins and line.
+  - Enlarged: in the middle of the screen on a desktop and full screen on a phone, with a key. Escape or its corner control returns it.
+- Image viewer: shows the stored original as stored. When the original is not uploaded yet, it says the handset still holds it.
+- `Drawer` gained `width`, `label` and `footer`. It now keeps the focus when the page redraws (Sightings refreshes every 4 s).
+- Server:
+  - The crop and original routes (`/api/console/scans/:id/thumb`, `/api/console/evidence/:scanId`) moved to `server/sightings.ts`. They take `?branch=` for governance, reading that branch's own photo store (`governance.photos(contextId)` in `server/main.ts`).
+  - `/console/next/` pages get a fresh nonce for each request, and a CSP widened for Google Maps as Google lists it.
+  - The page's empty `<style>` carries that nonce: Maps copies it onto the styles it adds. This was checked against the real Maps script, with no violations. The current `/console/` keeps its own CSP.
+  - The referrer for `/console/next/` is now `strict-origin` (origin only) so the Maps key's site restriction works.
+- CI: the console is built with a stand-in Maps key, and `smoke:console-next` serves a Maps stand-in at Google's address and requires the Google path.
+- Tests:
+  - `tests/consoleSightingDrawer.test.ts`.
+  - The branch images test in `tests/sightingsGovernance.test.ts`, which fails without the change.
+  - The nonce test in `tests/consoleNext.test.ts`.
+- Checks: typecheck; Vitest 147 files, 1,905 passed; build, server:build, console:build; smoke:console-next.
+- For the owner:
+  - The new CSP keeps `'unsafe-eval'` and `blob:` because Google lists them. They could not be tested without a real key.
+  - The drawer shows times in the council's time zone. The Sightings rows use the browser's.
+
 ### 21/12/2026 · WS3 server: the drawer opens other branches' rows for governance (#114)
 
 - On the owner's word, #113's branch (WS2 parts A1 and A2) was merged into #114. The merge is 6f38790; the HANDOFF log conflict was resolved by keeping both entries.

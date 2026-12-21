@@ -15,7 +15,8 @@
  * `limit` without `page` or `size` keeps the old shape (the latest N scans) for older callers.
  */
 import type { Db } from './db';
-import { HttpError, type Ctx, type Router } from './http';
+import { HttpError, send, type Ctx, type Router } from './http';
+import type { PhotoStorage } from './photoStorage';
 import { councilDay } from './safety';
 import { offenceLabel, type OffenceCode } from '../src/lib/offence';
 
@@ -145,7 +146,7 @@ const scanOut = (s: ScanRow) => ({
 });
 
 /** A branch a governance search reads: its schema, and the key and name it is shown by. */
-export type SearchBranch = { schema: string; key: string; name: string };
+export type SearchBranch = { schema: string; key: string; name: string; contextId?: string };
 
 /**
  * One page across several branch schemas of one council, in one statement: each branch's rows are
@@ -284,7 +285,13 @@ export interface SightingsHelpers {
    * governance grant; and the connection that reads them (the control pool, which can name every
    * branch schema of this database). Absent on a server without accounts (legacy paths, hosted).
    */
-  governance?: { branches: (accountId: string) => Promise<SearchBranch[] | null>; db: Pick<Db, 'query'> };
+  governance?: {
+    branches: (accountId: string) => Promise<SearchBranch[] | null>; db: Pick<Db, 'query'>;
+    /** WS3: a branch's photo store (each context keeps its photos under its own prefix). */
+    photos?: (contextId: string) => PhotoStorage | undefined;
+  };
+  /** This branch's photo store; absent, photos are only in the database. */
+  photos?: PhotoStorage;
   accountOf: (c: Ctx) => string | undefined;
 }
 
@@ -336,12 +343,40 @@ export function registerSightings(r: Router, db: Db, h: SightingsHelpers): void 
    */
   r.on('GET', '/api/console/scans/:id/detail', async (c) => {
     await h.staffAuth(c);
-    if (c.url.searchParams.get('branch') === 'all') throw bad('branch must be one branch key.');
-    const branches = await scope(c);
-    const b = branches?.[0];
-    const out = b ? await sightingDetail(h.governance!.db, c.params.id!, h.timeZone, b.schema) : await sightingDetail(db, c.params.id!, h.timeZone);
+    const b = await oneBranch(c);
+    const out = await sightingDetail(b.q, c.params.id!, h.timeZone, b.schema);
     if (!out) throw new HttpError(404, 'not_found', 'No such sighting.');
-    return b ? { ...out, branch: { key: b.key, name: b.name } } : out;
+    return b.branch ? { ...out, branch: { key: b.branch.key, name: b.branch.name } } : out;
+  });
+
+  /**
+   * One branch to read, for the drawer and its images: with `branch` (a key, never all), that branch
+   * of the account's council, read on the governance connection with that branch's photos; without
+   * it, this branch.
+   */
+  async function oneBranch(c: Ctx): Promise<{ q: Pick<Db, 'query'>; schema?: string; photos?: PhotoStorage; branch?: SearchBranch }> {
+    if (c.url.searchParams.get('branch') === 'all') throw bad('branch must be one branch key.');
+    const b = (await scope(c))?.[0];
+    if (!b) return { q: db, photos: h.photos };
+    return { q: h.governance!.db, schema: b.schema, photos: b.contextId ? h.governance!.photos?.(b.contextId) : undefined, branch: b };
+  }
+
+  r.on('GET', '/api/console/scans/:id/thumb', async (c) => {
+    await h.staffAuth(c);
+    const b = await oneBranch(c);
+    const row = (await b.q.query<{ thumb_jpeg: Buffer | null; thumb_key: string | null }>(`select thumb_jpeg, thumb_key from ${tableIn(b.schema)('scans')} where id = $1`, [c.params.id])).rows[0];
+    const bytes = row?.thumb_key && b.photos ? await b.photos.get(row.thumb_key) : row?.thumb_jpeg;
+    if (!bytes) throw new HttpError(404, 'not_found', 'No thumbnail.');
+    send(c.res, 200, bytes, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600' });
+  });
+
+  r.on('GET', '/api/console/evidence/:scanId', async (c) => {
+    await h.staffAuth(c);
+    const b = await oneBranch(c);
+    const row = (await b.q.query<{ bytes: Buffer | null; storage_key: string | null; mime: string; sha256: string }>(`select bytes, storage_key, mime, sha256 from ${tableIn(b.schema)('evidence')} where scan_id = $1`, [c.params.scanId])).rows[0];
+    const bytes = row?.storage_key && b.photos ? await b.photos.get(row.storage_key) : row?.bytes;
+    if (!row || !bytes) throw new HttpError(404, 'not_found', 'Evidence not uploaded yet.');
+    send(c.res, 200, bytes, { 'Content-Type': row.mime, 'X-Content-SHA256': row.sha256, 'Cache-Control': 'private, max-age=3600' });
   });
 
   r.on('GET', '/api/console/sightings/filters', async (c) => {

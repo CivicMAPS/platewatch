@@ -26,7 +26,7 @@ describe('/console/next/', () => {
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), 'console-next-'));
     mkdirSync(join(dir, 'assets'));
-    writeFileSync(join(dir, 'index.html'), '<!doctype html><div id="root"></div>');
+    writeFileSync(join(dir, 'index.html'), '<!doctype html><script type="module" src="/console/next/assets/index-abc.js" nonce="__PW_CSP_NONCE__"></script><div id="root"></div>');
     writeFileSync(join(dir, 'assets', 'index-abc.js'), 'export {};');
     ({ srv: server, url: base } = await serve(dir));
   });
@@ -39,6 +39,27 @@ describe('/console/next/', () => {
     expect(res.headers.get('content-security-policy')).toContain("script-src 'self'");
     expect(res.headers.get('content-security-policy')).not.toContain('unsafe-inline');
     expect(await res.text()).toContain('id="root"');
+  });
+
+  it('gives each page its own nonce, for its script and for Google Maps (WS3), and sends only the origin as referrer', async () => {
+    const nonceOf = (csp: string) => /'nonce-([^']+)'/.exec(csp)?.[1];
+    const a = await fetch(`${base}/console/next/sightings`);
+    const b = await fetch(`${base}/console/next/`);
+    const csp = a.headers.get('content-security-policy')!;
+    const n = nonceOf(csp)!;
+    expect(n).toMatch(/^[A-Za-z0-9+/]{24}$/);
+    expect(nonceOf(b.headers.get('content-security-policy')!)).not.toBe(n);
+    expect(await a.text()).toContain(`nonce="${n}"`);
+    expect(await b.text()).not.toContain('__PW_CSP_NONCE__');
+    expect(csp).toContain(`script-src 'self' 'nonce-${n}'`);
+    expect(csp).toContain(`style-src 'self' 'nonce-${n}'`);
+    expect(csp).toContain('https://*.googleapis.com');
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).not.toContain('unsafe-inline');
+    expect(a.headers.get('referrer-policy')).toBe('strict-origin');
+    // Built files and the current console keep the narrow policy.
+    expect((await fetch(`${base}/console/next/assets/index-abc.js`)).headers.get('content-security-policy')).not.toContain('google');
+    expect((await fetch(`${base}/console/`)).headers.get('content-security-policy')).not.toContain('google');
   });
 
   it("answers the app's own page addresses with its page, so a reload keeps the page", async () => {

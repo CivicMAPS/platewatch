@@ -14,6 +14,7 @@ import { createApp } from '../server/app';
 import type { Db } from '../server/db';
 import { createFront } from '../server/front';
 import { createIdentity, type Identity } from '../server/identity';
+import type { PhotoStorage } from '../server/photoStorage';
 import type { SafetyConfig } from '../server/safety';
 import { insertContext, listContexts, openContext, openControl } from '../server/tenancy';
 
@@ -37,6 +38,12 @@ describe.runIf(!!URL_)('sightings across branches for governance (PostgreSQL)', 
   let server: Server;
   let base = '';
   const sessions = { lead: '', auditor: '', auditorId: '' };
+  // Each branch's photo store (in the server, one prefix of one bucket per context).
+  const memoryPhotos = (): PhotoStorage & { files: Map<string, Buffer> } => {
+    const files = new Map<string, Buffer>();
+    return { files, put: async (k, b) => void files.set(k, b), get: async (k) => { const b = files.get(k); if (!b) throw new Error('missing'); return b; } };
+  };
+  const stores: Record<string, ReturnType<typeof memoryPhotos>> = { [ids.parking]: memoryPhotos(), [ids.traffic]: memoryPhotos(), [ids.other]: memoryPhotos() };
 
   const call = async (method: string, path: string, o: { body?: unknown; session?: string; context?: string; legacy?: boolean } = {}) => {
     const headers: Record<string, string> = {};
@@ -78,7 +85,8 @@ describe.runIf(!!URL_)('sightings across branches for governance (PostgreSQL)', 
     identity = createIdentity({ ctl, flushEveryMs: 0, contexts: contexts.map((x) => ({ id: x.id, db: dbs[(Object.keys(ids) as (keyof typeof ids)[]).find((k) => ids[k] === x.id)!], councilId: x.councilId, branchKey: x.branchKey, legacy: x.legacy })) });
     const app = (k: keyof typeof ids) => createApp(dbs[k], {
       council: k === 'other' ? codeB : codeA, deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, now: () => NOW,
-      governance: { branches: identity.governanceBranches, db: ctl },
+      governance: { branches: identity.governanceBranches, db: ctl, photos: (contextId) => stores[contextId] },
+      photos: stores[ids[k]],
     });
     const front = createFront((Object.keys(ids) as (keyof typeof ids)[]).map((k) => ({ id: ids[k], legacy: k === 'parking', db: dbs[k], handler: app(k) })), identity);
     server = createServer((req, res) => void front(req, res));
@@ -184,6 +192,33 @@ describe.runIf(!!URL_)('sightings across branches for governance (PostgreSQL)', 
     expect(JSON.stringify(t2.json)).not.toMatch(/Sample Officer|Trial Officer/);
     // The legacy roster sign-in has no account, so no other branch.
     expect((await call('GET', '/api/console/scans/t2/detail?branch=traffic', { legacy: true })).status).toBe(403);
+  });
+
+  it('WS3: the drawer shows the crop and the original of another branch\'s scan, from that branch\'s store', async () => {
+    const get = (path: string) => fetch(base + path, { headers: { 'X-PlateWatch-Session': sessions.auditor } });
+    // Traffic keeps t2's crop and original in its own store; parking's p2 crop is in its database row.
+    stores[ids.traffic]!.files.set('thumbs/t2.jpg', Buffer.from('traffic-crop'));
+    stores[ids.traffic]!.files.set('evidence/t2.jpg', Buffer.from('traffic-original'));
+    await dbs.traffic.query("update scans set thumb_key = 'thumbs/t2.jpg' where id = 't2'");
+    await dbs.traffic.query("insert into evidence (scan_id, sha256, mime, storage_key) values ('t2', 'abc', 'image/jpeg', 'evidence/t2.jpg')");
+    await dbs.parking.query("update scans set thumb_jpeg = 'parking-crop' where id = 'p2'");
+    const crop = await get('/api/console/scans/t2/thumb?branch=traffic');
+    expect(crop.status).toBe(200);
+    expect(await crop.text()).toBe('traffic-crop');
+    const original = await get('/api/console/evidence/t2?branch=traffic');
+    expect(original.status).toBe(200);
+    expect(original.headers.get('x-content-sha256')).toBe('abc');
+    expect(await original.text()).toBe('traffic-original');
+    // Without the branch, this branch only: t2 is not here; p2 is this branch's own row.
+    expect((await get('/api/console/scans/t2/thumb')).status).toBe(404);
+    expect((await get('/api/console/evidence/t2')).status).toBe(404);
+    expect(await (await get('/api/console/scans/p2/thumb')).text()).toBe('parking-crop');
+    // Never another council's, never every branch at once, and not on the legacy sign-in.
+    expect((await get('/api/console/scans/x1/thumb?branch=parking')).status).toBe(404);
+    expect((await get('/api/console/scans/t2/thumb?branch=all')).status).toBe(400);
+    expect((await get('/api/console/evidence/t2?branch=nope')).status).toBe(400);
+    const legacy = await fetch(`${base}/api/console/scans/t2/thumb?branch=traffic`, { headers: { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1' } });
+    expect(legacy.status).toBe(403);
   });
 
   it('offers every branch\'s areas and officers, each officer with their branch', async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { Building2, Calendar, FileText, Funnel, MapPin, User } from 'lucide';
@@ -10,6 +10,7 @@ import { MapLink, Pill, Plate, type Fix } from '../../components/ui';
 import { Icon } from '../../components/Icon';
 import { ApiError, api } from '../../lib/api';
 import { useAuth } from '../auth/auth-context';
+import { SightingDrawer, type Opened } from './SightingDrawer';
 import {
   apiQuery, areaOptions, cleared, councilToday, filterCount, officerOptions, outcomeTag, readFilters, SIZES, typeOptions, valueLabel, viewFor, writeFilters,
   type Choices, type Filters,
@@ -87,7 +88,7 @@ function Controls({ f, set, choices, today, every, branchName, block = false }: 
  * Enforcement › Sightings (WS2 part B, ws2/designs approved 20/12/2026): scans paged and filtered on
  * the server, newest first. The filters and page are in the address. Page 1 refreshes every 4
  * seconds; on a later page the rows stay put and a bar counts new sightings. Governance staff start
- * on Every branch. Opening a row (the sighting drawer) is WS3.
+ * on Every branch. One click, tap or Enter on a row opens it in the sighting drawer (WS3).
  */
 export default function SightingsPage() {
   const { auth } = useAuth();
@@ -133,6 +134,14 @@ export default function SightingsPage() {
   const timeOnly = f.date.today;
   const showOfficer = !f.officer;
   const [sheet, setSheet] = useState(false);
+  // The row open in the drawer stays marked; closing it returns the focus to the row (Drawer).
+  const [opened, setOpened] = useState<Opened | null>(null);
+  const isOpen = (s: Scan) => opened?.id === s.id && (opened.branch ?? '') === (s.branch ?? '');
+  const rowProps = (s: Scan) => ({
+    tabIndex: 0, 'aria-selected': isOpen(s), 'aria-label': `Open sighting ${s.plate}`,
+    onClick: () => setOpened({ id: s.id, plate: s.plate, ...(s.branch ? { branch: s.branch } : {}) }),
+    onKeyDown: (e: ReactKeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpened({ id: s.id, plate: s.plate, ...(s.branch ? { branch: s.branch } : {}) }); } },
+  });
 
   const branchControl = (cur: Filters, change: (g: Partial<Filters>) => void, block = false) => (governance ? (
     <BranchControl branches={branches} value={cur.branch ?? 'all'} block={block}
@@ -164,7 +173,8 @@ export default function SightingsPage() {
         {data.scans.map((s) => {
           const t = outcomeTag(s);
           return (
-            <li key={`${s.branch ?? ''}:${s.id}`} data-scan-row={s.id} className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2.5 gap-y-1.5 rounded-xl border border-civic-neutral-200 bg-civic-surface px-3 py-2.5">
+            <li key={`${s.branch ?? ''}:${s.id}`} data-scan-row={s.id} {...rowProps(s)}
+              className={`grid cursor-pointer grid-cols-[auto_1fr_auto] items-center gap-x-2.5 gap-y-1.5 rounded-xl border bg-civic-surface px-3 py-2.5 focus-visible:outline-2 focus-visible:outline-civic-accent ${isOpen(s) ? 'border-civic-accent ring-1 ring-inset ring-civic-accent' : 'border-civic-neutral-200'}`}>
               <Plate plate={s.plate} />
               <span className="justify-self-start"><Pill tone={t.tone}>{t.text}</Pill></span>
               <span className="font-mono text-[13px] font-semibold text-civic-neutral-600">{when(s.capturedAt, timeOnly)}</span>
@@ -189,7 +199,8 @@ export default function SightingsPage() {
             {data.scans.map((s) => {
               const t = outcomeTag(s);
               return (
-                <tr key={`${s.branch ?? ''}:${s.id}`} data-scan-row={s.id} className="whitespace-nowrap">
+                <tr key={`${s.branch ?? ''}:${s.id}`} data-scan-row={s.id} {...rowProps(s)}
+                  className={`cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-civic-accent ${isOpen(s) ? 'bg-civic-accent/15' : 'hover:bg-civic-neutral-50'}`}>
                   <td className="font-mono text-[13px] font-semibold">{when(s.capturedAt, timeOnly)}</td>
                   <td><Plate plate={s.plate} /></td>
                   <td><Pill tone={t.tone}>{t.text}</Pill></td>
@@ -235,6 +246,7 @@ export default function SightingsPage() {
         <Pager page={f.page} size={f.size} total={data.total} compact={phone} sizes={SIZES} testId="sightings-pager"
           onPage={(page) => set({ page })} onSize={(size) => set({ size, page: 1 })} />
       ) : null}
+      {opened ? <SightingDrawer key={`${opened.branch ?? ''}:${opened.id}`} opened={opened} onClose={() => setOpened(null)} /> : null}
       {phone && sheet ? (
         <FilterSheet f={f} governance={governance} branchControl={branchControl} branchName={branchName} today={today}
           onClose={() => setSheet(false)} onShow={(g) => { go({ ...g, page: 1, size: 50 }); setSheet(false); }} />

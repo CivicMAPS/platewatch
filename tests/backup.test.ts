@@ -376,3 +376,17 @@ describe('restore read a piece at a time (large backup restore)', () => {
     await expect(restoreBackup(new StreamOnly(['{"schema":"platewatch.backup","scans":[{"id":']), true)).rejects.toThrow('File is not valid JSON.');
   });
 });
+
+describe('WS7: accepted permit areas in a backup', () => {
+  it('keeps area codes (upper case, no repeats, not the own area) and drops anything else', () => {
+    const [l] = parseBackup(file([{ ...timed(), rpa: '23', acceptedAreas: ['24', '23b', '24', '23', 'x', 7, '24B'] }])).lists;
+    expect(l).toMatchObject({ rpa: '23', acceptedAreas: ['24', '23B', '24B'] });
+    const [none] = parseBackup(file([{ ...timed(), rpa: '23', acceptedAreas: 'nope' }])).lists;
+    expect(none).not.toHaveProperty('acceptedAreas');
+  });
+  it('a restored boundary kerb accepts its other areas', () => {
+    const [l] = parseBackup(file([{ ...timed(), externalId: 'copp-seg-1', rpa: '23', acceptedAreas: ['24'], allowListIds: [] }])).lists;
+    const a = { id: 'p', type: 'allow', name: 'P', notes: '', createdAt: 0, updatedAt: 0, entries: [{ id: 'e', plate: 'BRD001', key: 'BRD001', label: '', permitNo: 'PKRP/09998/2026', rpa: '24', council: { code: 'copp' }, validFrom: '2026-01-01', validTo: '2026-12-31', addedAt: 0 }] };
+    expect(findPermits('BRD001', l as never, [a as never], Date.UTC(2026, 11, 21))[0]?.scope).toBe('applies');
+  });
+});

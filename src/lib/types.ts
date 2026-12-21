@@ -232,6 +232,11 @@ export interface TimedList extends BaseList {
   patrolZoneName?: string;
   /** Residential permit area, e.g. "12". */
   rpa?: string;
+  /**
+   * Other permit areas this kerb accepts besides `rpa` (WS7, owner 21/12/2026): a boundary street
+   * signed for both areas and their border permits, e.g. rpa 23 with ["24", "23B", "24B"].
+   */
+  acceptedAreas?: string[];
   /** Council road segment ID (e.g. City of Melbourne road corridor 20055). */
   roadSegmentId?: string;
   /** Bay numbers in this list; with the parking area they make each bay's kerb sign (645 + 58). */
@@ -334,6 +339,8 @@ export interface PermitZoneList extends BaseList {
   segment: StreetSegment;
   councilCode: string;
   rpa: string;
+  /** Other permit areas this zone accepts besides `rpa` (WS7), as on a timed kerb. */
+  acceptedAreas?: string[];
   /** Imported kerb: the dataset extent ID ("<segment_id>:<side>:<part>"), and its patrol zone. */
   externalId?: string;
   patrolZone?: string;

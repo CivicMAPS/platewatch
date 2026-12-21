@@ -634,7 +634,17 @@ function timedFromRows(file: string, rows: readonly { line: number; row: Row }[]
     // First value given wins for single-valued fields; lists of IDs are combined.
     if (!l.patrolZone && row.patrol_zone) l.patrolZone = row.patrol_zone;
     if (!l.patrolZoneName && row.patrol_zone_name) l.patrolZoneName = row.patrol_zone_name;
-    if (!l.rpa && row.rpa) l.rpa = row.rpa;
+    // permit_area: the kerb's own area first, then the other areas it accepts (WS7: "23;24;23B;24B").
+    if (!l.rpa && row.rpa) {
+      const [own = '', ...others] = splitList(row.rpa);
+      l.rpa = own;
+      const ownKey = own.toUpperCase();
+      const accepted = [...new Set(others.map((x) => x.toUpperCase()))].filter((x) => x !== ownKey);
+      const bad = accepted.filter((x) => !/^\d{1,2}[A-Z]?$/.test(x));
+      if (bad.length) out.issues.push({ file, row: line, message: `permit_area: ${bad.join(', ')} is not an area code (such as 24 or 23B); left out.` });
+      const good = accepted.filter((x) => !bad.includes(x));
+      if (good.length) l.acceptedAreas = good;
+    }
     if (!l.roadSegmentId && row.road_segment_id) l.roadSegmentId = row.road_segment_id;
     if (!l.segment.suburb && row.suburb) l.segment = { ...l.segment, suburb: row.suburb };
     if (row.list_name && l.name === defaultListName(l.segment)) l.name = row.list_name;
@@ -690,6 +700,7 @@ function timedFromRows(file: string, rows: readonly { line: number; row: Row }[]
           segment: l.segment,
           councilCode: council,
           rpa,
+          ...(l.acceptedAreas?.length ? { acceptedAreas: l.acceptedAreas } : {}),
           ...(l.externalId ? { externalId: l.externalId } : {}),
           ...(l.patrolZone ? { patrolZone: l.patrolZone } : {}),
           ...(l.patrolZoneName ? { patrolZoneName: l.patrolZoneName } : {}),
@@ -1525,8 +1536,12 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
   }
   if (d.kind === 'timed' && target.type === 'timed') {
     const l = d.list;
+    // permit_area given: its other areas replace the kerb's (one value clears them, WS7).
+    const { acceptedAreas: keptAreas, ...base } = target;
+    const areas = l.rpa ? l.acceptedAreas : keptAreas;
     return {
-      ...target,
+      ...base,
+      ...(areas?.length ? { acceptedAreas: [...areas] } : {}),
       ...(l.patrolZone ? { patrolZone: l.patrolZone } : {}),
       ...(l.patrolZoneName ? { patrolZoneName: l.patrolZoneName } : {}),
       ...(l.rpa ? { rpa: l.rpa } : {}),

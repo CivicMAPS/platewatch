@@ -508,3 +508,26 @@ describe('re-importing a timed kerb replaces its untimed rules (review 30/11/202
     expect((weekdaysOnly[0] as TimedList).restrictions).toHaveLength(1);
   });
 });
+
+describe('WS7: permit_area lists the kerb\'s own area, then the other areas it accepts', () => {
+  const row = (v: Record<string, string>) => CSV_TEMPLATES.timed.header.split(',').map((h) => v[h] ?? '').join(',');
+  const base = { segment_id: 'copp-armstrong-street-from-a-to-b', road: 'Armstrong Street', locality: 'Middle Park', between_from: 'A Street', between_to: 'B Street', side: 'east', restrictions_status: 'supplied', sign_code: '2P', days: 'Mon-Fri', start: '08:00', end: '18:00' };
+  it('"23;24;23B;24B": rpa 23, accepts 24, 23B and 24B; a bad code is reported and left out', () => {
+    const [d] = timedDrafts([CSV_TEMPLATES.timed.header, row({ ...base, permit_area: '23;24;23b;24B;23' })].join('\n'), 'x.csv');
+    expect(d!.list).toMatchObject({ rpa: '23', acceptedAreas: ['24', '23B', '24B'] });
+    const r = parseImportFile([CSV_TEMPLATES.timed.header, row({ ...base, permit_area: '23;24;rpa' })].join('\n'), 'x.csv');
+    expect(r.issues.map((i) => i.message)).toEqual([expect.stringContaining('RPA is not an area code')]);
+    expect((r.drafts[0] as TimedDraft).list.acceptedAreas).toEqual(['24']);
+  });
+  it('one area: no accepted list; a re-import replaces the kerb\'s accepted areas, or clears them', () => {
+    const [single] = timedDrafts([CSV_TEMPLATES.timed.header, row({ ...base, permit_area: '23' })].join('\n'), 'x.csv');
+    expect(single!.list.acceptedAreas).toBeUndefined();
+    const existing = timed({ id: 'k', externalId: 'copp-armstrong-street-from-a-to-b:east:all', rpa: '23', acceptedAreas: ['24'], segment: { street: 'Armstrong Street', fromStreet: 'A Street', toStreet: 'B Street', side: 'east', suburb: 'Middle Park' } });
+    const both = planImport(parseImportFile([CSV_TEMPLATES.timed.header, row({ ...base, permit_area: '23;24;23B' })].join('\n'), 'x.csv').drafts, [existing], { updateExisting: true });
+    expect(both.updated[0]).toMatchObject({ id: 'k', rpa: '23', acceptedAreas: ['24', '23B'] });
+    const one = planImport(parseImportFile([CSV_TEMPLATES.timed.header, row({ ...base, permit_area: '23' })].join('\n'), 'x.csv').drafts, [existing], { updateExisting: true });
+    expect(one.updated[0]!.type === 'timed' && one.updated[0]!.acceptedAreas).toBeFalsy();
+    const none = planImport(parseImportFile([CSV_TEMPLATES.timed.header, row({ ...base })].join('\n'), 'x.csv').drafts, [existing], { updateExisting: true });
+    expect(none.updated[0]).toMatchObject({ rpa: '23', acceptedAreas: ['24'] });
+  });
+});

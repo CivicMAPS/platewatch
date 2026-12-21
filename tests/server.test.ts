@@ -1433,7 +1433,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     it('console Lists (owner 16/12/2026): kerb summary for search and filters; many lists deleted at once, checked first', async () => {
       const seed = JSON.parse(readFileSync(new URL('../datasets/dev-seed/platewatch-dev-seed.backup.json', import.meta.url), 'utf8')) as { lists: { id: string; type: string; externalId?: string }[] };
       const kerb = seed.lists.find((l) => l.type === 'timed' && l.externalId?.startsWith('copp-'))! as Record<string, unknown>;
-      const a = { ...kerb, id: 'cleanup-a', name: 'Cleanup kerb A', payment: { easyPark: [], payStay: [{ zone: '33882135' }], meters: [{ id: 'STP8', easyPark: [], payStay: ['33882135'] }] }, patrolZone: '2', rpa: '9',
+      const a = { ...kerb, id: 'cleanup-a', name: 'Cleanup kerb A', payment: { easyPark: [], payStay: [{ zone: '33882135' }], meters: [{ id: 'STP8', easyPark: [], payStay: ['33882135'] }] }, patrolZone: '2', rpa: '9', acceptedAreas: ['10', '9B'],
         restrictions: [{ id: 'r1', code: '2P', limitMinutes: 120, graceMinutes: 0, days: [1, 2, 3, 4, 5], startTime: '08:00', endTime: '18:00', allDay: false, description: '' }] };
       const b = { ...kerb, id: 'cleanup-b', name: 'Cleanup kerb B (copy)' };
       // Owner 18/12/2026: a kerb's published map position is kept as sent and flagged in the summary.
@@ -1447,7 +1447,9 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       expect((await call('POST', '/api/console/lists/delete', { staff: sup, body: { ids: ['cleanup-placed'] } })).status).toBe(200);
       const got = (await call('GET', '/api/console/lists', { staff: sup })).json.lists as Record<string, any>[];
       const ga = got.find((l) => l.id === 'cleanup-a')!;
-      expect(ga).toMatchObject({ patrolZone: '2', rpa: '9', payStay: ['33882135'], meters: ['STP8'], codes: ['2P'], externalId: kerb.externalId });
+      expect(ga).toMatchObject({ patrolZone: '2', rpa: '9', acceptedAreas: ['10', '9B'], payStay: ['33882135'], meters: ['STP8'], codes: ['2P'], externalId: kerb.externalId });
+      // WS7: the other accepted areas are listed for the RPA filter; a kerb without them has none.
+      expect(got.find((l) => l.id === 'cleanup-b')).not.toHaveProperty('acceptedAreas');
       expect(ga.segment).toMatchObject({ street: (kerb.segment as { street: string }).street });
       expect(got.find((l) => l.id === 'cleanup-b')!.segment).toEqual(ga.segment);
       expect(got.find((l) => l.id === 'cleanup-placed')).toBeUndefined();

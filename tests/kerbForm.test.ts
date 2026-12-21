@@ -5,6 +5,7 @@ import {
 } from '../src/lib/kerbForm';
 import { allOtherTimes } from '../src/lib/restriction';
 import type { TimedList, Weekday } from '../src/lib/types';
+import { timed } from './fixtures';
 
 const filled = (over: Partial<KerbDraft> = {}): KerbDraft => ({
   ...emptyKerbDraft(), street: 'Sample Street', fromStreet: 'Demo Rd', toStreet: 'Example Pde', side: 'north', suburb: 'Testville',
@@ -191,5 +192,20 @@ describe('kerb list form (decisions 3e, 3f)', () => {
     expect(d.restrictions[0]).toMatchObject({ code: '2P', days: [1], spaceType: 'timed' });
     expect(d.restrictions).toHaveLength(2);
     expect(readKerbDraft(null)).toMatchObject({ street: '', restrictions: [] });
+  });
+});
+
+describe('WS7: the kerb form edits the other areas a kerb accepts', () => {
+  it('reads, checks and saves them', () => {
+    const d = draftFromList(timed({ rpa: '23', acceptedAreas: ['24', '23B'] }));
+    expect(d.acceptedAreas).toBe('24, 23B');
+    expect(kerbProblems(filled({ rpa: '23', acceptedAreas: '24; 23b 24B' }))).toEqual({});
+    expect(kerbProblems(filled({ rpa: '23', acceptedAreas: '24, rpa' }))).toMatchObject({ acceptedAreas: expect.stringContaining('rpa') });
+    expect(kerbProblems(filled({ acceptedAreas: '24' }))).toMatchObject({ acceptedAreas: expect.stringContaining('own RPA') });
+    expect(kerbProblems(filled({ acceptedAreas: '24', noPermitRestrictions: true }))).toMatchObject({ rpa: expect.stringContaining('other areas') });
+    const l = buildKerbList(filled({ rpa: '23', acceptedAreas: '24, 23b, 23, 24' }), { id: 'k', now: 1, from: 'x' });
+    expect(l.acceptedAreas).toEqual(['24', '23B']);
+    expect(buildKerbList(filled({ rpa: '23', acceptedAreas: '' }), { id: 'k', now: 1, from: 'x', base: { acceptedAreas: ['24'] } }).acceptedAreas).toBeUndefined();
+    expect(readKerbDraft({ acceptedAreas: '24, 23B' }).acceptedAreas).toBe('24, 23B');
   });
 });

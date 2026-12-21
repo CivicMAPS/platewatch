@@ -9,10 +9,12 @@ import { registerHooks } from 'node:module';
 
 registerHooks({
   resolve(specifier, context, next) {
+    // `src/lib` imports JSON data as Vite does (no `with { type: 'json' }`); Node needs the attribute.
+    const json = (r) => (r.url.endsWith('.json') && !context.importAttributes?.type ? { ...r, importAttributes: { ...context.importAttributes, type: 'json' } } : r);
     try {
-      return next(specifier, context);
+      return json(next(specifier, context));
     } catch (error) {
-      if (/^\.{1,2}\//.test(specifier) && !/\.[cm]?[jt]s$/.test(specifier)) return next(`${specifier}.ts`, context);
+      if (/^\.{1,2}\//.test(specifier) && !/\.[cm]?[jt]s$/.test(specifier)) return json(next(`${specifier}.ts`, context));
       throw error;
     }
   },

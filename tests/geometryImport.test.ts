@@ -337,3 +337,10 @@ describe('report', () => {
     expect(reportMarkdown(clean)).toContain('**Clean:**');
   });
 });
+
+describe('WS7: permit_area with other accepted areas', () => {
+  it('the zone is the kerb\'s own area (the first value)', () => {
+    const rows = [['segment_id', 'road', 'between_from', 'between_to', 'patrol_zone', 'permit_area'], ['copp-x', 'Armstrong Street', 'A', 'B', '13', '23;24;23B;24B']];
+    expect(catalogueFromSegmentCsv(rows, 'copp')[0]!.zoneIds.sort()).toEqual(['copp-patrol-13', 'copp-rpa-23']);
+  });
+});

@@ -51,17 +51,17 @@ export async function officerOf(q: Q, officerNumber: string): Promise<{ id: stri
 }
 
 /**
- * Soft Code 1 recipients: dispatch, plus the officer's own team supervisor when on shift (on duty);
- * otherwise every team supervisor of the branch on shift today and the compliance lead.
+ * Soft Code 1 recipients: dispatch, plus the officer's own team supervisor when on duty;
+ * otherwise every team supervisor of the branch on duty and the compliance lead.
  */
-export async function softCode1Recipients(q: Q, officerNumber: string, day: string, defaultBranch: string): Promise<Recipients & { officer: Awaited<ReturnType<typeof officerOf>> }> {
+export async function softCode1Recipients(q: Q, officerNumber: string, defaultBranch: string): Promise<Recipients & { officer: Awaited<ReturnType<typeof officerOf>> }> {
   const officer = await officerOf(q, officerNumber);
   const branch = officer?.branch ?? defaultBranch;
   const onShift = (extra: string, params: unknown[]) =>
-    // D24, D35: on duty for staff with an account; today's roster for staff without one.
-    q.query<{ id: string }>(`select s.id from staff s where s.active and s.branch = $2 and ${ON_DUTY_SQL} ${extra}`, [day, branch, ...params]);
+    // D24, D52: on duty means a duty session (Code 2 or Code 26), for every member.
+    q.query<{ id: string }>(`select s.id from staff s where s.active and s.branch = $1 and ${ON_DUTY_SQL} ${extra}`, [branch, ...params]);
   if (officer?.team) {
-    const own = await onShift("and s.role = 'team_supervisor' and s.team = $3", [officer.team]);
+    const own = await onShift("and s.role = 'team_supervisor' and s.team = $2", [officer.team]);
     if (own.rows.length) return { officer, roles: ['dispatch'], staffIds: own.rows.map((r) => r.id), fallback: false, branch, reason: `Team ${officer.team} supervisor on shift` };
   }
   const sups = await onShift("and s.role = 'team_supervisor'", []);
@@ -189,8 +189,7 @@ export async function raiseAlert(
     if (own) return { id: dup.id, created: false };
     a.id = randomUUID();
   }
-  const day = councilDay(a.now, cfg.timeZone);
-  const r = await softCode1Recipients(q, a.officerNumber, day, cfg.defaultBranch);
+  const r = await softCode1Recipients(q, a.officerNumber, cfg.defaultBranch);
   // A Code 1 goes to the whole branch: every console role and every officer handset.
   const recipients: Recipients =
     a.kind === 'code1' ? { roles: ['dispatch', 'team_supervisor', 'compliance_lead'], staffIds: [], fallback: false, branch: r.branch, reason: `Code 1: all staff and officers of branch ${r.branch}` } : { roles: r.roles, staffIds: r.staffIds, fallback: r.fallback, branch: r.branch, reason: r.reason };

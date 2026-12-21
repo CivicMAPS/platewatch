@@ -46,7 +46,7 @@ function PatrolAreaForm({ s, onSaved }: { s: Staff; onSaved: () => void }) {
 
 const DutyPill = ({ d }: { d: DutyRow | undefined }) =>
   d?.code === 'code2' ? <Pill tone="active">CODE 2</Pill> : d?.code === 'code26' ? <Pill tone="pending">CODE 26</Pill>
-    : d?.shiftTick ? <Pill tone="active">ON SHIFT</Pill> : <Pill tone="inactive">OFF</Pill>;
+    : <Pill tone="inactive">OFF</Pill>;
 
 /**
  * The roster: who works here, their role, officer number, team and branch, who is on duty now
@@ -88,7 +88,7 @@ export default function RosterPage() {
   const dutyOf = new Map((duty.data ?? []).map((d) => [d.id, d]));
   const staff = (q.data?.staff ?? []).map((s) => {
     const d = dutyOf.get(s.id);
-    return { ...s, onShift: !!d && (d.code !== 'off' || !!d.shiftTick) };
+    return { ...s, onShift: !!d && d.code !== 'off' };
   });
   const shown = filterStaff(staff, ui.search, ui.shift);
   const onShift = staff.filter((s) => s.onShift).length;

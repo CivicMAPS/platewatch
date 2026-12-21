@@ -46,10 +46,11 @@ export interface Config {
   corsOrigins: string[];
   /** Built PlateWatch app (dist/) to serve at /, if present. */
   appDir?: string;
-  /** Console static files. */
-  consoleDir: string;
-  /** The new React console (npm run console:build → dist-console/), served at /console/next/ during the port. */
-  consoleNextDir?: string;
+  /**
+   * The console (React, npm run console:build → dist-console/), served at /console/. The old
+   * /console/next/ addresses redirect here (console switchover, 21/12/2026).
+   */
+  consoleDir?: string;
   /** CivicMAPS design tokens and fonts (src/styles/civicmaps), served at /console/civicmaps/. */
   tokensDir?: string;
   version: string;
@@ -1306,7 +1307,6 @@ export function createApp(db: Db, cfg: Config) {
 
   /* ─────────────────────────── Roster (staff and shifts) ─────────────────────────── */
 
-  const today = () => councilDay(now(), cfg.safety.timeZone);
   const consoleStaffCount = async () => Number((await db.query<{ n: string }>("select count(*) n from staff where active and role <> 'officer'")).rows[0]!.n);
 
   /** Who can sign in to the console (token only). Empty roster: bootstrap the first manager. */
@@ -1319,12 +1319,9 @@ export function createApp(db: Db, cfg: Config) {
 
   r.on('GET', '/api/console/staff', async (c) => {
     await staffAuth(c);
-    const day = c.url.searchParams.get('day') ?? today();
-    const rows = await db.query(
-      `select s.*, exists (select 1 from shifts h where h.staff_id = s.id and h.day = $1) as on_shift, s.account_id is not null as has_account, ${ON_DUTY_SQL} as on_duty from staff s order by s.branch, s.team nulls first, s.role, s.name`,
-      [day],
-    );
-    return { day, staff: rows.rows.map((x) => ({ id: x.id, name: x.name, role: x.role, officerNumber: x.officer_number, team: x.team, branch: x.branch, active: x.active, onShift: x.on_shift, patrolArea: x.patrol_area })) };
+    // onShift: on duty now (a Code 2 or Code 26 session, D52). The old console's Roster tick is gone.
+    const rows = await db.query(`select s.*, ${ON_DUTY_SQL} as on_duty from staff s order by s.branch, s.team nulls first, s.role, s.name`);
+    return { day: councilDay(now(), cfg.safety.timeZone), staff: rows.rows.map((x) => ({ id: x.id, name: x.name, role: x.role, officerNumber: x.officer_number, team: x.team, branch: x.branch, active: x.active, onShift: x.on_duty, patrolArea: x.patrol_area })) };
   });
 
   r.on('POST', '/api/console/staff', async (c) => {
@@ -1345,17 +1342,6 @@ export function createApp(db: Db, cfg: Config) {
     );
     await audit(c, bootstrap ? 'roster_bootstrap' : 'staff_saved', 'staff', id, { role, team: b.team, branch: b.branch });
     return { id };
-  });
-
-  r.on('POST', '/api/console/staff/:id/shift', async (c) => {
-    await staffAuth(c, MANAGER_ROLES);
-    const b = await c.body<{ day?: string; on?: boolean }>();
-    const day = str(b.day, 10) || today();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new HttpError(422, 'invalid', 'day must be YYYY-MM-DD.');
-    if (b.on === false) await db.query('delete from shifts where staff_id = $1 and day = $2', [c.params.id, day]);
-    else await db.query('insert into shifts (staff_id, day) values ($1,$2) on conflict do nothing', [c.params.id, day]);
-    await audit(c, b.on === false ? 'shift_removed' : 'shift_added', 'staff', c.params.id!, { day });
-    return { day, on: b.on !== false };
   });
 
   r.on('POST', '/api/console/staff/:id/patrol-area', async (c) => {
@@ -1380,7 +1366,7 @@ export function createApp(db: Db, cfg: Config) {
   registerSafety(r, db, cfg.safety, { now, needDevice, deviceOfficer, staffAuth, audit });
   // The rebuild-shaped /api/safety/* routes (D27); hosted, CivicMAPS answers them itself (D34).
   if (!cfg.principal) registerSafetyAliases(r, db, cfg.safety, { now, needDevice, deviceOfficer, staffAuth, audit });
-  registerDuty(r, db, { locationAccess: cfg.locationAccess, hosted: !!cfg.principal, principal, deviceAuth, staffAuth, audit, onSignOff: cfg.onDutySignOff, today });
+  registerDuty(r, db, { locationAccess: cfg.locationAccess, hosted: !!cfg.principal, principal, deviceAuth, staffAuth, audit, onSignOff: cfg.onDutySignOff });
   registerLists(r, db, listMode, { needDevice, deviceOfficer, staffAuth, audit, council: cfg.council, now, timeZone: cfg.safety.timeZone, listsLocal: cfg.listsLocal === true });
   registerReleases((m, p, h) => r.on(m, p, h), cfg.releases, cfg.updateDefaults ?? {}, now);
   if (cfg.pay) registerPay(r, db, { ...cfg.pay, reviewPath: cfg.publicDir && cfg.publicNotices ? `/notices/?council=${encodeURIComponent(cfg.council)}` : undefined }, { council: cfg.council, now, photos: cfg.photos, staffAuth, audit });
@@ -1400,7 +1386,7 @@ export function createApp(db: Db, cfg: Config) {
   };
   const CONSOLE_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
   /**
-   * The new console (/console/next/) also shows Google Maps (WS3 sighting drawer, WS4 dashboard):
+   * The console (/console/) also shows Google Maps (WS3 sighting drawer, WS4 dashboard):
    * CONSOLE_CSP widened for the Maps JavaScript API as Google's strict policy lists it
    * (developers.google.com/maps/documentation/javascript/content-security-policy), with a nonce
    * made for each page. The API copies the nonce of the page's first nonced <style> (an empty one in
@@ -1408,8 +1394,8 @@ export function createApp(db: Db, cfg: Config) {
    * nonced elements are its built script, its style sheet and that empty <style>. Checked against the
    * real API (21/12/2026): no violations. 'unsafe-eval' and blob: are kept as Google lists them.
    */
-  const CONSOLE_NEXT_NONCE = '__PW_CSP_NONCE__';
-  const consoleNextCsp = (nonce: string) => [
+  const CONSOLE_NONCE = '__PW_CSP_NONCE__';
+  const consolePageCsp = (nonce: string) => [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'unsafe-eval' blob: https://*.googleapis.com https://*.gstatic.com *.google.com https://*.ggpht.com *.googleusercontent.com`,
     `style-src 'self' 'nonce-${nonce}' https://fonts.googleapis.com`,
@@ -1491,27 +1477,27 @@ export function createApp(db: Db, cfg: Config) {
         if (await serveFile(res, cfg.publicDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': PUBLIC_CSP, 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' })) return;
         throw new HttpError(404, 'not_found', 'Not found.');
       }
+      // Console switchover (21/12/2026): the new console moved from /console/next/ to /console/.
+      // Old bookmarks keep working: the same page under /console/.
       if (url.pathname === '/console/next' || url.pathname.startsWith('/console/next/')) {
-        if (!cfg.consoleNextDir) throw new HttpError(404, 'not_found', 'Not found.');
-        if (url.pathname === '/console/next') return send(res, 301, undefined, { Location: '/console/next/' });
-        const rel = url.pathname.slice('/console/next/'.length) || 'index.html';
+        return send(res, 301, undefined, { Location: `/console${url.pathname.slice('/console/next'.length) || '/'}${url.search}` });
+      }
+      if (url.pathname === '/console') return send(res, 301, undefined, { Location: '/console/' });
+      if (url.pathname.startsWith('/console/')) {
+        if (!cfg.consoleDir) throw new HttpError(404, 'not_found', 'Not found.');
+        const rel = url.pathname.slice('/console/'.length) || 'index.html';
         // Page addresses (no file extension) are the app's own routes: answer with its page, with this
         // response's nonce in its policy and on its script and style sheet. A missing file is a 404.
         if (!extname(rel) || rel === 'index.html') {
-          const page = await readFile(join(resolve(cfg.consoleNextDir), 'index.html'), 'utf8').catch(() => null);
+          const page = await readFile(join(resolve(cfg.consoleDir), 'index.html'), 'utf8').catch(() => null);
           if (!page) throw new HttpError(404, 'not_found', 'Not found.');
           const nonce = randomBytes(18).toString('base64');
           // Referrer: the origin only, which Google checks against the Maps key's allowed sites; never the address.
-          return send(res, 200, Buffer.from(page.replaceAll(CONSOLE_NEXT_NONCE, nonce)), {
-            'Content-Type': TYPES['.html']!, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': consoleNextCsp(nonce), 'Cache-Control': 'no-cache', 'Referrer-Policy': 'strict-origin',
+          return send(res, 200, Buffer.from(page.replaceAll(CONSOLE_NONCE, nonce)), {
+            'Content-Type': TYPES['.html']!, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': consolePageCsp(nonce), 'Cache-Control': 'no-cache', 'Referrer-Policy': 'strict-origin',
           });
         }
-        if (await serveFile(res, cfg.consoleNextDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': CONSOLE_CSP, 'Cache-Control': rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache', 'Referrer-Policy': 'no-referrer' })) return;
-        throw new HttpError(404, 'not_found', 'Not found.');
-      }
-      if (url.pathname === '/console' || url.pathname.startsWith('/console/')) {
-        const rel = url.pathname.replace(/^\/console\/?/, '') || 'index.html';
-        if (await serveFile(res, cfg.consoleDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': CONSOLE_CSP, 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer' })) return;
+        if (await serveFile(res, cfg.consoleDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': CONSOLE_CSP, 'Cache-Control': rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache', 'Referrer-Policy': 'no-referrer' })) return;
         throw new HttpError(404, 'not_found', 'Not found.');
       }
       if (cfg.appDir && (await serveFile(res, cfg.appDir, decodeURIComponent(url.pathname), 'index.html'))) return;

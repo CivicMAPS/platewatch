@@ -1,5 +1,5 @@
-// The new React console is served at /console/next/ beside the current console during the port
-// (docs/plans/console-2027/ws1/WORKPLAN.md step 1). Static files only: no database is touched.
+// The React console is served at /console/ (console switchover, 21/12/2026: it was at /console/next/
+// beside the old console during the port). Static files only: no database is touched.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -12,28 +12,28 @@ import type { SafetyConfig } from '../server/safety';
 
 const SAFETY: SafetyConfig = { timeZone: 'Australia/Melbourne', defaultBranch: 'parking', hotAckSeconds: 60, watchdogGraceSeconds: 20, radioEscalateSeconds: 0 };
 
-describe('/console/next/', () => {
+describe('/console/', () => {
   let dir: string;
   let server: Server;
   let base: string;
-  const serve = async (consoleNextDir: string | undefined) => {
-    const app = createApp({} as Db, { council: 'com', deviceToken: 'device-token-for-tests-0123456789', consoleToken: 'console-token-for-tests-012345678', corsOrigins: [], consoleDir: 'server/console', consoleNextDir, version: 'test', safety: SAFETY });
+  const serve = async (consoleDir: string | undefined) => {
+    const app = createApp({} as Db, { council: 'com', deviceToken: 'device-token-for-tests-0123456789', consoleToken: 'console-token-for-tests-012345678', corsOrigins: [], consoleDir, version: 'test', safety: SAFETY });
     const srv = createServer((req, res) => void app(req, res));
     await new Promise<void>((r) => srv.listen(0, r));
     return { srv, url: `http://127.0.0.1:${(srv.address() as AddressInfo).port}` };
   };
 
   beforeAll(async () => {
-    dir = mkdtempSync(join(tmpdir(), 'console-next-'));
+    dir = mkdtempSync(join(tmpdir(), 'console-'));
     mkdirSync(join(dir, 'assets'));
-    writeFileSync(join(dir, 'index.html'), '<!doctype html><script type="module" src="/console/next/assets/index-abc.js" nonce="__PW_CSP_NONCE__"></script><div id="root"></div>');
+    writeFileSync(join(dir, 'index.html'), '<!doctype html><script type="module" src="/console/assets/index-abc.js" nonce="__PW_CSP_NONCE__"></script><div id="root"></div>');
     writeFileSync(join(dir, 'assets', 'index-abc.js'), 'export {};');
     ({ srv: server, url: base } = await serve(dir));
   });
   afterAll(() => { server?.close(); rmSync(dir, { recursive: true, force: true }); });
 
   it('serves the app page under the console security policy', async () => {
-    const res = await fetch(`${base}/console/next/`);
+    const res = await fetch(`${base}/console/`);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/html');
     expect(res.headers.get('content-security-policy')).toContain("script-src 'self'");
@@ -43,8 +43,8 @@ describe('/console/next/', () => {
 
   it('gives each page its own nonce, for its script and for Google Maps (WS3), and sends only the origin as referrer', async () => {
     const nonceOf = (csp: string) => /'nonce-([^']+)'/.exec(csp)?.[1];
-    const a = await fetch(`${base}/console/next/sightings`);
-    const b = await fetch(`${base}/console/next/`);
+    const a = await fetch(`${base}/console/sightings`);
+    const b = await fetch(`${base}/console/`);
     const csp = a.headers.get('content-security-policy')!;
     const n = nonceOf(csp)!;
     expect(n).toMatch(/^[A-Za-z0-9+/]{24}$/);
@@ -57,37 +57,39 @@ describe('/console/next/', () => {
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).not.toContain('unsafe-inline');
     expect(a.headers.get('referrer-policy')).toBe('strict-origin');
-    // Built files and the current console keep the narrow policy.
-    expect((await fetch(`${base}/console/next/assets/index-abc.js`)).headers.get('content-security-policy')).not.toContain('google');
-    expect((await fetch(`${base}/console/`)).headers.get('content-security-policy')).not.toContain('google');
+    // Built files keep the narrow policy.
+    expect((await fetch(`${base}/console/assets/index-abc.js`)).headers.get('content-security-policy')).not.toContain('google');
   });
 
   it("answers the app's own page addresses with its page, so a reload keeps the page", async () => {
-    const res = await fetch(`${base}/console/next/infringements/123`);
+    const res = await fetch(`${base}/console/infringements/123`);
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('id="root"');
   });
 
   it('serves built files, long-cached; a missing file is a 404, not the page', async () => {
-    const js = await fetch(`${base}/console/next/assets/index-abc.js`);
+    const js = await fetch(`${base}/console/assets/index-abc.js`);
     expect(js.status).toBe(200);
     expect(js.headers.get('content-type')).toContain('javascript');
     expect(js.headers.get('cache-control')).toContain('immutable');
-    expect((await fetch(`${base}/console/next/assets/missing.js`)).status).toBe(404);
-    expect((await fetch(`${base}/console/next/../../package.json`)).status).not.toBe(200);
+    expect((await fetch(`${base}/console/assets/missing.js`)).status).toBe(404);
+    expect((await fetch(`${base}/console/../../package.json`)).status).not.toBe(200);
   });
 
-  it('redirects the bare address and leaves the current console where it is', async () => {
-    const bare = await fetch(`${base}/console/next`, { redirect: 'manual' });
-    expect(bare.status).toBe(301);
-    expect(bare.headers.get('location')).toBe('/console/next/');
-    const current = await fetch(`${base}/console/`);
-    expect(current.status).toBe(200);
-    expect(await current.text()).toContain('console.js');
+  it('redirects the bare address, and the old /console/next/ addresses to the same page under /console/', async () => {
+    const go = async (path: string) => { const r = await fetch(`${base}${path}`, { redirect: 'manual' }); return [r.status, r.headers.get('location')]; };
+    expect(await go('/console')).toEqual([301, '/console/']);
+    expect(await go('/console/next')).toEqual([301, '/console/']);
+    expect(await go('/console/next/')).toEqual([301, '/console/']);
+    expect(await go('/console/next/sightings?officer=4471')).toEqual([301, '/console/sightings?officer=4471']);
+    expect(await go('/console/next/infringements/123')).toEqual([301, '/console/infringements/123']);
+    // The old console's files are gone; the page is the React app.
+    expect((await fetch(`${base}/console/console.js`)).status).toBe(404);
+    expect(await (await fetch(`${base}/console/`)).text()).toContain('id="root"');
   });
 
-  it('is a 404 when the new console is not built', async () => {
+  it('is a 404 when the console is not built', async () => {
     const { srv, url } = await serve(undefined);
-    try { expect((await fetch(`${url}/console/next/`)).status).toBe(404); } finally { srv.close(); }
+    try { expect((await fetch(`${url}/console/`)).status).toBe(404); } finally { srv.close(); }
   });
 });

@@ -10,8 +10,7 @@ RUN --mount=type=secret,id=ca,required=false \
     if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi && \
     npm ci --no-audit --no-fund && npm run build && npm run server:build && npm run console:build && \
     mkdir /out && mv dist dist-server /out/ && \
-    cp -r server/console /out/dist-server/console && \
-    cp -r dist-console /out/dist-server/console-next && \
+    cp -r dist-console /out/dist-server/console && \
     cp -r server/pay/public /out/dist-server/pay && \
     cp -r server/public /out/dist-server/public && \
     cp -r src/styles/civicmaps /out/dist-server/civicmaps && \

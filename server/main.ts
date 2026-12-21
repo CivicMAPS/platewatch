@@ -119,8 +119,7 @@ const testIssuesEnv = env.PLATEWATCH_TEST_ISSUES?.trim() || 'off';
 if (testIssuesEnv !== 'on' && testIssuesEnv !== 'off') throw new Error('PLATEWATCH_TEST_ISSUES must be on or off.');
 const testIssues = testIssuesEnv === 'on';
 const appDirCandidate = resolve(env.PLATEWATCH_APP_DIR ?? resolve(here, '../dist'));
-const consoleDir = [resolve(here, 'console'), resolve(here, '../server/console')].find((d) => existsSync(d))!;
-const consoleNextDir = [resolve(here, 'console-next'), resolve(here, '../dist-console')].find((d) => existsSync(resolve(d, 'index.html')));
+const consoleDir = [resolve(here, 'console'), resolve(here, '../dist-console')].find((d) => existsSync(resolve(d, 'index.html')));
 const payDir = [resolve(here, 'pay'), resolve(here, '../server/pay/public')].find((d) => existsSync(resolve(d, 'index.html')));
 const payIdDomain = env.PLATEWATCH_PAYID_DOMAIN?.trim().toLowerCase() || undefined;
 const trustProxyEnv = env.PLATEWATCH_TRUST_PROXY?.trim() || 'off';
@@ -242,7 +241,6 @@ const front = createFront(opened.map((o) => ({
     corsOrigins,
     appDir: existsSync(resolve(appDirCandidate, 'index.html')) ? appDirCandidate : undefined,
     consoleDir,
-    consoleNextDir,
     tokensDir,
     version: pkg.version,
     offences: offencesEnv(env.PLATEWATCH_OFFENCES),

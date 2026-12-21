@@ -3,7 +3,7 @@ import { isLead, isManager } from '../features/auth/roles';
 import type { Auth } from '../lib/api';
 
 /**
- * The console's pages: the current console's tabs (server/console/console.js TABS), each at its own
+ * The console's pages: the old console's tabs (server/console/console.js TABS, removed at the switchover), each at its own
  * address. The keys stay the same so old `#tab` links map across.
  *
  * Navigation approved by the owner, 19/12/2026 (docs/plans/console-2027/ws1/designs): the

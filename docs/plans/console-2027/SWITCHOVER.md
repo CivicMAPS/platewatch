@@ -1,6 +1,6 @@
 # Console switchover: `/console/` becomes the new console
 
-Plan, 21/12/2026. Nothing here is built yet: it waits for the owner's go-ahead and answers to §6.
+Plan, 21/12/2026. Approved by the owner on 21/12/2026 with the recommendation on all five questions (§6); built on PR #130.
 
 ## 1. Why
 
@@ -73,3 +73,5 @@ WS1 WORKPLAN: "When every page is ported, `/console/` switches to the new consol
 - **Q3. The `/console/next/` redirect.** Recommended: keep it permanently. It is a few lines.
 - **Q4. `GET /api/console/audit` (branch-wide list).** After the switch no page uses it; server tests still do. Recommended: keep it for now and decide later, because 3g only rules out showing it.
 - **Q5. Version.** Bump to 1.7.2 and tag, which publishes an unchanged APK; or ship as a server-only deploy with no tag, as in §11 and §12 of the deploy plan. Recommended: server-only.
+
+**Answers (owner, 21/12/2026): the recommendation on all five.** Q1: go ahead, in a quiet window, staff told first. Q2: the tick fallback goes; roster-only staff are on duty only when signed on (Code 2). Q3: keep the redirect permanently. Q4: keep `GET /api/console/audit` for now. Q5: server-only deploy, no version bump or tag.

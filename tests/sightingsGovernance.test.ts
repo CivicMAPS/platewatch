@@ -84,7 +84,7 @@ describe.runIf(!!URL_)('sightings across branches for governance (PostgreSQL)', 
     }
     identity = createIdentity({ ctl, flushEveryMs: 0, contexts: contexts.map((x) => ({ id: x.id, db: dbs[(Object.keys(ids) as (keyof typeof ids)[]).find((k) => ids[k] === x.id)!], councilId: x.councilId, branchKey: x.branchKey, legacy: x.legacy })) });
     const app = (k: keyof typeof ids) => createApp(dbs[k], {
-      council: k === 'other' ? codeB : codeA, deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, now: () => NOW,
+      council: k === 'other' ? codeB : codeA, deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY, now: () => NOW,
       governance: { branches: identity.governanceBranches, db: ctl, photos: (contextId) => stores[contextId] },
       photos: stores[ids[k]],
     });

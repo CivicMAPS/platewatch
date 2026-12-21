@@ -6,7 +6,7 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 - AGENTS.md workflow: branch `claude/console-ws1-commandmaps-shell` (PR #112), local checks before every push, CI and Codex clear, merge only on the owner's request.
 - Never commit council data (plates, permits, observations).
-- No inline scripts or styles: the console runs under `CONSOLE_CSP` in `server/app.ts`.
+- No inline scripts or styles: the console runs under `CONSOLE_CSP` / `consolePageCsp` in `server/app.ts`.
 - Reference implementation: CivicMaps-preview `civicmaps/commandmaps` (read only).
 - Owner UI rules: glanceable, nothing double-stacked, no repeated information, brief text, identifiers whole on one line.
 
@@ -70,9 +70,7 @@ Read this section first. It is the whole state of the console rebuild and the wo
    - Console: turn `console-app/src/features/lists/ListEditor.tsx`'s read-only kerb view into the form, with fields modelled on the handset's `src/ui/views/listForm.ts`. Add "Publish list…" to the report drawer's actions (`ReportsPage.tsx`, beside Link and Close) to open it prefilled.
    - Tests: a server test, logic tests and a smoke step in `scripts/smoke-console-next.mjs`.
    - Afterwards, remove the sentence "Its restrictions and signs are published from the kerb release, not edited on handsets" from the editor if it no longer fits.
-2. **The switch from `/console/` to the new console** (needs the owner's yes):
-   - remove the Roster shift-tick fallback;
-   - port `smoke:backend` and `smoke:console-lists` to the new console.
+2. ~~**The switch from `/console/` to the new console**~~: approved and built 21/12/2026 (PR #130, `SWITCHOVER.md`); deploy pending.
 3. **WS2 sightings** (paged and filtered scans API, then its interface), then **WS3** (the sighting drawer) and **WS4** (the dashboard), per their branches' plans.
 4. Rename the "Payments" section to the notice life cycle (decision 3a); Payments becomes a page inside it.
 5. Service request (Code 21) trails, when service requests exist (decision 3b).
@@ -103,6 +101,16 @@ Read this section first. It is the whole state of the console rebuild and the wo
 - With every commit, add an entry to this log and record an Empirical memory (category build, tags platewatch, console-rebuild, work-history, handoff).
 
 ## Log
+
+### 21/12/2026 · Switchover built: `/console/` is the new console (PR #130)
+
+- The owner approved `SWITCHOVER.md` with the recommendation on all five questions.
+- **Serving:** the React console is served at `/console/` (Vite `base` and router `basename` changed). `/console/next/…` redirects (301) to the same page at `/console/`, query kept. `server/console/` (the old console) is deleted; the Docker image copies `dist-console` to `dist-server/console`. CI no longer checks `console.js`.
+- **Roster tick removed (D52):** `ON_DUTY_SQL` counts duty sessions only. `POST /api/console/staff/:id/shift` is gone; sign-off no longer deletes a `shifts` row; `GET /api/console/duty` no longer returns `shiftTick`; `GET /api/console/staff` reports `onShift` from duty. The `shifts` table stays as history.
+- **Bug found by the ported smoke, fixed:** the console stopped polling alerts while its tab was in the background (React Query's default), so a dispatcher with another tab in front got no soft Code 1 banner or siren. Alerts now poll in the background too (`features/live/alertsPolling.ts`; `tests/consoleAlertsPolling.test.ts` fails without it).
+- **Smokes:** `smoke:backend` and `smoke:console-lists` drive the new console; staff sign on by radio instead of the tick. `smoke:console-next` and `smoke:sign-in` use `/console/`, and the console smoke checks the `/console/next/` redirect.
+- Checks: typecheck; Vitest 148 files, 1,909 passed on PostgreSQL 16; build, server:build, console:build; smoke:backend (20), smoke:console-lists, smoke:console-next, smoke:sign-in.
+- **Next:** CI and Codex on PR #130; merge on the owner's word; then the server-only deploy (no tag) in a quiet window after staff are told (deploy plan §18).
 
 ### 21/12/2026 · Switchover plan (`SWITCHOVER.md`)
 

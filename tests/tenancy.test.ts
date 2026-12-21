@@ -31,7 +31,7 @@ const council = (code: string) => ({ code, name: code.toUpperCase(), timeZone: '
 
 /** One PlateWatch app on a pool, served over HTTP, with a roster and one approved handset. */
 async function field(db: Db, councilCode: string, opts: { roster?: boolean } = {}) {
-  const handler = createApp(db, { council: councilCode, deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY });
+  const handler = createApp(db, { council: councilCode, deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY });
   const server: Server = createServer((req, res) => void handler(req, res));
   await new Promise<void>((r) => server.listen(0, r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

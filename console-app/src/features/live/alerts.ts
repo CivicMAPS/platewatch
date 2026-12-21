@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import type { Fix, Tone } from '../../components/ui';
+import { ALERTS_POLL } from './alertsPolling';
 
 /** Officer-safety alerts (S3 3b), as /api/console/alerts returns them. */
 export type Alert = {
@@ -21,8 +22,8 @@ export const RESPONSE_LABEL: Record<string, string> = { safe_clear: 'SAFE & CLEA
 export const OPEN = new Set(['active', 'radio_requested', 'acknowledged']);
 export const statusPill = (s: string): [Tone, string] => ALERT_STATUS[s] ?? ['inactive', s];
 
-/** Alerts for this member of staff (banners and siren), every 4 s on every page. */
-export const useMyAlerts = () => useQuery({ queryKey: ['alerts'], queryFn: async () => (await api<{ alerts: Alert[] }>('GET', '/api/console/alerts')).alerts, refetchInterval: 4000 });
+/** Alerts for this member of staff (banners and siren), polled as ALERTS_POLL says. */
+export const useMyAlerts = () => useQuery({ queryKey: ['alerts'], queryFn: async () => (await api<{ alerts: Alert[] }>('GET', '/api/console/alerts')).alerts, ...ALERTS_POLL });
 
 /** Acknowledge, radio OK, escalate, clear: then every alert view refreshes. */
 export function useAlertAction(toast: (m: string) => void) {

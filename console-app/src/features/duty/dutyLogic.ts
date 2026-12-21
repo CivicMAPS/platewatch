@@ -10,8 +10,6 @@ export type DutyRow = {
   code: DutyCode; source: DutySource | null; signedOnBy: string | null; note: string | null;
   availabilitySince: string | null; availabilityNote: string | null; availabilityBy: string | null;
   lastSignedOffAt: string | null;
-  /** Roster-only staff ticked for today in the old console, with no Code 2 yet (until the switchover). */
-  shiftTick?: boolean;
 };
 export type RadioAction = 'code2' | 'code26' | 'sign-off';
 
@@ -27,11 +25,10 @@ export function dayWord(v: string | number, now: number): string {
   return d.getTime() >= y.getTime() ? 'yesterday' : `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
 }
 
-/** "CODE 2 · 07:02", "CODE 26 · 12:30" (with its note), "ON SHIFT (old console)", "OFF since 16:00 yesterday" or "OFF". */
-export function statusOf(x: DutyRow, now = Date.now()): { code: DutyCode | 'shift'; text: string; note: string | null } {
+/** "CODE 2 · 07:02", "CODE 26 · 12:30" (with its note), "OFF since 16:00 yesterday" or "OFF". */
+export function statusOf(x: DutyRow, now = Date.now()): { code: DutyCode; text: string; note: string | null } {
   if (x.code === 'code26') return { code: 'code26', text: `CODE 26 · ${hhmm(x.availabilitySince ?? x.signedOnAt!)}`, note: x.availabilityNote };
   if (x.code === 'code2') return { code: 'code2', text: `CODE 2 · ${hhmm(x.signedOnAt!)}`, note: x.note };
-  if (x.shiftTick) return { code: 'shift', text: 'ON SHIFT (old console)', note: null };
   if (!x.lastSignedOffAt) return { code: 'off', text: 'OFF', note: null };
   const day = dayWord(x.lastSignedOffAt, now);
   return { code: 'off', text: `OFF since ${hhmm(x.lastSignedOffAt)}${day ? ` ${day}` : ''}`, note: null };

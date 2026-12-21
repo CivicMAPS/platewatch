@@ -75,7 +75,7 @@ describe.runIf(!!URL_)('sightings paging and filters (PostgreSQL)', () => {
   beforeAll(async () => {
     db = (await openContext({ url: URL_! }, schema)).db;
     otherDb = (await openContext({ url: URL_! }, other)).db;
-    const app = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', now: () => NOW, safety: SAFETY });
+    const app = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', now: () => NOW, safety: SAFETY });
     server = createServer((req, res) => void app(req, res));
     await new Promise<void>((r) => server.listen(0, r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

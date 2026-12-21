@@ -1,6 +1,6 @@
 /**
- * Lists page logic, ported from the current console (server/console/console.js) so both consoles
- * search, filter and find duplicates the same way. Kept free of React so tests/consoleListLogic.test.ts
+ * Lists page logic, ported from the old console (server/console/console.js, removed at the switchover), which
+ * searched, filtered and found duplicates the same way. Kept free of React so tests/consoleListLogic.test.ts
  * can check it directly.
  */
 

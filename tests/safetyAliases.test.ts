@@ -58,7 +58,7 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
 
   beforeAll(async () => {
     db = (await openContext({ url: URL_! }, schema)).db;
-    const app = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', now: () => clock, safety: SAFETY });
+    const app = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', now: () => clock, safety: SAFETY });
     server = createServer((req, res) => void app(req, res));
     await new Promise<void>((r) => server.listen(0, r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -71,8 +71,8 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
       { id: 'S9', name: 'Sgt Patrol', role: 'team_supervisor', team: 'B', officerNumber: '9901' },
     ];
     for (const [i, st] of roster.entries()) expect((await call('POST', '/api/console/staff', i ? { staff: 'S1', body: st } : { consoleToken: true, body: st })).status).toBe(200);
-    await call('POST', '/api/console/staff/S1/shift', { staff: 'S1', body: { day: '2026-11-21', on: true } });
-    await call('POST', '/api/console/staff/S9/shift', { staff: 'S1', body: { day: '2026-11-21', on: true } });
+    // On duty by radio (D52): the Roster tick is gone since the console switchover.
+    for (const id of ['S1', 'S9']) expect((await call('POST', `/api/duty/officers/${id}/sign-on`, { staff: 'S1', body: {} })).json).toMatchObject({ status: 'on' });
     await db.query("update staff set account_id = $1 where id = 'O4471'", [accountOf4471]);
     // Two handsets with an officer number, and two registered without one ("unknown").
     for (const officer of ['4471', '5123', '9901', 'anonA', 'anonB']) {
@@ -336,7 +336,7 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
   });
 
   it('hosted: the aliases are not served (CivicMAPS answers them, D34); CORS allows Idempotency-Key', async () => {
-    const hosted = createApp(db, { council: 'com', corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, principal: { userId: accountOf4471, contextId: randomUUID(), name: 'Officer 4471', officerNumber: '4471', role: 'FIELD_OFFICER', roleTier: null, team: null } as never });
+    const hosted = createApp(db, { council: 'com', corsOrigins: ['*'], version: 'test', safety: SAFETY, principal: { userId: accountOf4471, contextId: randomUUID(), name: 'Officer 4471', officerNumber: '4471', role: 'FIELD_OFFICER', roleTier: null, team: null } as never });
     const srv = createServer((req, res) => void hosted(req, res));
     await new Promise<void>((r) => srv.listen(0, r));
     try {

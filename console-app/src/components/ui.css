@@ -1,4 +1,4 @@
-/* Status parts carried over from the current console (server/console/console.css), on the CivicMAPS
+/* Status parts carried over from the old console (server/console/console.css, removed at the switchover), on the CivicMAPS
    status tokens. Red is reserved for Code 1: the soft Code 1 (hot-list) banner is amber. */
 @layer components {
   .pill { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; border: 1px solid; white-space: nowrap; }

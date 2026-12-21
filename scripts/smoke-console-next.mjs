@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The new React console (docs/plans/console-2027/ws1/WORKPLAN.md) at /console/next/: sign-in,
+ * The new React console (docs/plans/console-2027/ws1/WORKPLAN.md) at /console/: sign-in,
  * the shell and nav, every page's address, menus, reload, theme, phone menu, the sighting drawer
  * (WS3), sign-out, and no CSP violations. Needs a built server (npm run server:build) and console (npm run console:build),
  * PostgreSQL (PLATEWATCH_TEST_DATABASE_URL, whose PlateWatch schemas it drops) and Chrome
@@ -255,7 +255,7 @@ async function main() {
 
     let kerbListId = '';
     // Sign-in: the legacy console token, then who you are from the roster (development mode).
-    await p.goto(`${ORIGIN}/console/next/`);
+    await p.goto(`${ORIGIN}/console/`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-testid=token-login], [data-testid=account-login]')), 'the sign-in page');
     if (await p.$('[data-testid=account-login]')) await clickUntil(p, '[data-testid=legacy-login]', shown('[data-testid=token-login]'));
     await p.screenshot({ path: join(shots, 'console-next-sign-in.png') });
@@ -265,19 +265,19 @@ async function main() {
     await clickUntil(p, '[data-testid=roster-pick] button[type=submit]', shown('[data-testid=who]'));
     const who = await p.$eval('[data-testid=who]', (e) => e.textContent);
     check(who === 'Team supervisor · Demo Supervisor A · team A', 'signs in with the console token and the roster', who);
-    await until(async () => (await path()) === '/console/next/live', 'the Live page');
+    await until(async () => (await path()) === '/console/live', 'the Live page');
     check(true, 'opens on Live', await path());
 
     // Live (officer safety): a Code 1 from a handset shows on every page with its siren; Open shows its
     // detail; Acknowledge stops the siren; Clear (with an outcome) closes it.
-    await p.goto(`${ORIGIN}/console/next/lists`);
+    await p.goto(`${ORIGIN}/console/lists`);
     await until(() => p.evaluate(shown('[data-testid=who]')), 'the console');
     await code1('c1-smoke');
     await until(() => p.evaluate(shown('.hot-banner[data-kind=code1][data-status=active]')), 'the Code 1 banner');
     check((await p.evaluate(() => document.documentElement.dataset.siren)) === 'code1', 'a Code 1 from a handset shows its red banner on another page, with the siren', 'code1');
     await p.screenshot({ path: join(shots, 'console-next-code1.png') });
     await clickUntil(p, '.hot-banner[data-kind=code1] button.act', shown('[data-testid=alert-detail-body][data-alert=c1-smoke]'));
-    check((await path()) === '/console/next/live/c1-smoke', 'Open shows the alert on Live, at its own address', await path());
+    check((await path()) === '/console/live/c1-smoke', 'Open shows the alert on Live, at its own address', await path());
     const row = await p.$eval('[data-alert-row=c1-smoke]', (r) => r.textContent);
     check(row.includes('Code 1') && row.includes('4471'), 'the alert is listed on Live with the officer', row);
     await clickUntil(p, '.hot-banner[data-kind=code1] button.act.ack', () => document.querySelector('.hot-banner[data-kind=code1]')?.dataset.status === 'acknowledged');
@@ -291,12 +291,12 @@ async function main() {
     await p.screenshot({ path: join(shots, 'console-next-live.png') });
 
     // Infringements: the list, a notice's detail at its own address, and its evidence package.
-    await p.goto(`${ORIGIN}/console/next/infringements`);
+    await p.goto(`${ORIGIN}/console/infringements`);
     await until(() => p.evaluate((n) => !!document.querySelector(`[data-inf-row="${n}"]`), n1), 'the notice in the list');
     const infRow = await p.$eval(`[data-inf-row="${n1}"]`, (r) => r.textContent);
     check(infRow.includes('SMK702') && infRow.includes('702') && /issued/i.test(infRow), 'a notice issued on a handset is listed with its plate, offence and status', infRow);
     await clickUntil(p, `[data-inf-row="${n1}"]`, shown(`[data-testid=inf-detail-body][data-number="${n1}"]`));
-    check((await path()) === `/console/next/infringements/${n1}`, 'a notice opens at its own address', await path());
+    check((await path()) === `/console/infringements/${n1}`, 'a notice opens at its own address', await path());
     const kv = await p.$eval('[data-testid=inf-detail-body] dl.kv', (d) => d.textContent);
     check(kv.includes('Little Bourke Street') && kv.includes('4471') && kv.includes('Smoke test notice') && kv.includes('Vehicle drove off'), 'the detail shows the location, officer, notes and evidence override', kv.slice(0, 160));
     check((await p.$eval('[data-testid=inf-life-cycle]', (l) => l.textContent)).includes('issued'), 'the life cycle shows the issue', 'issued');
@@ -314,7 +314,7 @@ async function main() {
     await p.screenshot({ path: join(shots, 'console-next-infringement.png') });
 
     // Sightings: scans synced from handsets, newest first, with the payment check and officer.
-    await p.goto(`${ORIGIN}/console/next/sightings`);
+    await p.goto(`${ORIGIN}/console/sightings`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-scan-row="smoke-scan-SMK702"]')), 'the synced scan');
     const scanRow = await p.$eval('[data-scan-row="smoke-scan-SMK702"]', (r) => r.textContent);
     check(scanRow.includes('SMK702') && scanRow.includes('4471') && scanRow.includes('Not found · easypark') && scanRow.includes('Map'), 'a synced scan is listed with its officer, payment check and map link', scanRow);
@@ -406,13 +406,13 @@ async function main() {
 
     // Phone: cards, the Filters button, and the sheet's Show N.
     await p.setViewport({ width: 390, height: 844 });
-    await p.goto(`${ORIGIN}/console/next/sightings`);
+    await p.goto(`${ORIGIN}/console/sightings`);
     await until(() => p.evaluate(shown('[data-testid=sightings-cards]')), 'the phone cards');
     // An address with 100 a page opens on a phone at 50 a page (Codex P2 on #125).
-    await p.goto(`${ORIGIN}/console/next/sightings?size=100`);
+    await p.goto(`${ORIGIN}/console/sightings?size=100`);
     await until(async () => (await range()).startsWith('1–50 of'), 'the phone range');
     check((await p.$$eval('[data-scan-row]', (r) => r.length)) === 50, 'a phone shows 50 a page, as its pager counts, whatever the address says', await range());
-    await p.goto(`${ORIGIN}/console/next/sightings`);
+    await p.goto(`${ORIGIN}/console/sightings`);
     await until(() => p.evaluate(shown('[data-testid=sightings-cards]')), 'the phone cards');
     await clickUntil(p, '[data-testid=filters-open]', shown('[data-testid=filters-sheet] [role=dialog]'));
     await p.screenshot({ path: join(shots, 'console-next-sightings-phone-filters.png') });
@@ -451,7 +451,7 @@ async function main() {
     }).catch(() => undefined));
     const drawer = '[data-testid=sighting-drawer]';
     const drawerText = () => p.$eval(drawer, (e) => e.textContent);
-    await p.goto(`${ORIGIN}/console/next/sightings`);
+    await p.goto(`${ORIGIN}/console/sightings`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-scan-row="smk-set-2"]')), 'the sighting rows');
     // The row's Map link keeps its own Enter and click: the drawer does not open (Codex P2 on #114).
     // The link opens a new tab: close any that opened.
@@ -543,11 +543,11 @@ async function main() {
     check((await p.evaluate(() => document.activeElement?.dataset.scanRow)) === 'smoke-scan-SMK702', 'the close button closes it; the focus returns to the row', 'row');
     await clickUntil(p, '[data-scan-row="smoke-scan-SMK702"]', shown('[data-testid=open-infringement]'));
     await clickUntil(p, '[data-testid=open-infringement]', shown(`[data-testid=inf-detail-body][data-number="${n1}"]`));
-    check((await path()) === `/console/next/infringements/${n1}`, 'Open infringement opens its page', await path());
+    check((await path()) === `/console/infringements/${n1}`, 'Open infringement opens its page', await path());
 
     // Phone: the drawer fills the screen, and so does the enlarged map.
     await p.setViewport({ width: 390, height: 844 });
-    await p.goto(`${ORIGIN}/console/next/sightings`);
+    await p.goto(`${ORIGIN}/console/sightings`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-scan-row="smk-set-1"]')), 'the phone cards');
     await clickUntil(p, '[data-scan-row="smk-set-1"]', shown(drawer));
     await until(() => p.evaluate(shown('[data-testid=sighting-earlier]')), 'the phone drawer');
@@ -565,7 +565,7 @@ async function main() {
     await mapsCdp.detach();
 
     // Review requests: a customer's request is open; a supervisor closes it with an outcome.
-    await p.goto(`${ORIGIN}/console/next/reviews`);
+    await p.goto(`${ORIGIN}/console/reviews`);
     await until(() => p.evaluate(shown('[data-testid=review-card]')), 'the review request');
     const card = await p.$eval('[data-testid=review-card]', (c) => c.textContent);
     check(card.includes(rr.reference) && card.includes('Open') && card.includes('Test Customer') && (await p.$eval('[data-testid=page-reviews] h2', (h) => h.textContent)).includes('1 open'), 'a customer review request is listed as open with the customer and reference', rr.reference);
@@ -576,18 +576,18 @@ async function main() {
     await p.screenshot({ path: join(shots, 'console-next-reviews.png') });
 
     // Online payments: refunds needed first, linked to the notice.
-    await p.goto(`${ORIGIN}/console/next/online`);
+    await p.goto(`${ORIGIN}/console/online`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-online-row=cs_test_smoke]')), 'the online payment');
     const pay = await p.$eval('[data-online-row=cs_test_smoke]', (r) => r.textContent);
     check(pay.includes('$99.00') && /refund required \(test\)/i.test(pay) && pay.includes('Notice already paid'), 'an online payment shows its amount, Refund required (test) and the note', pay);
     await clickUntil(p, '[data-online-row=cs_test_smoke] a', () => location.pathname.includes('/infringements/'));
-    check((await path()) === `/console/next/infringements/${n2}`, 'its notice opens from the row', await path());
-    await p.goto(`${ORIGIN}/console/next/online`);
+    check((await path()) === `/console/infringements/${n2}`, 'its notice opens from the row', await path());
+    await p.goto(`${ORIGIN}/console/online`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-online-row=cs_test_smoke]')), 'the online payment');
     await p.screenshot({ path: join(shots, 'console-next-online.png') });
 
     // Pay portal: the branch's link and routes; a supervisor confirms a PayID payment from the bank statement.
-    await p.goto(`${ORIGIN}/console/next/pay`);
+    await p.goto(`${ORIGIN}/console/pay`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-pay-row=PWSMOKE1]')), 'the PayID payment');
     check((await p.$eval('[data-testid=portal-link]', (a) => a.textContent)).startsWith(ORIGIN) && !!(await p.$('[data-route=payid]')) && !(await p.$('[data-testid=route-switch]')),
       'the pay portal shows the branch link and its routes; only the compliance lead may switch them', await p.$eval('[data-testid=portal-link]', (a) => a.textContent));
@@ -599,7 +599,7 @@ async function main() {
     await p.screenshot({ path: join(shots, 'console-next-pay.png') });
 
     // Paid sessions (test provider): a supervisor creates one and it is listed.
-    await p.goto(`${ORIGIN}/console/next/payments`);
+    await p.goto(`${ORIGIN}/console/payments`);
     await until(() => p.evaluate(shown('[data-testid=paid-form] input[name=plate]')), 'the paid session form');
     await p.type('[data-testid=paid-form] input[name=plate]', 'smk123');
     await p.type('[data-testid=paid-form] input[name=sourceRef]', '7514');
@@ -611,7 +611,7 @@ async function main() {
     await p.screenshot({ path: join(shots, 'console-next-paid-sessions.png') });
 
     // Tagged vehicles: active tags with where they apply; a supervisor removes one with a reason (Other needs a note).
-    await p.goto(`${ORIGIN}/console/next/tags`);
+    await p.goto(`${ORIGIN}/console/tags`);
     const tagRows = () => p.$$eval('[data-testid=tags-table] tbody tr', (rs) => rs.map((r) => r.querySelector('[data-testid=tag-plate]')?.textContent));
     await until(async () => (await tagRows()).length === 2, 'the two active tags');
     const showText = await p.$eval('[data-testid=tags-show]', (s) => [...s.options].map((o) => o.textContent).join('|'));
@@ -642,7 +642,7 @@ async function main() {
 
     // Reports (Lists › Reports, decision 3c/3d): open reports from handsets; a manager links one to its
     // published list and closes another with a reason (Other needs a note). Each report keeps its own trail.
-    await p.goto(`${ORIGIN}/console/next/reports`);
+    await p.goto(`${ORIGIN}/console/reports`);
     const reportRows = () => p.$$eval('[data-testid=reports-table] table tbody tr', (rs) => rs.map((r) => r.querySelector('[data-testid=report-open]')?.textContent).filter(Boolean));
     await until(async () => (await reportRows()).length === 2, 'the two open reports');
     const openReport = async (street) => {
@@ -724,7 +724,7 @@ async function main() {
     check(kerbSaved.list.restrictions[0].limitMinutes === 90 && kerbSaved.list.restrictions[0].code === '2P' && kerbSaved.list.patrolZone === '12',
       'Save and publish stores the edit', JSON.stringify(kerbSaved.list.restrictions[0]));
     await p.screenshot({ path: join(shots, 'console-next-kerb-edit.png') });
-    await p.goto(`${ORIGIN}/console/next/reports`);
+    await p.goto(`${ORIGIN}/console/reports`);
     await p.click('[data-testid=reports-show-all]');
     await openReport('Trial Street');
     await until(() => p.evaluate((n) => document.querySelector('[data-testid=report-outcome]')?.textContent === `Published · ${n}`, kerbName), 'the report marked published');
@@ -732,7 +732,7 @@ async function main() {
     await p.keyboard.press('Escape');
 
     // Roster: add an officer (an officer number is required), set a patrol area, and update a record. No shift tick (D52).
-    await p.goto(`${ORIGIN}/console/next/roster`);
+    await p.goto(`${ORIGIN}/console/roster`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-staff-row="O1"]')), 'the roster');
     const toastIs = (text) => until(() => p.$eval('[data-testid=toast]', (t, x) => t.textContent === x, text).catch(() => false), `the toast "${text}"`);
     await p.type('[data-testid=staff-form] input[name=id]', 'O2');
@@ -774,7 +774,7 @@ async function main() {
     await p.screenshot({ path: join(shots, 'console-next-roster.png') });
 
     // Duty (D52): a supervisor logs radio calls with a note, for staff with an account and roster-only staff alike.
-    await p.goto(`${ORIGIN}/console/next/duty`);
+    await p.goto(`${ORIGIN}/console/duty`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-duty-row="O1"]')), 'the duty list');
     const dutyRow = (id) => p.evaluate((x) => document.querySelector(`[data-duty-row="${x}"]`)?.closest('tr')?.textContent ?? '', id);
     const title = () => p.$eval('[data-testid=page-duty] h2', (h) => h.textContent);
@@ -811,7 +811,7 @@ async function main() {
     await radio('code2', 'no handset today', 'O2');
     await until(async () => (await dutyRow('O2')).includes('CODE 2 ·'), 'the roster-only officer on Code 2');
     check((await dutyRow('O2')).includes('no handset today'), 'a roster-only officer goes on Code 2 by radio', await dutyRow('O2'));
-    await p.goto(`${ORIGIN}/console/next/roster`);
+    await p.goto(`${ORIGIN}/console/roster`);
     await until(() => p.evaluate(() => document.querySelector('[data-roster-now="O2"]')?.textContent === 'CODE 2'), 'Code 2 on the Roster');
     // One person's audit trail from the Roster (CommandMAPS Directory trail; any console role, own branch).
     await p.evaluate(() => document.querySelector('[data-staff-row="O1"]').closest('tr').querySelector('[data-testid=staff-trail]').click());
@@ -825,7 +825,7 @@ async function main() {
     check(true, 'the drawer closes on Escape', 'closed');
 
     // Audit (decision 3g): the page opens blank; a trail shows only once a person is chosen on purpose.
-    await p.goto(`${ORIGIN}/console/next/audit`);
+    await p.goto(`${ORIGIN}/console/audit`);
     await until(() => p.evaluate(shown('[data-testid=audit-search]')), 'the audit page');
     check(!(await p.$('[data-trail-action], [data-testid=audit-matches]')), 'Audit opens blank: nothing is listed before a person is chosen', 'blank');
     await p.type('[data-testid=audit-search]', 'demo officer');
@@ -851,7 +851,7 @@ async function main() {
     await p.screenshot({ path: join(shots, 'console-next-audit.png') });
 
     // Devices: a pending key is approved; Revoke… confirms by name, then revokes it.
-    await p.goto(`${ORIGIN}/console/next/devices`);
+    await p.goto(`${ORIGIN}/console/devices`);
     const devRow = () => p.evaluate((k) => document.querySelector(`[data-device-row="${k}"]`)?.closest('tr')?.textContent ?? '', pending.keyId);
     await until(async () => (await devRow()).includes('Pending'), 'the pending key');
     check((await p.$eval('[data-testid=page-devices] h2', (h) => h.textContent)) === 'Handset signing keys · 1 pending', 'Devices counts pending keys in the title', await devRow());
@@ -867,14 +867,14 @@ async function main() {
     check(dialogs.at(-1)?.startsWith('Revoke the key of "Smoke spare handset" (officer 4471)?'), 'a supervisor approves a pending key, and Revoke… confirms by name before revoking', dialogs.at(-1));
 
     // 701 / 702: the derived 702 split counts the issued notices (two 702s with no payment check).
-    await p.goto(`${ORIGIN}/console/next/analytics`);
+    await p.goto(`${ORIGIN}/console/analytics`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-count]')), 'the offence counts');
     const counts = await p.$$eval('[data-count]', (c) => c.map((x) => `${x.dataset.count}=${x.textContent}`).join(' '));
     check(/^702:\w+=2$/.test(counts) && !!(await p.$('[data-testid=page-analytics] svg rect')), 'the 701 / 702 page counts the issued 702s with their bar', counts);
     await p.screenshot({ path: join(shots, 'console-next-analytics.png') });
 
     // Lists: search, filters, duplicates on one kerb, same-name permit lists and kerbs with no map position.
-    await p.goto(`${ORIGIN}/console/next/lists`);
+    await p.goto(`${ORIGIN}/console/lists`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-list-row="kerb-a"]')), 'the lists table');
     const listRows = () => p.$$eval('[data-list-row]', (r) => r.map((x) => x.dataset.listRow));
     const showLabel = (v) => p.$eval('[data-testid=lists-filter-show]', (s, v) => [...s.options].find((o) => o.value === v)?.textContent, v);
@@ -919,7 +919,7 @@ async function main() {
     await clickUntil(p, '[data-testid=lists-clear]', gone('[data-testid=lists-clear]'));
     await p.type('[data-testid=lists-search]', 'repeat smoke');
     await clickUntil(p, '[data-list-row="repeat-smoke"] [data-testid=list-open]', shown('[data-testid=list-repeats]'));
-    check((await path()) === '/console/next/lists/repeat-smoke', 'a list opens at its own address and flags its repeated plate', await path());
+    check((await path()) === '/console/lists/repeat-smoke', 'a list opens at its own address and flags its repeated plate', await path());
     const editRow = (plate) => p.evaluate((plate) => [...document.querySelectorAll('[data-testid=entry-edit]')].find((b) => b.closest('tr')?.textContent.includes(plate))?.click(), plate);
     const form = () => p.evaluate(() => { const f = document.querySelector('[data-testid=entry-form]'); return f ? { heading: f.querySelector('h3')?.textContent, label: f.querySelector('[data-testid=entry-label]')?.value } : null; });
     await until(() => editRow('BBB222').then(() => p.evaluate(shown('[data-testid=entry-form]'))), 'the BBB222 edit form');
@@ -955,10 +955,10 @@ async function main() {
     await clickUntil(p, '[data-testid=list-merge-twins]', shown('[data-testid=merge-preview]'));
     const preview = await p.$eval('[data-testid=merge-preview]', (x) => x.textContent);
     const keep = await p.$eval('[data-testid=merge-keep]:checked', (r) => r.value);
-    check((await path()) === '/console/next/lists/merge' && keep === 'rpa-9' && preview.includes('After merging: COPP-RPA-9 with 1 entry') && preview.includes('Deleted: COPP-RPA-09'),
+    check((await path()) === '/console/lists/merge' && keep === 'rpa-9' && preview.includes('After merging: COPP-RPA-9 with 1 entry') && preview.includes('Deleted: COPP-RPA-09'),
       'Merge… keeps the list with most entries and previews the result', preview);
     await p.screenshot({ path: join(shots, 'console-next-list-merge.png') });
-    await clickUntil(p, '[data-testid=merge-confirm]', () => location.pathname === '/console/next/lists');
+    await clickUntil(p, '[data-testid=merge-confirm]', () => location.pathname === '/console/lists');
     await until(() => p.evaluate(() => !document.querySelector('[data-list-row="rpa-09"]') && !document.querySelector('[data-testid=lists-name-duplicates]')), 'the merged list gone');
     check((await p.$eval('[data-testid=toast]', (t) => t.textContent)).startsWith('Merged 2 lists into one with 1 entry'), 'merging deletes the other list and the banner goes', await p.$eval('[data-testid=toast]', (t) => t.textContent));
     await clickUntil(p, '[data-testid=lists-clear]', gone('[data-testid=lists-clear]'));
@@ -979,13 +979,13 @@ async function main() {
     await clickUntil(p, '[data-testid=lists-clear]', gone('[data-testid=lists-clear]'));
 
     // To post: a notice served by post is queued; Mark posted takes it off and records it on the notice.
-    await p.goto(`${ORIGIN}/console/next/posting`);
+    await p.goto(`${ORIGIN}/console/posting`);
     await until(() => p.evaluate((n) => !!document.querySelector(`[data-post-row="${n}"]`), n2), 'the notice to post');
     const postRow = await p.$eval(`[data-post-row="${n2}"]`, (r) => r.textContent);
     check(postRow.includes('SMKPOST') && postRow.includes('4471') && postRow.includes('Chosen at issue') && !(await p.$(`[data-post-row="${n1}"]`)), 'a notice served by post is queued with its officer and reason; others are not', postRow);
     await p.screenshot({ path: join(shots, 'console-next-posting.png') });
     await clickUntil(p, `[data-post-row="${n2}"] [data-testid=mark-posted]`, gone(`[data-post-row="${n2}"]`));
-    await p.goto(`${ORIGIN}/console/next/infringements/${n2}`);
+    await p.goto(`${ORIGIN}/console/infringements/${n2}`);
     await until(() => p.evaluate(shown('[data-testid=inf-detail-body]')), 'the posted notice');
     const svc = await p.$eval('[data-testid=inf-detail-body] dl.kv', (d) => d.textContent);
     check(/Post · .* · posted .* by /.test(svc), 'Mark posted takes it off the queue; the notice shows when and by whom', svc.match(/Post ·[^]*?by \S+/)?.[0]);
@@ -999,10 +999,10 @@ async function main() {
       await clickUntil(p, `[data-section=${sec}]`, () => true);
       await until(() => p.evaluate((sec) => document.querySelector(`[data-section=${sec}]`)?.getAttribute('aria-current') === 'page', sec), `the ${sec} section open`);
       const tabs = await p.$$eval('[data-testid=section-tabs] [data-tab]', (a) => a.map((x) => x.dataset.tab));
-      const pages = tabs.length ? tabs : [(await path()).split('/')[3]];
+      const pages = tabs.length ? tabs : [(await path()).split('/')[2]];
       for (const k of pages) {
         if (tabs.length) await clickUntil(p, `[data-testid=section-tabs] [data-tab=${k}]`, () => true);
-        await until(async () => (await path()) === `/console/next/${k}` && (await p.evaluate((k) => !!document.querySelector(`[data-page="${k}"], [data-testid="page-${k}"]`), k)), `the ${k} page`);
+        await until(async () => (await path()) === `/console/${k}` && (await p.evaluate((k) => !!document.querySelector(`[data-page="${k}"], [data-testid="page-${k}"]`), k)), `the ${k} page`);
         if (k !== 'live') opened.push(k);
       }
     }
@@ -1011,21 +1011,21 @@ async function main() {
     await until(() => p.evaluate(() => !!document.querySelector('[data-testid=section-tabs] [data-tab=infringements][aria-current=page]')), 'Infringements tab current');
     await p.screenshot({ path: join(shots, 'console-next-shell.png') });
     await clickUntil(p, '[data-section=audit]', () => true);
-    await until(async () => (await path()) === '/console/next/audit', 'the audit page');
+    await until(async () => (await path()) === '/console/audit', 'the audit page');
     check(!(await p.$('[data-testid=section-tabs]')), 'a one-page section shows no page tabs', 'audit');
 
     // A reload keeps the page and the sign-in.
-    await p.goto(`${ORIGIN}/console/next/lists`);
+    await p.goto(`${ORIGIN}/console/lists`);
     await until(() => p.evaluate(shown('[data-testid=who]')), 'signed in after reload');
-    check((await path()) === '/console/next/lists', 'a reload keeps the page and the sign-in', await path());
+    check((await path()) === '/console/lists', 'a reload keeps the page and the sign-in', await path());
 
-    // The sign-in is shared with the current console during the port.
-    await p.goto(`${ORIGIN}/console/`);
-    await until(() => p.evaluate(shown('nav.tabs')), 'the current console signed in');
-    check(true, 'the current console opens signed in from the same sign-in', 'nav.tabs');
+    // Since the switchover the old /console/next/ addresses (bookmarks) redirect to the same page at /console/.
+    await p.goto(`${ORIGIN}/console/next/lists`);
+    await until(() => p.evaluate(shown('[data-testid=who]')), 'signed in after the redirect');
+    check((await path()) === '/console/lists', 'a /console/next/ bookmark opens the same page at /console/, still signed in', await path());
 
     // Theme: light, dark, system.
-    await p.goto(`${ORIGIN}/console/next/live`);
+    await p.goto(`${ORIGIN}/console/live`);
     await until(() => p.evaluate(shown('[data-testid=theme]')), 'the theme button');
     const themes = [];
     for (let i = 0; i < 3; i++) {
@@ -1044,12 +1044,12 @@ async function main() {
     await clickUntil(p, '[data-testid=menu-toggle]', shown('[data-testid=mobile-menu]'));
     await p.screenshot({ path: join(shots, 'console-next-phone-menu.png') });
     await clickUntil(p, '[data-testid=mobile-menu] a[href$="/duty"]', gone('[data-testid=mobile-menu]'));
-    check((await path()) === '/console/next/duty', 'the phone menu opens a page and closes', await path());
+    check((await path()) === '/console/duty', 'the phone menu opens a page and closes', await path());
 
     // Sign out. A list opened before signing out is fetched again after the next sign-in, not shown
     // from the last sign-in's cache (Codex P1 on PR #112: query keys name no account or branch).
     await p.setViewport({ width: 1440, height: 900 });
-    await p.goto(`${ORIGIN}/console/next/lists/${kerbListId}`);
+    await p.goto(`${ORIGIN}/console/lists/${kerbListId}`);
     await until(() => p.evaluate(shown('[data-testid=kerb-form]')), 'the kerb list before signing out');
     await clickUntil(p, '[data-testid=sign-out]', shown('[data-testid=token-login], [data-testid=account-login]'));
     check(!(await p.evaluate(() => sessionStorage.getItem('pw-console'))), 'sign out clears the sign-in', 'cleared');
@@ -1061,7 +1061,7 @@ async function main() {
     await clickUntil(p, '[data-testid=token-login] button[type=submit]', shown('[data-testid=roster-pick]'));
     await p.select('[data-testid=roster-pick] select', 'S1');
     await clickUntil(p, '[data-testid=roster-pick] button[type=submit]', shown('[data-testid=who]'));
-    await p.evaluate((to) => { history.pushState({}, '', to); dispatchEvent(new PopStateEvent('popstate')); }, `/console/next/lists/${kerbListId}`);
+    await p.evaluate((to) => { history.pushState({}, '', to); dispatchEvent(new PopStateEvent('popstate')); }, `/console/lists/${kerbListId}`);
     await until(() => p.evaluate(shown('[data-testid=kerb-form]')), 'the kerb list after signing in again');
     p.off('request', countList);
     check(refetched > 0, 'after signing in again, a list is fetched afresh, not shown from the last sign-in', `${refetched} request(s)`);

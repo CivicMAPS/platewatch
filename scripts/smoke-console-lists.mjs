@@ -4,7 +4,7 @@
  * pending changes when "Keep one entry per plate" combines other, repeated plates; the form closes
  * when its own plate is one of those combined.
  *
- * Needs a built server (npm run server:build), PostgreSQL (PLATEWATCH_TEST_DATABASE_URL, whose
+ * Needs a built server and console (npm run server:build && npm run console:build), PostgreSQL (PLATEWATCH_TEST_DATABASE_URL, whose
  * PlateWatch schemas it drops) and Chrome (CHROME_PATH). Uses made-up plates only.
  */
 import { spawn } from 'node:child_process';
@@ -110,9 +110,7 @@ async function main() {
     if (!r.ok) throw new Error(`${path}: ${j.message}`);
     return j;
   };
-  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   await api('/api/console/staff', null, { id: 'S1', name: 'Demo Supervisor A', role: 'team_supervisor', team: 'A' });
-  await api('/api/console/staff/S1/shift', 'S1', { day, on: true });
   const now = Date.now();
   // A list held from before duplicate entries were refused: AAA111 twice, BBB222 once.
   await api('/api/console/lists/publish', 'S1', { lists: [{ id: 'repeat-smoke', type: 'allow', name: 'Repeat smoke', notes: '', createdAt: now - 1000, updatedAt: now, source: { origin: 'system', importedFrom: 'smoke.json', importedAt: now }, entries: [
@@ -130,15 +128,15 @@ async function main() {
     const errors = [];
     p.on('pageerror', (e) => errors.push(e.message));
     await p.goto(`${ORIGIN}/console/`);
-    await p.waitForSelector('[data-testid=legacy-login]', { visible: true });
-    await clickUntil(p, '[data-testid=legacy-login]', shown('input[type=password]'));
-    await p.type('input[type=password]', TOKEN);
-    await clickUntil(p, 'button[type=submit]', shown('select'));
-    await p.select('select', 'S1');
-    await clickUntil(p, 'button[type=submit]', shown('nav.tabs'));
-    await clickUntil(p, '[data-menu=operational]', shown('[data-tab=lists]'));
-    await clickUntil(p, '[data-tab=lists]', shown('[data-testid=list-open]'));
-    await clickUntil(p, '[data-testid=list-open]', shown('[data-testid=list-repeats]'));
+    await until(() => p.evaluate(() => !!document.querySelector('[data-testid=token-login], [data-testid=account-login]')), 'the sign-in page');
+    if (await p.$('[data-testid=account-login]')) await clickUntil(p, '[data-testid=legacy-login]', shown('[data-testid=token-login]'));
+    await p.type('[data-testid=token-login] input[type=password]', TOKEN);
+    await clickUntil(p, '[data-testid=token-login] button[type=submit]', shown('[data-testid=roster-pick]'));
+    await p.select('[data-testid=roster-pick] select', 'S1');
+    await clickUntil(p, '[data-testid=roster-pick] button[type=submit]', shown('[data-testid=who]'));
+    await clickUntil(p, '[data-section=lists]', shown('[data-testid=list-open]'));
+    await p.type('[data-testid=lists-search]', 'repeat smoke');
+    await clickUntil(p, '[data-list-row="repeat-smoke"] [data-testid=list-open]', shown('[data-testid=list-repeats]'));
     console.log('Console list editor smoke test');
 
     const edit = (plate) => p.evaluate((plate) => [...document.querySelectorAll('[data-testid=entry-edit]')].find((b) => b.closest('tr')?.textContent.includes(plate))?.click(), plate);
@@ -149,12 +147,13 @@ async function main() {
 
     // 1. Editing BBB222 (not repeated) with an unsaved change, then combining AAA111: the form stays.
     await until(() => edit('BBB222').then(() => p.evaluate(shown('[data-testid=entry-form]'))), 'the BBB222 edit form');
-    await p.$eval('[data-testid=entry-label]', (e) => { e.value = 'pending edit'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+    await p.$eval('[data-testid=entry-label]', (e) => { e.focus(); e.select(); });
+    await p.type('[data-testid=entry-label]', 'pending edit');
     await clickUntil(p, '[data-testid=list-combine]', gone('[data-testid=list-repeats]'));
     const f1 = await form();
     check(f1?.heading === 'Edit BBB222' && f1.label === 'pending edit', 'combining other plates keeps the open edit and its changes', f1);
     await clickUntil(p, '[data-testid=entry-save]', gone('[data-testid=entry-form]'));
-    const rows = await p.$$eval('[data-testid=entry-edit]', (b) => b.map((x) => x.closest('tr')?.textContent ?? ''));
+    const rows = await p.$$eval('[data-entry-row]', (r) => r.map((x) => x.textContent ?? ''));
     check(rows.length === 2 && rows.some((t) => t.includes('BBB222') && t.includes('pending edit')), 'the edit saves onto BBB222 beside one AAA111', rows);
 
     // 2. Editing a repeated AAA111, then combining: its row is merged away, so the form closes.
@@ -167,6 +166,7 @@ async function main() {
     // 3. Kerbs with no map position (owner 18/12/2026): the filter finds only those, and the card says so.
     await clickUntil(p, '[data-testid=list-discard]', shown('[data-testid=list-repeats]'));
     await clickUntil(p, '[data-testid=list-back]', shown('[data-testid=lists-filter-show]'));
+    await clickUntil(p, '[data-testid=lists-clear]', gone('[data-testid=lists-clear]'));
     const label = await p.$eval('[data-testid=lists-filter-show]', (s) => [...s.options].find((o) => o.value === 'unplaced')?.textContent);
     check(label === 'Kerbs with no map position (1)', 'the Show menu counts kerbs with no map position', label);
     await p.select('[data-testid=lists-filter-show]', 'unplaced');

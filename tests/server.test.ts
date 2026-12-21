@@ -120,7 +120,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await db.query('drop schema public cascade; create schema public;');
     await migrate(db);
     photoDirectory = await mkdtemp(join(tmpdir(), 'platewatch-photos-test-'));
-    const handler = createApp(db, { publicNotices: { linkSecret: LINK_SECRET, stripe: { client: fakeStripe, config: STRIPE } }, publicDir: 'server/public', photos: localPhotos(photoDirectory), payments: testPaymentProvider(db), council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', now: () => t(9), safety: SAFETY, offences: [{ code: '701', label: 'Overstay time limit' }], sharedHistory: true });
+    const handler = createApp(db, { publicNotices: { linkSecret: LINK_SECRET, stripe: { client: fakeStripe, config: STRIPE } }, publicDir: 'server/public', photos: localPhotos(photoDirectory), payments: testPaymentProvider(db), council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', now: () => t(9), safety: SAFETY, offences: [{ code: '701', label: 'Overstay time limit' }], sharedHistory: true });
     server = createServer((req, res) => void handler(req, res));
     await new Promise<void>((r) => server.listen(0, r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -136,7 +136,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       { id: 'O6001', name: 'Officer 6001', role: 'officer', officerNumber: '6001', team: 'A' },
     ];
     for (const [i, st] of roster.entries()) expect((await call('POST', '/api/console/staff', { body: st, token: CONSOLE, device: false, ...(i ? { staff: 'S1' } : {}) })).status).toBe(200);
-    for (const id of ['S1', 'S2', 'D1']) await call('POST', `/api/console/staff/${id}/shift`, { staff: 'S1', body: { day: '2026-11-21', on: true } });
+    // On duty by radio (D52): the Roster tick is gone since the console switchover.
+    for (const id of ['S1', 'S2', 'D1']) expect((await call('POST', `/api/duty/officers/${id}/sign-on`, { staff: 'S1', body: {} })).json).toMatchObject({ status: 'on' });
   });
 
   afterAll(async () => {
@@ -1061,12 +1062,12 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   });
 
   it("own supervisor not on shift: every team supervisor on shift and the compliance lead; radio OK resolves", async () => {
-    await call('POST', '/api/console/staff/S1/shift', { staff: 'S2', body: { day: '2026-11-21', on: false } });
+    expect((await call('POST', '/api/duty/officers/S1/sign-off', { staff: 'S2', body: {} })).json).toMatchObject({ status: 'off' });
     const soft = (await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h3', t(8, 50)) } })).json.id as string;
     const a = (await call('GET', '/api/console/alerts', { staff: 'CL1' })).json.alerts.find((x: { id: string }) => x.id === soft);
     expect(a).toMatchObject({ forMe: true, recipients: { fallback: true, staffIds: ['S2', 'CL1'] } });
     expect((await call('POST', `/api/console/alerts/${soft}/radio-ok`, { staff: 'S2', body: { note: 'Officer answered, safe' } })).json).toEqual({ status: 'resolved' });
-    await call('POST', '/api/console/staff/S1/shift', { staff: 'S2', body: { day: '2026-11-21', on: true } });
+    expect((await call('POST', '/api/duty/officers/S1/sign-on', { staff: 'S2', body: {} })).json).toMatchObject({ status: 'on' });
   });
 
   it('watchdog raises the soft Code 1 when the handset could not, once, after the grace period', async () => {
@@ -1455,7 +1456,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     });
 
     it('enforcementmaps: system lists come from the console only; officer lists stay with their officer', async () => {
-      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
       const enforce = createServer((req, res) => void handler(req, res));
       await new Promise<void>((r) => enforce.listen(0, r));
       const root = base;
@@ -1487,7 +1488,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
 
     it('decision 3c: with handset sign-in on, lists come from the console only and handset lists stay on the handset', async () => {
       // listMode development is overridden: the EnforcementMAPS rules apply once lists are local.
-      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'development', listsLocal: true });
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY, listMode: 'development', listsLocal: true });
       const local = createServer((req, res) => void handler(req, res));
       await new Promise<void>((r) => local.listen(0, r));
       const root = base;
@@ -1514,7 +1515,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     });
 
     it('test issue mode (owner 15/12/2026): health lists test-issues only when it is on', async () => {
-      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, testIssues: true });
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY, testIssues: true });
       const testServer = createServer((req, res) => void handler(req, res));
       await new Promise<void>((r) => testServer.listen(0, r));
       const root = base;
@@ -1724,7 +1725,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       const dev = await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [copp], from: 'guard.json' } });
       expect(dev.json).toMatchObject({ published: 1, warning: { council: 'com', count: 1, lists: [{ id: copp.id, councils: ['copp'] }] } });
       expect((await call('GET', '/api/console/lists', { staff: sup })).json.council).toBe('com');
-      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
       const enforce = createServer((req, res) => void handler(req, res));
       await new Promise<void>((r) => enforce.listen(0, r));
       const root = base;
@@ -1884,7 +1885,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
 
   beforeAll(async () => {
     db = createPool(URL_!);
-    const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY });
+    const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY });
     server = createServer((req, res) => void handler(req, res));
     await new Promise<void>((r) => server.listen(0, r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -2555,7 +2556,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     await settleSync();
     await closeDb();
     await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
-    const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
+    const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
     const enforce = createServer((req, res) => void handler(req, res));
     await new Promise<void>((r) => enforce.listen(0, r));
     const url = `http://127.0.0.1:${(enforce.address() as AddressInfo).port}`;

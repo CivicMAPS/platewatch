@@ -28,7 +28,7 @@ the whole workflow and life cycle with a real, persistent database:
 | Sightings | Every scan, timing and hot-list event is queued in an outbox in the same transaction as the change, then synced | `scans`, `observations`, `hot_events` | **Sightings** feed with thumbnails and payment checks |
 | Hot-list hit (owner 25/11) | Blocking pop-up: plate, make, type, colour, alert message, More information (history, interactions, known locations, owner description); **CODE 1**, **Confirmed — interaction** (`interaction`) or **Dismiss** (`safe_clear`: logged quietly with time and location; owner 12/12) + optional note; no answer by the deadline → handset raises a **soft Code 1** | `hot_hits`, `alerts`, `alert_events` | Amber soft Code 1 banner for dispatch and the officer's team supervisor (or the fallback); acknowledge = radio requested → **radio OK** or **no response → Code 1** |
 | Code 1 | Officer: red banner, location every 10 s, cancel if raised in error. Every other handset in the branch: **red alarm with sound** and the location pin until RECEIVED, then a banner until cleared | `alerts`, `alert_locations`, `alert_receipts` | Red banner (always above), siren until acknowledged, location trail, **clear with an outcome** |
-| Roster | — | `staff`, `shifts` | **Roster**: staff, roles, teams, branch, officer numbers, who is on shift today (routes the soft Code 1) |
+| Roster | — | `staff`, `duty_sessions` | **Roster**: staff, roles, teams, branch, officer numbers, who is on duty (routes the soft Code 1) |
 | Payment check (S30) | Every paid-space scan looks up the preceding 24 hours; a manual check is available, and an officer approves disagreement | `paid_sessions` | **Paid sessions (test)**: create sessions as EasyPark / PayStay would |
 | Issue infringement (S31) | 4-step wizard (8d-i–8d-iv) on the device; I-N allocated and signed on the device at start; works offline | `statements` (hash chain), `pools`, `infringements`, `infringement_events` | **Infringements** with evidence, notes, signed statements and the life-cycle timeline |
 | Void without reissue | Record → *Request void* (reason) | `void_requested` | Supervisor **Approve void** / **Reject** |
@@ -50,7 +50,7 @@ npm run build                           # the PWA (served by the backend at /)
 npm run server                          # bundles server/ → dist-server/server.mjs and starts it
 ```
 
-- App: `http://localhost:8787/` — Console: `http://localhost:8787/console/`
+- App: `http://localhost:8787/` — Console: `http://localhost:8787/console/` (the React console in `console-app/`; build it with `npm run console:build`. `/console/next/` redirects there.)
 - Migrations run automatically at start (`server/migrations/`, tracked in `schema_migrations`).
 
 ### Docker (single host)
@@ -86,7 +86,7 @@ PostgreSQL. For a LAN `http://` address, build the app with
 | `PLATEWATCH_COUNCIL` | no | `com` | Council code for the first context of a new database, and for the data move (§4a). After that each context's council comes from the control schema |
 | `PLATEWATCH_CORS_ORIGINS` | no | `*` | Comma-separated origins (bearer tokens, no cookies) |
 | `PLATEWATCH_APP_DIR` | no | `./dist` if present | Built PWA served at `/` |
-| `PLATEWATCH_TIMEZONE` | no | `Australia/Melbourne` | Council day for shifts: the first council's time zone (§4a); after that each council's own |
+| `PLATEWATCH_TIMEZONE` | no | `Australia/Melbourne` | Council day (daily I-N sequence, reports): the first council's time zone (§4a); after that each council's own |
 | `PLATEWATCH_DEFAULT_BRANCH` | no | `parking` | Branch for an officer not in the roster |
 | `PLATEWATCH_HOT_ACK_SECONDS` | no | `60` | Time to answer the hot-list pop-up before the soft Code 1 (min 10) |
 | `PLATEWATCH_WATCHDOG_GRACE_SECONDS` | no | `20` | Extra wait before the server raises a soft Code 1 the handset did not |
@@ -121,8 +121,9 @@ PostgreSQL. For a LAN `http://` address, build the app with
    PlateWatch server, a revoked device key), sync stays paused until Save and verify succeeds.
    **Disconnect from this backend** clears the URL and token; records waiting to be sent stay on
    the device.
-3. Console → **Roster**: add the officer (staff number, name, officer number, team) and mark the
-   team supervisor and dispatch on shift today. Then **Devices** (team supervisor or compliance
+3. Console → **Roster**: add the officer (staff number, name, officer number, team). The team
+   supervisor and dispatch sign on to duty (Code 2) from the console's top bar, or by radio on
+   **Duty**. Then **Devices** (team supervisor or compliance
    lead) → **Approve**. Until then the device still issues offline;
    the server accepts the numbers once the key is approved.
 
@@ -135,8 +136,8 @@ hit (scanned or typed plate) ─▶ pop-up blocks the handset (survives a reload
    ├─ CODE 1 ────────────▶ Code 1 (red) for the whole branch
    ├─ SAFE & CLEAR (+note) ▶ logged on the plate's history (time, location, officer)
    └─ no answer by the deadline (PLATEWATCH_HOT_ACK_SECONDS, default 60)
-        ─▶ soft Code 1 (amber): dispatch + the officer's team supervisor on shift
-           (not on shift → every team supervisor on shift + the compliance lead)
+        ─▶ soft Code 1 (amber): dispatch + the officer's team supervisor on duty
+           (not on duty → every team supervisor on duty + the compliance lead)
            ─ acknowledge = radio response requested ─▶ RADIO OK (resolved)
                                                     └─ NO RESPONSE ─▶ Code 1 (red)
 Code 1: every officer handset and console in the branch: alarm + location pin; dispatch
@@ -270,7 +271,7 @@ scan. The officer is never offered or shown "702e"; the wizard's offence chips r
 | `infringement_events` | `id` | Life-cycle audit: allocated, issued, cancelled, void_requested, void_approved / rejected, voided_by_reissue, rejected (business rule; statements kept in the chain), payment_recorded |
 | `scans` / `evidence` | `id` / `scan_id` | Scan metadata (+ thumbnail) / evidence JPEG, SHA-256 checked against the capture hash |
 | `observations`, `hot_events` | `id` | Timings and hot-list entry-log events |
-| `staff` / `shifts` | `id` / `(staff_id, day)` | Roster: role (officer, dispatch, team supervisor, compliance lead), team, branch, officer number; who is on shift each council day |
+| `staff` / `shifts` | `id` / `(staff_id, day)` | Roster: role (officer, dispatch, team supervisor, compliance lead), team, branch, officer number; `shifts` is the old Roster tick, kept as history (no longer read since the switchover) |
 | `hot_hits` | `id` | Each hot-list hit: plate, entry details shown on the pop-up, officer, location, deadline, answer, note |
 | `alerts` | `id` | Soft Code 1 and Code 1: recipients, status life cycle, who acknowledged / closed, outcome, escalation links |
 | `alert_locations` / `alert_receipts` / `alert_events` | — | Location trail; handsets that silenced a branch alarm; the alert's audit trail |
@@ -363,8 +364,8 @@ adds `alerts.version` for S1c); 019 adds `duty_sessions`; 029 adds Code 2 / Code
   `POST /api/duty/officers/:staffId/sign-on` / `code26` / `sign-off` with a note; each session keeps
   its source (`handset`, `console`, `radio`), who signed it on and the notes, and every change is
   audited. Signing off ends the session. `GET /api/console/duty` lists the code, source, notes and
-  last sign-off. Soft Code 1 recipients: staff with an account count when on duty, staff without
-  one from today's shifts (D35).
+  last sign-off. Soft Code 1 recipients are the staff on duty only (since the console switchover,
+  21/12/2026); the old Roster tick (`shifts`, D35) no longer counts and is kept as history.
 
 - **Peer directory (standalone, provisional)** — `GET /api/duty/peers` returns
   `{ peers: [{ id, name, officerNumber }] }` with the context's staff IDs. On-duty supervisors
@@ -466,7 +467,7 @@ Errors: `{ error: <code>, message, details? }`.
 | GET | `/api/updates?since=` | device | Infringement status and alert acknowledgements since the cursor |
 | GET | `/api/payments/lookup?plate=&at=&ref=` | device | Paid sessions from the test provider or every live gateway (`PLATEWATCH_PAYMENT_PROVIDER`); `503 payment_offline` when any live provider fails |
 | GET | `/api/console/directory` | token | Who can sign in (bootstrap flag when the roster is empty) |
-| GET/POST | `/api/console/staff` · `/staff/:id/shift` | staff / managers | Roster and today's shifts |
+| GET/POST | `/api/console/staff` | staff / managers | Roster, with who is on duty (`onShift`) |
 | POST | `/api/console/staff/:id/patrol-area` | managers | Set `{ patrolArea: { type, value } }` or clear with `{ patrolArea: null }`. The type is `patrol_zone` or `rpa`. |
 | GET | `/api/console/summary` · `/alerts` · `/alerts/:id` · `/hits` | staff | Live counts, banners (`forMe`), alert detail with trail, receipts, profile; hits feed |
 | POST | `/api/console/alerts/:id/acknowledge` · `/radio-ok` · `/escalate` · `/clear` · `/cancel` | dispatch / recipients / staff | Soft Code 1: request radio, resolve, escalate. Code 1: acknowledge, clear with an outcome, cancel as raised in error |
@@ -582,7 +583,7 @@ the analytics (14 checks, two officer handsets, production CSP, no console error
 | BE-4 | Deadline before the soft Code 1 | **DECISION REQUIRED**: 60 s default (`PLATEWATCH_HOT_ACK_SECONDS`) |
 | BE-5 | Device key approval | One manager (production: attestation + two-person approval) |
 | BE-6 | Customer payment status | Simulated from the console (no council infringement system) |
-| BE-7 | Soft Code 1 recipients | **Resolved 25/11**: dispatch + the officer's team supervisor on shift; otherwise every team supervisor on shift + the compliance lead |
+| BE-7 | Soft Code 1 recipients | **Resolved 25/11**: dispatch + the officer's team supervisor on shift; otherwise every team supervisor on shift + the compliance lead. Since 21/12/2026 "on shift" means on duty (a Code 2/26 session), not the Roster tick |
 | BE-8 | Grace after paid to | 5 minutes (as built; OQ30 open) |
 | BE-9 | Background location for Code 1 | PWA stops GPS in the background: native background location needed (**DECISION REQUIRED** for the APK) |
 | BE-10 | Name of the safe answer | **OWNER VALIDATION REQUIRED**: "SAFE & CLEAR" (alternatives: "Code 4", "OSC — officer safe & clear") |

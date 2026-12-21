@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { imageUrl } from '../lib/api';
 
-/** Shared display parts, as the current console draws them (server/console/console.js). */
+/** Shared display parts, as the old console drew them (server/console/console.js, removed at the switchover). */
 export type Tone = 'alert' | 'pending' | 'active' | 'inactive' | 'issued' | 'code1';
 export const Pill = ({ tone, children }: { tone: Tone; children: ReactNode }) => <span className={`pill ${tone}`}>{children}</span>;
 export const Plate = ({ plate }: { plate?: string | null }) => <span className="plate">{plate || '—'}</span>;

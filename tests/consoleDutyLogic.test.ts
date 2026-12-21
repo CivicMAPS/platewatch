@@ -18,9 +18,8 @@ describe('console duty (D52)', () => {
     expect(statusOf(row({ lastSignedOffAt: at(9, 5) }), NOW).text).toBe('OFF since 09:05');
     expect(statusOf(row({ lastSignedOffAt: at(9, 5, 3) }), NOW).text).toBe('OFF since 09:05 16/12');
     expect(statusOf(row({}), NOW).text).toBe('OFF');
-    // Roster-only staff have a duty like anyone else (no "Roster only"); an old-console tick still shows.
+    // Roster-only staff have a duty like anyone else (no "Roster only", no old-console tick since the switchover).
     expect(statusOf(row({ hasAccount: false }), NOW)).toMatchObject({ code: 'off', text: 'OFF' });
-    expect(statusOf(row({ hasAccount: false, shiftTick: true }), NOW)).toMatchObject({ code: 'shift', text: 'ON SHIFT (old console)' });
     expect(statusOf(code2({ hasAccount: false }), NOW)).toMatchObject({ code: 'code2' });
     expect(dayWord(at(0, 0), NOW)).toBe('');
   });

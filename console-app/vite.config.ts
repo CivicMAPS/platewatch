@@ -4,13 +4,13 @@ import { defineConfig } from 'vite';
 import pkg from '../package.json' with { type: 'json' };
 
 /**
- * The staff console (React), served by the PlateWatch server at /console/next/ during the port
- * (docs/plans/console-2027/ws1/WORKPLAN.md). Vite compiles the JSX itself (automatic runtime), so
+ * The staff console (React), served by the PlateWatch server at /console/ (console switchover,
+ * 21/12/2026; docs/plans/console-2027/SWITCHOVER.md). Vite compiles the JSX itself (automatic runtime), so
  * no React plugin is needed for the build. Output: dist-console/, copied into the server image.
  */
 export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
-  base: '/console/next/',
+  base: '/console/',
   // The Google Maps key and Map ID (VITE_GOOGLE_MAPS_*) are the handset's: the repository's .env, or the image build's arguments.
   envDir: fileURLToPath(new URL('..', import.meta.url)),
   plugins: [tailwindcss()],

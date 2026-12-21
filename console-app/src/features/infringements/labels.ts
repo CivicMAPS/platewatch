@@ -1,6 +1,6 @@
 import type { Tone } from '../../components/ui';
 
-/** Labels as the current console has them (server/console/console.js). */
+/** Labels as the old console had them (server/console/console.js, removed at the switchover). */
 export const INF_PILL: Record<string, [Tone, string]> = {
   allocated: ['pending', 'Allocated'], issued: ['issued', 'PIN issued'], cancelled: ['inactive', 'Cancelled'], void_requested: ['alert', 'Void requested'],
   voided: ['inactive', 'Voided'], paid: ['active', 'Paid'], rejected: ['alert', 'Rejected'],

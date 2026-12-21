@@ -34,7 +34,7 @@ Q1, answered 21/12/2026 ("build acceptedAreas"):
 
 - Q3: whether the other border areas are done now. It's a data job: the `permit_area` column or the kerb editor.
 - Commercial-frontage exception: not modelled yet (no kerb flag exists).
-- The Armstrong St republish file: built from the server's lists, never committed.
+- Publishing the Armstrong St republish file (owner), see below.
 
 ## Log
 
@@ -56,3 +56,20 @@ Q1, answered 21/12/2026 ("build acceptedAreas"):
 - **Backup:** keeps area codes only, in upper case, without repeats or the kerb's own area.
 - **Kerb form:** the console editor has an "Also accepts" field, which needs the kerb's own RPA. "No residential permit restrictions" clears the list, on the handset form too.
 - **Console:** the list summary includes `acceptedAreas`. The RPA filter, its choices, the search and the row text all show the other areas, e.g. `RPA 23 (+24, 23B, 24B)`. The handset search index includes them too.
+
+### 21/12/2026 · Armstrong St republish file
+
+The owner runs this outside the repository, on the lists exported from the server:
+
+```
+npm run border:kerbs -- ~/ws7/armstrong-street.backup.json ~/ws7/copp-lists.backup.json [~/ws7/permit-lists.backup.json]
+```
+
+- **What the script writes:** only the copp kerbs on Armstrong St. Each keeps its ID, external ID and own RPA.
+- **Accepted areas:** RPA 23 kerbs get 24, 23B and 24B; RPA 24 kerbs get 23, 23B and 24B.
+- **Permit lists:** each kerb is linked to COPP-RPA-23, -23B, -24 and -24B, using the list IDs found by name in the input.
+- **The script stops when:**
+  - a permit list is missing or two lists share its name;
+  - a kerb has another RPA or is marked "no residential permit restrictions";
+  - the count isn't 17 (`--expect N` changes it).
+- **Before writing,** it checks that the file restores through `parseBackup` with the same kerbs.

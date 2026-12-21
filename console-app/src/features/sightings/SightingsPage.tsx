@@ -12,6 +12,7 @@ import { ApiError, api } from '../../lib/api';
 import { useAuth } from '../auth/auth-context';
 import { SightingDrawer, type Opened } from './SightingDrawer';
 import { paymentText, rowTime } from './drawerLogic';
+import { Officer } from './Officer';
 import {
   apiQuery, areaOptions, cleared, councilToday, filterCount, officerOptions, outcomeTag, readFilters, SIZES, typeOptions, valueLabel, viewFor, writeFilters,
   type Choices, type Filters,
@@ -30,16 +31,6 @@ type Page = { scans: Scan[]; total: number; page: number; size: number; branches
 
 const evidence = (s: Scan) => (s.hasEvidence ? 'Uploaded' : s.hasThumb ? 'Thumbnail' : '—');
 const place = (s: Scan) => (s.place?.street ? [s.place.street, s.place.suburb].filter(Boolean).join(', ') : '—');
-
-/** The officer by number only (owner, 21/12/2026); a number not verified at capture says so on hover. */
-function Officer({ s }: { s: Scan }) {
-  if (s.officerNumber) {
-    return s.officerSource === 'upload'
-      ? <span className="underline decoration-dotted" title="Sent by an older handset: the officer when it was sent, not necessarily at capture">{s.officerNumber}</span>
-      : <>{s.officerNumber}</>;
-  }
-  return s.claimedOfficer ? <span className="underline decoration-dotted" title="Recorded at capture on a handset another officer was signed in to send from: not verified">{s.claimedOfficer}</span> : <>—</>;
-}
 
 function usePhone() {
   const q = '(max-width: 639px)';

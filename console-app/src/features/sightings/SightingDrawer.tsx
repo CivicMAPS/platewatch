@@ -12,6 +12,7 @@ import {
   betweenLine, dayMonth, resultOf, gpsText, imagePath, noLocationNote, onSegment, paymentText, pinsOf, restrictionText, segmentLine, stamp, clock,
   type Detail, type SetScan,
 } from './drawerLogic';
+import { Officer } from './Officer';
 import { outcomeTag } from './sightingsLogic';
 
 /** The sighting row that was opened: its scan, its branch (governance, another branch) and plate. */
@@ -73,7 +74,7 @@ export function SightingDrawer({ opened, onClose }: { opened: Opened; onClose: (
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm" data-testid="sighting-fields">
               <Field k="Captured"><span className="font-mono font-semibold">{stamp(latest.capturedAt, tz)}</span></Field>
               <Field k="Result"><Pill tone={t.tone}>{t.text}</Pill></Field>
-              <Field k="Officer"><span className="font-mono">{latest.officerNumber ?? '—'}</span></Field>
+              <Field k="Officer"><span className="font-mono"><Officer s={latest} /></span></Field>
               <Field k="Segment">{segmentLine(d.segment)}</Field>
               <Field k="Between">{betweenLine(d.segment)}</Field>
               <Field k="Restriction">{restrictionText(d.restriction)}</Field>
@@ -97,7 +98,7 @@ export function SightingDrawer({ opened, onClose }: { opened: Opened; onClose: (
                     <span className="font-mono text-[13px] font-semibold">{clock(s.capturedAt, tz)} · {dayMonth(s.capturedAt, tz)}</span>
                     <span className="justify-self-end"><Pill tone={e.tone}>{e.text}</Pill></span>
                     <span className="col-span-2 text-[13px] text-civic-neutral-600">
-                      <span className="font-mono font-semibold">{s.officerNumber ?? '—'}</span> · {s.location ? `pin ${j + 3}` : <NoLocation />}
+                      <span className="font-mono font-semibold"><Officer s={s} /></span> · {s.location ? `pin ${j + 3}` : <NoLocation />}
                     </span>
                   </li>
                 );

@@ -1,7 +1,7 @@
 // WS3: the sighting drawer's text and pins (ws3/designs, approved 21/12/2026). Made-up data only.
 import { describe, expect, it } from 'vitest';
 import {
-  betweenLine, clock, resultOf, rowTime, daysText, gpsText, imagePath, noLocationNote, onSegment, paymentText, pinsOf, restrictionText, segmentLine, stamp, type SetScan,
+  betweenLine, clock, officerOf, resultOf, rowTime, daysText, gpsText, imagePath, noLocationNote, onSegment, paymentText, pinsOf, restrictionText, segmentLine, stamp, type SetScan,
 } from '../console-app/src/features/sightings/drawerLogic';
 
 const TZ = 'Australia/Melbourne';
@@ -68,8 +68,19 @@ describe('sighting drawer', () => {
     expect(restrictionText({ code: '2P', description: '2P 7:30am–6:30pm Mon–Fri' })).toBe('2P 7:30am–6:30pm Mon–Fri');
     expect(restrictionText({ code: '4P', limitMinutes: 240 })).toBe('4P');
     expect(restrictionText(null)).toBe('—');
+    // 24:00 ends a rule at midnight, not noon (Codex P2 on #114).
+    expect(restrictionText({ code: '2P', days: [5, 6], startTime: '18:00', endTime: '24:00', allDay: false })).toBe('2P 6pm–midnight Fri, Sat');
+    expect(restrictionText({ code: 'NS', days: [1], startTime: '00:00', endTime: '07:30' })).toBe('NS midnight–7:30am Mon');
+    expect(restrictionText({ code: '1P', days: [1], startTime: '12:00', endTime: '12:30' })).toBe('1P 12pm–12:30pm Mon');
     expect(daysText([1, 3, 5])).toBe('Mon, Wed, Fri');
     expect(daysText([6, 0])).toBe('Sun, Sat');
+  });
+
+  it('shows the officer by number, saying when it may not be the officer at capture (Codex P2 on #114)', () => {
+    expect(officerOf({ officerNumber: '4471', officerSource: 'device' })).toEqual({ text: '4471' });
+    expect(officerOf({ officerNumber: '4471', officerSource: 'upload' })).toEqual({ text: '4471', note: expect.stringContaining('not necessarily at capture') });
+    expect(officerOf({ officerNumber: null, claimedOfficer: '6001' })).toEqual({ text: '6001', note: expect.stringContaining('not verified') });
+    expect(officerOf({ officerNumber: null })).toEqual({ text: '—' });
   });
 
   it('writes GPS and payment, and the image addresses with a branch', () => {

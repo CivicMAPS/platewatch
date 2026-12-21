@@ -1225,11 +1225,19 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(d.infringement).toBeNull();
     expect(d.set.map((x: { id: string }) => x.id)).toEqual(['ws3-5', 'ws3-4', 'ws3-3', 'ws3-2', 'ws3-1']);
     expect(d.setTotal).toBe(5);
-    expect(d.set[0]).toEqual({ id: 'ws3-5', capturedAt: t(10, 42), outcome: 'overstay', officerNumber: '4471', location: { lat: -37.81, lng: 144.96, accuracyM: 6 }, hasThumb: false, hasEvidence: true, warning: null, infringement: null });
+    expect(d.set[0]).toEqual({ id: 'ws3-5', capturedAt: t(10, 42), outcome: 'overstay', officerNumber: '4471', location: { lat: -37.81, lng: 144.96, accuracyM: 6 }, hasThumb: false, hasEvidence: true, warning: null, infringement: null, officerSource: null });
     expect(d.setFirstAt).toBe(t(7, 31));
     expect(d.set[3]).toMatchObject({ id: 'ws3-2', location: null });
     // Owner 21/12/2026: an operational view shows officers by number only, never by name.
     expect(JSON.stringify(d)).not.toMatch(/Officer 4471|Officer 5123|Sgt Lee|Dispatcher Kim/);
+
+    // How the officer was recorded travels with the number, as the Sightings rows show it (Codex P2 on #114).
+    await db.query("update scans set officer_source = 'upload' where id = 'ws3-4'");
+    await db.query("update scans set officer_number = null, claimed_officer = '6001' where id = 'ws3-1'");
+    const who = (await call('GET', '/api/console/scans/ws3-4/detail', { staff: 'D1' })).json;
+    expect(who.scan).toMatchObject({ officerNumber: '4471', officerSource: 'upload' });
+    expect(who.set.find((x: { id: string }) => x.id === 'ws3-1')).toMatchObject({ officerNumber: null, claimedOfficer: '6001' });
+    expect(who.set.find((x: { id: string }) => x.id === 'ws3-4')).toMatchObject({ officerSource: 'upload' });
 
     // The restriction the handset saw at capture wins over the list as it is now (Codex P2 on #114).
     await db.query(`update scans set data = data || '{"meta": {"restriction": {"id": "ws3-r", "code": "1P", "limitMinutes": 60, "days": [1, 2, 3, 4, 5], "startTime": "09:00", "endTime": "17:00", "description": ""}}}' where id = 'ws3-3'`);

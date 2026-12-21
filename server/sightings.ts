@@ -219,7 +219,7 @@ async function filterChoices(q: Pick<Db, 'query'>, branches: readonly (SearchBra
 export async function sightingDetail(q: Pick<Db, 'query'>, id: string, timeZone: string, schema?: string) {
   const t = tableIn(schema);
   const s = (await q.query(
-    `select s.id, s.plate, s.plate_key, s.outcome, s.captured_at, s.officer_number, s.list_id, s.observation_id, s.lat, s.lng, s.accuracy_m,
+    `select s.id, s.plate, s.plate_key, s.outcome, s.captured_at, s.officer_number, s.officer_source, s.claimed_officer, s.list_id, s.observation_id, s.lat, s.lng, s.accuracy_m,
        (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, exists (select 1 from ${t('evidence')} e where e.scan_id = s.id) as has_evidence,
        s.data->'payment' as payment, s.data->'warning' as warning, s.data->'meta'->'restriction' as captured_restriction
      from ${t('scans')} s where s.id = $1`,
@@ -243,7 +243,7 @@ export async function sightingDetail(q: Pick<Db, 'query'>, id: string, timeZone:
     // or "702 · Infringement" as the Sightings rows do (Codex P2 on #114). A voided notice is not in
     // force: left out here, as the rows leave it out.
     q.query(
-      `select s.id, s.outcome, s.captured_at, s.officer_number, s.lat, s.lng, s.accuracy_m, s.data->'warning' as warning,
+      `select s.id, s.outcome, s.captured_at, s.officer_number, s.officer_source, s.claimed_officer, s.lat, s.lng, s.accuracy_m, s.data->'warning' as warning,
          (select jsonb_build_object('offenceCode', i.offence_code, 'status', i.status) from (${inForce('s.id')}) i where i.status <> 'voided') as infringement,
          (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, exists (select 1 from ${t('evidence')} e where e.scan_id = s.id) as has_evidence
        from ${t('scans')} s where ${inSet} order by s.captured_at desc, s.id desc limit 50`,
@@ -274,13 +274,15 @@ export async function sightingDetail(q: Pick<Db, 'query'>, id: string, timeZone:
   const i = inf.rows[0];
   const ms = (d: Date) => d.getTime();
   return {
-    scan: { id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, location: where(s), hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning },
+    // With how the officer was recorded, as the Sightings rows show it (Codex P2 on #114).
+    scan: { id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, officerSource: s.officer_source ?? null, ...(s.claimed_officer ? { claimedOfficer: s.claimed_officer } : {}), location: where(s), hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning },
     segment,
     restriction,
     timing: o ? { observationId: o.id, startedAt: ms(o.started_at), status: o.status } : null,
     infringement: i ? { number: i.number, status: i.status, offenceCode: i.offence_code } : null,
     set: set.rows.map((x) => ({
-      id: x.id, capturedAt: ms(x.captured_at), outcome: x.outcome, officerNumber: x.officer_number, location: where(x), hasThumb: x.has_thumb, hasEvidence: x.has_evidence,
+      id: x.id, capturedAt: ms(x.captured_at), outcome: x.outcome, officerNumber: x.officer_number, officerSource: x.officer_source ?? null, ...(x.claimed_officer ? { claimedOfficer: x.claimed_officer } : {}),
+      location: where(x), hasThumb: x.has_thumb, hasEvidence: x.has_evidence,
       warning: x.warning ?? null, infringement: x.infringement ?? null,
     })),
     setTotal: total.rows[0]!.n,

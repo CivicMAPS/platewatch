@@ -8,7 +8,7 @@ import { outcomeTag, type Tag } from './sightingsLogic';
 export type Fix = { lat: number; lng: number; accuracyM?: number | null };
 
 export type SetScan = {
-  id: string; capturedAt: number; outcome: string; officerNumber: string | null; location: Fix | null; hasThumb: boolean; hasEvidence: boolean;
+  id: string; capturedAt: number; outcome: string; officerNumber: string | null; officerSource?: string | null; claimedOfficer?: string | null; location: Fix | null; hasThumb: boolean; hasEvidence: boolean;
   warning?: { offenceCode?: string } | null; infringement?: { offenceCode: string | null; status?: string } | null;
 };
 export type Restriction = { code: string; limitMinutes?: number | null; days?: number[]; startTime?: string; endTime?: string; allDay?: boolean; description?: string };
@@ -70,7 +70,10 @@ export const betweenLine = (g: Detail['segment']) => (g?.fromStreet || g?.toStre
 const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const ampm = (t: string) => {
   const [h, m] = t.split(':').map(Number) as [number, number];
-  return `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''}${h < 12 ? 'am' : 'pm'}`;
+  // 24:00 (a rule's end, allowed by TimedRestriction) and 00:00 are midnight, not noon (Codex P2 on #114).
+  if ((h === 24 || h === 0) && !m) return 'midnight';
+  const hh = h % 24;
+  return `${hh % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''}${hh < 12 ? 'am' : 'pm'}`;
 };
 /** Mon–Sat, Mon, Wed, Fri, or Every day. */
 export function daysText(days: readonly number[]): string {
@@ -117,4 +120,21 @@ export const imagePath = (kind: 'thumb' | 'original', id: string, branch?: strin
  */
 export function resultOf(d: Pick<Detail, 'scan' | 'infringement'>): Tag {
   return outcomeTag({ outcome: d.scan.outcome, infringement: d.infringement && d.infringement.status !== 'voided' ? d.infringement : null, warning: d.scan.warning });
+}
+
+/**
+ * The officer of a scan, by number only (owner, 21/12/2026), with why it may not be the officer at
+ * capture: a number sent by an older handset is the sender's, and a number recorded at capture on a
+ * handset another officer was signed in to is not verified. As the Sightings rows show it (Codex P2 on #114).
+ */
+export type OfficerOf = { officerNumber?: string | null; officerSource?: string | null; claimedOfficer?: string | null };
+export function officerOf(s: OfficerOf): { text: string; note?: string } {
+  if (s.officerNumber) {
+    return s.officerSource === 'upload'
+      ? { text: s.officerNumber, note: 'Sent by an older handset: the officer when it was sent, not necessarily at capture' }
+      : { text: s.officerNumber };
+  }
+  return s.claimedOfficer
+    ? { text: s.claimedOfficer, note: 'Recorded at capture on a handset another officer was signed in to send from: not verified' }
+    : { text: '—' };
 }

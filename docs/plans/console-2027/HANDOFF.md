@@ -106,6 +106,12 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ### 21/12/2026 · WS3: two more Codex P2 findings fixed (#114)
 
+- The drawer now marks an officer number that may not belong to the officer at capture, as the Sightings rows do: a number sent by an older handset, and a number claimed on another officer's handset. The detail and its set carry `officerSource` and `claimedOfficer`. Rows and drawer share one component (`features/sightings/Officer.tsx`, with `officerOf` in `drawerLogic.ts`). Server and unit tests added.
+- A rule ending at 24:00 now reads "midnight" instead of "12pm"; one starting at 00:00 also reads "midnight". Unit test added.
+- Checks: typecheck; Vitest 147 files, 1,908 passed; builds; smoke:console-next.
+
+### 21/12/2026 · WS3: two more Codex P2 findings fixed (#114)
+
 - The drawer's restriction is now the one the handset saw at capture (`scans.data.meta.restriction`), which the infringement builder also uses first. The list as it is now is used only for older scans without that copy. Server test added.
 - A voided notice is no longer shown as in force. The set leaves it out of each scan's result, as the Sightings rows do. The detail still names it, so "Open infringement" can open it, and the footer marks it Voided. The result tag (`resultOf`) ignores a voided notice. Server and unit tests added.
 - Checks: typecheck; Vitest 147 files, 1,907 passed; builds; smoke:console-next.

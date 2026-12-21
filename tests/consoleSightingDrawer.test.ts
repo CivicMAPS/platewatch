@@ -1,7 +1,7 @@
 // WS3: the sighting drawer's text and pins (ws3/designs, approved 21/12/2026). Made-up data only.
 import { describe, expect, it } from 'vitest';
 import {
-  betweenLine, clock, daysText, gpsText, imagePath, noLocationNote, onSegment, paymentText, pinsOf, restrictionText, segmentLine, stamp, type SetScan,
+  betweenLine, clock, rowTime, daysText, gpsText, imagePath, noLocationNote, onSegment, paymentText, pinsOf, restrictionText, segmentLine, stamp, type SetScan,
 } from '../console-app/src/features/sightings/drawerLogic';
 
 const TZ = 'Australia/Melbourne';
@@ -36,6 +36,16 @@ describe('sighting drawer', () => {
     expect(clock(at('10:42'), TZ)).toBe('10:42');
     expect(stamp(at('10:42'), TZ)).toBe('19/12/2026 10:42:07');
     expect(stamp(Date.parse('2026-12-19T23:05:00Z'), TZ)).toBe('20/12/2026 10:05:00');
+  });
+
+  it('gives a Sightings row its time in the council time zone, with the year only when not this year (owner 21/12/2026)', () => {
+    const now = Date.parse('2026-12-21T09:00:00+11:00');
+    // 23:05 UTC on 19 December is 10:05 on the 20th in Melbourne.
+    expect(rowTime(Date.parse('2026-12-19T23:05:00Z'), true, TZ, now)).toBe('10:05');
+    expect(rowTime(Date.parse('2026-12-19T23:05:00Z'), false, TZ, now)).toBe('20/12 10:05');
+    expect(rowTime(Date.parse('2025-12-31T14:30:00Z'), false, TZ, now)).toBe('01/01 01:30');
+    expect(rowTime(Date.parse('2025-12-31T12:30:00Z'), false, TZ, now)).toBe('31/12/2025 23:30');
+    expect(rowTime(Date.parse('2026-12-19T23:05:00Z'), false, 'Australia/Perth', now)).toBe('20/12 07:05');
   });
 
   it('writes the segment, cross streets and restriction as the design does', () => {

@@ -11,6 +11,7 @@ import { Icon } from '../../components/Icon';
 import { ApiError, api } from '../../lib/api';
 import { useAuth } from '../auth/auth-context';
 import { SightingDrawer, type Opened } from './SightingDrawer';
+import { paymentText, rowTime } from './drawerLogic';
 import {
   apiQuery, areaOptions, cleared, councilToday, filterCount, officerOptions, outcomeTag, readFilters, SIZES, typeOptions, valueLabel, viewFor, writeFilters,
   type Choices, type Filters,
@@ -27,14 +28,6 @@ export type Scan = {
 };
 type Page = { scans: Scan[]; total: number; page: number; size: number; branches?: { key: string; name: string }[] };
 
-const pad = (n: number) => String(n).padStart(2, '0');
-const hm = (ms: number) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-const when = (ms: number, timeOnly: boolean) => {
-  if (timeOnly) return hm(ms);
-  const d = new Date(ms);
-  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}${d.getFullYear() === new Date().getFullYear() ? '' : `/${d.getFullYear()}`} ${hm(ms)}`;
-};
-const payment = (p: Scan['payment']) => (p ? `${p.status === 'paid' ? 'Paid' : 'Not found'} · ${p.source}${p.paidTo ? ` to ${hm(p.paidTo)}` : ''}` : '—');
 const evidence = (s: Scan) => (s.hasEvidence ? 'Uploaded' : s.hasThumb ? 'Thumbnail' : '—');
 const place = (s: Scan) => (s.place?.street ? [s.place.street, s.place.suburb].filter(Boolean).join(', ') : '—');
 
@@ -97,6 +90,8 @@ export default function SightingsPage() {
   // A phone pages by 50 whatever the address says, starting at the page that holds its first row.
   const f = viewFor(readFilters(params), phone);
   const today = councilToday(auth?.timeZone);
+  // Times in the council's time zone, as the drawer shows them (owner, 21/12/2026).
+  const tz = auth?.timeZone ?? 'Australia/Melbourne';
   const go = (g: Filters) => setParams(writeFilters(g));
   const set = (g: Partial<Filters>) => go({ ...f, ...g, page: 'page' in g ? g.page! : 1 });
 
@@ -177,7 +172,7 @@ export default function SightingsPage() {
               className={`grid cursor-pointer grid-cols-[auto_1fr_auto] items-center gap-x-2.5 gap-y-1.5 rounded-xl border bg-civic-surface px-3 py-2.5 focus-visible:outline-2 focus-visible:outline-civic-accent ${isOpen(s) ? 'border-civic-accent ring-1 ring-inset ring-civic-accent' : 'border-civic-neutral-200'}`}>
               <Plate plate={s.plate} />
               <span className="justify-self-start"><Pill tone={t.tone}>{t.text}</Pill></span>
-              <span className="font-mono text-[13px] font-semibold text-civic-neutral-600">{when(s.capturedAt, timeOnly)}</span>
+              <span className="font-mono text-[13px] font-semibold text-civic-neutral-600">{rowTime(s.capturedAt, timeOnly, tz)}</span>
               <span className="col-span-3 truncate text-civic-neutral-600">
                 {[s.place?.street ? place(s) : null, showOfficer ? <Officer key="o" s={s} /> : null, every && s.branch ? branchName(s.branch) : null]
                   .filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x]))} <MapLink l={s.location} />
@@ -201,13 +196,13 @@ export default function SightingsPage() {
               return (
                 <tr key={`${s.branch ?? ''}:${s.id}`} data-scan-row={s.id} {...rowProps(s)}
                   className={`cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-civic-accent ${isOpen(s) ? 'bg-civic-accent/15' : 'hover:bg-civic-neutral-50'}`}>
-                  <td className="font-mono text-[13px] font-semibold">{when(s.capturedAt, timeOnly)}</td>
+                  <td className="font-mono text-[13px] font-semibold">{rowTime(s.capturedAt, timeOnly, tz)}</td>
                   <td><Plate plate={s.plate} /></td>
                   <td><Pill tone={t.tone}>{t.text}</Pill></td>
                   {showOfficer ? <td className="font-mono"><Officer s={s} /></td> : null}
                   {every ? <td>{s.branch ? branchName(s.branch) : '—'}</td> : null}
                   <td>{place(s)} <MapLink l={s.location} /></td>
-                  <td>{payment(s.payment)}</td>
+                  <td>{paymentText(s.payment, tz)}</td>
                   <td>{evidence(s)}</td>
                 </tr>
               );

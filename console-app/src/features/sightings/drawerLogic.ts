@@ -1,5 +1,5 @@
 /**
- * WS3: the sighting drawer's text and pins (ws3/designs, approved by the owner 21/12/2026). Plain TS
+ * WS3: the sighting drawer's text and pins, and the Sightings rows' times (ws3/designs, approved by the owner 21/12/2026). Plain TS
  * so Vitest can test it. Officers are shown by number only (owner, 21/12/2026).
  */
 /** A recorded position (as components/ui's Fix). */
@@ -28,6 +28,15 @@ const parts = (ms: number, timeZone: string) => {
 export const clock = (ms: number, tz: string) => { const p = parts(ms, tz); return `${p.hour}:${p.minute}`; };
 /** 19/12/2026 10:42:07 in the council's time zone. */
 export const stamp = (ms: number, tz: string) => { const p = parts(ms, tz); return `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}:${p.second}`; };
+/**
+ * A Sightings row's time in the council's time zone (owner, 21/12/2026), whatever the computer's:
+ * 10:42 with Today only, else 19/12 10:42, with the year when it is not this year (the council's).
+ */
+export function rowTime(ms: number, timeOnly: boolean, tz: string, now = Date.now()): string {
+  const p = parts(ms, tz);
+  if (timeOnly) return `${p.hour}:${p.minute}`;
+  return `${p.day}/${p.month}${p.year === parts(now, tz).year ? '' : `/${p.year}`} ${p.hour}:${p.minute}`;
+}
 /** 19/12 */
 export const dayMonth = (ms: number, tz: string) => { const p = parts(ms, tz); return `${p.day}/${p.month}`; };
 

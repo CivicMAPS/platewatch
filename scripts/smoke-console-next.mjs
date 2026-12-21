@@ -511,12 +511,16 @@ async function main() {
     check((await p.evaluate(() => document.activeElement?.dataset.scanRow)) === 'smk-set-2', 'Escape closes the drawer and the focus returns to the row', 'row');
 
     // One scan: the second crop is "Not available", no time on segment and no earlier card; the backdrop closes it.
+    // Rows and drawer both show the council's time (owner 21/12/2026), though this browser runs in UTC.
+    const oneRow = await p.$eval('[data-scan-row="smk-one"] td', (e) => e.textContent.trim());
     await p.focus('[data-scan-row="smk-one"]');
     await p.keyboard.press('Enter');
     await until(() => p.evaluate(shown('[data-testid=crop-none]')), 'the one-scan drawer');
     const one = await drawerText();
     check(one.includes('Last seen for segment:Not available') && !one.includes('On segment') && !(await p.$('[data-testid=sighting-earlier]')) && !(await p.$('[data-testid=map-no-location]')),
       'with one scan: "Not available", no time on segment and no earlier scans (Enter opens a row)', one.slice(0, 120));
+    const captured = await p.$eval('[data-testid=sighting-fields] dd', (e) => e.textContent);
+    check(captured.slice(0, 5) === oneRow.slice(0, 5) && captured.slice(11, 16) === oneRow.slice(6, 11), 'the row shows the council\'s time, as the drawer does', { oneRow, captured });
     await p.screenshot({ path: join(shots, 'console-next-sighting-one.png') });
     await p.mouse.click(200, 450);
     await until(() => p.evaluate(gone(drawer)), 'the drawer to close');

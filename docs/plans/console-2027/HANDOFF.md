@@ -127,9 +127,9 @@ Read this section first. It is the whole state of the console rebuild and the wo
   - The branch images test in `tests/sightingsGovernance.test.ts`, which fails without the change.
   - The nonce test in `tests/consoleNext.test.ts`.
 - Checks: typecheck; Vitest 147 files, 1,905 passed; build, server:build, console:build; smoke:console-next.
-- For the owner:
-  - The new CSP keeps `'unsafe-eval'` and `blob:` because Google lists them. They could not be tested without a real key.
-  - The drawer shows times in the council's time zone. The Sightings rows use the browser's.
+- Owner, 21/12/2026: keep `'unsafe-eval'` in the CSP (Google lists it), and show the Sightings rows' times in the council's time zone too, as the drawer does.
+  - Done: `rowTime()` in `drawerLogic.ts`, with a unit test; the smoke check compares a row's time with the drawer's while the browser runs in UTC. Payment times in the rows use the council's zone too.
+  - Checks: typecheck; Vitest 147 files, 1,906 passed; builds; smoke:console-next.
 
 ### 21/12/2026 · WS3 server: the drawer opens other branches' rows for governance (#114)
 

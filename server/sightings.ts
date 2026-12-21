@@ -122,15 +122,25 @@ const ms = (d: Date | null | undefined) => (d ? d.getTime() : null);
 type ScanRow = {
   id: string; plate: string; outcome: string; captured_at: Date; officer_number: string | null; officer_source: string | null; claimed_officer: string | null;
   list_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null; has_thumb: boolean; has_evidence: boolean; payment: unknown; warning: unknown;
+  infringement: { offenceCode: string | null; status: string } | null; place: { street: string | null; suburb: string | null } | null;
   branch?: string;
 };
+/**
+ * A row's columns. WS2 part B: the infringement in force issued from the scan (for the one outcome
+ * tag, e.g. "701 · Infringement") and the street of its kerb list (the Location column).
+ */
 const columns = (schema?: string) => `s.id, s.plate, s.outcome, s.captured_at, s.officer_number, s.officer_source, s.claimed_officer, s.list_id, s.lat, s.lng, s.accuracy_m,
   (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, exists (select 1 from ${tableIn(schema)('evidence')} e where e.scan_id = s.id) as has_evidence,
-  s.data->'payment' as payment, s.data->'warning' as warning`;
+  s.data->'payment' as payment, s.data->'warning' as warning,
+  (select json_build_object('offenceCode', i.offence_code, 'status', i.status) from ${tableIn(schema)('infringements')} i
+    where i.scan_id = s.id and i.status in ('issued', 'void_requested', 'paid') order by i.issued_at desc nulls last limit 1) as infringement,
+  (select json_build_object('street', l.body->'segment'->>'street', 'suburb', l.body->'segment'->>'suburb') from ${tableIn(schema)('lists')} l
+    where l.id = s.list_id and l.body is not null and coalesce(l.body->'segment'->>'street', '') <> '') as place`;
 const scanOut = (s: ScanRow) => ({
   id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, officerSource: s.officer_source ?? null,
   ...(s.claimed_officer ? { claimedOfficer: s.claimed_officer } : {}), listId: s.list_id,
   location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning,
+  ...(s.infringement ? { infringement: s.infringement } : {}), ...(s.place ? { place: s.place } : {}),
   ...(s.branch ? { branch: s.branch } : {}),
 });
 

@@ -89,7 +89,7 @@ describe.runIf(!!URL_)('sightings paging and filters (PostgreSQL)', () => {
     await staff({ id: 'O4402', name: 'Trial Officer', role: 'officer', officerNumber: '4402' });
     await db.query("update staff set active = false where id = 'O4402'");
 
-    await list(db, 'L1', { type: 'timed', name: 'Sample St', patrolZone: '9', patrolZoneName: 'Sample Central' });
+    await list(db, 'L1', { type: 'timed', name: 'Sample St', patrolZone: '9', patrolZoneName: 'Sample Central', segment: { street: 'Sample St', suburb: 'Testville', side: 'N' } });
     await list(db, 'L2', { type: 'permit_zone', name: 'Demo Rd', patrolZone: '3', rpa: '12' });
     await list(db, 'L3', null);
     await db.query("insert into devices (key_id, public_jwk) values ('k1', '{}')");
@@ -175,6 +175,16 @@ describe.runIf(!!URL_)('sightings paging and filters (PostgreSQL)', () => {
     expect((await ids('type=permit_valid')).ids).toEqual(['a3']);
     expect((await ids('type=within_allowance')).ids).toEqual(['a4']);
     expect((await ids('today=1&type=recorded')).ids).toEqual(['a2', 'a7']);
+  });
+
+  it('gives each row its infringement in force and its street, for the one-line row', async () => {
+    const rows = (await get('/api/console/scans?today=1')).json.scans as Record<string, any>[];
+    const by = (id: string) => rows.find((x) => x.id === id)!;
+    expect(by('a1')).toMatchObject({ infringement: { offenceCode: '701', status: 'paid' }, place: { street: 'Sample St', suburb: 'Testville' } });
+    expect(by('a4').infringement).toEqual({ offenceCode: '728', status: 'issued' });
+    // A cancelled allocation is not in force; a list with no segment has no street.
+    expect(by('a5').infringement).toBeUndefined();
+    expect(by('a3').place).toBeUndefined();
   });
 
   it('filters by officer, one who has left included', async () => {

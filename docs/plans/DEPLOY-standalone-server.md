@@ -521,3 +521,30 @@ start the 1.7.1 server deploy and notify when the latest version of main is read
 | P10 | Tag `v1.7.1` on `6b7ba15` | Done 21/12/2026: the owner pushed the tag and published the GitHub release "PlateWatch 1.7.1". Tag build (run 50790299779) green (test, backend, infrastructure, apk): APK signed with the release key and published for in-app updates (`latest.json` 1.7.1, version code 687, commit `6b7ba15`, published 11:33 UTC) |
 
 **Rollback.** Set the service back to task definition `:19`: the 1.7.0 image runs on this schema (R3). Or restore `pre-v171-20261221`, losing later writes.
+
+## 18. Deploy log, 21/12/2026: `3efd6a2` (console switchover, server only)
+
+Agent-run (Claude Code) on the owner's word of 21/12/2026 ("Merge #130, now is a good time to deploy"). It deploys
+`main` at `3efd6a2ddc5920e312ab7256a76f1720625d8bf0`. Server-only deploy: no version bump and no tag (SWITCHOVER.md Q5); `/api/health` still reports 1.7.1.
+
+**What it contains:** #130, the console switchover. `/console/` serves the React console and `/console/next/…` redirects (301) there; the old `server/console/` is gone. Soft Code 1 recipients follow duty sessions only (the Roster tick no longer counts). The console keeps polling alerts with its tab in the background.
+
+**Migrations:** none.
+
+**How it was run:** as in §17 (clean worktree, Docker with the proxy CA as the optional `ca` build secret, `aws login --remote`).
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `3efd6a2` (test, backend, infrastructure, apk). #130's head `67bd448`: CI green, Codex completed with no findings | Green |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:20` (image `2c33340e…`, rollout `COMPLETED`, 1.7.1); manual snapshot `pre-console-switchover-20261221` | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `--method=prepare-change-set` (`pw-3efd6a2`) to publish the image | `PlateWatchDns`: no differences. `PlateWatchApp`: image `2c33340e…` → `41466ebeee5c410dfe1b224344410a81503c68fbc9616dff2631cee3ee8bd6a0` and nothing else; 3 changes omitted as mangled non-ASCII text, as before. Change set (task definition replaced, service modified) deleted unexecuted |
+| R1 | Restored `pre-console-switchover-20261221` to `platewatch-rehearsal-switch` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `41466ebe…`, live configuration with `PGHOST` pointed at the copy. A first attempt without a public IP could not reach Secrets Manager; the live service assigns one, and the rerun with it worked | `listening on :8787 (console /console/ …)`; no migrations pending; no error lines |
+| R3 | One-off task, live image `2c33340e…` (1.7.1), against the copy | `listening`; no errors |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively` | Stack `UPDATE_COMPLETE` |
+| P6 | Rollout | Task definition `:21`, rollout `COMPLETED`, 1 of 1 running on `41466ebe…`. Task log: `listening on :8787 (console /console/ …)`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, 1.7.1; `/`, `/console/`, `/console/live`, `/console/sightings` 200 (the React console); `/console` and `/console/next/…` 301 to `/console/…` with the query kept; `/console/console.js` 404; `/api/console/staff` 401 without sign-in. Release gates: all 4 satisfied |
+| P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets. Also check a soft Code 1 reaches dispatch signed on by Code 2 |
+
+**Rollback.** Set the service back to task definition `:20`: the 1.7.1 image runs on this schema (R3), and serves the old console. Staff on Code 2 stay on duty; the Roster tick would count again. Or restore `pre-console-switchover-20261221`, losing later writes.

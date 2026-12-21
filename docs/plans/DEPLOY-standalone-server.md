@@ -487,3 +487,37 @@ tag and release phase on latest main"). It deploys `main` at
 | P10 | Tag `v1.7.0` on `7af3407` | Done 20/12/2026: the owner pushed the tag and published the GitHub release "PlateWatch 1.7.0". Tag build (run 50577711716) green (test, backend, infrastructure, apk): APK signed with the release key and published for in-app updates (`latest.json` 1.7.0, version code 647, commit `7af3407`, published 03:56 UTC) |
 
 **Rollback.** Set the service back to task definition `:18`: the 1.6.9 image runs on this schema (R3). Or restore `pre-v170-20261220`, losing later writes.
+
+## 17. Deploy log, 21/12/2026: `6b7ba15` (1.7.1)
+
+Agent-run (Claude Code) on the owner's approval of 21/12/2026 ("Merge #128 once apk is green, then
+start the 1.7.1 server deploy and notify when the latest version of main is ready to tag"). It deploys
+`main` at `6b7ba152cbd1e2d94fc335fd5f6670db6802ac03`.
+
+**What it contains:**
+- #113 and #125: console WS2, the Sightings page (paged and filtered scans) and governance across branches.
+- #124: officers by number only in the Sightings filters.
+- #114: console WS3, the sighting drawer.
+- #126: WS7, the CoPP permit table and kerbs that accept other permit areas.
+- #128: version 1.7.1.
+
+**Migrations:** `032_sightings_indexes` (indexes only) and `control/C004_governance` (`governance_grants`).
+
+**How it was run:** as in §16. CDK from a clean worktree, Docker with the proxy CA as the Dockerfile's optional `ca` build secret (not kept in the image). AWS sign-in by `aws login --remote`.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `6b7ba15` (test, backend, infrastructure, apk). #128's head `dc5e11a`: Codex completed with no findings | Green |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:19` (image `7d0e42f6…`, rollout `COMPLETED`, 1.7.0); manual snapshot `pre-v171-20261221` | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `--method=prepare-change-set` (`pw-6b7ba15`) to publish the image | `PlateWatchDns`: no differences. `PlateWatchApp`: image `7d0e42f6…` → `2c33340e1f7667a96a1c5c4fa74c38f1663457804b3cd5826cff102ae5d007c5` and nothing else; 3 changes omitted as mangled non-ASCII text, as before. Change set (task definition replaced, service modified) deleted unexecuted |
+| R1 | Restored `pre-v171-20261221` to `platewatch-rehearsal-v171` (same subnet group and security group, `db.t4g.micro`, no public access). The first attempt was refused by an explicit deny in an organisation service control policy (`p-l3asvt9b`); the owner had it lifted and the retry succeeded | Available |
+| R2 | One-off task, image `2c33340e…`, live configuration with `PGHOST` pointed at the copy | `data still in schema public`; `migrations applied: 032_sightings_indexes`; `listening`. No error lines. A one-off query confirmed `platewatch_control.schema_migrations` holds `C004_governance` and `platewatch_control.governance_grants` exists |
+| R3 | One-off task, live image `7d0e42f6…` (1.7.0), against the migrated copy | `listening`; no errors |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking that the synthesised template holds the rehearsed image `2c33340e…`. The local command was stopped mid-run by the app; CloudFormation had already taken the update and finished it | Stack `UPDATE_COMPLETE` |
+| P6 | Rollout | Task definition `:20`, rollout `COMPLETED`, 1 of 1 running on `2c33340e…`; `:19` drained. Task log: `032_sightings_indexes` and `listening on :8787`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, version 1.7.1, features unchanged; `/`, `/console/` and `/console/next/` 200; `/api/console/scans` and `/api/console/sightings/filters` 401 without sign-in (routes present). Release gates: all 4 satisfied |
+| P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets |
+| P10 | Tag `v1.7.1` on `6b7ba15` | **Open:** the owner pushes the tag |
+
+**Rollback.** Set the service back to task definition `:19`: the 1.7.0 image runs on this schema (R3). Or restore `pre-v171-20261221`, losing later writes.

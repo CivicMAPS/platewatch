@@ -518,6 +518,6 @@ start the 1.7.1 server deploy and notify when the latest version of main is read
 | P6 | Rollout | Task definition `:20`, rollout `COMPLETED`, 1 of 1 running on `2c33340e…`; `:19` drained. Task log: `032_sightings_indexes` and `listening on :8787`, no error lines |
 | P7 | Live checks | `GET /api/health` ok, version 1.7.1, features unchanged; `/`, `/console/` and `/console/next/` 200; `/api/console/scans` and `/api/console/sightings/filters` 401 without sign-in (routes present). Release gates: all 4 satisfied |
 | P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets |
-| P10 | Tag `v1.7.1` on `6b7ba15` | **Open:** the owner pushes the tag |
+| P10 | Tag `v1.7.1` on `6b7ba15` | Done 21/12/2026: the owner pushed the tag and published the GitHub release "PlateWatch 1.7.1". Tag build (run 50790299779) green (test, backend, infrastructure, apk): APK signed with the release key and published for in-app updates (`latest.json` 1.7.1, version code 687, commit `6b7ba15`, published 11:33 UTC) |
 
 **Rollback.** Set the service back to task definition `:19`: the 1.7.0 image runs on this schema (R3). Or restore `pre-v171-20261221`, losing later writes.

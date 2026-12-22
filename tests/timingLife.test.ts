@@ -146,3 +146,22 @@ describe('owner decision 11/12/2026: a timing closes at midnight of the day it s
     expect((await getObservations(allTimes.id))[0]).toMatchObject({ status: 'expired', closedAt: at(2026, 12, 10, 0, 0) });
   });
 });
+
+it('distinguishes a confirmed doubling at minute 57 from a replay of minute 30', async () => {
+  const { resighting, withDisabilityConcession } = await import('../src/lib/engine');
+  const original = { ...timing, limitMinutes: 30, allowanceEndsAt: FIRST + 30 * 60000 };
+  await saveScan(scan, original);
+  const at57 = FIRST + 57 * 60000;
+  await sweepTimings(at57);
+  expect(resighting(original, at57).observation.allowanceEndsAt).toBe(original.allowanceEndsAt);
+  const revised = withDisabilityConcession(original);
+  expect(revised).toMatchObject({ startedAt: FIRST, allowanceEndsAt: FIRST + 60 * 60000, concession: { baseLimitMinutes: 30 } });
+  await saveScan(scan, revised);
+  await sweepTimings(revised.allowanceEndsAt);
+  await sweepTimings(revised.allowanceEndsAt);
+  await new Promise(r => setTimeout(r, 10));
+  const { events } = JSON.parse(await (await diagnosticsExport('test')).text());
+  expect(events.filter((e: {kind:string}) => e.kind === 'timing_expired')).toMatchObject([
+    { t: original.allowanceEndsAt }, { t: revised.allowanceEndsAt, concession: 'disability', startedAt: FIRST },
+  ]);
+});

@@ -42,10 +42,11 @@ export async function sweepTimings(now = Date.now()): Promise<Observation[]> {
   const active = await getAllActiveObservations();
   const ended = active.filter((o) => o.windowEndsAt <= now);
   for (const o of active) {
-    if (loggedExpired.has(o.id) || o.paymentOnly || now < o.allowanceEndsAt) continue;
-    loggedExpired.add(o.id);
+    const revision = `${o.id}@${o.allowanceEndsAt}`;
+    if (loggedExpired.has(revision) || o.paymentOnly || now < o.allowanceEndsAt) continue;
+    loggedExpired.add(revision);
     // 8 Dec item 5: at the true expiry time, however late the sweep noticed it (`loggedAt`).
-    void logDiag('timing_expired', { observationId: o.id, plate: o.plate, listId: o.listId, allowanceEndsAt: o.allowanceEndsAt, windowEndsAt: o.windowEndsAt }, o.allowanceEndsAt);
+    void logDiag('timing_expired', { revision, startedAt: o.startedAt, concession: o.concession?.kind, baseLimitMinutes: o.concession?.baseLimitMinutes, observationId: o.id, plate: o.plate, listId: o.listId, allowanceEndsAt: o.allowanceEndsAt, windowEndsAt: o.windowEndsAt }, o.allowanceEndsAt);
   }
   // Each closes at the end of its own period, not at the moment the sweep ran. Two sweeps can
   // overlap (resume and the interval): only the one that closed a timing logs and returns it

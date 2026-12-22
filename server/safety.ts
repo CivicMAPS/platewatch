@@ -37,6 +37,8 @@ export interface Recipients {
   roles: StaffRole[];
   staffIds: string[];
   fallback: boolean;
+  /** Review F1: nobody eligible was on duty, so it went to every dispatcher and the compliance lead. */
+  uncovered?: boolean;
   branch: string;
   reason: string;
 }
@@ -51,28 +53,35 @@ export async function officerOf(q: Q, officerNumber: string): Promise<{ id: stri
 }
 
 /**
- * Soft Code 1 recipients: dispatch, plus the officer's own team supervisor when on duty;
- * otherwise every team supervisor of the branch on duty and the compliance lead.
+ * Soft Code 1 recipients (review F1, owner 22/12/2026). Only staff on duty (a duty session: Code 2 or
+ * Code 26) are notified:
+ * - every dispatcher on duty;
+ * - every team supervisor on duty in the officer's branch, whatever their team;
+ * - when no supervisor of the branch is on duty, the compliance leads on duty in the branch.
+ * If nobody at all is on duty, it falls back to the earlier routing so the officer is never left
+ * uncovered: every dispatcher signed in and the branch's compliance leads, marked `uncovered`.
+ * Recipients are kept with the alert as notified at the time (the audit record); staff who come on
+ * duty later see it while it is open, without a new chime (consoleSeesSql).
  */
 export async function softCode1Recipients(q: Q, officerNumber: string, defaultBranch: string): Promise<Recipients & { officer: Awaited<ReturnType<typeof officerOf>> }> {
   const officer = await officerOf(q, officerNumber);
   const branch = officer?.branch ?? defaultBranch;
-  const onShift = (extra: string, params: unknown[]) =>
-    // D24, D52: on duty means a duty session (Code 2 or Code 26), for every member.
-    q.query<{ id: string }>(`select s.id from staff s where s.active and s.branch = $1 and ${ON_DUTY_SQL} ${extra}`, [branch, ...params]);
-  if (officer?.team) {
-    const own = await onShift("and s.role = 'team_supervisor' and s.team = $2", [officer.team]);
-    if (own.rows.length) return { officer, roles: ['dispatch'], staffIds: own.rows.map((r) => r.id), fallback: false, branch, reason: `Team ${officer.team} supervisor on shift` };
+  const onDuty = async (where: string, params: unknown[]) =>
+    (await q.query<{ id: string }>(`select s.id from staff s where s.active and ${where} and ${ON_DUTY_SQL} order by s.id`, params)).rows.map((r) => r.id);
+  const dispatch = await onDuty("s.role = 'dispatch'", []);
+  const sups = await onDuty("s.branch = $1 and s.role = 'team_supervisor'", [branch]);
+  const leads = sups.length ? [] : await onDuty("s.branch = $1 and s.role = 'compliance_lead'", [branch]);
+  const staffIds = [...dispatch, ...sups, ...leads];
+  if (staffIds.length) {
+    return {
+      officer, roles: [], staffIds, fallback: !sups.length, branch,
+      reason: sups.length ? `On duty: dispatch and the team supervisors of branch ${branch}` : `No team supervisor on duty in branch ${branch}: dispatch and the compliance lead on duty`,
+    };
   }
-  const sups = await onShift("and s.role = 'team_supervisor'", []);
-  const leads = await q.query<{ id: string }>("select id from staff where active and branch = $1 and role = 'compliance_lead'", [branch]);
+  const allLeads = (await q.query<{ id: string }>("select id from staff where active and branch = $1 and role = 'compliance_lead' order by id", [branch])).rows.map((r) => r.id);
   return {
-    officer,
-    roles: ['dispatch'],
-    staffIds: [...sups.rows, ...leads.rows].map((r) => r.id),
-    fallback: true,
-    branch,
-    reason: officer?.team ? `Team ${officer.team} supervisor not on shift: all team supervisors on shift and the compliance lead` : 'Officer not in the roster: all team supervisors on shift and the compliance lead',
+    officer, roles: ['dispatch'], staffIds: allLeads, fallback: true, uncovered: true, branch,
+    reason: `No one on duty: every dispatcher and the compliance lead of branch ${branch}`,
   };
 }
 
@@ -192,7 +201,7 @@ export async function raiseAlert(
   const r = await softCode1Recipients(q, a.officerNumber, cfg.defaultBranch);
   // A Code 1 goes to the whole branch: every console role and every officer handset.
   const recipients: Recipients =
-    a.kind === 'code1' ? { roles: ['dispatch', 'team_supervisor', 'compliance_lead'], staffIds: [], fallback: false, branch: r.branch, reason: `Code 1: all staff and officers of branch ${r.branch}` } : { roles: r.roles, staffIds: r.staffIds, fallback: r.fallback, branch: r.branch, reason: r.reason };
+    a.kind === 'code1' ? { roles: ['dispatch', 'team_supervisor', 'compliance_lead'], staffIds: [], fallback: false, branch: r.branch, reason: `Code 1: all staff and officers of branch ${r.branch}` } : { roles: r.roles, staffIds: r.staffIds, fallback: r.fallback, ...(r.uncovered ? { uncovered: true } : {}), branch: r.branch, reason: r.reason };
   const inserted = await q.query(
     `insert into alerts (id, kind, hit_id, escalated_from, cause, raised_by, officer_number, officer_name, team, branch, device_key_id, lat, lng, accuracy_m, location_at, raised_at, recipients, status)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'active') on conflict do nothing`,
@@ -229,26 +238,64 @@ export async function raiseOverdueSoftCode1(
   });
 }
 
-export async function runWatchdog(db: Db, cfg: SafetyConfig, now: number): Promise<{ softCode1: string[]; escalated: string[] }> {
-  const overdue = await db.query<{ id: string; officer_number: string; device_key_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null }>(
-    `select h.id, h.officer_number, h.device_key_id, h.lat, h.lng, h.accuracy_m from hot_hits h
-     where h.response is null and h.ack_deadline < $1 and not exists (select 1 from alerts a where a.hit_id = h.id)`,
-    [new Date(now - cfg.watchdogGraceSeconds * 1000)],
-  );
-  const softCode1: string[] = [];
-  for (const h of overdue.rows) {
-    const out = await raiseOverdueSoftCode1(db, cfg, h, now);
-    if (out.created) softCode1.push(out.id);
-  }
-  const escalated: string[] = [];
-  if (cfg.radioEscalateSeconds > 0) {
-    const stale = await db.query<{ id: string }>("select id from alerts where kind = 'soft_code1' and status = 'radio_requested' and acknowledged_at < $1", [new Date(now - cfg.radioEscalateSeconds * 1000)]);
-    for (const s of stale.rows) {
-      const id = await tx(db, (q) => escalate(q, cfg, s.id, { actor: 'server_watchdog', role: 'system', note: `No radio response within ${cfg.radioEscalateSeconds} s`, now }));
-      escalated.push(id);
+/**
+ * Review R2: one watchdog pass at a time per context, across server tasks (a pg advisory lock keyed by
+ * this lock number and the context's schema: contexts share a database, one schema each).
+ */
+const WATCHDOG_LOCK = 7_101_513;
+
+export type WatchdogResult = { softCode1: string[]; escalated: string[]; errors: string[]; skipped?: boolean; at: number };
+
+/**
+ * One watchdog pass: raise the soft Code 1 for hits the handset could not report, and escalate soft
+ * Code 1s with no radio response when that is configured. Review R2 (22/12/2026): a pass runs alone
+ * (a second one skips), each candidate is checked again under its row lock, one already resolved is
+ * skipped, and an unexpected error on one candidate is reported without stopping the others.
+ */
+export async function runWatchdog(db: Db, cfg: SafetyConfig, now: number): Promise<WatchdogResult> {
+  const out: WatchdogResult = { softCode1: [], escalated: [], errors: [], at: now };
+  const lock = await db.connect();
+  try {
+    if (!(await lock.query<{ ok: boolean }>('select pg_try_advisory_lock($1, hashtext(current_schema())) as ok', [WATCHDOG_LOCK])).rows[0]?.ok) return { ...out, skipped: true };
+    try {
+      const overdue = await db.query<{ id: string; officer_number: string; device_key_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null }>(
+        `select h.id, h.officer_number, h.device_key_id, h.lat, h.lng, h.accuracy_m from hot_hits h
+         where h.response is null and h.ack_deadline < $1 and not exists (select 1 from alerts a where a.hit_id = h.id)
+         order by h.ack_deadline, h.id`,
+        [new Date(now - cfg.watchdogGraceSeconds * 1000)],
+      );
+      for (const h of overdue.rows) {
+        try {
+          const r = await raiseOverdueSoftCode1(db, cfg, h, now);
+          if (r.created) out.softCode1.push(r.id);
+        } catch (e) {
+          out.errors.push(`hit ${h.id}: ${(e as Error).message}`);
+        }
+      }
+      if (cfg.radioEscalateSeconds > 0) {
+        const cutoff = new Date(now - cfg.radioEscalateSeconds * 1000);
+        const stale = await db.query<{ id: string }>("select id from alerts where kind = 'soft_code1' and status = 'radio_requested' and acknowledged_at < $1 order by acknowledged_at, id", [cutoff]);
+        for (const s of stale.rows) {
+          try {
+            const id = await tx(db, async (q) => {
+              // Checked again under the row lock: dispatch may have resolved or escalated it meanwhile.
+              const row = (await q.query<{ status: string; acknowledged_at: Date | null }>('select status, acknowledged_at from alerts where id = $1 for update', [s.id])).rows[0];
+              if (!row || row.status !== 'radio_requested' || !row.acknowledged_at || row.acknowledged_at >= cutoff) return null;
+              return escalate(q, cfg, s.id, { actor: 'server_watchdog', role: 'system', note: `No radio response within ${cfg.radioEscalateSeconds} s`, now });
+            });
+            if (id) out.escalated.push(id);
+          } catch (e) {
+            out.errors.push(`alert ${s.id}: ${(e as Error).message}`);
+          }
+        }
+      }
+    } finally {
+      await lock.query('select pg_advisory_unlock($1, hashtext(current_schema()))', [WATCHDOG_LOCK]);
     }
+  } finally {
+    lock.release();
   }
-  return { softCode1, escalated };
+  return out;
 }
 
 async function escalate(q: Q, cfg: SafetyConfig, softId: string, by: { actor: string; role: string; note?: string; now: number }): Promise<string> {
@@ -302,11 +349,13 @@ export const ownAlert = (s: Staff, a: { officer_number: string }): boolean => !!
 
 /**
  * BE-19, as in the rebuild: dispatch sees every alert; a supervisor or compliance lead sees every
- * Code 1, alerts about themselves, and the soft Code 1s addressed to them. $1 staff ID, $2 their
- * officer number, $3 whether they are dispatch.
+ * Code 1, alerts about themselves, and the soft Code 1s addressed to them. Review F1 (owner,
+ * 22/12/2026): staff on duty in the alert's branch also see an open soft Code 1 raised before they
+ * came on duty (handover). $1 staff ID, $2 their officer number, $3 whether they are dispatch.
  */
 export const consoleSeesSql = (staffId: string, officer: string, dispatch: string) =>
-  `(${dispatch} or a.kind = 'code1' or a.officer_number = ${officer} or coalesce(a.recipients->'staffIds', '[]'::jsonb) ? ${staffId})`;
+  `(${dispatch} or a.kind = 'code1' or a.officer_number = ${officer} or coalesce(a.recipients->'staffIds', '[]'::jsonb) ? ${staffId}
+    or (${OPEN} and exists (select 1 from staff s where s.id = ${staffId} and s.active and s.branch = a.branch and ${ON_DUTY_SQL})))`;
 type ActionFn = (q: Q, a: AlertRow, s: Staff, b: Record<string, unknown>, id: string) => Promise<Record<string, unknown>>;
 
 /**
@@ -500,8 +549,13 @@ export function registerSafety(
   r.on('POST', '/api/alerts/:id/receipt', async (c) => {
     await h.needDevice(c);
     const officer = await h.deviceOfficer(c);
-    await db.query('insert into alert_receipts (alert_id, officer_number) values ($1,$2) on conflict do nothing', [c.params.id, officer]);
-    await event(db, c.params.id!, officer, 'officer', 'alarm_received');
+    // One statement: the receipt and its timeline event are written together, and a retried receipt
+    // (a lost response) adds neither a second receipt nor a second event (review F6, 22/12/2026).
+    await db.query(
+      `with r as (insert into alert_receipts (alert_id, officer_number) values ($1,$2) on conflict do nothing returning alert_id)
+       insert into alert_events (alert_id, actor, role, action) select alert_id, $2, 'officer', 'alarm_received' from r`,
+      [c.params.id, officer],
+    );
     return { ok: true };
   });
 
@@ -518,8 +572,15 @@ export function registerSafety(
   r.on('GET', '/api/console/alerts', async (c) => {
     const s = await h.staffAuth(c, CONSOLE);
     const all = c.url.searchParams.get('scope') === 'all';
+    // Every open alert, however many, is returned: the banners and the siren have no other source
+    // (review F2, 22/12/2026). Only closed history (scope=all) is bounded, so it can never push an open
+    // alert off the console. Full Code 1s first, newest first, the id breaking ties.
+    const sees = consoleSeesSql('$1', '$2', '$3');
     const rows = await db.query(
-      `select ${ALERT_COLS} from alerts a where ${consoleSeesSql('$1', '$2', '$3')} ${all ? '' : `and ${OPEN}`} order by (a.kind = 'code1') desc, a.raised_at desc limit 200`,
+      `select * from (
+         (select ${ALERT_COLS} from alerts a where ${sees} and ${OPEN})
+         ${all ? `union all (select ${ALERT_COLS} from alerts a where ${sees} and not ${OPEN} order by a.raised_at desc, a.id desc limit 200)` : ''}
+       ) x order by (x.kind = 'code1') desc, x.raised_at desc, x.id desc`,
       [s.id, s.officerNumber, s.role === 'dispatch'],
     );
     return {

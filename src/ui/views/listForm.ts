@@ -4,7 +4,7 @@ import { patrolZones, zoneNames } from '../../lib/listIndex';
 import { formatBays, parseBays } from '../../lib/importer';
 import { isValidPlate, normalisePlate, plateKey } from '../../lib/plate';
 import { paymentConfigurationError, normalisePayment, paidByLabel, prunePaidBy } from '../../lib/payment';
-import { allOtherTimes, allOtherTimesText, describeRestriction, isAllOtherTimes, minutesFromCode, SPACE_TYPE_LABEL, spaceTypeOf, summariseDays, validateRestriction } from '../../lib/restriction';
+import { allOtherTimes, allOtherTimesText, describeRestriction, isAllOtherTimes, isPermitZoneCode, minutesFromCode, SPACE_TYPE_LABEL, spaceTypeOf, summariseDays, validateRestriction } from '../../lib/restriction';
 import {
   RISK_LEVEL_LABELS,
   RISK_TAG_LABELS,
@@ -379,11 +379,17 @@ export function listFormView(params: Record<string, string>, app: App): View {
           <input id="code-${r.id}" class="field font-plate uppercase" .value=${r.code} placeholder="2P" autocapitalize="characters" maxlength="12"
             @input=${(e: Event) => {
               const code = (e.target as HTMLInputElement).value.toUpperCase();
-              const mins = minutesFromCode(code);
+              // A PZ row is a permit zone, not a time limit (field report 22/12/2026): no allowance to type.
+              const mins = isPermitZoneCode(code) ? 1440 : minutesFromCode(code);
               update(mins ? { code, limitMinutes: mins } : { code });
             }} />
         </div>
-        ${minutesFromCode(r.code) === r.limitMinutes && !allowanceOpen.has(r.id)
+        ${isPermitZoneCode(r.code)
+          ? html`<div>
+              <p class="field-label">Allowance</p>
+              <p class="min-h-12 text-sm text-neutral-800" data-testid="allowance-permit-zone">Permit zone · no timer. A vehicle with no permit for the area is checked for 728.</p>
+            </div>`
+          : minutesFromCode(r.code) === r.limitMinutes && !allowanceOpen.has(r.id)
           // Owner 11/12/2026: the allowance follows the sign code (2P = 120 min); typed only when the code does not give it.
           ? html`<div>
               <p class="field-label">Allowance</p>

@@ -168,8 +168,15 @@ async function main() {
   // WS4 item 4: a short timing (the pack's P5 kerbs) is already inside the pre-expiry alarm's lead, so
   // its full-screen alarm can open at any moment over the flow under test. The officer confirms it and
   // carries on; the alarm itself is checked in smoke-test.mjs.
+  // Within a restriction's last hour (on a 1P kerb, 23:00 to midnight on an all-day sign) a scan's
+  // return falls after the restriction ends, and the handset says so in a notice over the bottom of
+  // the scanner ("No alarm sounds. OK"), where the shutter is. The officer taps OK; so does the smoke.
+  // Without this the smoke failed at step 17 every night from 23:00 AEDT (review F8, 22/12/2026).
   const confirmAlarms = (p) => p.evaluateOnNewDocument(() => {
-    setInterval(() => document.querySelector('[data-testid=alarm-confirm]')?.click(), 150);
+    setInterval(() => {
+      document.querySelector('[data-testid=alarm-confirm]')?.click();
+      for (const ok of document.querySelectorAll('[data-testid=alarm-notice-ok]')) ok.click();
+    }, 150);
   });
   const app = await browser.newPage();
   await confirmAlarms(app);
@@ -681,11 +688,12 @@ async function main() {
     throw new Error('the console form lost its focus: the banner should appear without redrawing the form');
   await openTab(disp, 'live');
   const soft = (await consoleApi('GET', '/api/console/alerts', 'D1')).alerts.find((x) => x.kind === 'soft_code1' && x.status === 'active');
-  if (soft.recipients.staffIds.join() !== 'S1' || soft.recipients.fallback) throw new Error(`soft Code 1 should go to dispatch + team A supervisor S1: ${JSON.stringify(soft.recipients)}`);
-  // BE-19 (D41, #58): a supervisor sees only the soft Code 1s addressed to them, so team B's does not see it at all.
-  if ((await consoleApi('GET', '/api/console/alerts', 'S2')).alerts.some((x) => x.id === soft.id)) throw new Error('team B supervisor should not see team A\'s soft Code 1');
+  // Review F1 (owner 22/12/2026): every dispatcher and team supervisor on duty, whatever their team.
+  if (soft.recipients.staffIds.join() !== 'D1,S1,S2' || soft.recipients.fallback) throw new Error(`soft Code 1 should go to the staff on duty D1, S1 and S2: ${JSON.stringify(soft.recipients)}`);
+  // BE-19 (D41, #58): staff off duty and not addressed do not see it: the compliance lead is off duty here.
+  if ((await consoleApi('GET', '/api/console/alerts', 'CL1')).alerts.some((x) => x.id === soft.id)) throw new Error('the compliance lead, off duty, should not see the soft Code 1');
   await shot(disp, 'console-soft-code1');
-  log('no answer in time: handset raised the soft Code 1 → amber banner for dispatch and the team A supervisor on duty only');
+  log('no answer in time: handset raised the soft Code 1 → amber banner for the dispatcher and team supervisors on duty only');
 
   // 8d. Dispatch requests a radio response; none → Code 1 for the whole branch.
   await clickText(disp, 'ACKNOWLEDGE — REQUEST RADIO');

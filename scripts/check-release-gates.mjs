@@ -38,6 +38,9 @@ if (!Array.isArray(gates)) {
 const COMMIT = /^[0-9a-f]{40}$/;
 const problems = [];
 const notes = [];
+/** Gates open that hold up live issuance only, and live checks not made (--offline): named in the summary. */
+const issuanceOpen = [];
+const skipped = [];
 
 for (const g of gates) {
   const s = g.satisfiedBy;
@@ -46,7 +49,7 @@ for (const g of gates) {
     problems.push(`${g.id}: unknown "blocks" ${JSON.stringify(g.blocks)} (release or live-issuance).`);
     continue;
   }
-  if (!s && g.blocks === 'live-issuance') { notes.push(`${g.id}: open. Live issuance stays blocked in the app; the release is not held up.`); continue; }
+  if (!s && g.blocks === 'live-issuance') { issuanceOpen.push(g.id); notes.push(`${g.id}: open. Live issuance stays blocked in the app; the release is not held up.`); continue; }
   if (!s) { problems.push(`${g.id}: open. Requires: ${g.requires}`); continue; }
   if (!String(s.approvedBy ?? '').trim()) problems.push(`${g.id}: satisfiedBy.approvedBy is required.`);
   if (kind === 'civicmaps-pr') {
@@ -59,7 +62,7 @@ for (const g of gates) {
   } else if (kind === 'server-feature') {
     if (!String(s.version ?? '').trim()) problems.push(`${g.id}: satisfiedBy.version is required.`);
     if (!COMMIT.test(s.commit ?? '')) problems.push(`${g.id}: satisfiedBy.commit must be the full 40-character commit deployed.`);
-    if (offline) { notes.push(`${g.id}: live check of ${g.server} skipped (--offline).`); continue; }
+    if (offline) { skipped.push(g.id); notes.push(`${g.id}: live check of ${g.server} skipped (--offline).`); continue; }
     try {
       const res = await fetch(`${g.server.replace(/\/+$/, '')}/api/health`, { signal: AbortSignal.timeout(15_000) });
       const h = await res.json();
@@ -80,4 +83,10 @@ if (problems.length) {
   for (const p of problems) console.error(`  - ${p}`);
   process.exit(1);
 }
-console.log(`Release gates: all ${gates.length} satisfied.`);
+// The last line is often all an operator reads (review F7, 22/12/2026): it says whether the release may
+// go, and separately whether live issuance is still blocked and which live checks were not made.
+const met = gates.length - issuanceOpen.length;
+console.log([
+  `Release gates: the release may go (${met} of ${gates.length} satisfied${skipped.length ? `, ${skipped.length} without the live check (--offline)` : ''}).`,
+  issuanceOpen.length ? `LIVE ISSUANCE STAYS BLOCKED: ${issuanceOpen.join(', ')} open.` : 'Live issuance: no gate open.',
+].join(' '));

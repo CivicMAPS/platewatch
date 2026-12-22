@@ -1023,18 +1023,20 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await runWatchdog(db, SAFETY, t(9))).softCode1).toEqual([]);
   });
 
-  it("no acknowledgement: soft Code 1 to dispatch and the officer's own supervisor on shift; radio requested; no response → branch Code 1 with its life cycle", async () => {
+  it("no acknowledgement: soft Code 1 to dispatch and the team supervisors on duty; radio requested; no response → branch Code 1 with its life cycle", async () => {
     const out = await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h2', t(8, 40)), at: t(8, 41), location: { lat: -37.8128, lng: 144.9644, accuracyM: 5 } } });
     // Server-made alerts have UUIDs (D38); the soft Code 1 is one per hit, however often it is sent.
     expect(out.json).toEqual({ id: expect.stringMatching(UUID), status: 'raised' });
     const soft = out.json.id as string;
     expect((await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h2', t(8, 40)) } })).json.id).toBe(soft); // idempotent
     const list = (staff: string) => call('GET', '/api/console/alerts', { staff }).then((r) => r.json.alerts.find((a: { id: string }) => a.id === soft));
-    expect(await list('S1')).toMatchObject({ kind: 'soft_code1', status: 'active', forMe: true, recipients: { staffIds: ['S1'], fallback: false } });
+    // Review F1 (owner 22/12/2026): every dispatcher and team supervisor on duty, whatever their team.
+    expect(await list('S1')).toMatchObject({ kind: 'soft_code1', status: 'active', forMe: true, recipients: { roles: [], staffIds: ['D1', 'S1', 'S2'], fallback: false } });
     expect(await list('D1')).toMatchObject({ forMe: true });
-    expect(await list('S2')).toBeUndefined(); // BE-19: not addressed to S2, so not on S2's console
-    expect((await call('GET', `/api/console/alerts/${soft}`, { staff: 'S2' })).status).toBe(404);
-    expect((await call('POST', `/api/console/alerts/${soft}/acknowledge`, { staff: 'S2' })).status).toBe(403);
+    expect(await list('S2')).toMatchObject({ forMe: true });
+    expect(await list('CL1')).toBeUndefined(); // BE-19: the compliance lead is off duty and not addressed
+    expect((await call('GET', `/api/console/alerts/${soft}`, { staff: 'CL1' })).status).toBe(404);
+    expect((await call('POST', `/api/console/alerts/${soft}/acknowledge`, { staff: 'CL1' })).status).toBe(403);
     expect((await call('POST', `/api/console/alerts/${soft}/acknowledge`, { staff: 'D1' })).json).toEqual({ status: 'radio_requested' });
     const esc = await call('POST', `/api/console/alerts/${soft}/escalate`, { staff: 'S1', body: { note: 'No answer on channel 2' } });
     expect(esc.json).toEqual({ status: 'escalated', code1: expect.stringMatching(UUID) });
@@ -1046,6 +1048,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(other.json.branch_code1[0].hit).toMatchObject({ plate: 'ZQF907' });
     expect((await call('GET', '/api/alerts/live', asOfficer('4471'))).json.own.map((a: { id: string }) => a.id)).toContain(c1);
     await call('POST', `/api/alerts/${c1}/receipt`, asOfficer('5123'));
+    // A retried receipt (lost response) is still one receipt and one timeline event (review F6).
+    expect((await call('POST', `/api/alerts/${c1}/receipt`, asOfficer('5123'))).json).toEqual({ ok: true });
     expect((await call('GET', '/api/alerts/live', asOfficer('5123'))).json.branch_code1[0].received).toBe(true);
     await call('POST', `/api/code1/${c1}/location`, { body: { lat: -37.8131, lng: 144.9650, accuracyM: 6, at: t(8, 44) } });
     expect((await call('POST', `/api/console/alerts/${c1}/acknowledge`, { staff: 'D1' })).json).toEqual({ status: 'acknowledged' });
@@ -1061,13 +1065,57 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(d.json.events.map((e: { action: string }) => e.action)).toEqual(['code1_raised', 'alarm_received', 'code1_acknowledged', 'code1_cleared']);
   });
 
-  it("own supervisor not on shift: every team supervisor on shift and the compliance lead; radio OK resolves", async () => {
-    expect((await call('POST', '/api/duty/officers/S1/sign-off', { staff: 'S2', body: {} })).json).toMatchObject({ status: 'off' });
-    const soft = (await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h3', t(8, 50)) } })).json.id as string;
-    const a = (await call('GET', '/api/console/alerts', { staff: 'CL1' })).json.alerts.find((x: { id: string }) => x.id === soft);
-    expect(a).toMatchObject({ forMe: true, recipients: { fallback: true, staffIds: ['S2', 'CL1'] } });
-    expect((await call('POST', `/api/console/alerts/${soft}/radio-ok`, { staff: 'S2', body: { note: 'Officer answered, safe' } })).json).toEqual({ status: 'resolved' });
-    expect((await call('POST', '/api/duty/officers/S1/sign-on', { staff: 'S2', body: {} })).json).toMatchObject({ status: 'on' });
+  it("no team supervisor on duty: dispatch and the compliance lead on duty; radio OK resolves", async () => {
+    const duty = (id: string, act: string) => call('POST', `/api/duty/officers/${id}/${act}`, { staff: 'CL1', body: {} });
+    await duty('CL1', 'sign-on');
+    await duty('S1', 'sign-off');
+    await duty('S2', 'sign-off');
+    try {
+      const soft = (await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h3', t(8, 50)) } })).json.id as string;
+      const a = (await call('GET', '/api/console/alerts', { staff: 'CL1' })).json.alerts.find((x: { id: string }) => x.id === soft);
+      expect(a).toMatchObject({ forMe: true, recipients: { fallback: true, staffIds: ['D1', 'CL1'] } });
+      expect(a.recipients.uncovered).toBeUndefined();
+      expect((await call('POST', `/api/console/alerts/${soft}/radio-ok`, { staff: 'CL1', body: { note: 'Officer answered, safe' } })).json).toEqual({ status: 'resolved' });
+    } finally {
+      await duty('S1', 'sign-on');
+      await duty('S2', 'sign-on');
+      await duty('CL1', 'sign-off');
+    }
+  });
+
+  it('review F1: only staff on duty are notified; nobody on duty falls back to every dispatcher and the lead; staff coming on duty see open alerts', async () => {
+    const duty = (id: string, act: string) => call('POST', `/api/duty/officers/${id}/${act}`, { staff: 'CL1', body: {} });
+    // Its own plate, so the hits stay out of ZQF907's history that later tests read.
+    const raise = async (id: string, at: number) => (await call('POST', '/api/alerts/soft-code1', { body: { hit: hit(id, at, '4471', { plate: 'QF1F01', hotListEntryId: 'ef1' }) } })).json.id as string;
+    const seen = (staff: string, id: string) => call('GET', '/api/console/alerts', { staff }).then((r) => r.json.alerts.find((a: { id: string }) => a.id === id));
+    try {
+      // A dispatcher on Code 26 is still on duty and notified.
+      expect((await call('POST', '/api/duty/officers/D1/code26', { staff: 'CL1', body: { on: true, note: 'Meal break' } })).status).toBe(200);
+      const a = await raise('hf1', t(9, 10));
+      expect((await seen('D1', a)).recipients.staffIds).toEqual(['D1', 'S1', 'S2']);
+      // A dispatcher signed off: no banner or chime (forMe false), but dispatch still sees every alert.
+      await duty('D1', 'sign-off');
+      const b = await raise('hf2', t(9, 12));
+      expect(await seen('D1', b)).toMatchObject({ forMe: false, recipients: { roles: [], staffIds: ['S1', 'S2'], fallback: false } });
+      expect(await seen('S1', b)).toMatchObject({ forMe: true });
+      // Nobody on duty: today's routing, marked uncovered, so the officer is never left without a contact.
+      await duty('S1', 'sign-off');
+      await duty('S2', 'sign-off');
+      const c = await raise('hf3', t(9, 14));
+      expect(await seen('D1', c)).toMatchObject({ forMe: true, recipients: { roles: ['dispatch'], staffIds: ['CL1'], fallback: true, uncovered: true } });
+      expect(await seen('CL1', c)).toMatchObject({ forMe: true });
+      expect(await seen('S2', c)).toBeUndefined();
+      // Handover: S2 comes on duty and sees the open alert without a new chime; the recipients kept are those notified at the time.
+      await duty('S2', 'sign-on');
+      expect(await seen('S2', c)).toMatchObject({ forMe: false, recipients: { staffIds: ['CL1'] } });
+      expect((await call('GET', `/api/console/alerts/${c}`, { staff: 'S2' })).status).toBe(200);
+      // Once closed, it leaves the incoming supervisor's console.
+      expect((await call('POST', `/api/console/alerts/${c}/radio-ok`, { staff: 'D1' })).json).toEqual({ status: 'resolved' });
+      expect(await seen('S2', c)).toBeUndefined();
+      for (const id of [a, b]) await call('POST', `/api/console/alerts/${id}/radio-ok`, { staff: 'D1' });
+    } finally {
+      for (const id of ['S1', 'S2', 'D1']) await duty(id, 'sign-on');
+    }
   });
 
   it('watchdog raises the soft Code 1 when the handset could not, once, after the grace period', async () => {
@@ -1083,6 +1131,40 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await call('POST', '/api/hot-hits/h4/response', { body: { response: 'safe_clear', at: t(8, 57, 30) } });
     expect((await call('GET', '/api/console/alerts', { staff: 'D1' })).json.alerts.find((x: { id: string }) => x.id === soft)).toMatchObject({ officerResponse: 'safe_clear', status: 'active' });
     await call('POST', `/api/console/alerts/${soft}/radio-ok`, { staff: 'D1' });
+  });
+
+  it('review R2: a soft Code 1 resolved during a watchdog pass does not stop the pass; overlapping passes do not run at once', async () => {
+    const auto = { ...SAFETY, radioEscalateSeconds: 30 };
+    const raise = async (id: string, at: number) => {
+      const soft = (await call('POST', '/api/alerts/soft-code1', { body: { hit: hit(id, at, '4471', { plate: 'QR2R02', hotListEntryId: 'er2' }), at } })).json.id as string;
+      expect((await call('POST', `/api/console/alerts/${soft}/acknowledge`, { staff: 'D1' })).json).toEqual({ status: 'radio_requested' });
+      return soft;
+    };
+    const first = await raise('hr2a', t(9, 20));
+    const second = await raise('hr2b', t(9, 21));
+    // Both overdue for a radio response, the first older. Dispatch holds the first while resolving it.
+    await db.query("update alerts set acknowledged_at = now() - interval '10 minutes' where id = $1", [first]);
+    await db.query("update alerts set acknowledged_at = now() - interval '5 minutes' where id = $1", [second]);
+    const consoleSide = await db.connect();
+    try {
+      await consoleSide.query('begin');
+      await consoleSide.query('select 1 from alerts where id = $1 for update', [first]);
+      const pass = runWatchdog(db, auto, Date.now());
+      // A second pass started meanwhile skips rather than racing the first.
+      for (let i = 0; i < 50 && !(await db.query("select 1 from pg_stat_activity where wait_event_type = 'Lock' and query like '%for update%'")).rowCount; i++) await new Promise((r) => setTimeout(r, 20));
+      expect(await runWatchdog(db, auto, Date.now())).toMatchObject({ skipped: true, softCode1: [], escalated: [] });
+      await consoleSide.query("update alerts set status = 'resolved', closed_at = now() where id = $1", [first]);
+      await consoleSide.query('commit');
+      const out = await pass;
+      expect(out.escalated).toHaveLength(1);
+      expect(out.errors).toEqual([]);
+      const s2 = (await db.query('select status, escalated_to from alerts where id = $1', [second])).rows[0];
+      expect(s2).toMatchObject({ status: 'escalated', escalated_to: out.escalated[0] });
+      expect((await db.query('select status from alerts where id = $1', [first])).rows[0].status).toBe('resolved');
+    } finally {
+      consoleSide.release();
+      await db.query("update alerts set status = 'cleared', closed_at = now() where kind = 'code1' and escalated_from = any($1) and status in ('active', 'acknowledged')", [[first, second]]);
+    }
   });
 
   it('Confirmed sends interaction: stored, shown to consoles and logged; other answers are refused (owner 12/12/2026)', async () => {
@@ -1137,6 +1219,29 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await c1.query('commit');
     c1.release();
     expect((await soft).json).toMatchObject({ id: null, status: 'not_needed', response: 'safe_clear' });
+  });
+
+  it('review F2: every open alert reaches the console, however many; only closed history is bounded', async () => {
+    const softs: string[] = [];
+    for (const id of ['hcap1', 'hcap2']) softs.push((await call('POST', '/api/alerts/soft-code1', { body: { hit: hit(id, t(8, 40), '4471', { plate: `CAP${id.slice(-1)}00`, hotListEntryId: `e-${id}` }) } })).json.id);
+    // 201 open full Code 1s (acknowledged, newer than the soft ones) and 201 closed ones, cloned from a soft alert.
+    const clone = (prefix: string, status: string, closed: boolean) => db.query(
+      `insert into alerts select (jsonb_populate_record(null::alerts, to_jsonb(a) || jsonb_build_object(
+         'id', $2 || g, 'kind', 'code1', 'status', $3::text, 'hit_id', null, 'raised_at', a.raised_at + (g || ' seconds')::interval,
+         'closed_at', case when $4 then a.raised_at + (g || ' seconds')::interval end))).*
+       from alerts a, generate_series(1, 201) g where a.id = $1`, [softs[0], prefix, status, closed]);
+    await clone('cap-open-', 'acknowledged', false);
+    await clone('cap-closed-', 'cleared', true);
+    const ids = async (q: string) => (await call('GET', `/api/console/alerts${q}`, { staff: 'D1' })).json.alerts.map((a: { id: string }) => a.id) as string[];
+    const open = await ids('');
+    for (const id of softs) expect(open).toContain(id);
+    expect(open.filter((x) => x.startsWith('cap-open-'))).toHaveLength(201);
+    expect(new Set(open).size).toBe(open.length);
+    const all = await ids('?scope=all');
+    for (const id of softs) expect(all).toContain(id);
+    expect(all.filter((x) => x.startsWith('cap-open-'))).toHaveLength(201);
+    expect(all.filter((x) => x.startsWith('cap-closed-')).length).toBeLessThanOrEqual(200);
+    await db.query(`update alerts set status = 'cleared', closed_at = now() where id like 'cap-open-%' or id = any($1)`, [softs]);
   });
 
   it('the watchdog raises nothing for a hit answered after its overdue check (stale row)', async () => {
@@ -1423,6 +1528,33 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       expect((await pull(B)).lists.some((l: { id: string; list: unknown }) => l.id === inventory.id && l.list)).toBe(false);
     });
 
+    it('review F5: the console gets every list in stable pages by id, past 5,000', async () => {
+      const before = Number((await db.query<{ n: string }>('select count(*) n from lists where deleted_at is null')).rows[0]!.n);
+      await db.query(
+        `insert into lists (id, type, source, body, updated_at, change_no)
+         select 'cap-' || lpad(g::text, 5, '0'), 'hot', 'system', jsonb_build_object('name', 'CAP SAME NAME ' || g, 'entries', '[]'::jsonb), now(), 0
+         from generate_series(1, $1) g on conflict (id) do nothing`, [5001 - before + 2]);
+      // Two of them share a name with the last list (they land on different pages): still found as duplicates.
+      await db.query("update lists set body = jsonb_set(body, '{name}', '\"CAP DUP\"') where id in ('cap-00001', (select max(id) from lists where id like 'cap-%'))");
+      try {
+        const first = (await call('GET', '/api/console/lists', { staff: sup })).json;
+        expect(first).toMatchObject({ total: 5003, truncated: true });
+        expect(first.lists).toHaveLength(5000);
+        const ids = first.lists.map((l: { id: string }) => l.id);
+        expect(ids).toEqual([...ids].sort());
+        expect(first.next).toBe(ids[4999]);
+        expect(first.nameDuplicates.some((g: { ids: string[] }) => g.ids.includes('cap-00001') && g.ids.length === 2)).toBe(true);
+        const second = (await call('GET', `/api/console/lists?after=${encodeURIComponent(first.next)}`, { staff: sup })).json;
+        expect(second).toMatchObject({ truncated: false, nameDuplicates: [] });
+        expect(second.next).toBeUndefined();
+        expect(second.lists).toHaveLength(3);
+        const all = [...ids, ...second.lists.map((l: { id: string }) => l.id)];
+        expect(new Set(all).size).toBe(5003);
+      } finally {
+        await db.query("delete from lists where id like 'cap-%'");
+      }
+    });
+
     it('owner 18/12/2026: a system list\'s author is "system"; who did it stays in the audit log', async () => {
       const author = async (id: string) => (await db.query<{ updated_by: string }>('select updated_by from lists where id = $1', [id])).rows[0]?.updated_by;
       const permits = (id: string, name: string, plates: string[]) => ({ ...hot(id, t(8), name), type: 'allow', entries: plates.map((plate) => ({ plate })) });
@@ -1511,6 +1643,26 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       } finally {
         base = root;
         await new Promise((r) => local.close(r));
+      }
+    });
+
+    it('review R3: health reports the last watchdog pass and says when it is stale', async () => {
+      let state = { lastPassAt: null as number | null, lastErrorAt: null as number | null, lastError: null as string | null };
+      const clock = Date.parse('2026-12-22T01:00:00Z');
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY, now: () => clock, watchdog: () => state });
+      const testServer = createServer((req, res) => void handler(req, res));
+      await new Promise<void>((r) => testServer.listen(0, r));
+      const root = base;
+      base = `http://127.0.0.1:${(testServer.address() as AddressInfo).port}`;
+      try {
+        expect((await call('GET', '/api/health', { device: false })).json.watchdog).toEqual({ lastPassAt: null, stale: true, lastError: null, lastErrorAt: null });
+        state = { lastPassAt: clock - 5_000, lastErrorAt: null, lastError: null };
+        expect((await call('GET', '/api/health', { device: false })).json.watchdog).toMatchObject({ lastPassAt: '2026-12-22T00:59:55.000Z', stale: false });
+        state = { lastPassAt: clock - 61_000, lastErrorAt: clock - 61_000, lastError: 'alert x: boom' };
+        expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, watchdog: { stale: true, lastError: 'alert x: boom' } });
+      } finally {
+        base = root;
+        await new Promise((r) => testServer.close(r));
       }
     });
 

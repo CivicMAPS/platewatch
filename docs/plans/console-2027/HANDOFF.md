@@ -102,6 +102,30 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 22/12/2026 · Review remainder (R1, F5, F8)
+
+- **R1:** every page shows "Alerts not updating since hh:mm" when the alert feed fails or has not
+  updated for 15 s; known alerts stay on screen (`features/live/feedHealth.ts`, Banners).
+- **F5:** the lists, merge, kerb form, editor and reports fetch every page of
+  `GET /api/console/lists` (`fetchAllLists` in listLogic); the truncation warning stays for a
+  console cached from before paging and past 40 pages.
+- **F8:** `stamp`, `clock`, the lists' scanned time and the paid sessions form use the council zone
+  (`lib/councilTime.ts`, set at sign-in from `/api/console/me`).
+
+### 22/12/2026 · Soft Code 1 reaches staff on duty only (review F1)
+
+- Owner's policy, 22/12/2026: every dispatcher and team supervisor on duty in the branch (Code 2 or Code 26); no supervisor on duty → the compliance lead on duty; nobody on duty → every dispatcher signed in and the compliance lead, marked "no one was on duty". Staff coming on duty see open soft Code 1s without a new chime; recipients stay as notified (audit). Full Code 1 unchanged.
+- Live's alert detail names the recipients (`features/live/recipients.ts`) instead of a blanket "Dispatch".
+- Deployed the review fixes (#133) server-only: task definition `:22` (deploy log §19).
+
+### 22/12/2026 · Review fixes (PR #132 findings)
+
+- **F2:** `GET /api/console/alerts` returns every open alert; only closed history (`?all=1`) is capped at 200. Code 1 first.
+- **F4:** page state kept across navigation (`lib/kept.ts`) is cleared at sign-out, so the next person starts with no search or selection.
+- **F5 (interim):** `GET /api/console/lists` returns `total` and `truncated` and orders by id after the name. Past 5,000 lists the Lists page warns and turns off "select all matching". Server pagination is still to do.
+- **F8:** duty times and day words ("today", "yesterday") use the council's zone (`auth.timeZone`, default Australia/Melbourne), not the browser's. Other `stamp`/`clock` displays still use the browser's zone: owner to decide.
+- **Open:** F1 (who a soft Code 1 reaches) waits on the owner's policy answer.
+
 ### 21/12/2026 · Switchover deployed
 
 - #130 merged (`3efd6a2`) and deployed server-only (task definition `:21`, no tag). `/console/` is the React console live; `/console/next/…` redirects. Details and rollback in `DEPLOY-standalone-server.md` §18.

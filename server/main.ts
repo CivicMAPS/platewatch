@@ -212,6 +212,9 @@ const identity: Identity | undefined = tenancy.mode === 'contexts'
   : undefined;
 
 const corsOrigins = (env.PLATEWATCH_CORS_ORIGINS ?? '*').split(',').map((s) => s.trim()).filter(Boolean);
+type WatchdogState = { lastPassAt: number | null; lastErrorAt: number | null; lastError: string | null };
+const watchdogState = new Map<string, WatchdogState>(opened.map((o) => [o.id, { lastPassAt: null, lastErrorAt: null, lastError: null }]));
+
 const front = createFront(opened.map((o) => ({
   id: o.id,
   legacy: o.legacy,
@@ -222,6 +225,7 @@ const front = createFront(opened.map((o) => ({
   councilName: o.councilName,
   branchName: o.branchName,
   handler: createApp(o.db, {
+    watchdog: () => watchdogState.get(o.id)!,
     locationAccess: identity?.locationAccess,
     councilAudit: identity ? (limit) => identity.councilAudit(o.councilId, limit) : undefined,
     accountAudit: identity ? (accountId, limit) => identity.accountAudit(o.councilId, accountId, limit) : undefined,
@@ -263,8 +267,31 @@ const front = createFront(opened.map((o) => ({
 });
 
 // Raise the soft Code 1 for hits the handset could not report (and auto-escalate if configured), per context.
+// Review R2/R3: one pass at a time per context (the database lock also covers other tasks); the last
+// pass and the last error are kept for /api/health.
 for (const o of opened) {
-  setInterval(() => void runWatchdog(o.db, o.safety, Date.now()).then((r) => (r.softCode1.length || r.escalated.length) && console.log('[watchdog]', o.label, r)).catch((e) => console.error('[watchdog]', o.label, e)), 5000);
+  let running = false;
+  const state = watchdogState.get(o.id)!;
+  setInterval(() => {
+    if (running) return;
+    running = true;
+    void runWatchdog(o.db, o.safety, Date.now())
+      .then((r) => {
+        // A pass skipped because another server task is running one counts: the database is covered.
+        state.lastPassAt = r.at;
+        if (r.softCode1.length || r.escalated.length) console.log('[watchdog]', o.label, r);
+        if (r.errors.length) { state.lastErrorAt = r.at; state.lastError = r.errors.join('; ').slice(0, 300); console.error('[watchdog] error', o.label, r.errors); }
+      })
+      .catch((e) => { state.lastErrorAt = Date.now(); state.lastError = String((e as Error)?.message ?? e).slice(0, 300); console.error('[watchdog] error', o.label, e); })
+      .finally(() => { running = false; });
+  }, 5000);
+  // Review R3: "[watchdog] stale" once a minute while no pass has completed for a minute (the AWS alarm
+  // watches for it and for "[watchdog] error"). The task whose pass is stuck is the one that says so.
+  const startedAt = Date.now();
+  setInterval(() => {
+    const since = state.lastPassAt ?? startedAt;
+    if (Date.now() - since > 60_000) console.error('[watchdog] stale', o.label, `no pass completed since ${new Date(since).toISOString()}`);
+  }, 60_000);
 }
 
 const port = Number(env.PORT ?? 8787);

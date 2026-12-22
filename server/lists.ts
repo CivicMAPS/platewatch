@@ -30,6 +30,11 @@ export const listMode = (v: string | undefined): ListMode => (v?.trim() === 'enf
 const LIST_LOCK = 7_101_512;
 const LIST_TYPES = ['allow', 'timed', 'hot', 'permit_zone'];
 const PAGE = 200;
+/**
+ * Review F5: GET /api/console/lists returns at most this many lists a page, by id; `next` names the
+ * page after (`?after=`), so the console fetches every list in stable pages.
+ */
+const CONSOLE_LIST_PAGE = 5000;
 
 interface Row {
   id: string;
@@ -252,6 +257,7 @@ export function registerLists(
 
   r.on('GET', '/api/console/lists', async (c) => {
     await deps.staffAuth(c);
+    const after = c.url.searchParams.get('after');
     // A summary of each list for the console's search, filters and duplicate check (the app's fields:
     // street, cross streets, suburb, side and part, PEA, RPA, payment numbers, sign codes, permits).
     const { rows } = await db.query<Row & {
@@ -266,8 +272,20 @@ export function registerLists(
               jsonb_path_query_array(body, '$.payment.payStay[*].zone') as pay_stay, jsonb_path_query_array(body, '$.payment.meters[*].id') as meters,
               jsonb_path_query_array(body, '$.restrictions[*].code') as codes, jsonb_path_query_array(body, '$.untimedControls[*].control') as controls,
               jsonb_path_query_array(body, '$.entries[*].plate') as plates, jsonb_path_query_array(body, '$.entries[*].permitNo') as permit_nos
-       from lists where deleted_at is null order by source, type, body->>'name' limit 5000`,
+       from lists where deleted_at is null and ($1::text is null or id > $1) order by id limit ${CONSOLE_LIST_PAGE + 1}`,
+      [after],
     );
+    // Review F5: keyset pages by id. `next` is there when more lists follow; `total` counts every list.
+    const more = rows.length > CONSOLE_LIST_PAGE;
+    if (more) rows.length = CONSOLE_LIST_PAGE;
+    const total = after === null
+      ? Number((await db.query<{ n: string }>('select count(*) n from lists where deleted_at is null')).rows[0]!.n)
+      : null;
+    // Name duplicates over every list, given with the first page only (the console asks for it first).
+    const nameDuplicates = after === null
+      ? nameDuplicateGroups((await db.query<{ id: string; type: string; source: 'system' | 'officer'; name: string | null }>(
+        "select id, type, source, body->>'name' as name from lists where deleted_at is null")).rows.filter((l) => consoleMayEdit(l)).map((l) => ({ id: l.id, type: l.type, name: l.name })))
+      : [];
     const strs = (xs: unknown[] | null) => [...new Set((xs ?? []).filter((x): x is string => typeof x === 'string' && x.trim() !== ''))];
     const seg = (s: Record<string, unknown> | null) => {
       if (!s || typeof s !== 'object') return undefined;
@@ -279,8 +297,11 @@ export function registerLists(
     return {
       mode,
       council: deps.council ?? null,
+      ...(total !== null ? { total } : {}),
+      // `truncated` for a console that does not follow `next` (one cached from before paging).
+      truncated: more, ...(more ? { next: rows[rows.length - 1]!.id } : {}),
       // Owner 18/12/2026: permit and hot lists that share a name ("COPP-RPA-9" / "COPP-RPA-09"), to merge.
-      nameDuplicates: nameDuplicateGroups(rows.filter((l) => consoleMayEdit(l)).map((l) => ({ id: l.id, type: l.type, name: l.name }))),
+      nameDuplicates,
       lists: rows.map((l) => ({
         id: l.id, type: l.type, source: l.source, ownerOfficer: l.owner_officer, name: l.name, entries: l.entries, updatedAt: l.updated_at.getTime(), updatedBy: l.updated_by,
         ...(l.segment ? { segment: seg(l.segment) } : {}),

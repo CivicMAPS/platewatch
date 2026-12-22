@@ -7,8 +7,7 @@ import { ApiError, api } from '../../lib/api';
 import { isManager, useAuth } from '../auth/auth-context';
 import {
   ENTRY_FIELDS, LIST_TYPE, RISK_LEVEL, RISK_TAG, combineRepeats, controlLabel, listChanges, listNameKey, plateKeyOf, repeatedIn, withEntryIds,
-  type Draft, type Entry, type ListsResponse,
-} from './listLogic';
+  type Draft, type Entry, type ListsResponse, fetchAllLists } from './listLogic';
 import { mergePath } from './MergeLists';
 import { KerbEdit, positionText, type KerbFacts } from './KerbEdit';
 
@@ -31,7 +30,7 @@ export default function ListEditor() {
   const qc = useQueryClient();
   const { auth } = useAuth();
   const q = useQuery({ queryKey: ['list', id], refetchOnWindowFocus: false, staleTime: Infinity, queryFn: () => api<Opened>('GET', `/api/console/lists/${encodeURIComponent(id)}`) });
-  const summaries = useQuery({ queryKey: ['lists'], queryFn: () => api<ListsResponse>('GET', '/api/console/lists') });
+  const summaries = useQuery({ queryKey: ['lists'], queryFn: () => fetchAllLists((path) => api<ListsResponse>('GET', path)) });
   const d = q.data;
   /** The entries as opened (with their IDs repaired), to compare the draft against. */
   const opened = useMemo(() => (d ? { name: d.list.name || '', notes: d.list.notes || '', entries: withEntryIds(d.list.entries) } : null), [d]);

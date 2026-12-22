@@ -65,6 +65,11 @@ export interface Config {
    * test infringements against this server, each marked TEST - NOT A VALID NOTICE. Off by default.
    */
   testIssues?: boolean;
+  /**
+   * Review R3: the last watchdog pass for this context, for /api/health. The watchdog raises the soft
+   * Code 1 when a handset could not; monitoring watches `watchdog.stale`.
+   */
+  watchdog?: () => { lastPassAt: number | null; lastErrorAt: number | null; lastError: string | null };
   /** WS5: how lists sync (PLATEWATCH_LIST_MODE). Development unless set to enforcementmaps. */
   listMode?: ListMode;
   /**
@@ -250,7 +255,10 @@ export function createApp(db: Db, cfg: Config) {
     // test-issues: a test server; handsets issue and print test notices against it (owner 15/12/2026).
     // permit-dates: a tag's permit with a date that is not a real one keeps its invalidDate mark (review R04).
     const features = ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates', ...(cfg.testIssues ? ['test-issues'] : [])];
-    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features };
+    const w = cfg.watchdog?.();
+    // A pass runs every 5 s; a minute without one means hits the handsets could not report are not being raised.
+    const watchdog = w ? { lastPassAt: w.lastPassAt ? new Date(w.lastPassAt).toISOString() : null, stale: !w.lastPassAt || now() - w.lastPassAt > 60_000, lastError: w.lastError, lastErrorAt: w.lastErrorAt ? new Date(w.lastErrorAt).toISOString() : null } : undefined;
+    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features, ...(watchdog ? { watchdog } : {}) };
   });
 
   /* ─────────────────────────── Device API ─────────────────────────── */

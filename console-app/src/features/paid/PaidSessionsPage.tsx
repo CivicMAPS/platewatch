@@ -3,12 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Field, Input, Select } from '../../components/form';
 import { Card, Muted, Plate, Table, stamp, useToast } from '../../components/ui';
 import { api } from '../../lib/api';
+import { fromZonedInput, toZonedInput } from '../../lib/councilTime';
 
 type Session = { id: number; plate: string; source: string; sourceRef: string; parkingAreaId: string | null; segmentId: string | null; side: string | null; paidFrom: number; paidTo: number; createdBy: string };
 const SOURCES = ['easypark', 'paystay', 'meter', 'ticket', 'other'];
 const SIDES = ['', 'both', 'north', 'south', 'east', 'west', 'centre', 'odd', 'even'];
-const pad = (n: number) => String(n).padStart(2, '0');
-const local = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+/** The form's times are the council's wall clock (review F8). */
+const local = (d: Date) => toZonedInput(d.getTime());
 
 /** Paid sessions for the test payment provider: synthetic data only, looked up by paid-space scans. */
 export default function PaidSessionsPage() {
@@ -18,7 +19,7 @@ export default function PaidSessionsPage() {
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const q = useQuery({ queryKey: ['paid'], refetchInterval: 4000, queryFn: async () => (await api<{ sessions: Session[] }>('GET', '/api/console/paid-sessions')).sessions });
   const create = useMutation({
-    mutationFn: () => api('POST', '/api/console/paid-sessions', { plate: f.plate, source: f.source, sourceRef: f.sourceRef, parkingAreaId: f.parkingAreaId, segmentId: f.segmentId, side: f.side, paidFrom: new Date(f.from).getTime(), paidTo: new Date(f.to).getTime() }),
+    mutationFn: () => api('POST', '/api/console/paid-sessions', { plate: f.plate, source: f.source, sourceRef: f.sourceRef, parkingAreaId: f.parkingAreaId, segmentId: f.segmentId, side: f.side, paidFrom: fromZonedInput(f.from), paidTo: fromZonedInput(f.to) }),
     onSuccess: () => { toast('Paid session created.'); setF({ ...f, plate: '' }); },
     onError: (e: unknown) => toast((e as Error).message),
     onSettled: () => void qc.invalidateQueries({ queryKey: ['paid'] }),

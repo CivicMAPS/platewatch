@@ -86,3 +86,25 @@ test('one-off commands (create-context, create-account): a run-task line for the
   const line = JSON.stringify(outputs.RunTaskCommand!.Value);
   for (const part of ['aws ecs run-task', '--launch-type FARGATE', 'assignPublicIp=ENABLED', '\\"name\\":\\"web\\"', 'dist-server/server.mjs']) assert.ok(line.includes(part), part);
 });
+
+test('review R3: no alarms or standby database unless asked for', () => {
+  t.resourceCountIs('AWS::CloudWatch::Alarm', 0);
+  t.resourceCountIs('AWS::SNS::Topic', 0);
+  t.hasResourceProperties('AWS::RDS::DBInstance', { MultiAZ: false });
+});
+
+test('review R3: with an alarm address, server down, watchdog, database CPU and storage alarms email it', () => {
+  const app2 = new cdk.App();
+  const dns2 = new DnsStack(app2, 'Dns', { env, zoneName: 'platewatch.civicmaps.com.au' });
+  const s2 = new AppStack(app2, 'App', { env, zone: dns2.zone, domainName: 'platewatch.civicmaps.com.au', repoRoot, council: 'com', timeZone: 'Australia/Melbourne', hotAckSeconds: 60, radioEscalateSeconds: 0, listMode: 'development', sharedHistory: false, testIssues: true, releaseRepo: 'CivicMAPS/platewatch', releaseRepoIds: '', githubOidcExists: false, alarmEmail: 'ops@example.org', dbMultiAz: true });
+  const t2 = Template.fromStack(s2);
+  t2.hasResourceProperties('AWS::SNS::Subscription', { Protocol: 'email', Endpoint: 'ops@example.org' });
+  t2.resourceCountIs('AWS::CloudWatch::Alarm', 4);
+  t2.hasResourceProperties('AWS::Logs::MetricFilter', { FilterPattern: '?"[watchdog] error" ?"[watchdog] stale"' });
+  t2.hasResourceProperties('AWS::CloudWatch::Alarm', { MetricName: 'HealthyHostCount', Threshold: 1, ComparisonOperator: 'LessThanThreshold', TreatMissingData: 'breaching' });
+  t2.hasResourceProperties('AWS::RDS::DBInstance', { MultiAZ: true });
+  for (const a of Object.values(t2.findResources('AWS::CloudWatch::Alarm')) as { Properties: { AlarmActions: unknown[]; OKActions: unknown[] } }[]) {
+    assert.equal(a.Properties.AlarmActions.length, 1);
+    assert.equal(a.Properties.OKActions.length, 1);
+  }
+});

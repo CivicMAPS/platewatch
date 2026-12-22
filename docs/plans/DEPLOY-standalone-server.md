@@ -196,10 +196,45 @@ HTTPS load balancer.
 ## 6. Risks
 
 - **Two tasks during the rollout.** Each runs a soft Code 1 watchdog. With 020 and the UUID rules,
-  both converge on one soft Code 1 per hit. That is an improvement on earlier deploys.
+  both converge on one soft Code 1 per hit. Since review R2 (22/12/2026) only one pass runs at a time
+  across tasks (a database advisory lock), so the second task skips.
 - **A 1.6.2 handset before P10** (a CI debug build) refuses every issue until P7. After P7 it issues normally.
 - **The control schema is created even if a later migration fails.** It is empty and harmless.
 - **The data move is the risky step,** not this deploy. It keeps its own rehearsal, snapshot and approval.
+
+## 6a. Operations (review R3 and R4, 22/12/2026)
+
+What the field-test stack does and does not cover, and the owner decisions still open.
+
+- **Topology.** One Fargate task and a single-zone `db.t4g.micro`. A task failure is replaced by ECS
+  (about two minutes, the circuit breaker rolls back a bad image); a zone or database failure means
+  an outage until AWS recovers it or a snapshot is restored. While the server is down, handsets keep
+  their queue and Code 1 falls back to the radio (the handset says so), and nothing raises the soft
+  Code 1 for an unanswered hot-list hit.
+- **Restore.** Every deploy since 14/12/2026 restores the latest manual snapshot to a rehearsal
+  instance and runs the new and the old image on it (R1–R4 in each deploy log), so restoring and
+  migrating a snapshot is exercised each time. Backups: seven days of automated snapshots plus the
+  `pre-<tag>-<date>` manual ones. Rollback: the previous task definition (each log names it).
+- **Monitoring (built, off by default).** `/api/health` reports the watchdog's last pass and
+  `watchdog.stale` (R3). `cdk deploy -c alarmEmail=<address>` adds email alarms: no healthy server
+  task for two minutes, the watchdog logging `[watchdog] error` or `[watchdog] stale`, database CPU
+  over 80% for 15 minutes, free storage under 2 GB. AWS emails the address once to confirm the
+  subscription. Without the flag the template is unchanged (checked 22/12/2026).
+- **Standby database (built, off by default).** `-c dbMultiAz=true` turns on RDS Multi-AZ (a
+  standby in a second zone, automatic failover in one to two minutes). It roughly doubles the
+  database cost. Turning it on takes effect without downtime but is a change beyond the image, so it
+  goes through P4 as an infrastructure change.
+- **Owner decisions:** (1) the alarm address, (2) Multi-AZ now or at live issuance, (3) a second
+  server task. The watchdog is safe with two since R2, but the server keeps some state in memory per
+  task: live duty and consented locations (`server/dutyLocations.ts`, `server/locationConsent.ts`),
+  sign-in and look-up rate limits (`server/identity.ts`, `server/publicNotices.ts`,
+  `server/pay/portal.ts`). With two tasks behind the load balancer a console would see only the
+  locations sent to the task it reached, and each limit would be per task. Those move to the database
+  before a second task is turned on.
+- **Handset performance (R4).** Size budgets are checked in CI (`npm run bundle:budget`: handset
+  entry 1,080 kB, console entry 600 kB, handset precache 6,400 KiB). Field timings (cold start,
+  scan-to-result, precache install on a slow link) need the handsets: add them to the P8 checks.
+  `src/ui/views/scan.ts` (4,092 lines) is the largest view; splitting it is a refactor to plan, not a fix.
 
 ## 7. Open
 

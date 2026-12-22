@@ -4,6 +4,8 @@
  * can check it directly.
  */
 
+import { partsIn } from '../../lib/councilTime';
+
 export type ListType = 'timed' | 'permit_zone' | 'allow' | 'hot';
 export type Segment = { street: string; fromStreet: string; toStreet: string; side: string; suburb: string; subFrom: string; subTo: string; placed: boolean };
 /** A list as GET /api/console/lists summarises it. */
@@ -15,8 +17,31 @@ export type ListSummary = {
 };
 export type NameGroup = { type: string; key?: string; ids: string[] };
 export type ListsResponse = { mode: 'enforcementmaps' | 'development' | string; council: string | null; nameDuplicates: NameGroup[]; lists: ListSummary[];
-  /** Review F5: every list on the server, and whether `lists` stops short of it (the server summarises at most 5,000). */
-  total?: number; truncated?: boolean };
+  /** Review F5: every list on the server; a page that stops short says `truncated` and names the `next` one. */
+  total?: number; truncated?: boolean; next?: string };
+
+/** Review F5: at most this many pages (5,000 lists each) are fetched; past it the page says the summary is incomplete. */
+export const MAX_LIST_PAGES = 40;
+
+/**
+ * Review F5: every list, page by page (GET /api/console/lists?after=), in the order the page shows them
+ * (source, type, name, id). Name duplicates come with the first page. Kept free of React for tests.
+ */
+export async function fetchAllLists(get: (path: string) => Promise<ListsResponse>): Promise<ListsResponse> {
+  const first = await get('/api/console/lists');
+  const lists = [...first.lists];
+  let page = first;
+  for (let n = 1; page.next && n < MAX_LIST_PAGES; n++) {
+    page = await get(`/api/console/lists?after=${encodeURIComponent(page.next)}`);
+    lists.push(...page.lists);
+  }
+  const seen = new Set<string>();
+  const unique = lists.filter((l) => (seen.has(l.id) ? false : (seen.add(l.id), true)));
+  const key = (l: ListSummary) => [l.source, l.type, l.name ?? '\uffff', l.id];
+  unique.sort((x, y) => { const a = key(x), b = key(y); for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i]! < b[i]! ? -1 : 1; return 0; });
+  const { next: _next, ...rest } = first;
+  return { ...rest, lists: unique, total: first.total ?? unique.length, truncated: !!page.next };
+}
 
 export type Show = '' | 'names' | 'duplicates' | 'unsigned' | 'unplaced' | 'selected';
 export type ListFilters = { q: string; type: string; source: string; pea: string; rpa: string; show: Show };
@@ -102,7 +127,8 @@ export function whereLine(l: ListSummary) {
     l.meters?.length && `Meter ${l.meters.join(', ')}`, l.codes?.length && l.codes.map(controlLabel).join(' · ')].filter(Boolean).join(' · ');
 }
 
-const hhmm = (v: number) => { const d = new Date(v); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+/** hh:mm in the council's time zone (review F8). */
+const hhmm = (v: number) => { const d = partsIn(v); return `${String(d.h).padStart(2, '0')}:${String(d.mi).padStart(2, '0')}`; };
 /** A delete check's warning when lists were scanned today: officers may have timings running on them (16/12/2026). */
 export function scannedWarning(lists: number, last?: number) {
   if (!lists) return '';

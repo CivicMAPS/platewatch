@@ -466,7 +466,8 @@ export function recordView(params: Record<string, string>, app: App): View {
   const permitPreview = (f: FieldPermitForm): FieldPermitPreview => {
     const zone = scan ? scanPermitZone(scan, list) : null;
     if (!scan || !zone) return { kind: 'incomplete', why: 'This scan was not a permit-zone check.' };
-    const err = fieldPermitError(f.input, localDateString(Date.now()));
+    // Checked as at the scan: a permit that has expired since can still cover it.
+    const err = fieldPermitError(f.input, localDateString(scan.meta.capturedAt));
     if (err) return { kind: 'incomplete', why: err };
     const hit = findPermits(scan.plate, zone, fieldPermitList([fieldPermitFlag(f.input, Date.now(), scan.id)]), scan.meta.capturedAt)[0];
     if (hit && hit.validity === 'valid' && !hit.notYetValid && hit.scope === 'applies') return { kind: 'applies' };

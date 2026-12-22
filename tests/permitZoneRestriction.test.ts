@@ -179,6 +179,16 @@ describe('adding a permit to a plate already scanned', () => {
     expect(openPermitSighting(scan)).toBe(false);
   });
 
+  it('a permit valid at the scan clears it later, even after the permit has expired (Codex review on #144)', () => {
+    const s = zoneScan();
+    const input = rpaInput({ validTo: '2026-12-21' });
+    const next = addPermitToScan({ scan: s, zone: scanPermitZone(s)!, input, at: at(2026, 12, 23, 9, 0), today: '2026-12-23', officerNumber: '4471', afterScan: true });
+    expect(next.hit).toBeDefined();
+    expect(openPermitSighting(next.scan)).toBe(false);
+    // At the read the device day still decides: an expired permit is refused.
+    expect(() => addPermitToScan({ scan: s, zone: scanPermitZone(s)!, input, at: at(2026, 12, 23, 9, 0), today: '2026-12-23', officerNumber: '4471' })).toThrow(/expired/);
+  });
+
   it('a permit that starts after the scan time does not clear it', () => {
     const s = zoneScan();
     const { scan, hit } = addPermitToScan({ scan: s, zone: scanPermitZone(s)!, input: rpaInput({ validFrom: '2026-12-22' }), at: MON_1000, today: TODAY, officerNumber: '4471', afterScan: true });

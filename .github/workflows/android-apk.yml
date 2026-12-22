@@ -80,6 +80,8 @@ jobs:
         env:
           # A stand-in key for the console only: smoke:console-next serves its own Google Maps at the real address (through the console's CSP).
           VITE_GOOGLE_MAPS_API_KEY: platewatch-smoke-fixture
+      # Review R4: the handset and console builds stay within their size budgets.
+      - run: npm run bundle:budget
       - run: CHROME_PATH=$(which google-chrome || which chromium) npm run smoke:backend
         env:
           PLATEWATCH_TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/platewatch_test

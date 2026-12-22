@@ -503,7 +503,7 @@ async function pollLive(): Promise<void> {
     const out = await live();
     if (seq <= liveAppliedSeq) return; // superseded by a newer response already applied
     liveAppliedSeq = seq;
-    const patch: Partial<SafetyState> = { own: out.own, branch: out.branch_code1, lastLiveAt: Date.now() };
+    const patch: Partial<SafetyState> = { own: out.own, branch: withPendingReceipts(out.branch_code1), lastLiveAt: Date.now() };
     const mine = state.code1 && out.own.find((a) => a.id === state.code1!.id);
     if (mine && !OPEN.has(mine.status)) patch.code1 = null;
     const earlier = state.code1Earlier ?? [];
@@ -528,10 +528,47 @@ function syncAlarm(): void {
   }
 }
 
+/**
+ * Review F6 (22/12/2026): receipts this handset has not yet got to dispatch. The officer's tap silences
+ * the alarm at once and stays silenced; the receipt is sent again with each poll until the server
+ * records it or the Code 1 closes, and the banner says it is not yet with dispatch meanwhile.
+ */
+const receiptsPending = new Set<string>();
+const receiptsSending = new Set<string>();
+
+async function sendReceipt(id: string): Promise<void> {
+  const send = host()?.receiveCode1;
+  if (!send || receiptsSending.has(id)) return;
+  receiptsSending.add(id);
+  try {
+    await send(id);
+    receiptsPending.delete(id);
+    set({ branch: state.branch.map((a) => (a.id === id ? { ...a, receiptPending: false } : a)) }, false);
+  } catch {
+    /* kept pending: sent again with the next poll */
+  } finally {
+    receiptsSending.delete(id);
+  }
+}
+
+/** The server's branch Code 1s, with this handset's receipts still on their way kept silenced. */
+function withPendingReceipts(branch: LiveAlert[]): LiveAlert[] {
+  for (const id of [...receiptsPending]) {
+    const a = branch.find((x) => x.id === id);
+    if (!a || !OPEN.has(a.status) || a.received) receiptsPending.delete(id);
+  }
+  return branch.map((a) => {
+    if (!receiptsPending.has(a.id)) return a;
+    void sendReceipt(a.id);
+    return { ...a, received: true, receiptPending: true };
+  });
+}
+
 export async function receiveCode1(id: string): Promise<void> {
-  set({ branch: state.branch.map((a) => (a.id === id ? { ...a, received: true } : a)) }, false);
+  receiptsPending.add(id);
+  set({ branch: state.branch.map((a) => (a.id === id ? { ...a, received: true, receiptPending: true } : a)) }, false);
   syncAlarm();
-  await host()?.receiveCode1?.(id).catch(() => undefined);
+  await sendReceipt(id);
 }
 
 export async function hotProfile(plate: string, entryId: string): Promise<HotProfile | null> {
@@ -558,6 +595,8 @@ export function resetSafety(): void {
   cancelling.clear();
   liveRequestSeq = 0;
   liveAppliedSeq = 0;
+  receiptsPending.clear();
+  receiptsSending.clear();
   if (alarmTimer) clearInterval(alarmTimer);
   alarmTimer = null;
 }

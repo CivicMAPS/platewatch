@@ -6,7 +6,7 @@
  */
 import { autoSegmentName } from './displayText';
 import { normalisePayment, paymentConfigurationError, prunePaidBy } from './payment';
-import { allOtherTimes, isAllOtherTimes, minutesFromCode, spaceTypeOf, validateRestriction } from './restriction';
+import { allOtherTimes, isAllOtherTimes, isPermitZoneCode, minutesFromCode, spaceTypeOf, validateRestriction } from './restriction';
 import { segmentNameKey } from './segmentPosition';
 import type { PaymentAreas, SegmentPoint, SpaceType, StreetSide, TimedList, TimedRestriction, Weekday } from './types';
 
@@ -151,8 +151,12 @@ export function draftFromList(l: Partial<TimedList>): KerbDraft {
   };
 }
 
-/** The allowance a row gives: typed, else from the sign code (2P → 120). */
+/**
+ * The allowance a row gives: typed, else from the sign code (2P → 120). A PZ row is a permit zone,
+ * not a time limit (field report 22/12/2026): it needs no allowance and is never timed.
+ */
 export function rowLimit(r: Pick<RestrictionDraft, 'code' | 'limit'>): number | null {
+  if (isPermitZoneCode(r.code)) return 1440;
   if (r.limit.trim()) { const n = Number(r.limit); return Number.isFinite(n) ? Math.round(n) : NaN; }
   return minutesFromCode(r.code);
 }

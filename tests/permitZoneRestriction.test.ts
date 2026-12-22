@@ -227,9 +227,14 @@ describe('adding a permit to a plate already scanned', () => {
     expect(scanPermitZone(zoneScan({ meta: { ...zoneScan().meta, permitZone: undefined } }))).toBeNull();
   });
 
-  it('keeps the kerb\'s other accepted areas when the scan\'s list is still that kerb', () => {
-    const zone = scanPermitZone(zoneScan(), pzKerb({ acceptedAreas: ['24'] }))!;
-    const { hit } = addPermitToScan({ scan: zoneScan(), zone, input: rpaInput({ area: '24' }), at: MON_1000, today: TODAY, officerNumber: '4471', afterScan: true });
+  it('checks the accepted areas as they were at the scan, not as the kerb has them now (Codex review on #144)', () => {
+    const area24 = rpaInput({ area: '24' });
+    // Area 24 accepted only after the scan: it does not clear the earlier scan.
+    const before = scanPermitZone(zoneScan(), pzKerb({ acceptedAreas: ['24'] }))!;
+    expect(addPermitToScan({ scan: zoneScan(), zone: before, input: area24, at: MON_1000, today: TODAY, officerNumber: '4471', afterScan: true }).hit).toBeUndefined();
+    // Accepted at the scan (recorded with it): it does.
+    const snap = zoneScan({ meta: { ...zoneScan().meta, permitZone: { ...zoneScan().meta.permitZone!, acceptedAreas: ['24'] } } });
+    const { hit } = addPermitToScan({ scan: snap, zone: scanPermitZone(snap, pzKerb())!, input: area24, at: MON_1000, today: TODAY, officerNumber: '4471', afterScan: true });
     expect(hit?.scope).toBe('applies');
     expect(fieldPermitFlag(rpaInput(), MON_1000, 's-1').where).toMatchObject({ council: 'copp', rpa: '25' });
   });

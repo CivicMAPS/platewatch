@@ -399,7 +399,11 @@ export interface CaptureMeta {
    * zone was in force, so no schedule). Signs and list types can change on re-import; a correction
    * re-checks the scan under what applied when it was taken.
    */
-  permitZone?: { councilCode: string; rpa: string; segment: StreetSegment; schedule?: PermitZonePeriod[] };
+  permitZone?: {
+    councilCode: string; rpa: string; segment: StreetSegment; schedule?: PermitZonePeriod[];
+    /** The other areas the zone accepted at the scan (WS7); a permit added later is checked against these. */
+    acceptedAreas?: string[];
+  };
   /**
    * The officer signed in when the photo was taken (review R06): who captured it, whoever later sends
    * it. Absent on scans from before 1.6.7, and when no officer was set.

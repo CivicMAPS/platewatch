@@ -246,13 +246,15 @@ export function scanView(params: Record<string, string>, app: App): View {
   const captureContext = (selected: PlateList | null, at: number): Partial<PendingCapture['meta']> => {
     if (selected?.type === 'permit_zone')
       return { permitZone: { councilCode: selected.councilCode, rpa: selected.rpa, segment: structuredClone(selected.segment),
-        ...(selected.schedule?.length ? { schedule: structuredClone(selected.schedule) } : {}) } };
+        ...(selected.schedule?.length ? { schedule: structuredClone(selected.schedule) } : {}),
+        ...(selected.acceptedAreas?.length ? { acceptedAreas: [...selected.acceptedAreas] } : {}) } };
     if (selected?.type !== 'timed') return {};
     const restriction = restrictionInForce(selected, at)?.restriction;
     // No time limit in force and the kerb is a permit zone now: the scan is a permit check.
     const zone = !restriction && permitZoneInForce(selected, at) ? kerbPermitZone(selected) : null;
     return {
-      ...(zone ? { permitZone: { councilCode: zone.councilCode, rpa: zone.rpa, segment: structuredClone(selected.segment) } } : {}),
+      ...(zone ? { permitZone: { councilCode: zone.councilCode, rpa: zone.rpa, segment: structuredClone(selected.segment),
+        ...(zone.acceptedAreas?.length ? { acceptedAreas: [...zone.acceptedAreas] } : {}) } } : {}),
       timingLocation: timingLocation(selected),
       segment: structuredClone(selected.segment),
       restriction: restriction ? structuredClone(restriction) : null,

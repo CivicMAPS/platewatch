@@ -23,15 +23,16 @@ import type { DisplayedPermit, PermitZoneList, PlateFlag, PlateList, ScanRecord 
 export type PermitZoneDismissReason = 'visitor_permit' | 'rpa_displayed';
 
 /**
- * The permit zone a scan was checked against: from its capture (signs can change later), with the
- * other areas its kerb accepts when the scan's list is still that kerb. Null when the scan was not a
- * permit-zone check.
+ * The permit zone a scan was checked against, entirely from its capture: signs and accepted areas
+ * can change later, and a permit added afterwards is checked against the zone as it was (Codex
+ * review on #144). Scans captured before accepted areas were recorded check the primary area only.
+ * `list` gives only the name. Null when the scan was not a permit-zone check.
  */
 export function scanPermitZone(scan: Pick<ScanRecord, 'listId' | 'meta'>, list?: PlateList | null): PermitZoneList | null {
   const z = scan.meta.permitZone;
   if (!z) return null;
   const same = list && list.id === scan.listId && (list.type === 'permit_zone' || list.type === 'timed') ? list : null;
-  const accepted = same?.acceptedAreas?.length ? { acceptedAreas: [...same.acceptedAreas] } : {};
+  const accepted = z.acceptedAreas?.length ? { acceptedAreas: [...z.acceptedAreas] } : {};
   return {
     type: 'permit_zone', id: scan.listId, name: same?.name ?? 'Permit zone', notes: '', createdAt: 0, updatedAt: 0,
     segment: z.segment, councilCode: z.councilCode, rpa: z.rpa, ...accepted, ...(z.schedule?.length ? { schedule: z.schedule } : {}),

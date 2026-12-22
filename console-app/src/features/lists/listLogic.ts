@@ -4,6 +4,8 @@
  * can check it directly.
  */
 
+import { partsIn } from '../../lib/councilTime';
+
 export type ListType = 'timed' | 'permit_zone' | 'allow' | 'hot';
 export type Segment = { street: string; fromStreet: string; toStreet: string; side: string; suburb: string; subFrom: string; subTo: string; placed: boolean };
 /** A list as GET /api/console/lists summarises it. */
@@ -125,7 +127,8 @@ export function whereLine(l: ListSummary) {
     l.meters?.length && `Meter ${l.meters.join(', ')}`, l.codes?.length && l.codes.map(controlLabel).join(' · ')].filter(Boolean).join(' · ');
 }
 
-const hhmm = (v: number) => { const d = new Date(v); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+/** hh:mm in the council's time zone (review F8). */
+const hhmm = (v: number) => { const d = partsIn(v); return `${String(d.h).padStart(2, '0')}:${String(d.mi).padStart(2, '0')}`; };
 /** A delete check's warning when lists were scanned today: officers may have timings running on them (16/12/2026). */
 export function scannedWarning(lists: number, last?: number) {
   if (!lists) return '';

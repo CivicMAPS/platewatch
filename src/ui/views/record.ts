@@ -530,6 +530,7 @@ export function recordView(params: Record<string, string>, app: App): View {
       ${zoneDismissal ? html`<p><span class="font-semibold">728 flag dismissed</span> · ${DISMISS_LABEL[zoneDismissal.reason]} · ${formatDateTime(zoneDismissal.at)}${zoneDismissal.officerNumber ? html` · officer <span class="font-plate">${zoneDismissal.officerNumber}</span>` : nothing}</p>
         ${zoneDismissal.permit?.permitNo ? html`<p class="mt-1">RPA <span class="font-plate">${zoneDismissal.permit.permitNo}</span>${zoneDismissal.permit.area ? html` · area <span class="font-plate">${zoneDismissal.permit.area}</span>` : nothing}${zoneDismissal.permit.validTo ? html` · valid to ${zoneDismissal.permit.validTo}` : nothing}</p>` : nothing}` : nothing}
       ${fp && !zoneDismissal ? html`<p><span class="font-semibold">Permit added</span> <span class="font-plate">${fp.permitNo}</span> · ${fp.afterScan ? 'after the scan' : 'at the vehicle'} · ${formatDateTime(fp.addedAt)}${fp.officerNumber ? html` · officer <span class="font-plate">${fp.officerNumber}</span>` : nothing}</p>` : nothing}
+      ${fp?.details ? html`<p class="mt-1 text-neutral-700" data-testid="record-permit-details">${fp.details.types.join(' + ')}${fp.details.area ? html` · area <span class="font-plate">${fp.details.area}</span>` : nothing}${fp.details.street ? ` · ${fp.details.street}` : ''} · ${fp.details.council} · valid ${fp.details.validFrom ?? 'any time'} to ${fp.details.validTo}</p>` : nothing}
     </section>`;
   };
   let manualBusy = false;

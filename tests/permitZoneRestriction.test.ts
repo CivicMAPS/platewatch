@@ -184,6 +184,9 @@ describe('adding a permit to a plate already scanned', () => {
     const input = rpaInput({ validTo: '2026-12-21' });
     const next = addPermitToScan({ scan: s, zone: scanPermitZone(s)!, input, at: at(2026, 12, 23, 9, 0), today: '2026-12-23', officerNumber: '4471', afterScan: true });
     expect(next.hit).toBeDefined();
+    // Kept on the scan in full, though an expired permit does not become the plate's tag.
+    expect(next.scan.fieldPermit?.details).toEqual({ council: 'copp', types: ['RPA'], area: '25', validTo: '2026-12-21' });
+    expect(replacesPermitTag(undefined, next.flag, '2026-12-23')).toBe(false);
     expect(openPermitSighting(next.scan)).toBe(false);
     // At the read the device day still decides: an expired permit is refused.
     expect(() => addPermitToScan({ scan: s, zone: scanPermitZone(s)!, input, at: at(2026, 12, 23, 9, 0), today: '2026-12-23', officerNumber: '4471' })).toThrow(/expired/);

@@ -733,6 +733,11 @@ export interface ScanRecord {
     officerNumber?: string;
     /** Added from the record after the scan, not at the read (field report 22/12/2026). */
     afterScan?: true;
+    /**
+     * The permit as entered (Codex review on #144): kept on the scan whether or not it became the
+     * plate's permit tag, so the scan shows why it covered (or did not cover) the zone at the time.
+     */
+    details?: { council: string; types: PermitType[]; area?: string; street?: string; validFrom?: string; validTo: string };
     photo?: EvidencePhoto;
     read: { filled: string[]; changed: string[] };
     plateOnPermit: 'match' | 'similar' | 'other' | 'not_found' | 'not_read';

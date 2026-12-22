@@ -130,6 +130,12 @@ export function addPermitToScan(args: {
     permitNo: flag.permit!.number!, addedAt: args.at,
     ...(args.officerNumber ? { officerNumber: args.officerNumber } : {}),
     ...(args.afterScan ? { afterScan: true as const } : {}),
+    // The permit as entered, kept on the scan even when it does not become the plate's tag.
+    details: {
+      council: flag.where?.council ?? '', types: [...(flag.permit?.types ?? [])],
+      ...(flag.where?.rpa ? { area: flag.where.rpa } : {}), ...(flag.where?.street ? { street: flag.where.street } : {}),
+      ...(flag.permit?.validFrom ? { validFrom: flag.permit.validFrom } : {}), validTo: flag.permit!.expires!,
+    },
     ...(args.extra?.photo ? { photo: args.extra.photo } : {}),
     read: args.extra?.read ?? { filled: [], changed: [] },
     plateOnPermit: args.extra?.plateOnPermit ?? 'not_read',

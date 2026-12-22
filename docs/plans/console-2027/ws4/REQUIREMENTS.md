@@ -25,3 +25,24 @@
 - The owner has approved the designs and the built page matches them.
 - The Code 1 smoke checks pass unchanged from the Live page.
 - Checks pass locally and in CI; Codex clear on the head commit; merged on the owner's request.
+
+## Screen designs, 22/12/2026: awaiting owner approval
+
+`designs/` (made-up data; officers by number only). Mock: `dashboard-mock.html` with `?s=code1|quiet`, `?p=closed`, `?map=sightings`, `?w=phone`, `?t=dark`.
+
+| Screen | File |
+| --- | --- |
+| Desktop, panel open | `dashboard-desktop.png` |
+| Active Code 1 | `dashboard-desktop-code1.png`, dark `dashboard-desktop-dark.png` |
+| Panel collapsed (Code 1 banner returns) | `dashboard-desktop-collapsed.png` |
+| Today's sightings switched on | `dashboard-desktop-sightings.png` |
+| Quiet day | `dashboard-desktop-quiet.png` |
+| Phone, bottom sheet | `dashboard-phone.png`, `dashboard-phone-code1.png` |
+
+Design choices for the owner to confirm:
+
+1. **No repeat of Code 1.** On the dashboard the panel's Safety section is the alert, so the red every-page banner is hidden while the panel is open and returns when it is collapsed. Every other page keeps the banner as today.
+2. **Collapsed panel** keeps a narrow handle with the open-alert count.
+3. **Map markers** show the officer number only; Code 26 officers are grey. Code 1 and soft Code 1 pulse at the officer's last position; hot-list hits are purple diamonds.
+4. **On duty by zone** lists only officers on duty now (Code 26 marked "· 26"); nobody off duty is listed.
+5. **Phone:** map on top, panel as a bottom sheet with the tiles in rows of three.

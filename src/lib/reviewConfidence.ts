@@ -98,5 +98,5 @@ export function readConfidence(read: ReadForConfidence): ReadConfidence {
 
 /** Whether a read clears the officer's threshold (0 = automatic review off). */
 export function clearsThreshold(c: ReadConfidence, threshold: number): boolean {
-  return threshold > 0 && c.score >= threshold;
+  return threshold > 0 && !c.reasons.includes('variants') && c.score >= threshold;
 }

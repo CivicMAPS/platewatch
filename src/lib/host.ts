@@ -37,6 +37,8 @@ export interface LiveAlert {
   hit: { plate: string; entry: Record<string, unknown> } | null;
   /** Branch Code 1 only: this handset has silenced the alarm. */
   received?: boolean;
+  /** Branch Code 1 only, on the handset: silenced here, but dispatch has not yet recorded the receipt (review F6). */
+  receiptPending?: boolean;
 }
 
 /** "More information" on the pop-up (all officers' history for the plate). */

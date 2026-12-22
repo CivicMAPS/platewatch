@@ -21,7 +21,7 @@ import { plateKey } from './plate';
  * Dismissal reasons (owner direction 30/11/2026), offered on an overstay, on a no-payment result
  * and before a timing starts. `paidOnly`: only where payment is required.
  */
-export const DISMISS_REASONS: readonly { reason: DismissReason; label: string; hint: string; flag?: PlateFlagKind; paidOnly?: boolean; offenceOnly?: boolean }[] = [
+export const DISMISS_REASONS: readonly { reason: DismissReason; label: string; hint: string; flag?: PlateFlagKind; paidOnly?: boolean; offenceOnly?: boolean; permitZoneOnly?: boolean }[] = [
   { reason: 'ticket_displayed', label: 'Ticket displayed', hint: 'A paid ticket on the vehicle: no payment offence; the timed sighting continues. No tag.', paidOnly: true },
   { reason: 'disability_permit', label: 'Disability permit displayed', hint: 'Allowance doubled; timing continues. Plate is tagged: from tomorrow each scan asks you to check for a displayed permit.', flag: 'disability' },
   { reason: 'permit_displayed', label: 'Permit displayed', hint: 'A resident permit displayed on the vehicle (not every permit is digital yet). No timer. Plate is tagged: from tomorrow each scan asks you to check for the permit.', flag: 'permit' },
@@ -29,6 +29,9 @@ export const DISMISS_REASONS: readonly { reason: DismissReason; label: string; h
   // Owner 15/12/2026: on an offence alert (701, 702 or 728) only.
   { reason: 'driver_returned', label: 'DRTV · driver returned to vehicle', hint: 'The driver returned before the infringement was issued. No infringement; the timing closes. No tag.', offenceOnly: true },
   { reason: 'warning', label: 'Official warning', hint: 'An official warning for this offence, no infringement issued. Saved to the vehicle\'s record history; the timing closes.', offenceOnly: true },
+  // Field report 22/12/2026: a permit-zone (728) flag, dismissed at the vehicle. No timer either way.
+  { reason: 'visitor_permit', label: 'Visitor permit displayed', hint: 'A visitor permit for this area displayed on the vehicle. No 728; the read is kept as recorded. No tag.', permitZoneOnly: true },
+  { reason: 'rpa_displayed', label: 'Physical RPA displayed (not yet digital)', hint: 'Enter the permit details. No 728 when the permit covers this area; the permit is kept for later scans.', permitZoneOnly: true },
 ];
 
 /** Reasons that need an offence on the scan (DRTV, official warning). */
@@ -38,13 +41,18 @@ export const OFFENCE_DISMISS_REASONS: readonly DismissReason[] = DISMISS_REASONS
  * The reasons offered: in a statutory restriction only an emergency vehicle; "Ticket displayed" only
  * where payment is required and never for an overstay (a ticket does not lift the time limit).
  * Owner 15/12/2026: DRTV and an official warning wherever an offence is offered (`offence`),
- * statutory restrictions included (officer discretion, not an exemption). A permit-zone offence
- * (728, `permitZone`) offers those two only: a displayed permit is added at the vehicle instead.
+ * statutory restrictions included (officer discretion, not an exemption). A permit-zone flag
+ * (728, `permitZone`) offers those two (with an offence) and, field report 22/12/2026, a displayed
+ * visitor permit or physical RPA.
  */
 export function dismissReasonsFor(ctx: { paid: boolean; overstay: boolean; statutory: boolean; offence?: boolean; permitZone?: boolean }) {
   return DISMISS_REASONS.filter((x) => x.offenceOnly
     ? !!ctx.offence
-    : !ctx.permitZone && (!ctx.statutory || x.reason === 'emergency_vehicle') && (!x.paidOnly || (ctx.paid && !ctx.overstay)));
+    // Field report 22/12/2026: a permit-zone flag offers visitor permit and physical RPA, whether or
+    // not a 728 can be started on this handset.
+    : x.permitZoneOnly
+      ? !!ctx.permitZone
+      : !ctx.permitZone && (!ctx.statutory || x.reason === 'emergency_vehicle') && (!x.paidOnly || (ctx.paid && !ctx.overstay)));
 }
 
 export const DISMISS_LABEL: Record<DismissReason, string> = Object.fromEntries(DISMISS_REASONS.map((r) => [r.reason, r.label])) as Record<DismissReason, string>;

@@ -1133,6 +1133,40 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await call('POST', `/api/console/alerts/${soft}/radio-ok`, { staff: 'D1' });
   });
 
+  it('review R2: a soft Code 1 resolved during a watchdog pass does not stop the pass; overlapping passes do not run at once', async () => {
+    const auto = { ...SAFETY, radioEscalateSeconds: 30 };
+    const raise = async (id: string, at: number) => {
+      const soft = (await call('POST', '/api/alerts/soft-code1', { body: { hit: hit(id, at, '4471', { plate: 'QR2R02', hotListEntryId: 'er2' }), at } })).json.id as string;
+      expect((await call('POST', `/api/console/alerts/${soft}/acknowledge`, { staff: 'D1' })).json).toEqual({ status: 'radio_requested' });
+      return soft;
+    };
+    const first = await raise('hr2a', t(9, 20));
+    const second = await raise('hr2b', t(9, 21));
+    // Both overdue for a radio response, the first older. Dispatch holds the first while resolving it.
+    await db.query("update alerts set acknowledged_at = now() - interval '10 minutes' where id = $1", [first]);
+    await db.query("update alerts set acknowledged_at = now() - interval '5 minutes' where id = $1", [second]);
+    const consoleSide = await db.connect();
+    try {
+      await consoleSide.query('begin');
+      await consoleSide.query('select 1 from alerts where id = $1 for update', [first]);
+      const pass = runWatchdog(db, auto, Date.now());
+      // A second pass started meanwhile skips rather than racing the first.
+      for (let i = 0; i < 50 && !(await db.query("select 1 from pg_stat_activity where wait_event_type = 'Lock' and query like '%for update%'")).rowCount; i++) await new Promise((r) => setTimeout(r, 20));
+      expect(await runWatchdog(db, auto, Date.now())).toMatchObject({ skipped: true, softCode1: [], escalated: [] });
+      await consoleSide.query("update alerts set status = 'resolved', closed_at = now() where id = $1", [first]);
+      await consoleSide.query('commit');
+      const out = await pass;
+      expect(out.escalated).toHaveLength(1);
+      expect(out.errors).toEqual([]);
+      const s2 = (await db.query('select status, escalated_to from alerts where id = $1', [second])).rows[0];
+      expect(s2).toMatchObject({ status: 'escalated', escalated_to: out.escalated[0] });
+      expect((await db.query('select status from alerts where id = $1', [first])).rows[0].status).toBe('resolved');
+    } finally {
+      consoleSide.release();
+      await db.query("update alerts set status = 'cleared', closed_at = now() where kind = 'code1' and escalated_from = any($1) and status in ('active', 'acknowledged')", [[first, second]]);
+    }
+  });
+
   it('Confirmed sends interaction: stored, shown to consoles and logged; other answers are refused (owner 12/12/2026)', async () => {
     await call('POST', '/api/hot-hits', { body: { hit: hit('h11', t(10, 0), '4471', { plate: 'QF1101', hotListEntryId: 'e11' }) } });
     expect((await call('POST', '/api/hot-hits/h11/response', { body: { response: 'argued', at: t(10, 0, 20) } })).status).toBe(422);
@@ -1494,26 +1528,28 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       expect((await pull(B)).lists.some((l: { id: string; list: unknown }) => l.id === inventory.id && l.list)).toBe(false);
     });
 
-    it('review F5: past the 5,000-list cap the console is told the summary is incomplete; the order is stable', async () => {
+    it('review F5: the console gets every list in stable pages by id, past 5,000', async () => {
       const before = Number((await db.query<{ n: string }>('select count(*) n from lists where deleted_at is null')).rows[0]!.n);
-      const seed = async (n: number) => db.query(
+      await db.query(
         `insert into lists (id, type, source, body, updated_at, change_no)
-         select 'cap-' || lpad(g::text, 5, '0'), 'hot', 'system', jsonb_build_object('name', 'CAP SAME NAME', 'entries', '[]'::jsonb), now(), 0
-         from generate_series(1, $1) g on conflict (id) do nothing`, [n]);
+         select 'cap-' || lpad(g::text, 5, '0'), 'hot', 'system', jsonb_build_object('name', 'CAP SAME NAME ' || g, 'entries', '[]'::jsonb), now(), 0
+         from generate_series(1, $1) g on conflict (id) do nothing`, [5001 - before + 2]);
+      // Two of them share a name with the last list (they land on different pages): still found as duplicates.
+      await db.query("update lists set body = jsonb_set(body, '{name}', '\"CAP DUP\"') where id in ('cap-00001', (select max(id) from lists where id like 'cap-%'))");
       try {
-        await seed(5000 - before);
-        let res = (await call('GET', '/api/console/lists', { staff: sup })).json;
-        expect(res).toMatchObject({ total: 5000, truncated: false });
-        expect(res.lists).toHaveLength(5000);
-        await seed(5001 - before);
-        res = (await call('GET', '/api/console/lists', { staff: sup })).json;
-        expect(res).toMatchObject({ total: 5001, truncated: true });
-        expect(res.lists).toHaveLength(5000);
-        // Equal names: the id breaks the tie, so the same 5,000 come back every time.
-        const caps = res.lists.filter((l: { id: string }) => l.id.startsWith('cap-')).map((l: { id: string }) => l.id);
-        expect(caps).toEqual([...caps].sort());
-        const again = (await call('GET', '/api/console/lists', { staff: sup })).json.lists.map((l: { id: string }) => l.id);
-        expect(again).toEqual(res.lists.map((l: { id: string }) => l.id));
+        const first = (await call('GET', '/api/console/lists', { staff: sup })).json;
+        expect(first).toMatchObject({ total: 5003, truncated: true });
+        expect(first.lists).toHaveLength(5000);
+        const ids = first.lists.map((l: { id: string }) => l.id);
+        expect(ids).toEqual([...ids].sort());
+        expect(first.next).toBe(ids[4999]);
+        expect(first.nameDuplicates.some((g: { ids: string[] }) => g.ids.includes('cap-00001') && g.ids.length === 2)).toBe(true);
+        const second = (await call('GET', `/api/console/lists?after=${encodeURIComponent(first.next)}`, { staff: sup })).json;
+        expect(second).toMatchObject({ truncated: false, nameDuplicates: [] });
+        expect(second.next).toBeUndefined();
+        expect(second.lists).toHaveLength(3);
+        const all = [...ids, ...second.lists.map((l: { id: string }) => l.id)];
+        expect(new Set(all).size).toBe(5003);
       } finally {
         await db.query("delete from lists where id like 'cap-%'");
       }
@@ -1607,6 +1643,26 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       } finally {
         base = root;
         await new Promise((r) => local.close(r));
+      }
+    });
+
+    it('review R3: health reports the last watchdog pass and says when it is stale', async () => {
+      let state = { lastPassAt: null as number | null, lastErrorAt: null as number | null, lastError: null as string | null };
+      const clock = Date.parse('2026-12-22T01:00:00Z');
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY, now: () => clock, watchdog: () => state });
+      const testServer = createServer((req, res) => void handler(req, res));
+      await new Promise<void>((r) => testServer.listen(0, r));
+      const root = base;
+      base = `http://127.0.0.1:${(testServer.address() as AddressInfo).port}`;
+      try {
+        expect((await call('GET', '/api/health', { device: false })).json.watchdog).toEqual({ lastPassAt: null, stale: true, lastError: null, lastErrorAt: null });
+        state = { lastPassAt: clock - 5_000, lastErrorAt: null, lastError: null };
+        expect((await call('GET', '/api/health', { device: false })).json.watchdog).toMatchObject({ lastPassAt: '2026-12-22T00:59:55.000Z', stale: false });
+        state = { lastPassAt: clock - 61_000, lastErrorAt: clock - 61_000, lastError: 'alert x: boom' };
+        expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, watchdog: { stale: true, lastError: 'alert x: boom' } });
+      } finally {
+        base = root;
+        await new Promise((r) => testServer.close(r));
       }
     });
 

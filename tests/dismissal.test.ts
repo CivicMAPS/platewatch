@@ -20,6 +20,9 @@ describe('dismissing an overstay alert', () => {
       ['emergency_vehicle', 'emergency', false],
       ['driver_returned', null, false],
       ['warning', null, false],
+      // Field report 22/12/2026: permit-zone (728) flags only.
+      ['visitor_permit', null, false],
+      ['rpa_displayed', null, false],
     ]);
   });
 
@@ -150,8 +153,8 @@ describe('DRTV and official warning (owner 15/12/2026)', () => {
     expect(r({ paid: true, overstay: false, statutory: true, offence: true })).toEqual(['emergency_vehicle', 'driver_returned', 'warning']);
     expect(r({ paid: true, overstay: false, statutory: false })).not.toContain('warning');
   });
-  it('a permit-zone offence (728) offers DRTV and a warning only', () => {
-    expect(r({ paid: false, overstay: false, statutory: false, offence: true, permitZone: true })).toEqual(['driver_returned', 'warning']);
+  it('a permit-zone offence (728) offers DRTV, a warning, and (field report 22/12/2026) a visitor permit or physical RPA', () => {
+    expect(r({ paid: false, overstay: false, statutory: false, offence: true, permitZone: true })).toEqual(['driver_returned', 'warning', 'visitor_permit', 'rpa_displayed']);
   });
   it('closes the timing as dismissed with the offence code; a warning is kept on the scan', () => {
     const offence = { code: '701' as const, timeFrom: MON_0900 + 2 * 3600_000, officerNumber: '4471' };

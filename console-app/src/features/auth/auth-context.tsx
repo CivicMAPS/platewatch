@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { api, clearAuth, loadAuth, saveAuth, setRequestAuth, type Auth } from '../../lib/api';
 import { resetKept } from '../../lib/kept';
+import { setDisplayTimeZone } from '../../lib/councilTime';
 
 type Me = Pick<Auth, 'role' | 'name' | 'team' | 'branch' | 'council' | 'radioEscalateSeconds' | 'testIssues' | 'timeZone'>;
 
@@ -22,6 +23,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [auth, setAuth] = useState<Auth | null>(() => {
     const stored = loadAuth();
     setRequestAuth(stored);
+    setDisplayTimeZone(stored?.timeZone);
     return stored?.role ? stored : null;
   });
 
@@ -32,6 +34,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await dropCache();
     saveAuth(next);
     setRequestAuth(next);
+    setDisplayTimeZone(next.timeZone);
     setAuth(next);
   }, [dropCache]);
 

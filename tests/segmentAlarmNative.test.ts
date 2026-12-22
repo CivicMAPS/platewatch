@@ -139,6 +139,21 @@ describe('field test 2026-12-07 4: the native alarm learns of a save at once', (
     expect(ev.find((e) => e.kind === 'alarm_fired')).toMatchObject({ target: DAY(11), at: DAY(11) + 3_000, collectedAt: DAY(11, 14) });
   });
 
+  it('rejects a queued confirmation for an anchor voided while offline', async () => {
+    setOutboxHook(null);
+    await putList(marl);
+    const a = timing(marl, 'a', DAY(10));
+    const b = timing(marl, 'b', DAY(10, 2));
+    await saveScan(scanOf(marl, a, a.startedAt), a);
+    await saveScan(scanOf(marl, b, b.startedAt), b);
+    await runAlarms(15, DAY(10, 5));
+    const key = sideReturns()[0]!.key;
+    await saveScan(scanOf(marl, b, b.startedAt), { ...b, status: 'reset' });
+    native.events.push({ id: key, kind: 'confirm', at: DAY(11, 2) });
+    await runAlarms(15, DAY(11, 3));
+    expect(sideReturns().map(e => e.anchorId)).toEqual(['a']);
+  });
+
   it('a restart (process recreated) keeps passes and returns: no second delivery', async () => {
     await putList(marl);
     const a = timing(marl, 'a', DAY(10));

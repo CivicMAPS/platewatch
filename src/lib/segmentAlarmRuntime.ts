@@ -149,7 +149,7 @@ export function onAlarmChange(fn: () => void): () => void {
 
 /** The return to show (soonest), how many more wait, and the silent notices due. */
 export function alarmState(now = Date.now()): { head?: AlarmEntry; waiting: number; notices: AlarmEntry[]; native: boolean } {
-  const q = alarmQueue(state.entries);
+  const q = alarmQueue(state.entries).filter(e => now < e.endsAt);
   return { head: q[0], waiting: Math.max(0, q.length - 1), notices: deferredNotices(state.entries, now), native: hasNativeAlarm() };
 }
 
@@ -193,10 +193,13 @@ function settlePasses(events: readonly AlarmEvent[], now: number): void {
  * What the native alarm did while the app was away (ids are the entry keys). A callback for a key
  * no longer held (an older revision, replaced by a replan) is stale: logged and ignored.
  */
-function applyNative(events: readonly NativeEvent[], now: number): AlarmEvent[] {
+function applyNative(events: readonly NativeEvent[], now: number, plans: readonly SegmentAlarmPlan[]): AlarmEvent[] {
   const out: AlarmEvent[] = [];
   for (const n of events) {
-    if (!state.entries[n.id]) {
+    const entry = state.entries[n.id];
+    const current = entry && plans.find(p => p.passId === entry.passId);
+    if (!entry || !current || current.deferred || current.revision !== entry.revision ||
+        (n.kind !== 'missed' && (n.at < entry.ringAt || n.at >= Math.min(entry.endsAt, current.restrictionEndsAt)))) {
       void logDiag('alarm_stale_callback', { id: n.id, kind: n.kind, at: n.at, collectedAt: now });
       continue;
     }
@@ -226,7 +229,10 @@ async function pass(o: AlarmOptions, now: number): Promise<void> {
   const leadMs = leadMinutes(o.lead) * MINUTE;
   const journal = migrationStep();
   const events: AlarmEvent[] = [];
-  if (native) events.push(...applyNative((await plugin.takeEvents()).events ?? [], now));
+  // Validate against persisted observations before an old confirmation can close
+  // the replacement pass. Replan after settlement to reflect frozen membership.
+  const callbacks = native ? (await plugin.takeEvents()).events ?? [] : [];
+  if (callbacks.length) events.push(...applyNative(callbacks, now, await currentPlans(o.lead, now)));
   settlePasses(events, now);
   const plans = await currentPlans(o.lead, now);
   const planned = apply(reconcile(state.entries, plans, now, { headsUp: o.headsUp, leadMs }));

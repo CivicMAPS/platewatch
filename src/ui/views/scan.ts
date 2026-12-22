@@ -461,7 +461,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const fix = gradeFix(q.meta.location, q.meta.capturedAt);
     void logDiag('capture_trace', { ...traceEvent(
       stageTrace({ traceId: t.traceId, mode: t.mode, manual: q.s.manual, plate: q.s.plate, raw: q.s.raw,
-        at: q.s.at, receivedAt: t.receivedAt, firstSeenAt: q.s.firstSeenAt, votes: q.votes, box: { width: q.s.width, height: q.s.height }, fix }),
+        at: q.s.at, receivedAt: t.receivedAt, encounterReceivedAt: t.firstReceivedAt, captures: t.captures, firstSeenAt: q.s.firstSeenAt, votes: q.votes, box: { width: q.s.width, height: q.s.height }, fix }),
       { decidedAt: Date.now(), accepted, held, confidence: c.score, reasons: c.reasons, gate, recordKind: kind },
     ) });
   };

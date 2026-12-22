@@ -56,10 +56,19 @@ export interface StageTrace {
   manual: boolean;
   /** Frame time of the capture (the sighting's `at`). */
   capturedAt: number;
-  /** When the web layer received the sighting (capture-to-web delay). */
-  receivedAt: number;
-  /** First frame that read this car (native, wall clock), when the native build reports it. */
+  /**
+   * When the web layer received this same sighting (capture-to-web delay), or null when only an
+   * earlier capture of the car was traced.
+   */
+  receivedAt: number | null;
+  /** First frame that read this car (native, frame clock), when the native build reports it. */
   firstSeenAt: number | null;
+  /**
+   * When the first capture of this car reached the web layer, and how many captures dedup folded
+   * into this trace (1 for one capture). Kept apart from `receivedAt`, which pairs with `capturedAt`.
+   */
+  encounterReceivedAt: number;
+  captures: number;
   /** Frames that read this car by the latest vote report, and how many distinct readings they gave. */
   frames: number | null;
   readings: number;
@@ -108,8 +117,11 @@ export interface TraceInput {
   plate: string;
   raw?: string;
   at: number;
-  receivedAt: number;
+  receivedAt: number | null;
   firstSeenAt?: number;
+  /** The first capture of this car (defaults to `receivedAt`) and captures folded in (default 1). */
+  encounterReceivedAt?: number;
+  captures?: number;
   /** Frame counts per reading in first-read order (the `votes` event), when they have arrived. */
   votes?: Record<string, number>;
   box: { width: number; height: number };
@@ -132,6 +144,8 @@ export function stageTrace(i: TraceInput): StageTrace {
     capturedAt: i.at,
     receivedAt: i.receivedAt,
     firstSeenAt: i.firstSeenAt ?? null,
+    encounterReceivedAt: i.encounterReceivedAt ?? i.receivedAt ?? i.at,
+    captures: i.captures ?? 1,
     frames,
     readings: counts.length || 1,
     keptShare: frames ? Math.round((kept / frames) * 100) / 100 : null,
@@ -169,28 +183,46 @@ export function frameGapWatch(intervalMs = 30_000, factor = 2) {
  * the queue by several paths (accepted, held at the end of the run, opened from an alert, suppressed),
  * and each path takes its registration once, so every traced capture gets exactly one decision.
  */
+/** A traced capture: `receivedAt` is this capture's own; `firstReceivedAt` the car's first capture. */
+export interface TraceRegistration {
+  traceId: string;
+  receivedAt: number | null;
+  mode: 'walking' | 'vehicle';
+  firstReceivedAt: number;
+  captures: number;
+}
+
 export function traceRecorder<T extends object>() {
-  const live = new WeakMap<T, { traceId: string; receivedAt: number; mode: 'walking' | 'vehicle' }>();
+  const live = new WeakMap<T, TraceRegistration>();
   const done = new WeakSet<T>();
   let runs = 0, captures = 0;
   return {
     startPatrol(): void { runs++; captures = 0; },
     register(item: T, receivedAt: number, mode: 'walking' | 'vehicle'): string {
       const traceId = `p${runs}-c${++captures}`;
-      live.set(item, { traceId, receivedAt, mode });
+      live.set(item, { traceId, receivedAt, mode, firstReceivedAt: receivedAt, captures: 1 });
       return traceId;
     },
     /**
-     * One car, one trace: when dedup folds `dropped` into `kept`, `kept` carries the earlier of the
-     * two registrations and `dropped` gets no decision of its own (PR #143 review).
+     * One car, one trace: when dedup folds `dropped` into `kept`, `kept` takes the trace ID and first
+     * receipt of the car's earlier capture, keeps its own receipt time (which pairs with its own
+     * capture data), and `dropped` gets no decision of its own (PR #143 review).
      */
     merge(kept: T, dropped: T): void {
       const a = done.has(kept) ? undefined : live.get(kept), b = done.has(dropped) ? undefined : live.get(dropped);
-      if (b && (!a || b.receivedAt < a.receivedAt)) live.set(kept, b);
-      if (b) done.add(dropped);
+      if (!b) return;
+      const earlier = a && a.firstReceivedAt <= b.firstReceivedAt ? a : b;
+      live.set(kept, {
+        traceId: earlier.traceId,
+        receivedAt: a ? a.receivedAt : null,
+        mode: a?.mode ?? b.mode,
+        firstReceivedAt: earlier.firstReceivedAt,
+        captures: (a?.captures ?? 0) + b.captures,
+      });
+      done.add(dropped);
     },
     /** The capture's registration, once: null when it was never traced or its decision is written. */
-    take(item: T): { traceId: string; receivedAt: number; mode: 'walking' | 'vehicle' } | null {
+    take(item: T): TraceRegistration | null {
       const t = live.get(item);
       if (!t || done.has(item)) return null;
       done.add(item);

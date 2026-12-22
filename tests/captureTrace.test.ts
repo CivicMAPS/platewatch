@@ -62,6 +62,13 @@ describe('stageTrace', () => {
     expect(t.firstReadKept).toBe(true);
   });
 
+  it('keeps the car\'s first receipt apart from this capture\'s own (PR #143 review)', () => {
+    const t = stageTrace({ ...base, plate: 'QWE123', at: 3_000, receivedAt: 3_050, encounterReceivedAt: 1_000, captures: 2 });
+    expect(t).toMatchObject({ capturedAt: 3_000, receivedAt: 3_050, encounterReceivedAt: 1_000, captures: 2 });
+    expect(t.receivedAt! - t.capturedAt).toBeGreaterThanOrEqual(0);
+    expect(stageTrace({ ...base, plate: 'QWE123' })).toMatchObject({ encounterReceivedAt: 10_040, captures: 1 });
+  });
+
   it('leaves counts unknown before any vote report', () => {
     const t = stageTrace({ ...base, plate: 'QWE123', raw: 'QWE 123' });
     expect(t).toMatchObject({ frames: null, readings: 1, keptShare: null, keptRank: null, firstReadKept: null, firstReadDistance: null, firstSeenAt: null, cleanedUp: false });
@@ -81,7 +88,7 @@ describe('traceRecorder', () => {
     expect(r.register(fromAlert, 1_000, 'walking')).toBe('p1-c1');
     expect(r.register(atEnd, 2_000, 'walking')).toBe('p1-c2');
     // Opened from a patrol alert during the run: decided there, not again at the end of the run.
-    expect(r.take(fromAlert)).toEqual({ traceId: 'p1-c1', receivedAt: 1_000, mode: 'walking' });
+    expect(r.take(fromAlert)).toEqual({ traceId: 'p1-c1', receivedAt: 1_000, mode: 'walking', firstReceivedAt: 1_000, captures: 1 });
     expect(r.take(fromAlert)).toBeNull();
     expect(r.take(atEnd)?.traceId).toBe('p1-c2');
     expect(r.take(untraced)).toBeNull();
@@ -93,17 +100,19 @@ describe('traceRecorder', () => {
     const first = {}, repeat = {}, untraced = {};
     r.register(first, 1_000, 'walking');
     r.register(repeat, 3_000, 'walking');
-    // The later capture replaces the earlier one in the queue: it carries the earlier registration.
+    // A shutter capture replaces the earlier automatic one: it takes the car's trace ID and first
+    // receipt, and keeps its own receipt so capture-to-web delay is never negative.
     r.merge(repeat, first);
     expect(r.take(first)).toBeNull();
-    expect(r.take(repeat)).toEqual({ traceId: 'p1-c1', receivedAt: 1_000, mode: 'walking' });
-    // Folding into a capture with no trace hands the trace over; folding an untraced one changes nothing.
+    expect(r.take(repeat)).toEqual({ traceId: 'p1-c1', receivedAt: 3_000, mode: 'walking', firstReceivedAt: 1_000, captures: 2 });
+    // Folding into a capture with no trace hands the trace over without a receipt time of its own;
+    // folding an untraced one changes nothing.
     const a = {}, b = {};
     r.register(b, 5_000, 'walking');
     r.merge(a, b);
     r.merge(a, untraced);
     expect(r.take(b)).toBeNull();
-    expect(r.take(a)?.traceId).toBe('p1-c3');
+    expect(r.take(a)).toEqual({ traceId: 'p1-c3', receivedAt: null, mode: 'walking', firstReceivedAt: 5_000, captures: 1 });
   });
 
   it('numbers captures per patrol', () => {

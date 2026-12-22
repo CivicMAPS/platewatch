@@ -31,11 +31,21 @@ public class ReadVotesTest {
         ReadVotes.Car a = v.add("UFH308",1_000,WINDOW);
         v.add("UFH300",1_400,WINDOW);
         v.add("UFH308",1_900,WINDOW);
-        assertEquals(1_000,a.firstAt());
+        assertEquals(1_000,a.firstFrameAt());
         // Not read for longer than the window: the next read starts a new car with its own first frame.
         ReadVotes.Car b = v.add("UFH308",9_000,WINDOW);
         assertNotSame(a,b);
-        assertEquals(9_000,b.firstAt());
+        assertEquals(9_000,b.firstFrameAt());
+    }
+
+    /** PR #143 review: the first frame's own time, not the time its OCR finished. */
+    @Test public void keepsTheFirstFramesTakenTime() {
+        ReadVotes v = new ReadVotes();
+        // Frame taken at 50_000 (wall clock), its OCR finished at elapsed 1_120.
+        ReadVotes.Car a = v.add("UFH308",1_120,WINDOW,50_000);
+        // A later, slower frame: taken at 50_400, OCR finished at elapsed 1_900.
+        assertSame(a,v.add("UFH308",1_900,WINDOW,50_400));
+        assertEquals(50_000,a.firstFrameAt());
     }
 
     @Test public void anotherPlateIsAnotherCar() {

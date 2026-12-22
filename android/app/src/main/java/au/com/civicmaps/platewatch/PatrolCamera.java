@@ -1030,7 +1030,7 @@ public class PatrolCamera extends Plugin {
                 plateLines++;
                 lastPlateAt = now;
                 if (!seen.add(plate)) continue;
-                ReadVotes.Car car = votes.add(plate,now,vehicle ? VARIANT_WINDOW_VEHICLE_MS : VARIANT_WINDOW_WALKING_MS);
+                ReadVotes.Car car = votes.add(plate,now,vehicle ? VARIANT_WINDOW_VEHICLE_MS : VARIANT_WINDOW_WALKING_MS,at);
                 if (recentlyCaptured(plate,now,vehicle,frame,rotation,visible,shifted(box,read.left,read.top))) { reportVotes(car,now); continue; }
                 Long previous = lastSeen.put(plate,now);
                 // A plate must be read in two frames close together before it is captured. At an
@@ -1056,8 +1056,8 @@ public class PatrolCamera extends Plugin {
                     v.put("plate",capture); v.put("variant",other);
                     pendingVariants.add(v);
                 }
-                // Capture workplan M0: when the car was first read, on the wall clock of this frame.
-                long firstSeenAt = car.firstAt()>=0 ? at-(now-car.firstAt()) : 0;
+                // Capture workplan M0: when the first frame that read this car was taken (same clock as `at`).
+                long firstSeenAt = Math.max(0,car.firstFrameAt());
                 if (!emitSighting(frame,rotation,at,capture,rawText(line),shifted(box,read.left,read.top),visible,false,badgeFor(capture,now,vehicle),regState,now,firstSeenAt)) {finish();break;}
                 car.captured = capture;
                 for (JSObject v:pendingVariants) notifyListeners("variant",v);

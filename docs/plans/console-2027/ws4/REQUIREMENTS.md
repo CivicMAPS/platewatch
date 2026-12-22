@@ -26,7 +26,7 @@
 - The Code 1 smoke checks pass unchanged from the Live page.
 - Checks pass locally and in CI; Codex clear on the head commit; merged on the owner's request.
 
-## Screen designs, 22/12/2026: awaiting owner approval
+## Screen designs, approved by the owner 22/12/2026
 
 `designs/` (made-up data; officers by number only). Mock: `dashboard-mock.html` with `?s=code1|quiet`, `?p=closed`, `?map=sightings`, `?w=phone`, `?t=dark`.
 
@@ -39,10 +39,19 @@
 | Quiet day | `dashboard-desktop-quiet.png` |
 | Phone, bottom sheet | `dashboard-phone.png`, `dashboard-phone-code1.png` |
 
-Design choices for the owner to confirm:
+Design choices, approved with the designs:
 
 1. **No repeat of Code 1.** On the dashboard the panel's Safety section is the alert, so the red every-page banner is hidden while the panel is open and returns when it is collapsed. Every other page keeps the banner as today.
 2. **Collapsed panel** keeps a narrow handle with the open-alert count.
 3. **Map markers** show the officer number only; Code 26 officers are grey. Code 1 and soft Code 1 pulse at the officer's last position; hot-list hits are purple diamonds.
 4. **On duty by zone** lists only officers on duty now (Code 26 marked "· 26"); nobody off duty is listed.
 5. **Phone:** map on top, panel as a bottom sheet with the tiles in rows of three.
+
+## How it was built (22/12/2026)
+
+- **Officer positions** are the last position in the officer's own records (a scan, a hot-list hit or a Code 1 fix) since they signed on, not live tracking. Live sharing and the pulse need the officer's consent (WS4 live location D11, D12, D47) and are not read. A marker fades once its position is over 15 minutes old; selecting it shows the time.
+- **One marker per officer.** An officer with an open Code 1 or soft Code 1 shows as the alert, at their latest position, without a second marker.
+- **Zones** are not drawn yet: no council boundary file is loaded (D46), so the map has no Zones button until there is one.
+- **The Code 1 banner** hides only while the panel shows the same alert. It returns when the panel is collapsed and while a sighting is open over the panel. The siren and the "Alerts not updating" warning are unchanged.
+- **Infringements today** counts notices and official warnings. Its page lists the day's notices and says how many warnings there were.
+- **The previous Live page** (all alerts, all hits, alert detail) is kept at `/console/live/history` and `/console/live/<alert>`, behind History, All and Open.

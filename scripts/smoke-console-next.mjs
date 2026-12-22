@@ -261,6 +261,18 @@ async function main() {
     p.on('dialog', (d) => dialogs.push(d.message()));
     console.log('New console (React) smoke test');
 
+    // Google Maps, from its own address, through the console's CSP (a build with a Maps key). Served from
+    // the first page on, and never stored: a real script fetched earlier, which refuses the stand-in key,
+    // stays in Chrome's memory cache and is then used without a request to answer.
+    let mapsUp = true;
+    const mapsCdp = await p.createCDPSession();
+    await mapsCdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://maps.googleapis.com/maps/api/js?*' }] });
+    mapsCdp.on('Fetch.requestPaused', ({ requestId }) => void (mapsUp
+      ? mapsCdp.send('Fetch.fulfillRequest', {
+        requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'application/javascript' }, { name: 'Cache-Control', value: 'no-store' }], body: Buffer.from(`(${googleMapsFixture})();`).toString('base64'),
+      })
+      : mapsCdp.send('Fetch.failRequest', { requestId, errorReason: 'Failed' })).catch(() => undefined));
+
     let kerbListId = '';
     // Sign-in: the legacy console token, then who you are from the roster (development mode).
     await p.goto(`${ORIGIN}/console/`);
@@ -312,15 +324,6 @@ async function main() {
 
     // WS4 dashboard: the map, the operations panel and the Code 1 flow from it. The panel stands in for
     // the banner while it is open; collapsing it or opening a sighting over it brings the banner back.
-    const serveMaps = async () => {
-      const cdp = await p.createCDPSession();
-      await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://maps.googleapis.com/maps/api/js?*' }] });
-      cdp.on('Fetch.requestPaused', ({ requestId }) => void cdp.send('Fetch.fulfillRequest', {
-        requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'application/javascript' }], body: Buffer.from(`(${googleMapsFixture})();`).toString('base64'),
-      }).catch(() => undefined));
-      return cdp;
-    };
-    const cdp = await serveMaps();
     await p.goto(`${ORIGIN}/console/live`);
     await until(() => p.evaluate(shown('[data-testid=safety-clear]')), 'the dashboard');
     check(true, 'with nothing open, the dashboard says so', await p.$eval('[data-testid=safety-clear]', (e) => e.textContent));
@@ -399,8 +402,7 @@ async function main() {
       check(await p.evaluate(shown('[data-panel-alert][data-kind=soft_code1]')), 'Google refusing the key leaves the plan and the open alert, not an error page', 'shown');
     }
     // Without Google Maps the marks are still there, on a plain plan.
-    cdp.removeAllListeners('Fetch.requestPaused');
-    cdp.on('Fetch.requestPaused', ({ requestId }) => void cdp.send('Fetch.failRequest', { requestId, errorReason: 'Failed' }).catch(() => undefined));
+    mapsUp = false;
     await p.reload();
     await until(() => p.evaluate(shown('[data-testid=dash-map][data-map=plan] [data-mark="o:4471"]')), 'the plan without Google Maps');
     await until(() => p.evaluate(shown('[data-mark="h:hit-dash"]')), 'the hit on the plan');
@@ -412,7 +414,7 @@ async function main() {
     await clickUntil(p, '[data-tile=infringements]', shown('[data-testid=inf-today]'));
     check((await p.$$('[data-inf-row]')).length === tiles.find((t) => t.k === 'infringements').n, 'Infringements today opens the notices it counted', await p.$eval('[data-testid=inf-today]', (e) => e.textContent));
     for (const who of ['O1', 'S1']) await api(`/api/duty/officers/${who}/sign-off`, 'S1', { note: 'smoke' });
-    await cdp.detach();
+    mapsUp = true;
     answer = '';
 
     // Infringements: the list, a notice's detail at its own address, and its evidence package.
@@ -568,12 +570,6 @@ async function main() {
       await db.query(`insert into scans (id, plate, plate_key, outcome, captured_at, sha256, data, officer_number, lat, lng, accuracy_m, thumb_jpeg)
         values ('smk-one', 'SMKONE', 'SMKONE', 'recorded', now() - interval '3 seconds', 'x', '{}', '4471', -37.84, 144.96, 4, $1)`, [CROP]);
       await db.end(); }
-    // Google Maps, from its own address, through the console's CSP (a build with a Maps key).
-    const mapsCdp = await p.createCDPSession();
-    await mapsCdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://maps.googleapis.com/maps/api/js?*' }] });
-    mapsCdp.on('Fetch.requestPaused', ({ requestId }) => void mapsCdp.send('Fetch.fulfillRequest', {
-      requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'application/javascript' }], body: Buffer.from(`(${googleMapsFixture})();`).toString('base64'),
-    }).catch(() => undefined));
     const drawer = '[data-testid=sighting-drawer]';
     const drawerText = () => p.$eval(drawer, (e) => e.textContent);
     await p.goto(`${ORIGIN}/console/sightings`);
@@ -687,7 +683,6 @@ async function main() {
     await p.keyboard.press('Escape');
     await until(() => p.evaluate(gone(drawer)), 'the phone drawer to close');
     await p.setViewport({ width: 1440, height: 900 });
-    await mapsCdp.detach();
 
     // Review requests: a customer's request is open; a supervisor closes it with an outcome.
     await p.goto(`${ORIGIN}/console/reviews`);
@@ -1117,7 +1112,6 @@ async function main() {
 
     // Every page of the current console opens from the new nav (owner approved 19/12/2026): a
     // section opens its first page, and the section's pages are tabs under the header.
-    const maps = await serveMaps(); // Live is opened again from here on
     const opened = [];
     const sections = await p.$$eval('nav[aria-label=Sections] [data-section]', (a) => a.map((x) => x.dataset.section));
     check(sections.join() === 'live,enforcement,payments,lists,staff,audit', 'the top bar has the approved sections, Live first', sections);
@@ -1164,7 +1158,6 @@ async function main() {
     await p.screenshot({ path: join(shots, 'console-next-dark.png') });
     await p.click('[data-testid=theme]');
 
-    await maps.detach();
 
     // Phone: the nav is behind the menu button.
     await p.setViewport({ width: 412, height: 860 });

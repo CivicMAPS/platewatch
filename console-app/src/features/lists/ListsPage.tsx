@@ -9,8 +9,7 @@ import { isManager, useAuth } from '../auth/auth-context';
 import {
   LIST_TYPE, NO_FILTERS, areasOf, isAddOnlyFile, listsInFile, sameNamesInFile, scannedWarning, duplicateGroups, filterLists, isUnplaced, nameGroupsById, whereLine, zonesOf,
   type ListFilters, type ListSummary, type ListsResponse, type Show,
-  refreshLists,
-} from './listLogic';
+  refreshLists, fetchAllLists } from './listLogic';
 import { keptState } from '../../lib/kept';
 
 type DeleteCheck = { found: number; missing: number; lists: { id: string; name: string | null }[]; scannedToday: number; lastScanAt?: number };
@@ -37,7 +36,7 @@ const keptSelection = keptState(() => new Set<string>());
  * and kerbs with no map position.
  */
 export default function ListsPage() {
-  const q = useQuery({ queryKey: ['lists'], refetchInterval: 15000, queryFn: () => api<ListsResponse>('GET', '/api/console/lists') });
+  const q = useQuery({ queryKey: ['lists'], refetchInterval: 15000, queryFn: () => fetchAllLists((path) => api<ListsResponse>('GET', path)) });
   const [ui, setUi] = useState<Ui>(kept.get);
   useEffect(() => { kept.set(ui); }, [ui]);
   const set = <K extends keyof Ui>(k: K, v: Ui[K]) => setUi((u) => ({ ...u, [k]: v, ...(k === 'page' ? {} : { page: 1 }) }));

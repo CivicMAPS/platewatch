@@ -305,7 +305,17 @@ describe.runIf(!!URL_)('tenancy (PostgreSQL)', () => {
       await dbA.query("insert into scans (id, plate, plate_key, outcome, captured_at, sha256, data) values ('scan-isolation', 'WSD320', 'WSD320', 'recorded', now(), $1, '{}')", ['e'.repeat(64)]);
       expect((await A.call('GET', '/api/console/scans/scan-isolation/detail', { staff: 'D1' })).status).toBe(200);
       expect((await B.call('GET', '/api/console/scans/scan-isolation/detail', { staff: 'D1' })).status).toBe(404);
-      expect(await runWatchdog(dbB, SAFETY, Date.now() + 3_600_000)).toEqual({ softCode1: [], escalated: [] });
+      expect(await runWatchdog(dbB, SAFETY, Date.now() + 3_600_000)).toMatchObject({ softCode1: [], escalated: [], errors: [] });
+      // Review R2: a pass running in one council's context does not make another's skip (one database).
+      const holder = await dbA.connect();
+      try {
+        await holder.query('select pg_advisory_lock(7101513, hashtext(current_schema()))');
+        expect((await runWatchdog(dbA, SAFETY, Date.now())).skipped).toBe(true);
+        expect((await runWatchdog(dbB, SAFETY, Date.now())).skipped).toBeUndefined();
+      } finally {
+        await holder.query('select pg_advisory_unlock(7101513, hashtext(current_schema()))');
+        holder.release();
+      }
       expect((await dbB.query('select count(*)::int as n from alerts')).rows[0].n).toBe(0);
     } finally {
       await A.close();

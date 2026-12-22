@@ -85,6 +85,8 @@ export function fieldPermitSheet(args: {
   onEdit: (patch: Partial<FieldPermitInput>) => void;
   onSave: () => void;
   onCancel: () => void;
+  /** Field report 22/12/2026: "Physical RPA displayed", or a permit added from the record after the scan. */
+  heading?: { pill: string; title: string };
 }): TemplateResult {
   const { form: f, preview } = args;
   const i = f.input;
@@ -99,8 +101,8 @@ export function fieldPermitSheet(args: {
   const busy = f.reading || f.saving;
   return decisionSheet({
     testid: 'field-permit-sheet',
-    pill: statusPill('verify', 'Add displayed permit'),
-    title: 'Photograph the permit',
+    pill: statusPill('verify', args.heading?.pill ?? 'Add displayed permit'),
+    title: args.heading?.title ?? 'Photograph the permit',
     onClose: busy ? undefined : args.onCancel,
     body: html`<p>The photo is read on this device to fill in the form. Check every field against the permit before saving.</p>
       <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-3 text-sm"><dt class="text-neutral-600">Vehicle</dt><dd>${plateBadge(i.plate, 'sm')}</dd>

@@ -7,7 +7,7 @@ import { AuthImage, Card, MapLink, Muted, Pill, Table, stamp, useToast, type Ton
 import { api } from '../../lib/api';
 import { PersonTrail } from '../audit/PersonTrail';
 import { isManager, useAuth } from '../auth/auth-context';
-import type { ListsResponse } from '../lists/listLogic';
+import { fetchAllLists, type ListsResponse } from '../lists/listLogic';
 import type { RosterResponse } from '../roster/rosterLogic';
 import {
   alsoReported, betweenText, closeProblem, filterReports, kindLabel, linkCandidates, outcomeLine, reportCounts, SHOWS, sideText,
@@ -112,7 +112,7 @@ function ReportDetail({ r, all, reasons, officer, mgr }: { r: Report; all: Repor
   const [note, setNote] = useState('');
   const [search, setSearch] = useState('');
   const [listId, setListId] = useState('');
-  const lists = useQuery({ queryKey: ['lists'], enabled: mode === 'link', queryFn: () => api<ListsResponse>('GET', '/api/console/lists') });
+  const lists = useQuery({ queryKey: ['lists'], enabled: mode === 'link', queryFn: () => fetchAllLists((path) => api<ListsResponse>('GET', path)) });
   const candidates = useMemo(() => linkCandidates(lists.data?.lists ?? [], r, search), [lists.data, r, search]);
   const done = (msg: string) => {
     toast(msg);

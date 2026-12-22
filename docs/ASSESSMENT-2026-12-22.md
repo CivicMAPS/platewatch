@@ -2,6 +2,8 @@
 
 **Baseline** — `CivicMAPS/platewatch` main at `8e0fcb86449c01a19c0ae71e6d94ea04c8552b18` (1.7.1). All references below use that tree. [Remediation workplan](plans/WORKPLAN-2026-12-22.md) tracks the findings by ID.
 
+**Since this review** — Every finding below describes the baseline. The fixes merged in #133, #134 and #137; see the [status table](plans/WORKPLAN-2026-12-22.md#status-22-december-2026-after-the-review) for what is still open.
+
 **Decision** — Keep field qualification open. A Code 2 dispatcher received an amber banner with another tab in front. Dispatch also received a *new* amber banner after sign-off. A separate capacity test made two active amber alerts disappear from the console response. Resolve the duty policy and protect open alerts before relying on the console as the sole notification channel. Retain radio checks in the interim.
 
 P1 means a safety decision or signal can be wrong. P2 means a workflow, operator action or record can be materially misleading. P3 covers assurance and maintenance. Priority reflects consequence and exposure. No frequency in production can be inferred from these fixtures.

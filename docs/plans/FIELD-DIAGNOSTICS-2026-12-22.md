@@ -1,8 +1,21 @@
 # PlateWatch field diagnostics remediation · 22 December 2026
 
-**Start here.** The handset maintainer should take WS01 and the capture maintainer should take WS02. Start WS03 inspection and WS08 baseline collection in parallel. Each workstream below is unassigned. Claim its ID in a small implementation PR from current main, reference this plan and attach the failing regression case before changing behaviour. Split unrelated fixes. The labels below apply only to this plan.
+**Start here.** The handset maintainer should take WS01 and the capture maintainer should take WS02. Start WS03 inspection and WS08 baseline collection in parallel. Claim an ID that has no PR below in a small implementation PR from current main, reference this plan and attach the failing regression case before changing behaviour. Split unrelated fixes. The labels below apply only to this plan.
 
 This is a documentation change against main `9e4ed82`. It supplements [PR #132](https://github.com/CivicMAPS/platewatch/pull/132), which covers a separate end-to-end review. No change to production, printer settings, thresholds or council data is authorised by this plan.
+
+## Implementation PRs
+
+| Workstream | PR | Still needs a field check |
+| --- | --- | --- |
+| WS01 | [#138](https://github.com/CivicMAPS/platewatch/pull/138) | Android sleep, delayed callbacks and corrections; the 30-minute change is not attributed |
+| WS02 | [#139](https://github.com/CivicMAPS/platewatch/pull/139) | Adjacent vehicles, badges and late frame association |
+| WS03 | [#140](https://github.com/CivicMAPS/platewatch/pull/140) | A witnessed synthetic notice and a PinForce control print |
+| WS05 | [#141](https://github.com/CivicMAPS/platewatch/pull/141) | The same labelled clips cold and warm: throughput, battery, missed plates |
+| WS07, WS08 | [#143](https://github.com/CivicMAPS/platewatch/pull/143) (capture trace and scorecard only) | Labelled baseline passes; the rest of WS07 |
+| WS04, WS06 | None yet | All |
+
+A merged PR does not close its workstream: the pass conditions below still apply.
 
 ## Evidence and limits
 

@@ -59,6 +59,7 @@ import { hasNativeOcr, readMakeNative, recognisePlateNative } from '../../lib/na
 import { ADDRESS_MATCH_REASON, type AddressMatch } from '../../lib/addressMatch';
 import { loadMelbourneAddresses, melbourneRoadSegment, resolvePermitAddress, type MelbourneAddressIndex } from '../../lib/melbourneAddresses';
 import { diagnosticsEnabled, heartbeat, logDiag, statsProblems } from '../../lib/diagnostics';
+import { captureTraceEnabled, frameGapWatch, stageTrace, type HeldBecause } from '../../lib/captureTrace';
 import { logAudit } from '../../lib/audit';
 import { tooEarlyEvent, tooEarlyRemainingMs, tooEarlyTitle } from '../../lib/tooEarly';
 import { timingsAtShutter } from '../../lib/timingLife';
@@ -448,6 +449,25 @@ export function scanView(params: Record<string, string>, app: App): View {
   let manualCount = 0;
   const autoReviewLogged = new WeakSet<Queued>();
   /**
+   * Capture workplan M0 (test builds only, src/lib/captureTrace.ts): a trace ID per capture, the
+   * time the sighting reached this view, and captures whose decision is already traced. No plates.
+   */
+  const traced = new WeakMap<Queued, { traceId: string; receivedAt: number; mode: 'walking' | 'vehicle' }>();
+  const traceDecided = new WeakSet<Queued>();
+  let patrolRuns = 0, tracedCaptures = 0;
+  const gapWatch = frameGapWatch();
+  const traceDecision = (q: Queued, accepted: boolean, held: HeldBecause | null, c: ReadConfidence, gate: number, kind: 'timing' | 'permit' | 'none') => {
+    const t = traced.get(q);
+    if (!t || traceDecided.has(q) || !captureTraceEnabled(settings().diagnostics)) return;
+    traceDecided.add(q);
+    const fix = gradeFix(q.meta.location, q.meta.capturedAt);
+    void logDiag('capture_trace', {
+      ...stageTrace({ traceId: t.traceId, mode: t.mode, manual: q.s.manual, plate: q.s.plate, raw: q.s.raw,
+        at: q.s.at, receivedAt: t.receivedAt, firstSeenAt: q.s.firstSeenAt, votes: q.votes, box: { width: q.s.width, height: q.s.height }, fix }),
+      decidedAt: Date.now(), accepted, held, confidence: c.score, reasons: c.reasons, gate, kind,
+    });
+  };
+  /**
    * One car, one queue entry: fold `dropped` into `kept` (its readings become variants, its badge and
    * state fill gaps) and release its frame. The window rolls from the latest repeat.
    */
@@ -719,7 +739,7 @@ export function scanView(params: Record<string, string>, app: App): View {
    * Why a queued capture still needs the officer, or null when it can be accepted without a review
    * screen: a timing started at the read or a permit recorded at the read, read with confidence.
    */
-  const needsReview = (q: Queued, hot: readonly HotList[], gate: number): string | null => {
+  const needsReview = (q: Queued, hot: readonly HotList[], gate: number): HeldBecause | null => {
     if (q.photo) return 'restored';
     if (!q.rt?.auto && !q.rt?.permit) return 'no_record_at_read';
     if (hot.some((h) => h.entries.some((e) => comparePlates(q.s.plate, e.plate) !== 'none'))) return 'hot';
@@ -874,12 +894,13 @@ export function scanView(params: Record<string, string>, app: App): View {
     for (let i = queue.length - 1; i >= 0; i--) {
       const q = queue[i]!;
       const kind = q.rt?.permit ? 'permit' : q.rt?.auto ? 'timing' : null;
-      if (!kind) continue;
+      if (!kind) { traceDecision(q, false, q.photo ? 'restored' : 'no_record_at_read', confidenceOf(q), threshold, 'none'); continue; }
       const gate = kind === 'permit' ? permitGate() : threshold;
-      if (kind === 'timing' && threshold <= 0) continue;
+      if (kind === 'timing' && threshold <= 0) { traceDecision(q, false, 'threshold_off', confidenceOf(q), threshold, kind); continue; }
       const why = needsReview(q, hotLists, gate);
       const c = confidenceOf(q);
       if (why) {
+        traceDecision(q, false, why, c, gate, kind);
         if (!autoReviewLogged.has(q)) {
           autoReviewLogged.add(q);
           void logDiag('review_kept', { plate: q.s.plate, kind, why, confidence: c.score, reasons: c.reasons, gate });
@@ -890,9 +911,10 @@ export function scanView(params: Record<string, string>, app: App): View {
       if (kind === 'timing') {
         // The timing must still be the one started at this read (not merged, closed or seen since).
         const obs = await getObservation(q.rt!.auto!.observationId).catch(() => undefined);
-        if (!obs || obs.status !== 'active') continue;
+        if (!obs || obs.status !== 'active') { traceDecision(q, false, 'timing_closed', c, gate, kind); continue; }
       }
       if (!await markAutoReviewed(scanId, c, gate).catch(() => false)) continue;
+      traceDecision(q, true, null, c, gate, kind);
       queue.splice(i, 1);
       accepted.push(q.s.plate);
       void logDiag('review_auto', { plate: q.s.plate, kind, scanId, confidence: c.score, reasons: c.reasons, gate });
@@ -997,6 +1019,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (nativeActive || !list) return;
     nativeActive = patrolCameraRunning = true;
     autoAccepted = 0;
+    patrolRuns++; tracedCaptures = 0; gapWatch.reset();
     // Owner 12/12/2026: Android 15+ will not let the app lift Do Not Disturb, so the officer is told
     // before the run when it blocks alarms (the banner then only vibrates).
     const health = settings().sound ? await patrol.permissionHealth().catch(() => null) : null;
@@ -1034,6 +1057,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         const item: (typeof queue)[number] = {s,list:selected,variants:[] as string[],variantFrames:[] as Required<PlateVariant>[],...(s.badge ? {badge:s.badge} : {}),meta:{...(currentOfficer() ? {officerNumber:currentOfficer()} : {}),capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
           locationAgeMs:location ? s.at-location.timestamp:null,userAgent:navigator.userAgent,
           ...captureContext(selected, s.at)}};
+        if (captureTraceEnabled(settings().diagnostics)) traced.set(item, { traceId: `p${patrolRuns}-c${++tracedCaptures}`, receivedAt: Date.now(), mode });
         // Owner decision 2026-12-06: dismissed earlier this session near here → not queued again.
         // Officer safety (PR #19 review): hot-list plates are never suppressed, even as a variant of a dismissed plate.
         if (!hotKeys.has(plateKey(s.plate)) && sessionDismissed.suppresses(s.plate, location)) {
@@ -1099,6 +1123,10 @@ export function scanView(params: Record<string, string>, app: App): View {
       listeners.push(await patrol.addListener('stats', stats => {
         const problems = statsProblems(stats);
         void logDiag('patrol_stats', {...stats, ...(problems.length ? { problems } : {})});
+        if (captureTraceEnabled(settings().diagnostics)) {
+          const gap = gapWatch.observe(Date.now(), stats, document.visibilityState === 'hidden');
+          if (gap) void logDiag('capture_gap', { mode, ...gap, thermal: stats.thermal ?? null, heatLevel: stats.heatLevel ?? null });
+        }
         sampleBeat.tick(Date.now());
       }));
       listeners.push(await patrol.addListener('camera', info => void logDiag('patrol_camera', {mode, ...info})));

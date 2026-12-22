@@ -25,6 +25,19 @@ public class ReadVotesTest {
         assertEquals(1,v.size());
     }
 
+    /** Capture workplan M0: the first frame of a car is kept, so the sighting can report it. */
+    @Test public void remembersWhenTheCarWasFirstRead() {
+        ReadVotes v = new ReadVotes();
+        ReadVotes.Car a = v.add("UFH308",1_000,WINDOW);
+        v.add("UFH300",1_400,WINDOW);
+        v.add("UFH308",1_900,WINDOW);
+        assertEquals(1_000,a.firstAt());
+        // Not read for longer than the window: the next read starts a new car with its own first frame.
+        ReadVotes.Car b = v.add("UFH308",9_000,WINDOW);
+        assertNotSame(a,b);
+        assertEquals(9_000,b.firstAt());
+    }
+
     @Test public void anotherPlateIsAnotherCar() {
         ReadVotes v = new ReadVotes();
         ReadVotes.Car a = v.add("UFH308",0,WINDOW);

@@ -24,6 +24,8 @@ final class ReadVotes {
         private final LinkedHashMap<String,Integer> counts = new LinkedHashMap<>();
         private final Map<String,Long> lastAt = new HashMap<>();
         private long last;
+        /** When the first frame read this car (the clock `add` is given): capture workplan M0. */
+        private long firstAt = -1;
         /** The plate captured for this car, once captured. */
         String captured;
         private String reported = "";
@@ -42,6 +44,9 @@ final class ReadVotes {
 
         /** Frames that read `reading` for this car. */
         int count(String reading) { Integer n = counts.get(reading); return n==null ? 0 : n; }
+
+        /** When the first frame read this car, on the clock `add` was given. */
+        long firstAt() { return firstAt; }
 
         /** Frames read for this car. */
         int frames() { int n = 0; for (int c:counts.values()) n += c; return n; }
@@ -65,7 +70,7 @@ final class ReadVotes {
     Car add(String reading,long now,long windowMs) {
         prune(now,windowMs);
         Car car = carOf(reading);
-        if (car==null) { car = new Car(); cars.add(car); }
+        if (car==null) { car = new Car(); car.firstAt = now; cars.add(car); }
         car.counts.merge(reading,1,Integer::sum);
         car.lastAt.put(reading,now);
         car.last = now;

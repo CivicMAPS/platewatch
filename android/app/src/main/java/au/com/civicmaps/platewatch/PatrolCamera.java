@@ -974,7 +974,7 @@ public class PatrolCamera extends Plugin {
         boolean manual = shutterRequested;
         // Single mode reads nothing until the shutter is pressed: no continuous OCR load. Multi reads
         // are paced as the phone heats up (owner decision 2026-12-06); the shutter is never paced.
-        boolean allowed = manual || (multi && pacer.allow(SystemClock.elapsedRealtime()));
+        boolean allowed = manual || (multi && pacer.allow(SystemClock.elapsedRealtime(),vehicle));
         // 6.3: a frame is paced (no read allowed), dropped (allowed, OCR still busy; the shutter
         // stays pending for the next frame) or read (counted below where the run starts).
         boolean ocrThisFrame = allowed && !stats.busy();

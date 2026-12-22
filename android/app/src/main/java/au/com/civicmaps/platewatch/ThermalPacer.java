@@ -32,6 +32,10 @@ final class ThermalPacer {
     static final long IDLE_AFTER_MS = 10_000;
     static final int FPS_LIGHT = 15, FPS_MODERATE = 10, FPS_IDLE = 15, FPS_HIDDEN = 5;
 
+    // At severe heat walking OCR averaged 121 ms. Two starts per second
+    // budget about a quarter of a second for OCR at that observed mean.
+    private static final long SEVERE_GAP_MS = 500, RECOVERY_MS = 10_000;
+    private long severeUntil;
     private int thermal;
     private float headroom = Float.NaN;
     private boolean hotHours;
@@ -68,7 +72,13 @@ final class ThermalPacer {
 
     /** Whether an automatic read may start at `now` (ms, monotonic); records it when it may. */
     boolean allow(long now) {
-        if (now-lastRead<gapMs()) return false;
+        return allow(now,true);
+    }
+
+    boolean allow(long now,boolean vehicle) {
+        if (!vehicle && thermal>=3) severeUntil = now+RECOVERY_MS;
+        long gap = !vehicle && now<severeUntil ? SEVERE_GAP_MS : gapMs();
+        if (now-lastRead<gap) return false;
         lastRead = now;
         return true;
     }

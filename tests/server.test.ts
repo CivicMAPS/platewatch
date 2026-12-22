@@ -1528,26 +1528,28 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       expect((await pull(B)).lists.some((l: { id: string; list: unknown }) => l.id === inventory.id && l.list)).toBe(false);
     });
 
-    it('review F5: past the 5,000-list cap the console is told the summary is incomplete; the order is stable', async () => {
+    it('review F5: the console gets every list in stable pages by id, past 5,000', async () => {
       const before = Number((await db.query<{ n: string }>('select count(*) n from lists where deleted_at is null')).rows[0]!.n);
-      const seed = async (n: number) => db.query(
+      await db.query(
         `insert into lists (id, type, source, body, updated_at, change_no)
-         select 'cap-' || lpad(g::text, 5, '0'), 'hot', 'system', jsonb_build_object('name', 'CAP SAME NAME', 'entries', '[]'::jsonb), now(), 0
-         from generate_series(1, $1) g on conflict (id) do nothing`, [n]);
+         select 'cap-' || lpad(g::text, 5, '0'), 'hot', 'system', jsonb_build_object('name', 'CAP SAME NAME ' || g, 'entries', '[]'::jsonb), now(), 0
+         from generate_series(1, $1) g on conflict (id) do nothing`, [5001 - before + 2]);
+      // Two of them share a name with the last list (they land on different pages): still found as duplicates.
+      await db.query("update lists set body = jsonb_set(body, '{name}', '\"CAP DUP\"') where id in ('cap-00001', (select max(id) from lists where id like 'cap-%'))");
       try {
-        await seed(5000 - before);
-        let res = (await call('GET', '/api/console/lists', { staff: sup })).json;
-        expect(res).toMatchObject({ total: 5000, truncated: false });
-        expect(res.lists).toHaveLength(5000);
-        await seed(5001 - before);
-        res = (await call('GET', '/api/console/lists', { staff: sup })).json;
-        expect(res).toMatchObject({ total: 5001, truncated: true });
-        expect(res.lists).toHaveLength(5000);
-        // Equal names: the id breaks the tie, so the same 5,000 come back every time.
-        const caps = res.lists.filter((l: { id: string }) => l.id.startsWith('cap-')).map((l: { id: string }) => l.id);
-        expect(caps).toEqual([...caps].sort());
-        const again = (await call('GET', '/api/console/lists', { staff: sup })).json.lists.map((l: { id: string }) => l.id);
-        expect(again).toEqual(res.lists.map((l: { id: string }) => l.id));
+        const first = (await call('GET', '/api/console/lists', { staff: sup })).json;
+        expect(first).toMatchObject({ total: 5003, truncated: true });
+        expect(first.lists).toHaveLength(5000);
+        const ids = first.lists.map((l: { id: string }) => l.id);
+        expect(ids).toEqual([...ids].sort());
+        expect(first.next).toBe(ids[4999]);
+        expect(first.nameDuplicates.some((g: { ids: string[] }) => g.ids.includes('cap-00001') && g.ids.length === 2)).toBe(true);
+        const second = (await call('GET', `/api/console/lists?after=${encodeURIComponent(first.next)}`, { staff: sup })).json;
+        expect(second).toMatchObject({ truncated: false, nameDuplicates: [] });
+        expect(second.next).toBeUndefined();
+        expect(second.lists).toHaveLength(3);
+        const all = [...ids, ...second.lists.map((l: { id: string }) => l.id)];
+        expect(new Set(all).size).toBe(5003);
       } finally {
         await db.query("delete from lists where id like 'cap-%'");
       }

@@ -149,7 +149,7 @@ acknowledges; cleared with an outcome (or cancelled as raised in error).
 
 - The handset raises the soft Code 1 at the deadline. If it cannot (no signal, damaged), the
   server's watchdog raises it after `PLATEWATCH_WATCHDOG_GRACE_SECONDS` (default 20).
-- The watchdog passes every 5 s. One pass runs at a time per database, also across server tasks
+- The watchdog passes every 5 s. One pass runs at a time per context (council schema), also across server tasks
   (an advisory lock: a second pass skips). Each candidate is checked again under its row lock, so one
   resolved meanwhile is skipped and the rest of the pass carries on; an unexpected error on one is
   logged and kept for `/api/health` (review R2). `/api/health` reports `watchdog.lastPassAt` and

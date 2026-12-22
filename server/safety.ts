@@ -238,7 +238,10 @@ export async function raiseOverdueSoftCode1(
   });
 }
 
-/** Review R2: one watchdog pass at a time per database, across server tasks (pg advisory lock). */
+/**
+ * Review R2: one watchdog pass at a time per context, across server tasks (a pg advisory lock keyed by
+ * this lock number and the context's schema: contexts share a database, one schema each).
+ */
 const WATCHDOG_LOCK = 7_101_513;
 
 export type WatchdogResult = { softCode1: string[]; escalated: string[]; errors: string[]; skipped?: boolean; at: number };
@@ -253,7 +256,7 @@ export async function runWatchdog(db: Db, cfg: SafetyConfig, now: number): Promi
   const out: WatchdogResult = { softCode1: [], escalated: [], errors: [], at: now };
   const lock = await db.connect();
   try {
-    if (!(await lock.query<{ ok: boolean }>('select pg_try_advisory_lock($1) as ok', [WATCHDOG_LOCK])).rows[0]?.ok) return { ...out, skipped: true };
+    if (!(await lock.query<{ ok: boolean }>('select pg_try_advisory_lock($1, hashtext(current_schema())) as ok', [WATCHDOG_LOCK])).rows[0]?.ok) return { ...out, skipped: true };
     try {
       const overdue = await db.query<{ id: string; officer_number: string; device_key_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null }>(
         `select h.id, h.officer_number, h.device_key_id, h.lat, h.lng, h.accuracy_m from hot_hits h
@@ -287,7 +290,7 @@ export async function runWatchdog(db: Db, cfg: SafetyConfig, now: number): Promi
         }
       }
     } finally {
-      await lock.query('select pg_advisory_unlock($1)', [WATCHDOG_LOCK]);
+      await lock.query('select pg_advisory_unlock($1, hashtext(current_schema()))', [WATCHDOG_LOCK]);
     }
   } finally {
     lock.release();

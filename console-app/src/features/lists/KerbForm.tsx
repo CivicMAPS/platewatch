@@ -8,7 +8,7 @@ import {
   type KerbDraft, type RestrictionDraft,
 } from '../../../../src/lib/kerbForm';
 import type { PaymentAreas, SpaceType, Weekday } from '../../../../src/lib/types';
-import type { ListsResponse } from './listLogic';
+import { fetchAllLists, type ListsResponse } from './listLogic';
 
 const SIDE_LABEL: Record<string, string> = { north: 'North', south: 'South', east: 'East', west: 'West', both: 'Both sides', odd: 'Odd numbers', even: 'Even numbers', centre: 'Centre' };
 /** Monday first, as on a sign. */
@@ -45,7 +45,7 @@ export type KerbFormProps = {
 export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePayment, position, side, sideFirst, problem, busy, onSubmit, onCancel }: KerbFormProps) {
   const [d, setD] = useState<KerbDraft>(initial);
   const [tried, setTried] = useState(false);
-  const lists = useQuery({ queryKey: ['lists'], queryFn: () => api<ListsResponse>('GET', '/api/console/lists') });
+  const lists = useQuery({ queryKey: ['lists'], queryFn: () => fetchAllLists((path) => api<ListsResponse>('GET', path)) });
   const permitLists = useMemo(() => (lists.data?.lists ?? []).filter((l) => l.type === 'allow').sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '')), [lists.data]);
   const problems = kerbProblems(d, basePayment);
   const shown = tried ? problems : {};
@@ -146,8 +146,9 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
           ), 'kerb-segment')}
           {section('Enforcement area', (
             <div className="grid gap-1">
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[1fr_2fr_1fr]">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[1fr_2fr_1fr_1.5fr]">
                 {text('patrolZone', 'Patrol zone no.')}{text('patrolZoneName', 'Zone name')}{text('rpa', 'RPA', { ph: 'Optional' })}
+                {text('acceptedAreas', 'Also accepts', { ph: 'e.g. 24, 23B' })}
               </div>
               {flag('noTimedRestrictions', 'No timed restrictions')}
               {flag('noPermitRestrictions', 'No residential permit restrictions')}

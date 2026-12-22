@@ -4,11 +4,11 @@ import { graceEnd, parsePermitNumber, permitValidity } from '../src/lib/permit';
 import type { PlateFlag } from '../src/lib/types';
 import { allow, at, r2P, timed } from './fixtures';
 
-describe('COPP permit prefixes (owner directions 30/11/2026 and 9/12/2026)', () => {
+describe('COPP permit prefixes (owner table 21/12/2026)', () => {
   it.each([
-    ['PKRP/04701/2026', ['RP'], false],
-    ['PKRC/00012/2026', ['RP'], false],
-    ['PKCB/00345/2025', ['RP', 'FS'], true],
+    ['PKRP/04701/2026', ['RPA'], false],
+    ['PKRC/00012/2026', ['RPA', 'FS'], true],
+    ['PKCB/00345/2025', ['RPA', 'FS'], true],
     ['PKCC/00077/2026', ['CS', 'FS'], true],
     ['PKFS/01200/2026', ['FS'], false],
   ] as const)('%s → %j', (no, types, combination) => {
@@ -84,7 +84,7 @@ describe('review of 11b8826 (Codex)', () => {
     expect(kerbPermitZone(timed({ rpa: 'copp-rpa25' }))).toMatchObject({ rpa: '25', councilCode: 'copp' });
     const a = allow(['RES025']);
     Object.assign(a.entries[0]!, { permitNo: 'PKRP/04701/2026', rpa: '25', council: { code: 'copp' }, validFrom: '2026-01-01', validTo: '2026-12-31' });
-    expect(findPermits('RES025', kerbPermitZone(timed({ rpa: 'copp-rpa25' })), [a], at(2026, 11, 30, 20, 0))[0]).toMatchObject({ scope: 'applies', basis: 'RP' });
+    expect(findPermits('RES025', kerbPermitZone(timed({ rpa: 'copp-rpa25' })), [a], at(2026, 11, 30, 20, 0))[0]).toMatchObject({ scope: 'applies', basis: 'RPA' });
   });
   it('a street tag is council-scoped: copp Smith Street is not com Smith Street', () => {
     const tag: PlateFlag = { key: 'ABC123', plate: 'ABC123', kind: 'permit', createdAt: 0, sourceScanId: 's', confirmedDay: '', where: { council: 'copp', street: 'Smith Street' } };
@@ -93,38 +93,42 @@ describe('review of 11b8826 (Codex)', () => {
   });
 });
 
-describe('resident permits apply outside their registered address (owner direction 9/12/2026)', () => {
-  const resident = (street: string) => {
+describe('resident permits apply anywhere in their parking area (owner table 21/12/2026, replaces 9/12/2026)', () => {
+  const resident = (street: string, no = 'PKRP/04701/2026') => {
     const a = allow(['RES025']);
-    Object.assign(a.entries[0]!, { permitNo: 'PKRP/04701/2026', rpa: '25', council: { code: 'copp' }, validFrom: '2026-01-01', validTo: '2026-12-31', address: { streetNumber: '41', street } });
+    Object.assign(a.entries[0]!, { permitNo: no, rpa: '25', council: { code: 'copp' }, validFrom: '2026-01-01', validTo: '2026-12-31', address: { streetNumber: '41', street } });
     return [a];
   };
-  const kerb = (street: string) => timed({ rpa: '25', externalId: 'copp-seg-1', segment: { ...timed().segment, street } });
-  it('applies on a timed kerb of the address street', () => {
-    expect(findPermits('RES025', kerb('Cardigan Place'), resident('CARDIGAN PLACE'), at(2026, 12, 9, 10, 0))[0]).toMatchObject({ validity: 'valid', scope: 'applies', basis: 'RP' });
+  const kerb = (street: string, rpa = '25') => timed({ rpa, externalId: 'copp-seg-1', segment: { ...timed().segment, street } });
+  it.each(['PKRP/04701/2026', 'PKRC/00012/2026', 'PKCB/01234/2026'])('%s applies on any timed kerb of its area, not only its address street', (no) => {
+    expect(findPermits('RES025', kerb('Cardigan Place'), resident('Cardigan Place', no), at(2026, 12, 9, 10, 0))[0]).toMatchObject({ validity: 'valid', scope: 'applies', basis: 'RPA' });
+    expect(findPermits('RES025', kerb('Danks Street'), resident('Cardigan Place', no), at(2026, 12, 9, 10, 0))[0]).toMatchObject({ validity: 'valid', scope: 'applies', basis: 'RPA' });
   });
-  it('does not apply elsewhere in its parking area', () => {
-    expect(findPermits('RES025', kerb('Danks Street'), resident('Cardigan Place'), at(2026, 12, 9, 10, 0))[0]).toMatchObject({ validity: 'valid', scope: 'other_area' });
+  it('does not apply in another parking area, even on its address street', () => {
+    expect(findPermits('RES025', kerb('Cardigan Place', '7'), resident('Cardigan Place'), at(2026, 12, 9, 10, 0))[0]).toMatchObject({ scope: 'other_area' });
   });
-  it('a permit imported under the old area rule follows the new rule (types read from its number)', () => {
+  it('a permit stored with the old RP type follows the table (types read from its number)', () => {
     const lists = resident('Cardigan Place');
-    lists[0]!.entries[0]!.permitTypes = ['RPA'];
-    expect(findPermits('RES025', kerb('Danks Street'), lists, at(2026, 12, 9, 10, 0))[0]).toMatchObject({ scope: 'other_area' });
+    lists[0]!.entries[0]!.permitTypes = ['RP'];
+    expect(findPermits('RES025', kerb('Danks Street'), lists, at(2026, 12, 9, 10, 0))[0]).toMatchObject({ scope: 'applies', basis: 'RPA' });
   });
-
-  it('keeps the street type: Street matches St, but not Road (PR 26 review)', () => {
-    expect(findPermits('RES025', kerb('Smith St'), resident('Smith Street'), at(2026, 12, 9, 10, 0))[0]).toMatchObject({ scope: 'applies', basis: 'RP' });
-    expect(findPermits('RES025', kerb('Smith Road'), resident('Smith Street'), at(2026, 12, 9, 10, 0))[0]).toMatchObject({ scope: 'other_area' });
+  it('a street-only permit (RP, other councils) still keeps the street type: Street matches St, but not Road', () => {
+    const lists = resident('Smith Street', '');
+    Object.assign(lists[0]!.entries[0]!, { permitTypes: ['RP'], streets: ['Smith Street'] });
+    expect(findPermits('RES025', kerb('Smith St'), lists, at(2026, 12, 9, 10, 0))[0]).toMatchObject({ scope: 'applies', basis: 'RP' });
+    expect(findPermits('RES025', kerb('Smith Road'), lists, at(2026, 12, 9, 10, 0))[0]).toMatchObject({ scope: 'other_area' });
   });
-  it('a combined permit (PKCB) on a foreshore kerb of its street keeps its FS right (PR 26 review)', () => {
-    const lists = resident('Beaconsfield Parade');
-    lists[0]!.entries[0]!.permitNo = 'PKCB/01234/2026';
+  it.each(['PKCB/01234/2026', 'PKRC/00012/2026'])('%s on a foreshore kerb of its area applies and keeps its FS right', (no) => {
     const fore = timed({ rpa: '25', externalId: 'copp-seg-2', segment: { ...timed().segment, street: 'Beaconsfield Parade' }, restrictions: [r2P({ description: 'Meter · Foreshore' })] });
-    expect(findPermits('RES025', fore, lists, at(2026, 12, 9, 10, 0), fore.restrictions[0])[0]).toMatchObject({ scope: 'applies', basis: 'RP', foreshore: true });
-    expect(findPermits('RES025', kerb('Beaconsfield Parade'), lists, at(2026, 12, 9, 10, 0))[0]?.foreshore).toBeUndefined();
+    expect(findPermits('RES025', fore, resident('Cardigan Place', no), at(2026, 12, 9, 10, 0), fore.restrictions[0])[0]).toMatchObject({ scope: 'applies', basis: 'RPA', foreshore: true });
+    expect(findPermits('RES025', kerb('Beaconsfield Parade'), resident('Cardigan Place', no), at(2026, 12, 9, 10, 0))[0]?.foreshore).toBeUndefined();
+  });
+  it('PKRP has no foreshore right: payment still due in a foreshore space of another area', () => {
+    const fore = timed({ rpa: '7', externalId: 'copp-seg-3', restrictions: [r2P({ description: 'Meter · Foreshore' })] });
+    expect(findPermits('RES025', fore, resident('Cardigan Place'), at(2026, 12, 9, 10, 0), fore.restrictions[0])[0]).toMatchObject({ scope: 'other_area' });
+    expect(findPermits('RES025', fore, resident('Cardigan Place', 'PKRC/00012/2026'), at(2026, 12, 9, 10, 0), fore.restrictions[0])[0]).toMatchObject({ scope: 'payment_only', basis: 'FS' });
   });
 });
-
 
 describe('no residential permit restrictions on the segment (owner 11/12/2026)', () => {
   const rpaPermit = () => { const a = allow(['RES001']); Object.assign(a.entries[0]!, { permitNo: 'RPA-2026-0789', rpa: '25', council: { code: 'copp' } }); return [a]; };
@@ -158,4 +162,49 @@ it('checks calendar dates before treating a permit as current', async () => {
     expect(validatePermitRecord({ validTo })).toContain('validTo must be YYYY-MM-DD');
     expect(permitValidity({ validFrom: '', validTo }, at(2026, 1, 1)).status).toBe('expired');
   }
+});
+
+describe('WS7: a boundary kerb accepts the areas it is signed for (owner 21/12/2026)', () => {
+  // Made-up permits; Armstrong St: east side RPA 23, west side RPA 24, both accept 23, 23B, 24, 24B.
+  const kerb = (rpa: string, street: string, acceptedAreas?: string[]) =>
+    timed({ rpa, externalId: 'copp-seg-7', segment: { ...timed().segment, street }, ...(acceptedAreas ? { acceptedAreas } : {}) });
+  const east = kerb('23', 'Armstrong Street', ['24', '23B', '24B']);
+  const west = kerb('24', 'Armstrong Street', ['23', '23B', '24B']);
+  const nimmo = kerb('24', 'Nimmo Street');
+  const permit = (no: string, rpa: string, council = 'copp') => {
+    const a = allow(['BRD001']);
+    Object.assign(a.entries[0]!, { permitNo: no, rpa, council: { code: council }, validFrom: '2026-01-01', validTo: '2026-12-31', address: { streetNumber: '9', street: 'Pickles Street' } });
+    return [a];
+  };
+  const t = at(2026, 12, 21, 10, 0);
+  const scope = (l: Parameters<typeof findPermits>[1], p: ReturnType<typeof permit>) => findPermits('BRD001', l, p, t)[0]?.scope;
+
+  it('a border permit (23B) applies on both sides of Armstrong St, not on another street of either area', () => {
+    const border = permit('PKCB/09999/2026', '23B');
+    expect(scope(east, border)).toBe('applies');
+    expect(scope(west, border)).toBe('applies');
+    expect(scope(nimmo, border)).toBe('other_area');
+    expect(scope(kerb('23', 'Pickles Street'), border)).toBe('other_area');
+  });
+  it('an RPA 24 permit applies on the east side (RPA 23); an RPA 23 permit on the west side (RPA 24)', () => {
+    expect(scope(east, permit('PKRP/09998/2026', '24'))).toBe('applies');
+    expect(scope(west, permit('PKRP/09997/2026', '23'))).toBe('applies');
+  });
+  it('unchanged elsewhere: an RPA 23 permit on Nimmo St (RPA 24); a single-area kerb accepts only its own area', () => {
+    expect(scope(nimmo, permit('PKRP/09997/2026', '23'))).toBe('other_area');
+    expect(scope(kerb('23', 'Armstrong Street'), permit('PKRP/09998/2026', '24'))).toBe('other_area');
+  });
+  it('council-scoped: another council\'s area 24 does not apply', () => {
+    expect(scope(east, permit('', '24', 'com'))).toBe('other_area');
+  });
+  it('the kerb as a permit zone accepts the same areas', () => {
+    expect(scope(kerbPermitZone(east), permit('PKRP/09998/2026', '24'))).toBe('applies');
+    expect(scope(kerbPermitZone(east), permit('PKCB/09999/2026', '24B'))).toBe('applies');
+    expect(scope(kerbPermitZone(nimmo), permit('PKCB/09999/2026', '23B'))).toBe('other_area');
+  });
+  it('an area permit tag applies on a kerb that accepts its area', () => {
+    const tag: PlateFlag = { key: 'BRD001', plate: 'BRD001', kind: 'permit', createdAt: 0, sourceScanId: 's', confirmedDay: '', where: { council: 'copp', rpa: '24' } };
+    expect(flagApplies(tag, east)).toBe(true);
+    expect(flagApplies(tag, kerb('23', 'Pickles Street'))).toBe(false);
+  });
 });

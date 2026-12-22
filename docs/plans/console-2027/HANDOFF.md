@@ -6,7 +6,7 @@ Read this first if you are continuing the console rebuild. Newest entry at the t
 
 - AGENTS.md workflow: branch `claude/console-ws1-commandmaps-shell` (PR #112), local checks before every push, CI and Codex clear, merge only on the owner's request.
 - Never commit council data (plates, permits, observations).
-- No inline scripts or styles: the console runs under `CONSOLE_CSP` in `server/app.ts`.
+- No inline scripts or styles: the console runs under `CONSOLE_CSP` / `consolePageCsp` in `server/app.ts`.
 - Reference implementation: CivicMaps-preview `civicmaps/commandmaps` (read only).
 - Owner UI rules: glanceable, nothing double-stacked, no repeated information, brief text, identifiers whole on one line.
 
@@ -70,9 +70,7 @@ Read this section first. It is the whole state of the console rebuild and the wo
    - Console: turn `console-app/src/features/lists/ListEditor.tsx`'s read-only kerb view into the form, with fields modelled on the handset's `src/ui/views/listForm.ts`. Add "Publish list…" to the report drawer's actions (`ReportsPage.tsx`, beside Link and Close) to open it prefilled.
    - Tests: a server test, logic tests and a smoke step in `scripts/smoke-console-next.mjs`.
    - Afterwards, remove the sentence "Its restrictions and signs are published from the kerb release, not edited on handsets" from the editor if it no longer fits.
-2. **The switch from `/console/` to the new console** (needs the owner's yes):
-   - remove the Roster shift-tick fallback;
-   - port `smoke:backend` and `smoke:console-lists` to the new console.
+2. ~~**The switch from `/console/` to the new console**~~: built (PR #130) and deployed 21/12/2026 (deploy plan §18).
 3. **WS2 sightings** (paged and filtered scans API, then its interface), then **WS3** (the sighting drawer) and **WS4** (the dashboard), per their branches' plans.
 4. Rename the "Payments" section to the notice life cycle (decision 3a); Payments becomes a page inside it.
 5. Service request (Code 21) trails, when service requests exist (decision 3b).
@@ -95,7 +93,7 @@ Read this section first. It is the whole state of the console rebuild and the wo
   - merge only when the owner asks;
   - the owner pushes tags.
 - Run the checks as in the log entries:
-  - `PLATEWATCH_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/platewatch_test STRIPE_SECRET_KEY= npx vitest run`;
+  - `PLATEWATCH_TEST_DATABASE_URL=postgres://pwtest:pwtest@localhost/platewatch_test STRIPE_SECRET_KEY= npx vitest run`;
   - `npm run typecheck`, `npm run console:build` and `npm run server:build`;
   - `CHROME_PATH=/opt/pw-browsers/chromium` with the same database URL, then `npm run smoke:console-next`.
   - If PostgreSQL has stopped, start it with `pg_ctlcluster 16 main start`.
@@ -103,6 +101,207 @@ Read this section first. It is the whole state of the console rebuild and the wo
 - With every commit, add an entry to this log and record an Empirical memory (category build, tags platewatch, console-rebuild, work-history, handoff).
 
 ## Log
+
+### 22/12/2026 · Review remainder (R1, F5, F8)
+
+- **R1:** every page shows "Alerts not updating since hh:mm" when the alert feed fails or has not
+  updated for 15 s; known alerts stay on screen (`features/live/feedHealth.ts`, Banners).
+- **F5:** the lists, merge, kerb form, editor and reports fetch every page of
+  `GET /api/console/lists` (`fetchAllLists` in listLogic); the truncation warning stays for a
+  console cached from before paging and past 40 pages.
+- **F8:** `stamp`, `clock`, the lists' scanned time and the paid sessions form use the council zone
+  (`lib/councilTime.ts`, set at sign-in from `/api/console/me`).
+
+### 22/12/2026 · Soft Code 1 reaches staff on duty only (review F1)
+
+- Owner's policy, 22/12/2026: every dispatcher and team supervisor on duty in the branch (Code 2 or Code 26); no supervisor on duty → the compliance lead on duty; nobody on duty → every dispatcher signed in and the compliance lead, marked "no one was on duty". Staff coming on duty see open soft Code 1s without a new chime; recipients stay as notified (audit). Full Code 1 unchanged.
+- Live's alert detail names the recipients (`features/live/recipients.ts`) instead of a blanket "Dispatch".
+- Deployed the review fixes (#133) server-only: task definition `:22` (deploy log §19).
+
+### 22/12/2026 · Review fixes (PR #132 findings)
+
+- **F2:** `GET /api/console/alerts` returns every open alert; only closed history (`?all=1`) is capped at 200. Code 1 first.
+- **F4:** page state kept across navigation (`lib/kept.ts`) is cleared at sign-out, so the next person starts with no search or selection.
+- **F5 (interim):** `GET /api/console/lists` returns `total` and `truncated` and orders by id after the name. Past 5,000 lists the Lists page warns and turns off "select all matching". Server pagination is still to do.
+- **F8:** duty times and day words ("today", "yesterday") use the council's zone (`auth.timeZone`, default Australia/Melbourne), not the browser's. Other `stamp`/`clock` displays still use the browser's zone: owner to decide.
+- **Open:** F1 (who a soft Code 1 reaches) waits on the owner's policy answer.
+
+### 21/12/2026 · Switchover deployed
+
+- #130 merged (`3efd6a2`) and deployed server-only (task definition `:21`, no tag). `/console/` is the React console live; `/console/next/…` redirects. Details and rollback in `DEPLOY-standalone-server.md` §18.
+- **Open:** P8 handset checks (owner), including a soft Code 1 reaching dispatch signed on by Code 2.
+
+### 21/12/2026 · Switchover built: `/console/` is the new console (PR #130)
+
+- The owner approved `SWITCHOVER.md` with the recommendation on all five questions.
+- **Serving:** the React console is served at `/console/` (Vite `base` and router `basename` changed). `/console/next/…` redirects (301) to the same page at `/console/`, query kept. `server/console/` (the old console) is deleted; the Docker image copies `dist-console` to `dist-server/console`. CI no longer checks `console.js`.
+- **Roster tick removed (D52):** `ON_DUTY_SQL` counts duty sessions only. `POST /api/console/staff/:id/shift` is gone; sign-off no longer deletes a `shifts` row; `GET /api/console/duty` no longer returns `shiftTick`; `GET /api/console/staff` reports `onShift` from duty. The `shifts` table stays as history.
+- **Bug found by the ported smoke, fixed:** the console stopped polling alerts while its tab was in the background (React Query's default), so a dispatcher with another tab in front got no soft Code 1 banner or siren. Alerts now poll in the background too (`features/live/alertsPolling.ts`; `tests/consoleAlertsPolling.test.ts` fails without it).
+- **Smokes:** `smoke:backend` and `smoke:console-lists` drive the new console; staff sign on by radio instead of the tick. `smoke:console-next` and `smoke:sign-in` use `/console/`, and the console smoke checks the `/console/next/` redirect.
+- Checks: typecheck; Vitest 148 files, 1,909 passed on PostgreSQL 16; build, server:build, console:build; smoke:backend (20), smoke:console-lists, smoke:console-next, smoke:sign-in.
+- **Next:** CI and Codex on PR #130; merge on the owner's word; then the server-only deploy (no tag) in a quiet window after staff are told (deploy plan §18).
+
+### 21/12/2026 · Switchover plan (`SWITCHOVER.md`)
+
+- The owner asked for a plan to make `/console/` the new console (WS1 step 6). It is in `SWITCHOVER.md`; nothing is built.
+- **Findings:** every old tab is ported; the only old-console API the new one does not call is the branch-wide `GET /api/console/audit` (3g). The Roster shift-tick fallback in `ON_DUTY_SQL` is the one behaviour still tied to the old console.
+- **Next:** the owner's answers to `SWITCHOVER.md` §6 (Q1–Q5), then one PR as in §3.
+
+### 21/12/2026 · WS3: two more Codex P2 findings fixed (#114)
+
+- The drawer now marks an officer number that may not belong to the officer at capture, as the Sightings rows do: a number sent by an older handset, and a number claimed on another officer's handset. The detail and its set carry `officerSource` and `claimedOfficer`. Rows and drawer share one component (`features/sightings/Officer.tsx`, with `officerOf` in `drawerLogic.ts`). Server and unit tests added.
+- A rule ending at 24:00 now reads "midnight" instead of "12pm"; one starting at 00:00 also reads "midnight". Unit test added.
+- Checks: typecheck; Vitest 147 files, 1,908 passed; builds; smoke:console-next.
+
+### 21/12/2026 · WS3: two more Codex P2 findings fixed (#114)
+
+- The drawer's restriction is now the one the handset saw at capture (`scans.data.meta.restriction`), which the infringement builder also uses first. The list as it is now is used only for older scans without that copy. Server test added.
+- A voided notice is no longer shown as in force. The set leaves it out of each scan's result, as the Sightings rows do. The detail still names it, so "Open infringement" can open it, and the footer marks it Voided. The result tag (`resultOf`) ignores a voided notice. Server and unit tests added.
+- Checks: typecheck; Vitest 147 files, 1,907 passed; builds; smoke:console-next.
+
+### 21/12/2026 · WS3: three Codex P2 findings fixed (#114)
+
+- A row's Map link keeps its own Enter and click: the row opens the drawer only for keys on the row itself and clicks outside its links and buttons. Smoke check added; it fails on the previous build.
+- The detail's set gives each earlier scan its warning and the infringement in force, so the history shows "702 · Warning" or "702 · Infringement" as the rows do. Server test added.
+- "On segment" counts from the whole set's first scan (`setFirstAt`), not the 50th listed. Server and unit tests added.
+- Checks: typecheck; Vitest 147 files, 1,906 passed; build, server:build, console:build; smoke:console-next.
+
+### 21/12/2026 · WS3 drawer, map and image viewer built (#114)
+
+- A Sightings row opens the drawer by click, tap, Enter or Space. The row stays marked, and closing by ×, Escape or the backdrop returns the focus to it. Files: `features/sightings/SightingDrawer.tsx`, `drawerLogic.ts`, and the row wiring in `SightingsPage.tsx`.
+- The drawer is 520 px, and full screen on a phone. Its cards: map, most recent scan, and earlier on this segment (from the third scan). Officers are shown by number only. Its only action is "Open infringement"; for another branch's infringement it shows the number without a link, because the Infringements page reads only this branch.
+- An earlier row opens the sighting at its most recent scan (a second detail request), as the design's "Most recent scan" card needs.
+- `components/MapTile.tsx`, WS1's map tile, built here:
+  - Google Maps, with Map ID `aadaf0ce47fb616839a32e81` unless the build sets `VITE_GOOGLE_MAPS_MAP_ID`.
+  - Numbered pins, newest first, with the latest gold and larger; the segment drawn in gold.
+  - Without Maps (no key, offline or refused), a plain plan of the pins and line.
+  - Enlarged: in the middle of the screen on a desktop and full screen on a phone, with a key. Escape or its corner control returns it.
+- Image viewer: shows the stored original as stored. When the original is not uploaded yet, it says the handset still holds it.
+- `Drawer` gained `width`, `label` and `footer`. It now keeps the focus when the page redraws (Sightings refreshes every 4 s).
+- Server:
+  - The crop and original routes (`/api/console/scans/:id/thumb`, `/api/console/evidence/:scanId`) moved to `server/sightings.ts`. They take `?branch=` for governance, reading that branch's own photo store (`governance.photos(contextId)` in `server/main.ts`).
+  - `/console/next/` pages get a fresh nonce for each request, and a CSP widened for Google Maps as Google lists it.
+  - The page's empty `<style>` carries that nonce: Maps copies it onto the styles it adds. This was checked against the real Maps script, with no violations. The current `/console/` keeps its own CSP.
+  - The referrer for `/console/next/` is now `strict-origin` (origin only) so the Maps key's site restriction works.
+- CI: the console is built with a stand-in Maps key, and `smoke:console-next` serves a Maps stand-in at Google's address and requires the Google path.
+- Tests:
+  - `tests/consoleSightingDrawer.test.ts`.
+  - The branch images test in `tests/sightingsGovernance.test.ts`, which fails without the change.
+  - The nonce test in `tests/consoleNext.test.ts`.
+- Checks: typecheck; Vitest 147 files, 1,905 passed; build, server:build, console:build; smoke:console-next.
+- Owner, 21/12/2026: keep `'unsafe-eval'` in the CSP (Google lists it), and show the Sightings rows' times in the council's time zone too, as the drawer does.
+  - Done: `rowTime()` in `drawerLogic.ts`, with a unit test; the smoke check compares a row's time with the drawer's while the browser runs in UTC. Payment times in the rows use the council's zone too.
+  - Checks: typecheck; Vitest 147 files, 1,906 passed; builds; smoke:console-next.
+
+### 21/12/2026 · WS3 server: the drawer opens other branches' rows for governance (#114)
+
+- On the owner's word, #113's branch (WS2 parts A1 and A2) was merged into #114. The merge is 6f38790; the HANDOFF log conflict was resolved by keeping both entries.
+- The detail route moved from `server/app.ts` to `server/sightings.ts`, as `sightingDetail()` (reads any branch schema) plus its route in `registerSightings`.
+- `?branch=<key>` (one branch, never `all`) reads that branch of the account's own council, using the same governance check as the Sightings search. The answer then names the branch. Another council's scan, or an id not in the branch, is a 404. The legacy roster sign-in gets 403.
+- Test in `tests/sightingsGovernance.test.ts`. It fails without the branch handling (404).
+- Checks: typecheck; Vitest 144 files, 1,863 passed; build, server:build, console:build; smoke:console-next.
+- The WS2 officer filter still returns and shows officer names, which the owner's numbers-only rule of 21/12 forbids. Raised with the owner; it is #113's to change.
+
+### 21/12/2026 · WS3 server: sighting detail route (#114)
+
+- `GET /api/console/scans/:id/detail` in `server/app.ts`, for console roles. It returns:
+  - the scan;
+  - its segment, taken from the kerb list;
+  - the restriction its timing runs under;
+  - the timing;
+  - the infringement in force issued from the scan: a reissue wins over the one it voided, and cancelled numbers are left out;
+  - the segment scan set (at most 50, newest first) with `setTotal`.
+- The set is the same plate, the same segment and the same timing. A scan with no timing is grouped with untimed scans of the same plate and segment on the same council day. A scan with no segment is alone.
+- Officers by number only (owner, 21/12).
+- Tests:
+  - `tests/server.test.ts`: two new tests. They failed before the route existed.
+  - `tests/tenancy.test.ts`: the isolation test now checks that another council's scan id is a 404.
+- Checks: typecheck; Vitest 142 files, 1,821 passed; build, server:build, console:build; smoke:console-next.
+- Next: the drawer itself, once WS2's Sightings rows exist (#113, another session).
+
+### 21/12/2026 · WS3 drawer designs approved (#114)
+
+- The owner approved the WS3 designs: the earlier scans card starts from the third scan, and "On segment" stays.
+- Owner rule: an operational view never shows an officer's name, only the number (`4471` or `PEO-4471`). The mock's Officer line now shows the number only; screenshots regenerated. Recorded in `ws3/REQUIREMENTS.md` (decisions 4 and 5).
+- Next: the WS3 API (`GET /api/console/scans/:id/detail`) after WS2 Part A (#113, another session).
+
+### 21/12/2026 · WS3 sighting drawer designs sent for approval (#114)
+
+- `ws3/designs/`: `drawer-mock.html` and 12 screenshots: desktop with one, two and five scans, dark, an infringement issued, no location, the enlarged map, the image viewer and the original not uploaded yet; phone drawer, map and viewer. Made-up data only.
+- The design and four questions for the owner are in `ws3/designs/README.md`.
+- Nothing is built. Next: the owner's answers. Then the WS3 API (`GET /api/console/scans/:id/detail`), after WS2 Part A, which another session is building on #113.
+
+### 21/12/2026 · WS2: officers by number only (branch `claude/ws2-officer-numbers`)
+
+- Owner rule (21/12/2026): an operational view never shows an officer's name, only the number.
+- `server/sightings.ts`: `GET /api/console/sightings/filters` no longer returns officer names, on this branch or across branches.
+- Tests in `tests/sightings.test.ts` and `tests/sightingsGovernance.test.ts` expect numbers only. They failed before the change.
+- The WS2 mock's officer chip and picker show numbers. `sightings-desktop-officer`, `-empty` and `-governance` were regenerated.
+
+### 21/12/2026 · WS2 part B: the Sightings page, paged and filtered
+
+- Branch `claude/console-ws2-sightings-ui`, from `main` after #113. Checked first for overlap with the other agents:
+  - WS3 (#114) has the drawer's server route and will build the drawer in `features/sightings/`, opened from these rows. Part B does not build the drawer.
+  - The WS2 officer-name fix on the server is with the WS3 agent. Part B does not touch the filter choices on the server; the page shows numbers only whatever it gets.
+  - WS4 (#115) is a plan only.
+- `console-app/src/components/`: `FilterBar` (with `FilterControl`, a control that opens a panel), `Combo` (matches anywhere, keyboard up, down, Enter, Escape), `DateRange` (Today only, From, To in council days), `Pager` (range, page numbers, page size; ‹ › only on a phone), `filterParts.ts` (their pure parts).
+- `features/sightings/SightingsPage.tsx`, as designed and approved on 20/12:
+  - Date, Area, Type and Officer controls; × on each and Clear N; the filters and page in the address, so reload, back and forward keep the view.
+  - Governance staff get a Branch control and start on Every branch, with a Branch column.
+  - One line per row and one outcome tag ("701 · Infringement", "702 · Warning"). The date is hidden with Today, the Officer column with one officer.
+  - Page 1 refreshes every 4 seconds. On a later page the rows stay put and a bar counts new sightings, with Back to newest.
+  - Phone: cards, a Filters button with the filters beside it, and a sheet whose Show N applies them.
+  - Officers by number only (owner, 21/12/2026).
+- `server/sightings.ts` (additive): each row adds `infringement` (offence code and status, in force: issued, void requested or paid) and `place` (its kerb list's street and suburb).
+- Tests: `tests/consoleSightingsLogic.test.ts` (10), one more in `tests/sightings.test.ts`. Smoke: 18 new Sightings checks (each control, address, reload, clear, paging, the new-sightings bar, back and forward, page size, phone sheet); screenshots `console-next-sightings-*.png`.
+- Not in the smoke: the governance branch control in the browser (the smoke signs in with the roster). The server side is in `tests/sightingsGovernance.test.ts`; the query in the logic test.
+- Checks: typecheck; Vitest 145 files, 1,871 passed; build, server:build, console:build; smoke:console-next; smoke:backend 20/20.
+- Codex on `5b48a68`, two P2 findings, both fixed:
+  - A phone opened at `size=100` or more fetched that many rows but paged by 50. It now pages by 50 from the page holding the first row (`viewFor`).
+  - A later page still refreshed when the window regained focus or the network came back, moving its rows. Only page 1 refreshes now.
+  - Each has a check that fails without its fix: a logic test and a smoke check for the phone, and a smoke check for the focus refresh.
+
+### 20/12/2026 · WS2 part A2: Sightings across branches for governance (#113)
+
+- Control migration `C004_governance`: table `governance_grants`, at most one open grant per account.
+- `server/identity.ts`:
+  - `POST /api/accounts/:id/governance {on: true|false}`, compliance leads only, same council only. Audited as `governance.given` or `governance.revoked`, only when something changed.
+  - `GET /api/accounts` adds `governance` to each account.
+  - `governanceBranches(accountId)` lists the active branches of the account's council that this server serves. It returns null with no open grant, or when the account is disabled.
+- `server/sightings.ts`:
+  - `branch=all` or `branch=<key>` on `GET /api/console/scans` and `/api/console/sightings/filters`.
+  - One statement across the branch schemas, on the control pool, newest first. Each row and officer carries its `branch`, and the answer lists `branches`.
+  - No grant, or a legacy sign-in: 403. An unknown branch key: 400. A revoke applies on the next request.
+  - The plain filters answer adds `governance.branches` for an account with the grant, so the console starts on Every branch.
+- Tests: `tests/sightingsGovernance.test.ts` (7). Two branches of one council and a second council: merge order, filters in each branch, paging total, never another council, grant and revoke audited, non-lead refused, disabled account.
+- Checks: typecheck; Vitest 144 files, 1,860 passed; build, server:build and console:build; smoke:console-next; smoke:backend 20/20.
+- Deploy note: `C004` is a control-schema migration, so the next deploy needs the R1–R4 rehearsal.
+- The test database URL above is corrected to the `pwtest` role.
+- Next: part B, the interface on the WS1 parts.
+
+### 20/12/2026 · WS2 part A1: Sightings paged and filtered on the server (#113)
+
+- The owner approved the WS2 designs and said yes to all four questions. Governance and audit staff start on Every branch.
+- `server/sightings.ts`:
+  - `GET /api/console/scans` now pages and filters, moved out of `app.ts`.
+    - Parameters: `page`, `size` (50, 100, 150 or 200), `from`/`to` (council days) or `today=1`, `area` (`pe:` or `rp:`), `type` (offence code or outcome) and `officer`.
+    - The response adds `total`, `page` and `size`.
+    - Any bad value gives 400.
+    - `limit` alone keeps the old answer.
+  - `GET /api/console/sightings/filters` returns the PE areas, RP areas, types and officers. Officers who have left, and numbers no longer on the roster, are included as `left: true`.
+- Migration `032_sightings_indexes`: additive indexes only.
+- Tests: `tests/sightings.test.ts` (34). They cover each filter, all filters together, paging edges, the Melbourne day across the start of daylight saving, bad input, the filter choices, and another council's data never returned.
+- Timing on 100,000 synthetic scans:
+  - first page 3–14 ms;
+  - with an offence code, about 140 ms, because of the warning check in the scan's data;
+  - filter choices 13 ms.
+- Next: part A2, governance across branches. Then part B, the interface on the WS1 parts.
+
+### 20/12/2026 · WS2 sightings designs sent for approval (#113)
+
+- `ws2/designs/`: `sightings-mock.html` and 11 screenshots (desktop light, dark, each filter open, one officer, empty, new scans on page 2, governance across branches; phone list and filter sheet). Made-up data only.
+- The design and the owner's four open questions are in `ws2/designs/README.md`.
+- Nothing is built. Next: the owner's answers, then WS2 part A (the server: paged and filtered `GET /api/console/scans`, the filter options route, and indexes).
 
 ### 20/12/2026 · v1.7.0 tagged and published
 

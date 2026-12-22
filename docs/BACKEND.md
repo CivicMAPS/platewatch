@@ -8,7 +8,7 @@ owner_decisions_applied:
   - "Offence rules 701 / 702, 702e derived and internal only (25/11/2026)"
   - "I-N generated and signed on the handset; the server verifies and accepts, never creates (17/11/2026)"
   - "Void with reissue: no approval; void without reissue: supervisor approval in CommandMAPS; offline issuing queues and never blocks (23/11/2026)"
-  - "Hot-list officer safety: blocking pop-up, CODE 1 or SAFE & CLEAR, soft Code 1 on no answer to dispatch + the officer's team supervisor (fallback: every team supervisor on shift + the compliance lead), radio response, Code 1 for the whole branch (25/11/2026, supersedes 23/11)"
+  - "Hot-list officer safety: blocking pop-up, CODE 1 or SAFE & CLEAR, soft Code 1 on no answer to dispatch + the officer's team supervisor (fallback: every team supervisor on shift + the compliance lead; superseded 22/12/2026 by review F1, see BE-7), radio response, Code 1 for the whole branch (25/11/2026, supersedes 23/11)"
   - "Officer identity: one handset per officer; council account sign-in at the start of shift, then a 6-digit PIN; the officer number from sign-in is used everywhere (25/11/2026; EnforcementMAPS supplies it, the development build uses Settings)"
 stack: [Node.js 22, PostgreSQL 16, pg 8, ajv 8, rolldown (bundle), vanilla JS console]
 source: [server/, src/lib/backend.ts, src/lib/signer.ts, src/lib/inNumber.ts, src/lib/issuance.ts, src/ui/infringementWizard.ts]
@@ -28,7 +28,7 @@ the whole workflow and life cycle with a real, persistent database:
 | Sightings | Every scan, timing and hot-list event is queued in an outbox in the same transaction as the change, then synced | `scans`, `observations`, `hot_events` | **Sightings** feed with thumbnails and payment checks |
 | Hot-list hit (owner 25/11) | Blocking pop-up: plate, make, type, colour, alert message, More information (history, interactions, known locations, owner description); **CODE 1**, **Confirmed — interaction** (`interaction`) or **Dismiss** (`safe_clear`: logged quietly with time and location; owner 12/12) + optional note; no answer by the deadline → handset raises a **soft Code 1** | `hot_hits`, `alerts`, `alert_events` | Amber soft Code 1 banner for dispatch and the officer's team supervisor (or the fallback); acknowledge = radio requested → **radio OK** or **no response → Code 1** |
 | Code 1 | Officer: red banner, location every 10 s, cancel if raised in error. Every other handset in the branch: **red alarm with sound** and the location pin until RECEIVED, then a banner until cleared | `alerts`, `alert_locations`, `alert_receipts` | Red banner (always above), siren until acknowledged, location trail, **clear with an outcome** |
-| Roster | — | `staff`, `shifts` | **Roster**: staff, roles, teams, branch, officer numbers, who is on shift today (routes the soft Code 1) |
+| Roster | — | `staff`, `duty_sessions` | **Roster**: staff, roles, teams, branch, officer numbers, who is on duty (routes the soft Code 1) |
 | Payment check (S30) | Every paid-space scan looks up the preceding 24 hours; a manual check is available, and an officer approves disagreement | `paid_sessions` | **Paid sessions (test)**: create sessions as EasyPark / PayStay would |
 | Issue infringement (S31) | 4-step wizard (8d-i–8d-iv) on the device; I-N allocated and signed on the device at start; works offline | `statements` (hash chain), `pools`, `infringements`, `infringement_events` | **Infringements** with evidence, notes, signed statements and the life-cycle timeline |
 | Void without reissue | Record → *Request void* (reason) | `void_requested` | Supervisor **Approve void** / **Reject** |
@@ -50,7 +50,7 @@ npm run build                           # the PWA (served by the backend at /)
 npm run server                          # bundles server/ → dist-server/server.mjs and starts it
 ```
 
-- App: `http://localhost:8787/` — Console: `http://localhost:8787/console/`
+- App: `http://localhost:8787/` — Console: `http://localhost:8787/console/` (the React console in `console-app/`; build it with `npm run console:build`. `/console/next/` redirects there.)
 - Migrations run automatically at start (`server/migrations/`, tracked in `schema_migrations`).
 
 ### Docker (single host)
@@ -62,7 +62,9 @@ docker compose up --build               # PostgreSQL 16 + the server on :8787
 
 ### Other hosts
 
-Build the same image with `docker build -f server/Dockerfile -t platewatch .`. Supply a PostgreSQL connection string via `DATABASE_URL`, set the auth mode explicitly, and configure storage. For the local adapter, mount a writable persistent volume at `/app/platewatch-photos`. For an S3-compatible endpoint, choose `s3` and set the region, bucket, endpoint and credentials. Use a private bucket. The API checks the capture SHA-256 when accepting a full image. PostgreSQL stores the object reference and SHA-256, and can still read older database-stored images. Deploy behind HTTPS for connected handset testing.
+Build the same image with `docker build -f server/Dockerfile -t platewatch .`.
+
+Review R5: the image's runtime dependencies come from `server/runtime-package-lock.json`, which `node scripts/runtime-lock.mjs` writes from `package-lock.json` (the tree CI tests); `tests/runtimeLock.test.ts` fails when the two disagree, so after changing `pg`, `jose` or `@aws-sdk/client-s3`, update `server/runtime-package.json` to the same version and run the script. The Amazon RDS certificate authorities are `server/certs/rds-global-bundle.pem`, copied into the image as `/app/rds-ca.pem`. To refresh it (AWS adds or rotates a CA), download `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem` over that file, check the test passes, and deploy as usual; the test fails a year before any of its certificates expires. Two `--no-cache` builds of one commit gave the same runtime tree and bundle (22/12/2026). The base image is the `node:22-bookworm-slim` tag, which takes Debian and Node patch updates at each build. Supply a PostgreSQL connection string via `DATABASE_URL`, set the auth mode explicitly, and configure storage. For the local adapter, mount a writable persistent volume at `/app/platewatch-photos`. For an S3-compatible endpoint, choose `s3` and set the region, bucket, endpoint and credentials. Use a private bucket. The API checks the capture SHA-256 when accepting a full image. PostgreSQL stores the object reference and SHA-256, and can still read older database-stored images. Deploy behind HTTPS for connected handset testing.
 
 The CDK recipe under `deploy/aws` deploys this server revision to AWS (README there): RDS PostgreSQL passed as `PGHOST`/`PGUSER`/`PGPASSWORD`/`PGDATABASE` secrets (accepted in place of `DATABASE_URL`) with the RDS CA bundle baked into the image, development auth with generated tokens, photos in a private S3 bucket through the task role, and `PLATEWATCH_LIST_MODE` from the `listMode` context.
 
@@ -86,7 +88,7 @@ PostgreSQL. For a LAN `http://` address, build the app with
 | `PLATEWATCH_COUNCIL` | no | `com` | Council code for the first context of a new database, and for the data move (§4a). After that each context's council comes from the control schema |
 | `PLATEWATCH_CORS_ORIGINS` | no | `*` | Comma-separated origins (bearer tokens, no cookies) |
 | `PLATEWATCH_APP_DIR` | no | `./dist` if present | Built PWA served at `/` |
-| `PLATEWATCH_TIMEZONE` | no | `Australia/Melbourne` | Council day for shifts: the first council's time zone (§4a); after that each council's own |
+| `PLATEWATCH_TIMEZONE` | no | `Australia/Melbourne` | Council day (daily I-N sequence, reports): the first council's time zone (§4a); after that each council's own |
 | `PLATEWATCH_DEFAULT_BRANCH` | no | `parking` | Branch for an officer not in the roster |
 | `PLATEWATCH_HOT_ACK_SECONDS` | no | `60` | Time to answer the hot-list pop-up before the soft Code 1 (min 10) |
 | `PLATEWATCH_WATCHDOG_GRACE_SECONDS` | no | `20` | Extra wait before the server raises a soft Code 1 the handset did not |
@@ -121,8 +123,9 @@ PostgreSQL. For a LAN `http://` address, build the app with
    PlateWatch server, a revoked device key), sync stays paused until Save and verify succeeds.
    **Disconnect from this backend** clears the URL and token; records waiting to be sent stay on
    the device.
-3. Console → **Roster**: add the officer (staff number, name, officer number, team) and mark the
-   team supervisor and dispatch on shift today. Then **Devices** (team supervisor or compliance
+3. Console → **Roster**: add the officer (staff number, name, officer number, team). The team
+   supervisor and dispatch sign on to duty (Code 2) from the console's top bar, or by radio on
+   **Duty**. Then **Devices** (team supervisor or compliance
    lead) → **Approve**. Until then the device still issues offline;
    the server accepts the numbers once the key is approved.
 
@@ -135,8 +138,9 @@ hit (scanned or typed plate) ─▶ pop-up blocks the handset (survives a reload
    ├─ CODE 1 ────────────▶ Code 1 (red) for the whole branch
    ├─ SAFE & CLEAR (+note) ▶ logged on the plate's history (time, location, officer)
    └─ no answer by the deadline (PLATEWATCH_HOT_ACK_SECONDS, default 60)
-        ─▶ soft Code 1 (amber): dispatch + the officer's team supervisor on shift
-           (not on shift → every team supervisor on shift + the compliance lead)
+        ─▶ soft Code 1 (amber): every dispatcher and team supervisor of the branch on duty
+           (no supervisor on duty → the compliance lead on duty; nobody on duty → every
+           dispatcher signed in + the compliance lead, marked "no one was on duty")
            ─ acknowledge = radio response requested ─▶ RADIO OK (resolved)
                                                     └─ NO RESPONSE ─▶ Code 1 (red)
 Code 1: every officer handset and console in the branch: alarm + location pin; dispatch
@@ -145,6 +149,11 @@ acknowledges; cleared with an outcome (or cancelled as raised in error).
 
 - The handset raises the soft Code 1 at the deadline. If it cannot (no signal, damaged), the
   server's watchdog raises it after `PLATEWATCH_WATCHDOG_GRACE_SECONDS` (default 20).
+- The watchdog passes every 5 s. One pass runs at a time per context (council schema), also across server tasks
+  (an advisory lock: a second pass skips). Each candidate is checked again under its row lock, so one
+  resolved meanwhile is skipped and the rest of the pass carries on; an unexpected error on one is
+  logged and kept for `/api/health` (review R2). `/api/health` reports `watchdog.lastPassAt` and
+  `watchdog.stale` (no pass for 60 s) for monitoring (review R3).
 - A late SAFE & CLEAR is shown on the open soft Code 1; dispatch still confirms by radio.
 - `PLATEWATCH_RADIO_ESCALATE_SECONDS` (default 0 = manual) escalates automatically when no radio
   response is recorded in that time.
@@ -270,7 +279,7 @@ scan. The officer is never offered or shown "702e"; the wizard's offence chips r
 | `infringement_events` | `id` | Life-cycle audit: allocated, issued, cancelled, void_requested, void_approved / rejected, voided_by_reissue, rejected (business rule; statements kept in the chain), payment_recorded |
 | `scans` / `evidence` | `id` / `scan_id` | Scan metadata (+ thumbnail) / evidence JPEG, SHA-256 checked against the capture hash |
 | `observations`, `hot_events` | `id` | Timings and hot-list entry-log events |
-| `staff` / `shifts` | `id` / `(staff_id, day)` | Roster: role (officer, dispatch, team supervisor, compliance lead), team, branch, officer number; who is on shift each council day |
+| `staff` / `shifts` | `id` / `(staff_id, day)` | Roster: role (officer, dispatch, team supervisor, compliance lead), team, branch, officer number; `shifts` is the old Roster tick, kept as history (no longer read since the switchover) |
 | `hot_hits` | `id` | Each hot-list hit: plate, entry details shown on the pop-up, officer, location, deadline, answer, note |
 | `alerts` | `id` | Soft Code 1 and Code 1: recipients, status life cycle, who acknowledged / closed, outcome, escalation links |
 | `alert_locations` / `alert_receipts` / `alert_events` | — | Location trail; handsets that silenced a branch alarm; the alert's audit trail |
@@ -363,8 +372,8 @@ adds `alerts.version` for S1c); 019 adds `duty_sessions`; 029 adds Code 2 / Code
   `POST /api/duty/officers/:staffId/sign-on` / `code26` / `sign-off` with a note; each session keeps
   its source (`handset`, `console`, `radio`), who signed it on and the notes, and every change is
   audited. Signing off ends the session. `GET /api/console/duty` lists the code, source, notes and
-  last sign-off. Soft Code 1 recipients: staff with an account count when on duty, staff without
-  one from today's shifts (D35).
+  last sign-off. Soft Code 1 recipients are the staff on duty only (since the console switchover,
+  21/12/2026); the old Roster tick (`shifts`, D35) no longer counts and is kept as history.
 
 - **Peer directory (standalone, provisional)** — `GET /api/duty/peers` returns
   `{ peers: [{ id, name, officerNumber }] }` with the context's staff IDs. On-duty supervisors
@@ -466,7 +475,7 @@ Errors: `{ error: <code>, message, details? }`.
 | GET | `/api/updates?since=` | device | Infringement status and alert acknowledgements since the cursor |
 | GET | `/api/payments/lookup?plate=&at=&ref=` | device | Paid sessions from the test provider or every live gateway (`PLATEWATCH_PAYMENT_PROVIDER`); `503 payment_offline` when any live provider fails |
 | GET | `/api/console/directory` | token | Who can sign in (bootstrap flag when the roster is empty) |
-| GET/POST | `/api/console/staff` · `/staff/:id/shift` | staff / managers | Roster and today's shifts |
+| GET/POST | `/api/console/staff` | staff / managers | Roster, with who is on duty (`onShift`) |
 | POST | `/api/console/staff/:id/patrol-area` | managers | Set `{ patrolArea: { type, value } }` or clear with `{ patrolArea: null }`. The type is `patrol_zone` or `rpa`. |
 | GET | `/api/console/summary` · `/alerts` · `/alerts/:id` · `/hits` | staff | Live counts, banners (`forMe`), alert detail with trail, receipts, profile; hits feed |
 | POST | `/api/console/alerts/:id/acknowledge` · `/radio-ok` · `/escalate` · `/clear` · `/cancel` | dispatch / recipients / staff | Soft Code 1: request radio, resolve, escalate. Code 1: acknowledge, clear with an outcome, cancel as raised in error |
@@ -490,7 +499,7 @@ Errors: `{ error: <code>, message, details? }`.
 | POST | `/api/public/:council/notices/:number/checkout` | public | `{ plate }` → `{ url }` of a Stripe Checkout on the council's account |
 | POST | `/api/public/:council/notices/:number/review` | public | `{ plate, grounds, explanation, name, email, phone? }` → `{ reference }` |
 | POST | `/api/payments/stripe/webhook` | Stripe (signed) | Settles online payments; the only way a notice is marked paid online |
-| GET | `/api/console/lists` | staff | WS5: shared lists (name, type, source, owner, entries, updated) with a summary for the console's search, filters and duplicate check: `segment` (street, cross streets, side, suburb, part), `externalId`, `displayId`, `patrolZone`, `rpa`, `payStay`, `meters`, `codes` (sign codes and untimed controls), and for permit and hot lists `plates` and `permitNos` |
+| GET | `/api/console/lists` | staff | WS5: shared lists (name, type, source, owner, entries, updated) with a summary for the console's search, filters and duplicate check: `segment` (street, cross streets, side, suburb, part), `externalId`, `displayId`, `patrolZone`, `rpa`, `payStay`, `meters`, `codes` (sign codes and untimed controls), and for permit and hot lists `plates` and `permitNos`. Review F5: pages of up to 5,000 by id; `next` names the last id when more follow (`?after=<id>` for the next page, `truncated: true` on every page but the last); the first page also carries `total` and `nameDuplicates` over every list. The console fetches every page |
 | POST | `/api/console/lists/publish` · `/lists/:id/delete` | managers | Publish `{ lists, from, mergeDuplicates? }` as system lists to every handset (the console's version wins); delete one everywhere. Audited. A permit or hot list whose name matches a list already held, or another list in the batch (`listNameKey`: case, punctuation and leading zeros ignored, so COPP-RPA-9 = COPP-RPA-09), is never published as a second list (owner 18/12/2026): `checkOnly` reports `duplicates { count, groups[{ type, incoming, held }] }`; a publish is refused with 409 `duplicate_names` unless `mergeDuplicates`, which merges each group into one list (a held ID is kept; one entry per plate, the file's entry wins where they disagree) and answers `mergedDuplicates` |
 | GET | `/api/console/lists/:id` | staff | Owner 18/12/2026: one list in full (`list` with its entries), `editable` (managers; permit and hot lists; in EnforcementMAPS mode system lists only), `repeated` (plates entered more than once) |
 | PUT | `/api/console/lists/:id` | managers | Owner 18/12/2026: save a permit or hot list edited in the console `{ baseUpdatedAt, list: { name, notes, entries }, dedupe? }`. Plates and keys are normalised and dates checked. 409 `changed` when the list changed after it was opened; 409 `duplicate_entries` when a plate is entered twice (`dedupe` keeps one entry per plate: the latest added, blanks filled from the others); 409 `duplicate_name` when another list has the same name (merge them instead). Answers `{ entries, added, changed, removed, merged }`; audited as `list_edited`; handsets get it at their next sync |
@@ -582,7 +591,7 @@ the analytics (14 checks, two officer handsets, production CSP, no console error
 | BE-4 | Deadline before the soft Code 1 | **DECISION REQUIRED**: 60 s default (`PLATEWATCH_HOT_ACK_SECONDS`) |
 | BE-5 | Device key approval | One manager (production: attestation + two-person approval) |
 | BE-6 | Customer payment status | Simulated from the console (no council infringement system) |
-| BE-7 | Soft Code 1 recipients | **Resolved 25/11**: dispatch + the officer's team supervisor on shift; otherwise every team supervisor on shift + the compliance lead |
+| BE-7 | Soft Code 1 recipients | **Resolved 25/11**: dispatch + the officer's team supervisor on shift; otherwise every team supervisor on shift + the compliance lead. Since 21/12/2026 "on shift" means on duty (a Code 2/26 session), not the Roster tick. **Changed 22/12/2026 (owner, review F1):** only staff on duty are notified: every dispatcher on duty and every team supervisor on duty in the officer's branch, whatever their team; with no supervisor on duty, the compliance leads on duty in the branch. With nobody on duty it falls back to every dispatcher signed in and the branch's compliance leads, marked `uncovered`. Recipients are kept as notified at the time; staff who come on duty in the branch see an open soft Code 1 without a new chime. Who may act on it is unchanged (dispatch, or a recipient). Full Code 1 is unchanged |
 | BE-8 | Grace after paid to | 5 minutes (as built; OQ30 open) |
 | BE-9 | Background location for Code 1 | PWA stops GPS in the background: native background location needed (**DECISION REQUIRED** for the APK) |
 | BE-10 | Name of the safe answer | **OWNER VALIDATION REQUIRED**: "SAFE & CLEAR" (alternatives: "Code 4", "OSC — officer safe & clear") |
@@ -593,5 +602,5 @@ the analytics (14 checks, two officer handsets, production CSP, no console error
 | BE-16 | A list deleted elsewhere (WS5) | Applied on each handset as if deleted there (its sightings on that list go too, as on a local delete), but only once those sightings have been sent; a later local edit keeps the list |
 | BE-17 | Publishing system lists in EnforcementMAPS mode (WS5) | Console **Lists** publishes the lists in a PlateWatch backup file. A CSV / CivicMAPS import in the console itself is not built yet |
 | BE-18 | Shared handsets in EnforcementMAPS mode (WS5) | The list cursor is kept per officer, so an officer who signs in on a handset another officer used receives all of their own lists. The previous officer's lists stay on the handset (the server refuses changes to them: `not_yours`). **DECISION REQUIRED**: on a change of officer, should the handset hide or remove the previous officer's lists once they are sent? |
-| BE-19 | Safety rules where PlateWatch and the rebuild differed (WS4 S1c) | **ANSWERED (owner, 13/12/2026, WS4 D41): adopt the rebuild's rules on both route names.** (1) **Own alert:** the officer an alert is about (a staff member whose officer number is the alert's) never acknowledges, resolves, escalates or clears it from the console; they may only cancel their own Code 1 as raised in error (403 `own_alert` otherwise), so a coerced officer cannot make the alarm go away. (2) **Console visibility:** dispatch sees every alert; a supervisor or compliance lead sees every Code 1, alerts about themselves and the soft Code 1s addressed to them, on `/api/safety/alerts` (open and recent), `/api/console/alerts` and its detail (404 otherwise). `forMe` stays on the old list. |
+| BE-19 | Safety rules where PlateWatch and the rebuild differed (WS4 S1c) | **ANSWERED (owner, 13/12/2026, WS4 D41): adopt the rebuild's rules on both route names.** (1) **Own alert:** the officer an alert is about (a staff member whose officer number is the alert's) never acknowledges, resolves, escalates or clears it from the console; they may only cancel their own Code 1 as raised in error (403 `own_alert` otherwise), so a coerced officer cannot make the alarm go away. (2) **Console visibility:** dispatch sees every alert; a supervisor or compliance lead sees every Code 1, alerts about themselves and the soft Code 1s addressed to them (and, since 22/12/2026, an open soft Code 1 of their branch while they are on duty), on `/api/safety/alerts` (open and recent), `/api/console/alerts` and its detail (404 otherwise). `forMe` stays on the old list. |
 | BE-14 | Handset swapped mid-shift | The new handset continues the officer's daily I-N sequence from the backend on its first sync; one that issues **before** that sync (offline) can collide with the old handset's numbers and is refused (`sequence`) |

@@ -58,7 +58,7 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
 
   beforeAll(async () => {
     db = (await openContext({ url: URL_! }, schema)).db;
-    const app = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', now: () => clock, safety: SAFETY });
+    const app = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', now: () => clock, safety: SAFETY });
     server = createServer((req, res) => void app(req, res));
     await new Promise<void>((r) => server.listen(0, r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -71,8 +71,8 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
       { id: 'S9', name: 'Sgt Patrol', role: 'team_supervisor', team: 'B', officerNumber: '9901' },
     ];
     for (const [i, st] of roster.entries()) expect((await call('POST', '/api/console/staff', i ? { staff: 'S1', body: st } : { consoleToken: true, body: st })).status).toBe(200);
-    await call('POST', '/api/console/staff/S1/shift', { staff: 'S1', body: { day: '2026-11-21', on: true } });
-    await call('POST', '/api/console/staff/S9/shift', { staff: 'S1', body: { day: '2026-11-21', on: true } });
+    // On duty by radio (D52): the Roster tick is gone since the console switchover.
+    for (const id of ['S1', 'S9']) expect((await call('POST', `/api/duty/officers/${id}/sign-on`, { staff: 'S1', body: {} })).json).toMatchObject({ status: 'on' });
     await db.query("update staff set account_id = $1 where id = 'O4471'", [accountOf4471]);
     // Two handsets with an officer number, and two registered without one ("unknown").
     for (const officer of ['4471', '5123', '9901', 'anonA', 'anonB']) {
@@ -270,7 +270,7 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
     await call('POST', '/api/safety/hot-list-hits', { officer: '9901', body: h });
     clock += 60_000;
     const soft = (await call('POST', `/api/safety/hot-list-hits/${h.id}/soft-code1`, { officer: '9901', body: {} })).json.alert;
-    expect(soft.recipients).toMatchObject({ fallback: false }); // addressed to S9: their own team's supervisor on shift
+    expect(soft.recipients).toMatchObject({ fallback: false }); // addressed to the team supervisors on duty, S9 among them (review F1)
     const seen = (await consoleFeed('S9')).json.alerts.find((a: { id: string }) => a.id === soft.id);
     expect(seen).toMatchObject({ kind: 'soft_code1', actions: [] });
     for (const action of ['acknowledge', 'radio_ok', 'escalate']) {
@@ -288,6 +288,8 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
   });
 
   it('BE-19: a supervisor sees every Code 1, their own alerts and the soft Code 1s addressed to them; dispatch sees all', async () => {
+    // Review F1: every team supervisor on duty is addressed, so S9 (team B) is off duty here.
+    expect((await call('POST', '/api/duty/officers/S9/sign-off', { staff: 'S1', body: {} })).json).toMatchObject({ status: 'off' });
     const h = newHit();
     await call('POST', '/api/safety/hot-list-hits', { body: h }); // officer 4471, team A: addressed to S1
     clock += 60_000;
@@ -308,6 +310,7 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
     expect(await old('S9')).not.toContain(soft);
     expect(await old('D1')).toContain(soft);
     expect((await call('POST', `/api/safety/code1/${c1}/cancel`, { officer: '5123', body: { reason: 'test' } })).status).toBe(200);
+    expect((await call('POST', '/api/duty/officers/S9/sign-on', { staff: 'S1', body: {} })).json).toMatchObject({ status: 'on' });
   });
 
   it("an officer's CODE 1 and a console escalation of the same soft Code 1 at once: no deadlock, one Code 1", async () => {
@@ -336,7 +339,7 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
   });
 
   it('hosted: the aliases are not served (CivicMAPS answers them, D34); CORS allows Idempotency-Key', async () => {
-    const hosted = createApp(db, { council: 'com', corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, principal: { userId: accountOf4471, contextId: randomUUID(), name: 'Officer 4471', officerNumber: '4471', role: 'FIELD_OFFICER', roleTier: null, team: null } as never });
+    const hosted = createApp(db, { council: 'com', corsOrigins: ['*'], version: 'test', safety: SAFETY, principal: { userId: accountOf4471, contextId: randomUUID(), name: 'Officer 4471', officerNumber: '4471', role: 'FIELD_OFFICER', roleTier: null, team: null } as never });
     const srv = createServer((req, res) => void hosted(req, res));
     await new Promise<void>((r) => srv.listen(0, r));
     try {

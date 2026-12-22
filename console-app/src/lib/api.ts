@@ -1,7 +1,7 @@
 /**
  * PlateWatch console API client. The sign-in is kept in sessionStorage under the same key and
- * shape as the current console (server/console/console.js), so staff can move between the two
- * consoles during the port without signing in again.
+ * shape as the old console had (server/console/console.js, removed at the switchover), so a tab
+ * signed in before the switchover stays signed in.
  */
 export type Role = 'officer' | 'dispatch' | 'team_supervisor' | 'compliance_lead';
 export const ROLE_LABEL: Record<Role, string> = { officer: 'Officer', dispatch: 'Dispatch', team_supervisor: 'Team supervisor', compliance_lead: 'Compliance lead' };

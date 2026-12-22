@@ -149,3 +149,15 @@ describe('package 4: pass lifecycle', () => {
     expect(closePass(c, r.plans[0]!, 'unanswered', T(10, 4))[sideOf(northA).key]![0]!.outcome).toBe('confirmed');
   });
 });
+
+it('reanchors 19 readings without moving the opposite side or the next pass', () => {
+  const cars = Array.from({ length: 19 }, (_, i) => obs(northA, 'car' + i, T(9, i)));
+  const opposite = obs(southA, 'other', T(9));
+  const first = plan([...cars, opposite]);
+  expect(first.plans).toHaveLength(2);
+  const north = first.plans.find(p => p.anchorId === 'car18')!;
+  const frozen = freezePass(first.book, north, T(10, 18));
+  const next = plan([...cars.slice(0, -1), opposite, obs(northA, 'next', T(10, 20))], frozen, T(10, 21));
+  expect(next.plans.map(p => p.anchorId).sort()).toEqual(['car17', 'next', 'other']);
+  expect(next.plans.find(p => p.passId === north.passId)?.expiresAt).toBe(T(10, 17));
+});

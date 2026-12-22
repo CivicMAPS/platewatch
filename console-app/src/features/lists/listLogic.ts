@@ -1,8 +1,10 @@
 /**
- * Lists page logic, ported from the current console (server/console/console.js) so both consoles
- * search, filter and find duplicates the same way. Kept free of React so tests/consoleListLogic.test.ts
+ * Lists page logic, ported from the old console (server/console/console.js, removed at the switchover), which
+ * searched, filtered and found duplicates the same way. Kept free of React so tests/consoleListLogic.test.ts
  * can check it directly.
  */
+
+import { partsIn } from '../../lib/councilTime';
 
 export type ListType = 'timed' | 'permit_zone' | 'allow' | 'hot';
 export type Segment = { street: string; fromStreet: string; toStreet: string; side: string; suburb: string; subFrom: string; subTo: string; placed: boolean };
@@ -10,11 +12,36 @@ export type Segment = { street: string; fromStreet: string; toStreet: string; si
 export type ListSummary = {
   id: string; type: ListType | string; source: 'system' | 'officer' | string; ownerOfficer?: string | null; name: string | null;
   entries: number | null; updatedAt: number; updatedBy?: string | null; segment?: Segment;
-  externalId?: string; displayId?: string; patrolZone?: string; patrolZoneName?: string; rpa?: string; councilCode?: string;
+  externalId?: string; displayId?: string; patrolZone?: string; patrolZoneName?: string; rpa?: string; acceptedAreas?: string[]; councilCode?: string;
   payStay: string[]; meters: string[]; codes: string[]; plates?: string[]; permitNos?: string[];
 };
 export type NameGroup = { type: string; key?: string; ids: string[] };
-export type ListsResponse = { mode: 'enforcementmaps' | 'development' | string; council: string | null; nameDuplicates: NameGroup[]; lists: ListSummary[] };
+export type ListsResponse = { mode: 'enforcementmaps' | 'development' | string; council: string | null; nameDuplicates: NameGroup[]; lists: ListSummary[];
+  /** Review F5: every list on the server; a page that stops short says `truncated` and names the `next` one. */
+  total?: number; truncated?: boolean; next?: string };
+
+/** Review F5: at most this many pages (5,000 lists each) are fetched; past it the page says the summary is incomplete. */
+export const MAX_LIST_PAGES = 40;
+
+/**
+ * Review F5: every list, page by page (GET /api/console/lists?after=), in the order the page shows them
+ * (source, type, name, id). Name duplicates come with the first page. Kept free of React for tests.
+ */
+export async function fetchAllLists(get: (path: string) => Promise<ListsResponse>): Promise<ListsResponse> {
+  const first = await get('/api/console/lists');
+  const lists = [...first.lists];
+  let page = first;
+  for (let n = 1; page.next && n < MAX_LIST_PAGES; n++) {
+    page = await get(`/api/console/lists?after=${encodeURIComponent(page.next)}`);
+    lists.push(...page.lists);
+  }
+  const seen = new Set<string>();
+  const unique = lists.filter((l) => (seen.has(l.id) ? false : (seen.add(l.id), true)));
+  const key = (l: ListSummary) => [l.source, l.type, l.name ?? '\uffff', l.id];
+  unique.sort((x, y) => { const a = key(x), b = key(y); for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i]! < b[i]! ? -1 : 1; return 0; });
+  const { next: _next, ...rest } = first;
+  return { ...rest, lists: unique, total: first.total ?? unique.length, truncated: !!page.next };
+}
 
 export type Show = '' | 'names' | 'duplicates' | 'unsigned' | 'unplaced' | 'selected';
 export type ListFilters = { q: string; type: string; source: string; pea: string; rpa: string; show: Show };
@@ -65,7 +92,7 @@ export const isUnplaced = (l: ListSummary) => isKerb(l) && !(l.segment && l.segm
 /** Every word of the search must appear in the list's name, street, cross streets, suburb, IDs, zones, payment numbers, signs or permits. */
 function haystack(l: ListSummary) {
   const g: Partial<Segment> = l.segment || {};
-  return [l.name, g.street, g.fromStreet, g.toStreet, g.suburb, g.subFrom, g.subTo, l.externalId, l.displayId, l.patrolZoneName, l.patrolZone && `pea ${l.patrolZone}`, l.rpa && `rpa ${l.rpa}`,
+  return [l.name, g.street, g.fromStreet, g.toStreet, g.suburb, g.subFrom, g.subTo, l.externalId, l.displayId, l.patrolZoneName, l.patrolZone && `pea ${l.patrolZone}`, l.rpa && `rpa ${l.rpa}`, ...(l.acceptedAreas || []).map((a) => `rpa ${a}`),
     ...(l.payStay || []), ...(l.meters || []), ...(l.codes || []).map(controlLabel), ...(l.codes || []), ...(l.plates || []), ...(l.permitNos || []), l.ownerOfficer, l.updatedBy]
     .filter(Boolean).join(' ').toLowerCase();
 }
@@ -75,7 +102,7 @@ export function filterLists(all: ListSummary[], f: ListFilters, dup: Map<string,
     (!f.type || l.type === f.type) &&
     (!f.source || l.source === f.source) &&
     (!f.pea || (f.pea === '-' ? !l.patrolZone : l.patrolZone === f.pea)) &&
-    (!f.rpa || (f.rpa === '-' ? !l.rpa : String(l.rpa || '').toUpperCase() === f.rpa)) &&
+    (!f.rpa || (f.rpa === '-' ? !l.rpa : kerbAreasOf(l).includes(f.rpa))) &&
     (f.show !== 'duplicates' || dup.has(l.id)) &&
     (f.show !== 'names' || named.has(l.id)) &&
     (f.show !== 'unsigned' || (l.type === 'timed' && !(l.codes || []).length)) &&
@@ -90,15 +117,18 @@ export function filterLists(all: ListSummary[], f: ListFilters, dup: Map<string,
 const naturally = (x: string, y: string) => x.localeCompare(y, 'en', { numeric: true });
 /** The PEA and RPA values the filters offer, in natural order. */
 export const zonesOf = (all: ListSummary[]) => [...new Set(all.map((l) => l.patrolZone).filter((z): z is string => !!z))].sort(naturally);
-export const areasOf = (all: ListSummary[]) => [...new Set(all.map((l) => (l.rpa ? String(l.rpa).toUpperCase() : '')).filter(Boolean))].sort(naturally);
+/** A kerb's own RPA and the other areas it accepts (WS7), upper case. */
+export const kerbAreasOf = (l: ListSummary) => [...(l.rpa ? [String(l.rpa).toUpperCase()] : []), ...(l.acceptedAreas || []).map((a) => a.toUpperCase())];
+export const areasOf = (all: ListSummary[]) => [...new Set(all.flatMap(kerbAreasOf))].sort(naturally);
 
 /** The second line of a list's row: suburb, PEA, RPA, payment numbers and signs. */
 export function whereLine(l: ListSummary) {
-  return [l.segment?.suburb, l.patrolZone && `PEA ${l.patrolZone}`, l.rpa && `RPA ${l.rpa}`, l.payStay?.length && `PayStay ${l.payStay.join(', ')}`,
+  return [l.segment?.suburb, l.patrolZone && `PEA ${l.patrolZone}`, l.rpa && `RPA ${l.rpa}${l.acceptedAreas?.length ? ` (+${l.acceptedAreas.join(', ')})` : ''}`, l.payStay?.length && `PayStay ${l.payStay.join(', ')}`,
     l.meters?.length && `Meter ${l.meters.join(', ')}`, l.codes?.length && l.codes.map(controlLabel).join(' · ')].filter(Boolean).join(' · ');
 }
 
-const hhmm = (v: number) => { const d = new Date(v); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+/** hh:mm in the council's time zone (review F8). */
+const hhmm = (v: number) => { const d = partsIn(v); return `${String(d.h).padStart(2, '0')}:${String(d.mi).padStart(2, '0')}`; };
 /** A delete check's warning when lists were scanned today: officers may have timings running on them (16/12/2026). */
 export function scannedWarning(lists: number, last?: number) {
   if (!lists) return '';

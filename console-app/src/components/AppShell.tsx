@@ -136,7 +136,7 @@ function Code2Button({ auth, signOut }: { auth: Auth | null; signOut: () => unkn
     void qc.invalidateQueries({ queryKey: ['duty-me'] });
     void qc.invalidateQueries({ queryKey: ['duty'] });
   };
-  const label = !on ? 'Code 2' : `${me.data.code === 'code26' ? 'CODE 26' : 'CODE 2'} · ${hhmm(me.data.session!.signedOnAt)}`;
+  const label = !on ? 'Code 2' : `${me.data.code === 'code26' ? 'CODE 26' : 'CODE 2'} · ${hhmm(me.data.session!.signedOnAt, auth?.timeZone)}`;
   return (
     <button type="button" data-testid="code2-top" disabled={busy} onClick={() => void go()} title={on ? 'On duty. Tap to sign off.' : 'Sign on for duty (Code 2)'}
       className={`whitespace-nowrap rounded-full px-3 py-1 text-xs font-bold sm:text-sm ${on ? 'bg-status-active text-white' : 'border border-white/60 text-white hover:bg-white/10'}`}>

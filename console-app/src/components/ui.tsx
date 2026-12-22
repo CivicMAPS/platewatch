@@ -1,19 +1,20 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { imageUrl } from '../lib/api';
+import { zonedClock, zonedStamp } from '../lib/councilTime';
 
-/** Shared display parts, as the current console draws them (server/console/console.js). */
+/** Shared display parts, as the old console drew them (server/console/console.js, removed at the switchover). */
 export type Tone = 'alert' | 'pending' | 'active' | 'inactive' | 'issued' | 'code1';
 export const Pill = ({ tone, children }: { tone: Tone; children: ReactNode }) => <span className={`pill ${tone}`}>{children}</span>;
 export const Plate = ({ plate }: { plate?: string | null }) => <span className="plate">{plate || '—'}</span>;
 
 const pad = (n: number) => String(n).padStart(2, '0');
-/** dd/mm/yyyy hh:mm:ss in the browser's time, as the current console shows it. */
+/** dd/mm/yyyy hh:mm:ss in the council's time zone (review F8). */
 export const stamp = (v: number | string | null | undefined) => {
   if (v === null || v === undefined) return '—';
-  const d = new Date(v);
-  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return zonedStamp(v);
 };
-export const clock = (v: number | string) => { const d = new Date(v); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+/** hh:mm:ss in the council's time zone (review F8). */
+export const clock = zonedClock;
 export const elapsed = (since: number, now = Date.now()) => { const s = Math.max(0, Math.floor((now - since) / 1000)); return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`; };
 /** An infringement number in its printed groups. */
 export const fmtIN = (n: string) => (n && n.length === 20 ? `${n.slice(0, 5)} ${n.slice(5, 11)} ${n.slice(11, 14)} ${n.slice(14, 18)} ${n.slice(18)}` : n);

@@ -287,12 +287,12 @@ try {
   const dtap = async (sel) => { await dshown(sel); await desk.click(sel); };
   const dtype = async (sel, value) => { await dshown(sel); await desk.$eval(sel, (el) => { el.value = ''; }); await desk.type(sel, value); };
   const dtext = (sel) => desk.$eval(sel, (el) => el.textContent.replace(/\s+/g, ' ').trim());
-  await desk.goto(`${ORIGIN}/console/next/`);
+  await desk.goto(`${ORIGIN}/console/`);
   await dtype('[data-testid=account-login] input[name=identifier]', 'lead@example.test');
   await dtype('[data-testid=account-login] input[name=password]', 'lead-password-0001');
   await desk.click('[data-testid=account-login] button[type=submit]');
   await dshown('[data-testid=app-shell], nav');
-  await desk.goto(`${ORIGIN}/console/next/accounts`);
+  await desk.goto(`${ORIGIN}/console/accounts`);
   await dshown('[data-testid=page-accounts]');
   await dshown('[data-account-card="4471"]');
   const groupsSeen = await desk.$$eval('[data-testid=page-accounts] p.uppercase', (els) => els.map((e) => e.textContent.trim()));
@@ -341,7 +341,7 @@ try {
 
   // Audit (owner decision 3g, 19/12/2026): the page opens blank; a trail shows only for a person picked
   // on purpose. Each officer's council account events are in their own trail (About them).
-  await desk.goto(`${ORIGIN}/console/next/audit`);
+  await desk.goto(`${ORIGIN}/console/audit`);
   await dshown('[data-testid=audit-search]');
   if (await desk.$('[data-trail-action], [data-testid=audit-matches]')) throw new Error('Audit must open blank');
   const trailOf = async (officer, want) => {

@@ -4,7 +4,7 @@
  * The review queue lives in memory, so each timing started at the read is noted here until its
  * plate is reviewed; what is left on the next start is reviewed from the saved evidence photo.
  */
-import { deleteKv, getKvsByPrefix, putKv } from './db';
+import { db, deleteKv, getKvsByPrefix, putKv } from './db';
 import type { Decision } from './engine';
 import type { Observation, ScanRecord } from './types';
 
@@ -25,6 +25,8 @@ interface ReviewCapture {
   state?: string;
   stateSource?: 'ocr' | 'inferred' | 'officer';
   badge?: string;
+  variants?: string[];
+  votes?: Record<string, number>;
 }
 
 export type PatrolReviewEntry = ReviewCapture & (
@@ -60,4 +62,14 @@ export function evidenceGeometry(e: Pick<PatrolReviewEntry, 'box' | 'frameWidth'
     frameHeight: Math.round(e.frameHeight * scale),
     box: { x: e.box.x * scale, y: e.box.y * scale, width: e.box.width * scale, height: e.box.height * scale },
   };
+}
+
+// Native reports can arrive after the scan is saved. Never recreate a settled
+// review, or overwrite its original plate, image geometry or capture time.
+export async function updateReviewReadings(scanId: string, variants: readonly string[], votes?: Record<string, number>): Promise<void> {
+  const tx = (await db()).transaction('kv', 'readwrite');
+  const key = PREFIX + scanId;
+  const entry = await tx.store.get(key) as PatrolReviewEntry | undefined;
+  if (entry) await tx.store.put({ ...entry, variants: [...variants], votes }, key);
+  await tx.done;
 }

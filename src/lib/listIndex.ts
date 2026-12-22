@@ -57,6 +57,7 @@ function fields(l: TimedList): Field[] {
   add('zone', 'Patrol zone', l.patrolZone);
   add('zone', 'Zone name', l.patrolZoneName);
   add('rpa', 'RPA', l.rpa);
+  for (const a of l.acceptedAreas ?? []) add('rpa', 'RPA', a);
   add('street', 'Road segment', l.segment.street);
   add('cross', 'Between', l.segment.fromStreet);
   add('cross', 'And', l.segment.toStreet);
@@ -458,7 +459,7 @@ const paymentOf = (l: BrowsableList) => (l.type === 'timed' ? l.payment : undefi
 function optionSources(categories: ReadonlySet<SearchCategory>, provider: PaymentProvider | null): OptionSource[] {
   const out: OptionSource[] = [];
   if (categories.has('zone')) out.push({ category: 'zone', kinds: ['zone'], label: 'Patrol zone', word: 'zone', values: (l) => [zoneKey(l) === NO_ZONE ? undefined : zoneKey(l)] });
-  if (categories.has('rpa')) out.push({ category: 'rpa', kinds: ['rpa'], label: 'RPA', word: 'rpa', values: (l) => [l.rpa] });
+  if (categories.has('rpa')) out.push({ category: 'rpa', kinds: ['rpa'], label: 'RPA', word: 'rpa', values: (l) => [l.rpa, ...(l.acceptedAreas ?? [])] });
   if (categories.has('street')) out.push({ category: 'street', kinds: ['street'], label: 'Street', word: '', values: (l) => [l.segment.street] });
   if (categories.has('parking_area')) {
     if (provider !== 'paystay') {

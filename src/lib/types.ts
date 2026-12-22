@@ -232,6 +232,11 @@ export interface TimedList extends BaseList {
   patrolZoneName?: string;
   /** Residential permit area, e.g. "12". */
   rpa?: string;
+  /**
+   * Other permit areas this kerb accepts besides `rpa` (WS7, owner 21/12/2026): a boundary street
+   * signed for both areas and their border permits, e.g. rpa 23 with ["24", "23B", "24B"].
+   */
+  acceptedAreas?: string[];
   /** Council road segment ID (e.g. City of Melbourne road corridor 20055). */
   roadSegmentId?: string;
   /** Bay numbers in this list; with the parking area they make each bay's kerb sign (645 + 58). */
@@ -334,6 +339,8 @@ export interface PermitZoneList extends BaseList {
   segment: StreetSegment;
   councilCode: string;
   rpa: string;
+  /** Other permit areas this zone accepts besides `rpa` (WS7), as on a timed kerb. */
+  acceptedAreas?: string[];
   /** Imported kerb: the dataset extent ID ("<segment_id>:<side>:<part>"), and its patrol zone. */
   externalId?: string;
   patrolZone?: string;
@@ -392,7 +399,11 @@ export interface CaptureMeta {
    * zone was in force, so no schedule). Signs and list types can change on re-import; a correction
    * re-checks the scan under what applied when it was taken.
    */
-  permitZone?: { councilCode: string; rpa: string; segment: StreetSegment; schedule?: PermitZonePeriod[] };
+  permitZone?: {
+    councilCode: string; rpa: string; segment: StreetSegment; schedule?: PermitZonePeriod[];
+    /** The other areas the zone accepted at the scan (WS7); a permit added later is checked against these. */
+    acceptedAreas?: string[];
+  };
   /**
    * The officer signed in when the photo was taken (review R06): who captured it, whoever later sends
    * it. Absent on scans from before 1.6.7, and when no officer was set.
@@ -692,7 +703,12 @@ export interface ScanRecord {
   timingHeld?: true;
   /** Overstay alert dismissed by the officer after checking the vehicle. */
   /** `offenceCode`: the offence alert dismissed (DRTV or a warning, owner 15/12/2026). */
-  alertDismissal?: { reason: DismissReason; at: number; offenceCode?: '701' | '702' | '728' };
+  /**
+   * Field report 22/12/2026: a permit-zone flag dismissed for a displayed visitor permit or a physical
+   * RPA also keeps the officer who dismissed it and, for an RPA, the permit as entered. The scan's
+   * outcome stays as read (`permit_unconfirmed`): the dismissal records why no 728 followed.
+   */
+  alertDismissal?: { reason: DismissReason; at: number; offenceCode?: '701' | '702' | '728'; officerNumber?: string; permit?: DisplayedPermit };
   /** Owner 15/12/2026: an official warning recorded instead of an infringement. */
   warning?: OfficialWarning;
   /**
@@ -717,6 +733,15 @@ export interface ScanRecord {
   fieldPermit?: {
     permitNo: string;
     addedAt: number;
+    /** Officer signed in when it was added (field report 22/12/2026); absent on earlier records. */
+    officerNumber?: string;
+    /** Added from the record after the scan, not at the read (field report 22/12/2026). */
+    afterScan?: true;
+    /**
+     * The permit as entered (Codex review on #144): kept on the scan whether or not it became the
+     * plate's permit tag, so the scan shows why it covered (or did not cover) the zone at the time.
+     */
+    details?: { council: string; types: PermitType[]; area?: string; street?: string; validFrom?: string; validTo: string };
     photo?: EvidencePhoto;
     read: { filled: string[]; changed: string[] };
     plateOnPermit: 'match' | 'similar' | 'other' | 'not_found' | 'not_read';
@@ -798,7 +823,18 @@ export interface DismissedCapture {
 export type ObservationStatus = 'active' | 'expired' | 'reset' | 'dismissed' | 'issued';
 
 /** Why an officer dismissed an overstay alert after checking the vehicle. */
-export type DismissReason = 'ticket_displayed' | 'disability_permit' | 'permit_displayed' | 'emergency_vehicle' | 'driver_returned' | 'warning';
+export type DismissReason = 'ticket_displayed' | 'disability_permit' | 'permit_displayed' | 'emergency_vehicle' | 'driver_returned' | 'warning'
+  /** Field report 22/12/2026: a permit-zone (728) flag dismissed at the vehicle. */
+  | 'visitor_permit' | 'rpa_displayed';
+
+/** The permit the officer saw displayed when dismissing a permit-zone flag (field report 22/12/2026). */
+export interface DisplayedPermit {
+  permitNo?: string;
+  /** Residential parking area on the permit (RPA). */
+  area?: string;
+  validFrom?: string;
+  validTo?: string;
+}
 
 /**
  * Owner 15/12/2026: an official warning recorded for an offence instead of an infringement. Kept on

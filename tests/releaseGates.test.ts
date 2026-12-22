@@ -180,3 +180,28 @@ describe('the ZQ310 gate blocks live issuance, not field-test releases (owner 15
     expect(() => checkService('https://platewatch.civicmaps.com.au', 'hand', 0, true)).toThrow(/Confirm the physical copy/);
   });
 });
+
+describe('release gates summary (review F7)', () => {
+  const feature = { id: SERVER_GATE, kind: 'server-feature', server: 'http://127.0.0.1:9', feature: 'handoff-1.1', requires: 'x', satisfiedBy: deployed };
+  const print = { id: 'zq310-field-validation', kind: 'notice-approval', blocks: 'live-issuance', requires: 'x', satisfiedBy: null };
+  const last = (out: string) => out.trim().split('\n').at(-1)!;
+
+  it('says live issuance stays blocked while a live-issuance gate is open, and names skipped live checks', async () => {
+    const r = await checkAsync({ gates: [{ id: GATE, satisfiedBy: satisfied }, feature, print] }, '--offline');
+    expect(r.code).toBe(0);
+    expect(last(r.out)).toBe('Release gates: the release may go (2 of 3 satisfied, 1 without the live check (--offline)). LIVE ISSUANCE STAYS BLOCKED: zq310-field-validation open.');
+    expect(last(r.out)).not.toMatch(/all \d+ satisfied/);
+  });
+
+  it('says so plainly when every gate is satisfied', async () => {
+    const r = await checkAsync({ gates: [{ id: GATE, satisfiedBy: satisfied }] });
+    expect(r.code).toBe(0);
+    expect(last(r.out)).toBe('Release gates: the release may go (1 of 1 satisfied). Live issuance: no gate open.');
+  });
+
+  it('an unreachable server still blocks the release', async () => {
+    const r = await checkAsync({ gates: [feature, print] });
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/could not reach http:\/\/127\.0\.0\.1:9\/api\/health/);
+  });
+});

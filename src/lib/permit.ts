@@ -21,16 +21,16 @@ export const PERMIT_TYPE_LABEL: Record<PermitType, string> = {
 };
 
 /**
- * City of Port Phillip permit numbers ("PKRP/04701/2026"), owner direction 30/11/2026:
- * PKRP resident; PKRC resident concession; PKCB combined resident + foreshore; PKCC community
- * service / club (valid in its parking area, plus free foreshore parking, still time-limited); PKFS foreshore.
- * Owner direction 9/12/2026: a resident permit applies outside its registered address only (RP),
- * not across the whole parking area.
+ * City of Port Phillip permit numbers ("PKRP/04701/2026"), owner's permit code table of 21/12/2026,
+ * which replaces the 9/12/2026 address-only rule:
+ * PKRP resident: anywhere in its parking area; PKRC resident combined / concession and PKCB combined:
+ * its parking area plus foreshore parking; PKCC concession / community service: its parking area plus
+ * foreshore parking (still time-limited); PKFS foreshore only.
  */
 export const COPP_PERMIT_PREFIXES: Record<string, PermitType[]> = {
-  PKRP: ['RP'],
-  PKRC: ['RP'],
-  PKCB: ['RP', 'FS'],
+  PKRP: ['RPA'],
+  PKRC: ['RPA', 'FS'],
+  PKCB: ['RPA', 'FS'],
   PKCC: ['CS', 'FS'],
   PKFS: ['FS'],
 };

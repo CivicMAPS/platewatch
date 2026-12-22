@@ -10,31 +10,39 @@ export type DutyRow = {
   code: DutyCode; source: DutySource | null; signedOnBy: string | null; note: string | null;
   availabilitySince: string | null; availabilityNote: string | null; availabilityBy: string | null;
   lastSignedOffAt: string | null;
-  /** Roster-only staff ticked for today in the old console, with no Code 2 yet (until the switchover). */
-  shiftTick?: boolean;
 };
 export type RadioAction = 'code2' | 'code26' | 'sign-off';
 
 const pad = (n: number) => String(n).padStart(2, '0');
-export const hhmm = (v: string | number) => { const d = new Date(v); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+/** Duty times are the council's (review F8, 22/12/2026), as Sightings shows them: a desk whose clock is
+ * set to another zone must not read a shift start on another day or hour. */
+export const COUNCIL_ZONE = 'Australia/Melbourne';
+const fmt = new Map<string, Intl.DateTimeFormat>();
+/** Year, month, day, hour and minute of a moment in a time zone. */
+function partsIn(v: string | number, tz: string) {
+  let f = fmt.get(tz);
+  if (!f) fmt.set(tz, (f = new Intl.DateTimeFormat('en-AU', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })));
+  const p = Object.fromEntries(f.formatToParts(new Date(v)).map((x) => [x.type, Number(x.value)]));
+  return { y: p.year!, m: p.month!, d: p.day!, h: p.hour!, min: p.minute! };
+}
+export const hhmm = (v: string | number, tz = COUNCIL_ZONE) => { const p = partsIn(v, tz); return `${pad(p.h)}:${pad(p.min)}`; };
 
-/** The day word for "since": none today, "yesterday", else the date (19/12). */
-export function dayWord(v: string | number, now: number): string {
-  const d = new Date(v);
-  const start = new Date(now); start.setHours(0, 0, 0, 0);
-  if (d.getTime() >= start.getTime()) return '';
-  const y = new Date(start); y.setDate(y.getDate() - 1);
-  return d.getTime() >= y.getTime() ? 'yesterday' : `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+/** The day word for "since": none today, "yesterday", else the date (19/12), by the council's calendar. */
+export function dayWord(v: string | number, now: number, tz = COUNCIL_ZONE): string {
+  const d = partsIn(v, tz); const t = partsIn(now, tz);
+  const day = (x: { y: number; m: number; d: number }) => Date.UTC(x.y, x.m - 1, x.d) / 86_400_000;
+  const ago = day(t) - day(d);
+  if (ago <= 0) return '';
+  return ago === 1 ? 'yesterday' : `${pad(d.d)}/${pad(d.m)}`;
 }
 
-/** "CODE 2 · 07:02", "CODE 26 · 12:30" (with its note), "ON SHIFT (old console)", "OFF since 16:00 yesterday" or "OFF". */
-export function statusOf(x: DutyRow, now = Date.now()): { code: DutyCode | 'shift'; text: string; note: string | null } {
-  if (x.code === 'code26') return { code: 'code26', text: `CODE 26 · ${hhmm(x.availabilitySince ?? x.signedOnAt!)}`, note: x.availabilityNote };
-  if (x.code === 'code2') return { code: 'code2', text: `CODE 2 · ${hhmm(x.signedOnAt!)}`, note: x.note };
-  if (x.shiftTick) return { code: 'shift', text: 'ON SHIFT (old console)', note: null };
+/** "CODE 2 · 07:02", "CODE 26 · 12:30" (with its note), "OFF since 16:00 yesterday" or "OFF". */
+export function statusOf(x: DutyRow, now = Date.now(), tz = COUNCIL_ZONE): { code: DutyCode; text: string; note: string | null } {
+  if (x.code === 'code26') return { code: 'code26', text: `CODE 26 · ${hhmm(x.availabilitySince ?? x.signedOnAt!, tz)}`, note: x.availabilityNote };
+  if (x.code === 'code2') return { code: 'code2', text: `CODE 2 · ${hhmm(x.signedOnAt!, tz)}`, note: x.note };
   if (!x.lastSignedOffAt) return { code: 'off', text: 'OFF', note: null };
-  const day = dayWord(x.lastSignedOffAt, now);
-  return { code: 'off', text: `OFF since ${hhmm(x.lastSignedOffAt)}${day ? ` ${day}` : ''}`, note: null };
+  const day = dayWord(x.lastSignedOffAt, now, tz);
+  return { code: 'off', text: `OFF since ${hhmm(x.lastSignedOffAt, tz)}${day ? ` ${day}` : ''}`, note: null };
 }
 
 /** "Name (S12)" as the server records it: the name and the staff number. */

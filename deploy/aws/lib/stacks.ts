@@ -13,6 +13,8 @@
  */
 import * as cdk from 'aws-cdk-lib';
 import * as acm from 'aws-cdk-lib/aws-certificatemanager';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import { Platform } from 'aws-cdk-lib/aws-ecr-assets';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
@@ -24,6 +26,8 @@ import * as rds from 'aws-cdk-lib/aws-rds';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as secrets from 'aws-cdk-lib/aws-secretsmanager';
+import * as sns from 'aws-cdk-lib/aws-sns';
+import * as subs from 'aws-cdk-lib/aws-sns-subscriptions';
 import type { Construct } from 'constructs';
 
 export interface DnsStackProps extends cdk.StackProps {
@@ -61,6 +65,13 @@ export interface AppStackProps extends cdk.StackProps {
   sharedHistory: boolean;
   /** PLATEWATCH_TEST_ISSUES: a test server; handsets issue and print notices marked TEST (owner 15/12/2026). */
   testIssues: boolean;
+  /**
+   * Review R3: where operational alarms go by email (server down, watchdog failing or stalled, database
+   * CPU or storage). Empty: no alarms (the default until the owner names an address).
+   */
+  alarmEmail?: string;
+  /** Review R3: a standby database in a second zone (RDS Multi-AZ). Off by default: an owner decision (cost). */
+  dbMultiAz?: boolean;
   /** GitHub repository allowed to publish signed releases (owner/name). */
   releaseRepo: string;
   /**
@@ -151,7 +162,7 @@ export class AppStack extends cdk.Stack {
       maxAllocatedStorage: 50,
       storageEncrypted: true,
       publiclyAccessible: false,
-      multiAz: false,
+      multiAz: props.dbMultiAz ?? false,
       backupRetention: cdk.Duration.days(7),
       deletionProtection: true,
       removalPolicy: cdk.RemovalPolicy.SNAPSHOT,
@@ -173,6 +184,7 @@ export class AppStack extends cdk.Stack {
     const cluster = new ecs.Cluster(this, 'Cluster', { vpc });
     const dbSecret = db.secret!;
 
+    const logDriver = new ecs.AwsLogDriver({ streamPrefix: 'platewatch', logRetention: logs.RetentionDays.ONE_MONTH });
     const service = new ecsPatterns.ApplicationLoadBalancedFargateService(this, 'Server', {
       cluster,
       cpu: 512,
@@ -226,7 +238,7 @@ export class AppStack extends cdk.Stack {
           PLATEWATCH_DEVICE_TOKEN: ecs.Secret.fromSecretsManager(deviceToken),
           PLATEWATCH_CONSOLE_TOKEN: ecs.Secret.fromSecretsManager(consoleToken),
         },
-        logDriver: ecs.LogDrivers.awsLogs({ streamPrefix: 'platewatch', logRetention: logs.RetentionDays.ONE_MONTH }),
+        logDriver,
       },
     });
     service.targetGroup.configureHealthCheck({ path: '/api/health', healthyHttpCodes: '200', interval: cdk.Duration.seconds(30) });
@@ -235,6 +247,8 @@ export class AppStack extends cdk.Stack {
     photos.grantPut(service.taskDefinition.taskRole);
     photos.grantRead(service.taskDefinition.taskRole);
     releases.grantRead(service.taskDefinition.taskRole);
+
+    if (props.alarmEmail) this.alarms(props.alarmEmail, service, db, logDriver.logGroup!);
 
     const url = `https://${props.domainName}`;
     new cdk.CfnOutput(this, 'Url', { value: url, description: 'App (handsets), API and console at /console/' });
@@ -258,5 +272,43 @@ export class AppStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'ServiceName', { value: service.service.serviceName, description: 'Restart: aws ecs update-service --cluster <ClusterName> --service <ServiceName> --force-new-deployment' });
     new cdk.CfnOutput(this, 'RunTaskCommand', { value: runTask, description: 'One-off server command (replace list-contexts with create-context, create-account …); see deploy/aws/README.md' });
     new cdk.CfnOutput(this, 'LogGroupHint', { value: 'CloudWatch Logs → log groups containing "PlateWatchApp-Server"' });
+  }
+
+  /**
+   * Review R3 (22/12/2026): alarms by email. The server down (no healthy task behind the load
+   * balancer), the safety watchdog failing or stalled (server/main.ts logs "[watchdog] error" and
+   * "[watchdog] stale"), database CPU high or storage low. Each alarm also says when it clears.
+   */
+  private alarms(email: string, service: ecsPatterns.ApplicationLoadBalancedFargateService, db: rds.DatabaseInstance, logGroup: logs.ILogGroup) {
+    const topic = new sns.Topic(this, 'Alarms', { displayName: 'PlateWatch alarms' });
+    topic.addSubscription(new subs.EmailSubscription(email));
+    const act = new cwActions.SnsAction(topic);
+    const add = (a: cloudwatch.Alarm) => { a.addAlarmAction(act); a.addOkAction(act); };
+    add(new cloudwatch.Alarm(this, 'ServerDown', {
+      alarmDescription: 'PlateWatch: no healthy server task. Handsets cannot sync, consoles see no alerts, the watchdog is not running.',
+      metric: service.targetGroup.metrics.healthyHostCount({ period: cdk.Duration.minutes(1), statistic: 'Minimum' }),
+      threshold: 1, comparisonOperator: cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD, evaluationPeriods: 2,
+      treatMissingData: cloudwatch.TreatMissingData.BREACHING,
+    }));
+    const watchdog = new logs.MetricFilter(this, 'WatchdogProblems', {
+      logGroup, metricNamespace: 'PlateWatch', metricName: 'WatchdogProblems',
+      filterPattern: logs.FilterPattern.anyTerm('[watchdog] error', '[watchdog] stale'), metricValue: '1', defaultValue: 0,
+    });
+    add(new cloudwatch.Alarm(this, 'WatchdogFailing', {
+      alarmDescription: 'PlateWatch: the safety watchdog reported an error or has not completed a pass for a minute. Overdue hot-list answers may not raise a soft Code 1. See the server log and /api/health.',
+      metric: watchdog.metric({ period: cdk.Duration.minutes(1), statistic: 'Sum' }),
+      threshold: 1, comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD, evaluationPeriods: 1,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    }));
+    add(new cloudwatch.Alarm(this, 'DatabaseCpu', {
+      alarmDescription: 'PlateWatch: database CPU above 80% for 15 minutes.',
+      metric: db.metricCPUUtilization({ period: cdk.Duration.minutes(5) }),
+      threshold: 80, comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD, evaluationPeriods: 3,
+    }));
+    add(new cloudwatch.Alarm(this, 'DatabaseStorage', {
+      alarmDescription: 'PlateWatch: database free storage below 2 GB (it grows to 50 GB on its own; past that, raise maxAllocatedStorage).',
+      metric: db.metricFreeStorageSpace({ period: cdk.Duration.minutes(5) }),
+      threshold: 2 * 1024 ** 3, comparisonOperator: cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD, evaluationPeriods: 1,
+    }));
   }
 }

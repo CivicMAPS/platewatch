@@ -2,7 +2,7 @@
  * PlateWatch backend: device API (sync, soft Code 1 alerts, I-N statements, evidence, updates,
  * payment lookup) and the CommandMAPS console API. See docs/BACKEND.md.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
@@ -26,6 +26,7 @@ import { ON_DUTY_SQL, registerDuty } from './duty';
 import { registerSafetyAliases } from './safetyAliases';
 import { principalOf, staffRoleOf, type Principal } from './principal';
 import { registerLists, type ListMode } from './lists';
+import { registerSightings } from './sightings';
 import { registerReleases, type UpdateDefaults } from './releases';
 import { ProviderUnavailable, type PaymentProvider } from './paymentProvider';
 import { registerPay, type PayConfig } from './pay/portal';
@@ -45,10 +46,11 @@ export interface Config {
   corsOrigins: string[];
   /** Built PlateWatch app (dist/) to serve at /, if present. */
   appDir?: string;
-  /** Console static files. */
-  consoleDir: string;
-  /** The new React console (npm run console:build → dist-console/), served at /console/next/ during the port. */
-  consoleNextDir?: string;
+  /**
+   * The console (React, npm run console:build → dist-console/), served at /console/. The old
+   * /console/next/ addresses redirect here (console switchover, 21/12/2026).
+   */
+  consoleDir?: string;
   /** CivicMAPS design tokens and fonts (src/styles/civicmaps), served at /console/civicmaps/. */
   tokensDir?: string;
   version: string;
@@ -63,6 +65,11 @@ export interface Config {
    * test infringements against this server, each marked TEST - NOT A VALID NOTICE. Off by default.
    */
   testIssues?: boolean;
+  /**
+   * Review R3: the last watchdog pass for this context, for /api/health. The watchdog raises the soft
+   * Code 1 when a handset could not; monitoring watches `watchdog.stale`.
+   */
+  watchdog?: () => { lastPassAt: number | null; lastErrorAt: number | null; lastError: string | null };
   /** WS5: how lists sync (PLATEWATCH_LIST_MODE). Development unless set to enforcementmaps. */
   listMode?: ListMode;
   /**
@@ -84,6 +91,8 @@ export interface Config {
   councilAudit?: (limit: number) => Promise<import('./identity').CouncilAuditRow[]>;
   /** One account's trail in this council (identity.accountAudit). */
   accountAudit?: (accountId: string, limit: number) => Promise<import('./identity').CouncilAuditRow[]>;
+  /** WS2 part A2: sightings across every branch of the council, for an account with a governance grant. */
+  governance?: import('./sightings').SightingsHelpers['governance'];
   /** Duty sign-off ends the officer's handset session (D32): the identity service does it. */
   onDutySignOff?: (e: { accountId: string; tokenHash?: string }) => Promise<void>;
   /** The pay-your-fine portal (owner 17/12/2026) at /pay/<council>/<branch>/; off when absent. */
@@ -246,7 +255,10 @@ export function createApp(db: Db, cfg: Config) {
     // test-issues: a test server; handsets issue and print test notices against it (owner 15/12/2026).
     // permit-dates: a tag's permit with a date that is not a real one keeps its invalidDate mark (review R04).
     const features = ['tag-permits', 'handoff-1.1', 'handoff-1.2', 'field-permits', 'infringement-times', 'evidence-amendments', 'permit-dates', ...(cfg.testIssues ? ['test-issues'] : [])];
-    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features };
+    const w = cfg.watchdog?.();
+    // A pass runs every 5 s; a minute without one means hits the handsets could not report are not being raised.
+    const watchdog = w ? { lastPassAt: w.lastPassAt ? new Date(w.lastPassAt).toISOString() : null, stale: !w.lastPassAt || now() - w.lastPassAt > 60_000, lastError: w.lastError, lastErrorAt: w.lastErrorAt ? new Date(w.lastErrorAt).toISOString() : null } : undefined;
+    return { ok: true, council: cfg.council, version: cfg.version, time: new Date(now()).toISOString(), features, ...(watchdog ? { watchdog } : {}) };
   });
 
   /* ─────────────────────────── Device API ─────────────────────────── */
@@ -1022,32 +1034,7 @@ export function createApp(db: Db, cfg: Config) {
     return { status: row.status };
   });
 
-  r.on('GET', '/api/console/scans', async (c) => {
-    await staffAuth(c);
-    const limit = Math.min(500, Number(c.url.searchParams.get('limit')) || 100);
-    const rows = await db.query(
-      `select s.id, s.plate, s.outcome, s.captured_at, s.officer_number, s.officer_source, s.claimed_officer, s.list_id, s.lat, s.lng, s.accuracy_m, (s.thumb_key is not null or s.thumb_jpeg is not null) as has_thumb, (e.scan_id is not null) as has_evidence, s.data->'payment' as payment, s.data->'warning' as warning
-       from scans s left join evidence e on e.scan_id = s.id order by s.captured_at desc limit $1`,
-      [limit],
-    );
-    return { scans: rows.rows.map((s) => ({ id: s.id, plate: s.plate, outcome: s.outcome, capturedAt: ms(s.captured_at), officerNumber: s.officer_number, officerSource: s.officer_source ?? null, ...(s.claimed_officer ? { claimedOfficer: s.claimed_officer } : {}), listId: s.list_id, location: s.lat === null ? null : { lat: s.lat, lng: s.lng, accuracyM: s.accuracy_m }, hasThumb: s.has_thumb, hasEvidence: s.has_evidence, payment: s.payment, warning: s.warning })) };
-  });
-
-  r.on('GET', '/api/console/scans/:id/thumb', async (c) => {
-    await staffAuth(c);
-    const row = (await db.query<{ thumb_jpeg: Buffer | null; thumb_key: string | null }>('select thumb_jpeg, thumb_key from scans where id = $1', [c.params.id])).rows[0];
-    const bytes = row?.thumb_key && cfg.photos ? await cfg.photos.get(row.thumb_key) : row?.thumb_jpeg;
-    if (!bytes) throw new HttpError(404, 'not_found', 'No thumbnail.');
-    send(c.res, 200, bytes, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600' });
-  });
-
-  r.on('GET', '/api/console/evidence/:scanId', async (c) => {
-    await staffAuth(c);
-    const row = (await db.query<{ bytes: Buffer | null; storage_key: string | null; mime: string; sha256: string }>('select bytes, storage_key, mime, sha256 from evidence where scan_id = $1', [c.params.scanId])).rows[0];
-    const bytes = row?.storage_key && cfg.photos ? await cfg.photos.get(row.storage_key) : row?.bytes;
-    if (!row || !bytes) throw new HttpError(404, 'not_found', 'Evidence not uploaded yet.');
-    send(c.res, 200, bytes, { 'Content-Type': row.mime, 'X-Content-SHA256': row.sha256, 'Cache-Control': 'private, max-age=3600' });
-  });
+  registerSightings(r, db, { staffAuth, timeZone: cfg.safety.timeZone, now, governance: cfg.governance, photos: cfg.photos, accountOf: (c) => principalOf(c.req)?.userId });
 
   r.on('GET', '/api/console/infringements/:number/photos/:photoId', async (c) => {
     await staffAuth(c);
@@ -1328,7 +1315,6 @@ export function createApp(db: Db, cfg: Config) {
 
   /* ─────────────────────────── Roster (staff and shifts) ─────────────────────────── */
 
-  const today = () => councilDay(now(), cfg.safety.timeZone);
   const consoleStaffCount = async () => Number((await db.query<{ n: string }>("select count(*) n from staff where active and role <> 'officer'")).rows[0]!.n);
 
   /** Who can sign in to the console (token only). Empty roster: bootstrap the first manager. */
@@ -1341,12 +1327,9 @@ export function createApp(db: Db, cfg: Config) {
 
   r.on('GET', '/api/console/staff', async (c) => {
     await staffAuth(c);
-    const day = c.url.searchParams.get('day') ?? today();
-    const rows = await db.query(
-      `select s.*, exists (select 1 from shifts h where h.staff_id = s.id and h.day = $1) as on_shift, s.account_id is not null as has_account, ${ON_DUTY_SQL} as on_duty from staff s order by s.branch, s.team nulls first, s.role, s.name`,
-      [day],
-    );
-    return { day, staff: rows.rows.map((x) => ({ id: x.id, name: x.name, role: x.role, officerNumber: x.officer_number, team: x.team, branch: x.branch, active: x.active, onShift: x.on_shift, patrolArea: x.patrol_area })) };
+    // onShift: on duty now (a Code 2 or Code 26 session, D52). The old console's Roster tick is gone.
+    const rows = await db.query(`select s.*, ${ON_DUTY_SQL} as on_duty from staff s order by s.branch, s.team nulls first, s.role, s.name`);
+    return { day: councilDay(now(), cfg.safety.timeZone), staff: rows.rows.map((x) => ({ id: x.id, name: x.name, role: x.role, officerNumber: x.officer_number, team: x.team, branch: x.branch, active: x.active, onShift: x.on_duty, patrolArea: x.patrol_area })) };
   });
 
   r.on('POST', '/api/console/staff', async (c) => {
@@ -1367,17 +1350,6 @@ export function createApp(db: Db, cfg: Config) {
     );
     await audit(c, bootstrap ? 'roster_bootstrap' : 'staff_saved', 'staff', id, { role, team: b.team, branch: b.branch });
     return { id };
-  });
-
-  r.on('POST', '/api/console/staff/:id/shift', async (c) => {
-    await staffAuth(c, MANAGER_ROLES);
-    const b = await c.body<{ day?: string; on?: boolean }>();
-    const day = str(b.day, 10) || today();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new HttpError(422, 'invalid', 'day must be YYYY-MM-DD.');
-    if (b.on === false) await db.query('delete from shifts where staff_id = $1 and day = $2', [c.params.id, day]);
-    else await db.query('insert into shifts (staff_id, day) values ($1,$2) on conflict do nothing', [c.params.id, day]);
-    await audit(c, b.on === false ? 'shift_removed' : 'shift_added', 'staff', c.params.id!, { day });
-    return { day, on: b.on !== false };
   });
 
   r.on('POST', '/api/console/staff/:id/patrol-area', async (c) => {
@@ -1402,7 +1374,7 @@ export function createApp(db: Db, cfg: Config) {
   registerSafety(r, db, cfg.safety, { now, needDevice, deviceOfficer, staffAuth, audit });
   // The rebuild-shaped /api/safety/* routes (D27); hosted, CivicMAPS answers them itself (D34).
   if (!cfg.principal) registerSafetyAliases(r, db, cfg.safety, { now, needDevice, deviceOfficer, staffAuth, audit });
-  registerDuty(r, db, { locationAccess: cfg.locationAccess, hosted: !!cfg.principal, principal, deviceAuth, staffAuth, audit, onSignOff: cfg.onDutySignOff, today });
+  registerDuty(r, db, { locationAccess: cfg.locationAccess, hosted: !!cfg.principal, principal, deviceAuth, staffAuth, audit, onSignOff: cfg.onDutySignOff });
   registerLists(r, db, listMode, { needDevice, deviceOfficer, staffAuth, audit, council: cfg.council, now, timeZone: cfg.safety.timeZone, listsLocal: cfg.listsLocal === true });
   registerReleases((m, p, h) => r.on(m, p, h), cfg.releases, cfg.updateDefaults ?? {}, now);
   if (cfg.pay) registerPay(r, db, { ...cfg.pay, reviewPath: cfg.publicDir && cfg.publicNotices ? `/notices/?council=${encodeURIComponent(cfg.council)}` : undefined }, { council: cfg.council, now, photos: cfg.photos, staffAuth, audit });
@@ -1421,6 +1393,27 @@ export function createApp(db: Db, cfg: Config) {
     '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.wasm': 'application/wasm', '.traineddata': 'application/octet-stream', '.gz': 'application/gzip',
   };
   const CONSOLE_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+  /**
+   * The console (/console/) also shows Google Maps (WS3 sighting drawer, WS4 dashboard):
+   * CONSOLE_CSP widened for the Maps JavaScript API as Google's strict policy lists it
+   * (developers.google.com/maps/documentation/javascript/content-security-policy), with a nonce
+   * made for each page. The API copies the nonce of the page's first nonced <style> (an empty one in
+   * console-app/index.html) onto the styles it adds. Nothing inline of our own: the page's only
+   * nonced elements are its built script, its style sheet and that empty <style>. Checked against the
+   * real API (21/12/2026): no violations. 'unsafe-eval' and blob: are kept as Google lists them.
+   */
+  const CONSOLE_NONCE = '__PW_CSP_NONCE__';
+  const consolePageCsp = (nonce: string) => [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'unsafe-eval' blob: https://*.googleapis.com https://*.gstatic.com *.google.com https://*.ggpht.com *.googleusercontent.com`,
+    `style-src 'self' 'nonce-${nonce}' https://fonts.googleapis.com`,
+    "img-src 'self' blob: data: https://*.googleapis.com https://*.gstatic.com *.google.com *.googleusercontent.com",
+    "connect-src 'self' https://*.googleapis.com *.google.com https://*.gstatic.com data: blob:",
+    "font-src 'self' https://fonts.gstatic.com",
+    'frame-src *.google.com',
+    'worker-src blob:',
+    "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'",
+  ].join('; ');
   /** The portal: one page for every branch, at /pay/<council>/<branch>/ (this context's only). */
   const payPage = cfg.pay ? `/pay/${cfg.council}/${cfg.pay.branchKey}` : null;
 
@@ -1492,18 +1485,27 @@ export function createApp(db: Db, cfg: Config) {
         if (await serveFile(res, cfg.publicDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': PUBLIC_CSP, 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' })) return;
         throw new HttpError(404, 'not_found', 'Not found.');
       }
+      // Console switchover (21/12/2026): the new console moved from /console/next/ to /console/.
+      // Old bookmarks keep working: the same page under /console/.
       if (url.pathname === '/console/next' || url.pathname.startsWith('/console/next/')) {
-        if (!cfg.consoleNextDir) throw new HttpError(404, 'not_found', 'Not found.');
-        if (url.pathname === '/console/next') return send(res, 301, undefined, { Location: '/console/next/' });
-        const rel = url.pathname.slice('/console/next/'.length) || 'index.html';
-        // Page addresses (no file extension) are the app's own routes: answer with its page. A missing file is a 404.
-        const fallback = extname(rel) ? undefined : 'index.html';
-        if (await serveFile(res, cfg.consoleNextDir, decodeURIComponent(rel), fallback, { 'Content-Security-Policy': CONSOLE_CSP, 'Cache-Control': rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache', 'Referrer-Policy': 'no-referrer' })) return;
-        throw new HttpError(404, 'not_found', 'Not found.');
+        return send(res, 301, undefined, { Location: `/console${url.pathname.slice('/console/next'.length) || '/'}${url.search}` });
       }
-      if (url.pathname === '/console' || url.pathname.startsWith('/console/')) {
-        const rel = url.pathname.replace(/^\/console\/?/, '') || 'index.html';
-        if (await serveFile(res, cfg.consoleDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': CONSOLE_CSP, 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer' })) return;
+      if (url.pathname === '/console') return send(res, 301, undefined, { Location: '/console/' });
+      if (url.pathname.startsWith('/console/')) {
+        if (!cfg.consoleDir) throw new HttpError(404, 'not_found', 'Not found.');
+        const rel = url.pathname.slice('/console/'.length) || 'index.html';
+        // Page addresses (no file extension) are the app's own routes: answer with its page, with this
+        // response's nonce in its policy and on its script and style sheet. A missing file is a 404.
+        if (!extname(rel) || rel === 'index.html') {
+          const page = await readFile(join(resolve(cfg.consoleDir), 'index.html'), 'utf8').catch(() => null);
+          if (!page) throw new HttpError(404, 'not_found', 'Not found.');
+          const nonce = randomBytes(18).toString('base64');
+          // Referrer: the origin only, which Google checks against the Maps key's allowed sites; never the address.
+          return send(res, 200, Buffer.from(page.replaceAll(CONSOLE_NONCE, nonce)), {
+            'Content-Type': TYPES['.html']!, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': consolePageCsp(nonce), 'Cache-Control': 'no-cache', 'Referrer-Policy': 'strict-origin',
+          });
+        }
+        if (await serveFile(res, cfg.consoleDir, decodeURIComponent(rel), undefined, { 'Content-Security-Policy': CONSOLE_CSP, 'Cache-Control': rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache', 'Referrer-Policy': 'no-referrer' })) return;
         throw new HttpError(404, 'not_found', 'Not found.');
       }
       if (cfg.appDir && (await serveFile(res, cfg.appDir, decodeURIComponent(url.pathname), 'index.html'))) return;

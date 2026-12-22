@@ -206,7 +206,8 @@ export function mountSafetyOverlay(app: App): void {
       ${branchOpen.map((a) => html`<div class="rounded-b-md bg-emergency px-3 py-2 text-sm text-white shadow" role="status" data-testid="code1-branch-banner">
           <strong>CODE 1</strong> · ${a.officerName ?? 'officer'} <span class="font-plate">${a.officerNumber}</span> · ${where(a.location)} · ${mapLink(a.location)}
           ${a.location ? html`<button class="min-h-11 px-2 underline" @click=${() => app.navigate(`/map?incident=${encodeURIComponent(a.id)}`)}>Patrol map</button>` : nothing}
-          ${a.acknowledgedBy ? ` · dispatch: ${a.acknowledgedBy}` : ''}</div>`)}
+          ${a.acknowledgedBy ? ` · dispatch: ${a.acknowledgedBy}` : ''}
+          ${a.receiptPending ? html`<span class="block font-bold" data-testid="code1-receipt-pending">Your “received” has not reached dispatch yet — sending again. Confirm on the radio.</span>` : nothing}</div>`)}
     </div>`;
   };
 

@@ -78,7 +78,7 @@ export function App() {
         <AuthProvider>
           <ThemeProvider>
             <ToastProvider>
-              <BrowserRouter basename="/console/next">
+              <BrowserRouter basename="/console">
                 <Gate />
               </BrowserRouter>
             </ToastProvider>

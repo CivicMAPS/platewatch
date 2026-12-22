@@ -115,7 +115,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     councilIds.b = contexts.find((x) => x.id === ctxB)!.councilId;
     identity = createIdentity({ ctl, flushEveryMs: 0, contexts: contexts.map((x) => ({ id: x.id, db: x.id === ctxA ? dbA : dbB, councilId: x.councilId, branchKey: x.branchKey, legacy: x.legacy })) });
     const app = (db: Db, council: string) => createApp(db, {
-      council, deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY,
+      council, deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY,
       locationAccess: identity.locationAccess,
       councilAudit: (limit) => identity.councilAudit(council === codeA ? councilIds.a : councilIds.b, limit),
       accountAudit: (accountId, limit) => identity.accountAudit(council === codeA ? councilIds.a : councilIds.b, accountId, limit),
@@ -385,42 +385,44 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect(JSON.stringify(list)).not.toContain('pin_hash');
   });
 
-  it('duty: sign-on and sign-off; soft Code 1 recipients follow duty for account holders and the roster for the rest (D35)', async () => {
+  it('duty: sign-on and sign-off; soft Code 1 recipients follow duty sessions only (D52, no Roster tick)', async () => {
     const day = councilDay(Date.now(), SAFETY.timeZone);
-    const recipients = () => softCode1Recipients(dbA, '4471', day, 'parking');
-    // The team supervisor has an account but is not on duty: the fallback (no one on shift yet).
+    const recipients = () => softCode1Recipients(dbA, '4471', 'parking');
+    // The team supervisor has an account but is not on duty: the fallback (no one on duty yet).
     expect(await recipients()).toMatchObject({ fallback: true });
-    // A roster-only supervisor of team A on today's shifts counts as before (legacy, D35).
+    // Console switchover: the old console's Roster tick is gone. A roster-only supervisor with a
+    // shifts row for today is not on duty and gets no soft Code 1 until signed on by radio.
     await dbA.query("insert into staff (id, name, role, team) values ('S-legacy', 'Sgt Roster', 'team_supervisor', 'A')");
     await dbA.query('insert into shifts (staff_id, day) values ($1, $2)', ['S-legacy', day]);
-    expect(await recipients()).toMatchObject({ fallback: false, staffIds: ['S-legacy'] });
-    // A shift row does not put an account holder on duty.
+    expect((await recipients()).staffIds).not.toContain('S-legacy');
+    expect((await call('POST', '/api/console/staff/S-legacy/shift', { session: temps.sup, body: { day, on: true } })).status).toBe(404);
+    const legacy = (await call('GET', '/api/console/duty', { session: temps.sup })).json.staff.find((x: { id: string }) => x.id === 'S-legacy');
+    expect(legacy).toMatchObject({ code: 'off' });
+    expect(legacy).not.toHaveProperty('shiftTick');
+    expect((await call('GET', '/api/console/staff', { session: temps.sup })).json.staff.find((x: { id: string }) => x.id === 'S-legacy')).toMatchObject({ onShift: false });
+    // A shift row does not put an account holder on duty either.
     await dbA.query('insert into shifts (staff_id, day) values ($1, $2)', [temps.supId, day]);
-    expect((await recipients()).staffIds).toEqual(['S-legacy']);
+    expect((await recipients()).staffIds).not.toContain(temps.supId);
     expect((await call('POST', '/api/duty/me/sign-on', { session: temps.sup, body: {} })).json).toMatchObject({ status: 'on' });
-    expect((await recipients()).staffIds.sort()).toEqual(["S-legacy", temps.supId].sort());
+    expect((await recipients()).staffIds).toContain(temps.supId);
     // The officer signs on from the handset; the console sees it.
     expect((await call('GET', '/api/duty/me', { device: true, session: temps.officer })).json.status).toBe('off');
     expect((await call('POST', '/api/duty/me/sign-on', { device: true, session: temps.officer, body: {} })).json).toMatchObject({ status: 'on', session: { signedOnAt: expect.any(Number) } });
     expect((await call('POST', '/api/duty/me/sign-on', { device: true, session: temps.officer, body: {} })).json.status).toBe('on'); // idempotent
     const duty = (await call('GET', '/api/console/duty', { session: temps.sup })).json.staff;
     expect(duty.find((x: { id: string }) => x.id === temps.officerId)).toMatchObject({ hasAccount: true, dutyId: expect.any(String) });
-    // D52 (owner 19/12/2026, no Roster tick): roster-only staff go on duty by radio like anyone else.
+    // D52: roster-only staff go on duty by radio like anyone else.
     await dbA.query("insert into staff (id, name, role, team) values ('S-radio', 'Sgt Radio', 'team_supervisor', 'A')");
     expect((await recipients()).staffIds).not.toContain('S-radio');
     expect((await call('POST', '/api/duty/officers/S-radio/sign-on', { session: temps.sup, body: { note: 'no handset' } })).json).toMatchObject({ status: 'on', code: 'code2', session: { source: 'radio' } });
     expect((await recipients()).staffIds).toContain('S-radio');
-    expect((await call('GET', '/api/console/duty', { session: temps.sup })).json.staff.find((x: { id: string }) => x.id === 'S-radio')).toMatchObject({ hasAccount: false, code: 'code2', shiftTick: false });
-    // The old console's tick still shows, until it is switched off.
-    expect((await call('GET', '/api/console/duty', { session: temps.sup })).json.staff.find((x: { id: string }) => x.id === 'S-legacy')).toMatchObject({ code: 'off', shiftTick: true });
+    expect((await call('GET', '/api/console/duty', { session: temps.sup })).json.staff.find((x: { id: string }) => x.id === 'S-radio')).toMatchObject({ hasAccount: false, code: 'code2' });
+    expect((await call('GET', '/api/console/staff', { session: temps.sup })).json.staff.find((x: { id: string }) => x.id === 'S-radio')).toMatchObject({ onShift: true });
     expect((await call('POST', '/api/duty/officers/S-radio/sign-off', { session: temps.sup, body: {} })).json).toMatchObject({ status: 'off' });
     expect((await recipients()).staffIds).not.toContain('S-radio');
-    // Codex P2 on #112: a sign-off ends the old console's tick too, or the member stays on duty.
-    expect((await recipients()).staffIds).toContain('S-legacy');
+    // The sign-off leaves the shifts table alone: it is history, no longer read.
     expect((await call('POST', '/api/duty/officers/S-legacy/sign-off', { session: temps.sup, body: { note: 'end of shift' } })).json).toMatchObject({ status: 'off' });
-    expect((await recipients()).staffIds).not.toContain('S-legacy');
-    expect((await call('GET', '/api/console/duty', { session: temps.sup })).json.staff.find((x: { id: string }) => x.id === 'S-legacy')).toMatchObject({ code: 'off', shiftTick: false });
-    expect((await dbA.query("select data from audit_log where action = 'shift_removed' and entity_id = 'S-legacy'")).rows[0]?.data).toMatchObject({ reason: 'sign_off', source: 'radio' });
+    expect((await dbA.query('select 1 from shifts where staff_id = $1 and day = $2', ['S-legacy', day])).rowCount).toBe(1);
   });
 
   it('Code 2 and Code 26 from the handset; dispatch and supervisors log them by radio, with notes, audited (D52)', async () => {

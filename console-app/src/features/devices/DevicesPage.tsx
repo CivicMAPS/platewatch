@@ -4,6 +4,7 @@ import { Button, inputClass } from '../../components/form';
 import { Card, Muted, Pill, Table, stamp, useToast } from '../../components/ui';
 import { api } from '../../lib/api';
 import { isLead, isManager, useAuth } from '../auth/auth-context';
+import { keptState } from '../../lib/kept';
 
 type Device = { keyId: string; label: string; officerNumber: string | null; status: 'pending' | 'approved' | 'revoked'; registeredAt: string; decidedBy: string | null; decidedAt: string | null; lastSeenAt: string | null };
 type Show = '' | Device['status'];
@@ -11,7 +12,7 @@ type Show = '' | Device['status'];
 type Assignment = { keyId: string; accountId: string; name: string; badgeNumber: string | null; assignedAt: string; assignedBy: string };
 type Account = { id: string; name: string; badgeNumber: string | null; role: string; active: boolean };
 const who = (x: { name: string; badgeNumber: string | null }) => (x.badgeNumber ? `${x.name} · ${x.badgeNumber}` : x.name);
-let kept: Show = '';
+const kept = keptState<Show>(() => '');
 
 const STATUS = { approved: ['active', 'Approved'], revoked: ['inactive', 'Revoked'], pending: ['alert', 'Pending'] } as const;
 
@@ -26,7 +27,7 @@ export default function DevicesPage() {
   const [move, setMove] = useState<{ d: Device; to: string } | null>(null);
   const toast = useToast();
   const qc = useQueryClient();
-  const [show, setShow] = useState<Show>(kept);
+  const [show, setShow] = useState<Show>(kept.get);
   const [busy, setBusy] = useState<string | null>(null);
   const q = useQuery({ queryKey: ['devices'], refetchInterval: 10_000, queryFn: async () => (await api<{ devices: Device[] }>('GET', '/api/console/devices')).devices });
   const handsets = useQuery({ queryKey: ['handsets'], enabled: lead, refetchInterval: 30_000, queryFn: async () => (await api<{ assignments: Assignment[] }>('GET', '/api/accounts/handsets')).assignments });
@@ -56,7 +57,7 @@ export default function DevicesPage() {
   const count = (s: Device['status']) => all.filter((d) => d.status === s).length;
   const rows = show ? all.filter((d) => d.status === show) : all;
   const pending = count('pending');
-  const pick = (v: Show) => { kept = v; setShow(v); };
+  const pick = (v: Show) => { kept.set(v); setShow(v); };
   return (
     <div className="mx-auto grid max-w-[1280px] gap-4 p-3 sm:p-5" data-testid="page-devices">
       <Card title={pending ? `Handset signing keys · ${pending} pending` : 'Handset signing keys'}>

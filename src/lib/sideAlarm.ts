@@ -22,6 +22,7 @@
  */
 import { describedSegmentKey } from './engine';
 import { listCouncils } from './listCouncil';
+import { isPermitZoneCode } from './restriction';
 import type { Observation, StreetSide, TimedList } from './types';
 
 export interface SideOf {
@@ -44,7 +45,8 @@ export function sideOf(list: Pick<TimedList, 'id' | 'segment' | 'roadSegmentId' 
 
 /** A first mark-up that counts towards its side's return (see the header). */
 export function eligibleMember(o: Observation, now: number): boolean {
-  return o.status === 'active' && !o.paymentOnly && o.windowEndsAt > now;
+  // A timer started under a PZ row is no time limit (field report 22/12/2026): it never alarms.
+  return o.status === 'active' && !o.paymentOnly && o.windowEndsAt > now && !isPermitZoneCode(o.restrictionCode);
 }
 
 /** Latest original start, observation ID as the tie-breaker. */

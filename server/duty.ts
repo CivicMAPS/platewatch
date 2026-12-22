@@ -15,8 +15,6 @@ interface Helpers {
   staffAuth: (c: Ctx, roles?: readonly StaffRole[]) => Promise<NonNullable<Ctx['staff']>>;
   audit: (c: Ctx, action: string, entity: string, id: string, data?: unknown, self?: { actor: string; role: string }) => Promise<unknown>;
   onSignOff?: (e: { accountId: string; tokenHash?: string }) => Promise<void>;
-  /** The council day (YYYY-MM-DD), for the transitional Roster tick. */
-  today?: () => string;
 }
 
 type Source = 'handset' | 'console' | 'radio';
@@ -48,14 +46,12 @@ const noteOf = (v: unknown) => str(v, 200).trim() || null;
 /** Handset (device key present) or the person themselves in the console. */
 const selfSource = (c: Ctx): Source => (c.req.headers['x-device-key'] ? 'handset' : 'console');
 
-/** Who is on duty right now: staff with an account by their duty session; staff without one by today's roster (D35). */
 /**
  * On duty: a Code 2 or Code 26 session, for anyone (D52; dispatch logs it by radio for staff with no
- * account). Until the old console with its Roster tick is switched off (console WS1 step 6), a
- * roster-only member ticked for today still counts, so live soft Code 1 routing is unchanged.
+ * account). The old console's Roster tick (the `shifts` table) no longer counts since the console
+ * switchover; the table is kept as history. Takes no parameters.
  */
-export const ON_DUTY_SQL = `(exists (select 1 from duty_sessions d where d.staff_id = s.id and d.status = 'on')
-   or (s.account_id is null and exists (select 1 from shifts h where h.staff_id = s.id and h.day = $1)))`;
+export const ON_DUTY_SQL = `exists (select 1 from duty_sessions d where d.staff_id = s.id and d.status = 'on')`;
 
 export function registerDuty(r: Router, db: Db, h: Helpers): void {
   const notHosted = () => { if (h.hosted) throw new HttpError(404, 'not_found', 'Duty is kept by CivicMAPS.'); };
@@ -94,12 +90,6 @@ export function registerDuty(r: Router, db: Db, h: Helpers): void {
       [staffId, by, source, note],
     );
     if (up.rows[0]) await h.audit(c, 'duty_sign_off', 'staff', staffId, { by, source, note }, self);
-    // A sign-off also ends today's tick from the old console's Roster, or ON_DUTY_SQL would keep a
-    // roster-only member on duty (and receiving soft Code 1) after they signed off.
-    const day = h.today?.();
-    if (day && (await db.query('delete from shifts where staff_id = $1 and day = $2', [staffId, day])).rowCount) {
-      await h.audit(c, 'shift_removed', 'staff', staffId, { day, by, source, reason: 'sign_off' }, self);
-    }
     return up.rows[0] ?? (await latest(staffId));
   }
   /** Code 26 on (unavailable) or off (back to Code 2). Only while on duty. */
@@ -181,7 +171,7 @@ export function registerDuty(r: Router, db: Db, h: Helpers): void {
     return out;
   });
 
-  /** Console: everyone on the roster with their duty, and roster-only staff ticked today in the old console. */
+  /** Console: everyone on the roster with their duty (D52). */
   r.on('GET', '/api/console/duty', async (c) => {
     notHosted();
     await h.staffAuth(c);
@@ -191,11 +181,9 @@ export function registerDuty(r: Router, db: Db, h: Helpers): void {
               case when d.id is null then 'off' when d.availability = 'unavailable' then 'code26' else 'code2' end as code,
               d.sign_on_source as "source", d.signed_on_by as "signedOnBy", d.sign_on_note as "note",
               d.availability_since as "availabilitySince", d.availability_note as "availabilityNote", d.availability_by as "availabilityBy",
-              (select max(o.signed_off_at) from duty_sessions o where o.staff_id = s.id and o.status = 'off') as "lastSignedOffAt",
-              (d.id is null and s.account_id is null and exists (select 1 from shifts h where h.staff_id = s.id and h.day = $1)) as "shiftTick"
+              (select max(o.signed_off_at) from duty_sessions o where o.staff_id = s.id and o.status = 'off') as "lastSignedOffAt"
          from staff s left join duty_sessions d on d.staff_id = s.id and d.status = 'on'
         where s.active order by (d.id is null), s.role, s.name`,
-      [h.today?.() ?? ''],
     );
     return { staff: rows.rows };
   });

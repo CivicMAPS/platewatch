@@ -174,7 +174,7 @@ describe.runIf(!!URL_)('pay-your-fine portal (PostgreSQL)', () => {
     await db.query("insert into infringement_photos (number, photo_id, sha256, mime, bytes) values ($1, 'p-vehicle', $2, 'image/jpeg', $3), ($1, 'p-affixed', $4, 'image/jpeg', $5)",
       [NUMBER, 'c'.repeat(64), Buffer.from('vehicle-jpeg'), 'd'.repeat(64), Buffer.from('affixed-jpeg')]);
     const handler = createApp(db, {
-      council, consoleToken: CONSOLE, deviceToken: 'device-token-for-tests-0123456789', corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY,
+      council, consoleToken: CONSOLE, deviceToken: 'device-token-for-tests-0123456789', corsOrigins: ['*'], version: 'test', safety: SAFETY,
       pay: { branchKey: 'parking', branchName: 'Parking', councilName: 'City of Port Phillip', payIdDomain: 'pay.example.com.au', testProvider: true, trustProxy: true, lookupFailures: 4 },
       payDir: 'server/pay/public',
     });

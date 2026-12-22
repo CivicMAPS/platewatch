@@ -1,6 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { api, clearAuth, loadAuth, saveAuth, setRequestAuth, type Auth } from '../../lib/api';
+import { resetKept } from '../../lib/kept';
+import { setDisplayTimeZone } from '../../lib/councilTime';
 
 type Me = Pick<Auth, 'role' | 'name' | 'team' | 'branch' | 'council' | 'radioEscalateSeconds' | 'testIssues' | 'timeZone'>;
 
@@ -16,11 +18,12 @@ const AuthContext = createContext<AuthValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
-  /** Query keys carry no account or branch, so nothing cached may outlive the sign-in that fetched it. */
-  const dropCache = useCallback(async () => { await qc.cancelQueries(); qc.clear(); }, [qc]);
+  /** Query keys carry no account or branch, so nothing cached, and no kept page state, may outlive the sign-in that fetched it. */
+  const dropCache = useCallback(async () => { await qc.cancelQueries(); qc.clear(); resetKept(); }, [qc]);
   const [auth, setAuth] = useState<Auth | null>(() => {
     const stored = loadAuth();
     setRequestAuth(stored);
+    setDisplayTimeZone(stored?.timeZone);
     return stored?.role ? stored : null;
   });
 
@@ -31,6 +34,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await dropCache();
     saveAuth(next);
     setRequestAuth(next);
+    setDisplayTimeZone(next.timeZone);
     setAuth(next);
   }, [dropCache]);
 

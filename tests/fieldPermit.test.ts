@@ -40,7 +40,7 @@ describe('reading the photographed permit', () => {
   it('City of Port Phillip number with recognition slips (spaces, O for 0) and a month-name expiry', () => {
     const r = readPermitText('PORT PHILLIP\nPKRP / O47O1 / 2026\nExpires 30 Sep 2027', 'XYZ123');
     expect(r.permitNo).toBe('PKRP/04701/2026');
-    expect(r.types).toEqual(['RP']);
+    expect(r.types).toEqual(['RPA']);
     expect(r.validTo).toBe('2027-09-30');
     expect(r.validFrom).toBeUndefined();
   });

@@ -201,3 +201,17 @@ it('sends the 380-dot ZQ310 Plus samples and workflow with centred bars and pres
   expect(transport.print.mock.calls[0]![0].data).toMatch(/\^FO361,\d+\^GB3,80,3/);
   expect(() => usableWidth({ ...profile, width: 379 })).toThrow();
 });
+
+it('blocks a complete profile without readiness before entering the send stage', async () => {
+  await prepare();
+  const busy = { ...profile, ready: false };
+  await putKv('printer:' + paired.address, busy);
+  transport.inspect.mockResolvedValue(busy);
+  await expect(printSample('test', 'calibration')).rejects.toThrow(/not ready/i);
+  expect(transport.print).not.toHaveBeenCalled();
+});
+
+it('distinguishes an absent language reply from an incompatible shared printer', () => {
+  expect(() => usableWidth({ ...profile, language: '' })).toThrow(/did not report.*language/i);
+  expect(() => usableWidth({ ...profile, language: 'line_print' })).toThrow(/incompatible/i);
+});

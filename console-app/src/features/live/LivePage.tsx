@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
 import { AuthImage, Card, MapLink, Muted, Pill, Plate, Table, Where, clock, stamp, type Fix } from '../../components/ui';
-import { api, ROLE_LABEL, type Role } from '../../lib/api';
+import { api, type Role } from '../../lib/api';
 import { RESPONSE_LABEL, statusPill, type Alert, type HotEntry } from './alerts';
+import { softRecipients } from './recipients';
 
 type Hit = { at: number; plate: string; officerNumber: string; response?: string | null; respondedBy?: string | null; note?: string | null; entry?: HotEntry | null; location?: Fix | null };
 type AlertDetail = {
@@ -83,7 +84,7 @@ function AlertDetailView({ id }: { id: string }) {
         <dt>Officer</dt><dd>{a.officerName ? `${a.officerName} ` : ''}<span className="font-mono">{a.officerNumber}</span>{a.team ? ` · team ${a.team}` : ''} · branch {a.branch}</dd>
         <dt>Raised</dt><dd><span className="font-mono">{stamp(a.raisedAt)}</span> · {(a.cause ?? '').replace(/_/g, ' ')} · by {a.raisedBy}</dd>
         <dt>Location</dt><dd><Where l={a.location} /> <MapLink l={a.location} />{a.location?.at ? ` · ${clock(a.location.at)}` : ''}</dd>
-        <dt>Recipients</dt><dd>{a.kind === 'code1' ? `Whole branch ${a.branch}` : ['Dispatch', ...d.recipients.map((r) => `${r.name} (${ROLE_LABEL[r.role]})`)].join(' · ')}{a.recipients?.fallback ? ' — own supervisor not on shift' : ''}</dd>
+        <dt>Recipients</dt><dd data-testid="alert-recipients">{a.kind === 'code1' ? `Whole branch ${a.branch}` : softRecipients(a.recipients, d.recipients)}</dd>
         <dt>Vehicle</dt><dd>{[e.make, e.type, e.colour].filter(Boolean).join(' · ') || '—'}</dd>
         <dt>Registered owner</dt><dd>{e.ownerDescription || '—'}</dd>
         {a.acknowledgedBy ? <><dt>Acknowledged</dt><dd>{a.acknowledgedBy} · {stamp(a.acknowledgedAt)}</dd></> : null}

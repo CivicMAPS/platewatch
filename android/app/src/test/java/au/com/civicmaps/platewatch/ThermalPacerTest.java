@@ -124,4 +124,18 @@ public class ThermalPacerTest {
         int[][] ranges = {{15,30},{30,30},{12,20},{20,20}};
         assertArrayEquals(new int[]{20,20},ThermalPacer.range(ranges,5));
     }
+
+    @Test public void severeWalkingHeatHoldsThroughBriefRecoveryButVehicleKeepsItsRate() {
+        ThermalPacer p = new ThermalPacer();
+        p.thermal(3);
+        assertTrue(p.allow(1000,false));
+        assertFalse(p.allow(1350,false));
+        p.thermal(2);
+        assertFalse(p.allow(1450,false));
+        assertTrue(p.allow(1500,false));
+        assertTrue(p.allow(1834,true));
+        p.thermal(0);
+        assertTrue(p.allow(12000,false));
+        assertTrue(p.allow(12033,false));
+    }
 }

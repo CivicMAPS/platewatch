@@ -1,6 +1,6 @@
 {
   "name": "platewatch",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "PlateWatch — offline-first number plate scanning for timed parking, allow lists and hot lists (PWA + Android APK), with an optional PostgreSQL backend for field testing.",
   "scripts": {
     "ocr:assets": "node scripts/copy-ocr-assets.mjs",
@@ -24,11 +24,13 @@
     "smoke:map": "node scripts/check-patrol-map.mjs",
     "android:sync": "npm run build && npx cap sync android",
     "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug",
+    "bundle:budget": "node scripts/check-bundle-size.mjs",
     "release:gates": "node scripts/check-release-gates.mjs",
     "android:release": "npm run release:gates && npm run android:sync && cd android && ./gradlew assembleRelease",
     "release:csv": "node --experimental-strip-types --no-warnings scripts/release-to-csv.ts",
     "release:link": "node --experimental-strip-types --no-warnings scripts/assign-linking-id.ts",
     "release:split": "node --experimental-strip-types --no-warnings scripts/split-release.ts",
+    "border:kerbs": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/border-kerbs.ts",
     "melbourne:import": "node scripts/import-melbourne-data.mjs",
     "geo:import": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/import-geometry.ts",
     "geo:route-graph": "node --experimental-strip-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/build-route-graph.ts"

@@ -120,7 +120,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await db.query('drop schema public cascade; create schema public;');
     await migrate(db);
     photoDirectory = await mkdtemp(join(tmpdir(), 'platewatch-photos-test-'));
-    const handler = createApp(db, { publicNotices: { linkSecret: LINK_SECRET, stripe: { client: fakeStripe, config: STRIPE } }, publicDir: 'server/public', photos: localPhotos(photoDirectory), payments: testPaymentProvider(db), council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', now: () => t(9), safety: SAFETY, offences: [{ code: '701', label: 'Overstay time limit' }], sharedHistory: true });
+    const handler = createApp(db, { publicNotices: { linkSecret: LINK_SECRET, stripe: { client: fakeStripe, config: STRIPE } }, publicDir: 'server/public', photos: localPhotos(photoDirectory), payments: testPaymentProvider(db), council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', now: () => t(9), safety: SAFETY, offences: [{ code: '701', label: 'Overstay time limit' }], sharedHistory: true });
     server = createServer((req, res) => void handler(req, res));
     await new Promise<void>((r) => server.listen(0, r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -136,7 +136,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       { id: 'O6001', name: 'Officer 6001', role: 'officer', officerNumber: '6001', team: 'A' },
     ];
     for (const [i, st] of roster.entries()) expect((await call('POST', '/api/console/staff', { body: st, token: CONSOLE, device: false, ...(i ? { staff: 'S1' } : {}) })).status).toBe(200);
-    for (const id of ['S1', 'S2', 'D1']) await call('POST', `/api/console/staff/${id}/shift`, { staff: 'S1', body: { day: '2026-11-21', on: true } });
+    // On duty by radio (D52): the Roster tick is gone since the console switchover.
+    for (const id of ['S1', 'S2', 'D1']) expect((await call('POST', `/api/duty/officers/${id}/sign-on`, { staff: 'S1', body: {} })).json).toMatchObject({ status: 'on' });
   });
 
   afterAll(async () => {
@@ -1022,18 +1023,20 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await runWatchdog(db, SAFETY, t(9))).softCode1).toEqual([]);
   });
 
-  it("no acknowledgement: soft Code 1 to dispatch and the officer's own supervisor on shift; radio requested; no response → branch Code 1 with its life cycle", async () => {
+  it("no acknowledgement: soft Code 1 to dispatch and the team supervisors on duty; radio requested; no response → branch Code 1 with its life cycle", async () => {
     const out = await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h2', t(8, 40)), at: t(8, 41), location: { lat: -37.8128, lng: 144.9644, accuracyM: 5 } } });
     // Server-made alerts have UUIDs (D38); the soft Code 1 is one per hit, however often it is sent.
     expect(out.json).toEqual({ id: expect.stringMatching(UUID), status: 'raised' });
     const soft = out.json.id as string;
     expect((await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h2', t(8, 40)) } })).json.id).toBe(soft); // idempotent
     const list = (staff: string) => call('GET', '/api/console/alerts', { staff }).then((r) => r.json.alerts.find((a: { id: string }) => a.id === soft));
-    expect(await list('S1')).toMatchObject({ kind: 'soft_code1', status: 'active', forMe: true, recipients: { staffIds: ['S1'], fallback: false } });
+    // Review F1 (owner 22/12/2026): every dispatcher and team supervisor on duty, whatever their team.
+    expect(await list('S1')).toMatchObject({ kind: 'soft_code1', status: 'active', forMe: true, recipients: { roles: [], staffIds: ['D1', 'S1', 'S2'], fallback: false } });
     expect(await list('D1')).toMatchObject({ forMe: true });
-    expect(await list('S2')).toBeUndefined(); // BE-19: not addressed to S2, so not on S2's console
-    expect((await call('GET', `/api/console/alerts/${soft}`, { staff: 'S2' })).status).toBe(404);
-    expect((await call('POST', `/api/console/alerts/${soft}/acknowledge`, { staff: 'S2' })).status).toBe(403);
+    expect(await list('S2')).toMatchObject({ forMe: true });
+    expect(await list('CL1')).toBeUndefined(); // BE-19: the compliance lead is off duty and not addressed
+    expect((await call('GET', `/api/console/alerts/${soft}`, { staff: 'CL1' })).status).toBe(404);
+    expect((await call('POST', `/api/console/alerts/${soft}/acknowledge`, { staff: 'CL1' })).status).toBe(403);
     expect((await call('POST', `/api/console/alerts/${soft}/acknowledge`, { staff: 'D1' })).json).toEqual({ status: 'radio_requested' });
     const esc = await call('POST', `/api/console/alerts/${soft}/escalate`, { staff: 'S1', body: { note: 'No answer on channel 2' } });
     expect(esc.json).toEqual({ status: 'escalated', code1: expect.stringMatching(UUID) });
@@ -1045,6 +1048,8 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(other.json.branch_code1[0].hit).toMatchObject({ plate: 'ZQF907' });
     expect((await call('GET', '/api/alerts/live', asOfficer('4471'))).json.own.map((a: { id: string }) => a.id)).toContain(c1);
     await call('POST', `/api/alerts/${c1}/receipt`, asOfficer('5123'));
+    // A retried receipt (lost response) is still one receipt and one timeline event (review F6).
+    expect((await call('POST', `/api/alerts/${c1}/receipt`, asOfficer('5123'))).json).toEqual({ ok: true });
     expect((await call('GET', '/api/alerts/live', asOfficer('5123'))).json.branch_code1[0].received).toBe(true);
     await call('POST', `/api/code1/${c1}/location`, { body: { lat: -37.8131, lng: 144.9650, accuracyM: 6, at: t(8, 44) } });
     expect((await call('POST', `/api/console/alerts/${c1}/acknowledge`, { staff: 'D1' })).json).toEqual({ status: 'acknowledged' });
@@ -1060,13 +1065,57 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(d.json.events.map((e: { action: string }) => e.action)).toEqual(['code1_raised', 'alarm_received', 'code1_acknowledged', 'code1_cleared']);
   });
 
-  it("own supervisor not on shift: every team supervisor on shift and the compliance lead; radio OK resolves", async () => {
-    await call('POST', '/api/console/staff/S1/shift', { staff: 'S2', body: { day: '2026-11-21', on: false } });
-    const soft = (await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h3', t(8, 50)) } })).json.id as string;
-    const a = (await call('GET', '/api/console/alerts', { staff: 'CL1' })).json.alerts.find((x: { id: string }) => x.id === soft);
-    expect(a).toMatchObject({ forMe: true, recipients: { fallback: true, staffIds: ['S2', 'CL1'] } });
-    expect((await call('POST', `/api/console/alerts/${soft}/radio-ok`, { staff: 'S2', body: { note: 'Officer answered, safe' } })).json).toEqual({ status: 'resolved' });
-    await call('POST', '/api/console/staff/S1/shift', { staff: 'S2', body: { day: '2026-11-21', on: true } });
+  it("no team supervisor on duty: dispatch and the compliance lead on duty; radio OK resolves", async () => {
+    const duty = (id: string, act: string) => call('POST', `/api/duty/officers/${id}/${act}`, { staff: 'CL1', body: {} });
+    await duty('CL1', 'sign-on');
+    await duty('S1', 'sign-off');
+    await duty('S2', 'sign-off');
+    try {
+      const soft = (await call('POST', '/api/alerts/soft-code1', { body: { hit: hit('h3', t(8, 50)) } })).json.id as string;
+      const a = (await call('GET', '/api/console/alerts', { staff: 'CL1' })).json.alerts.find((x: { id: string }) => x.id === soft);
+      expect(a).toMatchObject({ forMe: true, recipients: { fallback: true, staffIds: ['D1', 'CL1'] } });
+      expect(a.recipients.uncovered).toBeUndefined();
+      expect((await call('POST', `/api/console/alerts/${soft}/radio-ok`, { staff: 'CL1', body: { note: 'Officer answered, safe' } })).json).toEqual({ status: 'resolved' });
+    } finally {
+      await duty('S1', 'sign-on');
+      await duty('S2', 'sign-on');
+      await duty('CL1', 'sign-off');
+    }
+  });
+
+  it('review F1: only staff on duty are notified; nobody on duty falls back to every dispatcher and the lead; staff coming on duty see open alerts', async () => {
+    const duty = (id: string, act: string) => call('POST', `/api/duty/officers/${id}/${act}`, { staff: 'CL1', body: {} });
+    // Its own plate, so the hits stay out of ZQF907's history that later tests read.
+    const raise = async (id: string, at: number) => (await call('POST', '/api/alerts/soft-code1', { body: { hit: hit(id, at, '4471', { plate: 'QF1F01', hotListEntryId: 'ef1' }) } })).json.id as string;
+    const seen = (staff: string, id: string) => call('GET', '/api/console/alerts', { staff }).then((r) => r.json.alerts.find((a: { id: string }) => a.id === id));
+    try {
+      // A dispatcher on Code 26 is still on duty and notified.
+      expect((await call('POST', '/api/duty/officers/D1/code26', { staff: 'CL1', body: { on: true, note: 'Meal break' } })).status).toBe(200);
+      const a = await raise('hf1', t(9, 10));
+      expect((await seen('D1', a)).recipients.staffIds).toEqual(['D1', 'S1', 'S2']);
+      // A dispatcher signed off: no banner or chime (forMe false), but dispatch still sees every alert.
+      await duty('D1', 'sign-off');
+      const b = await raise('hf2', t(9, 12));
+      expect(await seen('D1', b)).toMatchObject({ forMe: false, recipients: { roles: [], staffIds: ['S1', 'S2'], fallback: false } });
+      expect(await seen('S1', b)).toMatchObject({ forMe: true });
+      // Nobody on duty: today's routing, marked uncovered, so the officer is never left without a contact.
+      await duty('S1', 'sign-off');
+      await duty('S2', 'sign-off');
+      const c = await raise('hf3', t(9, 14));
+      expect(await seen('D1', c)).toMatchObject({ forMe: true, recipients: { roles: ['dispatch'], staffIds: ['CL1'], fallback: true, uncovered: true } });
+      expect(await seen('CL1', c)).toMatchObject({ forMe: true });
+      expect(await seen('S2', c)).toBeUndefined();
+      // Handover: S2 comes on duty and sees the open alert without a new chime; the recipients kept are those notified at the time.
+      await duty('S2', 'sign-on');
+      expect(await seen('S2', c)).toMatchObject({ forMe: false, recipients: { staffIds: ['CL1'] } });
+      expect((await call('GET', `/api/console/alerts/${c}`, { staff: 'S2' })).status).toBe(200);
+      // Once closed, it leaves the incoming supervisor's console.
+      expect((await call('POST', `/api/console/alerts/${c}/radio-ok`, { staff: 'D1' })).json).toEqual({ status: 'resolved' });
+      expect(await seen('S2', c)).toBeUndefined();
+      for (const id of [a, b]) await call('POST', `/api/console/alerts/${id}/radio-ok`, { staff: 'D1' });
+    } finally {
+      for (const id of ['S1', 'S2', 'D1']) await duty(id, 'sign-on');
+    }
   });
 
   it('watchdog raises the soft Code 1 when the handset could not, once, after the grace period', async () => {
@@ -1082,6 +1131,40 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await call('POST', '/api/hot-hits/h4/response', { body: { response: 'safe_clear', at: t(8, 57, 30) } });
     expect((await call('GET', '/api/console/alerts', { staff: 'D1' })).json.alerts.find((x: { id: string }) => x.id === soft)).toMatchObject({ officerResponse: 'safe_clear', status: 'active' });
     await call('POST', `/api/console/alerts/${soft}/radio-ok`, { staff: 'D1' });
+  });
+
+  it('review R2: a soft Code 1 resolved during a watchdog pass does not stop the pass; overlapping passes do not run at once', async () => {
+    const auto = { ...SAFETY, radioEscalateSeconds: 30 };
+    const raise = async (id: string, at: number) => {
+      const soft = (await call('POST', '/api/alerts/soft-code1', { body: { hit: hit(id, at, '4471', { plate: 'QR2R02', hotListEntryId: 'er2' }), at } })).json.id as string;
+      expect((await call('POST', `/api/console/alerts/${soft}/acknowledge`, { staff: 'D1' })).json).toEqual({ status: 'radio_requested' });
+      return soft;
+    };
+    const first = await raise('hr2a', t(9, 20));
+    const second = await raise('hr2b', t(9, 21));
+    // Both overdue for a radio response, the first older. Dispatch holds the first while resolving it.
+    await db.query("update alerts set acknowledged_at = now() - interval '10 minutes' where id = $1", [first]);
+    await db.query("update alerts set acknowledged_at = now() - interval '5 minutes' where id = $1", [second]);
+    const consoleSide = await db.connect();
+    try {
+      await consoleSide.query('begin');
+      await consoleSide.query('select 1 from alerts where id = $1 for update', [first]);
+      const pass = runWatchdog(db, auto, Date.now());
+      // A second pass started meanwhile skips rather than racing the first.
+      for (let i = 0; i < 50 && !(await db.query("select 1 from pg_stat_activity where wait_event_type = 'Lock' and query like '%for update%'")).rowCount; i++) await new Promise((r) => setTimeout(r, 20));
+      expect(await runWatchdog(db, auto, Date.now())).toMatchObject({ skipped: true, softCode1: [], escalated: [] });
+      await consoleSide.query("update alerts set status = 'resolved', closed_at = now() where id = $1", [first]);
+      await consoleSide.query('commit');
+      const out = await pass;
+      expect(out.escalated).toHaveLength(1);
+      expect(out.errors).toEqual([]);
+      const s2 = (await db.query('select status, escalated_to from alerts where id = $1', [second])).rows[0];
+      expect(s2).toMatchObject({ status: 'escalated', escalated_to: out.escalated[0] });
+      expect((await db.query('select status from alerts where id = $1', [first])).rows[0].status).toBe('resolved');
+    } finally {
+      consoleSide.release();
+      await db.query("update alerts set status = 'cleared', closed_at = now() where kind = 'code1' and escalated_from = any($1) and status in ('active', 'acknowledged')", [[first, second]]);
+    }
   });
 
   it('Confirmed sends interaction: stored, shown to consoles and logged; other answers are refused (owner 12/12/2026)', async () => {
@@ -1138,6 +1221,29 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect((await soft).json).toMatchObject({ id: null, status: 'not_needed', response: 'safe_clear' });
   });
 
+  it('review F2: every open alert reaches the console, however many; only closed history is bounded', async () => {
+    const softs: string[] = [];
+    for (const id of ['hcap1', 'hcap2']) softs.push((await call('POST', '/api/alerts/soft-code1', { body: { hit: hit(id, t(8, 40), '4471', { plate: `CAP${id.slice(-1)}00`, hotListEntryId: `e-${id}` }) } })).json.id);
+    // 201 open full Code 1s (acknowledged, newer than the soft ones) and 201 closed ones, cloned from a soft alert.
+    const clone = (prefix: string, status: string, closed: boolean) => db.query(
+      `insert into alerts select (jsonb_populate_record(null::alerts, to_jsonb(a) || jsonb_build_object(
+         'id', $2 || g, 'kind', 'code1', 'status', $3::text, 'hit_id', null, 'raised_at', a.raised_at + (g || ' seconds')::interval,
+         'closed_at', case when $4 then a.raised_at + (g || ' seconds')::interval end))).*
+       from alerts a, generate_series(1, 201) g where a.id = $1`, [softs[0], prefix, status, closed]);
+    await clone('cap-open-', 'acknowledged', false);
+    await clone('cap-closed-', 'cleared', true);
+    const ids = async (q: string) => (await call('GET', `/api/console/alerts${q}`, { staff: 'D1' })).json.alerts.map((a: { id: string }) => a.id) as string[];
+    const open = await ids('');
+    for (const id of softs) expect(open).toContain(id);
+    expect(open.filter((x) => x.startsWith('cap-open-'))).toHaveLength(201);
+    expect(new Set(open).size).toBe(open.length);
+    const all = await ids('?scope=all');
+    for (const id of softs) expect(all).toContain(id);
+    expect(all.filter((x) => x.startsWith('cap-open-'))).toHaveLength(201);
+    expect(all.filter((x) => x.startsWith('cap-closed-')).length).toBeLessThanOrEqual(200);
+    await db.query(`update alerts set status = 'cleared', closed_at = now() where id like 'cap-open-%' or id = any($1)`, [softs]);
+  });
+
   it('the watchdog raises nothing for a hit answered after its overdue check (stale row)', async () => {
     await call('POST', '/api/hot-hits', { body: { hit: hit('h9', t(8, 0), '4471', { plate: 'WDG909', hotListEntryId: 'e9' }) } });
     const stale = { id: 'h9', officer_number: '4471', device_key_id: key.keyId, lat: null, lng: null, accuracy_m: null }; // as the overdue query saw it
@@ -1191,6 +1297,121 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     expect(collision.json.rejected).toMatchObject([{ kind: 'scan', id: 's9' }]);
     const feed = await call('GET', '/api/console/scans', { staff: 'D1' });
     expect(feed.json.scans[0]).toMatchObject({ id: 's9', plate: 'ZQF907', hasThumb: true, hasEvidence: true, warning: s.warning });
+  });
+
+  it('WS3: a sighting\'s detail holds its segment, restriction and segment scan set, newest first, officers by number only', async () => {
+    const seg = timed({ id: 'ws3-list', displayId: 'com-30001', segment: { street: 'Sample Street', fromStreet: 'Demo Road', toStreet: 'Example Parade', side: 'north', suburb: 'Testville' }, restrictions: [r2P({ id: 'ws3-r', description: '' })] });
+    const other = timed({ id: 'ws3-other', segment: { street: 'Mock Avenue', fromStreet: 'Trial Street', toStreet: 'Sample Road', side: 'east', suburb: 'Testville' } });
+    for (const l of [seg, other]) await db.query("insert into lists (id, type, source, body, updated_at, change_no) values ($1, 'timed', 'system', $2, now(), nextval('list_change_no'))", [l.id, l]);
+    await db.query("insert into observations (id, list_id, plate, status, started_at, data) values ('ws3-o', 'ws3-list', 'WSD301', 'overstay', $1, $2)", [new Date(t(7, 31)), { restrictionId: 'ws3-r', restrictionCode: '2P', startedAt: t(7, 31) }]);
+    const put = (id: string, at: number, o: { list?: string | null; obs?: string | null; plate?: string; outcome?: string; officer?: string; where?: [number, number, number] | null } = {}) =>
+      db.query(
+        `insert into scans (id, list_id, plate, plate_key, outcome, captured_at, lat, lng, accuracy_m, sha256, observation_id, officer_number, data)
+         values ($1, $2, $3, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+        [id, o.list === undefined ? 'ws3-list' : o.list, o.plate ?? 'WSD301', o.outcome ?? 'recorded', new Date(at), o.where === null ? null : (o.where?.[0] ?? -37.81), o.where === null ? null : (o.where?.[1] ?? 144.96), o.where === null ? null : (o.where?.[2] ?? 6), 'c'.repeat(64), o.obs === undefined ? 'ws3-o' : o.obs, o.officer ?? '4471', { payment: { status: 'not_found', source: 'easypark' } }],
+      );
+    await put('ws3-1', t(7, 31), { officer: '6001' });
+    await put('ws3-2', t(7, 52), { officer: '5123', where: null });
+    await put('ws3-3', t(8, 5), { officer: '5123' });
+    await put('ws3-4', t(8, 28));
+    await put('ws3-5', t(10, 42), { outcome: 'overstay' });
+    // Left out: the same plate on another segment, another plate on this segment, and the same plate here in another timing.
+    await put('ws3-x-seg', t(9), { list: 'ws3-other', obs: 'ws3-o2' });
+    await put('ws3-x-plate', t(9, 1), { plate: 'WSD302' });
+    await put('ws3-x-obs', t(9, 2), { obs: 'ws3-o3' });
+    await db.query("insert into evidence (scan_id, sha256, mime, bytes) values ('ws3-5', $1, 'image/jpeg', $2)", ['c'.repeat(64), Buffer.from('jpeg')]);
+
+    const res = await call('GET', '/api/console/scans/ws3-3/detail', { staff: 'D1' });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    const d = res.json;
+    expect(d.scan).toMatchObject({ id: 'ws3-3', plate: 'WSD301', outcome: 'recorded', capturedAt: t(8, 5), officerNumber: '5123', location: { lat: -37.81, lng: 144.96, accuracyM: 6 }, hasEvidence: false, payment: { status: 'not_found' } });
+    expect(d.segment).toEqual({ listId: 'ws3-list', displayId: 'com-30001', street: 'Sample Street', fromStreet: 'Demo Road', toStreet: 'Example Parade', side: 'north', suburb: 'Testville' });
+    expect(d.restriction).toMatchObject({ code: '2P', limitMinutes: 120, days: expect.any(Array), startTime: expect.any(String), endTime: expect.any(String) });
+    expect(d.timing).toEqual({ observationId: 'ws3-o', startedAt: t(7, 31), status: 'overstay' });
+    expect(d.infringement).toBeNull();
+    expect(d.set.map((x: { id: string }) => x.id)).toEqual(['ws3-5', 'ws3-4', 'ws3-3', 'ws3-2', 'ws3-1']);
+    expect(d.setTotal).toBe(5);
+    expect(d.set[0]).toEqual({ id: 'ws3-5', capturedAt: t(10, 42), outcome: 'overstay', officerNumber: '4471', location: { lat: -37.81, lng: 144.96, accuracyM: 6 }, hasThumb: false, hasEvidence: true, warning: null, infringement: null, officerSource: null });
+    expect(d.setFirstAt).toBe(t(7, 31));
+    expect(d.set[3]).toMatchObject({ id: 'ws3-2', location: null });
+    // Owner 21/12/2026: an operational view shows officers by number only, never by name.
+    expect(JSON.stringify(d)).not.toMatch(/Officer 4471|Officer 5123|Sgt Lee|Dispatcher Kim/);
+
+    // How the officer was recorded travels with the number, as the Sightings rows show it (Codex P2 on #114).
+    await db.query("update scans set officer_source = 'upload' where id = 'ws3-4'");
+    await db.query("update scans set officer_number = null, claimed_officer = '6001' where id = 'ws3-1'");
+    const who = (await call('GET', '/api/console/scans/ws3-4/detail', { staff: 'D1' })).json;
+    expect(who.scan).toMatchObject({ officerNumber: '4471', officerSource: 'upload' });
+    expect(who.set.find((x: { id: string }) => x.id === 'ws3-1')).toMatchObject({ officerNumber: null, claimedOfficer: '6001' });
+    expect(who.set.find((x: { id: string }) => x.id === 'ws3-4')).toMatchObject({ officerSource: 'upload' });
+
+    // The restriction the handset saw at capture wins over the list as it is now (Codex P2 on #114).
+    await db.query(`update scans set data = data || '{"meta": {"restriction": {"id": "ws3-r", "code": "1P", "limitMinutes": 60, "days": [1, 2, 3, 4, 5], "startTime": "09:00", "endTime": "17:00", "description": ""}}}' where id = 'ws3-3'`);
+    expect((await call('GET', '/api/console/scans/ws3-3/detail', { staff: 'D1' })).json.restriction).toMatchObject({ code: '1P', limitMinutes: 60, startTime: '09:00', endTime: '17:00' });
+    // Without a snapshot (an older scan), the list's restriction.
+    expect((await call('GET', '/api/console/scans/ws3-4/detail', { staff: 'D1' })).json.restriction).toMatchObject({ code: '2P', limitMinutes: 120 });
+
+    // A scan with no timing: grouped with untimed scans of the same plate on the same segment on the same council day.
+    await put('ws3-u1', t(11), { obs: null });
+    await put('ws3-u2', t(11, 30), { obs: null });
+    await put('ws3-u0', t(11) - 86_400_000, { obs: null });
+    const untimed = (await call('GET', '/api/console/scans/ws3-u1/detail', { staff: 'D1' })).json;
+    expect(untimed.set.map((x: { id: string }) => x.id)).toEqual(['ws3-u2', 'ws3-u1']);
+    expect(untimed.timing).toBeNull();
+    expect(untimed.restriction).toBeNull();
+
+    // A scan with no segment: only itself.
+    await put('ws3-n', t(12), { list: null, obs: null });
+    const alone = (await call('GET', '/api/console/scans/ws3-n/detail', { staff: 'D1' })).json;
+    expect(alone).toMatchObject({ segment: null, set: [{ id: 'ws3-n' }], setTotal: 1 });
+
+    // At most 50 in the set, newest first; setTotal tells how many there are.
+    await db.query("insert into observations (id, list_id, plate, status, started_at, data) values ('ws3-big', 'ws3-list', 'WSD399', 'active', $1, '{}')", [new Date(t(6))]);
+    for (let i = 0; i < 55; i++) await put(`ws3-b${String(i).padStart(2, '0')}`, t(6) + i * 60_000, { plate: 'WSD399', obs: 'ws3-big' });
+    const big = (await call('GET', '/api/console/scans/ws3-b00/detail', { staff: 'D1' })).json;
+    expect(big.set).toHaveLength(50);
+    expect(big.set[0].id).toBe('ws3-b54');
+    expect(big.setTotal).toBe(55);
+    // "On segment" counts from the set's first scan, which is beyond the 50 listed (Codex P2 on #114).
+    expect(big.setFirstAt).toBe(t(6));
+    // An earlier scan keeps its warning and infringement, so the history shows them (Codex P2 on #114).
+    await db.query(`update scans set data = data || '{"warning": {"offenceCode": "702", "at": 0}}' where id = 'ws3-b52'`);
+    await db.query("insert into infringements (number, key_id, scan_id, officer_number, status, offence_code, issued_at, allocated_at) values ('WS3-702-B', $1, 'ws3-b51', '4471', 'issued', '702', $2, $2)", [key.keyId, new Date(t(7))]);
+    const marked = (await call('GET', '/api/console/scans/ws3-b54/detail', { staff: 'D1' })).json.set;
+    expect(marked[2]).toMatchObject({ id: 'ws3-b52', warning: { offenceCode: '702' }, infringement: null });
+    expect(marked[3]).toMatchObject({ id: 'ws3-b51', warning: null, infringement: { offenceCode: '702', status: 'issued' } });
+    await db.query("delete from infringements where number = 'WS3-702-B'");
+    expect(big.scan.id).toBe('ws3-b00');
+
+    // Unknown scan: 404. Staff auth applies.
+    expect((await call('GET', '/api/console/scans/nope/detail', { staff: 'D1' })).status).toBe(404);
+    expect((await call('GET', '/api/console/scans/ws3-3/detail', { token: 'wrong-token', device: false })).status).toBe(401);
+    // The lists here are only for this test: later tests count the lists the server holds.
+    await db.query("delete from lists where id in ('ws3-list', 'ws3-other')");
+  });
+
+  it('WS3: a sighting\'s detail names the infringement issued from it, so the drawer can open it', async () => {
+    await db.query("insert into scans (id, list_id, plate, plate_key, outcome, captured_at, sha256, data) values ('ws3-inf', null, 'WSD310', 'WSD310', 'overstay', $1, $2, '{}')", [new Date(t(9)), 'd'.repeat(64)]);
+    const inf = (number: string, status: string, o: { reissuedBy?: string; at?: number } = {}) =>
+      db.query("insert into infringements (number, key_id, scan_id, officer_number, status, offence_code, issued_at, allocated_at, reissued_by) values ($1, $2, 'ws3-inf', '4471', $3, '702', $4, $5, $6)", [number, key.keyId, status, o.at === undefined ? null : new Date(o.at), new Date(o.at ?? t(9)), o.reissuedBy ?? null]);
+    const none = (await call('GET', '/api/console/scans/ws3-inf/detail', { staff: 'D1' })).json;
+    expect(none.infringement).toBeNull();
+    // A number allocated and then cancelled is not an infringement.
+    await inf('WS3-702-C', 'cancelled');
+    expect((await call('GET', '/api/console/scans/ws3-inf/detail', { staff: 'D1' })).json.infringement).toBeNull();
+    // Issued, then voided by a reissue: the drawer opens the reissue, the infringement in force.
+    await inf('WS3-702-2', 'issued', { at: t(9, 10) });
+    await inf('WS3-702-1', 'voided', { at: t(9, 5), reissuedBy: 'WS3-702-2' });
+    expect((await call('GET', '/api/console/scans/ws3-inf/detail', { staff: 'D1' })).json.infringement).toEqual({ number: 'WS3-702-2', status: 'issued', offenceCode: '702' });
+
+    // Voided on its own (no reissue): the detail still names it, voided, for the drawer to open, but
+    // it is not in force, so the set does not give it as the scan's result (Codex P2 on #114).
+    await db.query("insert into scans (id, list_id, plate, plate_key, outcome, captured_at, sha256, data) values ('ws3-void', null, 'WSD311', 'WSD311', 'overstay', $1, $2, '{}')", [new Date(t(9)), 'd'.repeat(64)]);
+    await db.query("insert into infringements (number, key_id, scan_id, officer_number, status, offence_code, issued_at, allocated_at) values ('WS3-701-V', $1, 'ws3-void', '4471', 'voided', '701', $2, $2)", [key.keyId, new Date(t(9, 5))]);
+    const voided = (await call('GET', '/api/console/scans/ws3-void/detail', { staff: 'D1' })).json;
+    expect(voided.infringement).toEqual({ number: 'WS3-701-V', status: 'voided', offenceCode: '701' });
+    expect(voided.set).toEqual([expect.objectContaining({ id: 'ws3-void', infringement: null })]);
+    await db.query("delete from infringements where number in ('WS3-701-V', 'WS3-702-1', 'WS3-702-2', 'WS3-702-C')");
   });
 
   it('payment lookup finds a paid session testers created', async () => {
@@ -1307,6 +1528,33 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       expect((await pull(B)).lists.some((l: { id: string; list: unknown }) => l.id === inventory.id && l.list)).toBe(false);
     });
 
+    it('review F5: the console gets every list in stable pages by id, past 5,000', async () => {
+      const before = Number((await db.query<{ n: string }>('select count(*) n from lists where deleted_at is null')).rows[0]!.n);
+      await db.query(
+        `insert into lists (id, type, source, body, updated_at, change_no)
+         select 'cap-' || lpad(g::text, 5, '0'), 'hot', 'system', jsonb_build_object('name', 'CAP SAME NAME ' || g, 'entries', '[]'::jsonb), now(), 0
+         from generate_series(1, $1) g on conflict (id) do nothing`, [5001 - before + 2]);
+      // Two of them share a name with the last list (they land on different pages): still found as duplicates.
+      await db.query("update lists set body = jsonb_set(body, '{name}', '\"CAP DUP\"') where id in ('cap-00001', (select max(id) from lists where id like 'cap-%'))");
+      try {
+        const first = (await call('GET', '/api/console/lists', { staff: sup })).json;
+        expect(first).toMatchObject({ total: 5003, truncated: true });
+        expect(first.lists).toHaveLength(5000);
+        const ids = first.lists.map((l: { id: string }) => l.id);
+        expect(ids).toEqual([...ids].sort());
+        expect(first.next).toBe(ids[4999]);
+        expect(first.nameDuplicates.some((g: { ids: string[] }) => g.ids.includes('cap-00001') && g.ids.length === 2)).toBe(true);
+        const second = (await call('GET', `/api/console/lists?after=${encodeURIComponent(first.next)}`, { staff: sup })).json;
+        expect(second).toMatchObject({ truncated: false, nameDuplicates: [] });
+        expect(second.next).toBeUndefined();
+        expect(second.lists).toHaveLength(3);
+        const all = [...ids, ...second.lists.map((l: { id: string }) => l.id)];
+        expect(new Set(all).size).toBe(5003);
+      } finally {
+        await db.query("delete from lists where id like 'cap-%'");
+      }
+    });
+
     it('owner 18/12/2026: a system list\'s author is "system"; who did it stays in the audit log', async () => {
       const author = async (id: string) => (await db.query<{ updated_by: string }>('select updated_by from lists where id = $1', [id])).rows[0]?.updated_by;
       const permits = (id: string, name: string, plates: string[]) => ({ ...hot(id, t(8), name), type: 'allow', entries: plates.map((plate) => ({ plate })) });
@@ -1340,7 +1588,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     });
 
     it('enforcementmaps: system lists come from the console only; officer lists stay with their officer', async () => {
-      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
       const enforce = createServer((req, res) => void handler(req, res));
       await new Promise<void>((r) => enforce.listen(0, r));
       const root = base;
@@ -1372,7 +1620,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
 
     it('decision 3c: with handset sign-in on, lists come from the console only and handset lists stay on the handset', async () => {
       // listMode development is overridden: the EnforcementMAPS rules apply once lists are local.
-      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'development', listsLocal: true });
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY, listMode: 'development', listsLocal: true });
       const local = createServer((req, res) => void handler(req, res));
       await new Promise<void>((r) => local.listen(0, r));
       const root = base;
@@ -1398,8 +1646,28 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       }
     });
 
+    it('review R3: health reports the last watchdog pass and says when it is stale', async () => {
+      let state = { lastPassAt: null as number | null, lastErrorAt: null as number | null, lastError: null as string | null };
+      const clock = Date.parse('2026-12-22T01:00:00Z');
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY, now: () => clock, watchdog: () => state });
+      const testServer = createServer((req, res) => void handler(req, res));
+      await new Promise<void>((r) => testServer.listen(0, r));
+      const root = base;
+      base = `http://127.0.0.1:${(testServer.address() as AddressInfo).port}`;
+      try {
+        expect((await call('GET', '/api/health', { device: false })).json.watchdog).toEqual({ lastPassAt: null, stale: true, lastError: null, lastErrorAt: null });
+        state = { lastPassAt: clock - 5_000, lastErrorAt: null, lastError: null };
+        expect((await call('GET', '/api/health', { device: false })).json.watchdog).toMatchObject({ lastPassAt: '2026-12-22T00:59:55.000Z', stale: false });
+        state = { lastPassAt: clock - 61_000, lastErrorAt: clock - 61_000, lastError: 'alert x: boom' };
+        expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, watchdog: { stale: true, lastError: 'alert x: boom' } });
+      } finally {
+        base = root;
+        await new Promise((r) => testServer.close(r));
+      }
+    });
+
     it('test issue mode (owner 15/12/2026): health lists test-issues only when it is on', async () => {
-      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, testIssues: true });
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY, testIssues: true });
       const testServer = createServer((req, res) => void handler(req, res));
       await new Promise<void>((r) => testServer.listen(0, r));
       const root = base;
@@ -1433,7 +1701,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     it('console Lists (owner 16/12/2026): kerb summary for search and filters; many lists deleted at once, checked first', async () => {
       const seed = JSON.parse(readFileSync(new URL('../datasets/dev-seed/platewatch-dev-seed.backup.json', import.meta.url), 'utf8')) as { lists: { id: string; type: string; externalId?: string }[] };
       const kerb = seed.lists.find((l) => l.type === 'timed' && l.externalId?.startsWith('copp-'))! as Record<string, unknown>;
-      const a = { ...kerb, id: 'cleanup-a', name: 'Cleanup kerb A', payment: { easyPark: [], payStay: [{ zone: '33882135' }], meters: [{ id: 'STP8', easyPark: [], payStay: ['33882135'] }] }, patrolZone: '2', rpa: '9',
+      const a = { ...kerb, id: 'cleanup-a', name: 'Cleanup kerb A', payment: { easyPark: [], payStay: [{ zone: '33882135' }], meters: [{ id: 'STP8', easyPark: [], payStay: ['33882135'] }] }, patrolZone: '2', rpa: '9', acceptedAreas: ['10', '9B'],
         restrictions: [{ id: 'r1', code: '2P', limitMinutes: 120, graceMinutes: 0, days: [1, 2, 3, 4, 5], startTime: '08:00', endTime: '18:00', allDay: false, description: '' }] };
       const b = { ...kerb, id: 'cleanup-b', name: 'Cleanup kerb B (copy)' };
       // Owner 18/12/2026: a kerb's published map position is kept as sent and flagged in the summary.
@@ -1447,7 +1715,9 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       expect((await call('POST', '/api/console/lists/delete', { staff: sup, body: { ids: ['cleanup-placed'] } })).status).toBe(200);
       const got = (await call('GET', '/api/console/lists', { staff: sup })).json.lists as Record<string, any>[];
       const ga = got.find((l) => l.id === 'cleanup-a')!;
-      expect(ga).toMatchObject({ patrolZone: '2', rpa: '9', payStay: ['33882135'], meters: ['STP8'], codes: ['2P'], externalId: kerb.externalId });
+      expect(ga).toMatchObject({ patrolZone: '2', rpa: '9', acceptedAreas: ['10', '9B'], payStay: ['33882135'], meters: ['STP8'], codes: ['2P'], externalId: kerb.externalId });
+      // WS7: the other accepted areas are listed for the RPA filter; a kerb without them has none.
+      expect(got.find((l) => l.id === 'cleanup-b')).not.toHaveProperty('acceptedAreas');
       expect(ga.segment).toMatchObject({ street: (kerb.segment as { street: string }).street });
       expect(got.find((l) => l.id === 'cleanup-b')!.segment).toEqual(ga.segment);
       expect(got.find((l) => l.id === 'cleanup-placed')).toBeUndefined();
@@ -1607,7 +1877,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       const dev = await call('POST', '/api/console/lists/publish', { staff: sup, body: { lists: [copp], from: 'guard.json' } });
       expect(dev.json).toMatchObject({ published: 1, warning: { council: 'com', count: 1, lists: [{ id: copp.id, councils: ['copp'] }] } });
       expect((await call('GET', '/api/console/lists', { staff: sup })).json.council).toBe('com');
-      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
       const enforce = createServer((req, res) => void handler(req, res));
       await new Promise<void>((r) => enforce.listen(0, r));
       const root = base;
@@ -1767,7 +2037,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
 
   beforeAll(async () => {
     db = createPool(URL_!);
-    const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY });
+    const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY });
     server = createServer((req, res) => void handler(req, res));
     await new Promise<void>((r) => server.listen(0, r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -2438,7 +2708,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     await settleSync();
     await closeDb();
     await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
-    const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
+    const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY, listMode: 'enforcementmaps' });
     const enforce = createServer((req, res) => void handler(req, res));
     await new Promise<void>((r) => enforce.listen(0, r));
     const url = `http://127.0.0.1:${(enforce.address() as AddressInfo).port}`;

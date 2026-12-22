@@ -22,3 +22,10 @@ describe('printFailure', () => {
     expect(printFailure('label', null)).toEqual({ stage: 'label', reason: 'unknown' });
   });
 });
+
+it('distinguishes a connection failure from an interrupted write', () => {
+  for (const stage of ['connect', 'write']) {
+    expect(printFailure('send', { data: { stage, ms: 52, error: 'IOException' } }))
+      .toMatchObject({ native: stage, nativeMs: 52, error: 'IOException' });
+  }
+});

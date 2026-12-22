@@ -6,7 +6,7 @@
  */
 import { autoSegmentName } from './displayText';
 import { normalisePayment, paymentConfigurationError, prunePaidBy } from './payment';
-import { allOtherTimes, isAllOtherTimes, minutesFromCode, spaceTypeOf, validateRestriction } from './restriction';
+import { allOtherTimes, isAllOtherTimes, isPermitZoneCode, minutesFromCode, spaceTypeOf, validateRestriction } from './restriction';
 import { segmentNameKey } from './segmentPosition';
 import type { PaymentAreas, SegmentPoint, SpaceType, StreetSide, TimedList, TimedRestriction, Weekday } from './types';
 
@@ -42,6 +42,8 @@ export interface KerbDraft {
   patrolZone: string;
   patrolZoneName: string;
   rpa: string;
+  /** Other permit areas the kerb accepts (WS7), as typed: "24, 23B, 24B". */
+  acceptedAreas: string;
   noTimedRestrictions: boolean;
   noPermitRestrictions: boolean;
   restrictions: RestrictionDraft[];
@@ -83,7 +85,7 @@ export function emptyRestriction(id = newRestrictionId()): RestrictionDraft {
 export function emptyKerbDraft(): KerbDraft {
   return {
     street: '', fromStreet: '', toStreet: '', side: 'both', suburb: '', subFrom: '', subTo: '', bays: '', roadSegmentId: '',
-    patrolZone: '', patrolZoneName: '', rpa: '', noTimedRestrictions: false, noPermitRestrictions: false, restrictions: [emptyRestriction()],
+    patrolZone: '', patrolZoneName: '', rpa: '', acceptedAreas: '', noTimedRestrictions: false, noPermitRestrictions: false, restrictions: [emptyRestriction()],
     parkingArea: '', easyPark: '', payStay: '', meters: '', allowListIds: [], startAtReport: false,
   };
 }
@@ -136,7 +138,7 @@ export function draftFromList(l: Partial<TimedList>): KerbDraft {
   return {
     street: g?.street ?? '', fromStreet: g?.fromStreet ?? '', toStreet: g?.toStreet ?? '', side: sideOf(g?.side), suburb: g?.suburb ?? '',
     subFrom: g?.subFrom ?? '', subTo: g?.subTo ?? '', bays: bayText(l.bays), roadSegmentId: l.roadSegmentId ?? '',
-    patrolZone: l.patrolZone ?? '', patrolZoneName: l.patrolZoneName ?? '', rpa: l.rpa ?? '',
+    patrolZone: l.patrolZone ?? '', patrolZoneName: l.patrolZoneName ?? '', rpa: l.rpa ?? '', acceptedAreas: (l.acceptedAreas ?? []).join(', '),
     noTimedRestrictions: l.noTimedRestrictions === true, noPermitRestrictions: l.noPermitRestrictions === true,
     // Read defensively: lists published from files may leave restriction fields out.
     restrictions: (l.restrictions ?? []).map((r, i) => ({
@@ -149,8 +151,12 @@ export function draftFromList(l: Partial<TimedList>): KerbDraft {
   };
 }
 
-/** The allowance a row gives: typed, else from the sign code (2P → 120). */
+/**
+ * The allowance a row gives: typed, else from the sign code (2P → 120). A PZ row is a permit zone,
+ * not a time limit (field report 22/12/2026): it needs no allowance and is never timed.
+ */
 export function rowLimit(r: Pick<RestrictionDraft, 'code' | 'limit'>): number | null {
+  if (isPermitZoneCode(r.code)) return 1440;
   if (r.limit.trim()) { const n = Number(r.limit); return Number.isFinite(n) ? Math.round(n) : NaN; }
   return minutesFromCode(r.code);
 }
@@ -262,8 +268,20 @@ export function kerbProblems(d: KerbDraft, basePayment?: PaymentAreas): Record<s
   }
   const payError = paymentProblem(paymentOf(d, basePayment));
   if (payError) e.payment = payError;
-  if (d.noPermitRestrictions && (d.rpa.trim() || d.allowListIds.length)) e.rpa = 'No residential permit restrictions: remove the RPA and linked permit lists, or untick it.';
+  if (d.noPermitRestrictions && (d.rpa.trim() || d.allowListIds.length || acceptedAreasOf(d).length)) e.rpa = 'No residential permit restrictions: remove the RPA, other areas and linked permit lists, or untick it.';
+  else {
+    const typed = d.acceptedAreas.split(/[;,|\s]+/).map((x) => x.trim()).filter(Boolean);
+    const bad = typed.filter((x) => !/^\d{1,2}[A-Z]?$/i.test(x));
+    if (bad.length) e.acceptedAreas = `${bad.join(', ')}: enter area codes such as 24 or 23B.`;
+    else if (typed.length && !d.rpa.trim()) e.acceptedAreas = 'Enter the kerb\'s own RPA first.';
+  }
   return e;
+}
+
+/** The other areas a draft accepts: area codes, upper case, without repeats or the kerb's own area. */
+export function acceptedAreasOf(d: Pick<KerbDraft, 'rpa' | 'acceptedAreas'>): string[] {
+  const own = d.rpa.trim().toUpperCase();
+  return [...new Set(d.acceptedAreas.split(/[;,|\s]+/).map((x) => x.trim().toUpperCase()).filter((x) => /^\d{1,2}[A-Z]?$/.test(x)))].filter((x) => x !== own);
 }
 
 /** The list's name, from the segment (owner 09/12/2026: kerb lists are named from what is entered). */
@@ -299,7 +317,7 @@ export function buildKerbList(d: KerbDraft, a: { id: string; now: number; base?:
     : base?.untimedControls;
   const optional = (k: string, v: string) => (v.trim() ? { [k]: v.trim() } : {});
   const {
-    segment: _s, restrictions: _r, payment: _p, bays: _b, patrolZone: _z, patrolZoneName: _zn, rpa: _rpa, roadSegmentId: _rs,
+    segment: _s, restrictions: _r, payment: _p, bays: _b, patrolZone: _z, patrolZoneName: _zn, rpa: _rpa, acceptedAreas: _aa, roadSegmentId: _rs,
     noTimedRestrictions: _nt, noPermitRestrictions: _np, allowListIds: _al, untimedControls: _uc, bayPoints: _bp, ...rest
   } = base ?? {};
   return {
@@ -313,6 +331,7 @@ export function buildKerbList(d: KerbDraft, a: { id: string; now: number; base?:
     ...(bays.length ? { bays } : {}),
     ...(bayPoints ? { bayPoints } : {}),
     ...optional('patrolZone', d.patrolZone), ...optional('patrolZoneName', d.patrolZoneName), ...optional('rpa', d.rpa), ...optional('roadSegmentId', d.roadSegmentId),
+    ...(!d.noPermitRestrictions && d.rpa.trim() && acceptedAreasOf(d).length ? { acceptedAreas: acceptedAreasOf(d) } : {}),
     ...(d.noTimedRestrictions ? { noTimedRestrictions: true } : {}), ...(d.noPermitRestrictions ? { noPermitRestrictions: true } : {}),
     allowListIds: d.noPermitRestrictions ? [] : [...new Set(d.allowListIds)],
   };
@@ -326,7 +345,7 @@ export function readKerbDraft(v: unknown): KerbDraft {
   const rows = Array.isArray(o.restrictions) ? o.restrictions.slice(0, 40) : [];
   return {
     street: s('street'), fromStreet: s('fromStreet'), toStreet: s('toStreet'), side: sideOf(o.side), suburb: s('suburb'), subFrom: s('subFrom'), subTo: s('subTo'),
-    bays: s('bays', 400), roadSegmentId: s('roadSegmentId', 64), patrolZone: s('patrolZone', 32), patrolZoneName: s('patrolZoneName', 80), rpa: s('rpa', 32),
+    bays: s('bays', 400), roadSegmentId: s('roadSegmentId', 64), patrolZone: s('patrolZone', 32), patrolZoneName: s('patrolZoneName', 80), rpa: s('rpa', 32), acceptedAreas: s('acceptedAreas', 120),
     noTimedRestrictions: o.noTimedRestrictions === true, noPermitRestrictions: o.noPermitRestrictions === true,
     restrictions: rows.map((x) => {
       const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;

@@ -119,8 +119,7 @@ async function main() {
     throw e;
   });
 
-  // Roster: the first manager bootstraps with the console token; then the rest; shifts for today.
-  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Melbourne', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  // Roster: the first manager bootstraps with the console token; then the rest.
   const roster = [
     { id: 'S1', name: 'Demo Supervisor A', role: 'team_supervisor', team: 'A' },
     { id: 'S2', name: 'Demo Supervisor B', role: 'team_supervisor', team: 'B' },
@@ -130,7 +129,8 @@ async function main() {
     { id: 'O5123', name: 'Demo Officer B', role: 'officer', officerNumber: '5123', team: 'B' },
   ];
   for (const [i, st] of roster.entries()) await consoleApi('POST', '/api/console/staff', i ? 'S1' : null, st);
-  for (const id of ['S1', 'S2', 'D1']) await consoleApi('POST', `/api/console/staff/${id}/shift`, 'S1', { day, on: true });
+  // Since the switchover only a duty session counts (D52): supervisors and dispatch sign on by radio (Code 2).
+  for (const id of ['S1', 'S2', 'D1']) await consoleApi('POST', `/api/duty/officers/${id}/sign-on`, 'S1', {});
 
   const executablePath = await findChrome();
   const browser = await puppeteer.launch({
@@ -168,8 +168,15 @@ async function main() {
   // WS4 item 4: a short timing (the pack's P5 kerbs) is already inside the pre-expiry alarm's lead, so
   // its full-screen alarm can open at any moment over the flow under test. The officer confirms it and
   // carries on; the alarm itself is checked in smoke-test.mjs.
+  // Within a restriction's last hour (on a 1P kerb, 23:00 to midnight on an all-day sign) a scan's
+  // return falls after the restriction ends, and the handset says so in a notice over the bottom of
+  // the scanner ("No alarm sounds. OK"), where the shutter is. The officer taps OK; so does the smoke.
+  // Without this the smoke failed at step 17 every night from 23:00 AEDT (review F8, 22/12/2026).
   const confirmAlarms = (p) => p.evaluateOnNewDocument(() => {
-    setInterval(() => document.querySelector('[data-testid=alarm-confirm]')?.click(), 150);
+    setInterval(() => {
+      document.querySelector('[data-testid=alarm-confirm]')?.click();
+      for (const ok of document.querySelectorAll('[data-testid=alarm-notice-ok]')) ok.click();
+    }, 150);
   });
   const app = await browser.newPage();
   await confirmAlarms(app);
@@ -220,21 +227,21 @@ async function main() {
     await sleep(120);
   };
   /** Console pages redraw every few seconds: find and click in one step, retrying. */
-  /** Console sections sit in menus (Operational, Staff, Audit / review); Live is on its own. */
-  const MENU_OF = { devices: 'staff', roster: 'staff', infringements: 'operational', lists: 'operational', payments: 'operational', tags: 'operational', analytics: 'review' };
+  /** Console pages sit in sections (Live, Enforcement, Payments, Lists, Staff, Audit); a section's other pages are tabs. */
+  const SECTION_OF = { live: 'live', devices: 'staff', roster: 'staff', infringements: 'enforcement', analytics: 'enforcement', lists: 'lists', tags: 'lists', payments: 'payments' };
   const openTab = async (p, key) => {
     trace('openTab', key);
     await focus(p);
-    // The console redraws its top bar on every poll, so a handle found by waitForSelector can be
-    // replaced before Puppeteer clicks it ("Node is detached"). Find and click in one step instead.
+    // Find and click in one step: a handle found earlier can be replaced by a redraw before the click.
     const clickNow = (sel, what) => until(what, () => p.evaluate((s) => {
       const el = document.querySelector(s);
       if (!el || el.disabled) return false;
       el.click();
       return true;
     }, sel), 20000);
-    if (MENU_OF[key]) await clickNow(`[data-menu=${MENU_OF[key]}]`, `the ${MENU_OF[key]} menu`);
-    await clickNow(`[data-tab=${key}]`, `the ${key} tab`);
+    await clickNow(`[data-section=${SECTION_OF[key]}]`, `the ${SECTION_OF[key]} section`);
+    if (key !== 'live') await clickNow(`[data-tab=${key}]`, `the ${key} tab`);
+    await until(`the ${key} page`, () => p.evaluate((k) => location.pathname === `/console/${k}`, key), 20000);
   };
   const clickText = async (p, t, tags = 'button') => {
     trace('clickText', t);
@@ -253,16 +260,18 @@ async function main() {
     await focus(p);
     await p.goto(`${ORIGIN}/console/`);
     // Accounts are on (WS4 S1b); the roster pick is the legacy path this smoke drives (D31).
-    await p.waitForSelector('[data-testid=legacy-login]', { visible: true });
-    trace('legacy login');
-    await p.click('[data-testid=legacy-login]');
-    await type(p, 'input[type=password]', CONSOLE_TOKEN);
-    await p.click('button[type=submit]');
+    await until('the sign-in page', () => p.evaluate(() => !!document.querySelector('[data-testid=token-login], [data-testid=account-login]')), 20000);
+    if (await p.$('[data-testid=account-login]')) {
+      trace('legacy login');
+      await p.click('[data-testid=legacy-login]');
+    }
+    await type(p, '[data-testid=token-login] input[type=password]', CONSOLE_TOKEN);
+    await p.click('[data-testid=token-login] button[type=submit]');
     trace('roster pick');
-    await p.waitForSelector('select', { visible: true });
-    await p.select('select', staffId);
-    await p.click('button[type=submit]');
-    await p.waitForSelector('nav.tabs', { visible: true });
+    await p.waitForSelector('[data-testid=roster-pick] select', { visible: true });
+    await p.select('[data-testid=roster-pick] select', staffId);
+    await p.click('[data-testid=roster-pick] button[type=submit]');
+    await p.waitForSelector('[data-testid=who]', { visible: true });
   };
   const deviceSync = async () => {
     await app.goto(`${ORIGIN}/#/settings/connection`);
@@ -303,8 +312,8 @@ async function main() {
   // 2. Console: supervisor approves the key.
   await consoleLogin(cons, 'S1');
   await openTab(cons, 'devices');
-  await clickText(cons, 'Approve');
-  await text(cons, 'Approved');
+  await tap(cons, '[data-testid=device-approve]');
+  await until('the key shown approved', () => cons.evaluate(() => !document.querySelector('[data-testid=device-approve]') && document.querySelector('[data-testid=devices-table]')?.textContent.includes('Approved')), 20000);
   await shot(cons, 'console-device-approved');
   await deviceSync();
   await text(app, 'Approved');
@@ -452,7 +461,7 @@ async function main() {
   await text(app, 'Void requested');
   await until('void request at the server', async () => (await consoleApi('GET', `/api/console/infringements/${n1}`, 'S1')).infringement.status === 'void_requested');
   await cons.reload();
-  await cons.waitForSelector('nav.tabs', { visible: true });
+  await cons.waitForSelector('[data-testid=who]', { visible: true });
   await openTab(cons, 'infringements');
   await clickText(cons, `${n1.slice(0, 5)} ${n1.slice(5, 11)} ${n1.slice(11, 14)} ${n1.slice(14, 18)} ${n1.slice(18)}`, 'td');
   await clickText(cons, 'Approve void');
@@ -679,11 +688,12 @@ async function main() {
     throw new Error('the console form lost its focus: the banner should appear without redrawing the form');
   await openTab(disp, 'live');
   const soft = (await consoleApi('GET', '/api/console/alerts', 'D1')).alerts.find((x) => x.kind === 'soft_code1' && x.status === 'active');
-  if (soft.recipients.staffIds.join() !== 'S1' || soft.recipients.fallback) throw new Error(`soft Code 1 should go to dispatch + team A supervisor S1: ${JSON.stringify(soft.recipients)}`);
-  // BE-19 (D41, #58): a supervisor sees only the soft Code 1s addressed to them, so team B's does not see it at all.
-  if ((await consoleApi('GET', '/api/console/alerts', 'S2')).alerts.some((x) => x.id === soft.id)) throw new Error('team B supervisor should not see team A\'s soft Code 1');
+  // Review F1 (owner 22/12/2026): every dispatcher and team supervisor on duty, whatever their team.
+  if (soft.recipients.staffIds.join() !== 'D1,S1,S2' || soft.recipients.fallback) throw new Error(`soft Code 1 should go to the staff on duty D1, S1 and S2: ${JSON.stringify(soft.recipients)}`);
+  // BE-19 (D41, #58): staff off duty and not addressed do not see it: the compliance lead is off duty here.
+  if ((await consoleApi('GET', '/api/console/alerts', 'CL1')).alerts.some((x) => x.id === soft.id)) throw new Error('the compliance lead, off duty, should not see the soft Code 1');
   await shot(disp, 'console-soft-code1');
-  log('no answer in time: handset raised the soft Code 1 → amber banner for dispatch and the team A supervisor on shift only');
+  log('no answer in time: handset raised the soft Code 1 → amber banner for the dispatcher and team supervisors on duty only');
 
   // 8d. Dispatch requests a radio response; none → Code 1 for the whole branch.
   await clickText(disp, 'ACKNOWLEDGE — REQUEST RADIO');
@@ -723,8 +733,7 @@ async function main() {
   await clickText(cons, 'Open');
   await text(cons, 'Life cycle');
   {
-    const broken = await cons.evaluate(() => [...document.querySelectorAll('.notice.alert')].map((n) => n.textContent).find((t) => /not defined|TypeError/.test(t)));
-    if (broken) throw new Error(`alert detail: ${broken}`);
+    await cons.waitForSelector('[data-testid=life-cycle] li', { visible: true });
     if (await cons.$('[data-testid=evidence-package]')) throw new Error('evidence package offered on an alert');
   }
   await clickText(cons, 'CLEAR');
@@ -791,7 +800,9 @@ async function main() {
   await cons.click('[data-testid=tag-remove]');
   await pick(cons, '[data-testid=tag-reason]', 'tagged_in_error');
   await cons.click('[data-testid=tag-remove-confirm]');
-  await text(cons, 'Tagged in error');
+  await until('the tag gone from Active', () => cons.evaluate(() => !document.querySelector('[data-testid=tag-remove-form]') && !document.querySelector('[data-testid=tag-remove]')), 15000);
+  await pick(cons, '[data-testid=tags-show]', 'removed');
+  await until('the removal with its reason', () => cons.evaluate(() => [...document.querySelectorAll('[data-testid=tag-removal]')].some((e) => e.textContent.includes('Tagged in error'))), 15000);
   await shot(cons, 'console-tags');
   const pulled = await (await fetch(`${ORIGIN}/api/tags/removals?since=0`, { headers: dev })).json();
   if (!pulled.removals.some((x) => x.key === 'TAG777')) throw new Error('tag removal not offered to handsets');

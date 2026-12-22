@@ -31,7 +31,7 @@ const council = (code: string) => ({ code, name: code.toUpperCase(), timeZone: '
 
 /** One PlateWatch app on a pool, served over HTTP, with a roster and one approved handset. */
 async function field(db: Db, councilCode: string, opts: { roster?: boolean } = {}) {
-  const handler = createApp(db, { council: councilCode, deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], consoleDir: 'server/console', version: 'test', safety: SAFETY });
+  const handler = createApp(db, { council: councilCode, deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY });
   const server: Server = createServer((req, res) => void handler(req, res));
   await new Promise<void>((r) => server.listen(0, r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -301,7 +301,21 @@ describe.runIf(!!URL_)('tenancy (PostgreSQL)', () => {
       for (const staff of ['D1', 'S1']) expect(JSON.stringify((await B.call('GET', '/api/console/alerts', { staff })).json)).not.toContain('c1-isolation');
       expect(JSON.stringify((await B.call('GET', '/api/alerts/live')).json)).not.toContain('c1-isolation');
       expect((await B.call('GET', '/api/console/alerts/c1-isolation', { staff: 'D1' })).status).toBe(404);
-      expect(await runWatchdog(dbB, SAFETY, Date.now() + 3_600_000)).toEqual({ softCode1: [], escalated: [] });
+      // WS3: a sighting's detail is only this council's: another council's scan id is not found.
+      await dbA.query("insert into scans (id, plate, plate_key, outcome, captured_at, sha256, data) values ('scan-isolation', 'WSD320', 'WSD320', 'recorded', now(), $1, '{}')", ['e'.repeat(64)]);
+      expect((await A.call('GET', '/api/console/scans/scan-isolation/detail', { staff: 'D1' })).status).toBe(200);
+      expect((await B.call('GET', '/api/console/scans/scan-isolation/detail', { staff: 'D1' })).status).toBe(404);
+      expect(await runWatchdog(dbB, SAFETY, Date.now() + 3_600_000)).toMatchObject({ softCode1: [], escalated: [], errors: [] });
+      // Review R2: a pass running in one council's context does not make another's skip (one database).
+      const holder = await dbA.connect();
+      try {
+        await holder.query('select pg_advisory_lock(7101513, hashtext(current_schema()))');
+        expect((await runWatchdog(dbA, SAFETY, Date.now())).skipped).toBe(true);
+        expect((await runWatchdog(dbB, SAFETY, Date.now())).skipped).toBeUndefined();
+      } finally {
+        await holder.query('select pg_advisory_unlock(7101513, hashtext(current_schema()))');
+        holder.release();
+      }
       expect((await dbB.query('select count(*)::int as n from alerts')).rows[0].n).toBe(0);
     } finally {
       await A.close();

@@ -7,7 +7,7 @@
  * Hot lists are always checked (officer safety), whichever list is selected.
  */
 import { comparePlates, plateKey, type MatchStrength } from './plate';
-import { periodInForce, permitZoneInForce, restrictionInForce, nextRestrictionStart, type RestrictionInstance } from './restriction';
+import { isPermitZoneCode, periodInForce, permitZoneInForce, restrictionInForce, nextRestrictionStart, type RestrictionInstance } from './restriction';
 import { permitStreet } from './streetName';
 import { localDateString, timingWindowEnd } from './time';
 import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateFlagKind, PlateList, ScanRecord, StreetSegment, TimedList, TimingLocation } from './types';
@@ -187,6 +187,22 @@ function listCouncil(l: TimedList): string | undefined {
   return m?.[1];
 }
 
+/**
+ * Every permit area a kerb accepts: its own (`rpa`, first) and the others it is signed for
+ * (`acceptedAreas`, WS7). An area without a council takes the kerb's own area's council.
+ */
+export function kerbAreas(list: { rpa?: string; acceptedAreas?: readonly string[] }): { area: string; council?: string }[] {
+  const own = list.rpa?.trim() ? parseArea(list.rpa) : null;
+  const out = own ? [own] : [];
+  for (const v of list.acceptedAreas ?? []) {
+    if (typeof v !== 'string' || !v.trim()) continue;
+    const a = parseArea(v);
+    const withCouncil = own?.council && !a.council ? { ...a, council: own.council } : a;
+    if (!out.some((x) => x.area === withCouncil.area && x.council === withCouncil.council)) out.push(withCouncil);
+  }
+  return out;
+}
+
 function zoneScope(entry: AllowEntry, zone: PermitZoneList): Pick<PermitHit, 'scope' | 'basis'> {
   const types = permitTypesOf(entry);
   const council = entry.council?.code.toLowerCase();
@@ -197,8 +213,9 @@ function zoneScope(entry: AllowEntry, zone: PermitZoneList): Pick<PermitHit, 'sc
   // resident permit (RP) also applies in a permit zone of its own area: on timed kerbs it applies
   // outside its address only (owner direction 9/12/2026; permit zones unchanged pending decision).
   const areaType = types.includes('RPA') ? 'RPA' : types.includes('CS') ? 'CS' : types.includes('RP') ? 'RP' : null;
-  // A border permit covers each of its areas (package 9).
-  if (areaType && areas.some((area) => area.area === zone.rpa && (!area.council || area.council === council)))
+  // A border permit covers each of its areas (package 9); the zone accepts its own and its other areas (WS7).
+  const zoneAreas = kerbAreas(zone).map((a) => a.area);
+  if (areaType && areas.some((area) => zoneAreas.includes(area.area) && (!area.council || area.council === council)))
     return { scope: 'applies', basis: areaType };
   const streets = entry.address?.street ? [entry.address.street] : entry.streets ?? [];
   if (types.includes('RSP') && streets.some((street) => permitStreet(street) === permitStreet(zone.segment.street)))
@@ -213,7 +230,8 @@ function zoneScope(entry: AllowEntry, zone: PermitZoneList): Pick<PermitHit, 'sc
 export function findPermits(plate: string, list: TimedList | PermitZoneList, allowLists: readonly AllowList[], at: number, restriction?: { code: string; description: string }): PermitHit[] {
   const key = plateKey(plate);
   const council = list.type === 'timed' ? listCouncil(list) : list.councilCode;
-  const listArea = list.rpa?.trim() ? parseArea(list.rpa) : null;
+  // The kerb's own area and the other areas it accepts (WS7).
+  const listAreas = list.type === 'timed' ? kerbAreas(list) : [];
   const segStreet = streetKey(list.segment.street);
   const hits: PermitHit[] = [];
   for (const a of allowLists) {
@@ -233,8 +251,8 @@ export function findPermits(plate: string, list: TimedList | PermitZoneList, all
       // A border permit covers each of its areas (workplan 17/12/2026, package 9).
       const permitAreas = parseAreas(entry.rpa ?? '');
       const permitArea = permitAreas.length > 0;
-      const inArea = permitArea && !!listArea && sameCouncil && permitAreas.some((pa) => pa.area === listArea.area && (!pa.council || !council || pa.council === council))
-        && (!listArea.council || !entry.council || listArea.council === entry.council.code);
+      const inArea = permitArea && sameCouncil && listAreas.some((la) => (!la.council || !entry.council || la.council === entry.council.code)
+        && permitAreas.some((pa) => pa.area === la.area && (!pa.council || !council || pa.council === council)));
       const rawStreets = [...(entry.streets ?? []), ...(entry.address ? [entry.address.street] : [])].filter((x) => x.trim());
       const streets = rawStreets.map(streetKey).filter(Boolean);
       const onStreet = streets.includes(segStreet) && sameCouncil;
@@ -325,8 +343,9 @@ function decideTimed(input: EngineInput, list: TimedList, expireIds: Set<string>
   const key = plateKey(plate);
   const rest = decideTiming(input, list, expireIds);
   if (rest.kind === 'timed_not_in_force') {
-    // No time limit in force, but the kerb is a permit zone now ("PZ at all other times"):
-    // a permit check for the kerb's area, as on a permit zone list.
+    // No time limit in force, but the kerb is a permit zone now ("PZ at all other times", or a
+    // restriction row coded PZ): a permit check for the kerb's area, as on a permit zone list. No
+    // timer; with no permit applying it is "Permit unconfirmed", the 728 check.
     if (permitZoneInForce(list, at)) {
       const hits = findPermits(plate, kerbPermitZone(list), input.allowLists, at);
       return hits.length ? { kind: 'zone_permits', hits } : { kind: 'permit_unconfirmed' };
@@ -377,10 +396,11 @@ export function flagApplies(flag: PlateFlag, list: TimedList, at?: number): bool
   const w = flag.where;
   if (!w) return false;
   const here = list.rpa?.trim() ? parseArea(list.rpa) : null;
+  const areasHere = kerbAreas(list).map((a) => a.area);
   const council = here?.council ?? listCouncil(list);
   // Council-scoped like the permit itself: copp Smith St is not com Smith St, copp 25 not com 25.
   if (w.council && council && w.council !== council) return false;
-  if (w.rpa) return !!here && parseAreas(w.rpa).some((a) => a.area === here.area);
+  if (w.rpa) return !!here && parseAreas(w.rpa).some((a) => areasHere.includes(a.area));
   // Street type kept: a tag for Smith Rd is not one for Smith St.
   return !!w.street && permitStreet(w.street) === permitStreet(list.segment.street);
 }
@@ -392,6 +412,7 @@ export function kerbPermitZone(list: TimedList): PermitZoneList {
   return {
     type: 'permit_zone', id: list.id, name: list.name, notes: list.notes, createdAt: list.createdAt, updatedAt: list.updatedAt,
     segment: list.segment, councilCode: listCouncil(list) ?? area?.council ?? '', rpa: area?.area ?? '',
+    ...(area && list.acceptedAreas?.length ? { acceptedAreas: kerbAreas(list).slice(1).map((a) => a.area) } : {}),
   };
 }
 
@@ -493,6 +514,10 @@ export function evaluate(raw: EngineInput): EngineResult {
   const expireIds = new Set(
     input.observations.filter((o) => o.status === 'active' && (
       o.windowEndsAt <= at || (o.paymentOnly && current && !current.restriction.paymentOnly && list.type === 'timed' && timingMatches(o, list, input.timingLocation))
+      // Field report 22/12/2026: a timer started under a restriction row coded PZ (before PZ rows
+      // were read as permit zones) is not a time limit. It is closed, kept as recorded, and the
+      // vehicle is checked by permit instead; it never becomes a 701.
+      || isPermitZoneCode(o.restrictionCode)
     )).map((o) => o.id),
   );
   const hotHits = findHotHits(input.plate, input.hotLists);

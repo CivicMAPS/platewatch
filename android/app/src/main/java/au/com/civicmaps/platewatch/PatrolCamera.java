@@ -1030,7 +1030,7 @@ public class PatrolCamera extends Plugin {
                 plateLines++;
                 lastPlateAt = now;
                 if (!seen.add(plate)) continue;
-                ReadVotes.Car car = votes.add(plate,now,vehicle ? VARIANT_WINDOW_VEHICLE_MS : VARIANT_WINDOW_WALKING_MS);
+                ReadVotes.Car car = votes.add(plate,now,vehicle ? VARIANT_WINDOW_VEHICLE_MS : VARIANT_WINDOW_WALKING_MS,at);
                 if (recentlyCaptured(plate,now,vehicle,frame,rotation,visible,shifted(box,read.left,read.top))) { reportVotes(car,now); continue; }
                 Long previous = lastSeen.put(plate,now);
                 // A plate must be read in two frames close together before it is captured. At an
@@ -1056,7 +1056,9 @@ public class PatrolCamera extends Plugin {
                     v.put("plate",capture); v.put("variant",other);
                     pendingVariants.add(v);
                 }
-                if (!emitSighting(frame,rotation,at,capture,rawText(line),shifted(box,read.left,read.top),visible,false,badgeFor(capture,now,vehicle),regState,now)) {finish();break;}
+                // Capture workplan M0: when the first frame that read this car was taken (same clock as `at`).
+                long firstSeenAt = Math.max(0,car.firstFrameAt());
+                if (!emitSighting(frame,rotation,at,capture,rawText(line),shifted(box,read.left,read.top),visible,false,badgeFor(capture,now,vehicle),regState,now,firstSeenAt)) {finish();break;}
                 car.captured = capture;
                 for (JSObject v:pendingVariants) notifyListeners("variant",v);
                 pendingVariants.clear();
@@ -1092,14 +1094,14 @@ public class PatrolCamera extends Plugin {
         // 8 Dec item 4: nothing read → no sighting (the frame is never saved); ask the officer instead.
         if (plate.isEmpty()) { getActivity().runOnUiThread(this::noPlateRead); return; }
         Rect box = best!=null ? shifted(best.getBoundingBox(),read.left,read.top) : guideRect(visible,0f,0f);
-        if (!emitSighting(frame,rotation,at,plate,best!=null ? rawText(best) : "",box,visible,true,badgeFor(plate,now,vehicle),regState,now)) finish();
+        if (!emitSighting(frame,rotation,at,plate,best!=null ? rawText(best) : "",box,visible,true,badgeFor(plate,now,vehicle),regState,now,0)) finish();
     }
 
     /**
      * Save the frame as the officer saw it (cropped to the visible area) and report the plate box
      * relative to that saved image.
      */
-    private boolean emitSighting(ImageProxy frame,int rotation,long at,String plate,String rawText,Rect plateBox,Rect visible,boolean manual,String badge,String state,long now) {
+    private boolean emitSighting(ImageProxy frame,int rotation,long at,String plate,String rawText,Rect plateBox,Rect visible,boolean manual,String badge,String state,long now,long firstSeenAt) {
         JSObject event = saveFrame(frame,rotation,visible,plateBox);
         if (event==null) return false;
         event.put("plate",plate); event.put("raw",rawText); event.put("at",at);
@@ -1107,6 +1109,7 @@ public class PatrolCamera extends Plugin {
         event.put("captureMode",multi ? "multi" : "single");
         if (!badge.isEmpty()) event.put("badge",badge);
         if (!state.isEmpty()) event.put("state",state);
+        if (firstSeenAt>0) event.put("firstSeenAt",firstSeenAt);
         notifyListeners("sighting",event);
         badges.captured(plate,!badge.isEmpty(),now);
         confirmCapture();

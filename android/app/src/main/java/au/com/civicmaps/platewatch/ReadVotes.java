@@ -24,6 +24,11 @@ final class ReadVotes {
         private final LinkedHashMap<String,Integer> counts = new LinkedHashMap<>();
         private final Map<String,Long> lastAt = new HashMap<>();
         private long last;
+        /**
+         * Capture workplan M0: when the first frame that read this car was taken (the frame time
+         * `add` is given), so it compares with a sighting's own frame time (PR #143 review).
+         */
+        private long firstFrameAt = -1;
         /** The plate captured for this car, once captured. */
         String captured;
         private String reported = "";
@@ -42,6 +47,9 @@ final class ReadVotes {
 
         /** Frames that read `reading` for this car. */
         int count(String reading) { Integer n = counts.get(reading); return n==null ? 0 : n; }
+
+        /** When the first frame that read this car was taken, or -1 before any. */
+        long firstFrameAt() { return firstFrameAt; }
 
         /** Frames read for this car. */
         int frames() { int n = 0; for (int c:counts.values()) n += c; return n; }
@@ -62,10 +70,13 @@ final class ReadVotes {
     private final List<Car> cars = new ArrayList<>();
 
     /** Count one frame's reading. Returns the car it belongs to. */
-    Car add(String reading,long now,long windowMs) {
+    Car add(String reading,long now,long windowMs) { return add(reading,now,windowMs,now); }
+
+    /** As above, with the time the frame was taken (`frameAt`, wall clock) kept for a new car. */
+    Car add(String reading,long now,long windowMs,long frameAt) {
         prune(now,windowMs);
         Car car = carOf(reading);
-        if (car==null) { car = new Car(); cars.add(car); }
+        if (car==null) { car = new Car(); car.firstFrameAt = frameAt; cars.add(car); }
         car.counts.merge(reading,1,Integer::sum);
         car.lastAt.put(reading,now);
         car.last = now;

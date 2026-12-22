@@ -27,6 +27,11 @@ export interface Sighting {
   manual?:boolean;
   zoom?:number;
   captureMode?:CaptureMode;
+  /**
+   * Capture workplan M0: wall-clock time of the first frame that read this car (automatic captures,
+   * native builds that report it). With `at`, how long the car was read before it was captured.
+   */
+  firstSeenAt?:number;
 }
 
 /** Battery, charging, battery temperature and Android thermal status (0 none … 6 shutdown). */

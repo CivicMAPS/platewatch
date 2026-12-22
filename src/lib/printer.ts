@@ -57,6 +57,8 @@ export interface Capabilities {
 }
 
 export const capabilities = (p: PairedPrinter) => getKv<Capabilities>('printer:' + p.address);
+const supportsZpl = (language: string) => /^(zpl|hybrid_xml_zpl|epl_zpl)$/i.test(language);
+
 export async function inspectPrinter(p: PairedPrinter) {
   await deleteKv('printer:' + p.address);
   const started = Date.now();
@@ -71,6 +73,8 @@ export async function inspectPrinter(p: PairedPrinter) {
   // Unknown identity and a zero width are recorded as such (P0.2), not as a ready printer.
   void logDiag('printer_inspected', {
     ok: true, ms: Date.now() - started, ready: profile.ready, width: profile.width,
+    languageStatus: !profile.language ? 'unknown' : supportsZpl(profile.language) ? 'compatible' : 'incompatible',
+    usable: profile.ready === true && fitsWidth(profile),
     identified: !!profile.maximum && !profile.manual, ...(profile.manual ? { manualProfile: true } : {}),
     ...(!profile.width ? { widthUnknown: true } : {}), ...(!profile.model ? { modelUnknown: true } : {}),
   });
@@ -128,8 +132,8 @@ export async function checkChosenPrinter(): Promise<'paired' | 'unpaired' | 'unk
 }
 
 export function usableWidth(p?: Capabilities) {
-  if (!p || !/^(zpl|hybrid_xml_zpl|epl_zpl)$/i.test(p.language))
-    throw new Error('Inspect the printer in Settings. Only an authorised administrator should enable ZPL using Zebra Printer Setup Utility.');
+  if (!p?.language) throw new Error('The printer did not report its language. Inspect the printer in Settings.');
+  if (!supportsZpl(p.language)) throw new Error('Incompatible printer language. Choose a ZPL-compatible printer without changing shared settings.');
   if (!p.width) throw new Error('The printer did not report its print width. Turn it on, close the cover and try again.');
   if (p.dpm !== 8 || ![0,384,576,832].includes(p.maximum) || !supportedWidth(p.width))
     throw new Error('Check the printer resolution and configured print width.');
@@ -245,6 +249,7 @@ async function transmit(council: string, sample: Sample | undefined, record?: Is
     try {
       const profile = await jobProfile(p, refreshed);
       const width = usableWidth(profile);
+      if (profile?.ready !== true) throw new Error('Printer not ready. Check paper, cover, temperature and pause.');
       stage = 'stock';
       const stock = await stockFor(council);
       if (stock.council !== council || stock.sensor !== profile?.media)

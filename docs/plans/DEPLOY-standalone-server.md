@@ -704,6 +704,6 @@ It needs a build argument in `deploy/aws` and a Maps key allowed on `platewatch.
 | P6 | Rollout | Task definition `:25`, rollout `COMPLETED`, 1 of 1 running. Task log: `listening on :8787`, no error lines |
 | P7 | Live checks | `GET /api/health` ok, 1.7.2, features unchanged, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/` 200; the live console bundle carries the dashboard. The dashboard, alerts and staff routes refuse a call that names no staff member (400). 401 without a credential was checked on the same image run locally, because the agent's proxy adds a credential to live calls. Release gates: may go (3 of 4); live issuance stays blocked by `zq310-field-validation` |
 | P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets. Also: Live on a desktop and a phone with an officer signed on, and a Code 1 acknowledged from the panel |
-| P10 | Tag `v1.7.2` on `d29abc7` | **Open:** the owner pushes the tag |
+| P10 | Tag `v1.7.2` on `d29abc7` | Done 22/12/2026: the owner pushed the tag and published the GitHub release "PlateWatch 1.7.2". Tag build (run 51008693080) green (test, backend, infrastructure, apk): APK signed with the release key and published for in-app updates (`latest.json` 1.7.2, version code 747, commit `d29abc7`, published 08:23 UTC) |
 
 **Rollback.** Set the service back to task definition `:24`: that image runs on this schema (R3). Or restore `pre-v172-20261222`, losing later writes.

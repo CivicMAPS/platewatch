@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { MapLink, Pill, Plate, Where, elapsed, stamp, useToast } from '../../components/ui';
+import { MapLink, Pill, Plate, Where, clock, elapsed, stamp, useToast } from '../../components/ui';
 import { OPEN, RESPONSE_LABEL, useAlertAction, useMyAlerts, type Alert } from './alerts';
 import { useSiren } from './useSiren';
+import { feedHealth } from './feedHealth';
 
 /**
  * Banners (S3 3b shape) on every page: Code 1 red, always above; soft Code 1 amber, only for its
@@ -10,15 +11,25 @@ import { useSiren } from './useSiren';
  * life cycle closes. The siren sounds while one of them waits for this console.
  */
 export default function Banners() {
-  const { data } = useMyAlerts();
+  const q = useMyAlerts();
+  const { data } = q;
   const open = (data ?? []).filter((a) => OPEN.has(a.status) && a.forMe)
     .sort((x, y) => (x.kind === y.kind ? y.raisedAt - x.raisedAt : x.kind === 'code1' ? -1 : 1));
   useSiren(data ?? []);
   const [now, setNow] = useState(Date.now());
-  useEffect(() => { if (!open.length) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [open.length]);
-  if (!open.length) return null;
+  const [startedAt] = useState(Date.now());
+  // Ticks every second with an alert on screen (elapsed times), otherwise every 5 s for the feed check.
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), open.length ? 1000 : 5000); return () => clearInterval(t); }, [open.length]);
+  const health = feedHealth({ now, updatedAt: q.dataUpdatedAt, failing: q.isError, startedAt });
+  if (!open.length && health.state === 'ok') return null;
   return (
     <div className="mx-auto grid w-full max-w-[1280px] gap-2 px-3 pt-2.5 sm:px-5" aria-live="assertive" data-testid="banners">
+      {health.state !== 'ok' ? (
+        <div role="alert" className="rounded-lg border border-status-emergency bg-status-emergency/10 px-4 py-2 text-sm font-bold text-status-emergency" data-testid="alert-feed-status" data-state={health.state}>
+          {health.since ? `Alerts not updating since ${clock(health.since)}` : 'Alerts not loaded yet'}: new Code 1 and soft Code 1 alerts may not show or sound here.
+          {' '}Check the connection and keep the radio monitored.{open.length ? ' Alerts below are as last known.' : ''}
+        </div>
+      ) : null}
       {open.map((a) => <Banner key={a.id} a={a} now={now} />)}
     </div>
   );

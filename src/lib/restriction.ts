@@ -15,6 +15,16 @@ export function dayShort(d: Weekday): string {
   return DAY_SHORT[d];
 }
 
+/**
+ * A restriction row coded as a permit zone ("PZ", "P/Z", "Permit zone"), as officers and kerb forms
+ * enter it (field report 22/12/2026). It is not a time allowance: while it is in force the kerb is a
+ * permit zone, checked by permit (728 when none applies), never timed. Codes such as "2P" or "P15"
+ * are not matched; "2P permit zone excepted" written in a description is a timed restriction.
+ */
+export function isPermitZoneCode(code: string | undefined | null): boolean {
+  return /^\s*(PZ|P\/Z|PERMIT\s*ZONE)(?![A-Z])/i.test(code ?? '');
+}
+
 /** Infer the allowance in minutes from common Australian signage codes. */
 export function minutesFromCode(code: string): number | null {
   const c = code.toUpperCase().replace(/\s+/g, '');
@@ -119,6 +129,8 @@ function instanceFor(r: TimedRestriction, at: number): RestrictionInstance | nul
 export function restrictionInForce(list: Pick<TimedList, 'restrictions' | 'untimedControls'>, at: number): RestrictionInstance | null {
   let best: RestrictionInstance | null = null;
   for (const r of list.restrictions) {
+    // A PZ row is a permit zone, not a time limit (permitZoneInForce).
+    if (isPermitZoneCode(r.code)) continue;
     const inst = instanceFor(r, at);
     if (!inst) continue;
     if (!best || inst.restriction.limitMinutes < best.restriction.limitMinutes) best = inst;
@@ -144,15 +156,24 @@ export function periodInForce(periods: readonly Pick<UntimedControl, 'days' | 'a
   return periods.some((p, i) => !!instanceFor({ ...p, id: `period-${i}`, code: 'PZ', limitMinutes: 1440, graceMinutes: 0, description: '' } as TimedRestriction, at));
 }
 
-/** The PZ rules on a timed kerb in force at `at` (e.g. "PZ at all other times" beside a 2P sign). */
-export function permitZoneInForce(list: Pick<TimedList, 'untimedControls'>, at: number): boolean {
-  return periodInForce((list.untimedControls ?? []).filter((c) => c.control === 'permit_zone'), at);
+/**
+ * The PZ rules on a timed kerb in force at `at`: "PZ at all other times" beside a 2P sign, permit
+ * zone hours, or a restriction row coded PZ (field report 22/12/2026).
+ */
+export function permitZoneInForce(list: Pick<TimedList, 'untimedControls'> & { restrictions?: readonly TimedRestriction[] }, at: number): boolean {
+  return periodInForce((list.untimedControls ?? []).filter((c) => c.control === 'permit_zone'), at) || permitZoneRowInForce(list, at);
+}
+
+/** A restriction row coded PZ is in force at `at`. */
+export function permitZoneRowInForce(list: { restrictions?: readonly TimedRestriction[] }, at: number): boolean {
+  return (list.restrictions ?? []).some((r) => isPermitZoneCode(r.code) && !!instanceFor(r, at));
 }
 
 /** Next time (within 8 days) any restriction on the segment comes into force. */
 export function nextRestrictionStart(list: Pick<TimedList, 'restrictions'>, from: number): RestrictionInstance | null {
   let best: RestrictionInstance | null = null;
   for (const r of list.restrictions) {
+    if (isPermitZoneCode(r.code)) continue;
     const days = new Set<number>(r.days);
     const s = r.allDay ? 0 : parseHhmm(r.startTime);
     if (s === null) continue;
@@ -199,6 +220,8 @@ function takenMinutes(restrictions: readonly TimedRestriction[]): Uint8Array {
   const taken = new Uint8Array(WEEK);
   const mark = (from: number, to: number) => { for (let m = from; m < to; m++) taken[((m % WEEK) + WEEK) % WEEK] = 1; };
   for (const r of restrictions) {
+    // A PZ row is a permit zone already: it takes no time from "all other times".
+    if (isPermitZoneCode(r.code)) continue;
     for (const d of r.days) {
       const base = d * DAY;
       if (r.allDay) { mark(base, base + DAY); continue; }

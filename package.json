@@ -24,6 +24,7 @@
     "smoke:map": "node scripts/check-patrol-map.mjs",
     "android:sync": "npm run build && npx cap sync android",
     "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug",
+    "bundle:budget": "node scripts/check-bundle-size.mjs",
     "release:gates": "node scripts/check-release-gates.mjs",
     "android:release": "npm run release:gates && npm run android:sync && cd android && ./gradlew assembleRelease",
     "release:csv": "node --experimental-strip-types --no-warnings scripts/release-to-csv.ts",

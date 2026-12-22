@@ -7,7 +7,7 @@
  * Hot lists are always checked (officer safety), whichever list is selected.
  */
 import { comparePlates, plateKey, type MatchStrength } from './plate';
-import { periodInForce, permitZoneInForce, restrictionInForce, nextRestrictionStart, type RestrictionInstance } from './restriction';
+import { isPermitZoneCode, periodInForce, permitZoneInForce, restrictionInForce, nextRestrictionStart, type RestrictionInstance } from './restriction';
 import { permitStreet } from './streetName';
 import { localDateString, timingWindowEnd } from './time';
 import type { AllowEntry, AllowList, DismissReason, HotEntry, HotList, Observation, PermitZoneList, PermitType, PlateFlag, PlateFlagKind, PlateList, ScanRecord, StreetSegment, TimedList, TimingLocation } from './types';
@@ -343,8 +343,9 @@ function decideTimed(input: EngineInput, list: TimedList, expireIds: Set<string>
   const key = plateKey(plate);
   const rest = decideTiming(input, list, expireIds);
   if (rest.kind === 'timed_not_in_force') {
-    // No time limit in force, but the kerb is a permit zone now ("PZ at all other times"):
-    // a permit check for the kerb's area, as on a permit zone list.
+    // No time limit in force, but the kerb is a permit zone now ("PZ at all other times", or a
+    // restriction row coded PZ): a permit check for the kerb's area, as on a permit zone list. No
+    // timer; with no permit applying it is "Permit unconfirmed", the 728 check.
     if (permitZoneInForce(list, at)) {
       const hits = findPermits(plate, kerbPermitZone(list), input.allowLists, at);
       return hits.length ? { kind: 'zone_permits', hits } : { kind: 'permit_unconfirmed' };
@@ -513,6 +514,10 @@ export function evaluate(raw: EngineInput): EngineResult {
   const expireIds = new Set(
     input.observations.filter((o) => o.status === 'active' && (
       o.windowEndsAt <= at || (o.paymentOnly && current && !current.restriction.paymentOnly && list.type === 'timed' && timingMatches(o, list, input.timingLocation))
+      // Field report 22/12/2026: a timer started under a restriction row coded PZ (before PZ rows
+      // were read as permit zones) is not a time limit. It is closed, kept as recorded, and the
+      // vehicle is checked by permit instead; it never becomes a 701.
+      || isPermitZoneCode(o.restrictionCode)
     )).map((o) => o.id),
   );
   const hotHits = findHotHits(input.plate, input.hotLists);

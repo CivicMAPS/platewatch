@@ -238,26 +238,64 @@ export async function raiseOverdueSoftCode1(
   });
 }
 
-export async function runWatchdog(db: Db, cfg: SafetyConfig, now: number): Promise<{ softCode1: string[]; escalated: string[] }> {
-  const overdue = await db.query<{ id: string; officer_number: string; device_key_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null }>(
-    `select h.id, h.officer_number, h.device_key_id, h.lat, h.lng, h.accuracy_m from hot_hits h
-     where h.response is null and h.ack_deadline < $1 and not exists (select 1 from alerts a where a.hit_id = h.id)`,
-    [new Date(now - cfg.watchdogGraceSeconds * 1000)],
-  );
-  const softCode1: string[] = [];
-  for (const h of overdue.rows) {
-    const out = await raiseOverdueSoftCode1(db, cfg, h, now);
-    if (out.created) softCode1.push(out.id);
-  }
-  const escalated: string[] = [];
-  if (cfg.radioEscalateSeconds > 0) {
-    const stale = await db.query<{ id: string }>("select id from alerts where kind = 'soft_code1' and status = 'radio_requested' and acknowledged_at < $1", [new Date(now - cfg.radioEscalateSeconds * 1000)]);
-    for (const s of stale.rows) {
-      const id = await tx(db, (q) => escalate(q, cfg, s.id, { actor: 'server_watchdog', role: 'system', note: `No radio response within ${cfg.radioEscalateSeconds} s`, now }));
-      escalated.push(id);
+/**
+ * Review R2: one watchdog pass at a time per context, across server tasks (a pg advisory lock keyed by
+ * this lock number and the context's schema: contexts share a database, one schema each).
+ */
+const WATCHDOG_LOCK = 7_101_513;
+
+export type WatchdogResult = { softCode1: string[]; escalated: string[]; errors: string[]; skipped?: boolean; at: number };
+
+/**
+ * One watchdog pass: raise the soft Code 1 for hits the handset could not report, and escalate soft
+ * Code 1s with no radio response when that is configured. Review R2 (22/12/2026): a pass runs alone
+ * (a second one skips), each candidate is checked again under its row lock, one already resolved is
+ * skipped, and an unexpected error on one candidate is reported without stopping the others.
+ */
+export async function runWatchdog(db: Db, cfg: SafetyConfig, now: number): Promise<WatchdogResult> {
+  const out: WatchdogResult = { softCode1: [], escalated: [], errors: [], at: now };
+  const lock = await db.connect();
+  try {
+    if (!(await lock.query<{ ok: boolean }>('select pg_try_advisory_lock($1, hashtext(current_schema())) as ok', [WATCHDOG_LOCK])).rows[0]?.ok) return { ...out, skipped: true };
+    try {
+      const overdue = await db.query<{ id: string; officer_number: string; device_key_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null }>(
+        `select h.id, h.officer_number, h.device_key_id, h.lat, h.lng, h.accuracy_m from hot_hits h
+         where h.response is null and h.ack_deadline < $1 and not exists (select 1 from alerts a where a.hit_id = h.id)
+         order by h.ack_deadline, h.id`,
+        [new Date(now - cfg.watchdogGraceSeconds * 1000)],
+      );
+      for (const h of overdue.rows) {
+        try {
+          const r = await raiseOverdueSoftCode1(db, cfg, h, now);
+          if (r.created) out.softCode1.push(r.id);
+        } catch (e) {
+          out.errors.push(`hit ${h.id}: ${(e as Error).message}`);
+        }
+      }
+      if (cfg.radioEscalateSeconds > 0) {
+        const cutoff = new Date(now - cfg.radioEscalateSeconds * 1000);
+        const stale = await db.query<{ id: string }>("select id from alerts where kind = 'soft_code1' and status = 'radio_requested' and acknowledged_at < $1 order by acknowledged_at, id", [cutoff]);
+        for (const s of stale.rows) {
+          try {
+            const id = await tx(db, async (q) => {
+              // Checked again under the row lock: dispatch may have resolved or escalated it meanwhile.
+              const row = (await q.query<{ status: string; acknowledged_at: Date | null }>('select status, acknowledged_at from alerts where id = $1 for update', [s.id])).rows[0];
+              if (!row || row.status !== 'radio_requested' || !row.acknowledged_at || row.acknowledged_at >= cutoff) return null;
+              return escalate(q, cfg, s.id, { actor: 'server_watchdog', role: 'system', note: `No radio response within ${cfg.radioEscalateSeconds} s`, now });
+            });
+            if (id) out.escalated.push(id);
+          } catch (e) {
+            out.errors.push(`alert ${s.id}: ${(e as Error).message}`);
+          }
+        }
+      }
+    } finally {
+      await lock.query('select pg_advisory_unlock($1, hashtext(current_schema()))', [WATCHDOG_LOCK]);
     }
+  } finally {
+    lock.release();
   }
-  return { softCode1, escalated };
+  return out;
 }
 
 async function escalate(q: Q, cfg: SafetyConfig, softId: string, by: { actor: string; role: string; note?: string; now: number }): Promise<string> {

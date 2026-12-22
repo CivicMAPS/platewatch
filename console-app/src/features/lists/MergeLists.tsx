@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/form';
 import { Card, Muted, Pill, clock, stamp, useToast } from '../../components/ui';
 import { api } from '../../lib/api';
-import { refreshLists, type ListsResponse } from './listLogic';
+import { refreshLists, type ListsResponse, fetchAllLists } from './listLogic';
 
 type Side = { id: string; name: string; entries: number; updatedAt: number };
 type Preview = {
@@ -29,7 +29,7 @@ export default function MergeLists() {
   const navigate = useNavigate();
   const toast = useToast();
   const qc = useQueryClient();
-  const summaries = useQuery({ queryKey: ['lists'], queryFn: () => api<ListsResponse>('GET', '/api/console/lists') });
+  const summaries = useQuery({ queryKey: ['lists'], queryFn: () => fetchAllLists((path) => api<ListsResponse>('GET', path)) });
   const lists = ids.map((id) => summaries.data?.lists.find((l) => l.id === id) ?? { id, name: id, entries: 0, updatedAt: 0 });
   // Keep the list with most entries (then the latest), so handsets keep the ID that matters most.
   const best = [...lists].sort((a, b) => (b.entries || 0) - (a.entries || 0) || b.updatedAt - a.updatedAt)[0]?.id ?? ids[0] ?? '';

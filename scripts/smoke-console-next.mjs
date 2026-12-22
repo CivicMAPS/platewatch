@@ -283,6 +283,18 @@ async function main() {
     await clickUntil(p, '.hot-banner[data-kind=code1] button.act.ack', () => document.querySelector('.hot-banner[data-kind=code1]')?.dataset.status === 'acknowledged');
     await until(() => p.evaluate(() => !document.documentElement.dataset.siren), 'the siren to stop');
     check(true, 'Acknowledge stops the siren and the banner stays until cleared', 'acknowledged');
+    // Review R1: when the alert feed stops updating, every page says so and the known alert stays.
+    await p.setRequestInterception(true);
+    const failFeed = (r) => (r.url().includes('/api/console/alerts') && r.method() === 'GET' && !r.url().includes('/api/console/alerts/') ? r.abort('failed') : r.continue());
+    p.on('request', failFeed);
+    await until(() => p.evaluate(shown('[data-testid=alert-feed-status][data-state=failing]')), 'the alert feed warning');
+    const feedNote = await p.$eval('[data-testid=alert-feed-status]', (e) => e.textContent);
+    check(/Alerts not updating since \d\d:\d\d/.test(feedNote) && !!(await p.$('.hot-banner[data-kind=code1][data-status=acknowledged]')), 'a failing alert feed is shown on every page; the known Code 1 stays', feedNote);
+    p.off('request', failFeed);
+    await p.setRequestInterception(false);
+    await until(() => p.evaluate(gone('[data-testid=alert-feed-status]')), 'the alert feed warning to clear');
+    check(true, 'the warning clears when the feed recovers', 'ok');
+    for (let i = problems.length - 1; i >= 0; i--) if (/Failed to load resource|ERR_FAILED|\/api\/console\/alerts/.test(problems[i])) problems.splice(i, 1);
     answer = 'Officer safe (smoke test)';
     await clickUntil(p, '.hot-banner[data-kind=code1] button.act.ack', gone('.hot-banner[data-kind=code1]'));
     await until(() => p.$eval('[data-testid=life-cycle]', (l) => l.textContent.includes('code1 cleared')), 'the life cycle to show the clearing');

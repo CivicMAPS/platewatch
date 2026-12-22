@@ -196,10 +196,45 @@ HTTPS load balancer.
 ## 6. Risks
 
 - **Two tasks during the rollout.** Each runs a soft Code 1 watchdog. With 020 and the UUID rules,
-  both converge on one soft Code 1 per hit. That is an improvement on earlier deploys.
+  both converge on one soft Code 1 per hit. Since review R2 (22/12/2026) only one pass runs at a time
+  across tasks (a database advisory lock), so the second task skips.
 - **A 1.6.2 handset before P10** (a CI debug build) refuses every issue until P7. After P7 it issues normally.
 - **The control schema is created even if a later migration fails.** It is empty and harmless.
 - **The data move is the risky step,** not this deploy. It keeps its own rehearsal, snapshot and approval.
+
+## 6a. Operations (review R3 and R4, 22/12/2026)
+
+What the field-test stack does and does not cover, and the owner decisions still open.
+
+- **Topology.** One Fargate task and a single-zone `db.t4g.micro`. A task failure is replaced by ECS
+  (about two minutes, the circuit breaker rolls back a bad image); a zone or database failure means
+  an outage until AWS recovers it or a snapshot is restored. While the server is down, handsets keep
+  their queue and Code 1 falls back to the radio (the handset says so), and nothing raises the soft
+  Code 1 for an unanswered hot-list hit.
+- **Restore.** Every deploy since 14/12/2026 restores the latest manual snapshot to a rehearsal
+  instance and runs the new and the old image on it (R1–R4 in each deploy log), so restoring and
+  migrating a snapshot is exercised each time. Backups: seven days of automated snapshots plus the
+  `pre-<tag>-<date>` manual ones. Rollback: the previous task definition (each log names it).
+- **Monitoring (built, off by default).** `/api/health` reports the watchdog's last pass and
+  `watchdog.stale` (R3). `cdk deploy -c alarmEmail=<address>` adds email alarms: no healthy server
+  task for two minutes, the watchdog logging `[watchdog] error` or `[watchdog] stale`, database CPU
+  over 80% for 15 minutes, free storage under 2 GB. AWS emails the address once to confirm the
+  subscription. Without the flag the template is unchanged (checked 22/12/2026).
+- **Standby database (built, off by default).** `-c dbMultiAz=true` turns on RDS Multi-AZ (a
+  standby in a second zone, automatic failover in one to two minutes). It roughly doubles the
+  database cost. Turning it on takes effect without downtime but is a change beyond the image, so it
+  goes through P4 as an infrastructure change.
+- **Owner decisions:** (1) the alarm address, (2) Multi-AZ now or at live issuance, (3) a second
+  server task. The watchdog is safe with two since R2, but the server keeps some state in memory per
+  task: live duty and consented locations (`server/dutyLocations.ts`, `server/locationConsent.ts`),
+  sign-in and look-up rate limits (`server/identity.ts`, `server/publicNotices.ts`,
+  `server/pay/portal.ts`). With two tasks behind the load balancer a console would see only the
+  locations sent to the task it reached, and each limit would be per task. Those move to the database
+  before a second task is turned on.
+- **Handset performance (R4).** Size budgets are checked in CI (`npm run bundle:budget`: handset
+  entry 1,080 kB, console entry 600 kB, handset precache 6,400 KiB). Field timings (cold start,
+  scan-to-result, precache install on a slow link) need the handsets: add them to the P8 checks.
+  `src/ui/views/scan.ts` (4,092 lines) is the largest view; splitting it is a refactor to plan, not a fix.
 
 ## 7. Open
 
@@ -602,3 +637,37 @@ Agent-run (Claude Code) on the owner's word of 22/12/2026 ("Merge #134 and deplo
 | P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets. Check a soft Code 1 reaches a dispatcher on Code 2, and not one signed off |
 
 **Rollback.** Set the service back to task definition `:22`: that image runs on this schema (R3). Or restore `pre-f1-routing-20261222`, losing later writes.
+
+## 21. Deploy log, 22/12/2026: `7937355` (review remainder, server only)
+
+Agent-run (Claude Code) on the owner's word of 22/12/2026 ("Approved to proceed", then "Yes, proceed
+with the deploy"). It deploys `main` at `7937355d6be05e37a09305cd1f3310b2a0ce868f`. Server-only deploy:
+no version bump and no tag; `/api/health` still reports 1.7.1.
+
+**What it contains:** #137, the rest of the 22/12/2026 review: R1 the console says on every page when
+the alert feed stops updating; R2 one watchdog pass at a time per context, rechecked under lock; R3
+`watchdog` in `/api/health` and the `[watchdog] error` / `[watchdog] stale` log lines (the CDK alarm and
+Multi-AZ options stay off); R4 size budgets in CI; R5 runtime packages from
+`server/runtime-package-lock.json` and the RDS CA bundle kept in `server/certs`; F5 the console fetches
+every list page; F6 the handset resends a branch Code 1 receipt; F8 console times in the council zone.
+
+**Migrations:** none.
+
+**How it was run:** as in §19 (Docker daemon with the `mirror.gcr.io` registry mirror). The AWS session
+was renewed by the owner (`aws login --remote`).
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `7937355` (test, backend, infrastructure, apk). #137's head `a41b803`: CI green, Codex completed with no findings | Green |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:23` (image `41a63c13…`, rollout `COMPLETED`); manual snapshot `pre-review-remainder-20261222` | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `cdk deploy --method=prepare-change-set` (`pw-7937355`) to publish the image | `PlateWatchDns`: no differences. `PlateWatchApp`: image `41a63c13…` → `a9a7ec0f54e07719ac04d050615c9a9dd29e46b54ee307dba4a6a2236c2a0fc4` and nothing else; 3 changes omitted as mangled non-ASCII text. Change set (task definition replaced, service modified) deleted unexecuted |
+| R1 | Restored `pre-review-remainder-20261222` to `platewatch-rehearsal-remainder` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `a9a7ec0f…`, against the copy (the database CA from the kept bundle) | `listening`; no migrations pending; no error lines |
+| R3 | One-off task, previous image `41a63c13…`, against the copy | `listening`; no errors |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the synthesised template holds `a9a7ec0f…` | Stack `UPDATE_COMPLETE` |
+| P6 | Rollout | Task definition `:24`, rollout `COMPLETED`, 1 of 1 running. Task log: `listening on :8787`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, 1.7.1, `watchdog.stale: false` with a pass seconds old; `/`, `/console/`, `/console/live`, `/console/lists` 200; `/api/console/alerts` 401 without sign-in; the live console bundle carries the alert feed warning. Release gates: may go (3 of 4); live issuance stays blocked by `zq310-field-validation` |
+| P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets. Also: a branch Code 1 "received" with the handset offline shows the pending note and reaches dispatch once back online; field timings for R4 |
+
+**Rollback.** Set the service back to task definition `:23`: that image runs on this schema (R3). Or restore `pre-review-remainder-20261222`, losing later writes.

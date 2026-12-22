@@ -10,7 +10,7 @@
  * with answered returns (legacyMirror) so a reverted app does not replay them.
  */
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
-import { getAllActiveObservations, getTimedLists } from './db';
+import { getAllActiveObservations, getAllObservations, getTimedLists } from './db';
 import { logDiag } from './diagnostics';
 import {
   acknowledge, alarmQueue, deferredNotices, finish, fired, lapsed, leadMinutes, legacyMirror, MINUTE, nativeSchedule, noticeShown,
@@ -18,6 +18,7 @@ import {
   type AlarmEntries, type AlarmEntry, type AlarmEvent, type SegmentAlarmPlan,
 } from './segmentAlarm';
 import { closePass, freezePass, planSides, type PassBook } from './sideAlarm';
+import { timingsAtShutter } from './timingLife';
 
 interface NativeEvent { id: string; kind: 'fired' | 'confirm' | 'snooze' | 'missed'; at: number }
 /** A background sample taken by the native alarm (BackgroundSamples.java). */
@@ -194,13 +195,18 @@ function settlePasses(events: readonly AlarmEvent[], now: number): void {
  * no longer held (an older revision, replaced by a replan) is stale: logged and ignored.
  */
 async function applyNative(events: readonly NativeEvent[], now: number, leadMs: number): Promise<AlarmEvent[]> {
-  const [lists, active] = await Promise.all([getTimedLists(), getAllActiveObservations()]);
+  const [lists, observations] = await Promise.all([getTimedLists(), getAllObservations()]);
   const out: AlarmEvent[] = [];
   for (const n of events) {
     const entry = state.entries[n.id];
+    // Judge the callback by the timings as they stood when it happened, not when it is collected: a
+    // restriction that has ended since (swept or not) does not undo a delivery, while a voided or
+    // corrected anchor does. Android stamps `missed` when it notices, at or after the entry's end.
+    const at = entry && n.kind === 'missed' ? Math.min(n.at, entry.endsAt - 1) : n.at;
     // Later mark-ups belong to the next pass. Freeze each delivery before
     // considering a subsequent answer in the same native batch.
-    const { plans } = planSides(state.book, lists, active.filter(o => o.startedAt <= n.at), leadMs, now);
+    const then = timingsAtShutter(observations, at).observations.filter((o) => o.startedAt <= at);
+    const { plans } = planSides(state.book, lists, then, leadMs, at);
     const current = entry && plans.find(p => p.passId === entry.passId);
     if (!entry || !current || current.deferred || current.revision !== entry.revision ||
         (n.kind !== 'missed' && (n.at < entry.ringAt || n.at >= Math.min(entry.endsAt, current.restrictionEndsAt)))) {

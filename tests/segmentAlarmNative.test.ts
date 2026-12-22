@@ -20,6 +20,7 @@ import { closeDb, putList, saveScan, setOutboxHook } from '../src/lib/db';
 import { newObservation, timingLocation } from '../src/lib/engine';
 import { clearDiagnostics, configureDiagnostics, diagnosticsExport } from '../src/lib/diagnostics';
 import { alarmsChanged, alarmState, installSegmentAlarms, LEGACY_KEY, reloadSegmentAlarmsForTests, resetSegmentAlarmsForTests, runAlarms, sideReturns } from '../src/lib/segmentAlarmRuntime';
+import { sweepTimings } from '../src/lib/timingLife';
 import type { Observation, ScanRecord, TimedList } from '../src/lib/types';
 import { at, r2P, timed } from './fixtures';
 
@@ -166,6 +167,44 @@ describe('field test 2026-12-07 4: the native alarm learns of a save at once', (
     await saveScan(scanOf(marl, b, b.startedAt), b);
     await runAlarms(15, DAY(11, 3));
     expect(sideReturns().map(e => [e.anchorId, e.status])).toEqual([['a', 'ringing'], ['b', 'scheduled']]);
+  });
+
+  /** An 11:00 return whose anchor's restriction ends at 12:00, shared with an earlier car due at 13:00. */
+  const sharedReturn = async () => {
+    setOutboxHook(null);
+    await putList(marl);
+    const early = { ...timing(marl, 'early', DAY(9, 50)), allowanceEndsAt: DAY(13) };
+    const anchor = { ...timing(marl, 'anchor', DAY(10)), windowEndsAt: DAY(12) };
+    await saveScan(scanOf(marl, early, early.startedAt), early);
+    await saveScan(scanOf(marl, anchor, anchor.startedAt), anchor);
+    await runAlarms(15, DAY(10, 5));
+    expect(sideReturns()).toMatchObject([{ anchorId: 'anchor', expiresAt: DAY(11) }]);
+    return { key: sideReturns()[0]!.key, anchor };
+  };
+
+  it.each([['before', false], ['after', true]])('keeps a confirmation collected after the restriction ended, %s the sweep', async (_when, swept) => {
+    const { key } = await sharedReturn();
+    if (swept) expect((await sweepTimings(DAY(12, 1))).map((o) => o.id)).toEqual(['anchor']);
+    native.events.push({ id: key, kind: 'fired', at: DAY(11) }, { id: key, kind: 'confirm', at: DAY(11, 2) });
+    await runAlarms(15, DAY(12, 6));
+    expect(sideReturns()).toEqual([]);
+    expect(native.schedules.at(-1)).toEqual([]);
+  });
+
+  it('keeps an unanswered return whose native end was reported late', async () => {
+    const { key } = await sharedReturn();
+    await sweepTimings(DAY(12, 1));
+    native.events.push({ id: key, kind: 'fired', at: DAY(11) }, { id: key, kind: 'missed', at: DAY(12, 5) });
+    await runAlarms(15, DAY(12, 6));
+    expect(sideReturns()).toEqual([]);
+  });
+
+  it('still rejects a confirmation for an anchor voided before a late collection', async () => {
+    const { key, anchor } = await sharedReturn();
+    await saveScan(scanOf(marl, anchor, anchor.startedAt), { ...anchor, status: 'reset', closedAt: DAY(11, 30) });
+    native.events.push({ id: key, kind: 'confirm', at: DAY(11, 2) });
+    await runAlarms(15, DAY(12, 6));
+    expect(sideReturns().map((e) => e.anchorId)).toEqual(['early']);
   });
 
   it('a restart (process recreated) keeps passes and returns: no second delivery', async () => {

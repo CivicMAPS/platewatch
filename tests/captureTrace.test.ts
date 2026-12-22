@@ -87,6 +87,25 @@ describe('traceRecorder', () => {
     expect(r.take(untraced)).toBeNull();
   });
 
+  it('keeps one trace per car when dedup folds one capture into another (PR #143 review)', () => {
+    const r = traceRecorder<object>();
+    r.startPatrol();
+    const first = {}, repeat = {}, untraced = {};
+    r.register(first, 1_000, 'walking');
+    r.register(repeat, 3_000, 'walking');
+    // The later capture replaces the earlier one in the queue: it carries the earlier registration.
+    r.merge(repeat, first);
+    expect(r.take(first)).toBeNull();
+    expect(r.take(repeat)).toEqual({ traceId: 'p1-c1', receivedAt: 1_000, mode: 'walking' });
+    // Folding into a capture with no trace hands the trace over; folding an untraced one changes nothing.
+    const a = {}, b = {};
+    r.register(b, 5_000, 'walking');
+    r.merge(a, b);
+    r.merge(a, untraced);
+    expect(r.take(b)).toBeNull();
+    expect(r.take(a)?.traceId).toBe('p1-c3');
+  });
+
   it('numbers captures per patrol', () => {
     const r = traceRecorder<object>();
     r.startPatrol();

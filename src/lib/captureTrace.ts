@@ -42,8 +42,11 @@ export function captureTraceEnabled(diagnosticsOn: boolean): boolean {
 /* ───────────────────────────── Stage traces ───────────────────────────── */
 
 /** Why a patrol capture went to review instead of being accepted (scan view `needsReview`), or null. */
-/** `alert`: opened from a patrol alert during the run; `suppressed`: dismissed earlier this session nearby. */
-export type HeldBecause = 'restored' | 'no_record_at_read' | 'hot' | 'action' | 'location' | 'confidence' | 'threshold_off' | 'timing_closed' | 'alert' | 'suppressed';
+/**
+ * `alert`: opened from a patrol alert during the run; `suppressed`: dismissed earlier this session
+ * nearby; `closed`: still queued when the scan screen closed (reviewed after the next start).
+ */
+export type HeldBecause = 'restored' | 'no_record_at_read' | 'hot' | 'action' | 'location' | 'confidence' | 'threshold_off' | 'timing_closed' | 'alert' | 'suppressed' | 'closed';
 
 /** What the pipeline did with one capture. No plate strings (see the module comment). */
 export interface StageTrace {
@@ -176,6 +179,15 @@ export function traceRecorder<T extends object>() {
       const traceId = `p${runs}-c${++captures}`;
       live.set(item, { traceId, receivedAt, mode });
       return traceId;
+    },
+    /**
+     * One car, one trace: when dedup folds `dropped` into `kept`, `kept` carries the earlier of the
+     * two registrations and `dropped` gets no decision of its own (PR #143 review).
+     */
+    merge(kept: T, dropped: T): void {
+      const a = done.has(kept) ? undefined : live.get(kept), b = done.has(dropped) ? undefined : live.get(dropped);
+      if (b && (!a || b.receivedAt < a.receivedAt)) live.set(kept, b);
+      if (b) done.add(dropped);
     },
     /** The capture's registration, once: null when it was never traced or its decision is written. */
     take(item: T): { traceId: string; receivedAt: number; mode: 'walking' | 'vehicle' } | null {

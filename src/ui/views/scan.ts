@@ -470,6 +470,7 @@ export function scanView(params: Record<string, string>, app: App): View {
    * state fill gaps) and release its frame. The window rolls from the latest repeat.
    */
   const mergeQueued = (kept: Queued, dropped: Queued, how: Record<string, unknown>) => {
+    traces.merge(kept, dropped);
     mergeRt(kept, dropped);
     for (const v of dropped.variants) if (!kept.variants.includes(v)) kept.variants.push(v);
     kept.variantFrames.push(...dropped.variantFrames.filter(f => !kept.variantFrames.some(k => k.variant === f.variant)));
@@ -1063,6 +1064,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         // Owner decision 2026-12-06: dismissed earlier this session near here → not queued again.
         // Officer safety (PR #19 review): hot-list plates are never suppressed, even as a variant of a dismissed plate.
         if (!hotKeys.has(plateKey(s.plate)) && sessionDismissed.suppresses(s.plate, location)) {
+          traceDecision(item, false, 'suppressed', confidenceOf(item), settings().autoReviewThreshold, 'none');
           void logDiag('suppressed', { stage: 'patrol', mode, plate: s.plate });
           void patrol.release({path:s.path});
           return;
@@ -1863,6 +1865,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const hits = typedMerge(queue.map(asCandidate), asCandidate(item), plate, undefined, isHot);
     for (const i of [...hits].reverse()) {
       const dropped = queue.splice(i, 1)[0]!;
+      traces.merge(item, dropped);
       for (const v of dropped.variantFrames) void patrol.release({path:v.path});
       mergeQueued(item, { ...dropped, variantFrames: [] }, { action: 'typed_merge', typed: plateKey(plate) });
     }
@@ -4090,6 +4093,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       unsubscribeBackend?.();
       await Promise.all(listeners.splice(0).map(h => h.remove()));
       if (nativeActive) await patrol.stop();
+      for (const q of queue) traceDecision(q, false, 'closed', confidenceOf(q), settings().autoReviewThreshold, q.rt?.permit ? 'permit' : q.rt?.auto ? 'timing' : 'none');
       await Promise.all(queue.splice(0).map(({s}) => patrol.release({path:s.path})));
       clearInterval(clock);
       clearInterval(sampler);

@@ -75,6 +75,7 @@ import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { applyInfringementResult, applyPermitZoneResult, notAttached, buildHandoff, buildPermitZoneHandoff, openPermitSighting, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
 import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
 import { applyPermitRead, editFieldPermit, emptyFieldPermitForm, fieldPermitSheet, type FieldPermitForm, type FieldPermitPreview } from '../fieldPermitSheet';
+import { addPermitToScan, permitZoneDismissal } from '../../lib/permitZoneCheck';
 import { addEvidencePhoto } from '../../lib/evidencePhotos';
 import { resizeCanvas } from '../../lib/image';
 import { assertHostAcceptsHandoff } from '../../lib/handoffContract';
@@ -273,6 +274,8 @@ export function scanView(params: Record<string, string>, app: App): View {
   let topUp: { open: boolean; paidTo: string; endsTomorrow: boolean; error: string } = { open: false, paidTo: '', endsTomorrow: false, error: '' };
   /** Owner 15/12/2026: adding the permit displayed in the vehicle (permit zone, none on record). */
   let permitForm: FieldPermitForm | null = null;
+  /** Field report 22/12/2026: the permit form opened from "Physical RPA displayed" to dismiss the 728 flag. */
+  let permitFormDismiss: 'rpa_displayed' | null = null;
   /** Issue infringement hand-off sheet (WF-S31 31a), with the vehicle details and second plate entry. */
   let handoffOffer: OffenceOffer | null = null;
   /** 1.4: "Same position? (tyre/valve)" asked for this offer before the hand-off. */
@@ -3419,13 +3422,15 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /** Add displayed permit, and 728 when the vehicle has none: on a permit-zone check with no permit counting here. */
   const unconfirmedActions = (r: ResultState): TemplateResult | typeof nothing => {
-    if (!r.saved || r.saved.infringement?.status === 'issued') return nothing;
+    // Field report 22/12/2026: a dismissed flag (visitor permit, physical RPA, DRTV, warning) offers nothing more here.
+    if (!r.saved || r.saved.infringement?.status === 'issued' || r.dismissedReason) return nothing;
     const offer = currentOffer(r);
     return html`<div class="mt-3 grid gap-2">
       <button type="button" class="btn-primary w-full" data-testid="field-permit-add" ?disabled=${phase === 'saving'} @click=${() => openPermitForm()}>${icon('camera')} Add displayed permit</button>
       ${offer ? issueButton(offer) : nothing}
-      ${offer && !r.dismissedReason
-        ? html`<button type="button" class="btn-secondary w-full" data-testid="dismiss-permit-zone" ?disabled=${phase === 'saving'} @click=${() => { dismissOpen = true; app.update(); }}>${icon('x')} Dismiss offence alert</button>`
+      ${openPermitSighting(r.saved) && !r.dismissedReason
+        // Field report 22/12/2026: visitor permit or physical RPA displayed, with or without a 728 to start here.
+        ? html`<button type="button" class="btn-secondary w-full" data-testid="dismiss-permit-zone" ?disabled=${phase === 'saving'} @click=${() => { dismissOpen = true; app.update(); }}>${icon('x')} ${offer ? 'Dismiss offence alert' : 'Dismiss 728 flag'}</button>`
         : nothing}
     </div>`;
   };
@@ -3433,17 +3438,34 @@ export function scanView(params: Record<string, string>, app: App): View {
   const closePermitForm = () => {
     if (permitForm?.photo) URL.revokeObjectURL(permitForm.photo.url);
     permitForm = null;
+    permitFormDismiss = null;
   };
 
-  const openPermitForm = () => {
+  /** `dismissAs`: "Physical RPA displayed (not yet digital)" from the dismiss sheet: an RPA's details are entered. */
+  const openPermitForm = (dismissAs: 'rpa_displayed' | null = null) => {
     const r = result;
     const zone = permitZoneOf(list);
     if (!r?.saved || !zone) return;
     closePermitForm();
-    permitForm = emptyFieldPermitForm(r.saved.plate, { councilCode: zone.councilCode, rpa: zone.rpa });
-    void logDiag('field_permit_open', { plate: r.saved.plate, listId: list?.id ?? null, scanId: r.saved.id });
+    const form = emptyFieldPermitForm(r.saved.plate, { councilCode: zone.councilCode, rpa: zone.rpa });
+    permitForm = dismissAs ? { ...form, input: { ...form.input, types: ['RPA'] } } : form;
+    permitFormDismiss = dismissAs;
+    dismissOpen = false;
+    void logDiag('field_permit_open', { plate: r.saved.plate, listId: list?.id ?? null, scanId: r.saved.id, ...(dismissAs ? { dismissAs } : {}) });
     app.update();
   };
+
+  /** Field report 22/12/2026: the 728 flag dismissed for a displayed visitor permit. No timer, no tag; the read is kept. */
+  const dismissPermitZone = (reason: 'visitor_permit') =>
+    saveDecision(async (r) => {
+      if (!r.saved || r.dismissedReason || r.decision.kind !== 'permit_unconfirmed') return r;
+      dismissOpen = false;
+      const fresh = (await getScan(r.saved.id)) ?? r.saved;
+      const saved = permitZoneDismissal({ scan: fresh, reason, at: Date.now(), officerNumber: officerNumber(settings().officerNumber) });
+      await saveScan(saved);
+      void logDiag('permit_zone_dismissed', { plate: saved.plate, reason, scanId: saved.id, listId: saved.listId });
+      return { ...r, saved, dismissedReason: reason };
+    });
 
   let ocrUnsub: (() => void) | null = null;
   /** The photographed permit, read on the device; the officer checks what it fills in. */
@@ -3517,28 +3539,29 @@ export function scanView(params: Record<string, string>, app: App): View {
     }
     permitForm = { ...f, saving: true, error: '' };
     app.update();
+    const dismissAs = permitFormDismiss;
     try {
       const at = Date.now();
       const photo = f.photo ? await addEvidencePhoto(f.photo.file, 'other', 'camera', at) : undefined;
-      const flag = fieldPermitFlag(f.input, at, r.saved.id);
-      const hit = findPermits(r.saved.plate, zone, fieldPermitList([flag]), r.saved.meta.capturedAt)
-        .find((h) => h.validity === 'valid' && !h.notYetValid && h.scope === 'applies');
       const fresh = (await getScan(r.saved.id)) ?? r.saved;
-      if (fresh.infringement && fresh.infringement.status !== 'cancelled') throw new Error('This scan has an issued notice. Review the record.');
+      // The plate's zone status checked again with the permit held (src/lib/permitZoneCheck.ts).
+      const { flag, hit, scan: saved } = addPermitToScan({
+        scan: fresh, zone, input: f.input, at, today, officerNumber: officerNumber(settings().officerNumber),
+        ...(dismissAs ? { dismissAs } : {}),
+        extra: { ...(photo ? { photo } : {}), read: { filled: [...f.filled], changed: [...f.changed] }, plateOnPermit: f.read?.plate ?? 'not_read' },
+      });
       await putFlag(flag);
-      const fieldPermit: NonNullable<ScanRecord['fieldPermit']> = {
-        permitNo: flag.permit!.number!, addedAt: at, ...(photo ? { photo } : {}),
-        read: { filled: [...f.filled], changed: [...f.changed] }, plateOnPermit: f.read?.plate ?? 'not_read',
-      };
-      const saved: ScanRecord = hit
-        ? { ...fresh, outcome: 'permit_valid', exemption: permitExemption(hit), fieldPermit }
-        : { ...fresh, fieldPermit };
       await saveScan(saved);
+      const fieldPermit = saved.fieldPermit!;
       void logDiag('field_permit_saved', { plate, listId: list?.id ?? null, scanId: saved.id, permitNo: fieldPermit.permitNo, types: flag.permit?.types ?? [], appliesHere: !!hit,
-        filled: fieldPermit.read.filled, changed: fieldPermit.read.changed, plateOnPermit: fieldPermit.plateOnPermit, photo: !!photo });
-      result = { ...r, saved, ...(hit && saved.outcome === 'permit_valid' ? { decision: { kind: 'timed_exempt', hit } } : {}) };
+        filled: fieldPermit.read.filled, changed: fieldPermit.read.changed, plateOnPermit: fieldPermit.plateOnPermit, photo: !!photo, ...(dismissAs ? { dismissAs } : {}) });
+      result = hit && dismissAs
+        ? { ...r, saved, dismissedReason: dismissAs }
+        : { ...r, saved, ...(hit && saved.outcome === 'permit_valid' ? { decision: { kind: 'timed_exempt', hit } } : {}) };
       closePermitForm();
-      app.toast(hit ? 'Permit added · recorded as valid here.' : 'Permit added. It does not cover this zone: the vehicle stays unconfirmed.', hit ? 'success' : 'warn');
+      app.toast(hit
+        ? (dismissAs ? '728 flag dismissed · physical RPA recorded.' : 'Permit added · recorded as valid here.')
+        : 'Permit added. It does not cover this zone: the vehicle stays unconfirmed.', hit ? 'success' : 'warn');
       feedback(hit ? 'ok' : 'warn', settings());
     } catch (e) {
       if (permitForm) permitForm = { ...permitForm, error: `Not saved: ${(e as Error).message}` };
@@ -3550,6 +3573,7 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   const fieldPermitSheetView = (f: FieldPermitForm) => fieldPermitSheet({
     form: f,
+    ...(permitFormDismiss ? { heading: { pill: 'Physical RPA displayed', title: 'Enter the RPA' } } : {}),
     preview: permitPreview(f),
     onPhoto: (file) => void readPermitPhoto(file),
     onEdit: (patch) => { if (permitForm) { permitForm = editFieldPermit(permitForm, patch); app.update(); } },
@@ -3944,7 +3968,10 @@ export function scanView(params: Record<string, string>, app: App): View {
         const noOfficer = x.reason === 'warning' && warningOff;
         const hint = off ? DISABILITY_BLOCKED_TEXT[blocked] : noOfficer ? warningOff : offence && offer ? `${offer.code} · ${x.hint}` : x.hint;
         return html`<button type="button" class="btn-secondary h-auto flex-col items-start gap-0 text-left" data-testid=${`dismiss-${x.reason}`} ?disabled=${!!off || !!noOfficer}
-          @click=${() => void (offence ? dismissOffence(x.reason) : dismissAlert(x.reason))}>
+          @click=${() => void (offence ? dismissOffence(x.reason)
+            : x.reason === 'visitor_permit' ? dismissPermitZone('visitor_permit')
+              : x.reason === 'rpa_displayed' ? openPermitForm('rpa_displayed')
+                : dismissAlert(x.reason))}>
           <span>${x.label}</span><span class="text-sm font-normal text-neutral-600">${hint}</span>
         </button>`;
       })}

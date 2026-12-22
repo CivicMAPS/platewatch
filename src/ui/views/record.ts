@@ -37,6 +37,18 @@ import { recordSightingCard } from '../recordSightingCard';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { handoffVehicleFrom, plateReentry, vehicleComplete, type FromScanKey } from '../../lib/vehicle';
 import { isPlaceholderList } from '../../lib/restrictionReport';
+import { addPermitToScan, permitZoneFlagClosed, scanPermitZone } from '../../lib/permitZoneCheck';
+import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
+import { applyPermitRead, editFieldPermit, emptyFieldPermitForm, fieldPermitSheet, type FieldPermitForm, type FieldPermitPreview } from '../fieldPermitSheet';
+import { findPermits } from '../../lib/engine';
+import { DISMISS_LABEL, FLAG_LABEL } from '../../lib/dismissal';
+import { getFlag, putFlag } from '../../lib/db';
+import { recogniseText } from '../../lib/ocr';
+import { fileToCanvas } from '../../lib/camera';
+import { resizeCanvas } from '../../lib/image';
+import { addEvidencePhoto } from '../../lib/evidencePhotos';
+import { localDateString } from '../../lib/time';
+import { logDiag } from '../../lib/diagnostics';
 import type { GeoFix, VehicleDetails } from '../../lib/types';
 import { openHotAlert } from '../../lib/safety';
 import { findHotHits } from '../../lib/engine';
@@ -412,6 +424,108 @@ export function recordView(params: Record<string, string>, app: App): View {
 
   /** WS3 2.6 (30h.1): manual payment check from the record, for any scan of an open timing. */
   let manualForm: PayForm | null = null;
+
+  /* ───── Field report 22/12/2026: a permit added to a plate already scanned (permit-zone checks) ───── */
+  let permitForm: FieldPermitForm | null = null;
+
+  /** A permit can be added here: a permit-zone check whose 728 flag is still open. */
+  const canAddPermit = (s: ScanRecord): boolean => !!scanPermitZone(s, list) && !permitZoneFlagClosed(s);
+
+  const closePermitForm = () => {
+    if (permitForm?.photo) URL.revokeObjectURL(permitForm.photo.url);
+    permitForm = null;
+  };
+
+  const openPermitForm = () => {
+    const zone = scan ? scanPermitZone(scan, list) : null;
+    if (!scan || !zone) return;
+    closePermitForm();
+    permitForm = emptyFieldPermitForm(scan.plate, { councilCode: zone.councilCode, rpa: zone.rpa });
+    app.update();
+  };
+
+  const readPermitPhoto = async (file: File) => {
+    const f = permitForm;
+    if (!f || f.reading) return;
+    if (f.photo) URL.revokeObjectURL(f.photo.url);
+    permitForm = { ...f, photo: { file, url: URL.createObjectURL(file) }, reading: true, error: '' };
+    app.update();
+    try {
+      const r = await recogniseText(resizeCanvas(await fileToCanvas(file), 2400));
+      if (permitForm) permitForm = applyPermitRead(permitForm, readPermitText(r.text, permitForm.input.plate));
+      if (!r.text.trim()) app.toast('No text found on the photo. Retake it closer, or fill in the form.', 'warn');
+    } catch (e) {
+      app.toast(`The permit could not be read: ${(e as Error).message}. Fill in the form.`, 'warn');
+    } finally {
+      if (permitForm) permitForm = { ...permitForm, reading: false, status: undefined };
+      app.update();
+    }
+  };
+
+  /** What the permit as entered means for this scan, at the scan's time. */
+  const permitPreview = (f: FieldPermitForm): FieldPermitPreview => {
+    const zone = scan ? scanPermitZone(scan, list) : null;
+    if (!scan || !zone) return { kind: 'incomplete', why: 'This scan was not a permit-zone check.' };
+    const err = fieldPermitError(f.input, localDateString(Date.now()));
+    if (err) return { kind: 'incomplete', why: err };
+    const hit = findPermits(scan.plate, zone, fieldPermitList([fieldPermitFlag(f.input, Date.now(), scan.id)]), scan.meta.capturedAt)[0];
+    if (hit && hit.validity === 'valid' && !hit.notYetValid && hit.scope === 'applies') return { kind: 'applies' };
+    return { kind: 'not_here', why: hit?.notYetValid ? 'This permit had not started at the scan time: the vehicle stays unconfirmed.' : 'This permit does not cover this zone: the vehicle stays unconfirmed.' };
+  };
+
+  /** Save the permit for the plate and check this scan's zone status again with it held. */
+  const savePermit = async () => {
+    const f = permitForm;
+    const cur = scan;
+    const zone = cur ? scanPermitZone(cur, list) : null;
+    if (!f || f.saving || f.reading || !cur || !zone) return;
+    if (f.read?.plate === 'other') {
+      permitForm = { ...f, error: `The permit shows ${f.read.otherPlates.join(', ')}, not ${f.input.plate}. A permit for another vehicle cannot be added to this one.` };
+      app.update();
+      return;
+    }
+    const blocked = fieldPermitBlockedBy(await getFlag(cur.key));
+    if (blocked) {
+      permitForm = { ...f, error: `${cur.plate} is tagged as ${FLAG_LABEL[blocked].toLowerCase()}. That tag is changed in CommandMAPS; this permit cannot be added on the handset.` };
+      app.update();
+      return;
+    }
+    permitForm = { ...f, saving: true, error: '' };
+    app.update();
+    try {
+      const at = Date.now();
+      const fresh = (await getScan(cur.id)) ?? cur;
+      const photo = f.photo ? await addEvidencePhoto(f.photo.file, 'other', 'camera', at) : undefined;
+      const { flag, hit, scan: saved } = addPermitToScan({
+        scan: fresh, zone, input: f.input, at, today: localDateString(at), officerNumber: officerNumber(app.settings.officerNumber), afterScan: true,
+        extra: { ...(photo ? { photo } : {}), read: { filled: [...f.filled], changed: [...f.changed] }, plateOnPermit: f.read?.plate ?? 'not_read' },
+      });
+      await putFlag(flag);
+      await saveScan(saved);
+      void logDiag('field_permit_saved', { plate: saved.plate, listId: saved.listId, scanId: saved.id, permitNo: saved.fieldPermit?.permitNo, types: flag.permit?.types ?? [], appliesHere: !!hit, afterScan: true, photo: !!photo });
+      scan = saved;
+      closePermitForm();
+      app.toast(hit ? 'Permit added · this scan is now recorded as valid here.' : 'Permit added. It does not cover this zone at the scan time: the flag stands.', hit ? 'success' : 'warn');
+    } catch (e) {
+      if (permitForm) permitForm = { ...permitForm, error: `Not saved: ${(e as Error).message}` };
+    } finally {
+      if (permitForm) permitForm = { ...permitForm, saving: false };
+      app.update();
+    }
+  };
+
+  /** The permit-zone flag's dismissal or the permit added, with who and when (field report 22/12/2026). */
+  const permitZoneNote = (s: ScanRecord): TemplateResult | typeof nothing => {
+    const d = s.alertDismissal;
+    const zoneDismissal = d && (d.reason === 'visitor_permit' || d.reason === 'rpa_displayed') ? d : null;
+    const fp = s.fieldPermit;
+    if (!zoneDismissal && !fp) return nothing;
+    return html`<section class="card mt-3 text-sm" data-testid="record-permit-zone-note">
+      ${zoneDismissal ? html`<p><span class="font-semibold">728 flag dismissed</span> · ${DISMISS_LABEL[zoneDismissal.reason]} · ${formatDateTime(zoneDismissal.at)}${zoneDismissal.officerNumber ? html` · officer <span class="font-plate">${zoneDismissal.officerNumber}</span>` : nothing}</p>
+        ${zoneDismissal.permit?.permitNo ? html`<p class="mt-1">RPA <span class="font-plate">${zoneDismissal.permit.permitNo}</span>${zoneDismissal.permit.area ? html` · area <span class="font-plate">${zoneDismissal.permit.area}</span>` : nothing}${zoneDismissal.permit.validTo ? html` · valid to ${zoneDismissal.permit.validTo}` : nothing}</p>` : nothing}` : nothing}
+      ${fp && !zoneDismissal ? html`<p><span class="font-semibold">Permit added</span> <span class="font-plate">${fp.permitNo}</span> · ${fp.afterScan ? 'after the scan' : 'at the vehicle'} · ${formatDateTime(fp.addedAt)}${fp.officerNumber ? html` · officer <span class="font-plate">${fp.officerNumber}</span>` : nothing}</p>` : nothing}
+    </section>`;
+  };
   let manualBusy = false;
   const canRecordManual = (s: ScanRecord): boolean =>
     !!observation && observation.status === 'active' && (!s.infringement || s.infringement.status === 'cancelled')
@@ -675,6 +789,17 @@ export function recordView(params: Record<string, string>, app: App): View {
           ${lookalikeCard(s, observation?.firstScanId === s.id ? timeline.filter((t) => observation?.linkedScanIds?.includes(t.id)) : [])}
           ${s.infringement ? infringementRecord(s, html`${serviceBlock(s)}${lifecycleActions(s)}`) : nothing}
           ${stateCard(s, first, locked)}
+          ${permitZoneNote(s)}
+          ${!locked && canAddPermit(s)
+            ? html`<button type="button" class="btn-secondary mt-3 w-full" data-testid="record-add-permit" @click=${() => openPermitForm()}>${icon('plus')} Add permit</button>`
+            : nothing}
+          ${permitForm ? fieldPermitSheet({
+            form: permitForm, preview: permitPreview(permitForm), heading: { pill: 'Add permit after scan', title: 'Add the permit' },
+            onPhoto: (file) => void readPermitPhoto(file),
+            onEdit: (patch) => { if (permitForm) { permitForm = editFieldPermit(permitForm, patch); app.update(); } },
+            onSave: () => void savePermit(),
+            onCancel: () => { closePermitForm(); app.update(); },
+          }) : nothing}
           ${locked
             ? html`<p class="mt-3 text-sm text-neutral-700" data-testid="record-locked">${icon('lock', 'h-4 w-4 inline')} Evidence locked: an infringement was issued from this scan, so the plate cannot be edited or the record deleted.</p>`
             : draft === null

@@ -699,7 +699,12 @@ export interface ScanRecord {
   timingHeld?: true;
   /** Overstay alert dismissed by the officer after checking the vehicle. */
   /** `offenceCode`: the offence alert dismissed (DRTV or a warning, owner 15/12/2026). */
-  alertDismissal?: { reason: DismissReason; at: number; offenceCode?: '701' | '702' | '728' };
+  /**
+   * Field report 22/12/2026: a permit-zone flag dismissed for a displayed visitor permit or a physical
+   * RPA also keeps the officer who dismissed it and, for an RPA, the permit as entered. The scan's
+   * outcome stays as read (`permit_unconfirmed`): the dismissal records why no 728 followed.
+   */
+  alertDismissal?: { reason: DismissReason; at: number; offenceCode?: '701' | '702' | '728'; officerNumber?: string; permit?: DisplayedPermit };
   /** Owner 15/12/2026: an official warning recorded instead of an infringement. */
   warning?: OfficialWarning;
   /**
@@ -724,6 +729,10 @@ export interface ScanRecord {
   fieldPermit?: {
     permitNo: string;
     addedAt: number;
+    /** Officer signed in when it was added (field report 22/12/2026); absent on earlier records. */
+    officerNumber?: string;
+    /** Added from the record after the scan, not at the read (field report 22/12/2026). */
+    afterScan?: true;
     photo?: EvidencePhoto;
     read: { filled: string[]; changed: string[] };
     plateOnPermit: 'match' | 'similar' | 'other' | 'not_found' | 'not_read';
@@ -805,7 +814,18 @@ export interface DismissedCapture {
 export type ObservationStatus = 'active' | 'expired' | 'reset' | 'dismissed' | 'issued';
 
 /** Why an officer dismissed an overstay alert after checking the vehicle. */
-export type DismissReason = 'ticket_displayed' | 'disability_permit' | 'permit_displayed' | 'emergency_vehicle' | 'driver_returned' | 'warning';
+export type DismissReason = 'ticket_displayed' | 'disability_permit' | 'permit_displayed' | 'emergency_vehicle' | 'driver_returned' | 'warning'
+  /** Field report 22/12/2026: a permit-zone (728) flag dismissed at the vehicle. */
+  | 'visitor_permit' | 'rpa_displayed';
+
+/** The permit the officer saw displayed when dismissing a permit-zone flag (field report 22/12/2026). */
+export interface DisplayedPermit {
+  permitNo?: string;
+  /** Residential parking area on the permit (RPA). */
+  area?: string;
+  validFrom?: string;
+  validTo?: string;
+}
 
 /**
  * Owner 15/12/2026: an official warning recorded for an offence instead of an infringement. Kept on

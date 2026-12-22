@@ -5,6 +5,7 @@
 /* In the base layer, so utility classes win over its element rules (h1 colour and size). */
 @import "../../src/styles/civicmaps/colors_and_type.css" layer(base);
 @import "./components/ui.css";
+@import "./features/dashboard/dashboard.css";
 
 @theme {
   /* Preserved production patrol navy scale -- retained for backwards compatibility with existing markup. */

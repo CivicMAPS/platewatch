@@ -23,6 +23,9 @@ export default function AppShell() {
   const location = useLocation();
   const summary = useQuery({ queryKey: ['summary'], queryFn: () => api<Summary>('GET', '/api/console/summary'), refetchInterval: 4000 });
   const here = location.pathname.split('/')[1] as PageKey;
+  // The dashboard fills the window, and while its panel shows the open alerts the banners would repeat them.
+  const dashboard = /^\/live\/?$/.test(location.pathname);
+  const [alertsInPage, setAlertsInPage] = useState(false);
 
   useEffect(() => { setMenuOpen(false); }, [location.pathname]);
   useEffect(() => {
@@ -95,14 +98,17 @@ export default function AppShell() {
       ) : null}
 
       {summary.error ? <div className="bg-status-emergency/10 px-4 py-2 text-sm text-status-emergency" role="alert">{(summary.error as Error).message}</div> : null}
-      <main className="flex-1 overflow-auto">
-        <Banners />
-        <Outlet />
+      <main className={`min-h-0 flex-1 overflow-auto ${dashboard ? 'flex flex-col' : ''}`}>
+        <Banners inPage={dashboard && alertsInPage} />
+        <Outlet context={{ setAlertsInPage } satisfies ShellContext} />
       </main>
       <footer className="px-3 py-1 text-right text-[11px] text-civic-neutral-400">v{__APP_VERSION__}</footer>
     </div>
   );
 }
+
+/** What a page can tell the frame. */
+export type ShellContext = { setAlertsInPage: (shown: boolean) => void };
 
 function Badge({ n, urgent = false }: { n: number; urgent?: boolean }) {
   if (!n) return null;

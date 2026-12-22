@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { imageUrl } from '../lib/api';
 import { zonedClock, zonedStamp } from '../lib/councilTime';
+import type { Fix } from '../lib/fix';
 
 /** Shared display parts, as the old console drew them (server/console/console.js, removed at the switchover). */
 export type Tone = 'alert' | 'pending' | 'active' | 'inactive' | 'issued' | 'code1';
@@ -19,7 +20,7 @@ export const elapsed = (since: number, now = Date.now()) => { const s = Math.max
 /** An infringement number in its printed groups. */
 export const fmtIN = (n: string) => (n && n.length === 20 ? `${n.slice(0, 5)} ${n.slice(5, 11)} ${n.slice(11, 14)} ${n.slice(14, 18)} ${n.slice(18)}` : n);
 
-export type Fix = { lat: number; lng: number; accuracyM?: number | null; at?: number };
+export type { Fix };
 export const Where = ({ l }: { l?: Fix | null }) =>
   l ? <span className="font-mono">{l.lat.toFixed(5)}, {l.lng.toFixed(5)}{l.accuracyM ? ` ±${Math.round(l.accuracyM)} m` : ''}</span> : <>no GPS fix</>;
 /** An OpenStreetMap link to a fix. `inherit`: in the colour around it (the alert banners). */

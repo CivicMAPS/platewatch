@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AuthImage, Card, MapLink, Muted, Pill, Plate, Table, Where, clock, stamp, type Fix } from '../../components/ui';
 import { api, type Role } from '../../lib/api';
 import { RESPONSE_LABEL, statusPill, type Alert, type HotEntry } from './alerts';
@@ -16,7 +16,7 @@ type AlertDetail = {
   events: { action: string; at: number; actor: string; role: string; note?: string | null }[];
 };
 
-/** Live (officer safety): every alert of the branch, hot-list hits, and the selected alert's detail. */
+/** Live history (officer safety), behind the dashboard's History, All and Open: every alert of the branch, hot-list hits, and the selected alert's detail. */
 export default function LivePage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -30,8 +30,9 @@ export default function LivePage() {
   const rows = live.data?.alerts ?? [];
   const hits = live.data?.hits ?? [];
   return (
-    <div className="mx-auto grid max-w-[1280px] gap-4 p-3 sm:p-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" data-testid="page-live">
+    <div className="mx-auto grid max-w-[1280px] gap-4 p-3 sm:p-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" data-testid="page-live-history">
       <div className="grid content-start gap-3">
+        <Link to="/live" className="justify-self-start text-sm font-semibold text-status-pending hover:underline" data-testid="to-dashboard">‹ Live map</Link>
         <Card title="Officer-safety alerts">
           <Muted small>Soft Code 1: the officer did not answer the hot-list pop-up in time. It goes to dispatch and the officer’s team supervisor (not on shift: every team supervisor on shift and the compliance lead). Acknowledge to request a radio response, then mark the officer safe or escalate to Code 1. Code 1: the whole branch, with the officer’s location.</Muted>
           {live.error ? <p className="text-sm text-status-emergency">{(live.error as Error).message}</p> : null}

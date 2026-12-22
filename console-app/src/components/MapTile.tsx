@@ -10,7 +10,7 @@ export type MapPin = { id: string; n: number; lat: number; lng: number; hi: bool
 type LatLng = { lat: number; lng: number };
 
 /** The console's map style (ws3/designs); a build's own VITE_GOOGLE_MAPS_MAP_ID wins. */
-const MAP_ID = historyMapId === 'DEMO_MAP_ID' ? 'aadaf0ce47fb616839a32e81' : historyMapId;
+export const MAP_ID = historyMapId === 'DEMO_MAP_ID' ? 'aadaf0ce47fb616839a32e81' : historyMapId;
 const GOLD = '#D4A843';
 
 const pinClass = (hi: boolean) => (hi

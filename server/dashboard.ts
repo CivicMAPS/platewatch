@@ -1,6 +1,6 @@
 /**
- * WS4 (owner approved 22/12/2026): the console dashboard's own data, for what the summary, alerts
- * and hits routes lack. Every query runs in the console's context, so only this branch's officers
+ * WS4 (owner approved 22/12/2026): the console dashboard's own data, for what the summary and
+ * alerts routes lack. Every query runs in the console's context, so only this branch's officers
  * and records are read; "today" is the council's day.
  *
  * An officer's position is the last one in their own records (a scan, a hot-list hit or a Code 1
@@ -44,7 +44,7 @@ export function registerDashboard(r: Router, db: Db, h: DashboardHelpers): void 
     await h.classLegacy();
     const day = today();
     const latest = new Date(h.now() + CLOCK_SLACK_MS);
-    const [officers, counts, warnings, centre] = await Promise.all([
+    const [officers, counts, warnings, centre, hits] = await Promise.all([
       db.query<OfficerRow>(
         `select s.officer_number, s.patrol_area, case when d.availability = 'unavailable' then 'code26' else 'code2' end as code, p.lat, p.lng, p.accuracy_m, p.at
            from staff s join duty_sessions d on d.staff_id = s.id and d.status = 'on'
@@ -73,6 +73,9 @@ export function registerDashboard(r: Router, db: Db, h: DashboardHelpers): void 
       warningsOn(db, day, h.timeZone),
       // Where the map opens when nothing is on it: the branch's latest located scan, whatever the day.
       db.query<{ lat: number; lng: number }>('select lat, lng from scans where captured_at <= $1 and lat is not null and lng is not null order by captured_at desc limit 1', [latest]),
+      // The whole day's hits: /api/console/hits is a history that stops at 200.
+      db.query<{ id: string; plate: string; officer_number: string; at: Date; lat: number | null; lng: number | null; response: string | null; list_name: string | null }>(
+        `select id, plate, officer_number, at, lat, lng, response, entry->>'listName' as list_name from hot_hits where ${inDaySql('at', '$1', '$2')} order by at desc, id desc`, [day, h.timeZone]),
     ]);
     return {
       day,
@@ -82,6 +85,10 @@ export function registerDashboard(r: Router, db: Db, h: DashboardHelpers): void 
       })),
       counts: { onDuty: officers.rows.length, ...Object.fromEntries(counts.rows.map((x) => [x.k, x.n])), warnings },
       centre: centre.rows[0] ?? null,
+      hits: hits.rows.map((x) => ({
+        id: x.id, plate: x.plate, officerNumber: x.officer_number, at: x.at.getTime(), response: x.response, listName: x.list_name ?? '',
+        location: x.lat === null || x.lng === null ? null : { lat: x.lat, lng: x.lng },
+      })),
     };
   });
 

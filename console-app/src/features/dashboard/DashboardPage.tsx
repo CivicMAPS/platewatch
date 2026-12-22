@@ -6,14 +6,13 @@ import type { ShellContext } from '../../components/AppShell';
 import { Icon } from '../../components/Icon';
 import { Plate, clock, elapsed } from '../../components/ui';
 import { api } from '../../lib/api';
-import { useAuth } from '../auth/auth-context';
 import { useMyAlerts, type Alert } from '../live/alerts';
 import { feedHealth } from '../live/feedHealth';
 import { useAlertButtons } from '../live/useAlertButtons';
 import { SightingDrawer, type Opened } from '../sightings/SightingDrawer';
 import { useTheme } from '../theme/ThemeProvider';
 import { DashboardMap } from './DashboardMap';
-import { agoText, byZone, hitId, hitsToday, mapItems, officerId, openAlerts, readPrefs, tilesOf, writePrefs, type Dashboard, type DashOfficer, type Dot, type Hit, type Prefs } from './dashboardLogic';
+import { agoText, byZone, hitId, mapItems, officerId, openAlerts, readPrefs, tilesOf, writePrefs, type Dashboard, type DashOfficer, type Dot, type Hit, type Prefs } from './dashboardLogic';
 
 const NO_DOTS: Dot[] = [];
 const hhmm = (v: number) => clock(v).slice(0, 5);
@@ -25,7 +24,6 @@ const link = 'text-[13px] font-semibold text-status-pending hover:underline';
  * number only. The alert list, all hits and an alert's detail are LivePage, behind History and Open.
  */
 export default function DashboardPage() {
-  const { auth } = useAuth();
   const { resolved } = useTheme();
   const { setAlertsInPage } = useOutletContext<ShellContext>();
   const [prefs, setPrefs] = useState<Prefs>(() => readPrefs());
@@ -38,7 +36,6 @@ export default function DashboardPage() {
 
   const alertsQ = useMyAlerts(); // the banners' own feed, so the panel can stand in for them
   const dash = useQuery({ queryKey: ['dashboard'], refetchInterval: 4000, queryFn: () => api<Dashboard>('GET', '/api/console/dashboard') });
-  const hitsQ = useQuery({ queryKey: ['dashboard-hits'], refetchInterval: 4000, queryFn: async () => (await api<{ hits: Hit[] }>('GET', '/api/console/hits')).hits });
   const dotsQ = useQuery({
     queryKey: ['dashboard-sightings'], enabled: prefs.sightings, refetchInterval: 10_000, placeholderData: keepPreviousData,
     queryFn: () => api<{ sightings: Dot[]; total: number }>('GET', '/api/console/dashboard/sightings'),
@@ -51,13 +48,12 @@ export default function DashboardPage() {
   const minute = Math.floor(now / 60_000);
   const open = useMemo(() => openAlerts(alertsQ.data ?? []), [alertsQ.data]);
   const officers = useMemo(() => dash.data?.officers ?? [], [dash.data]);
-  const hits = useMemo(() => hitsToday(hitsQ.data ?? [], minute * 60_000, auth?.timeZone), [hitsQ.data, minute, auth?.timeZone]);
+  const hits = useMemo(() => dash.data?.hits ?? [], [dash.data]);
   const items = useMemo(() => mapItems(officers, open, hits, minute * 60_000), [officers, open, hits, minute]);
   const dots = prefs.sightings ? dotsQ.data?.sightings ?? NO_DOTS : NO_DOTS;
   const more = prefs.sightings && dotsQ.data ? dotsQ.data.total - dotsQ.data.sightings.length : 0;
   const health = feedHealth({ now, updatedAt: alertsQ.dataUpdatedAt, failing: alertsQ.isError, startedAt });
   const pick = (id: string) => setSelected((s) => (s === id ? null : id));
-  const stale = [dash, hitsQ].find((q) => q.isError);
 
   return (
     <div className="relative mt-2 flex min-h-[420px] flex-1 flex-col md:flex-row" data-testid="page-live">
@@ -97,7 +93,7 @@ export default function DashboardPage() {
                   : <Empty>{health.state === 'ok' ? 'Loading…' : 'Alerts not updating'}</Empty>}
             </div>
             <div className="grid min-h-0 flex-1 content-start gap-4 overflow-auto border-t border-civic-neutral-200 px-3.5 pb-5 pt-3">
-              {stale ? <p role="alert" className="text-sm font-semibold text-status-emergency" data-testid="dash-stale">{stale.dataUpdatedAt ? `Not updating since ${clock(stale.dataUpdatedAt)}` : (stale.error as Error).message}</p> : null}
+              {dash.isError ? <p role="alert" className="text-sm font-semibold text-status-emergency" data-testid="dash-stale">{dash.dataUpdatedAt ? `Not updating since ${clock(dash.dataUpdatedAt)}` : (dash.error as Error).message}</p> : null}
               <section>
                 <Head title="Today" />
                 {dash.data ? <div className="grid grid-cols-3 gap-1.5 md:grid-cols-[1fr_1fr_1.35fr_1fr_1fr]" data-testid="dash-tiles">
@@ -112,7 +108,7 @@ export default function DashboardPage() {
               </section>
               <section data-testid="dash-hits">
                 <Head title="Hot-list hits today"><Link to="/live/history" className={link}>All</Link></Head>
-                {hits.length ? hits.map((h) => <HitRow key={h.id} h={h} selected={selected === hitId(h.id)} onPick={() => pick(hitId(h.id))} />) : <Empty>{hitsQ.data ? 'None today.' : hitsQ.isError ? 'Not available' : 'Loading…'}</Empty>}
+                {hits.length ? hits.map((h) => <HitRow key={h.id} h={h} selected={selected === hitId(h.id)} onPick={() => pick(hitId(h.id))} />) : <Empty>{dash.data ? 'None today.' : dash.isError ? 'Not available' : 'Loading…'}</Empty>}
               </section>
               <section data-testid="dash-roster">
                 <Head title="On duty by zone"><Link to="/roster" className={link}>Roster</Link></Head>
@@ -192,7 +188,7 @@ function HitRow({ h, selected, onPick }: { h: Hit; selected: boolean; onPick: ()
       <span className="text-[13px] text-civic-neutral-600">{hhmm(h.at)}</span>
       <span><Plate plate={h.plate} /></span>
       <span className={`whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-bold uppercase ${tone}`}>{label}</span>
-      <span className="col-span-2 col-start-2 text-xs text-civic-neutral-600">{h.entry?.listName ? `${h.entry.listName} · ` : ''}officer {h.officerNumber}</span>
+      <span className="col-span-2 col-start-2 text-xs text-civic-neutral-600">{h.listName ? `${h.listName} · ` : ''}officer {h.officerNumber}</span>
     </button>
   );
 }

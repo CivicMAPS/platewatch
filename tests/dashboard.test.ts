@@ -135,6 +135,18 @@ describe.runIf(!!URL_)('console dashboard (PostgreSQL)', () => {
     expect((await get('/api/console/dashboard')).json.counts).toEqual({ onDuty: 4, sightings: 7, infringements: 3, warnings: 1, toPost: 2, openReviews: 2 });
   });
 
+  it('gives every hot-list hit of the council day, however many (Codex P2 on PR #115)', async () => {
+    const hits = (day: string, n: number, id: string) => db.query(`insert into hot_hits (id, plate, plate_key, hot_list_entry_id, officer_number, at, ack_deadline, entry)
+      select $2 || g, 'MANY1', 'MANY1', 'e1', '9999', $1::timestamptz + g * interval '1 second', $1, '{"listName":"HOT-TEST","ownerDescription":"not sent"}' from generate_series(1, ${n}) g`, [day, id]);
+    await hits('2026-12-20T00:00:00+11:00', 250, 'day-');
+    await hits('2026-12-19T23:00:00+11:00', 3, 'before-');
+    const { hits: got } = (await get('/api/console/dashboard')).json;
+    expect(got).toHaveLength(251);
+    expect(got[0]).toEqual({ id: 'h1', plate: 'HOT1', officerNumber: '4471', at: ms('09:10'), location: { lat: -37.83, lng: 144.93 }, response: null, listName: '' });
+    expect(got[250]).toMatchObject({ id: 'day-1', location: null, listName: 'HOT-TEST' });
+    expect(JSON.stringify(got)).not.toContain('not sent');
+  });
+
   it('gives today\'s located sightings for the map, newest first', async () => {
     const r = await get('/api/console/dashboard/sightings');
     expect(r.status).toBe(200);

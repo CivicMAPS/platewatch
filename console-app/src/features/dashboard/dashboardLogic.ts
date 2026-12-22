@@ -1,13 +1,12 @@
-import { partsIn } from '../../lib/councilTime';
 import type { Fix } from '../../lib/fix';
-import { OPEN, type Alert, type HotEntry } from '../live/alertModel';
+import { OPEN, type Alert } from '../live/alertModel';
 import { patrolLabel, type PatrolArea } from '../roster/rosterLogic';
 
 /** WS4 dashboard (ws4/designs, approved 22/12/2026). Plain TS so Vitest can test it. */
 export type DashOfficer = { officerNumber: string; code: 'code2' | 'code26'; patrolArea: PatrolArea | null; position: (Fix & { at: number }) | null };
 export type Counts = { onDuty: number; sightings: number; infringements: number; warnings: number; toPost: number; openReviews: number };
-export type Dashboard = { day: string; officers: DashOfficer[]; counts: Counts; centre: { lat: number; lng: number } | null };
-export type Hit = { id: string; at: number; plate: string; officerNumber: string; response?: string | null; entry?: HotEntry | null; location?: Fix | null };
+export type Dashboard = { day: string; officers: DashOfficer[]; counts: Counts; centre: { lat: number; lng: number } | null; hits: Hit[] };
+export type Hit = { id: string; at: number; plate: string; officerNumber: string; response?: string | null; listName?: string; location?: Fix | null };
 export type Dot = { id: string; plate: string; at: number; lat: number; lng: number };
 
 export type MapItem = { id: string; kind: 'officer' | 'code26' | 'code1' | 'soft' | 'hit'; lat: number; lng: number; label: string; title: string; old: boolean };
@@ -57,13 +56,6 @@ export function mapItems(officers: DashOfficer[], open: Alert[], hits: Hit[], no
     });
   }
   return [...items, ...alerts];
-}
-
-/** Hits of the council's day. */
-export function hitsToday(hits: Hit[], now: number, tz?: string): Hit[] {
-  const day = (v: number) => { const p = partsIn(v, tz); return `${p.y}-${p.mo}-${p.d}`; };
-  const today = day(now);
-  return hits.filter((h) => day(h.at) === today);
 }
 
 /** Officers on duty by patrol area, areas in number order, unassigned last. */

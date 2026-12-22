@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  agoText, byZone, clusterDots, hitsToday, mapItems, openAlerts, readPrefs, tilesOf, worldPx, writePrefs, type DashOfficer, type Hit,
+  agoText, byZone, clusterDots, mapItems, openAlerts, readPrefs, tilesOf, worldPx, writePrefs, type DashOfficer, type Hit,
 } from '../console-app/src/features/dashboard/dashboardLogic';
 import type { Alert } from '../console-app/src/features/live/alertModel';
 
@@ -46,11 +46,6 @@ describe('dashboard map items', () => {
 });
 
 describe('dashboard panel', () => {
-  it('keeps only the council day\'s hits', () => {
-    const hits = [hit('today', { at: Date.parse('2026-12-20T00:01:00+11:00') }), hit('before', { at: Date.parse('2026-12-19T23:59:00+11:00') })];
-    expect(hitsToday(hits, NOW, 'Australia/Melbourne').map((h) => h.id)).toEqual(['today']);
-  });
-
   it('groups officers by patrol area, in order, unassigned last', () => {
     const zone = (value: string) => ({ type: 'patrol_zone' as const, value });
     const groups = byZone([officer('1'), officer('2', { patrolArea: zone('10') }), officer('3', { patrolArea: zone('9') }), officer('4', { patrolArea: zone('9') })]);

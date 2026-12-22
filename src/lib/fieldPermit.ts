@@ -56,8 +56,12 @@ export function fieldPermitTypes(permitNo: string, entered: readonly PermitType[
   return parsePermitNumber(permitNo)?.types ?? [...new Set(entered.filter((t) => FIELD_PERMIT_TYPES.includes(t)))];
 }
 
-/** Why the permit cannot be added as entered, or null. `today`: YYYY-MM-DD on the device. */
-export function fieldPermitError(input: FieldPermitInput, today: string): string | null {
+/**
+ * Why the permit cannot be added as entered, or null. `today`: YYYY-MM-DD on the device.
+ * `checkExpiry: false`: a permit added to an earlier scan, whose validity at that scan the engine
+ * decides with its grace period (permitValidity), not this form check.
+ */
+export function fieldPermitError(input: FieldPermitInput, today: string, opts: { checkExpiry?: boolean } = {}): string | null {
   const plate = normalisePlate(input.plate);
   if (plate.length < 2 || plate.length > 10) return 'The number plate has 2 to 10 letters and digits.';
   const no = input.permitNo.trim();
@@ -75,7 +79,7 @@ export function fieldPermitError(input: FieldPermitInput, today: string): string
   if (!validPermitDate(input.validTo)) return 'Enter the valid-to date as a real date.';
   if (input.validFrom && !validPermitDate(input.validFrom)) return 'Enter the valid-from date as a real date.';
   if (input.validFrom && input.validFrom > input.validTo) return 'The permit starts after it ends.';
-  if (input.validTo < today) return 'This permit has expired.';
+  if (opts.checkExpiry !== false && input.validTo < today) return 'This permit has expired.';
   return null;
 }
 

@@ -189,6 +189,15 @@ describe('adding a permit to a plate already scanned', () => {
     expect(() => addPermitToScan({ scan: s, zone: scanPermitZone(s)!, input, at: at(2026, 12, 23, 9, 0), today: '2026-12-23', officerNumber: '4471' })).toThrow(/expired/);
   });
 
+  it('expiry grace as the engine applies it: expired the day before the scan still clears it; long expired does not (Codex review on #144)', () => {
+    // Scan Tue 22/12; permit to Mon 21/12: within the two-business-day grace at the scan.
+    const s = zoneScan({ meta: { ...zoneScan().meta, capturedAt: at(2026, 12, 22, 10, 0) } });
+    const add = (validTo: string) => addPermitToScan({ scan: s, zone: scanPermitZone(s)!, input: rpaInput({ validTo }), at: at(2026, 12, 29, 9, 0), today: '2026-12-29', officerNumber: '4471', afterScan: true });
+    expect(add('2026-12-21').hit).toBeDefined();
+    expect(add('2026-12-01').hit).toBeUndefined();
+    expect(openPermitSighting(add('2026-12-01').scan)).toBe(true);
+  });
+
   it('a permit that starts after the scan time does not clear it', () => {
     const s = zoneScan();
     const { scan, hit } = addPermitToScan({ scan: s, zone: scanPermitZone(s)!, input: rpaInput({ validFrom: '2026-12-22' }), at: MON_1000, today: TODAY, officerNumber: '4471', afterScan: true });

@@ -18,7 +18,6 @@
 import { findPermits, type PermitHit } from './engine';
 import { fieldPermitError, fieldPermitFlag, fieldPermitList, type FieldPermitInput } from './fieldPermit';
 import { openPermitSighting } from './infringement';
-import { localDateString } from './time';
 import type { DisplayedPermit, PermitZoneList, PlateFlag, PlateList, ScanRecord } from './types';
 
 export type PermitZoneDismissReason = 'visitor_permit' | 'rpa_displayed';
@@ -115,9 +114,10 @@ export function addPermitToScan(args: {
   extra?: Pick<NonNullable<ScanRecord['fieldPermit']>, 'photo' | 'read' | 'plateOnPermit'>;
 }): AddedPermit {
   const { scan } = args;
-  // After the scan, the permit is checked as it stood at the scan: one that has expired since can
-  // still clear that scan's flag (Codex review on #144). At the read, the scan day is today.
-  const err = fieldPermitError(args.input, args.afterScan ? localDateString(scan.meta.capturedAt) : args.today);
+  // After the scan, the permit is checked as it stood at the scan, by the engine with its expiry
+  // grace (findPermits below): one that has expired since can still clear that scan's flag (Codex
+  // review on #144). At the read, an expired permit is refused here.
+  const err = fieldPermitError(args.input, args.today, { checkExpiry: !args.afterScan });
   if (err) throw new Error(err);
   if (scan.infringement && scan.infringement.status !== 'cancelled') throw new Error('This scan has an issued notice. Review the record.');
   if (args.dismissAs || args.afterScan) {

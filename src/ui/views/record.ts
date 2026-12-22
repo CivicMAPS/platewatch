@@ -466,12 +466,14 @@ export function recordView(params: Record<string, string>, app: App): View {
   const permitPreview = (f: FieldPermitForm): FieldPermitPreview => {
     const zone = scan ? scanPermitZone(scan, list) : null;
     if (!scan || !zone) return { kind: 'incomplete', why: 'This scan was not a permit-zone check.' };
-    // Checked as at the scan: a permit that has expired since can still cover it.
-    const err = fieldPermitError(f.input, localDateString(scan.meta.capturedAt));
+    // Checked as at the scan, with the engine's expiry grace: a permit that has expired since can still cover it.
+    const err = fieldPermitError(f.input, localDateString(Date.now()), { checkExpiry: false });
     if (err) return { kind: 'incomplete', why: err };
     const hit = findPermits(scan.plate, zone, fieldPermitList([fieldPermitFlag(f.input, Date.now(), scan.id)]), scan.meta.capturedAt)[0];
     if (hit && hit.validity === 'valid' && !hit.notYetValid && hit.scope === 'applies') return { kind: 'applies' };
-    return { kind: 'not_here', why: hit?.notYetValid ? 'This permit had not started at the scan time: the vehicle stays unconfirmed.' : 'This permit does not cover this zone: the vehicle stays unconfirmed.' };
+    return { kind: 'not_here', why: hit?.notYetValid ? 'This permit had not started at the scan time: the vehicle stays unconfirmed.'
+      : hit?.validity === 'expired' ? 'This permit had expired at the scan time: the vehicle stays unconfirmed.'
+        : 'This permit does not cover this zone: the vehicle stays unconfirmed.' };
   };
 
   /** Save the permit for the plate and check this scan's zone status again with it held. */

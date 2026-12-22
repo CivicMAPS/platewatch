@@ -193,19 +193,25 @@ function settlePasses(events: readonly AlarmEvent[], now: number): void {
  * What the native alarm did while the app was away (ids are the entry keys). A callback for a key
  * no longer held (an older revision, replaced by a replan) is stale: logged and ignored.
  */
-function applyNative(events: readonly NativeEvent[], now: number, plans: readonly SegmentAlarmPlan[]): AlarmEvent[] {
+async function applyNative(events: readonly NativeEvent[], now: number, leadMs: number): Promise<AlarmEvent[]> {
+  const [lists, active] = await Promise.all([getTimedLists(), getAllActiveObservations()]);
   const out: AlarmEvent[] = [];
   for (const n of events) {
     const entry = state.entries[n.id];
+    // Later mark-ups belong to the next pass. Freeze each delivery before
+    // considering a subsequent answer in the same native batch.
+    const { plans } = planSides(state.book, lists, active.filter(o => o.startedAt <= n.at), leadMs, now);
     const current = entry && plans.find(p => p.passId === entry.passId);
     if (!entry || !current || current.deferred || current.revision !== entry.revision ||
         (n.kind !== 'missed' && (n.at < entry.ringAt || n.at >= Math.min(entry.endsAt, current.restrictionEndsAt)))) {
       void logDiag('alarm_stale_callback', { id: n.id, kind: n.kind, at: n.at, collectedAt: now });
       continue;
     }
-    if (n.kind === 'fired') out.push(...apply(fired(state.entries, n.id, n.at, now)));
-    else if (n.kind === 'missed') out.push(...apply(lapsed(state.entries, n.id, n.at)));
-    else out.push(...apply(acknowledge(state.entries, n.id, n.kind, n.at)));
+    const changes = apply(n.kind === 'fired' ? fired(state.entries, n.id, n.at, now)
+      : n.kind === 'missed' ? lapsed(state.entries, n.id, n.at)
+      : acknowledge(state.entries, n.id, n.kind, n.at));
+    settlePasses(changes, now);
+    out.push(...changes);
   }
   return out;
 }
@@ -232,8 +238,7 @@ async function pass(o: AlarmOptions, now: number): Promise<void> {
   // Validate against persisted observations before an old confirmation can close
   // the replacement pass. Replan after settlement to reflect frozen membership.
   const callbacks = native ? (await plugin.takeEvents()).events ?? [] : [];
-  if (callbacks.length) events.push(...applyNative(callbacks, now, await currentPlans(o.lead, now)));
-  settlePasses(events, now);
+  if (callbacks.length) events.push(...await applyNative(callbacks, now, leadMs));
   const plans = await currentPlans(o.lead, now);
   const planned = apply(reconcile(state.entries, plans, now, { headsUp: o.headsUp, leadMs }));
   events.push(...planned, ...applyMigration(journal, plans, now));

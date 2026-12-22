@@ -154,6 +154,20 @@ describe('field test 2026-12-07 4: the native alarm learns of a save at once', (
     expect(sideReturns().map(e => e.anchorId)).toEqual(['a']);
   });
 
+  it('freezes the delivered pass before later mark-ups on delayed collection', async () => {
+    setOutboxHook(null);
+    await putList(marl);
+    const a = timing(marl, 'a', DAY(10));
+    const b = timing(marl, 'b', DAY(11, 2));
+    await saveScan(scanOf(marl, a, a.startedAt), a);
+    await runAlarms(15, DAY(10, 5));
+    const key = sideReturns()[0]!.key;
+    native.events.push({ id: key, kind: 'fired', at: DAY(11) });
+    await saveScan(scanOf(marl, b, b.startedAt), b);
+    await runAlarms(15, DAY(11, 3));
+    expect(sideReturns().map(e => [e.anchorId, e.status])).toEqual([['a', 'ringing'], ['b', 'scheduled']]);
+  });
+
   it('a restart (process recreated) keeps passes and returns: no second delivery', async () => {
     await putList(marl);
     const a = timing(marl, 'a', DAY(10));

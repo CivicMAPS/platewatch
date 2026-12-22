@@ -102,6 +102,16 @@ Read this section first. It is the whole state of the console rebuild and the wo
 
 ## Log
 
+### 22/12/2026 · Review remainder (R1, F5, F8)
+
+- **R1:** every page shows "Alerts not updating since hh:mm" when the alert feed fails or has not
+  updated for 15 s; known alerts stay on screen (`features/live/feedHealth.ts`, Banners).
+- **F5:** the lists, merge, kerb form, editor and reports fetch every page of
+  `GET /api/console/lists` (`fetchAllLists` in listLogic); the truncation warning stays for a
+  console cached from before paging and past 40 pages.
+- **F8:** `stamp`, `clock`, the lists' scanned time and the paid sessions form use the council zone
+  (`lib/councilTime.ts`, set at sign-in from `/api/console/me`).
+
 ### 22/12/2026 · Soft Code 1 reaches staff on duty only (review F1)
 
 - Owner's policy, 22/12/2026: every dispatcher and team supervisor on duty in the branch (Code 2 or Code 26); no supervisor on duty → the compliance lead on duty; nobody on duty → every dispatcher signed in and the compliance lead, marked "no one was on duty". Staff coming on duty see open soft Code 1s without a new chime; recipients stay as notified (audit). Full Code 1 unchanged.

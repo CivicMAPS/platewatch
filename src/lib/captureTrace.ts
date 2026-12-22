@@ -168,9 +168,10 @@ export function frameGapWatch(intervalMs = 30_000, factor = 2) {
   let last: number | null = null;
   return {
     observe(now: number, w: { frames?: number; seconds: number }, hidden: boolean): { gapMs: number; frames: number; hidden: boolean; cause: 'no_window' | 'no_frames' } | null {
-      const since = last === null ? null : now - last;
+      // The first window has none before it: its own length covers the time since the patrol started.
+      const since = last === null ? Math.round(w.seconds * 1000) : now - last;
       last = now;
-      if (since !== null && since > intervalMs * factor) return { gapMs: since, frames: w.frames ?? 0, hidden, cause: 'no_window' };
+      if (since > intervalMs * factor) return { gapMs: since, frames: w.frames ?? 0, hidden, cause: 'no_window' };
       if ((w.frames ?? 0) === 0 && w.seconds >= 5) return { gapMs: Math.round(w.seconds * 1000), frames: 0, hidden, cause: 'no_frames' };
       return null;
     },

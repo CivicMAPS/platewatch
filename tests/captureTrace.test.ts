@@ -146,6 +146,13 @@ describe('frameGapWatch', () => {
     expect(w.observe(115_000, { frames: 12, seconds: 31 }, true)).toEqual({ gapMs: 85_000, frames: 12, hidden: true, cause: 'no_window' });
   });
 
+  it('reports a pause before the first window, though frames were read before it (PR #143 review)', () => {
+    const w = frameGapWatch();
+    expect(w.observe(100_000, { frames: 40, seconds: 100 }, true)).toEqual({ gapMs: 100_000, frames: 40, hidden: true, cause: 'no_window' });
+    // Counted once: the next window on time is not a gap.
+    expect(w.observe(130_000, { frames: 450, seconds: 30 }, false)).toBeNull();
+  });
+
   it('ignores the short window at the end of a patrol and starts again after reset', () => {
     const w = frameGapWatch();
     w.observe(30_000, { frames: 450, seconds: 30 }, false);

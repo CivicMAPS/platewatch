@@ -42,7 +42,8 @@ export function captureTraceEnabled(diagnosticsOn: boolean): boolean {
 /* ───────────────────────────── Stage traces ───────────────────────────── */
 
 /** Why a patrol capture went to review instead of being accepted (scan view `needsReview`), or null. */
-export type HeldBecause = 'restored' | 'no_record_at_read' | 'hot' | 'action' | 'location' | 'confidence' | 'threshold_off' | 'timing_closed';
+/** `alert`: opened from a patrol alert during the run; `suppressed`: dismissed earlier this session nearby. */
+export type HeldBecause = 'restored' | 'no_record_at_read' | 'hot' | 'action' | 'location' | 'confidence' | 'threshold_off' | 'timing_closed' | 'alert' | 'suppressed';
 
 /** What the pipeline did with one capture. No plate strings (see the module comment). */
 export interface StageTrace {
@@ -148,6 +149,32 @@ export function frameGapWatch(intervalMs = 30_000, factor = 2) {
       return null;
     },
     reset(): void { last = null; },
+  };
+}
+
+/**
+ * Which captures are traced in this patrol, and whose decision is already written: a capture leaves
+ * the queue by several paths (accepted, held at the end of the run, opened from an alert, suppressed),
+ * and each path takes its registration once, so every traced capture gets exactly one decision.
+ */
+export function traceRecorder<T extends object>() {
+  const live = new WeakMap<T, { traceId: string; receivedAt: number; mode: 'walking' | 'vehicle' }>();
+  const done = new WeakSet<T>();
+  let runs = 0, captures = 0;
+  return {
+    startPatrol(): void { runs++; captures = 0; },
+    register(item: T, receivedAt: number, mode: 'walking' | 'vehicle'): string {
+      const traceId = `p${runs}-c${++captures}`;
+      live.set(item, { traceId, receivedAt, mode });
+      return traceId;
+    },
+    /** The capture's registration, once: null when it was never traced or its decision is written. */
+    take(item: T): { traceId: string; receivedAt: number; mode: 'walking' | 'vehicle' } | null {
+      const t = live.get(item);
+      if (!t || done.has(item)) return null;
+      done.add(item);
+      return t;
+    },
   };
 }
 

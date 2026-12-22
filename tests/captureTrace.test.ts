@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   captureTraceEnabled, captureTraceSwitch, classifyEncounter, FIRST_PASS_TARGET, frameGapWatch, pairedComparison, percentile, scorecard,
-  setCaptureTraceForTest, stageTrace, type EncounterRun, type ScorecardContext,
+  setCaptureTraceForTest, stageTrace, traceRecorder, type EncounterRun, type ScorecardContext,
 } from '../src/lib/captureTrace';
 
 // Capture workplan M0 (22 Dec 2026). Every plate below is invented for the test.
@@ -73,6 +73,29 @@ describe('stageTrace', () => {
   });
 });
 
+describe('traceRecorder', () => {
+  it('gives every traced capture exactly one decision, whichever path takes it first (PR #143 review)', () => {
+    const r = traceRecorder<object>();
+    r.startPatrol();
+    const fromAlert = {}, atEnd = {}, untraced = {};
+    expect(r.register(fromAlert, 1_000, 'walking')).toBe('p1-c1');
+    expect(r.register(atEnd, 2_000, 'walking')).toBe('p1-c2');
+    // Opened from a patrol alert during the run: decided there, not again at the end of the run.
+    expect(r.take(fromAlert)).toEqual({ traceId: 'p1-c1', receivedAt: 1_000, mode: 'walking' });
+    expect(r.take(fromAlert)).toBeNull();
+    expect(r.take(atEnd)?.traceId).toBe('p1-c2');
+    expect(r.take(untraced)).toBeNull();
+  });
+
+  it('numbers captures per patrol', () => {
+    const r = traceRecorder<object>();
+    r.startPatrol();
+    r.register({}, 0, 'walking');
+    r.startPatrol();
+    expect(r.register({}, 0, 'vehicle')).toBe('p2-c1');
+  });
+});
+
 describe('frameGapWatch', () => {
   it('reports a window with no frames', () => {
     const w = frameGapWatch();
@@ -107,6 +130,7 @@ describe('classifyEncounter: each failure stage is told apart', () => {
     ['a wrong capture held, the right reading never seen', run({ readings: ['ABC128'], captured: 'ABC128', accepted: false, held: 'confidence' }), 'held', 'not_read'],
     ['captured right, held on confidence', run({ captured: 'ABC123', accepted: false, held: 'confidence' }), 'held', 'confidence_rejected'],
     ['captured right, held on location', run({ captured: 'ABC123', accepted: false, held: 'location' }), 'held', 'location_rejected'],
+    ['captured right, opened from a patrol alert', run({ captured: 'ABC123', accepted: false, held: 'alert' }), 'held', 'held_other'],
     ['captured right, held with no timing at the read', run({ captured: 'ABC123', accepted: false, held: 'no_record_at_read' }), 'held', 'held_other'],
     ['captured right and accepted', run({ captured: 'abc 123', accepted: true }), 'auto_correct', 'auto_correct'],
     ['a wrong plate accepted unseen', run({ readings: ['ABC123', 'ABC128'], captured: 'ABC128', accepted: true }), 'auto_wrong', 'wrong_auto_accept'],

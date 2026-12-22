@@ -109,3 +109,9 @@ it('counts original capture errors separately from automatic and unscored record
   expect(report).toEqual({ threshold: 90, automatic: 1, automaticShare: 0.25, reviewed: 2, above: 1, correctedAbove: 1, missing: 1, oVotes: 2, qVotes: 4 });
   expect(JSON.stringify(report)).not.toContain('ABC12');
 });
+
+it('holds conflicting frame readings even with a low imported threshold', () => {
+  for (const candidate of ['321CBA', 'ABC128', 'IABC123', 'XYZ987']) {
+    expect(clearsThreshold(readConfidence({ plate: 'ABC123', variants: [candidate] }), 70)).toBe(false);
+  }
+});

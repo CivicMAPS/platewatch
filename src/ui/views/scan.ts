@@ -12,7 +12,7 @@ import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '
 import { approve, capturePlace, classifySessions, lookupCheck, paymentRefs, primarySource, timingPayment, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
 import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, outrightPermit, PERMIT_RECORDED_TEXT, patrolVerdict, permitOnRecord, sessionPermitDisplayed, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../../lib/patrolAlert';
 import { PatrolAlerts } from '../../lib/patrolRun';
-import { canRecordAtRead, awaitingReview, evidenceGeometry, reviewed, stillToReview } from '../../lib/patrolReview';
+import { canRecordAtRead, awaitingReview, evidenceGeometry, reviewed, stillToReview, updateReviewReadings } from '../../lib/patrolReview';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { CameraController, CameraError, fileToCanvas, type CameraCapabilities } from '../../lib/camera';
@@ -452,6 +452,12 @@ export function scanView(params: Record<string, string>, app: App): View {
   let manualChain: 'photo' | 'typed' | null = null;
   let manualCount = 0;
   const autoReviewLogged = new WeakSet<Queued>();
+  const persistReadings = (item: Queued) => {
+    const id = item.rt?.auto?.scanId ?? item.rt?.permit?.scanId;
+    if (id && (item.variants.length || item.votes)) {
+      void updateReviewReadings(id, item.variants, item.votes).catch(() => app.toast('Frame votes could not be saved.', 'error'));
+    }
+  };
   /**
    * One car, one queue entry: fold `dropped` into `kept` (its readings become variants, its badge and
    * state fill gaps) and release its frame. The window rolls from the latest repeat.
@@ -466,6 +472,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     kept.lastAt = Math.max(kept.lastAt ?? kept.s.at, dropped.lastAt ?? dropped.s.at);
     if (latest) kept.lastLocation = dropped.lastLocation ?? dropped.meta.location ?? null;
     if (!kept.variants.includes(dropped.s.plate) && dropped.s.plate !== kept.s.plate) kept.variants.push(dropped.s.plate);
+    persistReadings(kept);
     void patrol.release({path:dropped.s.path});
     void logDiag('dedup', { ...how, plate: plateKey(kept.s.plate), droppedPlate: plateKey(dropped.s.plate), link: carLink(asCandidate(kept), asCandidate(dropped)),
       keptAt: kept.s.at, keptManual: !!kept.s.manual, droppedAt: dropped.s.at, droppedManual: !!dropped.s.manual, dtMs: Math.abs(kept.s.at - dropped.s.at),
@@ -666,6 +673,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       return;
     }
     rt.auto = { scanId, observationId, plate, decision: d };
+    persistReadings(item);
     patrolRecords.push({ scanId, candidate: asCandidate(item) });
     void logDiag('timing_open', { plate, listId: l.id, observationId, scanId, restriction: obs.restrictionCode, limitMinutes: obs.limitMinutes, allowanceEndsAt: obs.allowanceEndsAt ?? null, windowEndsAt: obs.windowEndsAt, atRead: true });
     // Shown only while this car is still the latest read: a slow evidence build must not put plate A's
@@ -707,6 +715,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       state: item.s.state, stateSource: item.s.stateSource, badge: item.badge,
     });
     rt.permit = { scanId: scan.id };
+    persistReadings(item);
     patrolRecords.push({ scanId: scan.id, candidate: asCandidate(item) });
     void logDiag('permit_at_read', { plate, listId: l.id, scanId: scan.id, permitNo: hit.entry.permitNo, basis: hit.basis ?? null, permitList: hit.list.id });
     return true;
@@ -855,7 +864,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       bmp.close();
       out.push({
         s: { plate: e.plate, raw: e.raw, at: e.at, path: '', ...g.box, ...(e.state ? { state: e.state } : {}), ...(e.stateSource ? { stateSource: e.stateSource } : {}), manual: false, captureMode: 'multi' },
-        meta: scan.meta, list: l, variants: [], variantFrames: [], ...(e.badge ? { badge: e.badge } : {}),
+        meta: scan.meta, list: l, variants: e.variants ?? [], votes: e.votes, variantFrames: [], ...(e.badge ? { badge: e.badge } : {}),
         rt: { ...(e.observationId === null ? { permit: { scanId: e.scanId } }
           : { auto: { scanId: e.scanId, observationId: e.observationId, plate: e.plate, decision: e.decision } }), note: 'Not reviewed before the app closed' },
         photo: { image: scan.image, frameHeight: g.frameHeight },
@@ -1067,6 +1076,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         // Attach to the latest capture of that plate; offered as a candidate chip at review.
         const item = [...queue].reverse().find(q => q.s.plate === v.plate);
         if (item && !item.variants.includes(v.variant)) item.variants.push(v.variant);
+        if (item) persistReadings(item);
         if (v.path) {
           if (item && !item.variantFrames.some(f => f.variant === v.variant))
             item.variantFrames.push({plate:v.plate, variant:v.variant, path:v.path, x:v.x ?? 0, y:v.y ?? 0, width:v.width ?? 0, height:v.height ?? 0});
@@ -1079,6 +1089,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         if (!item) return;
         item.votes = { ...v.votes };
         for (const r of Object.keys(v.votes)) if (r !== item.s.plate && !item.variants.includes(r)) item.variants.push(r);
+        persistReadings(item);
       }));
       listeners.push(await patrol.addListener('badge', b => {
         void logDiag('badge', { mode, plate: b.plate, badge: b.badge });

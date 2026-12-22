@@ -33,3 +33,16 @@ it('recovers an unresolved permit without a timing only until review', () => {
   expect(stillToReview(permit, { ...scan, supersededAtReview: true }, undefined)).toBe(false);
   expect(stillToReview(permit, { ...scan, reviewAuto: { confidence: 100, threshold: 90, at: 1, reasons: [] } }, undefined)).toBe(false);
 });
+
+it('retains late votes across restart without resurrecting a reviewed capture', async () => {
+  const { rememberForReview, awaitingReview, reviewed, updateReviewReadings } = await import('../src/lib/patrolReview');
+  const { closeDb } = await import('../src/lib/db');
+  await rememberForReview(entry);
+  const votes = { ABC123: 3, ABC128: 2 };
+  await updateReviewReadings(entry.scanId, ['ABC128'], votes);
+  await closeDb();
+  expect(await awaitingReview()).toMatchObject([{ variants: ['ABC128'], votes }]);
+  await reviewed(entry.scanId);
+  await updateReviewReadings(entry.scanId, ['ABC129'], votes);
+  expect(await awaitingReview()).toEqual([]);
+});

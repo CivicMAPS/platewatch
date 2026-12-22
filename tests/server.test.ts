@@ -1133,6 +1133,40 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     await call('POST', `/api/console/alerts/${soft}/radio-ok`, { staff: 'D1' });
   });
 
+  it('review R2: a soft Code 1 resolved during a watchdog pass does not stop the pass; overlapping passes do not run at once', async () => {
+    const auto = { ...SAFETY, radioEscalateSeconds: 30 };
+    const raise = async (id: string, at: number) => {
+      const soft = (await call('POST', '/api/alerts/soft-code1', { body: { hit: hit(id, at, '4471', { plate: 'QR2R02', hotListEntryId: 'er2' }), at } })).json.id as string;
+      expect((await call('POST', `/api/console/alerts/${soft}/acknowledge`, { staff: 'D1' })).json).toEqual({ status: 'radio_requested' });
+      return soft;
+    };
+    const first = await raise('hr2a', t(9, 20));
+    const second = await raise('hr2b', t(9, 21));
+    // Both overdue for a radio response, the first older. Dispatch holds the first while resolving it.
+    await db.query("update alerts set acknowledged_at = now() - interval '10 minutes' where id = $1", [first]);
+    await db.query("update alerts set acknowledged_at = now() - interval '5 minutes' where id = $1", [second]);
+    const consoleSide = await db.connect();
+    try {
+      await consoleSide.query('begin');
+      await consoleSide.query('select 1 from alerts where id = $1 for update', [first]);
+      const pass = runWatchdog(db, auto, Date.now());
+      // A second pass started meanwhile skips rather than racing the first.
+      for (let i = 0; i < 50 && !(await db.query("select 1 from pg_stat_activity where wait_event_type = 'Lock' and query like '%for update%'")).rowCount; i++) await new Promise((r) => setTimeout(r, 20));
+      expect(await runWatchdog(db, auto, Date.now())).toMatchObject({ skipped: true, softCode1: [], escalated: [] });
+      await consoleSide.query("update alerts set status = 'resolved', closed_at = now() where id = $1", [first]);
+      await consoleSide.query('commit');
+      const out = await pass;
+      expect(out.escalated).toHaveLength(1);
+      expect(out.errors).toEqual([]);
+      const s2 = (await db.query('select status, escalated_to from alerts where id = $1', [second])).rows[0];
+      expect(s2).toMatchObject({ status: 'escalated', escalated_to: out.escalated[0] });
+      expect((await db.query('select status from alerts where id = $1', [first])).rows[0].status).toBe('resolved');
+    } finally {
+      consoleSide.release();
+      await db.query("update alerts set status = 'cleared', closed_at = now() where kind = 'code1' and escalated_from = any($1) and status in ('active', 'acknowledged')", [[first, second]]);
+    }
+  });
+
   it('Confirmed sends interaction: stored, shown to consoles and logged; other answers are refused (owner 12/12/2026)', async () => {
     await call('POST', '/api/hot-hits', { body: { hit: hit('h11', t(10, 0), '4471', { plate: 'QF1101', hotListEntryId: 'e11' }) } });
     expect((await call('POST', '/api/hot-hits/h11/response', { body: { response: 'argued', at: t(10, 0, 20) } })).status).toBe(422);
@@ -1607,6 +1641,26 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
       } finally {
         base = root;
         await new Promise((r) => local.close(r));
+      }
+    });
+
+    it('review R3: health reports the last watchdog pass and says when it is stale', async () => {
+      let state = { lastPassAt: null as number | null, lastErrorAt: null as number | null, lastError: null as string | null };
+      const clock = Date.parse('2026-12-22T01:00:00Z');
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY, now: () => clock, watchdog: () => state });
+      const testServer = createServer((req, res) => void handler(req, res));
+      await new Promise<void>((r) => testServer.listen(0, r));
+      const root = base;
+      base = `http://127.0.0.1:${(testServer.address() as AddressInfo).port}`;
+      try {
+        expect((await call('GET', '/api/health', { device: false })).json.watchdog).toEqual({ lastPassAt: null, stale: true, lastError: null, lastErrorAt: null });
+        state = { lastPassAt: clock - 5_000, lastErrorAt: null, lastError: null };
+        expect((await call('GET', '/api/health', { device: false })).json.watchdog).toMatchObject({ lastPassAt: '2026-12-22T00:59:55.000Z', stale: false });
+        state = { lastPassAt: clock - 61_000, lastErrorAt: clock - 61_000, lastError: 'alert x: boom' };
+        expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, watchdog: { stale: true, lastError: 'alert x: boom' } });
+      } finally {
+        base = root;
+        await new Promise((r) => testServer.close(r));
       }
     });
 

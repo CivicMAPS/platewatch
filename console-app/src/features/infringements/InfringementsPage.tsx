@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Button, inputClass } from '../../components/form';
 import { AuthImage, Card, MapLink, Muted, Pill, Plate, Table, fmtIN, stamp, useToast } from '../../components/ui';
 import { api, authHeaders, loadAuth } from '../../lib/api';
@@ -13,12 +13,23 @@ import type { InfDetail, InfRow } from './types';
 export default function InfringementsPage() {
   const { number } = useParams();
   const navigate = useNavigate();
-  const list = useQuery({ queryKey: ['inf', 'list'], refetchInterval: 4000, queryFn: async () => (await api<{ infringements: InfRow[] }>('GET', '/api/console/infringements')).infringements });
-  const rows = list.data ?? [];
+  // ?today=1: the day's notices, as the dashboard's Infringements today tile counts them.
+  const today = useSearchParams()[0].get('today') === '1';
+  const suffix = today ? '?today=1' : '';
+  const list = useQuery({ queryKey: ['inf', 'list', today], refetchInterval: 4000, queryFn: () => api<{ infringements: InfRow[]; warnings?: number }>('GET', `/api/console/infringements${suffix}`) });
+  const rows = list.data?.infringements ?? [];
+  const warnings = list.data?.warnings ?? 0;
   return (
     <div className="mx-auto grid max-w-[1280px] gap-4 p-3 sm:p-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]" data-testid="page-infringements">
       <Card title="Infringements">
         <Muted small>Numbers are generated and signed on the officer’s handset; this server only verifies and accepts them. A void with a reissue needs no approval; a void without one needs a supervisor.</Muted>
+        {today && list.data ? (
+          <p className="mt-2 flex flex-wrap items-center gap-2 text-sm" data-testid="inf-today">
+            <strong>Issued today: {rows.length}</strong>
+            {warnings ? <span>· {warnings} official warning{warnings === 1 ? '' : 's'}, in <Link className="font-semibold underline" to="/sightings?today=1">Sightings</Link></span> : null}
+            <Link className="font-semibold text-status-pending hover:underline" to="/infringements">Show all</Link>
+          </p>
+        ) : null}
         {list.error ? <p className="text-sm text-status-emergency">{(list.error as Error).message}</p> : null}
         {rows.length ? (
           <div className="mt-2 overflow-x-auto">
@@ -26,7 +37,7 @@ export default function InfringementsPage() {
               <thead><tr><th>I-N</th><th>Plate</th><th>Offence</th><th>Status</th><th>Issued</th></tr></thead>
               <tbody>
                 {rows.map((x) => (
-                  <tr key={x.number} data-inf-row={x.number} className={`clickable ${number === x.number ? 'selected' : ''}`} onClick={() => navigate(`/infringements/${encodeURIComponent(x.number)}`)}>
+                  <tr key={x.number} data-inf-row={x.number} className={`clickable ${number === x.number ? 'selected' : ''}`} onClick={() => navigate(`/infringements/${encodeURIComponent(x.number)}${suffix}`)}>
                     <td className="whitespace-nowrap font-mono text-[13px]">{fmtIN(x.number)}</td><td>{x.plate ? <Plate plate={x.plate} /> : '—'}</td>
                     <td className="font-mono">{x.offenceCode || '—'}</td><td><Pill tone={infPill(x.status)[0]}>{infPill(x.status)[1]}</Pill></td>
                     <td className="whitespace-nowrap font-mono text-[13px]">{stamp(x.issuedAt)}</td>
@@ -35,7 +46,7 @@ export default function InfringementsPage() {
               </tbody>
             </table>
           </div>
-        ) : <Muted>{list.isLoading ? 'Loading…' : 'No infringements yet.'}</Muted>}
+        ) : <Muted>{list.isLoading ? 'Loading…' : today ? 'None today.' : 'No infringements yet.'}</Muted>}
       </Card>
       <Card testId="inf-detail">{number ? <InfDetailView number={number} /> : <Muted>Select an infringement.</Muted>}</Card>
     </div>

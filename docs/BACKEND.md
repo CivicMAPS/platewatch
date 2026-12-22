@@ -478,6 +478,7 @@ Errors: `{ error: <code>, message, details? }`.
 | GET/POST | `/api/console/staff` | staff / managers | Roster, with who is on duty (`onShift`) |
 | POST | `/api/console/staff/:id/patrol-area` | managers | Set `{ patrolArea: { type, value } }` or clear with `{ patrolArea: null }`. The type is `patrol_zone` or `rpa`. |
 | GET | `/api/console/summary` · `/alerts` · `/alerts/:id` · `/hits` | staff | Live counts, banners (`forMe`), alert detail with trail, receipts, profile; hits feed |
+| GET | `/api/console/dashboard` · `/dashboard/sightings` | staff | The Live dashboard: officers on duty by number with the last position in their records since sign-on, the council day's counts and all its hot-list hits, and that day's located sightings for the map (newest 5,000, with the total). `/api/console/infringements?today=1` lists the notices the tile counts |
 | POST | `/api/console/alerts/:id/acknowledge` · `/radio-ok` · `/escalate` · `/clear` · `/cancel` | dispatch / recipients / staff | Soft Code 1: request radio, resolve, escalate. Code 1: acknowledge, clear with an outcome, cancel as raised in error |
 | GET | `/api/console/infringements` · `/:number` | staff | List; detail with events, statements, evidence, amendments, notes added after the issue and removed photos (marked) |
 | POST | `/api/console/infringements/:number/void-decision` | supervisor | `{ approve, note? }` |

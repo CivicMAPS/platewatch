@@ -84,8 +84,16 @@ const CROP = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEy
 function googleMapsFixture() {
   class LatLngBounds { points = []; extend(p) { this.points.push(p); } }
   class Map {
-    constructor(canvas, o) { this.canvas = canvas; canvas.dataset.mapId = o.mapId; canvas.dataset.gestures = o.gestureHandling; }
+    constructor(canvas, o) { this.canvas = canvas; this.zoom = o.zoom; this.center = o.center; canvas.dataset.mapId = o.mapId; canvas.dataset.gestures = o.gestureHandling; canvas.dataset.scheme = o.colorScheme ?? ''; }
     fitBounds(b) { this.canvas.dataset.fitted = String(b.points.length); }
+    // The dashboard's map: its zoom, centre and one "idle" once drawn.
+    addListener(name, fn) { if (name === 'idle') { this.idle = fn; setTimeout(fn, 0); } return { remove: () => { this.idle = null; } }; }
+    getZoom() { return this.zoom; }
+    setZoom(z) { this.zoom = z; this.canvas.dataset.zoom = String(z); setTimeout(() => this.idle?.(), 0); }
+    getCenter() { return { toJSON: () => this.center }; }
+    setCenter(c) { this.center = c; }
+    panTo(c) { this.center = c; this.canvas.dataset.panned = `${c.lat},${c.lng}`; }
+    getBounds() { return { contains: () => true }; }
   }
   class Polyline {
     constructor(o) { this.map = null; this.setMap(o.map); }
@@ -96,7 +104,7 @@ function googleMapsFixture() {
     }
   }
   class Marker extends HTMLElement {
-    constructor({ map, title, content }) { super(); this.setAttribute('title', title); if (content) this.append(content); this.map = map; }
+    constructor({ map, title, content }) { super(); this.setAttribute('title', title); if (content) this.append(content); this.map = map; this.addEventListener('click', () => this.dispatchEvent(new Event('gmp-click'))); }
     set map(m) { if (m) m.canvas.append(this); else this.remove(); }
   }
   customElements.define('fixture-map-marker', Marker);
@@ -301,6 +309,111 @@ async function main() {
     const cycle = await p.$eval('[data-testid=life-cycle]', (l) => l.textContent);
     check(cycle.includes('Officer safe (smoke test)'), 'Clear with an outcome closes the banner; the life cycle records it', cycle);
     await p.screenshot({ path: join(shots, 'console-next-live.png') });
+
+    // WS4 dashboard: the map, the operations panel and the Code 1 flow from it. The panel stands in for
+    // the banner while it is open; collapsing it or opening a sighting over it brings the banner back.
+    const serveMaps = async () => {
+      const cdp = await p.createCDPSession();
+      await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://maps.googleapis.com/maps/api/js?*' }] });
+      cdp.on('Fetch.requestPaused', ({ requestId }) => void cdp.send('Fetch.fulfillRequest', {
+        requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'application/javascript' }], body: Buffer.from(`(${googleMapsFixture})();`).toString('base64'),
+      }).catch(() => undefined));
+      return cdp;
+    };
+    const cdp = await serveMaps();
+    await p.goto(`${ORIGIN}/console/live`);
+    await until(() => p.evaluate(shown('[data-testid=safety-clear]')), 'the dashboard');
+    check(true, 'with nothing open, the dashboard says so', await p.$eval('[data-testid=safety-clear]', (e) => e.textContent));
+    await api('/api/duty/officers/O1/sign-on', 'S1', { note: 'smoke' });
+    await until(() => p.evaluate(shown('[data-testid=dash-roster] [data-officer="4471"]')), 'the officer on duty');
+    const tiles = await p.$$eval('[data-tile]', (t) => t.map((x) => ({ k: x.dataset.tile, n: Number(x.querySelector('b').textContent), amber: x.dataset.amber, to: x.getAttribute('href') })));
+    check(tiles.length === 5 && tiles.find((t) => t.k === 'duty').n === 1 && tiles.find((t) => t.k === 'posting').amber === 'true' && tiles.find((t) => t.k === 'sightings').amber === 'false', 'five tiles, amber only for work waiting', tiles);
+    await code1('c1-dash');
+    await until(() => p.evaluate(shown('[data-panel-alert=c1-dash][data-status=active]')), 'the Code 1 in the panel');
+    await until(() => p.evaluate(there('[data-mark="o:4471"]')), 'the Code 1 on the map');
+    const seen = await p.evaluate(() => ({ siren: document.documentElement.dataset.siren, banner: !!document.querySelector('.hot-banner'), mark: document.querySelector('[data-mark="o:4471"]').textContent, map: document.querySelector('[data-testid=dash-map]').dataset.map, panel: document.querySelector('[data-testid=dash-panel]').textContent }));
+    check(seen.siren === 'code1' && !seen.banner && seen.mark === 'CODE 1 · 4471', 'a Code 1 shows once, in the panel and on the map, with the siren', seen);
+    check(!/Demo Officer/.test(seen.panel), 'the panel shows the officer by number, never by name', seen.panel);
+    if (process.env.PLATEWATCH_SMOKE_GOOGLE_MAPS) check(seen.map === 'google', 'the dashboard map is Google Maps', seen.map);
+    await p.screenshot({ path: join(shots, 'console-next-dashboard-code1.png') });
+    await clickUntil(p, '[data-testid=dash-handle]', shown('.hot-banner[data-alert=c1-dash]'));
+    check((await p.$eval('[data-testid=handle-count]', (e) => e.textContent)) === '1', 'collapsed, the banner returns and the handle counts the open alert', '1');
+    await p.screenshot({ path: join(shots, 'console-next-dashboard-collapsed.png') });
+    await p.reload();
+    await until(() => p.evaluate(shown('.hot-banner[data-alert=c1-dash]')), 'the banner after a reload');
+    check((await p.$eval('[data-testid=dash-panel]', (e) => e.dataset.open)) === 'false', 'the panel stays as it was left on this computer', 'collapsed');
+    await clickUntil(p, '[data-testid=dash-handle]', gone('.hot-banner'));
+    await p.setRequestInterception(true);
+    p.on('request', failFeed);
+    await until(() => p.evaluate(shown('[data-testid=alert-feed-status][data-state=failing]')), 'the alert feed warning on the dashboard');
+    check(!!(await p.$('[data-panel-alert=c1-dash]')), 'a failing alert feed is shown on the dashboard too; the known Code 1 stays', 'shown');
+    p.off('request', failFeed);
+    await p.setRequestInterception(false);
+    await until(() => p.evaluate(gone('[data-testid=alert-feed-status]')), 'the dashboard feed warning to clear');
+    for (let i = problems.length - 1; i >= 0; i--) if (/Failed to load resource|ERR_FAILED|\/api\/console\/alerts/.test(problems[i])) problems.splice(i, 1);
+    await clickUntil(p, '[data-panel-alert=c1-dash] [data-act=acknowledge]', shown('[data-panel-alert=c1-dash][data-status=acknowledged]'));
+    await until(() => p.evaluate(() => !document.documentElement.dataset.siren), 'the siren to stop from the dashboard');
+    check(true, 'Acknowledge from the panel stops the siren', 'acknowledged');
+    await clickUntil(p, '[data-testid=toggle-sightings]', there('[data-mark^="s:"]'));
+    await p.screenshot({ path: join(shots, 'console-next-dashboard-sightings.png') });
+    // A group zooms in until it is one dot (or the closest zoom), which opens the sighting drawer.
+    await clickUntil(p, '[data-mark^="s:"]', there('[data-testid=sighting-recent], [data-testid=sighting-loading], [role=dialog]'), 40000);
+    await until(() => p.evaluate(shown('.hot-banner[data-alert=c1-dash]')), 'the banner while a sighting covers the panel');
+    check(true, 'a dot opens its sighting; the open Code 1 returns to the banner while the drawer covers the panel', 'banner');
+    await clickUntil(p, '[data-testid=drawer-close]', gone('.hot-banner'));
+    await clickUntil(p, '[data-testid=toggle-sightings]', gone('[data-mark^="s:"]'));
+    await p.setViewport({ width: 412, height: 860 });
+    await until(() => p.evaluate(shown('[data-panel-alert=c1-dash]')), 'the phone dashboard');
+    const sheet = await p.evaluate(() => { const m = document.querySelector('[data-testid=dash-map]').getBoundingClientRect(), a = document.querySelector('[data-testid=dash-panel]').getBoundingClientRect(); return { below: a.top > m.top + 150, inView: a.bottom <= innerHeight + 1, wide: document.documentElement.scrollWidth <= innerWidth }; });
+    check(sheet.below && sheet.inView && sheet.wide, 'on a phone the panel is a sheet below the map', sheet);
+    await p.screenshot({ path: join(shots, 'console-next-dashboard-phone.png') });
+    await p.setViewport({ width: 1440, height: 900 });
+    answer = 'Officer safe (dashboard smoke)';
+    await clickUntil(p, '[data-panel-alert=c1-dash] [data-act=clear]', gone('[data-panel-alert=c1-dash]'));
+    check(await p.evaluate(gone('.hot-banner')), 'Clear with an outcome closes it from the panel', 'cleared');
+    // A soft Code 1: request the radio, then radio OK, from the panel.
+    const hotHit = async (id) => {
+      const location = { lat: -37.8126, lng: 144.9641, accuracyM: 5 };
+      const hit = { id, plate: 'SMKHOT', hotListEntryId: 'hot-1', officerNumber: '4471', at: Date.now() - 5000, location, where: { listName: 'HOT-SMOKE' } };
+      const r = await fetch(`${ORIGIN}/api/alerts/soft-code1`, { method: 'POST', headers: handsetHeaders, body: JSON.stringify({ hit, at: Date.now(), location }) });
+      if (!r.ok) throw new Error(`soft code 1: ${r.status} ${await r.text()}`);
+    };
+    // Only staff on duty are sent a soft Code 1 (review F1): the supervisor signs on for it.
+    await api('/api/duty/officers/S1/sign-on', 'S1', {});
+    await hotHit('hit-dash');
+    await until(() => p.evaluate(shown('[data-panel-alert][data-kind=soft_code1][data-status=active]')), 'the soft Code 1 in the panel');
+    await clickUntil(p, '[data-kind=soft_code1] [data-act=acknowledge]', shown('[data-panel-alert][data-kind=soft_code1][data-status=radio_requested]'));
+    await until(() => p.evaluate(shown('[data-hit=hit-dash]')), 'the hit in the panel');
+    await p.click('[data-hit=hit-dash]');
+    await until(() => p.evaluate(shown('[data-testid=dash-selected]')), 'the chosen hit on the map');
+    check((await p.$eval('[data-testid=dash-selected]', (e) => e.textContent)).startsWith('Hit SMKHOT') && !!(await p.$('.dash-mark.hit.selected')), 'choosing a hit marks it on the map', 'marked');
+    await p.screenshot({ path: join(shots, 'console-next-dashboard-soft.png') });
+    // Google refusing the key makes its own clean-up throw (seen with the real script): the plan takes
+    // over and the alerts stay. It once took the whole console down.
+    if (process.env.PLATEWATCH_SMOKE_GOOGLE_MAPS) {
+      await p.evaluate(() => {
+        for (const m of document.querySelectorAll('fixture-map-marker')) Object.defineProperty(m, 'map', { set() { throw new TypeError('getRootNode'); } });
+        window.gm_authFailure();
+      });
+      await until(() => p.evaluate(shown('[data-testid=dash-map][data-map=plan]')), 'the plan once Google refuses the key');
+      check(await p.evaluate(shown('[data-panel-alert][data-kind=soft_code1]')), 'Google refusing the key leaves the plan and the open alert, not an error page', 'shown');
+    }
+    // Without Google Maps the marks are still there, on a plain plan.
+    cdp.removeAllListeners('Fetch.requestPaused');
+    cdp.on('Fetch.requestPaused', ({ requestId }) => void cdp.send('Fetch.failRequest', { requestId, errorReason: 'Failed' }).catch(() => undefined));
+    await p.reload();
+    await until(() => p.evaluate(shown('[data-testid=dash-map][data-map=plan] [data-mark="o:4471"]')), 'the plan without Google Maps');
+    await until(() => p.evaluate(shown('[data-mark="h:hit-dash"]')), 'the hit on the plan');
+    check(true, 'without Google Maps the dashboard draws its marks on a plain plan', 'plan');
+    await p.screenshot({ path: join(shots, 'console-next-dashboard-plan.png') });
+    for (let i = problems.length - 1; i >= 0; i--) if (/maps\.googleapis\.com/.test(problems[i])) problems.splice(i, 1);
+    await clickUntil(p, '[data-kind=soft_code1] [data-act=radio-ok]', gone('[data-panel-alert]'));
+    check(true, 'a soft Code 1 goes from request radio to radio OK in the panel', 'resolved');
+    await clickUntil(p, '[data-tile=infringements]', shown('[data-testid=inf-today]'));
+    check((await p.$$('[data-inf-row]')).length === tiles.find((t) => t.k === 'infringements').n, 'Infringements today opens the notices it counted', await p.$eval('[data-testid=inf-today]', (e) => e.textContent));
+    for (const who of ['O1', 'S1']) await api(`/api/duty/officers/${who}/sign-off`, 'S1', { note: 'smoke' });
+    await cdp.detach();
+    answer = '';
 
     // Infringements: the list, a notice's detail at its own address, and its evidence package.
     await p.goto(`${ORIGIN}/console/infringements`);
@@ -816,7 +929,7 @@ async function main() {
     // The context schema holding the roster (a fresh database runs one schema per context).
     const audit = await (async () => {
       const { rows: [where] } = await adb.query("select table_schema from information_schema.tables where table_name = 'staff' order by table_schema limit 1");
-      return (await adb.query(`select action, data->>'source' as source from "${where.table_schema}".audit_log where entity_id = 'O1' and action like 'duty_%' order by id`)).rows.map((r) => `${r.action}:${r.source}`);
+      return (await adb.query(`select action, data->>'source' as source from "${where.table_schema}".audit_log where entity_id = 'O1' and action like 'duty_%' order by id`)).rows.map((r) => `${r.action}:${r.source}`).slice(-3); // the dashboard's own sign-on and off come before these
     })().finally(() => adb.end());
     check(audit.join() === 'duty_sign_on:radio,duty_code26:radio,duty_sign_off:radio', 'and signs them off; each radio call is audited', audit);
     // A roster-only officer (no account) goes on Code 2 by radio, which the Roster then shows.
@@ -830,7 +943,7 @@ async function main() {
     await until(() => p.evaluate(() => document.querySelectorAll('[data-testid=staff-trail-drawer] [data-trail-action]').length >= 3), "O1's trail in the drawer");
     const trail = await p.$$eval('[data-testid=staff-trail-drawer] [data-trail-action]', (r) => r.map((x) => x.dataset.trailAction));
     const trailText = await p.$eval('[data-testid=staff-trail-drawer]', (d) => d.textContent.replace(/\s+/g, ' '));
-    check(trail.join() === 'duty_sign_off,duty_code26,duty_sign_on,patrol_area_saved,staff_saved' && trailText.includes('Demo Officer · O1') && trailText.includes('Demo Supervisor A'), "the Roster opens one person's trail, newest first, with who did it", trail);
+    check(trail.join() === 'duty_sign_off,duty_code26,duty_sign_on,patrol_area_saved,duty_sign_off,duty_sign_on,staff_saved' && trailText.includes('Demo Officer · O1') && trailText.includes('Demo Supervisor A'), "the Roster opens one person's trail, newest first, with who did it", trail);
     await p.screenshot({ path: join(shots, 'console-next-person-trail.png') });
     await p.keyboard.press('Escape');
     await until(() => p.evaluate(() => !document.querySelector('[data-testid=staff-trail-drawer]')), 'the drawer closed');
@@ -1004,6 +1117,7 @@ async function main() {
 
     // Every page of the current console opens from the new nav (owner approved 19/12/2026): a
     // section opens its first page, and the section's pages are tabs under the header.
+    const maps = await serveMaps(); // Live is opened again from here on
     const opened = [];
     const sections = await p.$$eval('nav[aria-label=Sections] [data-section]', (a) => a.map((x) => x.dataset.section));
     check(sections.join() === 'live,enforcement,payments,lists,staff,audit', 'the top bar has the approved sections, Live first', sections);
@@ -1049,6 +1163,8 @@ async function main() {
     await p.click('[data-testid=theme]');
     await p.screenshot({ path: join(shots, 'console-next-dark.png') });
     await p.click('[data-testid=theme]');
+
+    await maps.detach();
 
     // Phone: the nav is behind the menu button.
     await p.setViewport({ width: 412, height: 860 });

@@ -1,0 +1,19 @@
+/* WS4 dashboard: the map's marks (ws4/designs). Red is only Code 1, amber only soft Code 1. */
+@layer components {
+  .dash-mark { display: inline-flex; align-items: center; justify-content: center; border: 2px solid #fff; border-radius: 999px; padding: 2px 8px; font-family: var(--font-mono); font-size: 12px; font-weight: 700; line-height: 1.3; color: #fff; white-space: nowrap; box-shadow: 0 2px 5px rgb(0 0 0 / .3); cursor: pointer; }
+  .dash-mark.officer { background: #2563eb; }
+  .dash-mark.code26 { background: #64748b; }
+  .dash-mark.old { opacity: .6; }
+  .dash-mark.code1 { background: #dc2626; font-family: inherit; animation: dash-code1 1.4s ease-out infinite; }
+  .dash-mark.soft { background: #b45309; font-family: inherit; animation: dash-soft 1.8s ease-out infinite; }
+  .dash-mark.hit { width: 16px; height: 16px; padding: 0; border-radius: 2px; background: #7c3aed; transform: rotate(45deg); }
+  .dash-mark.selected { outline: 3px solid var(--civic-accent); outline-offset: 1px; }
+  .dash-mark.dot { width: 11px; height: 11px; padding: 0; border-width: 1.5px; background: #0f766e; }
+  .dash-mark.cluster { min-width: 30px; height: 30px; padding: 0 6px; background: rgb(15 118 110 / .9); font-family: inherit; }
+}
+@keyframes dash-code1 { 0% { box-shadow: 0 0 0 0 rgb(220 38 38 / .6); } 100% { box-shadow: 0 0 0 20px rgb(220 38 38 / 0); } }
+@keyframes dash-soft { 0% { box-shadow: 0 0 0 0 rgb(217 119 6 / .6); } 100% { box-shadow: 0 0 0 16px rgb(217 119 6 / 0); } }
+@media (prefers-reduced-motion: reduce) {
+  .dash-mark.code1 { animation: none; box-shadow: 0 0 0 8px rgb(220 38 38 / .35); }
+  .dash-mark.soft { animation: none; box-shadow: 0 0 0 7px rgb(217 119 6 / .35); }
+}

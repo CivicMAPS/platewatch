@@ -143,12 +143,15 @@ async function main() {
   const expectedRefusals = new Set();
   // Map tiles come from a local fixture, as in smoke-test.mjs: no dependency on a public tile server.
   const tile = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#ebeddc"/></svg>').toString('base64');
+  const refusedKey = Buffer.from('window.gm_authFailure?.();').toString('base64');
   const watch = async (p, name) => {
     const cdp = await p.createCDPSession();
-    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://tile.openstreetmap.org/*' }] });
-    cdp.on('Fetch.requestPaused', ({ requestId }) => void cdp.send('Fetch.fulfillRequest', {
-      requestId, responseCode: 200, body: tile,
-      responseHeaders: [{ name: 'Content-Type', value: 'image/svg+xml' }, { name: 'Cache-Control', value: 'no-store' }],
+    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'https://tile.openstreetmap.org/*' }, { urlPattern: 'https://maps.googleapis.com/maps/api/js?*' }] });
+    cdp.on('Fetch.requestPaused', ({ requestId, request }) => void cdp.send('Fetch.fulfillRequest', {
+      // CI's console has a stand-in Google Maps key: the refusal comes from here, not from Google, and
+      // the Live dashboard draws its plain plan (the map itself is checked in smoke-console-next.mjs).
+      requestId, responseCode: 200, body: request.url.includes('maps.googleapis.com') ? refusedKey : tile,
+      responseHeaders: [{ name: 'Content-Type', value: request.url.includes('maps.googleapis.com') ? 'application/javascript' : 'image/svg+xml' }, { name: 'Cache-Control', value: 'no-store' }],
     }).catch((error) => {
       // Navigation can cancel a paused request before Chrome accepts the response.
       if (!error.message.includes('Invalid InterceptionId')) problems.push(`[${name} tiles] ${error.message}`);
@@ -252,6 +255,18 @@ async function main() {
       el.click();
       return true;
     }, t, tags), 20000);
+    await sleep(300);
+  };
+  /** An action on an open alert in the Live dashboard's panel (WS4: it stands in for the banner there). */
+  const panelAct = async (p, kind, act) => {
+    trace('panelAct', `${kind} ${act}`);
+    await focus(p);
+    await until(`${act} on the ${kind} in the panel`, () => p.evaluate((sel) => {
+      const el = document.querySelector(sel);
+      if (!el || el.disabled) return false;
+      el.click();
+      return true;
+    }, `[data-panel-alert][data-kind=${kind}] [data-act=${act}]`), 20000);
     await sleep(300);
   };
   const consoleLogin = async (p, staffId) => {
@@ -696,10 +711,10 @@ async function main() {
   log('no answer in time: handset raised the soft Code 1 → amber banner for the dispatcher and team supervisors on duty only');
 
   // 8d. Dispatch requests a radio response; none → Code 1 for the whole branch.
-  await clickText(disp, 'ACKNOWLEDGE — REQUEST RADIO');
-  await disp.waitForSelector('.hot-banner[data-status=radio_requested]', { visible: true, timeout: 10000 });
-  await clickText(disp, 'NO RESPONSE — CODE 1');
-  await disp.waitForSelector('.hot-banner[data-kind=code1]', { visible: true, timeout: 10000 });
+  await panelAct(disp, 'soft_code1', 'acknowledge');
+  await disp.waitForSelector('[data-panel-alert][data-status=radio_requested]', { visible: true, timeout: 10000 });
+  await panelAct(disp, 'soft_code1', 'escalate');
+  await disp.waitForSelector('[data-panel-alert][data-kind=code1]', { visible: true, timeout: 10000 });
   await shot(disp, 'console-code1');
   await focus(field2);
   await field2.waitForSelector('[data-testid=code1-alarm]', { visible: true, timeout: 20000 });
@@ -726,11 +741,11 @@ async function main() {
   await tap(app, '[data-testid=hot-safe-clear]');
   await app.waitForSelector('[data-testid=code1-own-escalated]', { visible: true, timeout: 10000 });
   await shot(app, 'own-code1-banner');
-  await clickText(disp, 'ACKNOWLEDGE');
+  await panelAct(disp, 'code1', 'acknowledge');
   await until('Code 1 acknowledged', async () => (await consoleApi('GET', '/api/console/alerts', 'D1')).alerts.some((x) => x.kind === 'code1' && x.status === 'acknowledged'));
   await openTab(cons, 'live');
   // An alert's detail opens whole: officer, location and life cycle, no script error (Codex review, PR 27).
-  await clickText(cons, 'Open');
+  await panelAct(cons, 'code1', 'open');
   await text(cons, 'Life cycle');
   {
     await cons.waitForSelector('[data-testid=life-cycle] li', { visible: true });

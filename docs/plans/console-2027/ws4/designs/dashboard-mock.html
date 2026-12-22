@@ -1,0 +1,134 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<!-- Design mock for the owner (WS4, workplan step 1): Live › Dashboard. Made-up data only; officers by number only.
+     ?w=phone  ?t=dark  ?p=closed (panel collapsed)  ?s=code1 (active Code 1) | quiet (nothing open)  ?map=sightings (today's sightings on) -->
+<style>
+:root{--p:#1b2a4a;--acc:#d4a843;--bg:#f7f8fa;--surf:#fff;--line:#d5d9e0;--tx:#111827;--mut:#636e80;--sub:#eceef2;--act:#16a34a;--em:#dc2626;--al:#d97706;--inf:#2563eb;--hot:#7c3aed;
+ --land:#eef0ea;--road:#fff;--road2:#e2e5ea;--park:#d8ead2;--water:#cfe0f2;--zone:rgba(27,42,74,.07)}
+html.dark{--p:#0f1a32;--bg:#111827;--surf:#1f2937;--line:#374151;--tx:#f7f8fa;--mut:#b0b7c3;--sub:#111827;--land:#1b2330;--road:#2b3545;--road2:#242d3b;--park:#1e3326;--water:#1b2d44;--zone:rgba(212,168,67,.07)}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;font-family:"DM Sans",system-ui,sans-serif;background:var(--bg);color:var(--tx);font-size:14px;display:flex;flex-direction:column;overflow:hidden}
+header{background:var(--p);color:#fff;display:flex;align-items:center;justify-content:space-between;padding:10px 16px;gap:8px;flex:none}
+.l,.r{display:flex;align-items:center;gap:6px}.brand{color:var(--acc);font-weight:700;font-size:18px;margin-right:18px;white-space:nowrap}
+.tab{display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border-radius:8px;color:rgba(255,255,255,.72);font-weight:500;white-space:nowrap}.tab.on{background:rgba(255,255,255,.2);color:#fff}
+.b{border-radius:99px;padding:0 6px;font-size:12px;font-weight:700;background:var(--acc);color:#0f1a32}.b.u{background:var(--em);color:#fff}
+.who{color:rgba(255,255,255,.8);margin-right:6px;white-space:nowrap}.code{border:1px solid rgba(255,255,255,.6);border-radius:99px;padding:4px 12px;font-weight:700;white-space:nowrap}.code.on{background:var(--act);border-color:var(--act)}
+.ic{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+/* Code 1 banner: the existing every-page banner, unchanged */
+.banner{flex:none;margin:8px 12px 0;border-radius:10px;background:var(--em);color:#fff;padding:10px 14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.banner .lbl{font-weight:800;letter-spacing:.08em}.banner .bt{margin-left:auto;display:flex;gap:6px}.banner button{border:0;border-radius:8px;padding:7px 12px;font-weight:800;background:#fff;color:var(--em)}.banner button.o{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.7)}
+.beacon{width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 0 0 4px rgba(255,255,255,.35)}
+.wrap{flex:1;display:flex;min-height:0;position:relative;margin-top:8px}
+/* Map */
+.map{flex:1;position:relative;overflow:hidden;background:var(--land)}
+.map svg.base{position:absolute;inset:0;width:100%;height:100%}
+.mtools{position:absolute;top:12px;left:12px;display:flex;gap:8px;flex-wrap:wrap}
+.pill{background:var(--surf);border:1px solid var(--line);border-radius:99px;padding:6px 12px;font-weight:600;display:inline-flex;align-items:center;gap:8px;box-shadow:0 2px 6px rgba(0,0,0,.08);white-space:nowrap}
+.sw{width:30px;height:18px;border-radius:99px;background:var(--line);position:relative}.sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:.2s}
+.sw.on{background:var(--p)}html.dark .sw.on{background:var(--acc)}.sw.on::after{left:14px}
+.zoom{position:absolute;right:12px;bottom:28px;display:flex;flex-direction:column;background:var(--surf);border:1px solid var(--line);border-radius:8px;overflow:hidden}.zoom span{padding:6px 10px;font-weight:700;text-align:center}.zoom span+span{border-top:1px solid var(--line)}
+.legend{position:absolute;left:12px;bottom:28px;background:var(--surf);border:1px solid var(--line);border-radius:10px;padding:8px 12px;display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--mut);box-shadow:0 2px 6px rgba(0,0,0,.08)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.mk{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;gap:4px;font-weight:700;font-size:12px}
+.off{background:var(--inf);color:#fff;border:2px solid #fff;border-radius:99px;padding:2px 7px;box-shadow:0 2px 5px rgba(0,0,0,.25);font-family:ui-monospace,monospace}
+.off.c26{background:#64748b}.off.sel{outline:3px solid var(--acc)}
+.c1{background:var(--em);color:#fff;border:2px solid #fff;border-radius:99px;padding:3px 9px;box-shadow:0 0 0 8px rgba(220,38,38,.25),0 0 0 16px rgba(220,38,38,.12)}
+.s1{background:var(--al);color:#fff;border:2px solid #fff;border-radius:99px;padding:3px 9px;box-shadow:0 0 0 7px rgba(217,119,6,.22)}
+.hh{width:14px;height:14px;background:var(--hot);border:2px solid #fff;transform:translate(-50%,-50%) rotate(45deg);position:absolute;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+.dot{position:absolute;width:7px;height:7px;border-radius:50%;background:#0ea5a4;border:1px solid #fff;transform:translate(-50%,-50%);opacity:.9}
+.cl{position:absolute;transform:translate(-50%,-50%);width:30px;height:30px;border-radius:50%;background:rgba(14,165,164,.85);color:#fff;font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;border:2px solid #fff}
+/* Operations panel */
+.panel{width:384px;flex:none;background:var(--surf);border-left:1px solid var(--line);display:flex;flex-direction:column;position:relative}
+.handle{position:absolute;left:-17px;top:50%;transform:translateY(-50%);width:17px;height:56px;background:var(--surf);border:1px solid var(--line);border-right:0;border-radius:8px 0 0 8px;display:flex;align-items:center;justify-content:center;color:var(--mut)}
+.pb{overflow:auto;padding:14px 14px 20px;display:flex;flex-direction:column;gap:16px}
+.sec h2{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);display:flex;justify-content:space-between;align-items:center}
+.sec h2 a{text-transform:none;letter-spacing:0;color:var(--inf);font-weight:600;font-size:13px}
+.tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.tile{border:1px solid var(--line);border-radius:10px;padding:8px 6px;text-align:center;background:var(--surf)}.tile b{display:block;font-size:22px;line-height:1.1}.tile span{font-size:11px;color:var(--mut);line-height:1.2;display:block;margin-top:3px}
+.tile.amb{border-color:var(--al);background:rgba(217,119,6,.08)}.tile.amb b{color:var(--al)}
+.al{border-radius:10px;padding:10px 12px;border:1px solid var(--line);display:grid;grid-template-columns:1fr auto;gap:4px 8px}
+.al.r{border-color:var(--em);background:rgba(220,38,38,.07)}.al.a{border-color:var(--al);background:rgba(217,119,6,.08)}
+.al .k{font-weight:800;letter-spacing:.05em;font-size:12px}.al.r .k{color:var(--em)}.al.a .k{color:var(--al)}
+.al .t{font-family:ui-monospace,monospace;font-weight:700}.al .m{grid-column:1/-1;color:var(--mut);font-size:13px}
+.al .acts{grid-column:1/-1;display:flex;gap:6px;margin-top:4px}
+.btn{border-radius:8px;padding:6px 11px;font-weight:700;border:1px solid var(--line);background:var(--surf);color:var(--tx);font-size:13px}.btn.pr{background:var(--p);color:#fff;border-color:var(--p)}.btn.red{background:var(--em);color:#fff;border-color:var(--em)}
+.ok{display:flex;align-items:center;gap:8px;color:var(--act);font-weight:600;padding:8px 2px}
+.row{display:grid;grid-template-columns:48px 1fr auto;gap:2px 10px;padding:8px 2px;border-bottom:1px solid var(--line);align-items:center}.row:last-child{border-bottom:0}
+.row .tm{color:var(--mut);font-size:13px}.plate{font-family:ui-monospace,monospace;font-weight:800;border:1.5px solid var(--tx);border-radius:4px;padding:0 5px;font-size:13px}
+.tag{border-radius:5px;padding:2px 7px;font-size:11px;font-weight:700;text-transform:uppercase;white-space:nowrap}.g{color:var(--act);background:rgba(22,163,74,.12)}.a{color:var(--al);background:rgba(217,119,6,.14)}.n{color:var(--mut);background:var(--sub)}.rr{color:var(--em);background:rgba(220,38,38,.1)}
+.sub2{color:var(--mut);font-size:12px;grid-column:2/-1}
+.zone{display:grid;grid-template-columns:96px 1fr;gap:6px;padding:7px 2px;border-bottom:1px solid var(--line);align-items:center}.zone:last-child{border-bottom:0}
+.zone b{font-weight:600}.nums{display:flex;gap:5px;flex-wrap:wrap}.num{font-family:ui-monospace,monospace;font-weight:700;font-size:12px;border-radius:99px;padding:1px 8px;background:rgba(37,99,235,.12);color:var(--inf)}.num.c26{background:var(--sub);color:var(--mut)}
+.empty{color:var(--mut);font-size:13px;padding:4px 2px}
+/* Collapsed */
+.closed .panel{width:0;border:0}.closed .panel .pb{display:none}
+.closed .handle{left:-44px;width:44px;height:auto;padding:10px 0;flex-direction:column;gap:8px;border-right:1px solid var(--line);border-radius:10px 0 0 10px;right:0}
+.mini{display:none}.closed .mini{display:flex;flex-direction:column;gap:6px;align-items:center}
+.mini .b{min-width:22px;text-align:center}
+/* Phone: map above, panel as a bottom sheet */
+.phone .wrap{flex-direction:column}.phone .map{flex:none;height:43%}
+.phone .panel{width:auto;flex:1;border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;margin-top:-14px;box-shadow:0 -6px 18px rgba(0,0,0,.12);z-index:2}
+.phone .handle{left:50%;top:6px;transform:translateX(-50%);width:44px;height:5px;border:0;border-radius:99px;background:var(--line)}
+.phone .pb{padding-top:20px}.phone .tiles{grid-template-columns:repeat(3,1fr)}.phone .legend,.phone .zoom{display:none}
+.phone .banner{margin:6px 8px 0;padding:8px 10px}.phone .banner .bt{margin-left:0;width:100%}.phone .banner .bt button{flex:1}
+</style></head><body>
+<script>
+const P=new URLSearchParams(location.search),phone=P.get('w')==='phone',closed=P.get('p')==='closed',s=P.get('s')||'normal',sight=P.get('map')==='sightings';
+if(phone)document.body.classList.add('phone');if(P.get('t')==='dark')document.documentElement.classList.add('dark');
+const code1=s==='code1',quiet=s==='quiet';
+const I={live:'<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',enf:'<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M9 7h6M9 11h6M9 15h4"/>',pay:'<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',lists:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',staff:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',audit:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',ch:'<path d="m15 18-6-6 6-6"/>',chr:'<path d="m9 18 6-6-6-6"/>',ok:'<path d="M20 6 9 17l-5-5"/>',layers:'<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/>'};
+const ic=k=>`<svg class="ic" viewBox="0 0 24 24">${I[k]}</svg>`;
+const badge=(n,u)=>n?`<span class="b${u?' u':''}">${n}</span>`:'';
+const nOpen=quiet?0:code1?2:1;
+// ?s=code1 with ?p=closed shows the every-page banner over the full-width map.
+const G=[['live','Live',nOpen,1],['enf','Enforcement',4],['pay','Payments',2],['lists','Lists',3],['staff','Staff',0],['audit','Audit',0]];
+let h=`<header><div class="l">${phone?`<span class="tab" style="padding:6px">${ic('menu')}</span>`:''}<span class="brand">PlateWatch</span>`;
+if(!phone)h+=G.map(g=>`<span class="tab${g[0]==='live'?' on':''}">${ic(g[0])}${g[1]}${badge(g[2],g[3])}</span>`).join('');
+h+=`</div><div class="r">${phone?'':'<span class="who">Dispatch · Demo Dispatcher</span>'}<span class="code on">Code 2${phone?'':' · 07:02'}</span>${phone?'':'<span class="tab">Sign out</span>'}</div></header>`;
+// The existing every-page Code 1 banner (siren), unchanged.
+// On the dashboard the panel's Safety section is the alert, so the banner shows only when the panel is collapsed (no repeats).
+if(code1&&closed)h+=`<div class="banner" role="alert"><span class="beacon"></span><span class="lbl">CODE 1</span><span>Officer <b style="font-family:ui-monospace,monospace">5123</b> · team B · Example Parade, Northtest · <b>01:42</b></span><span class="bt"><button>Acknowledge</button><button class="o">Open</button></span></div>`;
+h+=`<div class="wrap${closed?' closed':''}"><div class="map">`;
+// Base map: a made-up street grid, a park, a creek and three patrol zones.
+h+=`<svg class="base" viewBox="0 0 1000 700" preserveAspectRatio="xMidYMin slice">
+<rect width="1000" height="700" fill="var(--land)"/>
+<path d="M0 560 C200 520 330 600 520 575 S860 520 1000 545 L1000 610 C860 590 700 640 520 640 S180 600 0 625Z" fill="var(--water)"/>
+<rect x="620" y="140" width="170" height="120" rx="10" fill="var(--park)"/>
+<g fill="var(--zone)" stroke="var(--acc)" stroke-width="2" stroke-dasharray="6 6"><path d="M40 40H420V330H40Z"/><path d="M440 40H960V330H440Z"/><path d="M40 350H960V520H40Z"/></g>
+<g stroke="var(--road2)" stroke-width="10">${[90,170,250,330,410,490].map(y=>`<path d="M0 ${y}H1000"/>`).join('')}${[110,230,350,470,590,710,830,950].map(x=>`<path d="M${x} 0V540"/>`).join('')}</g>
+<g stroke="var(--road)" stroke-width="18"><path d="M0 250H1000"/><path d="M470 0V560"/><path d="M0 0L330 340"/></g>
+<g font-family="DM Sans,system-ui" font-size="15" font-weight="700" fill="var(--mut)"><text x="64" y="66">Zone A · Testville</text><text x="464" y="66">Zone B · Northtest</text><text x="64" y="376">Zone C · Sample Bay</text></g>
+<g font-family="DM Sans,system-ui" font-size="12" fill="var(--mut)"><text x="560" y="244">Example Parade</text><text x="478" y="150" transform="rotate(90 478 150)">Sample Street</text><text x="150" y="164" transform="rotate(45 150 164)">Demo Road</text><text x="660" y="205">Mock Park</text></g></svg>`;
+const at=(x,y,cls,txt,extra='')=>`<div class="mk" style="left:${x}%;top:${y}%"${extra}><span class="${cls}">${txt}</span></div>`;
+// Officers on duty (number only); Code 26 grey.
+const offs=quiet?[[22,30,'4471'],[60,22,'6020'],[33,62,'7318']]:[[22,30,'4471'],[60,22,'6020'],[33,62,'7318'],[80,40,'6644',1],[17,60,'5507'],[47,46,'3902']];
+if(sight){const pts=[[18,26],[20,31],[24,28],[27,33],[30,30],[58,18],[61,25],[64,21],[66,28],[35,60],[38,64],[41,58],[44,66],[52,44],[55,40],[71,35],[74,31],[16,52],[19,58]];
+ h+=pts.map(p=>`<span class="dot" style="left:${p[0]}%;top:${p[1]}%"></span>`).join('');h+=`<span class="cl" style="left:84%;top:56%">38</span><span class="cl" style="left:9%;top:18%">24</span><span class="cl" style="left:68%;top:66%">17</span>`;}
+h+=offs.map(o=>at(o[0],o[1],'off'+(o[3]?' c26':''),o[2])).join('');
+if(!quiet){h+=`<span class="hh" style="left:63%;top:31%"></span><span class="hh" style="left:29%;top:44%"></span>`;h+=at(63,36,'s1','Soft · 6020');}
+if(code1)h+=at(56,57,'c1','CODE 1 · 5123');
+h+=`<div class="mtools"><span class="pill"><span class="sw${sight?' on':''}"></span>Today's sightings</span>${phone?'':`<span class="pill">${ic('layers')}Zones</span>`}</div>`;
+h+=`<div class="legend"><span><i style="background:var(--inf)"></i>On duty</span><span><i style="background:#64748b"></i>Code 26</span><span><i style="background:var(--em)"></i>Code 1</span><span><i style="background:var(--al)"></i>Soft Code 1</span><span><i style="background:var(--hot);border-radius:2px;transform:rotate(45deg)"></i>Hot-list hit</span>${sight?'<span><i style="background:#0ea5a4"></i>Sighting</span>':''}</div>`;
+h+=`<div class="zoom"><span>+</span><span>−</span></div></div>`;
+// Operations panel
+h+=`<aside class="panel"><span class="handle">${closed?`<span class="mini">${ic('ch')}${nOpen?badge(nOpen,1):''}</span>`:phone?'':ic('chr')}</span><div class="pb">`;
+// 1. Safety
+h+=`<section class="sec"><h2>Safety${quiet?'':` <a>History</a>`}</h2>`;
+if(quiet)h+=`<div class="ok">${ic('ok')}No open Code 1 or soft Code 1</div>`;
+else{
+ if(code1)h+=`<div class="al r"><span class="k">CODE 1 · OFFICER DURESS</span><span class="t">01:42</span><span class="m">Officer <b>5123</b> · team B · Example Parade, Northtest · location 6 s ago</span><span class="acts"><button class="btn red">Acknowledge</button><button class="btn">Open</button></span></div>`;
+ h+=`<div class="al a"><span class="k">SOFT CODE 1 · HOT LIST</span><span class="t">04:10</span><span class="m"><span class="plate">ZQT418</span> · officer <b>6020</b> · no answer in 60 s · radio requested by D1</span><span class="acts"><button class="btn pr">Radio OK</button><button class="btn">Escalate</button><button class="btn">Open</button></span></div>`;
+}
+h+=`</section>`;
+// 2. KPI tiles
+const T=quiet?[['5','On duty'],['96','Sightings today'],['4','Infringements today'],['0','To post'],['0','Open reviews']]:[['6','On duty'],['412','Sightings today'],['23','Infringements today'],['4','To post',1],['2','Open reviews',1]];
+h+=`<section class="sec"><h2>Today</h2><div class="tiles">${T.map(t=>`<div class="tile${t[2]?' amb':''}"><b>${t[0]}</b><span>${t[1]}</span></div>`).join('')}</div></section>`;
+// 3. Hot-list hits today
+h+=`<section class="sec"><h2>Hot-list hits today <a>All</a></h2>`;
+if(quiet)h+=`<div class="empty">None today.</div>`;
+else h+=[['10:58','ZQT418','HOT-STOLEN-VIC','6020','No answer','rr'],['09:41','YDM227','HOT-UNREG','3902','Safe & clear','g'],['08:16','QBF903','HOT-STOLEN-VIC','4471','Interaction','a']].map(r=>`<div class="row"><span class="tm">${r[0]}</span><span><span class="plate">${r[1]}</span></span><span class="tag ${r[5]}">${r[4]}</span><span class="sub2">${r[2]} · officer ${r[3]}</span></div>`).join('');
+h+=`</section>`;
+// 4. Roster
+const Z=quiet?[['Zone A',['4471']],['Zone B',['6020']],['Zone C',['7318','5507',' ']]]:[['Zone A',['4471','5507']],['Zone B',['6020','6644c']],['Zone C',['7318','3902']]];
+h+=`<section class="sec"><h2>On duty by zone <a>Roster</a></h2>${Z.map(z=>`<div class="zone"><b>${z[0]}</b><span class="nums">${z[1].filter(n=>n.trim()).map(n=>n.endsWith('c')?`<span class="num c26">${n.slice(0,-1)} · 26</span>`:`<span class="num">${n}</span>`).join('')}</span></div>`).join('')}</section>`;
+h+=`</div></aside></div>`;
+document.body.innerHTML=h;
+</script></body></html>

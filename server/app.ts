@@ -26,6 +26,7 @@ import { ON_DUTY_SQL, registerDuty } from './duty';
 import { registerSafetyAliases } from './safetyAliases';
 import { principalOf, staffRoleOf, type Principal } from './principal';
 import { registerLists, type ListMode } from './lists';
+import { inDaySql, registerDashboard, warningsOn } from './dashboard';
 import { registerSightings } from './sightings';
 import { registerReleases, type UpdateDefaults } from './releases';
 import { ProviderUnavailable, type PaymentProvider } from './paymentProvider';
@@ -888,6 +889,14 @@ export function createApp(db: Db, cfg: Config) {
 
   r.on('GET', '/api/console/infringements', async (c) => {
     await staffAuth(c);
+    // WS4: the dashboard's "Infringements today" opens the notices it counted (this server's mode,
+    // the council's day), with the day's official warnings, which are kept on their scans.
+    if (c.url.searchParams.get('today') === '1') {
+      await classLegacy();
+      const day = councilDay(now(), cfg.safety.timeZone);
+      const rows = await db.query(`select * from infringements where case_class = $3 and ${inDaySql('issued_at', '$1', '$2')} order by issued_at desc`, [day, cfg.safety.timeZone, modeClass()]);
+      return { infringements: rows.rows.map(infJson), warnings: await warningsOn(db, day, cfg.safety.timeZone) };
+    }
     const status = c.url.searchParams.get('status');
     const rows = await db.query(`select * from infringements ${status ? 'where status = $1' : ''} order by coalesce(issued_at, allocated_at) desc limit 300`, status ? [status] : []);
     return { infringements: rows.rows.map(infJson) };
@@ -1034,6 +1043,7 @@ export function createApp(db: Db, cfg: Config) {
     return { status: row.status };
   });
 
+  registerDashboard(r, db, { staffAuth, classLegacy, modeClass, timeZone: cfg.safety.timeZone, now });
   registerSightings(r, db, { staffAuth, timeZone: cfg.safety.timeZone, now, governance: cfg.governance, photos: cfg.photos, accountOf: (c) => principalOf(c.req)?.userId });
 
   r.on('GET', '/api/console/infringements/:number/photos/:photoId', async (c) => {

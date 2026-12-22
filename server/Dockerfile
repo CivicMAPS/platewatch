@@ -2,6 +2,7 @@
 # Build from the repository root: docker build -f server/Dockerfile -t platewatch-server .
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
+# The console's Google Maps key (deploy/aws). The handset web app is built without it, as before.
 ARG VITE_GOOGLE_MAPS_API_KEY
 ARG VITE_GOOGLE_MAPS_MAP_ID
 COPY . .
@@ -12,7 +13,7 @@ COPY . .
 # so two builds of one commit install the same thing.
 RUN --mount=type=secret,id=ca,required=false \
     if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi && \
-    npm ci --no-audit --no-fund && npm run build && npm run server:build && npm run console:build && \
+    npm ci --no-audit --no-fund && VITE_GOOGLE_MAPS_API_KEY= VITE_GOOGLE_MAPS_MAP_ID= npm run build && npm run server:build && npm run console:build && \
     mkdir /out && mv dist dist-server /out/ && \
     cp -r dist-console /out/dist-server/console && \
     cp -r server/pay/public /out/dist-server/pay && \

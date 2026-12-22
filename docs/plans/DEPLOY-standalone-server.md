@@ -671,3 +671,39 @@ was renewed by the owner (`aws login --remote`).
 | P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets. Also: a branch Code 1 "received" with the handset offline shows the pending note and reaches dispatch once back online; field timings for R4 |
 
 **Rollback.** Set the service back to task definition `:23`: that image runs on this schema (R3). Or restore `pre-review-remainder-20261222`, losing later writes.
+
+## 22. Deploy log, 22/12/2026: `d29abc7` (1.7.2)
+
+Agent-run (Claude Code) on the owner's word of 22/12/2026 ("merge #145 once CI is green, then deploy the
+server and notify when ready to tag release", then "deploy 1.7.2 now, map to follow in a server-only
+deploy"). It deploys `main` at `d29abc790e4b6195b75d92da47f73f2273466428`.
+
+**What it contains (server and console):** #115, the Live dashboard (map area, operations panel and the
+`/api/console/dashboard` routes; the old Live page is at `/console/live/history`), and #145, version 1.7.2.
+The other changes since `7937355` are for the handset and reach it with the tag: #132, #136, #138, #139, #140,
+#141, #143, #144.
+
+**Migrations:** none.
+
+**Known limit:** the image is built without `VITE_GOOGLE_MAPS_API_KEY`, as before, so Live shows its marks on a
+plain plan ("Map unavailable: positions only"). The owner chose to add the map in a later server-only deploy.
+It needs a build argument in `deploy/aws` and a Maps key allowed on `platewatch.civicmaps.com.au`.
+
+**How it was run:** as in §19 (Docker daemon with the `mirror.gcr.io` registry mirror; `aws login --remote`).
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `d29abc7` (test, backend, infrastructure, apk). #145's head `6b8b9b2`: CI green, Codex completed with no findings | Green |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:24` (image `a9a7ec0f…`, rollout `COMPLETED`, 1.7.1); manual snapshot `pre-v172-20261222` | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `cdk deploy --method=prepare-change-set` (`pw-d29abc7`) to publish the image | `PlateWatchDns`: no differences. `PlateWatchApp`: image `a9a7ec0f…` → `c7fcacd7387b94558bbd4d8b9aa486fce16176f13fa70e1af42a3feaad6b4807` and CDK's own analytics metadata, nothing else; 3 changes omitted as mangled non-ASCII text. Change set (task definition replaced, service modified) deleted unexecuted |
+| R1 | Restored `pre-v172-20261222` to `platewatch-rehearsal-v172` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `c7fcacd7…`, against the copy | `listening`; no migrations pending; no error lines |
+| R3 | One-off task, previous image `a9a7ec0f…`, against the copy | `listening`; no errors |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the synthesised template holds `c7fcacd7…` | Stack `UPDATE_COMPLETE` |
+| P6 | Rollout | Task definition `:25`, rollout `COMPLETED`, 1 of 1 running. Task log: `listening on :8787`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, 1.7.2, features unchanged, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/` 200; the live console bundle carries the dashboard. The dashboard, alerts and staff routes refuse a call that names no staff member (400). 401 without a credential was checked on the same image run locally, because the agent's proxy adds a credential to live calls. Release gates: may go (3 of 4); live issuance stays blocked by `zq310-field-validation` |
+| P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets. Also: Live on a desktop and a phone with an officer signed on, and a Code 1 acknowledged from the panel |
+| P10 | Tag `v1.7.2` on `d29abc7` | Done 22/12/2026: the owner pushed the tag and published the GitHub release "PlateWatch 1.7.2". Tag build (run 51008693080) green (test, backend, infrastructure, apk): APK signed with the release key and published for in-app updates (`latest.json` 1.7.2, version code 747, commit `d29abc7`, published 08:23 UTC) |
+
+**Rollback.** Set the service back to task definition `:24`: that image runs on this schema (R3). Or restore `pre-v172-20261222`, losing later writes.

@@ -38,7 +38,7 @@ import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { handoffVehicleFrom, plateReentry, vehicleComplete, type FromScanKey } from '../../lib/vehicle';
 import { isPlaceholderList } from '../../lib/restrictionReport';
 import { addPermitToScan, permitZoneFlagClosed, scanPermitZone } from '../../lib/permitZoneCheck';
-import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
+import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText, replacesPermitTag } from '../../lib/fieldPermit';
 import { applyPermitRead, editFieldPermit, emptyFieldPermitForm, fieldPermitSheet, type FieldPermitForm, type FieldPermitPreview } from '../fieldPermitSheet';
 import { findPermits } from '../../lib/engine';
 import { DISMISS_LABEL, FLAG_LABEL } from '../../lib/dismissal';
@@ -487,7 +487,8 @@ export function recordView(params: Record<string, string>, app: App): View {
       app.update();
       return;
     }
-    const blocked = fieldPermitBlockedBy(await getFlag(cur.key));
+    const existingTag = await getFlag(cur.key);
+    const blocked = fieldPermitBlockedBy(existingTag);
     if (blocked) {
       permitForm = { ...f, error: `${cur.plate} is tagged as ${FLAG_LABEL[blocked].toLowerCase()}. That tag is changed in CommandMAPS; this permit cannot be added on the handset.` };
       app.update();
@@ -503,7 +504,9 @@ export function recordView(params: Record<string, string>, app: App): View {
         scan: fresh, zone, input: f.input, at, today: localDateString(at), officerNumber: officerNumber(app.settings.officerNumber), afterScan: true,
         extra: { ...(photo ? { photo } : {}), read: { filled: [...f.filled], changed: [...f.changed] }, plateOnPermit: f.read?.plate ?? 'not_read' },
       });
-      await putFlag(flag);
+      // An old permit added to an earlier scan stays on that scan: it never replaces the plate's
+      // current permit tag, and an expired one is not kept as the tag (Codex review on #144).
+      if (replacesPermitTag(existingTag, flag, localDateString(at))) await putFlag(flag);
       await saveScan(saved);
       void logDiag('field_permit_saved', { plate: saved.plate, listId: saved.listId, scanId: saved.id, permitNo: saved.fieldPermit?.permitNo, types: flag.permit?.types ?? [], appliesHere: !!hit, afterScan: true, photo: !!photo });
       scan = saved;

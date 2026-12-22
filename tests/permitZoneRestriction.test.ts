@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { evaluate, newObservation } from '../src/lib/engine';
 import { dismissReasonsFor } from '../src/lib/dismissal';
-import { fieldPermitFlag, fieldPermitList, type FieldPermitInput } from '../src/lib/fieldPermit';
+import { fieldPermitFlag, fieldPermitList, replacesPermitTag, type FieldPermitInput } from '../src/lib/fieldPermit';
 import { openPermitSighting } from '../src/lib/infringement';
 import { rowLimit } from '../src/lib/kerbForm';
 import { addPermitToScan, permitZoneDismissal, scanPermitZone } from '../src/lib/permitZoneCheck';
@@ -196,6 +196,16 @@ describe('adding a permit to a plate already scanned', () => {
     expect(add('2026-12-21').hit).toBeDefined();
     expect(add('2026-12-01').hit).toBeUndefined();
     expect(openPermitSighting(add('2026-12-01').scan)).toBe(true);
+  });
+
+  it('an old permit added to an earlier scan never replaces the plate\'s current permit tag (Codex review on #144)', () => {
+    const current = fieldPermitFlag(rpaInput({ permitNo: 'R25-9000', validTo: '2027-12-31' }), MON_1000, 's-9');
+    const old = fieldPermitFlag(rpaInput({ validTo: '2026-12-21' }), MON_1000, 's-1');
+    const later = fieldPermitFlag(rpaInput({ validTo: '2028-06-30' }), MON_1000, 's-1');
+    expect(replacesPermitTag(current, old, '2026-12-29')).toBe(false);
+    expect(replacesPermitTag(undefined, old, '2026-12-29')).toBe(false);
+    expect(replacesPermitTag(current, later, '2026-12-29')).toBe(true);
+    expect(replacesPermitTag(undefined, current, '2026-12-29')).toBe(true);
   });
 
   it('a permit that starts after the scan time does not clear it', () => {

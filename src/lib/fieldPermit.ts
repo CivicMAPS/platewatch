@@ -147,6 +147,18 @@ export function fieldPermitBlockedBy(existing: Pick<PlateFlag, 'kind'> | undefin
   return existing && existing.kind !== 'permit' ? existing.kind : null;
 }
 
+/**
+ * Whether a permit just added replaces the plate's permit tag (one tag per plate). A permit added to
+ * an earlier scan may be an old one (Codex review on #144): it never replaces a tag that runs later,
+ * and one already expired today is kept on its scan only, not as the plate's tag. `today`: YYYY-MM-DD.
+ */
+export function replacesPermitTag(existing: PlateFlag | undefined, added: PlateFlag, today: string): boolean {
+  const ends = added.permit?.expires ?? '';
+  if (!ends || ends < today) return false;
+  if (!existing || !isFieldPermit(existing)) return true;
+  return (existing.permit?.expires ?? '') <= ends;
+}
+
 /* ───────────── Reading the photographed permit ───────────── */
 
 export interface PermitRead {

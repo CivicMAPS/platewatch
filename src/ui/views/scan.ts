@@ -73,7 +73,7 @@ import { comboField } from '../comboField';
 import { areaStateOf, inheritVehicle, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { applyInfringementResult, applyPermitZoneResult, notAttached, buildHandoff, buildPermitZoneHandoff, openPermitSighting, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
-import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
+import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText, replacesPermitTag } from '../../lib/fieldPermit';
 import { applyPermitRead, editFieldPermit, emptyFieldPermitForm, fieldPermitSheet, type FieldPermitForm, type FieldPermitPreview } from '../fieldPermitSheet';
 import { addPermitToScan, permitZoneDismissal } from '../../lib/permitZoneCheck';
 import { addEvidencePhoto } from '../../lib/evidencePhotos';
@@ -3531,7 +3531,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       return;
     }
     const plate = f.input.plate;
-    const blocked = fieldPermitBlockedBy(await getFlag(plateKey(plate)));
+    const existingTag = await getFlag(plateKey(plate));
+    const blocked = fieldPermitBlockedBy(existingTag);
     if (blocked) {
       permitForm = { ...f, error: `${plate} is tagged as ${FLAG_LABEL[blocked].toLowerCase()}. That tag is changed in CommandMAPS; this permit cannot be added on the handset.` };
       app.update();
@@ -3550,7 +3551,8 @@ export function scanView(params: Record<string, string>, app: App): View {
         ...(dismissAs ? { dismissAs } : {}),
         extra: { ...(photo ? { photo } : {}), read: { filled: [...f.filled], changed: [...f.changed] }, plateOnPermit: f.read?.plate ?? 'not_read' },
       });
-      await putFlag(flag);
+      // A permit running to an earlier date never replaces the plate's current permit tag.
+      if (replacesPermitTag(existingTag, flag, today)) await putFlag(flag);
       await saveScan(saved);
       const fieldPermit = saved.fieldPermit!;
       void logDiag('field_permit_saved', { plate, listId: list?.id ?? null, scanId: saved.id, permitNo: fieldPermit.permitNo, types: flag.permit?.types ?? [], appliesHere: !!hit,

@@ -637,3 +637,37 @@ Agent-run (Claude Code) on the owner's word of 22/12/2026 ("Merge #134 and deplo
 | P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets. Check a soft Code 1 reaches a dispatcher on Code 2, and not one signed off |
 
 **Rollback.** Set the service back to task definition `:22`: that image runs on this schema (R3). Or restore `pre-f1-routing-20261222`, losing later writes.
+
+## 21. Deploy log, 22/12/2026: `7937355` (review remainder, server only)
+
+Agent-run (Claude Code) on the owner's word of 22/12/2026 ("Approved to proceed", then "Yes, proceed
+with the deploy"). It deploys `main` at `7937355d6be05e37a09305cd1f3310b2a0ce868f`. Server-only deploy:
+no version bump and no tag; `/api/health` still reports 1.7.1.
+
+**What it contains:** #137, the rest of the 22/12/2026 review: R1 the console says on every page when
+the alert feed stops updating; R2 one watchdog pass at a time per context, rechecked under lock; R3
+`watchdog` in `/api/health` and the `[watchdog] error` / `[watchdog] stale` log lines (the CDK alarm and
+Multi-AZ options stay off); R4 size budgets in CI; R5 runtime packages from
+`server/runtime-package-lock.json` and the RDS CA bundle kept in `server/certs`; F5 the console fetches
+every list page; F6 the handset resends a branch Code 1 receipt; F8 console times in the council zone.
+
+**Migrations:** none.
+
+**How it was run:** as in §19 (Docker daemon with the `mirror.gcr.io` registry mirror). The AWS session
+was renewed by the owner (`aws login --remote`).
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `7937355` (test, backend, infrastructure, apk). #137's head `a41b803`: CI green, Codex completed with no findings | Green |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:23` (image `41a63c13…`, rollout `COMPLETED`); manual snapshot `pre-review-remainder-20261222` | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `cdk deploy --method=prepare-change-set` (`pw-7937355`) to publish the image | `PlateWatchDns`: no differences. `PlateWatchApp`: image `41a63c13…` → `a9a7ec0f54e07719ac04d050615c9a9dd29e46b54ee307dba4a6a2236c2a0fc4` and nothing else; 3 changes omitted as mangled non-ASCII text. Change set (task definition replaced, service modified) deleted unexecuted |
+| R1 | Restored `pre-review-remainder-20261222` to `platewatch-rehearsal-remainder` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `a9a7ec0f…`, against the copy (the database CA from the kept bundle) | `listening`; no migrations pending; no error lines |
+| R3 | One-off task, previous image `41a63c13…`, against the copy | `listening`; no errors |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the synthesised template holds `a9a7ec0f…` | Stack `UPDATE_COMPLETE` |
+| P6 | Rollout | Task definition `:24`, rollout `COMPLETED`, 1 of 1 running. Task log: `listening on :8787`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, 1.7.1, `watchdog.stale: false` with a pass seconds old; `/`, `/console/`, `/console/live`, `/console/lists` 200; `/api/console/alerts` 401 without sign-in; the live console bundle carries the alert feed warning. Release gates: may go (3 of 4); live issuance stays blocked by `zq310-field-validation` |
+| P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets. Also: a branch Code 1 "received" with the handset offline shows the pending note and reaches dispatch once back online; field timings for R4 |
+
+**Rollback.** Set the service back to task definition `:23`: that image runs on this schema (R3). Or restore `pre-review-remainder-20261222`, losing later writes.

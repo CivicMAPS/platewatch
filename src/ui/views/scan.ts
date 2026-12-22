@@ -59,7 +59,7 @@ import { hasNativeOcr, readMakeNative, recognisePlateNative } from '../../lib/na
 import { ADDRESS_MATCH_REASON, type AddressMatch } from '../../lib/addressMatch';
 import { loadMelbourneAddresses, melbourneRoadSegment, resolvePermitAddress, type MelbourneAddressIndex } from '../../lib/melbourneAddresses';
 import { diagnosticsEnabled, heartbeat, logDiag, statsProblems } from '../../lib/diagnostics';
-import { captureTraceEnabled, frameGapWatch, stageTrace, traceRecorder, type HeldBecause } from '../../lib/captureTrace';
+import { captureTraceEnabled, frameGapWatch, stageTrace, traceEvent, traceRecorder, type HeldBecause } from '../../lib/captureTrace';
 import { logAudit } from '../../lib/audit';
 import { tooEarlyEvent, tooEarlyRemainingMs, tooEarlyTitle } from '../../lib/tooEarly';
 import { timingsAtShutter } from '../../lib/timingLife';
@@ -459,11 +459,11 @@ export function scanView(params: Record<string, string>, app: App): View {
     const t = traces.take(q);
     if (!t) return;
     const fix = gradeFix(q.meta.location, q.meta.capturedAt);
-    void logDiag('capture_trace', {
-      ...stageTrace({ traceId: t.traceId, mode: t.mode, manual: q.s.manual, plate: q.s.plate, raw: q.s.raw,
+    void logDiag('capture_trace', { ...traceEvent(
+      stageTrace({ traceId: t.traceId, mode: t.mode, manual: q.s.manual, plate: q.s.plate, raw: q.s.raw,
         at: q.s.at, receivedAt: t.receivedAt, firstSeenAt: q.s.firstSeenAt, votes: q.votes, box: { width: q.s.width, height: q.s.height }, fix }),
-      decidedAt: Date.now(), accepted, held, confidence: c.score, reasons: c.reasons, gate, kind,
-    });
+      { decidedAt: Date.now(), accepted, held, confidence: c.score, reasons: c.reasons, gate, recordKind: kind },
+    ) });
   };
   /**
    * One car, one queue entry: fold `dropped` into `kept` (its readings become variants, its badge and

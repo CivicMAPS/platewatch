@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   captureTraceEnabled, captureTraceSwitch, classifyEncounter, FIRST_PASS_TARGET, frameGapWatch, pairedComparison, percentile, scorecard,
-  setCaptureTraceForTest, stageTrace, traceRecorder, type EncounterRun, type ScorecardContext,
+  setCaptureTraceForTest, stageTrace, traceEvent, traceRecorder, type EncounterRun, type ScorecardContext,
 } from '../src/lib/captureTrace';
 
 // Capture workplan M0 (22 Dec 2026). Every plate below is invented for the test.
@@ -93,6 +93,15 @@ describe('traceRecorder', () => {
     r.register({}, 0, 'walking');
     r.startPatrol();
     expect(r.register({}, 0, 'vehicle')).toBe('p2-c1');
+  });
+});
+
+describe('traceEvent', () => {
+  it('keeps what was recorded at the read under its own field, as the log writes the event name to kind (PR #143 review)', () => {
+    const t = stageTrace({ traceId: 'p1-c1', mode: 'walking', plate: 'ABC123', at: 0, receivedAt: 5, box: { width: 100, height: 30 }, fix: { grade: 'acceptable', accuracy: 4, ageMs: 500 } });
+    const e = traceEvent(t, { decidedAt: 9, accepted: false, held: 'confidence', confidence: 75, reasons: ['variants'], gate: 90, recordKind: 'permit' });
+    expect(e).not.toHaveProperty('kind');
+    expect({ ...e, t: 9, kind: 'capture_trace' }).toMatchObject({ kind: 'capture_trace', recordKind: 'permit', traceId: 'p1-c1', held: 'confidence' });
   });
 });
 

@@ -86,7 +86,16 @@ export interface TraceDecision {
   reasons: readonly ConfidenceReason[];
   /** The gate the read was held against: the officer's threshold, or the permit floor. */
   gate: number;
-  kind: 'timing' | 'permit' | 'none';
+  /**
+   * What was recorded at the read. Not `kind`: the diagnostics log writes the event name there
+   * (PR #143 review).
+   */
+  recordKind: 'timing' | 'permit' | 'none';
+}
+
+/** The `capture_trace` event body: the stage trace and its decision, without the trace ID twice. */
+export function traceEvent(trace: StageTrace, decision: Omit<TraceDecision, 'traceId'>): StageTrace & Omit<TraceDecision, 'traceId'> {
+  return { ...trace, ...decision };
 }
 
 export interface TraceInput {

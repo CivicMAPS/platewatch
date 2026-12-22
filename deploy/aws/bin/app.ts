@@ -28,6 +28,9 @@ new AppStack(app, 'PlateWatchApp', {
   sharedHistory: String(ctx('sharedHistory') ?? 'off') === 'on',
   // Test notices, marked TEST - NOT A VALID NOTICE, until live issuance is approved (owner 15/12/2026).
   testIssues: testIssues === 'on',
+  // Review R3: -c alarmEmail=ops@example.org for alarms by email; -c dbMultiAz=true for a standby database.
+  alarmEmail: String(ctx('alarmEmail') ?? '') || undefined,
+  dbMultiAz: String(ctx('dbMultiAz') ?? 'false') === 'true',
   releaseRepo: String(ctx('releaseRepo') ?? 'CivicMAPS/platewatch'),
   // GitHub's OIDC subject with immutable IDs; -c releaseRepoIds= (empty) to trust only the name form.
   releaseRepoIds: String(ctx('releaseRepoIds') ?? 'CivicMAPS@272728341/platewatch@1464882755'),

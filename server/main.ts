@@ -277,13 +277,21 @@ for (const o of opened) {
     running = true;
     void runWatchdog(o.db, o.safety, Date.now())
       .then((r) => {
-        if (!r.skipped) state.lastPassAt = r.at;
+        // A pass skipped because another server task is running one counts: the database is covered.
+        state.lastPassAt = r.at;
         if (r.softCode1.length || r.escalated.length) console.log('[watchdog]', o.label, r);
-        if (r.errors.length) { state.lastErrorAt = r.at; state.lastError = r.errors.join('; ').slice(0, 300); console.error('[watchdog]', o.label, r.errors); }
+        if (r.errors.length) { state.lastErrorAt = r.at; state.lastError = r.errors.join('; ').slice(0, 300); console.error('[watchdog] error', o.label, r.errors); }
       })
-      .catch((e) => { state.lastErrorAt = Date.now(); state.lastError = String((e as Error)?.message ?? e).slice(0, 300); console.error('[watchdog]', o.label, e); })
+      .catch((e) => { state.lastErrorAt = Date.now(); state.lastError = String((e as Error)?.message ?? e).slice(0, 300); console.error('[watchdog] error', o.label, e); })
       .finally(() => { running = false; });
   }, 5000);
+  // Review R3: "[watchdog] stale" once a minute while no pass has completed for a minute (the AWS alarm
+  // watches for it and for "[watchdog] error"). The task whose pass is stuck is the one that says so.
+  const startedAt = Date.now();
+  setInterval(() => {
+    const since = state.lastPassAt ?? startedAt;
+    if (Date.now() - since > 60_000) console.error('[watchdog] stale', o.label, `no pass completed since ${new Date(since).toISOString()}`);
+  }, 60_000);
 }
 
 const port = Number(env.PORT ?? 8787);

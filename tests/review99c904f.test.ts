@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fillTimingMake, getFlag, getOutbox, getScan, markScanReviewed, putFlag, savePermitOnScan, saveScan } from '../src/lib/db';
 import { confirmedMakes, findPlate, type LogoScan } from '../src/lib/logoPhotos';
 import { PhotoQueue, within } from '../src/lib/photoQueue';
-import { readFrameMake } from '../src/lib/nativeOcr';
+import { plateFromLines, readFrameMake } from '../src/lib/nativeOcr';
 import { alarmRinging, pollLiveNow, receiveCode1, resetSafety, safetyState } from '../src/lib/safety';
 import { makeForPlate, makeFromText, readMakeNear } from '../src/lib/vehicleRead';
 import type { PlateFlag, ScanRecord } from '../src/lib/types';
@@ -36,6 +36,19 @@ describe('PW05: a make belongs to the nearest plate', () => {
     const a = line('ABC123', 100, 300), b = line('ABC124', 300, 300), ford = line('FORD', 300, 260);
     expect(readMakeNear([a, b, ford], a, 'ABC123').make).toBe('');
     expect(readMakeNear([a, b, ford], b, 'ABC124').make).toBe('Ford');
+  });
+  it('nor does clean-up or a short plate hide the other car', () => {
+    const a = line('ABC123', 100, 300), ford = line('FORD', 300, 260);
+    for (const next of ['ABC1Z3', 'ABC123', 'XYZ99', 'XYZ 99']) {
+      expect(readMakeNear([a, line(next, 300, 300), ford], a, 'ABC123').make).toBe('');
+      expect(plateFromLines([a, line(next, 300, 300), ford], { width: 450, height: 600 }).make).toBeUndefined();
+    }
+  });
+  it('a badge with a model number is no plate: it still gives its make', () => {
+    const a = line('ABC123', 100, 300);
+    for (const [text, make] of [['MAZDA3', 'Mazda'], ['KIA EV6', 'Kia'], ['HYUNDAI IX35', 'Hyundai']] as const) expect(readMakeNear([a, line(text, 110, 250)], a, 'ABC123').make).toBe(make);
+    // Small text under the badge is trim, whatever it reads.
+    expect(readMakeNear([a, line('FORD', 110, 250), line('XR6 TURBO', 180, 240, 60, 12)], a, 'ABC123').make).toBe('Ford');
   });
   it('is dropped when the officer records a different car\'s plate', () => {
     expect(makeForPlate('Ford', '1ZZ1ZZ', '1ZZ1ZZ')).toBe('Ford');

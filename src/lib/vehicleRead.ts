@@ -6,7 +6,7 @@
  * (BADGE_WORDS in plate.ts). The officer confirms both reads, chooses the vehicle type and enters
  * the plate a second time.
  */
-import { BADGE_WORDS, extractPlateCandidates, isAutoCapturePlate, isPlateVariant, isSameCarPlate, looseKey, normalisePlate, plateState } from './plate';
+import { BADGE_WORDS, extractPlateCandidates, isPlateVariant, isSameCarPlate, looseKey, normalisePlate, plateState, plateTokens } from './plate';
 import { COLOURS } from './vehicle';
 
 /** Badge and model words → make (VEHICLE_MAKES spelling); null for words that name no make. */
@@ -216,17 +216,23 @@ export interface MakeRead {
   across?: number;
 }
 
+/** A line that could be a plate: 5 to 8 letters and digits together, not a badge (MAZDA3, KIA EV6). */
+function plateLike(text: string): boolean {
+  // Read with a digit, not only cleaned up to one.
+  if (!/\d/.test(text)) return false;
+  // Beside a badge, only a plate standing by itself: KIA EV6 joined up is no plate.
+  const reads = makeFromText(text) ? plateTokens(text) : extractPlateCandidates(text);
+  return reads.some((r) => /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{5,8}$/.test(r) && !makeFromText(r));
+}
+
 /**
- * Other cars' plates in the photo: plate-like lines away from this plate's box, unless they read exactly
- * the same. Look-alike text is no reason to leave one out: two boxes apart are two cars (review of #155).
+ * Other cars' plates in the photo: plate-like lines in a box of their own. Where they are decides, not
+ * what they read: clean-up can turn the next car's plate into this one's (review of #155). A line of
+ * less than half this plate's height is dealer or trim text.
  */
-function otherPlates(lines: readonly (Box & { text: string })[], plate: Box, plateText: string): Box[] {
+function otherPlates(lines: readonly (Box & { text: string })[], plate: Box): Box[] {
   const overlaps = (l: Box) => l.x < plate.x + plate.width && l.x + l.width > plate.x && l.y < plate.y + plate.height && l.y + l.height > plate.y;
-  return lines.filter((l) => {
-    if (overlaps(l)) return false;
-    const read = extractPlateCandidates(l.text).filter(isAutoCapturePlate);
-    return read.length > 0 && !read.includes(normalisePlate(plateText));
-  });
+  return lines.filter((l) => !overlaps(l) && l.height >= plate.height / 2 && plateLike(l.text));
 }
 
 /**
@@ -242,7 +248,7 @@ export function makeForPlate(make: string, readPlate: string, plate: string): st
 export function readMakeNear(lines: readonly (Box & { text: string })[], plate: Box, plateText = ''): MakeRead {
   const w = plate.width, h = plate.height;
   const makes = new Set<string>();
-  const others = otherPlates(lines, plate, plateText);
+  const others = otherPlates(lines, plate);
   let far: { up: number; across: number } | undefined;
   for (const l of lines) {
     const cx = l.x + l.width / 2, cy = l.y + l.height / 2;

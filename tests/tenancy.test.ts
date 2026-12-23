@@ -321,11 +321,13 @@ describe.runIf(!!URL_)('tenancy (PostgreSQL)', () => {
         holder.release();
       }
       const passAt = Date.now();
-      expect((await runWatchdog(dbA, SAFETY, passAt)).skipped).toBeUndefined();
+      // A slow pass counts from when it ended, for the task that ran it and the one that skipped.
+      const ended = passAt + 65_000;
+      expect(await runWatchdog(dbA, SAFETY, passAt, () => ended)).toMatchObject({ at: ended });
       const again = await dbA.connect();
       try {
         await again.query('select pg_advisory_lock(7101513, hashtext(current_schema()))');
-        for (const later of [5_000, 120_000]) expect(await runWatchdog(dbA, SAFETY, passAt + later)).toMatchObject({ skipped: true, completedAt: passAt });
+        for (const later of [5_000, 120_000]) expect(await runWatchdog(dbA, SAFETY, passAt + later)).toMatchObject({ skipped: true, completedAt: ended });
       } finally {
         await again.query('select pg_advisory_unlock(7101513, hashtext(current_schema()))');
         again.release();

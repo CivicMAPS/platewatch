@@ -244,7 +244,7 @@ export async function raiseOverdueSoftCode1(
  */
 const WATCHDOG_LOCK = 7_101_513;
 
-export type WatchdogResult = { softCode1: string[]; escalated: string[]; errors: string[]; at: number; /** Another task holds the lock. */ skipped?: boolean; /** With `skipped`: when any task last completed a pass. */ completedAt?: number | null };
+export type WatchdogResult = { softCode1: string[]; escalated: string[]; errors: string[]; /** When it ended. */ at: number; /** Another task holds the lock. */ skipped?: boolean; /** With `skipped`: when any task last completed a pass. */ completedAt?: number | null };
 
 export interface WatchdogState { lastPassAt: number | null; lastErrorAt: number | null; lastError: string | null }
 
@@ -267,8 +267,9 @@ export function noteWatchdogPass(state: WatchdogState, r: WatchdogResult): void 
  * Code 1s with no radio response when that is configured. Review R2 (22/12/2026): a pass runs alone
  * (a second one skips), each candidate is checked again under its row lock, one already resolved is
  * skipped, and an unexpected error on one candidate is reported without stopping the others.
+ * `now`, the start, decides what is overdue; the pass counts as completed when it ends, by `clock`.
  */
-export async function runWatchdog(db: Db, cfg: SafetyConfig, now: number): Promise<WatchdogResult> {
+export async function runWatchdog(db: Db, cfg: SafetyConfig, now: number, clock: () => number = Date.now): Promise<WatchdogResult> {
   const out: WatchdogResult = { softCode1: [], escalated: [], errors: [], at: now };
   const lock = await db.connect();
   try {
@@ -308,7 +309,8 @@ export async function runWatchdog(db: Db, cfg: SafetyConfig, now: number): Promi
           }
         }
       }
-      await lock.query('insert into watchdog_passes (completed_at) values ($1) on conflict (id) do update set completed_at = excluded.completed_at', [new Date(now)]);
+      out.at = clock();
+      await lock.query('insert into watchdog_passes (completed_at) values ($1) on conflict (id) do update set completed_at = excluded.completed_at', [new Date(out.at)]);
     } finally {
       await lock.query('select pg_advisory_unlock($1, hashtext(current_schema()))', [WATCHDOG_LOCK]);
     }

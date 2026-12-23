@@ -46,11 +46,13 @@ describe('PW05: a make belongs to the nearest plate', () => {
   });
   it('a car further away keeps its own badge, however small its plate', () => {
     const a = line('ABC123', 100, 300), ford = line('FORD', 305, 278, 35, 12);
-    for (const next of ['XYZ789', 'XYZ 789', 'ABC1Z3', 'XYZ99', '1AB 2CD']) {
+    // However the reader splits it: every way of the usual formats, with a space or a dash.
+    const splits = (p: string): string[] => (p.length < 2 ? [p] : splits(p.slice(1)).flatMap((r) => [p[0] + r, `${p[0]} ${r}`]));
+    for (const next of ['XYZ789', 'AB12CD', '1AB2CD', 'S123ABC', 'XYZ99', 'ABC1Z3'].flatMap(splits).flatMap((p) => [p, p.replaceAll(' ', '-')])) {
       const far = line(next, 300, 300, 45, 14);
-      expect(plateFromLines([a, far, ford], { width: 450, height: 600 })).toMatchObject({ plate: 'ABC123' });
-      expect(plateFromLines([a, far, ford], { width: 450, height: 600 }).make).toBeUndefined();
-      expect(readMakeNear([a, far, ford], far, next).make).toBe('Ford');
+      const read = plateFromLines([a, far, ford], { width: 450, height: 600 });
+      expect([next, read.plate, read.make]).toEqual([next, 'ABC123', undefined]);
+      expect([next, readMakeNear([a, far, ford], far, next).make]).toEqual([next, 'Ford']);
     }
   });
   it('a badge with a model number is no plate: it still gives its make', () => {

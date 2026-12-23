@@ -224,10 +224,14 @@ const PLATE_LIKE = /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{5,8}$/;
  */
 function plateLike(text: string): 'yes' | 'maybe' | 'no' {
   const make = makeFromText(text), tokens = plateTokens(text);
-  const word = (t: string | undefined) => !t || /^[A-Z]{4,}$/.test(t);
-  // Beside a badge, only a plate standing by itself: KIA EV6 joined up is no plate.
-  const pairs = make ? [] : tokens.flatMap((t, i) => (word(t) || word(tokens[i + 1]) ? [] : [t + tokens[i + 1]!]));
-  if ([...tokens, ...pairs].some((r) => PLATE_LIKE.test(r) && !makeFromText(r))) return 'yes';
+  // Beside a badge, only a plate standing by itself: KIA EV6 joined up is no plate. Otherwise short
+  // pieces side by side, however many (AB 12 CD).
+  const reads = [...tokens];
+  for (let i = 0; !make && i < tokens.length; i++) {
+    let run = '';
+    for (let j = i; j < tokens.length && !/^[A-Z]{4,}$/.test(tokens[j]!) && run.length < 8; j++) reads.push(run += tokens[j]!);
+  }
+  if (reads.some((r) => PLATE_LIKE.test(r) && !makeFromText(r))) return 'yes';
   return !make && /\d/.test(text) && extractPlateCandidates(text).some((r) => PLATE_LIKE.test(r)) ? 'maybe' : 'no';
 }
 

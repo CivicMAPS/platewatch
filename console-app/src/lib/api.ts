@@ -65,6 +65,21 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   return data as T;
 }
 
+/**
+ * For an action of several requests: each is sent as whoever started it, and the action stops when
+ * the sign-in changes, so it never carries on under the next person's account or council (review PW04).
+ */
+export function pinnedApi() {
+  const auth = current;
+  const check = () => { if (current !== auth) throw new Error('Stopped: the sign-in changed before this finished. Check what was done.'); };
+  return async <T = unknown>(method: string, path: string, body?: unknown): Promise<T> => {
+    check();
+    const data = await api<T>(method, path, body, auth);
+    check();
+    return data;
+  };
+}
+
 /** An authenticated image (evidence, thumbnails) as an object URL; null when it is not there. */
 export async function imageUrl(path: string): Promise<string | null> {
   const res = await fetch(path, { headers: authHeaders(current) });

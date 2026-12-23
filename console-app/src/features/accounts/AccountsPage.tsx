@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, inputClass } from '../../components/form';
 import { stamp, useToast } from '../../components/ui';
-import { api } from '../../lib/api';
+import { api, pinnedApi } from '../../lib/api';
 import { useAuth } from '../auth/auth-context';
 import type { DutyRow } from '../duty/dutyLogic';
 import { PersonTrail } from '../audit/PersonTrail';
@@ -80,8 +80,9 @@ export default function AccountsPage() {
   const saveBranches = (a: Account, want: Set<string>) => void run(async () => {
     if (!want.size) throw new Error('Keep at least one branch. Disable the account instead.');
     const { add, revoke } = grantChanges(a.grants, want);
-    for (const id of add) await api('POST', `/api/accounts/${a.id}/grants`, { contextId: id });
-    for (const g of revoke) await api('POST', `/api/accounts/${a.id}/grants/${g.id}/revoke`);
+    const call = pinnedApi();
+    for (const id of add) await call('POST', `/api/accounts/${a.id}/grants`, { contextId: id });
+    for (const g of revoke) await call('POST', `/api/accounts/${a.id}/grants/${g.id}/revoke`);
     setBranches(null);
     toast('Branches saved.');
   });

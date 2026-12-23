@@ -46,12 +46,12 @@ describe('make from the whole saved frame (field test item 7)', () => {
     // Frame 1000x2000 decoded at half size; plate box given in frame pixels.
     const lines = [line('TOYOTA', 180, 300, 80, 20), line('1AB2CD', 150, 400, 150, 50)];
     const make = makeFromFrameLines(lines, { width: 500, height: 1000 }, { width: 1000, height: 2000 }, { x: 300, y: 800, width: 300, height: 100 }, '1AB2CD');
-    expect(make).toBe('Toyota');
+    expect(make).toMatchObject({ make: 'Toyota', why: 'read' });
   });
 
   it("ignores another vehicle's badge far from the plate", async () => {
     const { makeFromFrameLines } = await import('../src/lib/nativeOcr');
     const lines = [line('MAZDA', 10, 10, 60, 20)];
-    expect(makeFromFrameLines(lines, image, image, { x: 600, y: 300, width: 150, height: 50 }, '1AB2CD')).toBe('');
+    expect(makeFromFrameLines(lines, image, image, { x: 600, y: 300, width: 150, height: 50 }, '1AB2CD')).toMatchObject({ make: '', why: 'too_far' });
   });
 });

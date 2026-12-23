@@ -119,13 +119,19 @@ final class PlateRules {
     }
 
     /** Short makes read only as a whole word: see SHORT_MAKES in src/lib/vehicleRead.ts. */
-    static final Set<String> SHORT_MAKES = Set.of("FORD","KIA","AUDI","JEEP","MAZDA","BMW","BYD","LDV","GWM");
+    static final Set<String> SHORT_MAKES = Set.of("FORD","KIA","AUDI","JEEP","MAZDA","BMW","BYD","LDV","GWM","MG","MINI","RAM","ROVER","LANDROVER","RANGEROVER","GEELY","KGM","OMODA","JAECOO","ZEEKR","FIAT","JAC","LEAPMOTOR","ALFA","ROMEO","DEEPAL","GMC","LAMBORGHINI","MASERATI","FERRARI","ASTON","FOTON","BENTLEY","LOTUS","MCLAREN","ROLLS","DENZA","DAEWOO","DAIHATSU","HINO","PROTON","SAAB","SSANGYONG");
+
+    /** Badge words that name no make (null in MAKE_OF_BADGE): never a plate, but no use as a make either. */
+    static final Set<String> NO_MAKE = Set.of("HYBRID","TURBO","DIESEL","SPORT","MOTORS","AUTOS");
 
     /** A line naming the vehicle's make or model: a badge word, or a short make as a whole word (FORD). */
     static boolean makeBadge(String line) {
         if (line==null) return false;
         for (String t:line.toUpperCase(Locale.ROOT).split("[^A-Z0-9]+")) if (SHORT_MAKES.contains(t)) return true;
-        return badgeWord(line);
+        // TURBO or SPORT alone would take the capture's one badge and keep out the NISSAN read next.
+        String p = normalise(line), loose = looseKey(p);
+        for (String w:BADGE_WORDS) if (!NO_MAKE.contains(w) && (p.contains(w) || loose.contains(looseKey(w)))) return true;
+        return false;
     }
 
     /** See isBadgeWord in src/lib/plate.ts. */

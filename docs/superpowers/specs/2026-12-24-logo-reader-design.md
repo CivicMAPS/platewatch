@@ -1,6 +1,6 @@
 # Logo reader: the make from the vehicle's emblem · design
 
-24 December 2026 · **Awaiting the owner's approval.** Nothing is built.
+24 December 2026 · **Approved by the owner, 24 December 2026,** with the 95% and 15 MB limits. Step 1 is in [the plan](../plans/2026-12-24-logo-photo-export.md); steps 2 to 4 are not started.
 
 ## Why
 
@@ -70,7 +70,3 @@ Model names (RAV4, CX-5), body type, recognising a vehicle without its emblem, a
 - **Too few photos of some makes.** Step 1 shows this before any training. Newer makes such as GWM, BYD, Chery and MG are the likely gaps.
 - **Small or blurred emblems** in photos framed for the plate. If the trial shows this is the limit, we return to the owner before changing the camera.
 - **Look-alike emblems and dealer stickers.** The trial reports which makes are confused.
-
-## For the owner to confirm
-
-The 95% pass mark, the 15 MB limit, and the export in step 1.

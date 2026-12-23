@@ -5,12 +5,16 @@
  */
 import { html, nothing } from 'lit-html';
 import { getAllScans, getKvsByPrefix } from '../lib/db';
-import { saveFile } from '../lib/files';
+import { removeCacheFile, saveFile } from '../lib/files';
 import { collectLogoPhotos, logoPhotosZip, type LogoPhotoSet } from '../lib/logoPhotos';
 import { openEvidencePhoto } from '../lib/logoPhotoReader';
 import type { StoredBundle } from '../lib/signer';
 import type { App } from './app';
 import { icon, spinner } from './components';
+
+/** Each export has its own file, so one still being written is never mixed with the next (review PW09). */
+let exports = 0;
+const exportName = (n: number) => `platewatch-logo-photos-${n}.zip`;
 
 export function logoPhotos(app: App) {
   let progress: { done: number; total: number } | null = null;
@@ -32,6 +36,8 @@ export function logoPhotos(app: App) {
   const prepare = async () => {
     clear();
     const mine = ++run;
+    // The last export has been handed over by now: do not leave its photos on the handset.
+    void removeCacheFile(exportName(exports));
     progress = { done: 0, total: 0 };
     app.update();
     try {
@@ -53,10 +59,13 @@ export function logoPhotos(app: App) {
 
   const save = async () => {
     if (!set) return;
-    saving = true;
+    const mine = run;
+    saving = true; // the choice of photos is fixed until this ends
     app.update();
     try {
-      await saveFile(await logoPhotosZip(set.photos.filter((_, i) => !left.has(i))), 'platewatch-logo-photos.zip', 'PlateWatch logo photos');
+      const zip = await logoPhotosZip(set.photos.filter((_, i) => !left.has(i)));
+      // Settings left meanwhile: nothing is written or shared.
+      await saveFile(zip, exportName(++exports), 'PlateWatch logo photos', () => mine === run);
     } catch (e) {
       app.toast(`Export failed: ${(e as Error).message}`, 'error');
     }
@@ -65,6 +74,7 @@ export function logoPhotos(app: App) {
   };
 
   const toggle = (i: number) => {
+    if (saving) return;
     if (!left.delete(i)) left.add(i);
     app.update();
   };
@@ -79,7 +89,7 @@ export function logoPhotos(app: App) {
         ? html`<p class="text-sm">Check each photo. Tap any that shows a plate, a person or the wrong make to leave it out.</p>
           <ul class="grid grid-cols-3 gap-2" data-testid="logo-grid">
             ${s.photos.map((p, i) => html`<li>
-              <button type="button" class="block w-full text-left" aria-pressed=${left.has(i) ? 'false' : 'true'} data-testid="logo-photo" @click=${() => toggle(i)}>
+              <button type="button" class="block w-full text-left" aria-pressed=${left.has(i) ? 'false' : 'true'} data-testid="logo-photo" ?disabled=${saving} @click=${() => toggle(i)}>
                 <img src=${urls[i]!} alt="Area above the plate" loading="lazy" class="h-40 w-full rounded-md bg-neutral-100 object-contain ${left.has(i) ? 'opacity-25' : ''}" />
                 <span class="block text-xs font-semibold">${left.has(i) ? 'Left out' : p.make}</span>
               </button>

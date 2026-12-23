@@ -34,10 +34,12 @@ import {
   putHotEvent,
   getList,
   getScan,
-  updateTimingSightings,
+  fillTimingMake,
+  markScanReviewed,
   getScansForObservation,
   putObservation,
   saveDismissed,
+  savePermitOnScan,
   saveScan,
   uid,
   getPlateWarnings,
@@ -57,6 +59,7 @@ import { comparePlates, isValidPlate, normalisePlate, plateKey, PLATE_STATE_CODE
 import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
+import { patrolPhotos, within } from '../../lib/photoQueue';
 import { hasNativeOcr, readMakeNative, recognisePlateNative } from '../../lib/nativeOcr';
 import { ADDRESS_MATCH_REASON, type AddressMatch } from '../../lib/addressMatch';
 import { loadMelbourneAddresses, melbourneRoadSegment, resolvePermitAddress, type MelbourneAddressIndex } from '../../lib/melbourneAddresses';
@@ -65,7 +68,7 @@ import { captureTraceEnabled, frameGapWatch, stageTrace, traceEvent, traceRecord
 import { logAudit } from '../../lib/audit';
 import { tooEarlyEvent, tooEarlyRemainingMs, tooEarlyTitle } from '../../lib/tooEarly';
 import { timingsAtShutter } from '../../lib/timingLife';
-import { carLink, dedupSighting, mergeReadState, distanceM, nearInTimeAndPlace, sameCarRecord, sessionDismissed, typedMerge, type DedupCandidate, type PatrolRecord } from '../../lib/sightingDedup';
+import { carLink, dedupSighting, mergeReadState, distanceM, sameCarRecord, sessionDismissed, typedMerge, type DedupCandidate, type PatrolRecord } from '../../lib/sightingDedup';
 import type { AllowList, DismissReason, GeoFix, HotList, HotListEvent, LookalikeLink, PaymentCheck, PaymentLookup, PaymentSource, PermitZoneList, PlateFlag, VehicleDetails, PlateWarning } from '../../lib/types';
 import { offenceChipText, offenceFor, PAID_TO_GRACE_MINUTES, permitZoneOffer, type OffenceOffer, allowanceEnd, paidBeyondAllowance } from '../../lib/offence';
 import { CONFIRMED_LABEL, HOT_DISMISS_LABEL, responseLabel } from '../../lib/hotlist';
@@ -73,12 +76,12 @@ import { currentOfficer, openHotAlert, raiseCode1, respond } from '../../lib/saf
 import { host, officerNumber } from '../../lib/host';
 import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, handoffVehicleFrom, hasVehicle, VEHICLE_MAKES, type FromScanKey } from '../../lib/vehicle';
 import { comboField } from '../comboField';
-import { areaStateOf, inheritVehicle, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, withReadMake, type StateSource } from '../../lib/vehicleRead';
+import { areaStateOf, inheritVehicle, makeForPlate, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { applyInfringementResult, applyPermitZoneResult, notAttached, buildHandoff, buildPermitZoneHandoff, openPermitSighting, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
-import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText, replacesPermitTag } from '../../lib/fieldPermit';
+import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
 import { applyPermitRead, editFieldPermit, emptyFieldPermitForm, fieldPermitSheet, type FieldPermitForm, type FieldPermitPreview } from '../fieldPermitSheet';
-import { addPermitToScan, permitZoneDismissal } from '../../lib/permitZoneCheck';
+import { permitToSave, permitZoneDismissal } from '../../lib/permitZoneCheck';
 import { addEvidencePhoto } from '../../lib/evidencePhotos';
 import { resizeCanvas } from '../../lib/image';
 import { assertHostAcceptsHandoff } from '../../lib/handoffContract';
@@ -412,8 +415,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     hot?: { entryId: string; answered: Promise<HotListEvent[]>; scanId: string }[];
   };
   const queue: Queued[] = [];
-  const asCandidate = (q: Queued): DedupCandidate => ({plate:q.s.plate, at:q.s.at, manual:!!q.s.manual, location:q.meta.location ?? null, lastAt:q.lastAt, lastLocation:q.lastLocation, ...(q.badge ? {badge:q.badge} : {})});
-  /** Hot-list plates while patrolling: never merged into another car by the 2.1 links (badge, 2 edits). */
+  const asCandidate = (q: Queued): DedupCandidate => ({plate:q.s.plate, at:q.s.at, manual:!!q.s.manual, location:q.meta.location ?? null, lastAt:q.lastAt, lastLocation:q.lastLocation});
+  /** Hot-list plates while patrolling: never merged into another car by the 2.1 link (2 edits). */
   let patrolHot = new Set<string>();
   const isHot = (plate: string) => patrolHot.has(plateKey(plate));
   /** The patrol capture under review (2.2), and the records made from this patrol's captures. */
@@ -469,16 +472,17 @@ export function scanView(params: Record<string, string>, app: App): View {
     const scanId = item.rt?.auto?.scanId ?? item.rt?.permit?.scanId;
     if (!scanId || !make) return;
     try {
-      const saved = await getScan(scanId);
-      if (!saved || withReadMake(saved, make) === saved) return;
-      await updateTimingSightings(scanId, item.s.plate, (row) => withReadMake(row, make));
-      void logDiag('late_make', { plate: item.s.plate, scanId, make, source });
+      if (await fillTimingMake(scanId, item.s.plate, make)) void logDiag('late_make', { plate: item.s.plate, scanId, make, source });
     } catch { /* the officer can still choose the make */ }
   };
+  const MAKE_WAIT_MS = 3_000;
   /** Read the make from a saved patrol frame, around this plate, and log why when there is none. */
   const readFrameMake = async (frame: HTMLCanvasElement, item: Queued): Promise<string> => {
     try {
-      const { make, ...how } = await readMakeNative(frame, item.s, item.s.plate);
+      // Optional: a reader that does not answer never holds the officer up (review PW07).
+      const read = await within(readMakeNative(frame, item.s, item.s.plate), MAKE_WAIT_MS, null);
+      if (!read) throw new Error('timed out');
+      const { make, ...how } = read;
       void logDiag('badge_frame', { plate: item.s.plate, make, ...how });
       return make;
     } catch (e) {
@@ -488,20 +492,16 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
   /**
    * A read accepted without review never opens in review, where the photo is read for a badge: read it
-   * here in the background, one photo at a time, then release the frame.
+   * here in the background, one photo at a time, then release the frame (src/lib/photoQueue.ts).
    */
-  let photoMakes: Promise<void> = Promise.resolve();
-  const readMakeThenRelease = (item: Queued) => {
-    photoMakes = photoMakes.then(async () => {
-      try {
-        if (hasNativeOcr() && !makeFromText(item.badge ?? '')) {
-          const response = await fetch(frameUrlFor(item.s));
-          if (response.ok) await saveLateMake(item, await readFrameMake(await fileToCanvas(await response.blob()), item), 'photo');
-        }
-      } catch { /* the make stays blank */ }
-      void patrol.release({path:item.s.path});
-    });
-  };
+  const readMakeThenRelease = (item: Queued) => patrolPhotos.add({
+    read: async () => {
+      if (!hasNativeOcr() || makeFromText(item.badge ?? '')) return;
+      const response = await fetch(frameUrlFor(item.s));
+      if (response.ok) await saveLateMake(item, await readFrameMake(await fileToCanvas(await response.blob()), item), 'photo');
+    },
+    release: () => void patrol.release({path:item.s.path}),
+  });
   /**
    * Capture workplan M0 (test builds only, src/lib/captureTrace.ts): a trace ID per capture, the
    * time the sighting reached this view, and captures whose decision is already traced. No plates.
@@ -815,12 +815,8 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
 
   /** Accepted without a review screen: noted on the scan for audit, and marked reviewed. */
-  const markAutoReviewed = async (scanId: string, c: ReadConfidence, gate: number) => {
-    const scan = await getScan(scanId);
-    if (!scan) return false;
-    await saveScan({ ...scan, reviewAuto: { confidence: c.score, threshold: gate, at: Date.now(), reasons: c.reasons } });
-    return true;
-  };
+  const markAutoReviewed = (scanId: string, c: ReadConfidence, gate: number) =>
+    markScanReviewed(scanId, { confidence: c.score, threshold: gate, at: Date.now(), reasons: c.reasons });
 
   /** A timing started at the read for a capture the officer corrected or dismissed: closed, kept as evidence. */
   /** Closes a timing started at the read, unless it was seen again since; true when it was reset. */
@@ -1124,7 +1120,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         }
         // One vehicle, one queue entry (field test item 1): same plate or linked variant, rolling time
         // window and GPS radius (owner decision 2026-12-06); manual wins. Field test 2026-12-07 2.1:
-        // also the same badge text, or plates within 2 edits.
+        // also plates within 2 edits. Never the badge alone: that is only a make (review PW02).
         const dedup = dedupSighting(queue.map(asCandidate), asCandidate(item), undefined, isHot);
         if (dedup.action === 'add') { queue.push(item); realtime(item); }
         else {
@@ -1165,18 +1161,6 @@ export function scanView(params: Record<string, string>, app: App): View {
         if (item && !item.badge) {
           item.badge = b.badge;
           void saveLateMake(item, makeFromText(b.badge), 'badge');
-          // 2.1(a): a late badge can link this capture to another queued capture of the same car.
-          const i = queue.indexOf(item);
-          const j = queue.findIndex((q, k) => k !== i && carLink(asCandidate(q), asCandidate(item)) === 'badge'
-            && !isHot(q.s.plate) && !isHot(item.s.plate) && nearInTimeAndPlace(asCandidate(q), asCandidate(item)));
-          if (j >= 0) {
-            // The earlier capture is kept, unless only the later one was taken with the shutter.
-            let [keep, drop] = j < i ? [j, i] : [i, j];
-            if (queue[drop]!.s.manual && !queue[keep]!.s.manual) [keep, drop] = [drop, keep];
-            const kept = queue[keep]!, dropped = queue[drop]!;
-            mergeQueued(kept, dropped, { mode, action: 'badge' });
-            queue.splice(drop, 1);
-          }
         }
       }));
       listeners.push(await patrol.addListener('zoom', ({ratio}) => void app.updateSettings({cameraZoom: ratio})));
@@ -1222,6 +1206,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       void logDiag('patrol_start', { mode, captureMode: 'multi', zoom: settings().cameraZoom, torch: torchWanted });
       const areaState = areaStateOf(list, settings().defaultState);
       const regoCheck = regoCheckFor(areaState);
+      // The last patrol's photos still waiting for a make give way to this one (review PW07).
+      patrolPhotos.clear();
       await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, hotPlates: [...patrolHot], sos: true, torch: torchWanted, state: areaState, ...(regoCheck ? {regoCheck} : {})});
     } catch(e) {
       nativeActive = patrolCameraRunning = false;
@@ -1550,7 +1536,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     let colour = paintColour.get(p);
     if (colour === undefined) paintColour.set(p, (colour = p.frame && p.plateBox ? vehicleColour(p.frame, p.plateBox) : ''));
     const st = reviewState();
-    const auto = vehicleRead(ocr?.make ?? '', colour, st.state, st.stateSource);
+    const auto = vehicleRead(makeForPlate(ocr?.make ?? '', ocr?.plate ?? '', plate), colour, st.state, st.stateSource);
     const read = inherit ? inheritVehicle(inherit.first?.vehicleRead, auto) : auto;
     const autoMakeColour = { ...(auto?.make ? { make: auto.make } : {}), ...(auto?.colour ? { colour: auto.colour } : {}) };
     // OCR accuracy in the field: what was read against what the officer confirmed.
@@ -3640,16 +3626,12 @@ export function scanView(params: Record<string, string>, app: App): View {
     try {
       const at = Date.now();
       const photo = f.photo ? await addEvidencePhoto(f.photo.file, 'other', 'camera', at) : undefined;
-      const fresh = (await getScan(r.saved.id)) ?? r.saved;
       // The plate's zone status checked again with the permit held (src/lib/permitZoneCheck.ts).
-      const { flag, hit, scan: saved } = addPermitToScan({
+      const { added: flag, hit, scan: saved } = await savePermitOnScan(r.saved, (fresh, tag) => permitToSave(tag, today, {
         scan: fresh, zone, input: f.input, at, today, officerNumber: officerNumber(settings().officerNumber),
         ...(dismissAs ? { dismissAs } : {}),
         extra: { ...(photo ? { photo } : {}), read: { filled: [...f.filled], changed: [...f.changed] }, plateOnPermit: f.read?.plate ?? 'not_read' },
-      });
-      // A permit running to an earlier date never replaces the plate's current permit tag.
-      if (replacesPermitTag(existingTag, flag, today)) await putFlag(flag);
-      await saveScan(saved);
+      }));
       const fieldPermit = saved.fieldPermit!;
       void logDiag('field_permit_saved', { plate, listId: list?.id ?? null, scanId: saved.id, permitNo: fieldPermit.permitNo, types: flag.permit?.types ?? [], appliesHere: !!hit,
         filled: fieldPermit.read.filled, changed: fieldPermit.read.changed, plateOnPermit: fieldPermit.plateOnPermit, photo: !!photo, ...(dismissAs ? { dismissAs } : {}) });

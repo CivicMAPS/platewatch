@@ -6,7 +6,7 @@
  * (BADGE_WORDS in plate.ts). The officer confirms both reads, chooses the vehicle type and enters
  * the plate a second time.
  */
-import { BADGE_WORDS, looseKey, normalisePlate, plateState } from './plate';
+import { BADGE_WORDS, extractPlateCandidates, isAutoCapturePlate, isPlateVariant, isSameCarPlate, looseKey, normalisePlate, plateState } from './plate';
 import { COLOURS } from './vehicle';
 
 /** Badge and model words → make (VEHICLE_MAKES spelling); null for words that name no make. */
@@ -57,9 +57,11 @@ export function makeFromText(text: string, plate = ''): string {
       if (make && (token.includes(word) || loose.includes(looseKey(word)))) return make;
     }
   }
-  // Badge letters read with gaps (N I S S A N): try the other text joined up.
-  const joined = tokens.join('');
-  for (const word of BADGE_WORDS) if (MAKE_OF_BADGE[word] && joined.includes(word)) return MAKE_OF_BADGE[word]!;
+  // Badge letters read with gaps (N I S S A N, T 0 Y 0 T A): try the other text joined up, look-alikes
+  // too, as makeBadge in PlateRules.java does (review PW14).
+  const joined = tokens.join(''), loose = looseKey(joined);
+  if (Object.hasOwn(SHORT_MAKES, joined)) return SHORT_MAKES[joined]!;
+  for (const word of BADGE_WORDS) if (MAKE_OF_BADGE[word] && (joined.includes(word) || loose.includes(looseKey(word)))) return MAKE_OF_BADGE[word]!;
   return '';
 }
 
@@ -194,7 +196,8 @@ export function stateNearPlate(lines: readonly (Box & { text: string })[], plate
 /**
  * The make from badge lines on the same vehicle as the plate: within two plate widths either side
  * and from four plate heights above to three below (badges sit on the boot lid, tailgate or grille
- * around the plate). Badges naming different makes there, or none: '' (the officer chooses).
+ * around the plate), and not nearer another car's plate (review PW05). Badges naming different
+ * makes there, or none: '' (the officer chooses).
  */
 export function makeNearPlate(lines: readonly (Box & { text: string })[], plate: Box, plateText = ''): string {
   return readMakeNear(lines, plate, plateText).make;
@@ -213,10 +216,30 @@ export interface MakeRead {
   across?: number;
 }
 
+/** Other cars' plates in the photo: plate-like lines that are not this plate read again. */
+function otherPlates(lines: readonly (Box & { text: string })[], plate: Box, plateText: string): Box[] {
+  const overlaps = (l: Box) => l.x < plate.x + plate.width && l.x + l.width > plate.x && l.y < plate.y + plate.height && l.y + l.height > plate.y;
+  return lines.filter((l) => {
+    if (overlaps(l)) return false;
+    const read = extractPlateCandidates(l.text).filter(isAutoCapturePlate);
+    return read.length > 0 && !read.some((r) => plateText && (isPlateVariant(r, plateText) || isSameCarPlate(r, plateText)));
+  });
+}
+
+/**
+ * The make to record with `plate`, the plate the officer chose, when `make` was read around the plate
+ * read as `readPlate`: none when they are different cars' plates (review PW05).
+ */
+export function makeForPlate(make: string, readPlate: string, plate: string): string {
+  const a = normalisePlate(readPlate), b = normalisePlate(plate);
+  return !a || a === b || isPlateVariant(a, b) || isSameCarPlate(a, b) ? make : '';
+}
+
 /** makeNearPlate with the reason. */
 export function readMakeNear(lines: readonly (Box & { text: string })[], plate: Box, plateText = ''): MakeRead {
   const w = plate.width, h = plate.height;
   const makes = new Set<string>();
+  const others = otherPlates(lines, plate, plateText);
   let far: { up: number; across: number } | undefined;
   for (const l of lines) {
     const cx = l.x + l.width / 2, cy = l.y + l.height / 2;
@@ -227,7 +250,8 @@ export function readMakeNear(lines: readonly (Box & { text: string })[], plate: 
       continue;
     }
     const make = makeFromText(l.text, plateText);
-    if (make) makes.add(make);
+    const from = (b: Box) => Math.hypot(b.x + b.width / 2 - cx, b.y + b.height / 2 - cy);
+    if (make && !others.some((o) => from(o) < from(plate))) makes.add(make);
   }
   const n = lines.length;
   if (makes.size === 1) return { make: [...makes][0]!, why: 'read', lines: n };

@@ -39,9 +39,16 @@ export async function writeCacheFile(blob: Blob, filename: string): Promise<stri
   return uri;
 }
 
-export async function saveFile(blob: Blob, filename: string, title = 'Save file'): Promise<'shared' | 'downloaded'> {
+export async function removeCacheFile(filename: string): Promise<void> {
+  if (isNative()) await Filesystem.deleteFile({ path: filename, directory: Directory.Cache }).catch(() => undefined);
+}
+
+/** `wanted`: asked again once the file is written; when it says no, the file is removed and not shared. */
+export async function saveFile(blob: Blob, filename: string, title = 'Save file', wanted: () => boolean = () => true): Promise<'shared' | 'downloaded' | 'stopped'> {
+  if (!wanted()) return 'stopped';
   if (isNative()) {
     const uri = await writeCacheFile(blob, filename);
+    if (!wanted()) { await removeCacheFile(filename); return 'stopped'; }
     await Share.share({ title, files: [uri], dialogTitle: title });
     return 'shared';
   }
@@ -49,7 +56,7 @@ export async function saveFile(blob: Blob, filename: string, title = 'Save file'
   return 'downloaded';
 }
 
-export async function shareFile(blob: Blob, filename: string, title: string): Promise<'shared' | 'downloaded'> {
+export async function shareFile(blob: Blob, filename: string, title: string): Promise<'shared' | 'downloaded' | 'stopped'> {
   if (isNative()) return saveFile(blob, filename, title);
   const file = new File([blob], filename, { type: blob.type });
   if (navigator.canShare?.({ files: [file] })) {

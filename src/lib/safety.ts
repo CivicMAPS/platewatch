@@ -503,7 +503,7 @@ async function pollLive(): Promise<void> {
     const out = await live();
     if (seq <= liveAppliedSeq) return; // superseded by a newer response already applied
     liveAppliedSeq = seq;
-    const patch: Partial<SafetyState> = { own: out.own, branch: withPendingReceipts(out.branch_code1), lastLiveAt: Date.now() };
+    const patch: Partial<SafetyState> = { own: out.own, branch: withPendingReceipts(out.branch_code1, seq), lastLiveAt: Date.now() };
     const mine = state.code1 && out.own.find((a) => a.id === state.code1!.id);
     if (mine && !OPEN.has(mine.status)) patch.code1 = null;
     const earlier = state.code1Earlier ?? [];
@@ -535,6 +535,8 @@ function syncAlarm(): void {
  */
 const receiptsPending = new Set<string>();
 const receiptsSending = new Set<string>();
+/** Receipts dispatch has, with the last poll asked before that: its answer may not show them yet (review PW10). */
+const receiptsSent = new Map<string, number>();
 
 async function sendReceipt(id: string): Promise<void> {
   const send = host()?.receiveCode1;
@@ -543,6 +545,7 @@ async function sendReceipt(id: string): Promise<void> {
   try {
     await send(id);
     receiptsPending.delete(id);
+    receiptsSent.set(id, liveRequestSeq);
     set({ branch: state.branch.map((a) => (a.id === id ? { ...a, receiptPending: false } : a)) }, false);
   } catch {
     /* kept pending: sent again with the next poll */
@@ -552,12 +555,14 @@ async function sendReceipt(id: string): Promise<void> {
 }
 
 /** The server's branch Code 1s, with this handset's receipts still on their way kept silenced. */
-function withPendingReceipts(branch: LiveAlert[]): LiveAlert[] {
+function withPendingReceipts(branch: LiveAlert[], seq: number): LiveAlert[] {
+  for (const [id, asked] of receiptsSent) if (seq > asked) receiptsSent.delete(id);
   for (const id of [...receiptsPending]) {
     const a = branch.find((x) => x.id === id);
     if (!a || !OPEN.has(a.status) || a.received) receiptsPending.delete(id);
   }
   return branch.map((a) => {
+    if (receiptsSent.has(a.id)) return { ...a, received: true };
     if (!receiptsPending.has(a.id)) return a;
     void sendReceipt(a.id);
     return { ...a, received: true, receiptPending: true };
@@ -597,6 +602,7 @@ export function resetSafety(): void {
   liveAppliedSeq = 0;
   receiptsPending.clear();
   receiptsSending.clear();
+  receiptsSent.clear();
   if (alarmTimer) clearInterval(alarmTimer);
   alarmTimer = null;
 }

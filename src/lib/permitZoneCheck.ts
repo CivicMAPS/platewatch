@@ -16,7 +16,8 @@
  * Pure: no storage, no UI.
  */
 import { findPermits, type PermitHit } from './engine';
-import { fieldPermitError, fieldPermitFlag, fieldPermitList, type FieldPermitInput } from './fieldPermit';
+import { FLAG_LABEL } from './dismissal';
+import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, replacesPermitTag, type FieldPermitInput } from './fieldPermit';
 import { openPermitSighting } from './infringement';
 import type { DisplayedPermit, PermitZoneList, PlateFlag, PlateList, ScanRecord } from './types';
 
@@ -150,4 +151,16 @@ export function addPermitToScan(args: {
     return { flag, hit, scan: { ...dismissed, fieldPermit, exemption: zoneExemption(hit) } };
   }
   return { flag, hit, scan: { ...scan, outcome: 'permit_valid', exemption: zoneExemption(hit), fieldPermit } };
+}
+
+/**
+ * addPermitToScan as saved (savePermitOnScan in db.ts), with the plate's tag as it is now. `flag` is the
+ * tag to keep, or null: a permit running to an earlier date never replaces the plate's current permit
+ * tag, and an expired one stays on its scan only (Codex review on #144). `added`: the permit itself.
+ */
+export function permitToSave(tag: PlateFlag | undefined, today: string, args: Parameters<typeof addPermitToScan>[0]): { scan: ScanRecord; flag: PlateFlag | null; added: PlateFlag; hit?: AddedPermit['hit'] } {
+  const blocked = fieldPermitBlockedBy(tag);
+  if (blocked) throw new Error(`${args.scan.plate} is now tagged as ${FLAG_LABEL[blocked].toLowerCase()}. That tag is changed in CommandMAPS.`);
+  const { flag, ...rest } = addPermitToScan(args);
+  return { ...rest, added: flag, flag: replacesPermitTag(tag, flag, today) ? flag : null };
 }

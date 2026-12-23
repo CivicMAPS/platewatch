@@ -18,6 +18,7 @@ import { deviceTimeZone, formatStamp } from '../../lib/time';
 import type { App, View } from '../app';
 import type { PlateFlag } from '../../lib/types';
 import { banner, header, icon, page, spinner, statusPill } from '../components';
+import { logoPhotos } from '../logoPhotos';
 import { offlineMaps } from '../offlineMaps';
 import { LEAD_MAX_MIN, LEAD_MIN_MIN, leadMinutes } from '../../lib/segmentAlarm';
 import { councilName } from '../../lib/listIndex';
@@ -138,6 +139,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
   };
   let unsubManaged: (() => void) | undefined;
   const maps = offlineMaps(app);
+  const logos = logoPhotos(app);
   let dismissedCount = 0;
   /** Add the Dismissed list to the next export (off by default; it carries evidence images). */
   let includeDismissed = false;
@@ -769,7 +771,8 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => importRef.value?.click()}>${icon('upload')} Import backup or permits CSV</button>
       ${canImportOnDevice(policyContext()) ? html`<button type="button" class="btn-secondary" data-testid="settings-import-lists" @click=${() => app.navigate('/import')}>${icon('upload')} Import lists from files</button>` : nothing}
       <p class="text-xs text-neutral-600">Backups with scan records hold plates, locations and images: personal information.</p>
-    </section>`,
+    </section>
+    ${hasPatrol() ? logos.render() : nothing}`,
 
     diagnostics: (s) => html`<section class="card grid gap-3" data-testid="diagnostics">
       ${toggle('Record diagnostics', s.diagnostics, (v) => void app.updateSettings({ diagnostics: v }))}
@@ -825,6 +828,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       app.update();
     },
     unmount() {
+      logos.close();
       unsubBackend?.();
       unsubManaged?.();
       unsubUpdates?.();

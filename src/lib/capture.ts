@@ -65,10 +65,18 @@ export async function cameraFileMeta(file: File, selectedAt = Date.now()): Promi
   return { ...await captureMeta(shutter ?? selectedAt), timeSource: shutter === undefined ? 'file_selection' : 'photo_exif' };
 }
 
+const dataBarFont = (width: number) => Math.max(16, Math.round(width / 70));
+
+/** Height of the data bar under an evidence photo of this width, for its number of text lines. */
+export function dataBarHeight(width: number, lines: number): number {
+  const fontPx = dataBarFont(width);
+  return lines * Math.round(fontPx * 1.35) + Math.round(fontPx * 0.6) * 2;
+}
+
 function drawDataBar(src: HTMLCanvasElement, lines: string[]): HTMLCanvasElement {
-  const fontPx = Math.max(16, Math.round(src.width / 70));
+  const fontPx = dataBarFont(src.width);
   const pad = Math.round(fontPx * 0.6);
-  const barH = lines.length * Math.round(fontPx * 1.35) + pad * 2;
+  const barH = dataBarHeight(src.width, lines.length);
   const out = document.createElement('canvas');
   out.width = src.width;
   out.height = src.height + barH;

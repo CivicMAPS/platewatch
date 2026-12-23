@@ -9,6 +9,7 @@
     "radioEscalateSeconds": 0,
     "listMode": "development",
     "sharedHistory": "off",
-    "testIssues": "on"
+    "testIssues": "on",
+    "googleMaps": "on"
   }
 }

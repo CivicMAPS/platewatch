@@ -113,6 +113,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run synth
+        env:
+          # A stand-in: a synth without the console's Google Maps key stops (deploy/aws/lib/mapsKey.ts).
+          PLATEWATCH_GOOGLE_MAPS_KEY: AIzaCI-stand-in-key-not-a-real-one-0000
 
   apk:
     needs: [test, backend, infrastructure]

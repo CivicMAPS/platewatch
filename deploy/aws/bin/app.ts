@@ -1,6 +1,7 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as cdk from 'aws-cdk-lib';
+import { mapsKeyFor } from '../lib/mapsKey.ts';
 import { AppStack, DnsStack } from '../lib/stacks.ts';
 
 const app = new cdk.App();
@@ -20,6 +21,7 @@ new AppStack(app, 'PlateWatchApp', {
   zone: dns.zone,
   domainName: zoneName,
   repoRoot,
+  googleMapsKey: mapsKeyFor(String(ctx('googleMaps') ?? 'on'), process.env.PLATEWATCH_GOOGLE_MAPS_KEY),
   council: String(ctx('council') ?? 'com'),
   timeZone: String(ctx('timeZone') ?? 'Australia/Melbourne'),
   hotAckSeconds: Number(ctx('hotAckSeconds') ?? 60),

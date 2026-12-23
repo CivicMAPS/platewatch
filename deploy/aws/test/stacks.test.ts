@@ -4,14 +4,33 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as cdk from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
+import { readFileSync } from 'node:fs';
+import { mapsKeyFor } from '../lib/mapsKey.ts';
 import { AppStack, DnsStack } from '../lib/stacks.ts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+const STAND_IN_KEY = `AIza${'x'.repeat(35)}`;
 const app = new cdk.App();
 const env = { region: 'ap-southeast-2' };
 const dns = new DnsStack(app, 'Dns', { env, zoneName: 'platewatch.civicmaps.com.au' });
-const stack = new AppStack(app, 'App', { env, zone: dns.zone, domainName: 'platewatch.civicmaps.com.au', repoRoot, council: 'com', timeZone: 'Australia/Melbourne', hotAckSeconds: 60, radioEscalateSeconds: 0, listMode: 'development', sharedHistory: false, testIssues: true, releaseRepo: 'CivicMAPS/platewatch', releaseRepoIds: 'CivicMAPS@272728341/platewatch@1464882755', githubOidcExists: false });
+const stack = new AppStack(app, 'App', { env, zone: dns.zone, domainName: 'platewatch.civicmaps.com.au', repoRoot, council: 'com', timeZone: 'Australia/Melbourne', hotAckSeconds: 60, radioEscalateSeconds: 0, listMode: 'development', sharedHistory: false, testIssues: true, releaseRepo: 'CivicMAPS/platewatch', releaseRepoIds: 'CivicMAPS@272728341/platewatch@1464882755', githubOidcExists: false, googleMapsKey: STAND_IN_KEY });
 const t = Template.fromStack(stack);
+
+test('the console image is built with the Google Maps key, and the handset web app without it', () => {
+  const assets = JSON.parse(readFileSync(resolve(app.synth().directory, 'App.assets.json'), 'utf8')) as { dockerImages: Record<string, { source: { dockerBuildArgs?: Record<string, string> } }> };
+  assert.deepEqual(Object.values(assets.dockerImages).map((i) => i.source.dockerBuildArgs), [{ VITE_GOOGLE_MAPS_API_KEY: STAND_IN_KEY }]);
+  assert.ok(!JSON.stringify(t.toJSON()).includes(STAND_IN_KEY), 'the key is a build argument, not in the template');
+  const dockerfile = readFileSync(resolve(repoRoot, 'server/Dockerfile'), 'utf8');
+  assert.match(dockerfile, /VITE_GOOGLE_MAPS_API_KEY= VITE_GOOGLE_MAPS_MAP_ID= npm run build /);
+});
+
+test('a deploy without the Google Maps key stops, unless the map is turned off', () => {
+  assert.equal(mapsKeyFor('on', ` ${STAND_IN_KEY}\n`), STAND_IN_KEY);
+  assert.throws(() => mapsKeyFor('on', undefined), /PLATEWATCH_GOOGLE_MAPS_KEY/);
+  assert.throws(() => mapsKeyFor('on', 'not-a-key'), (e: Error) => /PLATEWATCH_GOOGLE_MAPS_KEY/.test(e.message) && !e.message.includes('not-a-key'));
+  assert.equal(mapsKeyFor('off', STAND_IN_KEY), undefined);
+  assert.throws(() => mapsKeyFor('yes', STAND_IN_KEY), /on or off/);
+});
 
 test('database: private, encrypted, backed up, protected', () => {
   t.hasResourceProperties('AWS::RDS::DBInstance', { Engine: 'postgres', PubliclyAccessible: false, StorageEncrypted: true, BackupRetentionPeriod: 7, DeletionProtection: true, DBInstanceClass: 'db.t4g.micro' });

@@ -55,6 +55,8 @@ export interface AppStackProps extends cdk.StackProps {
   domainName: string;
   /** Repository root (the Docker build context: server/Dockerfile). */
   repoRoot: string;
+  /** Google Maps browser key built into the console (lib/mapsKey.ts); without it maps are plain plans. */
+  googleMapsKey?: string;
   council: string;
   timeZone: string;
   hotAckSeconds: number;
@@ -204,7 +206,10 @@ export class AppStack extends cdk.Stack {
       redirectHTTP: true,
       runtimePlatform: { cpuArchitecture: ecs.CpuArchitecture.X86_64, operatingSystemFamily: ecs.OperatingSystemFamily.LINUX },
       taskImageOptions: {
-        image: ecs.ContainerImage.fromAsset(props.repoRoot, { file: 'server/Dockerfile', platform: Platform.LINUX_AMD64 }),
+        image: ecs.ContainerImage.fromAsset(props.repoRoot, {
+          file: 'server/Dockerfile', platform: Platform.LINUX_AMD64,
+          ...(props.googleMapsKey ? { buildArgs: { VITE_GOOGLE_MAPS_API_KEY: props.googleMapsKey } } : {}),
+        }),
         containerPort: 8787,
         environment: {
           PORT: '8787',

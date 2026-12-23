@@ -48,12 +48,28 @@ npx cdk deploy PlateWatchDns
 #      name: platewatch   type: NS   value: <each name server>   (Cloudflare: DNS only)
 #    Check:  nslookup -type=NS platewatch.civicmaps.com.au   → the four AWS name servers
 
-# 3. Everything else (10–20 min: the certificate validates itself once step 2 is live).
+# 3. The console's Google Maps key (see "The console's map" below).
+export PLATEWATCH_GOOGLE_MAPS_KEY=$(aws ssm get-parameter --region ap-southeast-2 \
+  --name /platewatch/google-maps-console-key --query Parameter.Value --output text)
+
+# 4. Everything else (10–20 min: the certificate validates itself once step 2 is live).
 npx cdk deploy PlateWatchApp
 ```
 
 The outputs give the URL and the two commands that print the **device token** and the
 **console token**.
+
+## The console's map
+
+Live and the sighting drawer draw on Google Maps with a **browser key** built into the console image.
+Without it they show positions on a plain plan. `cdk diff`, `synth` and `deploy` stop when
+`PLATEWATCH_GOOGLE_MAPS_KEY` is not set; `-c googleMaps=off` deploys without the map.
+
+- Anyone who opens the console can read the key, so restrict it in Google Cloud: **Websites**
+  `https://platewatch.civicmaps.com.au/*`, and **API** Maps JavaScript API only.
+- Make it in the Google Cloud project that owns the console's map ID (`console-app/src/components/MapTile.tsx`).
+- It is kept in Parameter Store as `/platewatch/google-maps-console-key`, not in the repository.
+- The handset APK has its own key (a CI secret), and the web app at `/` has none.
 
 ## First use
 

@@ -703,7 +703,7 @@ It needs a build argument in `deploy/aws` and a Maps key allowed on `platewatch.
 | P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the synthesised template holds `c7fcacd7…` | Stack `UPDATE_COMPLETE` |
 | P6 | Rollout | Task definition `:25`, rollout `COMPLETED`, 1 of 1 running. Task log: `listening on :8787`, no error lines |
 | P7 | Live checks | `GET /api/health` ok, 1.7.2, features unchanged, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/` 200; the live console bundle carries the dashboard. The dashboard, alerts and staff routes refuse a call that names no staff member (400). 401 without a credential was checked on the same image run locally, because the agent's proxy adds a credential to live calls. Release gates: may go (3 of 4); live issuance stays blocked by `zq310-field-validation` |
-| P8 | Handset smoke checks (§5) | **Open:** needs the owner's handsets. Also: Live on a desktop and a phone with an officer signed on, and a Code 1 acknowledged from the panel |
+| P8 | Handset smoke checks (§5) | Passed: reported by the owner 24/12/2026, on the server as redeployed in §24. Asked for: the handset checks, Live on a desktop and a phone with an officer signed on, and a Code 1 acknowledged from the panel |
 | P10 | Tag `v1.7.2` on `d29abc7` | Done 22/12/2026: the owner pushed the tag and published the GitHub release "PlateWatch 1.7.2". Tag build (run 51008693080) green (test, backend, infrastructure, apk): APK signed with the release key and published for in-app updates (`latest.json` 1.7.2, version code 747, commit `d29abc7`, published 08:23 UTC) |
 
 **Rollback.** Set the service back to task definition `:24`: that image runs on this schema (R3). Or restore `pre-v172-20261222`, losing later writes.
@@ -734,7 +734,7 @@ the known limit in §22.
 | P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the synthesised template holds `bde8e842…` | Deployed |
 | P6 | Rollout | Task definition `:26`, rollout `COMPLETED`, 1 of 1 running; no error lines in the task log |
 | P7 | Live checks | `GET /api/health` ok, 1.7.2, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/` 200; the live console script carries the key and the security policy allows the Google Maps hosts. Release gates: may go (3 of 4); live issuance stays blocked by `zq310-field-validation` |
-| P8 | Signed-in check that the map draws on Live and in the sighting drawer, plus the handset checks in §22 | **Open:** needs the owner |
+| P8 | Signed-in check that the map draws on Live and in the sighting drawer, plus the handset checks in §22 | Replaced by the check in §24: this deploy's key had no billing |
 
 **Rollback.** Set the service back to task definition `:25`: that image runs on this schema (R3).
 
@@ -764,7 +764,7 @@ waited until the restriction worked.
 | P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the synthesised template holds `3cd4ceb0…` | Stack `UPDATE_COMPLETE` |
 | P6 | Rollout | Task definition `:27`, rollout `COMPLETED`, 1 of 1 running; no error lines in the task log |
 | P7 | Live checks | `GET /api/health` ok, 1.7.2, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/` 200; the live console script carries the saved key. The live `/console/live` page draws the Google map with an officer marker (its API calls answered in the browser with made-up data, so no live record was read). Release gates: may go (3 of 4); live issuance stays blocked by `zq310-field-validation` |
-| P8 | Signed-in check of Live on a desktop and a phone, the map in the sighting drawer, plus the handset checks in §22 | **Open:** needs the owner |
+| P8 | Signed-in check of Live on a desktop and a phone, the map in the sighting drawer, plus the handset checks in §22 | Passed: reported by the owner 24/12/2026 |
 
 **Rollback.** Set the service back to task definition `:26` (it runs on this schema, R3; its map shows the billing
 error) or `:25` (no map).

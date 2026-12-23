@@ -3,16 +3,21 @@ import { describe, expect, it, vi } from 'vitest';
 // Native file writes go across the Capacitor bridge a chunk at a time (WebView crash on a full
 // export with scans: one base64 string of the whole backup ran the WebView out of memory).
 const calls: { op: 'write' | 'append'; data: string }[] = [];
+let cached: string[] = [];
 vi.mock('@capacitor/filesystem', () => ({
   Directory: { Cache: 'CACHE' },
   Filesystem: {
     writeFile: async (o: { data: string }) => { calls.push({ op: 'write', data: o.data }); return { uri: 'file:///cache/out.json' }; },
+    readdir: async () => ({ files: cached.map((name) => ({ name })) }),
+    deleteFile: async (o: { path: string }) => { cached.splice(cached.indexOf(o.path), 1); },
     appendFile: async (o: { data: string }) => { calls.push({ op: 'append', data: o.data }); },
   },
 }));
 vi.mock('@capacitor/share', () => ({ Share: { share: async () => undefined } }));
 
-const { WRITE_CHUNK_BYTES, writeCacheFile } = await import('../src/lib/files');
+vi.mock('@capacitor/core', async (original) => { const m = await original<typeof import('@capacitor/core')>(); return { ...m, Capacitor: { ...m.Capacitor, isNativePlatform: () => true } }; });
+
+const { WRITE_CHUNK_BYTES, removeCacheFiles, writeCacheFile } = await import('../src/lib/files');
 
 class Reader {
   result: string | null = null;
@@ -45,4 +50,10 @@ describe('writing a large file natively', () => {
     expect(calls).toEqual([{ op: 'write', data: '' }]);
     vi.unstubAllGlobals();
   });
+});
+
+it('every earlier logo export goes, from this run of the app or another; nothing else does (review of #155)', async () => {
+  cached = ['platewatch-logo-photos.zip', 'platewatch-logo-photos-1.zip', 'platewatch-logo-photos-2.zip', 'backup.json'];
+  await removeCacheFiles((n) => /^platewatch-logo-photos.*\.zip$/.test(n) && n !== 'platewatch-logo-photos-2.zip');
+  expect(cached).toEqual(['platewatch-logo-photos-2.zip', 'backup.json']);
 });

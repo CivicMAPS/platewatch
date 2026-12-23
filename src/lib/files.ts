@@ -43,6 +43,13 @@ export async function removeCacheFile(filename: string): Promise<void> {
   if (isNative()) await Filesystem.deleteFile({ path: filename, directory: Directory.Cache }).catch(() => undefined);
 }
 
+/** Remove the cache files whose names `match` accepts, whichever run of the app wrote them. */
+export async function removeCacheFiles(match: (name: string) => boolean): Promise<void> {
+  if (!isNative()) return;
+  const { files } = await Filesystem.readdir({ path: '', directory: Directory.Cache }).catch(() => ({ files: [] }));
+  await Promise.all(files.filter((f) => match(f.name)).map((f) => removeCacheFile(f.name)));
+}
+
 /** `wanted`: asked again once the file is written; when it says no, the file is removed and not shared. */
 export async function saveFile(blob: Blob, filename: string, title = 'Save file', wanted: () => boolean = () => true): Promise<'shared' | 'downloaded' | 'stopped'> {
   if (!wanted()) return 'stopped';

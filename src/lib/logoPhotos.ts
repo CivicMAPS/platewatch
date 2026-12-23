@@ -41,18 +41,20 @@ export function confirmedMakes(scans: readonly LogoScan[], notices: readonly (Lo
     const make = canonicalOption(VEHICLE_MAKES, String(typed ?? ''));
     if (VEHICLE_MAKES.includes(make)) found.set(plateKey(plate), [...(found.get(plateKey(plate)) ?? []), { make, source }]);
   };
+  const states = new Map<string, Set<string>>();
+  const addState = (plate: string, state: unknown) => {
+    if (state) states.set(plateKey(plate), (states.get(plateKey(plate)) ?? new Set()).add(String(state)));
+  };
   for (const s of scans) if (s.vehicleSource === 'officer') add(s.plate, s.vehicleRead?.make, 'officer');
   const plates = new Map(scans.map((s) => [s.id, s.plate]));
   const replaced = new Set(notices.map((n) => n.record?.reissueOf));
   for (const n of notices) {
     const plate = plates.get(n.scanId);
-    if (plate && n.record && !replaced.has(n.number)) add(plate, n.record.vehicle.make, n.record.test ? 'test_notice' : 'notice');
+    if (!plate || !n.record || replaced.has(n.number)) continue;
+    add(plate, n.record.vehicle.make, n.record.test ? 'test_notice' : 'notice');
+    addState(plate, n.record.vehicle.registrationState);
   }
-  const states = new Map<string, Set<string>>();
-  for (const s of scans) {
-    const v = s.vehicleRead;
-    if (v?.registrationState && v.stateSource !== 'inferred') states.set(plateKey(s.plate), (states.get(plateKey(s.plate)) ?? new Set()).add(v.registrationState));
-  }
+  for (const s of scans) if (s.vehicleRead?.stateSource !== 'inferred') addState(s.plate, s.vehicleRead?.registrationState);
   const makes = new Map<string, ConfirmedMake>();
   let conflicts = 0;
   for (const [key, all] of found) {

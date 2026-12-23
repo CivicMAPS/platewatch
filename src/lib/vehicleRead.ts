@@ -216,13 +216,16 @@ export interface MakeRead {
   across?: number;
 }
 
-/** Other cars' plates in the photo: plate-like lines that are not this plate read again. */
+/**
+ * Other cars' plates in the photo: plate-like lines away from this plate's box, unless they read exactly
+ * the same. Look-alike text is no reason to leave one out: two boxes apart are two cars (review of #155).
+ */
 function otherPlates(lines: readonly (Box & { text: string })[], plate: Box, plateText: string): Box[] {
   const overlaps = (l: Box) => l.x < plate.x + plate.width && l.x + l.width > plate.x && l.y < plate.y + plate.height && l.y + l.height > plate.y;
   return lines.filter((l) => {
     if (overlaps(l)) return false;
     const read = extractPlateCandidates(l.text).filter(isAutoCapturePlate);
-    return read.length > 0 && !read.some((r) => plateText && (isPlateVariant(r, plateText) || isSameCarPlate(r, plateText)));
+    return read.length > 0 && !read.includes(normalisePlate(plateText));
   });
 }
 

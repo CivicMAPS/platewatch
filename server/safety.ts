@@ -244,16 +244,20 @@ export async function raiseOverdueSoftCode1(
  */
 const WATCHDOG_LOCK = 7_101_513;
 
-export type WatchdogResult = { softCode1: string[]; escalated: string[]; errors: string[]; skipped?: boolean; at: number };
+export type WatchdogResult = { softCode1: string[]; escalated: string[]; errors: string[]; at: number; /** Another task holds the lock. */ skipped?: boolean; /** With `skipped`: when any task last completed a pass. */ completedAt?: number | null };
 
 export interface WatchdogState { lastPassAt: number | null; lastErrorAt: number | null; lastError: string | null }
 
 /**
- * Keep a pass for /api/health. A skipped one is not a pass: another task holds the lock, and if that
- * task is stuck nothing is being checked, so every task must turn stale (review PW12).
+ * Keep a pass for /api/health. A skipped one is not a pass: another task holds the lock. It counts the
+ * last pass any task completed, so a task that always skips is not stale while the other works, and
+ * every task turns stale when the lock holder is stuck (review PW12 and of #155).
  */
 export function noteWatchdogPass(state: WatchdogState, r: WatchdogResult): void {
-  if (r.skipped) return;
+  if (r.skipped) {
+    if (r.completedAt) state.lastPassAt = Math.max(state.lastPassAt ?? 0, r.completedAt);
+    return;
+  }
   state.lastPassAt = r.at;
   if (r.errors.length) { state.lastErrorAt = r.at; state.lastError = r.errors.join('; ').slice(0, 300); }
 }
@@ -268,7 +272,10 @@ export async function runWatchdog(db: Db, cfg: SafetyConfig, now: number): Promi
   const out: WatchdogResult = { softCode1: [], escalated: [], errors: [], at: now };
   const lock = await db.connect();
   try {
-    if (!(await lock.query<{ ok: boolean }>('select pg_try_advisory_lock($1, hashtext(current_schema())) as ok', [WATCHDOG_LOCK])).rows[0]?.ok) return { ...out, skipped: true };
+    if (!(await lock.query<{ ok: boolean }>('select pg_try_advisory_lock($1, hashtext(current_schema())) as ok', [WATCHDOG_LOCK])).rows[0]?.ok) {
+      const last = (await lock.query<{ completed_at: Date }>('select completed_at from watchdog_passes')).rows[0];
+      return { ...out, skipped: true, completedAt: last?.completed_at.getTime() ?? null };
+    }
     try {
       const overdue = await db.query<{ id: string; officer_number: string; device_key_id: string | null; lat: number | null; lng: number | null; accuracy_m: number | null }>(
         `select h.id, h.officer_number, h.device_key_id, h.lat, h.lng, h.accuracy_m from hot_hits h
@@ -301,6 +308,7 @@ export async function runWatchdog(db: Db, cfg: SafetyConfig, now: number): Promi
           }
         }
       }
+      await lock.query('insert into watchdog_passes (completed_at) values ($1) on conflict (id) do update set completed_at = excluded.completed_at', [new Date(now)]);
     } finally {
       await lock.query('select pg_advisory_unlock($1, hashtext(current_schema()))', [WATCHDOG_LOCK]);
     }

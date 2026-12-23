@@ -60,7 +60,7 @@ import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { patrolPhotos, within } from '../../lib/photoQueue';
-import { hasNativeOcr, readMakeNative, recognisePlateNative } from '../../lib/nativeOcr';
+import { hasNativeOcr, readFrameMake, recognisePlateNative } from '../../lib/nativeOcr';
 import { ADDRESS_MATCH_REASON, type AddressMatch } from '../../lib/addressMatch';
 import { loadMelbourneAddresses, melbourneRoadSegment, resolvePermitAddress, type MelbourneAddressIndex } from '../../lib/melbourneAddresses';
 import { diagnosticsEnabled, heartbeat, logDiag, statsProblems } from '../../lib/diagnostics';
@@ -475,21 +475,8 @@ export function scanView(params: Record<string, string>, app: App): View {
       if (await fillTimingMake(scanId, item.s.plate, make)) void logDiag('late_make', { plate: item.s.plate, scanId, make, source });
     } catch { /* the officer can still choose the make */ }
   };
+  /** Opening a capture waits this long for its make: optional, so it never holds the officer up (review PW07). */
   const MAKE_WAIT_MS = 3_000;
-  /** Read the make from a saved patrol frame, around this plate, and log why when there is none. */
-  const readFrameMake = async (frame: HTMLCanvasElement, item: Queued): Promise<string> => {
-    try {
-      // Optional: a reader that does not answer never holds the officer up (review PW07).
-      const read = await within(readMakeNative(frame, item.s, item.s.plate), MAKE_WAIT_MS, null);
-      if (!read) throw new Error('timed out');
-      const { make, ...how } = read;
-      void logDiag('badge_frame', { plate: item.s.plate, make, ...how });
-      return make;
-    } catch (e) {
-      void logDiag('badge_frame', { plate: item.s.plate, make: '', why: 'failed', error: (e as Error).message });
-      return '';
-    }
-  };
   /**
    * A read accepted without review never opens in review, where the photo is read for a badge: read it
    * here in the background, one photo at a time, then release the frame (src/lib/photoQueue.ts).
@@ -498,7 +485,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     read: async () => {
       if (!hasNativeOcr() || makeFromText(item.badge ?? '')) return;
       const response = await fetch(frameUrlFor(item.s));
-      if (response.ok) await saveLateMake(item, await readFrameMake(await fileToCanvas(await response.blob()), item), 'photo');
+      if (response.ok) await saveLateMake(item, await readFrameMake(await fileToCanvas(await response.blob()), item.s), 'photo');
     },
     release: () => void patrol.release({path:item.s.path}),
   });
@@ -1033,7 +1020,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       // Field test item 7: no badge read during patrol (OCR reads the guide only), so read badge words
       // over the whole saved frame, around this plate.
       if (!make && hasNativeOcr()) {
-        make = await readFrameMake(frame, item);
+        make = await within(readFrameMake(frame, item.s), MAKE_WAIT_MS, '');
       }
       ocr = {plate:plateInput,candidates,confidence:0,rawText:item.s.raw || plateInput,durationMs:0,engine:'patrol',...(make ? {make} : {}),...(item.s.state && item.s.stateSource !== 'inferred' ? {registrationState:item.s.state} : {})};
       // Field test 2026-12-08 item 2: the state format fix in patrol too (the native reader applies

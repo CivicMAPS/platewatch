@@ -5,7 +5,7 @@
  */
 import { html, nothing } from 'lit-html';
 import { getAllScans, getKvsByPrefix } from '../lib/db';
-import { removeCacheFile, saveFile } from '../lib/files';
+import { removeCacheFiles, saveFile } from '../lib/files';
 import { collectLogoPhotos, logoPhotosZip, type LogoPhotoSet } from '../lib/logoPhotos';
 import { openEvidencePhoto } from '../lib/logoPhotoReader';
 import type { StoredBundle } from '../lib/signer';
@@ -13,8 +13,11 @@ import type { App } from './app';
 import { icon, spinner } from './components';
 
 /** Each export has its own file, so one still being written is never mixed with the next (review PW09). */
-let exports = 0;
-const exportName = (n: number) => `platewatch-logo-photos-${n}.zip`;
+const EXPORT_NAME = /^platewatch-logo-photos.*\.zip$/;
+/** Being written or shared now, also after Settings was left. */
+const saves = new Set<string>();
+/** The exports handed over earlier, however many: their photos are not left on the handset (review of #155). */
+export const removeOldExports = () => removeCacheFiles((name) => EXPORT_NAME.test(name) && !saves.has(name));
 
 export function logoPhotos(app: App) {
   let progress: { done: number; total: number } | null = null;
@@ -36,8 +39,7 @@ export function logoPhotos(app: App) {
   const prepare = async () => {
     clear();
     const mine = ++run;
-    // The last export has been handed over by now: do not leave its photos on the handset.
-    void removeCacheFile(exportName(exports));
+    void removeOldExports();
     progress = { done: 0, total: 0 };
     app.update();
     try {
@@ -62,13 +64,16 @@ export function logoPhotos(app: App) {
     const mine = run;
     saving = true; // the choice of photos is fixed until this ends
     app.update();
+    const name = `platewatch-logo-photos-${Date.now()}.zip`;
+    saves.add(name);
     try {
       const zip = await logoPhotosZip(set.photos.filter((_, i) => !left.has(i)));
       // Settings left meanwhile: nothing is written or shared.
-      await saveFile(zip, exportName(++exports), 'PlateWatch logo photos', () => mine === run);
+      await saveFile(zip, name, 'PlateWatch logo photos', () => mine === run);
     } catch (e) {
       app.toast(`Export failed: ${(e as Error).message}`, 'error');
     }
+    saves.delete(name);
     saving = false;
     app.update();
   };
@@ -98,7 +103,7 @@ export function logoPhotos(app: App) {
           <p class="text-sm" data-testid="logo-counts">${[...counts].map(([make, n]) => `${make} ${n}`).join(' · ')}</p>`
         : html`<p class="text-sm" data-testid="logo-none">No usable photos. Only vehicles whose make an officer confirmed, or that have a notice, are used.</p>`}
       ${skipped || s.conflicts
-        ? html`<p class="text-xs text-neutral-600" data-testid="logo-skipped">${skipped} photo(s) not usable${s.conflicts ? ` · ${s.conflicts} vehicle(s) with two different makes` : ''}</p>`
+        ? html`<p class="text-xs text-neutral-600" data-testid="logo-skipped">${skipped} photo(s) not usable${s.conflicts ? ` · ${s.conflicts} vehicle(s) with two makes or states` : ''}</p>`
         : nothing}
       ${s.photos.length ? html`<button type="button" class="btn-primary" data-testid="logo-save" ?disabled=${saving || !kept.length} @click=${() => void save()}>${icon('share')} Save ${kept.length} photo(s)</button>` : nothing}`;
   };

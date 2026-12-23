@@ -3,17 +3,21 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fillTimingMake, getFlag, getOutbox, getScan, markScanReviewed, putFlag, savePermitOnScan, saveScan } from '../src/lib/db';
 import { confirmedMakes, findPlate, type LogoScan } from '../src/lib/logoPhotos';
 import { PhotoQueue, within } from '../src/lib/photoQueue';
+import { readFrameMake } from '../src/lib/nativeOcr';
 import { alarmRinging, pollLiveNow, receiveCode1, resetSafety, safetyState } from '../src/lib/safety';
 import { makeForPlate, makeFromText, readMakeNear } from '../src/lib/vehicleRead';
 import type { PlateFlag, ScanRecord } from '../src/lib/types';
 import { fromZonedInput, setDisplayTimeZone, zonedInputProblem } from '../console-app/src/lib/councilTime';
 import { noteWatchdogPass } from '../server/safety';
 
+const readText = vi.hoisted(() => vi.fn());
+vi.mock('../src/lib/patrol', async (original) => ({ ...(await original<object>()), patrol: { readText } }));
+
 const line = (text: string, x: number, y: number, width = 100, height = 30) => ({ text, x, y, width, height });
 const scan = (id: string, plate: string, extra: Partial<ScanRecord> = {}) =>
   ({ id, plate, key: plate, listId: 'l', observationId: null, outcome: 'recorded', meta: { capturedAt: 1 }, image: new Blob(['x']), createdAt: 1, ...extra }) as unknown as ScanRecord;
 
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); resetSafety(); setDisplayTimeZone(null); });
+afterEach(() => { readText.mockReset(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); resetSafety(); setDisplayTimeZone(null); });
 
 describe('PW05: a make belongs to the nearest plate', () => {
   const mine = line('1ZZ1ZZ', 100, 300), next = line('2HH2HH', 300, 300);
@@ -27,6 +31,11 @@ describe('PW05: a make belongs to the nearest plate', () => {
     expect(readMakeNear([mine, line('1ZZ1ZZ', 102, 280), line('FORD', 110, 250)], mine, '1ZZ1ZZ').make).toBe('Ford');
     // Dealer text and trim codes are not plates.
     expect(readMakeNear([mine, line('CHADSTONE', 180, 240), line('SR5', 190, 250), line('TOYOTA', 170, 260)], mine, '1ZZ1ZZ').make).toBe('Toyota');
+  });
+  it('a look-alike plate in a box of its own is another car', () => {
+    const a = line('ABC123', 100, 300), b = line('ABC124', 300, 300), ford = line('FORD', 300, 260);
+    expect(readMakeNear([a, b, ford], a, 'ABC123').make).toBe('');
+    expect(readMakeNear([a, b, ford], b, 'ABC124').make).toBe('Ford');
   });
   it('is dropped when the officer records a different car\'s plate', () => {
     expect(makeForPlate('Ford', '1ZZ1ZZ', '1ZZ1ZZ')).toBe('Ford');
@@ -90,6 +99,17 @@ describe('PW07: a photo read that never ends does not hold the patrol\'s photos'
     await vi.advanceTimersByTimeAsync(5_000);
     expect(released).toEqual(['a', 'b', 'c']);
   });
+  it('a stalled ML Kit read is stopped by the queue: the next photo is not read into it', async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    readText.mockImplementation(() => { reads++; return new Promise(() => {}); });
+    const frame = { width: 10, height: 10, toDataURL: () => '' } as unknown as HTMLCanvasElement;
+    let released = 0;
+    const q = new PhotoQueue();
+    for (let i = 0; i < 10; i++) q.add({ read: async () => { await readFrameMake(frame, { x: 0, y: 0, width: 1, height: 1, plate: 'ABC123' }); }, release: () => { released++; } });
+    await vi.advanceTimersByTimeAsync(8_100);
+    expect([reads, released]).toEqual([1, 10]);
+  });
   it('opening a capture waits only so long for its make', async () => {
     vi.useFakeTimers();
     const slow = within(new Promise<string>(() => {}), 3_000, 'late');
@@ -107,6 +127,12 @@ describe('PW08: logo photos carry the make of their own vehicle', () => {
     expect(confirmedMakes([officer, s('b', 'VIC')], []).makes.size).toBe(1);
     // A state taken from the patrol area says nothing about the plate.
     expect(confirmedMakes([officer, s('b', '', { vehicleRead: { registrationState: 'NSW', stateSource: 'inferred' } })], []).makes.size).toBe(1);
+  });
+  it('the state on a notice counts too', () => {
+    const notice = { scanId: 'a', number: '1', record: { vehicle: { make: 'Ford', registrationState: 'VIC' } } };
+    const plain = { id: 'a', plate: 'ABC123', image: new Blob(['x']) } as LogoScan;
+    expect(confirmedMakes([plain, s('b', 'NSW')], [notice])).toMatchObject({ conflicts: 1, makes: new Map() });
+    expect(confirmedMakes([plain, s('b', 'VIC')], [notice]).makes.size).toBe(1);
   });
   it('a plate one character different is another car, not this one misread', () => {
     expect(findPlate([line('ABC 124', 0, 0)], 'ABC123')).toBeNull();
@@ -163,8 +189,10 @@ describe('PW11: a permit and its scan are saved together or not at all', () => {
 it('PW12: a skipped watchdog pass is not a completed one', () => {
   const state = { lastPassAt: 1_000 as number | null, lastErrorAt: null as number | null, lastError: null as string | null };
   const pass = { softCode1: [], escalated: [], errors: [] as string[], at: 6_000 };
-  noteWatchdogPass(state, { ...pass, skipped: true });
+  noteWatchdogPass(state, { ...pass, skipped: true, completedAt: null });
   expect(state.lastPassAt).toBe(1_000);
+  noteWatchdogPass(state, { ...pass, skipped: true, completedAt: 4_000 }); // the other task's pass
+  expect(state.lastPassAt).toBe(4_000);
   noteWatchdogPass(state, { ...pass, errors: ['hit x: boom'] });
   expect(state).toEqual({ lastPassAt: 6_000, lastErrorAt: 6_000, lastError: 'hit x: boom' });
 });
@@ -182,6 +210,10 @@ it('PW15: a time the clocks skip or repeat is refused, not moved', () => {
   expect(zonedInputProblem('2026-04-05T02:30')).toMatch(/happens twice/);
   for (const ok of ['2026-04-05T01:59', '2026-04-05T03:00', '2026-10-04T01:59', '2026-10-04T03:00', '2026-12-23T12:00']) expect(zonedInputProblem(ok)).toBeNull();
   expect(zonedInputProblem('')).toMatch(/Enter/);
+  // Lord Howe's clocks change by 30 minutes.
+  for (const twice of ['2026-04-05T01:30', '2026-04-05T01:45']) expect(zonedInputProblem(twice, 'Australia/Lord_Howe')).toMatch(/happens twice/);
+  expect(zonedInputProblem('2026-10-04T02:15', 'Australia/Lord_Howe')).toMatch(/does not exist/);
+  for (const ok of ['2026-04-05T01:29', '2026-04-05T02:00', '2026-10-04T01:59', '2026-10-04T02:30']) expect(zonedInputProblem(ok, 'Australia/Lord_Howe')).toBeNull();
   expect(fromZonedInput('2026-12-23T12:00')).toBe(Date.parse('2026-12-23T01:00:00Z'));
 });
 

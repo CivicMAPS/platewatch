@@ -34,6 +34,7 @@ import {
   putHotEvent,
   getList,
   getScan,
+  updateTimingSightings,
   getScansForObservation,
   putObservation,
   saveDismissed,
@@ -71,7 +72,7 @@ import { currentOfficer, openHotAlert, raiseCode1, respond } from '../../lib/saf
 import { host, officerNumber } from '../../lib/host';
 import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, handoffVehicleFrom, hasVehicle, VEHICLE_MAKES, type FromScanKey } from '../../lib/vehicle';
 import { comboField } from '../comboField';
-import { areaStateOf, inheritVehicle, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
+import { areaStateOf, inheritVehicle, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, withReadMake, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { applyInfringementResult, applyPermitZoneResult, notAttached, buildHandoff, buildPermitZoneHandoff, openPermitSighting, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
 import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText, replacesPermitTag } from '../../lib/fieldPermit';
@@ -460,6 +461,47 @@ export function scanView(params: Record<string, string>, app: App): View {
     }
   };
   /**
+   * A make read after its sighting was saved at the read: fill the blank on the saved record (and its
+   * timing's sightings). Optional work: a record since issued, corrected or removed is left alone.
+   */
+  const saveLateMake = async (item: Queued, make: string, source: 'badge' | 'photo') => {
+    const scanId = item.rt?.auto?.scanId ?? item.rt?.permit?.scanId;
+    if (!scanId || !make) return;
+    try {
+      const saved = await getScan(scanId);
+      if (!saved || withReadMake(saved, make) === saved) return;
+      await updateTimingSightings(scanId, item.s.plate, (row) => withReadMake(row, make));
+      void logDiag('late_make', { plate: item.s.plate, scanId, make, source });
+    } catch { /* the officer can still choose the make */ }
+  };
+  /** Read the make from a saved patrol frame, around this plate, and log why when there is none. */
+  const readFrameMake = async (frame: HTMLCanvasElement, item: Queued): Promise<string> => {
+    try {
+      const { make, ...how } = await readMakeNative(frame, item.s, item.s.plate);
+      void logDiag('badge_frame', { plate: item.s.plate, make, ...how });
+      return make;
+    } catch (e) {
+      void logDiag('badge_frame', { plate: item.s.plate, make: '', why: 'failed', error: (e as Error).message });
+      return '';
+    }
+  };
+  /**
+   * A read accepted without review never opens in review, where the photo is read for a badge: read it
+   * here in the background, one photo at a time, then release the frame.
+   */
+  let photoMakes: Promise<void> = Promise.resolve();
+  const readMakeThenRelease = (item: Queued) => {
+    photoMakes = photoMakes.then(async () => {
+      try {
+        if (hasNativeOcr() && !makeFromText(item.badge ?? '')) {
+          const response = await fetch(frameUrlFor(item.s));
+          if (response.ok) await saveLateMake(item, await readFrameMake(await fileToCanvas(await response.blob()), item), 'photo');
+        }
+      } catch { /* the make stays blank */ }
+      void patrol.release({path:item.s.path});
+    });
+  };
+  /**
    * Capture workplan M0 (test builds only, src/lib/captureTrace.ts): a trace ID per capture, the
    * time the sighting reached this view, and captures whose decision is already traced. No plates.
    */
@@ -485,7 +527,10 @@ export function scanView(params: Record<string, string>, app: App): View {
     mergeRt(kept, dropped);
     for (const v of dropped.variants) if (!kept.variants.includes(v)) kept.variants.push(v);
     kept.variantFrames.push(...dropped.variantFrames.filter(f => !kept.variantFrames.some(k => k.variant === f.variant)));
-    if (!kept.badge && dropped.badge) kept.badge = dropped.badge;
+    if (!kept.badge && dropped.badge) {
+      kept.badge = dropped.badge;
+      void saveLateMake(kept, makeFromText(dropped.badge), 'badge');
+    }
     mergeReadState(kept.s, dropped.s);
     const latest = (dropped.lastAt ?? dropped.s.at) >= (kept.lastAt ?? kept.s.at);
     kept.lastAt = Math.max(kept.lastAt ?? kept.s.at, dropped.lastAt ?? dropped.s.at);
@@ -693,6 +738,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     }
     rt.auto = { scanId, observationId, plate, decision: d };
     persistReadings(item);
+    // A badge that arrived while the record was being saved.
+    void saveLateMake(item, makeFromText(item.badge ?? ''), 'badge');
     patrolRecords.push({ scanId, candidate: asCandidate(item) });
     void logDiag('timing_open', { plate, listId: l.id, observationId, scanId, restriction: obs.restrictionCode, limitMinutes: obs.limitMinutes, allowanceEndsAt: obs.allowanceEndsAt ?? null, windowEndsAt: obs.windowEndsAt, atRead: true });
     // Shown only while this car is still the latest read: a slow evidence build must not put plate A's
@@ -735,6 +782,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     });
     rt.permit = { scanId: scan.id };
     persistReadings(item);
+    void saveLateMake(item, makeFromText(item.badge ?? ''), 'badge');
     patrolRecords.push({ scanId: scan.id, candidate: asCandidate(item) });
     void logDiag('permit_at_read', { plate, listId: l.id, scanId: scan.id, permitNo: hit.entry.permitNo, basis: hit.basis ?? null, permitList: hit.list.id });
     return true;
@@ -934,7 +982,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       queue.splice(i, 1);
       accepted.push(q.s.plate);
       void logDiag('review_auto', { plate: q.s.plate, kind, scanId, confidence: c.score, reasons: c.reasons, gate });
-      if (q.s.path) void patrol.release({path:q.s.path});
+      if (q.s.path) readMakeThenRelease(q);
       for (const v of q.variantFrames) void patrol.release({path:v.path});
     }
     if (accepted.length) {
@@ -993,12 +1041,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       // Field test item 7: no badge read during patrol (OCR reads the guide only), so read badge words
       // over the whole saved frame, around this plate.
       if (!make && hasNativeOcr()) {
-        try {
-          make = await readMakeNative(frame, item.s, item.s.plate);
-        } catch {
-          make = '';
-        }
-        void logDiag('badge_frame', { plate: item.s.plate, make });
+        make = await readFrameMake(frame, item);
       }
       ocr = {plate:plateInput,candidates,confidence:0,rawText:item.s.raw || plateInput,durationMs:0,engine:'patrol',...(make ? {make} : {}),...(item.s.state && item.s.stateSource !== 'inferred' ? {registrationState:item.s.state} : {})};
       // Field test 2026-12-08 item 2: the state format fix in patrol too (the native reader applies
@@ -1125,6 +1168,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         const item = [...queue].reverse().find(q => q.s.plate === b.plate);
         if (item && !item.badge) {
           item.badge = b.badge;
+          void saveLateMake(item, makeFromText(b.badge), 'badge');
           // 2.1(a): a late badge can link this capture to another queued capture of the same car.
           const i = queue.indexOf(item);
           const j = queue.findIndex((q, k) => k !== i && carLink(asCandidate(q), asCandidate(item)) === 'badge'

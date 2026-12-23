@@ -4,7 +4,8 @@
  * The review queue lives in memory, so each timing started at the read is noted here until its
  * plate is reviewed; what is left on the next start is reviewed from the saved evidence photo.
  */
-import { db, deleteKv, getKvsByPrefix, putKv } from './db';
+import { db, deleteKv, getKvsByPrefix, getObservation, getScan, putKv, saveScan } from './db';
+import { logDiag } from './diagnostics';
 import type { Decision } from './engine';
 import type { Observation, ScanRecord } from './types';
 
@@ -43,6 +44,24 @@ export const rememberForReview = (e: PatrolReviewEntry): Promise<void> => putKv(
 export const reviewed = (scanId: string): Promise<void> => deleteKv(PREFIX + scanId);
 
 export const awaitingReview = (): Promise<PatrolReviewEntry[]> => getKvsByPrefix<PatrolReviewEntry>(PREFIX);
+
+/** A timing started at the read: the capture and timing it made, and the plate it was made for. */
+export interface TimingAtRead { scanId: string; observationId: string; plate: string }
+
+/**
+ * Close a timing started at the read whose plate was corrected, dismissed, merged or suppressed.
+ * A timing that was seen again since (a later sighting belongs to it) or is no longer running is
+ * left for the officer. Says whether the timing was reset, so `rt_recheck` reports what happened
+ * (PR #148 review).
+ */
+export async function voidTimingAtRead(auto: TimingAtRead, why: string): Promise<boolean> {
+  await reviewed(auto.scanId).catch(() => undefined);
+  const [scan, obs] = await Promise.all([getScan(auto.scanId), getObservation(auto.observationId)]);
+  if (!scan || !obs || obs.status !== 'active' || obs.lastScanId !== auto.scanId) return false;
+  await saveScan({ ...scan, outcome: 'reviewed' }, { ...obs, status: 'reset', closedAt: Date.now() });
+  void logDiag('timing_void', { plate: auto.plate, observationId: obs.id, scanId: scan.id, why });
+  return true;
+}
 
 /**
  * Still to review: its timing is still running and nothing has been recorded against it since

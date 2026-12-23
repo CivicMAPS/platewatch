@@ -12,7 +12,7 @@ import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '
 import { approve, capturePlace, classifySessions, lookupCheck, paymentRefs, primarySource, timingPayment, timingPaymentFromScans, uncheckedReason, withLookup, withManual, type LookupPlace } from '../../lib/paymentLookup';
 import { alertSpec, answerEffect, confirmSpec, expiredPermitNo, outrightPermit, PERMIT_RECORDED_TEXT, patrolVerdict, permitOnRecord, sessionPermitDisplayed, timingStartedSpec, type ButtonId, type PatrolVerdict } from '../../lib/patrolAlert';
 import { PatrolAlerts } from '../../lib/patrolRun';
-import { canRecordAtRead, awaitingReview, evidenceGeometry, reviewed, stillToReview, updateReviewReadings } from '../../lib/patrolReview';
+import { canRecordAtRead, awaitingReview, evidenceGeometry, reviewed, stillToReview, updateReviewReadings, voidTimingAtRead } from '../../lib/patrolReview';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { CameraController, CameraError, fileToCanvas, type CameraCapabilities } from '../../lib/camera';
@@ -774,14 +774,8 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
 
   /** A timing started at the read for a capture the officer corrected or dismissed: closed, kept as evidence. */
-  const voidAutoTiming = async (auto: AutoTiming, why: string) => {
-    await reviewed(auto.scanId).catch(() => undefined);
-    const [scan, obs] = await Promise.all([getScan(auto.scanId), getObservation(auto.observationId)]);
-    // Seen again since (a later sighting belongs to this timing): left for the officer.
-    if (!scan || !obs || obs.status !== 'active' || obs.lastScanId !== auto.scanId) return;
-    await saveScan({ ...scan, outcome: 'reviewed' }, { ...obs, status: 'reset', closedAt: Date.now() });
-    void logDiag('timing_void', { plate: auto.plate, observationId: obs.id, scanId: scan.id, why });
-  };
+  /** Closes a timing started at the read, unless it was seen again since; true when it was reset. */
+  const voidAutoTiming = (auto: AutoTiming, why: string): Promise<boolean> => voidTimingAtRead(auto, why);
 
   /** Review of a capture whose timing started at the read: its result, unless the plate is now on a hot list. */
   const showAutoTiming = async (auto: AutoTiming, plate: string): Promise<boolean> => {
@@ -1705,6 +1699,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       // corrected plate (or a hot-list plate) closes it and is checked afresh.
       await retirePermitAtRead(plate);
       const auto = fromPatrol ? reviewing?.rt?.auto : undefined;
+      let readTimingVoided = false;
       if (auto) {
         reviewing!.rt!.auto = undefined;
         if (plateKey(plate) === plateKey(auto.plate) && await showAutoTiming(auto, plate)) {
@@ -1716,7 +1711,7 @@ export function scanView(params: Record<string, string>, app: App): View {
           window.scrollTo(0, 0);
           return;
         }
-        await voidAutoTiming(auto, 'plate_corrected');
+        readTimingVoided = await voidAutoTiming(auto, 'plate_corrected');
       }
       // Evaluate against the shutter time, not the moment the officer pressed "Check".
       const at = pending.meta.capturedAt;
@@ -1733,7 +1728,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       const res = evaluate({ at, plate, list: l, hotLists, allowLists, observations, flags });
       // A corrected plate is checked afresh here; log it (field diagnostics 20 Dec 2026).
       const recheck = recheckDiag({ ocr, plate, listId: l.id, decision: res.decision.kind, hotHits: res.hotHits.length,
-        readTimingVoided: !!auto, latencyMs: Date.now() - checkStartedAt });
+        readTimingVoided, latencyMs: Date.now() - checkStartedAt });
       if (recheck) void logDiag('rt_recheck', recheck);
       // WS3 4.1: an expired permit shown here makes this scan an alert (Alerts / history).
       seenExpiredPermit = expiredPermitOf(res.decision);

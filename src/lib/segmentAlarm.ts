@@ -66,7 +66,7 @@ export interface AlarmEntry extends SegmentAlarmPlan {
 type Ids = { side: string; pass: string; revision: string; stage: AlarmStage; listId: string };
 export type AlarmEvent = Ids & (
   | { kind: 'alarm_planned'; target: number; expiresAt: number; deferred: boolean; members: number }
-  | { kind: 'alarm_replaced'; from: string; target: number; expiresAt: number; members: number }
+  | { kind: 'alarm_replaced'; from: string; target: number; expiresAt: number; deferred: boolean; members: number }
   | { kind: 'alarm_cancelled'; reason: 'removed' | 'emptied' | 'closed'; at: number }
   | { kind: 'alarm_displayed'; at: number; expiresAt: number }
   | { kind: 'alarm_fired'; target: number; at: number; expiresAt: number; collectedAt?: number }
@@ -138,7 +138,7 @@ export function reconcile(
       out[st.key] = next;
       if (prev && prev.key !== st.key) {
         replaced.add(prev.key);
-        events.push({ kind: 'alarm_replaced', ...ids(next), from: prev.revision, target: st.ringAt, expiresAt: p.expiresAt, members: p.scanCount });
+        events.push({ kind: 'alarm_replaced', ...ids(next), from: prev.revision, target: st.ringAt, expiresAt: p.expiresAt, deferred: p.deferred, members: p.scanCount });
       } else {
         events.push({ kind: 'alarm_planned', ...ids(next), target: st.ringAt, expiresAt: p.expiresAt, deferred: p.deferred, members: p.scanCount });
       }

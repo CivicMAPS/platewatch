@@ -51,6 +51,7 @@ import { accuracyTone, formatLatLng, geo, type GeoState } from '../../lib/geo';
 import { autoAcceptable, FIX_BOUNDS, gradeFix } from '../../lib/fixQuality';
 import { cropCanvas, mapCoverRect, padRect, reviewRect } from '../../lib/image';
 import { onOcrStatus, recognisePlate, recogniseText, warmUpOcr, type OcrStatus, type PlateOcrResult } from '../../lib/ocr';
+import { lifecycleDiag, recheckDiag } from '../../lib/patrolDiag';
 import { comparePlates, isValidPlate, normalisePlate, plateKey, PLATE_STATE_CODES, plateTokens, reviewReadings, vicSeriesFix } from '../../lib/plate';
 import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
@@ -1150,6 +1151,10 @@ export function scanView(params: Record<string, string>, app: App): View {
         sampleBeat.tick(Date.now());
       }));
       listeners.push(await patrol.addListener('camera', info => void logDiag('patrol_camera', {mode, ...info})));
+      listeners.push(await patrol.addListener('lifecycle', l => {
+        const d = lifecycleDiag(mode, l);
+        void logDiag('patrol_lifecycle', d.data, d.at);
+      }));
       listeners.push(await patrol.addListener('sos', () => void raiseCode1({ cause: 'duress' })));
       listeners.push(await patrol.addListener('alertAnswer', a => void onAlertAnswer(a.id, a.button)));
       listeners.push(await patrol.addListener('torch', t => {
@@ -1690,6 +1695,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     confirmError = null;
     phase = 'saving';
     app.update();
+    const checkStartedAt = Date.now();
     try {
       const l = captureList ?? list;
       logPlateCorrection(plate);
@@ -1725,6 +1731,10 @@ export function scanView(params: Record<string, string>, app: App): View {
       const observations = shutter.observations;
       closedSinceShutter = shutter.stored;
       const res = evaluate({ at, plate, list: l, hotLists, allowLists, observations, flags });
+      // A corrected plate is checked afresh here; log it (field diagnostics 20 Dec 2026).
+      const recheck = recheckDiag({ ocr, plate, listId: l.id, decision: res.decision.kind, hotHits: res.hotHits.length,
+        readTimingVoided: !!auto, latencyMs: Date.now() - checkStartedAt });
+      if (recheck) void logDiag('rt_recheck', recheck);
       // WS3 4.1: an expired permit shown here makes this scan an alert (Alerts / history).
       seenExpiredPermit = expiredPermitOf(res.decision);
       /* Look-alikes routed by source (WF-S28): hot list → permit → timed. */

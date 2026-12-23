@@ -88,8 +88,18 @@ describe('field test 2026-12-07 2.1: one car, one queue item', () => {
     const hot = (p: string) => p === '1YND000';
     const queue: DedupCandidate[] = [];
     expect([grey1, grey2].map((s) => ingest(queue, s, hot).action)).toEqual(['add', 'add']);
-    // The earlier same-plate rule is unchanged.
+    // The same listed plate again is one car.
     expect(isDuplicate({ ...grey1, plate: '1YND000' }, grey2, undefined, hot)).toBe(true);
+  });
+
+  it('officer safety: a listed plate one character from a queued one gets its own entry and check (review PW01)', () => {
+    const hot = (p: string) => p === 'ABC124';
+    const plain = (plate: string, at: number): DedupCandidate => ({ plate, at, manual: false, location: here });
+    expect(isDuplicate(plain('ABC123', T), plain('ABC124', T + 1_000))).toBe(true);
+    expect(isDuplicate(plain('ABC123', T), plain('ABC124', T + 1_000), undefined, hot)).toBe(false);
+    // Once queued, its repeats and misreads fold into it.
+    expect(dedupSighting([plain('ABC123', T), plain('ABC124', T + 1_000)], plain('ABC124', T + 2_000), undefined, hot)).toEqual({ action: 'drop', index: 1 });
+    expect(isDuplicate(plain('ABC124', T), plain('ABC12A', T + 1_000), undefined, hot)).toBe(true);
   });
 
   it('unchanged: a dismissed plate is suppressed within the radius by the earlier rule only', () => {

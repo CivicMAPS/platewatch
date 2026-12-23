@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { collectLogoPhotos, confirmedMakes, findPlate, logoPhotosZip, platesToCover, searchArea, type LogoPhoto, type LogoScan, type OpenPhoto } from '../src/lib/logoPhotos';
-import { barIsBlack } from '../src/lib/logoPhotoReader';
+import { barIsBlack, photoHeight } from '../src/lib/logoPhotoReader';
 import { dataBarHeight } from '../src/lib/capture';
 import { unzipEntry } from '../src/lib/zip';
 
@@ -72,9 +72,16 @@ describe('plates in the photo', () => {
     const area = { x: 100, y: 100, width: 400, height: 600 };
     const covered = platesToCover([
       line('XYZ 789', 150, 150, 100, 20), line('BYD', 250, 300, 80, 30), line('TOYOTA', 250, 340, 80, 30),
-      line('CX-5', 250, 400, 40, 20), line('QQQ111', 1000, 150, 100, 20), line('MUMMY', 150, 600, 100, 20),
+      line('N I S S A N', 250, 380, 80, 20), line('QQQ111', 1000, 150, 100, 20), line('MUMMY', 150, 600, 100, 20),
     ], 'MUMMY', area);
     expect(covered).toEqual([{ x: 135, y: 145, width: 130, height: 30 }, { x: 135, y: 595, width: 130, height: 30 }]);
+  });
+  it('covers all-letter plates, part-read plates, and dealer and business names (review PW03)', () => {
+    const area = { x: 100, y: 100, width: 400, height: 600 };
+    const covers = (text: string) => platesToCover([line(text, 200, 200, 80, 30)], 'ABC123', area).length === 1;
+    expect(['MYCAR', '1XY', '7Q', 'XYZ', 'CHADSTONE FORD', 'SMITH PLUMBING', '0400 000 000'].filter((t) => !covers(t))).toEqual([]);
+    // An emblem read as a letter or two, and the maker's own words, stay.
+    expect(['H', 'VW', 'BYD', 'KIA', 'TOYOTA HILUX'].filter(covers)).toEqual([]);
   });
 });
 
@@ -82,6 +89,17 @@ describe('the data bar under an evidence photo', () => {
   it('has the height it is drawn with', () => {
     expect(dataBarHeight(2560, 3)).toBe(194);
     expect(dataBarHeight(800, 4)).toBe(108);
+  });
+  it('is cut off whole, however many lines it was drawn with (review PW03)', () => {
+    for (const lines of [3, 4, 7]) {
+      const bar = dataBarHeight(2560, lines);
+      expect(photoHeight(2560, 1440 + bar, (from, to) => from >= 1440 && to <= 1440 + bar)).toBe(1440);
+    }
+  });
+  it('without a bar, or black all the way up, the photo is not used', () => {
+    expect(photoHeight(2560, 1440, () => false)).toBeNull();
+    expect(photoHeight(2560, 1440, () => true)).toBeNull();
+    expect(photoHeight(2560, 200, () => true)).toBeNull();
   });
   it('is told from road by its black edge', () => {
     expect(barIsBlack(new Uint8ClampedArray([0, 0, 0, 255, 12, 8, 10, 255]))).toBe(true);
@@ -129,6 +147,8 @@ describe('the file', () => {
     const names: string[] = [];
     await unzipEntry(buf, (n) => { names.push(n); return false; });
     expect(names.sort()).toEqual(['BYD/v002-1.jpg', 'Mercedes-Benz/v001-1.jpg', 'Mercedes-Benz/v001-2.jpg', 'crops.csv']);
+    // The entries carry no time of their own.
+    expect([...new Uint8Array(buf, 10, 4)]).toEqual([0, 0, 33, 0]);
     const csv = await unzipEntry(buf, (n) => n === 'crops.csv');
     expect(new TextDecoder().decode(csv!.data)).toBe('file,make,vehicle,source\nMercedes-Benz/v001-1.jpg,Mercedes-Benz,v001,officer\nMercedes-Benz/v001-2.jpg,Mercedes-Benz,v001,officer\nBYD/v002-1.jpg,BYD,v002,officer\n');
   });

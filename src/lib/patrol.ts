@@ -175,7 +175,10 @@ interface PatrolPlugin {
   /** `torch`: the officer's torch choice this session (field test item 4); off unless they turned it on. */
   /** `state`: the patrol area's state, for the state format fix on every reading (8 Dec item 2). */
   /** `regoCheck`: what VIN opens on the "No plate read" alert (8 Dec item 4); no VIN button without it. */
-  start(options:{mode:PatrolMode; captureMode:CaptureMode; zoom:number; presets:number[]; diagnostics:boolean; sos?:boolean; torch?:boolean; state?:string; regoCheck?:RegoCheck}):Promise<void>;
+  /** `hotPlates`: listed plates, each captured on its own reading even beside a look-alike just captured. */
+  start(options:{mode:PatrolMode; captureMode:CaptureMode; zoom:number; presets:number[]; diagnostics:boolean; hotPlates:string[]; sos?:boolean; torch?:boolean; state?:string; regoCheck?:RegoCheck}):Promise<void>;
+  /** The hot lists changed during the patrol. */
+  setHotPlates(options:{plates:string[]}):Promise<void>;
   stop():Promise<void>;
   /** Pre-1.6.0 match beep; kept for older callers. */
   alert():Promise<void>;

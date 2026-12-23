@@ -4,7 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { mergePath } from './MergeLists';
 import { Button, inputClass } from '../../components/form';
 import { Card, Muted, Pill, stamp, useToast } from '../../components/ui';
-import { api, type Auth } from '../../lib/api';
+import { api, pinnedApi, type Auth } from '../../lib/api';
 import { isManager, useAuth } from '../auth/auth-context';
 import {
   LIST_TYPE, NO_FILTERS, areasOf, isAddOnlyFile, listsInFile, sameNamesInFile, scannedWarning, duplicateGroups, filterLists, isUnplaced, nameGroupsById, whereLine, zonesOf,
@@ -55,11 +55,12 @@ export default function ListsPage() {
   async function deleteSelected() {
     const ids = [...selected];
     if (!ids.length) return;
+    const call = pinnedApi();
     setBusy(true);
     try {
       let found = 0; let scanned = 0; let last = 0; const names: string[] = [];
       for (let i = 0; i < ids.length; i += BATCH) {
-        const chk = await api<DeleteCheck>('POST', '/api/console/lists/delete', { ids: ids.slice(i, i + BATCH), checkOnly: true });
+        const chk = await call<DeleteCheck>('POST', '/api/console/lists/delete', { ids: ids.slice(i, i + BATCH), checkOnly: true });
         found += chk.found; scanned += chk.scannedToday; last = Math.max(last, chk.lastScanAt ?? 0);
         names.push(...chk.lists.map((l) => l.name || l.id));
       }
@@ -67,7 +68,7 @@ export default function ListsPage() {
       const sample = names.slice(0, 8).map((n) => `• ${n}`).join('\n');
       if (!confirm(`Delete ${found} list${found === 1 ? '' : 's'} from every handset?\n\n${sample}${found > 8 ? `\n… and ${found - 8} more` : ''}${scannedWarning(scanned, last)}\n\nThis cannot be undone here: publish the lists again to restore them.`)) return;
       let deleted = 0;
-      for (let i = 0; i < ids.length; i += BATCH) deleted += (await api<{ deleted: number }>('POST', '/api/console/lists/delete', { ids: ids.slice(i, i + BATCH), reason: 'Console clean-up' })).deleted;
+      for (let i = 0; i < ids.length; i += BATCH) deleted += (await call<{ deleted: number }>('POST', '/api/console/lists/delete', { ids: ids.slice(i, i + BATCH), reason: 'Console clean-up' })).deleted;
       setSelected(new Set());
       setUi((u) => ({ ...u, show: u.show === 'selected' ? '' : u.show, page: 1 }));
       toast(`${deleted} list${deleted === 1 ? '' : 's'} deleted.`);
@@ -75,11 +76,12 @@ export default function ListsPage() {
   }
 
   async function deleteOne(l: ListSummary) {
+    const call = pinnedApi();
     let warn = '';
-    try { const chk = await api<DeleteCheck>('POST', '/api/console/lists/delete', { ids: [l.id], checkOnly: true }); warn = scannedWarning(chk.scannedToday, chk.lastScanAt); } catch { /* the delete itself reports errors */ }
+    try { const chk = await call<DeleteCheck>('POST', '/api/console/lists/delete', { ids: [l.id], checkOnly: true }); warn = scannedWarning(chk.scannedToday, chk.lastScanAt); } catch { /* the delete itself reports errors */ }
     if (!confirm(`Delete "${l.name || l.id}" from every handset?${warn}`)) return;
     try {
-      await api('POST', `/api/console/lists/${encodeURIComponent(l.id)}/delete`);
+      await call('POST', `/api/console/lists/${encodeURIComponent(l.id)}/delete`);
       pick([l.id], false);
       toast('List deleted.');
     } catch (e) { toast((e as Error).message); }
@@ -92,6 +94,7 @@ export default function ListsPage() {
   async function publish() {
     const f = publishFile.current?.files?.[0];
     if (!f) { toast('Choose a PlateWatch backup or lists file first.'); return; }
+    const call = pinnedApi();
     setBusy(true);
     try {
       const data = JSON.parse(await f.text()) as unknown;
@@ -102,7 +105,7 @@ export default function ListsPage() {
       let otherCouncil = 0;
       const sameNames = new Set<string>();
       for (let i = 0; i < lists.length; i += PUBLISH_BATCH) {
-        const chk = await api<PublishCheck>('POST', '/api/console/lists/publish', { lists: lists.slice(i, i + PUBLISH_BATCH), from: f.name, checkOnly: true });
+        const chk = await call<PublishCheck>('POST', '/api/console/lists/publish', { lists: lists.slice(i, i + PUBLISH_BATCH), from: f.name, checkOnly: true });
         otherCouncil += chk.warning?.count ?? 0;
         // Owner 18/12/2026: permit or hot lists that match a list already held by name (COPP-RPA-9 / COPP-RPA-09).
         for (const g of chk.duplicates?.groups ?? []) sameNames.add([...new Set([...g.incoming, ...g.held].map((x) => x.name))].join(' = '));
@@ -117,7 +120,7 @@ export default function ListsPage() {
       }
       let published = 0; let merged = 0;
       for (let i = 0; i < lists.length; i += PUBLISH_BATCH) {
-        const r = await api<{ published: number; mergedDuplicates?: number }>('POST', '/api/console/lists/publish',
+        const r = await call<{ published: number; mergedDuplicates?: number }>('POST', '/api/console/lists/publish',
           { lists: lists.slice(i, i + PUBLISH_BATCH), from: f.name, ...(addOnly ? { addOnly } : {}), ...(merge ? { mergeDuplicates: true } : {}) });
         published += r.published; merged += r.mergedDuplicates ?? 0;
       }

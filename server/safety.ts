@@ -246,6 +246,18 @@ const WATCHDOG_LOCK = 7_101_513;
 
 export type WatchdogResult = { softCode1: string[]; escalated: string[]; errors: string[]; skipped?: boolean; at: number };
 
+export interface WatchdogState { lastPassAt: number | null; lastErrorAt: number | null; lastError: string | null }
+
+/**
+ * Keep a pass for /api/health. A skipped one is not a pass: another task holds the lock, and if that
+ * task is stuck nothing is being checked, so every task must turn stale (review PW12).
+ */
+export function noteWatchdogPass(state: WatchdogState, r: WatchdogResult): void {
+  if (r.skipped) return;
+  state.lastPassAt = r.at;
+  if (r.errors.length) { state.lastErrorAt = r.at; state.lastError = r.errors.join('; ').slice(0, 300); }
+}
+
 /**
  * One watchdog pass: raise the soft Code 1 for hits the handset could not report, and escalate soft
  * Code 1s with no radio response when that is configured. Review R2 (22/12/2026): a pass runs alone

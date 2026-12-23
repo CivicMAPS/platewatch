@@ -1,4 +1,35 @@
-# Deploy plan: standalone PlateWatch server from main (`e3342b8`, v1.6.2)
+# Deploy plan: standalone PlateWatch server
+
+## Checklist for every deploy (current)
+
+The workflow is in [`AGENTS.md`](../../AGENTS.md); this is its detail. The plan from "First deploy" on is
+the record of 14/12/2026: its commits, versions, tags and approvals were for that deploy only. For
+worked examples see the latest deploy logs at the end of this file.
+
+`<commit>` is the full SHA of the `main` commit to deploy, `<version>` the version in its `package.json`.
+
+| # | Step | Pass when |
+|---|---|---|
+| Approval | The owner asks for this deploy | An approval in an earlier log never carries over |
+| P1 | CI on `<commit>` | `test`, `backend`, `infrastructure` and `apk` are all green |
+| P2 | Pick a quiet window and tell the testers that sync may pause (handsets queue offline) | Told |
+| P3 | Note the live task definition and its image; take a manual snapshot `pre-<tag>-<yyyymmdd>` | Snapshot available |
+| P4 | Clean checkout of `<commit>`: `cd deploy/aws && npm ci && npx cdk diff PlateWatchApp` | Only the image (and its task definition) changes. **Stop on anything else** |
+| R1 | Restore that snapshot to a temporary instance, same subnet and security groups, no public access | Available |
+| R2 | One-off task with the **new** image against the copy | Migrations apply, `listening`, no errors |
+| R3 | One-off task with the **live** image from P3 against the same copy | `listening`, no errors: rollback works |
+| R4 | Delete the copy and the rehearsal task definitions | Gone |
+| P5 | `npx cdk deploy PlateWatchApp --exclusively` | Stack `UPDATE_COMPLETE` |
+| P6 | Watch the rollout | New task healthy, old one drained, its image is the one from P4, no error lines |
+| P7 | `/api/health` | `ok`, `<version>`, the expected features, `watchdog.stale: false` |
+| P8 | Handset smoke checks (§5) and the console | Passed, or listed as open in the log |
+| Log | Add a deploy log section to this file | Written, with the rollback task definition |
+| Gates | `npm run release:gates` against the live server | Passes |
+| Tag | For an app release only: the owner pushes `v<version>` on `<commit>`, the commit now live | CI signs and publishes |
+
+If a step fails, stop, set the service back to the task definition noted in P3, and report. Do not tag.
+
+## First deploy: `e3342b8` (v1.6.2), 14/12/2026 — historical
 
 **Status (14/12/2026):** the owner has approved two things:
 - deploying `main` for field testing;
@@ -132,6 +163,8 @@ HTTPS load balancer.
 | R4 | Delete the temporary instance | Gone |
 
 ## 4. Production
+
+*Historical (14/12/2026). For a new deploy use the checklist at the top.*
 
 | # | Step | Approval |
 |---|---|---|

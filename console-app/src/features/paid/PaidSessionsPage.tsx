@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Field, Input, Select } from '../../components/form';
 import { Card, Muted, Plate, Table, stamp, useToast } from '../../components/ui';
 import { api } from '../../lib/api';
-import { fromZonedInput, toZonedInput } from '../../lib/councilTime';
+import { fromZonedInput, toZonedInput, zonedInputProblem } from '../../lib/councilTime';
 
 type Session = { id: number; plate: string; source: string; sourceRef: string; parkingAreaId: string | null; segmentId: string | null; side: string | null; paidFrom: number; paidTo: number; createdBy: string };
 const SOURCES = ['easypark', 'paystay', 'meter', 'ticket', 'other'];
@@ -24,7 +24,10 @@ export default function PaidSessionsPage() {
     onError: (e: unknown) => toast((e as Error).message),
     onSettled: () => void qc.invalidateQueries({ queryKey: ['paid'] }),
   });
-  const submit = (e: FormEvent) => { e.preventDefault(); create.mutate(); };
+  const submit = (e: FormEvent) => { e.preventDefault();
+    const problem = zonedInputProblem(f.from) ?? zonedInputProblem(f.to);
+    if (problem) toast(problem); else create.mutate();
+  };
   return (
     <div className="mx-auto grid max-w-[1280px] gap-4 p-3 sm:p-5 lg:grid-cols-2" data-testid="page-payments">
       <form onSubmit={submit} data-testid="paid-form">

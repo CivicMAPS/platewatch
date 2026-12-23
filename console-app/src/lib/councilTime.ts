@@ -35,3 +35,15 @@ export function fromZonedInput(s: string, tz = zone): number {
   for (let i = 0; i < 2; i++) { const p = partsIn(t, tz); t = wall - (Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi, p.s) - t); }
   return t;
 }
+/**
+ * Why a datetime-local value names no single moment, or null when it does: when the clocks change, an
+ * hour is skipped in spring and repeated in autumn (review PW15).
+ */
+export function zonedInputProblem(s: string, tz = zone): string | null {
+  const t = fromZonedInput(s, tz);
+  if (Number.isNaN(t)) return 'Enter a date and time.';
+  const at = s.slice(11, 16), wall = s.slice(0, 16);
+  if (toZonedInput(t, tz) !== wall) return `${at} does not exist on that day: the clocks go forward. Choose another time.`;
+  if ([t - 3600_000, t + 3600_000].some((x) => toZonedInput(x, tz) === wall)) return `${at} happens twice on that day: the clocks go back. Choose another time.`;
+  return null;
+}

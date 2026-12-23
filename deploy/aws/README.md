@@ -66,7 +66,10 @@ Without it they show positions on a plain plan. `cdk diff`, `synth` and `deploy`
 `PLATEWATCH_GOOGLE_MAPS_KEY` is not set; `-c googleMaps=off` deploys without the map.
 
 - Anyone who opens the console can read the key, so restrict it in Google Cloud: **Websites**
-  `https://platewatch.civicmaps.com.au/*`, and **API** Maps JavaScript API only.
+  `https://platewatch.civicmaps.com.au` and `https://platewatch.civicmaps.com.au/*` (two entries), and
+  **API** Maps JavaScript API only. Reopen the key to check that the restriction was kept.
+- Its project needs **billing** on; without it the map is dark with an error box. Test a new key from the
+  console's address and from another one before a deploy. A changed key needs a new deploy.
 - Make it in the Google Cloud project that owns the console's map ID (`console-app/src/components/MapTile.tsx`).
 - It is kept in Parameter Store as `/platewatch/google-maps-console-key`, not in the repository.
 - The handset APK has its own key (a CI secret), and the web app at `/` has none.

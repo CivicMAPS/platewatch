@@ -216,23 +216,33 @@ export interface MakeRead {
   across?: number;
 }
 
-/** A line that could be a plate: 5 to 8 letters and digits together, not a badge (MAZDA3, KIA EV6). */
-function plateLike(text: string): boolean {
-  // Read with a digit, not only cleaned up to one.
-  if (!/\d/.test(text)) return false;
+const PLATE_LIKE = /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{5,8}$/;
+
+/**
+ * Whether a line could be a plate: 5 to 8 letters and digits together, not a badge (MAZDA3, KIA EV6).
+ * 'maybe': only joined up with a word of four letters or more (XR6 TURBO), so more likely trim.
+ */
+function plateLike(text: string): 'yes' | 'maybe' | 'no' {
+  const make = makeFromText(text), tokens = plateTokens(text);
+  const word = (t: string | undefined) => !t || /^[A-Z]{4,}$/.test(t);
   // Beside a badge, only a plate standing by itself: KIA EV6 joined up is no plate.
-  const reads = makeFromText(text) ? plateTokens(text) : extractPlateCandidates(text);
-  return reads.some((r) => /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{5,8}$/.test(r) && !makeFromText(r));
+  const pairs = make ? [] : tokens.flatMap((t, i) => (word(t) || word(tokens[i + 1]) ? [] : [t + tokens[i + 1]!]));
+  if ([...tokens, ...pairs].some((r) => PLATE_LIKE.test(r) && !makeFromText(r))) return 'yes';
+  return !make && /\d/.test(text) && extractPlateCandidates(text).some((r) => PLATE_LIKE.test(r)) ? 'maybe' : 'no';
 }
 
 /**
  * Other cars' plates in the photo: plate-like lines in a box of their own. Where they are decides, not
- * what they read: clean-up can turn the next car's plate into this one's (review of #155). A line of
- * less than half this plate's height is dealer or trim text.
+ * what they read: clean-up can turn the next car's plate into this one's. Nor does size, as a car
+ * further away has a small plate; only a doubtful line under half this plate's height is taken for
+ * trim or dealer text (review of #155).
  */
 function otherPlates(lines: readonly (Box & { text: string })[], plate: Box): Box[] {
   const overlaps = (l: Box) => l.x < plate.x + plate.width && l.x + l.width > plate.x && l.y < plate.y + plate.height && l.y + l.height > plate.y;
-  return lines.filter((l) => !overlaps(l) && l.height >= plate.height / 2 && plateLike(l.text));
+  return lines.filter((l) => {
+    const like = overlaps(l) ? 'no' : plateLike(l.text);
+    return like === 'yes' || (like === 'maybe' && l.height >= plate.height / 2);
+  });
 }
 
 /**

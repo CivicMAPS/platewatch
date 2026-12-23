@@ -44,6 +44,15 @@ describe('PW05: a make belongs to the nearest plate', () => {
       expect(plateFromLines([a, line(next, 300, 300), ford], { width: 450, height: 600 }).make).toBeUndefined();
     }
   });
+  it('a car further away keeps its own badge, however small its plate', () => {
+    const a = line('ABC123', 100, 300), ford = line('FORD', 305, 278, 35, 12);
+    for (const next of ['XYZ789', 'XYZ 789', 'ABC1Z3', 'XYZ99', '1AB 2CD']) {
+      const far = line(next, 300, 300, 45, 14);
+      expect(plateFromLines([a, far, ford], { width: 450, height: 600 })).toMatchObject({ plate: 'ABC123' });
+      expect(plateFromLines([a, far, ford], { width: 450, height: 600 }).make).toBeUndefined();
+      expect(readMakeNear([a, far, ford], far, next).make).toBe('Ford');
+    }
+  });
   it('a badge with a model number is no plate: it still gives its make', () => {
     const a = line('ABC123', 100, 300);
     for (const [text, make] of [['MAZDA3', 'Mazda'], ['KIA EV6', 'Kia'], ['HYUNDAI IX35', 'Hyundai']] as const) expect(readMakeNear([a, line(text, 110, 250)], a, 'ABC123').make).toBe(make);

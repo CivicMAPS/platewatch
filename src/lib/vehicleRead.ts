@@ -63,6 +63,13 @@ export function makeFromText(text: string, plate = ''): string {
   return '';
 }
 
+/** True when every word is a listed make or model word (spaced letters too), and nothing else. */
+export function isBadgeText(text: string): boolean {
+  const words = text.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+  const listed = (w: string) => Object.hasOwn(MAKE_OF_BADGE, w) || Object.hasOwn(SHORT_MAKES, w);
+  return words.length > 0 && (words.every(listed) || listed(words.join('')));
+}
+
 export interface Box {
   x: number;
   y: number;

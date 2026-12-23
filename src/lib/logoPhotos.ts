@@ -8,6 +8,7 @@ import type { TextLine } from './nativeOcr';
 import { extractPlateCandidates, isPlateVariant, plateKey, plateTokens } from './plate';
 import type { StoredBundle } from './signer';
 import type { ScanRecord } from './types';
+import { isBadgeText } from './vehicleRead';
 import { canonicalOption, VEHICLE_MAKES } from './vehicle';
 import { zipStore } from './zip';
 
@@ -80,12 +81,16 @@ export function findPlate(lines: readonly TextLine[], plate: string): TextLine |
     ?? largest(lines.filter((l) => characters(l).length > 3 && isPlateVariant(characters(l), plate)));
 }
 
-/** Lines touching the area that could be a plate, a little larger than read. Badge words have no digits. */
+/**
+ * Text touching the area, a little larger than read, except make and model words and an emblem read
+ * as a letter or two. Any other words could be a plate (all letters, or part of one), a dealer or a business.
+ */
 export function platesToCover(lines: readonly TextLine[], plate: string, area: Rect): Rect[] {
   return lines
     .filter((l) => {
       const c = l.text.toUpperCase().replace(/[^A-Z0-9]/g, '');
-      return (c.length >= 4 && /\d/.test(c)) || (c.length > 3 && isPlateVariant(c, plate));
+      if (c.length > 3 && isPlateVariant(c, plate)) return true;
+      return (c.length > 2 || (c.length === 2 && /\d/.test(c))) && !isBadgeText(l.text);
     })
     .map((l) => ({ x: l.x - l.width * 0.15, y: l.y - l.height * 0.25, width: l.width * 1.3, height: l.height * 1.5 }))
     .filter((r) => r.x < area.x + area.width && r.x + r.width > area.x && r.y < area.y + area.height && r.y + r.height > area.y);
@@ -150,5 +155,6 @@ export async function logoPhotosZip(photos: readonly LogoPhoto[]): Promise<Blob>
     csv += `${name},${p.make},${p.vehicle},${p.source}\n`;
     files.push({ name, data: new Uint8Array(await p.image.arrayBuffer()) });
   }
-  return zipStore([{ name: 'crops.csv', data: csv }, ...files]);
+  // A fixed date: the entries say nothing about when they were made.
+  return zipStore([{ name: 'crops.csv', data: csv }, ...files], new Date(1980, 0, 1));
 }

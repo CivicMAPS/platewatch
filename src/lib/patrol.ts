@@ -2,6 +2,7 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 import type { NoReadChoice, RegoCheck } from './regoCheck';
 import type { TextLine } from './nativeOcr';
 import type { AlertSpec, ButtonId, ConfirmSpec } from './patrolAlert';
+import type { PatrolLifecycleEvent } from './patrolDiag';
 
 export type PatrolMode = 'walking' | 'vehicle';
 export type CaptureMode = 'single' | 'multi';
@@ -221,6 +222,12 @@ interface PatrolPlugin {
   addListener(event:'stats', handler:(s:PatrolStats)=>void):Promise<PluginListenerHandle>;
   /** Lens zoom range, reported once per patrol while diagnostics are on. */
   addListener(event:'camera', handler:(c:PatrolCameraInfo)=>void):Promise<PluginListenerHandle>;
+  /**
+   * The app left (`pause`) or came back to (`resume`) the foreground during a patrol: screen locked,
+   * app switched, a call. `at` is when it happened (the WebView may only run later); `pausedMs` on a
+   * resume is how long it was away. The patrol keeps the screen on, so a timeout is not a cause.
+   */
+  addListener(event:'lifecycle', handler:(l:PatrolLifecycleEvent)=>void):Promise<PluginListenerHandle>;
 }
 export const patrol = registerPlugin<PatrolPlugin>('PatrolCamera');
 export const hasPatrol = () => Capacitor.isPluginAvailable('PatrolCamera');

@@ -28,6 +28,7 @@ import android.view.HapticFeedbackConstants;
 import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.*;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.OptIn;
@@ -89,6 +90,8 @@ public class PatrolCamera extends Plugin {
     private TextRecognizer reader;
     private ToneGenerator tone;
     private String session;
+    /** Pauses and resumes while a patrol is open (PatrolLifecycle). */
+    private final PatrolLifecycle lifecycle = new PatrolLifecycle();
     private final Map<String,Long> lastSeen = new HashMap<>();
     private final Set<String> emitted = new HashSet<>();
     /** Captured plates and when a reading of them (or of a variant) was last seen. */
@@ -286,6 +289,11 @@ public class PatrolCamera extends Plugin {
                 tone = new ToneGenerator(AudioManager.STREAM_NOTIFICATION,70);
                 buildScreen(Boolean.TRUE.equals(call.getBoolean("sos", false)));
                 getActivity().addContentView(panel,new ViewGroup.LayoutParams(-1,-1));
+                // Field diagnostics 20 Dec 2026: the WebView camera's screen wake lock ends when it
+                // hands the camera over, so the screen timed out ~30 s in and stopped the patrol for
+                // 85 s. Keep it on while the patrol screen is open; finish() clears it.
+                getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                lifecycle.reset();
                 ViewCompat.requestApplyInsets(panel);
                 // Android Back (button or gesture) leaves patrol, same as the Exit button.
                 backCallback = new OnBackPressedCallback(true) {
@@ -508,6 +516,8 @@ public class PatrolCamera extends Plugin {
     private void finish() {
         if(panel==null)return;
         session=null;
+        getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        lifecycle.reset();
         BackgroundSamples.patrolCamera=false;
         if(noReadDialog!=null){noReadDialog.dismiss();noReadDialog=null;}
         stopAlarm();
@@ -530,6 +540,19 @@ public class PatrolCamera extends Plugin {
         notifyListeners("finished",new JSObject());
     }
     @Override protected void handleOnDestroy(){stopAlarm();finish();}
+
+    /** The app left the foreground during a patrol (screen locked, app switched, a call). */
+    @Override protected void handleOnPause(){ if(panel!=null) emitLifecycle(lifecycle.pause(System.currentTimeMillis(),SystemClock.elapsedRealtime())); }
+    @Override protected void handleOnResume(){ if(panel!=null) emitLifecycle(lifecycle.resume(System.currentTimeMillis(),SystemClock.elapsedRealtime())); }
+
+    private void emitLifecycle(PatrolLifecycle.Event ev) {
+        JSObject e = new JSObject();
+        e.put("state",ev.state);
+        e.put("at",ev.at);
+        if (ev.pausedMs!=null) e.put("pausedMs",ev.pausedMs.longValue());
+        // A pause is delivered to the WebView when it runs again; `at` keeps the real time.
+        notifyListeners("lifecycle",e);
+    }
 
     /* ───────────── Screen ───────────── */
 

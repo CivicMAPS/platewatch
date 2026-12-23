@@ -202,6 +202,23 @@ describe('package 6: restriction boundary', () => {
     expect(kinds(noticeShown(h.entries, e.key, DAY(18, 31)).events)).toEqual(['alarm_deferred_notice']);
   });
 
+  it('a replaced return says whether it is deferred (field diagnostics 20 Dec: 2P scans at 4:20 pm, restriction ends 6 pm)', () => {
+    const h = harness();
+    const a = timing(marl, 'a', DAY(16, 19, 59), r2), b = timing(marl, 'b', DAY(16, 20, 31), r2);
+    h.run([a], DAY(16, 20));
+    h.run([a, b], DAY(16, 21));
+    const planned = h.log.find((e) => e.kind === 'alarm_planned' && e.stage === 2);
+    const replaced = h.log.find((e) => e.kind === 'alarm_replaced' && e.stage === 2);
+    expect(planned).toMatchObject({ deferred: true });
+    expect(replaced).toMatchObject({ deferred: true, members: 2, target: DAY(17, 45) });
+    // Within the restriction, a replaced return is not deferred.
+    const g = harness();
+    const c = timing(marl, 'c', DAY(10), r2), d = timing(marl, 'd', DAY(10, 5), r2);
+    g.run([c], DAY(10, 1));
+    g.run([c, d], DAY(10, 6));
+    expect(g.log.find((e) => e.kind === 'alarm_replaced' && e.stage === 2)).toMatchObject({ deferred: false });
+  });
+
   it('a snooze that would cross the restriction end is suppressed: no late sound, no next-day alert', () => {
     const h = harness();
     const a = timing(marl, 'a', DAY(16, 56));

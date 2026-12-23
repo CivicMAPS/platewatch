@@ -737,3 +737,34 @@ the known limit in §22.
 | P8 | Signed-in check that the map draws on Live and in the sighting drawer, plus the handset checks in §22 | **Open:** needs the owner |
 
 **Rollback.** Set the service back to task definition `:25`: that image runs on this schema (R3).
+
+## 24. Deploy log, 23/12/2026: `19090c3` again, with a working Maps key (server only)
+
+Agent-run (Claude Code) on the owner's word ("start the server-only deploy for the Google map", 22/12/2026;
+"key fixed" and "Complete", 23/12/2026). Same commit as §23, `19090c33f5d37c86fbbe4c02959f74ccfa4d5950`, still
+version 1.7.2, so there is no tag.
+
+**Why:** §23 was built with a key whose Google Cloud project had no billing (`BillingNotEnabledMapError`: a dark
+map with an error box). The owner saved a new key in Parameter Store (version 2) and restricted it. The deploy
+waited until the restriction worked.
+
+**Migrations:** none.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `19090c3` (test, backend, infrastructure, apk) | Green |
+| Key | Opened a map with the saved key in a browser, before the deploy | Draws without an error from the console's address; `RefererNotAllowedMapError` from another address; refused for geocoding |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:26` (image `bde8e842…`, rollout `COMPLETED`); manual snapshot `pre-mapskey2-20261223` | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `cdk deploy --method=prepare-change-set` (`pw-19090c3-key2`) to publish the image | `PlateWatchDns`: no differences. `PlateWatchApp`: image `bde8e842…` → `3cd4ceb0a34a811c113037caad9c153843bbce7236a5d19c2071d144000e1a98`, nothing else; 3 changes omitted as mangled non-ASCII text. Change set (task definition replaced, service modified, CDK metadata) deleted unexecuted |
+| P4a | The saved key searched for in the built image | In the console's script only; not in the handset web app |
+| R1 | Restored `pre-mapskey2-20261223` to `platewatch-rehearsal-mapskey2` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `3cd4ceb0…`, against the copy | `listening`; no error lines |
+| R3 | One-off task, previous image `bde8e842…`, against the copy | `listening`; no error lines |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the synthesised template holds `3cd4ceb0…` | Stack `UPDATE_COMPLETE` |
+| P6 | Rollout | Task definition `:27`, rollout `COMPLETED`, 1 of 1 running; no error lines in the task log |
+| P7 | Live checks | `GET /api/health` ok, 1.7.2, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/` 200; the live console script carries the saved key. The live `/console/live` page draws the Google map with an officer marker (its API calls answered in the browser with made-up data, so no live record was read). Release gates: may go (3 of 4); live issuance stays blocked by `zq310-field-validation` |
+| P8 | Signed-in check of Live on a desktop and a phone, the map in the sighting drawer, plus the handset checks in §22 | **Open:** needs the owner |
+
+**Rollback.** Set the service back to task definition `:26` (it runs on this schema, R3; its map shows the billing
+error) or `:25` (no map).

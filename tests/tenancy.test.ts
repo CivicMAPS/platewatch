@@ -274,7 +274,9 @@ describe.runIf(!!URL_)('tenancy (PostgreSQL)', () => {
     expect((await ctl.query(`select action, data->>'council' as council from audit_log where entity_id = $1`, [made.contextId])).rows).toEqual([{ action: 'context.created', council: 'copp' }]);
     expect(await listContextsCli(env, log)).toBe(0);
     expect(JSON.parse(out.pop()!).map((c: { council: string }) => c.council)).toEqual([legacyCode, 'copp']);
-  });
+    // Runs every migration twice at once plus four CLI runs against PostgreSQL: ~1–2 s locally, but
+    // past the 5 s default on a slow CI runner (PR #148, 23 Dec 2026).
+  }, 30_000);
 
   it("isolation: a Code 1 in one council's context never reaches another council's branch", async () => {
     const { name, ctl } = await control();

@@ -7,7 +7,7 @@
  * Tesseract stays as the fallback for the browser build, which has no ML Kit.
  */
 import { extractPlateCandidates } from './plate';
-import { makeNearPlate, stateNearPlate } from './vehicleRead';
+import { makeNearPlate, readMakeNear, stateNearPlate, type MakeRead } from './vehicleRead';
 import { hasPatrol, patrol } from './patrol';
 import type { PlateOcrResult } from './ocr';
 
@@ -78,13 +78,13 @@ export function makeFromFrameLines(
   frame: { width: number; height: number },
   plateBox: { x: number; y: number; width: number; height: number },
   plate: string,
-): string {
+): MakeRead {
   const sx = frame.width ? image.width / frame.width : 1, sy = frame.height ? image.height / frame.height : 1;
-  return makeNearPlate(lines, { x: plateBox.x * sx, y: plateBox.y * sy, width: plateBox.width * sx, height: plateBox.height * sy }, plate);
+  return readMakeNear(lines, { x: plateBox.x * sx, y: plateBox.y * sy, width: plateBox.width * sx, height: plateBox.height * sy }, plate);
 }
 
 /** Read the make from a whole saved frame with ML Kit. Throws when ML Kit is unavailable or fails. */
-export async function readMakeNative(frame: HTMLCanvasElement, plateBox: { x: number; y: number; width: number; height: number }, plate: string): Promise<string> {
+export async function readMakeNative(frame: HTMLCanvasElement, plateBox: { x: number; y: number; width: number; height: number }, plate: string): Promise<MakeRead> {
   const { lines, width, height } = await patrol.readText({ image: frame.toDataURL('image/jpeg', 0.92) });
   return makeFromFrameLines(lines, { width, height }, frame, plateBox, plate);
 }

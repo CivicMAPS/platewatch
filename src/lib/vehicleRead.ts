@@ -26,9 +26,19 @@ export const MAKE_OF_BADGE: Record<string, string | null> = {
   HYBRID: null, TURBO: null, DIESEL: null, SPORT: null, MOTORS: null, AUTOS: null,
 };
 
-/** Short makes, matched only as a whole word (too short to find inside other text). */
+/**
+ * Makes matched only as a whole word: too short to find inside other text, or (ROVER) part of
+ * another badge word. RANGEROVER is here so that it is not read as a Ford RANGER.
+ */
 /** Mirrored in PlateRules.java SHORT_MAKES (the native reader forwards these lines as badges). */
-export const SHORT_MAKES: Record<string, string> = { FORD: 'Ford', KIA: 'Kia', AUDI: 'Audi', JEEP: 'Jeep', MAZDA: 'Mazda', BMW: 'BMW', BYD: 'BYD', LDV: 'LDV', GWM: 'GWM' };
+export const SHORT_MAKES: Record<string, string> = { FORD: 'Ford', KIA: 'Kia', AUDI: 'Audi', JEEP: 'Jeep', MAZDA: 'Mazda', BMW: 'BMW', BYD: 'BYD', LDV: 'LDV', GWM: 'GWM',
+  MG: 'MG', MINI: 'Mini', RAM: 'Ram', ROVER: 'Land Rover', LANDROVER: 'Land Rover', RANGEROVER: 'Land Rover',
+  GEELY: 'Geely', KGM: 'KGM', OMODA: 'Omoda', JAECOO: 'Jaecoo', ZEEKR: 'Zeekr', FIAT: 'Fiat',
+  JAC: 'JAC', LEAPMOTOR: 'Leapmotor', ALFA: 'Alfa Romeo', ROMEO: 'Alfa Romeo', DEEPAL: 'Deepal', GMC: 'GMC',
+  LAMBORGHINI: 'Lamborghini', MASERATI: 'Maserati', FERRARI: 'Ferrari', ASTON: 'Aston Martin', FOTON: 'Foton', BENTLEY: 'Bentley',
+  LOTUS: 'Lotus', MCLAREN: 'McLaren', ROLLS: 'Rolls-Royce', DENZA: 'Denza', DAEWOO: 'Daewoo', DAIHATSU: 'Daihatsu',
+  HINO: 'Hino', PROTON: 'Proton', SAAB: 'Saab', SSANGYONG: 'SsangYong',
+};
 
 /**
  * The make named by badge or model text in a reading ("TOYOTA | 1AB2CD", "HILUX"), or '' when none.
@@ -180,15 +190,43 @@ export function stateNearPlate(lines: readonly (Box & { text: string })[], plate
  * around the plate). Badges naming different makes there, or none: '' (the officer chooses).
  */
 export function makeNearPlate(lines: readonly (Box & { text: string })[], plate: Box, plateText = ''): string {
+  return readMakeNear(lines, plate, plateText).make;
+}
+
+/**
+ * How a make read around a plate ended, for the diagnostics log (a blank make alone cannot show
+ * which step to improve). `up` and `across`, for `too_far`: how far the nearest badge was from the
+ * plate's centre, in plate heights (above is positive) and plate widths. Never holds the text read.
+ */
+export interface MakeRead {
+  make: string;
+  why: 'read' | 'no_text' | 'no_badge' | 'too_far' | 'conflict';
+  lines: number;
+  up?: number;
+  across?: number;
+}
+
+/** makeNearPlate with the reason. */
+export function readMakeNear(lines: readonly (Box & { text: string })[], plate: Box, plateText = ''): MakeRead {
   const w = plate.width, h = plate.height;
   const makes = new Set<string>();
+  let far: { up: number; across: number } | undefined;
   for (const l of lines) {
     const cx = l.x + l.width / 2, cy = l.y + l.height / 2;
-    if (cx < plate.x - w * 2 || cx > plate.x + w * 3 || cy < plate.y - h * 4 || cy > plate.y + h * 4) continue;
+    if (cx < plate.x - w * 2 || cx > plate.x + w * 3 || cy < plate.y - h * 4 || cy > plate.y + h * 4) {
+      if (!makeFromText(l.text, plateText)) continue;
+      const at = { up: (plate.y + h / 2 - cy) / Math.max(1, h), across: (cx - plate.x - w / 2) / Math.max(1, w) };
+      if (!far || Math.hypot(at.up, at.across) < Math.hypot(far.up, far.across)) far = at;
+      continue;
+    }
     const make = makeFromText(l.text, plateText);
     if (make) makes.add(make);
   }
-  return makes.size === 1 ? [...makes][0]! : '';
+  const n = lines.length;
+  if (makes.size === 1) return { make: [...makes][0]!, why: 'read', lines: n };
+  if (makes.size) return { make: '', why: 'conflict', lines: n };
+  if (far) return { make: '', why: 'too_far', lines: n, up: Math.round(far.up * 10) / 10, across: Math.round(far.across * 10) / 10 };
+  return { make: '', why: n ? 'no_badge' : 'no_text', lines: n };
 }
 
 /**
@@ -204,6 +242,15 @@ export type VehicleRead = { make?: string; colour?: string; registrationState?: 
 export function vehicleRead(make: string, colour: string, registrationState = '', stateSource?: StateSource): VehicleRead | undefined {
   const out = { ...(make ? { make } : {}), ...(colour ? { colour } : {}), ...(registrationState ? { registrationState, ...(stateSource ? { stateSource } : {}) } : {}) };
   return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * A record with a make read after it was saved (a late patrol badge, or its photo). Fills a blank
+ * only: never over a make already there, nor on a sighting whose vehicle the officer set.
+ */
+export function withReadMake<T extends { vehicleRead?: VehicleRead; vehicleSource?: 'inherited' | 'officer' }>(scan: T, make: string): T {
+  if (!make || scan.vehicleRead?.make || scan.vehicleSource === 'officer') return scan;
+  return { ...scan, vehicleRead: { ...scan.vehicleRead, make } };
 }
 
 /**

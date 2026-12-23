@@ -707,3 +707,33 @@ It needs a build argument in `deploy/aws` and a Maps key allowed on `platewatch.
 | P10 | Tag `v1.7.2` on `d29abc7` | Done 22/12/2026: the owner pushed the tag and published the GitHub release "PlateWatch 1.7.2". Tag build (run 51008693080) green (test, backend, infrastructure, apk): APK signed with the release key and published for in-app updates (`latest.json` 1.7.2, version code 747, commit `d29abc7`, published 08:23 UTC) |
 
 **Rollback.** Set the service back to task definition `:24`: that image runs on this schema (R3). Or restore `pre-v172-20261222`, losing later writes.
+
+## 23. Deploy log, 23/12/2026: `19090c3` (console Google Maps key, server only)
+
+Agent-run (Claude Code) on the owner's word of 23/12/2026 ("Merge #147 and run the server deploy"). It deploys
+`main` at `19090c33f5d37c86fbbe4c02959f74ccfa4d5950`, still version 1.7.2, so there is no tag.
+
+**What it contains:** #147. The console image is now built with the Google Maps browser key from Parameter
+Store (`/platewatch/google-maps-console-key`), so Live and the sighting drawer can draw the map. This closes
+the known limit in §22.
+
+**Migrations:** none.
+
+**How it was run:** as in §19, with `PLATEWATCH_GOOGLE_MAPS_KEY` exported from Parameter Store.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `19090c3` (test, backend, infrastructure, apk). #147's head `6064da6`: CI green, Codex completed with no findings | Green |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:25` (rollout `COMPLETED`); manual snapshot `pre-mapskey-20261223` | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `cdk deploy --method=prepare-change-set` (`pw-19090c3`) to publish the image | Image `c7fcacd7…` → `bde8e84274314339751710aa8aa4c9dbea088dbb0749cf1dfdd9699693710817` (3 changes omitted as mangled non-ASCII text). Change set (task definition replaced, service modified, CDK metadata) deleted unexecuted |
+| P4a | The key searched for in the built image | In the console's script only; not in the handset web app |
+| R1 | Restored `pre-mapskey-20261223` to `platewatch-rehearsal-mapskey` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `bde8e842…`, against the copy | `listening`; no error lines |
+| R3 | One-off task, previous image `c7fcacd7…`, against the copy | `listening`; no error lines |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the synthesised template holds `bde8e842…` | Deployed |
+| P6 | Rollout | Task definition `:26`, rollout `COMPLETED`, 1 of 1 running; no error lines in the task log |
+| P7 | Live checks | `GET /api/health` ok, 1.7.2, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/` 200; the live console script carries the key and the security policy allows the Google Maps hosts. Release gates: may go (3 of 4); live issuance stays blocked by `zq310-field-validation` |
+| P8 | Signed-in check that the map draws on Live and in the sighting drawer, plus the handset checks in §22 | **Open:** needs the owner |
+
+**Rollback.** Set the service back to task definition `:25`: that image runs on this schema (R3).

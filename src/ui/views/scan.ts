@@ -578,6 +578,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const [hot, allow] = await Promise.all([getHotLists(), getAllowLists()]);
     rtLists = { hot, allow };
     patrolHot = new Set(hot.flatMap((l) => l.entries).map((e) => plateKey(e.plate)));
+    await patrol.setHotPlates({ plates: [...patrolHot] });
   };
 
   /** Two queued captures became one car: the kept one carries the real-time state and any alert. */
@@ -1221,7 +1222,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       void logDiag('patrol_start', { mode, captureMode: 'multi', zoom: settings().cameraZoom, torch: torchWanted });
       const areaState = areaStateOf(list, settings().defaultState);
       const regoCheck = regoCheckFor(areaState);
-      await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, sos: true, torch: torchWanted, state: areaState, ...(regoCheck ? {regoCheck} : {})});
+      await patrol.start({mode, captureMode: 'multi', zoom: settings().cameraZoom, presets: [...ZOOM_PRESETS], diagnostics: settings().diagnostics, hotPlates: [...patrolHot], sos: true, torch: torchWanted, state: areaState, ...(regoCheck ? {regoCheck} : {})});
     } catch(e) {
       nativeActive = patrolCameraRunning = false;
       alerts.reset();

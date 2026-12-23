@@ -92,6 +92,8 @@ public class PatrolCamera extends Plugin {
     private String session;
     /** Pauses and resumes while a patrol is open (PatrolLifecycle). */
     private final PatrolLifecycle lifecycle = new PatrolLifecycle();
+    /** Hot-list plates: captured on their own reading, never taken as a misread of another car. */
+    private final HotPlates hotPlates = new HotPlates();
     private final Map<String,Long> lastSeen = new HashMap<>();
     private final Set<String> emitted = new HashSet<>();
     /** Captured plates and when a reading of them (or of a variant) was last seen. */
@@ -245,6 +247,17 @@ public class PatrolCamera extends Plugin {
                 == android.content.pm.PackageManager.PERMISSION_GRANTED;
     }
 
+    /** The hot lists changed during a patrol. */
+    @PluginMethod public void setHotPlates(PluginCall call) {
+        getActivity().runOnUiThread(() -> { setHotPlates(call.getArray("plates")); call.resolve(); });
+    }
+
+    private void setHotPlates(JSArray plates) {
+        List<String> all = new ArrayList<>();
+        if (plates!=null) for (int i=0;i<plates.length();i++) all.add(plates.optString(i,""));
+        hotPlates.set(all);
+    }
+
     @PluginMethod public void openAppSettings(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             android.content.Intent intent = new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
@@ -269,6 +282,8 @@ public class PatrolCamera extends Plugin {
             multi = !"single".equals(call.getString("captureMode","multi"));
             diagnostics = Boolean.TRUE.equals(call.getBoolean("diagnostics",false));
             areaState = call.getString("state","");
+            setHotPlates(call.getArray("hotPlates"));
+            hotPlates.reset();
             JSObject rego = call.getObject("regoCheck");
             regoUrl = rego!=null ? rego.getString("url","") : "";
             regoPackage = rego!=null ? rego.getString("androidPackage","") : "";
@@ -535,7 +550,7 @@ public class PatrolCamera extends Plugin {
         if(reader!=null)reader.close();
         if(tone!=null){tone.release();tone=null;}
         ((ViewGroup)panel.getParent()).removeView(panel);
-        panel=null;lastSeen.clear();emitted.clear();recent.clear();variantsReported.clear();pendingVariants.clear();votes.clear();shutterRequested=false;
+        panel=null;lastSeen.clear();emitted.clear();recent.clear();hotPlates.reset();variantsReported.clear();pendingVariants.clear();votes.clear();shutterRequested=false;
         badges.reset();
         notifyListeners("finished",new JSObject());
     }
@@ -696,7 +711,7 @@ public class PatrolCamera extends Plugin {
         row.addView(shutter,sp);
 
         modeButton = button("","Capture mode. Tap to switch between Multi and Single.");
-        modeButton.setOnClickListener(v -> { multi = !multi; emitted.clear(); lastSeen.clear(); recent.clear(); variantsReported.clear(); votes.clear(); badges.reset(); showStatus(); });
+        modeButton.setOnClickListener(v -> { multi = !multi; emitted.clear(); lastSeen.clear(); recent.clear(); hotPlates.reset(); variantsReported.clear(); votes.clear(); badges.reset(); showStatus(); });
         row.addView(modeButton,new LinearLayout.LayoutParams(0,-2,1f));
         controls.addView(row,new LinearLayout.LayoutParams(-1,-2));
         panel.addView(controls,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
@@ -910,6 +925,9 @@ public class PatrolCamera extends Plugin {
      */
     private boolean recentlyCaptured(String plate,long now,boolean vehicle,ImageProxy frame,int rotation,Rect visible,Rect box) {
         long window = vehicle ? VARIANT_WINDOW_VEHICLE_MS : VARIANT_WINDOW_WALKING_MS;
+        // The same plate again belongs to its own capture, before any look-alike's.
+        Long exact = recent.get(plate);
+        if (exact!=null && now-exact<=window) { recent.put(plate,now); return true; }
         for (Map.Entry<String,Long> e:recent.entrySet()) {
             if (now-e.getValue()>window || !PlateRules.variant(e.getKey(),plate)) continue;
             e.setValue(now);
@@ -1054,12 +1072,19 @@ public class PatrolCamera extends Plugin {
                 lastPlateAt = now;
                 if (!seen.add(plate)) continue;
                 ReadVotes.Car car = votes.add(plate,now,vehicle ? VARIANT_WINDOW_VEHICLE_MS : VARIANT_WINDOW_WALKING_MS,at);
+                long gap = vehicle ? 900 : 1500;
+                if (hotPlates.capture(plate,now,gap,vehicle ? VARIANT_WINDOW_VEHICLE_MS : VARIANT_WINDOW_WALKING_MS)) {
+                    lastSeen.put(plate,now); emitted.add(plate); recent.put(plate,now);
+                    if (!emitSighting(frame,rotation,at,plate,rawText(line),shifted(box,read.left,read.top),visible,false,badgeFor(plate,now,vehicle),regState,now,0)) {finish();break;}
+                    // A look-alike already captured for this group keeps its own counts.
+                    if (car.captured==null) car.captured = plate;
+                    continue;
+                }
                 if (recentlyCaptured(plate,now,vehicle,frame,rotation,visible,shifted(box,read.left,read.top))) { reportVotes(car,now); continue; }
                 Long previous = lastSeen.put(plate,now);
                 // A plate must be read in two frames close together before it is captured. At an
                 // angle consecutive reads often differ by one character (8/0, V/Y): an earlier
                 // frame's variant of this reading agrees too, and is offered at review.
-                long gap = vehicle ? 900 : 1500;
                 String agreeing = previous!=null && now-previous<=gap ? plate : null;
                 if (agreeing==null) for (Map.Entry<String,Long> seenBefore:lastSeen.entrySet()) {
                     String other = seenBefore.getKey();
@@ -1072,6 +1097,7 @@ public class PatrolCamera extends Plugin {
                 String capture = car.captureReading(plate);
                 emitted.add(plate); emitted.add(agreeing); emitted.add(capture);
                 recent.put(capture,now);
+                hotPlates.captured(capture,now);
                 for (String other:car.votes().keySet()) {
                     if (other.equals(capture) || !variantsReported.add(capture+"|"+other)) continue;
                     variants++;

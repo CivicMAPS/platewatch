@@ -91,7 +91,8 @@ export function distanceM(a: Pick<GeoFix, 'latitude' | 'longitude'>, b: Pick<Geo
 
 /**
  * Plates that are never merged into another car by the 2.1 links (badge, 2 edits): hot-list plates
- * (officer safety, PR #19 review). The earlier same-plate rule is unchanged.
+ * (officer safety, PR #19 review). Nor is one taken as a misread of a queued look-alike, which would
+ * skip its check and alert (review of 99c904f, PW01); only the same plate again is the same car.
  */
 export type Protected = (plate: string) => boolean;
 
@@ -100,6 +101,7 @@ export function isDuplicate(a: DedupCandidate, b: DedupCandidate, config: DedupC
   const link = carLink(a, b);
   if (!link) return false;
   if (link !== 'plate' && isProtected && (isProtected(a.plate) || isProtected(b.plate))) return false;
+  if (isProtected?.(b.plate) && plateKey(a.plate) !== plateKey(b.plate)) return false;
   if (Math.abs((a.lastAt ?? a.at) - b.at) > config.windowMs) return false;
   const near = a.lastLocation ?? a.location;
   if (!near || !b.location) return false;

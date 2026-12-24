@@ -28,13 +28,18 @@ export const isNative = () => Capacitor.isNativePlatform();
  */
 export const WRITE_CHUNK_BYTES = 3 * 1024 * 1024;
 
-/** Write a Blob to the app cache a chunk at a time; returns the file's URI. */
+/** Write a Blob to the app cache a chunk at a time; returns the file's URI. A write that fails leaves no part of the file behind. */
 export async function writeCacheFile(blob: Blob, filename: string): Promise<string> {
   let uri = '';
-  for (let at = 0; at === 0 || at < blob.size; at += WRITE_CHUNK_BYTES) {
-    const data = await blobToBase64(blob.slice(at, at + WRITE_CHUNK_BYTES));
-    if (at === 0) uri = (await Filesystem.writeFile({ path: filename, data, directory: Directory.Cache, recursive: true })).uri;
-    else await Filesystem.appendFile({ path: filename, data, directory: Directory.Cache });
+  try {
+    for (let at = 0; at === 0 || at < blob.size; at += WRITE_CHUNK_BYTES) {
+      const data = await blobToBase64(blob.slice(at, at + WRITE_CHUNK_BYTES));
+      if (at === 0) uri = (await Filesystem.writeFile({ path: filename, data, directory: Directory.Cache, recursive: true })).uri;
+      else await Filesystem.appendFile({ path: filename, data, directory: Directory.Cache });
+    }
+  } catch (e) {
+    await removeCacheFile(filename);
+    throw e;
   }
   return uri;
 }

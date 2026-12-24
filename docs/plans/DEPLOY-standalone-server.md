@@ -865,8 +865,8 @@ follow-up fixes), #161 (the map compass) and #162 (version 1.9.0). Nothing under
 | P6 | Rollout | Task definition `:29`, rollout `COMPLETED`, 1 of 1 running on `7e3ebd38…`, no failed tasks. Task log: `listening on :8787`, no error lines |
 | P7 | Live checks | `GET /api/health` ok, 1.9.0, features unchanged, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/` 200; the live console script carries the saved Maps key |
 | Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
-| P8 | Handset smoke checks (§5), plus the new Overview, scanning a street and side with real GPS, and the compass over Google Maps | Open |
-| P10 | Tag `v1.9.0` on `4f744fc` | Open: the owner pushes it after P8 |
+| P8 | Handset smoke checks (§5), plus the new Overview, scanning a street and side with real GPS, and the compass over Google Maps | Open: the release was tagged before these checks were reported |
+| P10 | Tag `v1.9.0` on `4f744fc` | Done 24/12/2026: the owner published the GitHub release "PlateWatch 1.9.0", which created the tag. Tag build (run 51606277023) green (test, backend, infrastructure, apk): APK signed with the release key and published for in-app updates (`latest.json` 1.9.0, version code 798, published 14:43 UTC); the live server offers it |
 
 **Rollback.** Set the service back to task definition `:28`: that image runs on this schema (R3). Or restore
 `pre-v190-20261224`, losing later writes.

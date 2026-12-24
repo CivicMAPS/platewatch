@@ -3,7 +3,7 @@ import { html, nothing, type TemplateResult } from 'lit-html';
 import { getLists } from '../../lib/db';
 import { segmentName } from '../../lib/displayText';
 import { geo } from '../../lib/geo';
-import { centreFor, pointsFor } from '../../lib/kerbPositions';
+import { centreFor, guessedPosition, pointsFor } from '../../lib/kerbPositions';
 import { councilInUse, councilProvider, searchHome } from '../../lib/listIndex';
 import { isActiveList, policyContext } from '../../lib/listPolicy';
 import { nearbySegments } from '../../lib/patrolProximity';
@@ -74,7 +74,7 @@ export function chooseListView(_p: Record<string, string>, app: App): View {
       const now = Date.now();
       const q = query.trim();
       const kerbs = lists.filter(isKerb);
-      const near = loaded && !q && geo.state.status === 'fix' ? nearbySegments(kerbs, pointsFor, geo.state.fix, now, app.settings.accuracyWarnMetres, centreFor) : null;
+      const near = loaded && !q && geo.state.status === 'fix' ? nearbySegments(kerbs, pointsFor, geo.state.fix, now, app.settings.accuracyWarnMetres, centreFor, guessedPosition) : null;
       const byId = new Map(kerbs.map((l) => [l.id, l]));
       const rows = (ids: ReadonlySet<string>) => (near?.order ?? []).filter((id) => ids.has(id)).map((id) => byId.get(id)!);
       const results = q ? search(q) : [];

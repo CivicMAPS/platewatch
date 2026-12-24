@@ -2784,6 +2784,24 @@ async function main() {
     await waitPlate('HBC327');
     await p2.click('[data-testid=dismiss]');
     await waitPlate('MWD552');
+    // PR 159 review: the last plate is reviewed from a run on another list, which gets the next capture.
+    const other = await p2.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => {
+        const tx = e.target.result.transaction(['lists', 'observations']);
+        tx.objectStore('observations').getAll().onsuccess = (o) => {
+          const own = o.target.result.find((x) => x.plate === 'MWD552' && x.status === 'active').listId;
+          tx.objectStore('lists').getAll().onsuccess = (l) => {
+            const run = l.target.result.find((x) => x.type === 'timed' && x.id !== own && x.restrictions.length);
+            res({ own: l.target.result.find((x) => x.id === own).name, id: run.id, name: run.name });
+          };
+        };
+      };
+    }));
+    await p2.goto(`${ORIGIN}/#/scan/${other.id}`);
+    await p2.reload({ waitUntil: 'networkidle0' });
+    await p2.waitForSelector('[data-testid=patrol-note]', { visible: true, timeout: 20000 });
+    await waitPlate('MWD552');
+    if (!(await p2.$eval('header', (h) => h.textContent)).includes(other.own)) throw new Error('a restored plate is not shown under its own list');
     if ((await kvKeys()).length !== 1) throw new Error('Restored permit did not retire independently of the timing');
     const restoredPlate = await p2.$eval('[data-testid=plate-input]', (e) => e.value);
     const restoredNote = await p2.$eval('[data-testid=patrol-note]', (e) => e.textContent.trim());
@@ -2796,6 +2814,18 @@ async function main() {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) => res(ev.target.result.filter((o) => o.plate === 'MWD552' && o.status === 'active').length); };
     }));
     if (kept !== 1) throw new Error(`MWD552 timings running after the restored review: ${kept}`);
+    if (await p2.$('[data-testid=advance-stay]')) await p2.click('[data-testid=advance-stay]');
+    await p2.click('[data-testid=next-scan]');
+    await p2.waitForSelector('[data-testid=manual-entry]:not([disabled])', { visible: true, timeout: 20000 });
+    await p2.click('[data-testid=manual-entry]');
+    await p2.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+    await p2.keyboard.type('KRT415');
+    await p2.keyboard.press('Enter');
+    await p2.waitForSelector('[data-testid=next-scan]', { visible: true, timeout: 20000 });
+    const recordedOn = await p2.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.find((x) => x.plate === 'KRT415')?.listId); };
+    }));
+    if (recordedOn !== other.id) throw new Error(`capture after the restored review recorded on ${recordedOn}, not the run's list ${other.id}`);
     await p2.evaluate((old) => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => {
         const tx = e.target.result.transaction('kv', 'readwrite');

@@ -1,7 +1,7 @@
 /** Owner 24/12/2026: the segment the handset is on is applied to Scan, and the officer can change it. */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { getScanPick, pickEnded, scanTarget, setScanPick, type ScanPick } from '../src/lib/scanTarget';
-import type { LatLng } from '../src/lib/segmentPosition';
+import { centrePoints, kerbPoints, placedByName, roadReference, type LatLng } from '../src/lib/segmentPosition';
 import type { HotList, StreetSide, TimedList } from '../src/lib/types';
 
 const M = 1 / 111_320;
@@ -152,5 +152,80 @@ describe('another block with the same street names (PR 158 review)', () => {
   it('is not applied from bays further along the block than the handset can be', () => {
     const bays = kerb('bays-n', 'Main St', 'north', [180, 5], [200, 5]);
     expect(target([south, bays], 60, 8)).toMatchObject({ kind: 'choose', lists: [{ id: 'main-s' }] });
+  });
+});
+
+describe('a position guessed from the street names (PR 158 follow-up)', () => {
+  // The council road reference knows one Main St between First Rd and Second Rd: Alpha's.
+  const ref = roadReference([['1', 'Main St', 'First Rd', 'Second Rd', 0, 0, 0, 200 * M]]);
+  const list = (id: string, side: StreetSide, suburb: string, extra: object = {}) => {
+    const l = kerb(id, 'Main St', side, [0, 0], [200, 0], 'First Rd', 'Second Rd', extra as Partial<TimedList>);
+    return { ...l, segment: { ...l.segment, suburb } } as Placed;
+  };
+  const go = (lists: Placed[]) => scanTarget({
+    lists, pick: null, now: NOW, accuracyLimit: 25,
+    points: (l) => kerbPoints(l, ref, new Map()), centre: (l) => centrePoints(l, ref, new Map()), guessed: (l) => placedByName(l, ref),
+    fix: { latitude: 8 * M, longitude: 100 * M, accuracy: 4, timestamp: NOW, altitude: null, altitudeAccuracy: null, heading: null, speed: null },
+  });
+  const ids = (r: ReturnType<typeof go>) => (r.kind === 'choose' ? r.lists.map((l) => l.id).sort() : r.kind);
+  const alpha = list('alpha-s', 'south', 'Alpha', { roadSegmentId: '1' });
+
+  it('never puts another suburb’s list here, whichever is stored first', () => {
+    const beta = list('beta-n', 'north', 'Beta');
+    expect(ids(go([alpha, beta]))).toEqual(['alpha-s']);
+    expect(ids(go([beta, alpha]))).toEqual(['alpha-s']);
+    expect(ids(go([list('beta-n', 'north', 'Beta', { roadSegmentId: '9' }), alpha]))).toEqual(['alpha-s']);
+  });
+  it('still applies a list of the same suburb, or with none given', () => {
+    expect(go([alpha, list('n', 'north', 'Alpha')])).toMatchObject({ kind: 'ready', list: { id: 'n' } });
+    expect(go([alpha, list('n', 'north', '')])).toMatchObject({ kind: 'ready', list: { id: 'n' } });
+  });
+  // Its own line, no road ID and no suburb: nothing to tell it from either suburb (PR 159 review).
+  const bare = (() => { const l = list('bare-s', 'south', ''); return { ...l, segment: { ...l.segment, points: [{ lat: 2 * M, lng: 0 }, { lat: 2 * M, lng: 200 * M }] } } as Placed; })();
+  it('is not brought back by a third list with no suburb, placed or not', () => {
+    const beta = list('beta-n', 'north', 'Beta');
+    expect(ids(go([alpha, beta, bare]))).toEqual(['alpha-s', 'bare-s']);
+    expect(ids(go([bare, beta, alpha]))).toEqual(['alpha-s', 'bare-s']);
+    expect(ids(go([alpha, list('beta-n', 'north', 'Beta', { roadSegmentId: '9' }), bare]))).toEqual(['alpha-s', 'bare-s']);
+    expect(ids(go([list('a', 'south', 'Alpha'), beta, bare]))).toEqual(['a', 'bare-s', 'beta-n']);
+  });
+  it('is not taken from the names when the list’s own road ID is another road', () => {
+    expect(go([list('n', 'north', '', { roadSegmentId: '2' })]).kind).toBe('no_segment');
+    expect(go([list('n', 'north', '')])).toMatchObject({ kind: 'ready', list: { id: 'n' } });
+  });
+  it('asks when both suburbs are guesses', () => {
+    expect(ids(go([list('a', 'south', 'Alpha'), list('b', 'north', 'Beta')]))).toEqual(['a', 'b']);
+  });
+});
+
+describe('a part of the side still to enter (PR 158 follow-up)', () => {
+  const part = (id: string, from: number, to: number, x: number, extra: object = {}) => {
+    const l = kerb(id, 'Main St', 'north', [x, 5], [x, 5], 'First St', 'Second St', { roadSegmentId: '1', ...extra } as Partial<TimedList>);
+    return { ...l, line: [l.line[0]!], segment: { ...l.segment, ...(from ? { subFrom: `Bay ${from}`, subTo: `Bay ${to}` } : {}) } } as Placed;
+  };
+  const kindIds = (r: ReturnType<typeof target>) => (r.kind === 'choose' ? r.lists.map((l) => l.id).sort() : r.kind);
+
+  it('is not hidden by the entered part beside it', () => {
+    expect(kindIds(target([part('blank', 1, 10, 100, empty), part('next', 11, 20, 121), south], 100, 8))).toEqual(['blank', 'next']);
+  });
+  it('is told apart by its bays when no part is named', () => {
+    const bays = (n: number, x: number) => ({ bayPoints: [{ bay: n, lat: 5 * M, lng: x * M }] });
+    expect(kindIds(target([part('blank', 0, 0, 100, { ...empty, ...bays(3, 100) }), part('next', 0, 0, 121, bays(14, 121)), south], 100, 8))).toEqual(['blank', 'next']);
+  });
+  it('is told apart by parking area or bay sign when the bay numbers are the same', () => {
+    const bay = (x: number, area?: string, sign?: string) => ({ bayPoints: [{ bay: 10, lat: 5 * M, lng: x * M, ...(sign ? { sign } : {}) }], payment: { easyPark: [], payStay: [], ...(area ? { parkingArea: area } : {}) } });
+    const go = (a: object, b: object) => kindIds(target([part('blank', 0, 0, 100, { ...empty, ...a }), part('next', 0, 0, 121, b), south], 100, 8));
+    expect(go(bay(100, '1001'), bay(121, '2002'))).toEqual(['blank', 'next']);
+    expect(go(bay(100, undefined, 'A10'), bay(121, undefined, 'B10'))).toEqual(['blank', 'next']);
+    expect(go(bay(100, '1001'), bay(121, '1001'))).toBe('ready');
+  });
+  it('is not hidden by a permit zone on one part, known only by its extent ID', () => {
+    const zone = (ext: string) => ({ ...part('zone', 0, 0, 100), type: 'permit_zone', councilCode: 'com', rpa: '7', externalId: ext }) as unknown as Placed;
+    const blank = part('blank', 0, 0, 100, { ...empty, externalId: 'com-1:north:all' });
+    expect(kindIds(target([blank, zone('com-1:north:part2'), south], 100, 8))).toEqual(['blank', 'zone']);
+    expect(target([blank, zone('com-1:north:all'), south], 100, 8)).toMatchObject({ kind: 'ready', list: { id: 'zone' } });
+  });
+  it('gives way to an entered list for the same part, named in either order', () => {
+    expect(target([part('blank', 1, 10, 100, empty), part('real', 10, 1, 100), south], 100, 8)).toMatchObject({ kind: 'ready', list: { id: 'real' } });
   });
 });

@@ -416,7 +416,8 @@ export function kerbPermitZone(list: TimedList): PermitZoneList {
   };
 }
 
-function extentId(segment: StreetSegment, externalId?: string): string | null {
+/** The part of a side a list covers, or null for the whole side. */
+export function extentId(segment: StreetSegment, externalId?: string): string | null {
   const bounds = [segment.subFrom, segment.subTo].map((bound) => bound?.trim().toLowerCase().replace(/\s+/g, ' ') ?? '');
   if (bounds.some(Boolean)) return JSON.stringify(bounds.every(Boolean) ? bounds.sort() : bounds);
   const part = externalId?.trim();

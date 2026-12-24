@@ -4,7 +4,7 @@
  * the result on the device. Online only; nothing is sent but the street names.
  */
 import { googleMapsConfigured, loadGoogleMaps } from './googleMaps';
-import { centrePoints, geocodeKey, kerbPoints, roadReference, type GeocodeEntry, type KerbList, type LatLng, type RoadAxisRow, type RoadReference } from './segmentPosition';
+import { centrePoints, geocodeKey, kerbPoints, placedByName, roadReference, type GeocodeEntry, type KerbList, type LatLng, type RoadAxisRow, type RoadReference } from './segmentPosition';
 
 const CACHE_KEY = 'platewatch.kerbGeocodes.v1';
 const MISS_RETRY_MS = 7 * 24 * 60 * 60_000;
@@ -44,6 +44,11 @@ export function pointsFor(l: KerbList): LatLng[] | null {
 /** A list's street centre line (no bay positions), for which side of the street the handset is on. */
 export function centreFor(l: KerbList): LatLng[] | null {
   return centrePoints(l, reference, geocodes);
+}
+
+/** The list's position is only a guess from its street names (segmentPosition.ts). */
+export function guessedPosition(l: KerbList): boolean {
+  return placedByName(l, reference);
 }
 
 let running = false;

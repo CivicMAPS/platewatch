@@ -45,6 +45,12 @@ const SIDE_NAME: Record<StreetSide, string> = { north: 'North side', south: 'Sou
 /** The kerb side in words, for buttons and headings. */
 export const sideName = (side: StreetSide): string => SIDE_NAME[side] ?? '';
 
+/** The part of a side a list covers: "Bay 1 → Bay 10", "From Bay 1", "To Bay 10", or empty for the whole side. */
+export function partText(seg: Pick<StreetSegment, 'subFrom' | 'subTo'>): string {
+  const from = seg.subFrom?.trim() ?? '', to = seg.subTo?.trim() ?? '';
+  return from && to ? `${from} → ${to}` : from ? `From ${from}` : to ? `To ${to}` : '';
+}
+
 /** Listing order by side (owner 09/12/2026): one-side kerbs by compass side, both sides last. */
 const SIDE_ORDER: StreetSide[] = ['north', 'south', 'east', 'west', 'odd', 'even', 'centre', 'both'];
 const collator = new Intl.Collator('en-AU', { numeric: true, sensitivity: 'base' });

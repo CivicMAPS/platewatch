@@ -835,3 +835,38 @@ and reach it with the tag: #148, #152, #153, #154 and the rest of #155.
 
 **Rollback.** Set the service back to task definition `:27`: that image runs on this schema (R3). Or restore
 `pre-v180-20261224`, losing later writes.
+
+## 26. Deploy log, 24/12/2026: `4f744fc` (1.9.0)
+
+Agent-run (Claude Code) on the owner's word of 24/12/2026 ("Merge #162 and start the 1.9.0 server deploy", then,
+after the rehearsal, "Testers have been told, put 1.9.0 live"). It deploys `main` at
+`4f744fc9d003f3adb00e67ab6372a3c801cd304c`. #160 (one line of this file) was merged during the deploy and is not in it.
+
+**What it contains:** the handset web app and the version only: #158 and #159 (the Overview page and its
+follow-up fixes), #161 (the map compass) and #162 (version 1.9.0). Nothing under `server/`, `deploy/`,
+`migrations/` or `console/` changed since `f3f3b4a`. Handsets get the changes with the tag.
+
+**Migrations:** none.
+
+**How it was run:** as in §25. The agent's container sets placeholder `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY` variables that take precedence over the owner's `aws login`; unset them first.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `4f744fc` (test, backend, infrastructure, apk). #162's head `1dac3d2`: CI green, Codex completed with no findings | Green |
+| P2 | Notice to the testers that sync may pause | Told: confirmed by the owner before P5 |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:28` (image `d897f92d…`, rollout `COMPLETED`, 1.8.0); manual snapshot `pre-v190-20261224` | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `cdk deploy --method=prepare-change-set` (`pw-4f744fc-v190`) to publish the image | `PlateWatchDns`: no differences. `PlateWatchApp`: image `d897f92d…` → `7e3ebd3868822a2b089d8e027dbbba52caaa629cd0d4ca213bcea2dc479bdca7`, nothing else; 3 changes omitted as mangled non-ASCII text. Change set (task definition replaced, service modified) deleted unexecuted |
+| R1 | Restored `pre-v190-20261224` to `platewatch-rehearsal-v190` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `7e3ebd38…`, live configuration with `PGHOST` pointed at the copy | No migrations; `listening`; no error lines |
+| R3 | One-off task, previous image `d897f92d…`, against the same copy | `listening`; no error lines |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the synthesised template holds `7e3ebd38…` | Stack `UPDATE_COMPLETE` (13:40 UTC) |
+| P6 | Rollout | Task definition `:29`, rollout `COMPLETED`, 1 of 1 running on `7e3ebd38…`, no failed tasks. Task log: `listening on :8787`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, 1.9.0, features unchanged, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/` 200; the live console script carries the saved Maps key |
+| Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
+| P8 | Handset smoke checks (§5), plus the new Overview, scanning a street and side with real GPS, and the compass over Google Maps | Open: the release was tagged before these checks were reported |
+| P10 | Tag `v1.9.0` on `4f744fc` | Done 24/12/2026: the owner published the GitHub release "PlateWatch 1.9.0", which created the tag. Tag build (run 51606277023) green (test, backend, infrastructure, apk): APK signed with the release key and published for in-app updates (`latest.json` 1.9.0, version code 798, published 14:43 UTC); the live server offers it |
+
+**Rollback.** Set the service back to task definition `:28`: that image runs on this schema (R3). Or restore
+`pre-v190-20261224`, losing later writes.

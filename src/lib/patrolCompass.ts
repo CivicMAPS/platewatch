@@ -57,3 +57,8 @@ export function smoothAzimuth(previous: number | null, next: number, elapsed: nu
   const delta = ((next - previous + 540) % 360) - 180;
   return usableHeading(previous + delta * (1 - Math.exp(-elapsed / 100)))!;
 }
+
+/** The angle for `degrees` closest to the last one drawn, so an animated needle never spins the long way round. */
+export function nearestTurn(previous: number | null, degrees: number): number {
+  return previous === null ? degrees : previous + ((((degrees - previous) % 360) + 540) % 360) - 180;
+}

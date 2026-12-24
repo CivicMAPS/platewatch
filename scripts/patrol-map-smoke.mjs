@@ -63,6 +63,9 @@ try {
   }), 'Keep north clear of navigation and the officer ring above timing dots');
   const dial = '[data-testid=compass]';
   await page.waitForSelector('[aria-label="GPS course E, 90 degrees"]');
+  // The longest caption still fits beside the screen edge.
+  assert.match(await page.$eval(dial, el => el.textContent), /GPS · Enable/);
+  assert.ok(await page.$eval(dial, el => el.lastElementChild.getBoundingClientRect().right <= innerWidth));
   await page.evaluate(() => window.moveFix(144.95, 3, 0, null));
   await page.waitForSelector('[aria-label="North up, heading unavailable"]');
   await page.waitForSelector('[data-testid=heading-wedge]', { hidden: true });
@@ -76,7 +79,25 @@ try {
   assert.match(await page.$eval(dial, el => el.textContent), /North up/);
   await page.evaluate(() => window.orient(90, true));
   await page.waitForSelector('[aria-label="Device heading W, 270 degrees"]');
-  assert.equal(await page.$eval('[data-testid=compass-needle]', el => el.getAttribute('transform')), 'rotate(270 26 25)');
+  assert.equal(await page.$eval('[data-testid=compass-needle]', el => (Number(/rotate\((-?\d+)deg\)/.exec(el.style.transform)[1]) + 360) % 360), 270);
+  // Round, in the style and on the axis of the buttons above it, with no text cut off (owner, 24/12/2026).
+  assert.deepEqual(await page.evaluate(() => {
+    const [face, caption] = document.querySelector('[data-testid=compass]').children;
+    const button = document.querySelector('[aria-label="Settings"]');
+    const [f, b, c] = [face, button, caption].map(el => el.getBoundingClientRect());
+    const style = el => { const s = getComputedStyle(el); return [s.backgroundColor, s.borderColor, s.boxShadow].join(); };
+    return { round: f.width === f.height && parseFloat(getComputedStyle(face).borderRadius) >= f.width / 2, same: style(face) === style(button),
+      axis: Math.abs(f.left + f.width / 2 - b.left - b.width / 2) < 1, clear: f.top - b.bottom, inside: c.right <= innerWidth && c.left >= 0 };
+  }), { round: true, same: true, axis: true, clear: 8, inside: true });
+  // Large text scales the dial, the buttons and the gap between them together.
+  assert.ok(await page.evaluate(() => {
+    document.documentElement.style.fontSize = '130%';
+    const [f, c] = [...document.querySelector('[data-testid=compass]').children].map(el => el.getBoundingClientRect());
+    const b = document.querySelector('[aria-label="Settings"]').getBoundingClientRect();
+    const ok = f.top > b.bottom && c.right <= innerWidth && Math.abs(f.left + f.width / 2 - b.left - b.width / 2) < 1;
+    document.documentElement.style.fontSize = '';
+    return ok;
+  }), 'Keep the compass clear of the buttons and the screen edge at 130% text');
   assert.equal(await page.$eval('[data-testid=heading-wedge]', el => el.style.transform), 'rotate(270deg)');
   await page.evaluate(() => window.moveFix(144.95));
   assert.match(await page.$eval(dial, el => el.textContent), /W 270°/);

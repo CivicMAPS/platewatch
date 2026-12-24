@@ -170,7 +170,7 @@ PLATEWATCH_TEST_DATABASE_URL=postgres://… npm run smoke:backend  # browser E2E
 
 Select a line or timing to inspect local work. Tap a single pin twice to open its list or choose a timing where pins overlap. Use Layers to switch to the fixed offline view, show nearby lines or plan approximate timing returns. The Lists page shares the optional nearby filter. Scan selection stays manual.
 
-The map stays north up. Tap **Enable** on the compass if prompted. Hold the phone roughly level, with its top edge pointing the way you face. The gold needle and the wedge at your position show the same bearing. Tap the dial for guidance. Metal, magnetic cases and vehicle mounts can affect the reading.
+The map stays north up. Tap **Enable** on the compass if prompted. Hold the phone roughly level, with its top edge pointing the way you face. The round dial sits under the Back and Settings buttons, with the bearing and its source in the label beside it. The gold needle and the wedge at your position show the same bearing. Tap the dial for guidance. Metal, magnetic cases and vehicle mounts can affect the reading.
 
 | Dial label | Meaning |
 |---|---|

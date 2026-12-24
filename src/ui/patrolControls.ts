@@ -1,6 +1,9 @@
 import { html, nothing } from 'lit-html';
 import { icon } from './components';
 
+/** The map's round control, as in EnforcementMAPS; the caller gives the size. */
+export const mapRound = 'grid place-items-center rounded-full border border-primary-light bg-primary-dark text-white shadow-lg';
+
 export function patrolControls(options: {
   street?: { heading: string; side?: string; name: string; detail: string; open: () => void };
   zone?: string;
@@ -10,7 +13,7 @@ export function patrolControls(options: {
   navigate: (path: string) => void;
   inspect: () => void;
 }) {
-  const button = 'grid h-12 w-12 place-items-center rounded-full border border-primary-light bg-primary-dark text-white shadow-lg';
+  const button = `${mapRound} h-12 w-12`;
   return html`
     <div class="pointer-events-none [&>*]:pointer-events-auto absolute left-3 right-20 top-3 z-20 flex max-w-md flex-col items-start gap-2 font-mono text-xs font-bold">
       ${options.zone ? html`<button class="flex min-h-11 max-w-full items-center gap-2 rounded-lg border border-primary-light bg-primary-dark px-3 uppercase text-white shadow-lg"

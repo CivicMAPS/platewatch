@@ -1,10 +1,17 @@
 import { html, nothing, render, svg } from 'lit-html';
 import { ref } from 'lit-html/directives/ref.js';
-import { declination, deviceAzimuth, facing, smoothAzimuth, type Bearing, type OrientationSample } from '../lib/patrolCompass';
+import { declination, deviceAzimuth, facing, nearestTurn, smoothAzimuth, type Bearing, type OrientationSample } from '../lib/patrolCompass';
 import { headingLabel, usableHeading } from '../lib/patrolMap';
 import type { GeoFix } from '../lib/types';
+import { mapRound } from './patrolControls';
 
 type Permission = { requestPermission?: (absolute?: boolean) => Promise<string> };
+
+/** Ticks every 10° round the rim, open where the cardinal letters sit. */
+const TICKS = Array.from({ length: 36 }, (_, i) => i * 10).filter((d) => Math.min(d % 90, 90 - (d % 90)) > 10).map((d) => {
+  const [x, y] = [Math.sin(d * Math.PI / 180), -Math.cos(d * Math.PI / 180)];
+  return `M${(28 + 21.5 * x).toFixed(1)} ${(28 + 21.5 * y).toFixed(1)}L${(28 + 24.5 * x).toFixed(1)} ${(28 + 24.5 * y).toFixed(1)}`;
+}).join('');
 
 // Re-entering Map from a list should not require a second tap. Never persist readings.
 let enabledThisPage = false;
@@ -18,6 +25,8 @@ export function patrolCompass(notice: (message: string) => void) {
   let course: number | null = null;
   let correction: number | null = null;
   let magnetic = false;
+  /** The needle's angle, counted past 360 so a turn through north takes the short way. */
+  let turn: number | null = null;
   let azimuth: number | null = null;
   let lastSample = 0;
   let lastDraw = -Infinity;
@@ -41,6 +50,7 @@ export function patrolCompass(notice: (message: string) => void) {
       wedge.style.display = degrees === null ? 'none' : '';
       wedge.style.transform = `rotate(${degrees ?? 0}deg)`;
     }
+    turn = degrees === null ? null : nearestTurn(turn, degrees);
     if (!dial) return;
     const label = degrees === null ? 'North up' : headingLabel(degrees);
     const source = value?.source === 'GPS' ? 'GPS course' : value?.source === 'True' ? 'Facing · true north'
@@ -48,20 +58,28 @@ export function patrolCompass(notice: (message: string) => void) {
     dial.title = granted ? 'About this direction' : 'Enable handset compass';
     dial.setAttribute('aria-label', value ? `${source} ${label}, ${degrees} degrees` : 'North up, heading unavailable');
     render(html`
-      <svg width="52" height="48" viewBox="0 0 52 48" aria-hidden="true">
-        <circle cx="26" cy="25" r="17" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-dasharray="1 3.45"/>
-        <g fill="currentColor" text-anchor="middle" font-weight="700" font-size="9">
-          <text x="26" y="9" fill="var(--civic-accent)">N</text>
-          <text x="48" y="28">E</text><text x="4" y="28">W</text><text x="26" y="48">S</text>
-        </g>
-        ${value ? svg`<g data-testid="compass-needle" transform=${`rotate(${degrees} 26 25)`}>
-          <path d="M26 11L32 29L26 26L20 29Z" fill="var(--civic-accent)"/>
-          <path d="M26 39L22 29L26 28L30 29Z" fill="white" opacity=".6"/>
-        </g>` : nothing}
-      </svg>
-      <span class="font-mono text-xs font-bold leading-none">${value ? `${label} ${degrees}°` : label}</span>
-      <span class="text-[10px] leading-none text-white/80">${!granted ? (value ? 'GPS · Enable' : 'Enable') : value?.source ?? 'No bearing'}</span>
+      <span class="${mapRound} h-14 w-14 group-active:border-accent group-focus-visible:border-accent">
+        <svg class="h-full w-full" viewBox="1 1 54 54" aria-hidden="true">
+          <path d=${TICKS} stroke="currentColor" stroke-opacity=".5"/>
+          <g fill="currentColor" text-anchor="middle" font-weight="700" font-size="9">
+            <text x="28" y="11.5" font-size="10" fill="var(--civic-accent)">N</text>
+            <text x="48.5" y="31.2">E</text><text x="7.5" y="31.2">W</text><text x="28" y="51">S</text>
+          </g>
+          ${value ? svg`<g data-testid="compass-needle" class="origin-[28px_28px] transition-transform duration-150 ease-linear motion-reduce:transition-none">
+            <path d="M28 12L33 28H23Z" fill="var(--civic-accent)"/>
+            <path d="M28 44L23 28H33Z" fill="currentColor" fill-opacity=".6"/>
+          </g>` : nothing}
+          <circle cx="28" cy="28" r="2.5" fill="var(--civic-primary-dark)" stroke="currentColor" stroke-width="1.5"/>
+        </svg>
+      </span>
+      <span class="flex flex-col items-center gap-0.5 rounded-lg border border-primary-light bg-primary-dark px-1.5 py-1 leading-none whitespace-nowrap text-white shadow-lg">
+        <span class="font-mono text-xs font-bold leading-none">${value ? `${label} ${degrees}°` : label}</span>
+        <span class="text-[10px] leading-none text-white/80">${!granted ? (value ? 'GPS · Enable' : 'Enable') : value?.source ?? 'No bearing'}</span>
+      </span>
     `, dial);
+    // Set from script: the content security policy drops a style attribute in the markup.
+    const needle = dial.querySelector<SVGElement>('[data-testid=compass-needle]');
+    if (needle) needle.style.transform = `rotate(${turn}deg)`;
   }
 
   function reset() {
@@ -154,6 +172,6 @@ export function patrolCompass(notice: (message: string) => void) {
     marker,
     googleMarker(el?: SVGElement) { google = el; draw(); },
     button: () => html`<button type="button" ${ref(attach)} data-testid="compass" @click=${explain}
-      class="absolute top-32 right-3 z-20 flex h-[76px] w-[76px] flex-col items-center justify-center gap-0.5 rounded-2xl border border-primary-light/60 bg-primary-dark text-white shadow-lg"></button>`,
+      class="group absolute top-31 right-2 z-20 flex flex-col items-end gap-1 landscape:flex-row-reverse landscape:items-center focus:outline-none"></button>`,
   };
 }

@@ -4,7 +4,7 @@
  * (35g). Every screen is a query over the records on this device (`src/lib/history.ts`).
  */
 import { html, nothing, type TemplateResult } from 'lit-html';
-import { getAllObservations, getAllScans, getLists } from '../../lib/db';
+import { countDismissed, getAllObservations, getAllScans, getLists } from '../../lib/db';
 import { alertsFor, dayOf, dayRows, scansOn, searchPlate, type AlertKind, type AlertRow, type ListHit, type PlateSearch } from '../../lib/history';
 import { formatInfringementNumber } from '../../lib/infringement';
 import { permitValidity } from '../../lib/permit';
@@ -103,6 +103,7 @@ export function alertsView(_p: Record<string, string>, app: App): View {
 /** 35c: scan history by day, with plate search. */
 export function historyView(_p: Record<string, string>, app: App): View {
   let days: ReturnType<typeof dayRows> = [];
+  let dismissedCount = 0;
   let loaded = false;
   let plate = '';
   const map = scanLocationMap(() => app.update(), {
@@ -116,6 +117,7 @@ export function historyView(_p: Record<string, string>, app: App): View {
   return {
     async mount() {
       const scans = await getAllScans();
+      dismissedCount = await countDismissed();
       days = dayRows(scans);
       loaded = true;
       map.setScans(scans);
@@ -146,6 +148,12 @@ export function historyView(_p: Record<string, string>, app: App): View {
                   </a></li>`,
                 )}</ul>`
               : html`<div class="mt-2">${emptyState('No scans yet', '')}</div>`}
+          ${loaded && dismissedCount
+            ? html`<a href="#/dismissed" class="card mt-4 flex items-center justify-between gap-3" data-testid="dismissed-link">
+                <span class="font-semibold">Dismissed captures</span>
+                <span class="flex items-center gap-2">${statusPill('dismissed', String(dismissedCount))}<span class="text-neutral-500">${icon('chevron')}</span></span>
+              </a>`
+            : nothing}
           <p class="mt-3 text-xs text-neutral-600">This device${retention ? ` · kept ${retention} days` : ''}</p>
         `)}`;
     },

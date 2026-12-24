@@ -23,7 +23,7 @@ the whole workflow and life cycle with a real, persistent database:
 
 | Life cycle | Device (PlateWatch) | Backend (PostgreSQL) | Console (CommandMAPS stand-in) |
 |---|---|---|---|
-| Lists (WS5, owner 07/12) | Every list made, edited, imported, restored or deleted is queued with the change and synced; lists changed elsewhere are pulled at each sync (Home reloads) | `lists` (whole list, last edit wins by its `updatedAt`, deletions kept) | **Lists**: every shared list; managers publish lists from a PlateWatch backup file and delete them |
+| Lists (WS5, owner 07/12) | Every list made, edited, imported, restored or deleted is queued with the change and synced; lists changed elsewhere are pulled at each sync (the overview and Lists reload) | `lists` (whole list, last edit wins by its `updatedAt`, deletions kept) | **Lists**: every shared list; managers publish lists from a PlateWatch backup file and delete them |
 | Tags across handsets (WS5) | Tags made on another handset arrive at the next sync | `plate_tags.change_no` | **Tagged vehicles** |
 | Sightings | Every scan, timing and hot-list event is queued in an outbox in the same transaction as the change, then synced | `scans`, `observations`, `hot_events` | **Sightings** feed with thumbnails and payment checks |
 | Hot-list hit (owner 25/11) | Blocking pop-up: plate, make, type, colour, alert message, More information (history, interactions, known locations, owner description); **CODE 1**, **Confirmed — interaction** (`interaction`) or **Dismiss** (`safe_clear`: logged quietly with time and location; owner 12/12) + optional note; no answer by the deadline → handset raises a **soft Code 1** | `hot_hits`, `alerts`, `alert_events` | Amber soft Code 1 banner for dispatch and the officer's team supervisor (or the fallback); acknowledge = radio requested → **radio OK** or **no response → Code 1** |
@@ -407,7 +407,7 @@ adds `alerts.version` for S1c); 019 adds `duty_sessions`; 029 adds Code 2 / Code
   and writes nothing; the console checks every batch of a file before it publishes the first.
   `GET /api/console/lists` returns `council`. Handset `PUT /api/lists/:id` is not guarded (an
   outbox retry would never clear); officer lists stay with their officer.
-- **Console Lists page** (owner 16/12/2026): search as on the handset's Home (street, cross
+- **Console Lists page** (owner 16/12/2026): search as on the handset's Lists page (street, cross
   streets, suburb, IDs, PayStay, meters, sign codes, plates and permit numbers; every word must
   match), filters for type, source, PEA and RPA, *Show* duplicates (two or more lists on one kerb:
   street, cross streets in either order, side and part, street types abbreviated), kerbs with no

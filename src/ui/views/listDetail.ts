@@ -32,7 +32,7 @@ import { listPermissions, policyContext } from '../../lib/listPolicy';
 import { DISMISS_LABEL, FLAG_LABEL } from '../../lib/dismissal';
 import { describeVehicle } from '../../lib/vehicle';
 import { banner, header, icon, inlineItems, LIST_TYPE_META, page, plateBadge, riskPill, statusPill, typeChip, UrlBag, type StatusKind } from '../components';
-import { segmentLabel } from './home';
+import { segmentLabel } from '../kerbCard';
 import { isPlaceholderList, reportsForList, type RestrictionReport } from '../../lib/restrictionReport';
 import { getOutbox } from '../../lib/db';
 import { listsLocal } from '../../lib/backend';
@@ -112,7 +112,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
     const found = await getList(id);
     if (!found) {
       app.toast('List not found.', 'error');
-      app.navigate('/', true);
+      app.navigate('/lists', true);
       return;
     }
     list = found;
@@ -157,7 +157,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
     try { await deleteList(list.id); }
     catch (e) { return app.toast((e as Error).message, 'error'); }
     app.toast('List deleted.', 'success');
-    app.navigate('/', true);
+    app.navigate('/lists', true);
   };
 
   const observationRow = (o: Observation, now: number): TemplateResult => {
@@ -379,14 +379,14 @@ export function listDetailView(params: Record<string, string>, app: App): View {
       urls.revokeAll();
     },
     render() {
-      if (!list) return html`${header({ title: 'Loading…', back: () => app.navigate('/') })}`;
+      if (!list) return html`${header({ title: 'Loading…', back: () => app.navigate('/lists') })}`;
       const l = list;
       const now = Date.now();
       const perm = listPermissions(l, policy, now);
       return html`${header({
           title: l.name,
           subtitle: LIST_TYPE_META[l.type].label,
-          back: () => location.hash.endsWith('?from=map') ? app.back('/map') : app.navigate('/'),
+          back: () => location.hash.endsWith('?from=map') ? app.back('/map') : app.navigate('/lists'),
           actions: html`${l.type === 'timed' || l.type === 'permit_zone' ? html`<button class="btn-chrome" aria-label="Show on map" data-testid="list-map" @click=${() => app.navigate(`/map?list=${encodeURIComponent(l.id)}`)}>${icon('map')}</button>` : nothing}
           ${perm.edit ? html`<button type="button" class="btn-chrome" aria-label="Edit list" data-testid="edit-list" @click=${() => app.navigate(`/list/${l.id}/edit`)}>${icon('edit')}</button>` : nothing}`,
         })}

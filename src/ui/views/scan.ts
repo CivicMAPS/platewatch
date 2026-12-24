@@ -117,7 +117,7 @@ import {
 } from '../components';
 import { evidenceViewer } from '../evidenceViewer';
 import { clearsThreshold, PERMIT_CONFIDENCE_FLOOR, readConfidence, type ReadConfidence } from '../../lib/reviewConfidence';
-import { segmentLabel } from './home';
+import { segmentLabel } from '../kerbCard';
 import { isEmptyManualCapture, noReadEvent, regoCheckFor } from '../../lib/regoCheck';
 import { showSoftKeyboard } from '../../lib/softKeyboard';
 

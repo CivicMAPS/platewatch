@@ -24,7 +24,9 @@ import { App } from './ui/app';
 import { installAccount } from './lib/account';
 import { dutyChipButton, mountSignInGate } from './ui/signInGate';
 import { setHeaderChip } from './ui/components';
-import { homeView, newListTypeView } from './ui/views/home';
+import { chooseListView } from './ui/views/chooseList';
+import { listsView, newListTypeView } from './ui/views/lists';
+import { overviewView } from './ui/views/overview';
 import { dismissedView } from './ui/views/dismissed';
 import { importView } from './ui/views/importView';
 import { listDetailView } from './ui/views/listDetail';
@@ -48,7 +50,9 @@ const root = document.getElementById('app');
 if (!root) throw new Error('#app root missing');
 
 const app = new App(root)
-  .route('/', homeView)
+  .route('/', overviewView)
+  .route('/lists', listsView)
+  .route('/choose', chooseListView)
   .route('/new', newListTypeView)
   .route('/new/:type', listFormView)
   .route('/list/:id', listDetailView)

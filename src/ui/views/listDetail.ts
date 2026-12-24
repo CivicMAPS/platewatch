@@ -1,3 +1,4 @@
+import { partText } from '../../lib/displayText';
 import { paymentLines, restrictionPaymentLabel } from '../../lib/payment';
 import { zoneLabel } from '../../lib/listIndex';
 import { markListUsed } from '../../lib/recentLists';
@@ -189,7 +190,7 @@ export function listDetailView(params: Record<string, string>, app: App): View {
         <h2 class="section-title">Segment</h2>
         <p class="font-semibold">${segmentLabel(l)}</p>
         ${paymentLines(l.payment).length ? html`<div class="mt-1 flex flex-wrap gap-1.5">${paymentLines(l.payment).map((line) => html`<span class="chip max-w-full border-neutral-300 bg-surface-sunken font-plate text-xs text-neutral-800">${line}</span>`)}</div>` : nothing}
-        ${l.segment.subFrom ? html`<p class="text-sm text-neutral-800">Part of side: ${l.segment.subFrom}${l.segment.subTo ? ` → ${l.segment.subTo}` : ''}</p>` : nothing}
+        ${partText(l.segment) ? html`<p class="text-sm text-neutral-800">Part of side: ${partText(l.segment)}</p>` : nothing}
         ${inlineItems([l.patrolZone || l.patrolZoneName ? zoneLabel(l.patrolZone?.trim() || l.patrolZoneName!.trim(), l.patrolZoneName?.trim()) : '', l.rpa ? `RPA ${l.rpa}` : '', l.segment.suburb, l.segment.side !== 'both' ? `${l.segment.side} side` : 'both sides', l.displayId ? `Segment ${l.displayId}` : l.roadSegmentId ? `Segment ID ${l.roadSegmentId}` : ''].filter(Boolean), 'text-sm text-neutral-600')}
         ${l.bays?.length ? html`<p class="text-sm text-neutral-600">Bays <span class="font-plate">${formatBays(l.bays)}</span>${l.bayPoints?.length ? ` · ${l.bayPoints.length} with a position` : ''}</p>` : nothing}
         ${l.roadReference?.bayPlates?.length ? html`<p class="text-sm text-neutral-600">Source bay plates <span class="font-plate">${l.roadReference.bayPlates.join(', ')}</span></p>` : nothing}

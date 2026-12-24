@@ -1,6 +1,7 @@
 import { patrol, hasPatrol, frameUrlFor, variantCheck, votedReadings, type PlateVariant, type Sighting } from '../../lib/patrol';
 import { isNoList, NO_LIST, openTimings } from '../../lib/noList';
 import { markListUsed } from '../../lib/recentLists';
+import { isActiveList, policyContext } from '../../lib/listPolicy';
 import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
 import { defaultListName } from '../../lib/importer';
 import type { PluginListenerHandle } from '@capacitor/core';
@@ -346,7 +347,20 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /* ───────────────────────────── Camera ───────────────────────────── */
 
+  /**
+   * PR 158 review: an officer's one-day list opened after its day (browser Back, an old link). Plates
+   * already saved are still reviewed; no new capture is taken, and the scanner closes after the review.
+   */
+  let reviewOnly = false;
+  const closeExpired = (): boolean => {
+    if (!reviewOnly || disposed) return reviewOnly;
+    app.toast('That list was for one day only.', 'warn');
+    app.navigate('/', true);
+    return true;
+  };
+
   const startCamera = async () => {
+    if (closeExpired()) return;
     const video = videoRef.value;
     if (!video) return;
     phase = 'starting';
@@ -1326,6 +1340,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (next !== undefined && !takeRemoteList(next)) return;
     // 1.6.0: a plate opened from a patrol alert is done: back to the paused camera, then the next alert.
     if (alertHandoff && nativeActive) { alertHandoff = null; phase = 'live'; app.update(); void backToPatrol(); return; }
+    // The result is gone: off its screen before the next plate opens or the scanner closes.
+    if (reviewOnly) { phase = 'starting'; void reviewNext(); return; }
     if (typedNext && !camera.active) { phase = 'no_camera'; return; }
     if (!camera.active && hasPatrol()) { void reviewNext(); return; }
     phase = camera.active ? 'live' : 'no_camera';
@@ -1433,6 +1449,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
 
   const captureFromFile = async (file: File) => {
+    if (closeExpired()) return;
     manualChain = null;
     manualCount = 0;
     unlockAudio();
@@ -1473,7 +1490,7 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /** `auto`: opened by the result's next button, before the officer is at the next vehicle. */
   const typedCapture = async (auto = false) => {
-    if (disposed) return;
+    if (disposed || closeExpired()) return;
     const selected = list ? structuredClone(list) : null;
     manualChain = 'typed';
     manualCount += 1;
@@ -3726,7 +3743,7 @@ export function scanView(params: Record<string, string>, app: App): View {
             <div class="advance-bar mx-auto mt-2 h-1 w-full max-w-xl overflow-hidden rounded bg-neutral-200" aria-hidden="true"><div class="advance-fill h-full bg-primary"></div></div>
             <p class="sr-only" role="status">Moving to the next ${typedNext() ? 'manual entry' : 'plate'} in ${Math.round(ADVANCE_MS / 1000)} seconds</p>`
           : html`<button type="button" class="btn-primary mx-auto flex w-full max-w-xl py-4 text-md" data-testid="next-scan" ?disabled=${phase === 'saving' || openDecision(r)} @click=${nextScan}>
-              ${typedNext() ? html`${icon('keyboard', 'h-6 w-6', 1.75)} Next manual entry` : html`${icon('camera', 'h-6 w-6', 1.75)} ${fromPatrol && reviewing && queue.length ? 'Next plate' : 'Next scan'}`}
+              ${typedNext() ? html`${icon('keyboard', 'h-6 w-6', 1.75)} Next manual entry` : html`${icon('camera', 'h-6 w-6', 1.75)} ${fromPatrol && reviewing && queue.length ? 'Next plate' : reviewOnly ? 'Done' : 'Next scan'}`}
             </button>`}
       </div>
       ${r.decision.kind === 'timed_flag_check' ? flagSheet(r.decision) : nothing}
@@ -4125,13 +4142,14 @@ export function scanView(params: Record<string, string>, app: App): View {
         app.navigate(`/list/${found.id}`, true);
         return;
       }
+      reviewOnly = !noList && !isActiveList(found, policyContext());
       list = found;
       if (melbourneRoadSegment(found)) {
         void loadMelbourneAddresses().then((index) => {
           if (!disposed && index) { melbourneAddresses = index; app.update(); }
         });
       }
-      if (!noList) markListUsed(found.id);
+      if (!noList && !reviewOnly) markListUsed(found.id);
       let lastRemote = backendState().remoteChanges;
       unsubscribeBackend = onBackendChange(() => {
         const remote = backendState().remoteChanges;
@@ -4164,6 +4182,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         app.toast(`${restored.length === 1 ? '1 plate' : `${restored.length} plates`} from your last patrol to review`, 'info');
         await reviewNext();
       } else await startCamera();
+      if (disposed) return;
       clock = window.setInterval(() => {
         if (phase === 'live') app.update();
       }, 1000);
@@ -4177,7 +4196,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       await Promise.all(listeners.splice(0).map(h => h.remove()));
       if (nativeActive) await patrol.stop();
       for (const q of queue) traceDecision(q, false, 'closed', confidenceOf(q), settings().autoReviewThreshold, q.rt?.permit ? 'permit' : q.rt?.auto ? 'timing' : 'none');
-      await Promise.all(queue.splice(0).map(({s}) => patrol.release({path:s.path})));
+      await Promise.all(queue.splice(0).filter(({s}) => s.path).map(({s}) => patrol.release({path:s.path})));
       clearInterval(clock);
       clearInterval(sampler);
       clearTimeout(pressTimer);

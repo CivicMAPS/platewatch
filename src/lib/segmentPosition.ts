@@ -108,6 +108,17 @@ export function centrePoints(l: KerbList, ref: RoadReference | null, geocodes: R
   return g && 'points' in g && g.points.length ? g.points : null;
 }
 
+/**
+ * The list's position is only a guess from its street names: the road reference has a segment with
+ * those names, but nothing (own points, bays, road segment ID) says it is this list's. Names repeat
+ * between suburbs, so the position may be another suburb's (PR 158 review).
+ */
+export function placedByName(l: KerbList, ref: RoadReference | null): boolean {
+  if (!ref || (l.type === 'timed' && l.bayPoints?.length) || segmentPoints(l.segment)) return false;
+  const id = roadSegmentIdOf(l);
+  return !(id && ref.byId.has(id)) && ref.byName.has(segmentNameKey(l.segment.street, l.segment.fromStreet, l.segment.toStreet));
+}
+
 const M_PER_DEG = 111_320;
 
 /** Metres from `p` to the nearest point of the polyline through `pts` (a single point is a point). */

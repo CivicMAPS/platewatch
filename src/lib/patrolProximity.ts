@@ -100,17 +100,25 @@ export interface NearbySegments<T> {
 /** Lists of one block lie within this of each other's lines (bays on one kerb, the centre line on another list). */
 const SAME_BLOCK_M = 60;
 
+/** Two lists say themselves that they are on different blocks: road segment IDs, else suburbs. */
+export function differentPlace(a: Named, b: Named): boolean {
+  const [idA, idB] = [roadSegmentIdOf(a), roadSegmentIdOf(b)];
+  if (idA && idB) return idA !== idB;
+  const [subA, subB] = [normStreet(a.segment.suburb), normStreet(b.segment.suburb)];
+  return !!subA && !!subB && subA !== subB;
+}
+
 /**
  * Street names repeat between suburbs (PR 158 review): two lists with the same street and cross
  * streets are the same block only when nothing says otherwise: their road segment IDs, then where
  * their lines are, then (with no line to compare) their suburbs.
  */
-function sameBlock(a: Named, b: Named, lineA: readonly LatLng[], lineB: readonly LatLng[] | undefined): boolean {
+function sameBlock(a: Named, b: Named, lineA: readonly LatLng[], lineB: readonly LatLng[] | undefined, guessed: boolean): boolean {
   const [idA, idB] = [roadSegmentIdOf(a), roadSegmentIdOf(b)];
   if (idA && idB) return idA === idB;
-  if (lineB) return lineB.some((p) => distanceToPoints(p, lineA) <= SAME_BLOCK_M) || lineA.some((p) => distanceToPoints(p, lineB) <= SAME_BLOCK_M);
-  const [subA, subB] = [normStreet(a.segment.suburb), normStreet(b.segment.suburb)];
-  return !subA || !subB || subA === subB;
+  // A line guessed from the street names is no evidence that two suburbs are one place.
+  if (lineB && !(guessed && differentPlace(a, b))) return lineB.some((p) => distanceToPoints(p, lineA) <= SAME_BLOCK_M) || lineA.some((p) => distanceToPoints(p, lineB) <= SAME_BLOCK_M);
+  return !differentPlace(a, b);
 }
 
 /**
@@ -126,25 +134,40 @@ export function nearbySegments<T extends Named>(
    * Omitted: `points` is the centre line.
    */
   centre: (item: T) => readonly LatLng[] | null = points,
+  /** The item's position is only a guess from its street names, which another suburb may share. */
+  guessed: (item: T) => boolean = () => false,
 ): NearbySegments<T> | null {
   if (!fix || !(fix.accuracy > 0 && fix.accuracy <= Math.max(accuracyLimit, nearbyAccuracyFloor)) ||
       !(now >= fix.timestamp && now - fix.timestamp <= FRESH_MS)) return null;
   const p = { lat: fix.latitude, lng: fix.longitude };
   const metres = new Map<string, number>();
   const lines = new Map<string, readonly LatLng[]>();
-  let on: T | undefined;
+  const nameKey = (s: Named['segment']) => segmentNameKey(s.street, s.fromStreet, s.toStreet);
   for (const item of items) {
     const line = points(item);
     if (!line?.length) continue;
     lines.set(item.id, line);
     const m = distanceToPoints(p, line);
     metres.set(item.id, m);
-    if (m <= nearbyRadius && (!on || m < metres.get(on.id)!)) on = item;
+  }
+  // A guessed position gives way to a list known to be there that is on a different block.
+  const guesses = new Set(items.filter((item) => (metres.get(item.id) ?? Infinity) <= nearbyRadius && guessed(item)));
+  for (const g of guesses) {
+    const line = lines.get(g.id)!, key = nameKey(g.segment);
+    if (!items.some((a) => !guesses.has(a) && lines.has(a.id) && nameKey(a.segment) === key && differentPlace(a, g)
+      && !guessed(a) && lines.get(a.id)!.some((q) => distanceToPoints(q, line) <= SAME_BLOCK_M))) continue;
+    metres.delete(g.id);
+    lines.delete(g.id);
+  }
+  let on: T | undefined;
+  for (const item of items) {
+    const m = metres.get(item.id);
+    if (m !== undefined && m <= nearbyRadius && (!on || m < metres.get(on.id)!)) on = item;
   }
   if (!on) return null;
   const street = normStreet(on.segment.street);
   const ends = [normStreet(on.segment.fromStreet), normStreet(on.segment.toStreet)].filter((e) => !blank(e));
-  const key = segmentNameKey(on.segment.street, on.segment.fromStreet, on.segment.toStreet);
+  const key = nameKey(on.segment);
   const onLine = lines.get(on.id)!;
   const onEnds = [onLine[0]!, onLine[onLine.length - 1]!];
   const meets = (line: readonly LatLng[] | undefined) => !!line &&
@@ -154,9 +177,9 @@ export function nearbySegments<T extends Named>(
   for (const item of items) {
     const s = item.segment;
     if (item.id === on.id) { onIds.add(item.id); continue; }
-    if (segmentNameKey(s.street, s.fromStreet, s.toStreet) === key) {
+    if (nameKey(s) === key) {
       // The same names on another block: listed only if it really meets this one.
-      if (sameBlock(on, item, onLine, lines.get(item.id))) onIds.add(item.id);
+      if (sameBlock(on, item, onLine, lines.get(item.id), guesses.has(on) || guesses.has(item))) onIds.add(item.id);
       else if (meets(lines.get(item.id))) relatedIds.add(item.id);
       continue;
     }

@@ -1,13 +1,14 @@
 /** How a kerb is drawn wherever it is listed: name, between streets, signs, identifiers and status. */
 import { html, nothing, type TemplateResult } from 'lit-html';
-import { betweenText, controlColour, controlLine, restrictionColour, restrictionLine, segmentName, sideCode, sideName, type SignColour } from '../lib/displayText';
-import type { IdLine } from '../lib/payment';
+import { betweenText, controlColour, controlLine, partText, restrictionColour, restrictionLine, segmentName, sideCode, sideName, type SignColour } from '../lib/displayText';
+import { paymentLines, type IdLine } from '../lib/payment';
 import { permitZoneNow } from '../lib/listIndex';
 import { isAllOtherTimes, nextRestrictionStart, restrictionInForce } from '../lib/restriction';
 import { isPlaceholderList } from '../lib/restrictionReport';
 import { formatUntil } from '../lib/time';
-import type { KerbList } from '../lib/segmentPosition';
+import { normStreet, type KerbList } from '../lib/segmentPosition';
 import type { TimedList } from '../lib/types';
+import { formatBays } from '../lib/importer';
 import { statusPill } from './components';
 
 export function segmentLabel(l: Pick<TimedList, 'segment'>): string {
@@ -72,7 +73,7 @@ export function kerbHead(seg: TimedList['segment'], size: 'row' | 'preview' = 'r
 export function kerbRest(seg: TimedList['segment'], signs?: Pick<TimedList, 'restrictions' | 'untimedControls'>): TemplateResult {
   const k = kerbTitle(seg);
   return html`${k.between ? html`<p class="wrap-anywhere text-sm text-neutral-800" data-testid="kerb-between">${k.between}</p>` : nothing}
-    ${seg.subFrom ? html`<p class="wrap-anywhere text-xs text-neutral-700" data-testid="kerb-sub">${seg.subFrom}${seg.subTo ? ` → ${seg.subTo}` : ''}</p>` : nothing}
+    ${partText(seg) ? html`<p class="wrap-anywhere text-xs text-neutral-700" data-testid="kerb-sub">${partText(seg)}</p>` : nothing}
     ${signs ? kerbSigns(signs) : nothing}`;
 }
 
@@ -102,21 +103,53 @@ export function kerbStatus(l: KerbList, now: number): TemplateResult {
   return isPlaceholderList(l) ? statusPill('restrictions_to_enter') : statusChip(l, now);
 }
 
-export interface KerbLabel { title: string; side: string; between: string; /** Bay or address range. */ part: string; /** The list's name, only when another in `among` reads the same. */ name: string }
+export interface KerbLabel {
+  title: string;
+  side: string;
+  /** Cross streets, with the suburb when another in `among` has the same names in a different one. */
+  between: string;
+  /** Bay or address range. */
+  part: string;
+  /** What tells this list from others in `among` that read the same: its name, else its payment or segment number. */
+  name: string;
+}
 
 const labelOf = (l: KerbList) => ({
   title: segmentName(l.segment.street), side: sideName(l.segment.side), between: betweenText(l.segment.fromStreet, l.segment.toStreet),
-  part: l.segment.subFrom ? `${l.segment.subFrom}${l.segment.subTo ? ` → ${l.segment.subTo}` : ''}` : '',
+  part: partText(l.segment),
 });
+
+/** A list's own identifiers, the most familiar first. */
+const identifiers = (l: KerbList): string[] => l.type === 'permit_zone' ? [`RPA ${l.rpa}`] : [
+  ...paymentLines(l.payment),
+  ...(l.bays?.length ? [`Bays ${formatBays(l.bays)}`] : []),
+  ...(l.displayId || l.roadSegmentId ? [`Segment ${l.displayId ?? l.roadSegmentId}`] : []),
+  ...(l.rpa ? [`RPA ${l.rpa}`] : []),
+];
+
+/** The list's name when no twin has it, else the first identifier no twin has, else the name. */
+function distinct(l: KerbList, twins: readonly KerbList[]): string {
+  if (!twins.length) return '';
+  const name = l.name.trim();
+  if (name && twins.every((t) => t.name.trim() !== name)) return name;
+  const theirs = new Set(twins.flatMap(identifiers));
+  return identifiers(l).find((x) => !theirs.has(x)) ?? name;
+}
 
 /** A kerb list in words where the officer picks one: no two in `among` read the same (PR 158 review). */
 export function kerbLabel(l: KerbList, among: readonly KerbList[]): KerbLabel {
   const mine = labelOf(l);
-  const same = (o: KerbList) => {
+  const start = (o: KerbList) => o.segment.street.trim().slice(0, 3).toLowerCase();
+  const own = start(l), suburb = l.segment.suburb?.trim() ?? '';
+  let elsewhere = false;
+  const twins: KerbList[] = [];
+  for (const o of among) {
     // Cheap test first: `among` can be every list on the device.
-    if (o.id === l.id || o.segment.side !== l.segment.side || (o.segment.subFrom ?? '') !== (l.segment.subFrom ?? '')) return false;
+    if (o.id === l.id || start(o) !== own) continue;
     const its = labelOf(o);
-    return its.title === mine.title && its.between === mine.between && its.part === mine.part;
-  };
-  return { ...mine, name: among.some(same) ? l.name : '' };
+    if (its.title !== mine.title || its.between !== mine.between) continue;
+    if (suburb && normStreet(o.segment.suburb) !== normStreet(suburb)) elsewhere = true;
+    else if (its.side === mine.side && its.part === mine.part) twins.push(o);
+  }
+  return { ...mine, between: elsewhere ? `${mine.between} · ${suburb}` : mine.between, name: distinct(l, twins) };
 }

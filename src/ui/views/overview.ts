@@ -10,7 +10,7 @@ import { geo } from '../../lib/geo';
 import { todaySummary } from '../../lib/history';
 import { officerNumber } from '../../lib/host';
 import { issuedByOfficer, issuedSince } from '../../lib/issuedList';
-import { centreFor, placeUnknownKerbs, pointsFor } from '../../lib/kerbPositions';
+import { centreFor, guessedPosition, placeUnknownKerbs, pointsFor } from '../../lib/kerbPositions';
 import { isActiveList, policyContext } from '../../lib/listPolicy';
 import { NO_LIST_ID } from '../../lib/noList';
 import { awaitingReview } from '../../lib/patrolReview';
@@ -63,7 +63,7 @@ export function overviewView(_p: Record<string, string>, app: App): View {
   const readTarget = (now: number): ScanTarget => {
     const pick = getScanPick();
     const target = scanTarget({
-      lists, points: pointsFor, centre: centreFor, now, pick,
+      lists, points: pointsFor, centre: centreFor, guessed: guessedPosition, now, pick,
       fix: geo.state.status === 'fix' ? geo.state.fix : null, accuracyLimit: app.settings.accuracyWarnMetres,
     });
     if (pickEnded(target, pick)) setScanPick(null);

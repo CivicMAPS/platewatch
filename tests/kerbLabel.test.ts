@@ -1,5 +1,6 @@
 /** PR 158 review: two lists offered together never read the same, and the status names a permit zone. */
 import { describe, expect, it } from 'vitest';
+import { parseImportFile, planImport } from '../src/lib/importer';
 import { kerbLabel, statusText } from '../src/ui/kerbCard';
 import type { StreetSide, TimedList } from '../src/lib/types';
 
@@ -23,6 +24,28 @@ describe('kerb labels', () => {
     const c = list('One'), d = list('Two');
     expect(kerbLabel(c, [c, d]).name).toBe('One');
     expect(kerbLabel(d, [c, d]).name).toBe('Two');
+  });
+});
+
+describe('imported parts with one boundary (PR 158 follow-up)', () => {
+  const HEADER = 'street,from_street,to_street,side,suburb,sub_from,sub_to,parking_area,sign,days,start,end';
+  const imported = () => planImport(parseImportFile([HEADER,
+    'Main St,First Rd,Second Rd,north,Alpha,,Bay 10,1001,2P,Mon-Fri,08:00,18:00',
+    'Main St,First Rd,Second Rd,north,Alpha,,Bay 20,2002,2P,Mon-Fri,08:00,18:00'].join('\n'), 'kerbs.csv').drafts, [], { updateExisting: true }).created as TimedList[];
+  it('shows a lone end boundary', () => {
+    const [a, b] = imported();
+    expect(kerbLabel(a!, [a!, b!]).part).toBe('To Bay 10');
+    expect(text(a!, [a!, b!])).not.toBe(text(b!, [a!, b!]));
+  });
+  it('names the parking area when the names are the same too', () => {
+    const [a, b] = imported().map((l) => ({ ...l, name: 'Main', segment: { ...l.segment, subTo: undefined } }));
+    expect(kerbLabel(a!, [a!, b!]).name).toBe('Parking area 1001');
+    expect(kerbLabel(b!, [a!, b!]).name).toBe('Parking area 2002');
+  });
+  it('gives the suburb when the same names are in two suburbs', () => {
+    const a = list('a', {}, { suburb: 'Alpha', side: 'south' }), b = list('b', {}, { suburb: 'Beta', side: 'north' });
+    expect(kerbLabel(a, [a, b]).between).toBe('first rd & second rd · Alpha');
+    expect(kerbLabel(a, [a]).between).toBe('first rd & second rd');
   });
 });
 

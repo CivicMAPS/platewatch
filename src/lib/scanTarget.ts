@@ -3,8 +3,9 @@
  * by itself; the officer can change it, and is asked whenever GPS alone cannot tell which list it is.
  * Pure: the overview only draws the answer.
  */
+import { extentId } from './engine';
 import { FRESH_MS } from './geo';
-import { nearbyAccuracyFloor, nearbySegments, type SideReading } from './patrolProximity';
+import { differentPlace, nearbyAccuracyFloor, nearbySegments, type SideReading } from './patrolProximity';
 import { isPlaceholderList } from './restrictionReport';
 import { segmentNameKey, type KerbList, type LatLng } from './segmentPosition';
 import type { GeoFix, PlateList } from './types';
@@ -38,9 +39,22 @@ const keyOf = (l: KerbList) => segmentNameKey(l.segment.street, l.segment.fromSt
 
 const chosen = (list: PlateList, by: 'gps' | 'officer'): ScanTarget => ({ kind: isPlaceholderList(list) ? 'blocked' : 'ready', list, by });
 
-/** Lists without restrictions give way to entered ones for the same kerb. */
+const extent = (l: KerbList) => extentId(l.segment, l.type === 'timed' ? l.externalId : undefined);
+const baysOf = (l: KerbList) => (l.type === 'timed' ? [...(l.bays ?? []), ...(l.bayPoints ?? []).map((p) => p.bay)] : []);
+
+/** `entered` covers the same length of kerb as `blank`: the same part of the side, and all its bays where both list them. */
+function sameExtent(entered: KerbList, blank: KerbList): boolean {
+  if (extent(entered) !== extent(blank)) return false;
+  const has = new Set(baysOf(entered));
+  return !has.size || baysOf(blank).every((b) => has.has(b));
+}
+
+/**
+ * Lists without restrictions give way to entered ones for the same kerb, never to a neighbouring
+ * part of it: the signs there are not known (PR 158 review).
+ */
 function withoutCovered(lists: readonly KerbList[]): KerbList[] {
-  return lists.filter((l) => !isPlaceholderList(l) || !lists.some((o) => !isPlaceholderList(o) && keyOf(o) === keyOf(l)
+  return lists.filter((l) => !isPlaceholderList(l) || !lists.some((o) => !isPlaceholderList(o) && keyOf(o) === keyOf(l) && !differentPlace(o, l) && sameExtent(o, l)
     && (o.segment.side === l.segment.side || o.segment.side === 'both' || l.segment.side === 'both')));
 }
 
@@ -48,12 +62,14 @@ export function scanTarget(input: {
   lists: readonly PlateList[];
   points: (l: KerbList) => readonly LatLng[] | null;
   centre: (l: KerbList) => readonly LatLng[] | null;
+  /** The list's position is only a guess from its street names. */
+  guessed?: (l: KerbList) => boolean;
   fix: GeoFix | null;
   now: number;
   accuracyLimit: number;
   pick: ScanPick | null;
 }): ScanTarget {
-  const { lists, points, centre, fix, now, accuracyLimit, pick } = input;
+  const { lists, points, centre, guessed, fix, now, accuracyLimit, pick } = input;
   if (pick?.kind === 'none') return { kind: 'no_list' };
   if (pick?.kind === 'list') {
     const list = lists.find((l) => l.id === pick.id);
@@ -62,7 +78,7 @@ export function scanTarget(input: {
   const age = fix ? now - fix.timestamp : Infinity;
   if (!fix || !(fix.accuracy > 0 && fix.accuracy <= Math.max(accuracyLimit, nearbyAccuracyFloor)) || age < 0 || age > FRESH_MS) return { kind: 'no_gps' };
   const kerbs = lists.filter(isKerb);
-  const near = nearbySegments(kerbs, points, fix, now, accuracyLimit, centre);
+  const near = nearbySegments(kerbs, points, fix, now, accuracyLimit, centre, guessed);
   const closest = near?.metres.get(near.on.id) ?? Infinity;
   const reach = REACH_M + Math.min(fix.accuracy, REACH_ACCURACY_M);
   if (!near || closest > reach) return { kind: 'no_segment' };

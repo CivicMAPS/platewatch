@@ -48,12 +48,21 @@ describe('PW05: a make belongs to the nearest plate', () => {
     const a = line('ABC123', 100, 300), ford = line('FORD', 305, 278, 35, 12);
     // However the reader splits it: every way of the usual formats, with a space or a dash.
     const splits = (p: string): string[] => (p.length < 2 ? [p] : splits(p.slice(1)).flatMap((r) => [p[0] + r, `${p[0]} ${r}`]));
-    for (const next of ['XYZ789', 'AB12CD', '1AB2CD', 'S123ABC', 'XYZ99', 'ABC1Z3'].flatMap(splits).flatMap((p) => [p, p.replaceAll(' ', '-')])) {
+    for (const next of ['XYZ789', 'AB12CD', '1AB2CD', 'S123ABC', 'XYZ99', 'ABC1Z3', '1SA2CD', 'KIA123'].flatMap(splits).flatMap((p) => [p, p.replaceAll(' ', '-')])) {
       const far = line(next, 300, 300, 45, 14);
       const read = plateFromLines([a, far, ford], { width: 450, height: 600 });
       expect([next, read.plate, read.make]).toEqual([next, 'ABC123', undefined]);
       expect([next, readMakeNear([a, far, ford], far, next).make]).toEqual([next, 'Ford']);
     }
+  });
+  it('a registration spelling a make is a plate, never a badge', () => {
+    const a = line('ABC123', 100, 300);
+    for (const text of ['KIA123', 'KIA 123', 'KIA-123', 'VIC KIA 123', 'BMW 12A', 'MG 12 AB']) {
+      expect([text, makeFromText(text)]).toEqual([text, '']);
+      expect([text, plateFromLines([a, line(text, 300, 300, 45, 14)], { width: 450, height: 600 }).make]).toEqual([text, undefined]);
+    }
+    expect(makeFromText('KIA 123 | FORD')).toBe('Ford');
+    expect(makeFromText('KIA EV6')).toBe('Kia');
   });
   it('a badge with a model number is no plate: it still gives its make', () => {
     const a = line('ABC123', 100, 300);
@@ -195,6 +204,18 @@ describe('PW11: a permit and its scan are saved together or not at all', () => {
     expect(await getFlag('PPP111')).toBeUndefined();
     expect((await getScan('p1'))?.outcome).toBe('permit_unconfirmed');
     expect((await getOutbox()).some((x) => x.kind === 'flag' && x.id === 'PPP111')).toBe(false);
+  });
+  it('saves nothing from a form whose scan was deleted or given another plate since', async () => {
+    const gone = scan('p3', 'PPP333'), changed = scan('p4', 'PPP444');
+    await saveScan({ ...changed, plate: 'QQQ444', key: 'QQQ444' });
+    const before = await getOutbox();
+    for (const s of [gone, changed]) {
+      await expect(savePermitOnScan(s, (fresh) => ({ scan: { ...fresh, outcome: 'permit_valid' }, flag: flag(s.plate) }))).rejects.toThrow(/deleted|now QQQ444/);
+      expect(await getFlag(s.plate)).toBeUndefined();
+    }
+    expect(await getScan('p3')).toBeUndefined();
+    expect(await getScan('p4')).toMatchObject({ plate: 'QQQ444', outcome: 'recorded' });
+    expect(await getOutbox()).toEqual(before);
   });
   it('works from the scan and tag as they are now, and saves and queues both', async () => {
     const s = scan('p2', 'PPP222');

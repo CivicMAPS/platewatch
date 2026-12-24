@@ -6,7 +6,7 @@
  * (BADGE_WORDS in plate.ts). The officer confirms both reads, chooses the vehicle type and enters
  * the plate a second time.
  */
-import { BADGE_WORDS, extractPlateCandidates, isPlateVariant, isSameCarPlate, looseKey, normalisePlate, plateState, plateTokens } from './plate';
+import { BADGE_WORDS, extractPlateCandidates, isPlateVariant, isRegistrationLine, isSameCarPlate, looseKey, normalisePlate, plateState, plateTokens } from './plate';
 import { COLOURS } from './vehicle';
 
 /** Badge and model words → make (VEHICLE_MAKES spelling); null for words that name no make. */
@@ -43,12 +43,13 @@ export const SHORT_MAKES: Record<string, string> = { FORD: 'Ford', KIA: 'Kia', A
 /**
  * The make named by badge or model text in a reading ("TOYOTA | 1AB2CD", "HILUX"), or '' when none.
  * Long words also match with OCR look-alikes (T0Y0TA) and inside a longer line; the first make
- * found wins, so a model word and its make agree. `plate` (the plate read) is skipped.
+ * found wins, so a model word and its make agree. `plate` (the plate read) is skipped, and so is any
+ * line that is a registration (KIA 123): it says nothing of the make.
  */
 export function makeFromText(text: string, plate = ''): string {
   const own = normalisePlate(plate);
   // The plate reading itself is never a badge (a personalised plate may spell a model: TESLA3).
-  const tokens = text.toUpperCase().split(/[^A-Z0-9]+/).filter((t) => t && !(own && t === own));
+  const tokens = text.split(/[\n\r|]+/).filter((l) => !isRegistrationLine(l)).join(' ').toUpperCase().split(/[^A-Z0-9]+/).filter((t) => t && !(own && t === own));
   for (const token of tokens) {
     if (SHORT_MAKES[token]) return SHORT_MAKES[token]!;
     const loose = looseKey(token);
@@ -223,6 +224,7 @@ const PLATE_LIKE = /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{5,8}$/;
  * 'maybe': only joined up with a word of four letters or more (XR6 TURBO), so more likely trim.
  */
 function plateLike(text: string): 'yes' | 'maybe' | 'no' {
+  if (isRegistrationLine(text)) return 'yes';
   const make = makeFromText(text), tokens = plateTokens(text);
   // Beside a badge, only a plate standing by itself: KIA EV6 joined up is no plate. Otherwise short
   // pieces side by side, however many (AB 12 CD).

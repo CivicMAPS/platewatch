@@ -350,6 +350,14 @@ export function fitsPlateFormat(plate: string): boolean {
 }
 
 /**
+ * True when a whole line of text is one registration in a general-issue format, however it is split:
+ * KIA 123 and 1 SA 2CD are plates, whatever their pieces spell. A state code beside it is allowed.
+ */
+export function isRegistrationLine(line: string): boolean {
+  return fitsPlateFormat(foldAccents(line)) || fitsPlateFormat(plateTokens(line).join(''));
+}
+
+/**
  * Plate-like enough to capture without the shutter: 6–8 characters with at least one letter
  * and one digit. Sign words (LAWS, CITYOFP), street numbers and badge words are rejected.
  * Shorter readings are almost always a plate cut off at the guide edge (field log 30/11/2026:

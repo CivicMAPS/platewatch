@@ -572,12 +572,16 @@ export async function markScanReviewed(scanId: string, reviewAuto: NonNullable<S
 /**
  * A permit added at the vehicle: the scan and the plate's permit tag, saved and queued together or not
  * at all (review PW11: a tag without its scan would exempt the vehicle). `build` gets the scan and tag
- * as they are now and gives what to save (`flag` null: the plate's tag stays); it may throw.
+ * as they are now and gives what to save (`flag` null: the plate's tag stays); it may throw. Nothing is
+ * saved when the scan was deleted or its plate corrected since it was `shown` (a second tab).
  */
 export async function savePermitOnScan<T extends { scan: ScanRecord; flag: PlateFlag | null }>(shown: ScanRecord, build: (scan: ScanRecord, tag: PlateFlag | undefined) => T): Promise<T> {
   const tx = (await db()).transaction(['scans', 'flags', 'outbox', 'kv'], 'readwrite');
   try {
-    const out = build((await tx.objectStore('scans').get(shown.id)) ?? shown, await tx.objectStore('flags').get(shown.key));
+    const scan = await tx.objectStore('scans').get(shown.id);
+    if (!scan) throw new Error('this scan has been deleted.');
+    if (scan.plate !== shown.plate || scan.key !== shown.key) throw new Error(`this scan's plate is now ${scan.plate}. Open the record again to add the permit.`);
+    const out = build(scan, await tx.objectStore('flags').get(shown.key));
     if (out.flag) {
       const removal = await tx.objectStore('kv').get(FLAG_REMOVAL + out.flag.key) as FlagRemoval | undefined;
       await tx.objectStore('flags').put(tagAfterRemoval(out.flag, removal));

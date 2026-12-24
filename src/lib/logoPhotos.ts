@@ -5,7 +5,7 @@
  */
 import { clampRect, type Rect } from './image';
 import type { TextLine } from './nativeOcr';
-import { comparePlates, extractPlateCandidates, isPlateVariant, plateKey, plateTokens } from './plate';
+import { canonicalPlate, comparePlates, extractPlateCandidates, fitsPlateFormat, isPlateVariant, plateKey, plateTokens } from './plate';
 import type { StoredBundle } from './signer';
 import type { ScanRecord } from './types';
 import { isBadgeText } from './vehicleRead';
@@ -82,10 +82,19 @@ export function searchArea(plate: Rect, photo: { width: number; height: number }
 const characters = (l: TextLine) => plateTokens(l.text).join('');
 const largest = (lines: TextLine[]) => lines.sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? null;
 
+/**
+ * Whether a line reads as this plate. A line that is a registration as a whole is that one only: the
+ * end of 1 ABC 123 is not ABC123. Otherwise any plate read in it counts (VIC 1AB 2CD, 1AB X 2CD).
+ */
+function readsAs(l: TextLine, key: string): boolean {
+  const whole = [l.text, characters(l)].map(canonicalPlate).filter(fitsPlateFormat);
+  return [characters(l), ...(whole.length ? whole : extractPlateCandidates(l.text))].some((c) => plateKey(c) === key);
+}
+
 /** This vehicle's plate in the photo: read exactly, else with look-alike characters (one that differs otherwise may be the next car's). */
 export function findPlate(lines: readonly TextLine[], plate: string): TextLine | null {
   const key = plateKey(plate);
-  return largest(lines.filter((l) => [characters(l), ...extractPlateCandidates(l.text)].some((c) => plateKey(c) === key)))
+  return largest(lines.filter((l) => readsAs(l, key)))
     ?? largest(lines.filter((l) => characters(l).length > 3 && comparePlates(characters(l), plate) !== 'none'));
 }
 

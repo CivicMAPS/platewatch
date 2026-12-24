@@ -1,3 +1,4 @@
+import { isNoList, NO_LIST } from './noList';
 import { db, queue, queued, toMidnight, uid } from './db';
 import { capturedTimingLocation, evaluate, newObservation, resighting, timingMatches } from './engine';
 import { timingPaymentFromScans } from './paymentLookup';
@@ -21,7 +22,7 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
   const lists = await tx.objectStore('lists').getAll();
   const stored = s.observationId ? await obs.get(s.observationId) : undefined;
   const previous = stored && toMidnight(stored);
-  const found = lists.find(l => l.id === s.listId) ?? lists.find(l => l.id === previous?.listId);
+  const found = isNoList(s.listId) ? NO_LIST : lists.find(l => l.id === s.listId) ?? lists.find(l => l.id === previous?.listId);
   const location = capturedTimingLocation(s);
   // Re-check under the regime the scan was taken in: a kerb's list can change type on re-import
   // (timed ↔ permit zone) keeping its ID. A timed capture always holds its restriction or location.

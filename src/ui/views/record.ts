@@ -1,3 +1,4 @@
+import { isNoList, NO_LIST } from '../../lib/noList';
 import { comparePlates, normalisePlate, plateKey, PLATE_STATE_CODES } from '../../lib/plate';
 import { recordVehicle, sightingVehicle, stateSourceLabel, withOfficerState } from '../../lib/vehicleRead';
 import { getAllowLists,getHotLists,getObservations } from '../../lib/db';
@@ -358,7 +359,7 @@ export function recordView(params: Record<string, string>, app: App): View {
       return;
     }
     const [currentList, timing, sightings, outbox] = await Promise.all([
-      getList(s.listId),
+      isNoList(s.listId) ? NO_LIST : getList(s.listId),
       s.observationId ? getObservation(s.observationId) : undefined,
       s.observationId ? getScansForObservation(s.observationId) : [],
       getOutbox(),
@@ -419,7 +420,7 @@ export function recordView(params: Record<string, string>, app: App): View {
     try { await deleteScan(scan.id); }
     catch (e) { return app.toast((e as Error).message, 'error'); }
     app.toast('Record deleted.', 'success');
-    app.navigate(`/list/${scan.listId}`, true);
+    app.navigate(isNoList(scan.listId) ? '/history' : `/list/${scan.listId}`, true);
   };
 
   /** WS3 2.6 (30h.1): manual payment check from the record, for any scan of an open timing. */
@@ -748,7 +749,7 @@ export function recordView(params: Record<string, string>, app: App): View {
       return html`${header({
           title: s.plate,
           subtitle: list ? list.name : 'Scan record',
-          back: () => app.back(`/list/${s.listId}`),
+          back: () => app.back(isNoList(s.listId) ? '/history' : `/list/${s.listId}`),
           actions: s.image.size ? html`<button type="button" class="btn-chrome" aria-label="Share evidence" @click=${share}>${icon('share')}</button>` : undefined,
         })}
         ${page(html`

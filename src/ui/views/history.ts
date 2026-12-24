@@ -11,6 +11,7 @@ import { permitValidity } from '../../lib/permit';
 import { normalisePlate } from '../../lib/plate';
 import { describeVehicle } from '../../lib/vehicle';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate } from '../../lib/time';
+import { isNoList, NO_LIST } from '../../lib/noList';
 import type { Observation, PlateList, ScanRecord, SharedSighting } from '../../lib/types';
 import { host } from '../../lib/host';
 import type { App, View } from '../app';
@@ -36,7 +37,7 @@ async function loadAll(): Promise<{ scans: ScanRecord[]; lists: PlateList[]; obs
   return { scans, lists, observations };
 }
 
-const listName = (lists: readonly PlateList[], id: string) => lists.find((l) => l.id === id)?.name ?? 'Deleted list';
+const listName = (lists: readonly PlateList[], id: string) => isNoList(id) ? NO_LIST.name : lists.find((l) => l.id === id)?.name ?? 'Deleted list';
 
 /** One scan row: thumbnail, plate, outcome as the record now stands, list, time; elapsed for re-sightings (35d.3, 35f.1). */
 function scanRow(s: ScanRecord, ctx: { lists: readonly PlateList[]; observations: readonly Observation[]; urls: UrlBag; withDate: boolean; highlight?: boolean }): TemplateResult {

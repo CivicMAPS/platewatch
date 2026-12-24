@@ -152,10 +152,12 @@ export function nearbySegments<T extends Named>(
   }
   // A guessed position gives way to a list known to be there that is on a different block.
   const guesses = new Set(items.filter((item) => (metres.get(item.id) ?? Infinity) <= nearbyRadius && guessed(item)));
+  const rejected = new Set<string>();
   for (const g of guesses) {
     const line = lines.get(g.id)!, key = nameKey(g.segment);
     if (!items.some((a) => !guesses.has(a) && lines.has(a.id) && nameKey(a.segment) === key && differentPlace(a, g)
       && !guessed(a) && lines.get(a.id)!.some((q) => distanceToPoints(q, line) <= SAME_BLOCK_M))) continue;
+    rejected.add(g.id);
     metres.delete(g.id);
     lines.delete(g.id);
   }
@@ -177,6 +179,7 @@ export function nearbySegments<T extends Named>(
   for (const item of items) {
     const s = item.segment;
     if (item.id === on.id) { onIds.add(item.id); continue; }
+    if (rejected.has(item.id)) continue;
     if (nameKey(s) === key) {
       // The same names on another block: listed only if it really meets this one.
       if (sameBlock(on, item, onLine, lines.get(item.id), guesses.has(on) || guesses.has(item))) onIds.add(item.id);
@@ -191,6 +194,15 @@ export function nearbySegments<T extends Named>(
     if (adjoining || crossing || meets(lines.get(item.id))) relatedIds.add(item.id);
   }
   const byId = new Map(items.map((item) => [item.id, item]));
+  // A list with no suburb or ID links any two others (PR 159 review): one here only by its names
+  // leaves this segment when another list on it is of a different place. A guess stays a candidate.
+  const unsure = (item: T) => guesses.has(item) || !lines.has(item.id);
+  const grouped = [...onIds].map((id) => byId.get(id)!);
+  for (const item of grouped) {
+    if (item.id === on.id || !unsure(item) || !grouped.some((o) => differentPlace(o, item))) continue;
+    onIds.delete(item.id);
+    if (lines.has(item.id)) relatedIds.add(item.id);
+  }
   // The segment's centre line from its first list that has one, the nearest list first.
   const axis = [on, ...[...onIds].map((id) => byId.get(id)!)].map(centre).find((l) => l && l.length >= 2) ?? null;
   const side = axis ? streetSide(fix, axis, [...onIds].map((id) => byId.get(id)?.segment.side)) : null;

@@ -191,6 +191,8 @@ export function scanView(params: Record<string, string>, app: App): View {
   const urls = new UrlBag();
 
   let list: PlateList | null = null;
+  /** The list this run captures against. `list` is a reviewed plate's own list while its result is open. */
+  let runList: PlateList | null = null;
   let melbourneAddresses: MelbourneAddressIndex | null = null;
   let phase: Phase = 'starting';
   let cameraMessage = '';
@@ -1310,6 +1312,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     captureId = undefined;
     seenExpiredPermit = undefined;
     captureList = undefined;
+    // PR 159 review: a restored plate may be of another list, even an expired one; the run is not.
+    list = runList;
     corrections = [];
     manualOpen = false;
     topUp = { open: false, paidTo: '', endsTomorrow: false, error: '' };
@@ -2741,7 +2745,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const manualEntry = !fromPatrol && !!manualChain;
     return html`${header({
         title: manualEntry ? 'Manual entry' : 'Confirm plate',
-        subtitle: list?.name,
+        subtitle: (captureList ?? list)?.name,
         back: busy ? undefined : () => (fromPatrol ? void dismiss() : resetToLive()),
         actions: fromPatrol
           ? html`<span class="px-2 text-sm text-white/90" data-testid="review-remaining">${queue.length ? `${queue.length} more to review` : 'Last capture'}${autoAccepted ? ` · ${autoAccepted} accepted` : ''}</span>`
@@ -4112,7 +4116,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   /** False when the scanner closed because the list was deleted elsewhere. */
   const takeRemoteList = (next: PlateList | null): boolean => {
     if (next) {
-      list = next;
+      list = runList = next;
       return true;
     }
     app.toast('List removed on another device.', 'warn');
@@ -4143,7 +4147,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         return;
       }
       reviewOnly = !noList && !isActiveList(found, policyContext());
-      list = found;
+      list = runList = found;
       if (melbourneRoadSegment(found)) {
         void loadMelbourneAddresses().then((index) => {
           if (!disposed && index) { melbourneAddresses = index; app.update(); }

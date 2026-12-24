@@ -39,14 +39,23 @@ const keyOf = (l: KerbList) => segmentNameKey(l.segment.street, l.segment.fromSt
 
 const chosen = (list: PlateList, by: 'gps' | 'officer'): ScanTarget => ({ kind: isPlaceholderList(list) ? 'blocked' : 'ready', list, by });
 
-const extent = (l: KerbList) => extentId(l.segment, l.type === 'timed' ? l.externalId : undefined);
-const baysOf = (l: KerbList) => (l.type === 'timed' ? [...(l.bays ?? []), ...(l.bayPoints ?? []).map((p) => p.bay)] : []);
+const areaOf = (l: KerbList) => (l.type === 'timed' ? l.payment?.parkingArea?.trim() ?? '' : '');
+/** The bays a list names, with the kerb sign where the council numbers signs its own way. */
+function baysOf(l: KerbList): Map<number, string> {
+  if (l.type !== 'timed') return new Map();
+  return new Map([...(l.bays ?? []).map((b) => [b, ''] as const), ...(l.bayPoints ?? []).map((p) => [p.bay, p.sign?.trim() ?? ''] as const)]);
+}
 
-/** `entered` covers the same length of kerb as `blank`: the same part of the side, and all its bays where both list them. */
+/**
+ * `entered` covers the same length of kerb as `blank`: the same part of the side and parking area
+ * (bay numbers repeat between areas), and all its bays, by number and sign, where both list them.
+ */
 function sameExtent(entered: KerbList, blank: KerbList): boolean {
-  if (extent(entered) !== extent(blank)) return false;
-  const has = new Set(baysOf(entered));
-  return !has.size || baysOf(blank).every((b) => has.has(b));
+  if (extentId(entered.segment, entered.externalId) !== extentId(blank.segment, blank.externalId)) return false;
+  const [areaA, areaB] = [areaOf(entered), areaOf(blank)];
+  if (areaA && areaB && areaA !== areaB) return false;
+  const has = baysOf(entered);
+  return !has.size || [...baysOf(blank)].every(([bay, sign]) => has.has(bay) && (!sign || !has.get(bay) || has.get(bay) === sign));
 }
 
 /**

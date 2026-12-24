@@ -4,7 +4,8 @@
  *   1. its bay positions (imported with the kerbside release);
  *   2. the segment's own end points, published with the list (owner 18/12/2026);
  *   3. the council road reference: the road segment's principal axis (City of Melbourne, from the
- *      CivicMAPS Rebuild road reference), by road segment ID, else by street and cross streets;
+ *      CivicMAPS Rebuild road reference), by road segment ID, or for a list with no ID by street and
+ *      cross streets (an ID the reference lacks is another segment, whatever its names);
  *   4. a geocoded position cached on the device (both intersections, looked up once online).
  * A list with none of these has no distance and goes after those that do.
  */
@@ -101,7 +102,7 @@ export function centrePoints(l: KerbList, ref: RoadReference | null, geocodes: R
   if (own) return own;
   if (ref) {
     const id = roadSegmentIdOf(l);
-    const axis = (id ? ref.byId.get(id) : undefined) ?? ref.byName.get(segmentNameKey(l.segment.street, l.segment.fromStreet, l.segment.toStreet));
+    const axis = id ? ref.byId.get(id) : ref.byName.get(segmentNameKey(l.segment.street, l.segment.fromStreet, l.segment.toStreet));
     if (axis) return [axis.start, axis.end];
   }
   const g = geocodes.get(geocodeKey(l.segment));
@@ -115,8 +116,7 @@ export function centrePoints(l: KerbList, ref: RoadReference | null, geocodes: R
  */
 export function placedByName(l: KerbList, ref: RoadReference | null): boolean {
   if (!ref || (l.type === 'timed' && l.bayPoints?.length) || segmentPoints(l.segment)) return false;
-  const id = roadSegmentIdOf(l);
-  return !(id && ref.byId.has(id)) && ref.byName.has(segmentNameKey(l.segment.street, l.segment.fromStreet, l.segment.toStreet));
+  return !roadSegmentIdOf(l) && ref.byName.has(segmentNameKey(l.segment.street, l.segment.fromStreet, l.segment.toStreet));
 }
 
 const M_PER_DEG = 111_320;

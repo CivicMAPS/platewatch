@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { declination, deviceAzimuth, facing, smoothAzimuth } from '../src/lib/patrolCompass';
+import { declination, deviceAzimuth, facing, nearestTurn, smoothAzimuth } from '../src/lib/patrolCompass';
 
 const flat = { absolute: true, alpha: 0, beta: 0, gamma: 0 };
 
@@ -36,4 +36,12 @@ it('smooths either direction through north and resets after a gap', () => {
   expect(smoothAzimuth(359, 1, 100)).toBeCloseTo(0.264, 2);
   expect(smoothAzimuth(1, 359, 100)).toBeCloseTo(359.736, 2);
   expect(smoothAzimuth(90, 180, 1000)).toBe(180);
+});
+
+it('turns the needle the short way round, through north and after several turns', () => {
+  expect(nearestTurn(null, 350)).toBe(350);
+  expect(nearestTurn(350, 10)).toBe(370);
+  expect(nearestTurn(370, 350)).toBe(350);
+  expect(nearestTurn(5, 355)).toBe(-5);
+  expect(nearestTurn(-725, 0)).toBe(-720);
 });

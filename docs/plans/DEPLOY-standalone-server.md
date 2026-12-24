@@ -830,7 +830,7 @@ and reach it with the tag: #148, #152, #153, #154 and the rest of #155.
 | P6 | Rollout | Task definition `:28`, rollout `COMPLETED`, 1 of 1 running on `d897f92d…`. Task log: migration 033 applied, `listening on :8787`, no error lines |
 | P7 | Live checks | `GET /api/health` ok, 1.8.0, features unchanged, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/` 200; the live console script carries the saved Maps key |
 | Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
-| P8 | Handset smoke checks (§5), plus plate reading, patrol alerts, the screen staying on during a patrol, badge makes and the logo photo export | Open: the release was tagged before these checks. The owner tests over the next work day (24/12/2026) |
+| P8 | Handset smoke checks (§5), plus plate reading, patrol alerts, the screen staying on during a patrol, badge makes and the logo photo export | Passed: reported by the owner 24/12/2026, after the release was tagged |
 | P10 | Tag `v1.8.0` on `f3f3b4a` | Done 24/12/2026, before P8: the owner pushed the tag and published the GitHub release "PlateWatch 1.8.0". Tag build (run 51501659043) green (test, backend, infrastructure, apk): APK signed with the release key and published for in-app updates (`latest.json` 1.8.0, version code 782, commit `f3f3b4a`, published 03:42 UTC) |
 
 **Rollback.** Set the service back to task definition `:27`: that image runs on this schema (R3). Or restore

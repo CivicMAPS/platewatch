@@ -152,8 +152,9 @@ acknowledges; cleared with an outcome (or cancelled as raised in error).
 - The watchdog passes every 5 s. One pass runs at a time per context (council schema), also across server tasks
   (an advisory lock: a second pass skips). Each candidate is checked again under its row lock, so one
   resolved meanwhile is skipped and the rest of the pass carries on; an unexpected error on one is
-  logged and kept for `/api/health` (review R2). `/api/health` reports `watchdog.lastPassAt` and
-  `watchdog.stale` (no pass for 60 s) for monitoring (review R3).
+  logged (review R2). `/api/health` reports `watchdog.lastPassAt` and `watchdog.stale` (no pass for
+  60 s) for monitoring (review R3). A skipped pass counts the last one any task
+  completed (`watchdog_passes`), so a stuck pass shows as stale on every task; `watchdog.lastError` says only `watchdog_error`, and the log has the detail (review PW12).
 - A late SAFE & CLEAR is shown on the open soft Code 1; dispatch still confirms by radio.
 - `PLATEWATCH_RADIO_ESCALATE_SECONDS` (default 0 = manual) escalates automatically when no radio
   response is recorded in that time.

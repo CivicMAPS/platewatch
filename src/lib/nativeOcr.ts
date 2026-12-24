@@ -6,6 +6,7 @@
  * text in photos: it finds each line and its box, and this module picks the plate from them.
  * Tesseract stays as the fallback for the browser build, which has no ML Kit.
  */
+import { logDiag } from './diagnostics';
 import { extractPlateCandidates } from './plate';
 import { makeNearPlate, readMakeNear, stateNearPlate, type MakeRead } from './vehicleRead';
 import { hasPatrol, patrol } from './patrol';
@@ -98,4 +99,20 @@ export async function recognisePlateNative(capture: HTMLCanvasElement): Promise<
   const sx = width ? capture.width / width : 1, sy = height ? capture.height / height : 1;
   const box = r.box && { x: r.box.x * sx, y: r.box.y * sy, width: r.box.width * sx, height: r.box.height * sy };
   return { ...r, ...(box ? { box } : {}), durationMs: Math.round(performance.now() - t0) };
+}
+
+/**
+ * readMakeNative for a patrol frame: '' when there is none or it fails, with why in the diagnostics log.
+ * No time limit here: the caller sets it (PhotoQueue in the background, `within` when a capture is
+ * opened), so a stalled reader is seen by the queue and not taken for a finished read (review of #155).
+ */
+export async function readFrameMake(frame: HTMLCanvasElement, plateBox: { x: number; y: number; width: number; height: number; plate: string }): Promise<string> {
+  try {
+    const { make, ...how } = await readMakeNative(frame, plateBox, plateBox.plate);
+    void logDiag('badge_frame', { plate: plateBox.plate, make, ...how });
+    return make;
+  } catch (e) {
+    void logDiag('badge_frame', { plate: plateBox.plate, make: '', why: 'failed', error: (e as Error).message });
+    return '';
+  }
 }

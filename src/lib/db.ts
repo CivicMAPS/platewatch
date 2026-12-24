@@ -2,6 +2,7 @@ import type { PatrolReviewEntry } from './patrolReview';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { capturedTimingLocation } from './engine';
 import { timingWindowEnd } from './time';
+import { withReadMake } from './vehicleRead';
 import { registrationTypeCode, vehicleTypeCode } from './vehicle';
 import type { RestrictionReport } from './restrictionReport';
 import {
@@ -554,13 +555,66 @@ export async function saveScan(scan: ScanRecord, observation?: Observation, also
   queued();
 }
 
+/** Accepted without a review screen: noted on the scan as it is now, so a make saved meanwhile stays (review PW06). */
+export async function markScanReviewed(scanId: string, reviewAuto: NonNullable<ScanRecord['reviewAuto']>): Promise<boolean> {
+  const tx = (await db()).transaction(['scans', 'outbox', 'kv'], 'readwrite');
+  const scan = await tx.objectStore('scans').get(scanId);
+  if (scan) {
+    await tx.objectStore('scans').put({ ...scan, reviewAuto });
+    await tx.objectStore('kv').delete('patrolReview:' + scanId);
+    await queue(tx.objectStore('outbox'), 'scan', scanId);
+  }
+  await tx.done;
+  if (scan) queued();
+  return !!scan;
+}
+
+/**
+ * A permit added at the vehicle: the scan and the plate's permit tag, saved and queued together or not
+ * at all (review PW11: a tag without its scan would exempt the vehicle). `build` gets the scan and tag
+ * as they are now and gives what to save (`flag` null: the plate's tag stays); it may throw. Nothing is
+ * saved when the scan was deleted or its plate corrected since it was `shown` (a second tab).
+ */
+export async function savePermitOnScan<T extends { scan: ScanRecord; flag: PlateFlag | null }>(shown: ScanRecord, build: (scan: ScanRecord, tag: PlateFlag | undefined) => T): Promise<T> {
+  const tx = (await db()).transaction(['scans', 'flags', 'outbox', 'kv'], 'readwrite');
+  try {
+    const scan = await tx.objectStore('scans').get(shown.id);
+    if (!scan) throw new Error('this scan has been deleted.');
+    if (scan.plate !== shown.plate || scan.key !== shown.key) throw new Error(`this scan's plate is now ${scan.plate}. Open the record again to add the permit.`);
+    const out = build(scan, await tx.objectStore('flags').get(shown.key));
+    if (out.flag) {
+      const removal = await tx.objectStore('kv').get(FLAG_REMOVAL + out.flag.key) as FlagRemoval | undefined;
+      await tx.objectStore('flags').put(tagAfterRemoval(out.flag, removal));
+      await queue(tx.objectStore('outbox'), 'flag', out.flag.key);
+    }
+    await tx.objectStore('scans').put(out.scan);
+    await queue(tx.objectStore('outbox'), 'scan', out.scan.id);
+    await tx.done;
+    queued();
+    return out;
+  } catch (e) {
+    try { tx.abort(); } catch { /* already finished */ }
+    await tx.done.catch(() => undefined);
+    throw e;
+  }
+}
+
+/**
+ * A make read after the sighting was saved, on it and its timing's other sightings: blanks only.
+ * Nothing when the source has a make by now or the officer set its vehicle (review PW06).
+ */
+export async function fillTimingMake(scanId: string, plate: string, make: string): Promise<number> {
+  return updateTimingSightings(scanId, plate, (row) => withReadMake(row, make), true);
+}
+
 /**
  * One vehicle's correction across its timing (the officer's state of registration): every sighting
  * of the same plate in the timing of `scanId`, except issued evidence, is rewritten by `update` and
  * queued, in one transaction. A failure part way leaves every sighting as it was (PR 26 review).
  * Throws when the record changed since the officer opened it, or is itself issued evidence.
+ * A row `update` returns as it was is not saved; with `followSource`, neither is any when that is `scanId`'s.
  */
-export async function updateTimingSightings(scanId: string, plate: string, update: (s: ScanRecord) => ScanRecord): Promise<number> {
+export async function updateTimingSightings(scanId: string, plate: string, update: (s: ScanRecord) => ScanRecord, followSource = false): Promise<number> {
   const tx = (await db()).transaction(['scans', 'outbox'], 'readwrite');
   const scans = tx.objectStore('scans');
   const issued = (r: ScanRecord) => !!r.infringement && r.infringement.status !== 'cancelled';
@@ -570,9 +624,12 @@ export async function updateTimingSightings(scanId: string, plate: string, updat
     if (issued(fresh)) throw new Error('Issued evidence is locked.');
     const rows = fresh.observationId ? await scans.index('by-observation').getAll(fresh.observationId) : [fresh];
     let n = 0;
-    for (const row of rows.some((r) => r.id === fresh.id) ? rows : [...rows, fresh]) {
+    const settled = followSource && update(fresh) === fresh;
+    for (const row of settled ? [] : rows.some((r) => r.id === fresh.id) ? rows : [...rows, fresh]) {
       if (row.key !== fresh.key || issued(row)) continue;
-      await scans.put(update(row));
+      const next = update(row);
+      if (next === row) continue;
+      await scans.put(next);
       await queue(tx.objectStore('outbox'), 'scan', row.id);
       n++;
     }

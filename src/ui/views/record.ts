@@ -5,7 +5,7 @@ import { correctRecord } from '../../lib/corrections';
 import { paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { evidenceFileName } from '../../lib/capture';
-import { deleteScan, getList, getObservation, getScan, getScansForObservation, putObservation, saveScan, updateTimingSightings } from '../../lib/db';
+import { deleteScan, getList, getObservation, getScan, getScansForObservation, putObservation, savePermitOnScan, saveScan, updateTimingSightings } from '../../lib/db';
 import { allowanceEnd, paidBeyondAllowance, type OffenceOffer } from '../../lib/offence';
 import { approve, capturePlace, lookupCapturedPayment, paymentRefs, timingPaymentFromScans, withManual } from '../../lib/paymentLookup';
 import { buildManualCheck, emptyPayForm, paymentCheckForm, type PayForm } from '../paymentCheckForm';
@@ -37,12 +37,12 @@ import { recordSightingCard } from '../recordSightingCard';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { handoffVehicleFrom, plateReentry, vehicleComplete, type FromScanKey } from '../../lib/vehicle';
 import { isPlaceholderList } from '../../lib/restrictionReport';
-import { addPermitToScan, permitZoneFlagClosed, scanPermitZone } from '../../lib/permitZoneCheck';
-import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText, replacesPermitTag } from '../../lib/fieldPermit';
+import { permitToSave, permitZoneFlagClosed, scanPermitZone } from '../../lib/permitZoneCheck';
+import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
 import { applyPermitRead, editFieldPermit, emptyFieldPermitForm, fieldPermitSheet, type FieldPermitForm, type FieldPermitPreview } from '../fieldPermitSheet';
 import { findPermits } from '../../lib/engine';
 import { DISMISS_LABEL, FLAG_LABEL } from '../../lib/dismissal';
-import { getFlag, putFlag } from '../../lib/db';
+import { getFlag } from '../../lib/db';
 import { recogniseText } from '../../lib/ocr';
 import { fileToCanvas } from '../../lib/camera';
 import { resizeCanvas } from '../../lib/image';
@@ -498,16 +498,11 @@ export function recordView(params: Record<string, string>, app: App): View {
     app.update();
     try {
       const at = Date.now();
-      const fresh = (await getScan(cur.id)) ?? cur;
       const photo = f.photo ? await addEvidencePhoto(f.photo.file, 'other', 'camera', at) : undefined;
-      const { flag, hit, scan: saved } = addPermitToScan({
+      const { added: flag, hit, scan: saved } = await savePermitOnScan(cur, (fresh, tag) => permitToSave(tag, localDateString(at), {
         scan: fresh, zone, input: f.input, at, today: localDateString(at), officerNumber: officerNumber(app.settings.officerNumber), afterScan: true,
         extra: { ...(photo ? { photo } : {}), read: { filled: [...f.filled], changed: [...f.changed] }, plateOnPermit: f.read?.plate ?? 'not_read' },
-      });
-      // An old permit added to an earlier scan stays on that scan: it never replaces the plate's
-      // current permit tag, and an expired one is not kept as the tag (Codex review on #144).
-      if (replacesPermitTag(existingTag, flag, localDateString(at))) await putFlag(flag);
-      await saveScan(saved);
+      }));
       void logDiag('field_permit_saved', { plate: saved.plate, listId: saved.listId, scanId: saved.id, permitNo: saved.fieldPermit?.permitNo, types: flag.permit?.types ?? [], appliesHere: !!hit, afterScan: true, photo: !!photo });
       scan = saved;
       closePermitForm();

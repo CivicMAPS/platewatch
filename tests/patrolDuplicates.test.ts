@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { evaluate, newObservation } from '../src/lib/engine';
 import { editDistance, isPlateVariant, isSameCarPlate } from '../src/lib/plate';
 import {
-  carLink, dedupSighting, DismissedNearby, isDuplicate, nearInTimeAndPlace, sameBadge, sameCarRecord, typedMerge,
+  carLink, dedupSighting, DismissedNearby, isDuplicate, nearInTimeAndPlace, sameCarRecord, typedMerge,
   type DedupCandidate, type PatrolRecord,
 } from '../src/lib/sightingDedup';
 import type { GeoFix } from '../src/lib/types';
@@ -20,8 +20,8 @@ const fix = (latitude: number, longitude: number): GeoFix => ({ latitude, longit
 const here = fix(-37.8136, 144.9631);
 const T = at(2026, 12, 7, 11, 29, 10);
 
-const grey1: DedupCandidate = { plate: 'YWD000', at: T, manual: false, location: here, badge: 'CHADSTONE FORD' };
-const grey2: DedupCandidate = { plate: '1YND000', at: T + 1_600, manual: false, location: here, badge: 'CHADSTONE FORD' };
+const grey1: DedupCandidate = { plate: 'YWD000', at: T, manual: false, location: here };
+const grey2: DedupCandidate = { plate: '1YND000', at: T + 1_600, manual: false, location: here };
 const black1: DedupCandidate = { plate: 'ZX8A9NI', at: T + 20_000, manual: false, location: here };
 const black2: DedupCandidate = { plate: '1NG8XZ', at: T + 20_150, manual: false, location: here };
 
@@ -46,29 +46,23 @@ describe('field test 2026-12-07 2.1: one car, one queue item', () => {
     expect(left.map((q) => q.plate)).toEqual(['YWD000', 'ZX8A9NI']);
   });
 
-  it('YWD000 and 1YND000 link under rule (b) alone: a leading-glyph fix plus one substitution', () => {
-    const plainA = { ...grey1, badge: undefined };
-    const plainB = { ...grey2, badge: undefined };
+  it('YWD000 and 1YND000 link under rule (b): a leading-glyph fix plus one substitution', () => {
     expect(isPlateVariant('YWD000', '1YND000')).toBe(false); // the 2026-12-06 rule did not link them
     expect(isSameCarPlate('YWD000', '1YND000')).toBe(true);
     expect(isSameCarPlate('YWD-000', 'LYND-000')).toBe(true); // as read
-    expect(carLink(plainA, plainB)).toBe('plate2');
-    expect(isDuplicate(plainA, plainB)).toBe(true);
+    expect(carLink(grey1, grey2)).toBe('plate2');
+    expect(isDuplicate(grey1, grey2)).toBe(true);
   });
 
-  it('YWD000 and 1YND000 link under rule (a) alone: the same badge within the window and radius', () => {
-    expect(sameBadge(grey1.badge, ' chadstone  Ford ')).toBe(true);
-    expect(nearInTimeAndPlace(grey1, grey2)).toBe(true);
-    // Rule (a) does not need the plates to agree at all.
-    const other = { ...grey2, plate: 'QQQ999' };
-    expect(isSameCarPlate(grey1.plate, other.plate)).toBe(false);
-    expect(carLink(grey1, other)).toBe('badge');
-    expect(isDuplicate(grey1, other)).toBe(true);
-    expect(isDuplicate(grey1, { ...other, badge: 'FORD' })).toBe(false);
-    expect(isDuplicate(grey1, { ...other, badge: undefined })).toBe(false);
+  it('two cars with the same badge are two cars: a make never links them (owner 23/12/2026, review PW02)', () => {
+    const ford = { badge: 'FORD' };
+    const first = { ...grey1, ...ford }, other = { ...grey2, ...ford, plate: 'QQQ999' };
+    expect(nearInTimeAndPlace(first, other)).toBe(true);
+    expect(carLink(first, other)).toBeNull();
+    expect(dedupSighting([first], other)).toEqual({ action: 'add' });
   });
 
-  it('both rules still need the window and the radius (and a GPS fix)', () => {
+  it('rule (b) still needs the window and the radius (and a GPS fix)', () => {
     expect(isDuplicate(grey1, { ...grey2, at: T + 10_001 })).toBe(false);
     expect(isDuplicate(grey1, { ...grey2, location: fix(-37.8126, 144.9631) })).toBe(false);
     expect(isDuplicate(grey1, { ...grey2, location: null })).toBe(false);
@@ -84,7 +78,7 @@ describe('field test 2026-12-07 2.1: one car, one queue item', () => {
     expect(isSameCarPlate('ZX8A9NI', '1NG8XZ')).toBe(false);
   });
 
-  it('officer safety: a hot-list plate is never merged into another car by a badge or a 2-edit link', () => {
+  it('officer safety: a hot-list plate is never merged into another car by a 2-edit link', () => {
     const hot = (p: string) => p === '1YND000';
     const queue: DedupCandidate[] = [];
     expect([grey1, grey2].map((s) => ingest(queue, s, hot).action)).toEqual(['add', 'add']);

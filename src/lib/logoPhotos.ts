@@ -5,7 +5,7 @@
  */
 import { clampRect, type Rect } from './image';
 import type { TextLine } from './nativeOcr';
-import { extractPlateCandidates, isPlateVariant, plateKey, plateTokens } from './plate';
+import { canonicalPlate, comparePlates, extractPlateCandidates, fitsPlateFormat, isPlateVariant, plateKey, plateTokens } from './plate';
 import type { StoredBundle } from './signer';
 import type { ScanRecord } from './types';
 import { isBadgeText } from './vehicleRead';
@@ -32,7 +32,8 @@ export type OpenPhoto = (scan: LogoScan) => Promise<OpenedPhoto | null>;
 
 /**
  * The confirmed make of each vehicle, by plate: set by an officer, or on a notice. A make the app
- * read is never used. A vehicle with two different confirmed makes is left out (`conflicts`).
+ * read is never used. Left out (`conflicts`): a vehicle with two different confirmed makes, and a
+ * plate seen with two states on it, which is two vehicles (review PW08).
  */
 export function confirmedMakes(scans: readonly LogoScan[], notices: readonly (LogoNotice | StoredBundle)[]): { makes: Map<string, ConfirmedMake>; conflicts: number } {
   const found = new Map<string, ConfirmedMake[]>();
@@ -40,17 +41,24 @@ export function confirmedMakes(scans: readonly LogoScan[], notices: readonly (Lo
     const make = canonicalOption(VEHICLE_MAKES, String(typed ?? ''));
     if (VEHICLE_MAKES.includes(make)) found.set(plateKey(plate), [...(found.get(plateKey(plate)) ?? []), { make, source }]);
   };
+  const states = new Map<string, Set<string>>();
+  const addState = (plate: string, state: unknown) => {
+    if (state) states.set(plateKey(plate), (states.get(plateKey(plate)) ?? new Set()).add(String(state)));
+  };
   for (const s of scans) if (s.vehicleSource === 'officer') add(s.plate, s.vehicleRead?.make, 'officer');
   const plates = new Map(scans.map((s) => [s.id, s.plate]));
   const replaced = new Set(notices.map((n) => n.record?.reissueOf));
   for (const n of notices) {
     const plate = plates.get(n.scanId);
-    if (plate && n.record && !replaced.has(n.number)) add(plate, n.record.vehicle.make, n.record.test ? 'test_notice' : 'notice');
+    if (!plate || !n.record || replaced.has(n.number)) continue;
+    add(plate, n.record.vehicle.make, n.record.test ? 'test_notice' : 'notice');
+    addState(plate, n.record.vehicle.registrationState);
   }
+  for (const s of scans) if (s.vehicleRead?.stateSource !== 'inferred') addState(s.plate, s.vehicleRead?.registrationState);
   const makes = new Map<string, ConfirmedMake>();
   let conflicts = 0;
   for (const [key, all] of found) {
-    if (new Set(all.map((m) => m.make)).size === 1) makes.set(key, all[0]!);
+    if (new Set(all.map((m) => m.make)).size === 1 && (states.get(key)?.size ?? 0) < 2) makes.set(key, all[0]!);
     else conflicts++;
   }
   return { makes, conflicts };
@@ -74,11 +82,20 @@ export function searchArea(plate: Rect, photo: { width: number; height: number }
 const characters = (l: TextLine) => plateTokens(l.text).join('');
 const largest = (lines: TextLine[]) => lines.sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? null;
 
-/** This vehicle's plate in the photo: read exactly, else as a look-alike. */
+/**
+ * This vehicle's plate in the photo, the surest reading first and the largest of equals: as read;
+ * after clean-up or in part of a line (ABC1Z3, 1AB X 2CD), unless the line is another registration as
+ * a whole (1 ABC 123); then look-alike characters. One that differs otherwise may be the next car's.
+ */
 export function findPlate(lines: readonly TextLine[], plate: string): TextLine | null {
-  const key = plateKey(plate);
-  return largest(lines.filter((l) => [characters(l), ...extractPlateCandidates(l.text)].some((c) => plateKey(c) === key)))
-    ?? largest(lines.filter((l) => characters(l).length > 3 && isPlateVariant(characters(l), plate)));
+  const key = plateKey(plate), is = (c: string) => plateKey(c) === key;
+  const cleaned = (l: TextLine) => {
+    const whole = canonicalPlate(characters(l));
+    return fitsPlateFormat(whole) ? is(whole) : extractPlateCandidates(l.text).some(is);
+  };
+  return largest(lines.filter((l) => is(characters(l))))
+    ?? largest(lines.filter(cleaned))
+    ?? largest(lines.filter((l) => characters(l).length > 3 && comparePlates(characters(l), plate) !== 'none'));
 }
 
 /**

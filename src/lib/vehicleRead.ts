@@ -6,7 +6,7 @@
  * (BADGE_WORDS in plate.ts). The officer confirms both reads, chooses the vehicle type and enters
  * the plate a second time.
  */
-import { BADGE_WORDS, looseKey, normalisePlate, plateState } from './plate';
+import { BADGE_WORDS, extractPlateCandidates, isPlateVariant, isRegistrationLine, isSameCarPlate, looseKey, normalisePlate, plateState, plateTokens } from './plate';
 import { COLOURS } from './vehicle';
 
 /** Badge and model words → make (VEHICLE_MAKES spelling); null for words that name no make. */
@@ -43,12 +43,13 @@ export const SHORT_MAKES: Record<string, string> = { FORD: 'Ford', KIA: 'Kia', A
 /**
  * The make named by badge or model text in a reading ("TOYOTA | 1AB2CD", "HILUX"), or '' when none.
  * Long words also match with OCR look-alikes (T0Y0TA) and inside a longer line; the first make
- * found wins, so a model word and its make agree. `plate` (the plate read) is skipped.
+ * found wins, so a model word and its make agree. `plate` (the plate read) is skipped, and so is any
+ * line that is a registration (KIA 123): it says nothing of the make.
  */
 export function makeFromText(text: string, plate = ''): string {
   const own = normalisePlate(plate);
   // The plate reading itself is never a badge (a personalised plate may spell a model: TESLA3).
-  const tokens = text.toUpperCase().split(/[^A-Z0-9]+/).filter((t) => t && !(own && t === own));
+  const tokens = text.split(/[\n\r|]+/).filter((l) => !isRegistrationLine(l)).join(' ').toUpperCase().split(/[^A-Z0-9]+/).filter((t) => t && !(own && t === own));
   for (const token of tokens) {
     if (SHORT_MAKES[token]) return SHORT_MAKES[token]!;
     const loose = looseKey(token);
@@ -57,9 +58,11 @@ export function makeFromText(text: string, plate = ''): string {
       if (make && (token.includes(word) || loose.includes(looseKey(word)))) return make;
     }
   }
-  // Badge letters read with gaps (N I S S A N): try the other text joined up.
-  const joined = tokens.join('');
-  for (const word of BADGE_WORDS) if (MAKE_OF_BADGE[word] && joined.includes(word)) return MAKE_OF_BADGE[word]!;
+  // Badge letters read with gaps (N I S S A N, T 0 Y 0 T A): try the other text joined up, look-alikes
+  // too, as makeBadge in PlateRules.java does (review PW14).
+  const joined = tokens.join(''), loose = looseKey(joined);
+  if (Object.hasOwn(SHORT_MAKES, joined)) return SHORT_MAKES[joined]!;
+  for (const word of BADGE_WORDS) if (MAKE_OF_BADGE[word] && (joined.includes(word) || loose.includes(looseKey(word)))) return MAKE_OF_BADGE[word]!;
   return '';
 }
 
@@ -194,7 +197,8 @@ export function stateNearPlate(lines: readonly (Box & { text: string })[], plate
 /**
  * The make from badge lines on the same vehicle as the plate: within two plate widths either side
  * and from four plate heights above to three below (badges sit on the boot lid, tailgate or grille
- * around the plate). Badges naming different makes there, or none: '' (the officer chooses).
+ * around the plate), and not nearer another car's plate (review PW05). Badges naming different
+ * makes there, or none: '' (the officer chooses).
  */
 export function makeNearPlate(lines: readonly (Box & { text: string })[], plate: Box, plateText = ''): string {
   return readMakeNear(lines, plate, plateText).make;
@@ -213,10 +217,54 @@ export interface MakeRead {
   across?: number;
 }
 
+const PLATE_LIKE = /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{5,8}$/;
+
+/**
+ * Whether a line could be a plate: 5 to 8 letters and digits together, not a badge (MAZDA3, KIA EV6).
+ * 'maybe': only joined up with a word of four letters or more (XR6 TURBO), so more likely trim.
+ */
+function plateLike(text: string): 'yes' | 'maybe' | 'no' {
+  if (isRegistrationLine(text)) return 'yes';
+  const make = makeFromText(text), tokens = plateTokens(text);
+  // Beside a badge, only a plate standing by itself: KIA EV6 joined up is no plate. Otherwise short
+  // pieces side by side, however many (AB 12 CD).
+  const reads = [...tokens];
+  for (let i = 0; !make && i < tokens.length; i++) {
+    let run = '';
+    for (let j = i; j < tokens.length && !/^[A-Z]{4,}$/.test(tokens[j]!) && run.length < 8; j++) reads.push(run += tokens[j]!);
+  }
+  if (reads.some((r) => PLATE_LIKE.test(r) && !makeFromText(r))) return 'yes';
+  return !make && /\d/.test(text) && extractPlateCandidates(text).some((r) => PLATE_LIKE.test(r)) ? 'maybe' : 'no';
+}
+
+/**
+ * Other cars' plates in the photo: plate-like lines in a box of their own. Where they are decides, not
+ * what they read: clean-up can turn the next car's plate into this one's. Nor does size, as a car
+ * further away has a small plate; only a doubtful line under half this plate's height is taken for
+ * trim or dealer text (review of #155).
+ */
+function otherPlates(lines: readonly (Box & { text: string })[], plate: Box): Box[] {
+  const overlaps = (l: Box) => l.x < plate.x + plate.width && l.x + l.width > plate.x && l.y < plate.y + plate.height && l.y + l.height > plate.y;
+  return lines.filter((l) => {
+    const like = overlaps(l) ? 'no' : plateLike(l.text);
+    return like === 'yes' || (like === 'maybe' && l.height >= plate.height / 2);
+  });
+}
+
+/**
+ * The make to record with `plate`, the plate the officer chose, when `make` was read around the plate
+ * read as `readPlate`: none when they are different cars' plates (review PW05).
+ */
+export function makeForPlate(make: string, readPlate: string, plate: string): string {
+  const a = normalisePlate(readPlate), b = normalisePlate(plate);
+  return !a || a === b || isPlateVariant(a, b) || isSameCarPlate(a, b) ? make : '';
+}
+
 /** makeNearPlate with the reason. */
 export function readMakeNear(lines: readonly (Box & { text: string })[], plate: Box, plateText = ''): MakeRead {
   const w = plate.width, h = plate.height;
   const makes = new Set<string>();
+  const others = otherPlates(lines, plate);
   let far: { up: number; across: number } | undefined;
   for (const l of lines) {
     const cx = l.x + l.width / 2, cy = l.y + l.height / 2;
@@ -227,7 +275,8 @@ export function readMakeNear(lines: readonly (Box & { text: string })[], plate: 
       continue;
     }
     const make = makeFromText(l.text, plateText);
-    if (make) makes.add(make);
+    const from = (b: Box) => Math.hypot(b.x + b.width / 2 - cx, b.y + b.height / 2 - cy);
+    if (make && !others.some((o) => from(o) < from(plate))) makes.add(make);
   }
   const n = lines.length;
   if (makes.size === 1) return { make: [...makes][0]!, why: 'read', lines: n };

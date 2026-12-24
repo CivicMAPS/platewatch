@@ -10,6 +10,15 @@ TAS A12BC	A12BC
 1QR 6QX	1QR6QX
 1QR-6QX	1QR6QX
 VIC	
+# Letters that complete a general-issue registration are no state code (review of #155)
+1 SA 2CD	1SA2CD
+VIC 1 SA 2CD	1SA2CD
+1 SA 2CD VIC	1SA2CD
+VIC-1-SA-2CD	1SA2CD
+SA 12 BC	SA12BC
+NSW SA 12 BC	SA12BC
+1AB 2 SA	1AB2SA
+WA 1 ABC 123	1ABC123
 # A line naming a state in full (or its slogan) holds no plate characters
 NEW SOUTH WALES	
 VICTORIA - THE EDUCATION STATE	

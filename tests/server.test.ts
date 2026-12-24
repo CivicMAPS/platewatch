@@ -1659,7 +1659,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
         state = { lastPassAt: clock - 5_000, lastErrorAt: null, lastError: null };
         expect((await call('GET', '/api/health', { device: false })).json.watchdog).toMatchObject({ lastPassAt: '2026-12-22T00:59:55.000Z', stale: false });
         state = { lastPassAt: clock - 61_000, lastErrorAt: clock - 61_000, lastError: 'alert x: boom' };
-        expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, watchdog: { stale: true, lastError: 'alert x: boom' } });
+        expect((await call('GET', '/api/health', { device: false })).json).toMatchObject({ ok: true, watchdog: { stale: true, lastError: 'watchdog_error' } }); // the detail, with its IDs, stays in the log (PW12)
       } finally {
         base = root;
         await new Promise((r) => testServer.close(r));

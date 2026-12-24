@@ -12,8 +12,9 @@
  *  - a plate dismissed at review is suppressed within the radius for the rest of the app session.
  *
  * Owner decisions, field test 2026-12-07 item 2 (patrol at 11:29: 2 cars, 3 records):
- *  - 2.1 two sightings within the window and radius are the same car when (a) they carry the same
- *    badge text, or (b) their plates are within 2 edits, the fixes composing (isSameCarPlate);
+ *  - 2.1 two sightings within the window and radius are the same car when their plates are within
+ *    2 edits, the fixes composing (isSameCarPlate). The same badge text no longer links them (owner
+ *    23/12/2026, review PW02): two cars of one make parked together are each checked;
  *  - 2.2 a plate typed at review that matches another queued sighting merges it into the one
  *    record (`typedMerge`), and a record is never within_allowance against one from the same merge.
  * The suppression of dismissed plates keeps the earlier rule (samePlate), unchanged.
@@ -39,29 +40,15 @@ export interface DedupCandidate {
   /** Queued entries: time and fix of the latest repeat merged into it (rolling window). */
   lastAt?: number;
   lastLocation?: GeoFix | null;
-  /** Badge text read with the plate (CHADSTONE FORD), if any. */
-  badge?: string;
 }
 
-/** Badge text as compared: letters and digits, single spaces. */
-export function badgeKey(badge: string | undefined): string {
-  return (badge ?? '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
-}
+/** How two sightings are linked as one car, if they are: by plate (earlier rule), or by plate within 2 edits. */
+export type CarLink = 'plate' | 'plate2';
 
-/** 2.1(a): the same badge text on both sightings. */
-export function sameBadge(a: string | undefined, b: string | undefined): boolean {
-  const x = badgeKey(a);
-  return !!x && x === badgeKey(b);
-}
-
-/** How two sightings are linked as one car, if they are: by plate (earlier rule), by plate within 2 edits, or by badge. */
-export type CarLink = 'plate' | 'plate2' | 'badge';
-
-export function carLink(a: Pick<DedupCandidate, 'plate' | 'badge'>, b: Pick<DedupCandidate, 'plate' | 'badge'>): CarLink | null {
+export function carLink(a: Pick<DedupCandidate, 'plate'>, b: Pick<DedupCandidate, 'plate'>): CarLink | null {
   if (samePlate(a.plate, b.plate)) return 'plate';
   const x = plateKey(a.plate), y = plateKey(b.plate);
-  if (x && y && isSameCarPlate(x, y)) return 'plate2';
-  return sameBadge(a.badge, b.badge) ? 'badge' : null;
+  return x && y && isSameCarPlate(x, y) ? 'plate2' : null;
 }
 
 /** Within the window (from either's latest repeat) and the radius. Without both GPS fixes, never. */
@@ -90,7 +77,7 @@ export function distanceM(a: Pick<GeoFix, 'latitude' | 'longitude'>, b: Pick<Geo
 }
 
 /**
- * Plates that are never merged into another car by the 2.1 links (badge, 2 edits): hot-list plates
+ * Plates that are never merged into another car by the 2.1 link (2 edits): hot-list plates
  * (officer safety, PR #19 review). Nor is one taken as a misread of a queued look-alike, which would
  * skip its check and alert (review of 99c904f, PW01); only the same plate again is the same car.
  */

@@ -79,7 +79,10 @@ Without it they show positions on a plain plan. `cdk diff`, `synth` and `deploy`
 1. Open `https://platewatch.civicmaps.com.au/console/` → console token → the roster is empty:
    create the first manager (team supervisor or compliance lead).
 2. **Roster**: add dispatch, team supervisors, the compliance lead and every officer (officer
-   number, team). Tick who is **on shift today** — it routes the soft Code 1.
+   number, team). The roster does not route alerts: the soft Code 1 goes to people **on duty**, so
+   each signs on with **Code 2** (on the handset or in the console, or by radio and dispatch logs it).
+   Code 26 (unavailable) still counts as on duty. With nobody on duty it goes to every dispatcher and
+   the branch's compliance leads, marked as uncovered.
 3. Each handset: open `https://platewatch.civicmaps.com.au/` (install the PWA) or the APK →
    **Settings**: officer number; **Backend**: URL `https://platewatch.civicmaps.com.au`, the
    device token → **Test connection**.

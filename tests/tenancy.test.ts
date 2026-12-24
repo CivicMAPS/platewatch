@@ -312,11 +312,25 @@ describe.runIf(!!URL_)('tenancy (PostgreSQL)', () => {
       const holder = await dbA.connect();
       try {
         await holder.query('select pg_advisory_lock(7101513, hashtext(current_schema()))');
-        expect((await runWatchdog(dbA, SAFETY, Date.now())).skipped).toBe(true);
+        // The time any task last completed a pass: it stands still while the lock is held, then moves on.
+        const held = await runWatchdog(dbA, SAFETY, Date.now());
+        expect(held).toMatchObject({ skipped: true, completedAt: null });
         expect((await runWatchdog(dbB, SAFETY, Date.now())).skipped).toBeUndefined();
       } finally {
         await holder.query('select pg_advisory_unlock(7101513, hashtext(current_schema()))');
         holder.release();
+      }
+      const passAt = Date.now();
+      // A slow pass counts from when it ended, for the task that ran it and the one that skipped.
+      const ended = passAt + 65_000;
+      expect(await runWatchdog(dbA, SAFETY, passAt, () => ended)).toMatchObject({ at: ended });
+      const again = await dbA.connect();
+      try {
+        await again.query('select pg_advisory_lock(7101513, hashtext(current_schema()))');
+        for (const later of [5_000, 120_000]) expect(await runWatchdog(dbA, SAFETY, passAt + later)).toMatchObject({ skipped: true, completedAt: ended });
+      } finally {
+        await again.query('select pg_advisory_unlock(7101513, hashtext(current_schema()))');
+        again.release();
       }
       expect((await dbB.query('select count(*)::int as n from alerts')).rows[0].n).toBe(0);
     } finally {

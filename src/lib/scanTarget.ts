@@ -72,7 +72,8 @@ export function scanTarget(input: {
     const m = near.metres.get(l.id);
     return !near.onIds.has(l.id) && m !== undefined && m <= reach && m - closest < fix.accuracy;
   });
-  const on = near.order.filter((id) => near.onIds.has(id)).map((id) => kerbs.find((l) => l.id === id)!);
+  // A list placed further along the block than the handset can be (other bays) is not under it.
+  const on = near.order.filter((id) => near.onIds.has(id) && (near.metres.get(id) ?? 0) <= reach).map((id) => kerbs.find((l) => l.id === id)!);
   const all = [...on, ...tied];
   if (pick?.kind === 'here') {
     const list = all.find((l) => l.id === pick.id);

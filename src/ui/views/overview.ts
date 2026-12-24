@@ -5,7 +5,7 @@
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { backendState, onBackendChange } from '../../lib/backend';
 import { getAllActiveObservations, getLists, getScansForObservation, getScansSince } from '../../lib/db';
-import { betweenText, segmentName, sideName } from '../../lib/displayText';
+import { sideName } from '../../lib/displayText';
 import { geo } from '../../lib/geo';
 import { todaySummary } from '../../lib/history';
 import { officerNumber } from '../../lib/host';
@@ -15,12 +15,13 @@ import { isActiveList, policyContext } from '../../lib/listPolicy';
 import { NO_LIST_ID } from '../../lib/noList';
 import { awaitingReview } from '../../lib/patrolReview';
 import { getScanPick, pickEnded, scanTarget, setScanPick, type ScanTarget } from '../../lib/scanTarget';
-import { segmentNameKey, type KerbList } from '../../lib/segmentPosition';
+import type { KerbList } from '../../lib/segmentPosition';
+import { localDateString } from '../../lib/time';
 import type { PlateList } from '../../lib/types';
 import type { App, View } from '../app';
 import { header, icon, LIST_TYPE_META, page } from '../components';
 import { followPosition } from '../followPosition';
-import { kerbStatus } from '../kerbCard';
+import { kerbLabel, kerbStatus, type KerbLabel } from '../kerbCard';
 
 const isKerb = (l: PlateList): l is KerbList => l.type === 'timed' || l.type === 'permit_zone';
 
@@ -35,16 +36,21 @@ export function overviewView(_p: Record<string, string>, app: App): View {
   let timer: number | undefined;
   let stopFollowing: (() => void) | undefined;
   let unsubscribe: (() => void) | undefined;
-  const policy = policyContext();
+  /** The local day the lists and today's counts were loaded for: an officer's list lasts one day. */
+  let day = '';
 
   const load = async () => {
+    day = localDateString(Date.now());
+    const policy = policyContext();
     lists = (await getLists()).filter((l) => isActiveList(l, policy));
+    const pick = getScanPick();
+    if (pick && pick.kind !== 'none' && !lists.some((l) => l.id === pick.id)) setScanPick(null);
     const active = await getAllActiveObservations();
     const waiting = (await awaitingReview().catch(() => [])).filter((e) => e.observationId === null || active.some((o) => o.id === e.observationId && o.lastScanId === e.scanId)).sort((a, b) => a.at - b.at);
     toReview = waiting.length ? { count: waiting.length, listId: waiting[0]!.listId } : null;
     // Today's scans plus the earlier scans of their timings (a timing can start before midnight), so a
     // 702 is judged on the timing's payment as on Alerts today; only today's scans are counted.
-    const midnight = new Date().setHours(0, 0, 0, 0);
+    const midnight = new Date(Date.now()).setHours(0, 0, 0, 0);
     const todays = await getScansSince(midnight);
     const obsIds = [...new Set(todays.map((s) => s.observationId).filter((x): x is string => !!x))];
     const earlier = (await Promise.all(obsIds.map((id) => getScansForObservation(id)))).flat().filter((s) => !todays.some((t) => t.id === s.id));
@@ -64,7 +70,24 @@ export function overviewView(_p: Record<string, string>, app: App): View {
     return target;
   };
 
-  const scan = (id: string) => app.navigate(`/scan/${id}?from=home`);
+  /** Redraw, reloading first when midnight has passed (PR 158 review). */
+  const refresh = () => {
+    if (loaded && localDateString(Date.now()) !== day) void load();
+    else app.update();
+  };
+  const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
+
+  const open = (id: string) => app.navigate(`/scan/${id}?from=home`);
+  /** Start a run: never on a list that expired since the card was drawn. */
+  const scan = (id: string) => {
+    const list = lists.find((l) => l.id === id);
+    if (list && !isActiveList(list, policyContext())) {
+      app.toast('That list was for one day only.', 'warn');
+      void load();
+      return;
+    }
+    open(id);
+  };
   const change = () => app.navigate('/choose');
 
   const tile = (href: string, n: number, label: string, testid: string, alert = false) => html`<a href=${href} data-testid=${testid}
@@ -78,26 +101,27 @@ export function overviewView(_p: Record<string, string>, app: App): View {
       ${canChange ? html`<button type="button" class="chip-button flex-none" data-testid="scan-change" @click=${change}>Change</button>` : nothing}
     </div>`;
 
-  const segmentLines = (l: KerbList) => html`<p class="text-xl font-bold wrap-anywhere" data-testid="scan-card-title">${segmentName(l.segment.street)}</p>
-    <p class="text-sm text-neutral-800 wrap-anywhere">${betweenText(l.segment.fromStreet, l.segment.toStreet)}</p>`;
+  const segmentLines = (k: KerbLabel, own = true) => html`<p class="text-xl font-bold wrap-anywhere" data-testid="scan-card-title">${k.title}</p>
+    <p class="text-sm text-neutral-800 wrap-anywhere">${k.between}</p>
+    ${own ? [k.part, k.name].filter(Boolean).map((x) => html`<p class="text-sm text-neutral-700 wrap-anywhere">${x}</p>`) : nothing}`;
 
   const useLocation = () => html`<button type="button" class="btn-ghost mt-2 min-h-11 px-0" data-testid="scan-use-location"
       @click=${() => { setScanPick(null); app.update(); }}>${icon('locate')} Use my location</button>`;
 
   /** One button per list the officer may mean: its side, or its street where they are on different streets. */
   const chooseCard = (t: Extract<ScanTarget, { kind: 'choose' }>, now: number) => {
-    const key = (l: KerbList) => segmentNameKey(l.segment.street, l.segment.fromStreet, l.segment.toStreet);
-    const one = new Set(t.lists.map(key)).size === 1;
+    const labels = t.lists.map((l) => kerbLabel(l, t.lists));
+    const one = new Set(labels.map((k) => `${k.title}|${k.between}`)).size === 1;
     const sides = t.lists.map((l) => l.segment.side);
     const sameSide = new Set(sides).size < sides.length;
     return html`${cardHead(!one ? 'Which segment?' : sameSide ? 'Which list?' : 'Which side?')}
-      ${one ? segmentLines(t.lists[0]!) : nothing}
-      <div class="mt-3 grid gap-2">${t.lists.map((l) => html`<button type="button" class="flex min-h-12 w-full flex-wrap items-center justify-between gap-2 rounded-md border-2 border-primary bg-surface px-3 py-2 text-left"
+      ${one ? segmentLines(labels[0]!, false) : nothing}
+      <div class="mt-3 grid gap-2">${t.lists.map((l, i) => { const k = labels[i]!; return html`<button type="button" class="flex min-h-12 w-full flex-wrap items-center justify-between gap-2 rounded-md border-2 border-primary bg-surface px-3 py-2 text-left"
           data-testid="scan-choice" data-list-id=${l.id} @click=${() => { setScanPick({ kind: 'here', id: l.id }); app.update(); }}>
-          <span class="min-w-0"><span class="block font-semibold">${one ? sideName(l.segment.side) : `${segmentName(l.segment.street)} · ${sideName(l.segment.side)}`}</span>
-            ${one && sameSide ? html`<span class="block text-sm text-neutral-700 wrap-anywhere">${l.name}</span>` : nothing}</span>
+          <span class="min-w-0"><span class="block font-semibold">${one ? k.side : `${k.title} · ${k.side}`}</span>
+            ${[one ? '' : k.between, k.part, k.name].filter(Boolean).map((x) => html`<span class="block text-sm text-neutral-700 wrap-anywhere">${x}</span>`)}</span>
           ${kerbStatus(l, now)}
-        </button>`)}</div>`;
+        </button>`; })}</div>`;
   };
 
   const scanCard = (t: ScanTarget, now: number): TemplateResult => {
@@ -109,7 +133,7 @@ export function overviewView(_p: Record<string, string>, app: App): View {
         const label = mine ? 'Your segment' : 'Chosen list';
         return html`${cardHead(isKerb(l) ? `${label} · ${sideName(l.segment.side)}` : label)}
           ${isKerb(l)
-            ? html`${segmentLines(l)}<div class="mt-2">${kerbStatus(l, now)}</div>`
+            ? html`${segmentLines(kerbLabel(l, lists.filter(isKerb)))}<div class="mt-2">${kerbStatus(l, now)}</div>`
             : html`<p class="text-xl font-bold wrap-anywhere" data-testid="scan-card-title">${l.name}</p><p class="text-sm text-neutral-700">${LIST_TYPE_META[l.type].label}</p>`}
           ${t.kind === 'blocked' ? html`<a class="link mt-2 inline-flex min-h-11 items-center text-sm" href=${`#/list/${l.id}`} data-testid="scan-open-list">Report the restrictions</a>` : nothing}
           ${t.by === 'officer' ? useLocation() : nothing}`;
@@ -153,7 +177,8 @@ export function overviewView(_p: Record<string, string>, app: App): View {
         void load();
       });
       stopFollowing = followPosition(() => { if (loaded) app.update(); });
-      timer = window.setInterval(() => app.update(), 30_000);
+      timer = window.setInterval(refresh, 30_000);
+      document.addEventListener('visibilitychange', onVisible);
       await load();
       void placeUnknownKerbs(lists.filter(isKerb), () => app.update());
     },
@@ -161,6 +186,7 @@ export function overviewView(_p: Record<string, string>, app: App): View {
       stopFollowing?.();
       unsubscribe?.();
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
     },
     render() {
       const now = Date.now();
@@ -176,7 +202,7 @@ export function overviewView(_p: Record<string, string>, app: App): View {
         ${page(!loaded ? html`<p class="text-neutral-600">Loading…</p>` : html`<div class="grid gap-3">
           ${toReview ? html`<section class="card flex items-center gap-3 border-2 border-alert" data-testid="patrol-review-waiting">
               <span class="flex min-w-0 flex-1 items-center gap-2 text-sm font-semibold"><span class="text-alert-strong">${icon('alert')}</span>${toReview.count === 1 ? '1 plate' : `${toReview.count} plates`} to review</span>
-              <button type="button" class="btn-primary" data-testid="patrol-review-open" @click=${() => scan(toReview!.listId)}>Review</button>
+              <button type="button" class="btn-primary" data-testid="patrol-review-open" @click=${() => open(toReview!.listId)}>Review</button>
             </section>` : nothing}
           <section class="grid grid-cols-3 gap-2" aria-label="Today" data-testid="today-summary" data-scans=${today.scans} data-alerts=${today.alerts}>
             ${tile('#/history', today.scans, 'Scans', 'today-scans')}

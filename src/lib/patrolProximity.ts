@@ -1,5 +1,5 @@
 import { FRESH_MS } from './geo';
-import { distanceToPoints, normStreet, segmentNameKey, type LatLng } from './segmentPosition';
+import { distanceToPoints, normStreet, segmentNameKey, type LatLng, roadSegmentIdOf } from './segmentPosition';
 import type { GeoFix } from './types';
 
 export const nearbyMode = new WeakSet<object>();
@@ -29,7 +29,10 @@ const MEET_METRES = 20;
 /** Worst GPS accuracy the segment filter accepts; the officer's own warning level, if higher. */
 export const nearbyAccuracyFloor = 50;
 
-type Named = { id: string; segment: { street: string; fromStreet: string; toStreet: string; side?: string } };
+type Named = {
+  id: string; type?: string; roadSegmentId?: string; displayId?: string; externalId?: string;
+  segment: { street: string; fromStreet: string; toStreet: string; side?: string; suburb?: string };
+};
 
 export type CompassSide = 'north' | 'south' | 'east' | 'west';
 const COMPASS: readonly string[] = ['north', 'south', 'east', 'west'];
@@ -94,6 +97,22 @@ export interface NearbySegments<T> {
   mine: Set<string>;
 }
 
+/** Lists of one block lie within this of each other's lines (bays on one kerb, the centre line on another list). */
+const SAME_BLOCK_M = 60;
+
+/**
+ * Street names repeat between suburbs (PR 158 review): two lists with the same street and cross
+ * streets are the same block only when nothing says otherwise: their road segment IDs, then where
+ * their lines are, then (with no line to compare) their suburbs.
+ */
+function sameBlock(a: Named, b: Named, lineA: readonly LatLng[], lineB: readonly LatLng[] | undefined): boolean {
+  const [idA, idB] = [roadSegmentIdOf(a), roadSegmentIdOf(b)];
+  if (idA && idB) return idA === idB;
+  if (lineB) return lineB.some((p) => distanceToPoints(p, lineA) <= SAME_BLOCK_M) || lineA.some((p) => distanceToPoints(p, lineB) <= SAME_BLOCK_M);
+  const [subA, subB] = [normStreet(a.segment.suburb), normStreet(b.segment.suburb)];
+  return !subA || !subB || subA === subB;
+}
+
 /**
  * Owner 16/12/2026: Nearby shows the lists of the segment the handset is on, at the top, then the
  * segments of its from and to streets and those adjoining it, and nothing else. It follows the handset
@@ -134,7 +153,13 @@ export function nearbySegments<T extends Named>(
   const relatedIds = new Set<string>();
   for (const item of items) {
     const s = item.segment;
-    if (item.id === on.id || segmentNameKey(s.street, s.fromStreet, s.toStreet) === key) { onIds.add(item.id); continue; }
+    if (item.id === on.id) { onIds.add(item.id); continue; }
+    if (segmentNameKey(s.street, s.fromStreet, s.toStreet) === key) {
+      // The same names on another block: listed only if it really meets this one.
+      if (sameBlock(on, item, onLine, lines.get(item.id))) onIds.add(item.id);
+      else if (meets(lines.get(item.id))) relatedIds.add(item.id);
+      continue;
+    }
     const its = normStreet(s.street);
     const itsEnds = [normStreet(s.fromStreet), normStreet(s.toStreet)];
     // The same street beyond either end, or a cross street (from or to) at the end it meets this one.

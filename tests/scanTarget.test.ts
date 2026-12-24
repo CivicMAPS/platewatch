@@ -119,3 +119,38 @@ describe('the officer’s own choice', () => {
     expect(getScanPick()).toEqual({ kind: 'none' });
   });
 });
+
+describe('another block with the same street names (PR 158 review)', () => {
+  const at = (id: string, side: StreetSide, y: number, suburb: string, roadSegmentId?: string) => {
+    const l = kerb(id, 'Main St', side, [0, y], [200, y]);
+    return { ...l, ...(roadSegmentId ? { roadSegmentId } : {}), segment: { ...l.segment, suburb } } as Placed;
+  };
+  const nearSouth = at('near-s', 'south', 0, 'Alpha', '1');
+  const farNorth = at('far-n', 'north', 2200, 'Beta', '2');
+
+  it('is never applied: with only the other side listed here, the officer is asked', () => {
+    expect(target([nearSouth, farNorth], 100, 8)).toMatchObject({ kind: 'choose', lists: [{ id: 'near-s' }] });
+    const bare = target([at('near-s', 'south', 0, ''), at('far-n', 'north', 2200, '')], 100, 8);
+    expect(bare).toMatchObject({ kind: 'choose', lists: [{ id: 'near-s' }] });
+    expect(bare.kind === 'choose' && bare.lists).toHaveLength(1);
+  });
+
+  it('does not keep a side tapped there, nor hide a segment still to enter here', () => {
+    const pick: ScanPick = { kind: 'here', id: 'far-n' };
+    const r = target([nearSouth, farNorth], 100, 8, pick);
+    expect(r.kind).toBe('choose');
+    expect(pickEnded(r, pick)).toBe(true);
+    const blank = { ...at('blank', 'both', 0, 'Alpha', '1'), noTimedRestrictions: undefined } as Placed;
+    expect(target([blank, farNorth], 100, 8)).toMatchObject({ kind: 'blocked', list: { id: 'blank' } });
+  });
+
+  it('with no position of its own is told apart by suburb or road segment', () => {
+    expect(target([nearSouth, { ...farNorth, line: [] }], 100, 8)).toMatchObject({ kind: 'choose', lists: [{ id: 'near-s' }] });
+    expect(target([nearSouth, { ...at('n', 'north', 0, 'Alpha'), line: [] }], 100, 8)).toMatchObject({ kind: 'ready', list: { id: 'n' } });
+  });
+
+  it('is not applied from bays further along the block than the handset can be', () => {
+    const bays = kerb('bays-n', 'Main St', 'north', [180, 5], [200, 5]);
+    expect(target([south, bays], 60, 8)).toMatchObject({ kind: 'choose', lists: [{ id: 'main-s' }] });
+  });
+});

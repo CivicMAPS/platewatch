@@ -62,7 +62,7 @@ export function roadReference(rows: readonly RoadAxisRow[]): RoadReference {
 }
 
 /** The road segment ID a list names: its own field, else a council display ID (com-20567). */
-function roadSegmentIdOf(l: KerbList): string | undefined {
+export function roadSegmentIdOf(l: { type?: string; roadSegmentId?: string; displayId?: string; externalId?: string }): string | undefined {
   if (l.type !== 'timed') return /^com-(\d+):/i.exec(l.externalId ?? '')?.[1];
   if (l.roadSegmentId?.trim()) return l.roadSegmentId.trim();
   return /^com-(\d+)$/i.exec(l.displayId ?? '')?.[1];

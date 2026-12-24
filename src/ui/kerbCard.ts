@@ -1,6 +1,6 @@
 /** How a kerb is drawn wherever it is listed: name, between streets, signs, identifiers and status. */
 import { html, nothing, type TemplateResult } from 'lit-html';
-import { betweenText, controlColour, controlLine, restrictionColour, restrictionLine, segmentName, sideCode, type SignColour } from '../lib/displayText';
+import { betweenText, controlColour, controlLine, restrictionColour, restrictionLine, segmentName, sideCode, sideName, type SignColour } from '../lib/displayText';
 import type { IdLine } from '../lib/payment';
 import { permitZoneNow } from '../lib/listIndex';
 import { isAllOtherTimes, nextRestrictionStart, restrictionInForce } from '../lib/restriction';
@@ -80,17 +80,43 @@ export function kerbLines(seg: TimedList['segment'], size: 'row' | 'preview' = '
   return html`${kerbHead(seg, size)}${kerbRest(seg, signs)}`;
 }
 
-/** In force now and until when, or when it next applies. */
-export function statusChip(l: TimedList, now: number): TemplateResult {
+/** In force now and until when, a permit zone in force, or when a time limit next applies. */
+export function statusText(l: TimedList, now: number): { kind: 'in_force' | 'not_in_force'; text: string } {
   const inst = restrictionInForce(l, now);
-  if (inst) return statusPill('in_force', `${inst.restriction.code} until ${formatUntil(inst.end, now)}`);
+  if (inst) return { kind: 'in_force', text: `${inst.restriction.code} until ${formatUntil(inst.end, now)}` };
+  // PR 158 review: a permit-only period is a restriction too, never "Not in force".
+  if (permitZoneNow(l, now)) return { kind: 'in_force', text: `Permit zone${l.rpa ? ` · RPA ${l.rpa}` : ''}` };
   const next = nextRestrictionStart(l, now);
-  if (!next && l.noTimedRestrictions) return statusPill('not_in_force', 'No time limit');
-  return statusPill('not_in_force', `Not in force${next ? ` · from ${new Intl.DateTimeFormat('en-AU', { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(next.start)}` : ''}`);
+  if (!next && l.noTimedRestrictions) return { kind: 'not_in_force', text: 'No time limit' };
+  return { kind: 'not_in_force', text: `Not in force${next ? ` · from ${new Intl.DateTimeFormat('en-AU', { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(next.start)}` : ''}` };
+}
+
+export function statusChip(l: TimedList, now: number): TemplateResult {
+  const s = statusText(l, now);
+  return statusPill(s.kind, s.text);
 }
 
 /** One pill for any kerb list: its restriction now, permit zone, or that its restrictions are still to enter. */
 export function kerbStatus(l: KerbList, now: number): TemplateResult {
   if (l.type === 'permit_zone') return permitZoneNow(l, now) ? statusPill('in_force', `Permit zone · RPA ${l.rpa}`) : statusPill('not_in_force', 'Not in force');
   return isPlaceholderList(l) ? statusPill('restrictions_to_enter') : statusChip(l, now);
+}
+
+export interface KerbLabel { title: string; side: string; between: string; /** Bay or address range. */ part: string; /** The list's name, only when another in `among` reads the same. */ name: string }
+
+const labelOf = (l: KerbList) => ({
+  title: segmentName(l.segment.street), side: sideName(l.segment.side), between: betweenText(l.segment.fromStreet, l.segment.toStreet),
+  part: l.segment.subFrom ? `${l.segment.subFrom}${l.segment.subTo ? ` → ${l.segment.subTo}` : ''}` : '',
+});
+
+/** A kerb list in words where the officer picks one: no two in `among` read the same (PR 158 review). */
+export function kerbLabel(l: KerbList, among: readonly KerbList[]): KerbLabel {
+  const mine = labelOf(l);
+  const same = (o: KerbList) => {
+    // Cheap test first: `among` can be every list on the device.
+    if (o.id === l.id || o.segment.side !== l.segment.side || (o.segment.subFrom ?? '') !== (l.segment.subFrom ?? '')) return false;
+    const its = labelOf(o);
+    return its.title === mine.title && its.between === mine.between && its.part === mine.part;
+  };
+  return { ...mine, name: among.some(same) ? l.name : '' };
 }

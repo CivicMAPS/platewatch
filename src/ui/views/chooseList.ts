@@ -1,7 +1,7 @@
 /** Owner 24/12/2026: change what the overview's Scan button scans. A pick returns to the overview. */
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { getLists } from '../../lib/db';
-import { betweenText, segmentName, sideName } from '../../lib/displayText';
+import { segmentName } from '../../lib/displayText';
 import { geo } from '../../lib/geo';
 import { centreFor, pointsFor } from '../../lib/kerbPositions';
 import { councilInUse, councilProvider, searchHome } from '../../lib/listIndex';
@@ -14,7 +14,7 @@ import type { PlateList, TimedList } from '../../lib/types';
 import type { App, View } from '../app';
 import { header, icon, LIST_TYPE_META, page } from '../components';
 import { followPosition } from '../followPosition';
-import { kerbStatus } from '../kerbCard';
+import { kerbLabel, kerbStatus } from '../kerbCard';
 
 const isKerb = (l: PlateList): l is KerbList => l.type === 'timed' || l.type === 'permit_zone';
 /** Enough to find a list by; beyond it the officer types more. */
@@ -31,17 +31,23 @@ export function chooseListView(_p: Record<string, string>, app: App): View {
     app.navigate('/', true);
   };
 
-  const row = (l: PlateList, now: number): TemplateResult => html`<li><button type="button" class="flex min-h-12 w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-left"
+  const kerbRow = (l: KerbList, among: readonly KerbList[], now: number) => {
+    const k = kerbLabel(l, among);
+    return html`<span class="min-w-0 flex-[1_1_10rem]"><span class="block font-semibold wrap-anywhere">${k.title}</span>
+        <span class="block text-sm text-neutral-700 wrap-anywhere">${k.side} · ${k.between}</span>
+        ${[k.part, k.name].filter(Boolean).map((x) => html`<span class="block text-sm text-neutral-700 wrap-anywhere">${x}</span>`)}</span>${kerbStatus(l, now)}`;
+  };
+
+  const row = (l: PlateList, among: readonly KerbList[], now: number): TemplateResult => html`<li><button type="button" class="flex min-h-12 w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-left"
       data-testid="choose-list" data-list-id=${l.id} @click=${() => pick({ kind: 'list', id: l.id })}>
       ${isKerb(l)
-        ? html`<span class="min-w-0 flex-[1_1_10rem]"><span class="block font-semibold wrap-anywhere">${segmentName(l.segment.street)}</span>
-            <span class="block text-sm text-neutral-700 wrap-anywhere">${sideName(l.segment.side)} · ${betweenText(l.segment.fromStreet, l.segment.toStreet)}</span></span>${kerbStatus(l, now)}`
+        ? kerbRow(l, among, now)
         : html`<span class="min-w-0"><span class="block font-semibold wrap-anywhere">${l.name}</span><span class="block text-sm text-neutral-700">${LIST_TYPE_META[l.type].label}</span></span>`}
     </button></li>`;
 
-  const section = (title: string, rows: readonly PlateList[], now: number, testid: string) => rows.length
+  const section = (title: string, rows: readonly PlateList[], among: readonly KerbList[], now: number, testid: string) => rows.length
     ? html`<section class="mt-4" data-testid=${testid}><h2 class="section-title">${title}</h2>
-        <ul class="card divide-y divide-neutral-200 py-1">${rows.map((l) => row(l, now))}</ul></section>`
+        <ul class="card divide-y divide-neutral-200 py-1">${rows.map((l) => row(l, among, now))}</ul></section>`
     : nothing;
 
   const search = (q: string): PlateList[] => {
@@ -72,6 +78,9 @@ export function chooseListView(_p: Record<string, string>, app: App): View {
       const byId = new Map(kerbs.map((l) => [l.id, l]));
       const rows = (ids: ReadonlySet<string>) => (near?.order ?? []).filter((id) => ids.has(id)).map((id) => byId.get(id)!);
       const results = q ? search(q) : [];
+      const shown = results.slice(0, MAX_RESULTS);
+      const recent = q ? [] : recentLists(lists).filter((l) => !near?.ids.has(l.id));
+      const among = q ? shown.filter(isKerb) : [...(near?.order ?? []).map((id) => byId.get(id)!), ...recent.filter(isKerb)];
       return html`${header({ title: 'Choose list', back: () => app.navigate('/') })}
         ${page(html`
           <label class="relative block">
@@ -81,13 +90,13 @@ export function chooseListView(_p: Record<string, string>, app: App): View {
               .value=${query} @input=${(e: Event) => { query = (e.target as HTMLInputElement).value; app.update(); }} />
           </label>
           ${!loaded ? html`<p class="mt-4 text-neutral-600">Loading…</p>` : q
-            ? html`${results.length ? section('Results', results.slice(0, MAX_RESULTS), now, 'choose-results') : html`<p class="card mt-4 text-sm text-neutral-600">No lists match your search.</p>`}
+            ? html`${results.length ? section('Results', shown, among, now, 'choose-results') : html`<p class="card mt-4 text-sm text-neutral-600">No lists match your search.</p>`}
                 ${results.length > MAX_RESULTS ? html`<p class="mt-2 text-sm text-neutral-600">First ${MAX_RESULTS} of ${results.length}. Keep typing.</p>` : nothing}`
             : html`<button type="button" class="card mt-4 block w-full text-left" data-testid="choose-none" @click=${() => pick({ kind: 'none' })}>
                 <span class="block font-semibold">No list</span><span class="block text-sm text-neutral-700">Check only: hot lists and open timings. No timer.</span></button>
-              ${near ? section('This segment', rows(near.onIds), now, 'choose-here') : nothing}
-              ${near ? section('Adjoining segments', rows(near.relatedIds), now, 'choose-next') : nothing}
-              ${section('Recent', recentLists(lists).filter((l) => !near?.ids.has(l.id)), now, 'choose-recent')}`}
+              ${near ? section('This segment', rows(near.onIds), among, now, 'choose-here') : nothing}
+              ${near ? section('Adjoining segments', rows(near.relatedIds), among, now, 'choose-next') : nothing}
+              ${section('Recent', recent, among, now, 'choose-recent')}`}
         `)}`;
     },
   };

@@ -1474,7 +1474,7 @@ async function main() {
   log('seen elsewhere: earlier timing stays open until Confirm; Confirm closes it and starts the timing here');
 
   // Owner 24/12/2026: a scan with no list is check only. The open timing is shown and left running.
-  await page.goto(`${ORIGIN}/#/scan/no-list`);
+  await page.goto(`${ORIGIN}/#/scan/platewatch:no-list`);
   await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 20000 });
   if (/hot list/i.test(await page.evaluate(() => document.body.innerText))) throw new Error('no-list scan is labelled a hot list scan');
   await page.click('[data-testid=shutter]');
@@ -2884,6 +2884,57 @@ async function main() {
     await page.click('[aria-label=Back]');
     await waitCard('ready:smoke-side-south');
     log('overview: GPS applies the segment and side to Scan; side not clear asks; Change picks another list or none; Use my location goes back');
+    // PR 158 review: choices that would read the same say what tells them apart. Two blocks meeting at
+    // a cross street, and two bay ranges on one side.
+    const putKerbs = (rows) => page.evaluate((rows) => new Promise((res, rej) => {
+      indexedDB.open('platewatch').onsuccess = (e) => {
+        const tx = e.target.result.transaction('lists', 'readwrite');
+        const lists = tx.objectStore('lists');
+        lists.get('smoke-side-south').onsuccess = (ev) => {
+          for (const { segment, ...row } of rows) lists.put({ ...ev.target.result, ...row, segment: { ...ev.target.result.segment, ...segment } });
+        };
+        tx.oncomplete = () => { e.target.result.close(); res(undefined); };
+        tx.onerror = () => rej(tx.error);
+      };
+    }), rows);
+    const at = (lat, lng) => ({ latitude: lat, longitude: lng, accuracy: 4 });
+    const block = (lat, from, to) => [{ lat, lng: from }, { lat, lng: to }];
+    await putKerbs([
+      { id: 'smoke-j1', name: 'Junction one', segment: { street: 'Junction Test St', fromStreet: 'First Rd', toStreet: 'Second Rd', side: 'both', points: block(-37.9, 144.98, 144.982) } },
+      { id: 'smoke-j2', name: 'Junction two', segment: { street: 'Junction Test St', fromStreet: 'Second Rd', toStreet: 'Third Rd', side: 'both', points: block(-37.9, 144.982, 144.984) } },
+      { id: 'smoke-b1', name: 'Bays low', segment: { street: 'Bay Test St', fromStreet: 'First Rd', toStreet: 'Second Rd', side: 'north', subFrom: 'Bay 1', subTo: 'Bay 10', points: block(-37.92, 144.98, 144.982) } },
+      { id: 'smoke-b2', name: 'Bays high', segment: { street: 'Bay Test St', fromStreet: 'First Rd', toStreet: 'Second Rd', side: 'north', subFrom: 'Bay 11', subTo: 'Bay 20', points: block(-37.92, 144.98, 144.982) } },
+    ]);
+    const reads = (sel) => page.$$eval(sel, (els) => els.map((e) => e.innerText.replace(/\s+/g, ' ').trim()));
+    await page.setGeolocation(at(-37.9, 144.982));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitCard('choose:');
+    const junction = await reads('[data-testid=scan-choice]');
+    if (junction.length !== 2 || !junction.some((x) => x.includes('first rd & second rd')) || !junction.some((x) => x.includes('second rd & third rd'))) throw new Error(`junction choices: ${junction.join(' | ')}`);
+    await shot('overview-which-segment');
+    await page.setGeolocation(at(-37.92 + 8 / 111_320, 144.981));
+    await page.waitForFunction(() => /Bay 11/.test(document.querySelector('[data-testid=scan-card]')?.innerText ?? ''), { timeout: 15000 });
+    await page.click('[data-testid=scan-change]');
+    await page.waitForSelector('[data-testid=choose-here] [data-list-id=smoke-b2]', { visible: true, timeout: 15000 });
+    const bays = await reads('[data-testid=choose-here] [data-testid=choose-list]');
+    if (!bays.some((x) => x.includes('Bay 1 → Bay 10')) || !bays.some((x) => x.includes('Bay 11 → Bay 20'))) throw new Error(`bay ranges in Change: ${bays.join(' | ')}`);
+    await shot('choose-list-bays');
+    await page.click('[data-testid=choose-here] [data-list-id=smoke-b2]');
+    await waitCard('ready:smoke-b2');
+    if (!(await reads('[data-testid=scan-card]'))[0].includes('Bay 11 → Bay 20')) throw new Error('chosen card drops the bay range');
+    await shot('overview-bay-range');
+    log('overview and Change: blocks told apart by cross streets, lists on one side by bay range');
+
+    await page.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => {
+        const tx = e.target.result.transaction('lists', 'readwrite');
+        for (const id of ['smoke-j1', 'smoke-j2', 'smoke-b1', 'smoke-b2']) tx.objectStore('lists').delete(id);
+        tx.oncomplete = () => { e.target.result.close(); res(undefined); };
+      };
+    }));
+    await page.setGeolocation(south);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitCard('ready:smoke-side-south');
     await page.goto(`${ORIGIN}/#/`);
     await page.click('[data-testid=header-map]');
     await page.waitForSelector('[data-testid=patrol-street][data-side=south]', { visible: true, timeout: 15000 });
@@ -2894,6 +2945,9 @@ async function main() {
     await page.setGeolocation({ ...south, latitude: -37.87 - 2 / 111_320 });
     await page.waitForSelector('[data-testid=patrol-street]:not([data-side=south])', { timeout: 15000 });
     await page.goto(`${ORIGIN}/#/lists`);
+    // Nearby is off again after the reloads above.
+    await page.waitForSelector('[data-testid=home-nearby]', { visible: true, timeout: 15000 });
+    if (await page.$eval('[data-testid=home-nearby]', (b) => b.getAttribute('aria-pressed')) !== 'true') await page.click('[data-testid=home-nearby]');
     await page.waitForSelector('[data-testid=nearby-side][data-side=unclear]', { visible: true, timeout: 15000 });
     if (await page.$eval('[data-testid=home-nearby]', (b) => b.getAttribute('aria-pressed')) === 'true') await page.click('[data-testid=home-nearby]');
     await page.evaluate(() => new Promise((res) => {
@@ -2905,6 +2959,17 @@ async function main() {
     }));
     await page.setGeolocation(GPS);
     log('side of street: 8 m south of the block\'s centre line names the South side on Home and the patrol map, your side\'s list first; within the GPS accuracy no side is named');
+    // Last: the clock moves on a day, which also brings up the alarms of the timings above.
+    await page.goto(`${ORIGIN}/#/`);
+    await page.waitForSelector('[data-testid=today-summary]', { visible: true, timeout: 15000 });
+    // Past midnight with the overview left open, today's counts start again on resume (one-day lists: tests/overview.test.ts).
+    const scansToday = () => page.$eval('[data-testid=today-summary]', (e) => e.dataset.scans);
+    if ((await scansToday()) === '0') throw new Error('no scans today before the midnight check');
+    await page.evaluate(() => { const now = Date.now; window.__realNow = now; Date.now = () => now() + 24 * 3_600_000; document.dispatchEvent(new Event('visibilitychange')); });
+    await page.waitForFunction(() => document.querySelector('[data-testid=today-summary]')?.dataset.scans === '0', { timeout: 15000 })
+      .catch(async () => { throw new Error(`today's scans after midnight: ${await scansToday()}`); });
+    await page.evaluate(() => { Date.now = window.__realNow; });
+    log('overview left open past midnight: today starts again on resume');
   }
 
   const cspIssues = problems.filter((p) => /Content Security Policy|CSP violation|Refused to/i.test(p));

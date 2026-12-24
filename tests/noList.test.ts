@@ -1,10 +1,11 @@
 /** Owner 24/12/2026: a scan with no list checks hot lists and open timings, and starts no timer. */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { closeDb, getAllObservations, getLists, getScan, putList, saveScan } from '../src/lib/db';
+import { BACKUP_SCHEMA, restoreBackup } from '../src/lib/backup';
+import { applyRemoteList, closeDb, getAllObservations, getList, getLists, getScan, putList, putLists, saveScan } from '../src/lib/db';
 import { correctRecord } from '../src/lib/corrections';
 import { evaluate, newObservation } from '../src/lib/engine';
 import { isNoList, NO_LIST, NO_LIST_ID, openTimings } from '../src/lib/noList';
-import type { ScanRecord } from '../src/lib/types';
+import type { ScanRecord, TimedList } from '../src/lib/types';
 import { allow, at, hot, r2P, timed } from './fixtures';
 
 const t = at(2026, 11, 16, 10);
@@ -57,5 +58,25 @@ describe('no-list scan', () => {
 
   it('is known by its id only', () => {
     expect([isNoList(NO_LIST_ID), isNoList('hot-1'), isNoList(undefined)]).toEqual([true, false, false]);
+  });
+});
+
+describe('the reserved ID (PR 158 review)', () => {
+  const stored = (id: string) => ({ id, type: 'timed', name: 'Real', notes: '', createdAt: 1, updatedAt: 1, allowListIds: [], restrictions: [], payment: { easyPark: [], payStay: [] }, segment: { street: 'Main St', fromStreet: 'A St', toStreet: 'B St', side: 'both', suburb: '' } });
+  const file = (id: string) => JSON.stringify({ schema: BACKUP_SCHEMA, version: 1, lists: [stored(id)], observations: [], scans: [] });
+
+  it('leaves a restored list called "no-list" an ordinary list', async () => {
+    await restoreBackup(file('no-list'), true);
+    expect((await getList('no-list'))?.type).toBe('timed');
+    expect(isNoList('no-list')).toBe(false);
+  });
+
+  it('is refused for a stored list, from a backup, an import, an edit or a sync', async () => {
+    const bad = stored(NO_LIST_ID) as unknown as TimedList;
+    await expect(restoreBackup(file(NO_LIST_ID), true)).rejects.toThrow('reserved');
+    await expect(putList(bad)).rejects.toThrow('reserved');
+    await expect(putLists([bad])).rejects.toThrow('reserved');
+    expect(await applyRemoteList(bad)).toBe(false);
+    expect(await getList(NO_LIST_ID)).toBeUndefined();
   });
 });

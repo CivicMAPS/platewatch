@@ -83,18 +83,18 @@ const characters = (l: TextLine) => plateTokens(l.text).join('');
 const largest = (lines: TextLine[]) => lines.sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? null;
 
 /**
- * Whether a line reads as this plate. A line that is a registration as a whole is that one only: the
- * end of 1 ABC 123 is not ABC123. Otherwise any plate read in it counts (VIC 1AB 2CD, 1AB X 2CD).
+ * This vehicle's plate in the photo, the surest reading first and the largest of equals: as read;
+ * after clean-up or in part of a line (ABC1Z3, 1AB X 2CD), unless the line is another registration as
+ * a whole (1 ABC 123); then look-alike characters. One that differs otherwise may be the next car's.
  */
-function readsAs(l: TextLine, key: string): boolean {
-  const whole = [l.text, characters(l)].map(canonicalPlate).filter(fitsPlateFormat);
-  return [characters(l), ...(whole.length ? whole : extractPlateCandidates(l.text))].some((c) => plateKey(c) === key);
-}
-
-/** This vehicle's plate in the photo: read exactly, else with look-alike characters (one that differs otherwise may be the next car's). */
 export function findPlate(lines: readonly TextLine[], plate: string): TextLine | null {
-  const key = plateKey(plate);
-  return largest(lines.filter((l) => readsAs(l, key)))
+  const key = plateKey(plate), is = (c: string) => plateKey(c) === key;
+  const cleaned = (l: TextLine) => {
+    const whole = canonicalPlate(characters(l));
+    return fitsPlateFormat(whole) ? is(whole) : extractPlateCandidates(l.text).some(is);
+  };
+  return largest(lines.filter((l) => is(characters(l))))
+    ?? largest(lines.filter(cleaned))
     ?? largest(lines.filter((l) => characters(l).length > 3 && comparePlates(characters(l), plate) !== 'none'));
 }
 

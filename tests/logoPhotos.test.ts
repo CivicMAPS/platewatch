@@ -79,6 +79,18 @@ describe('plates in the photo', () => {
     for (const text of ['VIC ABC 123', 'ABC 123 NSW', 'ABC 123']) expect(findPlate([line(text, 0, 0, 130, 40)], 'ABC123')).not.toBeNull();
     expect(findPlate([line('1 SA 2CD', 0, 0, 130, 40)], '1SA2CD')).not.toBeNull();
   });
+  it('takes the plate as read before a larger one that needs correcting (review of #155)', () => {
+    const mine = line('ABC123', 100, 300, 100, 30);
+    for (const text of ['ABC1Z3', 'ABCI23', 'ABC1231', 'ABC 123 MOTORS']) {
+      const other = line(text, 300, 300, 130, 40);
+      expect([text, findPlate([mine, other], 'ABC123')]).toEqual([text, mine]);
+      expect([text, findPlate([other], 'ABC123')]).toEqual([text, other]);
+    }
+    for (const text of ['VIC 1 SA 2CD', '1 SA 2CD VIC']) {
+      expect(findPlate([line(text, 0, 0, 130, 40)], '1SA2CD')).not.toBeNull();
+      expect(findPlate([line(text, 0, 0, 130, 40)], '12CD')).toBeNull();
+    }
+  });
   it('covers anything in the area that could be a plate, and keeps the badge words', () => {
     const area = { x: 100, y: 100, width: 400, height: 600 };
     const covered = platesToCover([

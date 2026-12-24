@@ -123,6 +123,8 @@ public class PlateRulesTest {
         assertTrue(PlateRules.makeBadge("T 0 Y 0 T A"));
         assertFalse(PlateRules.makeBadge("T U R B 0"));
         assertFalse(PlateRules.makeBadge("M 6"));
+        assertFalse(PlateRules.makeBadge("KIA 123"));
+        assertTrue(PlateRules.makeBadge("KIA EV6"));
         // Names no make: must not use up the capture's one badge. Still never a plate.
         assertFalse(PlateRules.makeBadge("TURBO"));
         assertFalse(PlateRules.makeBadge("SPORT"));

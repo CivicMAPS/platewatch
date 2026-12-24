@@ -125,8 +125,23 @@ const STATE_NAMES: Record<string, (typeof PLATE_STATE_CODES)[number]> = {
   TASMANIA: 'TAS', AUSTRALIANCAPITALTERRITORY: 'ACT', NORTHERNTERRITORY: 'NT',
 };
 
-/** The state of registration named in a line of plate text, or ''. */
+const isStateCode = (t: string | undefined) => (PLATE_STATE_CODES as readonly string[]).includes(t ?? '');
+const linePieces = (line: string) => foldAccents(line).toUpperCase().split(/[\s\-–—]+/).map((t) => t.replace(/[^A-Z0-9]/g, '')).filter(Boolean);
+
+/**
+ * The pieces [from, to) that are one registration in a general-issue format, when the line has nothing
+ * else but a state code at either end: all of 1 SA 2CD and SA 12 BC, the last three of VIC 1 SA 2CD.
+ */
+function registrationSpan(all: readonly string[]): [number, number] | null {
+  const n = all.length, first = isStateCode(all[0]) ? 1 : 0, last = isStateCode(all[n - 1]) ? n - 1 : n;
+  const spans: [number, number][] = [[0, n], [first, n], [0, last], [first, last]];
+  return spans.find(([from, to]) => fitsPlateFormat(all.slice(from, to).join(''))) ?? null;
+}
+
+/** The state of registration named in a line of plate text, or ''. Letters of the registration name none (1 SA 2CD). */
 export function plateState(line: string): string {
+  const all = linePieces(line), whole = registrationSpan(all);
+  if (whole) return [...all.slice(0, whole[0]), ...all.slice(whole[1])][0] ?? '';
   const tokens = line.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
   for (const t of tokens) if ((PLATE_STATE_CODES as readonly string[]).includes(t)) return t;
   const joined = normalisePlate(line);
@@ -145,13 +160,15 @@ function hasStateName(line: string): boolean {
  * state code beside the characters dropped (VIC 1AB 2CD, VIC-1AB2CD → 1AB 2CD). A line naming a
  * state in full (NEW SOUTH WALES, a slogan) has none. When dropping the code leaves only digits,
  * the code is part of the registration (ACT 123) and is kept; a Tasmanian A12BC keeps its own five
- * characters (TAS A12BC → A12BC). A code on its own is not plate characters.
+ * characters (TAS A12BC → A12BC). Letters that complete a general-issue registration are never taken
+ * for a code (1 SA 2CD, SA 12 BC). A code on its own is not plate characters.
  * Mirrored in PlateRules.plateCharacters; shared vectors in tests/fixtures/plate-lines.tsv.
  */
 export function plateTokens(line: string): string[] {
   line = foldAccents(line);
   if (hasStateName(line)) return [];
-  const all = line.toUpperCase().split(/[\s\-–—]+/).map((t) => t.replace(/[^A-Z0-9]/g, '')).filter(Boolean);
+  const all = linePieces(line), whole = registrationSpan(all);
+  if (whole) return all.slice(...whole);
   const kept = all.filter((t) => !(PLATE_STATE_CODES as readonly string[]).includes(t));
   return kept.length && kept.length < all.length && /^\d+$/.test(kept.join('')) ? all : kept;
 }
@@ -354,7 +371,7 @@ export function fitsPlateFormat(plate: string): boolean {
  * KIA 123 and 1 SA 2CD are plates, whatever their pieces spell. A state code beside it is allowed.
  */
 export function isRegistrationLine(line: string): boolean {
-  return fitsPlateFormat(foldAccents(line)) || fitsPlateFormat(plateTokens(line).join(''));
+  return fitsPlateFormat(plateTokens(line).join(''));
 }
 
 /**

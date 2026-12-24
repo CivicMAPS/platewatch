@@ -48,7 +48,7 @@ describe('PW05: a make belongs to the nearest plate', () => {
     const a = line('ABC123', 100, 300), ford = line('FORD', 305, 278, 35, 12);
     // However the reader splits it: every way of the usual formats, with a space or a dash.
     const splits = (p: string): string[] => (p.length < 2 ? [p] : splits(p.slice(1)).flatMap((r) => [p[0] + r, `${p[0]} ${r}`]));
-    for (const next of ['XYZ789', 'AB12CD', '1AB2CD', 'S123ABC', 'XYZ99', 'ABC1Z3', '1SA2CD', 'KIA123'].flatMap(splits).flatMap((p) => [p, p.replaceAll(' ', '-')])) {
+    for (const next of ['XYZ789', 'AB12CD', '1AB2CD', 'S123ABC', 'XYZ99', 'ABC1Z3', '1SA2CD', 'SA12BC', 'KIA123'].flatMap(splits).flatMap((p) => [p, p.replaceAll(' ', '-')])) {
       const far = line(next, 300, 300, 45, 14);
       const read = plateFromLines([a, far, ford], { width: 450, height: 600 });
       expect([next, read.plate, read.make]).toEqual([next, 'ABC123', undefined]);
@@ -57,6 +57,11 @@ describe('PW05: a make belongs to the nearest plate', () => {
   });
   it('a registration spelling a make is a plate, never a badge', () => {
     const a = line('ABC123', 100, 300);
+    for (const text of ['VIC 1 SA 2CD', '1 SA 2CD VIC']) {
+      const read = plateFromLines([a, line(text, 300, 300, 45, 14), line('FORD', 305, 278, 35, 12)], { width: 450, height: 600 });
+      expect([text, read.plate, read.make]).toEqual([text, 'ABC123', undefined]);
+    }
+    expect(plateFromLines([line('1 SA 2CD', 100, 300)], { width: 450, height: 600 }).plate).toBe('1SA2CD');
     for (const text of ['KIA123', 'KIA 123', 'KIA-123', 'VIC KIA 123', 'BMW 12A', 'MG 12 AB']) {
       expect([text, makeFromText(text)]).toEqual([text, '']);
       expect([text, plateFromLines([a, line(text, 300, 300, 45, 14)], { width: 450, height: 600 }).make]).toEqual([text, undefined]);

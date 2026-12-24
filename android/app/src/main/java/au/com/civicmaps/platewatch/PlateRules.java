@@ -1,8 +1,10 @@
 package au.com.civicmaps.platewatch;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.text.Normalizer;
 import java.util.Map;
@@ -83,9 +85,31 @@ final class PlateRules {
         {"WESTERNAUSTRALIA","WA"},{"TASMANIA","TAS"},{"AUSTRALIANCAPITALTERRITORY","ACT"},{"NORTHERNTERRITORY","NT"},
     };
 
+    private static List<String> pieces(String line) {
+        List<String> all = new ArrayList<>();
+        for (String t:fold(line).toUpperCase(Locale.ROOT).split("[\\s\\-\u2013\u2014]+")) {
+            String x = t.replaceAll("[^A-Z0-9]","");
+            if (!x.isEmpty()) all.add(x);
+        }
+        return all;
+    }
+
+    /** See registrationSpan in src/lib/plate.ts: the pieces {from,to} that are one whole registration, or null. */
+    private static int[] registrationSpan(List<String> all) {
+        int n = all.size();
+        if (n==0) return null;
+        int first = STATE_CODES.contains(all.get(0)) ? 1 : 0, last = STATE_CODES.contains(all.get(n-1)) ? n-1 : n;
+        for (int[] s:new int[][]{{0,n},{first,n},{0,last},{first,last}})
+            if (s[0]<s[1] && fit(String.join("",all.subList(s[0],s[1])),0)!=null) return s;
+        return null;
+    }
+
     /** See plateState in src/lib/plate.ts: the state named in a line of plate text, or "". */
     static String state(String line) {
         if (line==null) return "";
+        List<String> all = pieces(line);
+        int[] whole = registrationSpan(all);
+        if (whole!=null) return whole[0]>0 ? all.get(0) : whole[1]<all.size() ? all.get(whole[1]) : "";
         for (String t:line.toUpperCase(Locale.ROOT).split("[^A-Z0-9]+")) if (STATE_CODES.contains(t)) return t;
         String joined = normalise(line);
         for (String[] n:STATE_NAMES) if (joined.contains(n[0])) return n[1];
@@ -106,11 +130,12 @@ final class PlateRules {
         if (line==null) return "";
         line = fold(line);
         if (hasStateName(line)) return "";
+        List<String> pieces = pieces(line);
+        int[] whole = registrationSpan(pieces);
+        if (whole!=null) return String.join("",pieces.subList(whole[0],whole[1]));
         StringBuilder all = new StringBuilder(), kept = new StringBuilder();
         boolean dropped = false;
-        for (String t:line.toUpperCase(Locale.ROOT).split("[\\s\\-\u2013\u2014]+")) {
-            String x = t.replaceAll("[^A-Z0-9]","");
-            if (x.isEmpty()) continue;
+        for (String x:pieces) {
             all.append(x);
             if (STATE_CODES.contains(x)) dropped = true; else kept.append(x);
         }
@@ -126,7 +151,8 @@ final class PlateRules {
 
     /** A line naming the vehicle's make or model: a badge word, or a short make as a whole word (FORD). */
     static boolean makeBadge(String line) {
-        if (line==null) return false;
+        // A plate that spells a make (KIA 123) is no badge.
+        if (line==null || registrationSpan(pieces(line))!=null) return false;
         for (String t:line.toUpperCase(Locale.ROOT).split("[^A-Z0-9]+")) if (SHORT_MAKES.contains(t)) return true;
         // TURBO or SPORT alone would take the capture's one badge and keep out the NISSAN read next.
         String p = normalise(line), loose = looseKey(p);

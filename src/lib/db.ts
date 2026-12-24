@@ -1,3 +1,4 @@
+import { isNoList, refuseReservedList } from './noList';
 import type { PatrolReviewEntry } from './patrolReview';
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { capturedTimingLocation } from './engine';
@@ -220,6 +221,7 @@ const nextStamp = (prev: number | undefined) => Math.max(Date.now(), (prev ?? 0)
 
 /** Save a list and queue it for the backend (WS5: lists sync between handsets). */
 export async function putList(list: PlateList): Promise<void> {
+  refuseReservedList([list]);
   const tx = (await db()).transaction(['lists', 'kv', 'outbox'], 'readwrite');
   const prev = await tx.objectStore('lists').get(list.id);
   await tx.objectStore('lists').put({ ...list, updatedAt: nextStamp(Math.max(prev?.updatedAt ?? 0, list.updatedAt ?? 0)) });
@@ -231,6 +233,7 @@ export async function putList(list: PlateList): Promise<void> {
 
 /** Save many lists in one transaction (bulk import); keeps each list's own updatedAt. */
 export async function putLists(lists: readonly PlateList[]): Promise<void> {
+  refuseReservedList(lists);
   const tx = (await db()).transaction(['lists', 'kv', 'outbox'], 'readwrite');
   for (const l of lists) {
     await tx.objectStore('lists').put(l);
@@ -246,6 +249,8 @@ export async function putLists(lists: readonly PlateList[]): Promise<void> {
  * device changed more recently and has not sent yet is kept (it goes up at the next send).
  */
 export async function applyRemoteList(list: PlateList): Promise<boolean> {
+  // Skipped rather than thrown: one bad list must not stop the sync.
+  if (isNoList(list.id)) return false;
   const tx = (await db()).transaction(['lists', 'kv', 'outbox'], 'readwrite');
   const mine = await tx.objectStore('lists').get(list.id);
   const pending = await tx.objectStore('outbox').get(`list:${list.id}`);
@@ -1298,6 +1303,7 @@ export async function replaceAll(data: {
   restrictionReports?: RestrictionReportBackup[];
   merge: boolean;
 }): Promise<void> {
+  refuseReservedList(data.lists);
   const d = await db();
   const tx = d.transaction(['lists', 'scans', 'observations', 'dismissed', 'flags', 'hotEvents', 'kv', 'outbox', 'delivered'], 'readwrite');
   // Records the restore replaces lose where they went: a later change goes to the server connected then.

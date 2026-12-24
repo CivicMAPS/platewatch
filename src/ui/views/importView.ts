@@ -124,7 +124,7 @@ export function importView(_p: Record<string, string>, app: App): View {
         ...(removed.length ? [`not re-added: ${removed.map((f) => f.plate).join(', ')}`] : []),
       ];
       app.toast(`Imported: ${done.join('; ')}.`, kept.length || removed.length ? 'warn' : 'success');
-      app.navigate('/', true);
+      app.navigate('/lists', true);
     } catch (e) {
       failure = { title: 'Import failed — nothing was saved', body: (e as Error).message };
       busy = false;

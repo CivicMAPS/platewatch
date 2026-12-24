@@ -981,7 +981,7 @@ ${allowsPaidParking(l, policy) ? paymentFields(l) : nothing}
         const found = await getList(editingId);
         if (!found) {
           app.toast('List not found.', 'error');
-          app.navigate('/', true);
+          app.navigate('/lists', true);
           return;
         }
         if (!listPermissions(found, policy).edit) {

@@ -352,20 +352,20 @@ async function main() {
   await tap(cons, `${areaForm} button`);
   await text(cons, 'Patrol area saved.');
   await deviceSync();
-  await app.goto(`${ORIGIN}/#/`);
+  await app.goto(`${ORIGIN}/#/lists`);
   await app.waitForSelector('[aria-label^="Scan FT Gladstone St N"]', { visible: true });
   const activeArea = await app.$eval('[data-testid=home-menu-button][data-menu=pea]', (b) => b.textContent.replace(/\s+/g, ' ').trim());
   if (!activeArea.includes('PEA 10')) throw new Error(`Expected assigned patrol zone, got ${activeArea}`);
   await consoleApi('POST', '/api/console/staff/O4471/patrol-area', 'S1', { patrolArea: null });
   await deviceSync();
-  await app.goto(`${ORIGIN}/#/`);
+  await app.goto(`${ORIGIN}/#/lists`);
   await app.waitForSelector('[data-testid=home-menu-button][data-menu=pea]');
   await app.waitForFunction(() => document.querySelector('[data-testid=home-menu-button][data-menu=pea]')?.getAttribute('aria-pressed') === 'false');
   if (await app.$('[aria-label^="Scan FT Gladstone St N"]')) throw new Error('Cleared patrol area still visible by default');
   log('roster assignment opens the correct zone on the handset and clearing restores Unassigned');
 
   const scanOn = async (listPrefix, plate) => {
-    await app.goto(`${ORIGIN}/#/`);
+    await app.goto(`${ORIGIN}/#/lists`);
     await type(app, '[data-testid=list-search]', listPrefix.split(' ').slice(1, 3).join(' '));
     await tap(app, `[aria-label^="Scan ${listPrefix}"]`);
     await app.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 30000 });
@@ -623,7 +623,7 @@ async function main() {
 
   // WS5 (owner, 2026-12-07): the lists imported on officer 4471's handset reach officer 5123's handset
   // through PostgreSQL, and the console lists them.
-  await field2.goto(`${ORIGIN}/#/`);
+  await field2.goto(`${ORIGIN}/#/lists`);
   await type(field2, '[data-testid=list-search]', 'Buckhurst');
   await field2.waitForSelector('[aria-label^="Scan FT Buckhurst St S P5"]', { visible: true, timeout: 45000 });
   await shot(field2, 'second-handset-lists');

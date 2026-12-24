@@ -1,4 +1,5 @@
 /** Capture pipeline: shutter metadata → evidence JPEG (data bar + EXIF) → thumbnail → SHA-256. */
+import { isNoList } from './noList';
 import { paymentLines } from './payment';
 import { embedExif, readExifSummary } from './exif';
 import { geo } from './geo';
@@ -96,10 +97,12 @@ export async function buildEvidence(p: PendingCapture, plate: string, list: Plat
     const empty = new Blob();
     return { image: empty, thumb: empty, sha256: await sha256Hex(empty) };
   }
+  // A no-list scan runs on a built-in hot list: the photo must not say the vehicle is on one.
+  const listKind = isNoList(list.id) ? 'check only' : list.type;
   const base = resizeCanvas(p.frame, 2560);
   const loc = p.meta.location;
   const lines = [
-    `${plate}  |  ${list.name} (${list.type})`,
+    `${plate}  |  ${list.name} (${listKind})`,
     `${p.meta.capturedAtLocal}  ${p.meta.timeZone}`,
     loc
       ? `${loc.latitude.toFixed(6)}, ${loc.longitude.toFixed(6)}  ±${Math.round(loc.accuracy)} m`
@@ -110,7 +113,7 @@ export async function buildEvidence(p: PendingCapture, plate: string, list: Plat
   const image = embedExif(canvasToJpegDataUrl(stamped, 0.88), p.meta, {
     plate,
     listName: list.name,
-    listType: list.type,
+    listType: listKind,
     appVersion,
   });
   const [thumb, sha256] = await Promise.all([makeThumbnail(base), sha256Hex(image)]);

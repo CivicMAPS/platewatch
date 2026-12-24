@@ -41,6 +41,10 @@ const SIDE_CODE: Record<StreetSide, string> = { north: 'N', south: 'S', east: 'E
 /** The kerb side shown above a one-side segment; empty for both sides. */
 export const sideCode = (side: StreetSide): string => SIDE_CODE[side] ?? '';
 
+const SIDE_NAME: Record<StreetSide, string> = { north: 'North side', south: 'South side', east: 'East side', west: 'West side', odd: 'Odd side', even: 'Even side', centre: 'Centre', both: 'Both sides' };
+/** The kerb side in words, for buttons and headings. */
+export const sideName = (side: StreetSide): string => SIDE_NAME[side] ?? '';
+
 /** Listing order by side (owner 09/12/2026): one-side kerbs by compass side, both sides last. */
 const SIDE_ORDER: StreetSide[] = ['north', 'south', 'east', 'west', 'odd', 'even', 'centre', 'both'];
 const collator = new Intl.Collator('en-AU', { numeric: true, sensitivity: 'base' });

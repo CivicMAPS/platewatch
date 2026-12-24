@@ -253,7 +253,7 @@ try {
   page.once('dialog', d => void d.accept('test'));
   await page.click('[data-testid=code1-cancel]');
   await page.waitForFunction(() => !document.querySelector('[data-testid=map-duress]').disabled);
-  await page.evaluate(() => { location.hash = '#/'; });
+  await page.evaluate(() => { location.hash = '#/lists'; });
   const nearby = '[data-testid=home-nearby]';
   await page.waitForSelector(nearby);
   await page.click(nearby);

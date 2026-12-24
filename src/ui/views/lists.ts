@@ -1,100 +1,26 @@
-import { kerbIdLines, paymentLines, type IdLine } from '../../lib/payment';
+import { kerbIdLines, paymentLines } from '../../lib/payment';
 import { html, nothing, type TemplateResult } from 'lit-html';
-import { countDismissed, getAllObservations, getFlags, getLists } from '../../lib/db';
-import { awaitingReview } from '../../lib/patrolReview';
+import { getAllObservations, getFlags, getLists } from '../../lib/db';
 import { permitListEntries } from '../../lib/permitList';
 import {
   categoryOptions, councilInUse, councilProvider, groupByZone, listHasOption, pickedRows, hasLoadingZone, permitZoneNow, patrolZones, SEARCH_CATEGORIES, searchHome, zoneKey, zoneLabel, zoneNames,
   type CategoryOption, type FieldMatch, type HomeResult, type SearchCategory, type SearchResult,
 } from '../../lib/listIndex';
 import { addRecentSearch, clearRecentSearches, recentSearches } from '../../lib/recentSearches';
-import { betweenText, compareSegments, controlColour, controlLine, recentSearchLabel, restrictionColour, restrictionLine, segmentName, sideCode, type SignColour } from '../../lib/displayText';
+import { betweenText, compareSegments, recentSearchLabel, segmentName } from '../../lib/displayText';
 import { FRESH_MS, geo } from '../../lib/geo';
 import { nearbyMode, nearbySegments, SIDE_LABEL, type NearbySegments, type SideReading } from '../../lib/patrolProximity';
 import { centreFor, loadRoadReference, placeUnknownKerbs, pointsFor } from '../../lib/kerbPositions';
 import { formatDistance, nearestFirst, type LatLng } from '../../lib/segmentPosition';
 import { isPlaceholderList } from '../../lib/restrictionReport';
-import { isAllOtherTimes, nextRestrictionStart, restrictionInForce } from '../../lib/restriction';
-import { formatUntil } from '../../lib/time';
 import type { ListType, Observation, PermitZoneList, PlateList, TimedList } from '../../lib/types';
-import { getScansForObservation, getScansSince } from '../../lib/db';
-import { todaySummary } from '../../lib/history';
+import { idBlock, kerbHead, kerbLines, kerbRest, segmentLabel, SHOWN_ON_CARD, statusChip } from '../kerbCard';
 import type { App, View } from '../app';
 import { canImportOnDevice, creatableListTypes, isActiveList, policyContext, temporaryLists } from '../../lib/listPolicy';
 import { backendState, onBackendChange } from '../../lib/backend';
-import { host, officerNumber } from '../../lib/host';
-import { issuedByOfficer, issuedSince } from '../../lib/issuedList';
+import { host } from '../../lib/host';
 import { emptyState, header, icon, inlineItems, LIST_TYPE_META, page, statusPill, typeChip, type IconName } from '../components';
 
-export function segmentLabel(l: Pick<TimedList, 'segment'>): string {
-  return `${l.segment.street} — between ${l.segment.fromStreet} & ${l.segment.toStreet}`;
-}
-
-/**
- * Owner 09/12/2026 (replaces the 07/12 three-line title): a Home kerb reads
- *   N                                 side of street, one-side kerbs only
- *   ASHLEY ST                         segment name, capitals
- *   clarendon st & halstead st        between streets, lower case
- *   2P / Mon-Fri / 0800-1800          each restriction, in its AS 2700 sign colour
- * From/to keep their stored order. Home only: the scan and list screens keep `segmentLabel`.
- */
-export function kerbTitle(seg: Pick<TimedList['segment'], 'street' | 'fromStreet' | 'toStreet' | 'side'>): { side: string; title: string; between: string } {
-  return { side: sideCode(seg.side), title: segmentName(seg.street), between: betweenText(seg.fromStreet, seg.toStreet) };
-}
-
-const SIGN_CLASS: Record<SignColour, string> = { green: 'text-sign-green border-sign-green', red: 'text-sign-red border-sign-red', blue: 'text-sign-blue border-sign-blue' };
-
-/** A restriction drawn like its kerb sign: white face, AS 2700 coloured lettering and edge. */
-const signLine = (text: string, colour: SignColour | null) => html`<span class="inline-block rounded-sm border-2 bg-sign-face px-1.5 font-plate text-xs font-bold ${colour ? SIGN_CLASS[colour] : 'border-neutral-400 text-plate-ink'}"
-  data-testid="kerb-restriction" data-sign=${colour ?? 'none'}>${text}</span>`;
-
-/** Search-match fields the card already shows (kerb lines and identifier lines). */
-const SHOWN_ON_CARD = new Set(['Road segment', 'Between', 'And', 'Part from', 'Part to', 'RPA', 'Parking area', 'EasyPark area', 'PayStay zone', 'Meter ID']);
-
-/** Provider names in their brand colour; every number, and the other labels, in black. */
-const ID_LABEL_CLASS: Record<IdLine['label'], string> = {
-  EasyPark: 'text-easypark', PayStay: 'text-secondary', 'Meter ID': 'text-neutral-900', ParkingArea: 'text-neutral-900', RPA: 'text-neutral-900',
-};
-
-/**
- * Owner 11/12/2026: the kerb's identifiers one per line, label then number, at a glance:
- * "PayStay 338851200001 / Meter ID GLP1 / RPA 25".
- */
-function idBlock(lines: readonly IdLine[]): TemplateResult | typeof nothing {
-  if (!lines.length) return nothing;
-  return html`<dl class="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 font-plate text-xs" data-testid="kerb-ids">
-    ${lines.map((l) => html`<dt class="whitespace-nowrap ${ID_LABEL_CLASS[l.label]}" data-testid="kerb-id-label">${l.label}</dt><dd class="text-neutral-900 wrap-anywhere" data-testid="kerb-id-value">${l.value}</dd>`)}
-  </dl>`;
-}
-
-/** The kerb's restrictions and signed controls, one sign line each. */
-function kerbSigns(l: Pick<TimedList, 'restrictions' | 'untimedControls'>): TemplateResult | typeof nothing {
-  const lines = [
-    ...l.restrictions.map((r) => signLine(restrictionLine(r), restrictionColour(r))),
-    ...(l.untimedControls ?? []).filter((c) => !isAllOtherTimes(c)).map((c) => signLine(controlLine(c), controlColour(c))),
-    // Owner 11/12/2026: the worked-out "all other times" periods read as the one sign line they are.
-    ...((l.untimedControls ?? []).some(isAllOtherTimes) ? [signLine('PERMIT ZONE / ALL OTHER TIMES', 'red')] : []),
-  ];
-  return lines.length ? html`<div class="mt-1 flex flex-wrap gap-1" data-testid="kerb-restrictions">${lines}</div>` : nothing;
-}
-
-/** Side (one-side kerbs only), name, between streets, any bay or address part, then the signs. */
-function kerbHead(seg: TimedList['segment'], size: 'row' | 'preview' = 'row'): TemplateResult {
-  const k = kerbTitle(seg);
-  return html`${k.side ? html`<p class="font-plate text-xs font-bold text-neutral-700" data-testid="kerb-side">${k.side}</p>` : nothing}
-    <p class="wrap-anywhere ${size === 'preview' ? 'text-lg font-bold' : 'text-sm font-semibold'}" data-testid="kerb-title">${k.title}</p>`;
-}
-
-function kerbRest(seg: TimedList['segment'], signs?: Pick<TimedList, 'restrictions' | 'untimedControls'>): TemplateResult {
-  const k = kerbTitle(seg);
-  return html`${k.between ? html`<p class="wrap-anywhere text-sm text-neutral-800" data-testid="kerb-between">${k.between}</p>` : nothing}
-    ${seg.subFrom ? html`<p class="wrap-anywhere text-xs text-neutral-700" data-testid="kerb-sub">${seg.subFrom}${seg.subTo ? ` → ${seg.subTo}` : ''}</p>` : nothing}
-    ${signs ? kerbSigns(signs) : nothing}`;
-}
-
-function kerbLines(seg: TimedList['segment'], size: 'row' | 'preview' = 'row', signs?: Pick<TimedList, 'restrictions' | 'untimedControls'>): TemplateResult {
-  return html`${kerbHead(seg, size)}${kerbRest(seg, signs)}`;
-}
 
 function listRpas(list: PlateList): string[] {
   if (list.type === 'hot') return [];
@@ -108,24 +34,18 @@ function assignedToArea(list: PlateList, rpas: string[]): boolean {
 }
 
 /**
- * Home starts with unassigned lists. Selecting an area or searching brings assigned lists into
+ * Lists (owner 24/12/2026: its own page, opened from the overview). It starts with unassigned lists. Selecting an area or searching brings assigned lists into
  * the finder. Timed lists are grouped by patrol zone and road segment.
  */
-export function homeView(_p: Record<string, string>, app: App): View {
+export function listsView(_p: Record<string, string>, app: App): View {
   let lists: PlateList[] = [];
   const rpasByList = new Map<string, string[]>();
   const rpaCounts = new Map<string, number>();
   const unassigned = new Set<string>();
   let referenceRoads = 0;
   let active: Observation[] = [];
-  let dismissedCount = 0;
   /** WS3 3.3: officer lists from earlier days, kept for reuse. */
   let temporaryCount = 0;
-  let today = { scans: 0, alerts: 0 };
-  /** Infringements this officer issued today (owner 15/12/2026: the officer's own list). */
-  let issuedToday = 0;
-  /** Owner 13/12/2026: patrol plates whose review never happened (app closed), oldest list first. */
-  let toReview: { count: number; listId: string } | null = null;
   let loaded = false;
   let query = '';
   /** Field test 2026-12-07 item 5: tick boxes under the search (none = all four) and recent searches. */
@@ -183,16 +103,6 @@ export function homeView(_p: Record<string, string>, app: App): View {
     }
     const observations = await getAllObservations();
     active = observations.filter((o) => o.status === 'active');
-    const waiting = (await awaitingReview().catch(() => [])).filter((e) => e.observationId === null || active.some((o) => o.id === e.observationId && o.lastScanId === e.scanId)).sort((a, b) => a.at - b.at);
-    toReview = waiting.length ? { count: waiting.length, listId: waiting[0]!.listId } : null;
-    dismissedCount = await countDismissed();
-    // Today's scans plus the earlier scans of their timings (a timing can start before midnight), so a
-    // 702 is judged on the timing's payment as on Alerts today; only today's scans are counted.
-    const todays = await getScansSince(new Date().setHours(0, 0, 0, 0));
-    const obsIds = [...new Set(todays.map((s) => s.observationId).filter((x): x is string => !!x))];
-    const earlier = (await Promise.all(obsIds.map((id) => getScansForObservation(id)))).flat().filter((s) => !todays.some((t) => t.id === s.id));
-    today = todaySummary([...todays, ...earlier], Date.now());
-    issuedToday = issuedSince(issuedByOfficer([...todays, ...earlier], officerNumber(app.settings.officerNumber)), new Date().setHours(0, 0, 0, 0));
     loaded = true;
     app.update();
   };
@@ -204,14 +114,6 @@ export function homeView(_p: Record<string, string>, app: App): View {
   const setArea = (zone: string | null, rpa: string | null) => {
     manualArea = { assignment: assignmentKey(), zone, rpa };
     app.update();
-  };
-
-  const statusChip = (l: TimedList, now: number): TemplateResult => {
-    const inst = restrictionInForce(l, now);
-    if (inst) return statusPill('in_force', `${inst.restriction.code} until ${formatUntil(inst.end, now)}`);
-    const next = nextRestrictionStart(l, now);
-    if (!next && l.noTimedRestrictions) return statusPill('not_in_force', 'No time limit');
-    return statusPill('not_in_force', `Not in force${next ? ` · from ${new Intl.DateTimeFormat('en-AU', { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(next.start)}` : ''}`);
   };
 
   const counts = (l: TimedList, now: number) => {
@@ -455,19 +357,6 @@ export function homeView(_p: Record<string, string>, app: App): View {
     </section>`;
   };
 
-  /** WF-S35 35a: today's counts on this device, with scan history (35c). */
-  const todayCard = (): TemplateResult => html`<section class="card mb-3" data-testid="today-summary" data-scans=${today.scans} data-alerts=${today.alerts}>
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 class="font-semibold text-neutral-900">Today</h2>
-      <a class="link text-sm" href="#/history" data-testid="history-link">${icon('clock', 'h-4 w-4 inline')} Scan history</a>
-    </div>
-    <div class="mt-2 grid grid-cols-3 gap-2">
-      <a href="#/history/today" class="rounded-md border border-neutral-200 p-3" data-testid="today-scans"><span class="block font-plate text-2xl font-bold">${today.scans}</span><span class="text-sm text-neutral-700">scan${today.scans === 1 ? '' : 's'} · view →</span></a>
-      <a href="#/alerts" class="rounded-md border p-3 ${today.alerts ? 'border-2 border-alert' : 'border-neutral-200'}" data-testid="today-alerts"><span class="block font-plate text-2xl font-bold">${today.alerts}</span><span class="text-sm text-neutral-700">alert${today.alerts === 1 ? '' : 's'} · view →</span></a>
-      <a href="#/issued" class="rounded-md border border-neutral-200 p-3" data-testid="today-issued"><span class="block font-plate text-2xl font-bold">${issuedToday}</span><span class="text-sm text-neutral-700">issued · view →</span></a>
-    </div>
-  </section>`;
-
   return {
     async mount() {
       let lastAssignment = assignmentKey();
@@ -484,7 +373,7 @@ export function homeView(_p: Record<string, string>, app: App): View {
         lastAssignment = next;
         app.update();
       });
-      // Nearest first (owner 11/12/2026): keep a position while Home is open.
+      // Nearest first (owner 11/12/2026): keep a position while the page is open.
       unsubGeo = geo.subscribe((st) => {
         scheduleNearbyExpiry();
         const nearby = nearbyMode.has(app);
@@ -554,24 +443,15 @@ export function homeView(_p: Record<string, string>, app: App): View {
         ...(list.type === 'permit_zone' ? [segmentLabel(list), list.segment.suburb, list.councilCode] : []),
       ].join(' ').toLowerCase().includes(q)));
       return html`${header({
-          title: 'PlateWatch',
-          hideTitle: true,
+          title: 'Lists',
+          back: () => app.navigate('/'),
           actions: html`
             ${loaded && (lists.length || !canCreate) ? html`<button type="button" class="btn-chrome" aria-label="Add list" data-testid="header-new-list" @click=${() => app.navigate('/new')}>${icon('plus')}</button>` : nothing}
             ${canImport ? html`<button type="button" class="btn-chrome" aria-label="Import lists" data-testid="header-import" @click=${() => app.navigate('/import')}>${icon('upload')}</button>` : nothing}
-            <button type="button" class="btn-chrome" aria-label="Map" data-testid="header-map" @click=${() => app.navigate('/map')}>${icon('map')}</button>
             <button type="button" class="btn-chrome" aria-label="Text reader" @click=${() => app.navigate('/text')}>${icon('text')}</button>
-            <button type="button" class="btn-chrome" aria-label="Settings" @click=${() => app.navigate('/settings')}>${icon('settings')}</button>
           `,
         })}
         ${page(html`
-          ${loaded && toReview
-            ? html`<section class="card mb-3 flex items-center gap-3 border-2 border-alert" data-testid="patrol-review-waiting">
-                <span class="min-w-0 flex-1 text-sm font-semibold">${toReview.count === 1 ? '1 plate' : `${toReview.count} plates`} from your last patrol to review</span>
-                <button type="button" class="btn-primary" data-testid="patrol-review-open" @click=${() => app.navigate(`/scan/${toReview!.listId}`)}>Review</button>
-              </section>`
-            : nothing}
-          ${loaded ? todayCard() : nothing}
           ${loaded && kerbs.length ? html`<button type="button" data-testid="home-nearby" class="${nearby ? 'btn-primary' : 'btn-secondary'} mb-2 min-h-11 w-full"
             aria-pressed=${nearby} @click=${() => {
               if (nearby) nearbyMode.delete(app); else nearbyMode.add(app);
@@ -611,12 +491,6 @@ export function homeView(_p: Record<string, string>, app: App): View {
             ? html`<button type="button" class="card mb-3 flex w-full items-center justify-between text-left" data-testid="temporary-link" @click=${() => app.navigate('/temporary')}>
                 <span><span class="font-semibold">Temporary lists</span><span class="block text-sm text-neutral-600">Your lists from earlier shifts, to use again</span></span>
                 <span class="flex items-center gap-2"><span class="font-plate font-semibold">${temporaryCount}</span><span class="text-neutral-500">${icon('chevron')}</span></span>
-              </button>`
-            : nothing}
-          ${loaded && dismissedCount
-            ? html`<button type="button" class="card flex w-full items-center justify-between text-left" data-testid="dismissed-link" @click=${() => app.navigate('/dismissed')}>
-                <span><span class="font-semibold">Dismissed captures</span><span class="block text-sm text-neutral-600">Patrol captures dismissed at review, kept apart from every list</span></span>
-                <span class="flex items-center gap-2">${statusPill('dismissed', String(dismissedCount))}<span class="text-neutral-500">${icon('chevron')}</span></span>
               </button>`
             : nothing}
         `)}

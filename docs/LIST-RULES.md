@@ -27,7 +27,7 @@ is **development**, so a typo can never lock officers out during field testing.
 | Paid parking on a list made on the device | Yes | No: officer lists are for segments with time restrictions that are not linked to paid parking |
 | Edit / delete a system list | Yes (form shows a "System list — editable in this development build" notice) | No: ✎ and Delete are hidden; a read-only notice is shown |
 | Edit / delete an officer list | Yes | Yes, on the day it was created |
-| Officer list after its day | Kept | Hidden from Home; read-only if opened (boundary: local midnight) |
+| Officer list after its day | Kept | Hidden from Lists and the overview; read-only if opened (boundary: local midnight) |
 
 ## Editing lists in the console and duplicate lists (owner 18/12/2026)
 

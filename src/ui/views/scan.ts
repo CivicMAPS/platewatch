@@ -1,4 +1,5 @@
 import { patrol, hasPatrol, frameUrlFor, variantCheck, votedReadings, type PlateVariant, type Sighting } from '../../lib/patrol';
+import { isNoList, NO_LIST, openTimings } from '../../lib/noList';
 import { markListUsed } from '../../lib/recentLists';
 import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
 import { defaultListName } from '../../lib/importer';
@@ -116,7 +117,7 @@ import {
 } from '../components';
 import { evidenceViewer } from '../evidenceViewer';
 import { clearsThreshold, PERMIT_CONFIDENCE_FLOOR, readConfidence, type ReadConfidence } from '../../lib/reviewConfidence';
-import { segmentLabel } from './home';
+import { segmentLabel } from '../kerbCard';
 import { isEmptyManualCapture, noReadEvent, regoCheckFor } from '../../lib/regoCheck';
 import { showSoftKeyboard } from '../../lib/softKeyboard';
 
@@ -173,6 +174,14 @@ export const patrolRunning = (): boolean => patrolCameraRunning;
 
 export function scanView(params: Record<string, string>, app: App): View {
   const listId = params.id ?? '';
+  /** Owner 24/12/2026: a run started with no list, check only (src/lib/noList.ts). */
+  const noList = isNoList(listId);
+  const findList = async (): Promise<PlateList | undefined> => (noList ? NO_LIST : getList(listId));
+  /** Back to where the run was started: the map, the overview, or the list. */
+  const leave = () => {
+    if (location.hash.endsWith('?from=map')) return app.back('/map');
+    app.navigate(noList || location.hash.endsWith('?from=home') ? '/' : `/list/${listId}`);
+  };
   const camera = new CameraController();
   const videoRef = createRef<HTMLVideoElement>();
   const guideRef = createRef<HTMLDivElement>();
@@ -1989,8 +1998,10 @@ export function scanView(params: Record<string, string>, app: App): View {
    */
   const elsewhereOf = async (r: ResultState): Promise<ResultState> => {
     const s = r.saved;
-    if (!s || !list || s.listId !== list.id || (list.type !== 'timed' && list.type !== 'permit_zone') || r.elsewhere) return r;
-    const open = seenElsewhere(await getAllActiveObservations(), s.key, { listId: list.id, location: s.meta.timingLocation }, s.meta.capturedAt)
+    if (!s || !list || s.listId !== list.id || (list.type !== 'timed' && list.type !== 'permit_zone' && !isNoList(list.id)) || r.elsewhere) return r;
+    const active = await getAllActiveObservations();
+    const open = (isNoList(list.id) ? openTimings(active, s.key, s.meta.capturedAt)
+      : seenElsewhere(active, s.key, { listId: list.id, location: s.meta.timingLocation }, s.meta.capturedAt))
       .filter((o) => o.id !== s.observationId);
     if (!open.length) return r;
     const elsewhere = await Promise.all(open.map(async (o) => {
@@ -2058,6 +2069,14 @@ export function scanView(params: Record<string, string>, app: App): View {
         ${statusPill('not_in_force', 'Earlier timing closed')}
         <p class="mt-2 text-sm text-neutral-800 wrap-anywhere">${where}</p>
         <a class="link mt-1 inline-block text-sm" href="#/plate/${encodeURIComponent(r.plate)}" data-testid="plate-history-link">Plate history</a>
+      </section>`;
+    // With no list the place is not a known segment, so the vehicle may not have moved: nothing is closed from here.
+    if (isNoList(r.saved?.listId))
+      return html`<section class="rounded-md border-2 ${TONE_PANEL.pending} p-4" data-testid="open-timings">
+        ${statusPill('timing', 'Open timing')}
+        ${r.elsewhere.map((c) => html`<p class="mt-2 text-sm text-neutral-800 wrap-anywhere"><span class="font-semibold">${c.segment}</span> · since <span class="font-plate">${formatClock(c.startedAt)}</span></p>`)}
+        <p class="mt-1 text-sm text-neutral-700">Still running. Scan it on that segment to act on it.</p>
+        <a class="link mt-2 inline-block text-sm" href="#/plate/${encodeURIComponent(r.plate)}" data-testid="plate-history-link">Plate history</a>
       </section>`;
     const held = timingHeld(r);
     return html`<section class="rounded-md border-2 ${TONE_PANEL.pending} p-4" data-testid="seen-elsewhere">
@@ -2477,10 +2496,10 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   /* Camera chrome stays dark: it sits over the live image (functional, not brand — assessment D1). */
   const topBar = (): TemplateResult => html`<div class="absolute inset-x-0 top-0 z-20 flex items-center gap-2 bg-gradient-to-b from-black/80 to-transparent px-3 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-6">
-    <button type="button" class="btn min-h-11 px-2 text-white hover:bg-white/10" aria-label="Back" @click=${() => location.hash.endsWith('?from=map') ? app.back('/map') : app.navigate(`/list/${listId}`)}>${icon('back', 'h-6 w-6')}</button>
+    <button type="button" class="btn min-h-11 px-2 text-white hover:bg-white/10" aria-label="Back" @click=${() => leave()}>${icon('back', 'h-6 w-6')}</button>
     <div class="min-w-0 flex-1">
       <p class="truncate font-bold text-white">${list?.name ?? ''}</p>
-      <p class="truncate text-xs text-white/80">${list?.type === 'timed' || list?.type === 'permit_zone' ? segmentLabel(list) : list?.type === 'hot' ? 'Hot list scan' : 'Allow list check'}</p>
+      <p class="truncate text-xs text-white/80">${list?.type === 'timed' || list?.type === 'permit_zone' ? segmentLabel(list) : noList ? 'Check only · no timer' : list?.type === 'hot' ? 'Hot list scan' : 'Allow list check'}</p>
     </div>
     ${settings().diagnostics
       ? html`<span class="inline-flex items-center gap-1 rounded-full border border-white/40 bg-black/50 px-2 py-0.5 text-xs font-semibold tracking-[0.04em] text-white" data-testid="diag-indicator" title="Field diagnostics recording">${icon('activity', 'h-3.5 w-3.5')} DIAG</span>`
@@ -3055,6 +3074,9 @@ export function scanView(params: Record<string, string>, app: App): View {
       case 'hot_match':
         return statusCard('hot_sighting', 'Sighting recorded', 'Evidence saved to hot list.', 'result-hot');
       case 'hot_none':
+        if (isNoList(r.saved?.listId))
+          return r.hotHits.length ? statusCard('reviewed', 'Scan recorded', 'Check only. No timer started.', 'result-no-list')
+            : statusCard('not_on_list', 'Not on a hot list', 'Check only. No timer started.', 'result-no-list', 'No match');
         return statusCard('not_on_list', 'No hot-list match', `${r.plate} is not on any hot list.`, 'result-hot-none', 'No match');
       case 'allow_member': {
         const entry = d.hit.entry;
@@ -3677,7 +3699,7 @@ export function scanView(params: Record<string, string>, app: App): View {
 
   const resultPanel = (): TemplateResult => {
     const r = result!;
-    return html`${header({ title: 'Result', subtitle: list?.name, back: mustAcknowledge(r) ? undefined : () => location.hash.endsWith('?from=map') ? app.back('/map') : app.navigate(`/list/${listId}`), actions: html`<span class="pr-2">${plateBadge(r.plate, 'md')}</span>` })}
+    return html`${header({ title: 'Result', subtitle: list?.name, back: mustAcknowledge(r) ? undefined : () => leave(), actions: html`<span class="pr-2">${plateBadge(r.plate, 'md')}</span>` })}
       <div class="mx-auto max-w-xl px-4 pt-4 pb-32">
       <div class="grid gap-4">
         ${r.hotHits.length ? hotAlert(r.hotHits) : nothing}
@@ -4046,7 +4068,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     });
   };
 
-  const noCameraPanel = (): TemplateResult => html`${header({ title: list?.name ?? 'Scan', subtitle: 'Live camera unavailable', back: () => location.hash.endsWith('?from=map') ? app.back('/map') : app.navigate(`/list/${listId}`) })}
+  const noCameraPanel = (): TemplateResult => html`${header({ title: list?.name ?? 'Scan', subtitle: 'Live camera unavailable', back: () => leave() })}
     <div class="mx-auto max-w-xl px-4 pt-4 pb-16">
     ${banner('alert', 'Live camera unavailable', cameraMessage)}
     <div class="card mt-4">
@@ -4081,7 +4103,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     return false;
   };
   const refreshList = async () => {
-    const fresh = await getList(listId);
+    const fresh = await findList();
     if (disposed) return;
     if (captureOpen()) {
       remoteList = fresh ?? null;
@@ -4091,7 +4113,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
   return {
     async mount() {
-      const found = await getList(listId);
+      const found = await findList();
       if (!found) {
         app.toast('List not found.', 'error');
         app.navigate('/', true);
@@ -4109,7 +4131,7 @@ export function scanView(params: Record<string, string>, app: App): View {
           if (!disposed && index) { melbourneAddresses = index; app.update(); }
         });
       }
-      markListUsed(found.id);
+      if (!noList) markListUsed(found.id);
       let lastRemote = backendState().remoteChanges;
       unsubscribeBackend = onBackendChange(() => {
         const remote = backendState().remoteChanges;

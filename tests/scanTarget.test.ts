@@ -1,0 +1,156 @@
+/** Owner 24/12/2026: the segment the handset is on is applied to Scan, and the officer can change it. */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { getScanPick, pickEnded, scanTarget, setScanPick, type ScanPick } from '../src/lib/scanTarget';
+import type { LatLng } from '../src/lib/segmentPosition';
+import type { HotList, StreetSide, TimedList } from '../src/lib/types';
+
+const M = 1 / 111_320;
+const NOW = 1_000_000;
+type Placed = TimedList & { line: LatLng[] };
+const kerb = (id: string, street: string, side: StreetSide, a: [number, number], b: [number, number], from = 'First St', to = 'Second St', extra: Partial<TimedList> = {}): Placed => ({
+  id, type: 'timed', name: id, notes: '', createdAt: 0, updatedAt: 0, allowListIds: [], payment: { easyPark: [], payStay: [] },
+  segment: { street, fromStreet: from, toStreet: to, side, suburb: '' }, noTimedRestrictions: true, restrictions: [], ...extra,
+  line: [{ lat: a[1] * M, lng: a[0] * M }, { lat: b[1] * M, lng: b[0] * M }],
+}) as unknown as Placed;
+
+// Metres, x east and y north. Main St runs east from First St (x = 0); First St runs north.
+const north = kerb('main-n', 'Main St', 'north', [0, 0], [200, 0]);
+const south = kerb('main-s', 'Main St', 'south', [0, 0], [200, 0]);
+const both = kerb('main-b', 'Main St', 'both', [0, 0], [200, 0]);
+const east = kerb('main-east', 'Main St', 'both', [200, 0], [400, 0], 'Second St', 'Third St');
+const first = kerb('first', 'First St', 'both', [0, 0], [0, 200], 'Main St', 'North Rd');
+const hot = { id: 'hot', type: 'hot', name: 'Hot', notes: '', createdAt: 0, updatedAt: 0, entries: [] } as unknown as HotList;
+const empty = { noTimedRestrictions: undefined };
+
+const target = (lists: (Placed | HotList)[], x: number, y: number, pick: ScanPick | null = null, accuracy = 4, at = NOW) => scanTarget({
+  lists, pick, now: NOW, accuracyLimit: 25,
+  points: (l) => (l as Placed).line, centre: (l) => (l as Placed).line,
+  fix: { latitude: y * M, longitude: x * M, accuracy, timestamp: at, altitude: null, altitudeAccuracy: null, heading: null, speed: null },
+});
+
+describe('the segment the handset is on', () => {
+  it('applies the list on the side GPS puts the handset on', () => {
+    expect(target([north, south], 100, 8)).toMatchObject({ kind: 'ready', by: 'gps', list: { id: 'main-n' } });
+    expect(target([north, south], 100, -8)).toMatchObject({ kind: 'ready', by: 'gps', list: { id: 'main-s' } });
+  });
+
+  it('asks when the side is not clear, even with one side listed', () => {
+    expect(target([north, south], 100, 1)).toMatchObject({ kind: 'choose', lists: [{ id: 'main-n' }, { id: 'main-s' }] });
+    expect(target([north], 100, 1)).toMatchObject({ kind: 'choose', lists: [{ id: 'main-n' }] });
+  });
+
+  it('asks when only the other side is listed', () => {
+    expect(target([south], 100, 8)).toMatchObject({ kind: 'choose', lists: [{ id: 'main-s' }] });
+  });
+
+  it('applies a both-sides list with no side needed', () => {
+    expect(target([both], 100, 1)).toMatchObject({ kind: 'ready', list: { id: 'main-b' } });
+  });
+
+  it('asks when more than one list covers the side', () => {
+    const r = target([north, south, both], 100, 8);
+    expect(r.kind === 'choose' && r.lists.map((l) => l.id).sort()).toEqual(['main-b', 'main-n']);
+  });
+
+  it('asks near a corner, where another segment is as close', () => {
+    const r = target([both, first], 3, 4);
+    expect(r.kind === 'choose' && r.lists.map((l) => l.id).sort()).toEqual(['first', 'main-b']);
+  });
+
+  it('is not applied from further than 30 m plus the fix accuracy', () => {
+    expect(target([both], 100, 33)).toMatchObject({ kind: 'ready' });
+    expect(target([both], 100, 36)).toMatchObject({ kind: 'no_segment' });
+    expect(target([], 100, 0)).toMatchObject({ kind: 'no_segment' });
+  });
+
+  it('is withdrawn when the fix goes stale or is not precise', () => {
+    expect(target([both], 100, 1, null, 4, NOW - 15_001)).toMatchObject({ kind: 'no_gps' });
+    expect(target([both], 100, 1, null, 80)).toMatchObject({ kind: 'no_gps' });
+  });
+
+  it('gives a segment whose restrictions are not entered as blocked, unless a real list covers it', () => {
+    const blank = kerb('blank', 'Main St', 'both', [0, 0], [200, 0], 'First St', 'Second St', empty);
+    expect(target([blank], 100, 8)).toMatchObject({ kind: 'blocked', list: { id: 'blank' } });
+    expect(target([blank, north, south], 100, 8)).toMatchObject({ kind: 'ready', list: { id: 'main-n' } });
+  });
+
+  it('keeps an unentered side when only the other side has a real list', () => {
+    const blankSouth = kerb('blank-s', 'Main St', 'south', [0, 0], [200, 0], 'First St', 'Second St', empty);
+    expect(target([north, blankSouth], 100, -8)).toMatchObject({ kind: 'blocked', list: { id: 'blank-s' } });
+  });
+});
+
+describe('the officer’s own choice', () => {
+  beforeEach(() => setScanPick(null));
+
+  it('stands wherever the handset goes, with or without GPS, for any list type and for no list', () => {
+    const pick: ScanPick = { kind: 'list', id: 'main-s' };
+    expect(target([north, south, east], 300, 1, pick)).toMatchObject({ kind: 'ready', by: 'officer', list: { id: 'main-s' } });
+    expect(target([north, south], 100, 8, pick, 4, 0)).toMatchObject({ kind: 'ready', by: 'officer' });
+    expect(target([north, hot], 100, 8, { kind: 'list', id: 'hot' })).toMatchObject({ kind: 'ready', by: 'officer', list: { id: 'hot' } });
+    expect(target([north], 100, 8, { kind: 'none' })).toEqual({ kind: 'no_list' });
+  });
+
+  it('a side tapped on the card holds on that segment and ends on the next one', () => {
+    const pick: ScanPick = { kind: 'here', id: 'main-s' };
+    const on = target([north, south, east], 100, 1, pick);
+    expect(on).toMatchObject({ kind: 'ready', by: 'officer', list: { id: 'main-s' } });
+    expect(pickEnded(on, pick)).toBe(false);
+    const next = target([north, south, east], 300, 1, pick);
+    expect(next).toMatchObject({ kind: 'ready', by: 'gps', list: { id: 'main-east' } });
+    expect(pickEnded(next, pick)).toBe(true);
+    // A short loss of GPS does not lose the answer, but nothing is applied meanwhile.
+    const lost = target([north, south, east], 100, 1, pick, 4, 0);
+    expect(lost).toMatchObject({ kind: 'no_gps' });
+    expect(pickEnded(lost, pick)).toBe(false);
+  });
+
+  it('falls back to GPS when the chosen list is gone', () => {
+    const pick: ScanPick = { kind: 'list', id: 'deleted' };
+    const r = target([north, south], 100, 8, pick);
+    expect(r).toMatchObject({ kind: 'ready', by: 'gps', list: { id: 'main-n' } });
+    expect(pickEnded(r, pick)).toBe(true);
+    const noGps = target([north], 100, 8, pick, 4, 0);
+    expect(pickEnded(noGps, pick)).toBe(true);
+  });
+
+  it('is kept between visits to the overview', () => {
+    setScanPick({ kind: 'none' });
+    expect(getScanPick()).toEqual({ kind: 'none' });
+  });
+});
+
+describe('another block with the same street names (PR 158 review)', () => {
+  const at = (id: string, side: StreetSide, y: number, suburb: string, roadSegmentId?: string) => {
+    const l = kerb(id, 'Main St', side, [0, y], [200, y]);
+    return { ...l, ...(roadSegmentId ? { roadSegmentId } : {}), segment: { ...l.segment, suburb } } as Placed;
+  };
+  const nearSouth = at('near-s', 'south', 0, 'Alpha', '1');
+  const farNorth = at('far-n', 'north', 2200, 'Beta', '2');
+
+  it('is never applied: with only the other side listed here, the officer is asked', () => {
+    expect(target([nearSouth, farNorth], 100, 8)).toMatchObject({ kind: 'choose', lists: [{ id: 'near-s' }] });
+    const bare = target([at('near-s', 'south', 0, ''), at('far-n', 'north', 2200, '')], 100, 8);
+    expect(bare).toMatchObject({ kind: 'choose', lists: [{ id: 'near-s' }] });
+    expect(bare.kind === 'choose' && bare.lists).toHaveLength(1);
+  });
+
+  it('does not keep a side tapped there, nor hide a segment still to enter here', () => {
+    const pick: ScanPick = { kind: 'here', id: 'far-n' };
+    const r = target([nearSouth, farNorth], 100, 8, pick);
+    expect(r.kind).toBe('choose');
+    expect(pickEnded(r, pick)).toBe(true);
+    const blank = { ...at('blank', 'both', 0, 'Alpha', '1'), noTimedRestrictions: undefined } as Placed;
+    expect(target([blank, farNorth], 100, 8)).toMatchObject({ kind: 'blocked', list: { id: 'blank' } });
+  });
+
+  it('with no position of its own is told apart by suburb or road segment', () => {
+    expect(target([nearSouth, { ...farNorth, line: [] }], 100, 8)).toMatchObject({ kind: 'choose', lists: [{ id: 'near-s' }] });
+    expect(target([nearSouth, { ...at('n', 'north', 0, 'Alpha'), line: [] }], 100, 8)).toMatchObject({ kind: 'ready', list: { id: 'n' } });
+  });
+
+  it('is not applied from bays further along the block than the handset can be', () => {
+    const bays = kerb('bays-n', 'Main St', 'north', [180, 5], [200, 5]);
+    expect(target([south, bays], 60, 8)).toMatchObject({ kind: 'choose', lists: [{ id: 'main-s' }] });
+  });
+});

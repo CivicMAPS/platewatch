@@ -3,7 +3,7 @@
  * capitals, then the between streets in lower case.
  */
 import { describe, expect, it } from 'vitest';
-import { kerbTitle } from '../src/ui/views/home';
+import { kerbTitle } from '../src/ui/kerbCard';
 import type { StreetSide } from '../src/lib/types';
 
 const ashley = (side: StreetSide) => ({ street: 'Ashley Street', fromStreet: 'Clarendon Street', toStreet: 'Halstead Street', side });

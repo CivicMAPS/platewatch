@@ -74,8 +74,8 @@ infringement hand-off (27c.5, OQ27-6), routing tracked-plate look-alikes to the
 
 ## Kerb sign colours (AS 2700)
 
-Owner direction 09/12/2026. A restriction on a Home kerb card is drawn like its kerb plate: white
-face, coloured legend and edge, in both themes (`signLine()` in `src/ui/views/home.ts`; colour rules
+Owner direction 09/12/2026. A restriction on a Lists page kerb card is drawn like its kerb plate: white
+face, coloured legend and edge, in both themes (`signLine()` in `src/ui/kerbCard.ts`; colour rules
 in `src/lib/displayText.ts`). The values are tokens, never raw hex in components:
 
 | Token | AS 2700 | Hex | Used for |
@@ -88,7 +88,7 @@ in `src/lib/displayText.ts`). The values are tokens, never raw hex in components
 Area controls and anything not on a known plate are drawn in neutral ink.
 Sign codes, legends and typography are in [PARKING-SIGN-CODES.md](PARKING-SIGN-CODES.md).
 
-Kerb text standard on Home and search: side code (one-side kerbs only), segment name in capitals
+Kerb text standard on the Lists page and search: side code (one-side kerbs only), segment name in capitals
 with the street type abbreviated (Parade → Pde, Street → St, Lane → Ln), between streets in lower
 case, restriction as "2P / Mon-Fri / 0800-1800"; pay providers as PS / EP when abbreviated, PayStay /
 EasyPark in full.

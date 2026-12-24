@@ -1,0 +1,100 @@
+/**
+ * Owner 24/12/2026: what the overview's Scan button scans. The segment the handset is on is applied
+ * by itself; the officer can change it, and is asked whenever GPS alone cannot tell which list it is.
+ * Pure: the overview only draws the answer.
+ */
+import { FRESH_MS } from './geo';
+import { nearbyAccuracyFloor, nearbySegments, type SideReading } from './patrolProximity';
+import { isPlaceholderList } from './restrictionReport';
+import { segmentNameKey, type KerbList, type LatLng } from './segmentPosition';
+import type { GeoFix, PlateList } from './types';
+
+/**
+ * The officer's choice: `list` and `none` stand until "Use my location"; `here` answers the card's
+ * question (which side, which list) for the segment the handset is on, and ends on the next one.
+ */
+export type ScanPick = { kind: 'list'; id: string } | { kind: 'here'; id: string } | { kind: 'none' };
+
+export type ScanTarget =
+  | { kind: 'ready'; list: PlateList; by: 'gps' | 'officer' }
+  /** That list has no restrictions entered: scanning is off for it. */
+  | { kind: 'blocked'; list: PlateList; by: 'gps' | 'officer' }
+  | { kind: 'choose'; lists: KerbList[]; side: SideReading | null }
+  | { kind: 'no_list' }
+  | { kind: 'no_gps' }
+  | { kind: 'no_segment' };
+
+/** The segment is applied within this far of its line, plus the fix's accuracy (at most the second). */
+const REACH_M = 30;
+const REACH_ACCURACY_M = 20;
+
+/** Held in memory only: a restart goes back to GPS. */
+let current: ScanPick | null = null;
+export const getScanPick = (): ScanPick | null => current;
+export const setScanPick = (pick: ScanPick | null): void => { current = pick; };
+
+const isKerb = (l: PlateList): l is KerbList => l.type === 'timed' || l.type === 'permit_zone';
+const keyOf = (l: KerbList) => segmentNameKey(l.segment.street, l.segment.fromStreet, l.segment.toStreet);
+
+const chosen = (list: PlateList, by: 'gps' | 'officer'): ScanTarget => ({ kind: isPlaceholderList(list) ? 'blocked' : 'ready', list, by });
+
+/** Lists without restrictions give way to entered ones for the same kerb. */
+function withoutCovered(lists: readonly KerbList[]): KerbList[] {
+  return lists.filter((l) => !isPlaceholderList(l) || !lists.some((o) => !isPlaceholderList(o) && keyOf(o) === keyOf(l)
+    && (o.segment.side === l.segment.side || o.segment.side === 'both' || l.segment.side === 'both')));
+}
+
+export function scanTarget(input: {
+  lists: readonly PlateList[];
+  points: (l: KerbList) => readonly LatLng[] | null;
+  centre: (l: KerbList) => readonly LatLng[] | null;
+  fix: GeoFix | null;
+  now: number;
+  accuracyLimit: number;
+  pick: ScanPick | null;
+}): ScanTarget {
+  const { lists, points, centre, fix, now, accuracyLimit, pick } = input;
+  if (pick?.kind === 'none') return { kind: 'no_list' };
+  if (pick?.kind === 'list') {
+    const list = lists.find((l) => l.id === pick.id);
+    if (list) return chosen(list, 'officer');
+  }
+  const age = fix ? now - fix.timestamp : Infinity;
+  if (!fix || !(fix.accuracy > 0 && fix.accuracy <= Math.max(accuracyLimit, nearbyAccuracyFloor)) || age < 0 || age > FRESH_MS) return { kind: 'no_gps' };
+  const kerbs = lists.filter(isKerb);
+  const near = nearbySegments(kerbs, points, fix, now, accuracyLimit, centre);
+  const closest = near?.metres.get(near.on.id) ?? Infinity;
+  const reach = REACH_M + Math.min(fix.accuracy, REACH_ACCURACY_M);
+  if (!near || closest > reach) return { kind: 'no_segment' };
+
+  // Another segment the fix cannot tell from the nearest one (a corner, or a parallel lane).
+  const tied = kerbs.filter((l) => {
+    const m = near.metres.get(l.id);
+    return !near.onIds.has(l.id) && m !== undefined && m <= reach && m - closest < fix.accuracy;
+  });
+  // A list placed further along the block than the handset can be (other bays) is not under it.
+  const on = near.order.filter((id) => near.onIds.has(id) && (near.metres.get(id) ?? 0) <= reach).map((id) => kerbs.find((l) => l.id === id)!);
+  const all = [...on, ...tied];
+  if (pick?.kind === 'here') {
+    const list = all.find((l) => l.id === pick.id);
+    if (list) return chosen(list, 'officer');
+  }
+
+  const choose = (from: KerbList[]): ScanTarget => ({ kind: 'choose', lists: withoutCovered(from), side: near.side });
+  if (tied.length) return choose(all);
+  const side = near.side?.side ?? null;
+  // Odd, even and centre kerbs cannot be told from a compass side: the officer says.
+  const unsure = on.some((l) => ['odd', 'even', 'centre'].includes(l.segment.side));
+  const covering = withoutCovered(on.filter((l) => l.segment.side === 'both' || l.segment.side === side));
+  if (unsure || !covering.length) return choose(on);
+  // Without a side, a both-sides list is certain only when it is the segment's one list.
+  if (!side && withoutCovered(on).length > 1) return choose(on);
+  return covering.length === 1 ? chosen(covering[0]!, 'gps') : choose(covering);
+}
+
+/** The officer's choice no longer applies (list deleted, or the handset is on another segment): forget it. */
+export function pickEnded(target: ScanTarget, pick: ScanPick | null): boolean {
+  if (!pick || target.kind === 'no_list') return false;
+  if ((target.kind === 'ready' || target.kind === 'blocked') && target.by === 'officer') return false;
+  return pick.kind === 'list' || target.kind !== 'no_gps';
+}

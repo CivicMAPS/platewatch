@@ -26,7 +26,7 @@ export function temporaryListsView(_params: Record<string, string>, app: App): V
       lists = temporaryLists(await getLists(), policyContext()).sort((a, b) => (b.source?.serviceDay ?? '').localeCompare(a.source?.serviceDay ?? '') || a.name.localeCompare(b.name));
     },
     render() {
-      return html`${header({ title: 'Temporary lists', subtitle: 'Your lists from earlier shifts', back: () => app.navigate('/') })}
+      return html`${header({ title: 'Temporary lists', subtitle: 'Your lists from earlier shifts', back: () => app.navigate('/lists') })}
         ${page(!lists
           ? html`<p class="text-neutral-600">Loading…</p>`
           : !lists.length

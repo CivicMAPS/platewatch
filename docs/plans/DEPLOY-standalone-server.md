@@ -801,3 +801,37 @@ waited until the restriction worked.
 
 **Rollback.** Set the service back to task definition `:26` (it runs on this schema, R3; its map shows the billing
 error) or `:25` (no map).
+
+## 25. Deploy log, 24/12/2026: `f3f3b4a` (1.8.0)
+
+Agent-run (Claude Code) on the owner's word of 24/12/2026 ("we are in a good position to deploy the bumped
+version", "I think this warrants 1.8.0", then "merge #156 once CI is green / Then send AWS link"). It deploys
+`main` at `f3f3b4a0a1383128fad0717833081076eb5c39a7`.
+
+**What it contains (server):** #155, the shared record of the last completed watchdog pass, so that every server
+task reports a stuck watchdog, and #156, version 1.8.0. The other changes since `19090c3` are for the handset
+and reach it with the tag: #148, #152, #153, #154 and the rest of #155.
+
+**Migrations:** `033_watchdog_passes` (one new table with one row; additive only).
+
+**How it was run:** as in §24, with the console's Maps key read from Parameter Store.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `f3f3b4a` (test, backend, infrastructure, apk). #156's head `fbf05dd`: CI green, Codex completed with no findings | Green |
+| P2 | Quiet window and notice to the testers | Not done: the agent did not ask the owner to tell the testers first |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:27` (image `3cd4ceb0…`, rollout `COMPLETED`, 1.7.2); manual snapshot `pre-v180-20261224` | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `cdk deploy --method=prepare-change-set` (`pw-f3f3b4a-v180`) to publish the image | `PlateWatchDns`: no differences. `PlateWatchApp`: image `3cd4ceb0…` → `d897f92dc6272dee514cd2010d7b5cd0aab251cf097e8599ec2a51bc59e455f1`, nothing else; 3 changes omitted as mangled non-ASCII text. Change set (task definition replaced, service modified) deleted unexecuted |
+| R1 | Restored `pre-v180-20261224` to `platewatch-rehearsal-v180` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `d897f92d…`, against the copy | `migrations applied: 033_watchdog_passes`, `listening`; no error lines |
+| R3 | One-off task, previous image `3cd4ceb0…`, against the migrated copy | `listening`; no error lines |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the synthesised template holds `d897f92d…` | Stack `UPDATE_COMPLETE` |
+| P6 | Rollout | Task definition `:28`, rollout `COMPLETED`, 1 of 1 running on `d897f92d…`. Task log: migration 033 applied, `listening on :8787`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, 1.8.0, features unchanged, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/` 200; the live console script carries the saved Maps key |
+| Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
+| P8 | Handset smoke checks (§5), plus plate reading, patrol alerts, the screen staying on during a patrol, badge makes and the logo photo export | Open: the release was tagged before these checks. The owner tests over the next work day (24/12/2026) |
+| P10 | Tag `v1.8.0` on `f3f3b4a` | Done 24/12/2026, before P8: the owner pushed the tag and published the GitHub release "PlateWatch 1.8.0". Tag build (run 51501659043) green (test, backend, infrastructure, apk): APK signed with the release key and published for in-app updates (`latest.json` 1.8.0, version code 782, commit `f3f3b4a`, published 03:42 UTC) |
+
+**Rollback.** Set the service back to task definition `:27`: that image runs on this schema (R3). Or restore
+`pre-v180-20261224`, losing later writes.

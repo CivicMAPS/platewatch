@@ -645,10 +645,13 @@ async function main() {
     };
   }));
   if (!buckhurst) throw new Error('Buckhurst list not found on the second handset');
-  const renamed = `${buckhurst.name} (console)`;
-  await consoleApi('POST', '/api/console/lists/publish', 'S1', { lists: [{ ...buckhurst, name: renamed }] });
+  // The camera names the segment, not the list (owner 25/12/2026), so the change it shows is a cross street.
+  const changed = (n) => ({ ...buckhurst, name: `${buckhurst.name} (console ${n})`, segment: { ...buckhurst.segment, toStreet: `Console Test ${n}` } });
+  const onCamera = (n) => field2.waitForFunction((t) => document.querySelector('[data-testid=camera-between]')?.textContent.includes(t), { timeout: 45000 }, `Console Test ${n}`);
+  const renamed = changed(1).name;
+  await consoleApi('POST', '/api/console/lists/publish', 'S1', { lists: [changed(1)] });
   await field2.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await field2.waitForFunction((n) => [...document.querySelectorAll('p')].some((p) => p.textContent === n), { timeout: 45000 }, renamed);
+  await onCamera(1);
   if (!field2.url().includes(`#/scan/${buckhurst.id}`)) throw new Error(`Scanner left after a remote change: ${field2.url()}`);
   // A change that arrives while a capture is being confirmed waits: that capture is decided against
   // the list it was taken against. The scanner takes the change once it is back to live.
@@ -656,8 +659,8 @@ async function main() {
   await field2.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 30000 });
   await field2.click('[data-testid=shutter]');
   await field2.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
-  const renamedAgain = `${buckhurst.name} (console 2)`;
-  await consoleApi('POST', '/api/console/lists/publish', 'S1', { lists: [{ ...buckhurst, name: renamedAgain }] });
+  const renamedAgain = changed(2).name;
+  await consoleApi('POST', '/api/console/lists/publish', 'S1', { lists: [changed(2)] });
   await field2.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await until('the change on the second handset', () => field2.evaluate((id) => new Promise((res) => {
     const open = indexedDB.open('platewatch');
@@ -670,7 +673,7 @@ async function main() {
   const shown = await field2.evaluate(() => document.body.innerText);
   if (shown.includes(renamedAgain) || !shown.includes(renamed)) throw new Error('A remote change replaced the list of a capture being confirmed');
   await field2.click('[aria-label=Back]');
-  await field2.waitForFunction((n) => [...document.querySelectorAll('p')].some((p) => p.textContent === n), { timeout: 45000 }, renamedAgain);
+  await onCamera(2);
   log('a list changed in the console reaches the scanner that is open on it, without leaving the camera; a capture being confirmed keeps its list');
   await field2.goto(`${ORIGIN}/#/`);
 

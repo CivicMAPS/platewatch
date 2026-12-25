@@ -89,6 +89,11 @@ export function logoPhotos(app: App) {
     const counts = new Map<string, number>();
     for (const p of kept) counts.set(p.make, (counts.get(p.make) ?? 0) + 1);
     const skipped = s.unreadable + s.plateNotFound + s.noRoom;
+    const notes = [
+      skipped && `${skipped} photo(s) not usable`,
+      s.repeated && `${s.repeated} repeated photo(s)`,
+      s.conflicts && `${s.conflicts} vehicle(s) with two makes or states`,
+    ].filter(Boolean);
     return html`
       ${s.photos.length
         ? html`<p class="text-sm">Check each photo. Tap any that shows a plate, a person or the wrong make to leave it out.</p>
@@ -101,9 +106,9 @@ export function logoPhotos(app: App) {
             </li>`)}
           </ul>
           <p class="text-sm" data-testid="logo-counts">${[...counts].map(([make, n]) => `${make} ${n}`).join(' · ')}</p>`
-        : html`<p class="text-sm" data-testid="logo-none">No usable photos. Only vehicles whose make an officer confirmed, or that have a notice, are used.</p>`}
-      ${skipped || s.conflicts
-        ? html`<p class="text-xs text-neutral-600" data-testid="logo-skipped">${skipped} photo(s) not usable${s.conflicts ? ` · ${s.conflicts} vehicle(s) with two makes or states` : ''}</p>`
+        : html`<p class="text-sm" data-testid="logo-none">No usable photos. Only vehicles whose make an officer confirmed, or that have a notice (not a test), are used.</p>`}
+      ${notes.length
+        ? html`<p class="text-xs text-neutral-600" data-testid="logo-skipped">${notes.join(' · ')}</p>`
         : nothing}
       ${s.photos.length ? html`<button type="button" class="btn-primary" data-testid="logo-save" ?disabled=${saving || !kept.length} @click=${() => void save()}>${icon('share')} Save ${kept.length} photo(s)</button>` : nothing}`;
   };

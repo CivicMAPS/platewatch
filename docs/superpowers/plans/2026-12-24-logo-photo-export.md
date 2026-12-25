@@ -43,7 +43,7 @@ The owner asked for the plan and the build together, so it is built in the same 
 **Files:** Create `src/lib/logoPhotos.ts`; Test `tests/logoPhotos.test.ts`
 
 **Interfaces — Produces:**
-- `confirmedMakes(scans, bundles): { makes: Map<string, ConfirmedMake>; conflicts: number }`, keyed by `plateKey`; `ConfirmedMake = { make: string; source: 'officer' | 'notice' | 'test_notice' }`
+- `confirmedMakes(scans, bundles): { makes: Map<string, ConfirmedMake>; conflicts: number }`, keyed by `plateKey`; `ConfirmedMake = { make: string; source: 'officer' | 'notice' }`
 - `searchArea(plate: Rect, photo: Size): Rect | null`
 - `findPlate(lines: readonly TextLine[], plate: string): TextLine | null`
 - `platesToCover(lines, plate: string, area: Rect): Rect[]`

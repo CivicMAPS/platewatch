@@ -3,6 +3,7 @@
  * the area above the plate, each with the make the officer confirmed. The export holds no plates,
  * places, times or officers. Photos are opened by the caller (logoPhotoReader.ts).
  */
+import { sha256Hex } from './hash';
 import { clampRect, type Rect } from './image';
 import type { TextLine } from './nativeOcr';
 import { canonicalPlate, comparePlates, extractPlateCandidates, fitsPlateFormat, isPlateVariant, plateKey, plateTokens } from './plate';
@@ -16,9 +17,9 @@ export type LogoScan = Pick<ScanRecord, 'id' | 'plate' | 'image' | 'vehicleRead'
 /** A stored notice, as far as its make is concerned. No record: the number was cancelled. */
 export interface LogoNotice { scanId: string; number: string; record?: { vehicle: Record<string, unknown>; reissueOf?: string; test?: true } }
 
-export interface ConfirmedMake { make: string; source: 'officer' | 'notice' | 'test_notice' }
+export interface ConfirmedMake { make: string; source: 'officer' | 'notice' }
 export interface LogoPhoto extends ConfirmedMake { image: Blob; /** Random number, the same for every photo of one vehicle. */ vehicle: string }
-export interface LogoPhotoSet { photos: LogoPhoto[]; unreadable: number; plateNotFound: number; noRoom: number; conflicts: number }
+export interface LogoPhotoSet { photos: LogoPhoto[]; unreadable: number; plateNotFound: number; noRoom: number; /** The same picture as one already taken. */ repeated: number; conflicts: number }
 
 export interface OpenedPhoto {
   lines: readonly TextLine[];
@@ -32,8 +33,9 @@ export type OpenPhoto = (scan: LogoScan) => Promise<OpenedPhoto | null>;
 
 /**
  * The confirmed make of each vehicle, by plate: set by an officer, or on a notice. A make the app
- * read is never used. Left out (`conflicts`): a vehicle with two different confirmed makes, and a
- * plate seen with two states on it, which is two vehicles (review PW08).
+ * read is never used, and nothing is taken from a test notice. Left out (`conflicts`): a vehicle
+ * with two different confirmed makes, and a plate seen with two states on it, which is two vehicles
+ * (review PW08).
  */
 export function confirmedMakes(scans: readonly LogoScan[], notices: readonly (LogoNotice | StoredBundle)[]): { makes: Map<string, ConfirmedMake>; conflicts: number } {
   const found = new Map<string, ConfirmedMake[]>();
@@ -47,11 +49,12 @@ export function confirmedMakes(scans: readonly LogoScan[], notices: readonly (Lo
   };
   for (const s of scans) if (s.vehicleSource === 'officer') add(s.plate, s.vehicleRead?.make, 'officer');
   const plates = new Map(scans.map((s) => [s.id, s.plate]));
-  const replaced = new Set(notices.map((n) => n.record?.reissueOf));
-  for (const n of notices) {
+  const issued = notices.filter((n) => !n.record?.test);
+  const replaced = new Set(issued.map((n) => n.record?.reissueOf));
+  for (const n of issued) {
     const plate = plates.get(n.scanId);
     if (!plate || !n.record || replaced.has(n.number)) continue;
-    add(plate, n.record.vehicle.make, n.record.test ? 'test_notice' : 'notice');
+    add(plate, n.record.vehicle.make, 'notice');
     addState(plate, n.record.vehicle.registrationState);
   }
   for (const s of scans) if (s.vehicleRead?.stateSource !== 'inferred') addState(s.plate, s.vehicleRead?.registrationState);
@@ -123,7 +126,7 @@ export async function collectLogoPhotos(o: {
   random?: () => number;
 }): Promise<LogoPhotoSet> {
   const { makes, conflicts } = confirmedMakes(o.scans, o.bundles);
-  const out: LogoPhotoSet = { photos: [], unreadable: 0, plateNotFound: 0, noRoom: 0, conflicts };
+  const out: LogoPhotoSet = { photos: [], unreadable: 0, plateNotFound: 0, noRoom: 0, repeated: 0, conflicts };
   const random = o.random ?? Math.random;
   // Shuffled, so a vehicle's number says nothing about when it was seen.
   const vehicles = [...makes.keys()];
@@ -135,6 +138,7 @@ export async function collectLogoPhotos(o: {
   for (const s of o.scans) if (s.image.size) byVehicle.get(plateKey(s.plate))?.push(s);
   const total = [...byVehicle.values()].reduce((n, list) => n + list.length, 0);
   let done = 0, number = 0;
+  const taken = new Set<string>();
   for (const [key, scans] of byVehicle) {
     let vehicle = '';
     for (const s of scans) {
@@ -148,8 +152,13 @@ export async function collectLogoPhotos(o: {
         else if (!area) out.noRoom++;
         else {
           const image = await photo.crop(area, platesToCover(photo.lines, s.plate, area).map((r) => clampRect(r, photo)));
-          vehicle ||= `v${String(++number).padStart(3, '0')}`;
-          out.photos.push({ ...makes.get(key)!, vehicle, image });
+          const hash = await sha256Hex(image);
+          if (taken.has(hash)) out.repeated++;
+          else {
+            taken.add(hash);
+            vehicle ||= `v${String(++number).padStart(3, '0')}`;
+            out.photos.push({ ...makes.get(key)!, vehicle, image });
+          }
         }
       } catch {
         out.unreadable++;

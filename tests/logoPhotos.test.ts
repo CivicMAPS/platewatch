@@ -16,12 +16,23 @@ describe('which makes count as confirmed', () => {
       scan('b', 'DEF456', { vehicleRead: { make: 'Mazda' } }),
       scan('c', 'GHI789', { vehicleRead: { make: 'Kia' }, vehicleSource: 'inherited' }),
       scan('d', 'JKL012'), scan('e', 'MNO345'),
-    ], [notice('d', '1', 'BYD'), notice('e', '2', 'Ford', { test: true })]);
+    ], [notice('d', '1', 'BYD'), notice('e', '2', 'Ford')]);
     expect(Object.fromEntries(makes)).toEqual({
       ABC123: { make: 'Toyota', source: 'officer' },
       JKL012: { make: 'BYD', source: 'notice' },
-      MNO345: { make: 'Ford', source: 'test_notice' },
+      MNO345: { make: 'Ford', source: 'notice' },
     });
+  });
+
+  it('never takes a make, a state or a correction from a test notice', () => {
+    const test = (scanId: string, number: string, make: string, extra: object = {}) => notice(scanId, number, make, { test: true, ...extra });
+    expect(confirmedMakes([scan('a', 'ABC123')], [test('a', '1', 'Toyota')])).toEqual({ makes: new Map(), conflicts: 0 });
+    const real = { makes: new Map([['ABC123', { make: 'Mazda', source: 'notice' }]]), conflicts: 0 };
+    expect(confirmedMakes([scan('a', 'ABC123')], [notice('a', '1', 'Mazda'), test('a', '2', 'Toyota')])).toEqual(real);
+    expect(confirmedMakes([scan('a', 'ABC123')], [notice('a', '1', 'Mazda'), test('a', '2', 'Mazda', { reissueOf: '1' })])).toEqual(real);
+    const nsw = { ...test('a', '2', 'Mazda'), record: { vehicle: { make: 'Mazda', registrationState: 'NSW' }, test: true as const } };
+    const vic = { scanId: 'a', number: '1', record: { vehicle: { make: 'Mazda', registrationState: 'VIC' } } };
+    expect(confirmedMakes([scan('a', 'ABC123')], [vic, nsw])).toEqual(real);
   });
 
   it('leaves out a make that is not on the list, and a cancelled number', () => {
@@ -131,12 +142,12 @@ describe('the data bar under an evidence photo', () => {
 });
 
 describe('collecting the photos', () => {
-  const photo = (plate: string) => ({ lines: [line(plate, 1000, 1000, 200, 60)], width: 2560, height: 1440, crop: async () => new Blob([`crop of ${plate.length}`]) });
+  const photo = (plate: string, id = plate) => ({ lines: [line(plate, 1000, 1000, 200, 60)], width: 2560, height: 1440, crop: async () => new Blob([`crop ${id}`]) });
   const scans = [officer('a', 'ABC123', 'Toyota'), scan('b', 'ABC123'), officer('c', 'DEF456', 'Mazda'), scan('d', 'GHI789'), officer('e', 'JKL012', 'Kia'), officer('f', 'MNO345', 'Ford'), { ...officer('g', 'PQR678', 'BYD'), image: new Blob() }];
   const open: OpenPhoto = async (s) => {
     if (s.id === 'c') throw new Error('bad photo');
     if (s.id === 'e') return null;
-    return photo(s.id === 'f' ? 'ZZZ999' : s.plate);
+    return photo(s.id === 'f' ? 'ZZZ999' : s.plate, s.id);
   };
 
   it('keeps going past a photo it cannot use, and says how many were left out', async () => {
@@ -146,6 +157,13 @@ describe('collecting the photos', () => {
     expect(new Set(r.photos.map((p) => p.vehicle)).size).toBe(1);
     expect(r).toMatchObject({ unreadable: 2, plateNotFound: 1, conflicts: 0 });
     expect(seen.at(-1)).toBe('5/5');
+  });
+
+  it('keeps one of each repeated picture, and says how many were left out', async () => {
+    const all = [officer('a', 'ABC123', 'Subaru'), scan('b', 'ABC123'), scan('c', 'ABC123'), officer('d', 'DEF456', 'Mazda')];
+    const r = await collectLogoPhotos({ scans: all, bundles: [], open: async (s) => photo(s.plate, s.id === 'b' ? 'a' : s.id) });
+    expect(await Promise.all(r.photos.map((p) => p.image.text())).then((t) => t.sort())).toEqual(['crop a', 'crop c', 'crop d']);
+    expect(r).toMatchObject({ repeated: 1, unreadable: 0, plateNotFound: 0, noRoom: 0 });
   });
 
   it('stops when told to', async () => {

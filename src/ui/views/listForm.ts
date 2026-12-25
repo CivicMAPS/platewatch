@@ -3,7 +3,7 @@ import { getAllowLists, getList, getTimedLists, putList, uid } from '../../lib/d
 import { patrolZones, zoneNames } from '../../lib/listIndex';
 import { formatBays, parseBays } from '../../lib/importer';
 import { isValidPlate, normalisePlate, plateKey } from '../../lib/plate';
-import { paymentConfigurationError, normalisePayment, paidByLabel, prunePaidBy } from '../../lib/payment';
+import { paymentConfigurationError, normalisePayment, paidByLabel, prunePaidBy, withPrunedPaidBy } from '../../lib/payment';
 import { allOtherTimes, allOtherTimesText, describeRestriction, isAllOtherTimes, isPermitZoneCode, minutesFromCode, SPACE_TYPE_LABEL, spaceTypeOf, summariseDays, validateRestriction } from '../../lib/restriction';
 import {
   RISK_LEVEL_LABELS,
@@ -259,10 +259,10 @@ export function listFormView(params: Record<string, string>, app: App): View {
       if (!allowsPaidParking(cleaned, policy)) delete cleaned.payment;
       const payment = cleaned.payment;
       cleaned.restrictions = cleaned.restrictions.map((r) => {
-        const { paidBy: _p, ...rest } = r;
-        const paidBy = prunePaidBy(r.paidBy, payment);
+        const { paidBy, ...rest } = withPrunedPaidBy(r, payment);
         return { ...rest, code: r.code.trim().toUpperCase(), ...(paidBy ? { paidBy } : {}) };
       });
+      if (cleaned.untimedControls) cleaned.untimedControls = cleaned.untimedControls.map((c) => withPrunedPaidBy(c, payment));
       const subFrom = cleaned.segment.subFrom?.trim();
       const subTo = cleaned.segment.subTo?.trim();
       const { subFrom: _f, subTo: _t, ...segRest } = cleaned.segment;
@@ -516,7 +516,9 @@ export function listFormView(params: Record<string, string>, app: App): View {
   const renameNumber = (l: TimedList, kind: 'easyPark' | 'payStay', from: string, to: string) => {
     if (from === to || !from) return;
     const swap = (xs: string[]) => (xs.includes(from) ? [...new Set(xs.map((x) => (x === from ? to : x)).filter(Boolean))] : xs);
-    l.restrictions = l.restrictions.map((r) => (r.paidBy ? { ...r, paidBy: { ...r.paidBy, [kind]: swap(r.paidBy[kind]) } } : r));
+    const moved = <T extends { paidBy?: PaidBy }>(r: T): T => (r.paidBy ? { ...r, paidBy: { ...r.paidBy, [kind]: swap(r.paidBy[kind]) } } : r);
+    l.restrictions = l.restrictions.map(moved);
+    if (l.untimedControls) l.untimedControls = l.untimedControls.map(moved);
     for (const m of l.payment?.meters ?? []) m[kind] = swap(m[kind]);
   };
 

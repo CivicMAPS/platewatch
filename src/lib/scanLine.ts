@@ -1,7 +1,7 @@
 import { abbrevStreet, partText, sideCode } from './displayText';
 import { accuracyTone } from './geo';
 import { permitZoneNow } from './listIndex';
-import { isPaidBy, normalisePayment, paymentFor } from './payment';
+import { paymentInForce } from './payment';
 import { restrictionInForce, spaceTypeOf } from './restriction';
 import { isPlaceholderList } from './restrictionReport';
 import type { KerbList } from './segmentPosition';
@@ -38,16 +38,13 @@ export function scanTitle(l: KerbList): { street: string; between: string; part:
 
 /** The numbers that pay for the restriction in force; none while nobody has to pay. */
 function payNumbers(l: TimedList, r: TimedRestriction | undefined): string[] {
-  if (!r || !l.payment) return [];
-  // Numbers tied to another period's restriction do not pay for a plain time limit.
-  if (!isPaidBy(r) && !r.paymentOnly && spaceTypeOf(r) === 'timed' && l.restrictions.some((o) => isPaidBy(o))) return [];
-  const p = paymentFor(normalisePayment(l.payment), r);
+  const p = r && paymentInForce(l, r);
   return p ? [...p.payStay.map((z) => z.zone), ...p.easyPark] : [];
 }
 
 /** "2P TICK", "1/4P", "P MTR": the sign code, with ticket and meter shortened. */
 export function shortRestriction(r: Pick<TimedRestriction, 'code' | 'spaceType' | 'description' | 'paymentOnly'>): string {
-  if (r.paymentOnly) return /ticket/i.test(r.code) ? 'P TICK' : 'P MTR';
+  if (r.paymentOnly) return (r.spaceType ? r.spaceType === 'ticket' : /tick/i.test(r.code)) ? 'P TICK' : 'P MTR';
   const code = r.code.trim().toUpperCase().replace(/¼/g, '1/4').replace(/½/g, '1/2').replace(/\bTICKET\b/g, 'TICK').replace(/\bMETER\b/g, 'MTR');
   if (/\b(TICK|MTR)\b/.test(code)) return code;
   const type = spaceTypeOf(r);

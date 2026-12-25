@@ -2836,8 +2836,6 @@ async function main() {
     await p2.click('[data-testid=patrol-review-open]');
     await p2.waitForSelector('[data-testid=patrol-note]', { visible: true, timeout: 20000 });
     await waitPlate('HBC327');
-    await p2.click('[data-testid=dismiss]');
-    await waitPlate('MWD552');
     // PR 159 review: the last plate is reviewed from a run on another list, which gets the next capture.
     const other = await p2.evaluate(() => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => {
@@ -2846,7 +2844,7 @@ async function main() {
           const own = o.target.result.find((x) => x.plate === 'MWD552' && x.status === 'active').listId;
           tx.objectStore('lists').getAll().onsuccess = (l) => {
             const run = l.target.result.find((x) => x.type === 'timed' && x.id !== own && x.restrictions.length);
-            res({ own: l.target.result.find((x) => x.id === own).name, id: run.id, name: run.name });
+            res({ ownId: own, own: l.target.result.find((x) => x.id === own).name, id: run.id, name: run.name });
           };
         };
       };
@@ -2854,7 +2852,19 @@ async function main() {
     await p2.goto(`${ORIGIN}/#/scan/${other.id}`);
     await p2.reload({ waitUntil: 'networkidle0' });
     await p2.waitForSelector('[data-testid=patrol-note]', { visible: true, timeout: 20000 });
+    // Dismissed straight from Confirm plate: the record and its photo name the list the plate was captured on.
+    await waitPlate('HBC327');
+    if (!(await p2.$eval('header', (h) => h.textContent)).includes(other.own)) throw new Error('a restored plate to dismiss is not shown under its own list');
+    await p2.click('[data-testid=dismiss]');
     await waitPlate('MWD552');
+    const thrown = await p2.evaluate((names) => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('dismissed').objectStore('dismissed').getAll().onsuccess = async (ev) => {
+        const d = ev.target.result.filter((x) => x.plate === 'HBC327').sort((a, b) => b.createdAt - a.createdAt)[0];
+        const photo = new TextDecoder('latin1').decode(await new Blob([d.image]).arrayBuffer());
+        res({ id: d.intendedListId, name: d.intendedListName, photo: names.filter((n) => photo.includes(`list: ${n}`)) });
+      }; };
+    }), [other.own, other.name]);
+    if (thrown.id !== other.ownId || thrown.name !== other.own || thrown.photo.join() !== other.own) throw new Error(`dismissed capture saved against the wrong list: ${JSON.stringify(thrown)}, captured on ${other.own}`);
     if (!(await p2.$eval('header', (h) => h.textContent)).includes(other.own)) throw new Error('a restored plate is not shown under its own list');
     if ((await kvKeys()).length !== 1) throw new Error('Restored permit did not retire independently of the timing');
     const restoredPlate = await p2.$eval('[data-testid=plate-input]', (e) => e.value);

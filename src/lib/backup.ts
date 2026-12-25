@@ -319,7 +319,7 @@ function backupFromObject(raw: unknown, streamed?: { scans: ScanRecord[]; dismis
       l.allowListIds = (l.allowListIds as unknown[]).filter((x): x is string => typeof x === 'string');
       l.payment = sanitisePayment(l.payment);
       // A restriction may only be tied to payment numbers the list has.
-      for (const r of l.restrictions as Record<string, unknown>[]) {
+      for (const r of [...(l.restrictions as Record<string, unknown>[]), ...(Array.isArray(l.untimedControls) ? (l.untimedControls as Record<string, unknown>[]) : [])]) {
         if (!isObj(r)) continue;
         const paidBy = 'paidBy' in r ? prunePaidBy(sanitisePaidBy(r.paidBy), l.payment as PaymentAreas | undefined) : undefined;
         if (paidBy) r.paidBy = paidBy;

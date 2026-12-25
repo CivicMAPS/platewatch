@@ -5,7 +5,7 @@ import { isActiveList, policyContext } from '../../lib/listPolicy';
 import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
 import { defaultListName } from '../../lib/importer';
 import type { PluginListenerHandle } from '@capacitor/core';
-import { isPaidBy, paymentFor, paymentLines, topUpPaidTo } from '../../lib/payment';
+import { isPaidBy, paymentInForce, paymentLines, topUpPaidTo } from '../../lib/payment';
 import { isPlaceholderList } from '../../lib/restrictionReport';
 import { expiredPermitOf } from '../../lib/history';
 import { serialPayment } from '../../lib/paymentQueue';
@@ -277,7 +277,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       segment: structuredClone(selected.segment),
       restriction: restriction ? structuredClone(restriction) : null,
       payment: restriction && (restriction.paymentOnly || restriction.paidBy || !selected.restrictions.some((entry) => entry.paidBy))
-        ? paymentFor(selected.payment, restriction)
+        ? paymentInForce(selected, restriction)
         : undefined,
     };
   };
@@ -1531,8 +1531,10 @@ export function scanView(params: Record<string, string>, app: App): View {
   /* ───────────────────────────── Check ───────────────────────────── */
 
   const ensureEvidence = async (plate: string): Promise<Evidence> => {
-    if (!pending || !list) throw new Error('No capture.');
-    evidence ??= await buildEvidence(pending, plate, list, __APP_VERSION__);
+    // A capture reviewed from a run on another list belongs to the list it was captured on.
+    const from = captureList ?? list;
+    if (!pending || !from) throw new Error('No capture.');
+    evidence ??= await buildEvidence(pending, plate, from, __APP_VERSION__);
     return evidence;
   };
 
@@ -1653,7 +1655,8 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
 
   const dismiss = async () => {
-    if (!pending || !list || phase !== 'confirm') return;
+    const from = captureList ?? list;
+    if (!pending || !from || phase !== 'confirm') return;
     const plate = normalisePlate(plateInput);
     // Officer safety: a hot-list plate is never dismissed without a second look.
     const hot = plate ? (await getHotLists()).find(h => h.entries.some(e => plateKey(e.plate) === plateKey(plate))) : undefined;
@@ -1674,8 +1677,8 @@ export function scanView(params: Record<string, string>, app: App): View {
         plate,
         ocrText: ocr?.rawText ?? '',
         ocrEngine: ocr?.engine ?? null,
-        intendedListId: list.id,
-        intendedListName: list.name,
+        intendedListId: from.id,
+        intendedListName: from.name,
         meta: pending.meta,
         image: ev.image,
         thumb: ev.thumb,
@@ -1696,7 +1699,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         if (ocr?.plate && plateKey(ocr.plate) !== plateKey(plate)) sessionDismissed.add(ocr.plate, pending.meta.location);
       }
       // Which readings officers throw away: the false-capture rate for the next field test.
-      void logDiag('dismiss', { engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, listId: list.id });
+      void logDiag('dismiss', { engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, listId: from.id });
       app.toast(`${plate || 'Capture'} dismissed`, 'info');
     } catch (e) {
       phase = 'confirm';

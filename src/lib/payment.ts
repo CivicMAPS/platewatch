@@ -1,4 +1,4 @@
-import type { Meter, PaidBy, PaymentAreas, TimedRestriction } from './types';
+import type { Meter, PaidBy, PaymentAreas, TimedList, TimedRestriction } from './types';
 import { timeOnDay } from './offence';
 
 const uniq = (xs: readonly string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
@@ -50,6 +50,25 @@ export function paymentFor(payment: PaymentAreas | undefined, restriction?: Pick
   };
   if (meters.length) out.meters = meters;
   return out;
+}
+
+/**
+ * The payment details for the restriction in force on a kerb. Once any sign on the kerb is tied to
+ * its own numbers, a sign tied to none has numbers that are not known: only the parking area and
+ * whole-segment meters stay, never another sign's numbers.
+ */
+export function paymentInForce(l: Pick<TimedList, 'payment' | 'restrictions' | 'untimedControls'>, r: Pick<TimedRestriction, 'paidBy'>): PaymentAreas | undefined {
+  const p = paymentFor(l.payment, r);
+  if (!p || isPaidBy(r) || ![...l.restrictions, ...(l.untimedControls ?? [])].some((x) => isPaidBy(x))) return p;
+  const meters = (p.meters ?? []).filter((m) => !m.easyPark.length && !m.payStay.length);
+  return { ...(p.parkingArea ? { parkingArea: p.parkingArea } : {}), easyPark: [], payStay: [], ...(meters.length ? { meters } : {}) };
+}
+
+/** A sign with its ties to numbers the payment no longer has removed. */
+export function withPrunedPaidBy<T extends { paidBy?: PaidBy }>(sign: T, payment: PaymentAreas | undefined): T {
+  const { paidBy: was, ...rest } = sign;
+  const paidBy = prunePaidBy(was, payment);
+  return { ...rest, ...(paidBy ? { paidBy } : {}) } as T;
 }
 
 /** Restrictions with no remaining payment number keep nothing stale after numbers are removed or renamed. */

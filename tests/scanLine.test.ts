@@ -1,5 +1,8 @@
 /** Owner 25/12/2026: the scan screen's second line: side, pay number or parking area and bay, restriction. */
 import { describe, expect, it } from 'vitest';
+import { parseImportFile, type TimedDraft } from '../src/lib/importer';
+import { buildKerbList, draftFromList } from '../src/lib/kerbForm';
+import { listsToRelease, releaseToDrafts } from '../src/lib/releaseAdapters';
 import { bayAt, scanLine, scanTitle, shortRestriction } from '../src/lib/scanLine';
 import type { KerbList } from '../src/lib/segmentPosition';
 import type { GeoFix, TimedList, TimedRestriction } from '../src/lib/types';
@@ -44,6 +47,48 @@ describe('scan line', () => {
   });
   it('a kerb for both sides has no side letter', () => {
     expect(line(list({ segment: { ...list().segment, side: 'both' } }))).toBe('2P');
+  });
+});
+
+// Review of PR 164: numbers and sign types by period, as imported.
+describe('scan line from an imported kerb', () => {
+  const HEAD = 'street,from_street,to_street,side,control,sign_code,limit_minutes,days,start,end,easypark_areas';
+  const kerb = (...rows: string[]): TimedList => {
+    const d = parseImportFile([HEAD, ...rows.map((x) => `Main Street,First Road,Second Road,north,${x}`)].join('\n'), 'k.csv');
+    expect(d.issues).toEqual([]);
+    return { ...list(), ...(d.drafts[0] as TimedDraft).list } as TimedList;
+  };
+  const AFTERNOON = NOON + 3 * 3_600_000;
+  const MORNING = NOON - 2 * 3_600_000;
+  const metered = 'metered,2P,,Every day,08:00,12:00,7515';
+
+  it('leaves out a number tied to another period', () => {
+    const l = kerb(metered, 'ticket,1P,,Every day,12:00,18:00,');
+    expect(line(l, MORNING)).toBe('N 7515 2P MTR');
+    expect(line(l, AFTERNOON)).toBe('N 1P TICK');
+    expect(line(kerb(metered, 'ticket,1P,,Every day,12:00,18:00,7516'), AFTERNOON)).toBe('N 7516 1P TICK');
+  });
+  it('keeps the number of a payment-only sign to its own period', () => {
+    const l = kerb(metered, 'ticket,P TICK,,Every day,12:00,18:00,7514');
+    expect(line(l, MORNING)).toBe('N 7515 2P MTR');
+    expect(line(l, AFTERNOON)).toBe('N 7514 P TICK');
+    expect(line(kerb(metered, 'ticket,P TICK,,Every day,12:00,18:00,'), AFTERNOON)).toBe('N P TICK');
+  });
+  it('names a payment-only sign by its control, however its code is spelt', () => {
+    for (const code of ['P TICK', 'P Ticket', '']) expect(line(kerb(metered, `ticket,${code},,Every day,12:00,18:00,7514`), AFTERNOON)).toBe('N 7514 P TICK');
+    expect(line(kerb(metered, 'metered,P MTR,,Every day,12:00,18:00,7514'), AFTERNOON)).toBe('N 7514 P MTR');
+  });
+  it('a payment-only sign keeps its number when the kerb is edited in the console, and loses one taken off the kerb', () => {
+    const l = kerb(metered, 'ticket,P TICK,,Every day,12:00,18:00,7514');
+    const build = (d: ReturnType<typeof draftFromList>) => buildKerbList(d, { id: 'k', now: 1, base: l, from: 'c' }).untimedControls?.[0]?.paidBy;
+    const d = draftFromList(l);
+    expect(build(d)).toEqual({ easyPark: ['7514'], payStay: [] });
+    expect(build({ ...d, easyPark: '7515' })).toBeUndefined();
+  });
+  it('a payment-only sign keeps its number through a kerbside release', () => {
+    const l = kerb(metered, 'ticket,P TICK,,Every day,12:00,18:00,7514');
+    const back = releaseToDrafts(listsToRelease([l], { municipality: 'City of Port Phillip', timezone: 'Australia/Melbourne', generatedAt: '2026-12-25T00:00:00Z' })).drafts[0]!.list as TimedList;
+    expect(back.untimedControls?.[0]?.paidBy).toEqual({ easyPark: ['7514'], payStay: [] });
   });
 });
 

@@ -66,6 +66,15 @@ describe('infringement hand-off payload (WF-S31, requirements §10)', () => {
     expect(errors({ ...handoff, sighting: { ...(handoff.sighting as object), positionCheck: { samePosition: 'yes', at: 'x' } } }).length).toBeGreaterThan(0);
   });
 
+  it('a payment-only ticket sign is handed over as a ticket, however its code is spelt', () => {
+    const typeOf = (r: Parameters<typeof r2P>[0]) => {
+      const s = { ...current, meta: { ...current.meta, restriction: r2P({ code: 'P TICK', description: '', paymentOnly: true, ...r }) } };
+      const h = buildHandoff({ handoffId: 'x', list, observation: { ...obs, paymentOnly: true }, scan: s, firstScan: first, offer, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'QXS987', at: 1 } });
+      return h.offence.spaceType;
+    };
+    expect([typeOf({ spaceType: 'ticket' }), typeOf({}), typeOf({ code: 'P MTR', spaceType: 'meter' })]).toEqual(['ticket_all_day', 'ticket_all_day', 'meter_all_day']);
+  });
+
   it('refuses a hand-off whose second plate entry does not match the first', () => {
     expect(() => buildHandoff({ handoffId: 'x', list, observation: obs, scan: current, firstScan: first, offer, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'QX5987', at: 1 } })).toThrow(/do not match/);
   });

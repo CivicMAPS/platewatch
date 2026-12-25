@@ -5,7 +5,7 @@
  * and the server (which builds and checks the list again), so both apply the same rules.
  */
 import { autoSegmentName } from './displayText';
-import { normalisePayment, paymentConfigurationError, prunePaidBy } from './payment';
+import { normalisePayment, paymentConfigurationError, prunePaidBy, withPrunedPaidBy } from './payment';
 import { allOtherTimes, isAllOtherTimes, isPermitZoneCode, minutesFromCode, spaceTypeOf, validateRestriction } from './restriction';
 import { segmentNameKey } from './segmentPosition';
 import type { PaymentAreas, SegmentPoint, SpaceType, StreetSide, TimedList, TimedRestriction, Weekday } from './types';
@@ -312,9 +312,10 @@ export function buildKerbList(d: KerbDraft, a: { id: string; now: number; base?:
   // "PZ at all other times" is worked out from the restrictions: worked out again from the saved
   // ones, as the handset list form does. Permit zone hours entered on their own are kept as they are.
   const pz = (base?.untimedControls ?? []).filter((c) => c.control === 'permit_zone');
+  const signs = base?.untimedControls?.map((c) => withPrunedPaidBy(c, payment));
   const untimedControls = pz.length && pz.every(isAllOtherTimes)
-    ? [...(base?.untimedControls ?? []).filter((c) => c.control !== 'permit_zone'), ...allOtherTimes(restrictions)]
-    : base?.untimedControls;
+    ? [...(signs ?? []).filter((c) => c.control !== 'permit_zone'), ...allOtherTimes(restrictions)]
+    : signs;
   const optional = (k: string, v: string) => (v.trim() ? { [k]: v.trim() } : {});
   const {
     segment: _s, restrictions: _r, payment: _p, bays: _b, patrolZone: _z, patrolZoneName: _zn, rpa: _rpa, acceptedAreas: _aa, roadSegmentId: _rs,

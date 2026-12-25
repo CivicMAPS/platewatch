@@ -3187,7 +3187,7 @@ async function main() {
     if (!open) throw new Error('a ticket sign without a payment number offers no manual check on the result');
     await open.click();
     await p4.waitForSelector('[data-testid=payment-check-form]', { visible: true });
-    if ((await p4.evaluate(() => document.body.innerText)).includes('7515')) throw new Error("the ticket check shows another period's number");
+    if ((await p4.$$eval('[data-testid=payment-lookup], [data-testid=payment-check-form]', (els) => els.map((e) => e.textContent).join(' '))).includes('7515')) throw new Error("the ticket check shows another period's number");
     if (await p4.$('[data-testid=advance-countdown]')) throw new Error('the countdown still shows while the manual check is open');
     await p4.screenshot({ path: join(shots, 'ticket-manual-check.png') });
     await p4.click('[data-testid=pay-found]');
@@ -3196,7 +3196,9 @@ async function main() {
     await p4.$eval('[data-testid=pay-save]', (b) => b.click());
     await p4.waitForSelector('[data-testid=payment-saved]', { visible: true });
     const scan = (await stored('scans')).find((x) => x.plate === 'TKT168');
-    if (scan?.payment?.source !== 'ticket' || scan.payment.status !== 'paid' || JSON.stringify(scan).includes('7515')) throw new Error(`ticket check saved: ${JSON.stringify(scan?.payment)}`);
+    // The fields themselves: a search of the whole record also matches timestamps, IDs and hashes.
+    const kept = { status: scan?.payment?.status, source: scan?.payment?.source, ref: scan?.payment?.sourceRef ?? null, easyPark: scan?.meta.payment?.easyPark, payStay: scan?.meta.payment?.payStay, paidBy: scan?.meta.restriction?.paidBy ?? null };
+    if (JSON.stringify(kept) !== '{"status":"paid","source":"ticket","ref":null,"easyPark":[],"payStay":[],"paidBy":null}') throw new Error(`ticket check saved: ${JSON.stringify(kept)}`);
     // A long imported sign label wraps inside the form: nothing runs off a narrow screen, at normal and large text.
     await writeFile(kerb, [
       'street,from_street,to_street,side,control,sign_code,limit_minutes,days,start,end,easypark_areas',

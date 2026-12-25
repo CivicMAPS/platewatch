@@ -1,4 +1,4 @@
-import { sideCode } from './displayText';
+import { abbrevStreet, partText, sideCode } from './displayText';
 import { accuracyTone } from './geo';
 import { permitZoneNow } from './listIndex';
 import { isPaidBy, normalisePayment, paymentFor } from './payment';
@@ -22,6 +22,18 @@ export function scanLine(l: KerbList, at: number, fix: GeoFix | null, warnMetres
   const bay = numbers.length ? null : bayAt(l, fix, warnMetres);
   const area = l.payment?.parkingArea?.trim();
   return [side, ...(numbers.length ? numbers : [area ? `PA${area}` : '', bay === null ? '' : `B${bay}`]), restrictionText(l, r, at)].filter(Boolean);
+}
+
+/**
+ * The scan screen's first line (owner 25/12/2026): the segment, then its between streets, shown
+ * lighter. The side is not repeated here: it starts the second line.
+ */
+export function scanTitle(l: KerbList): { street: string; between: string } {
+  const s = l.segment;
+  const street = abbrevStreet(s.street);
+  if (!street) return { street: l.name, between: '' };
+  const ends = [s.fromStreet, s.toStreet].map(abbrevStreet).filter(Boolean).join(' to ');
+  return { street, between: [ends, partText(s)].filter(Boolean).join(' · ') };
 }
 
 /** The numbers that pay for the restriction in force; none while nobody has to pay. */

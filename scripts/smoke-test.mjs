@@ -2955,6 +2955,9 @@ async function main() {
       let kerb = '';
       for (let i = 0; i < 60 && kerb !== 'S PA654 B12 1/4P'; i++) { await sleep(250); kerb = await text(); }
       if (kerb !== 'S PA654 B12 1/4P') throw new Error(`camera kerb line: "${kerb}"`);
+      // Owner 25/12/2026: line one is the segment without its side; the between streets are smaller, regular weight and lighter.
+      const head = await page.$eval('[data-testid=camera-segment]', (p) => { const [a, b] = [...p.querySelectorAll('span')].map((e) => ({ text: e.textContent, size: parseFloat(getComputedStyle(e).fontSize), weight: +getComputedStyle(e).fontWeight, colour: getComputedStyle(e).color })); return { a, b }; });
+      if (head.a.text !== 'Side Test St' || head.b.text !== 'West Rd to East Rd' || head.b.size >= head.a.size || head.b.weight !== 400 || head.a.weight < 700 || head.a.colour === head.b.colour) throw new Error(`camera segment line: ${JSON.stringify(head)}`);
       await shot('camera-kerb-bay');
       await page.goto(`${ORIGIN}/#/`);
       await kerbList(false);
@@ -2968,6 +2971,20 @@ async function main() {
     await shot('overview-which-side');
     await page.click('[data-testid=scan-choice][data-list-id=smoke-side-north]');
     await waitCard('ready:smoke-side-north');
+    // Owner 25/12/2026: Change is at the card's bottom right, level with Use my location, never beside the name.
+    {
+      const viewport = page.viewport();
+      for (const width of [320, 360, 412]) {
+        await page.setViewport({ width, height: 800, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+        const b = await page.evaluate(() => {
+          const box = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, mid: r.top + r.height / 2 }; };
+          return { change: box('[data-testid=scan-change]'), here: box('[data-testid=scan-use-location]'), title: box('[data-testid=scan-card-title]'), card: box('[data-testid=scan-card]') };
+        });
+        if (b.change.top < b.title.bottom || Math.abs(b.change.mid - b.here.mid) > 1 || b.change.left < b.here.right || b.card.right - b.change.right > 24 || b.card.bottom - b.change.bottom > 24) throw new Error(`Change button at ${width} px: ${JSON.stringify(b)}`);
+      }
+      if (viewport) await page.setViewport(viewport);
+      await shot('overview-chosen');
+    }
     await page.click('[data-testid=scan-use-location]');
     await waitCard('choose:');
     await page.setGeolocation(south);

@@ -96,16 +96,19 @@ export function overviewView(_p: Record<string, string>, app: App): View {
       <span class="flex items-center gap-1 text-sm text-neutral-700">${alert ? html`<span class="text-alert-strong">${icon('alert', 'h-4 w-4')}</span>` : nothing}${label}</span>
     </a>`;
 
-  const cardHead = (label: string, canChange = true) => html`<div class="flex items-center justify-between gap-2">
-      <h2 class="min-w-0 text-sm font-semibold text-neutral-600" data-testid="scan-card-head">${label}</h2>
-      ${canChange ? html`<button type="button" class="chip-button flex-none" data-testid="scan-change" @click=${change}>Change</button>` : nothing}
+  const cardHead = (label: string) => html`<h2 class="text-sm font-semibold text-neutral-600" data-testid="scan-card-head">${label}</h2>`;
+
+  /** The card's last row: Change at the bottom right (owner 25/12/2026), clear of the segment name. */
+  const cardFoot = (canUseLocation = false) => html`<div class="mt-3 flex flex-wrap items-center justify-between gap-2" data-testid="scan-card-foot">
+      ${canUseLocation ? useLocation() : nothing}
+      <button type="button" class="chip-button ml-auto flex-none" data-testid="scan-change" @click=${change}>Change</button>
     </div>`;
 
   const segmentLines = (k: KerbLabel, own = true) => html`<p class="text-xl font-bold wrap-anywhere" data-testid="scan-card-title">${k.title}</p>
     <p class="text-sm text-neutral-800 wrap-anywhere">${k.between}</p>
     ${own ? [k.part, k.name].filter(Boolean).map((x) => html`<p class="text-sm text-neutral-700 wrap-anywhere">${x}</p>`) : nothing}`;
 
-  const useLocation = () => html`<button type="button" class="btn-ghost mt-2 min-h-11 px-0" data-testid="scan-use-location"
+  const useLocation = () => html`<button type="button" class="btn-ghost min-h-11 px-0 py-2" data-testid="scan-use-location"
       @click=${() => { setScanPick(null); app.update(); }}>${icon('locate')} Use my location</button>`;
 
   /** One button per list the officer may mean: its side, or its street where they are on different streets. */
@@ -121,7 +124,8 @@ export function overviewView(_p: Record<string, string>, app: App): View {
           <span class="min-w-0"><span class="block font-semibold">${one ? k.side : `${k.title} · ${k.side}`}</span>
             ${[one ? '' : k.between, k.part, k.name].filter(Boolean).map((x) => html`<span class="block text-sm text-neutral-700 wrap-anywhere">${x}</span>`)}</span>
           ${kerbStatus(l, now)}
-        </button>`; })}</div>`;
+        </button>`; })}</div>
+      ${cardFoot()}`;
   };
 
   const scanCard = (t: ScanTarget, now: number): TemplateResult => {
@@ -136,7 +140,7 @@ export function overviewView(_p: Record<string, string>, app: App): View {
             ? html`${segmentLines(kerbLabel(l, lists.filter(isKerb)))}<div class="mt-2">${kerbStatus(l, now)}</div>`
             : html`<p class="text-xl font-bold wrap-anywhere" data-testid="scan-card-title">${l.name}</p><p class="text-sm text-neutral-700">${LIST_TYPE_META[l.type].label}</p>`}
           ${t.kind === 'blocked' ? html`<a class="link mt-2 inline-flex min-h-11 items-center text-sm" href=${`#/list/${l.id}`} data-testid="scan-open-list">Report the restrictions</a>` : nothing}
-          ${t.by === 'officer' ? useLocation() : nothing}`;
+          ${cardFoot(t.by === 'officer')}`;
       }
       case 'choose':
         return chooseCard(t, now);
@@ -144,14 +148,14 @@ export function overviewView(_p: Record<string, string>, app: App): View {
         return html`${cardHead('No list')}
           <p class="text-xl font-bold" data-testid="scan-card-title">Check only</p>
           <p class="text-sm text-neutral-700">Hot lists and open timings. No timer.</p>
-          ${useLocation()}`;
+          ${cardFoot(true)}`;
       case 'no_gps': {
         const s = geo.state.status;
-        return html`${cardHead('Your segment', false)}
+        return html`${cardHead('Your segment')}
           <p class="text-md font-semibold" data-testid="scan-card-title">${s === 'denied' ? 'Location is off' : s === 'unsupported' || s === 'error' ? 'No GPS' : s === 'fix' ? 'GPS not precise enough' : 'Finding your segment…'}</p>`;
       }
       case 'no_segment':
-        return html`${cardHead('Your segment', false)}
+        return html`${cardHead('Your segment')}
           <p class="text-md font-semibold" data-testid="scan-card-title">No listed segment here</p>`;
     }
   };

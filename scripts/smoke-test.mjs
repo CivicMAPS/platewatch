@@ -3197,6 +3197,40 @@ async function main() {
     await p4.waitForSelector('[data-testid=payment-saved]', { visible: true });
     const scan = (await stored('scans')).find((x) => x.plate === 'TKT168');
     if (scan?.payment?.source !== 'ticket' || scan.payment.status !== 'paid' || JSON.stringify(scan).includes('7515')) throw new Error(`ticket check saved: ${JSON.stringify(scan?.payment)}`);
+    // A long imported sign label wraps inside the form: nothing runs off a narrow screen, at normal and large text.
+    await writeFile(kerb, [
+      'street,from_street,to_street,side,control,sign_code,limit_minutes,days,start,end,easypark_areas',
+      `Label Street,First Road,Second Road,north,metered,2P,,Every day,${halves[morning ? 1 : 0]},7515`,
+      `Label Street,First Road,Second Road,north,ticket,P Ticket At All Other Times,,Every day,${halves[morning ? 0 : 1]},7514`,
+      '',
+    ].join('\n'));
+    await p4.goto(`${ORIGIN}/#/import`);
+    await p4.waitForSelector('[data-testid=import-file]');
+    await (await p4.$('[data-testid=import-file]')).uploadFile(kerb);
+    await p4.waitForSelector('[data-testid=import-save]:not([disabled])', { visible: true, timeout: 15000 });
+    await p4.click('[data-testid=import-save]');
+    let long;
+    for (let i = 0; i < 50 && !long; i++) { await sleep(100); long = (await stored('lists')).find((l) => l.id !== saved[0].id); }
+    await p4.goto(`${ORIGIN}/#/scan/${long.id}`);
+    await p4.waitForSelector('[data-testid=typed-capture]', { visible: true, timeout: 20000 });
+    await p4.click('[data-testid=typed-capture]');
+    await p4.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 15000 });
+    await p4.type('[data-testid=plate-input]', 'TKT169');
+    await p4.keyboard.press('Enter');
+    await p4.waitForSelector('[data-testid=pay-manual-open]', { visible: true, timeout: 20000 });
+    await p4.click('[data-testid=pay-manual-open]');
+    await p4.waitForSelector('[data-testid=payment-check-form]', { visible: true });
+    for (const [width, size] of [[412, 100], [412, 130], [360, 130]]) {
+      await p4.setViewport({ width, height: 915, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+      const fit = await p4.evaluate(async (pct) => {
+        document.documentElement.style.fontSize = `${pct}%`;
+        await new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)));
+        const right = (id) => Math.round(document.querySelector(`[data-testid=${id}]`).getBoundingClientRect().right);
+        return { page: document.documentElement.scrollWidth, notFound: right('pay-not-found'), save: right('pay-save'), label: document.querySelector('[data-testid=payment-check-form] h2').textContent };
+      }, size);
+      await p4.screenshot({ path: join(shots, `ticket-long-label-${width}-${size}.png`) });
+      if (!/P Ticket At All Other Times/i.test(fit.label) || Math.max(fit.page, fit.notFound, fit.save) > width) throw new Error(`long sign label at ${width} px, ${size}% text: ${JSON.stringify(fit)}`);
+    }
     await ctx.close();
   }
   log('ticket sign without a payment number: the dashboard ticket is recorded on the result');

@@ -40,9 +40,9 @@ The owner: logo recognition is a must. Most vehicles carry an emblem in the cent
 
 The owner allowed cropped images we already have (24 December).
 
-- **Source.** Full-size patrol photos stay on the handset. A one-off export in Settings finds the plate again in each saved photo, crops the search area above it, and saves the crop with the make the officer confirmed. Photos where the plate is not found again are skipped.
+- **Source.** Full-size patrol photos stay on the handset. A one-off export in Settings finds the plate again in each saved photo, crops the search area above it, and saves the crop with the make the officer confirmed. Photos where the plate is not found again are skipped, and so are repeats of the same picture.
 - **Privacy.** The export holds only crops and makes: no plates, locations, times or officer details. The owner looks through it before sharing it. Crops are kept in private storage, never in this repository, and are deleted when the owner asks.
-- **Labels.** Only makes set by an officer, or on an issued notice, count as correct. Makes the app read by itself are not used to teach it.
+- **Labels.** Only makes set by an officer, or on an issued notice, count as correct. Test notices do not count. Makes the app read by itself are not used to teach it.
 - **Public photos.** A listed CC BY 4.0 set of about 27,000 logo images can add variety, once we check where its images came from. It must be credited.
 - **Test set.** About a fifth of our vehicles are set aside before training. All photos of one vehicle stay on the same side.
 

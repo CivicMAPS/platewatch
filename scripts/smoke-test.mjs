@@ -2934,28 +2934,62 @@ async function main() {
     await shot('overview');
     // Owner 25/12/2026: a time-only kerb's second line on the scan screen: side, parking area, the bay at the officer, restriction.
     {
-      const kerbList = (put) => page.evaluate((put, at) => new Promise((res, rej) => {
+      const kerbList = (put, part) => page.evaluate((put, at, part) => new Promise((res, rej) => {
         indexedDB.open('platewatch').onsuccess = (e) => {
           const tx = e.target.result.transaction('lists', 'readwrite');
           const lists = tx.objectStore('lists');
           if (!put) lists.delete('smoke-kerb-line');
           else lists.get('smoke-side-south').onsuccess = (lv) => {
             const base = lv.target.result;
-            lists.put({ ...base, id: 'smoke-kerb-line', payment: { parkingArea: '654', easyPark: [], payStay: [] }, untimedControls: undefined,
+            lists.put({ ...base, id: 'smoke-kerb-line', segment: { ...base.segment, ...part }, payment: { parkingArea: '654', easyPark: [], payStay: [] }, untimedControls: undefined,
               restrictions: [{ id: 'q', code: '1/4P', limitMinutes: 15, graceMinutes: 0, days: [0, 1, 2, 3, 4, 5, 6], startTime: '00:00', endTime: '24:00', allDay: true, spaceType: 'timed', description: '' }],
               bayPoints: [11, 12, 13].map((bay, i) => ({ bay, lat: at.latitude, lng: at.longitude + (i - 1) * 0.00007 })) });
           };
           tx.oncomplete = () => res(undefined);
           tx.onerror = () => rej(tx.error);
         };
-      }), put, south);
+      }), put, south, part);
       await kerbList(true);
       await page.goto(`${ORIGIN}/#/scan/smoke-kerb-line`);
       const text = () => page.$$eval('[data-testid=camera-kerb] span', (xs) => xs.map((x) => x.textContent).join(' ')).catch(() => '');
       let kerb = '';
       for (let i = 0; i < 60 && kerb !== 'S PA654 B12 1/4P'; i++) { await sleep(250); kerb = await text(); }
       if (kerb !== 'S PA654 B12 1/4P') throw new Error(`camera kerb line: "${kerb}"`);
+      // Owner 25/12/2026: line one is the segment without its side; the between streets are smaller, regular weight and lighter.
+      const head = await page.$eval('[data-testid=camera-segment]', (p) => { const [a, b] = [...p.querySelectorAll('span')].map((e) => ({ text: e.textContent, size: parseFloat(getComputedStyle(e).fontSize), weight: +getComputedStyle(e).fontWeight, colour: getComputedStyle(e).color })); return { a, b }; });
+      if (head.a.text !== 'Side Test St' || head.b.text !== 'West Rd to East Rd' || head.b.size >= head.a.size || head.b.weight !== 400 || head.a.weight < 700 || head.a.colour === head.b.colour) throw new Error(`camera segment line: ${JSON.stringify(head)}`);
       await shot('camera-kerb-bay');
+      // Two lists can differ only by the part of the side they cover: it is never cut off, whatever the cross streets.
+      const size = page.viewport();
+      for (const part of [{ subTo: 'Bay 20' }, { subFrom: 'Bay 10', subTo: 'Bay 120' }]) {
+        await page.goto(`${ORIGIN}/#/`);
+        await kerbList(true, { fromStreet: 'Westminster Road', toStreet: 'East Boundary Road', ...part });
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await page.goto(`${ORIGIN}/#/scan/smoke-kerb-line`);
+        await page.waitForSelector('[data-testid=camera-segment]', { timeout: 15000 });
+        for (const width of [320, 360]) for (const scale of ['100%', '130%']) {
+          await page.setViewport({ ...size, width });
+          const seen = await page.evaluate((scale, want) => {
+            document.documentElement.style.fontSize = scale;
+            const p = document.querySelector('[data-testid=camera-segment]'), walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+            let shown = false;
+            for (let n; (n = walk.nextNode());) {
+              const i = n.data.indexOf(want);
+              if (i < 0) continue;
+              const range = document.createRange(); range.setStart(n, i); range.setEnd(n, i + want.length);
+              const r = range.getBoundingClientRect(), box = n.parentElement.getBoundingClientRect(), sos = document.querySelector('[data-testid=camera-sos]').getBoundingClientRect();
+              shown = r.right <= box.right + 1 && r.bottom <= box.bottom + 1 && r.right <= sos.left;
+            }
+            const street = p.querySelector('span').getBoundingClientRect().width;
+            document.documentElement.style.fontSize = '';
+            return { shown, street: Math.round(street) };
+          }, scale, part.subTo);
+          if (!seen.shown || seen.street < 40) throw new Error(`part "${part.subTo}" on the camera at ${width}px, ${scale}: ${JSON.stringify(seen)}`);
+        }
+        await page.setViewport({ ...size, width: 360 });
+        await shot(`camera-part-${part.subFrom ? 'range' : 'to'}`);
+      }
+      await page.setViewport(size);
       await page.goto(`${ORIGIN}/#/`);
       await kerbList(false);
       await page.reload({ waitUntil: 'domcontentloaded' });
@@ -2968,6 +3002,20 @@ async function main() {
     await shot('overview-which-side');
     await page.click('[data-testid=scan-choice][data-list-id=smoke-side-north]');
     await waitCard('ready:smoke-side-north');
+    // Owner 25/12/2026: Change is at the card's bottom right, level with Use my location, never beside the name.
+    {
+      const viewport = page.viewport();
+      for (const width of [320, 360, 412]) {
+        await page.setViewport({ width, height: 800, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+        const b = await page.evaluate(() => {
+          const box = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, mid: r.top + r.height / 2 }; };
+          return { change: box('[data-testid=scan-change]'), here: box('[data-testid=scan-use-location]'), title: box('[data-testid=scan-card-title]'), card: box('[data-testid=scan-card]') };
+        });
+        if (b.change.top < b.title.bottom || Math.abs(b.change.mid - b.here.mid) > 1 || b.change.left < b.here.right || b.card.right - b.change.right > 24 || b.card.bottom - b.change.bottom > 24) throw new Error(`Change button at ${width} px: ${JSON.stringify(b)}`);
+      }
+      if (viewport) await page.setViewport(viewport);
+      await shot('overview-chosen');
+    }
     await page.click('[data-testid=scan-use-location]');
     await waitCard('choose:');
     await page.setGeolocation(south);

@@ -57,13 +57,22 @@ try {
     if (document.querySelector("[data-testid=patrol-map]").getBoundingClientRect().bottom > innerHeight - 24) return false;
     if (back.getBoundingClientRect().top < 44 || document.querySelector("[data-testid=map-gps]").getBoundingClientRect().top < 44) return false;
     const own = document.querySelector('[data-testid=own-marker]');
-    return north.getBoundingClientRect().top > back.getBoundingClientRect().bottom
-      && north.getBoundingClientRect().bottom < document.querySelector('[data-testid=map-duress]').getBoundingClientRect().top
+    // Owner 25/12/2026: my location is the last button at the top right; the bottom row ends map type, layers, compass.
+    const box = (s) => document.querySelector(s).getBoundingClientRect();
+    const here = box('[data-testid=map-recentre]'), layers = box('[data-testid=map-layers]'), duress = box('[data-testid=map-duress]');
+    const type = document.querySelector('[data-testid=map-type]')?.getBoundingClientRect();
+    const dialBox = north.getBoundingClientRect(), middle = (r) => r.top + r.height / 2;
+    const settings = back.getBoundingClientRect(), wide = innerWidth > innerHeight;
+    // Sideways there is no height for three buttons and the reading, so the buttons sit in a row.
+    return (wide ? here.right < settings.left && Math.abs(here.top - settings.top) < 1 : here.top > settings.bottom && Math.abs(here.left - settings.left) < 1)
+      && here.bottom < north.lastElementChild.getBoundingClientRect().top
+      && duress.right < (type ?? layers).left && (!type || type.right < layers.left) && layers.right < dialBox.left
+      && Math.abs(middle(dialBox) - middle(layers)) < 1 && Math.abs(middle(dialBox) - middle(duress)) < 1
       && Number(getComputedStyle(own.parentElement).zIndex) > 0;
-  }), 'Keep north clear of navigation and the officer ring above timing dots');
+  }), 'Keep my location at the top right, the compass last in the bottom row, and the officer ring above timing dots');
   const dial = '[data-testid=compass]';
   await page.waitForSelector('[aria-label="GPS course E, 90 degrees"]');
-  // The longest caption still fits beside the screen edge.
+  // The longest caption still fits inside the screen edge.
   assert.match(await page.$eval(dial, el => el.textContent), /GPS · Enable/);
   assert.ok(await page.$eval(dial, el => el.lastElementChild.getBoundingClientRect().right <= innerWidth));
   await page.evaluate(() => window.moveFix(144.95, 3, 0, null));
@@ -80,24 +89,59 @@ try {
   await page.evaluate(() => window.orient(90, true));
   await page.waitForSelector('[aria-label="Device heading W, 270 degrees"]');
   assert.equal(await page.$eval('[data-testid=compass-needle]', el => (Number(/rotate\((-?\d+)deg\)/.exec(el.style.transform)[1]) + 360) % 360), 270);
-  // Round, in the style and on the axis of the buttons above it, with no text cut off (owner, 24/12/2026).
+  // Round, in the style and on the axis of the buttons at the top right, its reading above it with no text cut off (owner, 24 and 25/12/2026).
   assert.deepEqual(await page.evaluate(() => {
     const [face, caption] = document.querySelector('[data-testid=compass]').children;
-    const button = document.querySelector('[aria-label="Settings"]');
+    const button = document.querySelector('[aria-label="Back to Home"]');
     const [f, b, c] = [face, button, caption].map(el => el.getBoundingClientRect());
     const style = el => { const s = getComputedStyle(el); return [s.backgroundColor, s.borderColor, s.boxShadow].join(); };
     return { round: f.width === f.height && parseFloat(getComputedStyle(face).borderRadius) >= f.width / 2, same: style(face) === style(button),
-      axis: Math.abs(f.left + f.width / 2 - b.left - b.width / 2) < 1, clear: f.top - b.bottom, inside: c.right <= innerWidth && c.left >= 0 };
-  }), { round: true, same: true, axis: true, clear: 8, inside: true });
+      axis: Math.abs(f.left + f.width / 2 - b.left - b.width / 2) < 1, above: f.top - c.bottom, inside: c.right <= innerWidth && c.left >= 0 };
+  }), { round: true, same: true, axis: true, above: 4, inside: true });
   // Large text scales the dial, the buttons and the gap between them together.
   assert.ok(await page.evaluate(() => {
     document.documentElement.style.fontSize = '130%';
     const [f, c] = [...document.querySelector('[data-testid=compass]').children].map(el => el.getBoundingClientRect());
-    const b = document.querySelector('[aria-label="Settings"]').getBoundingClientRect();
-    const ok = f.top > b.bottom && c.right <= innerWidth && Math.abs(f.left + f.width / 2 - b.left - b.width / 2) < 1;
+    const b = document.querySelector('[aria-label="Back to Home"]').getBoundingClientRect();
+    const here = document.querySelector('[data-testid=map-recentre]').getBoundingClientRect();
+    const layers = document.querySelector('[data-testid=map-layers]').getBoundingClientRect();
+    const duress = document.querySelector('[data-testid=map-duress]').getBoundingClientRect();
+    const ok = c.top > here.bottom && c.bottom <= f.top && layers.right < f.left && duress.left >= 0 && duress.right < layers.left && c.right <= innerWidth && Math.abs(f.left + f.width / 2 - b.left - b.width / 2) < 1;
     document.documentElement.style.fontSize = '';
     return ok;
   }), 'Keep the compass clear of the buttons and the screen edge at 130% text');
+  // The whole row as over Google Maps (with map type), down to a narrow phone with large text: nothing
+  // is off the screen or covers anything else, and the zone reads in full.
+  {
+    const viewport = page.viewport();
+    const sizes = viewport.width > viewport.height ? [[800, 360], [640, 360]] : [[360, 800], [320, 640]];
+    for (const [width, height] of sizes) {
+      await page.setViewport({ width, height });
+      for (const scale of ['100%', '130%']) {
+        const wrong = await page.evaluate((scale) => {
+          document.documentElement.style.fontSize = scale;
+          const layers = document.querySelector('[data-testid=map-layers]');
+          const type = document.querySelector('[data-testid=map-type]') ? null : layers.cloneNode(true);
+          if (type) { type.dataset.testid = 'map-type'; layers.before(type); }
+          const parts = [...document.querySelectorAll('nav[aria-label="Map navigation"] button, [data-testid=map-duress], [data-testid=zone-status], [data-testid=map-type], [data-testid=map-layers], [data-testid=compass] > span')]
+            .map(el => [el.dataset.testid || el.ariaLabel || el.textContent.trim().slice(0, 8), el.getBoundingClientRect()]);
+          const bad = [];
+          parts.forEach(([n, a], i) => {
+            if (a.left < 0 || a.right > innerWidth) bad.push(`${n} off screen`);
+            for (const [m, b] of parts.slice(i + 1)) if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) bad.push(`${n} over ${m}`);
+          });
+          const zone = document.querySelector('[data-testid=zone-status] span');
+          // 320 px with large text may shorten it: the top left names the zone in full.
+          if (!zone || (zone.scrollWidth > zone.clientWidth && !(innerWidth < 360 && scale === '130%'))) bad.push('zone cut off');
+          type?.remove();
+          document.documentElement.style.fontSize = '';
+          return bad;
+        }, scale);
+        assert.deepEqual(wrong, [], `Map controls at ${width}x${height}, ${scale}`);
+      }
+    }
+    await page.setViewport(viewport);
+  }
   assert.equal(await page.$eval('[data-testid=heading-wedge]', el => el.style.transform), 'rotate(270deg)');
   await page.evaluate(() => window.moveFix(144.95));
   assert.match(await page.$eval(dial, el => el.textContent), /W 270°/);
@@ -171,8 +215,8 @@ try {
   assert.match(await page.$eval('[data-testid=return-list]', el => el.textContent), /2 returns · ≈/);
   assert.ok(await page.evaluate(() => {
     const panel = document.querySelector('[aria-label="Timing returns"]');
-    return panel.scrollWidth <= panel.clientWidth &&
-      panel.getBoundingClientRect().bottom < document.querySelector('[data-testid=map-duress]').getBoundingClientRect().top;
+    const r = panel.getBoundingClientRect(), reading = document.querySelector('[data-testid=compass]').lastElementChild.getBoundingClientRect();
+    return panel.scrollWidth <= panel.clientWidth && (r.bottom < reading.top || r.right < reading.left); // above it, or beside it sideways
   }));
   await page.click('[data-testid=return-list]');
   await page.waitForSelector('[data-testid=next-return]');
@@ -317,6 +361,36 @@ try {
   await page.waitForSelector('[data-line-id=timing-route]');
   assert.equal(await page.evaluate(() => localStorage.getItem('platewatch.routeMode')), 'vehicle');
   await page.click('[data-testid=route-mode-walking]');
+  // An open panel's top stays inside the map, down to a small phone with large text, and its reading stays clear.
+  {
+    const viewport = page.viewport();
+    const sizes = viewport.width > viewport.height ? [[800, 360], [640, 360], [640, 320]] : [[360, 800], [320, 640]];
+    const problems = (ids) => page.evaluate((ids) => {
+      const bad = [], reading = document.querySelector('[data-testid=compass] > span').getBoundingClientRect();
+      for (const id of ids) {
+        const el = document.querySelector(`[data-testid=${id}]`), r = el.getBoundingClientRect();
+        for (const y of id === 'layers-panel' ? [r.top + 3] : [r.top + 3, r.top + r.height / 2, r.bottom - 3]) {
+          if (!el.contains(document.elementFromPoint(r.left + r.width / 2, y))) bad.push(`${id} hidden at ${Math.round(y)}`);
+        }
+        const p = el.closest('section, fieldset').getBoundingClientRect();
+        if (p.left < reading.right && reading.left < p.right && p.top < reading.bottom && reading.top < p.bottom) bad.push(`${id} panel over the reading`);
+      }
+      return bad;
+    }, ids);
+    const wrong = [];
+    for (const [width, height] of sizes) for (const scale of ['100%', '130%']) {
+      await page.setViewport({ width, height });
+      await page.evaluate((s) => { document.documentElement.style.fontSize = s; }, scale);
+      wrong.push(...(await problems(['return-list', 'clear-returns'])).map(w => `${width}x${height} ${scale}: ${w}`));
+      await page.evaluate(() => document.querySelector('[data-testid=map-layers]').click());
+      await page.waitForSelector('[data-testid=layers-panel]');
+      wrong.push(...(await problems(['layers-panel'])).map(w => `${width}x${height} ${scale}: ${w}`));
+      await page.evaluate(() => document.querySelector('[data-testid=map-layers]').click());
+    }
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+    await page.setViewport(viewport);
+    assert.deepEqual(wrong, []);
+  }
   await page.click('[data-testid=clear-returns]');
   assert.deepEqual(errors, []);
   console.log('Passed patrol zones, layers, GPS recovery, pin selection, list and scan return, stale timing and route planner checks');

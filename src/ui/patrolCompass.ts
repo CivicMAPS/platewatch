@@ -72,7 +72,7 @@ export function patrolCompass(notice: (message: string) => void) {
           <circle cx="28" cy="28" r="2.5" fill="var(--civic-primary-dark)" stroke="currentColor" stroke-width="1.5"/>
         </svg>
       </span>
-      <span class="flex flex-col items-center gap-0.5 rounded-lg border border-primary-light bg-primary-dark px-1.5 py-1 leading-none whitespace-nowrap text-white shadow-lg">
+      <span class="absolute right-0 bottom-full mb-1 flex flex-col items-center gap-0.5 rounded-lg border border-primary-light bg-primary-dark px-1.5 py-1 leading-none whitespace-nowrap text-white shadow-lg">
         <span class="font-mono text-xs font-bold leading-none">${value ? `${label} ${degrees}°` : label}</span>
         <span class="text-[10px] leading-none text-white/80">${!granted ? (value ? 'GPS · Enable' : 'Enable') : value?.source ?? 'No bearing'}</span>
       </span>
@@ -171,7 +171,8 @@ export function patrolCompass(notice: (message: string) => void) {
     },
     marker,
     googleMarker(el?: SVGElement) { google = el; draw(); },
+    /** The dial, last in the map's bottom row, with its reading above it (owner 25/12/2026). */
     button: () => html`<button type="button" ${ref(attach)} data-testid="compass" @click=${explain}
-      class="group absolute top-31 right-2 z-20 flex flex-col items-end gap-1 landscape:flex-row-reverse landscape:items-center focus:outline-none"></button>`,
+      class="group pointer-events-auto relative -mr-1 h-14 w-14 shrink-0 focus:outline-none"></button>`,
   };
 }

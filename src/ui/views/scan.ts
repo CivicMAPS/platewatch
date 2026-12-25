@@ -3226,6 +3226,10 @@ export function scanView(params: Record<string, string>, app: App): View {
       body = html`${paymentBlock(s.payment)}${l && l.state !== 'unchecked' ? html`<p class="mt-2 text-xs text-neutral-600">Lookup agrees</p>` : nothing}${approved}`;
       return html`<div data-testid="payment-lookup" data-state=${l?.state ?? 'manual'}>${body}${manualButton(false)}</div>`;
     }
+    // No number to look up (a payment-only sign whose number is not known): the officer's check only.
+    if (!l && !paymentRefs(pending?.meta.payment).length && pending?.meta.restriction?.paymentOnly) {
+      return html`<div data-testid="payment-lookup" data-state="manual">${paymentCard(r)}${manualButton(true)}</div>`;
+    }
     if (!l) return paymentCard(r);
     switch (l.state) {
       case 'paid': {
@@ -3752,7 +3756,7 @@ export function scanView(params: Record<string, string>, app: App): View {
           : nothing}
       </div>
       <div class="fixed inset-x-0 bottom-0 z-30 border-t border-neutral-200 bg-surface px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] shadow-lg">
-        ${advance && advance.scanId === r.saved?.id
+        ${advance && !manualOpen && advance.scanId === r.saved?.id
           ? html`<div class="mx-auto grid w-full max-w-xl grid-cols-[1fr_auto] gap-3">
               <button type="button" class="btn-primary flex py-4 text-md" data-testid="next-scan" @click=${nextScan}>
                 ${typedNext() ? html`${icon('keyboard', 'h-6 w-6', 1.75)} <span data-testid="advance-countdown">Next entry now</span>` : html`${icon('camera', 'h-6 w-6', 1.75)} <span data-testid="advance-countdown">Next plate now</span>`}
@@ -3779,9 +3783,11 @@ export function scanView(params: Record<string, string>, app: App): View {
     r.decision.kind === 'timed_possible' || r.decision.kind === 'timed_permit' || r.decision.kind === 'zone_permits' || r.decision.kind === 'timed_flag_check' ||
     timingHeld(r) || mustAcknowledge(r);
 
-  /** Paid space: the numbers to check at this scan. */
-  const isPaidSpace = (): boolean => paymentLines(pending?.meta.payment).length > 0;
-
+  /**
+   * Paid space at this scan: there are numbers to check, or the sign in force is payment only. Its
+   * number may not be known, but a dashboard ticket can still be checked by hand.
+   */
+  const isPaidSpace = (): boolean => !!pending?.meta.restriction?.paymentOnly || paymentLines(pending?.meta.payment).length > 0;
 
   /** Where the vehicle was scanned, for matching the provider's payments (OQ30-11). */
   const lookupPlace = (): LookupPlace => ({

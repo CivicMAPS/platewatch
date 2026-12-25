@@ -870,3 +870,38 @@ follow-up fixes), #161 (the map compass) and #162 (version 1.9.0). Nothing under
 
 **Rollback.** Set the service back to task definition `:28`: that image runs on this schema (R3). Or restore
 `pre-v190-20261224`, losing later writes.
+
+## 27. Deploy log, 25/12/2026: `42387ce` (1.9.1)
+
+Agent-run (Claude Code) on the owner's word of 25/12/2026 (approval to merge #165 and deploy 1.9.1, then, after
+the rehearsal, "Memo sent / Approval to proceed"). It deploys `main` at
+`42387cec0448094cd42212d2834b5d3dd9023521`.
+
+**What it contains:** the handset web app and the version only: #164 (SOS always whole on the scan screen, the
+scan screen's second line, even filter buttons, patrol zone names shown once) and #165 (version 1.9.1). Nothing
+under `server/`, `deploy/`, `migrations/` or `console/` changed since `4f744fc`. Handsets get the changes with
+the tag.
+
+**Migrations:** none.
+
+**How it was run:** as in §26.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `42387ce` (test, backend, infrastructure, apk). #165's head `84c18dd`: CI green, Codex completed with no findings | Green |
+| P2 | Notice to the testers that sync may pause | Told: confirmed by the owner before P5 |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:29` (image `7e3ebd38…`, rollout `COMPLETED`, 1.9.0); manual snapshot `pre-v191-20261225` | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `cdk deploy --method=prepare-change-set` (`pw-42387ce-v191`) to publish the image | `PlateWatchDns`: no differences. `PlateWatchApp`: image `7e3ebd38…` → `92bed58e74090b03e50b6f23d76062d4996cc5018e7f745ca01ef01a9513eb3c`, nothing else; 3 changes omitted as mangled non-ASCII text. Change set (task definition replaced, service modified) deleted unexecuted |
+| R1 | Restored `pre-v191-20261225` to `platewatch-rehearsal-v191` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `92bed58e…`, live configuration with `PGHOST` pointed at the copy | No migrations; `listening`; no error lines |
+| R3 | One-off task, previous image `7e3ebd38…`, against the same copy | `listening`; no error lines |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the synthesised template holds `92bed58e…` | Stack `UPDATE_COMPLETE` (05:02 UTC) |
+| P6 | Rollout | Task definition `:30`, rollout `COMPLETED`, 1 of 1 running on `92bed58e…`, no failed tasks. Task log: `listening on :8787`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, 1.9.1, features unchanged, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/` 200; the live console script carries the saved Maps key |
+| Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
+| P8 | Handset smoke checks (§5), plus SOS and the second line on the scan screen, the bay number at a known bay, and, still open from §26, scanning a street and side with real GPS and the compass over Google Maps | Open |
+| P10 | Tag `v1.9.1` on `42387ce` | Open: the owner pushes it |
+
+**Rollback.** Set the service back to task definition `:29`: that image runs on this schema (R3). Or restore
+`pre-v191-20261225`, losing later writes.

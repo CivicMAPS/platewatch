@@ -215,8 +215,8 @@ try {
   assert.match(await page.$eval('[data-testid=return-list]', el => el.textContent), /2 returns · ≈/);
   assert.ok(await page.evaluate(() => {
     const panel = document.querySelector('[aria-label="Timing returns"]');
-    return panel.scrollWidth <= panel.clientWidth &&
-      panel.getBoundingClientRect().bottom < document.querySelector('[data-testid=compass]').lastElementChild.getBoundingClientRect().top;
+    const r = panel.getBoundingClientRect(), reading = document.querySelector('[data-testid=compass]').lastElementChild.getBoundingClientRect();
+    return panel.scrollWidth <= panel.clientWidth && (r.bottom < reading.top || r.right < reading.left); // above it, or beside it sideways
   }));
   await page.click('[data-testid=return-list]');
   await page.waitForSelector('[data-testid=next-return]');
@@ -361,6 +361,36 @@ try {
   await page.waitForSelector('[data-line-id=timing-route]');
   assert.equal(await page.evaluate(() => localStorage.getItem('platewatch.routeMode')), 'vehicle');
   await page.click('[data-testid=route-mode-walking]');
+  // An open panel's top stays inside the map, down to a small phone with large text, and its reading stays clear.
+  {
+    const viewport = page.viewport();
+    const sizes = viewport.width > viewport.height ? [[800, 360], [640, 360], [640, 320]] : [[360, 800], [320, 640]];
+    const problems = (ids) => page.evaluate((ids) => {
+      const bad = [], reading = document.querySelector('[data-testid=compass] > span').getBoundingClientRect();
+      for (const id of ids) {
+        const el = document.querySelector(`[data-testid=${id}]`), r = el.getBoundingClientRect();
+        for (const y of id === 'layers-panel' ? [r.top + 3] : [r.top + 3, r.top + r.height / 2, r.bottom - 3]) {
+          if (!el.contains(document.elementFromPoint(r.left + r.width / 2, y))) bad.push(`${id} hidden at ${Math.round(y)}`);
+        }
+        const p = el.closest('section, fieldset').getBoundingClientRect();
+        if (p.left < reading.right && reading.left < p.right && p.top < reading.bottom && reading.top < p.bottom) bad.push(`${id} panel over the reading`);
+      }
+      return bad;
+    }, ids);
+    const wrong = [];
+    for (const [width, height] of sizes) for (const scale of ['100%', '130%']) {
+      await page.setViewport({ width, height });
+      await page.evaluate((s) => { document.documentElement.style.fontSize = s; }, scale);
+      wrong.push(...(await problems(['return-list', 'clear-returns'])).map(w => `${width}x${height} ${scale}: ${w}`));
+      await page.evaluate(() => document.querySelector('[data-testid=map-layers]').click());
+      await page.waitForSelector('[data-testid=layers-panel]');
+      wrong.push(...(await problems(['layers-panel'])).map(w => `${width}x${height} ${scale}: ${w}`));
+      await page.evaluate(() => document.querySelector('[data-testid=map-layers]').click());
+    }
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+    await page.setViewport(viewport);
+    assert.deepEqual(wrong, []);
+  }
   await page.click('[data-testid=clear-returns]');
   assert.deepEqual(errors, []);
   console.log('Passed patrol zones, layers, GPS recovery, pin selection, list and scan return, stale timing and route planner checks');

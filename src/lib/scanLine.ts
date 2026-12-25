@@ -26,14 +26,14 @@ export function scanLine(l: KerbList, at: number, fix: GeoFix | null, warnMetres
 
 /**
  * The scan screen's first line (owner 25/12/2026): the segment, then its between streets, shown
- * lighter. The side is not repeated here: it starts the second line.
+ * lighter, and the part of the side the list covers. The side is not repeated here: it starts the second line.
  */
-export function scanTitle(l: KerbList): { street: string; between: string } {
+export function scanTitle(l: KerbList): { street: string; between: string; part: string } {
   const s = l.segment;
   const street = abbrevStreet(s.street);
-  if (!street) return { street: l.name, between: '' };
+  if (!street) return { street: l.name, between: '', part: '' };
   const ends = [s.fromStreet, s.toStreet].map(abbrevStreet).filter(Boolean).join(' to ');
-  return { street, between: [ends, partText(s)].filter(Boolean).join(' · ') };
+  return { street, between: ends, part: partText(s) };
 }
 
 /** The numbers that pay for the restriction in force; none while nobody has to pay. */

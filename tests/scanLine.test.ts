@@ -51,16 +51,16 @@ describe('scan title', () => {
   const seg = { ...list().segment, street: 'Roy Street', fromStreet: 'St Kilda Road', toStreet: 'Queens Road' };
   it('names the segment without its side, which starts the second line', () => {
     const l = list({ name: 'N Roy St · St Kilda Rd to Queens Rd', segment: seg });
-    expect(scanTitle(l)).toEqual({ street: 'Roy St', between: 'St Kilda Rd to Queens Rd' });
+    expect(scanTitle(l)).toEqual({ street: 'Roy St', between: 'St Kilda Rd to Queens Rd', part: '' });
     expect(line(l)).toBe('N 2P');
   });
   it('keeps the part of the side a list covers, and leaves out cross streets not known', () => {
-    expect(scanTitle(list({ segment: { ...seg, subFrom: 'Bay 1', subTo: 'Bay 10' } })).between).toBe('St Kilda Rd to Queens Rd · Bay 1 → Bay 10');
+    expect(scanTitle(list({ segment: { ...seg, subFrom: 'Bay 1', subTo: 'Bay 10' } }))).toEqual({ street: 'Roy St', between: 'St Kilda Rd to Queens Rd', part: 'Bay 1 → Bay 10' });
     expect(scanTitle(list({ segment: { ...seg, toStreet: '' } })).between).toBe('St Kilda Rd');
     expect(scanTitle(list({ segment: { ...seg, fromStreet: '', toStreet: '' } })).between).toBe('');
   });
   it('falls back to the list name when the segment has no street', () => {
-    expect(scanTitle(list({ name: 'Foreshore', segment: { ...seg, street: ' ' } }))).toEqual({ street: 'Foreshore', between: '' });
+    expect(scanTitle(list({ name: 'Foreshore', segment: { ...seg, street: ' ' } }))).toEqual({ street: 'Foreshore', between: '', part: '' });
   });
 });
 

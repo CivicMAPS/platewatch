@@ -188,8 +188,9 @@ export function mapView(_params: Record<string, string>, app: App): View {
       <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full border-2 border-accent bg-primary-dark text-xs font-bold text-white">${index + 1}</span>
       <strong class="min-w-0 flex-1 break-words">${name(stop)}</strong>
       <span class="shrink-0 text-xs font-bold">${at(stop, index)}</span>`;
+    // Panels clear the compass reading; sideways they sit beside it instead. Never taller than the map, so their top is always reachable.
     return html`<section aria-label="Timing returns"
-      class="absolute inset-x-3 bottom-32 z-30 mx-auto max-h-[55%] max-w-md overflow-auto rounded-xl bg-surface text-sm shadow-lg landscape:mx-0 landscape:max-w-[55%]">
+      class="absolute inset-x-3 bottom-32 z-30 mx-auto max-h-[min(55%,calc(100%_-_8.5rem))] landscape:bottom-24 landscape:max-h-[min(55%,calc(100%_-_6.5rem))] max-w-md overflow-auto rounded-xl bg-surface text-sm shadow-lg landscape:mx-0 landscape:max-w-[55%]">
       <div class="sticky top-0 bg-primary-dark px-3 text-white">
         <div class="flex items-center gap-2">
           ${next && plan ? html`<button class="min-h-11 min-w-0 flex-1 text-left font-bold" data-testid="return-list"
@@ -532,7 +533,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       <button type="button" class=${btn} aria-label="Layers" aria-expanded=${layersOpen} data-testid="map-layers" @click=${() => { closeWork(); layersOpen = !layersOpen; selectedZone = null; drawGoogle(); app.update(); }}>${icon('layers')}</button>
       ${compass.button()}
     </div>
-    ${layersOpen ? html`<fieldset class="absolute right-3 bottom-32 z-30 max-h-[52%] w-56 overflow-auto rounded-xl border border-neutral-200 bg-surface p-3 shadow-lg" data-testid="layers-panel">
+    ${layersOpen ? html`<fieldset class="absolute right-3 bottom-32 z-30 max-h-[min(52%,calc(100%_-_8.5rem))] landscape:bottom-24 landscape:max-h-[min(52%,calc(100%_-_6.5rem))] w-56 landscape:right-28 overflow-auto rounded-xl border border-neutral-200 bg-surface p-3 shadow-lg" data-testid="layers-panel">
       <legend class="sr-only">Layers</legend>
       ${googleMapsConfigured && navigator.onLine ? html`<button class="btn-secondary min-h-11 w-full" @click=${() => {
         streetMode = online;
@@ -688,7 +689,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const pin = choice?.pinId ? pins.find(p => p.listId === choice?.pinId) : undefined;
     const options = candidates.map(id => pins.find(p => p.listId === id)).filter((p): p is SegmentPin => !!p);
     if ((!list && !options.length) || (choice?.pinId && !pin)) return nothing;
-    const panel = 'absolute inset-x-3 bottom-32 z-30 max-h-[50%] max-w-md landscape:max-w-[45vw] overflow-auto rounded-xl border border-neutral-200 bg-surface text-sm shadow-lg';
+    const panel = 'absolute inset-x-3 bottom-32 z-30 max-h-[min(50%,calc(100%_-_8.5rem))] landscape:bottom-24 landscape:max-h-[min(50%,calc(100%_-_6.5rem))] max-w-md landscape:max-w-[45vw] overflow-auto rounded-xl border border-neutral-200 bg-surface text-sm shadow-lg';
     const close = html`<button class="h-11 w-11 shrink-0" aria-label="Close patrol details" @click=${() => { closeWork(); app.update(); }}>${icon('x')}</button>`;
     // A segment pin: its first and last scan; the popup itself opens the list (owner, 15/12/2026).
     if (pin && list) return html`<section data-testid="map-work" aria-label="Patrol details" class=${panel}>
@@ -726,7 +727,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     if (!z) return nothing;
     const detail = directory.get(z.properties.zoneId);
     const inThisZone = [...listsById.values()].filter(l => inZone(l, z));
-    return html`<section class="absolute left-3 right-20 bottom-32 z-30 max-w-sm max-h-[45%] overflow-auto rounded-xl border border-neutral-200 bg-surface shadow-lg" data-testid="zone-panel" aria-label=${`Zone ${zoneName(z)}`}>
+    return html`<section class="absolute left-3 right-20 bottom-32 z-30 max-w-sm max-h-[min(45%,calc(100%_-_8.5rem))] landscape:bottom-24 landscape:max-h-[min(45%,calc(100%_-_6.5rem))] overflow-auto rounded-xl border border-neutral-200 bg-surface shadow-lg" data-testid="zone-panel" aria-label=${`Zone ${zoneName(z)}`}>
       <header class="flex items-center justify-between gap-2 bg-secondary px-3 py-2 text-white">
         <h2 class="truncate text-base font-bold">${zoneName(z)}</h2>
         <button type="button" class="btn-chrome px-2" aria-label="Close zone" @click=${() => { selectedZone = null; drawGoogle(); app.update(); }}>${icon('x')}</button>

@@ -2519,12 +2519,13 @@ export function scanView(params: Record<string, string>, app: App): View {
   // SOS shares its row only with Back and the list name, which gives way; the status row (GPS,
   // diagnostics, clock) is below, so its text can never push SOS off the screen (owner 25/12/2026).
   const topBar = (): TemplateResult => {
+    // The part a list covers can be all that tells two lists apart: it wraps, and the cross streets give way first.
     const segmentName = list?.type === 'timed' || list?.type === 'permit_zone' ? scanTitle(list) : null;
     return html`<div class="absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-black/80 to-transparent px-3 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-6" data-testid="camera-bar">
     <div class="flex items-center gap-2">
       <button type="button" class="btn min-h-11 flex-none px-2 text-white hover:bg-white/10" aria-label="Back" @click=${() => leave()}>${icon('back', 'h-6 w-6')}</button>
       <div class="min-w-0 flex-1" data-testid="camera-title">
-        ${segmentName ? html`<p class="flex items-baseline gap-1.5 text-white" data-testid="camera-segment"><span class="min-w-0 truncate font-bold">${segmentName.street}</span>${segmentName.between ? html`<span class="min-w-0 flex-1 truncate text-xs font-normal text-white/80" data-testid="camera-between">${segmentName.between}</span>` : nothing}</p>` : html`<p class="truncate font-bold text-white">${list?.name ?? ''}</p>`}
+        ${segmentName ? html`<p class="flex items-baseline gap-1.5 text-white" data-testid="camera-segment"><span class="min-w-0 truncate font-bold">${segmentName.street}</span>${segmentName.between ? html`<span class="min-w-0 flex-1 truncate text-xs font-normal text-white/80" data-testid="camera-between">${segmentName.between}</span>` : nothing}${segmentName.part ? html`<span class="max-w-[60%] flex-none text-xs font-normal text-white/80" data-testid="camera-part">${segmentName.part}</span>` : nothing}</p>` : html`<p class="truncate font-bold text-white">${list?.name ?? ''}</p>`}
         ${list?.type === 'timed' || list?.type === 'permit_zone'
           ? html`<p class="flex flex-wrap gap-x-2 font-plate text-sm font-semibold text-white" data-testid="camera-kerb">${scanLine(list, Date.now(), geo.bestRecent(), settings().accuracyWarnMetres).map((part) => html`<span class="whitespace-nowrap">${part}</span> `)}</p>`
           : html`<p class="truncate text-xs text-white/80">${noList ? 'Check only · no timer' : list?.type === 'hot' ? 'Hot list scan' : 'Allow list check'}</p>`}

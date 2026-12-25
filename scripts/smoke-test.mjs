@@ -1022,8 +1022,13 @@ async function main() {
           const b = sos.getBoundingClientRect();
           const past = [...sos.closest('[data-testid=camera-bar]')?.querySelectorAll('*') ?? []].filter((e) => e.getBoundingClientRect().right > innerWidth + 0.5).length;
           const hit = [[b.left + 3, b.top + b.height / 2], [b.right - 3, b.top + b.height / 2]].every(([x, y]) => sos.contains(document.elementFromPoint(x, y)));
-          return { left: b.left, right: b.right, width: b.width, screen: innerWidth, hit, past, cut: sos.scrollWidth > sos.clientWidth, title: document.querySelector('[data-testid=camera-title]')?.clientWidth ?? 0 };
+          return { left: b.left, right: b.right, width: b.width, screen: innerWidth, hit, past, cut: sos.scrollWidth > sos.clientWidth, title: document.querySelector('[data-testid=camera-title]')?.clientWidth ?? 0,
+            kerb: [...document.querySelectorAll('[data-testid=camera-kerb] span')].map((e) => e.textContent).join(' '),
+            lines: new Set([...document.querySelectorAll('[data-testid=camera-kerb] span')].map((e) => Math.round(e.getBoundingClientRect().top))).size,
+            kerbUnderSos: [...document.querySelectorAll('[data-testid=camera-kerb] span')].some((e) => e.getBoundingClientRect().right > b.left) };
         }, scale);
+        // Owner 25/12/2026: side, pay number, restriction; numbers whole, on one line at the normal text size.
+        if (r.kerb !== '338851200001 2P' || r.kerbUnderSos || (scale === '100%' && width >= 360 && r.lines !== 1)) throw new Error(`camera kerb line at ${width} px, ${scale}: ${JSON.stringify(r)}`);
         if (r.left < 0 || r.right > width || r.width < 44 || r.screen !== width || !r.hit || r.past || r.cut || r.title < 80) throw new Error(`camera bar at ${width} px, ${scale}: ${JSON.stringify(r)}`);
       }
     }
@@ -2927,6 +2932,36 @@ async function main() {
     if (!(await page.$eval('[data-testid=scan-card]', (c) => c.innerText)).includes('South side')) throw new Error('scan card does not name the side');
     await checkContrast('main', 'overview');
     await shot('overview');
+    // Owner 25/12/2026: a time-only kerb's second line on the scan screen: side, parking area, the bay at the officer, restriction.
+    {
+      const kerbList = (put) => page.evaluate((put, at) => new Promise((res, rej) => {
+        indexedDB.open('platewatch').onsuccess = (e) => {
+          const tx = e.target.result.transaction('lists', 'readwrite');
+          const lists = tx.objectStore('lists');
+          if (!put) lists.delete('smoke-kerb-line');
+          else lists.get('smoke-side-south').onsuccess = (lv) => {
+            const base = lv.target.result;
+            lists.put({ ...base, id: 'smoke-kerb-line', payment: { parkingArea: '654', easyPark: [], payStay: [] }, untimedControls: undefined,
+              restrictions: [{ id: 'q', code: '1/4P', limitMinutes: 15, graceMinutes: 0, days: [0, 1, 2, 3, 4, 5, 6], startTime: '00:00', endTime: '24:00', allDay: true, spaceType: 'timed', description: '' }],
+              bayPoints: [11, 12, 13].map((bay, i) => ({ bay, lat: at.latitude, lng: at.longitude + (i - 1) * 0.00007 })) });
+          };
+          tx.oncomplete = () => res(undefined);
+          tx.onerror = () => rej(tx.error);
+        };
+      }), put, south);
+      await kerbList(true);
+      await page.goto(`${ORIGIN}/#/scan/smoke-kerb-line`);
+      const text = () => page.$$eval('[data-testid=camera-kerb] span', (xs) => xs.map((x) => x.textContent).join(' ')).catch(() => '');
+      let kerb = '';
+      for (let i = 0; i < 60 && kerb !== 'S PA654 B12 1/4P'; i++) { await sleep(250); kerb = await text(); }
+      if (kerb !== 'S PA654 B12 1/4P') throw new Error(`camera kerb line: "${kerb}"`);
+      await shot('camera-kerb-bay');
+      await page.goto(`${ORIGIN}/#/`);
+      await kerbList(false);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await waitCard('ready:smoke-side-south');
+      log('scan screen second line: side, parking area, bay at the officer, restriction');
+    }
     await page.setGeolocation({ ...south, latitude: -37.87 - 1 / 111_320 });
     await waitCard('choose:');
     if (!(await page.$eval('[data-testid=overview-scan]', (b) => b.disabled))) throw new Error('Scan offered before the side is chosen');

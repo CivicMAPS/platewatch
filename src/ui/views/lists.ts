@@ -294,11 +294,14 @@ export function listsView(_p: Record<string, string>, app: App): View {
       ${label}${n === undefined ? nothing : html` <span class="font-plate text-xs text-neutral-600">${n}</span>`}
     </label>`;
 
-  /** The three menu buttons under the search: Filter, PEA (patrol zone) and RPA (owner 11/12/2026). */
+  /**
+   * The three menu buttons under the search: Filter, PEA (patrol zone) and RPA (owner 11/12/2026).
+   * Equal thirds of the row (owner 25/12/2026). A pick takes the arrow's place, so it fits at larger fonts.
+   */
   const menuButton = (id: 'filter' | 'pea' | 'rpa', iconName: IconName, label: string, active: boolean) => html`<button type="button"
-      class="chip-button group flex-none whitespace-nowrap" aria-haspopup="true" aria-expanded=${String(menu === id)} aria-controls=${`home-menu-${id}`}
+      class="chip-button group w-full min-w-0 justify-center px-1 whitespace-nowrap" aria-haspopup="true" aria-expanded=${String(menu === id)} aria-controls=${`home-menu-${id}`}
       aria-pressed=${active} data-testid="home-menu-button" data-menu=${id} @click=${() => { menu = menu === id ? null : id; app.update(); }}>
-      ${icon(iconName, 'h-4 w-4')} ${label} <span aria-hidden="true">▾</span></button>`;
+      ${icon(iconName, 'h-4 w-4 flex-none')} <span class="min-w-0 truncate">${label}</span>${active ? nothing : html` <span aria-hidden="true">▾</span>`}</button>`;
 
   const menuPanel = (id: 'filter' | 'pea' | 'rpa', label: string, body: TemplateResult) => html`<div id=${`home-menu-${id}`} role="group" aria-label=${label}
       class="mt-2 max-h-72 overflow-y-auto overscroll-contain rounded-md border border-neutral-300 bg-surface p-3" data-testid="home-menu" data-menu=${id}>${body}</div>`;
@@ -313,8 +316,8 @@ export function listsView(_p: Record<string, string>, app: App): View {
     const filterCount = categories.size + showOnly.size;
     const pick = (z: string | null, r: string | null) => { query = ''; picked = null; menu = null; setArea(z, r); };
     const rpas = [...rpaCounts.keys()].sort((a, b) => a.localeCompare(b, 'en-AU', { numeric: true }));
-    return html`<div class="mt-2 flex flex-wrap gap-2" data-testid="home-menus">
-        ${menuButton('filter', 'filter', filterCount ? `Filter · ${filterCount}` : 'Filter', filterCount > 0)}
+    return html`<div class="mt-2 grid grid-cols-3 gap-2" data-testid="home-menus">
+        ${menuButton('filter', 'filter', filterCount ? `Filter ${filterCount}` : 'Filter', filterCount > 0)}
         ${menuButton('pea', 'zone', zone ? `PEA ${zone}` : 'PEA', !!zone)}
         ${menuButton('rpa', 'house', rpa ? `RPA ${rpa}` : 'RPA', !!rpa)}
       </div>

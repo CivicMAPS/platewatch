@@ -15,9 +15,11 @@ Owner decisions, 10/12/2026:
 
 Each web bundle carries the **native fingerprint** of the APK it was built with
 (`scripts/native-hash.mjs`: every tracked file under `android/`, `capacitor.config.ts`, and the
-Capacitor and Capgo package versions). A handset is offered a bundle only if its APK has the same
-fingerprint. An APK with another fingerprint is offered the new APK instead, so a bundle never calls
-native code that the installed APK does not have.
+Capacitor and Capgo package versions). The `versionName` label is left out (it is always read as
+`1.9.1`), so the version bump of a release does not by itself call for a new APK. A handset is
+offered a bundle only if its APK has the same fingerprint. An APK with another fingerprint is
+offered the new APK instead, so a bundle never calls native code that the installed APK does not
+have.
 
 ## Signing
 
@@ -91,7 +93,8 @@ Push a tag such as `v1.5.0` from `main`. The `apk` job then publishes to the buc
 
 The web bundle is always the new one. The APK in `latest.json` changes **only if the native
 fingerprint changed**. A release that changes only web code therefore reaches handsets as a live
-update, and none of them is asked to install an APK.
+update, and none of them is asked to install an APK. Android's own app info then keeps showing the
+version of the installed APK.
 
 The server serves `GET /api/app/release` and the files (`server/releases.ts`). Each file is named by
 its SHA-256, and the app checks that hash before using the file.

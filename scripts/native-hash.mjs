@@ -7,11 +7,25 @@
  * Inputs: every git-tracked file under android/ (the web copy in assets/public is not tracked),
  * capacitor.config.ts, and the installed versions of the Capacitor and Capgo packages (native code
  * ships inside them). Prints the SHA-256 in hex.
+ *
+ * The app's versionName is a release label, not native code: every release changes it, and it must
+ * not turn a web-only release into an APK. It is always read as LABEL, the one in the 1.9.1 APK, so
+ * handsets on 1.9.1 keep their fingerprint. Do not change LABEL: that alone would need a new APK.
  */
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+
+const GRADLE = 'android/app/build.gradle';
+const LABEL = '1.9.1';
+
+/** build.gradle with its one versionName read as LABEL. */
+function withoutLabel(text) {
+  const line = /^([ \t]*versionName ")[^"\n]*(")/gm;
+  if ((text.match(line) ?? []).length !== 1) throw new Error(`${GRADLE}: expected one versionName "x.y.z" line`);
+  return text.replace(line, (_, before, after) => before + LABEL + after);
+}
 
 export function nativeHash(root = process.cwd()) {
   const h = createHash('sha256');
@@ -19,7 +33,8 @@ export function nativeHash(root = process.cwd()) {
     .toString('utf8').split('\0').filter((f) => f && !f.startsWith('android/app/src/main/assets/public/')).sort();
   for (const f of files) {
     h.update(`${f}\0`);
-    h.update(readFileSync(resolve(root, f)));
+    const content = readFileSync(resolve(root, f));
+    h.update(f === GRADLE ? withoutLabel(content.toString('utf8')) : content);
     h.update('\0');
   }
   const lock = JSON.parse(readFileSync(resolve(root, 'package-lock.json'), 'utf8'));

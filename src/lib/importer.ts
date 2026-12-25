@@ -664,7 +664,8 @@ function timedFromRows(file: string, rows: readonly { line: number; row: Row }[]
     }
     // Meters for the whole segment (and its parking area).
     for (const m of splitList(row.meter_ids ?? '')) meters.push({ id: m, easyPark: [], payStay: [] });
-    if (restriction && (rowAreas.length || rowZones.length)) restriction.paidBy = { easyPark: rowAreas, payStay: [...new Set(rowZones)] };
+    const paidSign = restriction ?? (untimed?.control === 'metered' || untimed?.control === 'ticket' ? untimed : null);
+    if (paidSign && (rowAreas.length || rowZones.length)) paidSign.paidBy = { easyPark: rowAreas, payStay: [...new Set(rowZones)] };
     if (bays) l.bays = [...new Set([...(l.bays ?? []), ...bays])].sort((x, y) => x - y);
     if (row.notes && !g.notes.includes(row.notes)) g.notes.push(row.notes);
     if (untimed) g.untimed.push(untimed);

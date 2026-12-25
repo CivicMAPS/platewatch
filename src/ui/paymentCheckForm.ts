@@ -90,7 +90,7 @@ export function paymentCheckForm(args: {
   ];
   const set = (patch: Partial<PayForm>) => args.onChange({ ...f, ...patch, error: '' });
   return html`<section class="rounded-md border-2 border-alert bg-surface p-4" data-testid="payment-check-form">
-    <div class="flex flex-wrap items-center gap-2"><h2 class="font-semibold text-neutral-900">Manual payment check${args.code ? html` · <span class="font-plate">${args.code}</span>` : nothing}</h2></div>
+    <div class="flex flex-wrap items-center gap-2"><h2 class="font-semibold text-neutral-900">Manual payment check${args.code ? html` · <span class="inline-block max-w-full font-plate [overflow-wrap:anywhere]">${args.code}</span>` : nothing}</h2></div>
     <div class="mt-3 grid grid-cols-2 gap-2" role="group" aria-label="Payment found">
       <button type="button" class="chip-button justify-center" aria-pressed=${f.status === 'paid'} data-testid="pay-found" @click=${() => set({ status: 'paid' })}>Paid session found</button>
       <button type="button" class="chip-button justify-center" aria-pressed=${f.status === 'not_found'} data-testid="pay-not-found" @click=${() => set({ status: 'not_found' })}>No payment found</button>

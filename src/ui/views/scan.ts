@@ -5,7 +5,7 @@ import { isActiveList, policyContext } from '../../lib/listPolicy';
 import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
 import { defaultListName } from '../../lib/importer';
 import type { PluginListenerHandle } from '@capacitor/core';
-import { isPaidBy, paymentFor, paymentLines, topUpPaidTo } from '../../lib/payment';
+import { isPaidBy, paymentInForce, paymentLines, topUpPaidTo } from '../../lib/payment';
 import { isPlaceholderList } from '../../lib/restrictionReport';
 import { expiredPermitOf } from '../../lib/history';
 import { serialPayment } from '../../lib/paymentQueue';
@@ -277,7 +277,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       segment: structuredClone(selected.segment),
       restriction: restriction ? structuredClone(restriction) : null,
       payment: restriction && (restriction.paymentOnly || restriction.paidBy || !selected.restrictions.some((entry) => entry.paidBy))
-        ? paymentFor(selected.payment, restriction)
+        ? paymentInForce(selected, restriction)
         : undefined,
     };
   };
@@ -1531,8 +1531,10 @@ export function scanView(params: Record<string, string>, app: App): View {
   /* ───────────────────────────── Check ───────────────────────────── */
 
   const ensureEvidence = async (plate: string): Promise<Evidence> => {
-    if (!pending || !list) throw new Error('No capture.');
-    evidence ??= await buildEvidence(pending, plate, list, __APP_VERSION__);
+    // A capture reviewed from a run on another list belongs to the list it was captured on.
+    const from = captureList ?? list;
+    if (!pending || !from) throw new Error('No capture.');
+    evidence ??= await buildEvidence(pending, plate, from, __APP_VERSION__);
     return evidence;
   };
 
@@ -1653,7 +1655,8 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
 
   const dismiss = async () => {
-    if (!pending || !list || phase !== 'confirm') return;
+    const from = captureList ?? list;
+    if (!pending || !from || phase !== 'confirm') return;
     const plate = normalisePlate(plateInput);
     // Officer safety: a hot-list plate is never dismissed without a second look.
     const hot = plate ? (await getHotLists()).find(h => h.entries.some(e => plateKey(e.plate) === plateKey(plate))) : undefined;
@@ -1674,8 +1677,8 @@ export function scanView(params: Record<string, string>, app: App): View {
         plate,
         ocrText: ocr?.rawText ?? '',
         ocrEngine: ocr?.engine ?? null,
-        intendedListId: list.id,
-        intendedListName: list.name,
+        intendedListId: from.id,
+        intendedListName: from.name,
         meta: pending.meta,
         image: ev.image,
         thumb: ev.thumb,
@@ -1696,7 +1699,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         if (ocr?.plate && plateKey(ocr.plate) !== plateKey(plate)) sessionDismissed.add(ocr.plate, pending.meta.location);
       }
       // Which readings officers throw away: the false-capture rate for the next field test.
-      void logDiag('dismiss', { engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, listId: list.id });
+      void logDiag('dismiss', { engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, listId: from.id });
       app.toast(`${plate || 'Capture'} dismissed`, 'info');
     } catch (e) {
       phase = 'confirm';
@@ -3223,6 +3226,10 @@ export function scanView(params: Record<string, string>, app: App): View {
       body = html`${paymentBlock(s.payment)}${l && l.state !== 'unchecked' ? html`<p class="mt-2 text-xs text-neutral-600">Lookup agrees</p>` : nothing}${approved}`;
       return html`<div data-testid="payment-lookup" data-state=${l?.state ?? 'manual'}>${body}${manualButton(false)}</div>`;
     }
+    // No number to look up (a payment-only sign whose number is not known): the officer's check only.
+    if (!l && !paymentRefs(pending?.meta.payment).length && pending?.meta.restriction?.paymentOnly) {
+      return html`<div data-testid="payment-lookup" data-state="manual">${paymentCard(r)}${manualButton(true)}</div>`;
+    }
     if (!l) return paymentCard(r);
     switch (l.state) {
       case 'paid': {
@@ -3749,7 +3756,7 @@ export function scanView(params: Record<string, string>, app: App): View {
           : nothing}
       </div>
       <div class="fixed inset-x-0 bottom-0 z-30 border-t border-neutral-200 bg-surface px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] shadow-lg">
-        ${advance && advance.scanId === r.saved?.id
+        ${advance && !manualOpen && advance.scanId === r.saved?.id
           ? html`<div class="mx-auto grid w-full max-w-xl grid-cols-[1fr_auto] gap-3">
               <button type="button" class="btn-primary flex py-4 text-md" data-testid="next-scan" @click=${nextScan}>
                 ${typedNext() ? html`${icon('keyboard', 'h-6 w-6', 1.75)} <span data-testid="advance-countdown">Next entry now</span>` : html`${icon('camera', 'h-6 w-6', 1.75)} <span data-testid="advance-countdown">Next plate now</span>`}
@@ -3776,9 +3783,11 @@ export function scanView(params: Record<string, string>, app: App): View {
     r.decision.kind === 'timed_possible' || r.decision.kind === 'timed_permit' || r.decision.kind === 'zone_permits' || r.decision.kind === 'timed_flag_check' ||
     timingHeld(r) || mustAcknowledge(r);
 
-  /** Paid space: the numbers to check at this scan. */
-  const isPaidSpace = (): boolean => paymentLines(pending?.meta.payment).length > 0;
-
+  /**
+   * Paid space at this scan: there are numbers to check, or the sign in force is payment only. Its
+   * number may not be known, but a dashboard ticket can still be checked by hand.
+   */
+  const isPaidSpace = (): boolean => !!pending?.meta.restriction?.paymentOnly || paymentLines(pending?.meta.payment).length > 0;
 
   /** Where the vehicle was scanned, for matching the provider's payments (OQ30-11). */
   const lookupPlace = (): LookupPlace => ({

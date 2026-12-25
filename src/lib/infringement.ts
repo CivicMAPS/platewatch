@@ -196,7 +196,7 @@ export function buildHandoff(args: {
           }
         : {}),
       restrictionCode: o.restrictionCode,
-      spaceType: o.paymentOnly ? (/ticket/i.test(r?.code ?? '') ? 'ticket_all_day' : 'meter_all_day') : r ? spaceTypeOf(r) : 'timed',
+      spaceType: o.paymentOnly ? ((r?.spaceType ? r.spaceType === 'ticket' : /tick/i.test(r?.code ?? '')) ? 'ticket_all_day' : 'meter_all_day') : r ? spaceTypeOf(r) : 'timed',
       limitMinutes: o.limitMinutes,
       graceMinutes: o.graceMinutes,
       ...(o.concession ? { concession: o.concession.kind } : {}),

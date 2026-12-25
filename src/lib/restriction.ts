@@ -138,7 +138,7 @@ export function restrictionInForce(list: Pick<TimedList, 'restrictions' | 'untim
   if (best) return best;
   for (const [index, control] of (list.untimedControls ?? []).entries()) {
     if (control.control !== 'metered' && control.control !== 'ticket') continue;
-    const restriction = { ...control, id: `paid-only-${index}`, code: control.label, paymentOnly: true, limitMinutes: 1440, graceMinutes: 0 };
+    const restriction = { ...control, spaceType: spaceTypeOfRule(control.control), id: `paid-only-${index}`, code: control.label, paymentOnly: true, limitMinutes: 1440, graceMinutes: 0 };
     const instance = instanceFor(restriction, at);
     if (instance) {
       const nextTimed = nextRestrictionStart(list, at);

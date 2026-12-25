@@ -2836,8 +2836,6 @@ async function main() {
     await p2.click('[data-testid=patrol-review-open]');
     await p2.waitForSelector('[data-testid=patrol-note]', { visible: true, timeout: 20000 });
     await waitPlate('HBC327');
-    await p2.click('[data-testid=dismiss]');
-    await waitPlate('MWD552');
     // PR 159 review: the last plate is reviewed from a run on another list, which gets the next capture.
     const other = await p2.evaluate(() => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => {
@@ -2846,7 +2844,7 @@ async function main() {
           const own = o.target.result.find((x) => x.plate === 'MWD552' && x.status === 'active').listId;
           tx.objectStore('lists').getAll().onsuccess = (l) => {
             const run = l.target.result.find((x) => x.type === 'timed' && x.id !== own && x.restrictions.length);
-            res({ own: l.target.result.find((x) => x.id === own).name, id: run.id, name: run.name });
+            res({ ownId: own, own: l.target.result.find((x) => x.id === own).name, id: run.id, name: run.name });
           };
         };
       };
@@ -2854,7 +2852,19 @@ async function main() {
     await p2.goto(`${ORIGIN}/#/scan/${other.id}`);
     await p2.reload({ waitUntil: 'networkidle0' });
     await p2.waitForSelector('[data-testid=patrol-note]', { visible: true, timeout: 20000 });
+    // Dismissed straight from Confirm plate: the record and its photo name the list the plate was captured on.
+    await waitPlate('HBC327');
+    if (!(await p2.$eval('header', (h) => h.textContent)).includes(other.own)) throw new Error('a restored plate to dismiss is not shown under its own list');
+    await p2.click('[data-testid=dismiss]');
     await waitPlate('MWD552');
+    const thrown = await p2.evaluate((names) => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('dismissed').objectStore('dismissed').getAll().onsuccess = async (ev) => {
+        const d = ev.target.result.filter((x) => x.plate === 'HBC327').sort((a, b) => b.createdAt - a.createdAt)[0];
+        const photo = new TextDecoder('latin1').decode(await new Blob([d.image]).arrayBuffer());
+        res({ id: d.intendedListId, name: d.intendedListName, photo: names.filter((n) => photo.includes(`list: ${n}`)) });
+      }; };
+    }), [other.own, other.name]);
+    if (thrown.id !== other.ownId || thrown.name !== other.own || thrown.photo.join() !== other.own) throw new Error(`dismissed capture saved against the wrong list: ${JSON.stringify(thrown)}, captured on ${other.own}`);
     if (!(await p2.$eval('header', (h) => h.textContent)).includes(other.own)) throw new Error('a restored plate is not shown under its own list');
     if ((await kvKeys()).length !== 1) throw new Error('Restored permit did not retire independently of the timing');
     const restoredPlate = await p2.$eval('[data-testid=plate-input]', (e) => e.value);
@@ -3133,6 +3143,99 @@ async function main() {
     await page.evaluate(() => { Date.now = window.__realNow; });
     log('overview left open past midnight: today starts again on resume');
   }
+
+  // Review of PR 168: a ticket sign with no payment number of its own, on a kerb where another period
+  // has one. No lookup can run, but the officer can still record the dashboard ticket on the result.
+  {
+    const ctx = await browser.createBrowserContext();
+    await ctx.overridePermissions(ORIGIN, ['geolocation']);
+    const p4 = await ctx.newPage();
+    await pinClock(p4);
+    await p4.setViewport({ width: 412, height: 915, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    await p4.setGeolocation(GPS);
+    await p4.emulateTimezone('Australia/Melbourne');
+    p4.on('pageerror', (e) => problems.push(`ticket page: ${e.message}`));
+    await p4.evaluateOnNewDocument(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('no camera', 'NotFoundError')); });
+    await p4.goto(`${ORIGIN}/#/import`, { waitUntil: 'networkidle0' });
+    const morning = await p4.evaluate(() => new Date().getHours() < 12);
+    const halves = ['00:00,12:00', '12:00,24:00'];
+    const kerb = join(tmpdir(), `platewatch-ticket-${Date.now()}.csv`);
+    await writeFile(kerb, [
+      'street,from_street,to_street,side,control,sign_code,limit_minutes,days,start,end,easypark_areas',
+      `Ticket Street,First Road,Second Road,north,metered,2P,,Every day,${halves[morning ? 1 : 0]},7515`,
+      `Ticket Street,First Road,Second Road,north,ticket,P TICK,,Every day,${halves[morning ? 0 : 1]},`,
+      '',
+    ].join('\n'));
+    await p4.waitForSelector('[data-testid=import-file]');
+    await (await p4.$('[data-testid=import-file]')).uploadFile(kerb);
+    await p4.waitForSelector('[data-testid=import-save]:not([disabled])', { visible: true, timeout: 15000 });
+    await p4.click('[data-testid=import-save]');
+    const stored = (name) => p4.evaluate((n) => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction(n).objectStore(n).getAll().onsuccess = (ev) => res(ev.target.result.map(({ image: _i, thumb: _t, ...x }) => x)); };
+    }), name);
+    let saved = [];
+    for (let i = 0; i < 50 && !saved.length; i++) { await sleep(100); saved = await stored('lists'); }
+    if (saved.length !== 1) throw new Error(`ticket kerb import: ${saved.length} lists`);
+    await p4.goto(`${ORIGIN}/#/scan/${saved[0].id}`);
+    await p4.waitForSelector('[data-testid=typed-capture]', { visible: true, timeout: 20000 });
+    await p4.click('[data-testid=typed-capture]');
+    await p4.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 15000 });
+    await p4.type('[data-testid=plate-input]', 'TKT168');
+    await p4.keyboard.press('Enter');
+    await p4.waitForFunction(() => document.body.innerText.includes('This space requires payment'), { timeout: 20000 });
+    const open = await p4.$('[data-testid=pay-manual-open]');
+    if (!open) throw new Error('a ticket sign without a payment number offers no manual check on the result');
+    await open.click();
+    await p4.waitForSelector('[data-testid=payment-check-form]', { visible: true });
+    if ((await p4.$$eval('[data-testid=payment-lookup], [data-testid=payment-check-form]', (els) => els.map((e) => e.textContent).join(' '))).includes('7515')) throw new Error("the ticket check shows another period's number");
+    if (await p4.$('[data-testid=advance-countdown]')) throw new Error('the countdown still shows while the manual check is open');
+    await p4.screenshot({ path: join(shots, 'ticket-manual-check.png') });
+    await p4.click('[data-testid=pay-found]');
+    await p4.evaluate(() => [...document.querySelectorAll('[data-testid=pay-source]')].find((b) => b.textContent.trim() === 'Ticket').click());
+    await p4.$eval('[data-testid=pay-to]', (el) => { el.value = '23:59'; el.dispatchEvent(new Event('input')); });
+    await p4.$eval('[data-testid=pay-save]', (b) => b.click());
+    await p4.waitForSelector('[data-testid=payment-saved]', { visible: true });
+    const scan = (await stored('scans')).find((x) => x.plate === 'TKT168');
+    // The fields themselves: a search of the whole record also matches timestamps, IDs and hashes.
+    const kept = { status: scan?.payment?.status, source: scan?.payment?.source, ref: scan?.payment?.sourceRef ?? null, easyPark: scan?.meta.payment?.easyPark, payStay: scan?.meta.payment?.payStay, paidBy: scan?.meta.restriction?.paidBy ?? null };
+    if (JSON.stringify(kept) !== '{"status":"paid","source":"ticket","ref":null,"easyPark":[],"payStay":[],"paidBy":null}') throw new Error(`ticket check saved: ${JSON.stringify(kept)}`);
+    // A long imported sign label wraps inside the form: nothing runs off a narrow screen, at normal and large text.
+    await writeFile(kerb, [
+      'street,from_street,to_street,side,control,sign_code,limit_minutes,days,start,end,easypark_areas',
+      `Label Street,First Road,Second Road,north,metered,2P,,Every day,${halves[morning ? 1 : 0]},7515`,
+      `Label Street,First Road,Second Road,north,ticket,P Ticket At All Other Times,,Every day,${halves[morning ? 0 : 1]},7514`,
+      '',
+    ].join('\n'));
+    await p4.goto(`${ORIGIN}/#/import`);
+    await p4.waitForSelector('[data-testid=import-file]');
+    await (await p4.$('[data-testid=import-file]')).uploadFile(kerb);
+    await p4.waitForSelector('[data-testid=import-save]:not([disabled])', { visible: true, timeout: 15000 });
+    await p4.click('[data-testid=import-save]');
+    let long;
+    for (let i = 0; i < 50 && !long; i++) { await sleep(100); long = (await stored('lists')).find((l) => l.id !== saved[0].id); }
+    await p4.goto(`${ORIGIN}/#/scan/${long.id}`);
+    await p4.waitForSelector('[data-testid=typed-capture]', { visible: true, timeout: 20000 });
+    await p4.click('[data-testid=typed-capture]');
+    await p4.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 15000 });
+    await p4.type('[data-testid=plate-input]', 'TKT169');
+    await p4.keyboard.press('Enter');
+    await p4.waitForSelector('[data-testid=pay-manual-open]', { visible: true, timeout: 20000 });
+    await p4.click('[data-testid=pay-manual-open]');
+    await p4.waitForSelector('[data-testid=payment-check-form]', { visible: true });
+    for (const [width, size] of [[412, 100], [412, 130], [360, 130]]) {
+      await p4.setViewport({ width, height: 915, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+      const fit = await p4.evaluate(async (pct) => {
+        document.documentElement.style.fontSize = `${pct}%`;
+        await new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)));
+        const right = (id) => Math.round(document.querySelector(`[data-testid=${id}]`).getBoundingClientRect().right);
+        return { page: document.documentElement.scrollWidth, notFound: right('pay-not-found'), save: right('pay-save'), label: document.querySelector('[data-testid=payment-check-form] h2').textContent };
+      }, size);
+      await p4.screenshot({ path: join(shots, `ticket-long-label-${width}-${size}.png`) });
+      if (!/P Ticket At All Other Times/i.test(fit.label) || Math.max(fit.page, fit.notFound, fit.save) > width) throw new Error(`long sign label at ${width} px, ${size}% text: ${JSON.stringify(fit)}`);
+    }
+    await ctx.close();
+  }
+  log('ticket sign without a payment number: the dashboard ticket is recorded on the result');
 
   const cspIssues = problems.filter((p) => /Content Security Policy|CSP violation|Refused to/i.test(p));
   const otherErrors = problems.filter((p) => !cspIssues.includes(p));

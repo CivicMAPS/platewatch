@@ -219,6 +219,8 @@ export interface UntimedControl {
   startTime: string;
   endTime: string;
   description: string;
+  /** A paid sign without an allowance: the segment's payment numbers that pay for it, as on a restriction. */
+  paidBy?: PaidBy;
 }
 
 export interface TimedList extends BaseList {

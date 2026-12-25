@@ -124,15 +124,16 @@ export function releaseToDrafts(r: KerbsideRelease): { drafts: ReleaseDraft[]; s
       const rule = rules.get(a.rule_id)!;
       const days = rule.days.map((d) => WEEKDAY[d]).sort((x, y) => x - y);
       const description = rule.exceptions.filter(Boolean).join(' · ');
+      const paidBy = paidOf(a.provider_area_ids);
+      const paid = paidBy.easyPark.length || paidBy.payStay.length ? { paidBy } : {};
       const minutes = rule.max_stay_minutes ?? (rule.sign_code ? minutesFromCode(rule.sign_code) : null);
       if (TIMED.has(rule.type) && minutes) {
         const code = rule.sign_code || (rule.type === 'loading_zone' ? `LZ${minutes}` : `${minutes} min`);
-        const paidBy = paidOf(a.provider_area_ids);
         restrictions.push({
           spaceType: spaceTypeOfRule(rule.type), id: uid(), code, limitMinutes: minutes, graceMinutes: a.grace_minutes ?? 0, days, ...timesOf(rule), description,
-          ...(paidBy.easyPark.length || paidBy.payStay.length ? { paidBy } : {}),
+          ...paid,
         });
-      } else untimed.push({ control: rule.type, label: rule.sign_code || RULE_LABEL[rule.type], days, ...timesOf(rule), description });
+      } else untimed.push({ control: rule.type, label: rule.sign_code || RULE_LABEL[rule.type], days, ...timesOf(rule), description, ...(rule.type === 'metered' || rule.type === 'ticket' ? paid : {}) });
     }
     if (e.restrictions_status === 'supplied' && !restrictions.length) {
       skipped.push(`${where}: no timed parking (${[...new Set(untimed.map((u) => u.label))].join('; ') || 'no rules'})`);
@@ -294,7 +295,7 @@ export function listsToRelease(
       );
     }
     for (const u of l.untimedControls ?? []) {
-      b.rule(extentId, { type: u.control, sign_code: u.label !== RULE_LABEL[u.control] ? u.label : null, days: u.days.map((d) => DAY_OF[d]!), all_day: u.allDay, start: u.startTime, end: u.endTime, exceptions: u.description ? [u.description] : [] }, { source_id: src });
+      b.rule(extentId, { type: u.control, sign_code: u.label !== RULE_LABEL[u.control] ? u.label : null, days: u.days.map((d) => DAY_OF[d]!), all_day: u.allDay, start: u.startTime, end: u.endTime, exceptions: u.description ? [u.description] : [] }, { provider_area_ids: areaIds(u.paidBy), source_id: src });
     }
   }
   return b.r;

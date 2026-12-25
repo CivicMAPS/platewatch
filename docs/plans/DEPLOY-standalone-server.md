@@ -900,8 +900,8 @@ the tag.
 | P6 | Rollout | Task definition `:30`, rollout `COMPLETED`, 1 of 1 running on `92bed58e…`, no failed tasks. Task log: `listening on :8787`, no error lines |
 | P7 | Live checks | `GET /api/health` ok, 1.9.1, features unchanged, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/` 200; the live console script carries the saved Maps key |
 | Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
-| P8 | Handset smoke checks (§5), plus SOS and the second line on the scan screen, the bay number at a known bay, and, still open from §26, scanning a street and side with real GPS and the compass over Google Maps | Open |
-| P10 | Tag `v1.9.1` on `42387ce` | Open: the owner pushes it |
+| P8 | Handset smoke checks (§5), plus SOS and the second line on the scan screen, the bay number at a known bay, and, still open from §26, scanning a street and side with real GPS and the compass over Google Maps | Open: the release was tagged before these checks were reported |
+| P10 | Tag `v1.9.1` on `42387ce` | Done 25/12/2026: the owner published the GitHub release "PlateWatch 1.9.1", which created the tag. Tag build (run 51730689432) green (test, backend, infrastructure, apk): APK signed with the release key and published for in-app updates (`latest.json` 1.9.1, version code 808, published 05:24 UTC); the live server offers it |
 
 **Rollback.** Set the service back to task definition `:29`: that image runs on this schema (R3). Or restore
 `pre-v191-20261225`, losing later writes.

@@ -237,11 +237,17 @@ export function zoneNames(lists: readonly Zoned[]): Map<string, string> {
   return names;
 }
 
-/** "9" → "Patrol zone 9", "9" + "South Melbourne Market" → "Patrol zone 9 · South Melbourne Market". */
+/** "Patrol Zone 1", "Zone 1", "PEA 1" and "1" all name zone 1. */
+const bareZone = (s: string) => s.trim().toLowerCase().replace(/^(?:(?:patrol\s+)?zone|pea)\s+/, '');
+
+/**
+ * "9" → "Patrol zone 9", "9" + "South Melbourne Market" → "Patrol zone 9 · South Melbourne Market".
+ * A name that only repeats the zone is left out: "1" + "Patrol Zone 1" → "Patrol zone 1".
+ */
 export function zoneLabel(zone: string, name?: string): string {
   if (zone === NO_ZONE) return 'No patrol zone';
   const base = /^\d+[a-z]?$/i.test(zone) ? `Patrol zone ${zone}` : zone;
-  return name && name !== zone ? `${base} · ${name}` : base;
+  return name?.trim() && bareZone(name) !== bareZone(zone) ? `${base} · ${name}` : base;
 }
 
 /**

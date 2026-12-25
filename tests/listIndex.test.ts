@@ -137,6 +137,10 @@ describe('groupByZone', () => {
     expect(patrolZones(lists)).toEqual(['1', '2', '9', '10', '14']);
     expect(zoneLabel('1')).toBe('Patrol zone 1');
     expect(zoneLabel('14', 'Flagstaff')).toBe('Patrol zone 14 · Flagstaff');
+    // Owner 25/12/2026: a name that only repeats the number is not shown twice.
+    for (const same of ['Patrol Zone 1', 'patrol zone 1', 'Zone 1', 'PEA 1', '1', ' Patrol  Zone 1 ']) expect(zoneLabel('1', same)).toBe('Patrol zone 1');
+    expect(zoneLabel('1', 'Patrol Zone 10')).toBe('Patrol zone 1 · Patrol Zone 10');
+    expect(zoneLabel('North', 'NORTH')).toBe('North');
     expect(zoneLabel('North')).toBe('North');
     expect(zoneLabel(NO_ZONE)).toBe('No patrol zone');
   });

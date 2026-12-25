@@ -59,6 +59,7 @@ import { onOcrStatus, recognisePlate, recogniseText, warmUpOcr, type OcrStatus, 
 import { lifecycleDiag, recheckDiag } from '../../lib/patrolDiag';
 import { comparePlates, isValidPlate, normalisePlate, plateKey, PLATE_STATE_CODES, plateTokens, reviewReadings, vicSeriesFix } from '../../lib/plate';
 import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
+import { scanLine } from '../../lib/scanLine';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
 import { patrolPhotos, within } from '../../lib/photoQueue';
@@ -118,7 +119,6 @@ import {
 } from '../components';
 import { evidenceViewer } from '../evidenceViewer';
 import { clearsThreshold, PERMIT_CONFIDENCE_FLOOR, readConfidence, type ReadConfidence } from '../../lib/reviewConfidence';
-import { segmentLabel } from '../kerbCard';
 import { isEmptyManualCapture, noReadEvent, regoCheckFor } from '../../lib/regoCheck';
 import { showSoftKeyboard } from '../../lib/softKeyboard';
 
@@ -2516,19 +2516,27 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
 
   /* Camera chrome stays dark: it sits over the live image (functional, not brand — assessment D1). */
-  const topBar = (): TemplateResult => html`<div class="absolute inset-x-0 top-0 z-20 flex items-center gap-2 bg-gradient-to-b from-black/80 to-transparent px-3 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-6">
-    <button type="button" class="btn min-h-11 px-2 text-white hover:bg-white/10" aria-label="Back" @click=${() => leave()}>${icon('back', 'h-6 w-6')}</button>
-    <div class="min-w-0 flex-1">
-      <p class="truncate font-bold text-white">${list?.name ?? ''}</p>
-      <p class="truncate text-xs text-white/80">${list?.type === 'timed' || list?.type === 'permit_zone' ? segmentLabel(list) : noList ? 'Check only · no timer' : list?.type === 'hot' ? 'Hot list scan' : 'Allow list check'}</p>
+  // SOS shares its row only with Back and the list name, which gives way; the status row (GPS,
+  // diagnostics, clock) is below, so its text can never push SOS off the screen (owner 25/12/2026).
+  const topBar = (): TemplateResult => html`<div class="absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-black/80 to-transparent px-3 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-6" data-testid="camera-bar">
+    <div class="flex items-center gap-2">
+      <button type="button" class="btn min-h-11 flex-none px-2 text-white hover:bg-white/10" aria-label="Back" @click=${() => leave()}>${icon('back', 'h-6 w-6')}</button>
+      <div class="min-w-0 flex-1" data-testid="camera-title">
+        <p class="truncate font-bold text-white">${list?.name ?? ''}</p>
+        ${list?.type === 'timed' || list?.type === 'permit_zone'
+          ? html`<p class="flex flex-wrap gap-x-2 font-plate text-sm font-semibold text-white" data-testid="camera-kerb">${scanLine(list, Date.now(), geo.bestRecent(), settings().accuracyWarnMetres).map((part) => html`<span class="whitespace-nowrap">${part}</span> `)}</p>`
+          : html`<p class="truncate text-xs text-white/80">${noList ? 'Check only · no timer' : list?.type === 'hot' ? 'Hot list scan' : 'Allow list check'}</p>`}
+      </div>
+      <!-- WS3 1.1 (OQ26-4): always reachable. Without a dispatch connection Code 1 tells the officer to use the radio. -->
+      <button type="button" class="btn min-h-11 min-w-14 flex-none bg-emergency px-2 font-bold text-white" aria-label="Raise Code 1" data-testid="camera-sos" @click=${() => void raiseCode1({ cause: 'duress' })}>SOS</button>
     </div>
-    ${settings().diagnostics
-      ? html`<span class="inline-flex items-center gap-1 rounded-full border border-white/40 bg-black/50 px-2 py-0.5 text-xs font-semibold tracking-[0.04em] text-white" data-testid="diag-indicator" title="Field diagnostics recording">${icon('activity', 'h-3.5 w-3.5')} DIAG</span>`
-      : nothing}
-    <span class="font-plate text-sm text-white tabular-nums">${formatClock(Date.now())}</span>
-    ${geoBadge()}
-    <!-- WS3 1.1 (OQ26-4): always reachable. Without a dispatch connection Code 1 tells the officer to use the radio. -->
-    <button type="button" class="btn min-h-11 min-w-11 bg-emergency px-2 font-bold text-white" aria-label="Raise Code 1" data-testid="camera-sos" @click=${() => void raiseCode1({ cause: 'duress' })}>SOS</button>
+    <div class="mt-2 flex flex-wrap items-center gap-2" data-testid="camera-status">
+      ${geoBadge()}
+      ${settings().diagnostics
+        ? html`<span class="inline-flex items-center gap-1 rounded-full border border-white/40 bg-black/50 px-2 py-0.5 text-xs font-semibold tracking-[0.04em] text-white" data-testid="diag-indicator" title="Field diagnostics recording">${icon('activity', 'h-3.5 w-3.5')} DIAG</span>`
+        : nothing}
+      <span class="ml-auto font-plate text-sm text-white tabular-nums">${formatClock(Date.now())}</span>
+    </div>
   </div>`;
 
   /* Zoom: tap a preset to jump to it; long-press any preset to open the slider. */

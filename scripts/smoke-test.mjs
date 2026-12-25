@@ -894,13 +894,33 @@ async function main() {
   log('home defaults to unassigned lists; patrol zone, RPA, bay sign and PayStay filters reveal matching lists');
   // Owner 11/12/2026: the search tick boxes (St, PA, MID) and Show only sit in the Filter menu;
   // the three menu buttons stay on one line on a 412 px phone, also at Android's larger fonts.
+  // Owner 25/12/2026: they are the same size, evenly spaced and fill the row, also with a pick made.
+  const checkMenuButtons = async (state) => {
+    const before = page.viewport();
+    for (const width of [360, 412]) {
+      await page.setViewport({ width, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+      for (const scale of ['100%', '130%']) {
+        const at = `${state}, ${width} px at ${scale}`;
+        const r = await page.evaluate((scale) => {
+          document.documentElement.style.fontSize = scale;
+          const buttons = [...document.querySelectorAll('[data-testid=home-menu-button]')];
+          const boxes = buttons.map((e) => e.getBoundingClientRect());
+          const row = document.querySelector('[data-testid=home-menus]').getBoundingClientRect();
+          return { tops: boxes.map((b) => Math.round(b.top)), widths: boxes.map((b) => b.width), gaps: boxes.slice(1).map((b, i) => b.left - boxes[i].right),
+            ends: [boxes[0].left - row.left, row.right - boxes.at(-1).right],
+            cut: buttons.filter((e) => [e, ...e.querySelectorAll('*:not(svg *)')].some((x) => x.scrollWidth > x.clientWidth + 1 && x.clientWidth > 0)).map((e) => e.textContent.trim()) };
+        }, scale);
+        const spread = (v) => Math.max(...v) - Math.min(...v);
+        if (new Set(r.tops).size !== 1) throw new Error(`home menu buttons wrap (${at}): ${r.tops.join()}`);
+        if (spread(r.widths) > 1 || spread(r.gaps) > 1 || r.ends.some((x) => Math.abs(x) > 1)) throw new Error(`home menu buttons are not even (${at}): ${JSON.stringify(r)}`);
+        if (r.cut.length) throw new Error(`home menu button text is cut (${at}): ${r.cut.join('; ')}`);
+      }
+    }
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+    if (before) await page.setViewport(before);
+  };
+  await checkMenuButtons('nothing picked');
   await page.setViewport({ width: 412, height: 915, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
-  for (const scale of ['100%', '130%']) {
-    await page.evaluate((scale) => { document.documentElement.style.fontSize = scale; }, scale);
-    const tops = await page.$$eval('[data-testid=home-menu-button]', (els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
-    if (new Set(tops).size !== 1) throw new Error(`home menu buttons wrap at ${scale}: ${tops.join()}`);
-  }
-  await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
   await openFilter();
   {
     const boxes = await page.$$eval('[data-testid=search-category]', (els) => els.map((e) => e.textContent.trim()));
@@ -916,6 +936,7 @@ async function main() {
   await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=search-results] [data-testid=kerb-id-label]')].some((dt) => dt.textContent === 'Meter ID' && dt.nextElementSibling.textContent === 'GLP1'));
   await page.click('[data-testid=search-category][data-category=street]');
   await page.waitForFunction(() => !document.querySelector('[data-testid=search-results]'));
+  await checkMenuButtons('a filter ticked');
   await page.click('[data-testid=search-category][data-category=meter]');
   await page.waitForSelector('[data-testid=search-results] [data-testid=timed-row]');
   await page.click('[data-testid=search-results] [data-testid=timed-row] button');
@@ -986,6 +1007,38 @@ async function main() {
   await page.click('[data-testid=code1-cancel]');
   await page.waitForFunction(() => !document.querySelector('[data-testid=code1-own]'), { timeout: 10000 });
   log('SOS on the camera (≥ 44 px): Code 1 raised from the camera; no dispatch connection → use the radio; cancelled');
+  // Owner 25/12/2026: whatever the status row says (here poor GPS and diagnostics), SOS is whole and
+  // on screen, nothing covers it, and the list name still shows.
+  {
+    const cameraViewport = page.viewport();
+    await page.setGeolocation({ ...GPS, accuracy: 140 });
+    await page.waitForSelector('[data-gps=poor]', { visible: true, timeout: 15000 });
+    for (const width of [320, 360, 412]) {
+      await page.setViewport({ width, height: 800, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+      for (const scale of ['100%', '130%']) {
+        const r = await page.evaluate((scale) => {
+          document.documentElement.style.fontSize = scale;
+          const sos = document.querySelector('[data-testid=camera-sos]');
+          const b = sos.getBoundingClientRect();
+          const past = [...sos.closest('[data-testid=camera-bar]')?.querySelectorAll('*') ?? []].filter((e) => e.getBoundingClientRect().right > innerWidth + 0.5).length;
+          const hit = [[b.left + 3, b.top + b.height / 2], [b.right - 3, b.top + b.height / 2]].every(([x, y]) => sos.contains(document.elementFromPoint(x, y)));
+          return { left: b.left, right: b.right, width: b.width, screen: innerWidth, hit, past, cut: sos.scrollWidth > sos.clientWidth, title: document.querySelector('[data-testid=camera-title]')?.clientWidth ?? 0,
+            kerb: [...document.querySelectorAll('[data-testid=camera-kerb] span')].map((e) => e.textContent).join(' '),
+            lines: new Set([...document.querySelectorAll('[data-testid=camera-kerb] span')].map((e) => Math.round(e.getBoundingClientRect().top))).size,
+            kerbUnderSos: [...document.querySelectorAll('[data-testid=camera-kerb] span')].some((e) => e.getBoundingClientRect().right > b.left) };
+        }, scale);
+        // Owner 25/12/2026: side, pay number, restriction; numbers whole, on one line at the normal text size.
+        if (r.kerb !== '338851200001 2P' || r.kerbUnderSos || (scale === '100%' && width >= 360 && r.lines !== 1)) throw new Error(`camera kerb line at ${width} px, ${scale}: ${JSON.stringify(r)}`);
+        if (r.left < 0 || r.right > width || r.width < 44 || r.screen !== width || !r.hit || r.past || r.cut || r.title < 80) throw new Error(`camera bar at ${width} px, ${scale}: ${JSON.stringify(r)}`);
+      }
+    }
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+    await shot('camera-poor-gps');
+    if (cameraViewport) await page.setViewport(cameraViewport);
+    await page.setGeolocation(GPS);
+    await page.waitForFunction(() => !document.querySelector('[data-gps=poor]'), { timeout: 15000 });
+  }
+  log('camera bar: SOS whole and on screen with poor GPS and diagnostics on, 320 to 412 px, 100% and 130% font; the list name shows');
   await shot('camera');
   await page.setGeolocation({ ...GPS, accuracy: 4.1 });
   await page.waitForFunction(() => /GPS.*4 m|±4 m/.test(document.body.innerText), { timeout: 20000 });
@@ -2033,6 +2086,7 @@ async function main() {
   const zone10 = await page.$eval('[data-testid=area-option][data-value="10"]', (el) => Number(el.querySelector('.font-plate').textContent));
   await pickArea('10');
   if (!(await page.$eval('[data-testid=home-menu-button][data-menu=pea]', (el) => el.textContent.includes('PEA 10')))) throw new Error('PEA button does not show the zone');
+  await checkMenuButtons('PEA picked');
   await page.waitForSelector('[data-testid=timed-row]');
   const zone10Rows = await page.$$eval('[data-testid=timed-section] [data-testid=timed-row]', (els) => els.length);
   if (zone10Rows !== zone10) throw new Error(`zone 10 pick: ${zone10Rows} rows for ${zone10} lists`);
@@ -2878,6 +2932,36 @@ async function main() {
     if (!(await page.$eval('[data-testid=scan-card]', (c) => c.innerText)).includes('South side')) throw new Error('scan card does not name the side');
     await checkContrast('main', 'overview');
     await shot('overview');
+    // Owner 25/12/2026: a time-only kerb's second line on the scan screen: side, parking area, the bay at the officer, restriction.
+    {
+      const kerbList = (put) => page.evaluate((put, at) => new Promise((res, rej) => {
+        indexedDB.open('platewatch').onsuccess = (e) => {
+          const tx = e.target.result.transaction('lists', 'readwrite');
+          const lists = tx.objectStore('lists');
+          if (!put) lists.delete('smoke-kerb-line');
+          else lists.get('smoke-side-south').onsuccess = (lv) => {
+            const base = lv.target.result;
+            lists.put({ ...base, id: 'smoke-kerb-line', payment: { parkingArea: '654', easyPark: [], payStay: [] }, untimedControls: undefined,
+              restrictions: [{ id: 'q', code: '1/4P', limitMinutes: 15, graceMinutes: 0, days: [0, 1, 2, 3, 4, 5, 6], startTime: '00:00', endTime: '24:00', allDay: true, spaceType: 'timed', description: '' }],
+              bayPoints: [11, 12, 13].map((bay, i) => ({ bay, lat: at.latitude, lng: at.longitude + (i - 1) * 0.00007 })) });
+          };
+          tx.oncomplete = () => res(undefined);
+          tx.onerror = () => rej(tx.error);
+        };
+      }), put, south);
+      await kerbList(true);
+      await page.goto(`${ORIGIN}/#/scan/smoke-kerb-line`);
+      const text = () => page.$$eval('[data-testid=camera-kerb] span', (xs) => xs.map((x) => x.textContent).join(' ')).catch(() => '');
+      let kerb = '';
+      for (let i = 0; i < 60 && kerb !== 'S PA654 B12 1/4P'; i++) { await sleep(250); kerb = await text(); }
+      if (kerb !== 'S PA654 B12 1/4P') throw new Error(`camera kerb line: "${kerb}"`);
+      await shot('camera-kerb-bay');
+      await page.goto(`${ORIGIN}/#/`);
+      await kerbList(false);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await waitCard('ready:smoke-side-south');
+      log('scan screen second line: side, parking area, bay at the officer, restriction');
+    }
     await page.setGeolocation({ ...south, latitude: -37.87 - 1 / 111_320 });
     await waitCard('choose:');
     if (!(await page.$eval('[data-testid=overview-scan]', (b) => b.disabled))) throw new Error('Scan offered before the side is chosen');

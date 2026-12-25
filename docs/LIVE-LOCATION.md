@@ -293,8 +293,9 @@ and coordinate system against it, and ask the owner about anything that doesn't 
 | Segment lines | The device's timed lists, placed by `kerbPositions` (bay points, the council road axes, or geocoded cross streets) | By live status: restriction in force (blue), permit zone in force (teal), not in force (grey). |
 | Timing pins | One pin per segment with open timings (D49), in the middle of the mapped segment line, or at the first located scan for an unmapped list. Tap: first and last scan time; tap the popup to open the list | The segment's most pressing timing: teal running; amber inside the alarm lead time (Settings → Alarms, the segment alarm's heads-up); red outline with a white centre once an allowance has passed (D45). Solid red is Code 1 only. |
 
-Bottom controls: zone status (only once zones are loaded), recentre and follow, map type (Google
-only: Standard, Satellite, Hybrid) and layers. The segment alarm (timer alerts) is app-wide and
+Top right: Back, Settings, then recentre and follow (owner, 25/12/2026). Bottom row: Duress, zone status
+(only once zones are loaded), map type (Google only: Standard, Satellite, Hybrid), layers, and the compass
+in the corner with its reading above it. The segment alarm (timer alerts) is app-wide and
 shows over the map.
 
 Offline, or when Google Maps can't load, the map draws on the offline street map (the zone packs

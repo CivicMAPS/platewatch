@@ -189,7 +189,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       <strong class="min-w-0 flex-1 break-words">${name(stop)}</strong>
       <span class="shrink-0 text-xs font-bold">${at(stop, index)}</span>`;
     return html`<section aria-label="Timing returns"
-      class="absolute inset-x-3 bottom-24 z-30 mx-auto max-h-[55%] max-w-md overflow-auto rounded-xl bg-surface text-sm shadow-lg landscape:mx-0 landscape:max-w-[55%]">
+      class="absolute inset-x-3 bottom-32 z-30 mx-auto max-h-[55%] max-w-md overflow-auto rounded-xl bg-surface text-sm shadow-lg landscape:mx-0 landscape:max-w-[55%]">
       <div class="sticky top-0 bg-primary-dark px-3 text-white">
         <div class="flex items-center gap-2">
           ${next && plan ? html`<button class="min-h-11 min-w-0 flex-1 text-left font-bold" data-testid="return-list"
@@ -516,22 +516,23 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const zs = zoneStatus(zones, position.live ? assigned() : null, current());
     const pill = zs.kind === 'none' ? nothing : html`<div role="status" data-testid="zone-status"
       class="pointer-events-auto flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs font-bold uppercase tracking-wider shadow-lg
+        portrait:absolute portrait:bottom-full portrait:left-0 portrait:mb-1 portrait:max-w-[calc(100%-6rem)] portrait:py-1.5
         ${zs.kind === 'assigned' ? 'border-active bg-active-bg text-active-strong' : zs.kind === 'in' ? 'border-secondary bg-surface text-secondary' : 'border-alert bg-alert-bg text-alert-strong'}">
       ${icon(zs.kind === 'assigned' ? 'check' : 'zone', 'h-4 w-4')}<span class="truncate">${zs.label}</span></div>`;
+    // Large text on a narrow phone tightens the row first: Duress is never pushed off the screen.
     const btn = 'pointer-events-auto inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-primary-light/60 bg-primary-dark text-white shadow-lg disabled:opacity-50';
-    return html`<div class="pointer-events-none absolute inset-x-3 bottom-8 z-20 flex items-center justify-end gap-2.5">
-      <button type="button" class="pointer-events-auto mr-auto h-12 shrink-0 rounded-xl bg-emergency px-3 text-xs font-extrabold text-white shadow-lg"
+    return html`<div class="pointer-events-none absolute inset-x-3 bottom-8 z-20 flex items-center justify-end gap-[max(4px,min(0.625rem,100vw-18rem))]">
+      <button type="button" class="pointer-events-auto mr-auto h-12 shrink-0 rounded-xl bg-emergency px-[max(6px,min(0.75rem,100vw-18rem))] text-xs font-extrabold text-white shadow-lg"
         aria-label="Raise Code 1" data-testid="map-duress" ?disabled=${active}
         @click=${() => { if (!safetyState().code1 && !escalatedCode1().length) void raiseCode1({ cause: 'duress' }); }}>
         ${active ? 'CODE 1' : 'DURESS'}
       </button>
       ${pill}
-      <button type="button" class=${`${btn} ${follow ? 'ring-2 ring-pending' : ''}`} aria-label=${follow ? 'Following your position' : 'Recentre on your position'}
-        aria-pressed=${follow} ?disabled=${!fix} data-testid="map-recentre" @click=${recentre}>${icon('locate')}</button>
       ${online ? html`<button type="button" class=${btn} aria-label=${`Map type: ${TYPE_LABEL[mapType]}`} data-testid="map-type" @click=${cycleType}>${icon(mapType === 'roadmap' ? 'map' : 'globe')}</button>` : nothing}
       <button type="button" class=${btn} aria-label="Layers" aria-expanded=${layersOpen} data-testid="map-layers" @click=${() => { closeWork(); layersOpen = !layersOpen; selectedZone = null; drawGoogle(); app.update(); }}>${icon('layers')}</button>
+      ${compass.button()}
     </div>
-    ${layersOpen ? html`<fieldset class="absolute right-3 bottom-24 z-30 max-h-[52%] w-56 overflow-auto rounded-xl border border-neutral-200 bg-surface p-3 shadow-lg" data-testid="layers-panel">
+    ${layersOpen ? html`<fieldset class="absolute right-3 bottom-32 z-30 max-h-[52%] w-56 overflow-auto rounded-xl border border-neutral-200 bg-surface p-3 shadow-lg" data-testid="layers-panel">
       <legend class="sr-only">Layers</legend>
       ${googleMapsConfigured && navigator.onLine ? html`<button class="btn-secondary min-h-11 w-full" @click=${() => {
         streetMode = online;
@@ -687,7 +688,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const pin = choice?.pinId ? pins.find(p => p.listId === choice?.pinId) : undefined;
     const options = candidates.map(id => pins.find(p => p.listId === id)).filter((p): p is SegmentPin => !!p);
     if ((!list && !options.length) || (choice?.pinId && !pin)) return nothing;
-    const panel = 'absolute inset-x-3 bottom-24 z-30 max-h-[50%] max-w-md landscape:max-w-[45vw] overflow-auto rounded-xl border border-neutral-200 bg-surface text-sm shadow-lg';
+    const panel = 'absolute inset-x-3 bottom-32 z-30 max-h-[50%] max-w-md landscape:max-w-[45vw] overflow-auto rounded-xl border border-neutral-200 bg-surface text-sm shadow-lg';
     const close = html`<button class="h-11 w-11 shrink-0" aria-label="Close patrol details" @click=${() => { closeWork(); app.update(); }}>${icon('x')}</button>`;
     // A segment pin: its first and last scan; the popup itself opens the list (owner, 15/12/2026).
     if (pin && list) return html`<section data-testid="map-work" aria-label="Patrol details" class=${panel}>
@@ -725,7 +726,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     if (!z) return nothing;
     const detail = directory.get(z.properties.zoneId);
     const inThisZone = [...listsById.values()].filter(l => inZone(l, z));
-    return html`<section class="absolute left-3 right-20 bottom-24 z-30 max-w-sm max-h-[45%] overflow-auto rounded-xl border border-neutral-200 bg-surface shadow-lg" data-testid="zone-panel" aria-label=${`Zone ${zoneName(z)}`}>
+    return html`<section class="absolute left-3 right-20 bottom-32 z-30 max-w-sm max-h-[45%] overflow-auto rounded-xl border border-neutral-200 bg-surface shadow-lg" data-testid="zone-panel" aria-label=${`Zone ${zoneName(z)}`}>
       <header class="flex items-center justify-between gap-2 bg-secondary px-3 py-2 text-white">
         <h2 class="truncate text-base font-bold">${zoneName(z)}</h2>
         <button type="button" class="btn-chrome px-2" aria-label="Close zone" @click=${() => { selectedZone = null; drawGoogle(); app.update(); }}>${icon('x')}</button>
@@ -847,6 +848,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
       status: [position.label, ...distanceLabels].join(' · '),
       retry: geo.state.status === 'denied' || (geo.state.status === 'error' && geoStarted)
         ? () => { if (geoStarted) geo.stop(); startWatch(); } : undefined,
+      recentre: { following: follow, ready: !!fix, run: recentre },
       navigate: (path) => app.navigate(path),
       inspect: () => { closeWork(); selectedZone = z?.id ?? null; layersOpen = false; drawGoogle(); app.update(); },
     });
@@ -924,7 +926,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
                 ${state === 'loading' ? html`<p class="absolute inset-0 grid place-items-center text-sm text-neutral-600" role="status">Loading Google Maps…</p>` : nothing}
                 `
             : offlineMap()}
-          ${navigation()}${compass.button()}${controls(online)}
+          ${navigation()}${controls(online)}
           ${routeBar()}${zonePanel()}${workPanel()}
         </main>
       </div>`;

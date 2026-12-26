@@ -53,7 +53,7 @@ import { applyDismissal, confirmFlag, DISABILITY_BLOCKED_TEXT, disabilityBlocked
 import { areaId, graceEnd, parseArea, PERMIT_TYPE_LABEL, permitTypesOf } from '../../lib/permit';
 import { feedback, unlockAudio } from '../../lib/feedback';
 import { accuracyTone, formatLatLng, geo, type GeoState } from '../../lib/geo';
-import { autoAcceptable, FIX_BOUNDS, gradeFix } from '../../lib/fixQuality';
+import { FIX_BOUNDS, fixesAcceptable, gradeFix, type SavedFix } from '../../lib/fixQuality';
 import { cropCanvas, mapCoverRect, padRect, reviewRect } from '../../lib/image';
 import { onOcrStatus, recognisePlate, recogniseText, warmUpOcr, type OcrStatus, type PlateOcrResult } from '../../lib/ocr';
 import { lifecycleDiag, recheckDiag } from '../../lib/patrolDiag';
@@ -425,7 +425,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   /** `photo`: brought back after the app was closed (owner 13/12/2026): reviewed from the saved evidence photo, no native frame. */
   type Queued = {s:Sighting; meta:PendingCapture['meta']; list: PlateList; variants:string[]; variantFrames:Required<PlateVariant>[]; votes?:Record<string, number>; badge?:string; lastAt?:number; lastLocation?:GeoFix|null; rt?:Rt; photo?:{image:Blob; frameHeight:number}};
   /** 1.6.0 (owner 12/12/2026): a timing started at the read (Q4), shown or voided at review. */
-  type AutoTiming = { scanId: string; observationId: string; plate: string; decision: Extract<Decision, { kind: 'timed_new' }> };
+  type AutoTiming = SavedFix & { scanId: string; observationId: string; plate: string; decision: Extract<Decision, { kind: 'timed_new' }> };
   /** What the real-time check found for a capture, and what the officer did on the banner. */
   type Rt = {
     verdict?: PatrolVerdict;
@@ -435,8 +435,11 @@ export function scanView(params: Record<string, string>, app: App): View {
     /** Q3: no payment answer within 5 s, so no 702 at the read. */
     paymentOffline?: boolean;
     auto?: AutoTiming;
-    /** Owner 15/12/2026: a valid permit that applies here was recorded at the read; nothing to review. */
-    permit?: { scanId: string };
+    /**
+     * Owner 15/12/2026: a valid permit that applies here was recorded at the read; nothing to review.
+     * `byAddress`: recorded because the position matched the permit's registered address.
+     */
+    permit?: SavedFix & { scanId: string };
     /** Hot-list hits reported when the banner opened, with the officer's answer (never asked twice). */
     hot?: { entryId: string; answered: Promise<HotListEvent[]>; scanId: string }[];
   };
@@ -787,7 +790,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       app.toast('Timing could not be saved. Review this plate manually.', 'error');
       return;
     }
-    rt.auto = { scanId, observationId, plate, decision: d };
+    rt.auto = { scanId, observationId, plate, decision: d, fix: gradeFix(item.meta.location, item.meta.capturedAt) };
     persistReadings(item);
     // A badge that arrived while the record was being saved.
     void saveLateMake(item, makeFromText(item.badge ?? ''), 'badge');
@@ -831,7 +834,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       raw: scan.ocrText, at: item.s.at, box: plateBox, frameWidth: frame.width, frameHeight: frame.height,
       state: item.s.state, stateSource: item.s.stateSource, badge: item.badge,
     });
-    rt.permit = { scanId: scan.id };
+    rt.permit = { scanId: scan.id, fix: gradeFix(item.meta.location, item.meta.capturedAt), ...(d.kind === 'timed_permit' && hit.basis === 'RP' ? { byAddress: true } : {}) };
     persistReadings(item);
     void saveLateMake(item, makeFromText(item.badge ?? ''), 'badge');
     patrolRecords.push({ scanId: scan.id, candidate: asCandidate(item) });
@@ -857,8 +860,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (hot.some((h) => h.entries.some((e) => comparePlates(q.s.plate, e.plate) !== 'none'))) return 'hot';
     if (q.rt.hotHits?.length) return 'hot';
     if (q.rt.verdict?.level === 'action') return 'action';
-    // Workplan 17/12/2026 package 8: never accepted unseen on a fix older than 2 s or worse than 5 m.
-    if (!autoAcceptable(gradeFix(q.meta.location, q.meta.capturedAt))) return 'location';
+    // Owner 26/12/2026: never accepted unseen on a fix older than 2 s or worse than 10 m (5 m when the
+    // permit was matched to its registered address), for this capture and for the record saved at the read.
+    if (!fixesAcceptable(gradeFix(q.meta.location, q.meta.capturedAt), q.rt.permit ?? q.rt.auto)) return 'location';
     const c = confidenceOf(q);
     return clearsThreshold(c, gate) ? null : 'confidence';
   };

@@ -1,6 +1,6 @@
 /** Field reliability workplan 17/12/2026, package 8: position quality of a capture. */
 import { describe, expect, it } from 'vitest';
-import { autoAcceptable, fixText, gradeFix } from '../src/lib/fixQuality';
+import { autoAcceptable, fixesAcceptable, fixText, gradeFix } from '../src/lib/fixQuality';
 
 const T = 1_000_000;
 const fix = (accuracy: number, ageMs: number) => ({ accuracy, timestamp: T - ageMs });
@@ -28,7 +28,33 @@ describe('package 8: fix grade', () => {
     expect(autoAcceptable(gradeFix(fix(10.1, 0), T))).toBe(false);
     expect(autoAcceptable(gradeFix(fix(9, 4_000), T))).toBe(false);
     expect(autoAcceptable(gradeFix(fix(5, 2_000), T))).toBe(true);
+    expect(autoAcceptable(gradeFix(null, T))).toBe(false);
     expect(gradeFix({ accuracy: 2, timestamp: T + 3_000 }, T).grade).toBe('review');
+  });
+
+  it('accepts a plate read up to 10 m on a fresh fix, a permit matched to its address only up to 5 m (owner 26/12/2026)', () => {
+    expect(autoAcceptable(gradeFix(fix(6.4, 600), T))).toBe(true);
+    expect(autoAcceptable(gradeFix(fix(10, 2_000), T))).toBe(true);
+    expect(autoAcceptable(gradeFix(fix(10, 2_001), T))).toBe(false);
+    expect(autoAcceptable(gradeFix(fix(6.4, 600), T), true)).toBe(false);
+    expect(autoAcceptable(gradeFix(fix(5, 2_000), T), true)).toBe(true);
+    // The grade itself, shown and logged, is unchanged.
+    expect(gradeFix(fix(6.4, 600), T).grade).toBe('review');
+  });
+
+  it('checks the record saved at the read as well as the capture that replaced it (PR #186 review)', () => {
+    const at = (accuracy: number, ageMs = 500) => gradeFix(fix(accuracy, ageMs), T);
+    expect(fixesAcceptable(at(8), { fix: at(15) })).toBe(false);
+    expect(fixesAcceptable(at(15), { fix: at(8) })).toBe(false);
+    expect(fixesAcceptable(at(8), { fix: at(8, 2_500) })).toBe(false);
+    expect(fixesAcceptable(at(8), { fix: at(4) })).toBe(true);
+    // A permit matched to its address: 5 m for both.
+    expect(fixesAcceptable(at(4), { fix: at(8), byAddress: true })).toBe(false);
+    expect(fixesAcceptable(at(8), { fix: at(4), byAddress: true })).toBe(false);
+    expect(fixesAcceptable(at(4), { fix: at(4), byAddress: true })).toBe(true);
+    // Not known: the officer decides.
+    expect(fixesAcceptable(at(4), {})).toBe(false);
+    expect(fixesAcceptable(at(4), undefined)).toBe(false);
   });
 
   it('short text for the officer', () => {

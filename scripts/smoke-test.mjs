@@ -2764,6 +2764,8 @@ async function main() {
         tx.oncomplete = () => { d.close(); res(old); };
       };
     }), timedId);
+    // The run starts on a poor position (±15 m), for the first plate below.
+    await p2.setGeolocation({ ...GPS, accuracy: 15 });
     await p2.goto(timedUrl.replace('#/list/', '#/scan/'));
     await p2.reload();
     await p2.waitForSelector('[aria-label="Start walking patrol"]', { visible: true, timeout: 20000 });
@@ -2774,27 +2776,35 @@ async function main() {
     // A walking handset gets a fresh fix every second; a fix older than 2 s is never accepted unseen
     // (workplan 17/12/2026 package 8). Move the emulated position a hair so watchers get a new fix.
     let jitter = 0;
-    const sight = async (plate) => {
+    const sight = async (plate, accuracy = GPS.accuracy, manual = false) => {
       jitter += 1e-7;
-      await p2.setGeolocation({ ...GPS, latitude: GPS.latitude + jitter });
+      await p2.setGeolocation({ ...GPS, accuracy, latitude: GPS.latitude + jitter });
       await sleep(150);
-      return sightNow(plate);
+      return sightNow(plate, manual);
     };
-    const sightNow = (plate) => p2.evaluate((plate) => {
+    const sightNow = (plate, manual = false) => p2.evaluate((plate, manual) => {
       const c = document.createElement('canvas');
       c.width = 1280; c.height = 720;
       const g = c.getContext('2d');
       g.fillStyle = '#556'; g.fillRect(0, 0, 1280, 720);
       g.fillStyle = '#fff'; g.fillRect(440, 300, 400, 120);
       g.fillStyle = '#000'; g.font = 'bold 90px monospace'; g.fillText(plate, 465, 395);
-      window.__patrol.emit('sighting', { plate, raw: plate, at: Date.now(), path: c.toDataURL('image/jpeg', 0.8), x: 440, y: 300, width: 400, height: 120, captureMode: 'multi', manual: false, zoom: 1 });
-    }, plate);
+      window.__patrol.emit('sighting', { plate, raw: plate, at: Date.now(), path: c.toDataURL('image/jpeg', 0.8), x: 440, y: 300, width: 400, height: 120, captureMode: 'multi', manual, zoom: 1 });
+    }, plate, manual);
 
+    const waitConfirm = (plate) => p2.waitForFunction((p) => window.__patrol.calls.some((c) => c.method === 'showConfirm' && c.options.plate === p), { timeout: 20000 }, plate);
+    // PR #186 review: a shutter capture replaces the queue entry of a timing saved on a ±15 m fix. Its own
+    // ±8 m fix must not let the saved ±15 m evidence be accepted without the officer.
+    await sight('GXT614', 15);
+    await waitConfirm('GXT614');
+    await sleep(2000);
+    await sight('GXT614', 8, true);
+    await sleep(1500);
     // A quiet timing and an initially confident permit both need manual review.
     await sight('QVN358');
-    await waitCalls('showConfirm', 1);
+    await waitConfirm('QVN358');
     await sight('HTD453');
-    await waitCalls('showConfirm', 2);
+    await waitConfirm('HTD453');
     await p2.evaluate(() => window.__patrol.emit('variant', { plate: 'HTD453', variant: 'HTD463' }));
 
     // Hot list: the run pauses on the banner (Code 1, Confirmed, Dismiss) with sound, volume and vibration.
@@ -2855,11 +2865,21 @@ async function main() {
     await p2.waitForFunction(() => new Promise((res) => {
       indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('observations').objectStore('observations').getAll().onsuccess = (ev) => res(ev.target.result.some((o) => o.plate === 'LKT308' && o.status === 'active')); };
     }), { timeout: 20000, polling: 500 });
+    // The control: the same shutter capture, with both fixes within the limits, is still accepted.
+    await sleep(2000);
+    await sight('LKT308', 8, true);
+    await sleep(1500);
     if ((await calls('showAlert')).length !== 2) throw new Error('a banner opened for a plate needing no action');
     // End of run: the hot-list plate is still reviewed for its parking result; the overstay worked
     // from its banner has left the queue.
     await p2.evaluate(() => window.__patrol.emit('finished', {}));
     const waitPlate = plate => p2.waitForFunction(p => document.querySelector('[data-testid=plate-input]')?.value === p, { timeout: 15000 }, plate);
+    await waitPlate('GXT614');
+    const poorFix = await p2.evaluate(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(ev.target.result.filter((x) => x.plate === 'GXT614').map((x) => `${x.meta.location?.accuracy}:${!!x.reviewAuto}`).join()); };
+    }));
+    if (poorFix !== '15:false') throw new Error(`timing saved on a ±15 m fix: ${poorFix}`);
+    await p2.click('[data-testid=dismiss]');
     await waitPlate('QVN358');
     await p2.click('[data-testid=check]');
     await p2.waitForSelector('[data-testid=advance-stay]', { visible: true, timeout: 5000 });

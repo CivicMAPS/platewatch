@@ -80,7 +80,7 @@ import { currentOfficer, openHotAlert, raiseCode1, respond } from '../../lib/saf
 import { host, officerNumber } from '../../lib/host';
 import { canonicalOption, COLOURS, describeVehicle, EMPTY_VEHICLE, handoffVehicleFrom, hasVehicle, VEHICLE_MAKES, type FromScanKey } from '../../lib/vehicle';
 import { comboField } from '../comboField';
-import { areaStateOf, inheritVehicle, makeForPlate, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, type StateSource } from '../../lib/vehicleRead';
+import { areaStateOf, inheritVehicle, makeForPlate, makeFromText, resolveState, sightingVehicle, vehicleColour, vehicleRead, withReadMake, type StateSource } from '../../lib/vehicleRead';
 import { infringementHandoffSheet } from '../infringementHandoffSheet';
 import { applyInfringementResult, applyPermitZoneResult, notAttached, buildHandoff, buildPermitZoneHandoff, openPermitSighting, canIssueInfringement, formatInfringementNumber, needsPositionCheck } from '../../lib/infringement';
 import { fieldPermitBlockedBy, fieldPermitError, fieldPermitFlag, fieldPermitList, readPermitText } from '../../lib/fieldPermit';
@@ -509,7 +509,13 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (!area) return;
     const mine = new ReviewMake(async (id, plate, make, source) => {
       const own = makeForPlate(make, item.s.plate, plate);
-      if (own) await fillTimingMake(id, plate, own, source);
+      if (!own) return;
+      await fillTimingMake(id, plate, own, source);
+      // The result on screen holds its own copy of the record.
+      if (!disposed && result?.saved?.id === id) {
+        result = withSaved(result, withReadMake(result.saved, own, source), undefined);
+        app.update();
+      }
     });
     logoRead = mine;
     logoReads.add({ plate: item.s.plate, area, text, done: (make, source) => mine.end(make, source) });
@@ -3389,11 +3395,12 @@ export function scanView(params: Record<string, string>, app: App): View {
     const key = plateKey(plate);
     const hot = result?.hotHits.find((h) => h.strength === 'exact' && h.entry.key === key)?.entry;
     const permit = hot ? undefined : (await getAllowLists()).flatMap((a) => a.entries).find((e) => e.key === key);
-    const firstScan = obs && obs.firstScanId !== scan.id ? await getScan(obs.firstScanId) : undefined;
+    const [firstScan, stored] = await Promise.all([obs && obs.firstScanId !== scan.id ? getScan(obs.firstScanId) : undefined, getScan(scan.id)]);
     if (disposed || result?.saved?.id !== scan.id || result.saved.key !== key || result.saved.paymentConflict || !sameOffer(currentOffer(), offer)) return;
     // Registered details win; captured make, colour and state fill the gaps.
     // 8 Dec item 3: a re-sighting's make and colour are the first sighting's (or the officer's).
-    const read = sightingVehicle(result.saved, firstScan);
+    // A make read since this result opened is on the stored record.
+    const read = sightingVehicle(withReadMake(result.saved, stored?.vehicleRead?.make ?? '', stored?.vehicleRead?.makeSource), firstScan);
     if (vehicleDraft?.scanId === scan.id) Object.assign(read, { make: canonicalOption(VEHICLE_MAKES, vehicleDraft.make), colour: canonicalOption(COLOURS, vehicleDraft.colour) });
     const start = handoffVehicleFrom((hot ?? permit) as Partial<VehicleDetails> | undefined, read);
     handoffFromScan = start.fromScan;

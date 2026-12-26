@@ -1,8 +1,8 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fillTimingMake, getScan, saveScan } from '../src/lib/db';
+import { confirmSeenElsewhere, dismissOverstay, fillTimingMake, getScan, saveScan } from '../src/lib/db';
 import { combineMakes, LogoReads, ReviewMake, type LogoRead } from '../src/lib/logoMake';
-import { DEFAULT_SETTINGS, type ScanRecord } from '../src/lib/types';
+import { DEFAULT_SETTINGS, type Observation, type ScanRecord } from '../src/lib/types';
 import { inheritVehicle, mergeReads, vehicleRead, withReadMake } from '../src/lib/vehicleRead';
 
 afterEach(() => vi.useRealTimers());
@@ -118,5 +118,27 @@ describe('a record saved in review before its logo read ends', () => {
     expect(soon.filled).toEqual(['r1:AAA111:Mazda:logo']);
     expect(never.filled).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('a make saved while the result is on screen', () => {
+  const shown = (id: string, more: Partial<ScanRecord> = {}) => ({ id, listId: 'l', observationId: `o-${id}`, plate: 'BBB222', key: 'BBB222', outcome: 'overstay', createdAt: 1, meta: {}, image: new Blob(), thumb: new Blob(), vehicleRead: { colour: 'Red' }, ...more }) as unknown as ScanRecord;
+  const obs = (id: string) => ({ id: `o-${id}`, listId: 'l', plate: 'BBB222', key: 'BBB222', status: 'dismissed' }) as unknown as Observation;
+  const late = async (id: string) => { const scan = shown(id); await saveScan(scan); await fillTimingMake(id, 'BBB222', 'Mazda', 'logo'); return scan; };
+  const kept = { colour: 'Red', make: 'Mazda', makeSource: 'logo' };
+
+  it('is kept when the officer then acts on the older copy (Codex P2 on PR #178)', async () => {
+    await saveScan({ ...await late('s1'), outcome: 'permit_valid' });
+    expect(await getScan('s1')).toMatchObject({ outcome: 'permit_valid', vehicleRead: kept });
+    await dismissOverstay({ scan: await late('s2'), observation: obs('s2') });
+    expect((await getScan('s2'))?.vehicleRead).toEqual(kept);
+    await confirmSeenElsewhere({ closeIds: [], at: 1, scanId: 's3', start: { scan: await late('s3'), observation: obs('s3') } });
+    expect((await getScan('s3'))?.vehicleRead).toEqual(kept);
+  });
+  it('gives way to the officer, and does not follow a corrected plate', async () => {
+    await saveScan({ ...await late('s4'), vehicleSource: 'officer', vehicleRead: { colour: 'Red' } });
+    expect((await getScan('s4'))?.vehicleRead).toEqual({ colour: 'Red' });
+    await saveScan({ ...await late('s5'), plate: 'CCC333', key: 'CCC333' });
+    expect((await getScan('s5'))?.vehicleRead).toEqual({ colour: 'Red' });
   });
 });

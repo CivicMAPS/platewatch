@@ -62,6 +62,7 @@ import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { scanLine, scanTitle } from '../../lib/scanLine';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
+import { logoArea, logoReads } from '../../lib/logoMake';
 import { patrolPhotos, within } from '../../lib/photoQueue';
 import { hasNativeOcr, readFrameMake, recognisePlateNative } from '../../lib/nativeOcr';
 import { ADDRESS_MATCH_REASON, type AddressMatch } from '../../lib/addressMatch';
@@ -493,12 +494,30 @@ export function scanView(params: Record<string, string>, app: App): View {
    * A make read after its sighting was saved at the read: fill the blank on the saved record (and its
    * timing's sightings). Optional work: a record since issued, corrected or removed is left alone.
    */
-  const saveLateMake = async (item: Queued, make: string, source: 'badge' | 'photo') => {
+  const saveLateMake = async (item: Queued, make: string, source: 'badge' | 'photo' | 'logo') => {
     const scanId = item.rt?.auto?.scanId ?? item.rt?.permit?.scanId;
     if (!scanId || !make) return;
     try {
-      if (await fillTimingMake(scanId, item.s.plate, make)) void logDiag('late_make', { plate: item.s.plate, scanId, make, source });
+      if (await fillTimingMake(scanId, item.s.plate, make, source === 'logo' ? 'logo' : undefined)) void logDiag('late_make', { plate: item.s.plate, scanId, make, source });
     } catch { /* the officer can still choose the make */ }
+  };
+  /**
+   * The logo read of the capture open in review, kept until its record is saved. The officer never
+   * waits for it: a read that ends after the save fills a blank make on the record.
+   */
+  interface LogoInReview { make: string; source?: 'logo'; ended: boolean; saved?: { id: string; plate: string } }
+  let logoRead: LogoInReview | null = null;
+  const readLogoInReview = (item: Queued, frame: HTMLCanvasElement, text: string) => {
+    logoRead = null;
+    const area = hasNativeOcr() && settings().logoReader ? logoArea(frame, item.s) : null;
+    if (!area) return;
+    const mine: LogoInReview = { make: '', ended: false };
+    logoRead = mine;
+    logoReads.add({ plate: item.s.plate, area, text, done: (make, source) => {
+      Object.assign(mine, { make, source, ended: true });
+      const late = mine.saved && makeForPlate(make, item.s.plate, mine.saved.plate);
+      if (late) void fillTimingMake(mine.saved!.id, mine.saved!.plate, late, source).catch(() => undefined);
+    } });
   };
   /** Opening a capture waits this long for its make: optional, so it never holds the officer up (review PW07). */
   const MAKE_WAIT_MS = 3_000;
@@ -508,9 +527,16 @@ export function scanView(params: Record<string, string>, app: App): View {
    */
   const readMakeThenRelease = (item: Queued) => patrolPhotos.add({
     read: async () => {
-      if (!hasNativeOcr() || makeFromText(item.badge ?? '')) return;
+      const badge = makeFromText(item.badge ?? ''), logo = settings().logoReader;
+      if (!hasNativeOcr() || (badge && !logo)) return;
       const response = await fetch(frameUrlFor(item.s));
-      if (response.ok) await saveLateMake(item, await readFrameMake(await fileToCanvas(await response.blob()), item.s), 'photo');
+      if (!response.ok) return;
+      const frame = await fileToCanvas(await response.blob());
+      const text = badge || await readFrameMake(frame, item.s);
+      const area = logo ? logoArea(frame, item.s) : null;
+      // A badge read on patrol is on the record already: its logo is read for the log only.
+      if (area) logoReads.add({ plate: item.s.plate, area, text, done: (make, source) => { if (!badge) void saveLateMake(item, make, source ?? 'photo'); } });
+      else await saveLateMake(item, text, 'photo');
     },
     release: () => void patrol.release({path:item.s.path}),
   });
@@ -1047,6 +1073,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       if (!make && hasNativeOcr()) {
         make = await within(readFrameMake(frame, item.s), MAKE_WAIT_MS, '');
       }
+      readLogoInReview(item, frame, make);
       ocr = {plate:plateInput,candidates,confidence:0,rawText:item.s.raw || plateInput,durationMs:0,engine:'patrol',...(make ? {make} : {}),...(item.s.state && item.s.stateSource !== 'inferred' ? {registrationState:item.s.state} : {})};
       // Field test 2026-12-08 item 2: the state format fix in patrol too (the native reader applies
       // it per frame; this covers a reading it left). The fix is primary, the raw read a variant.
@@ -1297,6 +1324,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     plateWarnings.clear();
     fromPatrol = false;
     reviewing = null;
+    logoRead = null;
     suggestions = [];
     dismissed = '';
     lookalikes = [];
@@ -1555,7 +1583,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     let colour = paintColour.get(p);
     if (colour === undefined) paintColour.set(p, (colour = p.frame && p.plateBox ? vehicleColour(p.frame, p.plateBox) : ''));
     const st = reviewState();
-    const auto = vehicleRead(makeForPlate(ocr?.make ?? '', ocr?.plate ?? '', plate), colour, st.state, st.stateSource);
+    const readMake = logoRead?.ended ? logoRead.make : ocr?.make ?? '';
+    const auto = vehicleRead(makeForPlate(readMake, ocr?.plate ?? '', plate), colour, st.state, st.stateSource, logoRead?.ended ? logoRead.source : undefined);
     const read = inherit ? inheritVehicle(inherit.first?.vehicleRead, auto) : auto;
     const autoMakeColour = { ...(auto?.make ? { make: auto.make } : {}), ...(auto?.colour ? { colour: auto.colour } : {}) };
     // OCR accuracy in the field: what was read against what the officer confirmed.
@@ -1563,8 +1592,10 @@ export function scanView(params: Record<string, string>, app: App): View {
     void logDiag('record', { listId: targetListId, observationId, engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '', stateSource: read?.stateSource ?? null,
       ...(fromPatrol && reviewing ? { captureScore: confidenceOf(reviewing).score, captureCorrected: normalisePlate(reviewing.s.plate) !== plate } : {}),
       ...(vc ? { variantsShown: vc.shown, variantChoice: vc.choice } : {}), ...(fromPatrol && reviewing?.votes ? { votes: reviewing.votes } : {}) });
+    const id = extra.id ?? (captureId ??= uid());
+    if (logoRead) logoRead.saved = { id, plate };
     return {
-      id: extra.id ?? (captureId ??= uid()),
+      id,
       listId: targetListId,
       observationId,
       plate,
@@ -2946,6 +2977,7 @@ export function scanView(params: Record<string, string>, app: App): View {
           const fresh = await getScan(id);
           if (!fresh) continue;
           const rec: ScanRecord = { ...fresh, vehicleRead: { ...fresh.vehicleRead, make, colour }, vehicleSource: 'officer' };
+          delete rec.vehicleRead!.makeSource;
           if (!make) delete rec.vehicleRead!.make;
           if (!colour) delete rec.vehicleRead!.colour;
           await saveScan(rec);

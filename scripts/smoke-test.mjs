@@ -2650,7 +2650,7 @@ async function main() {
     p2.on('pageerror', (e) => problems.push(`patrol page: ${e.message}`));
     p2.on('console', (m) => { if (m.type() === 'error') problems.push(`patrol page: ${m.text()}`); });
     await p2.evaluateOnNewDocument(() => {
-      const methods = ['start', 'stop', 'alert', 'release', 'readText', 'deviceStatus', 'permissionHealth', 'openAppSettings', 'showAlert', 'closeAlert', 'showConfirm', 'hidePanel', 'showPanel', 'removeListener'];
+      const methods = ['start', 'stop', 'alert', 'release', 'readText', 'readLogo', 'deviceStatus', 'permissionHealth', 'openAppSettings', 'showAlert', 'closeAlert', 'showConfirm', 'hidePanel', 'showPanel', 'removeListener'];
       const fake = { calls: [], cbs: {}, n: 0 };
       fake.emit = (event, data) => { for (const c of Object.values(fake.cbs)) if (c.event === event) c.callback(data); };
       window.__patrol = fake;
@@ -2661,6 +2661,7 @@ async function main() {
           if (method === 'removeListener') { delete fake.cbs[options.callbackId]; return undefined; }
           if (method === 'deviceStatus') return { battery: 0.9, charging: false, batteryTemperature: 30, thermal: 0 };
           if (method === 'readText') throw new Error('no native OCR in the smoke test');
+          if (method === 'readLogo') return { make: 'Mazda', why: 'read', guess: 'Mazda', sure: 0.97, found: 0.9, durationMs: 60 };
           if (method === 'stop') setTimeout(() => fake.emit('finished', {}), 0);
           return undefined;
         },
@@ -2679,7 +2680,7 @@ async function main() {
         const d = e.target.result;
         const tx = d.transaction(['kv', 'lists', 'observations'], 'readwrite');
         let old;
-        tx.objectStore('kv').get('settings').onsuccess = (ev) => { old = ev.target.result; tx.objectStore('kv').put({ ...old, officerNumber: '4471' }, 'settings'); };
+        tx.objectStore('kv').get('settings').onsuccess = (ev) => { old = ev.target.result; tx.objectStore('kv').put({ ...old, officerNumber: '4471', logoReader: true }, 'settings'); };
         tx.objectStore('lists').getAll().onsuccess = (ev) => {
           for (const list of ev.target.result.filter(l => l.type === 'allow')) {
             const permit = list.entries.find(entry => entry.plate === 'RES001');
@@ -2798,6 +2799,12 @@ async function main() {
     await p2.click('[data-testid=check]');
     await p2.waitForSelector('[data-testid=advance-stay]', { visible: true, timeout: 5000 });
     await p2.click('[data-testid=advance-stay]');
+    // Logo reader (test setting on): the make from the logo is on the plate accepted without review
+    // and on the reviewed one, noted as from the logo.
+    await p2.waitForFunction(() => new Promise((res) => {
+      indexedDB.open('platewatch').onsuccess = (e) => { e.target.result.transaction('scans').objectStore('scans').getAll().onsuccess = (ev) => res(['LKT308', 'QVN358'].every((plate) => ev.target.result.some((x) => x.plate === plate && x.vehicleRead?.make === 'Mazda' && x.vehicleRead.makeSource === 'logo'))); };
+    }), { timeout: 20000, polling: 500 });
+    if (!(await calls('readLogo')).every((c) => c.image?.startsWith('data:image/jpeg'))) throw new Error('the logo reader was not given a picture');
     await sleep(3000);
     await p2.click('[data-testid=next-scan]');
     await waitPlate('HTD453');

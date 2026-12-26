@@ -608,8 +608,8 @@ export async function savePermitOnScan<T extends { scan: ScanRecord; flag: Plate
  * A make read after the sighting was saved, on it and its timing's other sightings: blanks only.
  * Nothing when the source has a make by now or the officer set its vehicle (review PW06).
  */
-export async function fillTimingMake(scanId: string, plate: string, make: string): Promise<number> {
-  return updateTimingSightings(scanId, plate, (row) => withReadMake(row, make), true);
+export async function fillTimingMake(scanId: string, plate: string, make: string, makeSource?: 'logo'): Promise<number> {
+  return updateTimingSightings(scanId, plate, (row) => withReadMake(row, make, makeSource), true);
 }
 
 /**

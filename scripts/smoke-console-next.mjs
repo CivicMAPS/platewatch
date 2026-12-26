@@ -364,6 +364,11 @@ async function main() {
     await clickUntil(p, '[data-panel-alert=c1-dash] [data-act=acknowledge]', shown('[data-panel-alert=c1-dash][data-status=acknowledged]'));
     await until(() => p.evaluate(() => !document.documentElement.dataset.siren), 'the siren to stop from the dashboard');
     check(true, 'Acknowledge from the panel stops the siren', 'acknowledged');
+    // The notices' scans are dated 20 minutes before issue, which is yesterday just after midnight in Melbourne.
+    { const db = new pg.Client({ connectionString: DB }); await db.connect();
+      const { table_schema: schema } = (await db.query("select table_schema from information_schema.tables where table_name = 'scans' and table_schema like 'platewatch\\_%'")).rows[0];
+      await db.query(`update "${schema}".scans set captured_at = now() where id like 'smoke-scan-%'`);
+      await db.end(); }
     await clickUntil(p, '[data-testid=toggle-sightings]', there('[data-mark^="s:"]'));
     await p.screenshot({ path: join(shots, 'console-next-dashboard-sightings.png') });
     // A group zooms in until it is one dot (or the closest zoom), which opens the sighting drawer.

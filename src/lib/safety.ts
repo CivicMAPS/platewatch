@@ -10,6 +10,7 @@
  * pop-up again: the officer cannot get past it without answering.
  */
 import { getKv, putHotEvent, putKv, uid } from './db';
+import { logDiagAlways } from './diagnostics';
 import { feedback } from './feedback';
 import { geo } from './geo';
 import { hitEvent, hitPayload, responseEvent } from './hotlist';
@@ -337,6 +338,25 @@ async function pushSoftCode1(groupId: string): Promise<void> {
   }
 }
 
+/**
+ * Field diagnostics for a Code 1 (owner's field test, 26/12/2026: the export held no trace of it).
+ * Always recorded, like app updates. Only the step, the start of the alert's id (to match the two
+ * handsets) and how it went: never a name, an officer number, a plate, a reason typed or a position.
+ */
+function logCode1(step: string, id: string, data: Record<string, unknown> = {}): void {
+  void logDiagAlways('code1', { step, alert: id.slice(0, 8), ...data });
+}
+const why = (e: unknown) => { const x = e as { status?: unknown; code?: unknown }; return { ...(typeof x?.status === 'number' ? { status: x.status } : {}), ...(typeof x?.code === 'string' ? { code: x.code } : {}) }; };
+/** Sends tried for the current Code 1, and the alerts whose acknowledgement or alarm is recorded. */
+let code1Attempts = { id: '', n: 0 };
+const code1Logged = new Set<string>();
+function logOnce(step: string, id: string): void {
+  const key = `${step}:${id}`;
+  if (code1Logged.has(key)) return;
+  code1Logged.add(key);
+  logCode1(step, id);
+}
+
 /** Code 1 (duress). Kept and retried until the host accepts it. */
 export async function raiseCode1(args: { cause: string; hit?: HotHitPayload; officerNumber?: string }): Promise<void> {
   const raisedAt = Date.now();
@@ -348,6 +368,7 @@ export async function raiseCode1(args: { cause: string; hit?: HotHitPayload; off
   const prev = state.code1;
   const earlier = [...(state.code1Earlier ?? []), ...(prev && prev.status !== 'unavailable' ? [{ id: prev.id, ...(prev.officerNumber ? { officerNumber: prev.officerNumber } : {}), ...(prev.cancelRequested ? { cancelRequested: prev.cancelRequested } : {}), at: inFlight.has(prev.id) ? RAISING : prev.at }] : [])];
   set({ code1Earlier: earlier, code1: { id: uid(), cause: args.cause, ...(args.hit ? { hit: args.hit } : {}), ...(officer ? { officerNumber: officer } : {}), raisedAt, status: 'sending', at: raisedAt } });
+  logCode1('pressed', state.code1!.id, { cause: args.cause, hasOfficer: !!officer, hasLocation: !!freshLocation(args.hit?.location ?? null) });
   geo.start();
   await sendCode1();
 }
@@ -362,13 +383,19 @@ async function sendCode1(): Promise<void> {
   if (!c || c.status === 'sent' || inFlight.has(c.id)) return;
   if (c.cancelRequested) return reconcileCancel();
   const raise = host()?.raiseCode1;
-  if (!raise) return set({ code1: { ...c, status: 'unavailable', at: Date.now() } });
+  if (!raise) {
+    if (c.status !== 'unavailable') logCode1('unavailable', c.id);
+    return set({ code1: { ...c, status: 'unavailable', at: Date.now() } });
+  }
+  const attempt = code1Attempts.id === c.id ? code1Attempts.n + 1 : 1;
+  code1Attempts = { id: c.id, n: attempt };
   inFlight.add(c.id);
   // The host's id is the one that counts: it may merge this Code 1 into one already raised for the
   // same hit (another tab answered first), and every later cancel and location goes to that id.
   let id = c.id;
   try {
     const out = await raise({ id: c.id, ...(c.hit ? { hit: c.hit } : {}), cause: c.cause, at: c.raisedAt, location: freshLocation(c.hit?.location ?? null), ...(c.officerNumber ? { officerNumber: c.officerNumber } : {}) });
+    logCode1('sent', out?.id || c.id, { attempt, sinceMs: Date.now() - c.raisedAt, ...(out?.id && out.id !== c.id ? { raisedAs: c.id.slice(0, 8) } : {}) });
     if (state.code1?.id === c.id) {
       id = out?.id || c.id;
       set({ code1: { ...state.code1, id, status: 'sent', at: Date.now() } });
@@ -376,6 +403,8 @@ async function sendCode1(): Promise<void> {
       void pollLive();
     } else settledEarlier(c.id, out?.id || c.id);
   } catch (e) {
+    // Retried every 10 s: the first three failures, then one a minute.
+    if (attempt <= 3 || attempt % 6 === 0) logCode1('failed', c.id, { attempt, sinceMs: Date.now() - c.raisedAt, ...why(e) });
     if (state.code1?.id === c.id) set({ code1: { ...state.code1, status: 'failed', at: Date.now(), error: (e as Error).message, unknownHandset: (e as { code?: string }).code === 'unknown_device' } });
     else settledEarlier(c.id, c.id);
   } finally {
@@ -394,15 +423,16 @@ async function sendCode1(): Promise<void> {
  */
 export async function cancelCode1(reason: string): Promise<void> {
   const c = state.code1;
-  const why = reason || 'raised in error';
+  const because = reason || 'raised in error';
+  if (c) logCode1('cancel_pressed', c.id, { sendStatus: c.status });
   // Every Code 1 this handset raised and the host may hold is cancelled with this one.
-  const earlier = (state.code1Earlier ?? []).map((e) => (e.cancelRequested ? e : { ...e, cancelRequested: why }));
+  const earlier = (state.code1Earlier ?? []).map((e) => (e.cancelRequested ? e : { ...e, cancelRequested: because }));
   if (!host()?.cancelCode1) return set({ code1: null, code1Earlier: [] });
   set({ code1Earlier: earlier });
   void reconcileEarlier();
   if (!c) return;
   if (c.status === 'unavailable') return set({ code1: null });
-  set({ code1: { ...c, cancelRequested: why } });
+  set({ code1: { ...c, cancelRequested: because } });
   await reconcileCancel();
 }
 
@@ -441,8 +471,12 @@ async function reconcileCancel(): Promise<void> {
   try {
     await cancel(c.id, c.cancelRequested, c.officerNumber);
   } catch (e) {
-    if ((e as { status?: number }).status !== 404) return; // keep it and retry with the 10 s loop
+    if ((e as { status?: number }).status !== 404) {
+      logOnce('cancel_failed', c.id);
+      return; // keep it and retry with the 10 s loop
+    }
   }
+  logCode1('cancelled', c.id);
   if (state.code1?.id === c.id) set({ code1: null });
 }
 
@@ -505,7 +539,11 @@ async function pollLive(): Promise<void> {
     liveAppliedSeq = seq;
     const patch: Partial<SafetyState> = { own: out.own, branch: withPendingReceipts(out.branch_code1, seq), lastLiveAt: Date.now() };
     const mine = state.code1 && out.own.find((a) => a.id === state.code1!.id);
-    if (mine && !OPEN.has(mine.status)) patch.code1 = null;
+    if (mine?.acknowledgedBy) logOnce('acknowledged', mine.id);
+    if (mine && !OPEN.has(mine.status)) {
+      logCode1('closed', mine.id, { status: mine.status });
+      patch.code1 = null;
+    }
     const earlier = state.code1Earlier ?? [];
     const stillOpen = earlier.filter((e) => { const a = out.own.find((x) => x.id === e.id); return a ? OPEN.has(a.status) : asked <= e.at; });
     if (stillOpen.length !== earlier.length) patch.code1Earlier = stillOpen;
@@ -519,6 +557,7 @@ async function pollLive(): Promise<void> {
 /** Branch Code 1 not yet received: repeat the alarm until the officer presses RECEIVED. */
 function syncAlarm(): void {
   const ringing = ringingBranchCode1();
+  if (ringing) logOnce('alarm_on', ringing.id);
   if (ringing && !alarmTimer) {
     feedback('alarm', { vibrate: true, sound: true });
     alarmTimer = setInterval(() => feedback('alarm', { vibrate: true, sound: true }), 2500);
@@ -544,10 +583,12 @@ async function sendReceipt(id: string): Promise<void> {
   receiptsSending.add(id);
   try {
     await send(id);
+    logCode1('receipt_sent', id);
     receiptsPending.delete(id);
     receiptsSent.set(id, liveRequestSeq);
     set({ branch: state.branch.map((a) => (a.id === id ? { ...a, receiptPending: false } : a)) }, false);
   } catch {
+    logOnce('receipt_failed', id);
     /* kept pending: sent again with the next poll */
   } finally {
     receiptsSending.delete(id);
@@ -570,6 +611,7 @@ function withPendingReceipts(branch: LiveAlert[], seq: number): LiveAlert[] {
 }
 
 export async function receiveCode1(id: string): Promise<void> {
+  logCode1('received_pressed', id);
   receiptsPending.add(id);
   set({ branch: state.branch.map((a) => (a.id === id ? { ...a, received: true, receiptPending: true } : a)) }, false);
   syncAlarm();
@@ -587,6 +629,9 @@ export async function hotProfile(plate: string, entryId: string): Promise<HotPro
 }
 
 /** Test hooks. */
+export function retryCode1Now(): Promise<void> {
+  return sendCode1();
+}
 export async function checkDeadline(now: number): Promise<void> {
   tick(now);
   await new Promise((r) => setTimeout(r, 0));
@@ -597,6 +642,8 @@ export async function flushDeliveries(now: number): Promise<void> {
 export function resetSafety(): void {
   state = { deliveries: [], pending: null, waiting: [], code1: null, code1Earlier: [], own: [], branch: [], sentHits: [] };
   resolvers.clear();
+  code1Logged.clear();
+  code1Attempts = { id: '', n: 0 };
   cancelling.clear();
   liveRequestSeq = 0;
   liveAppliedSeq = 0;

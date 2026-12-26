@@ -1003,12 +1003,36 @@ async function main() {
   const sosBox = await page.$eval('[data-testid=camera-sos]', (b) => { const r = b.getBoundingClientRect(); return [r.width, r.height]; });
   if (sosBox[0] < 44 || sosBox[1] < 44) throw new Error(`SOS target too small: ${sosBox}`);
   await page.click('[data-testid=camera-sos]');
-  await page.waitForSelector('[data-testid=code1-own][data-status=unavailable]', { visible: true, timeout: 10000 });
-  await waitText('use the radio duress button now');
+  await page.waitForSelector('[data-testid=code1-bar][data-status=unavailable]', { visible: true, timeout: 10000 });
+  await waitText('press radio duress');
+  // Owner 26/12/2026: the bar covers nothing (the camera's own bar moves below it) and its line is whole.
+  {
+    const before = page.viewport();
+    for (const width of [320, 360, 412]) {
+      await page.setViewport({ width, height: 800, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+      for (const scale of ['100%', '130%']) {
+        const r = await page.evaluate((scale) => {
+          document.documentElement.style.fontSize = scale;
+          const box = (id) => document.querySelector(`[data-testid=${id}]`).getBoundingClientRect();
+          const bar = box('code1-bar'), line = document.querySelector('[data-testid=code1-line]');
+          const out = { barBottom: bar.bottom, sosTop: box('camera-sos').top, whole: box('code1-line').bottom <= bar.bottom && line.parentElement.getBoundingClientRect().top >= bar.top && line.scrollWidth <= line.clientWidth, timer: document.querySelector('[data-testid=code1-elapsed]').textContent };
+          document.documentElement.style.fontSize = '';
+          return out;
+        }, scale);
+        if (r.sosTop < r.barBottom || !r.whole || !/^\d\d:\d\d$/.test(r.timer)) throw new Error(`Code 1 bar at ${width} px, text ${scale}: ${JSON.stringify(r)}`);
+      }
+    }
+    await page.setViewport(before);
+  }
   await shot('camera-sos');
-  page.once('dialog', (d) => void d.accept('test'));
+  await page.click('[data-testid=code1-bar]');
+  await page.waitForSelector('[data-testid=code1-card]', { visible: true });
+  await shot('code1-card');
+  await page.click('[data-testid=code1-back]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid=code1-card]') && document.querySelector('[data-testid=code1-bar]'));
+  await page.click('[data-testid=code1-bar]');
   await page.click('[data-testid=code1-cancel]');
-  await page.waitForFunction(() => !document.querySelector('[data-testid=code1-own]'), { timeout: 10000 });
+  await page.waitForFunction(() => !document.querySelector('[data-testid=code1-bar]') && !document.documentElement.hasAttribute('data-code1'), { timeout: 10000 });
   log('SOS on the camera (≥ 44 px): Code 1 raised from the camera; no dispatch connection → use the radio; cancelled');
   // Owner 25/12/2026: whatever the status row says (here poor GPS and diagnostics), SOS is whole and
   // on screen, nothing covers it, and the list name still shows.

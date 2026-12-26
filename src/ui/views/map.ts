@@ -931,7 +931,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     },
     render() {
       const online = state !== 'fallback';
-      return html`<div class="flex h-[calc(100dvh-env(safe-area-inset-bottom))] flex-col bg-primary-dark pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
+      return html`<div class="flex h-[calc(100dvh-env(safe-area-inset-bottom))] flex-col bg-primary-dark pt-[var(--safe-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
         <main class="relative min-h-0 flex-1 overflow-hidden" data-testid="patrol-map">
           ${online
             ? html`<div class="h-full" role="region" aria-label="Google Maps patrol map" ${ref(canvasHost)}></div>

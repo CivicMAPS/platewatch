@@ -313,9 +313,10 @@ try {
   assert.match(await page.$eval(panel, el => el.textContent), /SECOND/);
   // Isolated standalone build, with no backend configured.
   await page.click('[data-testid=map-duress]');
-  await page.waitForSelector('[data-testid=code1-own][data-status=unavailable]');
+  await page.waitForSelector('[data-testid=code1-bar][data-status=unavailable]');
   assert.equal(await page.$eval('[data-testid=map-duress]', el => el.disabled), true);
-  page.once('dialog', d => void d.accept('test'));
+  await page.click('[data-testid=code1-bar]');
+  await page.waitForSelector('[data-testid=code1-cancel]');
   await page.click('[data-testid=code1-cancel]');
   await page.waitForFunction(() => !document.querySelector('[data-testid=map-duress]').disabled);
   await page.evaluate(() => { location.hash = '#/lists'; });

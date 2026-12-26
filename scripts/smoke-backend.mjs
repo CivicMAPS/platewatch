@@ -744,17 +744,28 @@ async function main() {
   await field2.waitForSelector('[data-testid=code1-alarm] a', { visible: true, timeout: 15000 });
   await shot(field2, 'branch-code1-alarm-pin');
   await tap(field2, '[data-testid=code1-received]');
+  // Owner 26/12/2026: a colleague's Code 1 is a bar like the officer's own; it covers nothing, and a tap says where.
   await field2.waitForSelector('[data-testid=code1-branch-banner]', { visible: true, timeout: 10000 });
+  await shot(field2, 'branch-code1-bar');
+  const under = await field2.evaluate(() => { const bar = document.querySelector('[data-testid=code1-branch-banner]').getBoundingClientRect(); const line = document.querySelector('[data-testid=code1-branch-line]'); const head = document.querySelector('#app header')?.firstElementChild?.getBoundingClientRect(); return { bar: bar.bottom, head: head?.top ?? null, line: line.textContent, whole: line.scrollHeight <= line.clientHeight + 1 }; });
+  if (!under.whole || (under.head !== null && under.head < under.bar)) throw new Error(`colleague's Code 1 bar: ${JSON.stringify(under)}`);
+  await tap(field2, '[data-testid=code1-branch-banner]');
+  await field2.waitForSelector('[data-testid=code1-branch-map]', { visible: true, timeout: 10000 });
+  await shot(field2, 'branch-code1-card');
+  await tap(field2, '[data-testid=code1-back]');
   await focus(app);
   await app.waitForSelector('[data-testid=hot-soft-status][data-status=code1]', { timeout: 20000 });
   log('dispatch requested a radio response; none → Code 1: alarm with location on officer 5123 (team B) → received; officer 4471 told help is coming');
 
   // 8e. The officer answers late; Code 1 acknowledged by dispatch and cleared with an outcome.
   await tap(app, '[data-testid=hot-safe-clear]');
-  await app.waitForSelector('[data-testid=code1-own-escalated]', { visible: true, timeout: 10000 });
+  await app.waitForSelector('[data-testid=code1-bar][data-kind=escalated][data-acknowledged=false]', { visible: true, timeout: 10000 });
   await shot(app, 'own-code1-banner');
   await panelAct(disp, 'code1', 'acknowledge');
   await until('Code 1 acknowledged', async () => (await consoleApi('GET', '/api/console/alerts', 'D1')).alerts.some((x) => x.kind === 'code1' && x.status === 'acknowledged'));
+  await focus(app);
+  await app.waitForSelector('[data-testid=code1-bar][data-acknowledged=true]', { visible: true, timeout: 20000 });
+  await shot(app, 'own-code1-acknowledged');
   await openTab(cons, 'live');
   // An alert's detail opens whole: officer, location and life cycle, no script error (Codex review, PR 27).
   await panelAct(cons, 'code1', 'open');
@@ -782,7 +793,7 @@ async function main() {
   if (await field2.$('[data-testid=backend-disconnect]')) throw new Error('disconnect still offered after disconnecting');
   log('a configured handset disconnects: URL and token cleared, still cleared after reopening');
   await focus(app);
-  await app.waitForFunction(() => !document.querySelector('[data-testid=code1-own-escalated]'), { timeout: 20000 });
+  await app.waitForFunction(() => !document.querySelector('[data-testid=code1-bar]'), { timeout: 20000 });
   const detail = await consoleApi('GET', `/api/console/alerts/${c1.id}`, 'CL1');
   const actions = detail.events.map((e) => e.action);
   for (const want of ['code1_raised', 'alarm_received', 'code1_acknowledged', 'code1_cleared']) if (!actions.includes(want)) throw new Error(`Code 1 life cycle missing ${want}: ${actions}`);

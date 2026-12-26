@@ -981,3 +981,39 @@ approval sees only the alerts it raised: approve the genuine ones in the console
 
 **Rollback.** Set the service back to task definition `:31`: that image runs on this schema (R3). It also accepts
 unsigned requests again, so it brings 1.9.2 handsets back. Or restore `pre-v1100-20261226`, losing later writes.
+
+## 30. Deploy log, 26/12/2026: `5356911` (1.11.0)
+
+Agent-run (Claude Code) on the owner's word (26/12/2026: "yes, mark #189 ready, merge once clear, then deploy 1.11.0",
+"yes, the testers have been told", then "go live once the rehearsal and apk both pass"). It deploys `main` at
+`5356911636f14dc09ce47b357bb21574758dffed`.
+
+**What it contains:** everything merged since 1.10.0: the Code 1 bar, diagnostics, console siren and patrol camera start
+(#182), a stray leading L, I, 1, E or T dropped before a VIC plate (#183), shared hot lists across councils (#184),
+confident plate reads accepted on a fix of up to 10 m and 2 s (#186), the O and Q readings offered at review (#187), the
+silent Q tail check (#188) and version 1.11.0 (#189). #181 and #185 changed documents and tests. The server change is
+#184. Nothing under `deploy/` or `migrations/` changed. The camera work is native code, so 1.11.0 is a **new APK**.
+
+**Migrations:** none.
+
+**How it was run:** as in §29.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `5356911` (test, backend, infrastructure, apk). #189's head `9459bd6`: CI green, Codex completed with no findings | Green |
+| P2 | Notice to the testers that sync may pause | Confirmed by the owner before P5 |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:32` (image `885f0285…`, rollout `COMPLETED`, 1.10.0); manual snapshot `pre-v1110-20261226` (20:14 UTC) | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `cdk deploy --method=prepare-change-set` (`pw-5356911-v1110`) to publish the image, and a field-by-field template comparison | `PlateWatchDns`: no differences. `PlateWatchApp`: image `885f0285…` → `752d5f9478fbb8fe858d884605bb7e46fd5270ee398fa99fda5b6b0b3f81de29` and CDK's own analytics metadata, nothing else; 3 changes omitted as mangled non-ASCII text. Change set deleted unexecuted |
+| R1 | Restored `pre-v1110-20261226` to `platewatch-rehearsal-v1110` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `752d5f94…`, live configuration with `PGHOST` pointed at the copy | No migrations; `listening`; no error lines |
+| R3 | One-off task, previous image `885f0285…`, against the same copy | `listening`; no error lines |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the live task definition was still `:32` and the synthesised template holds `752d5f94…` | Stack `UPDATE_COMPLETE` (20:31 UTC) |
+| P6 | Rollout | Task definition `:33`, rollout `COMPLETED`, 1 of 1 running on `752d5f94…`, no failed tasks. Task log: `listening on :8787`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, 1.11.0, features unchanged, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/`, `/api/app/release` 200 |
+| Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
+| P8 | Handset smoke checks (§5), plus: 1.10.0 installs the 1.11.0 APK, a shared hot list warns another council's officer, the Code 1 bar and console siren, patrol camera start, automatic reads at up to 10 m, both O and Q readings at review, `tails` in a diagnostics export, and the checks still open in §29 | Open |
+| P10 | Tag `v1.11.0` on `5356911`, by the owner's GitHub release "PlateWatch 1.11.0" | Done 26/12/2026. Tag build (run 52006639548) green. Published for in-app updates 20:55 UTC as an APK: version code 888, signed with the same key as 1.10.0 (`bf5ef83e…`). The APK and web bundle downloaded from the live server match their SHA-256 |
+
+**Rollback.** Set the service back to task definition `:32`: that image runs on this schema (R3). Or restore
+`pre-v1110-20261226`, losing later writes.

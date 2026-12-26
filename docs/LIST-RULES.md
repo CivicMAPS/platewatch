@@ -65,10 +65,16 @@ and the console could not open a list to see or fix its entries. Now:
 - **Only hot lists cross between councils**, in testing too. A list that names no council belongs
   to the council the handset is registered to.
 - **Shared hot lists** (`src/lib/sharedHotLists.ts`, `server/sharedHotLists.ts`): every handset also
-  checks plates against the other councils' hot lists. Only the plate, vehicle, risk level, alert
-  message and council code cross. The owner description, notes, risk tags, list name, officers, hits
+  checks plates against the other councils' hot lists. Only the plate, vehicle, risk level, risk
+  tags, alert message and council code cross. The owner description, notes, list name, officers, hits
   and Code 1 stay with the reporting council. They are not shown on Lists, cannot be edited and are
   not in backups; a match says "Reported by" the council. A hit is recorded by the officer's own council.
+- **Only the author changes a hot-list entry.** The console shows the other councils' entries under
+  **Lists → Other councils' hot lists**. An edit there saves the council's own version in its own hot
+  list (one per plate, marked "Our version of COPP's"): it is that version's author and can edit or
+  delete only that. The original is untouched and still alerts, and the version is shared like any other
+  entry. Where a plate is on several lists, the pop-up shows the highest risk first, then the officer's
+  own council's entry.
 - **Show all councils** on Lists and Choose list lifts the filter until the app restarts or the
   setting changes. The officer's own open timings always stay on the map, and still alert.
 - Notices are issued for the registered council. The issue wizard warns when the kerb recorded on the

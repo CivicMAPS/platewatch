@@ -3,13 +3,17 @@
  * this server. They are read from each context's own schema when asked for, so an edit or deletion
  * reaches every council at its handsets' next sync and no copy is kept.
  *
- * Only what the owner named crosses: plate, vehicle, risk level, alert message and reporting council.
+ * Only what the owner named crosses: plate, vehicle, risk level, risk tags, alert message and reporting council.
  * Fields are picked one by one, so a field added to an entry later stays private until chosen here.
+ *
+ * Authorship (owner 26/12/2026): only the council that wrote an entry edits or deletes it, so nothing here
+ * writes to another context. Another council's edit is its own version, kept in its own list
+ * (`POST /api/console/hot-lists/branch`, server/lists.ts), which it alone edits and deletes.
  */
 import { createHash } from 'node:crypto';
 import type { SharedHotGroup } from '../src/lib/sharedHotLists';
 import { isValidPlate, normalisePlate, plateKey } from '../src/lib/plate';
-import type { HotEntry, RiskLevel } from '../src/lib/types';
+import { RISK_TAGS, type HotEntry, type RiskLevel } from '../src/lib/types';
 import type { Db } from './db';
 import type { Ctx, Router } from './http';
 import type { ListMode } from './lists';
@@ -18,7 +22,7 @@ import type { ListMode } from './lists';
 export interface HotListSource { contextId: string; council: string; db: Db; mode: ListMode }
 
 /** Changed when what is shared changes, so handsets fetch it again. */
-const FORMAT = 1;
+const FORMAT = 2;
 const RISK_LEVELS: readonly string[] = ['caution', 'high', 'extreme'];
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -32,7 +36,7 @@ export function sharedEntry(contextId: string, listId: string, raw: unknown): Ho
   return {
     // Its own id: two councils may hold the same imported entry, and each must alert.
     id: `sh-${sha(JSON.stringify([contextId, listId, e.id, plate])).slice(0, 32)}`,
-    plate, key: plateKey(plate), risks: [],
+    plate, key: plateKey(plate), risks: Array.isArray(e.risks) ? RISK_TAGS.filter((t) => (e.risks as unknown[]).includes(t)) : [],
     riskLevel: (RISK_LEVELS.includes(e.riskLevel as string) ? e.riskLevel : 'caution') as RiskLevel,
     registrationType: text(e.registrationType, 40), make: text(e.make, 100), bodyType: text(e.bodyType, 40), colour: text(e.colour, 100),
     notes: '', ...(alertMessage ? { alertMessage } : {}), addedAt: 0,

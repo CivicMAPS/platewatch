@@ -1,6 +1,6 @@
 /**
  * Shared hot lists (owner 26/12/2026): every council's hot lists reach every council's handsets, with
- * nothing but the plate, vehicle, risk level, alert message and council code. Made-up data only.
+ * nothing but the plate, vehicle, risk level, risk tags, alert message and council code. Made-up data only.
  */
 import { randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
@@ -32,10 +32,10 @@ const entry = (plate: string, o: Record<string, unknown> = {}) => ({
 });
 
 describe('what of an entry is shared', () => {
-  it('only the plate, vehicle, risk level and alert message', () => {
-    const e = sharedEntry('ctx', 'l1', entry('ABC123'))!;
+  it('only the plate, vehicle, risk level, risk tags and alert message', () => {
+    const e = sharedEntry('ctx', 'l1', entry('ABC123', { risks: ['weapon_sighted', 'PRIVATE tag'] }))!;
     expect(e).toEqual({
-      id: expect.stringMatching(/^sh-[0-9a-f]{32}$/), plate: 'ABC123', key: 'ABC123', risks: [], riskLevel: 'high',
+      id: expect.stringMatching(/^sh-[0-9a-f]{32}$/), plate: 'ABC123', key: 'ABC123', risks: ['weapon_sighted'], riskLevel: 'high',
       registrationType: 'private', make: 'Toyota', bodyType: 'wagon', colour: 'Blue', notes: '', alertMessage: 'Do not approach', addedAt: 0,
     });
     expect(JSON.stringify(e)).not.toContain('PRIVATE');
@@ -92,6 +92,14 @@ describe('on the handset', () => {
     await enqueueLists(() => true);
     expect(await getOutbox()).toEqual([]);
     expect(await (await createBackup(true, 'test')).text()).not.toContain('ABC123');
+  });
+
+  it("one alert for a plate on several councils' lists: highest risk first, own entry first on a tie", async () => {
+    await syncNow();
+    const own = (riskLevel: string) => ({ id: 'own', type: 'hot', name: 'Ours', notes: '', createdAt: 0, updatedAt: 0, source: { origin: 'system' }, entries: [{ ...entry('ABC123'), riskLevel }] }) as never;
+    const shared = await getSharedHotLists();
+    const first = (riskLevel: string) => findHotHits('ABC123', [own(riskLevel), ...shared])[0]!.list.name;
+    expect([first('high'), first('extreme'), first('caution')]).toEqual(['Ours', 'Ours', 'COPP hot list']);
   });
 
   it('asks with the version held; a removal at the other council clears the entry here', async () => {
@@ -177,7 +185,7 @@ describe.runIf(!!URL_)('on the server (PostgreSQL)', () => {
     const r = await get('com');
     expect(plates(r)).toEqual({ copp: ['COPP11', 'OFF111'], cos: ['COS111'] });
     expect(r.text).not.toContain('PRIVATE');
-    expect(r.text).not.toContain('weapon_sighted');
+    expect(r.text).toContain('weapon_sighted');
   });
 
   it("leaves officers' own lists out in EnforcementMAPS mode", async () => {
@@ -196,6 +204,59 @@ describe.runIf(!!URL_)('on the server (PostgreSQL)', () => {
     expect(plates(second).cos).toEqual(['COS222']);
     await put('cos', 'h1', [], { deleted: true });
     expect(plates(await get('com', second.json.rev))).toEqual({ copp: ['COPP11', 'OFF111'] });
+  });
+
+  describe('authorship (owner 26/12/2026): only the author edits or deletes an entry', () => {
+    const staff = async (c: Council, method: string, path: string, body?: unknown, id = 'S1') => {
+      const res = await fetch(`http://127.0.0.1:${(servers[c].address() as AddressInfo).port}${path}`, { method, headers: { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': id, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+      return { status: res.status, json: await res.json() as any };
+    };
+    const from = async (plate: string) => (await staff('com', 'GET', '/api/console/hot-lists/shared')).json.groups.flatMap((g: any) => g.entries).find((e: any) => e.plate === plate);
+    const held = async (c: Council, id: string) => (await dbs[c].query('select body, change_no from lists where id = $1', [id])).rows[0];
+    beforeAll(async () => {
+      for (const [id, role] of [['S1', 'team_supervisor'], ['D1', 'dispatch']]) await dbs.com.query('insert into staff (id, name, role) values ($1,$2,$3)', [id, `Demo ${id}`, role]);
+    });
+
+    it("another council's edit becomes its own version; the original is untouched and outlives it", async () => {
+      const original = await held('copp', 'h1');
+      const seen = await from('COPP11');
+      expect(JSON.stringify(seen)).not.toContain('PRIVATE');
+      const made = await staff('com', 'POST', '/api/console/hot-lists/branch', { from: seen.id, listId: 'own', entry: { plate: 'ZZZ999', riskLevel: 'extreme', alertMessage: 'Our message', id: 'x' } });
+      expect(made).toMatchObject({ status: 200, json: { id: 'own' } });
+      const ours = (await held('com', 'own')).body.entries.find((e: any) => e.id === made.json.entryId);
+      // The plate stays the original's.
+      expect(ours).toMatchObject({ plate: 'COPP11', riskLevel: 'extreme', risks: ['weapon_sighted'], alertMessage: 'Our message', branchOf: 'copp' });
+      expect(await held('copp', 'h1')).toEqual(original);
+      // One version per plate, and the console is told where it is.
+      expect((await from('COPP11')).ours).toEqual({ id: 'own', name: 'PRIVATE list name' });
+      expect(await staff('com', 'POST', '/api/console/hot-lists/branch', { from: seen.id, entry: {} })).toMatchObject({ status: 409, json: { error: 'already_ours' } });
+      expect((await dbs.com.query("select data from audit_log where action = 'hot_entry_branched'")).rows).toEqual([{ data: { plate: 'COPP11', from: 'copp' } }]);
+
+      // Deleting it removes this council's version only.
+      const own = await staff('com', 'GET', '/api/console/lists/own');
+      const put = await staff('com', 'PUT', '/api/console/lists/own', { baseUpdatedAt: own.json.updatedAt, list: { name: 'Ours', notes: '', entries: own.json.list.entries.filter((e: any) => e.plate !== 'COPP11') } });
+      expect(put.json.removed).toBe(1);
+      expect(await held('copp', 'h1')).toEqual(original);
+      expect((await from('COPP11')).ours).toBeUndefined();
+    });
+
+    it("cannot open, edit or delete the other council's list", async () => {
+      const original = await held('copp', 'h1');
+      expect((await staff('com', 'GET', '/api/console/lists/h1')).status).toBe(404);
+      expect((await staff('com', 'PUT', '/api/console/lists/h1', { baseUpdatedAt: 1, list: { name: 'x', notes: '', entries: [] } })).status).toBe(404);
+      await staff('com', 'POST', '/api/console/lists/h1/delete');
+      expect((await staff('com', 'POST', '/api/console/lists/delete', { ids: ['h1'] })).json.deleted).toBe(0);
+      expect(await held('copp', 'h1')).toEqual(original);
+    });
+
+    it('makes a hot list when the council has none; managers only; a gone original is refused', async () => {
+      const seen = await from('OFF111');
+      expect((await staff('com', 'POST', '/api/console/hot-lists/branch', { from: seen.id, entry: {} }, 'D1')).status).toBe(403);
+      expect((await staff('com', 'POST', '/api/console/hot-lists/branch', { from: 'sh-gone', entry: {} })).status).toBe(404);
+      const made = await staff('com', 'POST', '/api/console/hot-lists/branch', { from: seen.id, entry: {} });
+      expect(made.json.name).toBe('Hot list');
+      expect((await held('com', made.json.id)).body).toMatchObject({ type: 'hot', source: { origin: 'system' }, entries: [{ plate: 'OFF111', branchOf: 'copp' }] });
+    });
   });
 
   it('refuses an unsigned request and a handset that is not approved here', async () => {

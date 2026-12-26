@@ -196,7 +196,7 @@ export default function ListEditor() {
             <tbody>
               {rows.slice(0, SHOW).map(({ e }) => (
                 <tr key={e.id} data-entry-row={e.id}>
-                  <td className="whitespace-nowrap"><Plate plate={s(e.plate)} /> {status(e)}{repeats.has(plateKeyOf(e.plate)) ? <> <Pill tone="alert">Repeated</Pill></> : null}</td>
+                  <td className="whitespace-nowrap"><Plate plate={s(e.plate)} /> {status(e)}{s(e.branchOf) ? <> <Pill tone="inactive">Our version of {s(e.branchOf).toUpperCase()}&rsquo;s</Pill></> : null}{repeats.has(plateKeyOf(e.plate)) ? <> <Pill tone="alert">Repeated</Pill></> : null}</td>
                   {cells(e).map((c, j) => <td key={j}>{c}</td>)}
                   {can ? (
                     <td className="whitespace-nowrap">
@@ -237,8 +237,10 @@ export default function ListEditor() {
 }
 
 /** Add or edit one entry. A plate already on the list is caught here: edit that entry instead. */
-function EntryForm({ type, form, entries, onSave, onCancel, onEdit }: {
+export function EntryForm({ type, form, entries, onSave, onCancel, onEdit, version, children }: {
   type: 'allow' | 'hot'; form: Form; entries: Entry[]; onSave: (e: Entry) => void; onCancel: () => void; onEdit: (e: Entry) => void;
+  /** This council's own version of another council's entry: the plate stays, and it saves at once. */
+  version?: { council: string; busy: boolean }; children?: React.ReactNode;
 }) {
   const toast = useToast();
   const [v, setV] = useState<Entry>(form.values);
@@ -258,7 +260,7 @@ function EntryForm({ type, form, entries, onSave, onCancel, onEdit }: {
       ) : kind === 'textarea' ? (
         <textarea className={inputClass} rows={2} data-testid={`entry-${k}`} value={str(k)} onChange={(e) => setV({ ...v, [k]: e.target.value })} />
       ) : (
-        <input className={inputClass} type={kind} data-testid={`entry-${k}`} value={str(k)} autoCapitalize={k === 'plate' ? 'characters' : undefined} onChange={(e) => setV({ ...v, [k]: e.target.value })} />
+        <input className={`${inputClass} disabled:bg-civic-neutral-50 disabled:text-civic-neutral-500`} type={kind} disabled={k === 'plate' && !!version} data-testid={`entry-${k}`} value={str(k)} autoCapitalize={k === 'plate' ? 'characters' : undefined} onChange={(e) => setV({ ...v, [k]: e.target.value })} />
       )}
     </label>
   );
@@ -274,9 +276,9 @@ function EntryForm({ type, form, entries, onSave, onCancel, onEdit }: {
   if (form.id && !editing) return null;
   return (
     <div className="mt-3 rounded-lg border border-civic-neutral-200 p-3" data-testid="entry-form">
-      <h3 className="mb-2 text-sm font-bold">{editing ? `Edit ${editing.plate ?? ''}` : 'Add entry'}</h3>
+      <h3 className="mb-2 text-sm font-bold">{version ? `Our version of ${version.council.toUpperCase()}\u2019s ${str('plate')}` : editing ? `Edit ${editing.plate ?? ''}` : 'Add entry'}</h3>
       <div className="grid gap-3 sm:grid-cols-3">{ENTRY_FIELDS[type].map(field)}</div>
-      {type === 'hot' ? <p className="mt-2 text-[13px] text-civic-neutral-600" data-testid="hot-shared-note">Every council sees the plate, vehicle, risk level and alert message. Notes and risks stay with yours.</p> : null}
+      {type === 'hot' ? <p className="mt-2 text-[13px] text-civic-neutral-600" data-testid="hot-shared-note">Every council sees the plate, vehicle, risk level, risks and alert message. Notes stay with yours.</p> : null}
       {type === 'hot' ? (
         <fieldset className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
           <legend className="mb-1 font-semibold">Risks</legend>
@@ -293,10 +295,11 @@ function EntryForm({ type, form, entries, onSave, onCancel, onEdit }: {
           <Button onClick={() => onEdit(clash)}>Edit {clash.plate ?? ''}</Button>
         </div>
       ) : null}
+      {children}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button kind="primary" data-testid="entry-save" disabled={!!clash} onClick={save}>{editing ? 'Update entry' : 'Add to list'}</Button>
+        <Button kind="primary" data-testid="entry-save" disabled={!!clash || version?.busy} onClick={save}>{version ? 'Save our version' : editing ? 'Update entry' : 'Add to list'}</Button>
         <Button data-testid="entry-cancel" onClick={onCancel}>Cancel</Button>
-        <span className="text-[13px] text-civic-neutral-600">Changes are kept here until you save the list.</span>
+        <span className="text-[13px] text-civic-neutral-600">{version ? `${version.council.toUpperCase()}\u2019s entry stays as it is.` : 'Changes are kept here until you save the list.'}</span>
       </div>
     </div>
   );

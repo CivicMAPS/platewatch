@@ -148,7 +148,7 @@ export function mountSafetyOverlay(app: App): void {
             <p class="mt-2 text-md font-semibold text-neutral-900" data-testid="hot-popup-vehicle">${[e.make, e.type, e.colour].filter(Boolean).join(' · ') || 'Vehicle details not held'}</p>
             ${e.reportedBy ? html`<p class="mt-1 text-sm text-neutral-700" data-testid="hot-popup-council">Reported by <span class="font-plate">${e.reportedBy.toUpperCase()}</span></p>` : nothing}
             <p class="mt-3 rounded-md border-2 border-alert bg-alert-bg p-3 text-lg font-bold text-alert-text" data-testid="hot-popup-message">${e.alertMessage || `Officer safety: ${e.risks.map((r) => RISK_TAG_LABELS[r as RiskTag] ?? r).join(', ') || (e.reportedBy ? 'take care' : 'see the hot list')}`}</p>
-            ${e.risks.length ? html`<p class="mt-1 text-sm text-neutral-700">Risks: ${e.risks.map((r) => RISK_TAG_LABELS[r as RiskTag] ?? r).join(' · ')}</p>` : nothing}
+            ${e.alertMessage && e.risks.length ? html`<p class="mt-1 text-sm text-neutral-700">Risks: ${e.risks.map((r) => RISK_TAG_LABELS[r as RiskTag] ?? r).join(' · ')}</p>` : nothing}
             <button type="button" class="btn-ghost mt-2 w-full" data-testid="hot-more" aria-expanded=${moreOpen} @click=${() => { moreOpen = !moreOpen; if (moreOpen) void loadProfile(h); draw(); }}>${icon('info')} ${moreOpen ? 'Hide information' : 'More information'}</button>
             ${moreOpen ? profileView(h) : nothing}
           </section>`;

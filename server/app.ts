@@ -28,7 +28,7 @@ import { registerSafetyAliases } from './safetyAliases';
 import { ownAlertsOnly, principalOf, staffRoleOf, type Principal } from './principal';
 import { registerLists, type ListMode } from './lists';
 import { inDaySql, registerDashboard, warningsOn } from './dashboard';
-import { registerSharedHotLists } from './sharedHotLists';
+import { registerSharedHotLists, sharedHotLists } from './sharedHotLists';
 import { registerSightings } from './sightings';
 import { registerReleases, type UpdateDefaults } from './releases';
 import { ProviderUnavailable, type PaymentProvider } from './paymentProvider';
@@ -1425,7 +1425,8 @@ export function createApp(db: Db, cfg: Config) {
     if (c.device?.status === 'revoked') throw new HttpError(403, 'device_not_approved', `Device key ${c.device.keyId} is revoked.`);
   };
   registerDuty(r, db, { locationAccess: cfg.locationAccess, hosted: !!cfg.principal, principal, deviceAuth: dutyDevice, staffAuth, audit, onSignOff: cfg.onDutySignOff });
-  registerLists(r, db, listMode, { needDevice, deviceOfficer, staffAuth, audit, council: cfg.council, now, timeZone: cfg.safety.timeZone, listsLocal: cfg.listsLocal === true });
+  registerLists(r, db, listMode, { needDevice, deviceOfficer, staffAuth, audit, council: cfg.council, now, timeZone: cfg.safety.timeZone, listsLocal: cfg.listsLocal === true,
+    sharedHot: async () => (await sharedHotLists(cfg.sharedHotLists?.() ?? [], '')).groups ?? [] });
   registerSharedHotLists(r, cfg.sharedHotLists, needDevice);
   registerReleases((m, p, h) => r.on(m, p, h), cfg.releases, cfg.updateDefaults ?? {}, now);
   if (cfg.pay) registerPay(r, db, { ...cfg.pay, reviewPath: cfg.publicDir && cfg.publicNotices ? `/notices/?council=${encodeURIComponent(cfg.council)}` : undefined }, { council: cfg.council, now, photos: cfg.photos, staffAuth, audit });

@@ -57,7 +57,7 @@ import { FIX_BOUNDS, fixesAcceptable, gradeFix, type SavedFix } from '../../lib/
 import { cropCanvas, mapCoverRect, padRect, reviewRect } from '../../lib/image';
 import { onOcrStatus, recognisePlate, recogniseText, warmUpOcr, type OcrStatus, type PlateOcrResult } from '../../lib/ocr';
 import { lifecycleDiag, recheckDiag } from '../../lib/patrolDiag';
-import { comparePlates, isValidPlate, listedReading, normalisePlate, plateKey, PLATE_STATE_CODES, plateTokens, reviewReadings, vicSeriesFix } from '../../lib/plate';
+import { comparePlates, isValidPlate, listedReading, normalisePlate, plateKey, PLATE_STATE_CODES, plateTokens, reviewReadings, vicSeriesFix, withOqReadings } from '../../lib/plate';
 import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { scanLine, scanTitle } from '../../lib/scanLine';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
@@ -1114,6 +1114,7 @@ export function scanView(params: Record<string, string>, app: App): View {
           ocr = { ...ocr, plate: series, candidates: [...new Set([series, ...ocr.candidates])] };
           plateInput = series;
         }
+        ocr = { ...ocr, candidates: withOqReadings(ocr.plate, ocr.candidates) };
       }
       fromPatrol = true;
       reviewing = item;
@@ -1428,7 +1429,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       const st = resolveState(ocr.registrationState ?? '', areaStateOf(captureList ?? list, settings().defaultState)).state;
       const shown = reviewReadings(ocr.plate, ocr.candidates, st, ocr.rawText, await listedPlates());
       if (shown.plate !== ocr.plate) void logDiag('state_format', { state: st, read: ocr.plate, plate: shown.plate });
-      ocr = { ...ocr, ...shown };
+      ocr = { ...ocr, plate: shown.plate, candidates: withOqReadings(shown.plate, shown.candidates) };
       plateInput = ocr.plate;
     } catch (e) {
       console.error(e);

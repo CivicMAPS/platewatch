@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { clearsThreshold, DEFAULT_AUTO_REVIEW_THRESHOLD, PERMIT_CONFIDENCE_FLOOR, readAsIs, readConfidence } from '../src/lib/reviewConfidence';
 import { listedReading, reviewReadings, vicSeriesFix } from '../src/lib/plate';
 import { votedReadings } from '../src/lib/patrol';
+import { withOqReadings } from '../src/lib/plate';
 import { DEFAULT_SETTINGS } from '../src/lib/types';
 
 describe('a listed plate against frame counts (PR #183 review)', () => {
@@ -138,4 +139,19 @@ it('holds conflicting frame readings even with a low imported threshold', () => 
   for (const candidate of ['321CBA', 'ABC128', 'IABC123', 'XYZ987']) {
     expect(clearsThreshold(readConfidence({ plate: 'ABC123', variants: [candidate] }), 70)).toBe(false);
   }
+});
+
+describe('withOqReadings: the O and Q readings of a plate are both offered at review', () => {
+  it('offers the other letter straight after the main reading, which stays first', () => {
+    expect(withOqReadings('AOC123', ['AOC123', 'ADC123'])).toEqual(['AOC123', 'AQC123', 'ADC123']);
+    expect(withOqReadings('1QB2CD', ['1QB2CD'])).toEqual(['1QB2CD', '1OB2CD']);
+  });
+  it('changes one letter at a time and never repeats a reading', () => {
+    expect(withOqReadings('AOQ123', ['AOQ123'])).toEqual(['AOQ123', 'AQQ123', 'AOO123']);
+    expect(withOqReadings('AOC123', ['AOC123', 'ADC123', 'AQC123'])).toEqual(['AOC123', 'AQC123', 'ADC123']);
+  });
+  it('leaves a plate with neither letter alone, a zero included', () => {
+    expect(withOqReadings('ABC100', ['ABC100', 'ABD100'])).toEqual(['ABC100', 'ABD100']);
+    expect(withOqReadings('', [])).toEqual([]);
+  });
 });

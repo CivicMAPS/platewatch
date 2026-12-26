@@ -400,6 +400,17 @@ export function reviewReadings(plate: string, candidates: readonly string[], sta
   return { plate: primary, candidates: [...new Set(shown.filter(Boolean))].slice(0, 6) };
 }
 
+/**
+ * The readings offered at review, with the main reading's O read as Q and Q as O straight after it, one
+ * letter at a time. In the field logs to 20/12/2026 the reader missed the tail of the Q in every frame of
+ * most Q plates, so the right plate was not offered and had to be typed. Review only: it changes neither
+ * the main reading nor its confidence.
+ */
+export function withOqReadings(plate: string, candidates: readonly string[]): string[] {
+  const swaps = [...plate].flatMap((c, i) => (c === 'O' || c === 'Q' ? [plate.slice(0, i) + (c === 'O' ? 'Q' : 'O') + plate.slice(i + 1)] : []));
+  return swaps.length ? [...new Set([plate, ...swaps, ...candidates])] : [...candidates];
+}
+
 /** True when the plate matches a general-issue format exactly, as read. */
 export function fitsPlateFormat(plate: string): boolean {
   return fitFormat(normalisePlate(plate), 0) !== null;

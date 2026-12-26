@@ -57,7 +57,7 @@ import { autoAcceptable, FIX_BOUNDS, gradeFix } from '../../lib/fixQuality';
 import { cropCanvas, mapCoverRect, padRect, reviewRect } from '../../lib/image';
 import { onOcrStatus, recognisePlate, recogniseText, warmUpOcr, type OcrStatus, type PlateOcrResult } from '../../lib/ocr';
 import { lifecycleDiag, recheckDiag } from '../../lib/patrolDiag';
-import { comparePlates, isValidPlate, normalisePlate, plateKey, PLATE_STATE_CODES, plateTokens, reviewReadings, vicSeriesFix } from '../../lib/plate';
+import { comparePlates, isValidPlate, listedReading, normalisePlate, plateKey, PLATE_STATE_CODES, plateTokens, reviewReadings, vicSeriesFix } from '../../lib/plate';
 import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { scanLine, scanTitle } from '../../lib/scanLine';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
@@ -1093,12 +1093,13 @@ export function scanView(params: Record<string, string>, app: App): View {
       // it per frame; this covers a reading it left). The fix is primary, the raw read a variant.
       if (item.s.plate) {
         const asRead = plateTokens(item.s.raw ?? '').join('');
-        const shown = reviewReadings(item.s.plate, asRead && asRead !== item.s.plate && isValidPlate(asRead) ? [...candidates, asRead] : candidates, item.s.state, item.s.raw ?? '', await listedPlates());
+        const listed = await listedPlates();
+        const shown = reviewReadings(item.s.plate, asRead && asRead !== item.s.plate && isValidPlate(asRead) ? [...candidates, asRead] : candidates, item.s.state, item.s.raw ?? '', listed);
         if (shown.plate !== item.s.plate) void logDiag('state_format', { state: item.s.state ?? '', read: item.s.plate, plate: shown.plate, patrol: true });
         ocr = { ...ocr, ...shown };
         plateInput = ocr.plate;
         if (item.votes) {
-          const voted = votedReadings(ocr.plate, ocr.candidates, item.votes);
+          const voted = votedReadings(ocr.plate, ocr.candidates, item.votes, listedReading(item.s.plate, item.s.raw ?? '', item.s.state, listed));
           if (voted.plate !== ocr.plate) void logDiag('vote_leader', { read: ocr.plate, plate: voted.plate, votes: item.votes });
           ocr = { ...ocr, ...voted };
           plateInput = ocr.plate;

@@ -361,6 +361,23 @@ export function leadingGlyphVariant(reading: string): string | null {
   return canonicalPlate(p.slice(1));
 }
 
+/** The words, lines and joined plate characters of the OCR text. */
+function rawTokens(raw: string): string[] {
+  const lines = raw.split('|').map((l) => l.trim());
+  return raw.split(/[\s|]+/).concat(lines, lines.map((l) => plateTokens(l).join('')));
+}
+
+/**
+ * The reading with its leading character when that plate is on a hot list, also when the patrol reader
+ * already dropped the character (`plate` ABC123 read as 1ABC123); undefined otherwise. It stays first
+ * at review, whatever the frame counts, which are kept under the shortened reading.
+ */
+export function listedReading(plate: string, raw: string, state: string | undefined, listed: (plate: string) => boolean): string | undefined {
+  const withEdge = [...rawTokens(raw), plate].find((t) => { const d = droppedEdge(t, state); return d !== null && [d, canonicalPlate(t), normalisePlate(t)].includes(plate); });
+  const read = withEdge === undefined ? undefined : canonicalPlate(withEdge);
+  return read !== undefined && listed(read) ? read : undefined;
+}
+
 /**
  * Single-capture review (3.2, 3.3): the primary reading and the readings shown beside it. A state
  * format fix becomes primary, with the reading as read kept as a variant; a 6-character variant of
@@ -372,12 +389,9 @@ export function reviewReadings(plate: string, candidates: readonly string[], sta
   if (!plate) return { plate, candidates: [...candidates] };
   // The plate as read, case kept: the OCR token whose characters are the plate's, or (8 Dec) whose
   // clean-up is the plate (IPJ50D, cleaned up to IPJ500 before the state is known).
-  const lines = raw.split('|').map((l) => l.trim());
-  const tokens = raw.split(/[\s|]+/).concat(lines, lines.map((l) => plateTokens(l).join('')));
+  const tokens = rawTokens(raw);
   const asRead = tokens.find((t) => t && normalisePlate(t) === plate) ?? tokens.find((t) => t && canonicalPlate(t) === plate) ?? plate;
-  // This plate with its leading character, which the patrol reader may already have dropped.
-  const withEdge = [...tokens, plate].find((t) => { const d = droppedEdge(t, state); return d !== null && [d, canonicalPlate(t), normalisePlate(t)].includes(plate); });
-  const asListed = withEdge !== undefined && listed(canonicalPlate(withEdge)) ? canonicalPlate(withEdge) : undefined;
+  const asListed = listedReading(plate, raw, state, listed);
   const fixed = asListed ? null : stateFormatFix(asRead, state);
   const primary = asListed ?? fixed ?? plate;
   // The raw read stays a variant (8 Dec).

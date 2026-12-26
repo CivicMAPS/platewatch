@@ -1,8 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { clearsThreshold, DEFAULT_AUTO_REVIEW_THRESHOLD, PERMIT_CONFIDENCE_FLOOR, readAsIs, readConfidence } from '../src/lib/reviewConfidence';
-import { vicSeriesFix } from '../src/lib/plate';
+import { listedReading, reviewReadings, vicSeriesFix } from '../src/lib/plate';
 import { votedReadings } from '../src/lib/patrol';
 import { DEFAULT_SETTINGS } from '../src/lib/types';
+
+describe('a listed plate against frame counts (PR #183 review)', () => {
+  it('stays first when the patrol reader counted its frames under the shortened reading', () => {
+    const listed = (p: string) => p === '1ABC123';
+    const shown = reviewReadings('ABC123', ['ABC123'], 'VIC', '1ABC123', listed);
+    const keep = listedReading('ABC123', '1ABC123', 'VIC', listed);
+    expect(keep).toBe('1ABC123');
+    expect(votedReadings(shown.plate, shown.candidates, { ABC123: 4 }, keep)).toEqual({ plate: '1ABC123', candidates: ['1ABC123', 'ABC123'] });
+  });
+  it('leaves the counts to decide when nothing is listed', () => {
+    const keep = listedReading('ABC123', '1ABC123', 'VIC', () => false);
+    expect(keep).toBeUndefined();
+    expect(votedReadings('1ABC123', ['1ABC123', 'ABC123'], { ABC123: 4 }, keep).plate).toBe('ABC123');
+  });
+});
 
 describe('readConfidence (field test 15/12/2026)', () => {
   it('scores a clean standard read 100', () => {

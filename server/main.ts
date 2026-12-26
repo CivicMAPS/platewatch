@@ -254,6 +254,10 @@ const front = createFront(opened.map((o) => ({
     payDir,
     listMode: listMode(env.PLATEWATCH_LIST_MODE),
     listsLocal: !!identity && handsetSignIn(),
+    // Every other context's hot lists, without its private fields (owner 26/12/2026).
+    sharedHotLists: () => opened.filter((x) => x.id !== o.id).map((x) => ({
+      contextId: x.id, council: x.council, db: x.db, mode: !!identity && handsetSignIn() ? 'enforcementmaps' as const : listMode(env.PLATEWATCH_LIST_MODE),
+    })),
     releases,
     updateDefaults: {
       ...(apkUpdatesEnv ? { apkUpdates: apkUpdatesEnv as 'in_app' | 'managed' } : {}),

@@ -62,7 +62,7 @@ export function mountSignInGate(app: App): void {
     @click=${() => void raiseCode1({ cause: 'duress' })}>SOS</button>`;
 
   const shell = (body: TemplateResult, opts: { sos?: boolean } = {}) => html`<div class="fixed inset-0 z-[72] flex flex-col overflow-auto bg-surface" role="dialog" aria-modal="true" tabindex="-1" data-testid="sign-in-gate" data-phase=${accountState().phase}>
-    <div class="bg-primary pt-[env(safe-area-inset-top)] text-white">
+    <div class="bg-primary pt-[var(--safe-top)] text-white">
       <div class="mx-auto flex max-w-md items-center gap-2 px-4 py-3">
         <span class="flex-1 text-md font-bold">PlateWatch</span>${opts.sos ? sos() : nothing}
       </div>

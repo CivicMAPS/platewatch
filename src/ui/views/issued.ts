@@ -321,7 +321,7 @@ export function issuedPackageView(params: Record<string, string>, app: App): Vie
       if (!loaded) return html`${header({ title, back: () => app.back() })}${page(html`<p class="text-neutral-600">Loading…</p>`)}`;
       if (!record || !entry) return html`${header({ title, back: () => app.back() })}${page(emptyState('Not available', 'Only infringements you issued on this handset open here.'))}`;
       return html`${header({ title, back: () => app.back() })}
-        <nav class="sticky top-[calc(env(safe-area-inset-top)+3.5rem)] z-20 bg-surface shadow-sm" aria-label="Package">
+        <nav class="sticky top-[calc(var(--safe-top)+3.5rem)] z-20 bg-surface shadow-sm" aria-label="Package">
           <div class="mx-auto flex max-w-3xl">${SCREENS.map(([s, label]) => html`<button type="button" class="min-h-11 flex-1 border-b-2 px-1 text-sm font-semibold ${screen === s ? 'border-primary text-primary' : 'border-transparent text-neutral-600'}"
             aria-current=${screen === s ? 'page' : 'false'} data-testid=${`package-tab-${s}`} @click=${() => go(s)}>${label}</button>`)}</div>
         </nav>

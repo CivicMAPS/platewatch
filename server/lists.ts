@@ -18,6 +18,7 @@ import {
 import { councilName } from '../src/lib/listIndex';
 import { parsePermitNumber, validPermitDate } from '../src/lib/permit';
 import { isValidPlate, normalisePlate, plateKey } from '../src/lib/plate';
+import type { SharedHotGroup } from '../src/lib/sharedHotLists';
 import { RISK_TAGS, type TimedList } from '../src/lib/types';
 import { buildKerbList, directionProblem, kerbKey, kerbProblems, paymentProblem, readKerbDraft } from '../src/lib/kerbForm';
 import { tx, type Db, type Tx } from './db';
@@ -146,6 +147,8 @@ export function registerLists(
      * handset, so handset list writes are refused.
      */
     listsLocal?: boolean;
+    /** Other councils' hot-list entries, without their private fields (server/sharedHotLists.ts). */
+    sharedHot?: () => Promise<SharedHotGroup[]>;
   },
 ): void {
   const change = <T>(fn: (q: Tx) => Promise<T>) => tx(db, async (q) => {
@@ -408,6 +411,65 @@ export function registerLists(
     await deps.audit(c, 'list_edited', 'list', id, { name: out.name, entries: out.entries, added: out.added, changed: out.changed, removed: out.removed, ...(out.merged ? { duplicatesMerged: out.merged } : {}), ...(out.renamed ? { renamed: true } : {}) });
     const { name: _n, renamed: _r, ...res } = out;
     return res;
+  });
+
+  /** This council's hot-list entries by plate, with the list each is on. */
+  const ownHot = async (q: Db | Tx) => {
+    const { rows } = await q.query<Row>("select * from lists where type = 'hot' and deleted_at is null and body is not null order by id");
+    const by = new Map<string, { id: string; name: string }>();
+    for (const row of rows) if (consoleMayEdit(row)) for (const e of entriesOf(row.body)) {
+      const key = plateKey(text(e.plate, 40));
+      if (key && !by.has(key)) by.set(key, { id: row.id, name: text(row.body?.name, 200) || row.id });
+    }
+    return by;
+  };
+
+  /** Other councils' hot lists, to read. `ours` names this council's list that already has the plate. */
+  r.on('GET', '/api/console/hot-lists/shared', async (c) => {
+    await deps.staffAuth(c);
+    const [groups, own] = await Promise.all([deps.sharedHot?.() ?? [], ownHot(db)]);
+    return { groups: groups.map((g) => ({ council: g.council, entries: g.entries.map((e) => ({ ...e, ...(own.has(e.key) ? { ours: own.get(e.key) } : {}) })) })) };
+  });
+
+  /**
+   * Authorship (owner 26/12/2026): only the council that wrote an entry edits or deletes it. An edit by
+   * another council makes that council's own version, in its own hot list: it is the author of that
+   * version and can edit or delete only that. The original is never touched, and still alerts.
+   */
+  r.on('POST', '/api/console/hot-lists/branch', async (c) => {
+    const s = await deps.staffAuth(c, MANAGER_ROLES);
+    const b = await c.body<{ from?: unknown; listId?: unknown; entry?: Record<string, unknown> }>();
+    const from = str(b.from, 128);
+    const group = (await deps.sharedHot?.() ?? []).find((g) => g.entries.some((e) => e.id === from));
+    const original = group?.entries.find((e) => e.id === from);
+    if (!group || !original) throw new HttpError(404, 'not_found', 'The other council has changed or deleted this entry. Reload the page.');
+    const listId = str(b.listId, 128);
+    const now = (deps.now ?? Date.now)();
+    const edits = b.entry && typeof b.entry === 'object' && !Array.isArray(b.entry) ? b.entry : {};
+    const pick = Object.fromEntries(['riskLevel', 'risks', 'alertMessage', 'make', 'bodyType', 'colour', 'registrationType', 'notes'].filter((k) => k in edits).map((k) => [k, edits[k]]));
+    // The plate is the original's: another plate is another vehicle.
+    const entry = { ...cleanEntries('hot', [{ ...original, ...pick, id: '', addedAt: now }], now)[0]!, branchOf: group.council };
+    return change(async (q) => {
+      const held = (await ownHot(q)).get(original.key);
+      if (held) throw new HttpError(409, 'already_ours', `${original.plate} is already on your list "${held.name}". Edit that entry instead.`, { list: held });
+      let row: Row | undefined;
+      if (listId) {
+        row = await current(q, listId);
+        if (!row || row.deleted_at || !row.body || row.type !== 'hot') throw new HttpError(404, 'not_found', 'This list has been deleted.');
+        if (!consoleMayEdit(row)) throw new HttpError(403, 'officer_list', 'This is an officer\'s own list: it can only be changed on their handset.');
+      } else {
+        const same = (await sameName(q, 'hot', 'Hot list', []))[0];
+        if (same) row = await current(q, same.id);
+      }
+      const entries = [entry, ...entriesOf(row?.body ?? null)];
+      if (entries.length > MAX_ENTRIES) throw new HttpError(413, 'entries', `A list holds at most ${MAX_ENTRIES} entries.`);
+      const at = row ? Math.max(now, row.updated_at.getTime() + 1) : now;
+      const id = row?.id ?? `hot-${randomUUID()}`;
+      const body: Record<string, unknown> = { ...(row?.body ?? { id, type: 'hot', name: 'Hot list', notes: '', createdAt: now, source: { origin: 'system' } }), entries, updatedAt: at };
+      await write(q, { id, type: 'hot', source: row?.source ?? 'system', owner: row?.owner_officer ?? null, body, at, deleted: false, by: `${s.name} (${s.id})` });
+      await auditIn(q, s, 'hot_entry_branched', 'list', id, { plate: original.plate, from: group.council });
+      return { id, name: String(body.name), entryId: entry.id };
+    });
   });
 
   /**

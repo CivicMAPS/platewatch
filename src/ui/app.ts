@@ -218,7 +218,7 @@ export class App {
     const time = (at: number) => new Date(at).toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit', hour12: false });
     const items = notices.all();
     return html`<div class="fixed inset-0 z-[65]" @click=${() => notices.close()}></div>
-      <section class="fixed inset-x-0 top-[calc(env(safe-area-inset-top)+3.75rem)] z-[66] mx-auto max-w-md px-3" data-testid="notice-panel" aria-label="Notifications">
+      <section class="fixed inset-x-0 top-[calc(var(--safe-top)+3.75rem)] z-[66] mx-auto max-w-md px-3" data-testid="notice-panel" aria-label="Notifications">
         <div class="civic-notification rounded-md border border-neutral-300 bg-surface shadow-xl">
           <div class="flex items-center justify-between border-b border-neutral-200 px-4 py-2">
             <h2 class="text-sm font-bold text-neutral-900">Notifications</h2>

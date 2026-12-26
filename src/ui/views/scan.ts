@@ -2568,7 +2568,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   const topBar = (): TemplateResult => {
     // The part a list covers can be all that tells two lists apart: it wraps, and the cross streets give way first.
     const segmentName = list?.type === 'timed' || list?.type === 'permit_zone' ? scanTitle(list) : null;
-    return html`<div class="absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-black/80 to-transparent px-3 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-6" data-testid="camera-bar">
+    return html`<div class="absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-black/80 to-transparent px-3 pt-[calc(var(--safe-top)+0.5rem)] pb-6" data-testid="camera-bar">
     <div class="flex items-center gap-2">
       <button type="button" class="btn min-h-11 flex-none px-2 text-white hover:bg-white/10" aria-label="Back" @click=${() => leave()}>${icon('back', 'h-6 w-6')}</button>
       <div class="min-w-0 flex-1" data-testid="camera-title">

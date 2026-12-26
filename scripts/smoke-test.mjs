@@ -955,6 +955,8 @@ async function main() {
   // EnforcementMAPS); the name stays for screen readers only.
   await page.waitForSelector('header h1.sr-only', { timeout: 10000 });
   if (/City of Port Phillip|Number plate scanning/.test(await page.$eval('header', (e) => e.innerText))) throw new Error('Home header should show no title or subtitle');
+  // The header shows before the page's own data has loaded.
+  await page.waitForSelector('[data-testid=overview-lists]', { visible: true, timeout: 20000 });
   if (await page.$('[data-testid=list-search], [data-testid=timed-row]')) throw new Error('lists still on the overview');
   await page.click('[data-testid=overview-lists]');
   await page.waitForSelector('[data-testid=recent-clear]', { visible: true });
@@ -1003,12 +1005,36 @@ async function main() {
   const sosBox = await page.$eval('[data-testid=camera-sos]', (b) => { const r = b.getBoundingClientRect(); return [r.width, r.height]; });
   if (sosBox[0] < 44 || sosBox[1] < 44) throw new Error(`SOS target too small: ${sosBox}`);
   await page.click('[data-testid=camera-sos]');
-  await page.waitForSelector('[data-testid=code1-own][data-status=unavailable]', { visible: true, timeout: 10000 });
-  await waitText('use the radio duress button now');
+  await page.waitForSelector('[data-testid=code1-bar][data-status=unavailable]', { visible: true, timeout: 10000 });
+  await waitText('press radio duress');
+  // Owner 26/12/2026: the bar covers nothing (the camera's own bar moves below it) and its line is whole.
+  {
+    const before = page.viewport();
+    for (const width of [320, 360, 412]) {
+      await page.setViewport({ width, height: 800, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+      for (const scale of ['100%', '130%']) {
+        const r = await page.evaluate((scale) => {
+          document.documentElement.style.fontSize = scale;
+          const box = (id) => document.querySelector(`[data-testid=${id}]`).getBoundingClientRect();
+          const bar = box('code1-bar'), line = document.querySelector('[data-testid=code1-line]');
+          const out = { barBottom: bar.bottom, sosTop: box('camera-sos').top, whole: box('code1-line').bottom <= bar.bottom && line.parentElement.getBoundingClientRect().top >= bar.top && line.scrollWidth <= line.clientWidth, timer: document.querySelector('[data-testid=code1-elapsed]').textContent };
+          document.documentElement.style.fontSize = '';
+          return out;
+        }, scale);
+        if (r.sosTop < r.barBottom || !r.whole || !/^\d\d:\d\d$/.test(r.timer)) throw new Error(`Code 1 bar at ${width} px, text ${scale}: ${JSON.stringify(r)}`);
+      }
+    }
+    await page.setViewport(before);
+  }
   await shot('camera-sos');
-  page.once('dialog', (d) => void d.accept('test'));
+  await page.click('[data-testid=code1-bar]');
+  await page.waitForSelector('[data-testid=code1-card]', { visible: true });
+  await shot('code1-card');
+  await page.click('[data-testid=code1-back]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid=code1-card]') && document.querySelector('[data-testid=code1-bar]'));
+  await page.click('[data-testid=code1-bar]');
   await page.click('[data-testid=code1-cancel]');
-  await page.waitForFunction(() => !document.querySelector('[data-testid=code1-own]'), { timeout: 10000 });
+  await page.waitForFunction(() => !document.querySelector('[data-testid=code1-bar]') && !document.documentElement.hasAttribute('data-code1'), { timeout: 10000 });
   log('SOS on the camera (≥ 44 px): Code 1 raised from the camera; no dispatch connection → use the radio; cancelled');
   // Owner 25/12/2026: whatever the status row says (here poor GPS and diagnostics), SOS is whole and
   // on screen, nothing covers it, and the list name still shows.
@@ -1557,6 +1583,45 @@ async function main() {
     };
   }), noListRecord.split('/').at(-1));
   log('no-list scan: hot lists and open timings checked, the timing left running, recorded as "No list"');
+
+  // Owner 26/12/2026: another council's hot list is checked too. The pop-up names the council, not its private fields.
+  await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction('kv', 'readwrite');
+      tx.objectStore('kv').put({ scope: '', rev: 'smoke', lists: [{ id: 'shared-hot:copp', type: 'hot', name: 'COPP hot list', notes: '', createdAt: 0, updatedAt: 0, source: { origin: 'system' }, sharedBy: 'copp',
+        entries: [{ id: 'sh-smoke', plate: 'SHR777', key: 'SHR777', risks: [], riskLevel: 'high', registrationType: 'private', make: 'Mazda', bodyType: 'sedan', colour: 'Red', notes: '', alertMessage: 'Do not approach', addedAt: 0 }] }] }, 'sharedHotLists');
+      tx.oncomplete = () => res(undefined);
+    };
+  }));
+  await page.goto(`${ORIGIN}/#/scan/platewatch:no-list`);
+  await page.waitForSelector('[data-testid=shutter]:not([disabled])', { timeout: 20000 });
+  await page.click('[data-testid=shutter]');
+  await page.waitForSelector('[data-testid=plate-input]', { visible: true, timeout: 60000 });
+  await type('[data-testid=plate-input]', 'SHR777');
+  await page.click('[data-testid=check]');
+  await page.waitForSelector('[data-testid=hot-popup]', { visible: true, timeout: 20000 });
+  const sharedPop = await page.$eval('[data-testid=hot-popup]', (el) => el.innerText);
+  if (!/Reported by COPP/.test(sharedPop) || !/Do not approach/.test(sharedPop) || !/Mazda/.test(sharedPop)) throw new Error(`shared hot-list pop-up: ${sharedPop.slice(0, 300)}`);
+  await shot('hot-popup-shared');
+  if (await page.$('[data-testid=hot-officer]')) await type('[data-testid=hot-officer]', '4471');
+  await page.waitForSelector('[data-testid=hot-safe-clear]:not([disabled])', { visible: true, timeout: 5000 });
+  await page.click('[data-testid=hot-safe-clear]');
+  await page.waitForFunction(() => !document.querySelector('[data-testid=hot-popup]'), { timeout: 10000 });
+  await page.goto(`${ORIGIN}/#/history/today`);
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=history-list-name]')].some((e) => e.textContent === 'COPP hot list'), { timeout: 20000 });
+  await page.goto(`${ORIGIN}/#/lists`);
+  await waitText('Lists');
+  if (/COPP hot list/.test(await page.evaluate(() => document.body.innerText))) throw new Error('another council\'s hot list is offered on Lists');
+  // Leave the device as it was for the counts below.
+  await page.evaluate(() => new Promise((res) => {
+    indexedDB.open('platewatch').onsuccess = (e) => {
+      const tx = e.target.result.transaction(['scans', 'kv', 'hotEvents'], 'readwrite');
+      tx.objectStore('kv').delete('sharedHotLists');
+      for (const store of ['scans', 'hotEvents']) tx.objectStore(store).openCursor().onsuccess = (c) => { const cur = c.target.result; if (!cur) return; if (cur.value.plate === 'SHR777') cur.delete(); cur.continue(); };
+      tx.oncomplete = () => res(undefined);
+    };
+  }));
+  log('another council\'s hot list: pop-up names the council; recorded in history, not offered on Lists');
 
   // Review of the same: a disability permit chosen while the timing waits for that Confirm keeps
   // the timing (2 × allowance); Confirm closes the earlier one and starts it here.

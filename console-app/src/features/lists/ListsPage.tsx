@@ -10,6 +10,7 @@ import {
   LIST_TYPE, NO_FILTERS, areasOf, isAddOnlyFile, listsInFile, sameNamesInFile, scannedWarning, duplicateGroups, filterLists, isUnplaced, nameGroupsById, whereLine, zonesOf,
   type ListFilters, type ListSummary, type ListsResponse, type Show,
   refreshLists, fetchAllLists } from './listLogic';
+import { fetchSharedHot } from './SharedHotLists';
 import { keptState } from '../../lib/kept';
 
 type DeleteCheck = { found: number; missing: number; lists: { id: string; name: string | null }[]; scannedToday: number; lastScanAt?: number };
@@ -43,6 +44,8 @@ export default function ListsPage() {
   const [selected, setSelected] = useState<Set<string>>(keptSelection.get);
   useEffect(() => { keptSelection.set(selected); }, [selected]);
   const pick = (ids: string[], on: boolean) => setSelected((cur) => { const next = new Set(cur); ids.forEach((id) => (on ? next.add(id) : next.delete(id))); return next; });
+  const shared = useQuery({ queryKey: ['shared-hot'], refetchInterval: 60000, retry: false, queryFn: fetchSharedHot });
+  const others = (shared.data?.groups ?? []).reduce((n, g) => n + g.entries.length, 0);
   const { auth } = useAuth();
   const sup = isManager(auth);
   const toast = useToast();
@@ -200,6 +203,7 @@ export default function ListsPage() {
         <Muted small>{d.mode === 'enforcementmaps'
           ? 'EnforcementMAPS mode: lists published here reach every handset, read-only. Officers\u2019 own lists are kept for each officer.'
           : 'Development mode: every list syncs both ways between handsets; the latest edit wins.'}</Muted>
+        {others ? <div className="mt-3"><Button data-testid="lists-other-councils" onClick={() => navigate('/lists/other-councils')}>Other councils&rsquo; hot lists ({others})</Button></div> : null}
         {sup ? (
           <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
             <span data-testid="lists-target">Publishing to <strong>{publishTarget(auth, d.council)}</strong></span>

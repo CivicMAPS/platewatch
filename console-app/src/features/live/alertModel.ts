@@ -8,7 +8,7 @@ export type Alert = {
   location?: Fix | null; outcome?: string | null; escalatedTo?: string | null; recipients?: { roles?: string[]; fallback?: boolean; uncovered?: boolean; reason?: string } | null;
   hit?: { plate: string; entry?: HotEntry | null } | null;
 };
-export type HotEntry = { riskLevel?: string; alertMessage?: string; make?: string; type?: string; colour?: string; ownerDescription?: string; listName?: string };
+export type HotEntry = { riskLevel?: string; alertMessage?: string; make?: string; type?: string; colour?: string; ownerDescription?: string; reportedBy?: string; listName?: string };
 
 /** The alert came from a handset the council has not approved: still a real alert until dispatch says otherwise. */
 export const HANDSET_LABEL = { pending: 'Handset waiting for approval', revoked: 'Handset revoked' } as const;

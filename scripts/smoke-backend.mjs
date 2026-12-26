@@ -744,7 +744,15 @@ async function main() {
   await field2.waitForSelector('[data-testid=code1-alarm] a', { visible: true, timeout: 15000 });
   await shot(field2, 'branch-code1-alarm-pin');
   await tap(field2, '[data-testid=code1-received]');
+  // Owner 26/12/2026: a colleague's Code 1 is a bar like the officer's own; it covers nothing, and a tap says where.
   await field2.waitForSelector('[data-testid=code1-branch-banner]', { visible: true, timeout: 10000 });
+  await shot(field2, 'branch-code1-bar');
+  const under = await field2.evaluate(() => { const bar = document.querySelector('[data-testid=code1-branch-banner]').getBoundingClientRect(); const line = document.querySelector('[data-testid=code1-branch-line]'); const head = document.querySelector('#app header')?.firstElementChild?.getBoundingClientRect(); return { bar: bar.bottom, head: head?.top ?? null, line: line.textContent, whole: line.scrollHeight <= line.clientHeight + 1 }; });
+  if (!under.whole || (under.head !== null && under.head < under.bar)) throw new Error(`colleague's Code 1 bar: ${JSON.stringify(under)}`);
+  await tap(field2, '[data-testid=code1-branch-banner]');
+  await field2.waitForSelector('[data-testid=code1-branch-map]', { visible: true, timeout: 10000 });
+  await shot(field2, 'branch-code1-card');
+  await tap(field2, '[data-testid=code1-back]');
   await focus(app);
   await app.waitForSelector('[data-testid=hot-soft-status][data-status=code1]', { timeout: 20000 });
   log('dispatch requested a radio response; none → Code 1: alarm with location on officer 5123 (team B) → received; officer 4471 told help is coming');

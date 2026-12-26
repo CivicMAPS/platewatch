@@ -292,10 +292,11 @@
   .flash-red { animation: none; background-color: var(--status-emergency); box-shadow: inset 0 0 0 6px var(--status-emergency-deep); }
 }
 
-/* The officer's own Code 1 bar (owner 26/12/2026): while it shows, --code1-bar is its height and every
-   screen starts below it. Use --safe-top, not env(safe-area-inset-top), at the top of a screen. */
+/* The Code 1 bars, the officer's own and a colleague's (owner 26/12/2026): --code1-bar is the height of
+   those showing (data-code1 counts them) and every screen starts below. Use --safe-top, not env(safe-area-inset-top), at the top of a screen. */
 :root { --code1-bar: 0px; --safe-top: calc(env(safe-area-inset-top, 0px) + var(--code1-bar)); }
-:root[data-code1] { --code1-bar: 4rem; }
+:root[data-code1='1'] { --code1-bar: 4rem; }
+:root[data-code1='2'] { --code1-bar: 8rem; }
 @keyframes pw-code1-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgb(255 255 255 / 0.7); } 50% { box-shadow: 0 0 0 7px rgb(255 255 255 / 0.25); } }
 .code1-pulse { animation: pw-code1-pulse 1.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .code1-pulse { animation: none; box-shadow: 0 0 0 5px rgb(255 255 255 / 0.35); } }

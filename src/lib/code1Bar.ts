@@ -67,3 +67,29 @@ export function elapsed(since: number, now: number): string {
   const s = Math.max(0, Math.floor((now - since) / 1000));
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
+
+/** Colleagues' open Code 1s once Received is pressed: one bar for all of them, under the officer's own. */
+export interface BranchBar {
+  title: string;
+  line: string;
+  since: number | null;
+  acknowledged: boolean;
+  /** "Received" has not reached dispatch yet: said before anything else. */
+  receiptPending: boolean;
+  alerts: LiveAlert[];
+}
+
+export function branchBar(alerts: LiveAlert[]): BranchBar | null {
+  const [a, ...others] = alerts;
+  if (!a) return null;
+  const receiptPending = alerts.some((x) => x.receiptPending);
+  const acknowledged = alerts.every((x) => !!x.acknowledgedBy);
+  const line = receiptPending
+    ? 'Received not sent: confirm by radio'
+    : others.length
+      ? alerts.map((x) => x.officerNumber).join(', ')
+      : acknowledged
+        ? ACKNOWLEDGED
+        : `${a.officerName ?? 'Officer'} needs help`;
+  return { title: others.length ? `${alerts.length} Code 1s` : `Code 1: ${a.officerNumber}`, line, since: others.length ? null : a.raisedAt, acknowledged, receiptPending, alerts };
+}

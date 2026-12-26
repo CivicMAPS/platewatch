@@ -937,8 +937,47 @@ payment numbers of ticket-only signs. Handsets get the changes with the tag.
 | P6 | Rollout | Task definition `:31`, rollout `COMPLETED`, 1 of 1 running on `579f2660…`, no failed tasks. Task log: `listening on :8787`, no error lines |
 | P7 | Live checks | `GET /api/health` ok, 1.9.2, features unchanged, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/` 200; the live console script carries the saved Maps key |
 | Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
-| P8 | Handset smoke checks (§5), plus the scan bar, Change button and map controls, a ticket-only sign's payment number (its list imported again), that a 1.9.1 handset gets 1.9.2 as a live update, and, still open from §26 and §27, a street and side with real GPS, the bay number at a known bay and the compass over Google Maps | Open: the release was tagged before these checks were reported |
+| P8 | Handset smoke checks (§5), plus the scan bar, Change button and map controls, a ticket-only sign's payment number (its list imported again), that a 1.9.1 handset gets 1.9.2 as a live update, and, still open from §26 and §27, a street and side with real GPS, the bay number at a known bay and the compass over Google Maps | Open: the release was tagged before these checks were reported. Passed since: the live update (one handset's diagnostics, 02:19 UTC 26/12/2026: 1.9.1 downloaded web build 827, applied it from the button and started it) |
 | P10 | Tag `v1.9.2`. **Not on `27864a8`:** from 26/12/2026 its tests fail (a server test with notices dated 21/11/2026 meets the 35-day limit), so the tag build would publish nothing. `46a2271` is `27864a8` plus that test's fix and nothing else, so its app and server code are the deployed ones | Done 26/12/2026: #171 put `46a2271` in `main` and the owner published the GitHub release "PlateWatch 1.9.2", which created the tag on it. Tag build (run 51880514772) green (test, backend, infrastructure, apk). Published for in-app updates 02:02 UTC as a **live update**: web build 827, native fingerprint `b46f98d7…` as in the 1.9.1 APK, which stays the APK offered (version code 808). The live server offers it and the bundle matches its SHA-256 |
 
 **Rollback.** Set the service back to task definition `:30`: that image runs on this schema (R3). Or restore
 `pre-v192-20261225`, losing later writes.
+
+## 29. Deploy log, 26/12/2026: `3237126` (1.10.0)
+
+Agent-run (Claude Code) on the owner's word (26/12/2026: "Approved to deploy once ready" and a sign-in for the deploy;
+then, asked whether the testers had been told and whether to go live once the rehearsal passed: "Yes all ready to go").
+It deploys `main` at `3237126b8e7b4102715f77eefa17250e1ee93c38`.
+
+**What it contains:** signed handset requests and a Code 1 only to the handset's own council (#179), the council in use
+narrowing lists, scan and map (#175), shorter Settings text (#174), bay, road and payment list fixes (#177), the logo
+reader phone test, off by default (#178), and version 1.10.0 (#180). Nothing under `deploy/` or `migrations/` changed.
+
+**The changeover cuts off older handsets.** From P5 the server refuses unsigned requests, so a 1.9.2 handset cannot use
+it, **Code 1 included**, until it runs 1.10.0. The testers were told to use radios. The logo reader is native code, so
+1.10.0 is a **new APK** and not a live update. The update check needs no signature or sign-in. A handset awaiting
+approval sees only the alerts it raised: approve the genuine ones in the console.
+
+**Migrations:** none.
+
+**How it was run:** as in §27.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `3237126` (test, backend, infrastructure, apk). #180's head `c6b9b90`: CI green, Codex completed with no findings | Green |
+| P2 | Notice to the testers: 1.9.2 stops working with the server until 1.10.0 is installed | Confirmed by the owner before P5 |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:31` (image `579f2660…`, rollout `COMPLETED`, 1.9.2); manual snapshot `pre-v1100-20261226` (07:15 UTC) | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `cdk deploy --method=prepare-change-set` (`pw-3237126-v1100`) to publish the image, and a field-by-field template comparison | `PlateWatchDns`: no differences. `PlateWatchApp`: image `579f2660…` → `885f02853718dc3f15a3066f25739a9747d2c62ada319ba54572f07d0f14be3b`; the 3 omitted changes are non-ASCII characters in descriptions. Change set deleted unexecuted |
+| R1 | Restored `pre-v1100-20261226` to `platewatch-rehearsal-v1100` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `885f0285…`, live configuration with `PGHOST` pointed at the copy | No migrations; `listening`; no error lines |
+| R3 | One-off task, previous image `579f2660…`, against the same copy | `listening`; no error lines |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the live task definition was still `:31` and the synthesised template holds `885f0285…` | Stack `UPDATE_COMPLETE` (07:34 UTC) |
+| P6 | Rollout | Task definition `:32`, rollout `COMPLETED`, 1 of 1 running on `885f0285…`, no failed tasks. Task log: `listening on :8787`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, 1.10.0, features unchanged, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/`, `/api/app/release` 200 |
+| Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
+| P8 | Handset smoke checks (§5), plus: 1.9.2 installs the 1.10.0 APK, a Code 1 between two approved handsets, **Council in use**, the logo reader's speed, heat and battery, and the checks still open in §28 | Open. Signed requests and Code 1 have not been tried from a handset against the live server. Passed: one handset was offered the 1.10.0 APK, installed it and started it (diagnostics, 08:58 UTC 26/12/2026). It came from the unreleased `main` build 850, not from the released 1.9.2 |
+| P10 | Tag `v1.10.0` on `3237126`, by the owner's GitHub release "PlateWatch 1.10.0" | Done 26/12/2026. Tag build (run 51919434331) green. Published for in-app updates 08:13 UTC as an APK: version code 858, signed with the same key as 1.9.1 (`bf5ef83e…`). The APK and web bundle downloaded from the live server match their SHA-256 |
+
+**Rollback.** Set the service back to task definition `:31`: that image runs on this schema (R3). It also accepts
+unsigned requests again, so it brings 1.9.2 handsets back. Or restore `pre-v1100-20261226`, losing later writes.

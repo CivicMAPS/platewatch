@@ -15,7 +15,7 @@ These train and test the two small models from the [logo reader design](../../do
 | `public/` | The unzipped [Vehicle Make Image Dataset](https://doi.org/10.17632/8ssr6kptbx.2) (Boonsirisumpun and Surinta, CC BY 4.0), used for training only |
 | `out/` | Trained models and scores, written by the scripts |
 
-Every photo of one car must have the same `car` or `group`, or the test scores will be too high.
+`car` and `group` are the same thing: one name for each real car, used in both files. Every picture of a car must have that name, or the car can be both trained on and tested, and the scores will be too high. Never use the same name for two different cars.
 
 ## Run
 
@@ -34,5 +34,7 @@ $PY scripts/logo-reader/score.py $WORK                       # same options as t
 ```
 
 The cars are split into five groups. Each run trains on four and tests on the fifth, so every car is tested once by models that never saw it. On four processor cores each run took about 5 to 17 minutes. Runs are independent, so up to three or four can go at once.
+
+After changing `common.py`, run `$PY scripts/logo-reader/test_common.py`. CI does not run it.
 
 A make counts as filled in at 80% confidence or more. Choose that level before scoring, not after.

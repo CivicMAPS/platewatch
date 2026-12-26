@@ -59,7 +59,7 @@ def load(work):
     with open(work / 'badges' / 'manifest.csv', newline='') as f:
         for r in csv.DictReader(f):
             if r['file']:
-                own.append(dict(id='b' + r['id'], car='b' + r['group'], make=r['make'],
+                own.append(dict(id='b' + r['id'], car=r['group'], make=r['make'],
                                 img=Image.open(work / 'badges' / r['file']).convert('RGB')))
     cut = work / 'out' / 'cut'
     for r in json.loads((cut / 'photos.json').read_text()):

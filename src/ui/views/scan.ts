@@ -519,6 +519,12 @@ export function scanView(params: Record<string, string>, app: App): View {
       if (late) void fillTimingMake(mine.saved!.id, mine.saved!.plate, late, source).catch(() => undefined);
     } });
   };
+  /** The make read for the capture in review, for the record `id` of `plate`; none when it is another car's plate. */
+  const reviewMake = (id: string, plate: string): { make: string; source?: 'logo' } => {
+    if (logoRead) logoRead.saved = { id, plate };
+    const read = logoRead?.ended ? logoRead : { make: ocr?.make ?? '', source: undefined };
+    return { make: makeForPlate(read.make, ocr?.plate ?? '', plate), source: read.source };
+  };
   /** Opening a capture waits this long for its make: optional, so it never holds the officer up (review PW07). */
   const MAKE_WAIT_MS = 3_000;
   /**
@@ -864,6 +870,9 @@ export function scanView(params: Record<string, string>, app: App): View {
   const showAutoTiming = async (auto: AutoTiming, plate: string): Promise<boolean> => {
     const hot = await getHotLists();
     if (hot.some((h) => h.entries.some((e) => comparePlates(plate, e.plate) !== 'none'))) return false;
+    // Saved at the read, before its photo was read for a make: fill a blank one now.
+    const read = reviewMake(auto.scanId, plate);
+    if (read.make) await fillTimingMake(auto.scanId, plate, read.make, read.source).catch(() => undefined);
     const [saved, observation] = await Promise.all([getScan(auto.scanId), getObservation(auto.observationId)]);
     if (!saved || !observation || observation.status !== 'active') return false;
     await reviewed(auto.scanId).catch(() => undefined);
@@ -1583,8 +1592,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     let colour = paintColour.get(p);
     if (colour === undefined) paintColour.set(p, (colour = p.frame && p.plateBox ? vehicleColour(p.frame, p.plateBox) : ''));
     const st = reviewState();
-    const readMake = logoRead?.ended ? logoRead.make : ocr?.make ?? '';
-    const auto = vehicleRead(makeForPlate(readMake, ocr?.plate ?? '', plate), colour, st.state, st.stateSource, logoRead?.ended ? logoRead.source : undefined);
+    const id = extra.id ?? (captureId ??= uid());
+    const readMake = reviewMake(id, plate);
+    const auto = vehicleRead(readMake.make, colour, st.state, st.stateSource, readMake.source);
     const read = inherit ? inheritVehicle(inherit.first?.vehicleRead, auto) : auto;
     const autoMakeColour = { ...(auto?.make ? { make: auto.make } : {}), ...(auto?.colour ? { colour: auto.colour } : {}) };
     // OCR accuracy in the field: what was read against what the officer confirmed.
@@ -1592,8 +1602,6 @@ export function scanView(params: Record<string, string>, app: App): View {
     void logDiag('record', { listId: targetListId, observationId, engine: ocr?.engine ?? null, ocrPlate: ocr?.plate ?? '', plate, corrected, outcome, make: read?.make ?? '', colour: read?.colour ?? '', state: read?.registrationState ?? '', stateSource: read?.stateSource ?? null,
       ...(fromPatrol && reviewing ? { captureScore: confidenceOf(reviewing).score, captureCorrected: normalisePlate(reviewing.s.plate) !== plate } : {}),
       ...(vc ? { variantsShown: vc.shown, variantChoice: vc.choice } : {}), ...(fromPatrol && reviewing?.votes ? { votes: reviewing.votes } : {}) });
-    const id = extra.id ?? (captureId ??= uid());
-    if (logoRead) logoRead.saved = { id, plate };
     return {
       id,
       listId: targetListId,

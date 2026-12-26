@@ -33,6 +33,18 @@
 - [ ] The model files in the build: waits for the owner, as this repository is public
 - [ ] Matched patrols by the owner
 
+## Measured before the phone (26 December 2026)
+
+- **Accuracy.** The app's own Java code with the converted models, run on a computer over the trial's 47 full photos, each read by models that had not seen that car: 29 filled in, all 29 right, 18 blank. The trial's scripts gave 33 filled and 32 right. Plate boxes were simulated at 88% of the plate's width.
+- **Size.** 11.1 MB in the built app: 7.1 MB library, 4.0 MB models. The limit is 15 MB.
+- **Not measured.** Speed, heat and battery on a phone.
+
+## Fixed on the way
+
+A plate whose timing starts at the read is saved before its photo is read. When the officer then confirmed it in review, a make read from the photo, badge text included, was dropped. It now fills the blank. The smoke test failed on this before the fix.
+
+This also applies with the logo reader off, so compare the two patrols with each other, not with earlier ones.
+
 ## The matched patrols
 
 Same phone, same street, same time of day, one straight after the other, once the phone has cooled.

@@ -14,7 +14,7 @@ import { createApp } from '../server/app';
 import type { Db } from '../server/db';
 import { createFront } from '../server/front';
 import { createIdentity, digest, principalFor, routeLabel, type Identity } from '../server/identity';
-import { councilDay, softCode1Recipients, type SafetyConfig } from '../server/safety';
+import { ALERT_COLS, alertJson, councilDay, softCode1Recipients, type SafetyConfig } from '../server/safety';
 import { insertContext, listContexts, openContext, openControl } from '../server/tenancy';
 import { generateSigningKey } from '../src/lib/inNumber';
 import { pinProblem } from '../server/passwords';
@@ -122,8 +122,8 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
       onDutySignOff: async ({ accountId, tokenHash }) => void (await identity.endSessions(tokenHash ? { tokenHash } : { accountId }, 'duty_sign_off')),
     });
     const front = createFront([
-      { id: ctxA, legacy: true, db: dbA, handler: app(dbA, codeA) },
-      { id: ctxB, legacy: false, db: dbB, handler: app(dbB, codeB) },
+      { id: ctxA, legacy: true, db: dbA, councilId: councilIds.a, handler: app(dbA, codeA) },
+      { id: ctxB, legacy: false, db: dbB, councilId: councilIds.b, handler: app(dbB, codeB) },
     ], identity, { corsOrigins: ['https://console.example.test'] });
     server = createServer((req, res) => void front(req, res));
     await new Promise<void>((r) => server.listen(0, r));
@@ -553,6 +553,74 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     const alias = await call('POST', '/api/safety/code1', { device: true, session: temps.officer, context: ctxA, body: {} });
     expect([alias.status, alias.json.alert?.id, alias.json.created]).toEqual([200, 'c1-session', false]);
     expect((await call('GET', '/api/safety/alerts', { device: true, session: temps.officer })).status).toBe(401);
+  });
+
+  it("a handset signed out, waiting or revoked reaches only the council it is registered with (owner 26/12/2026)", async () => {
+    const reg = async (db: Db, officer: string, status: string) => {
+      const k = await generateSigningKey();
+      await db.query('insert into devices (key_id, public_jwk, officer_number, status, last_seen_at) values ($1,$2,$3,$4,now())', [k.keyId, JSON.stringify(k.publicJwk), officer, status]);
+      return k.keyId;
+    };
+    const from = (keyId: string, officer = '7001') => ({ token: DEVICE, headers: { 'X-Device-Key': keyId, 'X-Officer-Number': officer } });
+    const holds = async (db: Db, id: string) => (await db.query('select 1 from alerts where id = $1', [id])).rowCount === 1;
+    for (const status of ['approved', 'pending', 'revoked']) {
+      const k = await reg(dbB, '7001', status);
+      const id = `c1-home-${status}`;
+      expect((await call('POST', '/api/code1', { ...from(k), body: { id, at: Date.now() } })).status).toBe(200);
+      expect([await holds(dbA, id), await holds(dbB, id)]).toEqual([false, true]);
+      // The console is told when the handset is not approved.
+      const shown = alertJson((await dbB.query(`select ${ALERT_COLS} from alerts a where a.id = $1`, [id])).rows[0]!);
+      expect(shown.handsetStatus).toBe(status === 'approved' ? undefined : status);
+      // Its position follows it to the same council.
+      expect((await call('POST', `/api/code1/${id}/location`, { ...from(k), body: { lat: -37.8, lng: 144.9, accuracyM: 5 } })).status).toBe(200);
+      // Naming another council, or an ended session, changes nothing.
+      expect((await call('POST', '/api/code1', { ...from(k), context: ctxA, body: { id: `${id}-named`, at: Date.now() } })).status).toBe(200);
+      expect((await call('POST', '/api/code1', { ...from(k), session: 'ended', body: { id: `${id}-ended`, at: Date.now() } })).status).toBe(200);
+      for (const x of ['named', 'ended']) expect([await holds(dbA, `${id}-${x}`), await holds(dbB, `${id}-${x}`)]).toEqual([false, true]);
+      // Without a sign-in it reads nothing of the first council's: its Code 1s least of all.
+      const live = await call('GET', '/api/alerts/live', from(k));
+      expect([live.status, live.json.error]).toEqual([401, 'sign_in']);
+    }
+    // Registered with both (moved between councils): the one it was last used with.
+    const moved = await reg(dbA, '7002', 'approved');
+    await dbA.query("update devices set last_seen_at = now() - interval '30 days' where key_id = $1", [moved]);
+    await dbB.query("insert into devices (key_id, public_jwk, officer_number, status, last_seen_at) values ($1,'{}','7002','pending',now())", [moved]);
+    expect((await call('POST', '/api/code1', { ...from(moved, '7002'), body: { id: 'c1-moved', at: Date.now() } })).status).toBe(200);
+    expect([await holds(dbA, 'c1-moved'), await holds(dbB, 'c1-moved')]).toEqual([false, true]);
+  });
+
+  it('the council a handset is assigned to decides, even before it is registered or while an older registration stands', async () => {
+    const k = await generateSigningKey();
+    const o = { token: DEVICE, headers: { 'X-Device-Key': k.keyId, 'X-Officer-Number': '7004' } };
+    // Assigned to B by its first sign-in, and not registered anywhere yet.
+    await ctl.query("insert into device_assignments (device_key_id, account_id, council_id, assigned_by) values ($1,$2,$3,'test')", [k.keyId, temps.officerId, councilIds.b]);
+    try {
+      expect((await call('POST', '/api/code1', { ...o, body: { id: 'c1-assigned', at: Date.now() } })).status).toBe(200);
+      // An old registration with A, even a more recent one, never draws it away from B.
+      await dbA.query("insert into devices (key_id, public_jwk, officer_number, status, last_seen_at) values ($1,'{}','7004','approved',now())", [k.keyId]);
+      expect((await call('POST', '/api/code1', { ...o, context: ctxA, body: { id: 'c1-assigned-2', at: Date.now() } })).status).toBe(200);
+      for (const id of ['c1-assigned', 'c1-assigned-2']) {
+        expect((await dbA.query('select 1 from alerts where id = $1', [id])).rowCount).toBe(0);
+        expect((await dbB.query('select 1 from alerts where id = $1', [id])).rowCount).toBe(1);
+      }
+      expect((await call('GET', '/api/alerts/live', o)).status).toBe(401);
+    } finally {
+      await ctl.query('delete from device_assignments where device_key_id = $1', [k.keyId]);
+    }
+  });
+
+  it('a key no council knows is refused at once: no council is guessed for its Code 1, reads or registration', async () => {
+    const k = await generateSigningKey();
+    const o = { token: DEVICE, headers: { 'X-Device-Key': k.keyId, 'X-Officer-Number': '7003' } };
+    for (const context of [undefined, ctxA, ctxB]) {
+      const c1 = await call('POST', '/api/code1', { ...o, context, body: { id: 'c1-unknown', at: Date.now() } });
+      expect([c1.status, c1.json.error]).toEqual([403, 'unknown_device']);
+      expect(c1.json.message).toContain('radio');
+    }
+    for (const db of [dbA, dbB]) expect((await db.query("select 1 from alerts where id = 'c1-unknown'")).rowCount).toBe(0);
+    expect((await call('GET', '/api/alerts/live', o)).status).toBe(401);
+    expect((await call('POST', '/api/devices/register', { ...o, body: { publicJwk: k.publicJwk, officerNumber: '7003' } })).status).toBe(401);
+    expect((await dbA.query('select 1 from devices where key_id = $1', [k.keyId])).rowCount).toBe(0);
   });
 
   it('legacy requests reach the legacy context only and are counted (D25, D36)', async () => {

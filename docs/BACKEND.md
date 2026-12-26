@@ -345,8 +345,13 @@ adds `alerts.version` for S1c); 019 adds `duty_sessions`; 029 adds Code 2 / Code
   `contexts`, `change-password`. A temporary password must be changed before anything else.
 - **Handsets** still send the device token and `X-Device-Key`; with a session the officer is the
   account's badge number (never `X-Officer-Number`), and the session works only with the key it
-  signed in on. A Code 1 or soft Code 1 is never refused for an ended or missing session: it takes
-  the device path (D32).
+  signed in on. A Code 1 or soft Code 1 is never refused for an ended or missing session (D32).
+- **A handset always belongs to a council, signed in or not** (owner, 26/12/2026): the council its key
+  is assigned to (`device_assignments`), else the one it is registered with, last used first. Its
+  Code 1 only ever reaches that council; from a handset waiting for approval or revoked it still
+  does, and the console says so. A key no council knows gets 403 `unknown_device` and the officer is
+  told to use the radio (a server with one council takes it as that council's). Without a session, a
+  handset of any other council reads nothing and registers nothing in the legacy context: 401 `sign_in`.
 - **Console:** account sign-in, then the context; **Duty** tab for everyone, **Accounts** tab for
   compliance leads (create, reset password, disable, grants). The token plus roster pick still works
   in the legacy context (D31), each use counted.

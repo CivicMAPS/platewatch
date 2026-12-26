@@ -203,6 +203,11 @@ export function createIdentity(o: IdentityOptions) {
   expiry.unref();
 
   /** The live session for a token, or null (unknown, ended, expired, or the account disabled). */
+  /** The council a handset is assigned to, signed in or not (D51); undefined when it was never claimed. */
+  async function deviceCouncil(keyId: string): Promise<string | undefined> {
+    return (await ctl.query<{ council_id: string }>('select council_id from device_assignments where device_key_id = $1', [keyId])).rows[0]?.council_id;
+  }
+
   async function resolve(token: string): Promise<Resolved | null> {
     if (!/^[0-9a-f]{64}$/.test(token)) return null;
     const tokenHash = digest(token);
@@ -688,6 +693,7 @@ export function createIdentity(o: IdentityOptions) {
   return {
     handle,
     resolve,
+    deviceCouncil,
     locationAccess,
     locationsFor: (contextId: string) => locations.get(contextId),
     endSessions,

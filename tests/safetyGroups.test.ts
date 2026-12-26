@@ -174,6 +174,16 @@ it('R05 follow-up: CODE 1 on a banner is raised even when its group was answered
   expect(safetyState().code1).toMatchObject({ cause: 'hot_list_code1', officerNumber: '4471' });
 });
 
+it('a Code 1 the server has no council for says so, and is still retried; any other failure does not', async () => {
+  const refuse = (code: string) => vi.fn(async () => { throw Object.assign(new Error('no'), { code }); });
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1: refuse('unknown_device') } });
+  await raiseCode1Now({ cause: 'duress' });
+  expect(safetyState().code1).toMatchObject({ status: 'failed', unknownHandset: true });
+  vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1: refuse('network') } });
+  await raiseCode1Now({ cause: 'duress' });
+  expect(safetyState().code1).toMatchObject({ status: 'failed', unknownHandset: false });
+});
+
 it('R05 follow-up: CODE 1 on a banner after the pop-up raised it is one Code 1, not two', async () => {
   const raiseCode1 = vi.fn(async () => ({ id: 'c1' }));
   vi.stubGlobal('window', { EnforcementMAPS: { raiseCode1, liveAlerts: openAtDispatch } });

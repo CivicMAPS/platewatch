@@ -148,7 +148,8 @@ the `officer_number` (no second roster).
   select a schema the session isn't granted.
 - **The officer comes from the session**, not from `X-Officer-Number` (D13).
 - **Session length (D32):** until duty sign-off, 14 hours at most. An expired or missing session
-  **never blocks a Code 1**: Code 1 from an approved device key always takes the device path below.
+  **never blocks a Code 1**: it goes to the council the device key belongs to, never to another
+  (owner, 26/12/2026; `docs/BACKEND.md` §4b). It no longer falls back to the legacy context.
 - **Console (D31):** console staff sign in with accounts. Today's console token plus roster pick
   (`X-Staff-Id`) keeps working in the legacy context, each use logged, until its sunset.
 - **First accounts and resets (D33):** a one-off server command, run by DTS as an ECS task, creates

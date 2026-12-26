@@ -338,7 +338,7 @@ async function escalate(q: Q, cfg: SafetyConfig, softId: string, by: { actor: st
 /** The alert's hot-list hit: its own, or the soft Code 1's it was escalated from. */
 const ALERT_HIT = `coalesce(a.hit_id, (select s.hit_id from alerts s where s.id = a.escalated_from))`;
 
-export const ALERT_COLS = `a.*, ${ALERT_HIT} as resolved_hit_id, (select json_build_object('lat', l.lat, 'lng', l.lng, 'accuracyM', l.accuracy_m, 'at', (extract(epoch from l.at) * 1000)::bigint) from alert_locations l where l.alert_id = a.id order by l.id desc limit 1) as last_location,
+export const ALERT_COLS = `a.*, ${ALERT_HIT} as resolved_hit_id, (select d.status from devices d where d.key_id = a.device_key_id) as device_status, (select json_build_object('lat', l.lat, 'lng', l.lng, 'accuracyM', l.accuracy_m, 'at', (extract(epoch from l.at) * 1000)::bigint) from alert_locations l where l.alert_id = a.id order by l.id desc limit 1) as last_location,
   (select row_to_json(h) from (select plate, entry, response, responded_at, note, at from hot_hits where id = ${ALERT_HIT}) h) as hit`;
 
 const ms = (d: Date | null | undefined) => (d ? d.getTime() : null);
@@ -347,6 +347,8 @@ export function alertJson(a: Record<string, any>) {
   const last = a.last_location as { lat: number; lng: number; accuracyM: number | null; at: string | number } | null;
   return {
     id: a.id, kind: a.kind, status: a.status, cause: a.cause, raisedBy: a.raised_by, officerNumber: a.officer_number, officerName: a.officer_name, team: a.team, branch: a.branch,
+    // Only when the handset is waiting for approval or revoked: the alert still counts, dispatch is told.
+    ...(a.device_status === 'pending' || a.device_status === 'revoked' ? { handsetStatus: a.device_status } : {}),
     raisedAt: ms(a.raised_at), acknowledgedBy: a.acknowledged_by, acknowledgedAt: ms(a.acknowledged_at), closedBy: a.closed_by, closedAt: ms(a.closed_at), outcome: a.outcome,
     escalatedFrom: a.escalated_from, escalatedTo: a.escalated_to, recipients: a.recipients, hitId: a.resolved_hit_id ?? a.hit_id,
     location: last ? { ...last, at: Number(last.at) } : a.lat === null ? null : { lat: a.lat, lng: a.lng, accuracyM: a.accuracy_m, at: ms(a.location_at) },

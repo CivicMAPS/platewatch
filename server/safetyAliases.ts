@@ -17,11 +17,11 @@
  * Alarm received (`POST /api/alerts/:id/receipt`) has no alias: it stays a PlateWatch extension.
  */
 import { tx, type Db } from './db';
-import { HttpError, send, str, type Ctx, type Router, type StaffRole } from './http';
+import { HttpError, send, str, type Ctx, type DeviceAccess, type Router, type StaffRole } from './http';
 import { plateKey } from '../src/lib/plate';
 import {
   ALERT_COLS, alertActions, event, officerCode1ForHit, officerOf, OPEN, raiseAlert, recordResponse, upsertHit,
-  consoleSeesSql, ownAlert, type AlertAction, type AlertRow, type Location, type Recipients, type SafetyConfig,
+  consoleSeesSql, mayChange, ownAlert, type AlertAction, type AlertRow, type Location, type Recipients, type SafetyConfig,
 } from './safety';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -159,7 +159,9 @@ export function registerSafetyAliases(
   cfg: SafetyConfig,
   h: {
     now: () => number;
-    needDevice: (c: Ctx) => Promise<string>;
+    needDevice: (c: Ctx, allow?: DeviceAccess) => Promise<string>;
+    seesOthers: (c: Ctx) => boolean;
+    officerProven: (c: Ctx) => boolean;
     deviceOfficer: (c: Ctx) => Promise<string>;
     staffAuth: (c: Ctx, roles?: readonly StaffRole[]) => Promise<Staff>;
     audit: (c: Ctx, action: string, entity: string, id: string, data?: unknown) => Promise<unknown>;
@@ -181,7 +183,7 @@ export function registerSafetyAliases(
   /* ── Field: the handset ── */
 
   r.on('POST', '/api/safety/hot-list-hits', async (c) => {
-    const keyId = await h.needDevice(c);
+    const keyId = await h.needDevice(c, 'emergency');
     const officer = await h.deviceOfficer(c);
     const b = await c.body<Record<string, unknown>>();
     const id = str(b.id, 64).toLowerCase();
@@ -226,7 +228,7 @@ export function registerSafetyAliases(
   // The officer's answer to the pop-up. The first answer stands; a later one is reported back.
   r.on('POST', '/api/safety/hot-list-hits/:id/response', async (c) => {
     const id = uuidParam(c, 'Invalid hit identifier');
-    const keyId = await h.needDevice(c);
+    const keyId = await h.needDevice(c, 'emergency');
     const officer = await h.deviceOfficer(c);
     const b = await c.body<Record<string, unknown>>();
     if (b.response !== 'safe_clear' && b.response !== 'code1') throw bad('Answer SAFE & CLEAR or CODE 1');
@@ -234,6 +236,7 @@ export function registerSafetyAliases(
     const now = h.now();
     return tx(db, async (q) => {
       const hit = await ownHit(q, id, { officer, keyId });
+      if (!mayChange({ officer, keyId, proven: h.officerProven(c) }, hit)) throw new HttpError(404, 'not_found', 'Hit not found');
       if (hit.response) return { response: hit.response, recorded: false };
       if (b.response === 'safe_clear') {
         await recordResponse(q, id, { response: 'safe_clear', at: now, officer, ...(note ? { note } : {}) });
@@ -247,7 +250,7 @@ export function registerSafetyAliases(
   // The handset's own soft Code 1 at the deadline; the watchdog raises the same alert if it cannot.
   r.on('POST', '/api/safety/hot-list-hits/:id/soft-code1', async (c) => {
     const id = uuidParam(c, 'Invalid hit identifier');
-    const keyId = await h.needDevice(c);
+    const keyId = await h.needDevice(c, 'emergency');
     const officer = await h.deviceOfficer(c);
     const location = position((await c.body<Record<string, unknown>>()).location);
     const now = h.now();
@@ -263,7 +266,7 @@ export function registerSafetyAliases(
   /* Officer duress (D40): one open Code 1 per officer. A repeat press returns the open one, logged
      on it: 201 { alert, created: true } for a new Code 1, 200 { alert, created: false } otherwise. */
   r.on('POST', '/api/safety/code1', async (c) => {
-    const keyId = await h.needDevice(c);
+    const keyId = await h.needDevice(c, 'emergency');
     const officer = await h.deviceOfficer(c);
     const b = await c.body<Record<string, unknown>>();
     const location = position(b.location);
@@ -287,14 +290,14 @@ export function registerSafetyAliases(
   // The officer's position while their Code 1 is open.
   r.on('POST', '/api/safety/code1/:id/location', async (c) => {
     const id = uuidParam(c, 'Invalid alert identifier');
-    const keyId = await h.needDevice(c);
+    const keyId = await h.needDevice(c, 'emergency');
     const officer = await h.deviceOfficer(c);
     const location = position((await c.body<Record<string, unknown>>()).location);
     if (!location) throw bad('A location fix is required');
     const now = h.now();
     return tx(db, async (q) => {
       const a = (await q.query<{ status: string; officer_number: string; device_key_id: string | null }>("select status, officer_number, device_key_id from alerts where id = $1 and kind = 'code1' for update", [id])).rows[0];
-      if (!a || !isMine({ officer, keyId }, a.officer_number, a.device_key_id)) throw new HttpError(404, 'not_found', 'Code 1 not found');
+      if (!a || !isMine({ officer, keyId }, a.officer_number, a.device_key_id) || !mayChange({ officer, keyId, proven: h.officerProven(c) }, a)) throw new HttpError(404, 'not_found', 'Code 1 not found');
       if (['active', 'acknowledged'].includes(a.status)) {
         await q.query('insert into alert_locations (alert_id, at, lat, lng, accuracy_m) values ($1,$2,$3,$4,$5)', [id, new Date(now), location.lat, location.lng, location.accuracyM ?? null]);
         await q.query("update alerts set version = version + 1, updated_at = now(), change_no = nextval('change_seq') where id = $1", [id]);
@@ -306,14 +309,14 @@ export function registerSafetyAliases(
   // The raising officer may cancel their own Code 1 as raised in error; dispatch sees the reason.
   r.on('POST', '/api/safety/code1/:id/cancel', async (c) => {
     const id = uuidParam(c, 'Invalid alert identifier');
-    const keyId = await h.needDevice(c);
+    const keyId = await h.needDevice(c, 'emergency');
     const officer = await h.deviceOfficer(c);
     const b = await c.body<Record<string, unknown>>();
     const reason = typeof b.reason === 'string' && b.reason.length <= 300 ? b.reason.trim() : '';
     if (!reason) throw bad('Say why the Code 1 was raised in error');
     return tx(db, async (q) => {
       const a = (await q.query<{ status: string; officer_number: string; device_key_id: string | null }>("select status, officer_number, device_key_id from alerts where id = $1 and kind = 'code1' for update", [id])).rows[0];
-      if (!a || !isMine({ officer, keyId }, a.officer_number, a.device_key_id)) throw new HttpError(404, 'not_found', 'Code 1 not found');
+      if (!a || !isMine({ officer, keyId }, a.officer_number, a.device_key_id) || !mayChange({ officer, keyId, proven: h.officerProven(c) }, a)) throw new HttpError(404, 'not_found', 'Code 1 not found');
       if (!['active', 'acknowledged'].includes(a.status)) throw new HttpError(409, 'state', `This alert is already ${a.status}`);
       await q.query("update alerts set version = version + 1, status = 'cancelled', outcome = $2, closed_by = $3, closed_at = now(), updated_at = now(), change_no = nextval('change_seq') where id = $1", [id, `Raised in error: ${reason}`, `officer ${officer}`]);
       await event(q, id, officer, 'officer', 'code1_cancelled', reason);
@@ -329,14 +332,17 @@ export function registerSafetyAliases(
     let recent: Record<string, any>[];
     let viewer: Viewer;
     if (c.req.headers['x-device-key']) {
-      const keyId = await h.needDevice(c);
+      const keyId = await h.needDevice(c, 'emergency');
       const officer = await h.deviceOfficer(c);
       viewer = { officer, keyId };
       const branch = (await officerOf(db, officer))?.branch ?? cfg.defaultBranch;
       const received = `exists (select 1 from alert_receipts rc where rc.alert_id = a.id and rc.officer_number = $1) as received`;
       // Their own open alerts and every open Code 1 in their branch; closed history: their own only.
-      alerts = (await db.query(`select ${VIEW_COLS}, ${received} from alerts a where ${OPEN} and (${mineSql('$1', '$3')} or (a.kind = 'code1' and a.branch = $2)) order by a.raised_at desc`, [officer, branch, keyId])).rows;
-      recent = (await db.query(`select ${VIEW_COLS}, ${received} from alerts a where not ${OPEN} and ${mineSql('$1', '$3')} and a.closed_at > $2 order by a.closed_at desc limit 20`, [officer, since, keyId])).rows;
+      // Not approved, or nobody signed in: only what this handset raised.
+      const all = h.seesOthers(c);
+      const mine = all ? mineSql('$1', '$3') : 'a.device_key_id = $3';
+      alerts = (await db.query(`select ${VIEW_COLS}, ${received} from alerts a where ${OPEN} and (${mine} or ($4 and a.kind = 'code1' and a.branch = $2)) order by a.raised_at desc`, [officer, branch, keyId, all])).rows;
+      recent = (await db.query(`select ${VIEW_COLS}, ${received} from alerts a where not ${OPEN} and ${mine} and a.closed_at > $2 order by a.closed_at desc limit 20`, [officer, since, keyId])).rows;
     } else {
       const s = await h.staffAuth(c, CONSOLE);
       viewer = { staff: s };

@@ -16,7 +16,7 @@ import { createFront } from '../server/front';
 import { createIdentity, digest, principalFor, routeLabel, type Identity } from '../server/identity';
 import { ALERT_COLS, alertJson, councilDay, softCode1Recipients, type SafetyConfig } from '../server/safety';
 import { insertContext, listContexts, openContext, openControl } from '../server/tenancy';
-import { generateSigningKey } from '../src/lib/inNumber';
+import { asHandset, handsetFetch, newHandset } from './handset';
 import { pinProblem } from '../server/passwords';
 
 const URL_ = process.env.PLATEWATCH_TEST_DATABASE_URL;
@@ -62,18 +62,18 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
   let server: Server;
   let base = '';
   // From a second loopback address: sign-in is limited to 20 a minute per address.
-  const on = (keyId: string, identifier: string, password: string, localAddress = '127.0.0.2') => new Promise<{ status: number; json: Record<string, any> }>((ok, fail) => {
+  const on = (keyId: string, identifier: string, password: string, localAddress = '127.0.0.2') => asHandset('POST', `${base}/api/auth/login`, { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': keyId, 'Content-Type': 'application/json' }, JSON.stringify({ identifier, password })).then((headers) => new Promise<{ status: number; json: Record<string, any> }>((ok, fail) => {
     const body = JSON.stringify({ identifier, password });
     const req = request(`${base}/api/auth/login`, {
       method: 'POST', localAddress,
-      headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': keyId, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+      headers: { ...headers, 'Content-Length': Buffer.byteLength(body) },
     }, (res) => {
       let text = '';
       res.on('data', (d) => (text += d)).on('end', () => ok({ status: res.statusCode ?? 0, json: JSON.parse(text) }));
     });
     req.on('error', fail).end(body);
-  });
-  let key: Awaited<ReturnType<typeof generateSigningKey>>;
+  }));
+  let key: Awaited<ReturnType<typeof newHandset>>;
   const temps = { lead: '', officer: '', sup: '', supId: '', officerId: '', officerPassword: '', second: '', secondId: '', secondPassword: 'second-password-01', secondKey: '' };
 
   const call = async (method: string, path: string, o: { body?: unknown; session?: string; context?: string; device?: boolean; token?: string; headers?: Record<string, string> } = {}) => {
@@ -83,7 +83,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     if (o.session) headers['X-PlateWatch-Session'] = o.session;
     if (o.context) headers['X-CivicMAPS-Context'] = o.context;
     if (o.body !== undefined) headers['Content-Type'] = 'application/json';
-    const res = await fetch(base + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) });
+    const res = await handsetFetch(base + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) });
     const text = await res.text();
     return { status: res.status, json: (text ? JSON.parse(text) : null) as Record<string, any> };
   };
@@ -128,7 +128,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     server = createServer((req, res) => void front(req, res));
     await new Promise<void>((r) => server.listen(0, r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    key = await generateSigningKey();
+    key = await newHandset();
   });
 
   afterAll(async () => {
@@ -241,6 +241,34 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect((await dbA.query("select officer_number from alerts where id = 'c1-session'")).rows[0].officer_number).toBe('4471');
   });
 
+  it('a copied session or a known key id is no use without the handset itself (owner 26/12/2026)', async () => {
+    const good = await on(key.keyId, 'officer@example.test', temps.officerPassword, '127.0.0.9');
+    expect(good.status).toBe(200);
+    const session = good.json.token as string;
+    const raw = async (method: string, path: string, headers: Record<string, string>) => {
+      const r = await fetch(base + path, { method, headers: { Authorization: `Bearer ${DEVICE}`, 'Content-Type': 'application/json', ...headers } });
+      return [r.status, ((await r.json()) as { error?: string }).error];
+    };
+    const claims = async () => (await ctl.query<{ n: number }>('select count(*)::int as n from device_assignments')).rows[0]!.n;
+    const before = await claims();
+    const unused = await newHandset();
+    // Signing in with a key it cannot sign for claims nothing, whatever the password.
+    expect(await on('e'.repeat(16), 'officer@example.test', temps.officerPassword, '127.0.0.9')).toMatchObject({ status: 401, json: { error: 'signature_required' } });
+    expect(await claims()).toBe(before);
+    // The session alone, with the key's id, or signed by another handset: nothing, on either kind of route.
+    for (const path of ['/api/auth/session', '/api/lists?after=0', '/api/alerts/live']) {
+      expect([path, ...(await raw('GET', path, { 'X-PlateWatch-Session': session, 'X-Device-Key': key.keyId }))]).toEqual([path, 401, 'signature_required']);
+      const other = await asHandset('GET', base + path, { Authorization: `Bearer ${DEVICE}`, 'X-PlateWatch-Session': session, 'X-Device-Key': unused.keyId });
+      expect((await raw('GET', path, other))[0]).toBe(401);
+      expect((await raw('GET', path, { ...other, 'X-Device-Key': key.keyId }))[0]).toBe(401);
+    }
+    expect((await call('GET', '/api/auth/session', { session, device: true })).status).toBe(200);
+    // An expired session is no session, however well it is signed.
+    await ctl.query("update sessions set expires_at = now() - interval '1 minute' where token_hash = $1", [digest(session)]);
+    expect((await call('GET', '/api/auth/session', { session, device: true })).status).toBe(401);
+    expect((await call('GET', '/api/lists?after=0', { session, device: true })).status).toBe(401);
+  });
+
   it('a handset belongs to one officer: another account is refused and audited; a compliance lead reassigns or releases it (D51)', async () => {
     const made = (await call('POST', '/api/accounts', { session: temps.lead, body: { email: 'second@example.test', name: 'Officer 4472', role: 'OFFICER', badgeNumber: '4472', team: 'A', contextIds: [ctxA] } })).json;
     temps.secondId = made.account.id;
@@ -264,7 +292,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     // A wrong password learns nothing about the handset.
     expect((await on(key.keyId, '4472', 'wrong-password-123')).json.error).toBe('sign_in');
     // A new handset is claimed by its first sign-in.
-    temps.secondKey = (await generateSigningKey()).keyId;
+    temps.secondKey = (await newHandset()).keyId;
     const first = await on(temps.secondKey, 'second@example.test', temps.secondPassword);
     expect(first.status).toBe(200);
     const assignments = async () => (await call('GET', '/api/accounts/handsets', { session: temps.lead })).json.assignments as { keyId: string; accountId: string }[];
@@ -286,7 +314,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     // Another council's sign-in claims a handset while a lead here assigns it: the claim stands.
     const elsewhere = (await ctl.query<{ council_id: string }>('select council_id from contexts where id = $1', [ctxB])).rows[0]!.council_id;
     const otherId = (await ctl.query<{ id: string }>("insert into accounts (council_id, email, name, role, password_hash, created_by) values ($1, 'elsewhere@example.test', 'Officer Elsewhere', 'OFFICER', 'x', 'test') returning id", [elsewhere])).rows[0]!.id;
-    const racedKey = (await generateSigningKey()).keyId;
+    const racedKey = (await newHandset()).keyId;
     const claim = await ctl.connect();
     try {
       await claim.query('begin');
@@ -314,7 +342,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
   });
 
   it('a sign-in that waits on a reassignment keeps its session: the old sessions end before the assignment commits (D51)', async () => {
-    const racedKey = (await generateSigningKey()).keyId;
+    const racedKey = (await newHandset()).keyId;
     const old = await on(racedKey, 'second@example.test', temps.secondPassword, '127.0.0.3');
     expect(old.status).toBe(200);
     // Hold the old session's row (outside the server's two-connection pool) so the reassignment's
@@ -557,7 +585,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
 
   it("a handset signed out, waiting or revoked reaches only the council it is registered with (owner 26/12/2026)", async () => {
     const reg = async (db: Db, officer: string, status: string) => {
-      const k = await generateSigningKey();
+      const k = await newHandset();
       await db.query('insert into devices (key_id, public_jwk, officer_number, status, last_seen_at) values ($1,$2,$3,$4,now())', [k.keyId, JSON.stringify(k.publicJwk), officer, status]);
       return k.keyId;
     };
@@ -584,20 +612,20 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     // Registered with both (moved between councils): the one it was last used with.
     const moved = await reg(dbA, '7002', 'approved');
     await dbA.query("update devices set last_seen_at = now() - interval '30 days' where key_id = $1", [moved]);
-    await dbB.query("insert into devices (key_id, public_jwk, officer_number, status, last_seen_at) values ($1,'{}','7002','pending',now())", [moved]);
+    await dbB.query("insert into devices (key_id, public_jwk, officer_number, status, last_seen_at) select key_id, $2, officer_number, 'pending', now() from (values ($1, '7002')) v(key_id, officer_number)", [moved, JSON.stringify((await dbA.query('select public_jwk from devices where key_id = $1', [moved])).rows[0].public_jwk)]);
     expect((await call('POST', '/api/code1', { ...from(moved, '7002'), body: { id: 'c1-moved', at: Date.now() } })).status).toBe(200);
     expect([await holds(dbA, 'c1-moved'), await holds(dbB, 'c1-moved')]).toEqual([false, true]);
   });
 
   it('the council a handset is assigned to decides, even before it is registered or while an older registration stands', async () => {
-    const k = await generateSigningKey();
+    const k = await newHandset();
     const o = { token: DEVICE, headers: { 'X-Device-Key': k.keyId, 'X-Officer-Number': '7004' } };
     // Assigned to B by its first sign-in, and not registered anywhere yet.
     await ctl.query("insert into device_assignments (device_key_id, account_id, council_id, assigned_by) values ($1,$2,$3,'test')", [k.keyId, temps.officerId, councilIds.b]);
     try {
       expect((await call('POST', '/api/code1', { ...o, body: { id: 'c1-assigned', at: Date.now() } })).status).toBe(200);
       // An old registration with A, even a more recent one, never draws it away from B.
-      await dbA.query("insert into devices (key_id, public_jwk, officer_number, status, last_seen_at) values ($1,'{}','7004','approved',now())", [k.keyId]);
+      await dbA.query("insert into devices (key_id, public_jwk, officer_number, status, last_seen_at) values ($1,$2,'7004','approved',now())", [k.keyId, JSON.stringify(k.publicJwk)]);
       expect((await call('POST', '/api/code1', { ...o, context: ctxA, body: { id: 'c1-assigned-2', at: Date.now() } })).status).toBe(200);
       for (const id of ['c1-assigned', 'c1-assigned-2']) {
         expect((await dbA.query('select 1 from alerts where id = $1', [id])).rowCount).toBe(0);
@@ -610,7 +638,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
   });
 
   it('a key no council knows is refused at once: no council is guessed for its Code 1, reads or registration', async () => {
-    const k = await generateSigningKey();
+    const k = await newHandset();
     const o = { token: DEVICE, headers: { 'X-Device-Key': k.keyId, 'X-Officer-Number': '7003' } };
     for (const context of [undefined, ctxA, ctxB]) {
       const c1 = await call('POST', '/api/code1', { ...o, context, body: { id: 'c1-unknown', at: Date.now() } });

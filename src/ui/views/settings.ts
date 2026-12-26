@@ -62,6 +62,7 @@ export function backendUrlProblem(url: string): string | null {
 /** A connection check's failure, in words an officer can act on. */
 export function backendFailure(e: unknown): string {
   if (e instanceof BackendError) {
+    if (e.code === 'clock' || e.code === 'replayed' || e.code.startsWith('signature')) return e.message;
     if (e.status === 401) return 'The server did not accept this token. Check the access token or device token and save again.';
     if (e.code === 'revoked') return 'This device’s key was revoked on this server. A supervisor re-approves it in CommandMAPS (Devices).';
     if (e.status === 403) return `The server refused this device: ${e.message}`;

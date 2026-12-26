@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { ON_DUTY_SQL } from './duty';
 import { plateKey, normalisePlate } from '../src/lib/plate';
 import { tx, type Db, type Tx } from './db';
-import { HttpError, need, num, str, type Ctx, type Router, type StaffRole } from './http';
+import { HttpError, need, num, str, type Ctx, type DeviceAccess, type Router, type StaffRole } from './http';
 
 export interface SafetyConfig {
   timeZone: string;
@@ -121,6 +121,16 @@ function entryOf(e: unknown, where: unknown): Record<string, unknown> {
     risks: Array.isArray(x.risks) ? x.risks.slice(0, 20).map((r) => str(r, 40)) : [], alertMessage: str(x.alertMessage, 160), ownerDescription: str(x.ownerDescription, 300),
     listName: str(w.listName, 120), listId: str(w.listId, 64), displayId: str(w.displayId, 64),
   };
+}
+
+/**
+ * Whether an alert or hit is this handset's to change (Codex review 26/12/2026): the handset that sent
+ * it, or the officer it names once that officer has signed in. An officer number typed on another
+ * handset proves nothing. A record with no handset goes by its officer.
+ */
+export function mayChange(me: { officer: string; keyId: string; proven: boolean }, row: { officer_number: string; device_key_id: string | null }): boolean {
+  if (row.device_key_id === me.keyId) return true;
+  return (me.proven || row.device_key_id === null) && me.officer !== 'unknown' && row.officer_number === me.officer;
 }
 
 export async function recordResponse(q: Q, hitId: string, r: { response: string; note?: string; at: number; officer?: string }): Promise<void> {
@@ -452,7 +462,9 @@ export function registerSafety(
   cfg: SafetyConfig,
   h: {
     now: () => number;
-    needDevice: (c: Ctx) => Promise<string>;
+    needDevice: (c: Ctx, allow?: DeviceAccess) => Promise<string>;
+    seesOthers: (c: Ctx) => boolean;
+    officerProven: (c: Ctx) => boolean;
     deviceOfficer: (c: Ctx) => Promise<string>;
     staffAuth: (c: Ctx, roles?: readonly StaffRole[]) => Promise<NonNullable<Ctx['staff']>>;
     audit: (c: Ctx, action: string, entity: string, id: string, data?: unknown) => Promise<unknown>;
@@ -461,7 +473,7 @@ export function registerSafety(
   /* ── Device ── */
 
   r.on('POST', '/api/hot-hits', async (c) => {
-    const keyId = await h.needDevice(c);
+    const keyId = await h.needDevice(c, 'emergency');
     const b = await c.body<{ hit?: Record<string, unknown> }>();
     const id = await tx(db, (q) => upsertHit(q, keyId, b.hit ?? {}, cfg));
     const row = (await db.query<{ ack_deadline: Date }>('select ack_deadline from hot_hits where id = $1', [id])).rows[0]!;
@@ -469,12 +481,15 @@ export function registerSafety(
   });
 
   r.on('POST', '/api/hot-hits/:id/response', async (c) => {
-    await h.needDevice(c);
+    const keyId = await h.needDevice(c, 'emergency');
+    const me = { officer: await h.deviceOfficer(c), keyId, proven: h.officerProven(c) };
     const b = await c.body<{ response?: string; note?: string; at?: number; officerNumber?: string; hit?: Record<string, unknown> }>();
-    const officer = str(b.officerNumber, 12).trim() || str(b.hit?.officerNumber, 12).trim() || (await h.deviceOfficer(c));
+    const officer = str(b.officerNumber, 12).trim() || str(b.hit?.officerNumber, 12).trim() || me.officer;
     await tx(db, async (q) => {
       if (b.hit) await upsertHit(q, c.device?.keyId ?? null, b.hit, cfg);
-      if (!(await q.query('select 1 from hot_hits where id = $1', [c.params.id])).rowCount) throw new HttpError(404, 'not_found', 'Unknown hit: send the hit first.');
+      const hit = (await q.query<{ officer_number: string; device_key_id: string | null }>('select officer_number, device_key_id from hot_hits where id = $1', [c.params.id])).rows[0];
+      // Another handset's answer would silence this officer's soft Code 1.
+      if (!hit || !mayChange(me, hit)) throw new HttpError(404, 'not_found', 'Unknown hit: send the hit first.');
       await recordResponse(q, c.params.id!, { response: str(b.response, 20), note: str(b.note, 1000), at: num(b.at) ?? h.now(), officer });
     });
     return { ok: true };
@@ -482,7 +497,7 @@ export function registerSafety(
 
   /** The handset's own soft Code 1 at the acknowledgement deadline (idempotent per hit). */
   r.on('POST', '/api/alerts/soft-code1', async (c) => {
-    const keyId = await h.needDevice(c);
+    const keyId = await h.needDevice(c, 'emergency');
     const b = await c.body<{ hit?: Record<string, unknown>; at?: number; location?: unknown }>();
     const now = h.now();
     return tx(db, async (q) => {
@@ -497,7 +512,7 @@ export function registerSafety(
 
   /** Officer duress (from the hot-list pop-up, or any Code 1 the handset raises). */
   r.on('POST', '/api/code1', async (c) => {
-    const keyId = await h.needDevice(c);
+    const keyId = await h.needDevice(c, 'emergency');
     const b = await c.body<{ id?: string; hit?: Record<string, unknown>; cause?: string; at?: number; location?: unknown }>();
     const now = h.now();
     // No officer header (older handset, number typed on the pop-up): the hit's officer, then the device's.
@@ -515,25 +530,30 @@ export function registerSafety(
   });
 
   r.on('POST', '/api/code1/:id/location', async (c) => {
-    await h.needDevice(c);
+    const keyId = await h.needDevice(c, 'emergency');
+    const me = { officer: await h.deviceOfficer(c), keyId, proven: h.officerProven(c) };
     const l = loc(await c.body());
     if (!l) throw new HttpError(422, 'invalid', 'lat and lng are required.');
     const at = num((await c.body<{ at?: number }>()).at) ?? h.now();
-    const a = (await db.query<{ status: string }>("select status from alerts where id = $1 and kind = 'code1'", [c.params.id])).rows[0];
-    if (!a) throw new HttpError(404, 'not_found', 'No such Code 1.');
-    await db.query('insert into alert_locations (alert_id, at, lat, lng, accuracy_m) values ($1,$2,$3,$4,$5)', [c.params.id, new Date(at), l.lat, l.lng, l.accuracyM ?? null]);
-    await db.query("update alerts set version = version + 1, updated_at = now(), change_no = nextval('change_seq') where id = $1", [c.params.id]);
-    return { status: a.status };
+    return tx(db, async (q) => {
+      const a = (await q.query<{ status: string; officer_number: string; device_key_id: string | null }>("select status, officer_number, device_key_id from alerts where id = $1 and kind = 'code1' for update", [c.params.id])).rows[0];
+      if (!a || !mayChange(me, a)) throw new HttpError(404, 'not_found', 'No such Code 1.');
+      // Closed: the handset stops sharing, and nothing more is kept.
+      if (!['active', 'acknowledged'].includes(a.status)) return { status: a.status };
+      await q.query('insert into alert_locations (alert_id, at, lat, lng, accuracy_m) values ($1,$2,$3,$4,$5)', [c.params.id, new Date(at), l.lat, l.lng, l.accuracyM ?? null]);
+      await q.query("update alerts set version = version + 1, updated_at = now(), change_no = nextval('change_seq') where id = $1", [c.params.id]);
+      return { status: a.status };
+    });
   });
 
   r.on('POST', '/api/code1/:id/cancel', async (c) => {
-    await h.needDevice(c);
+    const keyId = await h.needDevice(c, 'emergency');
     const officer = await h.deviceOfficer(c);
     const b = await c.body<{ reason?: string }>();
     return tx(db, async (q) => {
-      const a = (await q.query<{ status: string; officer_number: string }>("select status, officer_number from alerts where id = $1 and kind = 'code1' for update", [c.params.id])).rows[0];
+      const a = (await q.query<{ status: string; officer_number: string; device_key_id: string | null }>("select status, officer_number, device_key_id from alerts where id = $1 and kind = 'code1' for update", [c.params.id])).rows[0];
       if (!a) throw new HttpError(404, 'not_found', 'No such Code 1.');
-      if (a.officer_number !== officer) throw new HttpError(403, 'forbidden', 'Only the officer who raised it can cancel from the handset.');
+      if (a.officer_number !== officer || !mayChange({ officer, keyId, proven: h.officerProven(c) }, a)) throw new HttpError(403, 'forbidden', 'Only the officer who raised it can cancel from the handset.');
       if (!['active', 'acknowledged'].includes(a.status)) return { status: a.status };
       await q.query("update alerts set version = version + 1, status = 'cancelled', outcome = $2, closed_by = $3, closed_at = now(), updated_at = now(), change_no = nextval('change_seq') where id = $1", [c.params.id, `Raised in error: ${str(b.reason, 300) || 'no reason given'}`, `officer ${officer}`]);
       await event(q, c.params.id!, officer, 'officer', 'code1_cancelled', str(b.reason, 300));
@@ -543,8 +563,20 @@ export function registerSafety(
 
   /** What the handset shows: its own open alerts and the branch's Code 1s (alarm until received). */
   r.on('GET', '/api/alerts/live', async (c) => {
-    await h.needDevice(c);
+    const keyId = await h.needDevice(c, 'emergency');
     const officer = await h.deviceOfficer(c);
+    if (!h.seesOthers(c)) {
+      // Not approved, or nobody signed in: only what this handset raised, so its officer still sees
+      // their own Code 1 acknowledged. No colleague's name, position or plate.
+      const mine = await db.query(
+        `(select ${ALERT_COLS} from alerts a where a.device_key_id = $1 and ${OPEN})
+         union all
+         (select ${ALERT_COLS} from alerts a where a.device_key_id = $1 and not ${OPEN} and a.raised_at > $2 order by a.raised_at desc limit 20)`,
+        [keyId, new Date(h.now() - 12 * 3600_000)],
+      );
+      mine.rows.sort((x, y) => y.raised_at.getTime() - x.raised_at.getTime());
+      return { officerNumber: officer, branch: cfg.defaultBranch, own: mine.rows.map(alertJson), branch_code1: [] };
+    }
     const me = await officerOf(db, officer);
     const branch = me?.branch ?? cfg.defaultBranch;
     const since = new Date(h.now() - 12 * 3600_000);

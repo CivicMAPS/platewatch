@@ -16,7 +16,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { principalFor, routeLabel, SESSION_HEADER, type Identity } from './identity';
 import { attachPrincipal } from './principal';
 import type { Db } from './db';
-import { applyCors, readBody } from './http';
+import { applyCors, HttpError, readBody, send } from './http';
+import { signedDevice } from './signedRequest';
 
 export type RequestHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void> | void;
 
@@ -190,6 +191,16 @@ export function createFront(contexts: readonly FrontContext[], identity?: Identi
         if (!s || keyMismatch) {
           if (isCode1) return await code1OnDevice(req, res, named);
           return refuse(res, 401, 'sign_in', 'Your session has ended. Sign in again.');
+        }
+        if (s.deviceKeyId) {
+          // A session made on a handset works only from that handset: it signs every request.
+          try {
+            await signedDevice(req);
+          } catch (e) {
+            if (!(e instanceof HttpError)) throw e;
+            applyCors(corsOrigins, req, res);
+            return send(res, e.status, { error: e.code, message: e.message, ...(e.details !== undefined ? { details: e.details } : {}) });
+          }
         }
         if (s.account.must_change_password && !isCode1) return refuse(res, 403, 'password_change_required', 'Change your temporary password first.');
         const target = named ? (s.grants.includes(named) ? named : undefined) : s.grants.length === 1 ? s.grants[0] : undefined;

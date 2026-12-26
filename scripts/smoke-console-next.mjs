@@ -156,46 +156,36 @@ async function main() {
   await api('/api/console/staff', null, { id: 'S1', name: 'Demo Supervisor A', role: 'team_supervisor', team: 'A' });
   await api('/api/console/staff', 'S1', { id: 'O1', name: 'Demo Officer', role: 'officer', officerNumber: '4471', team: 'A' });
   // A handset: its signing key registered and approved (the server takes the officer from it).
-  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
-  const jwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
-  const reg = await fetch(`${ORIGIN}/api/devices/register`, { method: 'POST', headers: { Authorization: `Bearer ${DEVICE}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ publicJwk: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y }, label: 'Smoke handset', officerNumber: '4471' }) }).then((r) => r.json());
-  if (!reg.keyId) throw new Error(`device register: ${JSON.stringify(reg)}`);
+  const { smokeHandset, smokeSigner } = await createJiti(import.meta.url).import('./smoke-seed-infringement.ts');
+  const reg = await smokeSigner(ORIGIN, DEVICE, '4471', 'Smoke handset');
   await api(`/api/console/devices/${reg.keyId}/decision`, 'S1', { approve: true });
   // A third handset key, left pending, for the Devices page to approve and revoke.
-  const pendingKey = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
-  const pendingJwk = await crypto.subtle.exportKey('jwk', pendingKey.publicKey);
-  const pending = await fetch(`${ORIGIN}/api/devices/register`, { method: 'POST', headers: { Authorization: `Bearer ${DEVICE}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ publicJwk: { kty: pendingJwk.kty, crv: pendingJwk.crv, x: pendingJwk.x, y: pendingJwk.y }, label: 'Smoke spare handset', officerNumber: '4471' }) }).then((r) => r.json());
-  if (!pending.keyId) throw new Error(`device register: ${JSON.stringify(pending)}`);
+  const pending = await smokeSigner(ORIGIN, DEVICE, '4471', 'Smoke spare handset');
   /** The handset raising a Code 1 (officer duress), as the field app does. */
   const code1 = async (id) => {
-    const r = await fetch(`${ORIGIN}/api/code1`, { method: 'POST', headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': reg.keyId, 'X-Officer-Number': '4471', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, cause: 'officer_duress', at: Date.now(), location: { lat: -37.8136, lng: 144.9631, accuracyM: 5 } }) });
+    const r = await reg.send('POST', '/api/code1', { id, cause: 'officer_duress', at: Date.now(), location: { lat: -37.8136, lng: 144.9631, accuracyM: 5 } });
     if (!r.ok) throw new Error(`code1: ${r.status} ${await r.text()}`);
   };
   // Tagged vehicles (made-up plates): two tags from the handset, one then removed on the handset.
-  const handsetHeaders = { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': reg.keyId, 'X-Officer-Number': '4471', 'Content-Type': 'application/json' };
   const tagUp = async (key, body) => {
-    const r = await fetch(`${ORIGIN}/api/tags/${key}`, { method: 'PUT', headers: handsetHeaders, body: JSON.stringify({ plate: key, createdAt: Date.now() - 60_000, ...body }) });
+    const r = await reg.send('PUT', `/api/tags/${key}`, { plate: key, createdAt: Date.now() - 60_000, ...body });
     if (!r.ok) throw new Error(`tag ${key}: ${r.status} ${await r.text()}`);
   };
   await tagUp('SMKTAG1', { kind: 'permit', source: 'manual', where: { council: 'Smoke Council', rpa: '9' }, permit: { number: 'RP77', state: 'VIC', expires: '2027-06-30' } });
   await tagUp('SMKTAG2', { kind: 'emergency' });
   await tagUp('SMKTAG3', { kind: 'disability', permit: { number: 'D55', state: 'NSW' }, source: 'manual' });
-  const offTag = await fetch(`${ORIGIN}/api/tags/SMKTAG3/remove`, { method: 'POST', headers: handsetHeaders, body: JSON.stringify({ reason: 'not_confirmed', at: Date.now() }) });
+  const offTag = await reg.send('POST', `/api/tags/SMKTAG3/remove`, { reason: 'not_confirmed', at: Date.now() });
   if (!offTag.ok) throw new Error(`tag remove: ${offTag.status} ${await offTag.text()}`);
   // Restriction reports (made-up streets): a missing list, and a wrong-restrictions report on a kerb list (published below).
   const reportUp = async (id, body) => {
     const photo = Buffer.from(`smoke sign photo ${id}`);
-    const r = await fetch(`${ORIGIN}/api/restriction-reports/${id}`, { method: 'PUT', headers: handsetHeaders, body: JSON.stringify({
-      side: 'north', officerNumber: '4471', reportedAt: Date.now() - 120_000, photo: { sha256: createHash('sha256').update(photo).digest('hex'), jpegBase64: photo.toString('base64') }, ...body }) });
+    const r = await reg.send('PUT', `/api/restriction-reports/${id}`, {
+      side: 'north', officerNumber: '4471', reportedAt: Date.now() - 120_000, photo: { sha256: createHash('sha256').update(photo).digest('hex'), jpegBase64: photo.toString('base64') }, ...body });
     if (!r.ok) throw new Error(`report ${id}: ${r.status} ${await r.text()}`);
   };
   await reportUp('smk-missing', { kind: 'missing_list', street: 'Smoke Street', fromStreet: 'First Road', toStreet: 'End Lane', suburb: 'Testville', note: 'New 2P sign (smoke)' });
   await reportUp('smk-wrong', { listId: 'kerb-a', listedSide: 'north', street: 'Other Street', fromStreet: 'Low Road', toStreet: 'High Road', suburb: 'Testville' });
   // A second handset issues a 702 through the signed statements API, as the field app does.
-  const { smokeHandset } = await createJiti(import.meta.url).import('./smoke-seed-infringement.ts');
   const handset = await smokeHandset(ORIGIN, DEVICE, '4471');
   await api(`/api/console/devices/${handset.keyId}/decision`, 'S1', { approve: true });
   const n1 = await handset.issue702('SMK702');
@@ -378,7 +368,7 @@ async function main() {
     const hotHit = async (id) => {
       const location = { lat: -37.8126, lng: 144.9641, accuracyM: 5 };
       const hit = { id, plate: 'SMKHOT', hotListEntryId: 'hot-1', officerNumber: '4471', at: Date.now() - 5000, location, where: { listName: 'HOT-SMOKE' } };
-      const r = await fetch(`${ORIGIN}/api/alerts/soft-code1`, { method: 'POST', headers: handsetHeaders, body: JSON.stringify({ hit, at: Date.now(), location }) });
+      const r = await reg.send('POST', `/api/alerts/soft-code1`, { hit, at: Date.now(), location });
       if (!r.ok) throw new Error(`soft code 1: ${r.status} ${await r.text()}`);
     };
     // Only staff on duty are sent a soft Code 1 (review F1): the supervisor signs on for it.

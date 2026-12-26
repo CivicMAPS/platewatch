@@ -126,8 +126,8 @@ PostgreSQL. For a LAN `http://` address, build the app with
 3. Console → **Roster**: add the officer (staff number, name, officer number, team). The team
    supervisor and dispatch sign on to duty (Code 2) from the console's top bar, or by radio on
    **Duty**. Then **Devices** (team supervisor or compliance
-   lead) → **Approve**. Until then the device still issues offline;
-   the server accepts the numbers once the key is approved.
+   lead) → **Approve**. Until then the device still issues offline
+   and can raise a Code 1, but receives and sends nothing else; its records go once the key is approved.
 
 In **Roster**, a team supervisor or compliance lead can set an officer's patrol zone or RPA and choose **Save area**. Use the zone identifier from the lists imported on the handset. The assignment remains in effect until changed or cleared. The finder opens to that area after sync and keeps the last synced assignment available offline for the same sign-in.
 
@@ -343,7 +343,7 @@ adds `alerts.version` for S1c); 019 adds `duty_sessions`; 029 adds Code 2 / Code
   token, sent as `X-PlateWatch-Session`; `X-CivicMAPS-Context` picks the context (optional with one
   grant). A badge works only within 24 hours of an email sign-in (D23). Also `logout`, `session`,
   `contexts`, `change-password`. A temporary password must be changed before anything else.
-- **Handsets** still send the device token and `X-Device-Key`; with a session the officer is the
+- **Handsets** still send the device token and `X-Device-Key`, and sign every request (§5); with a session the officer is the
   account's badge number (never `X-Officer-Number`), and the session works only with the key it
   signed in on. A Code 1 or soft Code 1 is never refused for an ended or missing session (D32).
 - **A handset always belongs to a council, signed in or not** (owner, 26/12/2026): the council its key
@@ -445,8 +445,35 @@ or `allocated → cancelled` (number consumed).
 
 ## 5. API
 
-Device endpoints: `Authorization: Bearer <device token>` and `X-Device-Key: <key id>`.
-Device endpoints also send `X-Officer-Number`.
+Device endpoints: `Authorization: Bearer <device token>`, `X-Device-Key: <key id>`, `X-Officer-Number`
+and the handset's signature (below). The token alone opens nothing.
+
+**Signed requests** (owner, 26/12/2026; `src/lib/requestSignature.ts`, `server/signedRequest.ts`). Each
+handset signs every request with its own key, which never leaves it (ECDSA P-256). The signature
+covers the method, path and query, time, a one-time number, the body's SHA-256, the key id, the officer
+number, the session, the council branch and any idempotency key. Headers: `X-Device-Public-Key`,
+`X-Signature-Time`, `X-Signature-Nonce`, `X-Signature-Body`, `X-Signature`.
+
+- Unsigned: `401 signature_required` (an app before this change: it must be updated). Altered, or signed
+  by another key: `401 signature`. More than 5 minutes from the server's time: `401 clock` with
+  `details.serverTime`; the app corrects itself and sends once more. Seen before: `401 replayed`.
+- Raising a Code 1 or soft Code 1 must be signed, but is never refused for the clock or as a repeat.
+- A session made on a handset works only in requests signed by that handset, and a sign-in claims a key
+  only when signed with it.
+- Used one-time numbers are remembered by each server process for the 5 minutes, so a restart or a second
+  task forgets them. Writes are idempotent, so a repeat within that time changes nothing new.
+
+**What a handset may do** (each council branch approves its own handsets):
+
+| Handset | May |
+|---|---|
+| Approved (and signed in, where handset sign-in is on) | Everything |
+| Awaiting approval, revoked or signed out | Raise a Code 1 or soft Code 1; follow, move and cancel its own; report and answer its own hot-list hits. No lists, tags, plate history, sync or colleagues' alerts: `403 device_not_approved` or `401 sign_in`; its records wait on the handset |
+| Not registered | Register: `403 unknown_device` otherwise |
+
+Only the handset that raised an alert or hit, or the same officer signed in on another, may move, cancel
+or answer it. A closed Code 1 stores no further positions.
+
 Console endpoints: `Authorization: Bearer <console token>` and `X-Staff-Id` (a roster member:
 dispatch, team supervisor or compliance lead). With an empty roster the first manager is created
 with the token alone.

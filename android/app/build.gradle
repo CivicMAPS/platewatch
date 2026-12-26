@@ -30,6 +30,10 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // The logo reader's library for phones only (both ARM types): 13 MB less. On an emulator it reads nothing.
+    packagingOptions {
+        jniLibs { excludes += ['lib/x86/libtensorflowlite_jni.so', 'lib/x86_64/libtensorflowlite_jni.so'] }
+    }
     signingConfigs {
         if (hasReleaseSigning) {
             release {
@@ -60,6 +64,8 @@ dependencies {
     implementation "androidx.camera:camera-lifecycle:1.4.2"
     implementation "androidx.camera:camera-view:1.4.2"
     implementation "com.google.mlkit:text-recognition:16.0.1"
+    // Logo reader (LogoModels.java). 1.4 rather than 2.x: half the size, and the models need nothing newer.
+    implementation "com.google.ai.edge.litert:litert:1.4.2"
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"

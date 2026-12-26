@@ -443,7 +443,7 @@ async function main() {
   await app.waitForSelector('[data-testid=payment-lookup][data-state=not_found]', { visible: true, timeout: 20000 });
   await app.waitForSelector('[data-testid=offence-offer][data-code="702"]', { visible: true });
   const chip = await app.$eval('[data-testid=offence-chip]', (e) => e.textContent);
-  if (chip !== '702 · No valid payment' || /702e/i.test(await app.evaluate(() => document.body.innerText))) throw new Error(`officer must only see 702: ${chip}`);
+  if (chip !== '702 · No valid payment' || /\b702e\b/i.test(await app.evaluate(() => document.body.innerText))) throw new Error(`officer must only see 702: ${chip}`);
   await shot(app, '702-offer');
   await handoffAndWizard('PWT702');
   const n1 = await wizardIssue('wizard', true);

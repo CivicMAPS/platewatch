@@ -12,7 +12,7 @@
  *
  * Everything here is pure; src/ui/views/importView.ts reads the files and saves the plan.
  */
-import { normalisePayment } from './payment';
+import { normalisePayment, withPrunedPaidBy } from './payment';
 import { uid } from './db';
 import { systemSource } from './listPolicy';
 import { RELEASE_SCHEMA, validateRelease, type KerbsideRelease } from './kerbsideRelease';
@@ -52,6 +52,8 @@ import { parseCsv } from './csv';
 type Draftable<T extends PlateList> = Omit<T, 'id' | 'createdAt' | 'updatedAt'>;
 
 export interface TimedDraft {
+  /** A blank provider column clears sign assignments. An omitted column leaves them alone. */
+  paymentColumns?: { parkingArea: boolean; easyPark: boolean; payStay: boolean; meters: boolean };
   kind: 'timed';
   list: Draftable<TimedList>;
   /** The same published list ID is used by local import and the manager console. */
@@ -610,6 +612,7 @@ function timedFromRows(file: string, rows: readonly { line: number; row: Row }[]
         draft: {
           kind: 'timed',
           pending: true,
+          paymentColumns: { parkingArea: 'parking_area' in row, easyPark: 'easypark_areas' in row, payStay: 'paystay_zones' in row, meters: 'meter_ids' in row },
           source: `${file} row ${line}`,
           list: {
             type: 'timed',
@@ -1524,6 +1527,66 @@ export function planImport(drafts: readonly ImportDraft[], existing: readonly Pl
   };
 }
 
+/** The file's payment details, with the kerb's own for each column the file leaves out (a blank column clears). */
+function withOmitted(given: PaymentAreas, was: PaymentAreas, cols: NonNullable<TimedDraft['paymentColumns']>): PaymentAreas | undefined {
+  const old = normalisePayment(was);
+  const meters = (old.meters ?? []).flatMap((m) => {
+    if (!m.easyPark.length && !m.payStay.length) return cols.meters ? [] : [m];
+    const kept = { ...m, easyPark: cols.easyPark ? [] : m.easyPark, payStay: cols.payStay ? [] : m.payStay };
+    return kept.easyPark.length || kept.payStay.length ? [kept] : [];
+  });
+  const parkingArea = given.parkingArea ?? (cols.parkingArea ? undefined : old.parkingArea);
+  return cleanPayment({
+    ...(parkingArea ? { parkingArea } : {}),
+    easyPark: [...given.easyPark, ...(cols.easyPark ? [] : old.easyPark)],
+    payStay: [...given.payStay, ...(cols.payStay ? [] : old.payStay)],
+    meters: [...(given.meters ?? []), ...meters],
+  });
+}
+
+function mergedPayment(target: TimedList, draft: TimedDraft) {
+  const cols = draft.paymentColumns;
+  if (draft.list.payment) return cols && target.payment ? withOmitted(draft.list.payment, target.payment, cols) : draft.list.payment;
+  if (draft.pending || !cols || !target.payment || (!cols.easyPark && !cols.payStay)) return target.payment;
+  const signs = [...target.restrictions, ...(target.untimedControls ?? [])];
+  const areas = new Set(signs.flatMap(s => cols.easyPark ? s.paidBy?.easyPark ?? [] : []));
+  const zones = new Set(signs.flatMap(s => cols.payStay ? s.paidBy?.payStay ?? [] : []));
+  const p = normalisePayment(target.payment);
+  return cleanPayment({
+    ...p,
+    easyPark: p.easyPark.filter(a => !areas.has(a)),
+    payStay: p.payStay.filter(z => !zones.has(z.zone)),
+    meters: p.meters?.flatMap(m => {
+      if (!m.easyPark.length && !m.payStay.length) return [m];
+      const easyPark = m.easyPark.filter(a => !areas.has(a));
+      const payStay = m.payStay.filter(z => !zones.has(z));
+      return easyPark.length || payStay.length ? [{ ...m, easyPark, payStay }] : [];
+    }),
+  });
+}
+
+/** The same sign at the same times: its type and allowance, not its wording. */
+const signKey = (s: TimedRestriction | UntimedControl): string => JSON.stringify([
+  ...('control' in s ? [s.control] : [spaceTypeOf(s), s.code, s.limitMinutes]), [...s.days].sort(), s.allDay || [s.startTime, s.endTime],
+]);
+
+/**
+ * A column the file leaves out leaves its numbers alone, so each stays with the sign it pays for:
+ * the new sign that is the old one, where there is one of each.
+ */
+function keepPaidBy<T extends TimedRestriction | UntimedControl>(next: readonly T[], was: readonly T[], cols: TimedDraft['paymentColumns'], payment: PaymentAreas | undefined): T[] {
+  const signs = structuredClone(next) as T[];
+  if (!cols || (cols.easyPark && cols.payStay)) return signs;
+  const only = (xs: readonly T[], key: string) => { const same = xs.filter((x) => signKey(x) === key); return same.length === 1 ? same[0] : undefined; };
+  return signs.map((s) => {
+    const key = signKey(s);
+    const old = only(signs, key) && only(was, key)?.paidBy;
+    if (!old) return s;
+    const paidBy = { easyPark: (cols.easyPark ? s.paidBy : old)?.easyPark ?? [], payStay: (cols.payStay ? s.paidBy : old)?.payStay ?? [] };
+    return withPrunedPaidBy({ ...s, paidBy }, payment);
+  });
+}
+
 function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
   // The kerb's signs changed type (pending or timed → PZ only, or PZ → timed): the new list takes
   // the kerb's place, keeping its ID so earlier scans stay linked to it.
@@ -1540,6 +1603,7 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
     // permit_area given: its other areas replace the kerb's (one value clears them, WS7).
     const { acceptedAreas: keptAreas, ...base } = target;
     const areas = l.rpa ? l.acceptedAreas : keptAreas;
+    const payment = mergedPayment(target, d);
     return {
       ...base,
       ...(areas?.length ? { acceptedAreas: [...areas] } : {}),
@@ -1555,10 +1619,10 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
       ...(l.areaState ? { areaState: l.areaState } : {}),
       // Signs supplied: they replace the kerb's untimed rules too, so a PZ taken off the signs is no
       // longer enforced. A pending row leaves them as they were.
-      ...(d.pending ? {} : { untimedControls: structuredClone(l.untimedControls ?? []) }),
-      ...(l.payment ? { payment: l.payment } : {}),
+      ...(d.pending ? {} : { untimedControls: keepPaidBy(l.untimedControls ?? [], target.untimedControls ?? [], d.paymentColumns, payment) }),
+      payment,
       segment: { ...target.segment, ...(l.segment.suburb ? { suburb: l.segment.suburb } : {}) },
-      restrictions: d.pending ? target.restrictions : structuredClone(l.restrictions),
+      restrictions: d.pending ? target.restrictions : keepPaidBy(l.restrictions, target.restrictions, d.paymentColumns, payment),
       notes: l.notes || target.notes,
       updatedAt: now,
     };

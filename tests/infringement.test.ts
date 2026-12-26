@@ -72,6 +72,9 @@ describe('infringement hand-off payload (WF-S31, requirements §10)', () => {
       const h = buildHandoff({ handoffId: 'x', list, observation: { ...obs, paymentOnly: true }, scan: s, firstScan: first, offer, officerNumber: '4471', device: 'test', vehicle: VEH, plateSecondEntry: { plate: 'QXS987', at: 1 } });
       return h.offence.spaceType;
     };
+    const legacy = (control: string, code: string) => ({ control, code, spaceType: undefined });
+    expect(typeOf(legacy('ticket', 'Other'))).toBe('ticket_all_day');
+    expect(typeOf(legacy('metered', 'P TICK'))).toBe('meter_all_day');
     expect([typeOf({ spaceType: 'ticket' }), typeOf({}), typeOf({ code: 'P MTR', spaceType: 'meter' })]).toEqual(['ticket_all_day', 'ticket_all_day', 'meter_all_day']);
   });
 

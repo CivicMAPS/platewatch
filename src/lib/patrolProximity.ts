@@ -1,5 +1,5 @@
 import { FRESH_MS } from './geo';
-import { distanceToPoints, normStreet, segmentNameKey, type LatLng, roadSegmentIdOf } from './segmentPosition';
+import { distanceToPoints, linesNear, normStreet, SAME_BLOCK_M, segmentNameKey, type LatLng, roadSegmentIdOf } from './segmentPosition';
 import type { GeoFix } from './types';
 
 export const nearbyMode = new WeakSet<object>();
@@ -97,9 +97,6 @@ export interface NearbySegments<T> {
   mine: Set<string>;
 }
 
-/** Lists of one block lie within this of each other's lines (bays on one kerb, the centre line on another list). */
-const SAME_BLOCK_M = 60;
-
 /** Two lists say themselves that they are on different blocks: road segment IDs, else suburbs. */
 export function differentPlace(a: Named, b: Named): boolean {
   const [idA, idB] = [roadSegmentIdOf(a), roadSegmentIdOf(b)];
@@ -117,7 +114,7 @@ function sameBlock(a: Named, b: Named, lineA: readonly LatLng[], lineB: readonly
   const [idA, idB] = [roadSegmentIdOf(a), roadSegmentIdOf(b)];
   if (idA && idB) return idA === idB;
   // A line guessed from the street names is no evidence that two suburbs are one place.
-  if (lineB && !(guessed && differentPlace(a, b))) return lineB.some((p) => distanceToPoints(p, lineA) <= SAME_BLOCK_M) || lineA.some((p) => distanceToPoints(p, lineB) <= SAME_BLOCK_M);
+  if (lineB && !(guessed && differentPlace(a, b))) return linesNear(lineA, lineB);
   return !differentPlace(a, b);
 }
 
@@ -135,7 +132,7 @@ export function nearbySegments<T extends Named>(
    */
   centre: (item: T) => readonly LatLng[] | null = points,
   /** The item's position is only a guess from its street names, which another suburb may share. */
-  guessed: (item: T) => boolean = () => false,
+  guessed: (item: T) => string | undefined = () => undefined,
 ): NearbySegments<T> | null {
   if (!fix || !(fix.accuracy > 0 && fix.accuracy <= Math.max(accuracyLimit, nearbyAccuracyFloor)) ||
       !(now >= fix.timestamp && now - fix.timestamp <= FRESH_MS)) return null;
@@ -170,6 +167,7 @@ export function nearbySegments<T extends Named>(
   const street = normStreet(on.segment.street);
   const ends = [normStreet(on.segment.fromStreet), normStreet(on.segment.toStreet)].filter((e) => !blank(e));
   const key = nameKey(on.segment);
+  const axisId = guessed(on);
   const onLine = lines.get(on.id)!;
   const onEnds = [onLine[0]!, onLine[onLine.length - 1]!];
   const meets = (line: readonly LatLng[] | undefined) => !!line &&
@@ -181,6 +179,9 @@ export function nearbySegments<T extends Named>(
     if (item.id === on.id) { onIds.add(item.id); continue; }
     if (rejected.has(item.id)) continue;
     if (nameKey(s) === key) {
+      // A name match places the handset on a specific axis, even without an ID on the list.
+      const explicitId = roadSegmentIdOf(item);
+      if (axisId && explicitId && axisId !== explicitId && !lines.has(item.id)) continue;
       // The same names on another block: listed only if it really meets this one.
       if (sameBlock(on, item, onLine, lines.get(item.id), guesses.has(on) || guesses.has(item))) onIds.add(item.id);
       else if (meets(lines.get(item.id))) relatedIds.add(item.id);

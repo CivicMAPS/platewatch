@@ -39,11 +39,51 @@ const keyOf = (l: KerbList) => segmentNameKey(l.segment.street, l.segment.fromSt
 
 const chosen = (list: PlateList, by: 'gps' | 'officer'): ScanTarget => ({ kind: isPlaceholderList(list) ? 'blocked' : 'ready', list, by });
 
-const areaOf = (l: KerbList) => (l.type === 'timed' ? l.payment?.parkingArea?.trim() ?? '' : '');
+/** The council's parking area and the EasyPark areas: two numbering schemes, compared only like with like. */
+const SCHEMES = ['parking', 'easyPark'] as const;
+type Areas = Record<(typeof SCHEMES)[number], string[]>;
+function areasOf(l: KerbList): Areas {
+  const clean = (xs: readonly (string | undefined)[]) => xs.map((x) => x?.trim() ?? '').filter(Boolean);
+  const p = l.type === 'timed' ? l.payment : undefined;
+  return { parking: clean([p?.parkingArea]), easyPark: clean(p?.easyPark ?? []) };
+}
+const overlap = (a: readonly string[], b: readonly string[]) => a.some((x) => b.includes(x));
+/** Both give a number of one scheme (the council's first) and share none. */
+function otherArea(a: Areas, b: Areas): boolean {
+  const both = SCHEMES.find((s) => a[s].length && b[s].length);
+  return !!both && !overlap(a[both], b[both]);
+}
 /** The bays a list names, with the kerb sign where the council numbers signs its own way. */
 function baysOf(l: KerbList): Map<number, string> {
   if (l.type !== 'timed') return new Map();
   return new Map([...(l.bays ?? []).map((b) => [b, ''] as const), ...(l.bayPoints ?? []).map((p) => [p.bay, p.sign?.trim() ?? ''] as const)]);
+}
+/** The sign is this bay's in one of those areas: area number, then bay number (leading zeros allowed). */
+const signOfArea = (sign: string, bay: number, areas: readonly string[]) =>
+  areas.some((a) => sign.startsWith(a) && /^\d{1,3}$/.test(sign.slice(a.length)) && Number(sign.slice(a.length)) === bay);
+
+/**
+ * A bay's sign on list `l` can be that bay on `other`, which gives no sign for it, only its areas.
+ * A sign made of the list's own area says nothing to a list with no area of that scheme; one the
+ * council numbers its own way fits where the lists share an area.
+ */
+function signFits(sign: string, bay: number, l: KerbList, other: KerbList): boolean {
+  const [own, its] = [areasOf(l), areasOf(other)];
+  const given = SCHEMES.filter((s) => its[s].length);
+  if (!given.length || given.some((s) => signOfArea(sign, bay, its[s]))) return true;
+  const madeOf = SCHEMES.filter((s) => signOfArea(sign, bay, own[s]));
+  return madeOf.length ? madeOf.some((s) => !its[s].length) : SCHEMES.some((s) => overlap(own[s], its[s]));
+}
+
+/** No bay both lists can hold has signs that differ, each given outright or made of area and bay. */
+function sameSigns(a: KerbList, b: KerbList): boolean {
+  const [as, bs] = [baysOf(a), baysOf(b)];
+  const fits = (l: KerbList, mine: Map<number, string>, other: KerbList, its: Map<number, string>) => [...mine].every(([bay, sign]) => {
+    if (!sign || (its.size && !its.has(bay))) return true;
+    const that = its.get(bay);
+    return that ? that === sign : signFits(sign, bay, l, other);
+  });
+  return fits(a, as, b, bs) && fits(b, bs, a, as);
 }
 
 /**
@@ -52,10 +92,9 @@ function baysOf(l: KerbList): Map<number, string> {
  */
 function sameExtent(entered: KerbList, blank: KerbList): boolean {
   if (extentId(entered.segment, entered.externalId) !== extentId(blank.segment, blank.externalId)) return false;
-  const [areaA, areaB] = [areaOf(entered), areaOf(blank)];
-  if (areaA && areaB && areaA !== areaB) return false;
+  if (otherArea(areasOf(entered), areasOf(blank))) return false;
   const has = baysOf(entered);
-  return !has.size || [...baysOf(blank)].every(([bay, sign]) => has.has(bay) && (!sign || !has.get(bay) || has.get(bay) === sign));
+  return (!has.size || [...baysOf(blank).keys()].every((bay) => has.has(bay))) && sameSigns(entered, blank);
 }
 
 /**
@@ -72,7 +111,7 @@ export function scanTarget(input: {
   points: (l: KerbList) => readonly LatLng[] | null;
   centre: (l: KerbList) => readonly LatLng[] | null;
   /** The list's position is only a guess from its street names. */
-  guessed?: (l: KerbList) => boolean;
+  guessed?: (l: KerbList) => string | undefined;
   fix: GeoFix | null;
   now: number;
   accuracyLimit: number;

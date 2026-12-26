@@ -53,7 +53,7 @@ type Draftable<T extends PlateList> = Omit<T, 'id' | 'createdAt' | 'updatedAt'>;
 
 export interface TimedDraft {
   /** A blank provider column clears sign assignments. An omitted column leaves them alone. */
-  paymentColumns?: { easyPark: boolean; payStay: boolean };
+  paymentColumns?: { parkingArea: boolean; easyPark: boolean; payStay: boolean; meters: boolean };
   kind: 'timed';
   list: Draftable<TimedList>;
   /** The same published list ID is used by local import and the manager console. */
@@ -612,7 +612,7 @@ function timedFromRows(file: string, rows: readonly { line: number; row: Row }[]
         draft: {
           kind: 'timed',
           pending: true,
-          paymentColumns: { easyPark: 'easypark_areas' in row, payStay: 'paystay_zones' in row },
+          paymentColumns: { parkingArea: 'parking_area' in row, easyPark: 'easypark_areas' in row, payStay: 'paystay_zones' in row, meters: 'meter_ids' in row },
           source: `${file} row ${line}`,
           list: {
             type: 'timed',
@@ -1527,9 +1527,26 @@ export function planImport(drafts: readonly ImportDraft[], existing: readonly Pl
   };
 }
 
+/** The file's payment details, with the kerb's own for each column the file leaves out (a blank column clears). */
+function withOmitted(given: PaymentAreas, was: PaymentAreas, cols: NonNullable<TimedDraft['paymentColumns']>): PaymentAreas | undefined {
+  const old = normalisePayment(was);
+  const meters = (old.meters ?? []).flatMap((m) => {
+    if (!m.easyPark.length && !m.payStay.length) return cols.meters ? [] : [m];
+    const kept = { ...m, easyPark: cols.easyPark ? [] : m.easyPark, payStay: cols.payStay ? [] : m.payStay };
+    return kept.easyPark.length || kept.payStay.length ? [kept] : [];
+  });
+  const parkingArea = given.parkingArea ?? (cols.parkingArea ? undefined : old.parkingArea);
+  return cleanPayment({
+    ...(parkingArea ? { parkingArea } : {}),
+    easyPark: [...given.easyPark, ...(cols.easyPark ? [] : old.easyPark)],
+    payStay: [...given.payStay, ...(cols.payStay ? [] : old.payStay)],
+    meters: [...(given.meters ?? []), ...meters],
+  });
+}
+
 function mergedPayment(target: TimedList, draft: TimedDraft) {
-  if (draft.list.payment) return draft.list.payment;
   const cols = draft.paymentColumns;
+  if (draft.list.payment) return cols && target.payment ? withOmitted(draft.list.payment, target.payment, cols) : draft.list.payment;
   if (draft.pending || !cols || !target.payment || (!cols.easyPark && !cols.payStay)) return target.payment;
   const signs = [...target.restrictions, ...(target.untimedControls ?? [])];
   const areas = new Set(signs.flatMap(s => cols.easyPark ? s.paidBy?.easyPark ?? [] : []));

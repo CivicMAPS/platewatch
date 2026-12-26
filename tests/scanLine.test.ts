@@ -104,6 +104,40 @@ describe('scan line from an imported kerb', () => {
     const next = planImport(drafts, [old], { updateExisting: true }).updated[0] as TimedList;
     expect([line(next, MORNING), line(next, AFTERNOON)]).toEqual(['N 7515 2P MTR', 'N 7514 P TICK']);
   });
+  it('an update leaves alone the payment columns it leaves out, whichever others it has', () => {
+    const COLS = ['parking_area', 'easypark_areas', 'paystay_zones', 'meter_ids'] as const;
+    type Pay = Partial<Record<(typeof COLS)[number], string>>;
+    const file = (am: Pay, pm: Pay) => {
+      const cols = COLS.filter((c) => c in am);
+      const row = (sign: string, p: Pay) => ['Main Street,First Road,Second Road,north', sign, ...cols.map((c) => p[c])].join(',');
+      return parseImportFile([[HEAD.slice(0, HEAD.lastIndexOf(',')), ...cols].join(','), row('metered,2P,,Every day,08:00,12:00', am), row('ticket,P TICK,,Every day,12:00,18:00', pm)].join('\n'), 'k.csv').drafts;
+    };
+    const importing = (into: TimedList, am: Pay, pm: Pay = am) => planImport(file(am, pm), [into], { updateExisting: true }).updated[0] as TimedList;
+    const first = (am: Pay, pm: Pay) => ({ ...list(), ...(file(am, pm)[0] as TimedDraft).list }) as TimedList;
+    const paid = (l: TimedList) => [l.restrictions[0]!, l.untimedControls![0]!].map((s) => { const p = paymentInForce(l, s); return [...(p?.easyPark ?? []), ...(p?.payStay ?? []).map((z) => z.zone)]; });
+
+    const pa = { parking_area: '645' };
+    const easy = first({ ...pa, easypark_areas: '7515' }, { ...pa, easypark_areas: '7514' });
+    const stay = first({ ...pa, paystay_zones: '33885214:M1' }, { ...pa, paystay_zones: '33885215' });
+    expect(paid(easy)).toEqual([['7515'], ['7514']]);
+    // Only the parking area kept: each sign keeps its own number, EasyPark and PayStay alike.
+    expect(paid(importing(easy, pa))).toEqual([['7515'], ['7514']]);
+    expect([line(importing(easy, pa), MORNING), line(importing(easy, pa), AFTERNOON)]).toEqual([line(easy, MORNING), line(easy, AFTERNOON)]);
+    expect(paid(importing(stay, pa))).toEqual([['33885214'], ['33885215']]);
+    expect(importing(stay, pa).payment).toEqual(stay.payment);
+    // One provider supplied, the other left out: both hold.
+    expect(paid(importing(easy, { paystay_zones: '33885214' }, { paystay_zones: '33885215' }))).toEqual([['7515', '33885214'], ['7514', '33885215']]);
+    // The parking area and the segment's meters are left alone too.
+    const metre = first({ ...pa, easypark_areas: '7515', meter_ids: 'M9' }, { ...pa, easypark_areas: '7514', meter_ids: '' });
+    expect(importing(metre, { easypark_areas: '7515' }, { easypark_areas: '7514' }).payment).toEqual(metre.payment);
+    // An explicit blank still clears, now or after an update that left the column out.
+    for (const old of [easy, importing(easy, pa)]) {
+      const cleared = importing(old, { ...pa, easypark_areas: '' });
+      expect([cleared.payment, paid(cleared)]).toEqual([{ parkingArea: '645', easyPark: [], payStay: [] }, [[], []]]);
+    }
+    expect(paid(importing(stay, { ...pa, paystay_zones: '' }))).toEqual([[], []]);
+    expect(importing(metre, { easypark_areas: '7515', parking_area: '', meter_ids: '' }).payment).toEqual({ easyPark: ['7515'], payStay: [] });
+  });
   it('leaves out a number tied to another period', () => {
     const l = kerb(metered, 'ticket,1P,,Every day,12:00,18:00,');
     expect(line(l, MORNING)).toBe('N 7515 2P MTR');

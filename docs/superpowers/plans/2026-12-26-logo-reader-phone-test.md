@@ -16,7 +16,7 @@
 - **The search area is the export's** (`searchArea`), measured from the plate characters the app reads. They are narrower than the plate edges used in the trial; on the held-out photos, boxes from 80% to 100% of the plate's width made no clear difference.
 - **Pillow's resize, in Java.** Android's own shrinking reads four pixels and speckles a large photo; the models were not taught with that.
 - **Hot means the camera's heat indicator.** A logo waits 30 seconds and asks again, up to 40 waiting. A make already read from text is saved at once.
-- **The officer never waits.** A read that ends after the save fills a blank make.
+- **The officer never waits.** A read that ends after the save fills a blank make. Until it ends the record has no make, not even one from text in review, so the result does not depend on how fast the officer confirms.
 - **`makeSource: 'logo'`** is stored only when the logo alone gave the make. Otherwise the make came from text or, by `vehicleSource`, the officer.
 - **A badge read on patrol is already on the record** when its photo is read, and rule 5 keeps it. The logo is still read, for the log, so the two can be compared.
 - **Patrol captures only.** Typed plates and the browser are unchanged.

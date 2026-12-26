@@ -62,7 +62,7 @@ import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
 import { scanLine, scanTitle } from '../../lib/scanLine';
 import { formatClock, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
-import { logoArea, logoReads } from '../../lib/logoMake';
+import { logoArea, logoReads, ReviewMake } from '../../lib/logoMake';
 import { patrolPhotos, within } from '../../lib/photoQueue';
 import { hasNativeOcr, readFrameMake, recognisePlateNative } from '../../lib/nativeOcr';
 import { ADDRESS_MATCH_REASON, type AddressMatch } from '../../lib/addressMatch';
@@ -501,28 +501,22 @@ export function scanView(params: Record<string, string>, app: App): View {
       if (await fillTimingMake(scanId, item.s.plate, make, source === 'logo' ? 'logo' : undefined)) void logDiag('late_make', { plate: item.s.plate, scanId, make, source });
     } catch { /* the officer can still choose the make */ }
   };
-  /**
-   * The logo read of the capture open in review, kept until its record is saved. The officer never
-   * waits for it: a read that ends after the save fills a blank make on the record.
-   */
-  interface LogoInReview { make: string; source?: 'logo'; ended: boolean; saved?: { id: string; plate: string } }
-  let logoRead: LogoInReview | null = null;
+  /** The logo read of the capture open in review, or null when its logo is not read. */
+  let logoRead: ReviewMake | null = null;
   const readLogoInReview = (item: Queued, frame: HTMLCanvasElement, text: string) => {
     logoRead = null;
     const area = hasNativeOcr() && settings().logoReader ? logoArea(frame, item.s) : null;
     if (!area) return;
-    const mine: LogoInReview = { make: '', ended: false };
+    const mine = new ReviewMake(async (id, plate, make, source) => {
+      const own = makeForPlate(make, item.s.plate, plate);
+      if (own) await fillTimingMake(id, plate, own, source);
+    });
     logoRead = mine;
-    logoReads.add({ plate: item.s.plate, area, text, done: (make, source) => {
-      Object.assign(mine, { make, source, ended: true });
-      const late = mine.saved && makeForPlate(make, item.s.plate, mine.saved.plate);
-      if (late) void fillTimingMake(mine.saved!.id, mine.saved!.plate, late, source).catch(() => undefined);
-    } });
+    logoReads.add({ plate: item.s.plate, area, text, done: (make, source) => mine.end(make, source) });
   };
   /** The make read for the capture in review, for the record `id` of `plate`; none when it is another car's plate. */
   const reviewMake = (id: string, plate: string): { make: string; source?: 'logo' } => {
-    if (logoRead) logoRead.saved = { id, plate };
-    const read = logoRead?.ended ? logoRead : { make: ocr?.make ?? '', source: undefined };
+    const read = logoRead ? logoRead.forRecord(id, plate) : { make: ocr?.make ?? '', source: undefined };
     return { make: makeForPlate(read.make, ocr?.plate ?? '', plate), source: read.source };
   };
   /** Opening a capture waits this long for its make: optional, so it never holds the officer up (review PW07). */

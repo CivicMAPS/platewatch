@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fillTimingMake, getScan, saveScan } from '../src/lib/db';
-import { combineMakes, LogoReads, type LogoRead } from '../src/lib/logoMake';
+import { combineMakes, LogoReads, ReviewMake, type LogoRead } from '../src/lib/logoMake';
 import { DEFAULT_SETTINGS, type ScanRecord } from '../src/lib/types';
 import { inheritVehicle, mergeReads, vehicleRead, withReadMake } from '../src/lib/vehicleRead';
 
@@ -84,5 +84,39 @@ describe('logo reads', () => {
     expect(t.done).toEqual(['b::']); // the oldest waiting
     await vi.advanceTimersByTimeAsync(1_001);
     expect(t.done).toEqual(['b::', 'a:Ford:', 'c:Mazda:logo']);
+  });
+});
+
+describe('a record saved in review before its logo read ends', () => {
+  const start = (missing = 0) => {
+    const filled: string[] = [];
+    const m = new ReviewMake(async (id, plate, make, source) => { if (missing-- > 0) throw new Error('Record changed. Reopen it to edit.'); filled.push(`${id}:${plate}:${make}:${source ?? ''}`); }, 3, 1_000);
+    return { filled, m };
+  };
+  it('has no make yet, and stays blank when text and logo disagree (Codex P2 on PR #178)', async () => {
+    const { filled, m } = start();
+    const reads = new LogoReads(async () => read('Mazda'));
+    reads.add({ plate: 'AAA111', area: 'a', text: 'Toyota', done: (make, source) => m.end(make, source) });
+    expect(m.forRecord('r1', 'AAA111')).toEqual({ make: '' });
+    await vi.waitFor(() => expect(m.forRecord('r2', 'AAA111')).toHaveProperty('source'));
+    expect(m.forRecord('r3', 'AAA111').make).toBe('');
+    expect(filled).toEqual([]);
+  });
+  it('is filled when the read ends, every record of the capture, and later ones at once', () => {
+    const { filled, m } = start();
+    m.forRecord('hot', 'AAA111'); m.forRecord('r1', 'AAA111');
+    m.end('Toyota');
+    expect(filled).toEqual(['hot:AAA111:Toyota:', 'r1:AAA111:Toyota:']);
+    expect(m.forRecord('r2', 'AAA111').make).toBe('Toyota');
+    expect(filled).toHaveLength(2);
+  });
+  it('is filled again shortly when it was not in the store yet, a few times only', async () => {
+    vi.useFakeTimers();
+    const soon = start(1), never = start(99);
+    for (const t of [soon, never]) { t.m.forRecord('r1', 'AAA111'); t.m.end('Mazda', 'logo'); }
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(soon.filled).toEqual(['r1:AAA111:Mazda:logo']);
+    expect(never.filled).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

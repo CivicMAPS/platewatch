@@ -90,6 +90,37 @@ export class LogoReads {
   }
 }
 
+/**
+ * The make of a capture open in review while its logo is read. The officer never waits: a record
+ * saved first gets no make, not even the one from text, as the logo may disagree with it (Codex P2
+ * on PR #178). Every such record is filled when the read ends.
+ */
+export class ReviewMake {
+  private readonly saved: { id: string; plate: string }[] = [];
+  private result: { make: string; source?: 'logo' } | null = null;
+
+  /** `fill` rejects when the record is not there yet: it is asked again, `tries` times in all. */
+  constructor(private readonly fill: (id: string, plate: string, make: string, source?: 'logo') => Promise<unknown>, private readonly tries = 5, private readonly waitMs = 1_000) {}
+
+  /** The make for a record about to be saved. */
+  forRecord(id: string, plate: string): { make: string; source?: 'logo' } {
+    if (!this.result) this.saved.push({ id, plate });
+    return this.result ?? { make: '' };
+  }
+
+  end(make: string, source?: 'logo'): void {
+    this.result = { make, source };
+    if (make) for (const r of this.saved) void this.late(r.id, r.plate, make, source);
+  }
+
+  private async late(id: string, plate: string, make: string, source?: 'logo'): Promise<void> {
+    for (let i = 1; ; i++) {
+      try { await this.fill(id, plate, make, source); return; } catch { if (i >= this.tries) return; }
+      await new Promise((next) => { setTimeout(next, this.waitMs); });
+    }
+  }
+}
+
 function blank(why: LogoRead['why']): LogoRead {
   return { make: '', why, guess: '', sure: 0, found: 0, durationMs: 0 };
 }

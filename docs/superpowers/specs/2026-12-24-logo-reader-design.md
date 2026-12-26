@@ -1,6 +1,6 @@
 # Logo reader: the make from the vehicle's emblem · design
 
-24 December 2026 · **Approved by the owner, 24 December 2026,** with the 95% and 15 MB limits. Step 1 is in [the plan](../plans/2026-12-24-logo-photo-export.md); steps 2 to 4 are not started.
+24 December 2026 · **Approved by the owner, 24 December 2026,** with the 95% and 15 MB limits. Step 1 is in [the plan](../plans/2026-12-24-logo-photo-export.md); the first trial for step 2 is [reported below](#first-trial-26-december-2026); steps 3 and 4 are not started.
 
 ## Why
 
@@ -42,9 +42,71 @@ The owner allowed cropped images we already have (24 December).
 
 - **Source.** Full-size patrol photos stay on the handset. A one-off export in Settings finds the plate again in each saved photo, crops the search area above it, and saves the crop with the make the officer confirmed. Photos where the plate is not found again are skipped, and so are repeats of the same picture.
 - **Privacy.** The export holds only crops and makes: no plates, locations, times or officer details. The owner looks through it before sharing it. Crops are kept in private storage, never in this repository, and are deleted when the owner asks.
-- **Labels.** Only makes set by an officer, or on an issued notice, count as correct. Test notices do not count. Makes the app read by itself are not used to teach it.
-- **Public photos.** A listed CC BY 4.0 set of about 27,000 logo images can add variety, once we check where its images came from. It must be credited.
+- **Labels.** Only makes set by an officer, or on an issued notice, count as correct. Test notices do not count. Makes the app read by itself are not used to teach it. For the first trial only, the owner also accepted makes labelled by eye (26 December).
+- **Public photos.** Checked 26 December:
+  - *Not used:* [Car Logos Detection](https://universe.roboflow.com/h-a-sayed-ebrahim-gmail-com/car-logos-detection-roh2o-rzjlp) on Roboflow, 27,354 images listed as CC BY 4.0. The previews include dashcam frames and watermarked car-website photos, and no source is given, so the licence label cannot be relied on.
+  - *Used for training only:* [Vehicle Make Image Dataset](https://doi.org/10.17632/8ssr6kptbx.2) by Narong Boonsirisumpun and Olarik Surinta, CC BY 4.0: small badge pictures of 11 makes, [taken by cameras at a Thai university gate](https://pmc.ncbi.nlm.nih.gov/articles/PMC10859268/). It must be credited in the app if a reader trained on it is released.
 - **Test set.** About a fifth of our vehicles are set aside before training. All photos of one vehicle stay on the same side.
+
+## First trial (26 December 2026)
+
+**The approach works well enough to continue. It does not yet prove the 95% mark,** because too few cars were tested. The app was not changed.
+
+**Photos.** 137 pictures of about 130 cars: 90 cut-out badges and 47 full photos, 27 makes. The Thai set was added for training only. The two groups of our photos were not compared for the same car appearing in both.
+
+**Method.** Two small models: one finds the badge in the search area, the other names the make or reports none. Instead of setting aside one fifth, the cars were split into five groups and each group was tested by models trained on the other four, so every car was tested once. A make was filled in only at 80% confidence or more. That level and the main set-up were chosen before scoring.
+
+| Test | Filled in | Right | Wrong | Right when filled |
+| --- | --- | --- | --- | --- |
+| Whole job, from the full photo | 33 of 47 | 32 | 1 | 97% (95% confidence interval starts at 84%) |
+| Naming only, badge already cut out | 107 of 137 | 104 | 3 | 97% (interval starts at 92%) |
+
+- **Finding the badge:** right place in 44 of 47 photos. The misses were two Land Rovers, whose badge sits to one side, and one blurred Mercedes-Benz.
+- **Wrong makes:** Volvo read as Nissan (both tests), and Renault as Volkswagen and Land Rover as Ford (naming only). None of these three makes was one the reader had been taught to name. No taught make was filled in wrongly.
+- **Isuzu:** both badges were named when cut out by hand, but left blank in the whole-job test.
+- **Thai pictures:** without them, naming gave 97 right and 3 wrong, against 104 and 3 with them. A small gain from one run of each.
+- **Size:** the two models total 7.6 MB before any shrinking. The LiteRT library is not included, so the 15 MB limit is not yet checked.
+
+Naming only, by make:
+
+| Make | Cars | Pictures | Right | Wrong | Blank |
+| --- | --- | --- | --- | --- | --- |
+| Toyota | 14 | 16 | 15 | 0 | 1 |
+| Mercedes-Benz | 13 | 13 | 12 | 0 | 1 |
+| Hyundai | 11 | 12 | 8 | 0 | 4 |
+| BMW | 10 | 10 | 10 | 0 | 0 |
+| Mazda | 10 | 11 | 10 | 0 | 1 |
+| Volkswagen | 10 | 10 | 10 | 0 | 0 |
+| Holden | 9 | 10 | 7 | 0 | 3 |
+| Ford | 6 | 7 | 5 | 0 | 2 |
+| Lexus | 6 | 6 | 2 | 0 | 4 |
+| Audi | 5 | 5 | 5 | 0 | 0 |
+| Nissan | 5 | 5 | 4 | 0 | 1 |
+| Honda | 4 | 4 | 3 | 0 | 1 |
+| Suzuki | 4 | 5 | 4 | 0 | 1 |
+| Fiat | 3 | 3 | 2 | 0 | 1 |
+| Mitsubishi | 3 | 3 | 2 | 0 | 1 |
+| Škoda | 3 | 3 | 3 | 0 | 0 |
+| Isuzu | 2 | 2 | 2 | 0 | 0 |
+| Land Rover | 2 | 2 | 0 | 1 | 1 |
+| Subaru | 2 | 2 | 0 | 0 | 2 |
+| Citroën | 1 | 1 | 0 | 0 | 1 |
+| GWM | 1 | 1 | 0 | 0 | 1 |
+| Kia | 1 | 1 | 0 | 0 | 1 |
+| LDV | 1 | 1 | 0 | 0 | 1 |
+| Peugeot | 1 | 1 | 0 | 0 | 1 |
+| Renault | 1 | 1 | 0 | 1 | 0 |
+| Saab | 1 | 1 | 0 | 0 | 1 |
+| Volvo | 1 | 1 | 0 | 1 | 0 |
+
+**Limits of this trial**
+
+- Plate positions were marked by hand, and one upside-down photo was turned upright by hand. On the phone both come from the app.
+- Labels were made by eye, not taken from officers or notices.
+- Not measured: speed and heat on a phone, the LiteRT version of the models, and text and logo together.
+- The starting weights are torchvision's MobileNetV3, trained on ImageNet. Their terms for commercial use must be confirmed before a release.
+
+**Before switching on any make:** more cars of each, above all Lexus, Hyundai, Holden and Subaru, which were often left blank, and examples of the makes seen only once, so the reader learns to leave them blank. Full photos are more useful than cut-out badges, because they test the whole job.
 
 ## Steps, each with a stop for the owner
 

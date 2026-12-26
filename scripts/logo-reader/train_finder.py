@@ -14,9 +14,10 @@ from common import FINDER_H, FINDER_W, GREY, Finder, load, options, place, searc
 o = options(group=True)
 torch.set_num_threads(1)
 torch.manual_seed(2)
-r = random.Random(o.group + 31)
+left_out = -1 if o.group == 'all' else int(o.group)
+r = random.Random(left_out + 31)
 own, _, _ = load(o.work)
-train = [p for p in own if p['group'] != o.group]
+train = [p for p in own if p['group'] != left_out]
 areas = [search_area(p) for p in train if 'area' in p and abs(p['offset']) < .7]
 badges = [p['img'] for p in train]
 H, W = FINDER_H // 8, FINDER_W // 8

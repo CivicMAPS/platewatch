@@ -38,7 +38,7 @@ def options(group):
     p = argparse.ArgumentParser()
     p.add_argument('work', type=work_folder)
     if group:
-        p.add_argument('group', type=int, choices=range(GROUPS), help='the test group, left out of training')
+        p.add_argument('group', choices=[*map(str, range(GROUPS)), 'all'], help='the test group, left out of training; all: train on every car, for the app')
     p.add_argument('--model', choices=('small', 'large'), default='small')
     p.add_argument('--no-public', action='store_true', help='train without the public set')
     p.add_argument('--steps', type=int, help='training steps, for a quick check that the scripts run')

@@ -1013,7 +1013,7 @@ silent Q tail check (#188) and version 1.11.0 (#189). #181 and #185 changed docu
 | P7 | Live checks | `GET /api/health` ok, 1.11.0, features unchanged, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/`, `/api/app/release` 200 |
 | Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
 | P8 | Handset smoke checks (§5), plus: 1.10.0 installs the 1.11.0 APK, a shared hot list warns another council's officer, the Code 1 bar and console siren, patrol camera start, automatic reads at up to 10 m, both O and Q readings at review, `tails` in a diagnostics export, and the checks still open in §29 | Open |
-| P10 | Tag `v1.11.0` on `5356911` | Waiting for the owner |
+| P10 | Tag `v1.11.0` on `5356911`, by the owner's GitHub release "PlateWatch 1.11.0" | Done 26/12/2026. Tag build (run 52006639548) green. Published for in-app updates 20:55 UTC as an APK: version code 888, signed with the same key as 1.10.0 (`bf5ef83e…`). The APK and web bundle downloaded from the live server match their SHA-256 |
 
 **Rollback.** Set the service back to task definition `:32`: that image runs on this schema (R3). Or restore
 `pre-v1110-20261226`, losing later writes.

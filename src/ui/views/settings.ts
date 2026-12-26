@@ -652,7 +652,7 @@ export function settingsView(_p: Record<string, string>, app: App): View {
         <span class="field-label">Skip review for confident reads</span>
         <select class="field" data-testid="auto-review-threshold" .value=${String(s.autoReviewThreshold)}
           @change=${(e: Event) => void app.updateSettings({ autoReviewThreshold: Number((e.target as HTMLSelectElement).value) })}>
-          ${AUTO_REVIEW_THRESHOLDS.map((t) => html`<option value=${String(t)} ?selected=${t === s.autoReviewThreshold}>${t === 0 ? 'Off — review every plate' : `At ${t}% read confidence or more${t === DEFAULT_AUTO_REVIEW_THRESHOLD ? ' (recommended)' : ''}`}</option>`)}
+          ${AUTO_REVIEW_THRESHOLDS.map((t) => html`<option value=${String(t)} ?selected=${t === s.autoReviewThreshold}>${t === 0 ? 'Off — review every plate' : `${t}% or more${t === DEFAULT_AUTO_REVIEW_THRESHOLD ? ' (recommended)' : ''}`}</option>`)}
         </select>
       </label>
       <label class="block">

@@ -948,6 +948,8 @@ async function main() {
   if (recents.join() !== 'GLP1') throw new Error(`recent searches after a restart: ${recents.join()}`);
   await page.goto(`${ORIGIN}/#/settings/patrol`);
   await page.select('[data-testid=council]', 'copp');
+  // Owner 26/12/2026: choosing a council says so at once, and the Lists page narrows to it.
+  await page.waitForFunction(() => /^(\d[\d,]* lists?|No lists on this handset)$/.test(document.querySelector('[data-testid=council-note]')?.textContent.trim() ?? ''), { timeout: 10000 });
   await page.goto(`${ORIGIN}/#/`);
   // Owner 11/12/2026: Home's header carries no title or subtitle (PlateWatch sits inside
   // EnforcementMAPS); the name stays for screen readers only.
@@ -960,6 +962,7 @@ async function main() {
   await page.waitForFunction(() => !document.querySelector('[data-testid=recent-searches]'));
   await page.goto(`${ORIGIN}/#/settings/patrol`);
   await page.select('[data-testid=council]', '');
+  await page.waitForFunction(() => document.querySelector('[data-testid=council-note]')?.textContent.trim() === 'Follows GPS', { timeout: 10000 });
   log('home search: tick boxes narrow the fields, meter ID found, recent search kept across a reload; no title or subtitle in the Home header');
   await page.goto(timedUrl);
   await waitText('Tracked vehicles (0)');

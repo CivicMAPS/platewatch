@@ -3,14 +3,16 @@
  * segment the handset is on. Everything about lists is on the Lists page (`lists.ts`).
  */
 import { html, nothing, type TemplateResult } from 'lit-html';
-import { backendState, onBackendChange } from '../../lib/backend';
+import { backendState, homeCouncil, onBackendChange } from '../../lib/backend';
 import { getAllActiveObservations, getLists, getScansForObservation, getScansSince } from '../../lib/db';
 import { sideName } from '../../lib/displayText';
+import { inCouncil } from '../../lib/councilFilter';
 import { geo } from '../../lib/geo';
 import { todaySummary } from '../../lib/history';
 import { officerNumber } from '../../lib/host';
 import { issuedByOfficer, issuedSince } from '../../lib/issuedList';
 import { centreFor, guessedPosition, placeUnknownKerbs, pointsFor } from '../../lib/kerbPositions';
+import { councilName } from '../../lib/listIndex';
 import { isActiveList, policyContext } from '../../lib/listPolicy';
 import { NO_LIST_ID } from '../../lib/noList';
 import { awaitingReview } from '../../lib/patrolReview';
@@ -62,8 +64,10 @@ export function overviewView(_p: Record<string, string>, app: App): View {
 
   const readTarget = (now: number): ScanTarget => {
     const pick = getScanPick();
+    // A council chosen in Settings limits what GPS picks; a list the officer picked themselves stands.
+    const council = app.settings.council;
     const target = scanTarget({
-      lists, points: pointsFor, centre: centreFor, guessed: guessedPosition, now, pick,
+      lists: council ? lists.filter((l) => inCouncil(l, council, homeCouncil()) || (pick?.kind === 'list' && pick.id === l.id)) : lists, points: pointsFor, centre: centreFor, guessed: guessedPosition, now, pick,
       fix: geo.state.status === 'fix' ? geo.state.fix : null, accuracyLimit: app.settings.accuracyWarnMetres,
     });
     if (pickEnded(target, pick)) setScanPick(null);
@@ -156,7 +160,8 @@ export function overviewView(_p: Record<string, string>, app: App): View {
       }
       case 'no_segment':
         return html`${cardHead('Your segment')}
-          <p class="text-md font-semibold" data-testid="scan-card-title">No listed segment here</p>`;
+          <p class="text-md font-semibold" data-testid="scan-card-title">No listed segment here</p>
+          ${app.settings.council ? html`<p class="text-sm text-neutral-700" data-testid="scan-council">${councilName(app.settings.council)} only</p>` : nothing}`;
     }
   };
 
@@ -215,7 +220,7 @@ export function overviewView(_p: Record<string, string>, app: App): View {
           </section>
           <a href="#/lists" class="card flex min-h-14 items-center justify-between gap-3 py-3" data-testid="overview-lists">
             <span class="text-md font-semibold">Lists</span>
-            <span class="flex items-center gap-2"><span class="font-plate font-semibold">${lists.length.toLocaleString('en-AU')}</span><span class="text-neutral-500">${icon('chevron')}</span></span>
+            <span class="flex items-center gap-2"><span class="font-plate font-semibold">${lists.filter((l) => inCouncil(l, app.settings.council, homeCouncil())).length.toLocaleString('en-AU')}</span><span class="text-neutral-500">${icon('chevron')}</span></span>
           </a>
           <section class="card" data-testid="scan-card" data-kind=${target?.kind ?? 'empty'} data-list-id=${target && 'list' in target ? target.list.id : nothing}>
             ${target ? scanCard(target, now) : html`<p class="text-md font-semibold">No lists yet</p>`}

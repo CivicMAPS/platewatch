@@ -13,7 +13,8 @@
 import { requireTestBackend, isTestBackend, checkService, testIssueAllowed, TEST_ISSUES_FEATURE } from './noticeApproval';
 import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
-import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, outboxSummary, releaseHeld, resolveRefused, setOutboxOwner, OUTBOX_OWN, type RefusedOutboxItem, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getScan, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
+import { councilWarning, type CouncilWarning } from './councilFilter';
+import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, outboxSummary, releaseHeld, resolveRefused, setOutboxOwner, OUTBOX_OWN, type RefusedOutboxItem, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getList, getScan, getSettings, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import type { DutyView } from './handsetAuth';
 import { sha256Hex } from './hash';
@@ -1240,7 +1241,7 @@ export function requestSync(delayMs = 1500): void {
 /* ─────────────────────────── Development host ─────────────────────────── */
 
 export type WizardOutcome = { action: 'issue'; values: WizardValues } | { action: 'cancel' };
-export type WizardFn = (args: { handoff: InfringementHandoff; number: string; initial?: Partial<WizardValues>; reissueOf?: string }) => Promise<WizardOutcome>;
+export type WizardFn = (args: { handoff: InfringementHandoff; number: string; initial?: Partial<WizardValues>; reissueOf?: string; councilWarning?: CouncilWarning | null }) => Promise<WizardOutcome>;
 
 let wizard: WizardFn | null = null;
 /** The UI registers the four-step wizard (src/ui/infringementWizard.ts). */
@@ -1249,6 +1250,9 @@ export function setInfringementWizard(fn: WizardFn): void {
 }
 
 let installed = false;
+
+/** The council this handset is registered to, as last loaded (`council()` reads the store). */
+export const homeCouncil = (): string => backendState().device?.council ?? 'com';
 
 /** Council the device's numbers are for (from the backend registration). */
 export async function council(): Promise<string> {
@@ -1301,12 +1305,14 @@ async function runIssueWizard(args: WizardArgs): Promise<{ result: InfringementR
   const testServer = isTestBackend(issueScope) || (await serverTestMode());
   requireTestBackend(issueScope, testServer);
   const authority = await council();
+  const kerb = (await getScan(args.scanId))?.listId;
+  const differs = councilWarning(authority, kerb ? await getList(kerb) : undefined, (await getSettings()).council);
   if (issueScope !== serverScope()) throw new Error('The test backend changed before allocation.');
   const b = await allocateNumber({ officer, council: authority, scanId: args.scanId });
   void logAudit('infringement_number', { handoffId: args.handoff.handoffId, scanId: args.scanId, number: b.number, officerNumber: officer, ...(args.reissueOf ? { reissueOf: args.reissueOf } : {}) });
   const release = await holdWizard(b.number);
   try {
-    const outcome = await wizard({ handoff: args.handoff, number: b.number, initial: args.initial, reissueOf: args.reissueOf });
+    const outcome = await wizard({ handoff: args.handoff, number: b.number, initial: args.initial, reissueOf: args.reissueOf, councilWarning: differs });
     if (issueScope !== serverScope()) throw new Error('The test backend changed during issue.');
     if (outcome.action === 'cancel') {
       await closeNumber(b.number, null);

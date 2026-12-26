@@ -53,6 +53,25 @@ and the console could not open a list to see or fix its entries. Now:
 - Handsets in development mode can still create a list with a name already in use (they work
   offline); the console flags it for merging.
 
+## Council in use (owner, 26 Dec 2026)
+
+**Settings → Officer & patrol → Council in use** (`src/lib/councilFilter.ts`):
+
+- **A council chosen:** Lists, Choose list, the Scan button and the map use only that council's
+  lists. The next map opened moves there when the handset is elsewhere.
+- **Automatic (GPS):** Lists and Choose list follow the council of the nearest kerb. The Scan
+  button, Nearby and the map keep both councils, so the far side of a boundary street is not hidden.
+- **Only hot lists cross between councils**, in testing too. A list that names no council belongs
+  to the council the handset is registered to.
+- **Show all councils** on Lists and Choose list lifts the filter until the app restarts or the
+  setting changes. The officer's own open timings always stay on the map, and still alert.
+- Notices are issued for the registered council. The issue wizard warns when the scanned kerb, or
+  else the council chosen, is another one.
+- Plate checks are unchanged: a permit that names another council counts only where the sign
+  accepts it (`docs/PERMITS-AND-EXEMPTIONS.md`).
+- Hot-list and shared history on the handset show the reporting council's code, not an officer
+  number. The server keeps the officer number.
+
 ## Plate tags (known disability / PX2 / emergency vehicles)
 
 | | Development (now) | EnforcementMAPS |

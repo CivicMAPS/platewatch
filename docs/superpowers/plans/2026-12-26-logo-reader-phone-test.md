@@ -30,7 +30,7 @@
 - [x] `scan.ts`: reads accepted without review, and reviewed captures
 - [x] Settings → Diagnostics: "Read make from logo (test)", off, with the photo set's credit
 - [x] Smoke test: the make reaches both kinds of record
-- [ ] The model files in the build: waits for the owner, as this repository is public
+- [x] The model files in the build (approved by the owner on 26 December 2026, as this repository is public)
 - [ ] Matched patrols by the owner
 
 ## Measured before the phone (26 December 2026)

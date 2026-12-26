@@ -2,7 +2,7 @@
 
 These train and test the two small models from the [logo reader design](../../docs/superpowers/specs/2026-12-24-logo-reader-design.md): one finds the badge above the plate, the other names the make. They are the scripts behind the trial of 26 December 2026. For the phone test the models are trained on every car and converted for the app (last section).
 
-**Photos, plates, badge positions and trained models never go in this repository.** Keep them in a private work folder. The scripts stop if that folder is inside a Git checkout.
+**Photos, plates and badge positions never go in this repository.** Keep them, and the trial's models, in a private work folder. The one exception is the pair of converted models the app uses (last section), which the owner approved publishing on 26 December 2026; ask again before publishing a retrained pair. The scripts stop if that folder is inside a Git checkout.
 
 ## Work folder
 
@@ -51,5 +51,7 @@ $PY scripts/logo-reader/export.py $WORK all $WORK/app
 ```
 
 The app reads `finder.tflite`, `namer.tflite` and `makes.txt` from `android/app/src/main/assets/logo/`. Without them the logo reader gives no make.
+
+The namer was trained partly on the [Vehicle Make Image Dataset](https://doi.org/10.17632/8ssr6kptbx.2) (Boonsirisumpun and Surinta, CC BY 4.0), cropped and resized. The app shows this credit beside the setting.
 
 `LogoReader.java` repeats `place`, `find`, `pad` and `name` from `common.py`. Change them together.

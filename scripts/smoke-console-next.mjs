@@ -335,6 +335,23 @@ async function main() {
     await p.reload();
     await until(() => p.evaluate(shown('.hot-banner[data-alert=c1-dash]')), 'the banner after a reload');
     check((await p.$eval('[data-testid=dash-panel]', (e) => e.dataset.open)) === 'false', 'the panel stays as it was left on this computer', 'collapsed');
+    // Owner's field test 26/12/2026: a console reloaded and not clicked was silent for a Code 1 and did not
+    // say so. A page of its own, read over CDP without a user gesture (puppeteer's evaluate counts as one).
+    const quiet = await browser.newPage();
+    const quietCdp = await quiet.createCDPSession();
+    const look = async (expression) => (await quietCdp.send('Runtime.evaluate', { expression, userGesture: false })).result.value;
+    // The sign-in is kept per tab (sessionStorage): hand it over, so nobody touches this page.
+    const signedIn = await p.evaluate(() => JSON.stringify({ ...sessionStorage }));
+    await quiet.evaluateOnNewDocument((kept) => { for (const [k, v] of Object.entries(JSON.parse(kept))) sessionStorage.setItem(k, v); }, signedIn);
+    await quiet.goto(`${ORIGIN}/console/lists`);
+    await until(() => look("document.documentElement.dataset.siren === 'code1' && !!document.querySelector('[data-testid=sound-off]')"), 'the sound warning on an untouched console');
+    await quiet.screenshot({ path: join(shots, 'console-next-sound-off.png') });
+    check(true, 'an untouched console with an open Code 1 says its sound is off', 'shown');
+    await quiet.mouse.click(700, 700);
+    await until(() => look("!document.querySelector('[data-testid=sound-off]')"), 'the sound to turn on');
+    check((await look('document.documentElement.dataset.siren')) === 'code1', 'one click anywhere turns the siren on', 'on');
+    await quiet.close();
+    await p.bringToFront();
     await clickUntil(p, '[data-testid=dash-handle]', gone('.hot-banner'));
     await p.setRequestInterception(true);
     p.on('request', failFeed);

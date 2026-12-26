@@ -168,6 +168,7 @@ public class PatrolCamera extends Plugin {
     private static final long CAMERA_RETRY_MS = 2_000;
     private int framesSinceBind;
     private boolean cameraRetried;
+    private CameraStart cameraStart = new CameraStart();
     /** Each bind's own no-frames timer (PR #19 review): a rebind cancels the previous one. */
     private final android.os.Handler later = new android.os.Handler(android.os.Looper.getMainLooper());
     /** 1.6.0 real-time alerts: the banner, the brief confirmation, and the camera screen hidden for a result screen. */
@@ -316,7 +317,7 @@ public class PatrolCamera extends Plugin {
                 };
                 getActivity().getOnBackPressedDispatcher().addCallback(getActivity(),backCallback);
                 watchThermal();
-                cameraRetried = false;
+                cameraRetried = false; cameraStart = new CameraStart();
                 var future = ProcessCameraProvider.getInstance(getContext());
                 var main = ContextCompat.getMainExecutor(getContext());
                 future.addListener(() -> {
@@ -324,8 +325,8 @@ public class PatrolCamera extends Plugin {
                     try {
                         provider = future.get();
                     } catch(Exception e) {finish();call.reject("Camera unavailable",e);return;}
-                    // Field test 2026-12-07 6.2: bind only once the WebView has released the back
-                    // camera (the system reports it available), or after CAMERA_RELEASE_WAIT_MS;
+                    // Field test 2026-12-07 6.2: bind only once the WebView has released its
+                    // camera (the system reports every camera free), or after CAMERA_RELEASE_WAIT_MS;
                     // the retry below stays as the backstop.
                     whenCameraReleased(current,() -> {
                         if (!current.equals(session)) {call.reject("Patrol ended");return;}
@@ -343,21 +344,17 @@ public class PatrolCamera extends Plugin {
     private static final long CAMERA_RELEASE_WAIT_MS = 1_500;
 
     /**
-     * Run `then` once the back camera is free: the camera service calls onCameraAvailable at once
-     * for a free camera, and again when its last user (the WebView) closes it. Gives up waiting
-     * after CAMERA_RELEASE_WAIT_MS and binds anyway; reports the wait as a `camera` event.
+     * Run `then` once every camera is free: the camera service calls onCameraAvailable at once for a
+     * free camera, and again when its last user (the WebView) closes it. Gives up waiting after
+     * CAMERA_RELEASE_WAIT_MS and runs it anyway; reports the wait, and any camera still open, as a
+     * `camera` event.
      */
     private void whenCameraReleased(String current,Runnable then) {
         android.hardware.camera2.CameraManager manager = (android.hardware.camera2.CameraManager) getContext().getSystemService(Context.CAMERA_SERVICE);
-        String back = null;
-        try {
-            for (String id:manager.getCameraIdList()) {
-                Integer facing = manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
-                if (facing!=null && facing==CameraCharacteristics.LENS_FACING_BACK) { back = id; break; }
-            }
-        } catch(Exception ignored) {}
-        if (back==null) { then.run(); return; }
-        final String backId = back;
+        List<String> ids;
+        try { ids = Arrays.asList(manager.getCameraIdList()); } catch(Exception e) { ids = Collections.emptyList(); }
+        if (ids.isEmpty()) { then.run(); return; }
+        final CameraStart.Release release = new CameraStart.Release(ids);
         final long t0 = SystemClock.elapsedRealtime();
         final boolean[] done = {false};
         final android.hardware.camera2.CameraManager.AvailabilityCallback[] cb = {null};
@@ -367,11 +364,13 @@ public class PatrolCamera extends Plugin {
             try { manager.unregisterAvailabilityCallback(cb[0]); } catch(Exception ignored) {}
             JSObject e = new JSObject();
             e.put("released",released); e.put("waitMs",SystemClock.elapsedRealtime()-t0);
+            if (!released) e.put("stillOpen",String.join(",",release.busy()));
             notifyListeners("camera",e);
             if (current.equals(session)) then.run();
         };
         cb[0] = new android.hardware.camera2.CameraManager.AvailabilityCallback() {
-            @Override public void onCameraAvailable(String id) { if (backId.equals(id)) finishWait.accept(true); }
+            @Override public void onCameraAvailable(String id) { if (release.available(id)) finishWait.accept(true); }
+            @Override public void onCameraUnavailable(String id) { release.unavailable(id); }
         };
         manager.registerAvailabilityCallback(cb[0],later);
         later.postDelayed(() -> finishWait.accept(false),CAMERA_RELEASE_WAIT_MS);
@@ -425,9 +424,15 @@ public class PatrolCamera extends Plugin {
         lastPlateAt = SystemClock.elapsedRealtime();
         applyPlateFocus();
         updateFrameRate();
-        // Closed with an error (another camera user took it): retry once.
+        // Closed with an error: wait for the cameras to close, or retry once (CameraStart).
         camera.getCameraInfo().getCameraState().observe(getActivity(),state -> {
-            if (state.getError()!=null && current.equals(session)) retryCamera(current,vehicle,"error "+state.getError().getCode());
+            if (state.getError()==null || !current.equals(session)) return;
+            String reason = "error "+state.getError().getCode();
+            switch (cameraStart.onError(state.getError().getCode(),framesSinceBind>0)) {
+                case WAIT: waitForCamera(current,vehicle,reason); break;
+                case RETRY: retryCamera(current,vehicle,reason); break;
+                default: break;
+            }
         });
         if (frameCheck!=null) later.removeCallbacks(frameCheck);
         frameCheck = () -> {
@@ -459,6 +464,19 @@ public class PatrolCamera extends Plugin {
         JSObject e = new JSObject();
         e.put("rotated",true); e.put("fromRotation",from*90); e.put("toRotation",to*90);
         notifyListeners("camera",e);
+    }
+
+    /** Another camera is still open: bind again once it closes, unless CameraX recovered meanwhile. */
+    private void waitForCamera(String current,boolean vehicle,String reason) {
+        JSObject e = new JSObject();
+        e.put("waiting",true); e.put("reason",reason);
+        notifyListeners("camera",e);
+        whenCameraReleased(current,() -> {
+            cameraStart.waited();
+            if (!current.equals(session) || provider==null || framesSinceBind>0) return;
+            try { bindCamera(current,vehicle); }
+            catch(Exception ex) { retryCamera(current,vehicle,reason); }
+        });
     }
 
     /** One retry per patrol; a second failure ends the patrol so the officer is not left on a dead screen. */

@@ -1,7 +1,7 @@
 /** Owner 24/12/2026: the segment the handset is on is applied to Scan, and the officer can change it. */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { getScanPick, pickEnded, scanTarget, setScanPick, type ScanPick } from '../src/lib/scanTarget';
-import { centrePoints, kerbPoints, placedByName, roadReference, type LatLng } from '../src/lib/segmentPosition';
+import { centrePoints, geocodeKey, kerbPoints, placedByName, roadReference, type GeocodeEntry, type LatLng } from '../src/lib/segmentPosition';
 import type { HotList, StreetSide, TimedList } from '../src/lib/types';
 
 const M = 1 / 111_320;
@@ -202,6 +202,23 @@ describe('a position guessed from the street names (PR 158 follow-up)', () => {
     }
     expect(go([list('n', 'north', '', { externalId: 'com-main:north:all' })]).kind).toBe('ready');
   });
+  it('is not joined by a list of another road that a cached geocode of the same names put there', () => {
+    const cached = (l: Placed, x = 0): Map<string, GeocodeEntry> => new Map([[geocodeKey(l.segment), { at: NOW, points: [{ lat: 2 * M, lng: x * M }, { lat: 2 * M, lng: (x + 200) * M }] }]]);
+    const warm = (lists: Placed[], codes: Map<string, GeocodeEntry>) => scanTarget({
+      lists, pick: null, now: NOW, accuracyLimit: 25,
+      points: (l) => kerbPoints(l, ref, codes), centre: (l) => centrePoints(l, ref, codes), guessed: (l) => placedByName(l, ref),
+      fix: { latitude: 8 * M, longitude: 100 * M, accuracy: 4, timestamp: NOW, altitude: null, altitudeAccuracy: null, heading: null, speed: null },
+    });
+    const south = list('s', 'south', '');
+    const north = list('n', 'north', '', { roadSegmentId: '2' });
+    for (const lists of [[south, north], [north, south]]) expect(ids(warm(lists, cached(north)))).toEqual(['s']);
+    expect(warm([north], cached(north)).kind).toBe('no_segment');
+    // A geocode somewhere else (another suburb's street of those names) still places it there.
+    expect(centrePoints(north, ref, cached(north, 5000))).toHaveLength(2);
+    // So does one for a list with no road ID, or for names the reference does not have.
+    const other = { ...north, segment: { ...north.segment, street: 'Other St' } } as Placed;
+    expect(centrePoints(other, ref, cached(other))).toHaveLength(2);
+  });
   it('asks when both suburbs are guesses', () => {
     expect(ids(go([list('a', 'south', 'Alpha'), list('b', 'north', 'Beta')]))).toEqual(['a', 'b']);
   });
@@ -230,6 +247,28 @@ describe('a part of the side still to enter (PR 158 follow-up)', () => {
     expect(go(bay(100, '1001'), bay(121, '2002'))).toEqual(['blank', 'next']);
     expect(go(bay(100, undefined, 'A10'), bay(121, undefined, 'B10'))).toEqual(['blank', 'next']);
     expect(go(bay(100, '1001'), bay(121, '1001'))).toBe('ready');
+  });
+  it('is told apart when one list gives the bay sign and the other only its area', () => {
+    const bay = (x: number, pay: object, sign?: string) => ({ bayPoints: [{ bay: 10, lat: 5 * M, lng: x * M, ...(sign ? { sign } : {}) }], payment: { easyPark: [], payStay: [], ...pay } });
+    const both = (a: object, b: object) => {
+      const lists = [part('blank', 0, 0, 100, { ...empty, ...a }), part('next', 0, 0, 121, b), south];
+      const [one, two] = [kindIds(target(lists, 100, 8)), kindIds(target([...lists].reverse(), 100, 8))];
+      expect(two).toEqual(one);
+      return one;
+    };
+    const ep = (...easyPark: string[]) => ({ easyPark });
+    expect(both(bay(100, {}, '100110'), bay(121, ep('2002')))).toEqual(['blank', 'next']);
+    expect(both(bay(100, ep('1001')), bay(121, {}, '200210'))).toEqual(['blank', 'next']);
+    expect(both(bay(100, {}, '100110'), bay(121, { parkingArea: '2002' }))).toEqual(['blank', 'next']);
+    // The blank list's own sign is of an area the other list does not have, though they share one.
+    expect(both(bay(100, ep('1001', '2002'), '100110'), bay(121, ep('2002')))).toEqual(['blank', 'next']);
+    // Without bays listed, its areas still say.
+    expect(both(bay(100, {}, '100110'), { payment: { payStay: [], ...ep('2002') } })).toEqual(['blank', 'next']);
+    // The same bay in either form, with or without a leading zero, or numbered the council's own way.
+    expect(both(bay(100, {}, '100110'), bay(121, ep('1001')))).toBe('ready');
+    expect(both(bay(100, ep('1001')), bay(121, {}, '1001010'))).toBe('ready');
+    expect(both(bay(100, ep('1001'), 'A10'), bay(121, ep('1001')))).toBe('ready');
+    expect(both(bay(100, {}, '100110'), bay(121, {}))).toBe('ready');
   });
   it('is not hidden by a permit zone on one part, known only by its extent ID', () => {
     const zone = (ext: string) => ({ ...part('zone', 0, 0, 100), type: 'permit_zone', councilCode: 'com', rpa: '7', externalId: ext }) as unknown as Placed;

@@ -12,7 +12,7 @@
  *
  * Everything here is pure; src/ui/views/importView.ts reads the files and saves the plan.
  */
-import { normalisePayment } from './payment';
+import { normalisePayment, withPrunedPaidBy } from './payment';
 import { uid } from './db';
 import { systemSource } from './listPolicy';
 import { RELEASE_SCHEMA, validateRelease, type KerbsideRelease } from './kerbsideRelease';
@@ -1548,6 +1548,28 @@ function mergedPayment(target: TimedList, draft: TimedDraft) {
   });
 }
 
+/** The same sign at the same times: its type and allowance, not its wording. */
+const signKey = (s: TimedRestriction | UntimedControl): string => JSON.stringify([
+  ...('control' in s ? [s.control] : [spaceTypeOf(s), s.code, s.limitMinutes]), [...s.days].sort(), s.allDay || [s.startTime, s.endTime],
+]);
+
+/**
+ * A column the file leaves out leaves its numbers alone, so each stays with the sign it pays for:
+ * the new sign that is the old one, where there is one of each.
+ */
+function keepPaidBy<T extends TimedRestriction | UntimedControl>(next: readonly T[], was: readonly T[], cols: TimedDraft['paymentColumns'], payment: PaymentAreas | undefined): T[] {
+  const signs = structuredClone(next) as T[];
+  if (!cols || (cols.easyPark && cols.payStay)) return signs;
+  const only = (xs: readonly T[], key: string) => { const same = xs.filter((x) => signKey(x) === key); return same.length === 1 ? same[0] : undefined; };
+  return signs.map((s) => {
+    const key = signKey(s);
+    const old = only(signs, key) && only(was, key)?.paidBy;
+    if (!old) return s;
+    const paidBy = { easyPark: (cols.easyPark ? s.paidBy : old)?.easyPark ?? [], payStay: (cols.payStay ? s.paidBy : old)?.payStay ?? [] };
+    return withPrunedPaidBy({ ...s, paidBy }, payment);
+  });
+}
+
 function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
   // The kerb's signs changed type (pending or timed → PZ only, or PZ → timed): the new list takes
   // the kerb's place, keeping its ID so earlier scans stay linked to it.
@@ -1564,6 +1586,7 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
     // permit_area given: its other areas replace the kerb's (one value clears them, WS7).
     const { acceptedAreas: keptAreas, ...base } = target;
     const areas = l.rpa ? l.acceptedAreas : keptAreas;
+    const payment = mergedPayment(target, d);
     return {
       ...base,
       ...(areas?.length ? { acceptedAreas: [...areas] } : {}),
@@ -1579,10 +1602,10 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
       ...(l.areaState ? { areaState: l.areaState } : {}),
       // Signs supplied: they replace the kerb's untimed rules too, so a PZ taken off the signs is no
       // longer enforced. A pending row leaves them as they were.
-      ...(d.pending ? {} : { untimedControls: structuredClone(l.untimedControls ?? []) }),
-      payment: mergedPayment(target, d),
+      ...(d.pending ? {} : { untimedControls: keepPaidBy(l.untimedControls ?? [], target.untimedControls ?? [], d.paymentColumns, payment) }),
+      payment,
       segment: { ...target.segment, ...(l.segment.suburb ? { suburb: l.segment.suburb } : {}) },
-      restrictions: d.pending ? target.restrictions : structuredClone(l.restrictions),
+      restrictions: d.pending ? target.restrictions : keepPaidBy(l.restrictions, target.restrictions, d.paymentColumns, payment),
       notes: l.notes || target.notes,
       updatedAt: now,
     };

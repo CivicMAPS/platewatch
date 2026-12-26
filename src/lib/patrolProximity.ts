@@ -1,5 +1,5 @@
 import { FRESH_MS } from './geo';
-import { distanceToPoints, normStreet, segmentNameKey, type LatLng, roadSegmentIdOf } from './segmentPosition';
+import { distanceToPoints, linesNear, normStreet, SAME_BLOCK_M, segmentNameKey, type LatLng, roadSegmentIdOf } from './segmentPosition';
 import type { GeoFix } from './types';
 
 export const nearbyMode = new WeakSet<object>();
@@ -97,9 +97,6 @@ export interface NearbySegments<T> {
   mine: Set<string>;
 }
 
-/** Lists of one block lie within this of each other's lines (bays on one kerb, the centre line on another list). */
-const SAME_BLOCK_M = 60;
-
 /** Two lists say themselves that they are on different blocks: road segment IDs, else suburbs. */
 export function differentPlace(a: Named, b: Named): boolean {
   const [idA, idB] = [roadSegmentIdOf(a), roadSegmentIdOf(b)];
@@ -117,7 +114,7 @@ function sameBlock(a: Named, b: Named, lineA: readonly LatLng[], lineB: readonly
   const [idA, idB] = [roadSegmentIdOf(a), roadSegmentIdOf(b)];
   if (idA && idB) return idA === idB;
   // A line guessed from the street names is no evidence that two suburbs are one place.
-  if (lineB && !(guessed && differentPlace(a, b))) return lineB.some((p) => distanceToPoints(p, lineA) <= SAME_BLOCK_M) || lineA.some((p) => distanceToPoints(p, lineB) <= SAME_BLOCK_M);
+  if (lineB && !(guessed && differentPlace(a, b))) return linesNear(lineA, lineB);
   return !differentPlace(a, b);
 }
 

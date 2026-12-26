@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { planImport, parseImportFile, type TimedDraft } from '../src/lib/importer';
 import { buildKerbList, draftFromList } from '../src/lib/kerbForm';
+import { paymentInForce } from '../src/lib/payment';
 import { listsToRelease, releaseToDrafts } from '../src/lib/releaseAdapters';
 import { bayAt, scanLine, scanTitle, shortRestriction } from '../src/lib/scanLine';
 import type { KerbList } from '../src/lib/segmentPosition';
@@ -75,6 +76,33 @@ describe('scan line from an imported kerb', () => {
     expect(update(old, true).payment).toEqual(old.payment);
     old.payment!.easyPark.push('9000');
     expect(update(old).payment?.easyPark).toEqual(['9000']);
+  });
+  it('an update without the provider column keeps each number on its own sign, so a later clear removes both', () => {
+    const rows = [metered, 'ticket,P TICK,,Every day,12:00,18:00,7514'];
+    const old = kerb(...rows);
+    const importing = (into: TimedList, head: string, lines: string[]) =>
+      planImport(parseImportFile([head, ...lines.map((x) => `Main Street,First Road,Second Road,north,${x}`)].join('\n'), 'k.csv').drafts, [into], { updateExisting: true }).updated[0] as TimedList;
+    const cut = (x: string) => x.slice(0, x.lastIndexOf(','));
+    const kept = importing(old, cut(HEAD), rows.map(cut));
+    expect([line(kept, MORNING), line(kept, AFTERNOON)]).toEqual(['N 7515 2P MTR', 'N 7514 P TICK']);
+    expect(paymentInForce(kept, kept.restrictions[0]!)?.easyPark).toEqual(['7515']);
+    expect(paymentInForce(kept, kept.untimedControls![0]!)?.easyPark).toEqual(['7514']);
+    const cleared = importing(kept, HEAD, ['time_limit,2P,,Every day,08:00,12:00,', 'time_limit,1P,,Every day,12:00,18:00,']);
+    expect(cleared.payment).toBeUndefined();
+    expect([line(cleared, MORNING), line(cleared, AFTERNOON)]).toEqual(['N 2P', 'N 1P']);
+    // A sign that changed, or two alike, take no number from the old ones.
+    const changed = importing(old, cut(HEAD), ['time_limit,2P,,Every day,08:00,12:00', cut(rows[1]!)]);
+    expect(changed.restrictions[0]!.paidBy).toBeUndefined();
+    expect(line(changed, AFTERNOON)).toBe('N 7514 P TICK');
+    const twice = importing(old, cut(HEAD), [cut(metered), cut(metered), cut(rows[1]!)]);
+    expect(twice.restrictions.map((x) => x.paidBy)).toEqual([undefined, undefined]);
+  });
+  it('an update with only the other provider’s column blank keeps the EasyPark numbers on their signs', () => {
+    const old = kerb(metered, 'ticket,P TICK,,Every day,12:00,18:00,7514');
+    const head = HEAD.replace('easypark_areas', 'paystay_zones');
+    const drafts = parseImportFile([head, 'Main Street,First Road,Second Road,north,metered,2P,,Every day,08:00,12:00,', 'Main Street,First Road,Second Road,north,ticket,P TICK,,Every day,12:00,18:00,'].join('\n'), 'k.csv').drafts;
+    const next = planImport(drafts, [old], { updateExisting: true }).updated[0] as TimedList;
+    expect([line(next, MORNING), line(next, AFTERNOON)]).toEqual(['N 7515 2P MTR', 'N 7514 P TICK']);
   });
   it('leaves out a number tied to another period', () => {
     const l = kerb(metered, 'ticket,1P,,Every day,12:00,18:00,');

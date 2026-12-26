@@ -6,7 +6,8 @@
  *   3. the council road reference: the road segment's principal axis (City of Melbourne, from the
  *      CivicMAPS Rebuild road reference), by road segment ID, or for a list with no ID by street and
  *      cross streets (an ID the reference lacks is another segment, whatever its names);
- *   4. a geocoded position cached on the device (both intersections, looked up once online).
+ *   4. a geocoded position cached on the device (both intersections, looked up once online), unless
+ *      it only finds the road the reference has under those names and the list's ID is another road.
  * A list with none of these has no distance and goes after those that do.
  */
 import type { PermitZoneList, StreetSegment, TimedList } from './types';
@@ -106,7 +107,10 @@ export function centrePoints(l: KerbList, ref: RoadReference | null, geocodes: R
     if (axis) return [axis.start, axis.end];
   }
   const g = geocodes.get(geocodeKey(l.segment));
-  return g && 'points' in g && g.points.length ? g.points : null;
+  if (!g || !('points' in g) || !g.points.length) return null;
+  // The geocode is by name: on the reference's road of those names it is no position for another ID.
+  const named = roadSegmentIdOf(l) ? ref?.byName.get(segmentNameKey(l.segment.street, l.segment.fromStreet, l.segment.toStreet)) : undefined;
+  return named && linesNear(g.points, [named.start, named.end]) ? null : g.points;
 }
 
 /**
@@ -136,6 +140,11 @@ export function distanceToPoints(p: LatLng, pts: readonly LatLng[]): number {
   }
   return best;
 }
+
+/** Lists of one block lie within this of each other's lines (bays on one kerb, the centre line on another list). */
+export const SAME_BLOCK_M = 60;
+export const linesNear = (a: readonly LatLng[], b: readonly LatLng[]): boolean =>
+  b.some((p) => distanceToPoints(p, a) <= SAME_BLOCK_M) || a.some((p) => distanceToPoints(p, b) <= SAME_BLOCK_M);
 
 export interface Ranked<T> { item: T; distanceM: number | null }
 

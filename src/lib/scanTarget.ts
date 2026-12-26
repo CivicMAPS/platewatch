@@ -49,6 +49,31 @@ function baysOf(l: KerbList): Map<number, string> {
   if (l.type !== 'timed') return new Map();
   return new Map([...(l.bays ?? []).map((b) => [b, ''] as const), ...(l.bayPoints ?? []).map((p) => [p.bay, p.sign?.trim() ?? ''] as const)]);
 }
+/** The sign is this bay's in one of those areas: area number, then bay number (leading zeros allowed). */
+const signOfArea = (sign: string, bay: number, areas: readonly string[]) =>
+  areas.some((a) => sign.startsWith(a) && /^\d{1,3}$/.test(sign.slice(a.length)) && Number(sign.slice(a.length)) === bay);
+const allAreasOf = (l: KerbList): string[] => (l.type === 'timed' ? [l.payment?.parkingArea ?? '', ...(l.payment?.easyPark ?? [])].map((a) => a.trim()).filter(Boolean) : []);
+
+/**
+ * A bay's sign on list `l` can be that bay on `other`, which gives no sign for it, only its areas.
+ * A sign the council numbers its own way says nothing of the area, so a shared area is enough.
+ */
+function signFits(sign: string, bay: number, l: KerbList, other: KerbList): boolean {
+  const [own, its] = [allAreasOf(l), allAreasOf(other)];
+  if (!its.length || signOfArea(sign, bay, its)) return true;
+  return own.some((a) => its.includes(a)) && !signOfArea(sign, bay, own);
+}
+
+/** No bay both lists can hold has signs that differ, each given outright or made of area and bay. */
+function sameSigns(a: KerbList, b: KerbList): boolean {
+  const [as, bs] = [baysOf(a), baysOf(b)];
+  const fits = (l: KerbList, mine: Map<number, string>, other: KerbList, its: Map<number, string>) => [...mine].every(([bay, sign]) => {
+    if (!sign || (its.size && !its.has(bay))) return true;
+    const that = its.get(bay);
+    return that ? that === sign : signFits(sign, bay, l, other);
+  });
+  return fits(a, as, b, bs) && fits(b, bs, a, as);
+}
 
 /**
  * `entered` covers the same length of kerb as `blank`: the same part of the side and parking area
@@ -59,7 +84,7 @@ function sameExtent(entered: KerbList, blank: KerbList): boolean {
   const [areaA, areaB] = [areasOf(entered), areasOf(blank)];
   if (areaA.length && areaB.length && !areaA.some(a => areaB.includes(a))) return false;
   const has = baysOf(entered);
-  return !has.size || [...baysOf(blank)].every(([bay, sign]) => has.has(bay) && (!sign || !has.get(bay) || has.get(bay) === sign));
+  return (!has.size || [...baysOf(blank).keys()].every((bay) => has.has(bay))) && sameSigns(entered, blank);
 }
 
 /**

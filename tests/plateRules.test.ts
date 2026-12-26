@@ -89,6 +89,9 @@ describe('a leading L, I, 1, E or T before a VIC plate (owner decision 21/12/202
   it('never drops it from a plate on a hot list', () => {
     const listed = (p: string) => p === '1ABC123';
     expect(reviewReadings('1ABC123', ['1ABC123'], 'VIC', '1ABC123', listed).plate).toBe('1ABC123');
+    // Shortened by the patrol reader before it was listed, or with both plates listed (PR #183 review).
+    expect(reviewReadings('ABC123', ['ABC123'], 'VIC', '1ABC123', listed).plate).toBe('1ABC123');
+    expect(reviewReadings('ABC123', ['ABC123'], 'VIC', '1ABC123', () => true)).toEqual({ plate: '1ABC123', candidates: ['1ABC123', 'ABC123'] });
   });
 });
 

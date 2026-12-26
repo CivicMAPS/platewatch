@@ -375,9 +375,11 @@ export function reviewReadings(plate: string, candidates: readonly string[], sta
   const lines = raw.split('|').map((l) => l.trim());
   const tokens = raw.split(/[\s|]+/).concat(lines, lines.map((l) => plateTokens(l).join('')));
   const asRead = tokens.find((t) => t && normalisePlate(t) === plate) ?? tokens.find((t) => t && canonicalPlate(t) === plate) ?? plate;
-  const keep = droppedEdge(asRead, state) !== null && (listed(plate) || listed(normalisePlate(asRead)));
-  const fixed = keep ? null : stateFormatFix(asRead, state);
-  const primary = fixed ?? plate;
+  // This plate with its leading character, which the patrol reader may already have dropped.
+  const withEdge = [...tokens, plate].find((t) => { const d = droppedEdge(t, state); return d !== null && [d, canonicalPlate(t), normalisePlate(t)].includes(plate); });
+  const asListed = withEdge !== undefined && listed(canonicalPlate(withEdge)) ? canonicalPlate(withEdge) : undefined;
+  const fixed = asListed ? null : stateFormatFix(asRead, state);
+  const primary = asListed ?? fixed ?? plate;
   // The raw read stays a variant (8 Dec).
   const shown = [primary, ...(fixed ? [normalisePlate(asRead)] : []), plate, ...candidates];
   for (const c of [primary, plate]) { const v = leadingGlyphVariant(c); if (v) shown.splice(shown.indexOf(c) + 1, 0, v); }

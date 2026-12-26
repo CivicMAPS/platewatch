@@ -27,6 +27,8 @@ public class HotPlatesTest {
 
     @Test public void aListedPlateKeepsItsLeadingCharacter() {
         assertEquals("1ABC124",listed("1ABC124").keepListed("ABC124","1ABC124"));
+        // Both listed: the reading as read is the exact match (PR #183 review).
+        assertEquals("1ABC124",listed("ABC124","1ABC124").keepListed("ABC124","1ABC124"));
         assertEquals("ABC124",listed("ABC124").keepListed("ABC124","1ABC124"));
         assertEquals("ABC124",listed("XYZ987").keepListed("ABC124","1ABC124"));
     }

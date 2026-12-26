@@ -88,7 +88,8 @@ function AlertDetailView({ id }: { id: string }) {
         <dt>Location</dt><dd><Where l={a.location} /> <MapLink l={a.location} />{a.location?.at ? ` · ${clock(a.location.at)}` : ''}</dd>
         <dt>Recipients</dt><dd data-testid="alert-recipients">{a.kind === 'code1' ? `Whole branch ${a.branch}` : softRecipients(a.recipients, d.recipients)}</dd>
         <dt>Vehicle</dt><dd>{[e.make, e.type, e.colour].filter(Boolean).join(' · ') || '—'}</dd>
-        <dt>Registered owner</dt><dd>{e.ownerDescription || '—'}</dd>
+        {e.reportedBy ? <><dt>Listed by</dt><dd className="font-mono" data-testid="hit-reported-by">{e.reportedBy.toUpperCase()}</dd></> : null}
+        <dt>Registered owner</dt><dd>{e.ownerDescription || (e.reportedBy ? 'Held by the reporting council' : '—')}</dd>
         {a.acknowledgedBy ? <><dt>Acknowledged</dt><dd>{a.acknowledgedBy} · {stamp(a.acknowledgedAt)}</dd></> : null}
         {a.outcome ? <><dt>Outcome</dt><dd>{a.outcome}</dd></> : null}
         {a.escalatedTo ? <><dt>Escalated to</dt><dd className="font-mono">{a.escalatedTo}</dd></> : null}

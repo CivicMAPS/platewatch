@@ -62,7 +62,7 @@ export function hitPayload(args: {
     ackDeadline: (args.openedAt ?? args.at) + args.ackSeconds * 1000,
     officerNumber: args.officerNumber,
     location: args.location,
-    entry: { make: e.make, type: e.bodyType ? vehicleTypeLabel(e.bodyType) : '', colour: e.colour, riskLevel: e.riskLevel, risks: [...e.risks], ...(e.alertMessage ? { alertMessage: e.alertMessage } : {}), ...(e.ownerDescription ? { ownerDescription: e.ownerDescription } : {}) },
+    entry: { make: e.make, type: e.bodyType ? vehicleTypeLabel(e.bodyType) : '', colour: e.colour, riskLevel: e.riskLevel, risks: [...e.risks], ...(e.alertMessage ? { alertMessage: e.alertMessage } : {}), ...(e.ownerDescription ? { ownerDescription: e.ownerDescription } : {}), ...(args.list.sharedBy ? { reportedBy: args.list.sharedBy } : {}) },
     ...(args.where ? { where: args.where } : {}),
   };
 }

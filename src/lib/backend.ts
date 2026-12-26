@@ -14,7 +14,8 @@ import { requireTestBackend, isTestBackend, checkService, testIssueAllowed, TEST
 import { getRestrictionReport, reportJson } from './restrictionReport';
 import { removalApplies } from './tagSync';
 import { councilWarning, type CouncilWarning } from './councilFilter';
-import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, outboxSummary, releaseHeld, resolveRefused, setOutboxOwner, OUTBOX_OWN, type RefusedOutboxItem, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getList, getScan, getSettings, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, TAG_CURSOR_NAMES } from './db';
+import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists, getQueuedList, acknowledgeFlagRemoval, dropFlagIf, getQueuedFlag, outboxSummary, releaseHeld, resolveRefused, setOutboxOwner, OUTBOX_OWN, type RefusedOutboxItem, getKvsByPrefix, bindLegacyOutbox, claimOutbox, setOutboxDestination, type OutboxItem, getHotEvent, getOutbox, getList, getScan, getSettings, getScansForObservation, markOutboxFailed, removeOutbox, saveScan, enqueue, getKv, putKv, putKvsAndQueue, getObservation, LIST_CURSOR_PREFIX, SHARED_HOT_LISTS, TAG_CURSOR_NAMES, type SharedHotStore } from './db';
+import { toSharedHotLists, type SharedHotGroup } from './sharedHotLists';
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import type { DutyView } from './handsetAuth';
 import { sha256Hex } from './hash';
@@ -717,6 +718,16 @@ async function pullLists(): Promise<void> {
   if (changed) bumpRemote();
 }
 
+/** Other councils' hot lists (owner 26/12/2026). The server sends them only when they have changed. */
+async function pullSharedHotLists(): Promise<void> {
+  const scope = serverScope();
+  const held = await getKv<SharedHotStore>(SHARED_HOT_LISTS);
+  const res = await request<{ rev: string; groups?: SharedHotGroup[] }>('GET', `/api/hot-lists/shared?rev=${held?.scope === scope ? held.rev : ''}`, { timeoutMs: 60_000 });
+  if (serverScope() !== scope || !res.groups) return;
+  await putKv(SHARED_HOT_LISTS, { scope, rev: res.rev, lists: toSharedHotLists(res.groups) } satisfies SharedHotStore);
+  bumpRemote();
+}
+
 /** Tags made or re-confirmed on other handsets since the last pull (removals: `pullTagRemovals`). */
 async function pullTags(): Promise<void> {
   const key = TAG_CHANGE_KEY();
@@ -1233,6 +1244,7 @@ export function syncNow(): Promise<void> {
       const notThere = (e: unknown) => { if ((e as BackendError).status !== 404) throw e; };
       await pullTags().catch(notThere);
       await pullLists().catch(notThere);
+      await pullSharedHotLists().catch(notThere);
       if (await retryWaitingDeletions()) bumpRemote();
       if (pushError) throw pushError;
       // The server was reached and the run finished: that is contact. Delivery is complete only when

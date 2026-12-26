@@ -1,5 +1,5 @@
 import { isNoList, NO_LIST } from './noList';
-import { db, queue, queued, toMidnight, uid } from './db';
+import { db, getSharedHotLists, queue, queued, toMidnight, uid } from './db';
 import { capturedTimingLocation, evaluate, newObservation, resighting, timingMatches } from './engine';
 import { timingPaymentFromScans } from './paymentLookup';
 import { timingWindowEnd } from './time';
@@ -11,6 +11,7 @@ import type { Observation, PaymentCheck, PaymentLookup, PlateList, ScanRecord, W
 export async function correctRecord(id: string, input: string, expectedPlate: string, payment?: { lookup: PaymentLookup; check?: PaymentCheck }) {
   const plate = normalisePlate(input);
   if (!isValidPlate(plate)) throw new Error('Enter a valid plate.');
+  const shared = await getSharedHotLists();
   const tx = (await db()).transaction(['scans','observations','lists','outbox'], 'readwrite');
   const scans = tx.objectStore('scans');
   const obs = tx.objectStore('observations');
@@ -19,7 +20,7 @@ export async function correctRecord(id: string, input: string, expectedPlate: st
   if (!s || s.plate !== expectedPlate) throw new Error('Record changed. Reopen it to edit.');
   if (s.plate === plate) return;
   if (s.infringement && s.infringement.status !== 'cancelled') throw new Error('Issued evidence is locked.');
-  const lists = await tx.objectStore('lists').getAll();
+  const lists: PlateList[] = [...await tx.objectStore('lists').getAll(), ...shared];
   const stored = s.observationId ? await obs.get(s.observationId) : undefined;
   const previous = stored && toMidnight(stored);
   const found = isNoList(s.listId) ? NO_LIST : lists.find(l => l.id === s.listId) ?? lists.find(l => l.id === previous?.listId);

@@ -322,7 +322,7 @@ export function header(opts: {
   back?: () => void;
   actions?: TemplateResult | typeof nothing;
 }): TemplateResult {
-  return html`<header class="sticky top-0 z-30 bg-primary pt-[env(safe-area-inset-top)] text-white shadow-md">
+  return html`<header class="sticky top-0 z-30 bg-primary pt-[var(--safe-top)] text-white shadow-md">
     <div class="mx-auto flex max-w-3xl items-center gap-1 px-2 py-2">
       ${opts.back
         ? html`<button type="button" class="btn-chrome px-2" aria-label="Back" @click=${opts.back}>${icon('back', 'h-6 w-6')}</button>`

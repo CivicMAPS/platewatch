@@ -751,10 +751,13 @@ async function main() {
 
   // 8e. The officer answers late; Code 1 acknowledged by dispatch and cleared with an outcome.
   await tap(app, '[data-testid=hot-safe-clear]');
-  await app.waitForSelector('[data-testid=code1-own-escalated]', { visible: true, timeout: 10000 });
+  await app.waitForSelector('[data-testid=code1-bar][data-kind=escalated][data-acknowledged=false]', { visible: true, timeout: 10000 });
   await shot(app, 'own-code1-banner');
   await panelAct(disp, 'code1', 'acknowledge');
   await until('Code 1 acknowledged', async () => (await consoleApi('GET', '/api/console/alerts', 'D1')).alerts.some((x) => x.kind === 'code1' && x.status === 'acknowledged'));
+  await focus(app);
+  await app.waitForSelector('[data-testid=code1-bar][data-acknowledged=true]', { visible: true, timeout: 20000 });
+  await shot(app, 'own-code1-acknowledged');
   await openTab(cons, 'live');
   // An alert's detail opens whole: officer, location and life cycle, no script error (Codex review, PR 27).
   await panelAct(cons, 'code1', 'open');
@@ -782,7 +785,7 @@ async function main() {
   if (await field2.$('[data-testid=backend-disconnect]')) throw new Error('disconnect still offered after disconnecting');
   log('a configured handset disconnects: URL and token cleared, still cleared after reopening');
   await focus(app);
-  await app.waitForFunction(() => !document.querySelector('[data-testid=code1-own-escalated]'), { timeout: 20000 });
+  await app.waitForFunction(() => !document.querySelector('[data-testid=code1-bar]'), { timeout: 20000 });
   const detail = await consoleApi('GET', `/api/console/alerts/${c1.id}`, 'CL1');
   const actions = detail.events.map((e) => e.action);
   for (const want of ['code1_raised', 'alarm_received', 'code1_acknowledged', 'code1_cleared']) if (!actions.includes(want)) throw new Error(`Code 1 life cycle missing ${want}: ${actions}`);

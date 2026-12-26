@@ -1,13 +1,15 @@
 /**
  * Officer-safety overlay (owner direction 25/11/2026), above every screen:
  * - Hot-list pop-up: blocks the app until the officer answers CODE 1 or SAFE & CLEAR. Amber.
- * - Own Code 1: red banner until dispatch clears it; the officer can cancel one raised in error.
+ * - Own Code 1: a red bar with its status and timer until dispatch clears it; a tap opens a card where
+ *   the officer can cancel one raised in error.
  * - Branch Code 1 (another officer): red flashing alarm with sound until RECEIVED, then a banner
  *   with the location pin until cleared.
  * Colour + icon + text throughout; red only for Code 1.
  */
 import { html, nothing, render, type TemplateResult } from 'lit-html';
 import { homeCouncil } from '../lib/backend';
+import { code1Bar, elapsed, type Code1Bar } from '../lib/code1Bar';
 import { getHotEventsForEntry } from '../lib/db';
 import { CONFIRMED_HELP, CONFIRMED_LABEL, HOT_DISMISS_HELP, HOT_DISMISS_LABEL, responseLabel } from '../lib/hotlist';
 import type { HotHitResponse } from '../lib/types';
@@ -40,6 +42,8 @@ export function mountSafetyOverlay(app: App): void {
   let officerDraft = '';
   let moreOpen = false;
   let busy = false;
+  /** The Code 1 bar's card is open. */
+  let cardOpen = false;
   let profiles: Record<string, HotProfile | null | 'loading'> = {};
   let localLog: Record<string, HotListEvent[]> = {};
   let lastPendingKey = '';
@@ -178,30 +182,47 @@ export function mountSafetyOverlay(app: App): void {
     <button type="button" class="min-h-16 w-full max-w-sm rounded-md bg-white px-6 text-lg font-extrabold tracking-[0.06em] text-emergency-text uppercase" data-testid="code1-received" @click=${() => void receiveCode1(a.id)}>Received — silence alarm</button>
   </div>`;
 
-  const banners = (): TemplateResult => {
+  const currentBar = (): Code1Bar | null => {
     const s = safetyState();
-    const own = s.code1;
-    const ownLive = own ? s.own.find((a) => a.id === own.id) : undefined;
+    return code1Bar({ own: s.code1, ownLive: s.own.find((a) => a.id === s.code1?.id), escalated: escalatedCode1(), earlier: earlierCode1() });
+  };
+
+  const openCard = () => { cardOpen = true; draw(); host.querySelector<HTMLElement>('[data-testid=code1-back]')?.focus(); };
+  const closeCard = () => { cardOpen = false; draw(); };
+
+  const code1BarView = (b: Code1Bar): TemplateResult => html`<button type="button" class="block w-full bg-emergency pt-[env(safe-area-inset-top)] text-left text-white shadow-lg" aria-haspopup="dialog" data-testid="code1-bar" data-kind=${b.kind} data-status=${b.status} data-acknowledged=${b.acknowledged ? 'true' : 'false'} @click=${openCard}>
+    <span class="flex h-16 items-center gap-3 px-4">
+      <span class="grid h-8 w-8 flex-none place-items-center rounded-full bg-white text-emergency ${b.acknowledged ? '' : 'code1-pulse'}">${icon(b.acknowledged ? 'check' : 'alert', 'h-5 w-5', 2.5)}</span>
+      <span class="min-w-0 flex-1" role="alert">
+        <span class="block truncate text-md leading-tight font-extrabold tracking-[0.06em] uppercase">${b.title}</span>
+        <span class="block text-sm leading-tight" data-testid="code1-line">${b.line}</span>
+      </span>
+      ${b.since === null ? nothing : html`<span class="flex-none font-plate text-lg font-bold" aria-hidden="true" data-testid="code1-elapsed">${elapsed(b.since, Date.now())}</span>`}
+    </span>
+  </button>`;
+
+  /** The bar's card: what is happening, and cancelling one raised in error. */
+  const code1Card = (b: Code1Bar): TemplateResult => html`<div class="fixed inset-0 z-[76] grid place-items-center overflow-auto bg-black/70 p-5" role="dialog" aria-modal="true" aria-labelledby="code1-card-title" data-testid="code1-card" @keydown=${(e: KeyboardEvent) => { if (e.key === 'Escape') closeCard(); }}>
+    <div class="w-full max-w-sm rounded-xl border-4 border-emergency bg-surface p-5 text-center text-neutral-900 shadow-xl">
+      <span class="mx-auto grid h-14 w-14 place-items-center rounded-full bg-emergency text-white">${icon(b.acknowledged ? 'check' : 'alert', 'h-8 w-8', 2.5)}</span>
+      <h2 id="code1-card-title" class="mt-3 text-xl font-extrabold tracking-[0.06em] text-emergency-text uppercase">${b.title}</h2>
+      ${b.since === null ? nothing : html`<p class="mt-1 font-plate text-3xl font-bold" aria-hidden="true">${elapsed(b.since, Date.now())}</p>`}
+      <p class="mt-2 font-bold">${b.line}</p>
+      <p>${b.detail}</p>
+      <div class="mt-5 grid gap-3">
+        ${b.canCancel ? html`<button type="button" class="btn min-h-14 w-full bg-emergency font-bold text-white" data-testid="code1-cancel" @click=${() => { closeCard(); void cancelCode1('raised in error'); }}>Cancel: raised in error</button>` : nothing}
+        <button type="button" class="btn-secondary min-h-14 w-full" data-testid="code1-back" @click=${closeCard}>Back</button>
+      </div>
+    </div>
+  </div>`;
+
+  const banners = (bar: Code1Bar | null): TemplateResult => {
+    const s = safetyState();
     const ownSoft = s.own.filter((a) => a.kind === 'soft_code1' && OPEN.has(a.status));
     const branchOpen = s.branch.filter((a) => OPEN.has(a.status) && a.received);
-    return html`<div class="fixed inset-x-0 top-0 z-[75] grid gap-1 px-2 pt-[env(safe-area-inset-top)]" data-testid="safety-banners">
-      ${own
-        ? html`<div class="rounded-b-md bg-emergency px-3 py-2 text-sm text-white shadow-lg" role="alert" data-testid="code1-own" data-status=${own.status}>
-            <p class="font-extrabold tracking-[0.06em] text-white uppercase">${icon('alert', 'h-4 w-4 inline', 2.5)} Code 1 active</p>
-            <p class="text-white">${own.cancelRequested ? 'Cancelling — waiting for dispatch to confirm.' : own.status === 'sent' ? (ownLive?.acknowledgedBy ? `Acknowledged by ${ownLive.acknowledgedBy}. Help is coming; your location is shared every 10 s.` : 'Sent to dispatch and your branch. Your location is shared every 10 s.') : own.status === 'unavailable' ? 'No connection to dispatch on this device: use the radio duress button now.' : own.unknownHandset ? 'Not delivered: this handset is not registered with a council. Use the radio duress button now.' : 'Sending… use the radio duress button as well.'}</p>
-            ${earlierCode1().length ? html`<p class="text-white" data-testid="code1-earlier-note">An earlier Code 1 from this device may still be open; cancelling cancels both.</p>` : nothing}
-            <button type="button" class="mt-1 text-white underline" data-testid="code1-cancel" @click=${() => { const r = window.prompt('Cancel this Code 1 — raised in error? Reason:'); if (r !== null) void cancelCode1(r || 'raised in error'); }}>Cancel — raised in error</button>
-          </div>`
-        : earlierCode1().length
-          ? html`<div class="rounded-b-md bg-emergency px-3 py-2 text-sm text-white shadow-lg" role="alert" data-testid="code1-earlier">
-              <p class="font-extrabold tracking-[0.06em] text-white uppercase">${icon('alert', 'h-4 w-4 inline', 2.5)} Code 1 may still be open</p>
-              <p class="text-white">A Code 1 this device raised earlier may still be open at dispatch. Your location is shared every 10 s.</p>
-              <button type="button" class="mt-1 text-white underline" data-testid="code1-cancel" @click=${() => { const r = window.prompt('Cancel this Code 1 — raised in error? Reason:'); if (r !== null) void cancelCode1(r || 'raised in error'); }}>Cancel — raised in error</button>
-            </div>`
-          : nothing}
-      ${escalatedCode1().map((a) => html`<div class="rounded-b-md bg-emergency px-3 py-2 text-sm text-white shadow-lg" role="alert" data-testid="code1-own-escalated" data-status=${a.status}>
-          <p class="font-extrabold tracking-[0.06em] text-white uppercase">${icon('alert', 'h-4 w-4 inline', 2.5)} Code 1 raised for you</p>
-          <p class="text-white">No radio response to the soft Code 1: your branch has been alerted and help is coming. Your location is shared every 10 s.${a.acknowledgedBy ? ` Dispatch: ${a.acknowledgedBy}.` : ''}</p></div>`)}
+    return html`<div class="fixed inset-x-0 top-0 z-[75]" data-testid="safety-banners">
+      ${bar ? code1BarView(bar) : nothing}
+      <div class="grid gap-1 px-2 ${bar ? '' : 'pt-[env(safe-area-inset-top)]'}">
       ${ownSoft.map((a) => html`<div class="rounded-b-md border-2 border-alert bg-alert-bg px-3 py-2 text-sm text-alert-text shadow" role="status" data-testid="soft-code1-own" data-status=${a.status}>
           <strong>Soft Code 1 open.</strong> ${a.status === 'radio_requested' ? `${a.acknowledgedBy ?? 'Dispatch'} is calling you on the radio — answer now.` : 'Dispatch and your supervisor have been alerted — answer the radio.'}</div>`)}
       ${branchOpen.map((a) => html`<div class="rounded-b-md bg-emergency px-3 py-2 text-sm text-white shadow" role="status" data-testid="code1-branch-banner">
@@ -209,6 +230,7 @@ export function mountSafetyOverlay(app: App): void {
           ${a.location ? html`<button class="min-h-11 px-2 underline" @click=${() => app.navigate(`/map?incident=${encodeURIComponent(a.id)}`)}>Patrol map</button>` : nothing}
           ${a.acknowledgedBy ? ` · dispatch: ${a.acknowledgedBy}` : ''}
           ${a.receiptPending ? html`<span class="block font-bold" data-testid="code1-receipt-pending">Your “received” has not reached dispatch yet — sending again. Confirm on the radio.</span>` : nothing}</div>`)}
+      </div>
     </div>`;
   };
 
@@ -228,11 +250,15 @@ export function mountSafetyOverlay(app: App): void {
       if (replaced) setTimeout(draw, SHOWN_GUARD_MS + 50);
     }
     const ringing = ringingBranchCode1();
-    render(html`${banners()}${pendingModal()}${ringing ? branchAlarm(ringing) : nothing}`, host);
+    const bar = currentBar();
+    if (!bar) cardOpen = false;
+    // Every screen starts below the bar (styles.css, --safe-top).
+    document.documentElement.toggleAttribute('data-code1', !!bar);
+    render(html`${banners(bar)}${bar && cardOpen ? code1Card(bar) : nothing}${pendingModal()}${ringing ? branchAlarm(ringing) : nothing}`, host);
   };
 
   onSafetyChange(draw);
-  // The countdown.
-  setInterval(() => safetyState().pending && draw(), 1000);
+  // The pop-up's countdown and the Code 1 bar's timer.
+  setInterval(() => { if (safetyState().pending || currentBar()) draw(); }, 1000);
   draw();
 }

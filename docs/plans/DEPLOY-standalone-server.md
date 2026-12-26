@@ -905,3 +905,40 @@ the tag.
 
 **Rollback.** Set the service back to task definition `:29`: that image runs on this schema (R3). Or restore
 `pre-v191-20261225`, losing later writes.
+
+## 28. Deploy log, 26/12/2026: `27864a8` (1.9.2)
+
+Agent-run (Claude Code) on the owner's word (25/12/2026: approval to merge #169 and a sign-in for the deploy; then,
+after the rehearsal, asked whether the testers had been told and whether to go live: "yes proceed"). It deploys
+`main` at `27864a898335a3bb023304b4fdc9f07f9386fb37`. #170 (logo photo export, handset code only) was merged before P5
+and **is not in it**.
+
+**What it contains:** the handset web app, the version and release tooling: #167 (scan bar, Change button and map
+controls), #168 (payment numbers on ticket-only signs, dismissed captures) and #169 (version 1.9.2, and the version
+label left out of the native fingerprint). Nothing under `server/`, `deploy/`, `migrations/` or `console/` changed
+since `42387ce`; the server also uses the shared `src/lib` code that #168 changed, so console list edits now keep the
+payment numbers of ticket-only signs. Handsets get the changes with the tag.
+
+**Migrations:** none.
+
+**How it was run:** as in §27.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `27864a8` (test, backend, infrastructure, apk). #169's head `ef384c6`: CI green, Codex completed with no findings | Green |
+| P2 | Notice to the testers that sync may pause | Confirmed by the owner before P5 |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:30` (image `92bed58e…`, rollout `COMPLETED`, 1.9.1); manual snapshot `pre-v192-20261225` (25/12/2026, 22:27 UTC, about 3 hours before P5) | Available |
+| P4 | `cdk diff PlateWatchApp PlateWatchDns`, then `cdk deploy --method=prepare-change-set` (`pw-27864a8-v192`) to publish the image | `PlateWatchDns`: no differences. `PlateWatchApp`: image `92bed58e…` → `579f266061b901fe0312fa17e249d79c66daad369ec9dc88a0e3c36cbb05d8e9`, nothing else; 3 changes omitted as mangled non-ASCII text. Change set (task definition replaced, service modified) deleted unexecuted |
+| R1 | Restored `pre-v192-20261225` to `platewatch-rehearsal-v192` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `579f2660…`, live configuration with `PGHOST` pointed at the copy | No migrations; `listening`; no error lines |
+| R3 | One-off task, previous image `92bed58e…`, against the same copy | `listening`; no error lines |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the live task definition was still `:30` and the synthesised template holds `579f2660…` | Stack `UPDATE_COMPLETE` (01:38 UTC) |
+| P6 | Rollout | Task definition `:31`, rollout `COMPLETED`, 1 of 1 running on `579f2660…`, no failed tasks. Task log: `listening on :8787`, no error lines |
+| P7 | Live checks | `GET /api/health` ok, 1.9.2, features unchanged, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/` 200; the live console script carries the saved Maps key |
+| Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
+| P8 | Handset smoke checks (§5), plus the scan bar, Change button and map controls, a ticket-only sign's payment number (its list imported again), that a 1.9.1 handset gets 1.9.2 as a live update, and, still open from §26 and §27, a street and side with real GPS, the bay number at a known bay and the compass over Google Maps | Open |
+| P10 | Tag `v1.9.2`. **Not on `27864a8`:** from 26/12/2026 its tests fail (a server test with notices dated 21/11/2026 meets the 35-day limit), so the tag build would publish nothing. `46a2271` is `27864a8` plus that test's fix and nothing else, so its app and server code are the deployed ones | Open: the owner confirms the commit and pushes the tag, once `46a2271` is in `main` |
+
+**Rollback.** Set the service back to task definition `:30`: that image runs on this schema (R3). Or restore
+`pre-v192-20261225`, losing later writes.

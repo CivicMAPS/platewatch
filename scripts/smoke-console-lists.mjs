@@ -7,7 +7,7 @@
  * Needs a built server and console (npm run server:build && npm run console:build), PostgreSQL (PLATEWATCH_TEST_DATABASE_URL, whose
  * PlateWatch schemas it drops) and Chrome (CHROME_PATH). Uses made-up plates only.
  */
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -86,24 +86,34 @@ async function main() {
     await c.end();
   }
   const dir = await mkdtemp(join(tmpdir(), 'platewatch-console-lists-'));
-  const server = spawn(process.execPath, [join(root, 'dist-server', 'server.mjs')], {
-    cwd: root,
-    env: { ...process.env, DATABASE_URL: DB, PLATEWATCH_DEVICE_TOKEN: randomBytes(24).toString('base64url'), PLATEWATCH_CONSOLE_TOKEN: TOKEN, PORT: String(PORT), PLATEWATCH_AUTH_MODE: 'development', PLATEWATCH_PHOTO_DIR: join(dir, 'photos'), PLATEWATCH_COUNCIL: 'com' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const env = { ...process.env, DATABASE_URL: DB, PLATEWATCH_DEVICE_TOKEN: randomBytes(24).toString('base64url'), PLATEWATCH_CONSOLE_TOKEN: TOKEN, PORT: String(PORT), PLATEWATCH_AUTH_MODE: 'development', PLATEWATCH_PHOTO_DIR: join(dir, 'photos'), PLATEWATCH_COUNCIL: 'com' };
   let log = '';
-  server.stdout.on('data', (d) => (log += d));
-  server.stderr.on('data', (d) => (log += d));
-  process.on('exit', () => server.kill('SIGTERM'));
-  for (let i = 0; ; i++) {
-    try {
-      if ((await fetch(`${ORIGIN}/api/health`)).ok) break;
-    } catch {
-      /* starting */
+  let server;
+  const start = async () => {
+    server = spawn(process.execPath, [join(root, 'dist-server', 'server.mjs')], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    server.stdout.on('data', (d) => (log += d));
+    server.stderr.on('data', (d) => (log += d));
+    for (let i = 0; ; i++) {
+      try {
+        if ((await fetch(`${ORIGIN}/api/health`)).ok) break;
+      } catch {
+        /* starting */
+      }
+      if (i > 60) throw new Error(`the backend did not start\n${log}`);
+      await sleep(300);
     }
-    if (i > 60) throw new Error(`the backend did not start\n${log}`);
-    await sleep(300);
-  }
+  };
+  process.on('exit', () => server?.kill('SIGTERM'));
+  await start();
+  // A second council with one hot-list entry (owner 26/12/2026): the server opens its context on the next start.
+  const cli = (...args) => JSON.parse(execFileSync(process.execPath, [join(root, 'dist-server', 'server.mjs'), ...args], { cwd: root, env, encoding: 'utf8' }));
+  const { schema } = cli('create-context', '--council', 'copp');
+  const other = new pg.Client({ connectionString: DB });
+  await other.connect();
+  await other.query(`insert into "${schema}".lists (id, type, source, body, updated_at, change_no) values ('copp-hot', 'hot', 'system', $1, now(), nextval('"${schema}".list_change_no'))`,
+    [JSON.stringify({ id: 'copp-hot', type: 'hot', name: 'PRIVATE list', entries: [{ id: 'h1', plate: 'SHR777', key: 'SHR777', riskLevel: 'high', risks: ['weapon_sighted'], make: 'Mazda', colour: 'Red', alertMessage: 'Do not approach', notes: 'PRIVATE note', ownerDescription: 'PRIVATE owner' }] })]);
+  await new Promise((r) => { server.once('exit', r); server.kill('SIGTERM'); });
+  await start();
   const api = async (path, staff, body) => {
     const r = await fetch(ORIGIN + path, { method: 'POST', headers: { Authorization: `Bearer ${TOKEN}`, ...(staff ? { 'X-Staff-Id': staff } : {}), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json();
@@ -174,6 +184,27 @@ async function main() {
     await clickUntil(p, '[data-testid=list-open]', shown('[data-testid=list-map-position]'));
     const unset = await p.$eval('[data-testid=list-map-position]', (e) => e.textContent);
     check(unset === 'Not set', 'its card shows the map position is not set', unset);
+
+    // 4. Another council's entry (owner 26/12/2026): an edit saves this council's own version; the original stays.
+    const shot = async (n) => { if (process.env.SMOKE_SCREENSHOTS) await p.screenshot({ path: join(process.env.SMOKE_SCREENSHOTS, `${n}.png`) }); };
+    await p.setViewport({ width: 1280, height: 800, deviceScaleFactor: 2 });
+    await clickUntil(p, '[data-testid=list-back]', shown('[data-testid=lists-other-councils]'));
+    await clickUntil(p, '[data-testid=lists-other-councils]', shown('[data-shared-row=SHR777]'));
+    const row = await p.$eval('[data-shared-row=SHR777]', (e) => e.innerText);
+    check(/COPP/.test(row) && /Weapon sighted/.test(row) && !/PRIVATE/.test(row), 'the other council\'s entry shows its risks and no private field', row);
+    await clickUntil(p, '[data-testid=shared-hot-edit]', shown('[data-testid=entry-form]'));
+    check(await p.$eval('[data-testid=entry-plate]', (e) => e.disabled), 'the plate cannot be changed', false);
+    await p.select('[data-testid=entry-riskLevel]', 'extreme');
+    await shot('01-other-councils-edit');
+    await clickUntil(p, '[data-testid=entry-save]', shown('[data-testid=shared-hot-ours]'));
+    await shot('02-other-councils');
+    await clickUntil(p, '[data-testid=shared-hot-ours]', shown('[data-testid=list-editor]'));
+    const mine = await p.$eval('[data-entry-row]', (e) => e.innerText);
+    check(/SHR777/.test(mine) && /Our version of COPP/i.test(mine) && /Extreme/.test(mine), 'the edit is this council\'s own version', mine);
+    await shot('03-our-version');
+    const kept = (await other.query(`select body from "${schema}".lists where id = 'copp-hot'`)).rows[0].body.entries;
+    check(kept.length === 1 && kept[0].riskLevel === 'high', 'the other council\'s entry is unchanged', kept);
+    await other.end();
     check(!errors.length, 'no page errors', errors);
   } finally {
     await browser.close();

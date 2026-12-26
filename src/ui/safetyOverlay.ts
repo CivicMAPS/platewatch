@@ -98,7 +98,7 @@ export function mountSafetyOverlay(app: App): void {
     const e = h.hit.entry;
     const local = localLog[h.hit.id] ?? [];
     return html`<section class="mt-3 grid gap-3 rounded-md border border-neutral-200 bg-surface p-3 text-sm" data-testid="hot-profile">
-      <div><p class="font-semibold text-neutral-900">Registered owner</p><p>${e.ownerDescription || 'No description held.'}</p></div>
+      <div><p class="font-semibold text-neutral-900">Registered owner</p><p>${e.ownerDescription || (e.reportedBy ? 'Held by the reporting council.' : 'No description held.')}</p></div>
       ${h.notes ? html`<div><p class="font-semibold text-neutral-900">Notes</p><p>${h.notes}</p></div>` : nothing}
       ${p === 'loading'
         ? html`<p class="text-neutral-600">Loading history…</p>`
@@ -146,8 +146,9 @@ export function mountSafetyOverlay(app: App): void {
           return html`<section class="mb-4" data-testid="hot-popup-hit">
             <div class="flex flex-wrap items-center gap-2">${plateBadge(h.hit.plate, 'xl')}${riskPill(e.riskLevel as RiskLevel, RISK_LEVEL_LABELS[e.riskLevel as RiskLevel] ?? e.riskLevel)}</div>
             <p class="mt-2 text-md font-semibold text-neutral-900" data-testid="hot-popup-vehicle">${[e.make, e.type, e.colour].filter(Boolean).join(' · ') || 'Vehicle details not held'}</p>
-            <p class="mt-3 rounded-md border-2 border-alert bg-alert-bg p-3 text-lg font-bold text-alert-text" data-testid="hot-popup-message">${e.alertMessage || `Officer safety: ${e.risks.map((r) => RISK_TAG_LABELS[r as RiskTag] ?? r).join(', ') || 'see the hot list'}`}</p>
-            ${e.risks.length ? html`<p class="mt-1 text-sm text-neutral-700">Risks: ${e.risks.map((r) => RISK_TAG_LABELS[r as RiskTag] ?? r).join(' · ')}</p>` : nothing}
+            ${e.reportedBy ? html`<p class="mt-1 text-sm text-neutral-700" data-testid="hot-popup-council">Reported by <span class="font-plate">${e.reportedBy.toUpperCase()}</span></p>` : nothing}
+            <p class="mt-3 rounded-md border-2 border-alert bg-alert-bg p-3 text-lg font-bold text-alert-text" data-testid="hot-popup-message">${e.alertMessage || `Officer safety: ${e.risks.map((r) => RISK_TAG_LABELS[r as RiskTag] ?? r).join(', ') || (e.reportedBy ? 'take care' : 'see the hot list')}`}</p>
+            ${e.alertMessage && e.risks.length ? html`<p class="mt-1 text-sm text-neutral-700">Risks: ${e.risks.map((r) => RISK_TAG_LABELS[r as RiskTag] ?? r).join(' · ')}</p>` : nothing}
             <button type="button" class="btn-ghost mt-2 w-full" data-testid="hot-more" aria-expanded=${moreOpen} @click=${() => { moreOpen = !moreOpen; if (moreOpen) void loadProfile(h); draw(); }}>${icon('info')} ${moreOpen ? 'Hide information' : 'More information'}</button>
             ${moreOpen ? profileView(h) : nothing}
           </section>`;

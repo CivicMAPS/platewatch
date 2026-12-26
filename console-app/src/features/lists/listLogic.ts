@@ -234,3 +234,8 @@ export function listChanges(opened: { name?: unknown; notes?: unknown; entries?:
 export function refreshLists(qc: { invalidateQueries: (f: { queryKey: readonly unknown[] }) => Promise<void> }): Promise<void> {
   return Promise.all([qc.invalidateQueries({ queryKey: ['lists'] }), qc.invalidateQueries({ queryKey: ['list'] })]).then(() => undefined);
 }
+
+/* ───────────── Other councils' hot lists (owner 26/12/2026) ───────────── */
+
+export type SharedHotEntry = Entry & { ours?: { id: string; name: string } };
+export type SharedHot = { groups: { council: string; entries: SharedHotEntry[] }[] };

@@ -119,6 +119,7 @@ function entryOf(e: unknown, where: unknown): Record<string, unknown> {
   return {
     make: str(x.make, 60), type: str(x.type, 60), colour: str(x.colour, 40), riskLevel: str(x.riskLevel, 20),
     risks: Array.isArray(x.risks) ? x.risks.slice(0, 20).map((r) => str(r, 40)) : [], alertMessage: str(x.alertMessage, 160), ownerDescription: str(x.ownerDescription, 300),
+    ...(str(x.reportedBy, 16) ? { reportedBy: str(x.reportedBy, 16) } : {}),
     listName: str(w.listName, 120), listId: str(w.listId, 64), displayId: str(w.displayId, 64),
   };
 }

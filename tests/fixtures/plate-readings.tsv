@@ -113,3 +113,15 @@ TBR7XX	1BR7XX	yes	VIC
 7AH5IK	1AH5IK	yes	VIC
 7NW7LM	7NW7LM	yes	NSW
 2AG1AA	2AG1AA	yes	VIC
+# Owner decision 21/12/2026: a leading L, I, 1, E or T is dropped when the rest is a VIC format as it
+# stands (invented plates). A WA plate read as WA, or with no state, keeps its 1.
+1ABC123	ABC123	yes	VIC
+LABC123	ABC123	yes	VIC
+IABC123	ABC123	yes	VIC
+EABC123	ABC123	yes	VIC
+TABC123	ABC123	yes	VIC
+T1AB2CD	1AB2CD	yes	VIC
+L7AB2CD	1AB2CD	yes	VIC
+1ABC123	1ABC123	yes	WA
+1ABC123	1ABC123	yes
+9ABC123	9ABC123	yes	VIC

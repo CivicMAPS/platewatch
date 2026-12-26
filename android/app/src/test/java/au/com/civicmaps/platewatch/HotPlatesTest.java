@@ -25,6 +25,12 @@ public class HotPlatesTest {
         assertTrue(h.capture("ABC124",2_300,GAP,WINDOW));
     }
 
+    @Test public void aListedPlateKeepsItsLeadingCharacter() {
+        assertEquals("1ABC124",listed("1ABC124").keepListed("ABC124","1ABC124"));
+        assertEquals("ABC124",listed("ABC124").keepListed("ABC124","1ABC124"));
+        assertEquals("ABC124",listed("XYZ987").keepListed("ABC124","1ABC124"));
+    }
+
     @Test public void aLookAlikeOfAListedPlateIsNotOne() {
         HotPlates h = listed("ABC124");
         assertFalse(h.capture("ABC123",0,GAP,WINDOW));

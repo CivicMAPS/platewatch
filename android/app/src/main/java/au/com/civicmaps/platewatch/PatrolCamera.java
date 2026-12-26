@@ -948,6 +948,18 @@ public class PatrolCamera extends Plugin {
         return false;
     }
 
+    /** The readings as read whose leading character was dropped, offered as variants of the capture. */
+    private void reportAsRead(ReadVotes.Car car) {
+        if (car.captured==null) return;
+        for (String other:car.asRead) {
+            if (other.equals(car.captured) || !variantsReported.add(car.captured+"|"+other)) continue;
+            variants++;
+            JSObject event = new JSObject();
+            event.put("plate",car.captured); event.put("variant",other);
+            notifyListeners("variant",event);
+        }
+    }
+
     /** Phase 02b: a captured car's reading counts to the web layer ("votes" event), when due. */
     private void reportVotes(ReadVotes.Car car,long now) {
         if (!votes.reportDue(car,now,VOTE_REPORT_GAP_MS)) return;
@@ -1066,12 +1078,18 @@ public class PatrolCamera extends Plugin {
                 // The state printed on the plate wins over the patrol area's (PR #23 review: an
                 // interstate plate is not given the area's format fix).
                 String regState = stateNear(result,box);
-                String plate = PlateRules.reading(PlateRules.registrationState(regState,areaState),plateText(line));
+                String plateState = PlateRules.registrationState(regState,areaState);
+                String plate = PlateRules.reading(plateState,plateText(line));
+                // Owner decision 21/12/2026: the character dropped before a VIC plate. A listed plate keeps it.
+                String edgeRead = PlateRules.droppedEdge(plateText(line),plateState)!=null ? PlateRules.canonical(plateText(line)) : null;
+                if (edgeRead!=null) plate = hotPlates.keepListed(plate,edgeRead);
                 if (!PlateRules.autoCapture(plate)) {notPlate++;continue;}
                 plateLines++;
                 lastPlateAt = now;
                 if (!seen.add(plate)) continue;
                 ReadVotes.Car car = votes.add(plate,now,vehicle ? VARIANT_WINDOW_VEHICLE_MS : VARIANT_WINDOW_WALKING_MS,at);
+                // No state read on the plate: it may be a WA 1ABC123, so the officer sees that reading too.
+                if (edgeRead!=null && !edgeRead.equals(plate) && regState.isEmpty()) car.asRead.add(edgeRead);
                 long gap = vehicle ? 900 : 1500;
                 if (hotPlates.capture(plate,now,gap,vehicle ? VARIANT_WINDOW_VEHICLE_MS : VARIANT_WINDOW_WALKING_MS)) {
                     lastSeen.put(plate,now); emitted.add(plate); recent.put(plate,now);
@@ -1080,7 +1098,7 @@ public class PatrolCamera extends Plugin {
                     if (car.captured==null) car.captured = plate;
                     continue;
                 }
-                if (recentlyCaptured(plate,now,vehicle,frame,rotation,visible,shifted(box,read.left,read.top))) { reportVotes(car,now); continue; }
+                if (recentlyCaptured(plate,now,vehicle,frame,rotation,visible,shifted(box,read.left,read.top))) { reportAsRead(car); reportVotes(car,now); continue; }
                 Long previous = lastSeen.put(plate,now);
                 // A plate must be read in two frames close together before it is captured. At an
                 // angle consecutive reads often differ by one character (8/0, V/Y): an earlier
@@ -1111,6 +1129,7 @@ public class PatrolCamera extends Plugin {
                 car.captured = capture;
                 for (JSObject v:pendingVariants) notifyListeners("variant",v);
                 pendingVariants.clear();
+                reportAsRead(car);
                 reportVotes(car,now);
             }
         }).addOnFailureListener(e -> {
@@ -1140,6 +1159,8 @@ public class PatrolCamera extends Plugin {
         }
         String regState = best!=null ? stateNear(result,best.getBoundingBox()) : "";
         String plate = best!=null ? PlateRules.reading(PlateRules.registrationState(regState,areaState),plateText(best)) : "";
+        if (best!=null && PlateRules.droppedEdge(plateText(best),PlateRules.registrationState(regState,areaState))!=null)
+            plate = hotPlates.keepListed(plate,PlateRules.canonical(plateText(best)));
         // 8 Dec item 4: nothing read → no sighting (the frame is never saved); ask the officer instead.
         if (plate.isEmpty()) { getActivity().runOnUiThread(this::noPlateRead); return; }
         Rect box = best!=null ? shifted(best.getBoundingBox(),read.left,read.top) : guideRect(visible,0f,0f);

@@ -29,6 +29,11 @@ final class ReadVotes {
          * `add` is given), so it compares with a sighting's own frame time (PR #143 review).
          */
         private long firstFrameAt = -1;
+        /**
+         * Readings as read whose leading character was dropped (PlateRules.droppedEdge): offered at
+         * review beside the plate, never counted as another reading of the car.
+         */
+        final java.util.Set<String> asRead = new java.util.LinkedHashSet<>();
         /** The plate captured for this car, once captured. */
         String captured;
         private String reported = "";

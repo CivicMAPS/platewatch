@@ -53,6 +53,11 @@ Transforms go through the CSSOM (the CSP has no `unsafe-inline` styles).
 
 - **VIC issued series at the read:** a VIC 7AB·2CD reading (or T read for the 7) is read as 1AB·2CD
   by both readers (`PlateRules.issuedSeries`, `plate.ts issuedSeries`, shared vectors).
+- **Leading character before a VIC plate (owner decision 21/12/2026):** a leading L, I, 1, E or T is
+  dropped when the other 6 characters are a VIC format as they stand (`droppedEdge` in `plate.ts` and
+  `PlateRules`, shared vectors). The reading as read stays beside it. A WA 1ABC123 reads the same, so
+  a plate with WA read on it or on a hot list keeps its 1, and with no state read on the plate the
+  capture is never accepted without the officer.
 - **Frame counts per car (Android):** `ReadVotes` counts every frame's reading of a car. The capture
   takes the reading more frames saw, and while the car stays in view a `votes` event updates the
   counts; the review shows the most-seen reading first and the `record` diagnostic keeps the

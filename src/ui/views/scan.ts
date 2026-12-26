@@ -445,6 +445,11 @@ export function scanView(params: Record<string, string>, app: App): View {
   /** Hot-list plates while patrolling: never merged into another car by the 2.1 link (2 edits). */
   let patrolHot = new Set<string>();
   const isHot = (plate: string) => patrolHot.has(plateKey(plate));
+  /** Plates on a hot list now: a listed reading keeps its leading character (reviewReadings). */
+  const listedPlates = async () => {
+    const hot = new Set((await getHotLists().catch(() => [] as HotList[])).flatMap((l) => l.entries).map((e) => plateKey(e.plate)));
+    return (plate: string) => hot.has(plateKey(plate)) || isHot(plate);
+  };
   /** The patrol capture under review (2.2), and the records made from this patrol's captures. */
   let reviewing: Queued | null = null;
   const patrolRecords: PatrolRecord[] = [];
@@ -835,7 +840,7 @@ export function scanView(params: Record<string, string>, app: App): View {
   };
 
   /** Field test 15/12/2026: how sure the patrol read is (src/lib/reviewConfidence.ts). */
-  const confidenceOf = (q: Queued) => readConfidence({ plate: q.s.plate, raw: q.s.raw, variants: q.variants, state: q.s.state });
+  const confidenceOf = (q: Queued) => readConfidence({ plate: q.s.plate, raw: q.s.raw, variants: q.variants, state: q.s.state, stateSource: q.s.stateSource });
   /**
    * The confidence a valid permit needs to be recorded with no review: the officer's threshold, and
    * never below the calibrated 80 even with automatic review off (a misread matching another car's
@@ -1088,7 +1093,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       // it per frame; this covers a reading it left). The fix is primary, the raw read a variant.
       if (item.s.plate) {
         const asRead = plateTokens(item.s.raw ?? '').join('');
-        const shown = reviewReadings(item.s.plate, asRead && asRead !== item.s.plate && isValidPlate(asRead) ? [...candidates, asRead] : candidates, item.s.state, item.s.raw ?? '');
+        const shown = reviewReadings(item.s.plate, asRead && asRead !== item.s.plate && isValidPlate(asRead) ? [...candidates, asRead] : candidates, item.s.state, item.s.raw ?? '', await listedPlates());
         if (shown.plate !== item.s.plate) void logDiag('state_format', { state: item.s.state ?? '', read: item.s.plate, plate: shown.plate, patrol: true });
         ocr = { ...ocr, ...shown };
         plateInput = ocr.plate;
@@ -1416,7 +1421,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       // Field test 2026-12-07 3.2, 3.3: the state format fix becomes primary (the reading as read
       // stays a variant), and a 7-character reading with a leading edge glyph offers its 6 characters.
       const st = resolveState(ocr.registrationState ?? '', areaStateOf(captureList ?? list, settings().defaultState)).state;
-      const shown = reviewReadings(ocr.plate, ocr.candidates, st, ocr.rawText);
+      const shown = reviewReadings(ocr.plate, ocr.candidates, st, ocr.rawText, await listedPlates());
       if (shown.plate !== ocr.plate) void logDiag('state_format', { state: st, read: ocr.plate, plate: shown.plate });
       ocr = { ...ocr, ...shown };
       plateInput = ocr.plate;

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { BADGE_WORDS, canonicalPlate, extractPlateCandidates, isAutoCapturePlate, isBadgeWord, isPlateVariant, leadingGlyphVariant, plateTokens, reviewReadings, stateFormatFix, stateReading } from '../src/lib/plate';
+import { BADGE_WORDS, canonicalPlate, droppedEdge, extractPlateCandidates, isAutoCapturePlate, isBadgeWord, isPlateVariant, leadingGlyphVariant, plateTokens, reviewReadings, stateFormatFix, stateReading } from '../src/lib/plate';
 
 const vectors = readFileSync(new URL('./fixtures/plate-readings.tsv', import.meta.url), 'utf8')
   .split('\n')
@@ -67,10 +67,28 @@ describe('field test 2026-12-07 item 3: OCR parser accuracy', () => {
   });
 
   it('3.3 a 7-character reading with a leading I, İ, 1, Y or L shows its 6-character variant', () => {
-    expect(reviewReadings('1EAQ718', ['1EAQ718'], 'VIC', 'IEAQ:718').candidates).toEqual(['1EAQ718', 'EAQ718']);
+    expect(reviewReadings('1EAQ718', ['1EAQ718'], 'VIC', 'IEAQ:718')).toEqual({ plate: 'EAQ718', candidates: ['EAQ718', 'IEAQ718', '1EAQ718'] });
+    expect(reviewReadings('1EAQ718', ['1EAQ718'], 'NSW', 'IEAQ:718').candidates).toEqual(['1EAQ718', 'EAQ718']);
     for (const r of ['IEAQ718', 'İEAQ718', '1EAQ718', 'YEAQ718', 'LEAQ718']) expect(leadingGlyphVariant(r)).toBe('EAQ718');
     expect(leadingGlyphVariant('EAQ718')).toBeNull();
     expect(leadingGlyphVariant('XEAQ718')).toBeNull();
+  });
+});
+
+describe('a leading L, I, 1, E or T before a VIC plate (owner decision 21/12/2026)', () => {
+  it('makes the shortened reading primary and keeps the reading as read', () => {
+    expect(reviewReadings('1ABC123', ['1ABC123'], 'VIC', '1ABC123')).toEqual({ plate: 'ABC123', candidates: ['ABC123', '1ABC123'] });
+    expect(reviewReadings('ABC123', ['ABC123'], 'VIC', '1ABC123').plate).toBe('ABC123');
+  });
+  it('leaves other states, other lengths and rests that need a correction', () => {
+    expect(droppedEdge('1ABC123', 'WA')).toBeNull();
+    expect(droppedEdge('1ABC123', undefined)).toBeNull();
+    expect(droppedEdge('1AB2CD', 'VIC')).toBeNull();
+    expect(droppedEdge('TABC12B', 'VIC')).toBeNull();
+  });
+  it('never drops it from a plate on a hot list', () => {
+    const listed = (p: string) => p === '1ABC123';
+    expect(reviewReadings('1ABC123', ['1ABC123'], 'VIC', '1ABC123', listed).plate).toBe('1ABC123');
   });
 });
 

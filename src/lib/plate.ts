@@ -254,6 +254,25 @@ const DIGIT_AS_LETTER: Record<string, string> = { '0': 'O', '1': 'I', '2': 'Z' }
 const STATE_LETTER_AS_DIGIT: Record<string, string> = { O: '0', Q: '0', I: '1', L: '1', Z: '2', S: '5', G: '6', B: '8', T: '7' };
 export const MAX_STATE_SWAPS = 2;
 
+/** Glyphs read for a plate's left edge before a complete VIC plate (owner decision 21/12/2026). */
+const DROPPED_EDGE = new Set(['L', 'I', '1', 'E', 'T']);
+
+/**
+ * Owner decision 21/12/2026: a leading L, I, 1, E or T is dropped when the remaining 6 characters
+ * are a VIC format as they stand (LABC123 and 1ABC123 → ABC123). Null when it does not apply.
+ * 1ABC123 is also a WA plate: a state printed on the plate decides, and with none read the reading
+ * as read is kept beside it and the capture goes to the officer (reviewConfidence.ts). Mirrored in
+ * PlateRules.droppedEdge.
+ */
+export function droppedEdge(reading: string, state: string | undefined): string | null {
+  if ((state ?? '').toUpperCase() !== 'VIC') return null;
+  const p = normalisePlate(reading);
+  if (p.length !== 7 || !DROPPED_EDGE.has(p[0]!) || isBadgeWord(p)) return null;
+  const rest = p.slice(1);
+  if (!STATE_FORMATS.VIC!.some((f) => fitStateFormat(rest, f)?.fixes === 0)) return null;
+  return issuedSeries(rest, state) ?? rest;
+}
+
 function fitStateFormat(p: string, format: string): { out: string; fixes: number } | null {
   if (p.length !== format.length) return null;
   let out = '';
@@ -287,6 +306,8 @@ export function stateFormatFix(reading: string, state: string | undefined): stri
   if (!/\d/.test(p) || !/[A-Z]/.test(p) || isBadgeWord(p)) return null;
   // Field test 15/12/2026: a VIC reading that fits as read can still be outside the issued series.
   if (formats.some((f) => fitStateFormat(p, f)?.fixes === 0)) return issuedSeries(p, state);
+  const edge = droppedEdge(p, state);
+  if (edge) return edge;
   const tries = [p];
   if (/[A-Z]/.test(folded)) for (let i = 0; i < folded.length; i++) if (/[a-z]/.test(folded[i]!)) tries.push(p.slice(0, i) + p.slice(i + 1));
   const outs = new Set<string>();
@@ -344,16 +365,18 @@ export function leadingGlyphVariant(reading: string): string | null {
  * Single-capture review (3.2, 3.3): the primary reading and the readings shown beside it. A state
  * format fix becomes primary, with the reading as read kept as a variant; a 6-character variant of
  * a 7-character reading with a leading edge glyph is shown too. `raw` holds the OCR text, so a
- * lower-case glyph read in the plate is still seen.
+ * lower-case glyph read in the plate is still seen. A reading on a hot list (`listed`) keeps its
+ * leading character: a listed WA 1ABC123 is never turned into ABC123.
  */
-export function reviewReadings(plate: string, candidates: readonly string[], state: string | undefined, raw = ''): { plate: string; candidates: string[] } {
+export function reviewReadings(plate: string, candidates: readonly string[], state: string | undefined, raw = '', listed: (plate: string) => boolean = () => false): { plate: string; candidates: string[] } {
   if (!plate) return { plate, candidates: [...candidates] };
   // The plate as read, case kept: the OCR token whose characters are the plate's, or (8 Dec) whose
   // clean-up is the plate (IPJ50D, cleaned up to IPJ500 before the state is known).
   const lines = raw.split('|').map((l) => l.trim());
   const tokens = raw.split(/[\s|]+/).concat(lines, lines.map((l) => plateTokens(l).join('')));
   const asRead = tokens.find((t) => t && normalisePlate(t) === plate) ?? tokens.find((t) => t && canonicalPlate(t) === plate) ?? plate;
-  const fixed = stateFormatFix(asRead, state);
+  const keep = droppedEdge(asRead, state) !== null && (listed(plate) || listed(normalisePlate(asRead)));
+  const fixed = keep ? null : stateFormatFix(asRead, state);
   const primary = fixed ?? plate;
   // The raw read stays a variant (8 Dec).
   const shown = [primary, ...(fixed ? [normalisePlate(asRead)] : []), plate, ...candidates];

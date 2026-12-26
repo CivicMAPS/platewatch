@@ -24,6 +24,15 @@ describe('readConfidence (field test 15/12/2026)', () => {
     expect(c.reasons).toEqual(['format_fix']);
   });
 
+  it('holds a VIC ABC123 whose dropped leading character may be a WA 1ABC123 (owner decision 21/12/2026)', () => {
+    for (const raw of ['1ABC123', 'LABC123', 'I ABC123', 'TABC123']) {
+      const c = readConfidence({ plate: 'ABC123', raw, state: 'VIC', stateSource: 'inferred' });
+      expect(clearsThreshold(c, PERMIT_CONFIDENCE_FLOOR), raw).toBe(false);
+    }
+    // VIC printed on the plate: the character is not part of it.
+    expect(readConfidence({ plate: 'ABC123', raw: '1ABC123', state: 'VIC', stateSource: 'ocr' }).score).toBe(100);
+  });
+
   it('lowers the score for each other reading of the car', () => {
     expect(readConfidence({ plate: 'UFH300', variants: ['UFH308'] }).score).toBe(75);
     expect(readConfidence({ plate: 'UFH300', variants: ['UFH308', 'UFH30B', 'UFH300'] }).score).toBe(50);

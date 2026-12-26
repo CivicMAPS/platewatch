@@ -52,6 +52,8 @@ import { parseCsv } from './csv';
 type Draftable<T extends PlateList> = Omit<T, 'id' | 'createdAt' | 'updatedAt'>;
 
 export interface TimedDraft {
+  /** A blank provider column clears sign assignments. An omitted column leaves them alone. */
+  paymentColumns?: { easyPark: boolean; payStay: boolean };
   kind: 'timed';
   list: Draftable<TimedList>;
   /** The same published list ID is used by local import and the manager console. */
@@ -610,6 +612,7 @@ function timedFromRows(file: string, rows: readonly { line: number; row: Row }[]
         draft: {
           kind: 'timed',
           pending: true,
+          paymentColumns: { easyPark: 'easypark_areas' in row, payStay: 'paystay_zones' in row },
           source: `${file} row ${line}`,
           list: {
             type: 'timed',
@@ -1524,6 +1527,27 @@ export function planImport(drafts: readonly ImportDraft[], existing: readonly Pl
   };
 }
 
+function mergedPayment(target: TimedList, draft: TimedDraft) {
+  if (draft.list.payment) return draft.list.payment;
+  const cols = draft.paymentColumns;
+  if (draft.pending || !cols || !target.payment || (!cols.easyPark && !cols.payStay)) return target.payment;
+  const signs = [...target.restrictions, ...(target.untimedControls ?? [])];
+  const areas = new Set(signs.flatMap(s => cols.easyPark ? s.paidBy?.easyPark ?? [] : []));
+  const zones = new Set(signs.flatMap(s => cols.payStay ? s.paidBy?.payStay ?? [] : []));
+  const p = normalisePayment(target.payment);
+  return cleanPayment({
+    ...p,
+    easyPark: p.easyPark.filter(a => !areas.has(a)),
+    payStay: p.payStay.filter(z => !zones.has(z.zone)),
+    meters: p.meters?.flatMap(m => {
+      if (!m.easyPark.length && !m.payStay.length) return [m];
+      const easyPark = m.easyPark.filter(a => !areas.has(a));
+      const payStay = m.payStay.filter(z => !zones.has(z));
+      return easyPark.length || payStay.length ? [{ ...m, easyPark, payStay }] : [];
+    }),
+  });
+}
+
 function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
   // The kerb's signs changed type (pending or timed → PZ only, or PZ → timed): the new list takes
   // the kerb's place, keeping its ID so earlier scans stay linked to it.
@@ -1556,7 +1580,7 @@ function mergeInto(target: PlateList, d: ImportDraft, now: number): PlateList {
       // Signs supplied: they replace the kerb's untimed rules too, so a PZ taken off the signs is no
       // longer enforced. A pending row leaves them as they were.
       ...(d.pending ? {} : { untimedControls: structuredClone(l.untimedControls ?? []) }),
-      ...(l.payment ? { payment: l.payment } : {}),
+      payment: mergedPayment(target, d),
       segment: { ...target.segment, ...(l.segment.suburb ? { suburb: l.segment.suburb } : {}) },
       restrictions: d.pending ? target.restrictions : structuredClone(l.restrictions),
       notes: l.notes || target.notes,

@@ -1,6 +1,6 @@
 /** Owner 25/12/2026: the scan screen's second line: side, pay number or parking area and bay, restriction. */
 import { describe, expect, it } from 'vitest';
-import { parseImportFile, type TimedDraft } from '../src/lib/importer';
+import { planImport, parseImportFile, type TimedDraft } from '../src/lib/importer';
 import { buildKerbList, draftFromList } from '../src/lib/kerbForm';
 import { listsToRelease, releaseToDrafts } from '../src/lib/releaseAdapters';
 import { bayAt, scanLine, scanTitle, shortRestriction } from '../src/lib/scanLine';
@@ -62,6 +62,20 @@ describe('scan line from an imported kerb', () => {
   const MORNING = NOON - 2 * 3_600_000;
   const metered = 'metered,2P,,Every day,08:00,12:00,7515';
 
+  it('clears only sign assignments when replacement rows explicitly leave areas blank', () => {
+    const old = kerb(metered, 'ticket,P TICK,,Every day,12:00,18:00,7514');
+    const free = ['time_limit,2P,,Every day,08:00,12:00,', 'time_limit,1P,,Every day,12:00,18:00,'];
+    const update = (target: TimedList, omit = false) => {
+      const csv = [HEAD, ...free.map(row => 'Main Street,First Road,Second Road,north,' + row)];
+      const drafts = parseImportFile(csv.map(row => omit ? row.slice(0, row.lastIndexOf(',')) : row).join('\n'), 'k.csv').drafts;
+      return planImport(drafts, [target], { updateExisting: true }).updated[0] as TimedList;
+    };
+    expect(line(update(old), AFTERNOON)).toBe(line(kerb(...free), AFTERNOON));
+    expect(update(old).payment).toBeUndefined();
+    expect(update(old, true).payment).toEqual(old.payment);
+    old.payment!.easyPark.push('9000');
+    expect(update(old).payment?.easyPark).toEqual(['9000']);
+  });
   it('leaves out a number tied to another period', () => {
     const l = kerb(metered, 'ticket,1P,,Every day,12:00,18:00,');
     expect(line(l, MORNING)).toBe('N 7515 2P MTR');

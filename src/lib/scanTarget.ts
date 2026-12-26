@@ -39,7 +39,11 @@ const keyOf = (l: KerbList) => segmentNameKey(l.segment.street, l.segment.fromSt
 
 const chosen = (list: PlateList, by: 'gps' | 'officer'): ScanTarget => ({ kind: isPlaceholderList(list) ? 'blocked' : 'ready', list, by });
 
-const areaOf = (l: KerbList) => (l.type === 'timed' ? l.payment?.parkingArea?.trim() ?? '' : '');
+function areasOf(l: KerbList): string[] {
+  if (l.type !== 'timed') return [];
+  const area = l.payment?.parkingArea?.trim();
+  return area ? [area] : (l.payment?.easyPark ?? []).map(a => a.trim()).filter(Boolean);
+}
 /** The bays a list names, with the kerb sign where the council numbers signs its own way. */
 function baysOf(l: KerbList): Map<number, string> {
   if (l.type !== 'timed') return new Map();
@@ -52,8 +56,8 @@ function baysOf(l: KerbList): Map<number, string> {
  */
 function sameExtent(entered: KerbList, blank: KerbList): boolean {
   if (extentId(entered.segment, entered.externalId) !== extentId(blank.segment, blank.externalId)) return false;
-  const [areaA, areaB] = [areaOf(entered), areaOf(blank)];
-  if (areaA && areaB && areaA !== areaB) return false;
+  const [areaA, areaB] = [areasOf(entered), areasOf(blank)];
+  if (areaA.length && areaB.length && !areaA.some(a => areaB.includes(a))) return false;
   const has = baysOf(entered);
   return !has.size || [...baysOf(blank)].every(([bay, sign]) => has.has(bay) && (!sign || !has.get(bay) || has.get(bay) === sign));
 }
@@ -72,7 +76,7 @@ export function scanTarget(input: {
   points: (l: KerbList) => readonly LatLng[] | null;
   centre: (l: KerbList) => readonly LatLng[] | null;
   /** The list's position is only a guess from its street names. */
-  guessed?: (l: KerbList) => boolean;
+  guessed?: (l: KerbList) => string | undefined;
   fix: GeoFix | null;
   now: number;
   accuracyLimit: number;

@@ -66,7 +66,7 @@ export function roadReference(rows: readonly RoadAxisRow[]): RoadReference {
 export function roadSegmentIdOf(l: { type?: string; roadSegmentId?: string; displayId?: string; externalId?: string }): string | undefined {
   if (l.type !== 'timed') return /^com-(\d+):/i.exec(l.externalId ?? '')?.[1];
   if (l.roadSegmentId?.trim()) return l.roadSegmentId.trim();
-  return /^com-(\d+)$/i.exec(l.displayId ?? '')?.[1];
+  return /^com-(\d+)$/i.exec(l.displayId ?? '')?.[1] ?? /^com-(\d+):/i.exec(l.externalId ?? '')?.[1];
 }
 
 const isPoint = (p: unknown): p is LatLng => {
@@ -114,9 +114,9 @@ export function centrePoints(l: KerbList, ref: RoadReference | null, geocodes: R
  * those names, but nothing (own points, bays, road segment ID) says it is this list's. Names repeat
  * between suburbs, so the position may be another suburb's (PR 158 review).
  */
-export function placedByName(l: KerbList, ref: RoadReference | null): boolean {
-  if (!ref || (l.type === 'timed' && l.bayPoints?.length) || segmentPoints(l.segment)) return false;
-  return !roadSegmentIdOf(l) && ref.byName.has(segmentNameKey(l.segment.street, l.segment.fromStreet, l.segment.toStreet));
+export function placedByName(l: KerbList, ref: RoadReference | null): string | undefined {
+  if (!ref || (l.type === 'timed' && l.bayPoints?.length) || segmentPoints(l.segment) || roadSegmentIdOf(l)) return undefined;
+  return ref.byName.get(segmentNameKey(l.segment.street, l.segment.fromStreet, l.segment.toStreet))?.id;
 }
 
 const M_PER_DEG = 111_320;

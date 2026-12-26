@@ -193,6 +193,15 @@ describe('a position guessed from the street names (PR 158 follow-up)', () => {
     expect(go([list('n', 'north', '', { roadSegmentId: '2' })]).kind).toBe('no_segment');
     expect(go([list('n', 'north', '')])).toMatchObject({ kind: 'ready', list: { id: 'n' } });
   });
+  it('keeps a contradictory asset off a block placed by name', () => {
+    const south = list('s', 'south', '');
+    for (const asset of [{ roadSegmentId: '2' }, { externalId: 'com-2:north:all' }]) {
+      const north = list('n', 'north', '', asset);
+      expect(ids(go([south, north]))).toEqual(['s']);
+      expect(go([north]).kind).toBe('no_segment');
+    }
+    expect(go([list('n', 'north', '', { externalId: 'com-main:north:all' })]).kind).toBe('ready');
+  });
   it('asks when both suburbs are guesses', () => {
     expect(ids(go([list('a', 'south', 'Alpha'), list('b', 'north', 'Beta')]))).toEqual(['a', 'b']);
   });
@@ -215,6 +224,9 @@ describe('a part of the side still to enter (PR 158 follow-up)', () => {
   it('is told apart by parking area or bay sign when the bay numbers are the same', () => {
     const bay = (x: number, area?: string, sign?: string) => ({ bayPoints: [{ bay: 10, lat: 5 * M, lng: x * M, ...(sign ? { sign } : {}) }], payment: { easyPark: [], payStay: [], ...(area ? { parkingArea: area } : {}) } });
     const go = (a: object, b: object) => kindIds(target([part('blank', 0, 0, 100, { ...empty, ...a }), part('next', 0, 0, 121, b), south], 100, 8));
+    const ep = (x: number, ...easyPark: string[]) => ({ ...bay(x), payment: { easyPark, payStay: [] } });
+    expect(go(ep(100, '1001'), ep(121, '2002'))).toEqual(['blank', 'next']);
+    expect(go(ep(100, '1001'), ep(121, '1001'))).toBe('ready');
     expect(go(bay(100, '1001'), bay(121, '2002'))).toEqual(['blank', 'next']);
     expect(go(bay(100, undefined, 'A10'), bay(121, undefined, 'B10'))).toEqual(['blank', 'next']);
     expect(go(bay(100, '1001'), bay(121, '1001'))).toBe('ready');

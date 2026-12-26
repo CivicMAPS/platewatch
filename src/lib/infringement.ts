@@ -92,6 +92,13 @@ export function needsPositionCheck(scan: Pick<ScanRecord, 'outcome' | 'positionC
   return scan.outcome === 'overstay' && scan.positionCheck?.answer !== 'same';
 }
 
+function isTicket(r?: { spaceType?: string; code: string }): boolean {
+  if (r?.spaceType) return r.spaceType === 'ticket';
+  // Older payment-only snapshots carried the original untimed control.
+  if (r && 'control' in r && (r.control === 'ticket' || r.control === 'metered')) return r.control === 'ticket';
+  return /tick/i.test(r?.code ?? '');
+}
+
 export function buildHandoff(args: {
   handoffId: string;
   list: TimedList;
@@ -196,7 +203,7 @@ export function buildHandoff(args: {
           }
         : {}),
       restrictionCode: o.restrictionCode,
-      spaceType: o.paymentOnly ? ((r?.spaceType ? r.spaceType === 'ticket' : /tick/i.test(r?.code ?? '')) ? 'ticket_all_day' : 'meter_all_day') : r ? spaceTypeOf(r) : 'timed',
+      spaceType: o.paymentOnly ? (isTicket(r) ? 'ticket_all_day' : 'meter_all_day') : r ? spaceTypeOf(r) : 'timed',
       limitMinutes: o.limitMinutes,
       graceMinutes: o.graceMinutes,
       ...(o.concession ? { concession: o.concession.kind } : {}),

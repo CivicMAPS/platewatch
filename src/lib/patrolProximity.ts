@@ -135,7 +135,7 @@ export function nearbySegments<T extends Named>(
    */
   centre: (item: T) => readonly LatLng[] | null = points,
   /** The item's position is only a guess from its street names, which another suburb may share. */
-  guessed: (item: T) => boolean = () => false,
+  guessed: (item: T) => string | undefined = () => undefined,
 ): NearbySegments<T> | null {
   if (!fix || !(fix.accuracy > 0 && fix.accuracy <= Math.max(accuracyLimit, nearbyAccuracyFloor)) ||
       !(now >= fix.timestamp && now - fix.timestamp <= FRESH_MS)) return null;
@@ -170,6 +170,7 @@ export function nearbySegments<T extends Named>(
   const street = normStreet(on.segment.street);
   const ends = [normStreet(on.segment.fromStreet), normStreet(on.segment.toStreet)].filter((e) => !blank(e));
   const key = nameKey(on.segment);
+  const axisId = guessed(on);
   const onLine = lines.get(on.id)!;
   const onEnds = [onLine[0]!, onLine[onLine.length - 1]!];
   const meets = (line: readonly LatLng[] | undefined) => !!line &&
@@ -181,6 +182,9 @@ export function nearbySegments<T extends Named>(
     if (item.id === on.id) { onIds.add(item.id); continue; }
     if (rejected.has(item.id)) continue;
     if (nameKey(s) === key) {
+      // A name match places the handset on a specific axis, even without an ID on the list.
+      const explicitId = roadSegmentIdOf(item);
+      if (axisId && explicitId && axisId !== explicitId && !lines.has(item.id)) continue;
       // The same names on another block: listed only if it really meets this one.
       if (sameBlock(on, item, onLine, lines.get(item.id), guesses.has(on) || guesses.has(item))) onIds.add(item.id);
       else if (meets(lines.get(item.id))) relatedIds.add(item.id);

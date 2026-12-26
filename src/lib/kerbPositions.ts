@@ -47,7 +47,7 @@ export function centreFor(l: KerbList): LatLng[] | null {
 }
 
 /** The list's position is only a guess from its street names (segmentPosition.ts). */
-export function guessedPosition(l: KerbList): boolean {
+export function guessedPosition(l: KerbList): string | undefined {
   return placedByName(l, reference);
 }
 

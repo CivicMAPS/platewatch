@@ -671,6 +671,12 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     }
     for (const db of [dbA, dbB]) expect((await db.query("select 1 from alerts where id = 'c1-unknown'")).rowCount).toBe(0);
     expect((await call('GET', '/api/alerts/live', o)).status).toBe(401);
+    // Checking the connection and for an update is public: it comes before registering or signing in (Codex, PR 179).
+    const elsewhere = await newHandset();
+    await dbB.query("insert into devices (key_id, public_jwk, officer_number, status) values ($1,$2,'7005','approved')", [elsewhere.keyId, JSON.stringify(elsewhere.publicJwk)]);
+    for (const key of [k.keyId, elsewhere.keyId]) for (const path of ['/api/health', '/api/app/release']) {
+      expect([path, (await call('GET', path, { ...o, headers: { ...o.headers, 'X-Device-Key': key } })).status]).toEqual([path, 200]);
+    }
     expect((await call('POST', '/api/devices/register', { ...o, body: { publicJwk: k.publicJwk, officerNumber: '7003' } })).status).toBe(401);
     expect((await dbA.query('select 1 from devices where key_id = $1', [k.keyId])).rowCount).toBe(0);
   });

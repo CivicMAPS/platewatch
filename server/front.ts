@@ -49,6 +49,8 @@ const PAY_SERVICES = /^\/api\/public\/pay\/([a-z][a-z0-9-]{1,15})\/?$/;
  * cancel its Code 1 or soft Code 1, report a hot-list hit and answer it.
  */
 const CODE1 = /^\/api\/(code1(\/[^/]+\/(location|cancel))?|alerts\/soft-code1|hot-hits(\/[^/]+\/response)?|safety\/code1(\/[^/]+\/(location|cancel))?|safety\/hot-list-hits(\/[^/]+\/(soft-code1|response))?)$/;
+/** Public answers, the same for every council: is the server there, and is there a newer app. */
+const PUBLIC_INFO = /^\/api\/(health|app\/release(\/(apk|web)\/[^/]+)?)$/;
 /** Where a handset reads the alerts it raised. */
 const OWN_ALERTS = /^\/api\/(alerts\/live|safety\/alerts)$/;
 
@@ -233,7 +235,8 @@ export function createFront(contexts: readonly FrontContext[], identity?: Identi
       if (named && named !== legacy?.id) return refuse(res, 403, 'context', 'This context is not available to you.');
       if (!legacy) return refuse(res, 503, 'no_context', 'No context is open.');
       // A handset of another council, or of none known, sees and registers nothing here without a sign-in.
-      const handset = path.startsWith('/api/') && (!!header(req, 'x-device-key') || path === '/api/devices/register');
+      const open = req.method === 'GET' && PUBLIC_INFO.test(path);
+      const handset = path.startsWith('/api/') && !open && (!!header(req, 'x-device-key') || path === '/api/devices/register');
       if (handset && (await homeContext(req, named)) !== legacy) {
         applyCors(corsOrigins, req, res);
         return refuse(res, 401, 'sign_in', 'Sign in to use this handset with your council.');

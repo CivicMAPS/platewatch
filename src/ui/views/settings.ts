@@ -791,6 +791,8 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     diagnostics: (s) => html`<section class="card grid gap-3" data-testid="diagnostics">
       ${toggle('Record diagnostics', s.diagnostics, (v) => void app.updateSettings({ diagnostics: v }))}
       <p class="text-sm text-neutral-600">${diagCount} event(s) on this device. Shown as DIAG on the camera.</p>
+      ${hasPatrol() ? html`${toggle('Read make from logo (test)', s.logoReader, (v) => void app.updateSettings({ logoReader: v }), 'logo-reader')}
+        ${s.logoReader ? html`<p class="text-xs text-neutral-600">Taught partly with the Vehicle Make Image Dataset by N. Boonsirisumpun and O. Surinta (CC BY 4.0).</p>` : nothing}` : nothing}
       <button type="button" class="btn-secondary" ?disabled=${busy || !diagCount} @click=${() => void exportDiagnostics()}>${icon('share')} Export diagnostics</button>
       <button type="button" class="btn-secondary" ?disabled=${!diagCount} @click=${() => void clearDiag()}>${icon('trash')} Clear diagnostics</button>
       ${auditTrailEnabled()

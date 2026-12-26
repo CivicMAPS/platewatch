@@ -14,7 +14,8 @@ from common import NAMER_SIZE, load, name, namer, options, run_name, search_area
 o = options(group=True)
 torch.set_num_threads(1)
 torch.manual_seed(1)
-r = random.Random(o.group + 11)
+left_out = -1 if o.group == 'all' else int(o.group)
+r = random.Random(left_out + 11)
 own, public, classes = load(o.work)
 index = {c: i for i, c in enumerate(classes)}
 NONE = index['None']
@@ -24,7 +25,7 @@ def label(make):
     return index.get(make, index['Other'])
 
 
-train = [p for p in own if p['group'] != o.group]
+train = [p for p in own if p['group'] != left_out]
 ours, theirs = collections.defaultdict(list), collections.defaultdict(list)
 for p in train:
     ours[label(p['make'])].append(p['img'])
@@ -78,7 +79,7 @@ out = o.work / 'out' / run_name(o, o.group)
 torch.save(dict(weights=model.state_dict(), classes=classes), f'{out}.pt')
 results = []
 for p in own:
-    if p['group'] == o.group:
+    if p['group'] == left_out:
         guess, sure = name(model, p['img'], classes)
         results.append(dict(id=p['id'], car=p['car'], make=p['make'], guess=guess, sure=sure))
 with open(f'{out}.json', 'w') as f:

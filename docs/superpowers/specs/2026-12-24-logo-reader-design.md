@@ -1,6 +1,6 @@
 # Logo reader: the make from the vehicle's emblem · design
 
-24 December 2026 · **Approved by the owner, 24 December 2026,** with the 95% and 15 MB limits. Step 1 is in [the plan](../plans/2026-12-24-logo-photo-export.md); the first trial for step 2 is [reported below](#first-trial-26-december-2026); steps 3 and 4 are not started.
+24 December 2026 · **Approved by the owner, 24 December 2026,** with the 95% and 15 MB limits. Step 1 is in [the plan](../plans/2026-12-24-logo-photo-export.md); the first trial for step 2 is [reported below](#first-trial-26-december-2026); step 3 is built, with the phone patrols still to do ([plan](../plans/2026-12-26-logo-reader-phone-test.md)); step 4 is not started.
 
 ## Why
 
@@ -78,7 +78,7 @@ The owner allowed cropped images we already have (24 December).
 
 A gap of a few photos, from one run of each, could be chance. The larger model's four wrong makes were again all ones it had not been taught: two Land Rovers, an LDV and a Volvo. With the finder it totals 15.9 MB before any shrinking, over the 15 MB limit. Stay with the small model for now, and compare the two again when there are more photos.
 
-The training and scoring scripts are in [`scripts/logo-reader`](../../../scripts/logo-reader/README.md). The photos and trained models are not in the repository.
+The training and scoring scripts are in [`scripts/logo-reader`](../../../scripts/logo-reader/README.md). The photos and the trial's models are not in the repository. The two converted models the app uses are, with the owner's approval of 26 December 2026.
 
 Naming only, by make, with the small model:
 

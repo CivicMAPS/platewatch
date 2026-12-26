@@ -554,7 +554,7 @@ public class PatrolCamera extends Plugin {
         badges.reset();
         notifyListeners("finished",new JSObject());
     }
-    @Override protected void handleOnDestroy(){stopAlarm();finish();}
+    @Override protected void handleOnDestroy(){stopAlarm();finish();if(logos!=null){logos.close();logos=null;}}
 
     /** The app left the foreground during a patrol (screen locked, app switched, a call). */
     @Override protected void handleOnPause(){ if(panel!=null) emitLifecycle(lifecycle.pause(System.currentTimeMillis(),SystemClock.elapsedRealtime())); }
@@ -1220,6 +1220,36 @@ public class PatrolCamera extends Plugin {
             call.resolve(out);
         }).addOnFailureListener(e -> call.reject("Text recognition failed",e))
           .addOnCompleteListener(task -> still.close());
+    }
+
+    /* ───────────── Logo (design 24 Dec 2026, step 3) ───────────── */
+
+    private LogoModels logos;
+
+    /** The make from the logo in a picture of the area above a plate (src/lib/logoMake.ts). Never while the phone is hot. */
+    @PluginMethod public void readLogo(PluginCall call) {
+        if (tooHot()) {
+            JSObject out = new JSObject();
+            out.put("make",""); out.put("why","hot"); out.put("guess",""); out.put("sure",0); out.put("found",0); out.put("durationMs",0);
+            call.resolve(out);
+            return;
+        }
+        if (logos==null) logos = new LogoModels(getContext().getApplicationContext());
+        String data = call.getString("image","");
+        logos.read(data.substring(data.indexOf(',')+1),(read,ms) -> {
+            JSObject out = new JSObject();
+            out.put("make",read.make); out.put("why",read.why); out.put("guess",read.guess);
+            out.put("sure",Math.round(read.sure*100)/100.0); out.put("found",Math.round(read.found*100)/100.0);
+            out.put("durationMs",ms);
+            call.resolve(out);
+        },error -> call.reject("Logo could not be read: "+error));
+    }
+
+    /** As the camera's heat indicator; with no patrol running, Android's own thermal status. */
+    private boolean tooHot() {
+        if (session!=null) return pacer.hot();
+        if (Build.VERSION.SDK_INT<29) return false;
+        return ((PowerManager)getContext().getSystemService(Context.POWER_SERVICE)).getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_LIGHT;
     }
 
     /* ───────────── Plate focus ───────────── */

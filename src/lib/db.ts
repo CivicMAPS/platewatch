@@ -209,7 +209,11 @@ export async function getListsByType<T extends PlateList['type']>(
 /** Other councils' hot lists as last given by `scope`'s server. Kept apart from `lists`: never edited, exported or sent. */
 export const SHARED_HOT_LISTS = 'sharedHotLists';
 export interface SharedHotStore { scope: string; rev: string; lists: HotList[] }
-export const getSharedHotLists = async (): Promise<HotList[]> => ((await getKv<SharedHotStore>(SHARED_HOT_LISTS))?.lists ?? []);
+/** Only the connected server's: held while it is out of reach, never used under another one (Codex, PR 184). */
+export async function getSharedHotLists(): Promise<HotList[]> {
+  const held = await getKv<SharedHotStore>(SHARED_HOT_LISTS);
+  return held?.scope === outboxChosen() ? held.lists : [];
+}
 
 /** Every hot list a plate is checked against: this handset's own, then other councils'. */
 export async function getHotLists(): Promise<HotList[]> {

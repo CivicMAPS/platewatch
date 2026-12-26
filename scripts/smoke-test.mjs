@@ -955,6 +955,8 @@ async function main() {
   // EnforcementMAPS); the name stays for screen readers only.
   await page.waitForSelector('header h1.sr-only', { timeout: 10000 });
   if (/City of Port Phillip|Number plate scanning/.test(await page.$eval('header', (e) => e.innerText))) throw new Error('Home header should show no title or subtitle');
+  // The header shows before the page's own data has loaded.
+  await page.waitForSelector('[data-testid=overview-lists]', { visible: true, timeout: 20000 });
   if (await page.$('[data-testid=list-search], [data-testid=timed-row]')) throw new Error('lists still on the overview');
   await page.click('[data-testid=overview-lists]');
   await page.waitForSelector('[data-testid=recent-clear]', { visible: true });

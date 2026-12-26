@@ -1244,12 +1244,7 @@ export function syncNow(): Promise<void> {
       const notThere = (e: unknown) => { if ((e as BackendError).status !== 404) throw e; };
       await pullTags().catch(notThere);
       await pullLists().catch(notThere);
-      await pullSharedHotLists().catch(async (e) => {
-        notThere(e);
-        // This server shares none: another server's do not stay behind. A rolled-back server keeps its own.
-        const held = await getKv<SharedHotStore>(SHARED_HOT_LISTS);
-        if (held && held.scope !== serverScope()) await putKv(SHARED_HOT_LISTS, null);
-      });
+      await pullSharedHotLists().catch(notThere);
       if (await retryWaitingDeletions()) bumpRemote();
       if (pushError) throw pushError;
       // The server was reached and the run finished: that is contact. Delivery is complete only when

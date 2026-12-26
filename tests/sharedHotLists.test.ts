@@ -113,6 +113,19 @@ describe('on the handset', () => {
     expect(findHotHits('ABC123', await getHotLists())).toEqual([]);
   });
 
+  it("never checks plates against another server's shared lists, even before the new server answers (Codex, PR 184)", async () => {
+    await syncNow();
+    connect(B);
+    expect(findHotHits('ABC123', await getHotLists())).toEqual([]);
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); }));
+    await syncNow();
+    expect(await getSharedHotLists()).toEqual([]);
+    // Back on the first server, still offline: its lists protect the officer again.
+    connect(A);
+    await syncNow();
+    expect(findHotHits('ABC123', await getHotLists())).toHaveLength(1);
+  });
+
   it("does not keep one server's shared lists under another", async () => {
     await syncNow();
     connect(B);

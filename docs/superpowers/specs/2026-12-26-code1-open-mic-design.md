@@ -1,6 +1,7 @@
 # Code 1 open mic: design
 
-Status: **draft for the owner's approval, 26 December 2026.** Nothing is built yet.
+Status: **approved by the owner, 26 December 2026.** Nothing is built yet; the handset trial (section 9)
+comes first.
 
 ## 1. What it is for
 
@@ -17,8 +18,9 @@ position every 10 seconds, but no sound (owner's live test, 26 December 2026).
 | Only management and dispatch hear it, on the console. No other handset does (the Motorola feature does broadcast to all radios) | 26 Dec 2026 |
 | The sound goes through PlateWatch's own server | 26 Dec 2026 |
 | A Code 1 stays within the council the handset is registered to | 26 Dec 2026 |
+| The mic also opens on a Code 1 that dispatch raises for an officer who is not answering | 26 Dec 2026 |
 
-Everything else below is a proposal, and the choices worth checking are listed in section 11.
+The rest was proposed in this document and approved with it. Section 11 lists the main choices.
 
 **Not part of this:** video, talking back to the officer, everyday push-to-talk (Zello is separate, on
 the roadmap), and sound for a soft Code 1.
@@ -71,7 +73,7 @@ The existing red bar gains two words:
 1. **Only a Code 1.** The mic is open only while a Code 1 is open, and the server accepts sound only from
    the approved handset that Code 1 belongs to. When recording is on, sound captured before the Code 1
    closed may still arrive for 24 hours. A soft Code 1 never opens the mic. The console has no "open the
-   mic" button (see the question in section 11 for a Code 1 raised by dispatch).
+   mic" button, but a Code 1 that dispatch raises for an officer who is not answering opens it too.
 2. **Alarm first.** The alarm is sent exactly as now and never waits for the microphone.
 3. **Who can listen or play back:** dispatch, team supervisors and compliance leads of the owning
    council, the roles that already receive every Code 1. A supervisor cannot listen to their own Code 1,
@@ -176,9 +178,9 @@ On real handsets: the normal delay is 3 seconds or less on 4G, and sound returns
 - The live server still uses shared console access (rule 5). It has to move to council accounts first.
   Until then the open mic can be tested only on a test server.
 
-## 11. Choices to check
+## 11. Main choices made in this design
 
-These are proposals, not decisions the owner has made:
+Proposed here and approved with the design:
 
 1. "Management" means team supervisors and compliance leads.
 2. Listening starts on a press, not by itself.
@@ -186,13 +188,11 @@ These are proposals, not decisions the owner has made:
 4. The open mic needs personal console sign-in, which the live server does not have yet.
 5. There is no download button for recordings in the first version.
 
-**One question for the owner.** An unanswered hot-list pop-up becomes a soft Code 1, and dispatch can
-raise that to a full Code 1 when the officer does not answer the radio. Should the mic open then, although
-the officer never pressed anything?
-
-- **Yes (recommended):** this may be when the officer most needs to be heard. It works only while
-  PlateWatch is open on screen, because Android refuses to open a mic from the background
-  ([Android's rules](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)).
-- **No:** the mic opens only on the officer's own press.
+**A Code 1 raised by dispatch.** An unanswered hot-list pop-up becomes a soft Code 1, and dispatch can
+raise that to a full Code 1 when the officer does not answer the radio. The mic opens then too, although
+the officer pressed nothing, because this may be when they most need to be heard. It works only while
+PlateWatch is open on screen, because Android refuses to open a mic from the background
+([Android's rules](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)).
+If it cannot open, the console says so.
 
 Left to the builder: sound format (after the trial), exact table and route names, and retry timing.

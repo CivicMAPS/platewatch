@@ -1306,7 +1306,7 @@ async function runIssueWizard(args: WizardArgs): Promise<{ result: InfringementR
   requireTestBackend(issueScope, testServer);
   const authority = await council();
   const kerb = (await getScan(args.scanId))?.listId;
-  const differs = councilWarning(authority, kerb ? await getList(kerb) : undefined, (await getSettings()).council);
+  const differs = councilWarning(authority, args.handoff, kerb ? await getList(kerb) : undefined, (await getSettings()).council);
   if (issueScope !== serverScope()) throw new Error('The test backend changed before allocation.');
   const b = await allocateNumber({ officer, council: authority, scanId: args.scanId });
   void logAudit('infringement_number', { handoffId: args.handoff.handoffId, scanId: args.scanId, number: b.number, officerNumber: officer, ...(args.reissueOf ? { reissueOf: args.reissueOf } : {}) });

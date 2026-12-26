@@ -2,7 +2,7 @@ import { html, nothing, type TemplateResult } from 'lit-html';
 import { homeCouncil } from '../lib/backend';
 import { councilHere, inCouncil, setShowAllCouncils, shownCouncil, showingAllCouncils } from '../lib/councilFilter';
 import { geo } from '../lib/geo';
-import { pointsFor } from '../lib/kerbPositions';
+import { pointsFor, positionsRevision } from '../lib/kerbPositions';
 import { councilName } from '../lib/listIndex';
 import type { PlateList } from '../lib/types';
 import type { App } from './app';
@@ -19,7 +19,7 @@ export interface PageCouncil {
 /** The council in use on Lists and Choose list, with the line that says so and lifts it. */
 export function pageCouncil(app: App, lists: readonly PlateList[]): PageCouncil {
   const setting = app.settings.council;
-  const code = setting || councilHere(lists, pointsFor, geo.bestRecent());
+  const code = setting || councilHere(lists, pointsFor, geo.bestRecent(), homeCouncil(), positionsRevision());
   const all = showingAllCouncils();
   const toggle = () => { setShowAllCouncils(!all); app.update(); };
   return {

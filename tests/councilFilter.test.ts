@@ -1,5 +1,5 @@
 /** Council in use (owner 26/12/2026): what choosing a council, or Automatic, shows and hides. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { councilArea, councilCount, councilTracker, councilWarning, inCouncil, shownCouncil } from '../src/lib/councilFilter';
 import type { KerbList } from '../src/lib/segmentPosition';
 import type { PlateList } from '../src/lib/types';
@@ -37,24 +37,62 @@ describe('Automatic follows GPS', () => {
   const fix = (latitude: number, accuracy = 5) => ({ latitude, longitude: 144.9, accuracy });
   it('is the council of the nearest kerb, and switches once clearly across the boundary', () => {
     const track = councilTracker();
-    expect(track([com, copp, own], points, fix(-37.801))).toBe('com');
-    expect(track([com, copp, own], points, fix(-37.80505))).toBe('com'); // 11 m nearer the other: too close to call
-    expect(track([com, copp, own], points, fix(-37.809))).toBe('copp');
+    expect(track([com, copp, own], points, fix(-37.801), 'com', 0)).toBe('com');
+    expect(track([com, copp, own], points, fix(-37.80505), 'com', 0)).toBe('com'); // 11 m nearer the other: too close to call
+    expect(track([com, copp, own], points, fix(-37.809), 'com', 0)).toBe('copp');
   });
   it('keeps the last council while GPS is lost or poor, and says nothing before the first fix', () => {
     const track = councilTracker();
-    expect(track([com, copp], points, null)).toBe('');
-    expect(track([com, copp], points, fix(-37.809))).toBe('copp');
-    expect(track([com, copp], points, null)).toBe('copp');
-    expect(track([com, copp], points, fix(-37.8, 400))).toBe('copp');
+    expect(track([com, copp], points, null, 'com', 0)).toBe('');
+    expect(track([com, copp], points, fix(-37.809), 'com', 0)).toBe('copp');
+    expect(track([com, copp], points, null, 'com', 0)).toBe('copp');
+    expect(track([com, copp], points, fix(-37.8, 400), 'com', 0)).toBe('copp');
   });
   it('is no council far from every kerb', () => {
-    expect(councilTracker()([com, copp], points, fix(-38.5))).toBe('');
+    expect(councilTracker()([com, copp], points, fix(-38.5), 'com', 0)).toBe('');
   });
   it('sees lists that changed without the handset moving', () => {
     const track = councilTracker();
-    expect(track([com], points, fix(-37.809))).toBe('com');
-    expect(track([copp], points, fix(-37.809))).toBe('copp');
+    expect(track([com], points, fix(-37.809), 'com', 0)).toBe('com');
+    expect(track([copp], points, fix(-37.809), 'com', 0)).toBe('copp');
+  });
+});
+
+describe('Automatic measures the way Home and Lists do (PR 175 review)', () => {
+  const M = 1 / 111_320;
+  const lat0 = -37.8;
+  const here = { latitude: lat0, longitude: 144.9, accuracy: 4 };
+  const kx = M / Math.cos((lat0 * Math.PI) / 180);
+  const pt = (east: number, north: number) => ({ lat: lat0 + north * M, lng: 144.9 + east * kx });
+  it('goes by the kerb line, not its end points: 4 m from the middle of a long kerb beats a short one 70 m away', () => {
+    const pts: Record<string, { lat: number; lng: number }[]> = { m: [pt(-150, 4), pt(150, 4)], p: [pt(0, -70), pt(5, -70)] };
+    expect(councilTracker()([com, copp], (l) => pts[l.id] ?? null, here, 'com', 0)).toBe('com');
+  });
+  it('counts a kerb that names no council as the registered council\'s', () => {
+    const pts: Record<string, { lat: number; lng: number }[]> = { own: [pt(0, 4)], p: [pt(0, 300)] };
+    const lists = [own, copp];
+    const track = councilTracker();
+    expect(track(lists, (l) => pts[l.id] ?? null, here, 'com', 0)).toBe('com');
+    expect(track(lists, (l) => pts[l.id] ?? null, here, 'cos', 0)).toBe('cos'); // registered elsewhere since
+  });
+  it('looks again when more kerb positions load, without the handset moving', () => {
+    const pts: Record<string, { lat: number; lng: number }[]> = { p: [pt(0, 500)] };
+    const lists = [com, copp];
+    const track = councilTracker();
+    expect(track(lists, (l) => pts[l.id] ?? null, here, 'com', 0)).toBe('copp');
+    pts.m = [pt(0, 5)];
+    expect(track(lists, (l) => pts[l.id] ?? null, here, 'com', 1)).toBe('com');
+  });
+  it('the road reference loading counts as new positions', async () => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ segments: [['1', 'A St', 'B St', 'C St', lat0, 144.9, lat0, 144.901]] })));
+    try {
+      const { loadRoadReference, positionsRevision } = await import('../src/lib/kerbPositions');
+      const before = positionsRevision();
+      await loadRoadReference();
+      expect(positionsRevision()).toBeGreaterThan(before);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -80,13 +118,20 @@ describe('councilArea: where the map moves when a council is chosen', () => {
 });
 
 describe('councilWarning: a notice goes out under the handset\'s registered council', () => {
-  it('warns when the scanned kerb is another council\'s', () => {
-    expect(councilWarning('com', copp, '')).toEqual({ issuing: 'com', inUse: 'copp' });
-    expect(councilWarning('copp', copp, 'com')).toBeNull();
+  const handoff = (location: object, zone?: object) => ({ location, offence: zone ? { permitCheck: { zone } } : {} });
+  it('warns when the kerb on the notice is another council\'s, whether or not its list is still held', () => {
+    expect(councilWarning('com', handoff({ displayId: 'copp-777' }), undefined, '')).toEqual({ issuing: 'com', inUse: 'copp' });
+    expect(councilWarning('com', handoff({ externalId: 'copp-228789:west:all' }), undefined, '')).toEqual({ issuing: 'com', inUse: 'copp' });
+    expect(councilWarning('com', handoff({}, { councilCode: 'COPP', rpa: '9' }), undefined, '')).toEqual({ issuing: 'com', inUse: 'copp' });
+    expect(councilWarning('copp', handoff({ displayId: 'copp-777' }), undefined, 'com')).toBeNull();
   });
-  it('goes by the council chosen when the list names none', () => {
-    expect(councilWarning('com', own, 'copp')).toEqual({ issuing: 'com', inUse: 'copp' });
-    expect(councilWarning('com', undefined, 'copp')).toEqual({ issuing: 'com', inUse: 'copp' });
-    expect(councilWarning('com', own, '')).toBeNull();
+  it('goes by the notice before a list edited since', () => {
+    expect(councilWarning('com', handoff({ displayId: 'copp-777' }), com, '')).toEqual({ issuing: 'com', inUse: 'copp' });
+  });
+  it('then the list, then the council chosen', () => {
+    expect(councilWarning('com', handoff({}), copp, '')).toEqual({ issuing: 'com', inUse: 'copp' });
+    expect(councilWarning('com', handoff({ displayId: 'seg-12' }), own, 'copp')).toEqual({ issuing: 'com', inUse: 'copp' });
+    expect(councilWarning('com', handoff({}), undefined, 'copp')).toEqual({ issuing: 'com', inUse: 'copp' });
+    expect(councilWarning('com', handoff({}), own, '')).toBeNull();
   });
 });

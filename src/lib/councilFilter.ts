@@ -6,7 +6,7 @@
  * timings also stay on the map. How a plate is checked, and the council a notice is issued for, do not depend on it.
  */
 import { KNOWN_COUNCILS, listCouncils, normaliseCouncil } from './listCouncil';
-import type { KerbList, LatLng } from './segmentPosition';
+import { distanceToPoints, type KerbList, type LatLng } from './segmentPosition';
 import type { PlateList } from './types';
 
 const known = new Set(KNOWN_COUNCILS);
@@ -38,30 +38,33 @@ const SWITCH_M = 30;
 const MOVED_M = 25;
 const MAX_ACCURACY_M = 100;
 
-/** Automatic: the council of the nearest kerb. Keeps its last answer without a usable fix. */
+/**
+ * Automatic: the council of the nearest kerb, measured to its line as Home and Lists do. A kerb that
+ * names no council counts as `home`'s. Keeps its last answer without a usable fix, and until the
+ * handset moves or the lists, the registered council or the kerb positions (`revision`) change.
+ */
 export function councilTracker() {
   let current = '';
   let at: LatLng | null = null;
-  let seen: readonly PlateList[] | null = null;
-  return (lists: readonly PlateList[], points: (l: KerbList) => readonly LatLng[] | null, fix: { latitude: number; longitude: number; accuracy: number } | null): string => {
+  let seen: { lists: readonly PlateList[]; home: string; revision: number } | null = null;
+  return (lists: readonly PlateList[], points: (l: KerbList) => readonly LatLng[] | null, fix: { latitude: number; longitude: number; accuracy: number } | null, home: string, revision: number): string => {
     if (!fix || fix.accuracy > MAX_ACCURACY_M) return current;
     const here = { lat: fix.latitude, lng: fix.longitude };
-    if (at && seen === lists && metres(at, here) < MOVED_M) return current;
+    if (at && seen?.lists === lists && seen.home === home && seen.revision === revision && metres(at, here) < MOVED_M) return current;
     const nearest = new Map<string, number>();
     let placed = false;
     for (const l of lists) {
       if (l.type !== 'timed' && l.type !== 'permit_zone') continue;
-      const code = councilsOf(l)[0];
-      if (!code) continue;
-      for (const p of points(l) ?? []) {
-        placed = true;
-        const d = metres(p, here);
-        if (d <= REACH_M && d < (nearest.get(code) ?? Infinity)) nearest.set(code, d);
-      }
+      const pts = points(l);
+      if (!pts?.length) continue;
+      placed = true;
+      const code = councilsOf(l)[0] ?? normaliseCouncil(home);
+      const d = distanceToPoints(here, pts);
+      if (d <= REACH_M && d < (nearest.get(code) ?? Infinity)) nearest.set(code, d);
     }
     if (!placed) return current; // the kerbs' positions are still loading: look again next time
     at = here;
-    seen = lists;
+    seen = { lists, home, revision };
     const best = [...nearest].sort((a, b) => a[1] - b[1])[0];
     if (!best) current = '';
     else if (best[1] + SWITCH_M <= (nearest.get(current) ?? Infinity)) current = best[0];
@@ -103,10 +106,29 @@ export function councilArea(segments: readonly { points: readonly LatLng[] }[], 
 
 export interface CouncilWarning { issuing: string; inUse: string }
 
-/** The notice's council (the handset's registration) is not the scanned kerb's, or the one chosen in Settings. */
-export function councilWarning(issuing: string, list: PlateList | undefined, setting: string): CouncilWarning | null {
+/** What a notice's hand-off records of its kerb (`location`, and a 728's permit zone). */
+interface NoticeKerb { location?: unknown; offence?: unknown }
+
+/** The council of the kerb a notice was started at: its display ID, permit zone, then extent ID. */
+function noticeCouncils(n: NoticeKerb): string[] {
+  const at = (n.location ?? {}) as { displayId?: unknown; externalId?: unknown };
+  const zone = (n.offence as { permitCheck?: { zone?: { councilCode?: unknown } } } | undefined)?.permitCheck?.zone;
+  const named = [
+    { type: 'timed', displayId: at.displayId },
+    { type: 'permit_zone', councilCode: zone?.councilCode },
+    { type: 'timed', externalId: at.externalId },
+  ].map((l) => listCouncils(l).filter((c) => known.has(c)));
+  return named.find((c) => c.length) ?? [];
+}
+
+/**
+ * The notice's council (the handset's registration) is not its kerb's, or the one chosen in Settings.
+ * The notice's own record comes first: a reissue can outlive the kerb's list (PR 175 review).
+ */
+export function councilWarning(issuing: string, notice: NoticeKerb, list: PlateList | undefined, setting: string): CouncilWarning | null {
   const from = normaliseCouncil(issuing);
-  const kerb = list ? councilsOf(list) : [];
+  const recorded = noticeCouncils(notice);
+  const kerb = recorded.length ? recorded : list ? councilsOf(list) : [];
   const inUse = kerb.length ? (kerb.includes(from) ? from : kerb[0]!) : normaliseCouncil(setting);
   return inUse && inUse !== from ? { issuing: from, inUse } : null;
 }

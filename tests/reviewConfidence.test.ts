@@ -1,8 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { clearsThreshold, DEFAULT_AUTO_REVIEW_THRESHOLD, PERMIT_CONFIDENCE_FLOOR, readAsIs, readConfidence } from '../src/lib/reviewConfidence';
-import { vicSeriesFix } from '../src/lib/plate';
+import { listedReading, reviewReadings, vicSeriesFix } from '../src/lib/plate';
 import { votedReadings } from '../src/lib/patrol';
 import { DEFAULT_SETTINGS } from '../src/lib/types';
+
+describe('a listed plate against frame counts (PR #183 review)', () => {
+  it('stays first when the patrol reader counted its frames under the shortened reading', () => {
+    const listed = (p: string) => p === '1ABC123';
+    const shown = reviewReadings('ABC123', ['ABC123'], 'VIC', '1ABC123', listed);
+    const keep = listedReading('ABC123', '1ABC123', 'VIC', listed);
+    expect(keep).toBe('1ABC123');
+    expect(votedReadings(shown.plate, shown.candidates, { ABC123: 4 }, keep)).toEqual({ plate: '1ABC123', candidates: ['1ABC123', 'ABC123'] });
+  });
+  it('leaves the counts to decide when nothing is listed', () => {
+    const keep = listedReading('ABC123', '1ABC123', 'VIC', () => false);
+    expect(keep).toBeUndefined();
+    expect(votedReadings('1ABC123', ['1ABC123', 'ABC123'], { ABC123: 4 }, keep).plate).toBe('ABC123');
+  });
+});
 
 describe('readConfidence (field test 15/12/2026)', () => {
   it('scores a clean standard read 100', () => {
@@ -22,6 +37,15 @@ describe('readConfidence (field test 15/12/2026)', () => {
     const c = readConfidence({ plate: 'YSF822', raw: 'YSF8Z2' });
     expect(c.score).toBe(70);
     expect(c.reasons).toEqual(['format_fix']);
+  });
+
+  it('holds a VIC ABC123 whose dropped leading character may be a WA 1ABC123 (owner decision 21/12/2026)', () => {
+    for (const raw of ['1ABC123', 'LABC123', 'I ABC123', 'TABC123']) {
+      const c = readConfidence({ plate: 'ABC123', raw, state: 'VIC', stateSource: 'inferred' });
+      expect(clearsThreshold(c, PERMIT_CONFIDENCE_FLOOR), raw).toBe(false);
+    }
+    // VIC printed on the plate: the character is not part of it.
+    expect(readConfidence({ plate: 'ABC123', raw: '1ABC123', state: 'VIC', stateSource: 'ocr' }).score).toBe(100);
   });
 
   it('lowers the score for each other reading of the car', () => {

@@ -226,12 +226,30 @@ final class PlateRules {
         if (!p.matches(".*\\d.*") || !p.matches(".*[A-Z].*") || badgeWord(p)) return null;
         // Field test 15/12/2026: a VIC reading that fits as read can still be outside the issued series.
         for (String f:formats) if (fitState(p,f,new StringBuilder())==0) return issuedSeries(p,state);
+        String edge = droppedEdge(p,state);
+        if (edge!=null) return edge;
         Set<String> outs = new HashSet<>();
         for (String f:formats) { StringBuilder out = new StringBuilder(); if (fitState(p,f,out)>=0) outs.add(out.toString()); }
         if (outs.size()!=1) return null;
         String out = outs.iterator().next();
         String series = issuedSeries(out,state);
         return series!=null ? series : out;
+    }
+
+    /**
+     * See droppedEdge in src/lib/plate.ts (owner decision 21/12/2026): a leading L, I, 1, E or T is
+     * dropped when the remaining 6 characters are a VIC format as they stand. Null otherwise.
+     */
+    static String droppedEdge(String reading,String state) {
+        if (!"VIC".equalsIgnoreCase(state)) return null;
+        String p = normalise(reading);
+        if (p.length()!=7 || "LI1ET".indexOf(p.charAt(0))<0 || badgeWord(p)) return null;
+        String rest = p.substring(1);
+        for (String f:STATE_FORMATS.get("VIC")) if (fitState(rest,f,new StringBuilder())==0) {
+            String series = issuedSeries(rest,state);
+            return series!=null ? series : rest;
+        }
+        return null;
     }
 
     /**

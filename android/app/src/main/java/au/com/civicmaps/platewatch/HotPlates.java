@@ -23,6 +23,14 @@ final class HotPlates {
         listed = next;
     }
 
+    /**
+     * The reading to use when a leading character was dropped (PlateRules.droppedEdge): the reading as
+     * read when that one is listed, even if the shortened one is too: it is the exact match (a WA 1ABC123).
+     */
+    String keepListed(String plate,String asRead) {
+        return listed.contains(asRead) ? asRead : plate;
+    }
+
     /** A new patrol, or a finished one: the readings are forgotten, the list is kept. */
     void reset() { seen.clear(); done.clear(); }
 

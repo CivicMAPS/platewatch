@@ -34,6 +34,8 @@ export interface ReadForConfidence {
   variants?: readonly string[];
   /** State of registration, read or inferred. */
   state?: string;
+  /** Where the state came from: 'ocr' when it was printed on the plate and read. */
+  stateSource?: string;
 }
 
 export const CONFIDENCE_REASON_TEXT: Record<ConfidenceReason, string> = {
@@ -71,6 +73,15 @@ export function readAsIs(raw: string | undefined, plate: string): boolean {
   return false;
 }
 
+/**
+ * Owner decision 21/12/2026: a leading L, I, 1 or T is dropped before a VIC ABC123. A WA 1ABC123
+ * reads the same, so unless the state was read on the plate the officer confirms it.
+ */
+function maybeWa(read: ReadForConfidence, plate: string): boolean {
+  return read.stateSource !== 'ocr' && /^[A-Z]{3}\d{3}$/.test(plate)
+    && /^[LI1T]/.test(normalisePlate(read.raw ?? '')) && normalisePlate(read.raw ?? '').slice(1) === plate;
+}
+
 /** How sure the read is (see the module comment). */
 export function readConfidence(read: ReadForConfidence): ReadConfidence {
   const plate = normalisePlate(read.plate);
@@ -87,7 +98,7 @@ export function readConfidence(read: ReadForConfidence): ReadConfidence {
   }
   const others = [...new Set((read.variants ?? []).map(normalisePlate).filter((v) => v && v !== plate))];
   for (let i = 0; i < others.length; i++) lower(25, 'variants');
-  if (!readAsIs(read.raw, plate)) lower(30, 'format_fix');
+  if (!readAsIs(read.raw, plate) || maybeWa(read, plate)) lower(30, 'format_fix');
   if (/[OQ]/.test(plate)) lower(30, 'o_q');
   // VIC general issue 1AA·1AA onwards (2AG·xx in December 2026): a 1AB2CD-shaped plate starting
   // 3–9 or 0 is a misread leading 1 (or a VIC plate read where none is issued).

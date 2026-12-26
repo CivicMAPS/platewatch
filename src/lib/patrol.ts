@@ -145,15 +145,16 @@ export interface PlateVotes {
 /**
  * The review's readings ordered by frame counts: the reading most frames saw first when more frames
  * saw it than the capture's own reading; the others by count (first-read order on ties). Readings
- * only counted, never offered, are added. Without counts the readings are unchanged.
+ * only counted, never offered, are added. Without counts the readings are unchanged. A `listed` reading
+ * (plate.ts listedReading) stays first whatever the counts.
  */
-export function votedReadings(plate:string, candidates:readonly string[], votes:Record<string, number>|undefined):{plate:string; candidates:string[]} {
+export function votedReadings(plate:string, candidates:readonly string[], votes:Record<string, number>|undefined, listed?:string):{plate:string; candidates:string[]} {
   if (!votes || !Object.keys(votes).length) return { plate, candidates:[...candidates] };
   const all = [...new Set([plate, ...candidates, ...Object.keys(votes)])];
   const n = (r:string) => votes[r] ?? 0;
   const order = all.map((r, i) => ({ r, i })).sort((a, b) => n(b.r) - n(a.r) || a.i - b.i).map((x) => x.r);
   const lead = order[0]!;
-  const primary = n(lead) > n(plate) ? lead : plate;
+  const primary = listed ?? (n(lead) > n(plate) ? lead : plate);
   return { plate:primary, candidates:[primary, ...order.filter((r) => r !== primary)] };
 }
 

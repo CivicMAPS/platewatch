@@ -1667,7 +1667,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     });
 
     it('test issue mode (owner 15/12/2026): health lists test-issues only when it is on', async () => {
-      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY, testIssues: true });
+      const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', now: () => t(9), safety: SAFETY, testIssues: true }); // the notices' day: one older than 35 days is refused
       const testServer = createServer((req, res) => void handler(req, res));
       await new Promise<void>((r) => testServer.listen(0, r));
       const root = base;

@@ -3,6 +3,7 @@
  * decisions, newest first. Personal and safety data: retention and access logging are OQ29-5.
  */
 import { html, nothing } from 'lit-html';
+import { homeCouncil } from '../../lib/backend';
 import { getHotEventsForEntry, getHotLists, getScansForList } from '../../lib/db';
 import { hotLogRows, responseLabel, type HotLogRow } from '../../lib/hotlist';
 import { formatStamp } from '../../lib/time';
@@ -40,13 +41,13 @@ export function hotLogView(params: Record<string, string>, app: App): View {
       const code1 = e.response === 'code1';
       return html`<li class="py-3" data-testid="hot-log-row" data-kind="acknowledged">
         <div class="flex flex-wrap items-center gap-2">${code1 ? html`<span class="chip border-2 border-emergency bg-surface text-xs font-bold text-emergency-text">CODE 1</span>` : e.response === 'interaction' ? statusPill('hot_sighting', responseLabel(e.response)) : statusPill('permit_valid', responseLabel(e.response))}<span class="font-plate text-sm">${formatStamp(e.at)}</span>${e.late ? html`<span class="text-xs text-alert-strong">after the soft Code 1</span>` : nothing}</div>
-        <p class="mt-1 text-sm text-neutral-700">Officer <span class="font-plate">${e.officerNumber || '—'}</span>${where}${e.notification ? ` · soft Code 1 ${e.notification.status === 'sent' ? 'sent' : 'queued'}` : ''}</p>
+        <p class="mt-1 text-sm text-neutral-700"><span class="font-plate">${homeCouncil().toUpperCase()}</span>${where}${e.notification ? ` · soft Code 1 ${e.notification.status === 'sent' ? 'sent' : 'queued'}` : ''}</p>
         ${e.note ? html`<p class="mt-1 text-sm text-neutral-800">${e.note}</p>` : nothing}
       </li>`;
     }
     return html`<li class="py-3" data-testid="hot-log-row" data-kind="not_matched">
       <div class="flex flex-wrap items-center gap-2">${statusPill('not_on_list', 'Not matched')}<span class="font-plate text-sm">${formatStamp(e.at)}</span></div>
-      <p class="mt-1 text-sm text-neutral-700">Look-alike <span class="font-plate">${e.readAs ?? ''}</span> — not the hot-list vehicle · officer <span class="font-plate">${e.officerNumber || '—'}</span></p>
+      <p class="mt-1 text-sm text-neutral-700">Look-alike <span class="font-plate">${e.readAs ?? ''}</span> — not the hot-list vehicle · <span class="font-plate">${homeCouncil().toUpperCase()}</span></p>
     </li>`;
   };
 

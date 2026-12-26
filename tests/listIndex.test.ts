@@ -299,18 +299,15 @@ describe('Home tick boxes and recent lists (owner, 2026-12-07)', () => {
 });
 
 describe('council in use (field test 2026-12-07 item 5)', () => {
-  const near = { latitude: -37.86, longitude: 144.98 };
-  const withBays = home.map((l) => (l.id === 'area' ? { ...l, bayPoints: [{ bay: 1, lat: -37.8601, lng: 144.9801 }] } : l));
-  it('the settings choice wins over the loaded lists and GPS', () => {
-    expect(councilInUse('com', home, near)).toEqual({ code: 'com', source: 'settings' });
+  it('the settings choice wins over GPS and the loaded lists', () => {
+    expect(councilInUse('com', home, 'copp')).toEqual({ code: 'com', source: 'settings' });
   });
-  it('then the loaded lists\' council', () => {
-    expect(councilInUse('', home, near)).toEqual({ code: 'copp', source: 'list' });
+  it('then GPS (owner 26/12/2026), whatever most lists are', () => {
+    expect(councilInUse('', home, 'com')).toEqual({ code: 'com', source: 'gps' });
   });
-  it('then GPS, when the lists do not settle it', () => {
-    const tie = withBays.filter((l) => ['area', 'marl-n'].includes(l.id));
-    expect(councilInUse(undefined, tie, near)).toEqual({ code: 'com', source: 'gps' });
-    expect(councilInUse(undefined, tie, null)).toBeNull();
+  it('then the loaded lists\' council, when they settle it', () => {
+    expect(councilInUse(undefined, home, '')).toEqual({ code: 'copp', source: 'list' });
+    expect(councilInUse(undefined, home.filter((l) => ['area', 'marl-n'].includes(l.id)), '')).toBeNull();
   });
   it('the council chooses the parking area provider', () => {
     expect(councilProvider('copp', home)).toBe('paystay');

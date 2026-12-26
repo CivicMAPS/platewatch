@@ -1011,7 +1011,7 @@ export interface Settings {
    * side's return (never a sound). The return itself always rings once.
    */
   alarmHeadsUp: boolean;
-  /** Field test 2026-12-07 item 5: council in use for home search ('' = from the loaded lists, then GPS). */
+  /** Field test 2026-12-07 item 5: council in use ('' = Automatic, from GPS); what it narrows is in councilFilter.ts. */
   council: string;
 }
 

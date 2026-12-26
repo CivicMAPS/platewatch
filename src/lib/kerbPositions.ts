@@ -14,12 +14,20 @@ const PER_RUN = 25;
 const MAX_SEGMENT_M = 2_500;
 
 let reference: RoadReference | null = null;
+/** Goes up whenever `pointsFor` may answer differently: the road reference loaded, or a kerb was geocoded. */
+let revision = 0;
+export const positionsRevision = (): number => revision;
+
 let referenceLoading: Promise<RoadReference | null> | undefined;
 
 export function loadRoadReference(): Promise<RoadReference | null> {
   referenceLoading ??= fetch(`${import.meta.env.BASE_URL}geo/com-road-axes.json`)
     .then((r) => (r.ok ? r.json() : null))
-    .then((j: { segments?: RoadAxisRow[] } | null) => (reference = j?.segments ? roadReference(j.segments) : null))
+    .then((j: { segments?: RoadAxisRow[] } | null) => {
+      reference = j?.segments ? roadReference(j.segments) : null;
+      revision++;
+      return reference;
+    })
     .catch(() => (referenceLoading = undefined, null));
   return referenceLoading;
 }
@@ -90,7 +98,7 @@ export async function placeUnknownKerbs(lists: readonly KerbList[], onFound: () 
       const [a, b] = [await place(l.segment.street, l.segment.fromStreet, l.segment.suburb), await place(l.segment.street, l.segment.toStreet, l.segment.suburb)];
       const pts = [a, b].filter((p): p is LatLng => !!p);
       const span = a && b ? Math.hypot((a.lat - b.lat) * 111_320, (a.lng - b.lng) * 111_320 * Math.cos((a.lat * Math.PI) / 180)) : 0;
-      if (pts.length && span <= MAX_SEGMENT_M) { geocodes.set(key, { points: pts, at: Date.now() }); found++; }
+      if (pts.length && span <= MAX_SEGMENT_M) { geocodes.set(key, { points: pts, at: Date.now() }); revision++; found++; }
       else geocodes.set(key, { miss: true, at: Date.now() });
     }
     saveCache();

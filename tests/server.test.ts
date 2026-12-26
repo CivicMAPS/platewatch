@@ -2368,6 +2368,29 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     await settleSync();
   });
 
+  it('a reissue still warns that the notice is for another council once its kerb list is gone (PR 175 review)', async () => {
+    const { closeDb, saveScan } = await import('../src/lib/db');
+    await settleSync();
+    await closeDb();
+    await new Promise<void>((res) => { const r = indexedDB.deleteDatabase('platewatch'); r.onsuccess = () => res(); r.onerror = () => res(); });
+    const backend = await import('../src/lib/backend');
+    const signer = await import('../src/lib/signer');
+    backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '5123' }) as never);
+    const values = { offenceCode: '702' as const, notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', service: { method: 'hand' as const } };
+    const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sFar' });
+    const original = handoff();
+    const far = { ...original, location: { ...(original as unknown as { location: object }).location, displayId: 'copp-777' } } as typeof original;
+    await signer.closeNumber(n.number, buildIssuedRecord({ number: n.number, handoff: far, values, issuedAt: toLocalIso(t(8, 26)) }));
+    // The kerb's list is not on the handset: only the notice still says whose kerb it was.
+    const issued = { ...scan('sFar', t(8, 20, 5)), listId: 'gone', observationId: null, infringement: { status: 'issued' as const, sync: 'synced' as const, pinSource: 'device' as const, handoffId: 'h', number: n.number, offenceCode: '702' as const, offenceOverridden: false, timeFrom: 0, officerNumber: '5123' } };
+    await saveScan(issued);
+    let warned: unknown;
+    backend.setInfringementWizard(async (a) => { warned = a.councilWarning; return { action: 'cancel' }; });
+    await backend.reissue(issued, 'officer_error');
+    expect(warned).toEqual({ issuing: 'com', inUse: 'copp' });
+    await settleSync();
+  });
+
   it("a replacement handset continues the officer's daily sequence from the backend (no restart at 001)", async () => {
     const { closeDb, getKv } = await import('../src/lib/db');
     const backend = await import('../src/lib/backend');

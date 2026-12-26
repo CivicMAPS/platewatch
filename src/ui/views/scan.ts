@@ -436,7 +436,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     paymentOffline?: boolean;
     auto?: AutoTiming;
     /** Owner 15/12/2026: a valid permit that applies here was recorded at the read; nothing to review. */
-    permit?: { scanId: string };
+    /** `byAddress`: recorded because the position matched the permit's registered address. */
+    permit?: { scanId: string; byAddress?: boolean };
     /** Hot-list hits reported when the banner opened, with the officer's answer (never asked twice). */
     hot?: { entryId: string; answered: Promise<HotListEvent[]>; scanId: string }[];
   };
@@ -831,7 +832,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       raw: scan.ocrText, at: item.s.at, box: plateBox, frameWidth: frame.width, frameHeight: frame.height,
       state: item.s.state, stateSource: item.s.stateSource, badge: item.badge,
     });
-    rt.permit = { scanId: scan.id };
+    rt.permit = { scanId: scan.id, ...(d.kind === 'timed_permit' && hit.basis === 'RP' ? { byAddress: true } : {}) };
     persistReadings(item);
     void saveLateMake(item, makeFromText(item.badge ?? ''), 'badge');
     patrolRecords.push({ scanId: scan.id, candidate: asCandidate(item) });
@@ -857,8 +858,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (hot.some((h) => h.entries.some((e) => comparePlates(q.s.plate, e.plate) !== 'none'))) return 'hot';
     if (q.rt.hotHits?.length) return 'hot';
     if (q.rt.verdict?.level === 'action') return 'action';
-    // Workplan 17/12/2026 package 8: never accepted unseen on a fix older than 2 s or worse than 5 m.
-    if (!autoAcceptable(gradeFix(q.meta.location, q.meta.capturedAt))) return 'location';
+    // Owner 26/12/2026: never accepted unseen on a fix older than 2 s or worse than 10 m (5 m when the
+    // permit was matched to its registered address).
+    if (!autoAcceptable(gradeFix(q.meta.location, q.meta.capturedAt), q.rt.permit?.byAddress)) return 'location';
     const c = confidenceOf(q);
     return clearsThreshold(c, gate) ? null : 'confidence';
   };

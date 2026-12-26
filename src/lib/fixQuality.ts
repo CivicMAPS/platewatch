@@ -10,7 +10,9 @@
  * - review: ≤ 10 m and ≤ 5 s (the officer confirms the position);
  * - refresh: worse, or no fix: refresh the position. The scan is kept while it waits, and needs an
  *   explicit resolution if the refresh fails.
- * Only excellent and acceptable fixes may be accepted without the officer (never above 5 s or 10 m).
+ * A confident plate read may be accepted without the officer on a fix of up to 10 m and 2 s (owner
+ * 26/12/2026): the officer selects the segment, so the fix does not decide the plate. A permit that
+ * rests on its registered address being here still needs 5 m and 2 s.
  * Reported accuracy is the device's own estimate: it does not measure where the vehicle is, or
  * prove the kerb side.
  */
@@ -57,9 +59,17 @@ export function gradeFix(fix: Pick<GeoFix, 'accuracy' | 'timestamp'> | null | un
   return { grade, accuracy: fix.accuracy, ageMs, limitedBy };
 }
 
-/** May a capture with this fix be accepted without the officer? */
-export function autoAcceptable(q: Pick<FixQuality, 'grade'>): boolean {
-  return q.grade === 'excellent' || q.grade === 'acceptable';
+/** Limits for accepting a capture without the officer: [metres, milliseconds]. */
+const ACCEPT_READ: readonly [number, number] = [FIX_BOUNDS.review[0], FIX_BOUNDS.acceptable[1]];
+const ACCEPT_ADDRESS = FIX_BOUNDS.acceptable;
+
+/**
+ * May a capture with this fix be accepted without the officer? `byAddress`: it was recorded because
+ * the position matched the permit's registered address, so the stricter accuracy applies.
+ */
+export function autoAcceptable(q: Pick<FixQuality, 'accuracy' | 'ageMs'>, byAddress = false): boolean {
+  const [metres, ms] = byAddress ? ACCEPT_ADDRESS : ACCEPT_READ;
+  return q.accuracy !== null && q.ageMs !== null && q.accuracy <= metres && q.ageMs <= ms;
 }
 
 /** Short text for the officer: "±4 m · 1.2 s". */

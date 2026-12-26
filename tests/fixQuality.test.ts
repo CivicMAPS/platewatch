@@ -28,7 +28,18 @@ describe('package 8: fix grade', () => {
     expect(autoAcceptable(gradeFix(fix(10.1, 0), T))).toBe(false);
     expect(autoAcceptable(gradeFix(fix(9, 4_000), T))).toBe(false);
     expect(autoAcceptable(gradeFix(fix(5, 2_000), T))).toBe(true);
+    expect(autoAcceptable(gradeFix(null, T))).toBe(false);
     expect(gradeFix({ accuracy: 2, timestamp: T + 3_000 }, T).grade).toBe('review');
+  });
+
+  it('accepts a plate read up to 10 m on a fresh fix, a permit matched to its address only up to 5 m (owner 26/12/2026)', () => {
+    expect(autoAcceptable(gradeFix(fix(6.4, 600), T))).toBe(true);
+    expect(autoAcceptable(gradeFix(fix(10, 2_000), T))).toBe(true);
+    expect(autoAcceptable(gradeFix(fix(10, 2_001), T))).toBe(false);
+    expect(autoAcceptable(gradeFix(fix(6.4, 600), T), true)).toBe(false);
+    expect(autoAcceptable(gradeFix(fix(5, 2_000), T), true)).toBe(true);
+    // The grade itself, shown and logged, is unchanged.
+    expect(gradeFix(fix(6.4, 600), T).grade).toBe('review');
   });
 
   it('short text for the officer', () => {

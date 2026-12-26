@@ -22,6 +22,7 @@ import { mkdtemp as mkdtempP, writeFile as writeFileP, access as accessP } from 
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createJiti } from 'jiti';
 import pg from 'pg';
 import puppeteer from 'puppeteer-core';
 
@@ -620,6 +621,14 @@ async function main() {
   await change(field2, '[data-testid=backend-token]', DEVICE_TOKEN);
   await tap(field2, '[data-testid=backend-save]');
   await field2.waitForSelector('[data-testid=backend-test-result]', { visible: true });
+  // Waiting for approval it receives nothing of the council's; approved, it does.
+  await text(field2, 'Awaiting approval');
+  await field2.goto(`${ORIGIN}/#/lists`);
+  if (await field2.evaluate(() => document.body.innerText.includes('Buckhurst'))) throw new Error('a handset waiting for approval received lists');
+  const waiting = (await consoleApi('GET', '/api/console/devices', 'S1')).devices.find((d) => d.officerNumber === '5123');
+  await consoleApi('POST', `/api/console/devices/${waiting.keyId}/decision`, 'S1', { approve: true });
+  await field2.goto(`${ORIGIN}/#/settings/connection`);
+  await tap(field2, '[data-testid=backend-sync]');
 
   // WS5 (owner, 2026-12-07): the lists imported on officer 4471's handset reach officer 5123's handset
   // through PostgreSQL, and the console lists them.
@@ -810,8 +819,10 @@ async function main() {
   log('702 analytics split by the derived internal classification');
 
   // WS3 4.3: a tag from a handset, removed in the console with a reason; the removal is pulled.
-  const dev = { Authorization: `Bearer ${DEVICE_TOKEN}`, 'X-Device-Key': 'smoke-tag-device', 'Content-Type': 'application/json' };
-  const put = await fetch(`${ORIGIN}/api/tags/TAG777`, { method: 'PUT', headers: dev, body: JSON.stringify({ plate: 'TAG777', kind: 'emergency', createdAt: Date.now() - 60_000, sourceScanId: 'smoke' }) });
+  const { smokeSigner } = await createJiti(import.meta.url).import('./smoke-seed-infringement.ts');
+  const dev = await smokeSigner(ORIGIN, DEVICE_TOKEN, '4471', 'Smoke tag handset');
+  await consoleApi('POST', `/api/console/devices/${dev.keyId}/decision`, 'S1', { approve: true });
+  const put = await dev.send('PUT', '/api/tags/TAG777', { plate: 'TAG777', kind: 'emergency', createdAt: Date.now() - 60_000, sourceScanId: 'smoke' });
   if (!put.ok) throw new Error(`tag upload failed: ${put.status}`);
   await openTab(cons, 'tags');
   await cons.waitForSelector('[data-testid=tag-remove]', { visible: true, timeout: 15000 });
@@ -822,7 +833,7 @@ async function main() {
   await pick(cons, '[data-testid=tags-show]', 'removed');
   await until('the removal with its reason', () => cons.evaluate(() => [...document.querySelectorAll('[data-testid=tag-removal]')].some((e) => e.textContent.includes('Tagged in error'))), 15000);
   await shot(cons, 'console-tags');
-  const pulled = await (await fetch(`${ORIGIN}/api/tags/removals?since=0`, { headers: dev })).json();
+  const pulled = await (await dev.send('GET', '/api/tags/removals?since=0')).json();
   if (!pulled.removals.some((x) => x.key === 'TAG777')) throw new Error('tag removal not offered to handsets');
   log('tagged vehicle removed in the console with a reason (audited); handsets receive the removal');
 

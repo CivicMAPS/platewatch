@@ -19,7 +19,7 @@ import { moveDataCli } from '../server/moveCli';
 import { checks, inventory, moveData, rollbackMove } from '../server/moveData';
 import { runWatchdog, type SafetyConfig } from '../server/safety';
 import { insertContext, listContexts, openContext, openControl, resolveTenancy, schemaFor, schemaHasObjects } from '../server/tenancy';
-import { generateSigningKey } from '../src/lib/inNumber';
+import { handsetFetch, newHandset } from './handset';
 
 const URL_ = process.env.PLATEWATCH_TEST_DATABASE_URL;
 const DEVICE = 'device-token-for-tests-0123456789';
@@ -35,14 +35,14 @@ async function field(db: Db, councilCode: string, opts: { roster?: boolean } = {
   const server: Server = createServer((req, res) => void handler(req, res));
   await new Promise<void>((r) => server.listen(0, r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const key = await generateSigningKey();
+  const key = await newHandset();
   const call = async (method: string, path: string, o: { body?: unknown; staff?: string; console?: boolean; headers?: Record<string, string> } = {}) => {
     const console_ = o.console || !!o.staff;
     const headers: Record<string, string> = { Authorization: `Bearer ${console_ ? CONSOLE : DEVICE}`, ...(o.headers ?? {}) };
     if (o.staff) headers['X-Staff-Id'] = o.staff;
     if (!console_) Object.assign(headers, { 'X-Device-Key': key.keyId, 'X-Officer-Number': '4471' });
     if (o.body !== undefined) headers['Content-Type'] = 'application/json';
-    const res = await fetch(base + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) });
+    const res = await handsetFetch(base + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) });
     const text = await res.text();
     return { status: res.status, json: (text ? JSON.parse(text) : null) as Record<string, any> };
   };

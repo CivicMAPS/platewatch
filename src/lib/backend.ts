@@ -18,6 +18,7 @@ import { applyRemoteFlag, applyRemoteList, applyRemoteListDeletion, enqueueLists
 import type { EnforcementMapsHost, HotProfile, LiveAlert } from './host';
 import type { DutyView } from './handsetAuth';
 import { sha256Hex } from './hash';
+import { signedHeaders } from './requestSignature';
 import { setAckSeconds } from './safety';
 import { applyInfringementResult, openPermitSighting, type InfringementHandoff, type InfringementResult } from './infringement';
 import { logAudit } from './audit';
@@ -146,6 +147,12 @@ export function isConfigured(s: Settings = settingsRef()): boolean {
   return !!s.backendUrl?.trim() && !!s.backendToken?.trim();
 }
 
+/** Refusals about the handset or its sign-in, not the record sent: it waits and is sent again. */
+const WAITS = new Set(['device_not_approved', 'unknown_device', 'sign_in', 'clock', 'replayed', 'signature', 'signature_required']);
+
+/** How far the server's clock is ahead of this handset's, learnt when it refuses a request's time. */
+let clockOffset = 0;
+
 export class BackendError extends Error {
   constructor(
     readonly status: number,
@@ -154,13 +161,13 @@ export class BackendError extends Error {
   ) {
     super(message);
   }
-  /** Worth retrying later (network, server busy, device not yet approved). */
+  /** Worth retrying later (network, server busy, device not yet approved or signed in). */
   get retryable(): boolean {
-    return this.status === 0 || this.status >= 500 || this.status === 429 || this.code === 'device_not_approved' || this.code === 'unknown_device';
+    return this.status === 0 || this.status >= 500 || this.status === 429 || WAITS.has(this.code);
   }
 }
 
-async function request<T>(method: string, path: string, opts: { json?: unknown; body?: BodyInit; headers?: Record<string, string>; timeoutMs?: number; bound?: string } = {}): Promise<T> {
+async function request<T>(method: string, path: string, opts: { json?: unknown; body?: Blob; headers?: Record<string, string>; timeoutMs?: number; bound?: string } = {}, retried = false): Promise<T> {
   // A queued record goes only to the server it was queued for: if the settings changed since the
   // send began (or are being verified), it stays queued (review R03). Checked before the settings
   // are read, with no await between.
@@ -171,21 +178,35 @@ async function request<T>(method: string, path: string, opts: { json?: unknown; 
   const base = s.backendUrl.trim().replace(/\/+$/, '');
   const sc = serverScope();
   const session = sessionToken(sc);
-  // A session works only with the key it signed in on, registered yet or not (D51).
-  const keyId = (await getKv<{ keyId: string }>(DEVICE_KEY()))?.keyId ?? (session ? (await deviceKey(sc)).keyId : undefined);
+  // Every request is signed with this handset's key for this server (owner 26/12/2026), registered yet or not.
+  const key = await deviceKey(sc);
   const headers: Record<string, string> = {
     Authorization: `Bearer ${s.backendToken.trim()}`,
-    ...(keyId ? { 'X-Device-Key': keyId } : {}),
     ...(session ? { 'X-PlateWatch-Session': session } : {}),
     ...(s.officerNumber?.trim() ? { 'X-Officer-Number': s.officerNumber.trim() } : {}),
     ...(opts.headers ?? {}),
   };
   if (opts.json !== undefined) headers['Content-Type'] = 'application/json';
+  const payload = opts.json !== undefined ? JSON.stringify(opts.json) : opts.body;
+  const bytes = typeof payload === 'string' ? new TextEncoder().encode(payload) : payload && new Uint8Array(await payload.arrayBuffer());
+  // The path as the server receives it: encoded, and without a path in the server's own address.
+  let target: string;
+  try {
+    const url = new URL(`${base}${path}`);
+    target = `${url.pathname}${url.search}`.slice(new URL(base).pathname.replace(/\/+$/, '').length);
+  } catch (e) {
+    throw new BackendError(0, 'network', `Cannot reach the backend (${(e as Error).message}).`);
+  }
+  const signed = await signedHeaders(key, { method, target, headers, body: bytes, time: Date.now() + clockOffset });
+  // Signing takes a moment: a queued record still goes only to the server it was queued for.
+  if (opts.bound !== undefined && (opts.bound !== destination() || syncHeld)) {
+    throw new BackendError(0, 'destination_changed', 'The server settings changed during this sync; the rest waits for the server it was queued for.');
+  }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 20_000);
   let res: Response;
   try {
-    res = await fetch(`${base}${path}`, { method, headers, body: opts.json !== undefined ? JSON.stringify(opts.json) : opts.body, signal: ctrl.signal });
+    res = await fetch(`${base}${path}`, { method, headers: signed, body: payload, signal: ctrl.signal });
   } catch (e) {
     throw new BackendError(0, 'network', ctrl.signal.aborted ? 'The backend did not answer in time.' : `Cannot reach the backend (${(e as Error).message}).`);
   } finally {
@@ -199,7 +220,13 @@ async function request<T>(method: string, path: string, opts: { json?: unknown; 
     /* non-JSON */
   }
   if (!res.ok) {
-    const d = (data ?? {}) as { error?: string; message?: string };
+    const d = (data ?? {}) as { error?: string; message?: string; details?: { serverTime?: unknown } };
+    // The handset's clock is wrong: sign once more with the server's time.
+    const serverTime = d.error === 'clock' ? d.details?.serverTime : undefined;
+    if (!retried && typeof serverTime === 'number' && Number.isFinite(serverTime)) {
+      clockOffset = serverTime - Date.now();
+      return request<T>(method, path, opts, true);
+    }
     // The session ended on the server (sign-off, 14 hours, reassigned handset): sign in again.
     if (session && res.status === 401 && (d.error === 'sign_in' || d.error === 'email_login_required') && sessionToken(sc) === session) sessionEnded(sc);
     throw new BackendError(res.status, d.error ?? 'http', d.message ?? `HTTP ${res.status}`);
@@ -230,8 +257,7 @@ export interface LoginResult {
 }
 /** Email (or badge) and password, sent with this handset's key, which the account then holds. */
 export async function login(identifier: string, password: string): Promise<LoginResult> {
-  const keyId = (await deviceKey(serverScope())).keyId;
-  return request<LoginResult>('POST', '/api/auth/login', { json: { identifier, password }, headers: { 'X-Device-Key': keyId }, timeoutMs: 15_000 });
+  return request<LoginResult>('POST', '/api/auth/login', { json: { identifier, password }, timeoutMs: 15_000 });
 }
 export const changePassword = (currentPassword: string, newPassword: string) => request<{ ok: true }>('POST', '/api/auth/change-password', { json: { currentPassword, newPassword } });
 export const setPinOnServer = (pin: string, password: string) => request<{ ok: true; pinSet: true }>('POST', '/api/auth/pin', { json: { pin, password } });
@@ -243,7 +269,7 @@ export const dutySignOn = (note: string) => request<DutyView>('POST', '/api/duty
 export const dutyCode26 = (on: boolean, note = '') => request<DutyView>('POST', '/api/duty/me/code26', { json: { on, note } });
 export const dutySignOff = () => request<DutyView>('POST', '/api/duty/me/sign-off', { json: {} });
 
-type DeviceProfile = { pools?: { day: string; lastSequence: number }[]; patrolArea?: PatrolAreaAssignment | null; listMode?: ListSyncMode; listsLocal?: boolean };
+type DeviceProfile = { status?: NonNullable<BackendState['device']>['status']; pools?: { day: string; lastSequence: number }[]; patrolArea?: PatrolAreaAssignment | null; listMode?: ListSyncMode; listsLocal?: boolean };
 
 async function restoreDeviceArea() {
   const scope = profileScope();
@@ -284,7 +310,6 @@ export async function registerDevice(): Promise<NonNullable<BackendState['device
   if (serverScope() !== sc) throw new BackendError(0, 'backend_changed', 'The backend changed during registration; it registers again on the next sync.');
   const out = await request<{ keyId: string; status: 'pending' | 'approved' | 'revoked'; council: string; hotAckSeconds?: number }>('POST', '/api/devices/register', {
     json: { publicJwk: k.publicJwk, label: typeof navigator === 'undefined' ? 'device' : navigator.userAgent.slice(0, 120), officerNumber: settingsRef().officerNumber },
-    headers: { 'X-Device-Key': k.keyId },
   });
   const device = { keyId: out.keyId, status: out.status, council: out.council, hotAckSeconds: out.hotAckSeconds };
   if (out.hotAckSeconds) setAckSeconds(out.hotAckSeconds);
@@ -1174,7 +1199,7 @@ export function syncNow(): Promise<void> {
       const dev = (await getKv<BackendState['device']>(DEVICE_KEY())) ?? undefined;
       // Registered with this server: it binds queued records, even if the start-up read failed.
       if (dev && serverScope() === sc) verifiedScopes.add(sc);
-      if (!dev || dev.status !== 'approved') await registerDevice();
+      const known = dev && dev.status === 'approved' && dev.keyId === (await deviceKey(sc)).keyId ? dev : await registerDevice();
       // Continue the officer's daily I-N sequence from what the backend already accepted (another handset).
       const officer = settingsRef().officerNumber?.trim();
       const asked = serverScope();
@@ -1186,6 +1211,14 @@ export function syncNow(): Promise<void> {
         await putKv(LISTS_LOCAL_KEY(), me.listsLocal === true);
       }
       if (applyListMode(await listSyncMode())) bumpRemote();
+      // Revoked, or registered afresh on the server, since it was last asked.
+      if (me?.status && me.status !== known.status && serverScope() === asked) {
+        const device = { ...known, status: me.status };
+        await putKv(DEVICE_KEY(), device);
+        setState({ device });
+      }
+      // The server takes and gives nothing until this handset is approved: everything waits here.
+      if ((me?.status ?? known.status) !== 'approved') return void setState({ lastError: undefined });
       await seedLists(await listSyncMode(), await listsLocal());
       // Updates (void decisions, payments) are pulled even when sending failed, then the error shows.
       let pushError: unknown = null;
@@ -1220,6 +1253,8 @@ export function syncNow(): Promise<void> {
       }
       setState({ lastError: undefined });
     } catch (e) {
+      // The server no longer knows this handset: the next sync registers it again.
+      if (e instanceof BackendError && e.code === 'unknown_device') await putKv(DEVICE_KEY(), null).catch(() => undefined);
       setState({ lastError: (e as Error).message });
     } finally {
       await refreshQueueState();

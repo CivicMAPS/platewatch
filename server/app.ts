@@ -11,8 +11,9 @@ import { councilName } from '../src/lib/listIndex';
 import { buildEvidencePackage, handoffPhotoMeta, type PackagePhoto } from './evidencePackage';
 import { normalisePlate, plateKey } from '../src/lib/plate';
 import { classifyLegacyNotices, tx, UNKNOWN_DECIDED_SQL, txChanges, type Db, type Tx } from './db';
-import { applyCors, CONSOLE_ROLES, HttpError, MANAGER_ROLES, need, num, readBody, Router, send, STAFF_ROLES, str, type Ctx, type StaffRole } from './http';
-import { councilDay, recordResponse, registerSafety, upsertHit, type SafetyConfig } from './safety';
+import { applyCors, CONSOLE_ROLES, HttpError, MANAGER_ROLES, need, num, readBody, Router, send, STAFF_ROLES, str, type Ctx, type DeviceAccess, type StaffRole } from './http';
+import { checkSignedBody, signedDevice } from './signedRequest';
+import { councilDay, recordResponse, mayChange, registerSafety, upsertHit, type SafetyConfig } from './safety';
 import { acceptBundle, recordInfringementEvent, VOID_REASONS, type BundleIn } from './verify';
 import { acceptAmendment, acceptedAmendments, type AmendmentIn } from './amendments';
 import { applyAmendments, scanPhotoId } from '../src/lib/evidenceAmend';
@@ -24,7 +25,7 @@ import { validPermitDate } from '../src/lib/permit';
 import { developmentAuth, type Auth } from './auth';
 import { ON_DUTY_SQL, registerDuty } from './duty';
 import { registerSafetyAliases } from './safetyAliases';
-import { principalOf, staffRoleOf, type Principal } from './principal';
+import { ownAlertsOnly, principalOf, staffRoleOf, type Principal } from './principal';
 import { registerLists, type ListMode } from './lists';
 import { inDaySql, registerDashboard, warningsOn } from './dashboard';
 import { registerSightings } from './sightings';
@@ -136,23 +137,38 @@ export function createApp(db: Db, cfg: Config) {
   const auth = cfg.auth ?? developmentAuth(cfg.deviceToken ?? '', cfg.consoleToken ?? '');
   /** The signed-in account (standalone session) or the host's principal (hosted); none on the legacy paths. */
   const principal = (c: Ctx): Principal | undefined => principalOf(c.req) ?? cfg.principal;
+  /** The handset itself: the transport credential and its signature. Its registration is needDevice's. */
   const deviceAuth = async (c: Ctx) => {
-    const keyId = str(c.req.headers['x-device-key'], 64) || null;
     if (cfg.principal) {
       // Hosted: the host authenticated the officer and the handset (EnforcementMAPS enrolment).
-      c.device = { keyId: keyId ?? cfg.principal.userId, officerNumber: cfg.principal.officerNumber };
+      c.device = { keyId: str(c.req.headers['x-device-key'], 64) || cfg.principal.userId, officerNumber: cfg.principal.officerNumber };
       return undefined;
     }
     // The device token (or OIDC device token) stays the transport credential, with or without a session.
     const identity = await auth.authenticate(c, 'device');
+    const proof = await signedDevice(c.req);
     const p = principalOf(c.req);
-    c.device = { keyId, officerNumber: p ? p.officerNumber : identity?.officerNumber };
+    const row = (await db.query<{ status: 'pending' | 'approved' | 'revoked'; public_jwk: JsonWebKey }>('select status, public_jwk from devices where key_id = $1', [proof.keyId])).rows[0];
+    // The key id is a short hash of the key: the key registered under it is the one that must sign.
+    if (row && `${row.public_jwk.x}.${row.public_jwk.y}` !== proof.publicKey) throw new HttpError(401, 'signature', 'This request is not signed by the handset it names.');
+    c.device = { keyId: proof.keyId, officerNumber: p ? p.officerNumber : identity?.officerNumber, status: row?.status };
     return identity;
   };
-  const needDevice = async (c: Ctx): Promise<string> => {
+  /**
+   * What a handset may do (Codex review 26/12/2026), in one place. By default it must be approved and,
+   * once handsets sign in, someone must be signed in on it. `known`: registered, whatever its status
+   * (its own status page). `emergency`: a hot-list hit, its answer and a Code 1 are never refused for
+   * approval, revocation or sign-in; the console shows the handset's status on the alert.
+   */
+  const needDevice = async (c: Ctx, allow: DeviceAccess = 'approved'): Promise<string> => {
     const identity = await deviceAuth(c);
-    const keyId = c.device?.keyId;
-    if (!keyId) throw new HttpError(400, 'device_key', 'X-Device-Key header required.');
+    const keyId = c.device!.keyId;
+    if (allow !== 'emergency' && !cfg.principal) {
+      const status = c.device!.status;
+      if (!status) throw new HttpError(403, 'unknown_device', 'Register this device first.');
+      if (allow === 'approved' && status !== 'approved') throw new HttpError(403, 'device_not_approved', `Device key ${keyId} is ${status}.`);
+      if (allow === 'approved' && !signedIn(c)) throw new HttpError(401, 'sign_in', 'Sign in to continue.');
+    }
     const p = principalOf(c.req);
     if (p) {
       // The account signed in on this key (devices.account_id); a key moving between accounts is audited.
@@ -169,6 +185,12 @@ export function createApp(db: Db, cfg: Config) {
     }
     return keyId;
   };
+  /** Someone is signed in on this handset, or this server does not ask handsets to sign in. */
+  const signedIn = (c: Ctx) => !cfg.listsLocal || officerProven(c);
+  /** The officer comes from a sign-in, not from a number typed on the handset. */
+  const officerProven = (c: Ctx) => !!principal(c) || (auth.mode === 'oidc' && !!c.device?.officerNumber);
+  /** An approved handset in use sees colleagues' alerts; any other sees only what it raised itself. */
+  const seesOthers = (c: Ctx) => !!cfg.principal || (c.device?.status === 'approved' && signedIn(c) && !ownAlertsOnly(c.req));
   const STAFF_COLS = "id, name, role, team, branch, nullif(trim(officer_number), '') as \"officerNumber\"";
   const staffAuth = async (c: Ctx, roles: readonly StaffRole[] = CONSOLE_ROLES): Promise<NonNullable<Ctx['staff']>> => {
     const p = principal(c);
@@ -271,6 +293,8 @@ export function createApp(db: Db, cfg: Config) {
     const jwk = b.publicJwk;
     if (!jwk || jwk.kty !== 'EC' || jwk.crv !== 'P-256' || typeof jwk.x !== 'string' || typeof jwk.y !== 'string') throw new HttpError(422, 'invalid', 'publicJwk must be an EC P-256 public key.');
     const keyId = await keyIdOf(jwk);
+    // A handset registers the key it signs with, and no other.
+    if (!cfg.principal && keyId !== c.device!.keyId) throw new HttpError(403, 'device_key', 'A handset registers its own key only.');
     const pub = { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y };
     const row = (
       await db.query<{ status: string }>(
@@ -298,7 +322,7 @@ export function createApp(db: Db, cfg: Config) {
   };
 
   r.on('GET', '/api/devices/me', async (c) => {
-    const keyId = await needDevice(c);
+    const keyId = await needDevice(c, 'known');
     const row = (await db.query<{ status: string }>('select status from devices where key_id = $1', [keyId])).rows[0];
     if (!row) throw new HttpError(404, 'unknown_device', 'Register this device first.');
     await touchDevice(keyId);
@@ -311,6 +335,7 @@ export function createApp(db: Db, cfg: Config) {
 
   r.on('POST', '/api/sync', async (c) => {
     const keyId = await needDevice(c);
+    const me = { keyId, officer: await deviceOfficer(c), proven: officerProven(c) };
     const officer = auth.mode === 'oidc' ? await deviceOfficer(c) : undefined;
     // Review R06: the officer who uploads (signed in, else the handset's) is not the officer who
     // captured: a shared handset may send another officer's earlier, offline captures.
@@ -373,7 +398,7 @@ export function createApp(db: Db, cfg: Config) {
       }
       for (const raw of (b.hotEvents ?? []).slice(0, 200)) {
         const e = raw as Record<string, unknown>;
-        const res = await upsertHotEvent(q, keyId, e);
+        const res = await upsertHotEvent(q, me, e);
         if (res) rejected.push({ kind: 'hotEvent', id: str(e.id, 64) || '?', error: res });
         else accepted.hotEvents.push(str(e.id, 64));
       }
@@ -382,18 +407,24 @@ export function createApp(db: Db, cfg: Config) {
     return { accepted, rejected };
   });
 
-  async function upsertHotEvent(q: { query: Db['query'] }, keyId: string, e: Record<string, unknown>): Promise<string | null> {
+  async function upsertHotEvent(q: { query: Db['query'] }, me: { keyId: string; officer: string; proven: boolean }, e: Record<string, unknown>): Promise<string | null> {
+    const { keyId } = me;
     const id = str(e.id, 64);
     const at = num(e.at);
     if (!id || at === null || !str(e.plate) || !str(e.hotListEntryId)) return 'id, at, plate and hotListEntryId are required';
     // Officer-safety flow (25/11/2026): a hit opens the pop-up; an acknowledgement answers it.
     if (e.kind === 'hit' && e.hit) await upsertHit(q as never, keyId, e.hit as Record<string, unknown>, cfg.safety);
-    if (e.kind === 'acknowledged' && e.hitId && e.response && (await q.query('select 1 from hot_hits where id = $1', [str(e.hitId, 64)])).rowCount)
+    const hit = e.kind === 'acknowledged' && e.hitId && e.response
+      ? (await q.query<{ officer_number: string; device_key_id: string | null }>('select officer_number, device_key_id from hot_hits where id = $1', [str(e.hitId, 64)])).rows[0]
+      : undefined;
+    // Only the hit's own handset (or its signed-in officer) answers it.
+    if (hit && mayChange(me, hit))
       await recordResponse(q as never, str(e.hitId, 64), { response: str(e.response, 20), note: str(e.note, 1000), at, officer: str(e.officerNumber, 12) });
     const loc = e.location as { lat?: number; lng?: number; accuracyM?: number } | null;
     await q.query(
       `insert into hot_events (id, device_key_id, kind, plate, plate_key, hot_list_entry_id, scan_id, at, officer_number, lat, lng, accuracy_m, data)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) on conflict (id) do update set data = excluded.data`,
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) on conflict (id) do update set data = excluded.data
+       where hot_events.device_key_id is not distinct from excluded.device_key_id`,
       [id, keyId, str(e.kind, 40), str(e.plate, 16), plateKey(str(e.plate, 16)), str(e.hotListEntryId, 64), str(e.scanId, 64) || null, new Date(at), str(e.officerNumber, 12), num(loc?.lat), num(loc?.lng), num(loc?.accuracyM), JSON.stringify(e)],
     );
     return null;
@@ -841,7 +872,7 @@ export function createApp(db: Db, cfg: Config) {
    * latest) is kept for handsets from before rev B.
    */
   r.on('GET', '/api/payments/lookup', async (c) => {
-    await deviceAuth(c);
+    await needDevice(c);
     if (!cfg.payments) throw new HttpError(503, 'payment_offline', 'PAYMENT API OFFLINE');
     const plate = plateKey(need(c.url.searchParams.get('plate'), 'plate'));
     const at = num(Number(c.url.searchParams.get('at'))) || now();
@@ -1382,10 +1413,15 @@ export function createApp(db: Db, cfg: Config) {
     return { patrolArea: assigned };
   });
 
-  registerSafety(r, db, cfg.safety, { now, needDevice, deviceOfficer, staffAuth, audit });
+  registerSafety(r, db, cfg.safety, { now, needDevice, seesOthers, officerProven, deviceOfficer, staffAuth, audit });
   // The rebuild-shaped /api/safety/* routes (D27); hosted, CivicMAPS answers them itself (D34).
-  if (!cfg.principal) registerSafetyAliases(r, db, cfg.safety, { now, needDevice, deviceOfficer, staffAuth, audit });
-  registerDuty(r, db, { locationAccess: cfg.locationAccess, hosted: !!cfg.principal, principal, deviceAuth, staffAuth, audit, onSignOff: cfg.onDutySignOff });
+  if (!cfg.principal) registerSafetyAliases(r, db, cfg.safety, { now, needDevice, seesOthers, officerProven, deviceOfficer, staffAuth, audit });
+  /** Duty is the signed-in officer's own record: kept from a handset waiting for approval, never from a revoked one. */
+  const dutyDevice = async (c: Ctx) => {
+    await deviceAuth(c);
+    if (c.device?.status === 'revoked') throw new HttpError(403, 'device_not_approved', `Device key ${c.device.keyId} is revoked.`);
+  };
+  registerDuty(r, db, { locationAccess: cfg.locationAccess, hosted: !!cfg.principal, principal, deviceAuth: dutyDevice, staffAuth, audit, onSignOff: cfg.onDutySignOff });
   registerLists(r, db, listMode, { needDevice, deviceOfficer, staffAuth, audit, council: cfg.council, now, timeZone: cfg.safety.timeZone, listsLocal: cfg.listsLocal === true });
   registerReleases((m, p, h) => r.on(m, p, h), cfg.releases, cfg.updateDefaults ?? {}, now);
   if (cfg.pay) registerPay(r, db, { ...cfg.pay, reviewPath: cfg.publicDir && cfg.publicNotices ? `/notices/?council=${encodeURIComponent(cfg.council)}` : undefined }, { council: cfg.council, now, photos: cfg.photos, staffAuth, audit });
@@ -1458,9 +1494,9 @@ export function createApp(db: Db, cfg: Config) {
         let cached: Buffer | null = null;
         const ctx: Ctx = {
           req, res, url, params: m.params,
-          raw: async (limit) => (cached ??= await readBody(req, limit)),
+          raw: async (limit) => (cached ??= await checkSignedBody(req, await readBody(req, limit))),
           body: async <T>() => {
-            const buf = (cached ??= await readBody(req, 12 * MB));
+            const buf = (cached ??= await checkSignedBody(req, await readBody(req, 12 * MB)));
             if (!buf.length) return {} as T;
             try {
               return JSON.parse(buf.toString('utf8')) as T;

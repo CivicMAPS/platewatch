@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DutyLocations } from './dutyLocations';
 import type { Db, Tx } from './db';
 import { HttpError, readBody, Router, send, str, type Ctx } from './http';
+import { checkSignedBody, signedDevice } from './signedRequest';
 import { hashPassword, passwordProblem, pinProblem, temporaryPassword, verifyOrBurn } from './passwords';
 import { staffRoleOf, type AccountRole, type Principal } from './principal';
 
@@ -203,6 +204,11 @@ export function createIdentity(o: IdentityOptions) {
   expiry.unref();
 
   /** The live session for a token, or null (unknown, ended, expired, or the account disabled). */
+  /** The council a handset is assigned to, signed in or not (D51); undefined when it was never claimed. */
+  async function deviceCouncil(keyId: string): Promise<string | undefined> {
+    return (await ctl.query<{ council_id: string }>('select council_id from device_assignments where device_key_id = $1', [keyId])).rows[0]?.council_id;
+  }
+
   async function resolve(token: string): Promise<Resolved | null> {
     if (!/^[0-9a-f]{64}$/.test(token)) return null;
     const tokenHash = digest(token);
@@ -284,6 +290,7 @@ export function createIdentity(o: IdentityOptions) {
     if (!s) throw new HttpError(401, 'sign_in', 'Sign in to continue.');
     // A session made on a handset is bound to its device key, here as on every context route.
     if (s.deviceKeyId && str(c.req.headers['x-device-key'], 64).trim() !== s.deviceKeyId) throw new HttpError(401, 'sign_in', 'Sign in to continue.');
+    if (s.deviceKeyId) await signedDevice(c.req);
     if (s.account.must_change_password && !opts.allowPasswordChange) throw new HttpError(403, 'password_change_required', 'Change your temporary password first.');
     return s;
   }
@@ -304,6 +311,8 @@ export function createIdentity(o: IdentityOptions) {
   };
 
   r.on('POST', '/api/auth/login', async (c) => {
+    // From a handset: it proves it holds the key before that key is claimed for an account (D51).
+    const deviceKeyId = str(c.req.headers['x-device-key'], 64).trim() ? (await signedDevice(c.req)).keyId : null;
     const b = await c.body<{ identifier?: unknown; email?: unknown; password?: unknown }>();
     const identifier = str(b.identifier ?? b.email, 200).trim();
     const password = str(b.password, 256);
@@ -332,7 +341,6 @@ export function createIdentity(o: IdentityOptions) {
         throw new HttpError(403, 'email_login_required', 'Sign in with your email first: badge sign-in works for 24 hours after it.');
       }
     }
-    const deviceKeyId = str(c.req.headers['x-device-key'], 64).trim() || null;
     const token = randomBytes(32).toString('hex');
     // The handset claim and the session in one transaction: the claim's row lock is held until the
     // session exists, so a reassignment either comes first (and refuses this sign-in) or after
@@ -668,16 +676,16 @@ export function createIdentity(o: IdentityOptions) {
       let cached: Buffer | null = null;
       const ctx: Ctx = {
         req, res, url, params: m.params,
-        raw: async (limit) => (cached ??= await readBody(req, limit)),
+        raw: async (limit) => (cached ??= await checkSignedBody(req, await readBody(req, limit))),
         body: async <T>() => {
-          const buf = (cached ??= await readBody(req, 64 * 1024));
+          const buf = (cached ??= await checkSignedBody(req, await readBody(req, 64 * 1024)));
           if (!buf.length) return {} as T;
           try { return JSON.parse(buf.toString('utf8')) as T; } catch { throw new HttpError(400, 'json', 'Body is not valid JSON.'); }
         },
       };
       send(res, 200, (await m.handler(ctx)) ?? { ok: true });
     } catch (e) {
-      if (e instanceof HttpError) return send(res, e.status, { error: e.code, message: e.message });
+      if (e instanceof HttpError) return send(res, e.status, { error: e.code, message: e.message, ...(e.details !== undefined ? { details: e.details } : {}) });
       if ((e as { code?: string }).code === '23505') return send(res, 409, { error: 'conflict', message: 'An account with that email or badge number already exists.' });
       if ((e as { status?: number }).status === 503) return send(res, 503, { error: 'busy', message: (e as Error).message });
       console.error('[identity]', e);
@@ -688,6 +696,7 @@ export function createIdentity(o: IdentityOptions) {
   return {
     handle,
     resolve,
+    deviceCouncil,
     locationAccess,
     locationsFor: (contextId: string) => locations.get(contextId),
     endSessions,

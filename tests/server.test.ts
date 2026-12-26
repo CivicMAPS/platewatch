@@ -21,7 +21,7 @@ import { raiseOverdueSoftCode1, runWatchdog, type SafetyConfig } from '../server
 import { classifyLegacyNotices, createPool, migrate, txChanges, type Db } from '../server/db';
 import { acceptBundle } from '../server/verify';
 import { newObservation } from '../src/lib/engine';
-import { allocate, canonical, generateSigningKey, GENESIS_HASH, sha256Hex, signStatement, type AmendStatement, type IssueStatement, type Signed, type AllocationStatement } from '../src/lib/inNumber';
+import { allocate, canonical, GENESIS_HASH, sha256Hex, signStatement, type AmendStatement, type IssueStatement, type Signed, type AllocationStatement } from '../src/lib/inNumber';
 import { issuedPhotos, type Amendment, type AmendmentChange } from '../src/lib/evidenceAmend';
 import { buildHandoff, buildPermitZoneHandoff, type InfringementHandoff } from '../src/lib/infringement';
 import { buildIssuedRecord, type WizardValues } from '../src/lib/issuance';
@@ -29,8 +29,16 @@ import { offenceFor } from '../src/lib/offence';
 import { toLocalIso } from '../src/lib/time';
 import type { IssuedRecord, Observation, PermitZoneList, ScanRecord } from '../src/lib/types';
 import { at, r2P, timed } from './fixtures';
+import { handsetFetch, newHandset, remember } from './handset';
+import { attachPrincipal } from '../server/principal';
 
 const URL_ = process.env.PLATEWATCH_TEST_DATABASE_URL;
+/** The key id of a new handset, registered and approved. */
+async function approvedKey(db: Db): Promise<string> {
+  const k = await newHandset();
+  await db.query("insert into devices (key_id, public_jwk, status) values ($1,$2,'approved')", [k.keyId, JSON.stringify(k.publicJwk)]);
+  return k.keyId;
+}
 const DEVICE = 'device-token-for-tests-0123456789';
 const CONSOLE = 'console-token-for-tests-0123456789';
 const t = (h: number, m = 0, s = 0) => at(2026, 11, 21, h, m, s);
@@ -67,7 +75,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   let photoDirectory: string;
   let server: Server;
   let base = '';
-  let key: Awaited<ReturnType<typeof generateSigningKey>>;
+  let key: Awaited<ReturnType<typeof newHandset>>;
   let prevHash = GENESIS_HASH;
   let seq = 0;
 
@@ -76,7 +84,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     if (opts.staff) headers['X-Staff-Id'] = opts.staff;
     if (opts.device !== false && !opts.staff && key) headers['X-Device-Key'] = key.keyId;
     if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-    const res = await fetch(base + path, { method, headers, body: opts.raw ? new Uint8Array(opts.raw) : opts.body === undefined ? undefined : JSON.stringify(opts.body) });
+    const res = await handsetFetch(base + path, { method, headers, body: opts.raw ? new Uint8Array(opts.raw) : opts.body === undefined ? undefined : JSON.stringify(opts.body) });
     const text = await res.text();
     return { status: res.status, json: (text ? JSON.parse(text) : null) as Record<string, any> };
   };
@@ -124,7 +132,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     server = createServer((req, res) => void handler(req, res));
     await new Promise<void>((r) => server.listen(0, r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    key = await generateSigningKey();
+    key = await newHandset();
     // Roster: the first entry bootstraps with the console token alone; the rest need a manager.
     const roster = [
       { id: 'S1', name: 'Sgt Lee', role: 'team_supervisor', team: 'A' },
@@ -674,7 +682,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
   });
 
   it("a device can neither re-send nor close another device's accepted allocation", async () => {
-    const keyB = await generateSigningKey();
+    const keyB = await newHandset();
     const asB = { device: false, headers: { 'X-Device-Key': keyB.keyId } };
     await call('POST', '/api/devices/register', { ...asB, body: { publicJwk: keyB.publicJwk, label: 'second handset', officerNumber: '5123' } });
     await call('POST', `/api/console/devices/${keyB.keyId}/decision`, { staff: sup, body: { approve: true } });
@@ -695,7 +703,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
 
   it("a device cannot void another device's infringement by reissuing it", async () => {
     const original = await issue702(); // device A
-    const keyC = await generateSigningKey();
+    const keyC = await newHandset();
     const asC = { device: false, headers: { 'X-Device-Key': keyC.keyId } };
     await call('POST', '/api/devices/register', { ...asC, body: { publicJwk: keyC.publicJwk, label: 'other handset', officerNumber: '7777' } });
     await call('POST', `/api/console/devices/${keyC.keyId}/decision`, { staff: sup, body: { approve: true } });
@@ -1464,8 +1472,15 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
 
   describe('WS5: lists and tags shared through PostgreSQL (owner, 2026-12-07)', () => {
     const handset = (keyId: string, officer: string) => ({ device: false as const, headers: { 'X-Device-Key': keyId, 'X-Officer-Number': officer } });
-    const A = handset('handset-a', '4471');
-    const B = handset('handset-b', '5123');
+    /** A registered, approved handset of this officer. */
+    const approved = async (officer: string) => {
+      const k = await newHandset();
+      await db.query("insert into devices (key_id, public_jwk, officer_number, status) values ($1,$2,$3,'approved')", [k.keyId, JSON.stringify(k.publicJwk), officer]);
+      return handset(k.keyId, officer);
+    };
+    let A: ReturnType<typeof handset>;
+    let B: ReturnType<typeof handset>;
+    beforeAll(async () => { A = await approved('4471'); B = await approved('5123'); });
     const hot = (id: string, updatedAt: number, name = 'Stolen vehicles', origin: 'system' | 'officer' = 'system') =>
       ({ id, type: 'hot', name, notes: '', createdAt: t(7), updatedAt, entries: [], source: origin === 'system' ? { origin, importedFrom: 'hot.csv', importedAt: t(7) } : { origin, serviceDay: '2026-11-21' } });
     const pull = async (opts: object, after = 0) => (await call('GET', `/api/lists?after=${after}`, opts)).json;
@@ -1604,7 +1619,7 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
         expect((await call('PUT', '/api/lists/off-a', { ...B, body: { list: hot('off-a', t(12), 'B took it', 'officer') } })).json).toMatchObject({ error: 'not_yours' });
         // B sees the published list, not A's own; A (on any handset) sees both.
         expect((await pull(B, start)).lists.map((l: { id: string }) => l.id)).toEqual(['hot-sys']);
-        const newHandsetA = handset('handset-a2', '4471');
+        const newHandsetA = await approved('4471');
         expect((await pull(newHandsetA, start)).lists.map((l: { id: string }) => l.id)).toEqual(['hot-sys', 'off-a']);
         const consoleLists = await call('GET', '/api/console/lists', { staff: 'D1' });
         expect(consoleLists.json.lists).toContainEqual(expect.objectContaining({ id: 'hot-sys', source: 'system', name: 'Stolen vehicles', entries: 0, updatedBy: 'system' }));
@@ -1621,12 +1636,21 @@ describe.runIf(!!URL_)('PlateWatch backend (PostgreSQL)', () => {
     it('decision 3c: with handset sign-in on, lists come from the console only and handset lists stay on the handset', async () => {
       // listMode development is overridden: the EnforcementMAPS rules apply once lists are local.
       const handler = createApp(db, { council: 'com', deviceToken: DEVICE, consoleToken: CONSOLE, corsOrigins: ['*'], version: 'test', safety: SAFETY, listMode: 'development', listsLocal: true });
-      const local = createServer((req, res) => void handler(req, res));
+      let signedInAs = '';
+      const local = createServer((req, res) => {
+        if (signedInAs && !req.headers['x-staff-id']) attachPrincipal(req, { userId: '00000000-0000-4000-8000-000000004471', contextId: 'c', name: 'Officer', officerNumber: signedInAs, role: 'OFFICER' });
+        void handler(req, res);
+      });
       await new Promise<void>((r) => local.listen(0, r));
       const root = base;
       base = `http://127.0.0.1:${(local.address() as AddressInfo).port}`;
       try {
         expect((await call('GET', '/api/devices/me')).json).toMatchObject({ listMode: 'enforcementmaps', listsLocal: true });
+        // Signed out: the handset reads and sends nothing (Codex review 26/12/2026).
+        for (const path of ['/api/lists?after=0', '/api/tags?after=0', '/api/updates?cursor=0', '/api/hot-profile?plate=ZQF907', '/api/plate-history?plate=ZQF907']) {
+          expect([path, (await call('GET', path, A)).json.error]).toEqual([path, 'sign_in']);
+        }
+        signedInAs = '4471';
         const start = (await pull(A)).cursor;
         // Any handset write is refused: an officer's new list, an edit, a deletion.
         for (const body of [{ list: hot('local-a', t(21), 'A chalking', 'officer') }, { list: hot('local-sys', t(21)) }, { deleted: { at: t(21) } }]) {
@@ -2054,6 +2078,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const backend = await import('../src/lib/backend');
     backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '5123' }) as never);
     const dev = await backend.registerDevice();
+    remember(await (await import('../src/lib/signer')).deviceKey());
     const staff = { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1', 'Content-Type': 'application/json' };
     await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
 
@@ -2085,6 +2110,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const settings = { backendUrl: base, backendToken: DEVICE, officerNumber: '5123' } as never;
     backend.installBackend(() => settings);
     const dev = await backend.registerDevice();
+    remember(await (await import('../src/lib/signer')).deviceKey());
     const staff = { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1', 'Content-Type': 'application/json' };
     await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
     const detail = async (n: string) => (await (await fetch(`${base}/api/console/infringements/${n}`, { headers: staff })).json()).infringement;
@@ -2118,6 +2144,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const settings = { backendUrl: base, backendToken: DEVICE, officerNumber: '5123' } as never;
     backend.installBackend(() => settings);
     const dev = await backend.registerDevice();
+    remember(await (await import('../src/lib/signer')).deviceKey());
     await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
     await backend.syncNow();
     // Signed offline, nothing sent in between: A alloc → B alloc → A cancel → B issue.
@@ -2144,6 +2171,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const settings = { backendUrl: base, backendToken: DEVICE, officerNumber: '5123' } as never;
     backend.installBackend(() => settings);
     const dev = await backend.registerDevice();
+    remember(await (await import('../src/lib/signer')).deviceKey());
     await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
     // The hit is reported (and its evidence queued) while the scan is still being saved.
     await enqueue('evidence', 'sEv');
@@ -2190,6 +2218,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const staff = { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1', 'Content-Type': 'application/json' };
     backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '6001' }) as never);
     const dev = await backend.registerDevice();
+    remember(await (await import('../src/lib/signer')).deviceKey());
     await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
     const o = newObservation({ id: 'oA', list, plate: 'QXS987', scanId: 'sA', at: t(8, 20, 5), instance: { restriction: list.restrictions[0]!, start: t(7), end: t(22) } });
     await saveScan(scan('sA', t(8, 20, 5), { observationId: 'oA' }), o);
@@ -2232,6 +2261,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const staff = { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1', 'Content-Type': 'application/json' };
     backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '5123' }) as never);
     const dev = await backend.registerDevice();
+    remember(await (await import('../src/lib/signer')).deviceKey());
     await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
     // A queued statement the server will refuse outright (its signature no longer verifies).
     const n = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sX' });
@@ -2293,6 +2323,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const staff = { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1', 'Content-Type': 'application/json' };
     backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '5123' }) as never);
     const dev = await backend.registerDevice();
+    remember(await (await import('../src/lib/signer')).deviceKey());
     await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
     const photo = async (id: string) => {
       const bytes = new TextEncoder().encode(`photo ${id}`);
@@ -2402,6 +2433,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const settings = { backendUrl: base, backendToken: DEVICE, officerNumber: '5123' } as never;
     backend.installBackend(() => settings);
     const dev = await backend.registerDevice();
+    remember(await (await import('../src/lib/signer')).deviceKey());
     await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
     await backend.syncNow();
     const b = await signer.allocateNumber({ officer: '5123', council: 'com', scanId: 'sC' });
@@ -2424,6 +2456,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const settings = { backendUrl: base, backendToken: DEVICE, officerNumber: '5123' } as never;
     backend.installBackend(() => settings);
     const dev = await backend.registerDevice();
+    remember(await (await import('../src/lib/signer')).deviceKey());
     await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
     await backend.syncNow();
 
@@ -2445,7 +2478,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     expect(await got.text()).toBe('tyre valve at twelve');
 
     // Other bytes, or a photo the signed record does not list, are refused.
-    const put = (id: string, bytes: Buffer) => fetch(`${base}/api/infringements/${n.number}/photos/${id}`, { method: 'PUT', headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': dev.keyId, 'Content-Type': 'image/jpeg', 'X-Content-SHA256': createHash('sha256').update(bytes).digest('hex') }, body: new Uint8Array(bytes) });
+    const put = (id: string, bytes: Buffer) => handsetFetch(`${base}/api/infringements/${n.number}/photos/${id}`, { method: 'PUT', headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': dev.keyId, 'Content-Type': 'image/jpeg', 'X-Content-SHA256': createHash('sha256').update(bytes).digest('hex') }, body: new Uint8Array(bytes) });
     expect((await (await put(p.id, Buffer.from('a different photo'))).json()).error).toBe('sha256');
     expect((await put('not-on-the-record', Buffer.from('x'))).status).toBe(404);
   });
@@ -2461,6 +2494,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const settings = { backendUrl: base, backendToken: DEVICE, officerNumber: '5123' } as never;
     backend.installBackend(() => settings);
     const dev = await backend.registerDevice();
+    remember(await (await import('../src/lib/signer')).deviceKey());
     await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
     await backend.syncNow();
     const values = (method: 'affix' | 'post') => ({ offenceCode: '702' as const, notes: 'n', vehicle: { make: 'Holden', type: 'Hatchback', colour: 'White', registrationType: 'Standard' }, evidenceOverride: 'x', service: { method } });
@@ -2480,7 +2514,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
       }
       throw new Error(`${kinds.join(', ')} still queued`);
     };
-    const serviceCall = (n: string, body: unknown) => fetch(`${base}/api/infringements/${n}/service`, { method: 'POST', headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': dev.keyId, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const serviceCall = (n: string, body: unknown) => handsetFetch(`${base}/api/infringements/${n}/service`, { method: 'POST', headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': dev.keyId, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
     // Affix: printed, then a photo of the notice on the windscreen.
     const affixed = await issue('sAffix', 'affix');
@@ -2526,7 +2560,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     await backend.serveInfringement(stale);
     await drain(['service']);
     expect(await queue()).toContain(stale);
-    await fetch(`${base}/api/infringements/${stale}/void-request`, { method: 'POST', headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': dev.keyId, 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: 'officer_error' }) });
+    await handsetFetch(`${base}/api/infringements/${stale}/void-request`, { method: 'POST', headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': dev.keyId, 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: 'officer_error' }) });
     await fetch(`${base}/api/console/infringements/${stale}/void-decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
     expect((await fetch(`${base}/api/console/infringements/${stale}/posted`, { method: 'POST', headers: staff })).status).toBe(409);
     expect((await detail(stale)).service.postedAt).toBeFalsy();
@@ -2535,7 +2569,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const voided = await issue('sVoid', 'affix');
     await drain(['infringement']);
     const devHeaders = { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': dev.keyId, 'Content-Type': 'application/json' };
-    expect((await (await fetch(`${base}/api/infringements/${voided}/void-request`, { method: 'POST', headers: devHeaders, body: JSON.stringify({ reason: 'officer_error' }) })).json()).status).toBe('void_requested');
+    expect((await (await handsetFetch(`${base}/api/infringements/${voided}/void-request`, { method: 'POST', headers: devHeaders, body: JSON.stringify({ reason: 'officer_error' }) })).json()).status).toBe('void_requested');
     expect((await (await fetch(`${base}/api/console/infringements/${voided}/void-decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) })).json()).status).toBe('voided');
     const refused = await (await serviceCall(voided, { method: 'post', servedAt: toLocalIso(t(9, 0)), prints: 0, changeReason: 'x' })).json();
     expect(refused).toMatchObject({ error: 'state', message: expect.stringMatching(/voided/) });
@@ -2548,7 +2582,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     // as refused: it is not retried on every sync (found by smoke:backend, #52).
     const late = await issue('sLate', 'post');
     await drain(['infringement']);
-    await fetch(`${base}/api/infringements/${late}/void-request`, { method: 'POST', headers: devHeaders, body: JSON.stringify({ reason: 'officer_error' }) });
+    await handsetFetch(`${base}/api/infringements/${late}/void-request`, { method: 'POST', headers: devHeaders, body: JSON.stringify({ reason: 'officer_error' }) });
     await fetch(`${base}/api/console/infringements/${late}/void-decision`, { method: 'POST', headers: staff, body: JSON.stringify({ approve: true }) });
     expect((await backend.serveInfringement(late))?.method).toBe('post');
     const lateJob = async () => (await getOutbox()).find((it) => it.kind === 'service' && it.id.endsWith(`|${late}`));
@@ -2673,6 +2707,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     await putList({ ...list, id: 'ws5-kerb', name: 'Little Bourke 2P' });
     backend.installBackend(() => ({ backendUrl: base, backendToken: DEVICE, officerNumber: '5123' }) as never);
     const dev = await backend.registerDevice();
+    remember(await (await import('../src/lib/signer')).deviceKey());
     const staffHeaders = { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1', 'Content-Type': 'application/json' };
     await fetch(`${base}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staffHeaders, body: JSON.stringify({ approve: true }) });
     await sync();
@@ -2681,12 +2716,12 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     expect(await getOutbox()).toEqual([]);
 
     // Another handset renames it later, the console publishes a hot list, and a tag is made elsewhere.
-    const other = { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': 'other-handset', 'X-Officer-Number': '4471', 'Content-Type': 'application/json' };
+    const other = { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': await approvedKey(db), 'X-Officer-Number': '4471', 'Content-Type': 'application/json' };
     const renamed = { ...(await getList('ws5-kerb'))!, name: 'Little Bourke 2P (east)', updatedAt: Date.now() + 1000 };
-    expect((await fetch(`${base}/api/lists/ws5-kerb`, { method: 'PUT', headers: other, body: JSON.stringify({ list: renamed }) })).status).toBe(200);
+    expect((await handsetFetch(`${base}/api/lists/ws5-kerb`, { method: 'PUT', headers: other, body: JSON.stringify({ list: renamed }) })).status).toBe(200);
     const hotList = { id: 'ws5-hot', type: 'hot', name: 'Wanted', notes: '', createdAt: Date.now(), updatedAt: Date.now(), entries: [] };
     expect((await fetch(`${base}/api/console/lists/publish`, { method: 'POST', headers: staffHeaders, body: JSON.stringify({ lists: [hotList] }) })).status).toBe(200);
-    expect((await fetch(`${base}/api/tags/WS5TAG`, { method: 'PUT', headers: other, body: JSON.stringify({ plate: 'WS5TAG', kind: 'disability', createdAt: Date.now() }) })).status).toBe(200);
+    expect((await handsetFetch(`${base}/api/tags/WS5TAG`, { method: 'PUT', headers: other, body: JSON.stringify({ plate: 'WS5TAG', kind: 'disability', createdAt: Date.now() }) })).status).toBe(200);
     const changes = backend.backendState().remoteChanges ?? 0;
     await sync();
     expect(backend.backendState().lastError).toBeUndefined();
@@ -2699,7 +2734,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     // A backup made before that tag is restored, holding a tag the console removes afterwards: the next
     // sync brings the downloaded tag back and applies the removal.
     const { replaceAll } = await import('../src/lib/db');
-    expect((await fetch(`${base}/api/tags/WS5OLD`, { method: 'PUT', headers: other, body: JSON.stringify({ plate: 'WS5OLD', kind: 'emergency', createdAt: Date.now() - 60_000 }) })).status).toBe(200);
+    expect((await handsetFetch(`${base}/api/tags/WS5OLD`, { method: 'PUT', headers: other, body: JSON.stringify({ plate: 'WS5OLD', kind: 'emergency', createdAt: Date.now() - 60_000 }) })).status).toBe(200);
     await sync();
     const oldTag = (await getFlag('WS5OLD'))!;
     expect((await fetch(`${base}/api/console/tags/WS5OLD/remove`, { method: 'POST', headers: staffHeaders, body: JSON.stringify({ reason: 'tagged_in_error' }) })).status).toBe(200);
@@ -2714,7 +2749,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     expect(await getFlag('WS5OLD')).toBeUndefined();
 
     // Deleted on the other handset: gone here after the next sync.
-    expect((await fetch(`${base}/api/lists/ws5-hot`, { method: 'PUT', headers: other, body: JSON.stringify({ deleted: { at: Date.now() + 5000 } }) })).status).toBe(200);
+    expect((await handsetFetch(`${base}/api/lists/ws5-hot`, { method: 'PUT', headers: other, body: JSON.stringify({ deleted: { at: Date.now() + 5000 } }) })).status).toBe(200);
     await sync();
     expect(await getList('ws5-hot')).toBeUndefined();
 
@@ -2737,9 +2772,9 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
     const url = `http://127.0.0.1:${(enforce.address() as AddressInfo).port}`;
     try {
       // Officer 4471's own list, made on another handset, then a newer system list.
-      const elsewhere = { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': 'elsewhere', 'X-Officer-Number': '4471', 'Content-Type': 'application/json' };
+      const elsewhere = { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': await approvedKey(db), 'X-Officer-Number': '4471', 'Content-Type': 'application/json' };
       const mine = { id: 'ws5-own-4471', type: 'hot', name: 'Officer 4471 watch', notes: '', createdAt: Date.now(), updatedAt: Date.now(), entries: [], source: { origin: 'officer', serviceDay: '2026-12-07' } };
-      expect((await fetch(`${url}/api/lists/${mine.id}`, { method: 'PUT', headers: elsewhere, body: JSON.stringify({ list: mine }) })).status).toBe(200);
+      expect((await handsetFetch(`${url}/api/lists/${mine.id}`, { method: 'PUT', headers: elsewhere, body: JSON.stringify({ list: mine }) })).status).toBe(200);
       const staffHeaders = { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': 'S1', 'Content-Type': 'application/json' };
       const sys = { id: 'ws5-sys-later', type: 'hot', name: 'Published later', notes: '', createdAt: Date.now(), updatedAt: Date.now(), entries: [] };
       expect((await fetch(`${url}/api/console/lists/publish`, { method: 'POST', headers: staffHeaders, body: JSON.stringify({ lists: [sys] }) })).status).toBe(200);
@@ -2748,6 +2783,7 @@ describe.runIf(!!URL_)('device sync against the backend (PostgreSQL)', () => {
       const backend = await import('../src/lib/backend');
       backend.installBackend(() => settings as never);
       const dev = await backend.registerDevice();
+    remember(await (await import('../src/lib/signer')).deviceKey());
       await fetch(`${url}/api/console/devices/${dev.keyId}/decision`, { method: 'POST', headers: staffHeaders, body: JSON.stringify({ approve: true }) });
       const sync = async () => { await backend.syncNow(); await backend.syncNow(); await settleSync(); };
       await sync();

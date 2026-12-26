@@ -8,13 +8,33 @@ import { buildHandoff } from '../src/lib/infringement';
 import { buildIssuedRecord } from '../src/lib/issuance';
 import { offenceFor } from '../src/lib/offence';
 import { toLocalIso } from '../src/lib/time';
+import { signedHeaders } from '../src/lib/requestSignature';
 import type { ScanRecord } from '../src/lib/types';
 import { r2P, timed } from '../tests/fixtures';
 
+type Key = Awaited<ReturnType<typeof generateSigningKey>>;
+/** Requests signed by one handset's key, as the field app sends them. */
+const signedBy = (key: Key, origin: string, deviceToken: string, officer: string) => async (method: string, path: string, body?: unknown): Promise<Response> => {
+  const text = body === undefined ? undefined : JSON.stringify(body);
+  const u = new URL(origin + path);
+  const headers = await signedHeaders(key, { method, target: u.pathname + u.search, body: text, headers: { Authorization: `Bearer ${deviceToken}`, 'X-Officer-Number': officer, 'Content-Type': 'application/json' } });
+  return fetch(u, { method, headers, body: text });
+};
+
+/** A registered handset, waiting for approval: its key id and its signed requests. */
+export async function smokeSigner(origin: string, deviceToken: string, officer: string, label: string) {
+  const key = await generateSigningKey();
+  const send = signedBy(key, origin, deviceToken, officer);
+  const r = await send('POST', '/api/devices/register', { publicJwk: key.publicJwk, label, officerNumber: officer });
+  if (!r.ok) throw new Error(`device register: ${r.status} ${await r.text()}`);
+  return { keyId: key.keyId, send };
+}
+
 export async function smokeHandset(origin: string, deviceToken: string, officer: string) {
   const key = await generateSigningKey();
+  const send = signedBy(key, origin, deviceToken, officer);
   const post = async (path: string, body: unknown) => {
-    const r = await fetch(origin + path, { method: 'POST', headers: { Authorization: `Bearer ${deviceToken}`, 'X-Device-Key': key.keyId, 'X-Officer-Number': officer, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const r = await send('POST', path, body);
     const j = (await r.json().catch(() => null)) as Record<string, unknown> | null;
     if (!r.ok) throw new Error(`${path}: ${r.status} ${JSON.stringify(j)}`);
     return j ?? {};

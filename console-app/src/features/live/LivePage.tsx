@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AuthImage, Card, MapLink, Muted, Pill, Plate, Table, Where, clock, stamp, type Fix } from '../../components/ui';
 import { api, type Role } from '../../lib/api';
 import { RESPONSE_LABEL, statusPill, type Alert, type HotEntry } from './alerts';
+import { HANDSET_LABEL } from './alertModel';
 import { softRecipients } from './recipients';
 
 type Hit = { at: number; plate: string; officerNumber: string; response?: string | null; respondedBy?: string | null; note?: string | null; entry?: HotEntry | null; location?: Fix | null };
@@ -79,7 +80,7 @@ function AlertDetailView({ id }: { id: string }) {
   return (
     <div data-testid="alert-detail-body" data-alert={a.id}>
       <h2 className="mb-2.5 flex flex-wrap items-center gap-2 text-base font-bold">{a.kind === 'code1' ? 'Code 1' : 'Soft Code 1'} {a.hit ? <Plate plate={a.hit.plate} /> : null}</h2>
-      <div className="flex flex-wrap gap-2"><Pill tone={tone}>{label}</Pill>{e.riskLevel ? <Pill tone="alert">Risk {e.riskLevel}</Pill> : null}</div>
+      <div className="flex flex-wrap gap-2"><Pill tone={tone}>{label}</Pill>{e.riskLevel ? <Pill tone="alert">Risk {e.riskLevel}</Pill> : null}{a.handsetStatus ? <Pill tone="alert">{HANDSET_LABEL[a.handsetStatus]}</Pill> : null}</div>
       {e.alertMessage ? <div className="mt-2.5 rounded-lg border border-[var(--status-alert-border)] bg-[var(--status-alert-bg)] px-3 py-2.5 text-sm font-bold text-[var(--status-alert-strong)]">{e.alertMessage}</div> : null}
       <dl className="kv mt-2.5">
         <dt>Officer</dt><dd>{a.officerName ? `${a.officerName} ` : ''}<span className="font-mono">{a.officerNumber}</span>{a.team ? ` · team ${a.team}` : ''} · branch {a.branch}</dd>

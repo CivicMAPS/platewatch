@@ -24,7 +24,7 @@ export interface PendingHit {
   notes: string;
 }
 
-type SendState = { status: 'sending' | 'sent' | 'failed' | 'unavailable'; at: number; id?: string | null; error?: string };
+type SendState = { status: 'sending' | 'sent' | 'failed' | 'unavailable'; at: number; id?: string | null; error?: string; /** The server knows no council for this handset: nobody was alerted. */ unknownHandset?: boolean };
 
 /** A hit or an answer waiting for the host (EnforcementMAPS or the backend), retried every 10 s. */
 export interface Delivery {
@@ -376,7 +376,7 @@ async function sendCode1(): Promise<void> {
       void pollLive();
     } else settledEarlier(c.id, out?.id || c.id);
   } catch (e) {
-    if (state.code1?.id === c.id) set({ code1: { ...state.code1, status: 'failed', at: Date.now(), error: (e as Error).message } });
+    if (state.code1?.id === c.id) set({ code1: { ...state.code1, status: 'failed', at: Date.now(), error: (e as Error).message, unknownHandset: (e as { code?: string }).code === 'unknown_device' } });
     else settledEarlier(c.id, c.id);
   } finally {
     inFlight.delete(c.id);

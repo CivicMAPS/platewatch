@@ -15,7 +15,7 @@ import type { Db } from '../server/db';
 import { alertActions, officerCode1ForHit, runWatchdog, type SafetyConfig } from '../server/safety';
 import { tx } from '../server/db';
 import { openContext } from '../server/tenancy';
-import { generateSigningKey } from '../src/lib/inNumber';
+import { handsetFetch, newHandset } from './handset';
 import { at } from './fixtures';
 
 const URL_ = process.env.PLATEWATCH_TEST_DATABASE_URL;
@@ -42,7 +42,7 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
     else if (o.staff) Object.assign(headers, { Authorization: `Bearer ${CONSOLE}`, 'X-Staff-Id': o.staff });
     else Object.assign(headers, { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': keys[o.officer ?? '4471']! }, o.anonymous ? {} : { 'X-Officer-Number': o.officer ?? '4471' });
     if (o.body !== undefined) headers['Content-Type'] = 'application/json';
-    const res = await fetch(base + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) });
+    const res = await handsetFetch(base + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) });
     const text = await res.text();
     return { status: res.status, json: (text ? JSON.parse(text) : null) as Record<string, any> };
   };
@@ -76,7 +76,7 @@ describe.runIf(!!URL_)('safety aliases (PostgreSQL)', () => {
     await db.query("update staff set account_id = $1 where id = 'O4471'", [accountOf4471]);
     // Two handsets with an officer number, and two registered without one ("unknown").
     for (const officer of ['4471', '5123', '9901', 'anonA', 'anonB']) {
-      const key = await generateSigningKey();
+      const key = await newHandset();
       keys[officer] = key.keyId;
       const anonymous = officer.startsWith('anon');
       expect((await call('POST', '/api/devices/register', { officer, anonymous, body: { publicJwk: key.publicJwk, label: `handset ${officer}`, ...(anonymous ? {} : { officerNumber: officer }) } })).status).toBe(200);

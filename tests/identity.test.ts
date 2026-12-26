@@ -14,9 +14,9 @@ import { createApp } from '../server/app';
 import type { Db } from '../server/db';
 import { createFront } from '../server/front';
 import { createIdentity, digest, principalFor, routeLabel, type Identity } from '../server/identity';
-import { councilDay, softCode1Recipients, type SafetyConfig } from '../server/safety';
+import { ALERT_COLS, alertJson, councilDay, softCode1Recipients, type SafetyConfig } from '../server/safety';
 import { insertContext, listContexts, openContext, openControl } from '../server/tenancy';
-import { generateSigningKey } from '../src/lib/inNumber';
+import { asHandset, handsetFetch, newHandset } from './handset';
 import { pinProblem } from '../server/passwords';
 
 const URL_ = process.env.PLATEWATCH_TEST_DATABASE_URL;
@@ -62,18 +62,18 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
   let server: Server;
   let base = '';
   // From a second loopback address: sign-in is limited to 20 a minute per address.
-  const on = (keyId: string, identifier: string, password: string, localAddress = '127.0.0.2') => new Promise<{ status: number; json: Record<string, any> }>((ok, fail) => {
+  const on = (keyId: string, identifier: string, password: string, localAddress = '127.0.0.2') => asHandset('POST', `${base}/api/auth/login`, { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': keyId, 'Content-Type': 'application/json' }, JSON.stringify({ identifier, password })).then((headers) => new Promise<{ status: number; json: Record<string, any> }>((ok, fail) => {
     const body = JSON.stringify({ identifier, password });
     const req = request(`${base}/api/auth/login`, {
       method: 'POST', localAddress,
-      headers: { Authorization: `Bearer ${DEVICE}`, 'X-Device-Key': keyId, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+      headers: { ...headers, 'Content-Length': Buffer.byteLength(body) },
     }, (res) => {
       let text = '';
       res.on('data', (d) => (text += d)).on('end', () => ok({ status: res.statusCode ?? 0, json: JSON.parse(text) }));
     });
     req.on('error', fail).end(body);
-  });
-  let key: Awaited<ReturnType<typeof generateSigningKey>>;
+  }));
+  let key: Awaited<ReturnType<typeof newHandset>>;
   const temps = { lead: '', officer: '', sup: '', supId: '', officerId: '', officerPassword: '', second: '', secondId: '', secondPassword: 'second-password-01', secondKey: '' };
 
   const call = async (method: string, path: string, o: { body?: unknown; session?: string; context?: string; device?: boolean; token?: string; headers?: Record<string, string> } = {}) => {
@@ -83,7 +83,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     if (o.session) headers['X-PlateWatch-Session'] = o.session;
     if (o.context) headers['X-CivicMAPS-Context'] = o.context;
     if (o.body !== undefined) headers['Content-Type'] = 'application/json';
-    const res = await fetch(base + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) });
+    const res = await handsetFetch(base + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) });
     const text = await res.text();
     return { status: res.status, json: (text ? JSON.parse(text) : null) as Record<string, any> };
   };
@@ -122,13 +122,13 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
       onDutySignOff: async ({ accountId, tokenHash }) => void (await identity.endSessions(tokenHash ? { tokenHash } : { accountId }, 'duty_sign_off')),
     });
     const front = createFront([
-      { id: ctxA, legacy: true, db: dbA, handler: app(dbA, codeA) },
-      { id: ctxB, legacy: false, db: dbB, handler: app(dbB, codeB) },
+      { id: ctxA, legacy: true, db: dbA, councilId: councilIds.a, handler: app(dbA, codeA) },
+      { id: ctxB, legacy: false, db: dbB, councilId: councilIds.b, handler: app(dbB, codeB) },
     ], identity, { corsOrigins: ['https://console.example.test'] });
     server = createServer((req, res) => void front(req, res));
     await new Promise<void>((r) => server.listen(0, r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    key = await generateSigningKey();
+    key = await newHandset();
   });
 
   afterAll(async () => {
@@ -241,6 +241,34 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     expect((await dbA.query("select officer_number from alerts where id = 'c1-session'")).rows[0].officer_number).toBe('4471');
   });
 
+  it('a copied session or a known key id is no use without the handset itself (owner 26/12/2026)', async () => {
+    const good = await on(key.keyId, 'officer@example.test', temps.officerPassword, '127.0.0.9');
+    expect(good.status).toBe(200);
+    const session = good.json.token as string;
+    const raw = async (method: string, path: string, headers: Record<string, string>) => {
+      const r = await fetch(base + path, { method, headers: { Authorization: `Bearer ${DEVICE}`, 'Content-Type': 'application/json', ...headers } });
+      return [r.status, ((await r.json()) as { error?: string }).error];
+    };
+    const claims = async () => (await ctl.query<{ n: number }>('select count(*)::int as n from device_assignments')).rows[0]!.n;
+    const before = await claims();
+    const unused = await newHandset();
+    // Signing in with a key it cannot sign for claims nothing, whatever the password.
+    expect(await on('e'.repeat(16), 'officer@example.test', temps.officerPassword, '127.0.0.9')).toMatchObject({ status: 401, json: { error: 'signature_required' } });
+    expect(await claims()).toBe(before);
+    // The session alone, with the key's id, or signed by another handset: nothing, on either kind of route.
+    for (const path of ['/api/auth/session', '/api/lists?after=0', '/api/alerts/live']) {
+      expect([path, ...(await raw('GET', path, { 'X-PlateWatch-Session': session, 'X-Device-Key': key.keyId }))]).toEqual([path, 401, 'signature_required']);
+      const other = await asHandset('GET', base + path, { Authorization: `Bearer ${DEVICE}`, 'X-PlateWatch-Session': session, 'X-Device-Key': unused.keyId });
+      expect((await raw('GET', path, other))[0]).toBe(401);
+      expect((await raw('GET', path, { ...other, 'X-Device-Key': key.keyId }))[0]).toBe(401);
+    }
+    expect((await call('GET', '/api/auth/session', { session, device: true })).status).toBe(200);
+    // An expired session is no session, however well it is signed.
+    await ctl.query("update sessions set expires_at = now() - interval '1 minute' where token_hash = $1", [digest(session)]);
+    expect((await call('GET', '/api/auth/session', { session, device: true })).status).toBe(401);
+    expect((await call('GET', '/api/lists?after=0', { session, device: true })).status).toBe(401);
+  });
+
   it('a handset belongs to one officer: another account is refused and audited; a compliance lead reassigns or releases it (D51)', async () => {
     const made = (await call('POST', '/api/accounts', { session: temps.lead, body: { email: 'second@example.test', name: 'Officer 4472', role: 'OFFICER', badgeNumber: '4472', team: 'A', contextIds: [ctxA] } })).json;
     temps.secondId = made.account.id;
@@ -264,7 +292,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     // A wrong password learns nothing about the handset.
     expect((await on(key.keyId, '4472', 'wrong-password-123')).json.error).toBe('sign_in');
     // A new handset is claimed by its first sign-in.
-    temps.secondKey = (await generateSigningKey()).keyId;
+    temps.secondKey = (await newHandset()).keyId;
     const first = await on(temps.secondKey, 'second@example.test', temps.secondPassword);
     expect(first.status).toBe(200);
     const assignments = async () => (await call('GET', '/api/accounts/handsets', { session: temps.lead })).json.assignments as { keyId: string; accountId: string }[];
@@ -286,7 +314,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     // Another council's sign-in claims a handset while a lead here assigns it: the claim stands.
     const elsewhere = (await ctl.query<{ council_id: string }>('select council_id from contexts where id = $1', [ctxB])).rows[0]!.council_id;
     const otherId = (await ctl.query<{ id: string }>("insert into accounts (council_id, email, name, role, password_hash, created_by) values ($1, 'elsewhere@example.test', 'Officer Elsewhere', 'OFFICER', 'x', 'test') returning id", [elsewhere])).rows[0]!.id;
-    const racedKey = (await generateSigningKey()).keyId;
+    const racedKey = (await newHandset()).keyId;
     const claim = await ctl.connect();
     try {
       await claim.query('begin');
@@ -314,7 +342,7 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
   });
 
   it('a sign-in that waits on a reassignment keeps its session: the old sessions end before the assignment commits (D51)', async () => {
-    const racedKey = (await generateSigningKey()).keyId;
+    const racedKey = (await newHandset()).keyId;
     const old = await on(racedKey, 'second@example.test', temps.secondPassword, '127.0.0.3');
     expect(old.status).toBe(200);
     // Hold the old session's row (outside the server's two-connection pool) so the reassignment's
@@ -553,6 +581,104 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
     const alias = await call('POST', '/api/safety/code1', { device: true, session: temps.officer, context: ctxA, body: {} });
     expect([alias.status, alias.json.alert?.id, alias.json.created]).toEqual([200, 'c1-session', false]);
     expect((await call('GET', '/api/safety/alerts', { device: true, session: temps.officer })).status).toBe(401);
+  });
+
+  it("a handset signed out, waiting or revoked reaches only the council it is registered with (owner 26/12/2026)", async () => {
+    const reg = async (db: Db, officer: string, status: string) => {
+      const k = await newHandset();
+      await db.query('insert into devices (key_id, public_jwk, officer_number, status, last_seen_at) values ($1,$2,$3,$4,now())', [k.keyId, JSON.stringify(k.publicJwk), officer, status]);
+      return k.keyId;
+    };
+    const from = (keyId: string, officer = '7001') => ({ token: DEVICE, headers: { 'X-Device-Key': keyId, 'X-Officer-Number': officer } });
+    const holds = async (db: Db, id: string) => (await db.query('select 1 from alerts where id = $1', [id])).rowCount === 1;
+    for (const status of ['approved', 'pending', 'revoked']) {
+      const k = await reg(dbB, '7001', status);
+      const id = `c1-home-${status}`;
+      expect((await call('POST', '/api/code1', { ...from(k), body: { id, at: Date.now() } })).status).toBe(200);
+      expect([await holds(dbA, id), await holds(dbB, id)]).toEqual([false, true]);
+      // The console is told when the handset is not approved.
+      const shown = alertJson((await dbB.query(`select ${ALERT_COLS} from alerts a where a.id = $1`, [id])).rows[0]!);
+      expect(shown.handsetStatus).toBe(status === 'approved' ? undefined : status);
+      // Its position follows it to the same council.
+      expect((await call('POST', `/api/code1/${id}/location`, { ...from(k), body: { lat: -37.8, lng: 144.9, accuracyM: 5 } })).status).toBe(200);
+      // Naming another council, or an ended session, changes nothing.
+      expect((await call('POST', '/api/code1', { ...from(k), context: ctxA, body: { id: `${id}-named`, at: Date.now() } })).status).toBe(200);
+      expect((await call('POST', '/api/code1', { ...from(k), session: 'ended', body: { id: `${id}-ended`, at: Date.now() } })).status).toBe(200);
+      for (const x of ['named', 'ended']) expect([await holds(dbA, `${id}-${x}`), await holds(dbB, `${id}-${x}`)]).toEqual([false, true]);
+      // Signed out it follows its own alerts there (Codex, PR 179), and reads nobody else's, of either council.
+      const seen = async (path: string, session?: string) => {
+        const r = await call('GET', path, { ...from(k), session });
+        return r.status === 200 ? [...(r.json.own ?? r.json.alerts), ...(r.json.branch_code1 ?? [])].map((a: { id: string }) => a.id).sort() : [r.status, r.json.error];
+      };
+      await dbB.query("insert into alerts (id, kind, status, officer_number, branch, raised_at, cause, raised_by, recipients) values ('c1-b-colleague','code1','active','7999','parking',now(),'officer_duress','officer','{}') on conflict do nothing");
+      const ownIds = [id, `${id}-ended`, `${id}-named`].sort();
+      for (const path of ['/api/alerts/live', '/api/safety/alerts']) {
+        expect([path, await seen(path)]).toEqual([path, ownIds]);
+        // An ended session is still refused, so the handset signs out.
+        expect(await seen(path, 'ended')).toEqual([401, 'sign_in']);
+      }
+      expect((await call('GET', '/api/lists?after=0', from(k))).status).toBe(401);
+      // It cancels its own there, by either name, with an ended session too; another handset cannot.
+      const other = await reg(dbB, '7001', 'approved');
+      expect((await call('POST', `/api/code1/${id}/cancel`, { ...from(other), body: { reason: 'x' } })).status).toBe(403);
+      expect((await call('POST', `/api/code1/${id}/cancel`, { ...from(k), body: { reason: 'in error' } })).json).toEqual({ status: 'cancelled' });
+      const second = randomUUID();
+      expect((await call('POST', '/api/code1', { ...from(k), body: { id: second, at: Date.now() } })).status).toBe(200);
+      expect((await call('POST', `/api/safety/code1/${second}/cancel`, { ...from(k), session: 'ended', body: { reason: 'in error' } })).status).toBe(200);
+      // Its hot-list hit and answer reach its council, so an answered hit raises nothing.
+      const hit = { id: `hit-${status}`, plate: 'ZQF907', hotListEntryId: 'e1', scanId: 's', at: Date.now(), officerNumber: '7001' };
+      expect((await call('POST', '/api/hot-hits', { ...from(k), body: { hit } })).status).toBe(200);
+      expect((await call('POST', `/api/hot-hits/${hit.id}/response`, { ...from(k), body: { response: 'safe_clear', hit } })).status).toBe(200);
+      expect((await dbB.query('select response from hot_hits where id = $1', [hit.id])).rows[0].response).toBe('safe_clear');
+      expect((await dbA.query('select 1 from hot_hits where id = $1', [hit.id])).rowCount).toBe(0);
+    }
+    // Registered with both (moved between councils): the one it was last used with.
+    const moved = await reg(dbA, '7002', 'approved');
+    await dbA.query("update devices set last_seen_at = now() - interval '30 days' where key_id = $1", [moved]);
+    await dbB.query("insert into devices (key_id, public_jwk, officer_number, status, last_seen_at) select key_id, $2, officer_number, 'pending', now() from (values ($1, '7002')) v(key_id, officer_number)", [moved, JSON.stringify((await dbA.query('select public_jwk from devices where key_id = $1', [moved])).rows[0].public_jwk)]);
+    expect((await call('POST', '/api/code1', { ...from(moved, '7002'), body: { id: 'c1-moved', at: Date.now() } })).status).toBe(200);
+    expect([await holds(dbA, 'c1-moved'), await holds(dbB, 'c1-moved')]).toEqual([false, true]);
+  });
+
+  it('the council a handset is assigned to decides, even before it is registered or while an older registration stands', async () => {
+    const k = await newHandset();
+    const o = { token: DEVICE, headers: { 'X-Device-Key': k.keyId, 'X-Officer-Number': '7004' } };
+    // Assigned to B by its first sign-in, and not registered anywhere yet.
+    await ctl.query("insert into device_assignments (device_key_id, account_id, council_id, assigned_by) values ($1,$2,$3,'test')", [k.keyId, temps.officerId, councilIds.b]);
+    try {
+      expect((await call('POST', '/api/code1', { ...o, body: { id: 'c1-assigned', at: Date.now() } })).status).toBe(200);
+      // An old registration with A, even a more recent one, never draws it away from B.
+      await dbA.query("insert into devices (key_id, public_jwk, officer_number, status, last_seen_at) values ($1,$2,'7004','approved',now())", [k.keyId, JSON.stringify(k.publicJwk)]);
+      expect((await call('POST', '/api/code1', { ...o, context: ctxA, body: { id: 'c1-assigned-2', at: Date.now() } })).status).toBe(200);
+      for (const id of ['c1-assigned', 'c1-assigned-2']) {
+        expect((await dbA.query('select 1 from alerts where id = $1', [id])).rowCount).toBe(0);
+        expect((await dbB.query('select 1 from alerts where id = $1', [id])).rowCount).toBe(1);
+      }
+      const live = await call('GET', '/api/alerts/live', o);
+      expect([live.status, live.json.own.length, live.json.branch_code1]).toEqual([200, 2, []]);
+    } finally {
+      await ctl.query('delete from device_assignments where device_key_id = $1', [k.keyId]);
+    }
+  });
+
+  it('a key no council knows is refused at once: no council is guessed for its Code 1, reads or registration', async () => {
+    const k = await newHandset();
+    const o = { token: DEVICE, headers: { 'X-Device-Key': k.keyId, 'X-Officer-Number': '7003' } };
+    for (const context of [undefined, ctxA, ctxB]) {
+      const c1 = await call('POST', '/api/code1', { ...o, context, body: { id: 'c1-unknown', at: Date.now() } });
+      expect([c1.status, c1.json.error]).toEqual([403, 'unknown_device']);
+      expect(c1.json.message).toContain('radio');
+    }
+    for (const db of [dbA, dbB]) expect((await db.query("select 1 from alerts where id = 'c1-unknown'")).rowCount).toBe(0);
+    expect((await call('GET', '/api/alerts/live', o)).status).toBe(401);
+    // Checking the connection and for an update is public: it comes before registering or signing in (Codex, PR 179).
+    const elsewhere = await newHandset();
+    await dbB.query("insert into devices (key_id, public_jwk, officer_number, status) values ($1,$2,'7005','approved')", [elsewhere.keyId, JSON.stringify(elsewhere.publicJwk)]);
+    for (const key of [k.keyId, elsewhere.keyId]) for (const path of ['/api/health', '/api/app/release']) {
+      expect([path, (await call('GET', path, { ...o, headers: { ...o.headers, 'X-Device-Key': key } })).status]).toEqual([path, 200]);
+    }
+    expect((await call('POST', '/api/devices/register', { ...o, body: { publicJwk: k.publicJwk, officerNumber: '7003' } })).status).toBe(401);
+    expect((await dbA.query('select 1 from devices where key_id = $1', [k.keyId])).rowCount).toBe(0);
   });
 
   it('legacy requests reach the legacy context only and are counted (D25, D36)', async () => {

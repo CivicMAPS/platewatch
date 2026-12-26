@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { MapLink, Pill, Plate, Where, clock, elapsed, stamp } from '../../components/ui';
 import { OPEN, RESPONSE_LABEL, useMyAlerts, type Alert } from './alerts';
+import { HANDSET_LABEL } from './alertModel';
 import { useAlertButtons } from './useAlertButtons';
 import { useSiren } from './useSiren';
 import { feedHealth } from './feedHealth';
@@ -53,6 +54,7 @@ function Banner({ a, now }: { a: Alert; now: number }) {
           {a.hit ? <Plate plate={a.hit.plate} /> : null}
           {a.hit?.entry?.riskLevel ? <Pill tone="alert">Risk {a.hit.entry.riskLevel}</Pill> : null}
           {a.status === 'radio_requested' ? <Pill tone="alert">Radio requested by {a.acknowledgedBy}</Pill> : a.acknowledgedBy ? <Pill tone="active">Ack {a.acknowledgedBy}</Pill> : null}
+          {a.handsetStatus ? <Pill tone="alert">{HANDSET_LABEL[a.handsetStatus]}</Pill> : null}
           {a.officerResponse ? <Pill tone="active">Officer answered {RESPONSE_LABEL[a.officerResponse] ?? a.officerResponse}</Pill> : null}
         </div>
         <div className="meta">

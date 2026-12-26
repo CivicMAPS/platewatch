@@ -18,11 +18,14 @@ export interface Ctx {
   url: URL;
   params: Record<string, string>;
   /** Set by the auth guard. */
-  device?: { keyId: string | null; officerNumber?: string };
+  device?: { keyId: string; officerNumber?: string; status?: 'pending' | 'approved' | 'revoked' };
   staff?: { id: string; name: string; role: StaffRole; team: string | null; branch: string; officerNumber: string | null };
   body<T = unknown>(): Promise<T>;
   raw(limit: number): Promise<Buffer>;
 }
+
+/** What a route asks of the handset: see needDevice in app.ts. */
+export type DeviceAccess = 'approved' | 'known' | 'emergency';
 
 /** Roster roles (owner 25/11/2026). Officers use handsets; the other roles use the console. */
 export type StaffRole = 'officer' | 'dispatch' | 'team_supervisor' | 'compliance_lead';
@@ -89,7 +92,7 @@ export function applyCors(origins: readonly string[], req: IncomingMessage, res:
   if (!any && !origins.includes(origin)) return;
   res.setHeader('Access-Control-Allow-Origin', any ? '*' : origin);
   res.setHeader('Vary', 'Origin');
-  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Device-Key, X-Officer-Number, X-Content-SHA256, X-Staff-Id, X-PlateWatch-Session, X-CivicMAPS-Context, Idempotency-Key');
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Device-Key, X-Officer-Number, X-Content-SHA256, X-Staff-Id, X-PlateWatch-Session, X-CivicMAPS-Context, Idempotency-Key, X-Device-Public-Key, X-Signature-Time, X-Signature-Nonce, X-Signature-Body, X-Signature');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
   res.setHeader('Access-Control-Max-Age', '600');
 }

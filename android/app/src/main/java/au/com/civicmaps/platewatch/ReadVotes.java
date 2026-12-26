@@ -34,6 +34,8 @@ final class ReadVotes {
          * review beside the plate, never counted as another reading of the car.
          */
         final java.util.Set<String> asRead = new java.util.LinkedHashSet<>();
+        /** Silent Q tail check (QTail): measurements per plate length and character position, diagnostics only. */
+        private final Map<Integer,java.util.TreeMap<Integer,List<Double>>> tails = new HashMap<>();
         /** The plate captured for this car, once captured. */
         String captured;
         private String reported = "";
@@ -52,6 +54,24 @@ final class ReadVotes {
 
         /** Frames that read `reading` for this car. */
         int count(String reading) { Integer n = counts.get(reading); return n==null ? 0 : n; }
+
+        /** Keep one frame's measurement of the character at `position` of `reading`; NaN is not kept. */
+        void addTail(String reading,int position,double score) {
+            if (Double.isNaN(score)) return;
+            tails.computeIfAbsent(reading.length(),k -> new java.util.TreeMap<>()).computeIfAbsent(position,k -> new ArrayList<>()).add(score);
+        }
+
+        /** The measurements for readings of `length` characters, by position. */
+        Map<Integer,double[]> tails(int length) {
+            Map<Integer,double[]> out = new java.util.TreeMap<>();
+            java.util.TreeMap<Integer,List<Double>> kept = tails.get(length);
+            if (kept!=null) for (Map.Entry<Integer,List<Double>> e:kept.entrySet()) {
+                double[] v = new double[e.getValue().size()];
+                for (int i=0;i<v.length;i++) v[i] = e.getValue().get(i);
+                out.put(e.getKey(),v);
+            }
+            return out;
+        }
 
         /** When the first frame that read this car was taken, or -1 before any. */
         long firstFrameAt() { return firstFrameAt; }

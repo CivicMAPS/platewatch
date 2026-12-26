@@ -62,6 +62,10 @@ Transforms go through the CSSOM (the CSP has no `unsafe-inline` styles).
   takes the reading more frames saw, and while the car stays in view a `votes` event updates the
   counts; the review shows the most-seen reading first and the `record` diagnostic keeps the
   counts, so the next export can calibrate the review level on real frame agreement.
+- **Silent Q tail check** (owner 26/12/2026, new APK). With diagnostics on, the patrol camera measures
+  each O, 0, Q and D for the tail of a Q in every frame (`QTail.java`) and the `record` event logs the
+  result (`tails`) beside the confirmed plate. It changes no reading, score or acceptance.
+  `node scripts/patrol-calibration.mjs <export.json>` lists the scores by confirmed character.
 
 ## Landscape capture (Android, needs an APK release)
 

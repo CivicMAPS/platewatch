@@ -140,7 +140,16 @@ export interface PlateVotes {
   leader:string;
   frames:number;
   votes:Record<string, number>;
+  /** Silent Q tail check, with diagnostics on (QTail.java). */
+  tails?:TailScore[];
 }
+
+/**
+ * Owner 26/12/2026: how far the character at `at` (0 = first) looks like a Q, the middle of `frames`
+ * measurements: about 0 for O and 0, 0 or less for D, above 0 with a tail. Logged beside the plate the
+ * officer confirms and used for nothing else.
+ */
+export interface TailScore { at:number; frames:number; score:number }
 
 /**
  * The review's readings ordered by frame counts: the reading most frames saw first when more frames

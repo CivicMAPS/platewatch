@@ -988,7 +988,55 @@ public class PatrolCamera extends Plugin {
         JSObject counts = new JSObject();
         for (Map.Entry<String,Integer> c:car.votes().entrySet()) counts.put(c.getKey(),c.getValue());
         event.put("votes",counts);
+        JSArray tails = new JSArray();
+        for (Map.Entry<Integer,double[]> t:car.tails(car.captured.length()).entrySet()) {
+            JSObject one = new JSObject();
+            one.put("at",t.getKey()); one.put("frames",t.getValue().length);
+            one.put("score",Math.round(QTail.middle(t.getValue())*1000)/1000.0);
+            tails.put(one);
+        }
+        if (tails.length()>0) event.put("tails",tails);
         notifyListeners("votes",event);
+    }
+
+    /**
+     * Silent Q tail check (QTail, owner 26/12/2026): measure each O, 0, Q and D of this frame's plate.
+     * Logged only, with diagnostics on; a failure never affects the read.
+     */
+    private static void measureTails(ImageProxy frame,int rotation,Text.Line line,Rect read,String plate,ReadVotes.Car car) {
+        try {
+            Image img = frame.getImage();
+            if (img==null || frame.getFormat()!=android.graphics.ImageFormat.YUV_420_888) return;
+            StringBuilder text = new StringBuilder();
+            java.util.List<Rect> boxes = new java.util.ArrayList<>();
+            for (Text.Element element:line.getElements()) for (Text.Symbol symbol:element.getSymbols()) {
+                String c = PlateRules.fold(symbol.getText()).toUpperCase(Locale.ROOT);
+                if (c.length()!=1 || !((c.charAt(0)>='A' && c.charAt(0)<='Z') || (c.charAt(0)>='0' && c.charAt(0)<='9'))) continue;
+                text.append(c); boxes.add(symbol.getBoundingBox());
+            }
+            int[] at = QTail.positions(text.toString(),plate);
+            if (at==null) return;
+            int w = frame.getWidth(), h = frame.getHeight();
+            Image.Plane luma = img.getPlanes()[0];
+            ByteBuffer y = luma.getBuffer();
+            int row = luma.getRowStride(), pixel = luma.getPixelStride();
+            for (int i=0;i<at.length;i++) {
+                Rect box = boxes.get(at[i]);
+                if (box==null || !QTail.lookAlike(text.charAt(at[i])) || box.height()<QTail.MIN_HEIGHT) continue;
+                // A little more than the character, mostly below it, where a tail may hang.
+                Rect cut = shifted(box,read.left,read.top);
+                int side = Math.max(1,box.width()/16), end = Math.max(1,box.height()/12);
+                int[] b = FrameGeometry.clip(FrameGeometry.toBuffer(new int[]{cut.left-side,cut.top-end/2,cut.right+side,cut.bottom+end},w,h,rotation),w,h);
+                if (b==null) continue;
+                int cw = b[2]-b[0], ch = b[3]-b[1];
+                byte[] px = new byte[cw*ch];
+                for (int r=0;r<ch;r++) for (int c=0;c<cw;c++) px[r*cw+c] = y.get((b[1]+r)*row+(b[0]+c)*pixel);
+                boolean upright = rotation%180==0;
+                car.addTail(plate,i,QTail.score(QTail.upright(px,cw,ch,rotation),upright ? cw : ch,upright ? ch : cw));
+            }
+        } catch (RuntimeException ignored) {
+            // Measurement only: the reading stands without it.
+        }
     }
 
     /** Drop stale entries so the maps stay small on a long patrol. */
@@ -1106,6 +1154,7 @@ public class PatrolCamera extends Plugin {
                 lastPlateAt = now;
                 if (!seen.add(plate)) continue;
                 ReadVotes.Car car = votes.add(plate,now,vehicle ? VARIANT_WINDOW_VEHICLE_MS : VARIANT_WINDOW_WALKING_MS,at);
+                if (diagnostics) measureTails(frame,rotation,line,read,plate,car);
                 // No state read on the plate: it may be a WA 1ABC123, so the officer sees that reading too.
                 if (edgeRead!=null && !edgeRead.equals(plate) && regState.isEmpty()) car.asRead.add(edgeRead);
                 long gap = vehicle ? 900 : 1500;

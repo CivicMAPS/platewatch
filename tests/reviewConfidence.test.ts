@@ -131,7 +131,7 @@ it('counts original capture errors separately from automatic and unscored record
   const record = { kind: 'record', engine: 'patrol', captureCorrected: true, captureScore: 90 };
   const report = calibration([{ kind: 'review_auto' }, { ...record, votes: { ABC12Q: 4, ABC12O: 2 } },
     { ...record, captureScore: 89 }, { ...record, captureScore: undefined }, { ...record, engine: 'typed' }]);
-  expect(report).toEqual({ threshold: 90, automatic: 1, automaticShare: 0.25, reviewed: 2, above: 1, correctedAbove: 1, missing: 1, oVotes: 2, qVotes: 4 });
+  expect(report).toEqual({ threshold: 90, automatic: 1, automaticShare: 0.25, reviewed: 2, above: 1, correctedAbove: 1, missing: 1, oVotes: 2, qVotes: 4, tails: {} });
   expect(JSON.stringify(report)).not.toContain('ABC12');
 });
 
@@ -153,5 +153,18 @@ describe('withOqReadings: the O and Q readings of a plate are both offered at re
   it('leaves a plate with neither letter alone, a zero included', () => {
     expect(withOqReadings('ABC100', ['ABC100', 'ABD100'])).toEqual(['ABC100', 'ABD100']);
     expect(withOqReadings('', [])).toEqual([]);
+  });
+});
+
+describe('silent Q tail check in the calibration', () => {
+  it('groups the scores by the character the officer confirmed', async () => {
+    // @ts-expect-error Plain Node reporting script.
+    const { calibration } = await import('../scripts/patrol-calibration.mjs');
+    const record = (plate: string, tails: { at: number; frames: number; score: number }[]) => ({ kind: 'record', engine: 'patrol', plate, captureScore: 70, captureCorrected: false, tails });
+    expect(calibration([
+      record('AQC120', [{ at: 1, frames: 4, score: 0.4 }, { at: 5, frames: 4, score: 0.01 }]),
+      record('AQD123', [{ at: 1, frames: 2, score: 0.2 }, { at: 2, frames: 2, score: -0.1 }]),
+      record('ABC123', [{ at: 1, frames: 2, score: 0.3 }]),
+    ]).tails).toEqual({ 0: { plates: 1, lowest: 0.01, middle: 0.01, highest: 0.01 }, Q: { plates: 2, lowest: 0.2, middle: 0.4, highest: 0.4 }, D: { plates: 1, lowest: -0.1, middle: -0.1, highest: -0.1 } });
   });
 });

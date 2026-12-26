@@ -5,7 +5,7 @@
  */
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { homeCouncil } from '../../lib/backend';
-import { countDismissed, getAllObservations, getAllScans, getLists } from '../../lib/db';
+import { countDismissed, getAllObservations, getAllScans, getLists, getSharedHotLists } from '../../lib/db';
 import { alertsFor, dayOf, dayRows, scansOn, searchPlate, type AlertKind, type AlertRow, type ListHit, type PlateSearch } from '../../lib/history';
 import { formatInfringementNumber } from '../../lib/infringement';
 import { permitValidity } from '../../lib/permit';
@@ -34,8 +34,8 @@ const issuedPill = (s: ScanRecord) => html`<span class="inline-flex items-center
 
 /** Load once per view: scans (evidence blobs are references, not read), lists, timings. */
 async function loadAll(): Promise<{ scans: ScanRecord[]; lists: PlateList[]; observations: Observation[] }> {
-  const [scans, lists, observations] = await Promise.all([getAllScans(), getLists(), getAllObservations()]);
-  return { scans, lists, observations };
+  const [scans, own, shared, observations] = await Promise.all([getAllScans(), getLists(), getSharedHotLists(), getAllObservations()]);
+  return { scans, lists: [...own, ...shared], observations };
 }
 
 const listName = (lists: readonly PlateList[], id: string) => isNoList(id) ? NO_LIST.name : lists.find((l) => l.id === id)?.name ?? 'Deleted list';

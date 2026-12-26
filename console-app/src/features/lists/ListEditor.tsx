@@ -276,6 +276,7 @@ function EntryForm({ type, form, entries, onSave, onCancel, onEdit }: {
     <div className="mt-3 rounded-lg border border-civic-neutral-200 p-3" data-testid="entry-form">
       <h3 className="mb-2 text-sm font-bold">{editing ? `Edit ${editing.plate ?? ''}` : 'Add entry'}</h3>
       <div className="grid gap-3 sm:grid-cols-3">{ENTRY_FIELDS[type].map(field)}</div>
+      {type === 'hot' ? <p className="mt-2 text-[13px] text-civic-neutral-600" data-testid="hot-shared-note">Every council sees the plate, vehicle, risk level and alert message. Notes and risks stay with yours.</p> : null}
       {type === 'hot' ? (
         <fieldset className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
           <legend className="mb-1 font-semibold">Risks</legend>

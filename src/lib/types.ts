@@ -329,6 +329,8 @@ export interface HotEntry {
 
 export interface HotList extends BaseList {
   type: 'hot';
+  /** Another council's hot list, shared with this handset (`lib/sharedHotLists.ts`): its council code. */
+  sharedBy?: string;
   entries: HotEntry[];
 }
 
@@ -1065,7 +1067,7 @@ export interface HotHitPayload {
   ackDeadline: number;
   officerNumber: string;
   location: { lat: number; lng: number; accuracyM: number } | null;
-  entry: { make: string; type: string; colour: string; riskLevel: string; risks: string[]; alertMessage?: string; ownerDescription?: string };
+  entry: { make: string; type: string; colour: string; riskLevel: string; risks: string[]; alertMessage?: string; ownerDescription?: string; /** The council that listed the vehicle, when another one. */ reportedBy?: string };
   where?: { listId: string; listName: string; displayId?: string };
 }
 

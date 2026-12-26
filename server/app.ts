@@ -28,6 +28,7 @@ import { registerSafetyAliases } from './safetyAliases';
 import { ownAlertsOnly, principalOf, staffRoleOf, type Principal } from './principal';
 import { registerLists, type ListMode } from './lists';
 import { inDaySql, registerDashboard, warningsOn } from './dashboard';
+import { registerSharedHotLists } from './sharedHotLists';
 import { registerSightings } from './sightings';
 import { registerReleases, type UpdateDefaults } from './releases';
 import { ProviderUnavailable, type PaymentProvider } from './paymentProvider';
@@ -79,6 +80,8 @@ export interface Config {
    * stay on the handset, and the EnforcementMAPS list rules apply whatever `listMode` says.
    */
   listsLocal?: boolean;
+  /** Other contexts whose hot lists this one's handsets are also given (owner 26/12/2026). */
+  sharedHotLists?: () => readonly import('./sharedHotLists').HotListSource[];
   /** Published app releases for in-app updates (owner 10/12/2026): latest.json, apk/, web/. */
   releases?: PhotoStorage;
   /** The council's update defaults; a device's own device management (e.g. Intune) overrides them. */
@@ -1423,6 +1426,7 @@ export function createApp(db: Db, cfg: Config) {
   };
   registerDuty(r, db, { locationAccess: cfg.locationAccess, hosted: !!cfg.principal, principal, deviceAuth: dutyDevice, staffAuth, audit, onSignOff: cfg.onDutySignOff });
   registerLists(r, db, listMode, { needDevice, deviceOfficer, staffAuth, audit, council: cfg.council, now, timeZone: cfg.safety.timeZone, listsLocal: cfg.listsLocal === true });
+  registerSharedHotLists(r, cfg.sharedHotLists, needDevice);
   registerReleases((m, p, h) => r.on(m, p, h), cfg.releases, cfg.updateDefaults ?? {}, now);
   if (cfg.pay) registerPay(r, db, { ...cfg.pay, reviewPath: cfg.publicDir && cfg.publicNotices ? `/notices/?council=${encodeURIComponent(cfg.council)}` : undefined }, { council: cfg.council, now, photos: cfg.photos, staffAuth, audit });
   if (cfg.publicNotices && !cfg.principal) {

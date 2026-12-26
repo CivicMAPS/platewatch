@@ -64,6 +64,11 @@ and the console could not open a list to see or fix its entries. Now:
   button, Nearby and the map keep both councils, so the far side of a boundary street is not hidden.
 - **Only hot lists cross between councils**, in testing too. A list that names no council belongs
   to the council the handset is registered to.
+- **Shared hot lists** (`src/lib/sharedHotLists.ts`, `server/sharedHotLists.ts`): every handset also
+  checks plates against the other councils' hot lists. Only the plate, vehicle, risk level, alert
+  message and council code cross. The owner description, notes, risk tags, list name, officers, hits
+  and Code 1 stay with the reporting council. They are not shown on Lists, cannot be edited and are
+  not in backups; a match says "Reported by" the council. A hit is recorded by the officer's own council.
 - **Show all councils** on Lists and Choose list lifts the filter until the app restarts or the
   setting changes. The officer's own open timings always stay on the map, and still alert.
 - Notices are issued for the registered council. The issue wizard warns when the kerb recorded on the

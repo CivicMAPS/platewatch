@@ -72,6 +72,18 @@ export function autoAcceptable(q: Pick<FixQuality, 'accuracy' | 'ageMs'>, byAddr
   return q.accuracy !== null && q.ageMs !== null && q.accuracy <= metres && q.ageMs <= ms;
 }
 
+/** The position a record was saved with at the read, kept beside its id. */
+export interface SavedFix { fix?: Pick<FixQuality, 'accuracy' | 'ageMs'>; byAddress?: boolean }
+
+/**
+ * May a capture be accepted with the record saved at its read? A later shutter capture of the same car
+ * takes over the earlier record (PR #186 review), so the saved evidence must pass as well as the
+ * capture's own fix. A record without its fix goes to the officer.
+ */
+export function fixesAcceptable(capture: Pick<FixQuality, 'accuracy' | 'ageMs'>, saved: SavedFix | undefined): boolean {
+  return !!saved?.fix && autoAcceptable(saved.fix, saved.byAddress) && autoAcceptable(capture, saved.byAddress);
+}
+
 /** Short text for the officer: "±4 m · 1.2 s". */
 export function fixText(q: FixQuality): string {
   if (q.accuracy === null || q.ageMs === null) return 'No position';

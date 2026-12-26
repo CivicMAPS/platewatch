@@ -262,6 +262,11 @@ describe('a part of the side still to enter (PR 158 follow-up)', () => {
     expect(both(bay(100, {}, '100110'), bay(121, { parkingArea: '2002' }))).toEqual(['blank', 'next']);
     // The blank list's own sign is of an area the other list does not have, though they share one.
     expect(both(bay(100, ep('1001', '2002'), '100110'), bay(121, ep('2002')))).toEqual(['blank', 'next']);
+    // A council parking area and an EasyPark number are different schemes: one never contradicts the other.
+    expect(both(bay(100, { parkingArea: '637' }), bay(121, ep('3051')))).toBe('ready');
+    expect(both(bay(100, { parkingArea: '637' }, '63710'), bay(121, ep('3051')))).toBe('ready');
+    expect(both(bay(100, { parkingArea: '637' }), bay(121, { parkingArea: '637', ...ep('3051') }))).toBe('ready');
+    expect(both(bay(100, { parkingArea: '637', ...ep('3051') }), bay(121, ep('3052')))).toEqual(['blank', 'next']);
     // Without bays listed, its areas still say.
     expect(both(bay(100, {}, '100110'), { payment: { payStay: [], ...ep('2002') } })).toEqual(['blank', 'next']);
     // The same bay in either form, with or without a leading zero, or numbered the council's own way.

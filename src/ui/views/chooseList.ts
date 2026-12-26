@@ -4,7 +4,9 @@ import { getLists } from '../../lib/db';
 import { segmentName } from '../../lib/displayText';
 import { geo } from '../../lib/geo';
 import { centreFor, guessedPosition, pointsFor } from '../../lib/kerbPositions';
-import { councilInUse, councilProvider, searchHome } from '../../lib/listIndex';
+import { homeCouncil } from '../../lib/backend';
+import { inCouncil } from '../../lib/councilFilter';
+import { searchHome } from '../../lib/listIndex';
 import { isActiveList, policyContext } from '../../lib/listPolicy';
 import { nearbySegments } from '../../lib/patrolProximity';
 import { recentLists } from '../../lib/recentLists';
@@ -13,6 +15,7 @@ import type { KerbList } from '../../lib/segmentPosition';
 import type { PlateList, TimedList } from '../../lib/types';
 import type { App, View } from '../app';
 import { header, icon, LIST_TYPE_META, page } from '../components';
+import { pageCouncil } from '../councilBar';
 import { followPosition } from '../followPosition';
 import { kerbLabel, kerbStatus } from '../kerbCard';
 
@@ -50,10 +53,9 @@ export function chooseListView(_p: Record<string, string>, app: App): View {
         <ul class="card divide-y divide-neutral-200 py-1">${rows.map((l) => row(l, among, now))}</ul></section>`
     : nothing;
 
-  const search = (q: string): PlateList[] => {
+  const search = (q: string, lists: readonly PlateList[]): PlateList[] => {
     const timed = lists.filter((l): l is TimedList => l.type === 'timed');
-    const provider = councilProvider(councilInUse(app.settings.council, timed, geo.bestRecent())?.code, timed);
-    const found = searchHome(timed, q, { provider }).filter((r) => r.kind === 'match').map((r) => r.list);
+    const found = searchHome(timed, q).filter((r) => r.kind === 'match').map((r) => r.list);
     const words = q.toLowerCase().split(/\s+/);
     const others = lists.filter((l) => l.type !== 'timed').filter((l) => {
       const text = [l.name, ...(isKerb(l) ? [l.segment.street, l.segment.fromStreet, l.segment.toStreet, segmentName(l.segment.street), `RPA ${l.rpa}`] : [])].join(' ').toLowerCase();
@@ -73,16 +75,20 @@ export function chooseListView(_p: Record<string, string>, app: App): View {
     render() {
       const now = Date.now();
       const q = query.trim();
-      const kerbs = lists.filter(isKerb);
+      const council = pageCouncil(app, lists);
+      const mine = lists.filter((l) => inCouncil(l, council.shown, homeCouncil()));
+      // On Automatic, what is around the handset keeps both councils (the far side of a boundary street).
+      const kerbs = (app.settings.council ? mine : lists).filter(isKerb);
       const near = loaded && !q && geo.state.status === 'fix' ? nearbySegments(kerbs, pointsFor, geo.state.fix, now, app.settings.accuracyWarnMetres, centreFor, guessedPosition) : null;
       const byId = new Map(kerbs.map((l) => [l.id, l]));
       const rows = (ids: ReadonlySet<string>) => (near?.order ?? []).filter((id) => ids.has(id)).map((id) => byId.get(id)!);
-      const results = q ? search(q) : [];
+      const results = q ? search(q, mine) : [];
       const shown = results.slice(0, MAX_RESULTS);
-      const recent = q ? [] : recentLists(lists).filter((l) => !near?.ids.has(l.id));
+      const recent = q ? [] : recentLists(mine).filter((l) => !near?.ids.has(l.id));
       const among = q ? shown.filter(isKerb) : [...(near?.order ?? []).map((id) => byId.get(id)!), ...recent.filter(isKerb)];
       return html`${header({ title: 'Choose list', back: () => app.navigate('/') })}
         ${page(html`
+          ${loaded ? council.bar : nothing}
           <label class="relative block">
             <span class="sr-only">Search lists</span>
             <span class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-neutral-500">${icon('search')}</span>

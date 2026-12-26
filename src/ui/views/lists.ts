@@ -17,8 +17,10 @@ import type { ListType, Observation, PermitZoneList, PlateList, TimedList } from
 import { idBlock, kerbHead, kerbLines, kerbRest, segmentLabel, SHOWN_ON_CARD, statusChip } from '../kerbCard';
 import type { App, View } from '../app';
 import { canImportOnDevice, creatableListTypes, isActiveList, policyContext, temporaryLists } from '../../lib/listPolicy';
-import { backendState, onBackendChange } from '../../lib/backend';
+import { backendState, homeCouncil, onBackendChange } from '../../lib/backend';
 import { host } from '../../lib/host';
+import { inCouncil } from '../../lib/councilFilter';
+import { pageCouncil } from '../councilBar';
 import { emptyState, header, icon, inlineItems, LIST_TYPE_META, page, statusPill, typeChip, type IconName } from '../components';
 
 
@@ -38,7 +40,10 @@ function assignedToArea(list: PlateList, rpas: string[]): boolean {
  * the finder. Timed lists are grouped by patrol zone and road segment.
  */
 export function listsView(_p: Record<string, string>, app: App): View {
+  /** Every list in force on the handset; `lists` is what the council in use leaves (owner 26/12/2026). */
+  let allLists: PlateList[] = [];
   let lists: PlateList[] = [];
+  let indexed: { of: PlateList[]; council: string; home: string } | null = null;
   const rpasByList = new Map<string, string[]>();
   const rpaCounts = new Map<string, number>();
   const unassigned = new Set<string>();
@@ -88,8 +93,20 @@ export function listsView(_p: Record<string, string>, app: App): View {
   const load = async () => {
     // In EnforcementMAPS an officer list lasts for its day only (OQ26-5).
     const all = await getLists();
-    lists = all.filter((l) => isActiveList(l, policy));
+    allLists = all.filter((l) => isActiveList(l, policy));
     temporaryCount = temporaryLists(all, policy).length;
+    const observations = await getAllObservations();
+    active = observations.filter((o) => o.status === 'active');
+    loaded = true;
+    app.update();
+  };
+
+  /** Narrow to one council ('' = all) and recount the areas, when either has changed. */
+  const narrowTo = (council: string) => {
+    const home = homeCouncil();
+    if (indexed?.of === allLists && indexed.council === council && indexed.home === home) return;
+    indexed = { of: allLists, council, home };
+    lists = allLists.filter((l) => inCouncil(l, council, home));
     rpasByList.clear();
     rpaCounts.clear();
     unassigned.clear();
@@ -101,10 +118,6 @@ export function listsView(_p: Record<string, string>, app: App): View {
       if (list.type === 'timed' && list.roadReference && isPlaceholderList(list)) referenceRoads++;
       else if (!assignedToArea(list, rpas)) unassigned.add(list.id);
     }
-    const observations = await getAllObservations();
-    active = observations.filter((o) => o.status === 'active');
-    loaded = true;
-    app.update();
   };
 
   const assignmentKey = () => {
@@ -393,7 +406,7 @@ export function listsView(_p: Record<string, string>, app: App): View {
       if (!geo.watching) { geo.start(); geoStarted = true; }
       void loadRoadReference().then(() => app.update());
       await load();
-      void placeUnknownKerbs(lists.filter((l): l is TimedList | PermitZoneList => l.type === 'timed' || l.type === 'permit_zone'), () => app.update());
+      void placeUnknownKerbs(allLists.filter((l): l is TimedList | PermitZoneList => l.type === 'timed' || l.type === 'permit_zone'), () => app.update());
       timer = window.setInterval(() => app.update(), 30_000);
     },
     unmount() {
@@ -405,6 +418,8 @@ export function listsView(_p: Record<string, string>, app: App): View {
     },
     render() {
       const now = Date.now();
+      const council = pageCouncil(app, allLists);
+      narrowTo(council.shown);
       // Imported permit zones carry their kerb's patrol zone too (an RPA's PZ kerbs).
       const kerbs = lists.filter((list): list is TimedList | PermitZoneList => list.type === 'timed' || list.type === 'permit_zone');
       const zones = patrolZones(kerbs);
@@ -422,17 +437,17 @@ export function listsView(_p: Record<string, string>, app: App): View {
         : rpa ? rpasByList.get(list.id)?.includes(rpa) : !!q || unassigned.has(list.id));
       const shown = (l: PlateList) => !showOnly.size || (showOnly.has('pz') && permitZoneNow(l, now)) || (showOnly.has('lz') && hasLoadingZone(l));
       const nearby = nearbyMode.has(app);
+      // On Automatic, Nearby keeps both councils: the far side of a boundary street is not hidden.
+      const nearKerbs = app.settings.council ? kerbs : allLists.filter((l): l is TimedList | PermitZoneList => l.type === 'timed' || l.type === 'permit_zone');
       const near = nearby && !q && geo.state.status === 'fix'
-        ? nearbySegments(kerbs, pointsFor, geo.state.fix, now, app.settings.accuracyWarnMetres, centreFor, guessedPosition) : null;
-      const filter = near && kerbs.some(l => near.ids.has(l.id) && shown(l)) ? near : null;
+        ? nearbySegments(nearKerbs, pointsFor, geo.state.fix, now, app.settings.accuracyWarnMetres, centreFor, guessedPosition) : null;
+      const filter = near && nearKerbs.some(l => near.ids.has(l.id) && shown(l)) ? near : null;
       // Owner 16/12/2026: Nearby follows the handset over every kerb list, whatever area is chosen.
       const kinded = filter
-        ? [...scope.filter(l => shown(l) && l.type !== 'timed' && l.type !== 'permit_zone'), ...kerbs.filter(l => filter.ids.has(l.id) && shown(l))]
+        ? [...scope.filter(l => shown(l) && l.type !== 'timed' && l.type !== 'permit_zone'), ...nearKerbs.filter(l => filter.ids.has(l.id) && shown(l))]
         : scope.filter(shown);
       const timedAll = lists.filter((list): list is TimedList => list.type === 'timed');
-      // Council in use (owner): Settings, then the loaded lists' council, then GPS.
-      const council = councilInUse(app.settings.council, timedAll, geo.bestRecent());
-      const provider = councilProvider(council?.code, timedAll);
+      const provider = councilProvider(councilInUse(council.code, timedAll, '')?.code, timedAll);
       const searched = searchHome(kinded.filter((list): list is TimedList => list.type === 'timed'), query, { categories, provider });
       // A value picked from the browser (and not since edited): only the lists that carry it exactly, whatever the row kind.
       const pick = picked && query === picked.query ? picked : null;
@@ -449,13 +464,14 @@ export function listsView(_p: Record<string, string>, app: App): View {
           title: 'Lists',
           back: () => app.navigate('/'),
           actions: html`
-            ${loaded && (lists.length || !canCreate) ? html`<button type="button" class="btn-chrome" aria-label="Add list" data-testid="header-new-list" @click=${() => app.navigate('/new')}>${icon('plus')}</button>` : nothing}
+            ${loaded && (allLists.length || !canCreate) ? html`<button type="button" class="btn-chrome" aria-label="Add list" data-testid="header-new-list" @click=${() => app.navigate('/new')}>${icon('plus')}</button>` : nothing}
             ${canImport ? html`<button type="button" class="btn-chrome" aria-label="Import lists" data-testid="header-import" @click=${() => app.navigate('/import')}>${icon('upload')}</button>` : nothing}
             <button type="button" class="btn-chrome" aria-label="Text reader" @click=${() => app.navigate('/text')}>${icon('text')}</button>
           `,
         })}
         ${page(html`
-          ${loaded && kerbs.length ? html`<button type="button" data-testid="home-nearby" class="${nearby ? 'btn-primary' : 'btn-secondary'} mb-2 min-h-11 w-full"
+          ${loaded ? council.bar : nothing}
+          ${loaded && nearKerbs.length ? html`<button type="button" data-testid="home-nearby" class="${nearby ? 'btn-primary' : 'btn-secondary'} mb-2 min-h-11 w-full"
             aria-pressed=${nearby} @click=${() => {
               if (nearby) nearbyMode.delete(app); else nearbyMode.add(app);
               scheduleNearbyExpiry();
@@ -464,7 +480,7 @@ export function listsView(_p: Record<string, string>, app: App): View {
             ${nearby ? nearbyStatus(filter, q) : nothing}` : nothing}
           ${!loaded
             ? html`<p class="text-neutral-600">Loading…</p>`
-            : lists.length === 0
+            : allLists.length === 0
               ? emptyState(
                   'No lists yet',
                   canImport ? 'Import lists from a file, or create a timed list, permit zone, hot list or allow list to start scanning number plates.' : 'Lists applied from CommandMAPS appear here. You can also create a timed list for today.',

@@ -9,6 +9,8 @@ import { formatInfringementNumber, type InfringementHandoff } from '../lib/infri
 import { evidenceCount, issueProblems, MIN_EVIDENCE_IMAGES, offenceAtFor, offenceChoices, SERVICE_LABEL, timeFromFor, variantFor, type WizardValues } from '../lib/issuance';
 import { offenceChipText, type OffenceCode } from '../lib/offence';
 import type { WizardOutcome } from '../lib/backend';
+import type { CouncilWarning } from '../lib/councilFilter';
+import { councilName } from '../lib/listIndex';
 import { banner, plateBadge } from './components';
 import { addEvidencePhoto, discardEvidencePhotos, evidencePhotoBlob } from '../lib/evidencePhotos';
 import type { EvidencePhoto, ServiceMethod } from '../lib/types';
@@ -28,7 +30,7 @@ const stamp = (iso: string | number) => {
 };
 const ROLE: Record<string, string> = { first_sighting: 'First sighting', current_scan: 'This scan' };
 
-export function openInfringementWizard(args: { handoff: InfringementHandoff; number: string; initial?: Partial<WizardValues>; reissueOf?: string }): Promise<WizardOutcome> {
+export function openInfringementWizard(args: { handoff: InfringementHandoff; number: string; initial?: Partial<WizardValues>; reissueOf?: string; councilWarning?: CouncilWarning | null }): Promise<WizardOutcome> {
   const h = args.handoff;
   const loc = h.location as Record<string, unknown>;
   const veh = h.vehicle as Record<string, unknown>;
@@ -217,7 +219,8 @@ export function openInfringementWizard(args: { handoff: InfringementHandoff; num
               <h2 id="wiz-title" class="mt-1 text-lg font-bold text-neutral-900">${STEPS[step]}</h2>
               <p class="mt-1 font-plate text-sm text-neutral-700">I-N ${formatInfringementNumber(args.number)}</p>
             </header>
-            <div class="min-h-0 flex-1 overflow-auto p-4 text-sm text-neutral-800">${body()}</div>
+            <div class="min-h-0 flex-1 overflow-auto p-4 text-sm text-neutral-800">${args.councilWarning && (step === 0 || last)
+              ? html`<div class="mb-3">${banner('alert', `This notice is from ${councilName(args.councilWarning.issuing)}`, `The council in use here is ${councilName(args.councilWarning.inUse)}.`, 'wiz-council')}</div>` : nothing}${body()}</div>
             <footer class="grid grid-cols-[auto_1fr_1fr] gap-2 border-t border-neutral-200 p-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
               <button type="button" class="btn-ghost" data-testid="wiz-cancel" ?disabled=${photoBusy} @click=${() => { if (window.confirm(`Cancel this infringement? Number ${formatInfringementNumber(args.number)} is consumed and cannot be used again.`)) finish({ action: 'cancel' }); }}>Cancel</button>
               <button type="button" class="btn-secondary" data-testid="wiz-back" ?disabled=${step === 0 || photoBusy} @click=${() => { step -= 1; draw(); }}>Back</button>

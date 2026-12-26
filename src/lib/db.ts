@@ -530,6 +530,17 @@ export async function expireObservations(ids: readonly string[], at: number): Pr
 /* ────────────────────────────── Scans ────────────────────────────── */
 
 /**
+ * A screen's copy of a record, about to be written, with the make saved on the record since it was
+ * read: a late badge or logo read must not be lost to the officer's next tap (Codex P2 on PR #178).
+ * Not over a vehicle the officer set, nor from another plate.
+ */
+async function withStoredMake(scans: { get(id: string): Promise<ScanRecord | undefined> }, scan: ScanRecord): Promise<ScanRecord> {
+  if (scan.vehicleRead?.make) return scan;
+  const now = await scans.get(scan.id);
+  return now?.key === scan.key ? withReadMake(scan, now.vehicleRead?.make ?? '', now.vehicleRead?.makeSource) : scan;
+}
+
+/**
  * Save a scan (and its timing), plus any extra outbox jobs that must not exist without it, atomically.
  * Field test 2026-12-07 1.2: a scan no longer closes the plate's timings elsewhere on its own; the
  * officer confirms (confirmSeenElsewhere).
@@ -541,7 +552,7 @@ export async function saveScan(scan: ScanRecord, observation?: Observation, also
     const reviewKey = 'patrolReview:' + scan.id;
     if (review) await tx.objectStore('kv').put(review, reviewKey);
     else if (scan.reviewAuto || scan.supersededAtReview) await tx.objectStore('kv').delete(reviewKey);
-    await tx.objectStore('scans').put(scan);
+    await tx.objectStore('scans').put(await withStoredMake(tx.objectStore('scans'), scan));
     // A provisional permit must survive a restart but cannot be published until
     // late frame votes are settled and review accepts or supersedes it.
     if (review?.observationId !== null) await queue(tx.objectStore('outbox'), 'scan', scan.id);
@@ -608,8 +619,8 @@ export async function savePermitOnScan<T extends { scan: ScanRecord; flag: Plate
  * A make read after the sighting was saved, on it and its timing's other sightings: blanks only.
  * Nothing when the source has a make by now or the officer set its vehicle (review PW06).
  */
-export async function fillTimingMake(scanId: string, plate: string, make: string): Promise<number> {
-  return updateTimingSightings(scanId, plate, (row) => withReadMake(row, make), true);
+export async function fillTimingMake(scanId: string, plate: string, make: string, makeSource?: 'logo'): Promise<number> {
+  return updateTimingSightings(scanId, plate, (row) => withReadMake(row, make, makeSource), true);
 }
 
 /**
@@ -668,7 +679,7 @@ export async function confirmSeenElsewhere(args: { closeIds: readonly string[]; 
     closed.push(done);
   }
   if (args.start) {
-    await tx.objectStore('scans').put(args.start.scan);
+    await tx.objectStore('scans').put(await withStoredMake(tx.objectStore('scans'), args.start.scan));
     await queue(outbox, 'scan', args.start.scan.id);
     await timings.put(args.start.observation);
     await queue(outbox, 'observation', args.start.observation.id);
@@ -968,7 +979,7 @@ export async function dropFlagIf(key: string, applies: (f: PlateFlag | undefined
  */
 export async function dismissOverstay(args: { scan: ScanRecord; observation: Observation; flag?: PlateFlag }): Promise<void> {
   const tx = (await db()).transaction(['scans', 'observations', 'flags', 'kv', 'outbox'], 'readwrite');
-  await tx.objectStore('scans').put(args.scan);
+  await tx.objectStore('scans').put(await withStoredMake(tx.objectStore('scans'), args.scan));
   await tx.objectStore('observations').put(args.observation);
   await queue(tx.objectStore('outbox'), 'scan', args.scan.id);
   await queue(tx.objectStore('outbox'), 'observation', args.observation.id);

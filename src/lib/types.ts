@@ -771,7 +771,7 @@ export interface ScanRecord {
    * Make (from badge or model text), paint colour and state of registration (from the state
    * printed on the plate) read from the capture, kept apart from the plate; they pre-fill the infringement hand-off for the officer to confirm (vehicleRead.ts).
    */
-  vehicleRead?: { make?: string; colour?: string; registrationState?: string; stateSource?: 'ocr' | 'inferred' | 'officer' };
+  vehicleRead?: { make?: string; makeSource?: 'logo'; colour?: string; registrationState?: string; stateSource?: 'ocr' | 'inferred' | 'officer' };
   /**
    * Field test 2026-12-08 item 3: where `vehicleRead`'s make and colour came from. `inherited`: a
    * re-sighting takes them from the first sighting; `officer`: set or confirmed in the pickers.
@@ -984,6 +984,8 @@ export interface Settings {
   cameraZoom: number;
   /** Record field diagnostics on this device (see src/lib/diagnostics.ts). */
   diagnostics: boolean;
+  /** Phone test (design 24/12/2026, step 3): read the make from the vehicle's logo too. Android app only. */
+  logoReader: boolean;
   /** CivicMAPS display theme: light civic surfaces, or the design system's low-light dark theme. */
   theme: 'light' | 'dark';
   /**
@@ -1011,7 +1013,7 @@ export interface Settings {
    * side's return (never a sound). The return itself always rings once.
    */
   alarmHeadsUp: boolean;
-  /** Field test 2026-12-07 item 5: council in use for home search ('' = from the loaded lists, then GPS). */
+  /** Field test 2026-12-07 item 5: council in use ('' = Automatic, from GPS); what it narrows is in councilFilter.ts. */
   council: string;
 }
 
@@ -1026,6 +1028,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cameraZoom: 1,
   // On during the development field-test stage; turn the default off before production.
   diagnostics: true,
+  logoReader: false,
   theme: 'light',
   officerNumber: '',
   backendUrl: '',

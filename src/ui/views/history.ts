@@ -4,6 +4,7 @@
  * (35g). Every screen is a query over the records on this device (`src/lib/history.ts`).
  */
 import { html, nothing, type TemplateResult } from 'lit-html';
+import { homeCouncil } from '../../lib/backend';
 import { countDismissed, getAllObservations, getAllScans, getLists } from '../../lib/db';
 import { alertsFor, dayOf, dayRows, scansOn, searchPlate, type AlertKind, type AlertRow, type ListHit, type PlateSearch } from '../../lib/history';
 import { formatInfringementNumber } from '../../lib/infringement';
@@ -265,7 +266,7 @@ export function plateView(p: Record<string, string>, app: App, tab: 'summary' | 
               ? html`<p class="text-sm text-neutral-600" data-testid="shared-history-error">Not available: ${shared.message}</p>`
               : shared.rows.length
                 ? html`<ul class="card divide-y divide-neutral-200 py-1">${shared.rows.map((x) => html`<li class="flex flex-wrap items-center gap-2 py-2 text-sm" data-testid="shared-sighting">
-                    <span class="font-plate">${formatDateTime(x.capturedAt)}</span><span class="text-neutral-700">${x.outcome.replace(/_/g, ' ')}</span>${x.officerNumber ? html`<span class="text-neutral-600">Officer <span class="font-plate">${x.officerNumber}</span></span>` : nothing}</li>`)}</ul>`
+                    <span class="font-plate">${formatDateTime(x.capturedAt)}</span><span class="text-neutral-700">${x.outcome.replace(/_/g, ' ')}</span><span class="font-plate text-neutral-600">${homeCouncil().toUpperCase()}</span></li>`)}</ul>`
                 : html`<p class="text-sm text-neutral-600">No sightings by other officers.</p>`}
         </section>`;
   const didYouMean = () =>

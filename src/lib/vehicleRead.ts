@@ -292,11 +292,12 @@ export function readMakeNear(lines: readonly (Box & { text: string })[], plate: 
  */
 export type StateSource = 'ocr' | 'inferred' | 'officer';
 
-export type VehicleRead = { make?: string; colour?: string; registrationState?: string; stateSource?: StateSource };
+/** `makeSource`: only when the logo alone gave the make; otherwise it came from badge text or, by `vehicleSource`, the officer. */
+export type VehicleRead = { make?: string; makeSource?: 'logo'; colour?: string; registrationState?: string; stateSource?: StateSource };
 
 /** Make, colour and state read from a capture, as stored on the scan record (empty fields left out). */
-export function vehicleRead(make: string, colour: string, registrationState = '', stateSource?: StateSource): VehicleRead | undefined {
-  const out = { ...(make ? { make } : {}), ...(colour ? { colour } : {}), ...(registrationState ? { registrationState, ...(stateSource ? { stateSource } : {}) } : {}) };
+export function vehicleRead(make: string, colour: string, registrationState = '', stateSource?: StateSource, makeSource?: 'logo'): VehicleRead | undefined {
+  const out = { ...(make ? { make, ...(makeSource ? { makeSource } : {}) } : {}), ...(colour ? { colour } : {}), ...(registrationState ? { registrationState, ...(stateSource ? { stateSource } : {}) } : {}) };
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -304,9 +305,9 @@ export function vehicleRead(make: string, colour: string, registrationState = ''
  * A record with a make read after it was saved (a late patrol badge, or its photo). Fills a blank
  * only: never over a make already there, nor on a sighting whose vehicle the officer set.
  */
-export function withReadMake<T extends { vehicleRead?: VehicleRead; vehicleSource?: 'inherited' | 'officer' }>(scan: T, make: string): T {
+export function withReadMake<T extends { vehicleRead?: VehicleRead; vehicleSource?: 'inherited' | 'officer' }>(scan: T, make: string, makeSource?: 'logo'): T {
   if (!make || scan.vehicleRead?.make || scan.vehicleSource === 'officer') return scan;
-  return { ...scan, vehicleRead: { ...scan.vehicleRead, make } };
+  return { ...scan, vehicleRead: { ...scan.vehicleRead, make, ...(makeSource ? { makeSource } : {}) } };
 }
 
 /**
@@ -326,6 +327,7 @@ export function areaStateOf(list: { type: string; areaState?: string } | null | 
 /** Two reads of one vehicle merged (later wins), except that a state read on the plate beats an inferred one. */
 export function mergeReads(earlier: VehicleRead | undefined, later: VehicleRead | undefined): VehicleRead {
   const out: VehicleRead = { ...earlier, ...later };
+  if (later?.make && !later.makeSource) delete out.makeSource;
   if (later?.stateSource === 'inferred' && earlier?.stateSource !== 'inferred' && earlier?.registrationState) {
     out.registrationState = earlier.registrationState;
     if (earlier.stateSource) out.stateSource = earlier.stateSource;
@@ -344,7 +346,7 @@ export function inheritVehicle(first: VehicleRead | undefined, auto: VehicleRead
   const merged = mergeReads(first, auto);
   delete merged.make;
   delete merged.colour;
-  return vehicleRead(first?.make ?? '', first?.colour ?? '', merged.registrationState ?? '', merged.stateSource);
+  return vehicleRead(first?.make ?? '', first?.colour ?? '', merged.registrationState ?? '', merged.stateSource, first?.makeSource);
 }
 
 /**

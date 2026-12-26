@@ -1,3 +1,4 @@
+import type { LogoRead } from './logoMake';
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import type { NoReadChoice, RegoCheck } from './regoCheck';
 import type { TextLine } from './nativeOcr';
@@ -198,6 +199,8 @@ interface PatrolPlugin {
   release(options:{path:string}):Promise<void>;
   /** ML Kit text lines in a JPEG data URL, in image pixels. */
   readText(options:{image:string}):Promise<{lines:TextLine[]; width:number; height:number; durationMs:number}>;
+  /** The make from the logo in a JPEG data URL of the area above a plate (logoMake.ts); `why` is `hot` when the phone is too warm to read it now. */
+  readLogo(options:{image:string}):Promise<LogoRead>;
   deviceStatus():Promise<DeviceStatus>;
   /** WS3 3.5: notifications and "Manage app if unused" ("on" = Android may remove permissions after months unused). */
   /** `alarmsBlockedByDnd`: Do Not Disturb is on and blocks alarms, so alerts are silent (Android 15+ will not let the app lift it). */

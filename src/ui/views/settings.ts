@@ -5,8 +5,8 @@ import { createRef, ref } from 'lit-html/directives/ref.js';
 import { createBackup, readBackup, restoreParsed, restoreSummary } from '../../lib/backup';
 import { parseImportFile } from '../../lib/importer';
 import { manualPermitFlag, observedPermitKeys } from '../../lib/permitList';
-import { countDismissed, enqueueAll, purgeScansOlderThan, putPermitFlags } from '../../lib/db';
-import { BackendError, backendSettingsChanged, backendState, council, holdSync, onBackendChange, registerDevice, releaseHeldRecords, resolveRefusedRecord, syncNow, testConnection } from '../../lib/backend';
+import { countDismissed, enqueueAll, getLists, purgeScansOlderThan, putPermitFlags } from '../../lib/db';
+import { BackendError, backendSettingsChanged, backendState, council, holdSync, homeCouncil, onBackendChange, registerDevice, releaseHeldRecords, resolveRefusedRecord, syncNow, testConnection } from '../../lib/backend';
 import { clearDiagnostics, countDiagnostics, diagnosticsExport } from '../../lib/diagnostics';
 import { auditExport, auditTrailEnabled } from '../../lib/audit';
 import { saveFile } from '../../lib/files';
@@ -22,12 +22,14 @@ import { logoPhotos } from '../logoPhotos';
 import { offlineMaps } from '../offlineMaps';
 import { LEAD_MAX_MIN, LEAD_MIN_MIN, leadMinutes } from '../../lib/segmentAlarm';
 import { councilName } from '../../lib/listIndex';
+import { councilChosen, councilCount } from '../../lib/councilFilter';
+import { setScanPick } from '../../lib/scanTarget';
 import { canPrint, choosePrinter, chosenPrinter, noticeWording, pairedPrinters, saveNoticeWording, type NoticeWording, type PairedPrinter } from '../../lib/printer';
 import { NOTICE_LEAD_IN_DEFAULT, NOTICE_TERMS_PENDING } from '../../lib/zpl';
 import { UPDATE_STEP_TEXT, applyStagedUpdate, checkForUpdates, installApk, InstallNotAllowed, onUpdateStatus, openInstallSettings, updateStatus } from '../../lib/appUpdate';
 import { currentUpdatePolicy, describeUpdatePolicy, isAndroidApp, onManagedConfigChange, type UpdatePolicy } from '../../lib/updatePolicy';
 import { alarmPermissions, openAlarmSettings } from '../../lib/segmentAlarmRuntime';
-import { canImportOnDevice, canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
+import { canImportOnDevice, canRemoveTagsOnDevice, isActiveList, policyContext } from '../../lib/listPolicy';
 import { feedback } from '../../lib/feedback';
 import { accountState, reload as reloadAccount, setCode26, signedInOfficer, signOffDuty, signOnCode2, signOutHere } from '../../lib/account';
 
@@ -85,6 +87,18 @@ export function settingsView(_p: Record<string, string>, app: App): View {
   let diagCount = 0;
   /** Zebra printer for the street notice (owner 09/12/2026). */
   const controls = printerControls(() => app.update());
+  /** Said once under the menu after the council changes (owner 26/12/2026). */
+  let councilNote = '';
+  const chooseCouncil = async (council: string) => {
+    await app.updateSettings({ council });
+    councilChosen(council);
+    setScanPick(null);
+    const policy = policyContext();
+    const n = council ? councilCount((await getLists()).filter((l) => isActiveList(l, policy)), council, homeCouncil()) : 0;
+    if (app.settings.council !== council) return;
+    councilNote = !council ? 'Follows GPS' : n ? `${n.toLocaleString('en-AU')} list${n === 1 ? '' : 's'}` : 'No lists on this handset';
+    app.update();
+  };
   let printer: PairedPrinter | undefined;
   let printers: PairedPrinter[] | null = null;
   let printerError = '';
@@ -635,10 +649,11 @@ export function settingsView(_p: Record<string, string>, app: App): View {
       <label class="block">
         <span class="field-label">Council in use</span>
         <select class="field" data-testid="council" .value=${s.council}
-          @change=${(e: Event) => void app.updateSettings({ council: (e.target as HTMLSelectElement).value })}>
-          <option value="" ?selected=${!s.council}>Automatic (lists, then GPS)</option>
+          @change=${(e: Event) => void chooseCouncil((e.target as HTMLSelectElement).value)}>
+          <option value="" ?selected=${!s.council}>Automatic (GPS)</option>
           ${['com', 'copp'].map((c) => html`<option value=${c} ?selected=${c === s.council}>${councilName(c)}</option>`)}
         </select>
+        <span class="text-sm font-semibold" role="status" data-testid="council-note">${councilNote}</span>
       </label>
       <label class="block">
         <span class="field-label">Default state of registration</span>
@@ -776,6 +791,8 @@ export function settingsView(_p: Record<string, string>, app: App): View {
     diagnostics: (s) => html`<section class="card grid gap-3" data-testid="diagnostics">
       ${toggle('Record diagnostics', s.diagnostics, (v) => void app.updateSettings({ diagnostics: v }))}
       <p class="text-sm text-neutral-600">${diagCount} event(s) on this device. Shown as DIAG on the camera.</p>
+      ${hasPatrol() ? html`${toggle('Read make from logo (test)', s.logoReader, (v) => void app.updateSettings({ logoReader: v }), 'logo-reader')}
+        ${s.logoReader ? html`<p class="text-xs text-neutral-600">Taught partly with the Vehicle Make Image Dataset by N. Boonsirisumpun and O. Surinta (CC BY 4.0).</p>` : nothing}` : nothing}
       <button type="button" class="btn-secondary" ?disabled=${busy || !diagCount} @click=${() => void exportDiagnostics()}>${icon('share')} Export diagnostics</button>
       <button type="button" class="btn-secondary" ?disabled=${!diagCount} @click=${() => void clearDiag()}>${icon('trash')} Clear diagnostics</button>
       ${auditTrailEnabled()

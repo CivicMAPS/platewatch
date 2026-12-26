@@ -3,7 +3,7 @@
  * (patrol zone number or name, RPA, road segment, parking area, bay sign, EasyPark area, PayStay
  * zone, meter ID), and grouping by patrol zone, then road segment name.
  */
-import type { GeoFix, PermitZoneList, PlateList, TimedList } from './types';
+import type { PermitZoneList, PlateList, TimedList } from './types';
 import { compareSegments } from './displayText';
 import { periodInForce, permitZoneInForce } from './restriction';
 
@@ -398,26 +398,16 @@ export interface CouncilInUse {
 }
 
 /**
- * The council in use (owner): the settings choice wins, then the loaded lists' council, then GPS
- * (the council of the nearest list with bay positions, within 2 km).
+ * The council in use (owner 26/12/2026): the settings choice, then the council GPS is in
+ * (`councilHere`), then, without a position, the one most loaded lists belong to.
  */
-export function councilInUse(setting: string | undefined, lists: readonly TimedList[], fix: Pick<GeoFix, 'latitude' | 'longitude'> | null): CouncilInUse | null {
+export function councilInUse(setting: string | undefined, lists: readonly TimedList[], here: string): CouncilInUse | null {
   if (setting?.trim()) return { code: setting.trim().toLowerCase(), source: 'settings' };
+  if (here) return { code: here, source: 'gps' };
   const counts = new Map<string, number>();
   for (const l of lists) { const c = councilOf(l); if (c) counts.set(c, (counts.get(c) ?? 0) + 1); }
   const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-  if (ranked.length && (ranked.length === 1 || ranked[0]![1] > ranked[1]![1])) return { code: ranked[0]![0], source: 'list' };
-  if (!fix) return null;
-  let best: { code: string; d: number } | null = null;
-  for (const l of lists) {
-    const c = councilOf(l);
-    if (!c) continue;
-    for (const p of l.bayPoints ?? []) {
-      const d = Math.hypot((p.lat - fix.latitude) * 111_320, (p.lng - fix.longitude) * 111_320 * Math.cos((fix.latitude * Math.PI) / 180));
-      if (d <= 2_000 && (!best || d < best.d)) best = { code: c, d };
-    }
-  }
-  return best ? { code: best.code, source: 'gps' } : null;
+  return ranked.length && (ranked.length === 1 || ranked[0]![1] > ranked[1]![1]) ? { code: ranked[0]![0], source: 'list' } : null;
 }
 
 /** How the council takes payment, from its lists: PayStay zones, or EasyPark / parking areas. */

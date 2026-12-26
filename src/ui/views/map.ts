@@ -12,7 +12,7 @@ import { html, nothing, type TemplateResult } from 'lit-html';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { createRef, ref } from 'lit-html/directives/ref.js';
 import { getAllActiveObservations, getList, getLists, getScan, getSettings } from '../../lib/db';
-import { backendState, onBackendChange } from '../../lib/backend';
+import { backendState, homeCouncil, onBackendChange } from '../../lib/backend';
 import { escalatedCode1, onSafetyChange, raiseCode1, safetyState } from '../../lib/safety';
 import { nearbyMode, nearbyRadius, nearbyWork, SIDE_LABEL, streetSide } from '../../lib/patrolProximity';
 import { periodInForce } from '../../lib/restriction';
@@ -22,6 +22,7 @@ import { zoneDirectory, type ZoneDetail } from '../../lib/zoneDirectory';
 import type { ZoneFeature } from '../../lib/geometryImport';
 import { googleMapsConfigured, historyMapId, loadGoogleMaps, onMapsAuthFailure } from '../../lib/googleMaps';
 import { host } from '../../lib/host';
+import { councilArea, inCouncil, takeMapMove } from '../../lib/councilFilter';
 import { centreFor, loadRoadReference, pointsFor } from '../../lib/kerbPositions';
 import {
   accuracyRadius, besideKerb, patrolFocus, patrolPosition, assignedZoneId, currentZoneId, frameAround, inZone, lineWithin, orderAlong, PIN_CLASSES, PIN_LABELS, pinState, SEGMENT_STYLES,
@@ -116,6 +117,8 @@ export function mapView(_params: Record<string, string>, app: App): View {
   let directory = new Map<string, ZoneDetail>();
   const zoneColour = (z: ZoneFeature) => directory.get(z.properties.zoneId)?.colour;
   let streetMode = false;
+  /** Every mapped list; `segments` is what the council chosen in Settings leaves, plus open timings. */
+  let allSegments: Segment[] = [];
   let segments: Segment[] = [];
   /** Open timings, and one pin per segment drawn from them (owner, 15/12/2026). */
   let timings: Timing[] = [];
@@ -246,7 +249,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
   let drawn: { remove(): void }[] = [];
 
   const here = (): LatLng | null => (fix ? { lat: fix.latitude, lng: fix.longitude } : null);
-  const segmentLines = () => new Map(segments.map(seg => [seg.id, seg.points]));
+  const segmentLines = () => new Map(allSegments.map(seg => [seg.id, seg.points]));
   const segmentLabel = (listId: string) => {
     const list = listsById.get(listId);
     return list ? autoSegmentName(list.segment) || list.name : 'Segment';
@@ -332,14 +335,22 @@ export function mapView(_params: Record<string, string>, app: App): View {
     }))).filter((t): t is Timing => !!t);
     if (disposed || reloadPending) return;
     listsById = nextLists;
-    segments = nextSegments;
+    allSegments = nextSegments;
     timings = nextTimings;
+    const keep = new Set([...timings.map((t) => t.observation.listId), requested, choice?.listId]);
+    const inUse = (id: string) => { const l = listsById.get(id); return !l || inCouncil(l, settings.council, homeCouncil()); };
+    segments = allSegments.filter((s) => inUse(s.id) || keep.has(s.id));
     pins = segmentPins(timings, segmentLines(), now, leadMinutes);
     workLoaded = true;
     if (requested) {
       if (listsById.has(requested)) focusList(requested);
       else app.toast('List no longer available', 'info');
       requested = null;
+    }
+    // A council just chosen in Settings, and the handset is elsewhere: open on that council's streets.
+    if (takeMapMove() && follow && settings.council) {
+      const at = councilArea(segments.filter((s) => inUse(s.id)), here());
+      if (at) { focus = at; follow = false; gmap?.panTo(at); }
     }
     if (!planner.graph && !streetsTried) await loadStreets(settings.council || undefined);
     if (disposed || reloadPending) return;
@@ -598,7 +609,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
   }
 
   function focusList(listId: string) {
-    const points = segments.find(s => s.id === listId)?.points;
+    const points = allSegments.find(s => s.id === listId)?.points;
     const a = points?.[Math.floor((points.length - 1) / 2)];
     const b = points?.[Math.floor(points.length / 2)];
     focus = a && b ? { lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 } : pins.find(p => p.listId === listId)?.at;
@@ -726,7 +737,7 @@ export function mapView(_params: Record<string, string>, app: App): View {
     const z = zones.find((x) => x.id === selectedZone);
     if (!z) return nothing;
     const detail = directory.get(z.properties.zoneId);
-    const inThisZone = [...listsById.values()].filter(l => inZone(l, z));
+    const inThisZone = [...listsById.values()].filter(l => inZone(l, z) && inCouncil(l, app.settings.council, homeCouncil()));
     return html`<section class="absolute left-3 right-20 bottom-32 z-30 max-w-sm max-h-[min(45%,calc(100%_-_8.5rem))] landscape:bottom-24 landscape:max-h-[min(45%,calc(100%_-_6.5rem))] overflow-auto rounded-xl border border-neutral-200 bg-surface shadow-lg" data-testid="zone-panel" aria-label=${`Zone ${zoneName(z)}`}>
       <header class="flex items-center justify-between gap-2 bg-secondary px-3 py-2 text-white">
         <h2 class="truncate text-base font-bold">${zoneName(z)}</h2>

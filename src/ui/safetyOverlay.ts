@@ -7,6 +7,7 @@
  * Colour + icon + text throughout; red only for Code 1.
  */
 import { html, nothing, render, type TemplateResult } from 'lit-html';
+import { homeCouncil } from '../lib/backend';
 import { getHotEventsForEntry } from '../lib/db';
 import { CONFIRMED_HELP, CONFIRMED_LABEL, HOT_DISMISS_HELP, HOT_DISMISS_LABEL, responseLabel } from '../lib/hotlist';
 import type { HotHitResponse } from '../lib/types';
@@ -99,9 +100,9 @@ export function mountSafetyOverlay(app: App): void {
         ? html`<p class="text-neutral-600">Loading history…</p>`
         : p
           ? html`<div><p class="font-semibold text-neutral-900">Hot-list match history (${p.history.length})</p>
-                <ul class="mt-1 grid gap-1" data-testid="hot-profile-history">${p.history.slice(0, 10).map((x) => html`<li><span class="font-plate">${formatStamp(x.at)}</span> · officer <span class="font-plate">${x.officerNumber}</span>${x.where ? ` · ${x.where}` : ''}${x.response ? ` · ${responseLabel(x.response)}` : ' · no answer'}${x.alerts.length ? ` · ${x.alerts.map((a) => `${a.kind === 'code1' ? 'Code 1' : 'soft Code 1'} ${a.status}`).join(', ')}` : ''}</li>`)}</ul></div>
+                <ul class="mt-1 grid gap-1" data-testid="hot-profile-history">${p.history.slice(0, 10).map((x) => html`<li><span class="font-plate">${formatStamp(x.at)}</span> · <span class="font-plate">${homeCouncil().toUpperCase()}</span>${x.where ? ` · ${x.where}` : ''}${x.response ? ` · ${responseLabel(x.response)}` : ' · no answer'}${x.alerts.length ? ` · ${x.alerts.map((a) => `${a.kind === 'code1' ? 'Code 1' : 'soft Code 1'} ${a.status}`).join(', ')}` : ''}</li>`)}</ul></div>
               <div><p class="font-semibold text-neutral-900">Interaction details</p>
-                ${p.interactions.length ? html`<ul class="mt-1 grid gap-1">${p.interactions.slice(0, 10).map((x) => html`<li><span class="font-plate">${formatStamp(x.at)}</span> · <span class="font-plate">${x.officerNumber}</span>: ${x.note}</li>`)}</ul>` : html`<p class="text-neutral-600">No officer notes yet.</p>`}</div>
+                ${p.interactions.length ? html`<ul class="mt-1 grid gap-1">${p.interactions.slice(0, 10).map((x) => html`<li><span class="font-plate">${formatStamp(x.at)}</span> · <span class="font-plate">${homeCouncil().toUpperCase()}</span>: ${x.note}</li>`)}</ul>` : html`<p class="text-neutral-600">No officer notes yet.</p>`}</div>
               <div><p class="font-semibold text-neutral-900">Known locations</p>
                 ${p.knownLocations.length ? html`<ul class="mt-1 grid gap-1">${p.knownLocations.slice(0, 8).map((x) => html`<li>${x.label} · ${x.count}× · last <span class="font-plate">${formatStamp(x.lastAt)}</span></li>`)}</ul>` : html`<p class="text-neutral-600">None recorded.</p>`}</div>`
           : html`<div><p class="font-semibold text-neutral-900">History on this device (${local.length})</p>

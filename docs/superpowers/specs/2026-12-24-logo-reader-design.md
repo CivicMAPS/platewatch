@@ -67,7 +67,20 @@ The owner allowed cropped images we already have (24 December).
 - **Thai pictures:** without them, naming gave 97 right and 3 wrong, against 104 and 3 with them. A small gain from one run of each.
 - **Size:** the two models total 7.6 MB before any shrinking. The LiteRT library is not included, so the 15 MB limit is not yet checked.
 
-Naming only, by make:
+**A larger model** did slightly better, with the same badge finder:
+
+| Test | Model | Filled in | Right | Wrong |
+| --- | --- | --- | --- | --- |
+| Whole job, from the full photo | Small | 33 of 47 | 32 | 1 |
+| | Larger | 35 of 47 | 35 | 0 |
+| Naming only, badge already cut out | Small | 107 of 137 | 104 | 3 |
+| | Larger | 116 of 137 | 112 | 4 |
+
+A gap of a few photos, from one run of each, could be chance. The larger model's four wrong makes were again all ones it had not been taught: two Land Rovers, an LDV and a Volvo. With the finder it totals 15.9 MB before any shrinking, over the 15 MB limit. Stay with the small model for now, and compare the two again when there are more photos.
+
+The training and scoring scripts are in [`scripts/logo-reader`](../../../scripts/logo-reader/README.md). The photos and trained models are not in the repository.
+
+Naming only, by make, with the small model:
 
 | Make | Cars | Pictures | Right | Wrong | Blank |
 | --- | --- | --- | --- | --- | --- |

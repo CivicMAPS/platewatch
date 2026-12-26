@@ -25,7 +25,7 @@ import { validPermitDate } from '../src/lib/permit';
 import { developmentAuth, type Auth } from './auth';
 import { ON_DUTY_SQL, registerDuty } from './duty';
 import { registerSafetyAliases } from './safetyAliases';
-import { principalOf, staffRoleOf, type Principal } from './principal';
+import { ownAlertsOnly, principalOf, staffRoleOf, type Principal } from './principal';
 import { registerLists, type ListMode } from './lists';
 import { inDaySql, registerDashboard, warningsOn } from './dashboard';
 import { registerSightings } from './sightings';
@@ -186,11 +186,11 @@ export function createApp(db: Db, cfg: Config) {
     return keyId;
   };
   /** Someone is signed in on this handset, or this server does not ask handsets to sign in. */
-  const signedIn = (c: Ctx) => !cfg.listsLocal || !!principal(c);
+  const signedIn = (c: Ctx) => !cfg.listsLocal || officerProven(c);
   /** The officer comes from a sign-in, not from a number typed on the handset. */
-  const officerProven = (c: Ctx) => !!principal(c);
+  const officerProven = (c: Ctx) => !!principal(c) || (auth.mode === 'oidc' && !!c.device?.officerNumber);
   /** An approved handset in use sees colleagues' alerts; any other sees only what it raised itself. */
-  const seesOthers = (c: Ctx) => !!cfg.principal || (c.device?.status === 'approved' && signedIn(c));
+  const seesOthers = (c: Ctx) => !!cfg.principal || (c.device?.status === 'approved' && signedIn(c) && !ownAlertsOnly(c.req));
   const STAFF_COLS = "id, name, role, team, branch, nullif(trim(officer_number), '') as \"officerNumber\"";
   const staffAuth = async (c: Ctx, roles: readonly StaffRole[] = CONSOLE_ROLES): Promise<NonNullable<Ctx['staff']>> => {
     const p = principal(c);

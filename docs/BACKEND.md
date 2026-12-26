@@ -351,7 +351,8 @@ adds `alerts.version` for S1c); 019 adds `duty_sessions`; 029 adds Code 2 / Code
   Code 1 only ever reaches that council; from a handset waiting for approval or revoked it still
   does, and the console says so. A key no council knows gets 403 `unknown_device` and the officer is
   told to use the radio (a server with one council takes it as that council's). Without a session, a
-  handset of any other council reads nothing and registers nothing in the legacy context: 401 `sign_in`.
+  handset of any other council follows and cancels its own Code 1 and answers its own hits there, and
+  otherwise reads and registers nothing: 401 `sign_in`.
 - **Console:** account sign-in, then the context; **Duty** tab for everyone, **Accounts** tab for
   compliance leads (create, reset password, disable, grants). The token plus roster pick still works
   in the legacy context (D31), each use counted.

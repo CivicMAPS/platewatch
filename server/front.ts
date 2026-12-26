@@ -8,13 +8,13 @@
  *   The officer comes from the session. Anything else is refused and audited.
  * - A handset always belongs to a council, signed in or not (owner 26/12/2026): the one its key is
  *   assigned to or registered with (`homeContext`). Its Code 1 is never refused for an expired or
- *   missing session (D32), and only ever reaches that council.
+ *   missing session (D32), and only ever reaches that council. Signed out, it follows its own there.
  * - Without a session (1.6.0 handsets, the console's roster pick): the legacy context only (D25, D31),
  *   each use counted (D36). Naming any other context is refused, and so is a handset of another council.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { principalFor, routeLabel, SESSION_HEADER, type Identity } from './identity';
-import { attachPrincipal } from './principal';
+import { attachPrincipal, limitToOwnAlerts } from './principal';
 import type { Db } from './db';
 import { applyCors, HttpError, readBody, send } from './http';
 import { signedDevice } from './signedRequest';
@@ -38,14 +38,19 @@ export interface FrontContext {
 }
 
 export const CONTEXT_HEADER = 'x-civicmaps-context';
-/** Raising or following a Code 1 or soft Code 1, on the old and the /api/safety names (D27, D32). */
 /** The public pay-your-fine portal and its API: no session, the context its link names (owner 17/12/2026). */
 const PAY = /^\/(?:pay|api\/public\/pay)\/([a-z][a-z0-9-]{1,15})\/([a-z][a-z0-9-]{1,31})(?:\/|$)/;
 /** The council's Pay / Apply / Report page and its own files: served by any context of the council. */
 const PAY_HUB = /^\/pay\/([a-z][a-z0-9-]{1,15})(?:\/(?:[a-z0-9-]+\.(?:css|js))?)?$/;
 /** The council's services, answered here: each branch's name and pay link. */
 const PAY_SERVICES = /^\/api\/public\/pay\/([a-z][a-z0-9-]{1,15})\/?$/;
-const CODE1 = /^\/api\/(code1(\/[^/]+\/location)?|alerts\/soft-code1|safety\/code1(\/[^/]+\/location)?|safety\/hot-list-hits(\/[^/]+\/(soft-code1|response))?)$/;
+/**
+ * What a handset may always send, on the old and the /api/safety names (D27, D32): raise, follow or
+ * cancel its Code 1 or soft Code 1, report a hot-list hit and answer it.
+ */
+const CODE1 = /^\/api\/(code1(\/[^/]+\/(location|cancel))?|alerts\/soft-code1|hot-hits(\/[^/]+\/response)?|safety\/code1(\/[^/]+\/(location|cancel))?|safety\/hot-list-hits(\/[^/]+\/(soft-code1|response))?)$/;
+/** Where a handset reads the alerts it raised. */
+const OWN_ALERTS = /^\/api\/(alerts\/live|safety\/alerts)$/;
 
 /** 'local-laws' → 'Local laws': a branch's name when the control schema gives none. */
 export const titleCase = (key: string) => (key.charAt(0).toUpperCase() + key.slice(1)).replace(/-/g, ' ');
@@ -215,6 +220,15 @@ export function createFront(contexts: readonly FrontContext[], identity?: Identi
       }
 
       if (isCode1) return await code1OnDevice(req, res, named, true);
+      if (req.method === 'GET' && OWN_ALERTS.test(path) && header(req, 'x-device-key')) {
+        // A handset of another council, signed out: its own alerts there (seen, cleared), no one else's.
+        const home = await homeContext(req, named);
+        if (home && home !== legacy) {
+          limitToOwnAlerts(req);
+          countUse(req, home);
+          return await home.handler(req, res);
+        }
+      }
       // Legacy paths: the legacy context only.
       if (named && named !== legacy?.id) return refuse(res, 403, 'context', 'This context is not available to you.');
       if (!legacy) return refuse(res, 503, 'no_context', 'No context is open.');

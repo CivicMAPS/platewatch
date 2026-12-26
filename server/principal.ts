@@ -44,3 +44,12 @@ export function attachPrincipal(req: IncomingMessage, p: Principal): void {
 export function principalOf(req: IncomingMessage): Principal | undefined {
   return (req as WithPrincipal)[KEY];
 }
+
+const OWN_ONLY = Symbol.for('platewatch.ownAlertsOnly');
+
+/** Nobody is signed in and this council's handsets must be: the handset reads only what it raised. */
+export function limitToOwnAlerts(req: IncomingMessage): void {
+  (req as IncomingMessage & { [OWN_ONLY]?: true })[OWN_ONLY] = true;
+}
+
+export const ownAlertsOnly = (req: IncomingMessage): boolean => !!(req as IncomingMessage & { [OWN_ONLY]?: true })[OWN_ONLY];

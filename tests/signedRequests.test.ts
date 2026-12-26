@@ -262,6 +262,32 @@ describe.runIf(!!URL_)('signed handset requests (PostgreSQL)', () => {
     expect((await as(own, 'POST', `/api/hot-hits/${id}/response`, { body: { response: 'safe_clear' } })).status).toBe(200);
   });
 
+  it('an officer verified by OIDC moves, cancels and answers their own from a second handset (Codex, PR 179)', async () => {
+    let officer = '7100';
+    const oidc = createApp(db, { council: 'com', corsOrigins: ['*'], version: 'test', safety: SAFETY, listsLocal: true,
+      auth: { mode: 'oidc', authenticate: async () => ({ subject: `sub-${officer}`, officerNumber: officer }) as never } });
+    const s = createServer((req, res) => void oidc(req, res));
+    await new Promise<void>((r) => s.listen(0, r));
+    const at = urlOf(s);
+    const enrolled = async (n: string) => { const k = await add('approved', n); await db.query('update devices set auth_subject = $2 where key_id = $1', [k.keyId, `sub-${n}`]); return k; };
+    try {
+      const [one, two, other] = [await enrolled('7100'), await enrolled('7100'), await enrolled('7200')];
+      const [id, hitId] = [uuid(), uuid()];
+      const hit = { id: hitId, plate: 'ZQF907', hotListEntryId: 'e1', scanId: 's', at: Date.now(), officerNumber: '7100' };
+      await as(one, 'POST', '/api/code1', { at, body: { id, at: Date.now() } });
+      await as(one, 'POST', '/api/hot-hits', { at, body: { hit } });
+      officer = '7200';
+      expect((await as(other, 'POST', `/api/code1/${id}/cancel`, { at, officer: '7100', body: { reason: 'x' } })).status).toBe(403);
+      expect((await as(other, 'POST', `/api/hot-hits/${hitId}/response`, { at, officer: '7100', body: { response: 'safe_clear', hit } })).status).toBe(404);
+      officer = '7100';
+      expect((await as(two, 'POST', `/api/hot-hits/${hitId}/response`, { at, body: { response: 'safe_clear', hit } })).status).toBe(200);
+      expect((await as(two, 'POST', `/api/code1/${id}/location`, { at, body: { lat: -37.8, lng: 144.9 } })).json).toEqual({ status: 'active' });
+      expect((await as(two, 'POST', `/api/code1/${id}/cancel`, { at, body: { reason: 'in error' } })).json).toEqual({ status: 'cancelled' });
+    } finally {
+      await new Promise((r) => s.close(r));
+    }
+  });
+
   it('the app signs what it sends: encoded addresses, a server address with a path, and a wrong handset clock', async () => {
     const backend = await import('../src/lib/backend');
     const signer = await import('../src/lib/signer');

@@ -605,9 +605,32 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
       expect((await call('POST', '/api/code1', { ...from(k), context: ctxA, body: { id: `${id}-named`, at: Date.now() } })).status).toBe(200);
       expect((await call('POST', '/api/code1', { ...from(k), session: 'ended', body: { id: `${id}-ended`, at: Date.now() } })).status).toBe(200);
       for (const x of ['named', 'ended']) expect([await holds(dbA, `${id}-${x}`), await holds(dbB, `${id}-${x}`)]).toEqual([false, true]);
-      // Without a sign-in it reads nothing of the first council's: its Code 1s least of all.
-      const live = await call('GET', '/api/alerts/live', from(k));
-      expect([live.status, live.json.error]).toEqual([401, 'sign_in']);
+      // Signed out it follows its own alerts there (Codex, PR 179), and reads nobody else's, of either council.
+      const seen = async (path: string, session?: string) => {
+        const r = await call('GET', path, { ...from(k), session });
+        return r.status === 200 ? [...(r.json.own ?? r.json.alerts), ...(r.json.branch_code1 ?? [])].map((a: { id: string }) => a.id).sort() : [r.status, r.json.error];
+      };
+      await dbB.query("insert into alerts (id, kind, status, officer_number, branch, raised_at, cause, raised_by, recipients) values ('c1-b-colleague','code1','active','7999','parking',now(),'officer_duress','officer','{}') on conflict do nothing");
+      const ownIds = [id, `${id}-ended`, `${id}-named`].sort();
+      for (const path of ['/api/alerts/live', '/api/safety/alerts']) {
+        expect([path, await seen(path)]).toEqual([path, ownIds]);
+        // An ended session is still refused, so the handset signs out.
+        expect(await seen(path, 'ended')).toEqual([401, 'sign_in']);
+      }
+      expect((await call('GET', '/api/lists?after=0', from(k))).status).toBe(401);
+      // It cancels its own there, by either name, with an ended session too; another handset cannot.
+      const other = await reg(dbB, '7001', 'approved');
+      expect((await call('POST', `/api/code1/${id}/cancel`, { ...from(other), body: { reason: 'x' } })).status).toBe(403);
+      expect((await call('POST', `/api/code1/${id}/cancel`, { ...from(k), body: { reason: 'in error' } })).json).toEqual({ status: 'cancelled' });
+      const second = randomUUID();
+      expect((await call('POST', '/api/code1', { ...from(k), body: { id: second, at: Date.now() } })).status).toBe(200);
+      expect((await call('POST', `/api/safety/code1/${second}/cancel`, { ...from(k), session: 'ended', body: { reason: 'in error' } })).status).toBe(200);
+      // Its hot-list hit and answer reach its council, so an answered hit raises nothing.
+      const hit = { id: `hit-${status}`, plate: 'ZQF907', hotListEntryId: 'e1', scanId: 's', at: Date.now(), officerNumber: '7001' };
+      expect((await call('POST', '/api/hot-hits', { ...from(k), body: { hit } })).status).toBe(200);
+      expect((await call('POST', `/api/hot-hits/${hit.id}/response`, { ...from(k), body: { response: 'safe_clear', hit } })).status).toBe(200);
+      expect((await dbB.query('select response from hot_hits where id = $1', [hit.id])).rows[0].response).toBe('safe_clear');
+      expect((await dbA.query('select 1 from hot_hits where id = $1', [hit.id])).rowCount).toBe(0);
     }
     // Registered with both (moved between councils): the one it was last used with.
     const moved = await reg(dbA, '7002', 'approved');
@@ -631,7 +654,8 @@ describe.runIf(!!URL_)('identity, sessions and duty (PostgreSQL)', () => {
         expect((await dbA.query('select 1 from alerts where id = $1', [id])).rowCount).toBe(0);
         expect((await dbB.query('select 1 from alerts where id = $1', [id])).rowCount).toBe(1);
       }
-      expect((await call('GET', '/api/alerts/live', o)).status).toBe(401);
+      const live = await call('GET', '/api/alerts/live', o);
+      expect([live.status, live.json.own.length, live.json.branch_code1]).toEqual([200, 2, []]);
     } finally {
       await ctl.query('delete from device_assignments where device_key_id = $1', [k.keyId]);
     }

@@ -7,7 +7,7 @@ import { evaluate, newObservation } from '../src/lib/engine';
 import { keepSignExtent } from '../src/lib/untimedSigns';
 import { listsToRelease, releaseToDrafts } from '../src/lib/releaseAdapters';
 import { validateRelease } from '../src/lib/kerbsideRelease';
-import { restrictionInForce } from '../src/lib/restriction';
+import { permitZoneInForce, restrictionInForce, sectionKey } from '../src/lib/restriction';
 import { offenceFor } from '../src/lib/offence';
 import { normalisePayment } from '../src/lib/payment';
 import type { PermitZoneList, TimedList, UntimedControl } from '../src/lib/types';
@@ -458,6 +458,42 @@ describe('pins in doubt, and signs that look alike', () => {
     expect(bare('LOADING ZONE 1-2', 'LOADING ZONE MON-FRI').row).toMatchObject({ start: '', end: '' });
     expect(bare('BUS ZONE 8AM-6PM', 'LOADING ZONE MON-FRI').row).toMatchObject({ start: '' });
     expect(bare('LOADING ZONE 8AM-6PM', 'LOADING ZONE ALL TIMES').row).toMatchObject({ start: '', end: '' });
+  });
+
+  // Codex on PR #197: days given only in the name were left out, so the sign applied every day.
+  it.each([['MON-FRI', 'MON-FRI', [1, 2, 3, 4, 5]], ['Mon - Fri', 'Mon-Fri', [1, 2, 3, 4, 5]], ['MONDAY TO FRIDAY', 'MONDAY TO FRIDAY', [1, 2, 3, 4, 5]], ['MON, WED & FRI', 'MON, WED & FRI', [1, 3, 5]], ['WEEKDAYS', 'MON-FRI', [1, 2, 3, 4, 5]], ['SAT-SUN', 'SAT-SUN', [0, 6]], ['TUES-THURS', 'TUES-THURS', [2, 3, 4]]])('days of %s are read from the name', (said, days, on) => {
+    for (const sign of ['LOADING ZONE 15 MIN', 'NO PARKING 10 MIN', '1P']) {
+      expect(bare(`${sign} ${said} 8AM-6PM`, sign === '1P' ? '1P' : '').row).toMatchObject({ days, start: '08:00', end: '18:00' });
+    }
+    const name = `LOADING ZONE 15 MIN ${said.replace('&', '&amp;')} 8AM-6PM`;
+    const list = only(plan([kerb()], pin(0, name, WHERE), pin(60, name, WHERE)).run());
+    expect([...list.untimedControls![0]!.days].sort()).toEqual(on);
+  });
+
+  it('days in a name are left for the officer when unclear, and never outweigh the description', () => {
+    expect(bare('LOADING ZONE MON_FRI 8AM-6PM', '')).toMatchObject({ row: null, problem: expect.stringMatching(/days .* not clear/) });
+    expect(bare('LOADING ZONE MON-FRI', 'LOADING ZONE SAT 0800-1300').row).toMatchObject({ days: 'SAT' });
+    expect(bare('LOADING ZONE MON-FRI', 'LOADING ZONE ALL TIMES').row).toMatchObject({ days: '', start: '' });
+    expect(bare('BUS ZONE MON-FRI', 'LOADING ZONE 0800-1800').row).toMatchObject({ days: '' });
+    expect(bare('montague-st loading zone 8AM-6PM', '').row).toMatchObject({ days: '' });
+  });
+
+  it('a permit zone at all other times applies in a section when none of its signs is in force', () => {
+    const pz = { control: 'permit_zone', label: 'Permit zone', description: '', days: [1, 2, 3, 4, 5], allDay: false, startTime: '18:00', endTime: '08:00' } as UntimedControl;
+    const allDay = { ...pz, allDay: true };
+    const zone = { ...siteBus(0, 60), ...weekday, control: 'loading_zone', label: 'Loading zone', signMinutes: 15 } as UntimedControl;
+    const at = (hour: number) => new Date(2026, 11, 28, hour).getTime();
+    for (const permit of [pz, allDay]) {
+      const list = kerb({ rpa: '7', restrictions: [], untimedControls: [zone, permit] });
+      const here = (hour: number) => kerbView(list, at(hour), { fix: null, answers: { [sectionKey(zone.section)!]: true } });
+      expect(here(20).sectionId).toBeDefined();
+      expect(permitZoneInForce(here(20).list, at(20))).toBe(true);
+      expect(restrictionInForce(here(10).list, at(10))?.restriction.code).toBe('LZ15');
+      expect(permitZoneInForce(here(10).list, at(10))).toBe(false);
+    }
+    const row = { ...kerb().restrictions[0]!, code: 'PZ', limitMinutes: 1440, startTime: '18:00', endTime: '23:00' };
+    const view = kerbView(kerb({ restrictions: [row], untimedControls: [zone] }), at(20), { fix: null, answers: { [sectionKey(zone.section)!]: true } });
+    expect(permitZoneInForce(view.list, at(20))).toBe(true);
   });
 
   // Owner 28/12/2026: "P TICKET is un timed paid parking".

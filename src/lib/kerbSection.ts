@@ -6,7 +6,7 @@
  */
 import { gradeFix } from './fixQuality';
 import { formatClock, formatDate } from './time';
-import { permitZoneInForce, periodInForce, redSignOf, restrictionInForce, sectionKey } from './restriction';
+import { isPermitZoneCode, permitZoneInForce, periodInForce, redSignOf, restrictionInForce, sectionKey } from './restriction';
 import { distanceToPoints, segmentPoints, type LatLng } from './segmentPosition';
 import type { CaptureMeta, GeoFix, KerbSection, SectionPoint, TimedList, TimedRestriction, UntimedControl } from './types';
 
@@ -182,16 +182,21 @@ function groupsOf(list: TimedList): Group[] {
   return [...out.values()];
 }
 
-/** The kerb inside these sections: their signs, and signs on the whole kerb. The rest of the kerb's limits do not apply. */
-function inside(list: TimedList, groups: readonly Group[]): TimedList {
+/**
+ * The kerb inside these sections: their signs, and signs on the whole kerb. The rest of the kerb's
+ * limits do not apply. Its permit zone does whenever no sign of the section is in force ("PZ at all
+ * other times").
+ */
+function inside(list: TimedList, groups: readonly Group[], at: number): TimedList {
   if (!groups.length) return list;
   const signs = groups.flatMap((g) => g.signs.map((s) => ({ ...s, id: g.id })));
+  const permits = !signs.some(({ c }) => periodInForce([c], at));
   const restrictions = signs.filter(({ c }) => isTimed(c)).map(({ c, i, id }) => limitOf(c, i, id));
   const paid = restrictions.some((r) => r.spaceType !== 'timed' || r.paidBy);
   const { noTimedRestrictions: _n, payment, ...rest } = list;
   return {
-    ...rest, restrictions,
-    untimedControls: [...(list.untimedControls ?? []).filter((c) => c.extent === 'whole'), ...signs.filter(({ c }) => redSignOf(c.control)).map(({ c }) => ({ ...c, extent: 'whole' as const }))],
+    ...rest, restrictions: [...restrictions, ...(permits ? list.restrictions.filter((r) => isPermitZoneCode(r.code)) : [])],
+    untimedControls: [...(list.untimedControls ?? []).filter((c) => c.extent === 'whole' || (permits && c.control === 'permit_zone')), ...signs.filter(({ c }) => redSignOf(c.control)).map(({ c }) => ({ ...c, extent: 'whole' as const }))],
     // The kerb's payment numbers are not this sign's unless it is a paid one.
     payment: paid && payment ? payment : { ...(payment?.parkingArea ? { parkingArea: payment.parkingArea } : {}), easyPark: [], payStay: [] },
   };
@@ -226,9 +231,9 @@ export function kerbView(list: TimedList, at: number, position: ScanPosition | u
   const sure = within.map((p) => p.g);
   for (const p of placed) {
     if (p.where !== 'near') continue;
-    const out = appliesText(inside(list, sure), sure, at);
+    const out = appliesText(inside(list, sure, at), sure, at);
     const into = [...sure, p.g];
-    if (out === appliesText(inside(list, into), into, at) && !out) continue;
+    if (out === appliesText(inside(list, into, at), into, at) && !out) continue;
     const inForce = p.g.signs.find(({ c }) => periodInForce([c], at)) ?? p.g.signs[0]!;
     return { list, ask: { ...p.place, id: p.g.id, sign: inForce.c, accuracy: fix ? fix.accuracy : null, outside: out } };
   }
@@ -239,11 +244,11 @@ export function kerbView(list: TimedList, at: number, position: ScanPosition | u
     ...(said.place.toEnd === null ? {} : { toEndM: Math.round(said.place.toEnd * 10) / 10 }),
   };
   if (!sure.length) return { list, ...(decided ? { decided } : {}) };
-  const view = inside(list, sure);
+  const view = inside(list, sure, at);
   const zone = restrictionInForce(view, at) ? undefined : zoneOf(sure, at);
   const own = zone && within.find((p) => p.g.id === zone.id)!;
   const others = sure.filter((g) => g.id !== zone?.id);
-  return { list: view, sectionId: sure[0]!.id, decided: decided!, ...(zone ? { zone: { ...zone, place: own!.place, outside: appliesText(inside(list, others), others, at) } } : {}) };
+  return { list: view, sectionId: sure[0]!.id, decided: decided!, ...(zone ? { zone: { ...zone, place: own!.place, outside: appliesText(inside(list, others, at), others, at) } } : {}) };
 }
 
 /* ───────────── Entering a section ───────────── */

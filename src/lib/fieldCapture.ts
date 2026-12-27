@@ -172,6 +172,9 @@ function timeOnSign(s: string, after: number | null): { minutes: number; said: s
   const minutes = long ? durationMinutes(long) : n;
   return { minutes, said: long?.[0] ?? '', unclear: TIME_WORD.test(rest) || (!!long && n > 0 && n !== minutes) || minutes > 240, cut };
 }
+/** Whole day names, as a capture's name can hold a street ("Montague"). */
+const DAY_NAME = '(?:MON|TUES?|WED|THU|THURS?|FRI|SAT|SUN)(?:DAY|SDAY|NESDAY|URDAY)?S?';
+const DAY_NAMES = new RegExp(`\\b(${DAY_NAME}(?:\\s*(?:-|–|\\bto\\b|,|&|\\band\\b)\\s*${DAY_NAME})*)\\b`, 'gi');
 const EVERY_DAY = /\b(?:ALL|EVERY)\s+DAYS?\b/i;
 const ALL_TIMES = /\b(?:AT\s+)?ALL\s+TIMES\b/i;
 /** Where the sign's days or hours start; whole day names only, as "Montague" is a street. */
@@ -214,10 +217,10 @@ export function captureToRow(c: FieldCapture): CaptureParse {
   take(/\b(?:START|END)\s+(?:OF\s+)?RESTRICTIONS?\b/i);
   take(/\b(?:NORTH|SOUTH|EAST|WEST)(?:ERN)?\s+END\b/i);
   take(/\bBAY\s+\d+\b/i);
-  const spaced = (s: string) => plainFractions(s).replace(/(\d\s*[AP])\.\s?M\b\.?/gi, '$1M').replace(/\b(\d{1,2}(?:\/\d)?)\s+P\b/gi, '$1P').replace(/\s+/g, ' ').trim();
+  const spaced = (s: string) => plainFractions(s).replace(/\bWEEKDAYS?\b|\bM\s*[-–]\s*F\b/gi, 'MON–FRI').replace(/\bWEEKENDS?\b/gi, 'SAT–SUN').replace(/(\d\s*[AP])\.\s?M\b\.?/gi, '$1M').replace(/\b(\d{1,2}(?:\/\d)?)\s+P\b/gi, '$1P').replace(/\s+/g, ' ').trim();
   text = spaced(text);
   // Between numbers a dash stays: it can be a time range.
-  const title = spaced(c.title.replace(/(\d(?:\s*[AP]\.?M\.?)?)\s*[-–]\s*(?=\d)/gi, '$1–').replace(/[_-]+/g, ' '));
+  const title = spaced(c.title.replace(/(\d(?:\s*[AP]\.?M\.?)?)\s*[-–]\s*(?=\d)/gi, '$1–').replace(new RegExp(`\\b(${DAY_NAME}|M)\\s*-\\s*(?=(?:${DAY_NAME}|F)\\b)`, 'gi'), '$1–').replace(/[_-]+/g, ' '));
 
   // A zone by name: in the text first, else what the capture is called.
   const zoneIn = (s: string) => {
@@ -291,7 +294,6 @@ export function captureToRow(c: FieldCapture): CaptureParse {
     const next = SIGN.exec(signText.slice(from));
     const own = next ? signText.slice(0, from + next.index) : signText;
     if (next) notes.push(`Also on the sign, not imported: ${signText.slice(from + next.index)}.`);
-    const days = DAYS.exec(own)?.[1] ?? (EVERY_DAY.test(own) ? 'All days' : '');
     // Hours the description leaves out can be in the capture's name, unless it names another sign.
     const typed = hoursIn(own);
     const signInTitle = SIGN.exec(title);
@@ -300,6 +302,11 @@ export function captureToRow(c: FieldCapture): CaptureParse {
     const named = sameSign && !always && !typed.hours ? hoursIn(title) : null;
     // Never all day because the hours on the sign could not be read. "1-2" in a name can count pins.
     if (!always && !typed.hours && (typed.unclear || (named?.unclear && !named.bare))) return { row: null, problem: `${c.title}: the hours on the ${zone ? zone.label : signCode(sign!)} sign are not clear. Not imported: check the sign, and give them as 0800-1800 or 8AM-6PM.` };
+    // So can its days.
+    const daysTyped = DAYS.exec(own)?.[1] ?? (EVERY_DAY.test(own) ? 'All days' : '');
+    const daysNamed = sameSign && !always && !daysTyped && !streetInTitle ? title.match(DAY_NAMES) ?? [] : [];
+    if (daysNamed.length > 1) return { row: null, problem: `${c.title}: the days on the ${zone ? zone.label : signCode(sign!)} sign are not clear. Not imported: check the sign, and give them as MON-FRI or MON, WED.` };
+    const days = daysTyped || daysNamed[0] || '';
     const t = always ? null : typed.hours ?? named?.hours ?? null;
     const kind = (sign?.[2] ?? sign?.[3])?.toLowerCase();
     Object.assign(row, {
@@ -307,7 +314,7 @@ export function captureToRow(c: FieldCapture): CaptureParse {
       control: zone ? zone.control : kind === 'ticket' ? 'ticket' : kind === 'meter' ? 'metered' : 'time_limit',
       sign: zone ? zone.sign : signCode(sign!),
       ...(zone?.control === 'no_parking' && minutes ? { minutes: String(minutes) } : {}),
-      days: days.replace(/\s+/g, ' ').trim(),
+      days: days.replace(/–/g, '-').replace(/\s+/g, ' ').trim(),
       start: t?.start ?? '',
       end: t?.end ?? '',
     });

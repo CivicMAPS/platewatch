@@ -259,6 +259,14 @@ export function parsePoint(text: string): LatLng | null {
   return validPoint(lat, lng) ? { lat, lng } : null;
 }
 
+const endsInWords = (s: KerbSection | undefined) => (s?.a && s.b ? `: ${pointText(s.a)} to ${pointText(s.b)}` : s?.a ?? s?.b ? `, one end at ${pointText((s.a ?? s.b)!)}` : '');
+/** A release has no field for part of an extent, so it says in words that a sign is not on all of it. */
+export const sectionInWords = (u: UntimedControl): string | undefined => (u.extent !== 'part' ? undefined
+  : `${u.signMinutes ? `${u.signMinutes} min, ` : ''}part of the kerb only${endsInWords(u.section)}${u.section?.label ? ` (${u.section.label})` : ''}`);
+/** Whether those words are of this section, and a description without them. */
+export const saysSection = (description: string, s: KerbSection | undefined): boolean => !!endsInWords(s) && description.includes(`part of the kerb only${endsInWords(s)}`);
+export const withoutSectionWords = (description: string): string => description.split(' · ').filter((x) => !/^(?:\d+ min, )?part of the kerb only\b/.test(x)).join(' · ');
+
 /** Where an end came from: "Recorded on site, 27/12/2026 10:02", "Avenza, 27/12/2026 10:02 · accuracy not recorded". */
 export function pointOrigin(p: SectionPoint): string {
   const when = p.at ? `, ${formatDate(p.at)} ${formatClock(p.at)}` : '';

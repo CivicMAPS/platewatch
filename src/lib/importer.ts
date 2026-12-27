@@ -1467,6 +1467,8 @@ export function planImport(drafts: readonly ImportDraft[], existing: readonly Pl
     const line = l.type === 'timed' || l.type === 'permit_zone' ? segmentPoints(l.segment) : null;
     return line && 'segment' in l ? [[blockOf(l.segment), line] as const] : [];
   }));
+  // A kerb this import makes gets another ID each time the plan is worked out.
+  const lastingId = (l: PlateList | undefined) => (l && !changed.get(l.id)?.isNew ? l.id : '');
   for (const given of drafts) {
     let d = given;
     const keys = d.kind === 'bays' ? keysOf({ type: 'timed', name: '', ...d.target }) : keysOf(d.list as PlateList);
@@ -1476,9 +1478,9 @@ export function planImport(drafts: readonly ImportDraft[], existing: readonly Pl
     if (d.kind === 'timed' && d.captured && fits.length > 1) {
       // Several kerbs fit the pins: the officer says which.
       const { file, rows } = d.captured;
-      const cards = fits.map((l): [PlateList, ImportedSection] => {
+      const cards = fits.map((l, i): [PlateList, ImportedSection] => {
         const segment = 'segment' in l && l.segment ? l.segment : (d as TimedDraft).list.segment;
-        const id = JSON.stringify([file, 'which', l.id, ...rows.map(pinsId)]);
+        const id = JSON.stringify([file, 'which', lastingId(l) || i, segment.suburb, ...rows.map(pinsId)]);
         const which = [segment.suburb && `in ${segment.suburb}`, 'roadSegmentId' in l && l.roadSegmentId && `road segment ${l.roadSegmentId}`].filter(Boolean).join(', ');
         return [l, { id, segment, name: signsText(rows.length), place: '', section: {}, part: false, line: segmentPoints(segment), held: !opts.confirmed?.has(id), short: false, road: `${fits.length} kerbs have this street, cross streets and side, and the pins do not say which one this is. This one is ${which || `the list "${l.name}"`}.` }];
       });
@@ -1524,7 +1526,7 @@ export function planImport(drafts: readonly ImportDraft[], existing: readonly Pl
       const own = target?.type === 'timed' || target?.type === 'permit_zone' ? target.segment : d.list.segment;
       // A kerb not entered yet, or with no line, is on the same block as its other side.
       const line = segmentPoints(own) ?? blocks.get(blockOf(own)) ?? null;
-      const checked = checkPins(d, target, own, line, opts.confirmed, !!chosen);
+      const checked = checkPins(d, target, lastingId(target), own, line, opts.confirmed, !!chosen);
       sections.push(...checked.sections);
       if (!checked.draft) continue;
       d = checked.draft;
@@ -1601,10 +1603,10 @@ function signOfRow(file: string, row: CapturedRow, road: string): { sign?: Untim
  * until the officer confirms it; the confirmation is of these pins with this sign, so another file of
  * the same name asks again. Null: nothing is left.
  */
-function checkPins(d: TimedDraft, target: PlateList | undefined, segment: StreetSegment, line: LatLng[] | null, confirmed: ReadonlySet<string> | undefined, chosen: boolean): { draft: TimedDraft | null; sections: ImportedSection[] } {
+function checkPins(d: TimedDraft, target: PlateList | undefined, targetId: string, segment: StreetSegment, line: LatLng[] | null, confirmed: ReadonlySet<string> | undefined, chosen: boolean): { draft: TimedDraft | null; sections: ImportedSection[] } {
   const { file, rows, road } = d.captured!;
   const sections: ImportedSection[] = [];
-  const kerbId = [file, segmentKey(segment), target && 'roadSegmentId' in target ? target.roadSegmentId ?? '' : '', d.list.roadSegmentId ?? '', d.list.segment.suburb];
+  const kerbId = [file, targetId, segment.suburb, segmentKey(segment), target && 'roadSegmentId' in target ? target.roadSegmentId ?? '' : '', d.list.roadSegmentId ?? '', d.list.segment.suburb];
 
   const doubt = chosen ? '' : road === UNCLEAR_ROAD ? 'Another road has the same street, cross streets and side, and the pins do not say which one this is.' : target ? roadDiffers(d, target) : '';
   if (doubt) {

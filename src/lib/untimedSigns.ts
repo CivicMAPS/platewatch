@@ -2,7 +2,7 @@
  * Signs without a time limit on the kerb forms (design approved 27/12/2026,
  * docs/superpowers/specs/2026-12-27-untimed-signs-design.md), shared by the handset and the console.
  */
-import { sectionPlaceName } from './kerbSection';
+import { saysSection, sectionPlaceName, withoutSectionWords } from './kerbSection';
 import { noParkingTimes, redSignOf, validateRestriction } from './restriction';
 import type { UntimedControl } from './types';
 
@@ -69,22 +69,55 @@ const sameSign = (a: UntimedControl, b: UntimedControl) =>
 
 /**
  * A file does not say how much of the kerb a sign covers. The same sign already on the kerb keeps
- * what was entered for it, so importing the file again never switches its pop-up off.
+ * what was entered for it, so importing the file again never switches its pop-up off. Each row is one
+ * of the kerb's signs at most: the one whose ends a release names in words, else the one with its
+ * minutes, else the only one left. Where the file does not tell which is which, the kerb's own stay.
  */
 export function keepSignExtent(next: readonly UntimedControl[], was: readonly UntimedControl[]): UntimedControl[] {
-  return next.flatMap((c) => {
-    if (c.extent) return c;
-    // A release names a time limit on part of the kerb in words: it is the one already here.
-    const told = c.control === 'other' ? was.filter((x) => x.control === 'time_limit' && x.extent === 'part' && c.label === sectionPlaceName(x) && sameSign({ ...x, control: 'other' }, c)) : [];
-    if (told.length) return told;
-    const minutes = c.signMinutes;
-    const alone = next.filter((x) => sameSign(x, c)).length === 1;
-    const old = was.filter((x) => sameSign(x, c) && (alone || minutes === undefined || x.signMinutes === minutes));
-    // One row for a sign the kerb has in several places: each keeps its ends.
-    if (old.length > 1 && old.every((x) => x.section) && alone) {
-      return minutes === undefined || old.some((x) => x.signMinutes === minutes) ? old : old.map((x) => ({ ...x, signMinutes: minutes }));
-    }
+  // A release names a time limit on part of the kerb in words ("1P section").
+  const toldLimit = (c: UntimedControl, x: UntimedControl) => c.control === 'other' && x.control === 'time_limit' && x.extent === 'part' && c.label === sectionPlaceName(x);
+  const isSign = (c: UntimedControl, x: UntimedControl) => toldLimit(c, x) || (c.control === x.control && (c.control !== 'other' || c.label === x.label));
+  const same = (c: UntimedControl, x: UntimedControl) => isSign(c, x) && sameSign({ ...x, control: c.control }, c);
+  const join = (c: UntimedControl, x: UntimedControl): UntimedControl => {
+    if (toldLimit(c, x)) return { ...x, days: c.days, allDay: c.allDay, startTime: c.startTime, endTime: c.endTime };
     // A time given in the file is the sign's; one it leaves out stays.
-    return old.length === 1 ? { ...c, ...(old[0]!.extent ? { extent: old[0]!.extent } : {}), ...(minutes === undefined && old[0]!.signMinutes ? { signMinutes: old[0]!.signMinutes } : {}), ...(old[0]!.section ? { section: old[0]!.section } : {}) } : c;
-  });
+    const minutes = c.signMinutes ?? x.signMinutes;
+    return {
+      ...c, description: x.extent === 'part' ? withoutSectionWords(c.description ?? '') : c.description, ...(saysSection(c.description ?? '', x.section) ? { label: x.label } : {}),
+      ...(x.extent ? { extent: x.extent } : {}), ...(minutes ? { signMinutes: minutes } : {}), ...(x.section ? { section: x.section } : {}),
+    };
+  };
+  const rows = next.flatMap((c, i) => (c.extent ? [] : [i]));
+  const out = next.map((c): UntimedControl[] => [c]);
+  const free = new Set(was.keys());
+  const open = new Set(rows);
+  const pair = (i: number, k: number) => { out[i] = [join(next[i]!, was[k]!)]; free.delete(k); open.delete(i); };
+
+  for (const i of rows) {
+    const k = [...free].find((x) => isSign(next[i]!, was[x]!) && saysSection(next[i]!.description ?? '', was[x]!.section));
+    if (k !== undefined) pair(i, k);
+  }
+  for (const first of rows) {
+    const like = rows.filter((i) => same(next[i]!, next[first]!));
+    if (like[0] !== first) continue;
+    const olds = () => [...free].filter((k) => same(next[first]!, was[k]!));
+    if (like.length > 1) {
+      for (const i of like.filter((x) => open.has(x) && next[x]!.signMinutes !== undefined)) {
+        const its = olds().filter((k) => was[k]!.signMinutes === next[i]!.signMinutes);
+        if (its.length === 1) pair(i, its[0]!);
+      }
+    }
+    const left = like.filter((i) => open.has(i));
+    const old = olds();
+    if (left.length === 1 && old.length === 1) { pair(left[0]!, old[0]!); continue; }
+    const own = old.filter((k) => was[k]!.extent);
+    if (!own.length) continue;
+    // One row for a sign in several places gives its time to all of them, unless one of them has it.
+    const minutes = like.length === 1 && left.length === 1 ? next[first]!.signMinutes : undefined;
+    const kept = own.map((k) => (minutes === undefined || own.some((x) => was[x]!.signMinutes === minutes) ? was[k]! : { ...was[k]!, signMinutes: minutes }));
+    for (const i of left.slice(0, own.length)) { out[i] = []; open.delete(i); }
+    for (const k of own) free.delete(k);
+    out[first] = [...out[first]!, ...kept];
+  }
+  return out.flat();
 }

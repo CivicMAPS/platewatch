@@ -409,6 +409,76 @@ describe('pins in doubt, and signs that look alike', () => {
     // Read into the same kerb: its section stays.
     expect(keepSignExtent(back.untimedControls!, from.untimedControls)[0]).toEqual(from.untimedControls[0]);
   });
+
+  // Third review of PR #197, 28/12/2026.
+  const read = (title: string, text = '') => captureToRow({ ...capture(`${WHERE} ${text} ${HOURS}`), title });
+  it.each(['LOADING ZONE 08:00-18:00', 'LOADING ZONE 08:00 - 18:00', 'LOADING ZONE_08:00_18:00', 'LOADING-ZONE-0800-1800', 'LOADING ZONE 8-6', 'LOADING ZONE 10-4', 'LOADING ZONE 8AM-6PM', 'LOADING ZONE 10 AM - 4 PM', 'LOADING ZONE 0800-1800 HRS', 'LOADING ZONE 5 BAYS', 'LOADING ZONE 1', 'LOADING ZONE 2'])('%s gives no minutes, in the name or the description', (sign) => {
+    expect(read(sign).row).toMatchObject({ control: 'loading_zone', sign: 'Loading zone', start: '08:00', end: '18:00' });
+    expect(read('x', sign.replace(/_|(?<=[A-Z])-/g, ' ')).row).toMatchObject({ control: 'loading_zone', sign: 'Loading zone', street: 'Sample Street' });
+  });
+
+  it.each([['LOADING ZONE 1½ HOURS', 90], ['LOADING ZONE 1 ½ HOURS', 90], ['LOADING ZONE ½ HOUR', 30], ['LOADING ZONE 1 / 2 HOUR', 30], ['LOADING ZONE 1 1 / 2 HOURS', 90], ['LOADING ZONE ¾ HR', 45], ['LOADING ZONE:15 MIN', 15], ['LOADING ZONE: 15', 15], ['LZ15-2', 15], ['LZ15_START', 15], ['LZ-15', 15], ['LOADING ZONE 30 MIN 0800-1800', 30]])('%s is %i minutes', (sign, minutes) => {
+    expect(read(sign).row).toMatchObject({ sign: `LZ${minutes}` });
+    expect(read('x', sign.replace(/[_-](?!1800)/g, ' ')).row).toMatchObject({ sign: `LZ${minutes}`, street: 'Sample Street' });
+  });
+
+  it.each(['LOADING ZONE TWO HOURS', 'LOADING ZONE 1,5 HOURS', 'LOADING ZONE 11/2 HOURS', 'LOADING ZONE 6/2 HOURS', 'LOADING ZONE 5-10 MIN', 'LOADING ZONE ⅛ HOUR', 'LOADING ZONE 24 HOURS', 'NO PARKING TEN MINUTES', 'NO PARKING 10 MIN OR 20 MIN', 'LZ15 30 MIN'])('%s is left for the officer', (sign) => {
+    expect(read(sign)).toMatchObject({ row: null, problem: expect.stringMatching(/not clear.*check the sign/) });
+    expect(read('x', sign)).toMatchObject({ row: null });
+  });
+
+  it.each(['NO PARKING:10 MIN', 'NO PARKING: 10 MIN', 'NO PARKING-10 MIN', 'NO PARKING (10 MIN)', 'NO PARKING 10', 'NO PARKING 10MINS'])('%s keeps its ten minutes', (sign) => {
+    expect(read(sign).row).toMatchObject({ control: 'no_parking', minutes: '10' });
+    expect(read(sign, 'NO PARKING').row).toMatchObject({ minutes: '10' });
+  });
+
+  const weekday = { days: [1, 2, 3, 4, 5] as UntimedControl['days'], allDay: false, startTime: '08:00', endTime: '18:00' };
+  const kinds: [string, Partial<UntimedControl>, string][] = [
+    ['bus zones', {}, 'section_zone'], ['No Parking 10', { control: 'no_parking', label: 'No Parking', signMinutes: 10 }, 'timed_new'],
+    ['LZ15', { control: 'loading_zone', label: 'LZ15', signMinutes: 15 }, 'timed_new'], ['1P', { control: 'time_limit', label: 'Time limit', signMinutes: 60 }, 'timed_new'],
+  ];
+  it.each(kinds)('two sections of %s survive importing their own release again and again', (_, sign, inside) => {
+    const two = [siteBus(0, 60), siteBus(80, 140)].map((c) => ({ ...c, ...weekday, ...sign }));
+    const original = kerb({ untimedControls: two });
+    const release = JSON.stringify(listsToRelease([original], { municipality: 'City of Example', timezone: 'Australia/Melbourne' }));
+    let list = original;
+    for (let i = 0; i < 3; i++) {
+      const r = parseImportFile(release, 'release.json');
+      expect(r.issues).toEqual([]);
+      list = only(planImport(r.drafts, [list], { updateExisting: true }));
+      expect(list.untimedControls).toEqual(two);
+    }
+    expect([30, 110].map((m) => decide(list, m).kind)).toEqual([inside, inside]);
+    expect(limitAt(list, 170)).toEqual(['2P', 120]);
+  });
+
+  it('rows that do not tell the kerb\'s sections apart leave them as they are', () => {
+    const bus = (from: number, to: number) => ({ ...siteBus(from, to), ...weekday });
+    const { extent: _e, section: _s, ...row } = bus(0, 60);
+    const two = [bus(0, 60), bus(80, 140)];
+    expect(keepSignExtent([row, row], two)).toEqual(two);
+    expect(keepSignExtent([row], two)).toEqual(two);
+    // One more in the file than on the kerb: it is added, with no ends.
+    expect(keepSignExtent([row, row, row], two)).toHaveLength(3);
+    // One was surveyed again after the release: the other is found by its ends.
+    const words = (m: number, n: number) => `part of the kerb only: ${LAT.toFixed(6)}, ${(LNG + m * M).toFixed(6)} to ${LAT.toFixed(6)}, ${(LNG + n * M).toFixed(6)}`;
+    const moved = [bus(5, 60), bus(80, 140)];
+    expect(keepSignExtent([{ ...row, description: words(0, 60) }, { ...row, description: words(80, 140) }], moved)).toEqual(moved);
+  });
+
+  it('a distance accepted for one kerb is not accepted for another', () => {
+    const at = (id: string, suburb: string, from: number) => { const k = kerb({ id }); return { ...k, segment: { ...k.segment, suburb, points: [{ lat: LAT, lng: LNG + from * M }, { lat: LAT, lng: LNG + (from + 200) * M }] } } as TimedList; };
+    const bare = WHERE.replace('SEGMENT ID 999001 ', '');
+    const { run } = plan([at('k1', 'Alpha', 0), at('k2', 'Beta', 1200)], pin(800, 'BUS ZONE', bare), pin(860, 'BUS ZONE', bare));
+    const card = (re: RegExp) => run().sections.find((s) => re.test(s.road ?? ''))!.id;
+    const [alpha, beta] = [card(/Alpha/), card(/Beta/)];
+    const far = run(new Set([alpha])).sections.find((s) => s.farM)!;
+    expect(far).toMatchObject({ farM: 660, held: true });
+    expect(only(run(new Set([alpha, far.id]))).id).toBe('k1');
+    const other = run(new Set([beta, far.id]));
+    expect(other.updated).toEqual([]);
+    expect(other.sections.find((s) => s.farM)).toMatchObject({ farM: 400, held: true });
+  });
 });
 
 describe('ends placed in the console', () => {

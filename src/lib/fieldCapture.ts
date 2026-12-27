@@ -88,8 +88,7 @@ const pad = (h: string, m: string) => `${h.padStart(2, '0')}:${m}`;
 
 /** Zones and signs surveyors name in words or codes, in the capture's text or its name ("LZ15", "TAXI ZONE"). */
 const ZONES: readonly (readonly [RegExp, string, string])[] = [
-  // A number that opens a time range ("LOADING ZONE 0800-1800"), a fraction or a number of hours is not its minutes.
-  [/\b(?:LOADING\s+ZONE|LZ)\s*(?:(?!\d{1,2}:?\d{2}\s+\d{3,4}\b|\d+(?::\d{2})?\s*(?:-|–|to|\/)\s*\d|[\d.]+(?:\s+\d\/\d)?\s*H(?:OURS?|RS?)?\b|\d+\.\d)(\d{1,3})\s*(?:MINUTES?|MINS?|M)?\b)?/i, 'loading_zone', 'LZ'],
+  [/\b(?:LOADING\s+ZONE|LZ)(?![A-Z])/i, 'loading_zone', 'Loading zone'],
   [/\bBUS\s+(?:ZONE|STOP)\b/i, 'bus_zone', 'Bus zone'],
   [/\bTAXI\s+ZONE\b/i, 'taxi_zone', 'Taxi zone'],
   [/\bWORKS?\s+ZONE\b/i, 'works_zone', 'Works zone'],
@@ -99,11 +98,43 @@ const ZONES: readonly (readonly [RegExp, string, string])[] = [
   [/\bNO\s+PARKING\b/i, 'no_parking', 'No Parking'],
   [/\bCLEARWAY\b/i, 'clearway', 'Clearway'],
 ];
-/** A time in words: "10 MIN", "1 HOUR", "1/2 HOUR", "1 HOUR 30 MIN". */
-const DURATION = /(?<![\d/.:])(\d{1,3}(?:\.\d+)?|(?:\d\s+)?\d\/\d)\s*(?:(H(?:OURS?|RS?)?)(?:\s*(?:AND\s+)?(\d{1,2})\s*(?:MINUTES?|MINS?))?|MINUTES?|MINS?)\b/i;
+/** A time in words: "10 MIN", "1 HOUR", "1/2 HOUR", "1 1/2 HOURS", "1 HOUR 30 MIN". Not the end of a longer number or range. */
+const DURATION = /(?<![\d/.,]|\d:|\d\s?[-–]\s?)(\d{1,3}(?:\.\d+)?|(?:\d\s+)?[1-3]\/[2-4])\s*(?:(H(?:OURS?|RS?)?)(?:\s*(?:AND\s+)?(\d{1,2})\s*(?:MINUTES?|MINS?))?|MINUTES?|MINS?)\b/i;
 function durationMinutes(m: RegExpExecArray): number {
   const n = m[1]!.split(/\s+/).reduce((sum, x) => { const [a, b] = x.split('/').map(Number); return sum + a! / (b || 1); }, 0);
   return Math.round(n * (m[2] ? 60 : 1)) + Number(m[3] ?? 0);
+}
+/** From one clock time to another: "0800-1800 HRS", "08:00 to 18:00", "8AM-6PM", "8-6". Not "5-10 MIN". */
+const CLOCKS = /\b\d{1,2}[:.]?\d{2}\s*(?:[AP]M)?\s*(?:-|–|to)\s*\d{1,2}[:.]?\d{2}\s*(?:[AP]M\b)?(?:\s*H(?:OURS|RS)?\b)?|\b\d{1,2}(?:[:.]?\d{2})?\s*(?:[AP]M)?\s*(?:-|–|to)\s*\d{1,2}(?:[:.]?\d{2})?\s*(?:[AP]M)?\b(?!\s*(?:M(?:IN(?:UTE)?S?)?|H(?:OURS?|RS?)?)\b|[\d/.:])/gi;
+const TIME_WORD = /(?<![A-Z])(?:HOURS?|HRS?|MINUTES?|MINS?)\b/i;
+/** A number straight after a sign's name is its minutes when it is joined to it ("LZ15"), or a multiple of 5 with nothing else it could count ("5 BAYS", "8 AM"). */
+const JOINED = /^(\d{1,3})(?![\d:./])(?:\s*M\b)?/i;
+const ALONE = /^\s*:?\s*(\d{1,3})(?!\d|[:./]\d|\s*(?:-|–|to\b)\s*\d)(?:\s*M\b)?(?=\s*(?:$|[#,;/()·\d]|(?:MON|TUE|WED|THU|FRI|SAT|SUN|ALL|EVERY|AT|NORTH|SOUTH|EAST|WEST|START|END|MAX)))/i;
+/** Fractions as typed or as one character ("1½", "1 / 2") in one form: "1 1/2", "1/2". */
+const plainFractions = (s: string) => s
+  .replace(/[\u00BC-\u00BE\u2150-\u215E]/g, (c) => ` ${c.normalize('NFKD').replace('\u2044', '/')}`)
+  .replace(/(?<![\d.:/–-])([1-3])\s*[/\u2044]\s*([2-4])(?!\d)/g, (all, a: string, b: string) => (a < b ? `${a}/${b}` : all));
+
+/**
+ * The time a sign gives in `s`, whose name ends at `after` (null: the name is not here). `cut` is
+ * where it is written. `unclear`: a time is given that is not read whole, so no number of it is used.
+ */
+function timeOnSign(s: string, after: number | null): { minutes: number; said: string; unclear: boolean; cut: [number, number][] } {
+  const hide = (t: string, from: number, to: number) => t.slice(0, from) + '#'.repeat(to - from) + t.slice(to);
+  let rest = s.replace(CLOCKS, (x) => '#'.repeat(x.length));
+  const cut: [number, number][] = [];
+  const long = DURATION.exec(rest);
+  if (long) {
+    cut.push([long.index, long.index + long[0].length]);
+    rest = hide(rest, ...cut[0]!);
+  }
+  const next = after === null ? '' : rest.slice(after);
+  const joined = JOINED.exec(next);
+  const short = joined ?? ALONE.exec(next);
+  const n = short && (joined || Number(short[1]) % 5 === 0) ? Number(short[1]) : 0;
+  if (short) cut.push([after!, after! + short[0].length]);
+  const minutes = long ? durationMinutes(long) : n;
+  return { minutes, said: long?.[0] ?? '', unclear: TIME_WORD.test(rest) || (!!long && n > 0 && n !== minutes) || minutes > 240, cut };
 }
 const EVERY_DAY = /\b(?:ALL|EVERY)\s+DAYS?\b/i;
 const ALL_TIMES = /\b(?:AT\s+)?ALL\s+TIMES\b/i;
@@ -145,36 +176,40 @@ export function captureToRow(c: FieldCapture): CaptureParse {
   take(/\b(?:START|END)\s+(?:OF\s+)?RESTRICTIONS?\b/i);
   take(/\b(?:NORTH|SOUTH|EAST|WEST)(?:ERN)?\s+END\b/i);
   take(/\bBAY\s+\d+\b/i);
-  const spaced = (s: string) => s.replace(/\b(\d{1,2}(?:\/\d)?)\s+P\b/gi, '$1P');
+  const spaced = (s: string) => plainFractions(s).replace(/\b(\d{1,2}(?:\/\d)?)\s+P\b/gi, '$1P').replace(/\s+/g, ' ').trim();
   text = spaced(text);
-  const title = spaced(c.title.replace(/[_-]+/g, ' '));
+  // Between numbers a dash stays: it can be a time range.
+  const title = spaced(c.title.replace(/(\d)\s*[-–]\s*(?=\d)/g, '$1–').replace(/[_-]+/g, ' '));
 
   // A zone by name: in the text first, else what the capture is called.
-  const zoneIn = (find: (re: RegExp) => RegExpExecArray | null) => {
+  const zoneIn = (s: string) => {
     for (const [re, control, label] of ZONES) {
-      const m = find(re);
+      const m = re.exec(s);
       if (!m) continue;
       const n = m[1]?.toUpperCase() ?? '';
-      return { control, label, sign: control === 'accessible' && n ? `${n} ${label.toLowerCase()}` : control === 'loading_zone' ? 'Loading zone' : label, minutes: control === 'loading_zone' ? Number(n) : 0 };
+      return { control, label, sign: control === 'accessible' && n ? `${n} ${label.toLowerCase()}` : label, from: m.index, to: m.index + m[0].length };
     }
     return null;
   };
-  const inText = zoneIn(take);
-  const inTitle = zoneIn((re) => re.exec(title));
+  const inText = zoneIn(text);
+  const inTitle = zoneIn(title);
   const zone = inText ?? (SIGN.test(text) || PERMIT_ZONE.test(text) ? null : inTitle);
   // The time on the zone's sign: No Parking and loading zones run by it; on any other sign it is told of.
   // The capture's name gives it too, unless it names another sign.
   let minutes = 0;
   let lasts = '';
   if (zone) {
-    const typed = take(DURATION);
-    const named = inTitle && (inTitle.control !== zone.control || inTitle.label !== zone.label) ? null : DURATION.exec(title);
-    const own = inText?.minutes || (typed ? durationMinutes(typed) : 0);
-    const byName = inTitle?.control === zone.control && inTitle.minutes || (named ? durationMinutes(named) : 0);
-    minutes = own || byName;
-    lasts = (typed ?? named)?.[0] ?? '';
-    if ((zone.control === 'loading_zone' || zone.control === 'no_parking') && own && byName && own !== byName) {
-      return { row: null, problem: `${c.title}: the name says ${byName} minutes and the description ${own}. Not imported: check the sign.` };
+    const typed = timeOnSign(text, inText ? inText.to : null);
+    const named = inTitle && (inTitle.control !== zone.control || inTitle.label !== zone.label) ? null : timeOnSign(title, inTitle ? inTitle.to : null);
+    // Neither the name nor its time is part of the address.
+    const out = [...(inText ? [[inText.from, inText.to] as [number, number]] : []), ...typed.cut].sort((x, y) => y[0] - x[0]);
+    for (const [from, to] of out) text = `${text.slice(0, from)} ${text.slice(to)}`;
+    text = text.replace(/\s+/g, ' ').trim();
+    minutes = typed.minutes || named?.minutes || 0;
+    lasts = typed.said || named?.said || '';
+    if (zone.control === 'loading_zone' || zone.control === 'no_parking') {
+      if (typed.unclear || named?.unclear) return { row: null, problem: `${c.title}: the time on the ${zone.label} sign is not clear. Not imported: check the sign.` };
+      if (named?.minutes && typed.minutes && named.minutes !== typed.minutes) return { row: null, problem: `${c.title}: the name says ${named.minutes} minutes and the description ${typed.minutes}. Not imported: check the sign.` };
     }
     if (zone.control === 'loading_zone' && minutes) zone.sign = `LZ${minutes}`;
   }

@@ -1082,7 +1082,7 @@ Agent-run (Claude Code) on the owner's word (27/12/2026: "yes, mark #195 ready, 
 | P7 | Live checks (09:26 UTC) | `GET /api/health` ok, 1.12.1, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/`, `/api/app/release` 200 |
 | Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
 | P8 | Handset smoke checks (§5), plus: 1.12.0 installs the 1.12.1 APK, ZOOM-ZOOM and VICTORIA are not captured on patrol while the plate beside them is, and the checks still open in §31 | Open |
-| P10 | Tag `v1.12.1` on `b75da98`, by the owner | Open |
+| P10 | Tag `v1.12.1` on `b75da98`, by the owner's GitHub release "PlateWatch 1.12.1" | Done 27/12/2026. Tag build (run 52099277012) green. Published for in-app updates 11:13 UTC as an APK: version code 911, signed with the same key as 1.12.0 (`bf5ef83e…`). The APK and web bundle downloaded from the live server match their SHA-256 |
 
 **Rollback.** Set the service back to task definition `:34`: that image runs on this schema (R3). Or restore
 `pre-v1121-20261227`, losing later writes.

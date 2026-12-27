@@ -496,6 +496,25 @@ describe('pins in doubt, and signs that look alike', () => {
     expect(permitZoneInForce(view.list, at(20))).toBe(true);
   });
 
+  // Codex on PR #197: a zone written after another sign lost its own hours and applied all day.
+  it.each([
+    ['2P / MON-FRI / 0800-1800 NO STOPPING / MON-FRI / 0700-0800', 'no_stopping', 'No Stopping', 'MON-FRI', '07:00', '08:00', '2P / MON-FRI / 0800-1800'],
+    ['NO STOPPING / MON-FRI / 0700-0800 2P / SAT / 0800-1800', 'no_stopping', 'No Stopping', 'MON-FRI', '07:00', '08:00', '2P / SAT / 0800-1800'],
+    ['2P MON-FRI 0800-1800 LOADING ZONE 15 MIN SAT 0900-1200 NO STOPPING SUN 0700-0800', 'loading_zone', 'LZ15', 'SAT', '09:00', '12:00', '2P MON-FRI 0800-1800 NO STOPPING SUN 0700-0800'],
+    ['NO STOPPING MON-FRI 0700-0900 LOADING ZONE 30 MIN SAT 0900-1600', 'no_stopping', 'No Stopping', 'MON-FRI', '07:00', '09:00', 'LOADING ZONE 30 MIN SAT 0900-1600'],
+    ['NO PARKING SAT 0700-0900 LOADING ZONE 30 MIN MON-FRI 0900-1600', 'no_parking', 'No Parking', 'SAT', '07:00', '09:00', 'LOADING ZONE 30 MIN'],
+    ['1P MON-FRI 0800-1800 PERMIT ZONE ALL TIMES', 'time_limit', '1P', 'MON-FRI', '08:00', '18:00', 'PERMIT ZONE ALL TIMES'],
+    ['PERMIT ZONE SAT 0800-1300 2P MON-FRI 0900-1700', 'time_limit', '2P', 'MON-FRI', '09:00', '17:00', 'PERMIT ZONE SAT 0800-1300'],
+  ])('each sign keeps its own days and hours: %s', (text, control, sign, days, start, end, other) => {
+    const { row } = bare('x', text);
+    expect(row).toMatchObject({ control, sign, days, start, end, street: 'Sample Street', to_street: 'Example Parade', notes: expect.stringContaining(`not imported: ${other}`) });
+    expect(row!.minutes).toBeUndefined();
+  });
+
+  it.each(['2P MON-FRI 0800-1800 NO STOPPING', 'LOADING ZONE 2P MON-FRI 0800-1800', 'MON-FRI 0800-1800 LOADING ZONE NO STOPPING SAT 0700-0900', 'NO STOPPING MON-FRI 2P 0800-1800'])('whose days and hours is not clear: %s is left for the officer', (text) => {
+    expect(bare('x', text)).toMatchObject({ row: null, problem: expect.stringMatching(/more than one sign|not recorded/) });
+  });
+
   // Owner 28/12/2026: "P TICKET is un timed paid parking".
   it.each([['P TICKET', 'ticket', 'P Ticket'], ['P METER', 'metered', 'P Meter']])('%s is paid parking with no time limit, on the whole kerb', (sign, control, label) => {
     expect(bare('x', `PayStay 33889999 ${sign} / MON-FRI / 0800-1800`).row).toMatchObject({ control, sign: label, start: '08:00', end: '18:00', street: 'Sample Street' });

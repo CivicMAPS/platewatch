@@ -196,6 +196,16 @@ function placeOf(address: string): [string, string, string] | null {
   return cross ? [words.slice(0, end + 1).join(' '), cross[1]!, cross[2]!] : null;
 }
 
+interface Mark { from: number; to: number; zone: string }
+
+/** Every sign named in `s`, in order. `zone` tells zones and signs in words apart; it is empty for a time sign or permit zone. */
+function signsIn(s: string): Mark[] {
+  const all = (re: RegExp, zone: string): Mark[] => [...s.matchAll(new RegExp(re.source, 'gi'))].map((m) => ({ from: m.index, to: m.index + m[0].length, zone }));
+  const zones = ZONES.flatMap(([re, control, label]) => all(re, `${control}|${label}`));
+  const others = [...all(SIGN, ''), ...all(PERMIT_ZONE, '')].filter((x) => !zones.some((z) => x.from < z.to && z.from < x.to));
+  return [...zones, ...others].sort((x, y) => x.from - y.from);
+}
+
 /** One capture in the timed-segments template's terms. */
 export function captureToRow(c: FieldCapture): CaptureParse {
   let text = c.description.replace(/\s+/g, ' ').trim();
@@ -224,23 +234,31 @@ export function captureToRow(c: FieldCapture): CaptureParse {
 
   // A zone by name: in the text first, else what the capture is called.
   const zoneIn = (s: string) => {
-    for (const [re, control, label] of ZONES) {
+    // The one written first.
+    const found = ZONES.flatMap(([re, control, label]) => {
       const m = re.exec(s);
-      if (!m) continue;
-      const n = m[1]?.toUpperCase() ?? '';
-      return { control, label, sign: control === 'accessible' && n ? `${n} ${label.toLowerCase()}` : label, from: m.index, to: m.index + m[0].length };
-    }
-    return null;
+      const n = m?.[1]?.toUpperCase() ?? '';
+      return m ? [{ control, label, sign: control === 'accessible' && n ? `${n} ${label.toLowerCase()}` : label, from: m.index, to: m.index + m[0].length }] : [];
+    });
+    return found.sort((x, y) => x.from - y.from)[0] ?? null;
   };
   const inText = zoneIn(text);
   const inTitle = zoneIn(title);
   const zone = inText ?? (SIGN.test(text) || PERMIT_ZONE.test(text) ? null : inTitle);
+  // With more than one sign in the text, only what is written from this one to the next is its own.
+  const marks = signsIn(text);
+  const mine = inText ? marks.find((x) => x.zone === `${inText.control}|${inText.label}`) : marks.find((x) => SIGN.test(text.slice(x.from, x.to)));
+  const after = mine && marks.find((x) => x.from > mine.from && (!mine.zone || x.zone !== mine.zone));
+  const several = !!mine && (!!after || marks[0] !== mine);
+  const part = several ? { from: mine.from, to: after?.from ?? text.length } : null;
+  const partText = part ? text.slice(part.from, part.to) : '';
+  const rest = part ? [text.slice(marks[0]!.from, part.from), text.slice(part.to)].map((x) => x.trim()).filter(Boolean).join(' ') : '';
   // The time on the zone's sign: No Parking and loading zones run by it; on any other sign it is told of.
   // The capture's name gives it too, unless it names another sign.
   let minutes = 0;
   let lasts = '';
   if (zone) {
-    const typed = timeOnSign(text, inText ? inText.to : null);
+    const typed = timeOnSign(part ? text.slice(0, marks[0]!.from) + ' '.repeat(part.from - marks[0]!.from) + partText : text, inText ? inText.to : null);
     const named = inTitle && (inTitle.control !== zone.control || inTitle.label !== zone.label) ? null : timeOnSign(title, inTitle ? inTitle.to : null);
     // Neither the name nor its time is part of the address.
     const out = [...(inText ? [[inText.from, inText.to] as [number, number]] : []), ...typed.cut].sort((x, y) => y[0] - x[0]);
@@ -256,7 +274,7 @@ export function captureToRow(c: FieldCapture): CaptureParse {
   }
 
   // The sign: the rest of the text from the first sign code (or PERMIT ZONE), days or hours.
-  const signAt = [SIGN, PERMIT_ZONE, SCHEDULE, BARE_HOURS].map((re) => re.exec(text)?.index).filter((i): i is number => i !== undefined);
+  const signAt = [SIGN, PERMIT_ZONE, SCHEDULE, BARE_HOURS, ...ZONES.map(([re]) => re)].map((re) => re.exec(text)?.index).filter((i): i is number => i !== undefined);
   const cut = signAt.length ? Math.min(...signAt) : text.length;
   const address = text.slice(0, cut).replace(/\s+/g, ' ').replace(/^[\s/,.-]+|[\s/,.-]+$/g, '');
   const signText = text.slice(cut).trim();
@@ -290,10 +308,10 @@ export function captureToRow(c: FieldCapture): CaptureParse {
     Object.assign(row, { restrictions_status: 'supplied', control: 'permit_zone', sign: 'PZ', ...(rpa ? { exceptions: `Permit Area ${rpa}` } : {}) });
   } else if (zone || sign) {
     // Only this sign's own days and hours; a second sign on the pole is told of, not mixed in.
-    const from = sign ? sign.index + sign[0].length : 0;
-    const next = SIGN.exec(signText.slice(from));
-    const own = next ? signText.slice(0, from + next.index) : signText;
-    if (next) notes.push(`Also on the sign, not imported: ${signText.slice(from + next.index)}.`);
+    // A sign named first has the address after it, whose street can look like a day ("Montague").
+    const starts = [SCHEDULE, BARE_HOURS].map((re) => partText.search(re)).filter((i) => i >= 0);
+    const own = !part ? signText : starts.length ? partText.slice(Math.min(...starts)) : '';
+    if (rest) notes.push(`Also on the sign, not imported: ${rest}.`);
     // Hours the description leaves out can be in the capture's name, unless it names another sign.
     const typed = hoursIn(own);
     const signInTitle = SIGN.exec(title);
@@ -308,6 +326,8 @@ export function captureToRow(c: FieldCapture): CaptureParse {
     if (daysNamed.length > 1) return { row: null, problem: `${c.title}: the days on the ${zone ? zone.label : signCode(sign!)} sign are not clear. Not imported: check the sign, and give them as MON-FRI or MON, WED.` };
     const days = daysTyped || daysNamed[0] || '';
     const t = always ? null : typed.hours ?? named?.hours ?? null;
+    // Days or hours written for another sign are never this one's, nor does it apply at all times without them.
+    if (part && !always && (!days || !t) && (SCHEDULE.test(rest) || BARE_HOURS.test(rest))) return { row: null, problem: `${c.title}: more than one sign, and the days and hours of the ${zone ? zone.label : signCode(sign!)} sign are not clear. Not imported: check the sign.` };
     const kind = (sign?.[2] ?? sign?.[3])?.toLowerCase();
     Object.assign(row, {
       restrictions_status: 'supplied',

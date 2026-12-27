@@ -172,7 +172,7 @@ Description* CSV, or its KML / KMZ export) import directly. Each placemark's des
 | `MELBOURNE 3004` | locality |
 | `South side` | side. When it is not recorded the side is *both*, and a note says so. |
 | `PayStay 33882220`, `Meter ID LNP2` | `paystay_zones` `33882220:LNP2`. When no PayStay zone is typed, an 8–12 digit number in the title is used, and a note says so. |
-| `2P TICKET / Mon-Fri / 0800-1800`, `4P`, `1/2P METER`, `PERMIT ZONE` | the sign, days and hours |
+| `2P TICKET / Mon-Fri / 0800-1800`, `4P`, `1/2P METER`, `P TICKET` (paid, no time limit), `PERMIT ZONE` | the sign, days and hours. Hours can be `0800-1800`, `08:00-18:00` or `8AM-6PM`; ones that can be read two ways (`8-6`) are listed as an issue and not imported |
 | `LZ15`, `LOADING ZONE 15MIN`, `BUS ZONE`, `TAXI ZONE`, `MAIL ZONE`, `2P DISABLED ONLY`, `NO PARKING` | the zone, in the description or else the title |
 
 `BETWEEN X + Y`, and `YORK STREET Cecil St to Clarendon St` without *from*, are read as cross streets too. A second

@@ -7,6 +7,7 @@ import { evaluate, newObservation } from '../src/lib/engine';
 import { keepSignExtent } from '../src/lib/untimedSigns';
 import { listsToRelease, releaseToDrafts } from '../src/lib/releaseAdapters';
 import { validateRelease } from '../src/lib/kerbsideRelease';
+import { restrictionInForce } from '../src/lib/restriction';
 import { offenceFor } from '../src/lib/offence';
 import { normalisePayment } from '../src/lib/payment';
 import type { PermitZoneList, TimedList, UntimedControl } from '../src/lib/types';
@@ -48,7 +49,7 @@ describe('pins as surveyors type them', () => {
   });
 
   it('does not read a postcode as a time limit, nor guess a street', () => {
-    expect(captureToRow(capture('SAMPLE ST Demo St to Example St MELBOURNE 3205 P TICKET / MON-FRI / 0800-1800')).row).toMatchObject({ restrictions_status: 'pending_field_capture', suburb: 'Melbourne' });
+    expect(captureToRow(capture('SAMPLE ST Demo St to Example St MELBOURNE 3205 P TICKET / MON-FRI / 0800-1800')).row).toMatchObject({ control: 'ticket', sign: 'P Ticket', suburb: 'Melbourne' });
     expect(captureToRow(capture('WEST END LZ15 MON-SAT / 0800-1800', 'LZ15')).row).toBeNull();
   });
 
@@ -430,6 +431,60 @@ describe('pins in doubt, and signs that look alike', () => {
   it.each(['NO PARKING:10 MIN', 'NO PARKING: 10 MIN', 'NO PARKING-10 MIN', 'NO PARKING (10 MIN)', 'NO PARKING 10', 'NO PARKING 10MINS'])('%s keeps its ten minutes', (sign) => {
     expect(read(sign).row).toMatchObject({ control: 'no_parking', minutes: '10' });
     expect(read(sign, 'NO PARKING').row).toMatchObject({ minutes: '10' });
+  });
+
+  // Codex on PR #197: hours that were set aside but not read made a sign apply all day.
+  const bare = (title: string, text: string) => captureToRow({ ...capture(`${WHERE} ${text}`), title });
+  it.each([
+    ['8AM-6PM', '08:00', '18:00'], ['8am to 6pm', '08:00', '18:00'], ['8:30 AM - 6.15 PM', '08:30', '18:15'], ['0800AM-0600PM', '08:00', '18:00'], ['8 A.M. - 6 P.M.', '08:00', '18:00'],
+    ['12PM-2PM', '12:00', '14:00'], ['6PM-12AM', '18:00', '00:00'], ['10PM-6AM', '22:00', '06:00'], ['08.00-18.00', '08:00', '18:00'], ['0800-1800 HRS', '08:00', '18:00'],
+    ['8-18', '08:00', '18:00'], ['2200-0600', '22:00', '06:00'], ['08:00-6PM', '08:00', '18:00'], ['9:30-14:30', '09:30', '14:30'],
+  ])('hours of %s are read in the description or the name', (said, start, end) => {
+    for (const sign of ['LOADING ZONE 15 MIN', 'NO PARKING 10 MIN', '1P']) {
+      for (const text of [`${sign} MON-FRI ${said}`, `${sign} ${said} MON-FRI`]) expect(bare('x', text).row).toMatchObject({ start, end, days: 'MON-FRI', street: 'Sample Street', to_street: 'Example Parade' });
+      expect(bare(`${sign} ${said}`, `${sign} MON-FRI`).row).toMatchObject({ start, end });
+    }
+  });
+
+  it.each(['8-6', '8-6PM', '8AM-6', '9:30-4:30', '8AM', 'NOON-6PM', '8AM UNTIL 6PM', '0800-1860', '8A-6P'])('hours of %s are left for the officer, never all day', (said) => {
+    for (const sign of ['LOADING ZONE 15 MIN', 'NO PARKING', '1P']) {
+      for (const text of [`${sign} MON-FRI ${said}`, `${sign} ${said} MON-FRI`]) expect(bare('x', text)).toMatchObject({ row: null, problem: expect.stringMatching(/hours .* not clear/) });
+    }
+  });
+
+  it('a name that is unclear does not outweigh the description, and pin numbers in it are not hours', () => {
+    expect(bare('LOADING ZONE 8AM-6', 'LOADING ZONE MON-FRI 0800-1800').row).toMatchObject({ start: '08:00', end: '18:00' });
+    expect(bare('LOADING ZONE 8AM-6', 'LOADING ZONE MON-FRI').row).toBeNull();
+    expect(bare('LOADING ZONE 1-2', 'LOADING ZONE MON-FRI').row).toMatchObject({ start: '', end: '' });
+    expect(bare('BUS ZONE 8AM-6PM', 'LOADING ZONE MON-FRI').row).toMatchObject({ start: '' });
+    expect(bare('LOADING ZONE 8AM-6PM', 'LOADING ZONE ALL TIMES').row).toMatchObject({ start: '', end: '' });
+  });
+
+  // Owner 28/12/2026: "P TICKET is un timed paid parking".
+  it.each([['P TICKET', 'ticket', 'P Ticket'], ['P METER', 'metered', 'P Meter']])('%s is paid parking with no time limit, on the whole kerb', (sign, control, label) => {
+    expect(bare('x', `PayStay 33889999 ${sign} / MON-FRI / 0800-1800`).row).toMatchObject({ control, sign: label, start: '08:00', end: '18:00', street: 'Sample Street' });
+    for (const pins of [[20], [20, 90]]) {
+      const { run } = plan([kerb({ restrictions: [] })], ...pins.map((at) => pin(at, 'METER ID ZZ1', `${WHERE} PayStay 33889999 ${sign} / MON-FRI / 0800-1800`)));
+      const list = only(run());
+      expect(list.untimedControls).toMatchObject([{ control, label, startTime: '08:00', endTime: '18:00', paidBy: { payStay: ['33889999'] } }]);
+      expect(list.untimedControls![0]!.extent).toBeUndefined();
+      expect(restrictionInForce(list, new Date(2026, 11, 28, 12).getTime())?.restriction).toMatchObject({ paymentOnly: true, paidBy: { payStay: ['33889999'] } });
+    }
+  });
+
+  it('P TICKET already on the kerb as a whole-day row is not added a second time', () => {
+    const row = { ...kerb().restrictions[0]!, code: 'P TICKET', limitMinutes: 1440, spaceType: 'ticket' as const, description: 'Except Permit Area 1' };
+    const text = (hours: string) => pin(20, 'METER ID ZZ1', `${WHERE} PayStay 111222 P TICKET / MON-FRI / ${hours}`);
+    const again = plan([kerb({ restrictions: [row] })], text('0800-1800')).run();
+    for (const l of again.updated as TimedList[]) expect([l.restrictions, l.untimedControls ?? []]).toEqual([[row], []]);
+    expect(again.created).toEqual([]);
+    // Other hours are another sign.
+    expect(only(plan([kerb({ restrictions: [row] })], text('1800-2000')).run()).untimedControls).toHaveLength(1);
+  });
+
+  it('the sign written first is the one imported beside a P TICKET sign', () => {
+    expect(bare('x', '2P TICKET MON-FRI 0800-1800 P TICKET SAT 0800-1300').row).toMatchObject({ control: 'ticket', sign: '2P', days: 'MON-FRI', notes: expect.stringContaining('not imported: P TICKET SAT') });
+    expect(bare('x', '2 P TICKET MON-FRI 0800-1800').row).toMatchObject({ sign: '2P' });
   });
 
   const weekday = { days: [1, 2, 3, 4, 5] as UntimedControl['days'], allDay: false, startTime: '08:00', endTime: '18:00' };

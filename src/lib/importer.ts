@@ -565,7 +565,8 @@ function timedFromRows(file: string, rows: readonly CapturedRow[], out: ImportRe
       }
       // Pins say where the sign is. One pin does not make a time limit less than the kerb's; it is the
       // first end of a zone, which never covers a whole kerb by itself.
-      if (section && untimed) untimed = { ...untimed, extent: 'part', section };
+      // Paid parking with no time limit is the whole kerb's (kerbSection.ts, actsInSection).
+      if (section && untimed && untimed.control !== 'metered' && untimed.control !== 'ticket') untimed = { ...untimed, extent: 'part', section };
       else if (section && restriction && (section.b || control === 'loading_zone')) {
         const { limitMinutes, days: on, allDay, startTime, endTime, description, spaceType } = restriction;
         untimed = {
@@ -687,8 +688,8 @@ function timedFromRows(file: string, rows: readonly CapturedRow[], out: ImportRe
       });
       continue;
     }
-    // Signs given but none of them timed (e.g. No Stopping only): nothing to time.
-    if (!g.draft.pending && !g.timed && !g.untimed.some((u) => u.section)) {
+    // Signs given but none of them timed (e.g. No Stopping only): nothing to time. Paid parking with no limit is kept: payment is checked there.
+    if (!g.draft.pending && !g.timed && !g.untimed.some((u) => u.section || u.control === 'metered' || u.control === 'ticket')) {
       out.skipped.push(`${describeSegment(l.segment)}: no timed parking (${[...new Set(g.untimed.map((u) => u.label))].join('; ')}) — rows ${g.lines.join(', ')}`);
       continue;
     }
@@ -1701,7 +1702,10 @@ function withCaptured(target: TimedList, l: TimedDraft['list']): Pick<TimedList,
   const taken = new Set<number>();
   const line = segmentPoints(target.segment);
   const inPart = new Set<string>();
-  for (const c of l.untimedControls ?? []) {
+  // Paid parking with no time limit can be on the kerb as a "P TICKET" row of a whole day: the same sign.
+  const isRow = (c: UntimedControl) => (c.control === 'ticket' || c.control === 'metered')
+    && target.restrictions.some((r) => r.code.toUpperCase() === c.label.toUpperCase() && r.limitMinutes === 1440 && timesKey(r, '') === timesKey(c, ''));
+  for (const c of (l.untimedControls ?? []).filter((x) => !isRow(x))) {
     const { at } = signOnKerb(c, was, line, taken);
     const old = at === undefined ? undefined : was[at]!;
     const [had, given] = [old?.section, c.section];

@@ -54,13 +54,14 @@ export function streetName(input: string): string {
     .join(' ');
 }
 
-const SIGN = /\b(\d+\/\d+P|\d+(?:\.\d+)?P|P\d+)\b(?:\s+(TICKET|METER))?/i;
+/** "2P", "1/2P TICKET", "P10"; or "P TICKET", paid parking with no time limit (owner 28/12/2026). */
+const SIGN = /\b(\d+\/\d+P|\d+(?:\.\d+)?P|P\d+)\b(?:\s+(TICKET|METER))?|\bP\s+(TICKET|METER)\b/i;
+const signCode = (m: RegExpExecArray): string => m[1]?.toUpperCase() ?? `P ${m[3]!.toLowerCase().replace(/^./, (c) => c.toUpperCase())}`;
 const PERMIT_ZONE = /\bPERMIT\s+ZONE\b/i;
 const DAY = '(?:MON|TUE|WED|THU|FRI|SAT|SUN)[A-Z]*';
 const DAY_ITEM = `${DAY}(?:\\s*(?:-|–|to)\\s*${DAY})?`;
 /** The whole day expression: "Mon-Fri", "Mon-Fri,Sat", "Mon, Wed & Fri". */
 const DAYS = new RegExp(`\\b(${DAY_ITEM}(?:\\s*(?:,|&|\\band\\b)\\s*${DAY_ITEM})*)\\b`, 'i');
-const TIMES = /\b(\d{1,2}):?(\d{2})\s*(?:-|–|to)\s*(\d{1,2}):?(\d{2})\b/;
 /** Full street types too, to find where an all-caps cross street ends and its suburb begins. */
 const STREET_TYPE_WORDS = new Set([...Object.keys(STREET_TYPES), ...Object.values(STREET_TYPES).map((t) => t.toLowerCase())]);
 
@@ -84,8 +85,6 @@ function splitLocality(to: string): { to: string; locality: string } {
 }
 const SIDE = /\b(north|south|east|west)(?:ern)?\s+side\b/i;
 
-const pad = (h: string, m: string) => `${h.padStart(2, '0')}:${m}`;
-
 /** Zones and signs surveyors name in words or codes, in the capture's text or its name ("LZ15", "TAXI ZONE"). */
 const ZONES: readonly (readonly [RegExp, string, string])[] = [
   [/\b(?:LOADING\s+ZONE|LZ)(?![A-Z])/i, 'loading_zone', 'Loading zone'],
@@ -106,6 +105,43 @@ function durationMinutes(m: RegExpExecArray): number {
 }
 /** From one clock time to another: "0800-1800 HRS", "08:00 to 18:00", "8AM-6PM", "8-6". Not "5-10 MIN". */
 const CLOCKS = /\b\d{1,2}[:.]?\d{2}\s*(?:[AP]M)?\s*(?:-|–|to)\s*\d{1,2}[:.]?\d{2}\s*(?:[AP]M\b)?(?:\s*H(?:OURS|RS)?\b)?|\b\d{1,2}(?:[:.]?\d{2})?\s*(?:[AP]M)?\s*(?:-|–|to)\s*\d{1,2}(?:[:.]?\d{2})?\s*(?:[AP]M)?\b(?!\s*(?:M(?:IN(?:UTE)?S?)?|H(?:OURS?|RS?)?)\b|[\d/.:])/gi;
+/** One range of CLOCKS, its two times apart. */
+const RANGE = /^(\d{1,2}?)(?:[:.]?(\d{2}))?\s*([AP]M)?\s*(?:-|–|to)\s*(\d{1,2}?)(?:[:.]?(\d{2}))?\s*([AP]M)?(?:\s*H(?:OURS|RS)?)?$/i;
+/** A clock time that is no part of a range that was read: "8AM", "8:30", "NOON". */
+const CLOCK = /\b\d{1,2}(?:[:.]?\d{2})?\s*(?:[AP]M\b|A\s*(?:[-–]|to\s+\d))|\b\d{1,2}[:.]\d{2}\b|\b(?:NOON|MIDDAY|MIDNIGHT)\b/i;
+
+/** A range as 24-hour times; null when it can be read more than one way ("8-6", "8-6PM", "9:30-4:30"). */
+function clockRange(said: string): { start: string; end: string } | null {
+  const m = RANGE.exec(said.trim());
+  if (!m) return null;
+  const at = (h: string, min: string | undefined, half: string | undefined): number | null => {
+    const hour = Number(h);
+    const mins = Number(min ?? 0);
+    if (mins > 59 || hour > 24 || (hour === 24 && mins)) return null;
+    if (!half) return hour * 60 + mins;
+    if (hour > 12) return /p/i.test(half) && hour < 24 ? hour * 60 + mins : null;
+    if (!hour) return /a/i.test(half) ? mins : null;
+    return ((hour % 12) + (/p/i.test(half) ? 12 : 0)) * 60 + mins;
+  };
+  const a = at(m[1]!, m[2], m[3]);
+  const b = at(m[4]!, m[5], m[6]);
+  if (a === null || b === null) return null;
+  // Without AM or PM, a time is by the 24-hour clock only where it is written so.
+  const by24 = (h: string) => h.length === 2 && (h[0] === '0' || Number(h) > 12);
+  const minutesGiven = !!m[2] && !!m[5];
+  if (!!m[3] !== !!m[6] && !by24(m[3] ? m[4]! : m[1]!)) return null;
+  if (!m[3] && !m[6] && !by24(m[4]!) && !(minutesGiven && (by24(m[1]!) || b > a))) return null;
+  const text = (t: number) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+  return { start: text(a), end: text(b) };
+}
+
+/** The hours in `s`: those of the first range that can be read, or `unclear` when a time is given and none can. */
+function hoursIn(s: string): { hours: { start: string; end: string } | null; unclear: boolean; bare: boolean } {
+  const said = s.match(CLOCKS) ?? [];
+  const hours = said.map(clockRange).find((x) => x !== null) ?? null;
+  const single = CLOCK.test(s.replace(CLOCKS, ' '));
+  return { hours, unclear: !hours && (said.length > 0 || single), bare: !single && !said.some((x) => /[AP]M|\d[:.]?\d{2}/i.test(x)) };
+}
 const TIME_WORD = /(?<![A-Z])(?:HOURS?|HRS?|MINUTES?|MINS?)\b/i;
 /** A number straight after a sign's name is its minutes when it is joined to it ("LZ15"), or a multiple of 5 with nothing else it could count ("5 BAYS", "8 AM"). */
 const JOINED = /^(\d{1,3})(?![\d:./])(?:\s*M\b)?/i;
@@ -139,7 +175,9 @@ function timeOnSign(s: string, after: number | null): { minutes: number; said: s
 const EVERY_DAY = /\b(?:ALL|EVERY)\s+DAYS?\b/i;
 const ALL_TIMES = /\b(?:AT\s+)?ALL\s+TIMES\b/i;
 /** Where the sign's days or hours start; whole day names only, as "Montague" is a street. */
-const SCHEDULE = /\b(?:(?:MON|TUES?|WED|THU|THURS?|FRI|SAT|SUN)(?:(?:DAY|SDAY|NESDAY|URDAY)S?)?|(?:ALL|EVERY)\s+DAYS?|\d{1,2}:?\d{2}\s*(?:-|–|to)\s*\d{1,2}:?\d{2})\b/i;
+const SCHEDULE = /\b(?:(?:MON|TUES?|WED|THU|THURS?|FRI|SAT|SUN)(?:(?:DAY|SDAY|NESDAY|URDAY)S?)?|(?:ALL|EVERY)\s+DAYS?|(?:AT\s+)?ALL\s+TIMES|\d{1,2}[:.]?\d{2}\s*(?:-|–|to)\s*\d{1,2}[:.]?\d{2}|\d{1,2}(?:[:.]?\d{2})?\s*(?:[AP]M|A(?=\s*(?:-|–|to)\s*\d))|\d{1,2}[:.]\d{2}|NOON|MIDDAY|MIDNIGHT)\b/i;
+/** Bare hours after the address ("Sample Rd 8-6"): not house numbers, which a street follows. */
+const BARE_HOURS = /(?<=[A-Z\d]\s)\d{1,2}\s*(?:-|–|to)\s*\d{1,2}(?=\s*(?:$|[/,;]|(?:MON|TUE|WED|THU|FRI|SAT|SUN|ALL|EVERY|AT)))/i;
 
 /** The street and its two cross streets, however the surveyor joined them. Null when they are not all there. */
 function placeOf(address: string): [string, string, string] | null {
@@ -176,10 +214,10 @@ export function captureToRow(c: FieldCapture): CaptureParse {
   take(/\b(?:START|END)\s+(?:OF\s+)?RESTRICTIONS?\b/i);
   take(/\b(?:NORTH|SOUTH|EAST|WEST)(?:ERN)?\s+END\b/i);
   take(/\bBAY\s+\d+\b/i);
-  const spaced = (s: string) => plainFractions(s).replace(/\b(\d{1,2}(?:\/\d)?)\s+P\b/gi, '$1P').replace(/\s+/g, ' ').trim();
+  const spaced = (s: string) => plainFractions(s).replace(/(\d\s*[AP])\.\s?M\b\.?/gi, '$1M').replace(/\b(\d{1,2}(?:\/\d)?)\s+P\b/gi, '$1P').replace(/\s+/g, ' ').trim();
   text = spaced(text);
   // Between numbers a dash stays: it can be a time range.
-  const title = spaced(c.title.replace(/(\d)\s*[-–]\s*(?=\d)/g, '$1–').replace(/[_-]+/g, ' '));
+  const title = spaced(c.title.replace(/(\d(?:\s*[AP]\.?M\.?)?)\s*[-–]\s*(?=\d)/gi, '$1–').replace(/[_-]+/g, ' '));
 
   // A zone by name: in the text first, else what the capture is called.
   const zoneIn = (s: string) => {
@@ -215,7 +253,7 @@ export function captureToRow(c: FieldCapture): CaptureParse {
   }
 
   // The sign: the rest of the text from the first sign code (or PERMIT ZONE), days or hours.
-  const signAt = [SIGN, PERMIT_ZONE, SCHEDULE, /\bP\s+(?:TICKET|METER)\b/i].map((re) => re.exec(text)?.index).filter((i): i is number => i !== undefined);
+  const signAt = [SIGN, PERMIT_ZONE, SCHEDULE, BARE_HOURS].map((re) => re.exec(text)?.index).filter((i): i is number => i !== undefined);
   const cut = signAt.length ? Math.min(...signAt) : text.length;
   const address = text.slice(0, cut).replace(/\s+/g, ' ').replace(/^[\s/,.-]+|[\s/,.-]+$/g, '');
   const signText = text.slice(cut).trim();
@@ -254,18 +292,26 @@ export function captureToRow(c: FieldCapture): CaptureParse {
     const own = next ? signText.slice(0, from + next.index) : signText;
     if (next) notes.push(`Also on the sign, not imported: ${signText.slice(from + next.index)}.`);
     const days = DAYS.exec(own)?.[1] ?? (EVERY_DAY.test(own) ? 'All days' : '');
-    const t = TIMES.exec(own);
-    const kind = sign?.[2]?.toLowerCase();
+    // Hours the description leaves out can be in the capture's name, unless it names another sign.
+    const typed = hoursIn(own);
+    const signInTitle = SIGN.exec(title);
+    const sameSign = zone ? !inTitle || (inTitle.control === zone.control && inTitle.label === zone.label) : !inTitle && (!signInTitle || signCode(signInTitle) === signCode(sign!));
+    const always = ALL_TIMES.test(own);
+    const named = sameSign && !always && !typed.hours ? hoursIn(title) : null;
+    // Never all day because the hours on the sign could not be read. "1-2" in a name can count pins.
+    if (!always && !typed.hours && (typed.unclear || (named?.unclear && !named.bare))) return { row: null, problem: `${c.title}: the hours on the ${zone ? zone.label : signCode(sign!)} sign are not clear. Not imported: check the sign, and give them as 0800-1800 or 8AM-6PM.` };
+    const t = always ? null : typed.hours ?? named?.hours ?? null;
+    const kind = (sign?.[2] ?? sign?.[3])?.toLowerCase();
     Object.assign(row, {
       restrictions_status: 'supplied',
       control: zone ? zone.control : kind === 'ticket' ? 'ticket' : kind === 'meter' ? 'metered' : 'time_limit',
-      sign: zone ? zone.sign : sign![1]!.toUpperCase(),
+      sign: zone ? zone.sign : signCode(sign!),
       ...(zone?.control === 'no_parking' && minutes ? { minutes: String(minutes) } : {}),
       days: days.replace(/\s+/g, ' ').trim(),
-      start: t ? pad(t[1]!, t[2]!) : '',
-      end: t ? pad(t[3]!, t[4]!) : '',
+      start: t?.start ?? '',
+      end: t?.end ?? '',
     });
-    if (!days || (!t && !ALL_TIMES.test(own))) notes.push('Days or hours not recorded: the sign applies at all times until they are entered.');
+    if (!days || (!t && !always)) notes.push('Days or hours not recorded: the sign applies at all times until they are entered.');
   } else {
     row.restrictions_status = 'pending_field_capture';
     notes.push('No sign recorded.');

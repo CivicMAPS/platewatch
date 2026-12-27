@@ -45,6 +45,14 @@ describe('plate and make kept apart', () => {
     expect(extractPlateCandidates('NISSAN\n1AB2CD')[0]).toBe('1AB2CD');
     expect(extractPlateCandidates('TOYOTA')).toEqual([]);
   });
+  it('keeps the main plate when a slogan is read on its line, over a smaller plate at the edge (PR #194 review)', () => {
+    const r = plateFromLines([
+      { text: '1QR 6QX 200M-Z00M', x: 300, y: 120, width: 600, height: 150 },
+      { text: 'XYZ789', x: 3, y: 4, width: 115, height: 28 },
+    ], { width: 1200, height: 400 });
+    expect(r.plate).toBe('1QR6QX');
+  });
+
   it('ML Kit lines give the plate and the make separately', () => {
     const r = plateFromLines(
       [

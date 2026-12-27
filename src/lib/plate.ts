@@ -173,14 +173,39 @@ export function plateTokens(line: string): string[] {
   return kept.length && kept.length < all.length && /^\d+$/.test(kept.join('')) ? all : kept;
 }
 
+const ZOOM_SLOGAN = looseKey('ZOOMZOOM');
+const VICTORIA_LOOSE = looseKey('VICTORIA');
+/** VICTORIA with its V lost, and perhaps its second I (1CTORA). */
+const VICTORIA_CLIPPED = /^1C70R1?A$/;
+
+/**
+ * True for sign text that patrol read as a plate (field log 27/12/2026): Mazda's ZOOM-ZOOM (200M-Z00M)
+ * and the VICTORIA of a plate or its frame, also in OCR look-alikes. A clipped VICTORIA has the shape
+ * of a VIC plate (1CT 0RA), so it counts only as read with at most one digit: a real 1CT 0RA read
+ * with its zero is still a plate, and so is V1CTOR. Mirrored in PlateRules.signText.
+ */
+export function isSignText(input: string): boolean {
+  return isWholeSignText(input) || isClippedSignText(input);
+}
+
+function isWholeSignText(input: string): boolean {
+  const loose = looseKey(normalisePlate(input));
+  return loose.includes(ZOOM_SLOGAN) || loose.includes(VICTORIA_LOOSE);
+}
+
+function isClippedSignText(input: string): boolean {
+  const p = normalisePlate(input);
+  return VICTORIA_CLIPPED.test(looseKey(p)) && p.replace(/\D/g, '').length <= 1;
+}
+
 /**
  * True when the reading contains a vehicle badge or dealer word (see BADGE_WORDS), also when read
- * with OCR look-alikes (T0Y0TA): a misread badge must not become a plate either.
+ * with OCR look-alikes (T0Y0TA), or is sign text: neither must become a plate.
  */
 export function isBadgeWord(input: string): boolean {
   const p = normalisePlate(input);
   const loose = looseKey(p);
-  return BADGE_WORDS.some((w) => p.includes(w) || loose.includes(looseKey(w)));
+  return isSignText(p) || BADGE_WORDS.some((w) => p.includes(w) || loose.includes(looseKey(w)));
 }
 
 function fitFormat(p: string, maxFixes = MAX_FORMAT_FIXES): string | null {
@@ -498,6 +523,23 @@ function closeReadings(x: string, y: string): boolean {
 }
 
 /**
+ * The runs of pieces left when sign text (200M + Z00M) is taken out, the shortest group first. Whole
+ * words go before a clipped VICTORIA: V 1CT ORIA must not leave its V beside the plate.
+ */
+function withoutSignText(pieces: readonly string[]): string[][] {
+  if (!pieces.length) return [];
+  for (const isSign of [isWholeSignText, isClippedSignText]) {
+    for (let size = 1; size <= pieces.length; size++) {
+      for (let from = 0; from + size <= pieces.length; from++) {
+        if (!isSign(pieces.slice(from, from + size).join(''))) continue;
+        return [...withoutSignText(pieces.slice(0, from)), ...withoutSignText(pieces.slice(from + size))];
+      }
+    }
+  }
+  return [[...pieces]];
+}
+
+/**
  * Pick the most plausible plate from OCR text. Tesseract may return extra
  * tokens (state name, slogans, border noise); prefer the longest alphanumeric
  * token of 2–8 characters that contains at least one digit, else the longest.
@@ -505,14 +547,18 @@ function closeReadings(x: string, y: string): boolean {
 export function extractPlateCandidates(ocrText: string): string[] {
   const all: string[] = [];
   for (const line of foldAccents(ocrText).toUpperCase().split(/[\n\r|]+/)) {
-    // A state code beside the plate (VIC 1AB2CD) or a state name is the state of registration,
-    // never plate characters.
-    const tokens = plateTokens(line);
-    // Plates are often printed with a gap ("1AB 2CD"): consider single tokens,
-    // adjacent pairs, and the whole line joined.
-    all.push(...tokens);
-    for (let i = 0; i + 1 < tokens.length; i++) all.push(tokens[i]! + tokens[i + 1]!);
-    if (tokens.length > 2) all.push(tokens.join(''));
+    if (hasStateName(line)) continue;
+    // Sign text beside the plate (1QR 6QX 200M-Z00M) is left out, and nothing is joined across it.
+    for (const run of withoutSignText(linePieces(line))) {
+      // A state code beside the plate (VIC 1AB2CD) or a state name is the state of registration,
+      // never plate characters.
+      const span = plateTokens(run.join(' '));
+      // Plates are often printed with a gap ("1AB 2CD"): consider single tokens,
+      // adjacent pairs, and the whole line joined.
+      all.push(...span);
+      for (let i = 0; i + 1 < span.length; i++) all.push(span[i]! + span[i + 1]!);
+      if (span.length > 2) all.push(span.join(''));
+    }
   }
   // Typical Australian plates are 5–7 characters mixing letters and digits; a reading that
   // matches a general-issue format after clean-up (1QRX6QX → 1QR6QX) ranks above one that does not.

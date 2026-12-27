@@ -125,3 +125,14 @@ L7AB2CD	1AB2CD	yes	VIC
 1ABC123	1ABC123	yes	WA
 1ABC123	1ABC123	yes
 9ABC123	9ABC123	yes	VIC
+# Sign text read as a plate in patrol (field log 27/12/2026): ZOOM-ZOOM, and VICTORIA with letters lost
+200MZ00M	200MZ00M	no
+ZOOM20OM	ZOOM20OM	no
+20OM2OOM	20OM2OOM	no
+V1CT0RIA	V1CT0RIA	no
+1CTORA	1CTORA	no
+1CTORIA	1CTORIA	no
+# A real plate of that shape, read with its zero, and a custom V1CTOR stay plates
+1CT0RA	1CT0RA	yes
+1CT0RB	1CT0RB	yes
+V1CTOR	V1CTOR	yes

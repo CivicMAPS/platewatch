@@ -160,9 +160,17 @@ final class PlateRules {
         return false;
     }
 
+    /** See isSignText in src/lib/plate.ts: ZOOM-ZOOM, or VICTORIA read as a plate (1CTORA, never 1CT0RA). */
+    static boolean signText(String input) {
+        String p = normalise(input), loose = looseKey(p);
+        if (loose.contains(looseKey("ZOOMZOOM")) || loose.contains(looseKey("VICTORIA"))) return true;
+        return loose.matches("1C70R1?A") && p.replaceAll("[^0-9]","").length()<=1;
+    }
+
     /** See isBadgeWord in src/lib/plate.ts. */
     static boolean badgeWord(String input) {
         String p = normalise(input), loose = looseKey(p);
+        if (signText(p)) return true;
         // Also with OCR look-alikes (T0Y0TA): a misread badge must not become a plate either.
         for (String w:BADGE_WORDS) if (p.contains(w) || loose.contains(looseKey(w))) return true;
         return false;

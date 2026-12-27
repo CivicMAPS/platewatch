@@ -34,6 +34,11 @@ describe('which sign is in force', () => {
     expect(restrictionInForce(kerb(sign('no_parking'), sign('no_stopping')), MON(8, 30))!.restriction.redSign).toBe('no_stopping');
     expect(nextRestrictionStart({ restrictions: [], untimedControls: [sign('no_stopping')] }, MON(6))).toMatchObject({ start: MON(7) });
   });
+  it('of two No Parking signs, the shorter time applies, whichever was entered first (Codex review on #191)', () => {
+    const ten = sign('no_parking', { signMinutes: 10 });
+    const two = sign('no_parking', { signMinutes: 2 });
+    for (const l of [kerb(ten, two), kerb(two, ten)]) expect(restrictionInForce(l, MON(8))!.restriction.limitMinutes).toBe(2);
+  });
   it('nothing has to be paid under it', () => {
     const l = { ...kerb(sign('no_parking')), payment: { easyPark: ['7514'], payStay: [] } };
     expect(paymentInForce(l, restrictionInForce(l, MON(8))!.restriction)).toBeUndefined();

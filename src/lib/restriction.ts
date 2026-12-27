@@ -137,7 +137,7 @@ export function noParkingTimes(signMinutes?: number): { limitMinutes: number; gr
   return { limitMinutes, graceMinutes: Math.max(0, NO_PARKING_ISSUE_MINUTES - limitMinutes) };
 }
 
-/** The kerb's red signs that act on a scan (whole kerb only), as restrictions, the strictest first. */
+/** The kerb's red signs that act on a scan (whole kerb only), as restrictions: the strictest first, then the shorter time. */
 function redSignRestrictions(list: Pick<TimedList, 'restrictions' | 'untimedControls'>): TimedRestriction[] {
   const signs = (list.untimedControls ?? []).flatMap((c): TimedRestriction[] => {
     const sign = c.extent === 'whole' ? redSignOf(c.control) : undefined;
@@ -148,7 +148,7 @@ function redSignRestrictions(list: Pick<TimedList, 'restrictions' | 'untimedCont
   });
   // A scan re-checked later carries the sign it was taken under as its restriction (corrections.ts).
   const rank = (r: TimedRestriction) => RED_SIGNS.findIndex((s) => s.sign === r.redSign);
-  return [...signs, ...list.restrictions.filter((r) => r.redSign)].sort((a, b) => rank(a) - rank(b));
+  return [...signs, ...list.restrictions.filter((r) => r.redSign)].sort((a, b) => rank(a) - rank(b) || a.limitMinutes - b.limitMinutes);
 }
 
 /**

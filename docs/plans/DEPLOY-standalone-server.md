@@ -1047,7 +1047,7 @@ still runs on the new schema (R3).
 | P7 | Live checks | `GET /api/health` ok, 1.12.0, `handoff-1.3` added to the features, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/`, `/api/app/release` 200 |
 | Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
 | P8 | Handset smoke checks (§5), plus: 1.11.0 installs the 1.12.0 APK, the red-sign pop-up at a Clearway and a No Stopping sign, the No Parking timer (621 prepared after 2 minutes, issued from 5), a visitor permit at an unconfirmed result, "Permit valid here", a border permit on a border kerb, and the checks still open in §30 | Open |
-| P10 | Tag `v1.12.0` on `2c1ae43`, by the owner | Open |
+| P10 | Tag `v1.12.0` on `2c1ae43`, by the owner's GitHub release "PlateWatch 1.12.0" | Done 27/12/2026. Tag build (run 52067434733) green. Published for in-app updates 06:20 UTC as an APK: version code 901, signed with the same key as 1.11.0 (`bf5ef83e…`). The APK and web bundle downloaded from the live server match their SHA-256 |
 
 **Still blocked:** EnforcementMAPS must accept hand-off contract 1.3 before a 621 can be issued through it.
 

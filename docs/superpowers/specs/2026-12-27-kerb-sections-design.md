@@ -18,7 +18,7 @@ A sign or a time limit can carry a section: two points, A and B, on the kerb, pl
 | Way to set A and B | Notes |
 | --- | --- |
 | "Starts here", "Ends here" on the handset | Taken at up to ±10 m; otherwise wait, or use the map |
-| Pins on the map, handset or console | Dragged along the kerb |
+| Pins on the map, handset or console | Dragged along the kerb. A pin on the map has no measured accuracy, so ±5 m is assumed (proposed) |
 | Avenza CSV, KML or KMZ | Two pins with the same sign on the same kerb become A and B. The CSV and KML hold no accuracy, so ±10 m is assumed |
 | GeoCapture JSON | From its recorded bay positions: the first and last bay the sign covers. The current export format has to be checked against a sample file |
 
@@ -26,18 +26,28 @@ An imported pin too far from the named kerb is held for review, never moved to f
 
 ## What a scan does
 
-The vehicle's position is measured along the kerb.
+The vehicle's position is measured along the kerb. Both the scan and the recorded end can be out, so the **margin** at each end is the scan's accuracy plus that end's accuracy.
 
 | Position | Result |
 | --- | --- |
-| Inside, further from both ends than the GPS accuracy | The section's sign applies, and the rest of the kerb's time limit does not |
-| Outside by the same margin | The rest of the kerb applies |
-| Closer to an end than the accuracy, or no usable fix | The officer is asked. Nothing starts until they answer |
+| Inside, further from each end than its margin | The section's sign applies, and the rest of the kerb's time limit does not |
+| Outside, further from the nearer end than its margin | The rest of the kerb applies |
+| Within the margin of either end (or exactly on it), or no usable fix | The officer is asked. Nothing starts until they answer |
+
+Acceptance cases: a bus zone from 0 to 24 m with 2P beyond it, and B recorded at ±10 m.
+
+| Scan | Past B | Margin | Result |
+| --- | --- | --- | --- |
+| 35 m ±4 m | 11 m | 14 m | Ask: the vehicle could be at 31 m and B at 34 m |
+| 38 m ±4 m | 14 m | 14 m | Ask: exactly on the margin |
+| 40 m ±4 m | 16 m | 14 m | Outside: 2P applies |
+
+**Short zones with imported pins.** With both ends at ±10 m and a scan at ±4 m, a zone must be longer than 28 m before any scan is clearly inside it. A shorter one always asks until its ends are recorded again on site: at ±3 m each, the middle of a 24 m zone is clearly inside.
 
 - **Bus, taxi and works zones:** the scan names the zone and starts no timer. Recorded only.
 - **Loading zone with a time:** its own time limit, inside the section only.
 - **Clearway, No Stopping, No Parking:** the approved pop-up and No Parking timer, now also for part of a kerb.
-- **On patrol:** a vehicle close to an end goes to review; the camera is not paused to ask.
+- **On patrol:** a vehicle within the margin of an end goes to review and no timer starts; the camera is not paused to ask.
 - A sign with "Part of kerb" and no A and B stays on the kerb card only, as now.
 
 ## Not in this work

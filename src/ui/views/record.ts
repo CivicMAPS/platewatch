@@ -862,6 +862,7 @@ export function recordView(params: Record<string, string>, app: App): View {
               ${row('ISO 8601', html`<span class="font-plate text-xs">${s.meta.capturedAtLocal}</span>`)}
               ${row('UTC', html`<span class="font-plate">${new Date(s.meta.capturedAt).toISOString()}</span>`)}
               ${row('Time zone', s.meta.timeZone)}
+              ${s.meta.section ? row('Part of kerb', `${s.meta.section.inside ? 'In' : 'Outside'}: ${s.meta.section.name} · ${s.meta.section.by === 'officer' ? 'confirmed by officer' : 'by GPS'}`) : nothing}
               ${loc
                 ? html`${row('Lat, lng', html`<a class="link font-plate" href=${googleMapUrl(loc)} target="_blank" rel="noopener noreferrer">${formatLatLng(loc)}</a>`)}
                   ${row('Accuracy', `±${loc.accuracy.toFixed(1)} m`)}

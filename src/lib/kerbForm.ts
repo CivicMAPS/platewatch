@@ -9,7 +9,8 @@ import { normalisePayment, paymentConfigurationError, prunePaidBy, withPrunedPai
 import { allOtherTimes, isAllOtherTimes, isPermitZoneCode, minutesFromCode, spaceTypeOf, validateRestriction } from './restriction';
 import { segmentNameKey } from './segmentPosition';
 import { cleanSign, newSign, signProblems, withControl } from './untimedSigns';
-import type { PaymentAreas, SegmentPoint, SpaceType, StreetSide, TimedList, TimedRestriction, UntimedControl, Weekday } from './types';
+import { readSection } from './kerbSection';
+import type { KerbSection, PaymentAreas, SectionPoint, SegmentPoint, SpaceType, StreetSide, TimedList, TimedRestriction, UntimedControl, Weekday } from './types';
 
 export const KERB_SIDES: readonly StreetSide[] = ['north', 'south', 'east', 'west', 'both', 'odd', 'even', 'centre'];
 export const SPACE_TYPES: Record<SpaceType, string> = { timed: 'Time limit', meter: 'Meter', ticket: 'Ticket machine' };
@@ -34,13 +35,15 @@ export interface SignDraft {
   /** `u-<n>`: the published list's sign at that place. */
   id: string;
   control: UntimedControl['control'];
-  /** Only the whole kerb acts on a scan. */
+  /** Part of the kerb acts on a scan only with both ends of its section. */
   extent: 'whole' | 'part';
+  /** Where a part of the kerb starts and ends; absent from an older console page, whose save keeps the published one. */
+  section?: KerbSection;
   days: Weekday[];
   allDay: boolean;
   startTime: string;
   endTime: string;
-  /** No Parking: the time on the sign in minutes; blank is the 2 minutes of the road rule. */
+  /** The sign's own time in minutes (`hasSignMinutes`). No Parking: blank is the 2 minutes of the road rule. */
   minutes: string;
   description: string;
 }
@@ -108,6 +111,7 @@ export function emptyRestriction(id = newRestrictionId()): RestrictionDraft {
 const signDraft = (c: UntimedControl, id: string): SignDraft => ({
   id, control: c.control, extent: c.extent === 'whole' ? 'whole' : 'part', days: [...(c.days ?? [])], allDay: c.allDay === true,
   startTime: c.startTime ?? '', endTime: c.endTime ?? '', minutes: c.signMinutes ? String(c.signMinutes) : '', description: c.description ?? '',
+  ...(c.section ? { section: readSection(c.section)! } : {}),
 });
 export const emptySign = (id = newRestrictionId()): SignDraft => signDraft(newSign(), id);
 
@@ -117,9 +121,10 @@ function signOf(s: SignDraft, was?: UntimedControl): UntimedControl {
   const { signMinutes: _m, extent: _e, ...base } = withControl(was ?? { ...newSign(), control: 'other', label: '' }, s.control);
   return cleanSign({
     ...base, days: s.days, allDay: s.allDay, startTime: s.startTime, endTime: s.endTime, description: s.description,
-    // A sign stored before this setting stays without one until it is marked "Whole kerb".
-    ...(s.extent === 'whole' || !was || was.extent ? { extent: s.extent } : {}),
+    // A sign stored before this setting stays without one until it is marked "Whole kerb" or given an end.
+    ...(s.extent === 'whole' || !was || was.extent || s.section?.a || s.section?.b ? { extent: s.extent } : {}),
     ...(s.minutes.trim() ? { signMinutes: Number(s.minutes) } : {}),
+    ...(s.section ? { section: s.section } : {}),
   });
 }
 
@@ -356,7 +361,7 @@ export const kerbKey = (g: { street?: string; fromStreet?: string; toStreet?: st
  * The kerb list to publish: a new one (with `report`, decision 3f) or `base` as edited. Fields the
  * form does not show (bay positions, signs without an allowance, the release's IDs) are kept.
  */
-export function buildKerbList(d: KerbDraft, a: { id: string; now: number; base?: Partial<TimedList>; report?: ReportPrefill; from: string }): TimedList {
+export function buildKerbList(d: KerbDraft, a: { id: string; now: number; base?: Partial<TimedList>; report?: ReportPrefill; from: string; officer?: string }): TimedList {
   const base = a.base;
   const kept = new Map((base?.restrictions ?? []).map((r) => [r.id, r]));
   const bays = d.bays.trim() ? parseBayText(d.bays) ?? [] : [];
@@ -372,7 +377,19 @@ export function buildKerbList(d: KerbDraft, a: { id: string; now: number; base?:
   // "PZ at all other times" is worked out from the restrictions: worked out again from the saved
   // ones, as the handset list form does. Permit zone hours entered on their own are kept as they are.
   const pz = (base?.untimedControls ?? []).filter((c) => c.control === 'permit_zone');
-  const signs = signsOf(d, base?.untimedControls)?.map((c) => withPrunedPaidBy(c, payment));
+  // An end placed in the console is marked with who saved it, by number.
+  // The database does not keep the order of an end's fields, so they are compared one by one.
+  const known = (base?.untimedControls ?? []).flatMap((c) => [c.section?.a, c.section?.b]).flatMap((p) => (p ? [p] : []));
+  const samePin = (p: SectionPoint, q: SectionPoint) => p.lat === q.lat && p.lng === q.lng && p.source === q.source;
+  const placed = (p: SectionPoint | undefined) => {
+    if (!p || p.source !== 'map') return p;
+    const stored = known.find((q) => samePin(p, q) && p.at === q.at && p.officer === q.officer) ?? known.find((q) => samePin(p, q));
+    if (stored) return stored;
+    const { officer: _o, ...rest } = p;
+    return { ...rest, at: a.now, ...(a.officer ? { officer: a.officer } : {}) };
+  };
+  const signs = signsOf(d, base?.untimedControls)?.map((c) => withPrunedPaidBy(c, payment))
+    .map((c) => (c.section ? { ...c, section: { ...c.section, ...(c.section.a ? { a: placed(c.section.a)! } : {}), ...(c.section.b ? { b: placed(c.section.b)! } : {}) } } : c));
   const untimedControls = pz.length && pz.every(isAllOtherTimes)
     ? [...(signs ?? []).filter((c) => c.control !== 'permit_zone'), ...allOtherTimes(restrictions)]
     : signs;
@@ -420,10 +437,12 @@ export function readKerbDraft(v: unknown): KerbDraft {
     ...(signs ? {
       signs: signs.map((x): SignDraft => {
         const r = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+        const section = readSection(r.section);
         return {
           id: t(r.id).slice(0, 64) || newRestrictionId(), control: SIGN_CONTROLS.find((c) => c === r.control) ?? 'other', extent: r.extent === 'whole' ? 'whole' : 'part',
           days: days(r.days), allDay: r.allDay === true, startTime: t(r.startTime).slice(0, 5), endTime: t(r.endTime).slice(0, 5),
-          minutes: t(r.minutes).slice(0, 3), description: t(r.description).slice(0, 300),
+          minutes: t(r.minutes).slice(0, 4), description: t(r.description).slice(0, 300),
+          ...(section ? { section } : {}),
         };
       }),
     } : {}),

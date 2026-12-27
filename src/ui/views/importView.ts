@@ -12,10 +12,11 @@ import { councilCode, listsToRelease } from '../../lib/releaseAdapters';
 import { unzipEntry, zipStore } from '../../lib/zip';
 import { deviceTimeZone } from '../../lib/time';
 import { saveFile } from '../../lib/files';
-import { CSV_TEMPLATES, parseImportFile, planImport, templateCsv, type ImportPlan, type ImportResult } from '../../lib/importer';
+import { CSV_TEMPLATES, describeSegment, parseImportFile, planImport, templateCsv, type ImportedSection, type ImportPlan, type ImportResult } from '../../lib/importer';
 import type { PlateFlag, PlateList } from '../../lib/types';
 import type { App, View } from '../app';
 import { banner, header, icon, page, spinner, statusPill } from '../components';
+import { sectionMap } from '../sectionMap';
 import { canImportOnDevice, canRemoveTagsOnDevice, policyContext } from '../../lib/listPolicy';
 
 const KIND_LABEL: Record<ImportResult['kind'], string> = {
@@ -54,6 +55,10 @@ export function importView(_p: Record<string, string>, app: App): View {
   /** Plates already on the permit list or tagged (a permits CSV row for one replaces its tag). */
   let taggedKeys = new Set<string>();
   let updateExisting = true;
+  /** Pins in doubt that the officer has confirmed. */
+  const confirmed = new Set<string>();
+  const maps = new Map<string, ReturnType<typeof sectionMap>>();
+  const closeMaps = () => { for (const m of maps.values()) m.close(); maps.clear(); };
   let busy = false;
   let showAllIssues = false;
   /** Blocking failure (assessment D6: a persistent banner, never a toast). */
@@ -62,7 +67,7 @@ export function importView(_p: Record<string, string>, app: App): View {
   let municipality = '';
   let linkingId = '';
 
-  const plan = (): ImportPlan => planImport(results.flatMap((r) => r.drafts), existing, { updateExisting });
+  const plan = (): ImportPlan => planImport(results.flatMap((r) => r.drafts), existing, { updateExisting, confirmed });
 
   const readResults = async (load: () => Promise<ImportResult[]>) => {
     busy = true;
@@ -163,6 +168,29 @@ export function importView(_p: Record<string, string>, app: App): View {
     return { timedNew: by('timed', p.created), timedUpd: by('timed', p.updated), otherNew: p.created.length - by('timed', p.created), otherUpd: p.updated.length - by('timed', p.updated), entries };
   };
 
+  /** A sign the pins place on part of a kerb (board 5 of the approved design), or pins in doubt. */
+  const sectionCard = (s: ImportedSection): TemplateResult => {
+    const { a, b } = s.section;
+    if (!maps.has(s.id)) maps.set(s.id, sectionMap(() => app.update()));
+    const pins = b ? 'Pins are' : 'Pin is';
+    const text = s.held
+      ? [s.road, s.farM === undefined ? '' : `${pins} ${s.farM} m from this kerb.`, s.overlaps ? 'The same sign is already on this kerb close by, and the pins do not tell whether this is another one.' : '', 'Not used until you confirm.'].filter(Boolean).join(' ')
+      : s.road ? 'Used for this kerb.'
+      : !s.part ? 'Used for the whole kerb.'
+      : s.kept ? 'Already on this kerb. Its ends stay as they were set.'
+      : !b ? 'Only one end recorded. Kept as A; set B on the map or on site.'
+      : `A and B from the file, taken as ±10 m.${s.short ? ' Short zone: scans will ask until A and B are recorded on site.' : ''}`;
+    const confirm = s.road ? 'It is this kerb: use the pins' : s.farM !== undefined ? 'The street is right: use the pins' : 'It is another one: add it';
+    return html`<section class="card mt-4" data-testid="import-section">
+      <div class="flex items-start justify-between gap-2"><h2 class="text-lg font-semibold">${s.name}</h2>
+        ${s.held ? statusPill('verify', 'Check') : s.road ? nothing : statusPill(b || !s.part ? 'reviewed' : 'verify', b ? '2 pins' : '1 pin')}</div>
+      <p class="text-sm text-neutral-600">${describeSegment(s.segment)}</p>
+      ${a && b && s.part && !s.held ? html`<div class="mt-2">${maps.get(s.id)!.render({ section: s.section, line: s.line, name: s.place, testId: 'import-section-map' })}</div>` : nothing}
+      <p class="mt-2 text-sm text-neutral-700">${text}</p>
+      ${s.farM === undefined && !s.overlaps && !s.road ? nothing : html`<button type="button" class="btn-secondary mt-2 w-full" data-testid="import-section-confirm" @click=${() => { if (!confirmed.delete(s.id)) confirmed.add(s.id); app.update(); }}>${s.held ? confirm : 'Do not use these pins'}</button>`}
+    </section>`;
+  };
+
   const summary = (): TemplateResult => {
     const p = plan();
     const c = counts(p);
@@ -182,6 +210,7 @@ export function importView(_p: Record<string, string>, app: App): View {
           )}
         </ul>
       </section>
+      ${p.sections.map(sectionCard)}
       <section class="card mt-4" data-testid="import-plan">
         <h2 class="section-title">What will happen</h2>
         <ul class="grid gap-1 text-sm">
@@ -201,9 +230,9 @@ export function importView(_p: Record<string, string>, app: App): View {
         </label>
         <p class="mt-1 text-xs text-neutral-600">A matching list keeps its name, linked allow lists and scan history; restrictions already entered are kept when the import has none.</p>
         <div class="mt-4 grid grid-cols-2 gap-3">
-          <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => { results = []; app.update(); }}>Clear</button>
+          <button type="button" class="btn-secondary" ?disabled=${busy} @click=${() => { results = []; confirmed.clear(); closeMaps(); app.update(); }}>Clear</button>
           <button type="button" class="btn-primary" data-testid="import-save" ?disabled=${busy || !(p.created.length + p.updated.length + ps.length)} @click=${() => void save()}>
-            ${busy ? spinner() : icon('check')} Import
+            ${busy ? spinner() : icon('check')} ${p.sections.length ? `Import ${p.created.length + p.updated.length}${p.sections.some((s) => s.held) ? ` · review ${p.sections.filter((s) => s.held).length}` : ''}` : 'Import'}
           </button>
         </div>
       </section>
@@ -225,6 +254,7 @@ export function importView(_p: Record<string, string>, app: App): View {
   };
 
   return {
+    unmount: closeMaps,
     render() {
       // Inside EnforcementMAPS lists are imported in CommandMAPS, never on the officer's device.
       if (!canImportOnDevice(policyContext()))

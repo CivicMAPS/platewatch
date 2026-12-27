@@ -7,6 +7,7 @@
  *   areaDatasetToRelease council "street_segments + record_defaults" dataset (e.g. City of Port
  *                        Phillip Patrol Area 10) → release
  */
+import { sectionInWords, sectionPlaceName } from './kerbSection';
 import { uid } from './db';
 import {
   DAYS,
@@ -295,7 +296,11 @@ export function listsToRelease(
       );
     }
     for (const u of l.untimedControls ?? []) {
-      b.rule(extentId, { type: u.control, sign_code: u.label !== RULE_LABEL[u.control] ? u.label : null, days: u.days.map((d) => DAY_OF[d]!), all_day: u.allDay, start: u.startTime, end: u.endTime, exceptions: u.description ? [u.description] : [] }, { provider_area_ids: areaIds(u.paidBy), source_id: src });
+      // A rule covers its whole extent: a time limit on part of it is told in words, never as a limit a reader would enforce on all of it.
+      const part = u.extent === 'part';
+      const type = u.control === 'time_limit' ? 'other' : u.control;
+      const code = u.control === 'time_limit' ? sectionPlaceName(u) : part && u.control === 'loading_zone' ? null : u.label !== RULE_LABEL[u.control] ? u.label : null;
+      b.rule(extentId, { type, sign_code: code, days: u.days.map((d) => DAY_OF[d]!), all_day: u.allDay, start: u.startTime, end: u.endTime, exceptions: [u.description, sectionInWords(u)].filter((x): x is string => !!x) }, { provider_area_ids: areaIds(u.paidBy), source_id: src });
     }
   }
   return b.r;

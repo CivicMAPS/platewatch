@@ -14,6 +14,8 @@ export interface LocationPin {
   radiusM?: number;
   marker: TemplateResult;
   selected?: boolean;
+  /** Dragged by the officer: called with where it was let go. */
+  move?: (point: { lat: number; lng: number }) => void;
 }
 
 /** A line drawn on the street map (the patrol map's segment lines, WS4 S2). */
@@ -119,6 +121,32 @@ interface MapOptions {
   bare?: boolean;
 }
 
+/** Follow the pointer with the pin, then hand over where it was let go. A tap moves nothing. */
+function drag(e: PointerEvent, move: NonNullable<LocationPin['move']>, pointAt: (x: number, y: number) => { lat: number; lng: number }) {
+  const pin = e.currentTarget as HTMLElement;
+  const box = pin.parentElement!.getBoundingClientRect();
+  const [left, top] = [parseFloat(pin.style.left), parseFloat(pin.style.top)];
+  let to: { x: number; y: number } | null = null;
+  const follow = (ev: PointerEvent) => {
+    const [dx, dy] = [ev.clientX - e.clientX, ev.clientY - e.clientY];
+    if (!to && Math.hypot(dx, dy) < 4) return;
+    to = { x: Math.max(0, Math.min(box.width, left + dx)), y: Math.max(0, Math.min(box.height, top + dy)) };
+    pin.style.left = `${to.x}px`;
+    pin.style.top = `${to.y}px`;
+  };
+  const end = (ev: PointerEvent) => {
+    pin.removeEventListener('pointermove', follow);
+    pin.removeEventListener('pointerup', end);
+    pin.removeEventListener('pointercancel', end);
+    if (to && ev.type === 'pointerup') move(pointAt(to.x, to.y));
+    else { pin.style.left = `${left}px`; pin.style.top = `${top}px`; }
+  };
+  pin.setPointerCapture(e.pointerId);
+  pin.addEventListener('pointermove', follow);
+  pin.addEventListener('pointerup', end);
+  pin.addEventListener('pointercancel', end);
+}
+
 function position(left: number, top: number, size?: number) {
   return ref((element) => {
     if (!(element instanceof HTMLElement)) return;
@@ -212,7 +240,8 @@ export function locationMap(update: () => void) {
               @keydown=${(e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); line.select?.(); } }} />` : nothing}`)}
           </svg>` : nothing}
           ${repeat(markers, ({ pin }) => pin.id, ({ pin, left, top }) => html`<div
-            class="absolute -translate-x-1/2 -translate-y-1/2 ${bare && pin.id === 'own' ? 'pointer-events-none z-10' : pin.selected ? 'z-10' : ''}" ${position(left, top)}>${pin.marker}</div>`)}
+            @pointerdown=${(e: PointerEvent) => { if (pin.move && pointAt) drag(e, pin.move, pointAt); }}
+            class="absolute ${pin.move ? 'cursor-grab touch-none' : ''} -translate-x-1/2 -translate-y-1/2 ${bare && pin.id === 'own' ? 'pointer-events-none z-10' : pin.selected ? 'z-10' : ''}" ${position(left, top)}>${pin.marker}</div>`)}
           ${bare ? nothing : html`<span class="pointer-events-none absolute top-1 right-1 rounded bg-surface px-1 text-xs text-neutral-700" aria-hidden="true">↑ N</span>`}
           ${overlay ?? nothing}
         </div>

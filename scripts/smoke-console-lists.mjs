@@ -45,10 +45,14 @@ async function findChrome() {
  */
 async function clickUntil(p, sel, done, timeout = 15000) {
   const end = Date.now() + timeout;
+  let landed = false;
   for (;;) {
+    // The click can remove what was clicked and take longer to show: do not wait to click it again.
+    if (landed && await p.evaluate(done).catch(() => false)) return;
     const clicked = await p.evaluate((s) => { const el = document.querySelector(s); if (!el) return false; el.click(); return true; }, sel).catch(() => false);
     if (clicked) {
       if (!done) return;
+      landed = true;
       const deadline = Date.now() + 1500;
       while (Date.now() < deadline) {
         if (await p.evaluate(done).catch(() => false)) return;
@@ -129,7 +133,7 @@ async function main() {
   const kerb = (id, name, points) => ({ id, type: 'timed', name, notes: '', createdAt: now - 1000, updatedAt: now, allowListIds: [], restrictions: [],
     source: { origin: 'system', importedFrom: 'smoke.json', importedAt: now },
     segment: { street: 'Smoke Street', fromStreet: `${name} Road`, toStreet: 'End Lane', side: 'north', suburb: 'Testville', ...(points ? { points } : {}) } });
-  await api('/api/console/lists/publish', 'S1', { lists: [kerb('kerb-placed', 'Placed', [{ lat: -37.83, lng: 144.95 }, { lat: -37.831, lng: 144.952 }]), kerb('kerb-unplaced', 'Unplaced', null)] });
+  await api('/api/console/lists/publish', 'S1', { lists: [kerb('kerb-placed', 'Placed', [{ lat: -37.831, lng: 144.952 }, { lat: -37.83, lng: 144.95 }]), kerb('kerb-unplaced', 'Unplaced', null)] });
 
   const browser = await puppeteer.launch({ executablePath: await findChrome(), args: ['--no-sandbox'] });
   try {
@@ -137,6 +141,11 @@ async function main() {
     p.on('dialog', (d) => void d.accept());
     const errors = [];
     p.on('pageerror', (e) => errors.push(e.message));
+    // A build with a Maps key: the request is refused at once, so the maps here are always the plan
+    // (scripts/smoke-console-next.mjs covers Google Maps). Left to the network, it can take 10 s to fail.
+    const maps = await p.createCDPSession();
+    await maps.send('Fetch.enable', { patterns: [{ urlPattern: 'https://maps.googleapis.com/*' }] });
+    maps.on('Fetch.requestPaused', ({ requestId }) => void maps.send('Fetch.failRequest', { requestId, errorReason: 'Failed' }).catch(() => undefined));
     await p.goto(`${ORIGIN}/console/`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-testid=token-login], [data-testid=account-login]')), 'the sign-in page');
     if (await p.$('[data-testid=account-login]')) await clickUntil(p, '[data-testid=legacy-login]', shown('[data-testid=token-login]'));
@@ -184,6 +193,55 @@ async function main() {
     await clickUntil(p, '[data-testid=list-open]', shown('[data-testid=list-map-position]'));
     const unset = await p.$eval('[data-testid=list-map-position]', (e) => e.textContent);
     check(unset === 'Not set', 'its card shows the map position is not set', unset);
+
+    // Where a bus zone is on its kerb (design approved 27/12/2026): placed on the map, A dragged, B typed, saved.
+    await p.setViewport({ width: 1280, height: 900, deviceScaleFactor: 2 });
+    await clickUntil(p, '[data-testid=list-back]', shown('[data-testid=lists-filter-show]'));
+    await clickUntil(p, '[data-testid=lists-clear]', gone('[data-testid=lists-clear]'));
+    await clickUntil(p, '[data-list-row="kerb-placed"] [data-testid=list-open]', shown('[data-testid=kerb-s-add]'));
+    await clickUntil(p, '[data-testid=kerb-s-add]', shown('[data-testid=kerb-s-control]'));
+    await p.select('[data-testid=kerb-s-control]', 'bus_zone');
+    await p.select('[data-testid=kerb-s-extent]', 'part');
+    await clickUntil(p, '[data-testid=kerb-section-place]', shown('[data-testid=kerb-section] [data-pin=B]'));
+    const effect = await p.$eval('[data-testid=kerb-s-effect]', (e) => e.textContent);
+    check(effect === 'Inside: named, no timer. Near an end: asks', 'a sign with both ends says what a scan does', effect);
+    const ends = () => p.evaluate(() => ['a', 'b'].map((k) => document.querySelector(`[data-testid=kerb-section-${k}]`).value));
+    const before = await ends();
+    const pinA = await p.$('[data-testid=kerb-section] [data-pin=A]');
+    await pinA.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+    const at = await pinA.boundingBox();
+    await p.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(at.x + at.width / 2 + 20, at.y + at.height / 2, { steps: 4 });
+    await p.mouse.up();
+    await until(() => ends().then((e) => e[0] !== before[0]), 'A to move with its pin');
+    const dragged = await ends();
+    check(Number(dragged[0].split(', ')[1]) > Number(before[0].split(', ')[1]) && dragged[1] === before[1], 'dragging A east moves A only', { before, dragged });
+    await p.$eval('[data-testid=kerb-section-b]', (e) => { e.focus(); e.select(); });
+    await p.type('[data-testid=kerb-section-b]', '-37.830800, 144.951600');
+    await p.keyboard.press('Enter');
+    // Text that is not a coordinate is not published as the end it had before.
+    await p.$eval('[data-testid=kerb-s-allday]', (e) => { if (e.getAttribute('aria-pressed') === 'false') e.click(); });
+    await p.$eval('[data-testid=kerb-section-b]', (e) => { e.focus(); e.select(); });
+    await p.type('[data-testid=kerb-section-b]', '-37.830800, 144.9516x');
+    await p.keyboard.press('Enter');
+    await clickUntil(p, '[data-testid=kerb-submit]');
+    await sleep(500);
+    const refused = await p.evaluate(() => ({ bad: document.querySelector('[data-testid=kerb-section-b]')?.getAttribute('aria-invalid'), text: document.body.innerText.includes('Check the fields marked in red.') }));
+    const stored = await fetch(`${ORIGIN}/api/console/lists/kerb-placed`, { headers: { Authorization: `Bearer ${TOKEN}`, 'X-Staff-Id': 'S1' } }).then((x) => x.json());
+    check(refused.bad === 'true' && refused.text && !stored.list?.untimedControls?.length, 'an end that is not a coordinate stops publishing', { refused, signs: stored.list?.untimedControls });
+    await p.$eval('[data-testid=kerb-section-b]', (e) => { e.focus(); e.select(); });
+    await p.type('[data-testid=kerb-section-b]', '-37.830800, 144.951600');
+    await p.keyboard.press('Enter');
+    if (process.env.SMOKE_SCREENSHOTS) await (await p.$('[data-testid=kerb-section]')).screenshot({ path: join(process.env.SMOKE_SCREENSHOTS, '00-kerb-section.png') });
+    await clickUntil(p, '[data-testid=kerb-submit]');
+    let section;
+    await until(async () => {
+      const r = await fetch(`${ORIGIN}/api/console/lists/kerb-placed`, { headers: { Authorization: `Bearer ${TOKEN}`, 'X-Staff-Id': 'S1' } }).then((x) => x.json());
+      section = r.list?.untimedControls?.[0]?.section;
+      return !!section;
+    }, 'the section to be published');
+    check(section.a.source === 'map' && section.b.lat === -37.8308 && section.b.lng === 144.9516 && !/Demo Supervisor/.test(JSON.stringify(section)), 'the section is published, without a name', section);
 
     // 4. Another council's entry (owner 26/12/2026): an edit saves this council's own version; the original stays.
     const shot = async (n) => { if (process.env.SMOKE_SCREENSHOTS) await p.screenshot({ path: join(process.env.SMOKE_SCREENSHOTS, `${n}.png`) }); };

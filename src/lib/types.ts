@@ -146,6 +146,8 @@ export interface TimedRestriction {
   paymentOnly?: boolean;
   /** Set on the restriction a red sign without a time limit puts in force (`restrictionInForce`); never on a stored row. */
   redSign?: RedSign;
+  /** The section of the kerb it applies in (`sectionKey`), set by `kerbView`; never on a stored row. */
+  sectionId?: string;
   id: string;
   /** Signage code, e.g. "2P", "1/2P", "P15". */
   code: string;
@@ -213,6 +215,28 @@ export interface BayPoint {
 /** Red signs that stop a vehicle, shown on a scan (owner 27/12/2026). */
 export type RedSign = 'clearway' | 'no_stopping' | 'no_parking';
 
+/** One end of a sign's section on the kerb (design approved 27/12/2026, kerb sections). */
+export interface SectionPoint {
+  lat: number;
+  lng: number;
+  /** Metres, when it was measured. Absent: taken as `sectionAccuracy` says for its source. */
+  accuracy?: number;
+  /** Recorded standing there, placed on a map, or read from an Avenza or GeoCapture file. */
+  source: 'site' | 'map' | 'avenza' | 'geocapture';
+  /** When it was recorded (epoch ms). */
+  at?: number;
+  /** Who placed it, by number (never by name). */
+  officer?: string;
+}
+
+/** The part of the kerb a sign covers, from A to B. With one end only, the sign does not act on a scan. */
+export interface KerbSection {
+  a?: SectionPoint;
+  b?: SectionPoint;
+  /** Address, bay or landmark. */
+  label?: string;
+}
+
 /** A signed control without a time allowance; kept for reference and export. */
 export interface UntimedControl {
   /** civicmaps.kerbside_release rule type: no_stopping, no_parking, permit_zone, loading_zone… */
@@ -227,12 +251,19 @@ export interface UntimedControl {
   /** A paid sign without an allowance: the segment's payment numbers that pay for it, as on a restriction. */
   paidBy?: PaidBy;
   /**
-   * How much of the kerb the sign covers. Only `whole` acts on a scan (red signs): a No Stopping sign
-   * often covers the last few metres. Absent on signs stored before it existed: shown on the kerb card only.
+   * How much of the kerb the sign covers. `whole` acts on a scan for red signs; `part` acts only with
+   * both ends of its `section`. Absent on signs stored before it existed: shown on the kerb card only.
    */
   extent?: 'whole' | 'part';
-  /** No Parking only: the sign's own time in minutes. Absent: the 2 minutes of road rule 168. */
+  section?: KerbSection;
+  /**
+   * The sign's own time in minutes. No Parking: absent means the 2 minutes of road rule 168. Loading
+   * zone and time limit: it applies inside `section` only. It is kept here, not as a restriction row, so
+   * an app from before sections never times the whole kerb by it.
+   */
   signMinutes?: number;
+  /** A time limit's space type (ticket or meter); absent: time limit only. */
+  spaceType?: SpaceType;
 }
 
 export interface TimedList extends BaseList {
@@ -409,6 +440,8 @@ export interface CaptureMeta {
   segment?: StreetSegment;
   restriction?: TimedRestriction | null;
   payment?: PaymentAreas;
+  /** The kerb section the scan was placed against: in it (GPS or the officer), or outside it on the officer's word. */
+  section?: { id?: string; name: string; inside: boolean; by: 'gps' | 'officer'; toEndM?: number };
   /**
    * The permit zone the scan was checked against: on a permit zone list (with its schedule, if
    * any), or on a timed kerb that was a permit zone at that moment ("PZ at all other times"; the
@@ -946,6 +979,8 @@ export interface Observation {
    * official warning, can be issued.
    */
   redSign?: 'no_parking';
+  /** The section of the kerb it was started in: a timing continues only in the same section. */
+  sectionId?: string;
   timingLocation?: TimingLocation;
   id: string;
   listId: string;

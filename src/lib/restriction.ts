@@ -1,4 +1,4 @@
-import type { RedSign, SpaceType, TimedList, TimedRestriction, UntimedControl, Weekday } from './types';
+import type { KerbSection, RedSign, SpaceType, TimedList, TimedRestriction, UntimedControl, Weekday } from './types';
 import { atMinutes, localMidnight, parseHhmm } from './time';
 import { NO_PARKING_ISSUE_MINUTES, NO_PARKING_MINUTES } from './offence';
 
@@ -137,12 +137,17 @@ export function noParkingTimes(signMinutes?: number): { limitMinutes: number; gr
   return { limitMinutes, graceMinutes: Math.max(0, NO_PARKING_ISSUE_MINUTES - limitMinutes) };
 }
 
+/** A section's identity: its two ends. Undefined until both are set. */
+export const sectionKey = (s: KerbSection | undefined): string | undefined =>
+  s?.a && s.b ? [s.a, s.b].map((p) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`).sort().join('|') : undefined;
+
 /** The kerb's red signs that act on a scan (whole kerb only), as restrictions: the strictest first, then the shorter time. */
 function redSignRestrictions(list: Pick<TimedList, 'restrictions' | 'untimedControls'>): TimedRestriction[] {
   const signs = (list.untimedControls ?? []).flatMap((c): TimedRestriction[] => {
     const sign = c.extent === 'whole' ? redSignOf(c.control) : undefined;
     return sign ? [{
       id: `sign-${sign.sign}`, code: sign.code, redSign: sign.sign, spaceType: 'timed', days: c.days, allDay: c.allDay, startTime: c.startTime, endTime: c.endTime,
+      ...(sectionKey(c.section) ? { sectionId: sectionKey(c.section)! } : {}),
       description: c.description ?? '', ...(sign.sign === 'no_parking' ? noParkingTimes(c.signMinutes) : { limitMinutes: 0, graceMinutes: 0 }),
     }] : [];
   });

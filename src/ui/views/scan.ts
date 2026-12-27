@@ -3,7 +3,7 @@ import { isNoList, NO_LIST, openTimings } from '../../lib/noList';
 import { markListUsed } from '../../lib/recentLists';
 import { isActiveList, policyContext } from '../../lib/listPolicy';
 import { deviceTimeZone, localDateString, toLocalIso } from '../../lib/time';
-import { defaultListName } from '../../lib/importer';
+import { defaultListName } from '../../lib/segmentText';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { isPaidBy, paymentInForce, paymentLines, topUpPaidTo } from '../../lib/payment';
 import { isPlaceholderList } from '../../lib/restrictionReport';
@@ -59,6 +59,11 @@ import { onOcrStatus, recognisePlate, recogniseText, warmUpOcr, type OcrStatus, 
 import { lifecycleDiag, recheckDiag } from '../../lib/patrolDiag';
 import { comparePlates, isValidPlate, listedReading, normalisePlate, plateKey, PLATE_STATE_CODES, plateTokens, reviewReadings, vicSeriesFix, withOqReadings } from '../../lib/plate';
 import { permitZoneInForce, restrictionInForce } from '../../lib/restriction';
+import { kerbView, sectionPlaceName, type ScanPosition, type SectionAsk } from '../../lib/kerbSection';
+import { segmentPoints } from '../../lib/segmentPosition';
+import { controlColour, controlLine } from '../../lib/displayText';
+import { signLine } from '../kerbCard';
+import { sectionMap } from '../sectionMap';
 import { scanLine, scanTitle } from '../../lib/scanLine';
 import { formatClock, formatCountdown, formatDateTime, formatDuration, formatIsoDate, formatMinutes, formatStamp } from '../../lib/time';
 import { clampZoom, formatZoom, LONG_PRESS_MS, nextPreset, sliderRange, ZOOM_PRESETS } from '../../lib/zoom';
@@ -263,24 +268,27 @@ export function scanView(params: Record<string, string>, app: App): View {
     const from = corrections.at(-1)?.to ?? normalisePlate(ocr?.plate ?? '');
     if (from && to && from !== to) corrections.push({ from, to, at: Date.now() });
   };
-  const captureContext = (selected: PlateList | null, at: number): Partial<PendingCapture['meta']> => {
+  const captureContext = (selected: PlateList | null, at: number, position: ScanPosition): Partial<PendingCapture['meta']> => {
     if (selected?.type === 'permit_zone')
       return { permitZone: { councilCode: selected.councilCode, rpa: selected.rpa, segment: structuredClone(selected.segment),
         ...(selected.schedule?.length ? { schedule: structuredClone(selected.schedule) } : {}),
         ...(selected.acceptedAreas?.length ? { acceptedAreas: [...selected.acceptedAreas] } : {}) } };
     if (selected?.type !== 'timed') return {};
-    const restriction = restrictionInForce(selected, at)?.restriction;
+    // Where the scan was taken decides which signs apply; near a section's end, not before the officer says.
+    const view = kerbView(selected, at, position);
+    const restriction = view.ask ? undefined : restrictionInForce(view.list, at)?.restriction;
     // No time limit in force and the kerb is a permit zone now: the scan is a permit check.
-    const zone = !restriction && permitZoneInForce(selected, at) ? kerbPermitZone(selected) : null;
+    const zone = !restriction && !view.ask && permitZoneInForce(view.list, at) ? kerbPermitZone(selected) : null;
     return {
       ...(zone ? { permitZone: { councilCode: zone.councilCode, rpa: zone.rpa, segment: structuredClone(selected.segment),
         ...(zone.acceptedAreas?.length ? { acceptedAreas: [...zone.acceptedAreas] } : {}) } } : {}),
       timingLocation: timingLocation(selected),
       segment: structuredClone(selected.segment),
       restriction: restriction ? structuredClone(restriction) : null,
-      payment: restriction && !restriction.redSign && (restriction.paymentOnly || restriction.paidBy || !selected.restrictions.some((entry) => entry.paidBy))
-        ? paymentInForce(selected, restriction)
+      payment: restriction && !restriction.redSign && (restriction.paymentOnly || restriction.paidBy || !view.list.restrictions.some((entry) => entry.paidBy))
+        ? paymentInForce(view.list, restriction)
         : undefined,
+      section: view.decided,
     };
   };
   let result: ResultState | null = null;
@@ -415,6 +423,10 @@ export function scanView(params: Record<string, string>, app: App): View {
   /** Field test 2026-12-08 1.2: the too-early prompt open (time left), and Record anyway chosen. */
   let tooEarlyPrompt: { plate: string; remainingMs: number } | null = null;
   let tooEarlyRecord = false;
+  /** The officer's answers for this capture: inside (true) or outside a section of the kerb. */
+  let sectionAnswers: Record<string, boolean> = {};
+  let sectionPrompt: SectionAsk | null = null;
+  const resultMap = sectionMap(() => app.update());
   /** Open look-alike prompt before anything is recorded: hot list first, then permit. */
   let lookalikePrompt: { kind: 'hot'; items: HotLookalike[] } | { kind: 'permit'; items: PermitLookalike[] } | null = null;
   /** Plates held, for the confirm-screen hint (28a); loaded once per capture. */
@@ -707,7 +719,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       // Permit zones too: permits added at the vehicle are held as tags (src/lib/fieldPermit.ts).
       timed || l.type === 'permit_zone' ? getFlags() : Promise.resolve([] as PlateFlag[]),
     ]);
-    const res = evaluate({ at, plate, list: l, hotLists: lists.hot, allowLists: lists.allow, observations, flags });
+    const res = evaluate({ at, plate, list: l, hotLists: lists.hot, allowLists: lists.allow, observations, flags, position: { fix: item.meta.location } });
     if (l.type === 'hot' && res.decision.kind === 'hot_match' && !res.hotHits.some((h) => h.list.id === l.id)) res.decision = { kind: 'hot_none' };
     const d = res.decision;
     rt.hotHits = res.hotHits;
@@ -725,6 +737,9 @@ export function scanView(params: Record<string, string>, app: App): View {
     rt.verdict = verdict;
     void logDiag('rt_check', { plate: plateKey(plate), listId: l.id, decision: d.kind, verdict: verdict.level, ...(verdict.level !== 'none' ? { kind: verdict.kind } : {}),
       ...(offer ? { code: offer.code } : {}), ...(lookup ? { payment: lookup.state } : {}), latencyMs: Date.now() - at });
+    // Design 27/12/2026: near a section's end the camera is not paused; the officer is asked at review.
+    if (d.kind === 'section_ask') rt.note = `Near an end of the ${sectionPlaceName(d.ask.sign)}: no timer started`;
+    if (d.kind === 'section_zone') rt.note = `In the ${sectionPlaceName(d.zone.sign)}: no timer`;
     if (!nativeActive) return;
     if (verdict.level === 'action' && verdict.kind === 'no_permit' && sessionPermitDisplayed.has(l.id, plate, at)) {
       rt.note = 'Permit zone: permit displayed earlier today';
@@ -1218,7 +1233,7 @@ export function scanView(params: Record<string, string>, app: App): View {
         void logDiag('sighting', { mode, listId: selected?.id ?? null, manual: !!s.manual, captureMode: s.captureMode, plate: s.plate, raw: s.raw ?? s.plate, badge: s.badge ?? '', state: s.state ?? '', stateSource: s.stateSource ?? null, zoom: s.zoom, fix: fixInfo(location, s.at) });
         const item: (typeof queue)[number] = {s,list:selected,variants:[] as string[],variantFrames:[] as Required<PlateVariant>[],...(s.badge ? {badge:s.badge} : {}),meta:{...(currentOfficer() ? {officerNumber:currentOfficer()} : {}),capturedAt:s.at,capturedAtLocal:toLocalIso(s.at),timeZone:deviceTimeZone(),location,
           locationAgeMs:location ? s.at-location.timestamp:null,userAgent:navigator.userAgent,
-          ...captureContext(selected, s.at)}};
+          ...captureContext(selected, s.at, { fix: location })}};
         if (captureTraceEnabled(settings().diagnostics)) traces.register(item, Date.now(), mode);
         // Owner decision 2026-12-06: dismissed earlier this session near here → not queued again.
         // Officer safety (PR #19 review): hot-list plates are never suppressed, even as a variant of a dismissed plate.
@@ -1407,6 +1422,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     lookalikePrompt = null;
     tooEarlyPrompt = null;
     tooEarlyRecord = false;
+    sectionAnswers = {};
+    sectionPrompt = null;
     hintSources = null;
     payForm = emptyPayForm();
     captureId = undefined;
@@ -1517,7 +1534,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       cropUrl = crop.toDataURL('image/jpeg', 0.85);
       const meta = await metaPromise;
       captureList = selected ?? undefined;
-      Object.assign(meta, captureContext(selected, meta.capturedAt));
+      Object.assign(meta, captureContext(selected, meta.capturedAt, { fix: meta.location }));
       pending = { frame, crop, meta, plateBox: guideRect };
       if (!manual) await runOcr(crop, 'line', wide);
       void logDiag('capture', {
@@ -1565,7 +1582,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       const frame = await fileToCanvas(file);
       const meta = await metaPromise;
       captureList = selected ?? undefined;
-      Object.assign(meta, captureContext(selected, meta.capturedAt));
+      Object.assign(meta, captureContext(selected, meta.capturedAt, { fix: meta.location }));
       pending = { frame, crop: frame, meta };
       frameUrl = urls.get(file);
       cropUrl = '';
@@ -1603,7 +1620,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     const meta = await captureMeta();
     if (disposed) return;
     captureList = selected ?? undefined;
-    pending = { frame: null, crop: null, meta: { ...meta, ...captureContext(selected, meta.capturedAt), timeSource: 'typed' } };
+    pending = { frame: null, crop: null, meta: { ...meta, ...captureContext(selected, meta.capturedAt, { fix: meta.location }), timeSource: 'typed' } };
     typedStale = auto;
     typedRefresh = null;
     phase = 'confirm';
@@ -1622,7 +1639,7 @@ export function scanView(params: Record<string, string>, app: App): View {
     typedRefresh = (async () => {
       const meta = await captureMeta();
       if (disposed || pending !== p || !p) return;
-      pending = { ...p, meta: { ...meta, ...captureContext(selected, meta.capturedAt), timeSource: 'typed' } };
+      pending = { ...p, meta: { ...meta, ...captureContext(selected, meta.capturedAt, { fix: meta.location }), timeSource: 'typed' } };
       app.update();
     })();
     return typedRefresh;
@@ -1880,7 +1897,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       ]);
       const observations = shutter.observations;
       closedSinceShutter = shutter.stored;
-      const res = evaluate({ at, plate, list: l, hotLists, allowLists, observations, flags });
+      const res = evaluate({ at, plate, list: l, hotLists, allowLists, observations, flags, position: { fix: pending.meta.location, answers: sectionAnswers } });
       // A corrected plate is checked afresh here; log it (field diagnostics 20 Dec 2026).
       const recheck = recheckDiag({ ocr, plate, listId: l.id, decision: res.decision.kind, hotHits: res.hotHits.length,
         readTimingVoided, latencyMs: Date.now() - checkStartedAt });
@@ -1914,7 +1931,8 @@ export function scanView(params: Record<string, string>, app: App): View {
         for (const { h, scanId } of freshHot) hotAlerted.set(h.entry.id, { answered, scanId });
       }
       // 2. Permit: a similar permit plate never exempts; the officer checks the displayed permit.
-      const openPermit = (l.type === 'timed' || l.type === 'permit_zone') && !permitDecided ? permitLookalikes(plate, l, allowLists) : [];
+      const byPlace = res.decision.kind === 'section_ask' || res.decision.kind === 'section_zone';
+      const openPermit = (l.type === 'timed' || l.type === 'permit_zone') && !permitDecided && !byPlace ? permitLookalikes(plate, l, allowLists) : [];
       if (openPermit.length) {
         lookalikePrompt = { kind: 'permit', items: openPermit };
         phase = 'confirm';
@@ -1955,6 +1973,14 @@ export function scanView(params: Record<string, string>, app: App): View {
         }
       }
 
+      // Too close to the end of a section to tell: nothing is recorded or timed until the officer says.
+      if (res.decision.kind === 'section_ask') {
+        sectionPrompt = res.decision.ask;
+        phase = 'confirm';
+        feedback('warn', settings());
+        app.update();
+        return;
+      }
       await lookElsewhere(l, plate, at);
       const d = holdElsewhere(holdFirst(res.decision));
       // 2.2: never within_allowance against a record made from a capture of this same car.
@@ -2093,6 +2119,8 @@ export function scanView(params: Record<string, string>, app: App): View {
         await saveScan(saved);
         break;
       case 'timed_not_in_force':
+      // A bus, taxi or works zone: recorded only.
+      case 'section_zone':
       // Clearway or No Stopping: the sign is kept on the scan (`meta.restriction`).
       case 'red_sign':
         saved = await makeRecord(plate, l.id, 'reviewed', null, extra);
@@ -2587,6 +2615,39 @@ export function scanView(params: Record<string, string>, app: App): View {
     </div>
   </section>`;
 
+  /** The officer says which side of a section's end the vehicle is on; the check runs again with it. */
+  const answerSection = (id: string, inside: boolean) => {
+    const l = captureList ?? list;
+    if (!pending || !l || phase === 'saving') return;
+    sectionAnswers = { ...sectionAnswers, [id]: inside };
+    sectionPrompt = null;
+    // "Not in the bus zone" on the result: the same capture is checked again and its record replaced.
+    result = null;
+    evidence = null;
+    pending = { ...pending, meta: { ...pending.meta, ...captureContext(l, pending.meta.capturedAt, { fix: pending.meta.location, answers: sectionAnswers }) } };
+    void logDiag('section_answer', { listId: l.id, inside, accuracy: pending.meta.location?.accuracy ?? null });
+    phase = 'confirm';
+    app.update();
+    void check();
+  };
+
+  const metres = (m: number) => `${Math.round(m)} m`;
+  const kerbLine = () => { const l = captureList ?? list; return l?.type === 'timed' ? segmentPoints(l.segment) : null; };
+
+  const sectionAskSheet = (a: SectionAsk): TemplateResult => {
+    const name = sectionPlaceName(a.sign);
+    return decisionSheet({
+      testid: 'section-ask',
+      pill: statusPill('verify', 'Near an end'),
+      title: `In the ${name}?`,
+      body: html`<div>${plateBadge(normalisePlate(plateInput), 'lg')}</div>
+        <p class="mt-3">${a.toEnd === null ? 'No GPS position good enough to tell.' : `You are ${metres(a.toEnd)} from its end. GPS is ±${metres(a.accuracy!)} and the end is ±${metres(a.endAccuracy!)}.`}</p>`,
+      actions: html`<button type="button" class="btn-primary w-full" data-testid="section-inside" @click=${() => answerSection(a.id, true)}>Yes, in the ${name}</button>
+        <button type="button" class="btn-secondary w-full" data-testid="section-outside" @click=${() => answerSection(a.id, false)}>No, outside it${a.outside ? ` (${a.outside})` : ''}</button>
+        <p class="text-center text-sm text-neutral-600">Nothing starts until you answer.</p>`,
+    });
+  };
+
   /** Vehicle has moved since the first sighting: close the old chalk and restart from this scan. */
   const resetObservation = async () => {
     if (!result?.comparison || !list || list.type !== 'timed') return;
@@ -2599,7 +2660,8 @@ export function scanView(params: Record<string, string>, app: App): View {
     if (!ok) return;
     const at = current.meta.capturedAt;
     await putObservation({ ...observation, status: 'reset', closedAt: at });
-    let instance = restrictionInForce(list, at);
+    const view = kerbView(list, at, { fix: current.meta.location, answers: sectionAnswers });
+    let instance = view.ask ? null : restrictionInForce(view.list, at);
     // A Clearway or No Stopping sign is not timed. A No Parking timer keeps its own times.
     if (instance?.restriction.redSign && instance.restriction.redSign !== 'no_parking') instance = null;
     else if (instance?.restriction.redSign && observation.redSign)
@@ -2955,6 +3017,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       ${lookalikePrompt?.kind === 'hot' ? hotLookalikeSheet(lookalikePrompt.items) : nothing}
       ${lookalikePrompt?.kind === 'permit' ? permitLookalikeSheet(lookalikePrompt.items) : nothing}
       ${tooEarlyPrompt ? tooEarlySheet(tooEarlyPrompt) : nothing}
+      ${sectionPrompt ? sectionAskSheet(sectionPrompt) : nothing}
       ${confirmError ? html`<div class="mt-4">${banner('alert', confirmError.title, confirmError.body, 'confirm-error')}</div>` : nothing}
       ${fromPatrol ? nothing : lookalikeHint()}
       <form class="card mt-4" @submit=${(e: Event) => { e.preventDefault(); void check(); }}>
@@ -3212,6 +3275,28 @@ export function scanView(params: Record<string, string>, app: App): View {
             ${pending ? html`<p class="mt-1 text-sm text-neutral-600">Captured <span class="font-plate">${formatStamp(pending.meta.capturedAt)}</span></p>` : nothing}`,
           'result-not-in-force',
         );
+      case 'section_zone': {
+        const { sign, id, place, outside } = d.zone;
+        const name = sectionPlaceName(sign);
+        const fix = pending?.meta.location;
+        const said = pending?.meta.section?.by === 'officer';
+        const row = (k: string, v: string) => html`<dt class="text-neutral-600">${k}</dt><dd class="font-semibold">${v}</dd>`;
+        return html`<section class="card text-center" data-testid="result-section">
+            <p>${signLine(controlLine(sign), controlColour(sign))}</p>
+            <div class="mt-3">${plateBadge(r.plate, 'lg')}</div>
+            <p class="mt-3 text-lg font-bold text-neutral-900">In the ${name}</p>
+            <p class="mt-1 text-sm text-neutral-800">No timer started. Recorded only.</p>
+          </section>
+          ${resultMap.render({ section: sign.section!, line: kerbLine(), fix, name, testId: 'section-map' })}
+          <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 px-1 text-sm">
+            ${row('Position', `${place.toEnd === null || !fix ? 'No usable GPS' : `±${metres(fix.accuracy)}, ${metres(place.toEnd)} from the nearer end`}${said ? ' · confirmed by you' : ''}`)}
+            ${outside ? row('Rest of kerb', `${outside}, does not apply here`) : nothing}
+          </dl>
+          <button type="button" class="btn-secondary w-full" data-testid="section-not-here" ?disabled=${phase === 'saving'} @click=${() => answerSection(id, false)}>Not in the ${name}</button>`;
+      }
+      case 'section_ask':
+        // Asked before a result is made.
+        return html``;
       case 'red_sign':
         return html`<section class="rounded-md border-2 ${TONE_PANEL[r.dismissedReason ? 'active' : 'alert']} p-4" data-testid="result-red-sign">
           ${redSignFace(d.instance.restriction)}
@@ -4509,6 +4594,7 @@ export function scanView(params: Record<string, string>, app: App): View {
       unsubGeo?.();
       unsubOcr?.();
       if (geoStarted) geo.stop();
+      resultMap.close();
       await camera.stop();
       urls.revokeAll();
     },

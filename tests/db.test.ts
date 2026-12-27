@@ -420,6 +420,23 @@ describe('timing location and correction history', () => {
     ]));
   });
 
+  it('correcting a plate read in a bus zone leaves a timing on the rest of the kerb alone (review of PR #197)', async () => {
+    const { correctRecord } = await import('../src/lib/corrections');
+    const list = timed();
+    await putList(list);
+    const start = at(2026, 11, 16, 9, 50);
+    const instance = { restriction: r2P(), start, end: start + 4 * 3600_000 };
+    await saveScan({ ...scan('outside', list.id, start, 'o1'), plate: 'ABC123', key: 'ABC123' }, newObservation({ id: 'o1', list, plate: 'ABC123', scanId: 'outside', at: start, instance }));
+    const inZone = { ...scan('zone', list.id, start + 600_000), plate: 'ABC128', key: 'ABC128' };
+    Object.assign(inZone.meta, { restriction: null, section: { id: 'z', name: 'Bus zone', inside: true, by: 'gps' } });
+    await saveScan(inZone);
+
+    await correctRecord('zone', 'ABC123', 'ABC128');
+
+    expect(await getScan('zone')).toMatchObject({ plate: 'ABC123', observationId: null, outcome: 'reviewed' });
+    expect((await getObservations(list.id)).find((o) => o.id === 'o1')).toMatchObject({ lastScanId: 'outside', scanCount: 1, status: 'active' });
+  });
+
   it('a scan on another segment leaves the earlier timing open until the officer confirms (field test 2026-12-07 1.2)', async () => {
     const { timingLocation, evaluate, seenElsewhere } = await import('../src/lib/engine');
     const start = at(2026, 11, 23, 9);

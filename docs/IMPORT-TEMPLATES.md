@@ -172,12 +172,23 @@ Description* CSV, or its KML / KMZ export) import directly. Each placemark's des
 | `MELBOURNE 3004` | locality |
 | `South side` | side. When it is not recorded the side is *both*, and a note says so. |
 | `PayStay 33882220`, `Meter ID LNP2` | `paystay_zones` `33882220:LNP2`. When no PayStay zone is typed, an 8–12 digit number in the title is used, and a note says so. |
-| `2P TICKET / Mon-Fri / 0800-1800`, `4P`, `1/2P METER`, `PERMIT ZONE` | the sign, days and hours |
+| `2P TICKET / Mon-Fri / 0800-1800`, `4P`, `1/2P METER`, `P TICKET` (paid, no time limit), `PERMIT ZONE` | the sign, days and hours. Hours can be `0800-1800`, `08:00-18:00` or `8AM-6PM`; ones that can be read two ways (`8-6`), or a sign with more than one period (`0700-0900 & 1600-1800`), or a name and description that disagree, are listed as an issue and not imported |
+| `LZ15`, `LOADING ZONE 15MIN`, `BUS ZONE`, `TAXI ZONE`, `MAIL ZONE`, `2P DISABLED ONLY`, `NO PARKING` | the zone, in the description or else the title |
 
-Captures of the same sign on the same kerb (both ends of a zone) give one restriction, and every capture is noted
-on the list with its time, position and photos. A placemark with no street is listed as an issue. A placemark
+`BETWEEN X + Y`, and `YORK STREET Cecil St to Clarendon St` without *from*, are read as cross streets too. A second
+sign in one description is noted on the list, not imported.
+
+Captures of the same sign on the same kerb become A and B, the two furthest apart, and the sign covers the kerb between
+them only. The file holds no accuracy, so each end is taken as ±10 m. One pin of a zone is kept as A until B is set; one
+pin of a time limit leaves it the kerb's limit. Pins more than 30 m from the kerb's line are not used until the officer
+confirms the street. Pins add their signs to the kerb and remove none, and ends recorded on site or on a map stay. Every
+capture is noted on the list with its time, position and photos. A placemark with no street is listed as an issue. A placemark
 with no sign is imported as a placeholder. A permit zone also needs its council, which a raw capture does not
 carry, so it is listed as an issue: enter it in the timed-segments template with a `segment_id`.
+
+Pins are also held until the officer confirms them when their road segment ID (or, without one, their suburb) is not the kerb's, or when the same sign is already on the kerb close by and the pins do not tell whether it is another one. Held pins bring nothing to the kerb, payment numbers and meters included. A minute time on a No Parking sign (1 to 60) is kept as that sign's own time. A time in the capture's name counts too, unless the name is of another sign; a name and a description that give different times, or a time that cannot be read whole ("TWO HOURS", "5-10 MIN"), are listed as an issue and not imported.
+
+When several kerbs have the same street, cross streets and side, and the pins give no road segment ID or suburb that tells them apart, the officer says which kerb it is. Ends set on site or on a map stay; a pair of pins fills the end that is missing. A release (`civicmaps.kerbside_release`) cannot place a rule on part of a kerb, so a time limit there is exported as an `other` rule that says so in words.
 
 The KMZ's photos are not imported. Check the captures against them and keep a checked timed-segments CSV with the
 data, as in [datasets/copp-field-capture-2026-12](../datasets/copp-field-capture-2026-12/README.md).

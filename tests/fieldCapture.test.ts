@@ -70,11 +70,12 @@ describe('field-capture files through the importer', () => {
         'Roy St, St Kilda Rd – Queens Lane',
         'Odessa St, Argyle St – Alma Rd',
       ]);
-      // Captures at both ends of a zone give one restriction.
-      expect(timed.map((d) => d.list.restrictions.length)).toEqual([1, 1, 1, 1, 1, 0]);
+      // Captures at both ends of a zone give one limit, from A to B (owner 27/12/2026).
+      expect(timed.map((d) => d.list.restrictions.length)).toEqual([0, 0, 0, 0, 0, 0]);
+      expect(timed.map((d) => d.list.untimedControls?.map((c) => [c.control, !!c.section?.a, !!c.section?.b]))).toEqual([...Array(5).fill([['time_limit', true, true]]), undefined]);
       const lorne = timed[0]!.list;
       expect(lorne).toMatchObject({ rpa: '8', patrolZone: '4', roadSegmentId: '229426' });
-      expect(lorne.restrictions[0]).toMatchObject({ code: '2P', limitMinutes: 120, days: [1, 2, 3, 4, 5], startTime: '08:00', endTime: '18:00', spaceType: 'ticket' });
+      expect(lorne.untimedControls![0]).toMatchObject({ signMinutes: 120, days: [1, 2, 3, 4, 5], startTime: '08:00', endTime: '18:00', spaceType: 'ticket', paidBy: { payStay: ['33882220'] } });
       expect(lorne.payment?.meters).toEqual([{ id: 'LNP2', easyPark: [], payStay: ['33882220'] }]);
       expect(timed[5]!.pending).toBe(true);
       // SKP7 has no street; the permit zone has no council in a raw capture.

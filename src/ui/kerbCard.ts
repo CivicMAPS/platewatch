@@ -8,7 +8,7 @@ import { isPlaceholderList } from '../lib/restrictionReport';
 import { formatUntil } from '../lib/time';
 import { normStreet, type KerbList } from '../lib/segmentPosition';
 import type { TimedList } from '../lib/types';
-import { formatBays } from '../lib/importer';
+import { formatBays } from '../lib/segmentText';
 import { statusPill } from './components';
 
 export function segmentLabel(l: Pick<TimedList, 'segment'>): string {
@@ -30,7 +30,7 @@ export function kerbTitle(seg: Pick<TimedList['segment'], 'street' | 'fromStreet
 const SIGN_CLASS: Record<SignColour, string> = { green: 'text-sign-green border-sign-green', red: 'text-sign-red border-sign-red', blue: 'text-sign-blue border-sign-blue' };
 
 /** A restriction drawn like its kerb sign: white face, AS 2700 coloured lettering and edge. */
-const signLine = (text: string, colour: SignColour | null) => html`<span class="inline-block rounded-sm border-2 bg-sign-face px-1.5 font-plate text-xs font-bold ${colour ? SIGN_CLASS[colour] : 'border-neutral-400 text-plate-ink'}"
+export const signLine = (text: string, colour: SignColour | null) => html`<span class="inline-block rounded-sm border-2 bg-sign-face px-1.5 font-plate text-xs font-bold ${colour ? SIGN_CLASS[colour] : 'border-neutral-400 text-plate-ink'}"
   data-testid="kerb-restriction" data-sign=${colour ?? 'none'}>${text}</span>`;
 
 /** Search-match fields the card already shows (kerb lines and identifier lines). */

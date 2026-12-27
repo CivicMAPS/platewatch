@@ -1086,3 +1086,36 @@ Agent-run (Claude Code) on the owner's word (27/12/2026: "yes, mark #195 ready, 
 
 **Rollback.** Set the service back to task definition `:34`: that image runs on this schema (R3). Or restore
 `pre-v1121-20261227`, losing later writes.
+
+## 33. Deploy log, 27/12/2026: `bc5cae0` (1.13.0)
+
+Agent-run (Claude Code) on the owner's word ("yes, mark #198 ready, merge once clear, then deploy 1.13.0", then
+"yes, the testers have been told, go live with 1.13.0"). It deploys `main` at
+`bc5cae0f778e78500f0fc52b589ec955e3ce7d5e`.
+
+**What it contains:** signs that cover part of a kerb, with A and B ends, from GeoCapture and Avenza files (#197), and
+version 1.13.0 (#198). Nothing under `deploy/` changed.
+
+**Migrations:** none.
+
+**How it was run:** as in §32.
+
+| Step | What was done | Result |
+|---|---|---|
+| P1 | CI on `bc5cae0` (test, backend, infrastructure, apk). #198's head `e87b1b1`: CI green, Codex completed with no findings | Green |
+| P2 | Notice to the testers that sync may pause | Confirmed by the owner before P5 |
+| P3 | Live task definition `PlateWatchAppServerTaskDefFE9767E5:35` (image `dce6d7de…`, rollout `COMPLETED`, 1.12.1); manual snapshot `pre-v1130-20261227` | Available |
+| P4 | `cdk deploy --method=prepare-change-set` (`pw-bc5cae0-v1130`) to publish the image, a field-by-field template comparison, and `cdk diff PlateWatchApp PlateWatchDns` | `PlateWatchApp`: image `dce6d7de…` → `b2a886a7b2ece3b370ea5391e87e3e1b1f280084e0301cafb26eb5783b6d223f`, nothing else; `cdk diff` counted 1 stack with differences and omitted 3 changes as mangled non-ASCII text. Change set deleted unexecuted |
+| R1 | Restored `pre-v1130-20261227` to `platewatch-rehearsal-v1130` (same subnet group and security group, `db.t4g.micro`, no public access) | Available |
+| R2 | One-off task, image `b2a886a7…`, live configuration with `PGHOST` pointed at the copy | `listening`; no migrations to apply, no error lines |
+| R3 | One-off task, previous image `dce6d7de…`, against the same copy | `listening`; no error lines |
+| R4 | Deleted the instance (no final snapshot, automated backups deleted) and both rehearsal task definitions | Deleted |
+| P5 | `cdk deploy PlateWatchApp --exclusively`, after checking the live task definition was still `:35` and the synthesised template holds `b2a886a7…` | Stack `UPDATE_COMPLETE` |
+| P6 | Rollout | Task definition `:36`, rollout `COMPLETED` (20:53 UTC), 1 of 1 running on `b2a886a7…`, no failed tasks. Task log: `listening on :8787`, no error lines |
+| P7 | Live checks (20:53 UTC) | `GET /api/health` ok, 1.13.0, `watchdog.stale: false`; `/`, `/console/`, `/console/live`, `/console/live/history`, `/console/lists`, `/console/sightings`, `/notices/`, `/api/app/release` 200 |
+| Gates | `npm run release:gates` against the live server | May go (3 of 4 satisfied); live issuance stays blocked by `zq310-field-validation` |
+| P8 | Handset smoke checks (§5), plus: 1.12.1 installs the 1.13.0 APK, a sign that covers part of a kerb applies only between its A and B ends, and the checks still open in §32 | Open |
+| P10 | Tag `v1.13.0` on `bc5cae0`, by the owner | Open |
+
+**Rollback.** Set the service back to task definition `:35`: that image runs on this schema (R3). Or restore
+`pre-v1130-20261227`, losing later writes.

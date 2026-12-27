@@ -110,6 +110,15 @@ describe('isPlateVariant', () => {
   });
 });
 
+describe('sign text (field log 27/12/2026)', () => {
+  it('offers no plate from ZOOM-ZOOM or a misread VICTORIA, and keeps the plate beside it', () => {
+    expect(extractPlateCandidates('200M-Z00M')).toEqual([]);
+    expect(extractPlateCandidates('1CTORA')).toEqual([]);
+    expect(extractPlateCandidates('1QR 6QX\n1CTORA')[0]).toBe('1QR6QX');
+    expect(extractPlateCandidates('1CT 0RA')[0]).toBe('1CT0RA');
+  });
+});
+
 describe('BADGE_WORDS', () => {
   it('matches the native list in PlateRules.java', () => {
     const java = readFileSync(new URL('../android/app/src/main/java/au/com/civicmaps/platewatch/PlateRules.java', import.meta.url), 'utf8');

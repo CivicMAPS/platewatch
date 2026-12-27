@@ -34,6 +34,14 @@ public class PlateRulesTest {
         assertTrue("vectors read",checked>20);
     }
 
+    /** Field log 27/12/2026: VICTORIA read as 1CTORA in a VIC patrol area was captured as 1CT0RA. */
+    @Test public void signTextIsNoPlateInAVicArea() {
+        for (String text:new String[] {"1CTORA","1CTORIA","V1CT0RIA","200M-Z00M"})
+            assertFalse(text,PlateRules.autoCapture(PlateRules.reading("VIC",PlateRules.plateCharacters(text))));
+        assertEquals("1CT0RA",PlateRules.reading("VIC","1CT0RA"));
+        assertTrue(PlateRules.autoCapture("1CT0RA"));
+    }
+
     /** Field test 2026-12-08 item 2: up to 2 swaps, in patrol too (shared with tests/plateRules.test.ts). */
     @Test public void detectedStateWinsOverTheArea() {
         // A QLD plate read in a VIC patrol area keeps its QLD format (IPJ50D, not 1PJ5OD).

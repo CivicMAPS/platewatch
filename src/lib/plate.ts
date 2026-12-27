@@ -173,14 +173,32 @@ export function plateTokens(line: string): string[] {
   return kept.length && kept.length < all.length && /^\d+$/.test(kept.join('')) ? all : kept;
 }
 
+const ZOOM_SLOGAN = looseKey('ZOOMZOOM');
+const VICTORIA_LOOSE = looseKey('VICTORIA');
+/** VICTORIA with its V lost, and perhaps its second I (1CTORA). */
+const VICTORIA_CLIPPED = /^1C70R1?A$/;
+
+/**
+ * True for sign text that patrol read as a plate (field log 27/12/2026): Mazda's ZOOM-ZOOM (200M-Z00M)
+ * and the VICTORIA of a plate or its frame, also in OCR look-alikes. A clipped VICTORIA has the shape
+ * of a VIC plate (1CT 0RA), so it counts only as read with at most one digit: a real 1CT 0RA read
+ * with its zero is still a plate, and so is V1CTOR. Mirrored in PlateRules.signText.
+ */
+export function isSignText(input: string): boolean {
+  const p = normalisePlate(input);
+  const loose = looseKey(p);
+  if (loose.includes(ZOOM_SLOGAN) || loose.includes(VICTORIA_LOOSE)) return true;
+  return VICTORIA_CLIPPED.test(loose) && p.replace(/\D/g, '').length <= 1;
+}
+
 /**
  * True when the reading contains a vehicle badge or dealer word (see BADGE_WORDS), also when read
- * with OCR look-alikes (T0Y0TA): a misread badge must not become a plate either.
+ * with OCR look-alikes (T0Y0TA), or is sign text: neither must become a plate.
  */
 export function isBadgeWord(input: string): boolean {
   const p = normalisePlate(input);
   const loose = looseKey(p);
-  return BADGE_WORDS.some((w) => p.includes(w) || loose.includes(looseKey(w)));
+  return isSignText(p) || BADGE_WORDS.some((w) => p.includes(w) || loose.includes(looseKey(w)));
 }
 
 function fitFormat(p: string, maxFixes = MAX_FORMAT_FIXES): string | null {
@@ -508,6 +526,7 @@ export function extractPlateCandidates(ocrText: string): string[] {
     // A state code beside the plate (VIC 1AB2CD) or a state name is the state of registration,
     // never plate characters.
     const tokens = plateTokens(line);
+    if (isSignText(tokens.join(''))) continue;
     // Plates are often printed with a gap ("1AB 2CD"): consider single tokens,
     // adjacent pairs, and the whole line joined.
     all.push(...tokens);

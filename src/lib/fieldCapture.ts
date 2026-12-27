@@ -135,12 +135,14 @@ function clockRange(said: string): { start: string; end: string } | null {
   return { start: text(a), end: text(b) };
 }
 
-/** The hours in `s`: those of the first range that can be read, or `unclear` when a time is given and none can. */
-function hoursIn(s: string): { hours: { start: string; end: string } | null; unclear: boolean; bare: boolean } {
+/** The hours in `s`, or `unclear` when a time is given that cannot be read. `more`: other hours are given too. */
+function hoursIn(s: string): { hours: { start: string; end: string } | null; unclear: boolean; more: boolean; bare: boolean } {
   const said = s.match(CLOCKS) ?? [];
-  const hours = said.map(clockRange).find((x) => x !== null) ?? null;
+  const read = said.map(clockRange);
+  const hours = read.find((x) => x !== null) ?? null;
   const single = CLOCK.test(s.replace(CLOCKS, ' '));
-  return { hours, unclear: !hours && (said.length > 0 || single), bare: !single && !said.some((x) => /[AP]M|\d[:.]?\d{2}/i.test(x)) };
+  const more = !!hours && (single || read.some((x) => x?.start !== hours.start || x.end !== hours.end));
+  return { hours, unclear: !hours && (said.length > 0 || single), more, bare: !single && !said.some((x) => /[AP]M|\d[:.]?\d{2}/i.test(x)) };
 }
 const TIME_WORD = /(?<![A-Z])(?:HOURS?|HRS?|MINUTES?|MINS?)\b/i;
 /** A number straight after a sign's name is its minutes when it is joined to it ("LZ15"), or a multiple of 5 with nothing else it could count ("5 BAYS", "8 AM"). */
@@ -325,6 +327,8 @@ export function captureToRow(c: FieldCapture): CaptureParse {
     const daysNamed = sameSign && !always && !daysTyped && !streetInTitle ? title.match(DAY_NAMES) ?? [] : [];
     if (daysNamed.length > 1) return { row: null, problem: `${c.title}: the days on the ${zone ? zone.label : signCode(sign!)} sign are not clear. Not imported: check the sign, and give them as MON-FRI or MON, WED.` };
     const days = daysTyped || daysNamed[0] || '';
+    // One row holds one period: a second one ("0700-0900 & 1600-1800", "MON-FRI 0800-1800 SAT 0800-1300") is never dropped without a word.
+    if (!always && ((typed.hours ? typed : named)?.more || new Set(own.match(DAY_NAMES)?.map((x) => x.toUpperCase())).size > 1)) return { row: null, problem: `${c.title}: the ${zone ? zone.label : signCode(sign!)} sign has more than one period. Not imported: enter its days and hours on the kerb.` };
     const t = always ? null : typed.hours ?? named?.hours ?? null;
     // Days or hours written for another sign are never this one's, nor does it apply at all times without them.
     if (part && !always && (!days || !t) && (SCHEDULE.test(rest) || BARE_HOURS.test(rest))) return { row: null, problem: `${c.title}: more than one sign, and the days and hours of the ${zone ? zone.label : signCode(sign!)} sign are not clear. Not imported: check the sign.` };

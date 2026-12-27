@@ -415,7 +415,10 @@ describe('pins in doubt, and signs that look alike', () => {
   const read = (title: string, text = '') => captureToRow({ ...capture(`${WHERE} ${text} ${HOURS}`), title });
   it.each(['LOADING ZONE 08:00-18:00', 'LOADING ZONE 08:00 - 18:00', 'LOADING ZONE_08:00_18:00', 'LOADING-ZONE-0800-1800', 'LOADING ZONE 8-6', 'LOADING ZONE 10-4', 'LOADING ZONE 8AM-6PM', 'LOADING ZONE 10 AM - 4 PM', 'LOADING ZONE 0800-1800 HRS', 'LOADING ZONE 5 BAYS', 'LOADING ZONE 1', 'LOADING ZONE 2'])('%s gives no minutes, in the name or the description', (sign) => {
     expect(read(sign).row).toMatchObject({ control: 'loading_zone', sign: 'Loading zone', start: '08:00', end: '18:00' });
-    expect(read('x', sign.replace(/_|(?<=[A-Z])-/g, ' ')).row).toMatchObject({ control: 'loading_zone', sign: 'Loading zone', street: 'Sample Street' });
+    const { row, problem } = read('x', sign.replace(/_|(?<=LOADING|ZONE)-/g, ' '));
+    // Other hours beside the sign's own, or ones that cannot be read, are held.
+    if (/8-6$|10|0_/.test(sign)) expect(problem).toMatch(/more than one period/);
+    else expect(row).toMatchObject({ control: 'loading_zone', sign: 'Loading zone', street: 'Sample Street' });
   });
 
   it.each([['LOADING ZONE 1½ HOURS', 90], ['LOADING ZONE 1 ½ HOURS', 90], ['LOADING ZONE ½ HOUR', 30], ['LOADING ZONE 1 / 2 HOUR', 30], ['LOADING ZONE 1 1 / 2 HOURS', 90], ['LOADING ZONE ¾ HR', 45], ['LOADING ZONE:15 MIN', 15], ['LOADING ZONE: 15', 15], ['LZ15-2', 15], ['LZ15_START', 15], ['LZ-15', 15], ['LOADING ZONE 30 MIN 0800-1800', 30]])('%s is %i minutes', (sign, minutes) => {
@@ -513,6 +516,16 @@ describe('pins in doubt, and signs that look alike', () => {
 
   it.each(['2P MON-FRI 0800-1800 NO STOPPING', 'LOADING ZONE 2P MON-FRI 0800-1800', 'MON-FRI 0800-1800 LOADING ZONE NO STOPPING SAT 0700-0900', 'NO STOPPING MON-FRI 2P 0800-1800'])('whose days and hours is not clear: %s is left for the officer', (text) => {
     expect(bare('x', text)).toMatchObject({ row: null, problem: expect.stringMatching(/more than one sign|not recorded/) });
+  });
+
+  // Codex on PR #197: "0700-0900 & 1600-1800" kept the morning only.
+  it.each(['MON-FRI 0700-0900 & 1600-1800', 'MON-FRI 0700-0900 1600-1800', 'MON-FRI 7AM-9AM AND 4PM-6PM', 'MON-FRI 0700-0900 & 4-6', 'MON-FRI 0800-1800 SAT 0800-1300', 'MON-FRI 0800-1800 SAT', 'MON/WED/FRI 0800-1800'])('a sign with more than one period is left for the officer: %s', (said) => {
+    for (const sign of ['NO STOPPING', 'LOADING ZONE 15 MIN', '1P', 'P TICKET']) expect(bare('x', `${sign} ${said}`)).toMatchObject({ row: null, problem: expect.stringMatching(/more than one period/) });
+    expect(bare(`NO STOPPING ${said}`, '').row).toBeNull();
+  });
+
+  it('the same period written twice is one', () => {
+    expect(bare('x', 'NO STOPPING MON-FRI 0700-0900 (7AM-9AM)').row).toMatchObject({ days: 'MON-FRI', start: '07:00', end: '09:00' });
   });
 
   // Owner 28/12/2026: "P TICKET is un timed paid parking".

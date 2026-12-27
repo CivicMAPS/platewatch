@@ -124,6 +124,15 @@ describe('sign text (field log 27/12/2026)', () => {
       expect(read[0]).toBe('1QR6QX');
       for (const t of read) expect(['1QR6QX', '1QR', '6QX']).toContain(t);
     }
+    // A whole VICTORIA goes before its clipped end, so its V never joins the plate.
+    for (const line of ['A12 BC V 1CT ORIA', 'V 1CT ORIA A12 BC', 'A12 BC V1CTORIA']) {
+      const read = extractPlateCandidates(line);
+      expect(read[0]).toBe('A12BC');
+      expect(read).not.toContain('A12BCV');
+      expect(read).not.toContain('VA12BC');
+    }
+    // Letters that look like a state code stay in the plate beside a slogan.
+    expect(extractPlateCandidates('VIC 1 SA 2CD ZOOM-ZOOM')[0]).toBe('1SA2CD');
     // Nothing is joined across the words taken out.
     expect(extractPlateCandidates('1QR 200M-Z00M 6QX')).not.toContain('1QR6QX');
   });

@@ -185,10 +185,17 @@ const VICTORIA_CLIPPED = /^1C70R1?A$/;
  * with its zero is still a plate, and so is V1CTOR. Mirrored in PlateRules.signText.
  */
 export function isSignText(input: string): boolean {
+  return isWholeSignText(input) || isClippedSignText(input);
+}
+
+function isWholeSignText(input: string): boolean {
+  const loose = looseKey(normalisePlate(input));
+  return loose.includes(ZOOM_SLOGAN) || loose.includes(VICTORIA_LOOSE);
+}
+
+function isClippedSignText(input: string): boolean {
   const p = normalisePlate(input);
-  const loose = looseKey(p);
-  if (loose.includes(ZOOM_SLOGAN) || loose.includes(VICTORIA_LOOSE)) return true;
-  return VICTORIA_CLIPPED.test(loose) && p.replace(/\D/g, '').length <= 1;
+  return VICTORIA_CLIPPED.test(looseKey(p)) && p.replace(/\D/g, '').length <= 1;
 }
 
 /**
@@ -515,16 +522,21 @@ function closeReadings(x: string, y: string): boolean {
   return false;
 }
 
-/** The runs of tokens left when the shortest groups that are sign text (200M + Z00M) are taken out. */
-function withoutSignText(tokens: readonly string[]): string[][] {
-  if (!tokens.length) return [];
-  for (let size = 1; size <= tokens.length; size++) {
-    for (let from = 0; from + size <= tokens.length; from++) {
-      if (!isSignText(tokens.slice(from, from + size).join(''))) continue;
-      return [...withoutSignText(tokens.slice(0, from)), ...withoutSignText(tokens.slice(from + size))];
+/**
+ * The runs of pieces left when sign text (200M + Z00M) is taken out, the shortest group first. Whole
+ * words go before a clipped VICTORIA: V 1CT ORIA must not leave its V beside the plate.
+ */
+function withoutSignText(pieces: readonly string[]): string[][] {
+  if (!pieces.length) return [];
+  for (const isSign of [isWholeSignText, isClippedSignText]) {
+    for (let size = 1; size <= pieces.length; size++) {
+      for (let from = 0; from + size <= pieces.length; from++) {
+        if (!isSign(pieces.slice(from, from + size).join(''))) continue;
+        return [...withoutSignText(pieces.slice(0, from)), ...withoutSignText(pieces.slice(from + size))];
+      }
     }
   }
-  return [[...tokens]];
+  return [[...pieces]];
 }
 
 /**
@@ -535,11 +547,12 @@ function withoutSignText(tokens: readonly string[]): string[][] {
 export function extractPlateCandidates(ocrText: string): string[] {
   const all: string[] = [];
   for (const line of foldAccents(ocrText).toUpperCase().split(/[\n\r|]+/)) {
-    // A state code beside the plate (VIC 1AB2CD) or a state name is the state of registration,
-    // never plate characters.
-    const tokens = plateTokens(line);
+    if (hasStateName(line)) continue;
     // Sign text beside the plate (1QR 6QX 200M-Z00M) is left out, and nothing is joined across it.
-    for (const span of withoutSignText(tokens)) {
+    for (const run of withoutSignText(linePieces(line))) {
+      // A state code beside the plate (VIC 1AB2CD) or a state name is the state of registration,
+      // never plate characters.
+      const span = plateTokens(run.join(' '));
       // Plates are often printed with a gap ("1AB 2CD"): consider single tokens,
       // adjacent pairs, and the whole line joined.
       all.push(...span);

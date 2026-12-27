@@ -177,6 +177,7 @@ export function importView(_p: Record<string, string>, app: App): View {
       ? [s.road, s.farM === undefined ? '' : `${pins} ${s.farM} m from this kerb.`, s.overlaps ? 'The same sign is already on this kerb close by, and the pins do not tell whether this is another one.' : '', 'Not used until you confirm.'].filter(Boolean).join(' ')
       : s.road ? 'Used for this kerb.'
       : !s.part ? 'Used for the whole kerb.'
+      : s.kept ? 'Already on this kerb. Its ends stay as they were set.'
       : !b ? 'Only one end recorded. Kept as A; set B on the map or on site.'
       : `A and B from the file, taken as ±10 m.${s.short ? ' Short zone: scans will ask until A and B are recorded on site.' : ''}`;
     const confirm = s.road ? 'It is this kerb: use the pins' : s.farM !== undefined ? 'The street is right: use the pins' : 'It is another one: add it';

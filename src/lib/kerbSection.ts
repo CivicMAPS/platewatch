@@ -73,6 +73,23 @@ export function compareSections(a: KerbSection, b: KerbSection, line?: readonly 
   return shared <= 0 ? 'apart' : shared >= Math.min(hi - lo, u - t) / 2 ? 'same' : 'part';
 }
 
+const near = (p: SectionPoint, q: SectionPoint) => distanceToPoints(p, [q]) <= sectionAccuracy(p) + sectionAccuracy(q);
+
+/** Both sections have both ends, and each end is, within the two accuracies, an end of the other. */
+export const sameEnds = (x: KerbSection, y: KerbSection): boolean =>
+  !!(x.a && x.b && y.a && y.b) && ((near(x.a, y.a) && near(x.b, y.b)) || (near(x.a, y.b) && near(x.b, y.a)));
+
+/**
+ * One recorded end with the other taken from a pair of pins, in whichever order they were recorded.
+ * Null when the pair does not tell which of its pins the recorded end is.
+ */
+export function fillEnd(had: KerbSection, pair: { a: SectionPoint; b: SectionPoint }): KerbSection | null {
+  const own = had.a ?? had.b!;
+  const [here, there] = distanceToPoints(own, [pair.a]) <= distanceToPoints(own, [pair.b]) ? [pair.a, pair.b] : [pair.b, pair.a];
+  if (!near(own, here) || distanceToPoints(own, [there]) <= 2 * distanceToPoints(own, [here])) return null;
+  return had.a ? { ...had, b: there } : { ...had, a: there };
+}
+
 export interface SectionPlace {
   where: 'inside' | 'outside' | 'near';
   /** Metres to the nearer end, and that end's accuracy; null without a usable fix. */

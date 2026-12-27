@@ -52,6 +52,9 @@ const minutesOf = (s: SignDraft) => (Number(s.minutes) > 0 ? Number(s.minutes) :
 export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePayment, line = null, position, side, sideFirst, problem, busy, onSubmit, onCancel }: KerbFormProps) {
   const [d, setD] = useState<KerbDraft>(initial);
   const [tried, setTried] = useState(false);
+  /** Ends of a section whose text is not a coordinate, by sign and end. */
+  const [badEnds, setBadEnds] = useState<Record<string, boolean>>({});
+  const badEnd = Object.values(badEnds).some(Boolean);
   const lists = useQuery({ queryKey: ['lists'], queryFn: () => fetchAllLists((path) => api<ListsResponse>('GET', path)) });
   const permitLists = useMemo(() => (lists.data?.lists ?? []).filter((l) => l.type === 'allow').sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '')), [lists.data]);
   const problems = kerbProblems(d, basePayment);
@@ -61,7 +64,7 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
   const name = kerbName(d);
   const submit = () => {
     setTried(true);
-    if (!Object.keys(problems).length) onSubmit(d);
+    if (!Object.keys(problems).length && !badEnd) onSubmit(d);
   };
 
   const pre = (k: keyof KerbDraft) => prefilled[k] !== undefined && prefilled[k] !== '' && String(d[k]) === prefilled[k];
@@ -229,7 +232,7 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
             </div>
           ), 'kerb-signs')}
           {signs.filter((s) => s.extent === 'part').map((s) => (
-            <SectionPanel key={s.id} line={line} section={s.section ?? {}} onChange={(section) => setSign(s.id, { section })}
+            <SectionPanel key={s.id} line={line} section={s.section ?? {}} onChange={(section) => setSign(s.id, { section })} onInvalid={(end, bad) => setBadEnds((x) => ({ ...x, [`${s.id}-${end}`]: bad }))}
               sign={{ control: s.control, label: redSignOf(s.control)?.label ?? OTHER_SIGNS[s.control as keyof typeof OTHER_SIGNS] ?? 'Sign', ...(minutesOf(s) ? { signMinutes: minutesOf(s) } : {}) }} />
           ))}
           {section('Paid parking', (
@@ -271,7 +274,7 @@ export function KerbForm({ mode, initial, prefilled = {}, reportLocation, basePa
         </div>
       </div>
       <div className="sticky bottom-0 flex flex-wrap items-center justify-end gap-2.5 border-t border-civic-neutral-200 bg-civic-surface px-1 py-3" data-testid="kerb-bar">
-        <span className="mr-auto text-[13px] text-civic-neutral-600">{tried && Object.keys(problems).length ? <span className="text-status-emergency">Check the fields marked in red.</span>
+        <span className="mr-auto text-[13px] text-civic-neutral-600">{tried && (badEnd || Object.keys(problems).length) ? <span className="text-status-emergency">Check the fields marked in red.</span>
           : mode === 'publish' ? 'Officers get it at their next sync. The report is marked published.' : 'Officers get the change at their next sync.'}</span>
         <Button data-testid="kerb-cancel" onClick={onCancel}>Cancel</Button>
         <Button kind="primary" data-testid="kerb-submit" disabled={busy} onClick={submit}>{busy ? 'Publishing…' : mode === 'publish' ? 'Publish list' : 'Save and publish'}</Button>

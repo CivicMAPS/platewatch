@@ -88,8 +88,8 @@ const pad = (h: string, m: string) => `${h.padStart(2, '0')}:${m}`;
 
 /** Zones and signs surveyors name in words or codes, in the capture's text or its name ("LZ15", "TAXI ZONE"). */
 const ZONES: readonly (readonly [RegExp, string, string])[] = [
-  // A number that opens a time range ("LOADING ZONE 0800-1800") or a fraction is not its minutes.
-  [/\b(?:LOADING\s+ZONE|LZ)\s*(?:(?!\d{1,2}:?\d{2}\s+\d{3,4}\b|\d+(?::\d{2})?\s*(?:-|–|to|\/)\s*\d)(\d{1,3})\s*(?:MINUTES?|MINS?|M)?\b)?/i, 'loading_zone', 'LZ'],
+  // A number that opens a time range ("LOADING ZONE 0800-1800"), a fraction or a number of hours is not its minutes.
+  [/\b(?:LOADING\s+ZONE|LZ)\s*(?:(?!\d{1,2}:?\d{2}\s+\d{3,4}\b|\d+(?::\d{2})?\s*(?:-|–|to|\/)\s*\d|[\d.]+(?:\s+\d\/\d)?\s*H(?:OURS?|RS?)?\b|\d+\.\d)(\d{1,3})\s*(?:MINUTES?|MINS?|M)?\b)?/i, 'loading_zone', 'LZ'],
   [/\bBUS\s+(?:ZONE|STOP)\b/i, 'bus_zone', 'Bus zone'],
   [/\bTAXI\s+ZONE\b/i, 'taxi_zone', 'Taxi zone'],
   [/\bWORKS?\s+ZONE\b/i, 'works_zone', 'Works zone'],
@@ -99,8 +99,12 @@ const ZONES: readonly (readonly [RegExp, string, string])[] = [
   [/\bNO\s+PARKING\b/i, 'no_parking', 'No Parking'],
   [/\bCLEARWAY\b/i, 'clearway', 'Clearway'],
 ];
-/** A time in words: "10 MIN", "1 HOUR". */
-const DURATION = /\b(\d{1,3})\s*(MINUTES?|MINS?|HOURS?|HRS?)\b/i;
+/** A time in words: "10 MIN", "1 HOUR", "1/2 HOUR", "1 HOUR 30 MIN". */
+const DURATION = /(?<![\d/.:])(\d{1,3}(?:\.\d+)?|(?:\d\s+)?\d\/\d)\s*(?:(H(?:OURS?|RS?)?)(?:\s*(?:AND\s+)?(\d{1,2})\s*(?:MINUTES?|MINS?))?|MINUTES?|MINS?)\b/i;
+function durationMinutes(m: RegExpExecArray): number {
+  const n = m[1]!.split(/\s+/).reduce((sum, x) => { const [a, b] = x.split('/').map(Number); return sum + a! / (b || 1); }, 0);
+  return Math.round(n * (m[2] ? 60 : 1)) + Number(m[3] ?? 0);
+}
 const EVERY_DAY = /\b(?:ALL|EVERY)\s+DAYS?\b/i;
 const ALL_TIMES = /\b(?:AT\s+)?ALL\s+TIMES\b/i;
 /** Where the sign's days or hours start; whole day names only, as "Montague" is a street. */
@@ -146,23 +150,34 @@ export function captureToRow(c: FieldCapture): CaptureParse {
   const title = spaced(c.title.replace(/[_-]+/g, ' '));
 
   // A zone by name: in the text first, else what the capture is called.
-  let zone: { control: string; sign: string; minutes: string } | null = null;
   const zoneIn = (find: (re: RegExp) => RegExpExecArray | null) => {
     for (const [re, control, label] of ZONES) {
       const m = find(re);
       if (!m) continue;
       const n = m[1]?.toUpperCase() ?? '';
-      return control === 'loading_zone' ? { control, sign: n ? `LZ${n}` : 'Loading zone', minutes: '' } : { control, sign: control === 'accessible' && n ? `${n} ${label.toLowerCase()}` : label, minutes: '' };
+      return { control, label, sign: control === 'accessible' && n ? `${n} ${label.toLowerCase()}` : control === 'loading_zone' ? 'Loading zone' : label, minutes: control === 'loading_zone' ? Number(n) : 0 };
     }
     return null;
   };
   const inText = zoneIn(take);
-  zone = inText ?? (SIGN.test(text) || PERMIT_ZONE.test(text) ? null : zoneIn((re) => re.exec(title)));
+  const inTitle = zoneIn((re) => re.exec(title));
+  const zone = inText ?? (SIGN.test(text) || PERMIT_ZONE.test(text) ? null : inTitle);
   // The time on the zone's sign: No Parking and loading zones run by it; on any other sign it is told of.
-  const lasts = zone && !/^LZ\d/.test(zone.sign) ? take(DURATION) ?? (inText ? null : DURATION.exec(title)) : null;
-  const minutes = lasts ? Number(lasts[1]) * (/^H/i.test(lasts[2]!) ? 60 : 1) : 0;
-  if (zone && lasts && zone.control === 'loading_zone') zone.sign = `LZ${minutes}`;
-  else if (zone && lasts && zone.control === 'no_parking') zone.minutes = String(minutes);
+  // The capture's name gives it too, unless it names another sign.
+  let minutes = 0;
+  let lasts = '';
+  if (zone) {
+    const typed = take(DURATION);
+    const named = inTitle && (inTitle.control !== zone.control || inTitle.label !== zone.label) ? null : DURATION.exec(title);
+    const own = inText?.minutes || (typed ? durationMinutes(typed) : 0);
+    const byName = inTitle?.control === zone.control && inTitle.minutes || (named ? durationMinutes(named) : 0);
+    minutes = own || byName;
+    lasts = (typed ?? named)?.[0] ?? '';
+    if ((zone.control === 'loading_zone' || zone.control === 'no_parking') && own && byName && own !== byName) {
+      return { row: null, problem: `${c.title}: the name says ${byName} minutes and the description ${own}. Not imported: check the sign.` };
+    }
+    if (zone.control === 'loading_zone' && minutes) zone.sign = `LZ${minutes}`;
+  }
 
   // The sign: the rest of the text from the first sign code (or PERMIT ZONE), days or hours.
   const signAt = [SIGN, PERMIT_ZONE, SCHEDULE, /\bP\s+(?:TICKET|METER)\b/i].map((re) => re.exec(text)?.index).filter((i): i is number => i !== undefined);
@@ -171,8 +186,8 @@ export function captureToRow(c: FieldCapture): CaptureParse {
   const signText = text.slice(cut).trim();
 
   // "LORNE STREET from ST Kilda Rd to Queens Ln", else the title ("odessa-st_from_argyle-st_to_alma-rd").
-  const inTitle = /^(.+?)[\s_]+from[\s_]+(.+?)[\s_]+to[\s_]+(.+)$/i.exec(c.title.trim());
-  const where = placeOf(address) ?? (inTitle ? [inTitle[1]!, inTitle[2]!, inTitle[3]!] as const : null);
+  const streetInTitle = /^(.+?)[\s_]+from[\s_]+(.+?)[\s_]+to[\s_]+(.+)$/i.exec(c.title.trim());
+  const where = placeOf(address) ?? (streetInTitle ? [streetInTitle[1]!, streetInTitle[2]!, streetInTitle[3]!] as const : null);
   if (!where) return { row: null, problem: `${c.title}: street and cross streets not recorded ("<street> from <street> to <street>").` };
 
   const place = splitLocality(where[2]);
@@ -180,7 +195,7 @@ export function captureToRow(c: FieldCapture): CaptureParse {
   const notes = [source];
   if (payStayTitle) notes.push(`PayStay zone ${payStayTitle} from the capture's name.`);
   if (!side) notes.push('Side not recorded: check on site.');
-  if (zone && lasts && !zone.minutes && zone.control !== 'loading_zone') notes.push(`Also on the sign, not imported: ${lasts[0]}.`);
+  if (zone && lasts && zone.control !== 'no_parking' && zone.control !== 'loading_zone') notes.push(`Also on the sign, not imported: ${lasts}.`);
   const row: CaptureRow = {
     road_segment_id: roadSegmentId,
     patrol_zone: pea,
@@ -210,7 +225,7 @@ export function captureToRow(c: FieldCapture): CaptureParse {
       restrictions_status: 'supplied',
       control: zone ? zone.control : kind === 'ticket' ? 'ticket' : kind === 'meter' ? 'metered' : 'time_limit',
       sign: zone ? zone.sign : sign![1]!.toUpperCase(),
-      ...(zone?.minutes ? { minutes: zone.minutes } : {}),
+      ...(zone?.control === 'no_parking' && minutes ? { minutes: String(minutes) } : {}),
       days: days.replace(/\s+/g, ' ').trim(),
       start: t ? pad(t[1]!, t[2]!) : '',
       end: t ? pad(t[3]!, t[4]!) : '',

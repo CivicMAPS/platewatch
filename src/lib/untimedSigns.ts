@@ -2,6 +2,7 @@
  * Signs without a time limit on the kerb forms (design approved 27/12/2026,
  * docs/superpowers/specs/2026-12-27-untimed-signs-design.md), shared by the handset and the console.
  */
+import { sectionPlaceName } from './kerbSection';
 import { noParkingTimes, redSignOf, validateRestriction } from './restriction';
 import type { UntimedControl } from './types';
 
@@ -73,9 +74,17 @@ const sameSign = (a: UntimedControl, b: UntimedControl) =>
 export function keepSignExtent(next: readonly UntimedControl[], was: readonly UntimedControl[]): UntimedControl[] {
   return next.flatMap((c) => {
     if (c.extent) return c;
-    const old = was.filter((x) => sameSign(x, c));
+    // A release names a time limit on part of the kerb in words: it is the one already here.
+    const told = c.control === 'other' ? was.filter((x) => x.control === 'time_limit' && x.extent === 'part' && c.label === sectionPlaceName(x) && sameSign({ ...x, control: 'other' }, c)) : [];
+    if (told.length) return told;
+    const minutes = c.signMinutes;
+    const alone = next.filter((x) => sameSign(x, c)).length === 1;
+    const old = was.filter((x) => sameSign(x, c) && (alone || minutes === undefined || x.signMinutes === minutes));
     // One row for a sign the kerb has in several places: each keeps its ends.
-    if (old.length > 1 && old.every((x) => x.section) && next.filter((x) => sameSign(x, c)).length === 1) return old;
-    return old.length === 1 ? { ...c, ...(old[0]!.extent ? { extent: old[0]!.extent } : {}), ...(old[0]!.signMinutes ? { signMinutes: old[0]!.signMinutes } : {}), ...(old[0]!.section ? { section: old[0]!.section } : {}) } : c;
+    if (old.length > 1 && old.every((x) => x.section) && alone) {
+      return minutes === undefined || old.some((x) => x.signMinutes === minutes) ? old : old.map((x) => ({ ...x, signMinutes: minutes }));
+    }
+    // A time given in the file is the sign's; one it leaves out stays.
+    return old.length === 1 ? { ...c, ...(old[0]!.extent ? { extent: old[0]!.extent } : {}), ...(minutes === undefined && old[0]!.signMinutes ? { signMinutes: old[0]!.signMinutes } : {}), ...(old[0]!.section ? { section: old[0]!.section } : {}) } : c;
   });
 }

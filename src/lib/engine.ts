@@ -562,7 +562,7 @@ export function evaluate(raw: EngineInput): EngineResult {
   const current = view && !view.ask ? restrictionInForce(view.list, at) : null;
   const expireIds = new Set(
     input.observations.filter((o) => o.status === 'active' && (
-      o.windowEndsAt <= at || (o.paymentOnly && current && !current.restriction.paymentOnly && list.type === 'timed' && timingMatches(o, list, input.timingLocation))
+      o.windowEndsAt <= at || (o.paymentOnly && current && !current.restriction.paymentOnly && o.sectionId === current.restriction.sectionId && list.type === 'timed' && timingMatches(o, list, input.timingLocation))
       // Field report 22/12/2026: a timer started under a restriction row coded PZ (before PZ rows
       // were read as permit zones) is not a time limit. It is closed, kept as recorded, and the
       // vehicle is checked by permit instead; it never becomes a 701.

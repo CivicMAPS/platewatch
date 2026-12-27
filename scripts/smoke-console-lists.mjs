@@ -45,10 +45,14 @@ async function findChrome() {
  */
 async function clickUntil(p, sel, done, timeout = 15000) {
   const end = Date.now() + timeout;
+  let landed = false;
   for (;;) {
+    // The click can remove what was clicked and take longer to show: do not wait to click it again.
+    if (landed && await p.evaluate(done).catch(() => false)) return;
     const clicked = await p.evaluate((s) => { const el = document.querySelector(s); if (!el) return false; el.click(); return true; }, sel).catch(() => false);
     if (clicked) {
       if (!done) return;
+      landed = true;
       const deadline = Date.now() + 1500;
       while (Date.now() < deadline) {
         if (await p.evaluate(done).catch(() => false)) return;
@@ -137,6 +141,11 @@ async function main() {
     p.on('dialog', (d) => void d.accept());
     const errors = [];
     p.on('pageerror', (e) => errors.push(e.message));
+    // A build with a Maps key: the request is refused at once, so the maps here are always the plan
+    // (scripts/smoke-console-next.mjs covers Google Maps). Left to the network, it can take 10 s to fail.
+    const maps = await p.createCDPSession();
+    await maps.send('Fetch.enable', { patterns: [{ urlPattern: 'https://maps.googleapis.com/*' }] });
+    maps.on('Fetch.requestPaused', ({ requestId }) => void maps.send('Fetch.failRequest', { requestId, errorReason: 'Failed' }).catch(() => undefined));
     await p.goto(`${ORIGIN}/console/`);
     await until(() => p.evaluate(() => !!document.querySelector('[data-testid=token-login], [data-testid=account-login]')), 'the sign-in page');
     if (await p.$('[data-testid=account-login]')) await clickUntil(p, '[data-testid=legacy-login]', shown('[data-testid=token-login]'));
@@ -211,8 +220,20 @@ async function main() {
     await p.$eval('[data-testid=kerb-section-b]', (e) => { e.focus(); e.select(); });
     await p.type('[data-testid=kerb-section-b]', '-37.830800, 144.951600');
     await p.keyboard.press('Enter');
-    if (process.env.SMOKE_SCREENSHOTS) await (await p.$('[data-testid=kerb-section]')).screenshot({ path: join(process.env.SMOKE_SCREENSHOTS, '00-kerb-section.png') });
+    // Text that is not a coordinate is not published as the end it had before.
     await p.$eval('[data-testid=kerb-s-allday]', (e) => { if (e.getAttribute('aria-pressed') === 'false') e.click(); });
+    await p.$eval('[data-testid=kerb-section-b]', (e) => { e.focus(); e.select(); });
+    await p.type('[data-testid=kerb-section-b]', '-37.830800, 144.9516x');
+    await p.keyboard.press('Enter');
+    await clickUntil(p, '[data-testid=kerb-submit]');
+    await sleep(500);
+    const refused = await p.evaluate(() => ({ bad: document.querySelector('[data-testid=kerb-section-b]')?.getAttribute('aria-invalid'), text: document.body.innerText.includes('Check the fields marked in red.') }));
+    const stored = await fetch(`${ORIGIN}/api/console/lists/kerb-placed`, { headers: { Authorization: `Bearer ${TOKEN}`, 'X-Staff-Id': 'S1' } }).then((x) => x.json());
+    check(refused.bad === 'true' && refused.text && !stored.list?.untimedControls?.length, 'an end that is not a coordinate stops publishing', { refused, signs: stored.list?.untimedControls });
+    await p.$eval('[data-testid=kerb-section-b]', (e) => { e.focus(); e.select(); });
+    await p.type('[data-testid=kerb-section-b]', '-37.830800, 144.951600');
+    await p.keyboard.press('Enter');
+    if (process.env.SMOKE_SCREENSHOTS) await (await p.$('[data-testid=kerb-section]')).screenshot({ path: join(process.env.SMOKE_SCREENSHOTS, '00-kerb-section.png') });
     await clickUntil(p, '[data-testid=kerb-submit]');
     let section;
     await until(async () => {

@@ -4,6 +4,9 @@ import { parseImportFile, planImport } from '../src/lib/importer';
 import { endsToPlace, kerbView, parsePoint, readSection } from '../src/lib/kerbSection';
 import { buildKerbList, draftFromList, readKerbDraft } from '../src/lib/kerbForm';
 import { evaluate, newObservation } from '../src/lib/engine';
+import { keepSignExtent } from '../src/lib/untimedSigns';
+import { listsToRelease, releaseToDrafts } from '../src/lib/releaseAdapters';
+import { validateRelease } from '../src/lib/kerbsideRelease';
 import { offenceFor } from '../src/lib/offence';
 import { normalisePayment } from '../src/lib/payment';
 import type { PermitZoneList, TimedList, UntimedControl } from '../src/lib/types';
@@ -279,6 +282,132 @@ describe('pins in doubt, and signs that look alike', () => {
     expect([30, 100].map((m) => { const d = decide(list, m); return d.kind === 'timed_new' ? d.instance.restriction.code : d.kind; })).toEqual(['LZ30', '1/2P']);
     // The kerb's own loading zone row is that sign.
     expect(only(plan([kerb({ restrictions: [half, { ...half, id: 'r2', code: 'LZ30' }] })], pin(0, 'x', text), pin(60, 'x', text)).run()).restrictions).toEqual([half]);
+  });
+
+  // Second review of PR #197, 28/12/2026.
+  const HOURS = 'MON-FRI / 0800-1800';
+  const limitAt = (list: TimedList, m: number) => { const d = decide(list, m); return d.kind === 'timed_new' ? [d.instance.restriction.code, d.instance.restriction.limitMinutes] : d.kind; };
+
+  it.each([['1 HOUR', 60], ['1HOUR', 60], ['1 HR', 60], ['1/2 HOUR', 30], ['1 1/2 HOURS', 90], ['1.5 HOURS', 90], ['1 HOUR 30 MIN', 90], ['2 HOURS', 120], ['15 MIN', 15], ['15M', 15], ['15', 15]])('LOADING ZONE %s is %i minutes, in the name or the description', (time, minutes) => {
+    const row = (title: string, text: string) => captureToRow({ ...capture(text), title }).row;
+    expect(row(`LOADING ZONE ${time}`, `${WHERE} ${HOURS}`)).toMatchObject({ sign: `LZ${minutes}`, start: '08:00', to_street: 'Example Parade' });
+    expect(row('x', `${WHERE} LOADING ZONE ${time} ${HOURS}`)).toMatchObject({ sign: `LZ${minutes}`, start: '08:00', to_street: 'Example Parade' });
+  });
+
+  it('a loading zone of an hour is offered no offence after one minute', () => {
+    const list = only(plan([], pin(0, 'LOADING ZONE 1 HOUR', `${WHERE} ${HOURS}`), pin(60, 'LOADING ZONE 1 HOUR', `${WHERE} ${HOURS}`)).run());
+    expect(limitAt(list, 30)).toEqual(['LZ60', 60]);
+  });
+
+  it('the name gives the time when the description names the same sign without it; two different times are not imported', () => {
+    const row = (title: string, text: string) => captureToRow({ ...capture(`${WHERE} ${text} ${HOURS}`), title });
+    expect(row('NO PARKING 10 MIN', 'NO PARKING').row).toMatchObject({ control: 'no_parking', minutes: '10' });
+    expect(row('LZ15', 'LOADING ZONE').row).toMatchObject({ sign: 'LZ15' });
+    expect(row('10 MIN', 'NO PARKING').row).toMatchObject({ minutes: '10' });
+    expect(row('BUS ZONE 10 MIN', 'NO PARKING').row!.minutes).toBeUndefined();
+    expect(row('NO PARKING 10 MIN', 'NO PARKING 10 MIN').row).toMatchObject({ minutes: '10' });
+    for (const [title, text] of [['NO PARKING 10 MIN', 'NO PARKING 5 MIN'], ['LZ15', 'LOADING ZONE 30 MIN']] as const) {
+      expect(row(title, text)).toMatchObject({ row: null, problem: expect.stringMatching(/check the sign/) });
+    }
+  });
+
+  it('several kerbs on the device fit the pins: the officer says which, in any order', () => {
+    const at = (id: string, suburb: string, roadSegmentId: string) => { const k = kerb({ id, roadSegmentId }); return { ...k, segment: { ...k.segment, suburb, points: undefined } } as TimedList; };
+    const [alpha, beta] = [at('k1', 'Alpha', '999001'), at('k2', 'Beta', '999002')];
+    const bare = WHERE.replace('SEGMENT ID 999001 ', '');
+    for (const existing of [[alpha, beta], [beta, alpha]]) {
+      const { run } = plan(existing, pin(0, 'BUS ZONE', bare), pin(60, 'BUS ZONE', bare));
+      const p = run();
+      expect([p.created, p.updated, p.sections.map((s) => s.held)]).toEqual([[], [], [true, true]]);
+      const card = p.sections.find((s) => /Beta, road segment 999002/.test(s.road!))!;
+      const done = run(new Set([card.id]));
+      expect(only(done)).toMatchObject({ id: 'k2', untimedControls: [{ control: 'bus_zone', section: { a: {}, b: {} } }] });
+      expect(done.sections.filter((s) => s.held)).toEqual([]);
+      // The pins' own road ID settles it.
+      expect(only(plan(existing, pin(0, 'BUS ZONE', WHERE), pin(60, 'BUS ZONE', WHERE)).run()).id).toBe('k1');
+    }
+  });
+
+  it.each([['A', false], ['B', false], ['A', true], ['B', true]] as const)('only %s surveyed: a pair fills the other end (pins reversed: %s)', (which, reversed) => {
+    const full = siteBus(0, 60);
+    const { a, b } = full.section!;
+    const existing = kerb({ untimedControls: [{ ...full, section: which === 'A' ? { a: a! } : { b: b! } }] });
+    const [x, y] = reversed ? [60, 0] : [0, 60];
+    const p = plan([existing], pin(x, 'BUS ZONE', `${WHERE} ALL DAYS ALL TIMES`), pin(y, 'BUS ZONE', `${WHERE} ALL DAYS ALL TIMES`)).run();
+    const list = only(p);
+    expect(list.untimedControls).toHaveLength(1);
+    const got = list.untimedControls![0]!.section!;
+    expect(which === 'A' ? got.a : got.b).toEqual(which === 'A' ? a : b);
+    expect((which === 'A' ? got.b : got.a)!.source).toBe('avenza');
+    expect(decide(list, 30).kind).toBe('section_zone');
+  });
+
+  it('a surveyed end in the middle of the pair is not guessed at', () => {
+    const { control, section, ...rest } = siteBus(30, 90);
+    const p = plan([kerb({ untimedControls: [{ ...rest, control, section: { a: section!.a! } }] })], pin(0, 'BUS ZONE', WHERE), pin(60, 'BUS ZONE', WHERE)).run();
+    expect(p.updated).toEqual([]);
+    expect(p.sections).toMatchObject([{ held: true, overlaps: true }]);
+  });
+
+  it('a pair over one section and into the next waits, and is added when confirmed', () => {
+    const existing = kerb({ untimedControls: [siteBus(0, 40), siteBus(80, 120)] });
+    const { run } = plan([existing], pin(0, 'BUS ZONE', WHERE), pin(95, 'BUS ZONE', WHERE));
+    const p = run();
+    expect([p.updated, p.sections.map((s) => [s.held, s.overlaps])]).toEqual([[], [[true, true]]]);
+    const list = only(run(new Set([p.sections[0]!.id])));
+    expect(list.untimedControls).toHaveLength(3);
+    expect(decide(list, 60).kind).toBe('section_zone');
+    // The same file again: already there.
+    const again = plan([list], pin(0, 'BUS ZONE', WHERE), pin(95, 'BUS ZONE', WHERE)).run();
+    expect(again.sections.map((s) => s.held)).toEqual([false]);
+    expect(only(again).untimedControls).toHaveLength(3);
+    // The same zone with its neighbour a few metres off is that zone, and the card shows the ends that stay.
+    const close = plan([kerb({ untimedControls: [siteBus(0, 40), siteBus(44, 90)] })], pin(0, 'BUS ZONE', WHERE), pin(46, 'BUS ZONE', WHERE)).run();
+    expect(close.sections).toMatchObject([{ held: false, kept: true, section: { b: { source: 'site' } } }]);
+  });
+
+  const np = (signMinutes: number): UntimedControl => ({ ...siteBus(0, 60), control: 'no_parking', label: 'No Parking', days: [1, 2, 3, 4, 5], allDay: false, startTime: '08:00', endTime: '18:00', signMinutes });
+  it('a time given in a file replaces the sign\'s time, and one left out keeps it', () => {
+    const { section, extent, ...plain } = np(10);
+    expect(keepSignExtent([plain], [np(2)])).toEqual([np(10)]);
+    const { signMinutes, ...silent } = plain;
+    expect(keepSignExtent([silent], [np(2)])).toEqual([np(2)]);
+    const second = { ...np(2), section: siteBus(100, 150).section! };
+    expect(keepSignExtent([plain], [np(2), second]).map((c) => [c.signMinutes, c.section])).toEqual([[10, section], [10, second.section]]);
+    // Two signs in the file: each is the one with its time.
+    expect(keepSignExtent([{ ...plain, signMinutes: 2 }, plain], [np(2), { ...second, signMinutes: 10 }]).map((c) => [c.signMinutes, c.section])).toEqual([[2, section], [10, second.section]]);
+    expect(extent).toBe('part');
+    expect(signMinutes).toBe(10);
+  });
+
+  it('a payment-only record outside a section stays when another vehicle is scanned inside it', () => {
+    const tick = { ...kerb().restrictions[0]!, code: 'P TICK', limitMinutes: 1440, spaceType: 'ticket' as const, paymentOnly: true, allDay: true, days: [0, 1, 2, 3, 4, 5, 6] as never };
+    const lz: UntimedControl = { ...siteBus(0, 60), control: 'loading_zone', label: 'Loading zone', signMinutes: 15 };
+    const list = kerb({ restrictions: [tick], untimedControls: [lz] });
+    const first = decide(list, 100);
+    if (first.kind !== 'timed_new') throw new Error(first.kind);
+    const o = newObservation({ id: 'o', list, plate: 'ABC123', scanId: 's', at: MON10, instance: first.instance });
+    expect(o.paymentOnly).toBe(true);
+    const scan = (l: TimedList, m: number) => evaluate({ at: MON10 + 1000, plate: 'XYZ789', list: l, hotLists: [], allowLists: [], observations: [o], position: { fix: fixAt(m) } }).expireObservationIds;
+    expect([scan(list, 30), scan(list, 100)]).toEqual([[], []]);
+    // The same place now under a time limit: closed, as before.
+    expect(scan(kerb({ untimedControls: [lz] }), 100)).toEqual(['o']);
+  });
+
+  it('a release says a time limit on part of a kerb in words, and reads back without enforcing it on the rest', () => {
+    const text = `${WHERE} 1P / ${HOURS}`;
+    const list = only(plan([kerb()], pin(0, 'x', text), pin(60, 'x', text)).run());
+    const lz: UntimedControl = { ...siteBus(100, 140), control: 'loading_zone', label: 'LZ15', signMinutes: 15 };
+    const from = { ...list, untimedControls: [...list.untimedControls!, lz] };
+    const release = listsToRelease([from], { municipality: 'City of Example', timezone: 'Australia/Melbourne' });
+    expect(validateRelease(release)).toEqual([]);
+    const { drafts } = releaseToDrafts(release);
+    const back = drafts[0]!.list as TimedList;
+    expect(back.restrictions.map((r) => r.code)).toEqual(['2P']);
+    expect(back.untimedControls!.map((c) => c.description).join()).toMatch(/60 min, part of the kerb only: .*15 min, part of the kerb only: /);
+    expect(limitAt({ ...from, ...back, id: 'n' }, 100)).toEqual(['2P', 120]);
+    // Read into the same kerb: its section stays.
+    expect(keepSignExtent(back.untimedControls!, from.untimedControls)[0]).toEqual(from.untimedControls[0]);
   });
 });
 

@@ -515,6 +515,18 @@ function closeReadings(x: string, y: string): boolean {
   return false;
 }
 
+/** The runs of tokens left when the shortest groups that are sign text (200M + Z00M) are taken out. */
+function withoutSignText(tokens: readonly string[]): string[][] {
+  if (!tokens.length) return [];
+  for (let size = 1; size <= tokens.length; size++) {
+    for (let from = 0; from + size <= tokens.length; from++) {
+      if (!isSignText(tokens.slice(from, from + size).join(''))) continue;
+      return [...withoutSignText(tokens.slice(0, from)), ...withoutSignText(tokens.slice(from + size))];
+    }
+  }
+  return [[...tokens]];
+}
+
 /**
  * Pick the most plausible plate from OCR text. Tesseract may return extra
  * tokens (state name, slogans, border noise); prefer the longest alphanumeric
@@ -526,12 +538,14 @@ export function extractPlateCandidates(ocrText: string): string[] {
     // A state code beside the plate (VIC 1AB2CD) or a state name is the state of registration,
     // never plate characters.
     const tokens = plateTokens(line);
-    if (isSignText(tokens.join(''))) continue;
-    // Plates are often printed with a gap ("1AB 2CD"): consider single tokens,
-    // adjacent pairs, and the whole line joined.
-    all.push(...tokens);
-    for (let i = 0; i + 1 < tokens.length; i++) all.push(tokens[i]! + tokens[i + 1]!);
-    if (tokens.length > 2) all.push(tokens.join(''));
+    // Sign text beside the plate (1QR 6QX 200M-Z00M) is left out, and nothing is joined across it.
+    for (const span of withoutSignText(tokens)) {
+      // Plates are often printed with a gap ("1AB 2CD"): consider single tokens,
+      // adjacent pairs, and the whole line joined.
+      all.push(...span);
+      for (let i = 0; i + 1 < span.length; i++) all.push(span[i]! + span[i + 1]!);
+      if (span.length > 2) all.push(span.join(''));
+    }
   }
   // Typical Australian plates are 5–7 characters mixing letters and digits; a reading that
   // matches a general-issue format after clean-up (1QRX6QX → 1QR6QX) ranks above one that does not.

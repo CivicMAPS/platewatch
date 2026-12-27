@@ -117,6 +117,16 @@ describe('sign text (field log 27/12/2026)', () => {
     expect(extractPlateCandidates('1QR 6QX\n1CTORA')[0]).toBe('1QR6QX');
     expect(extractPlateCandidates('1CT 0RA')[0]).toBe('1CT0RA');
   });
+
+  it('drops only the sign words when they share a line with the plate (PR #194 review)', () => {
+    for (const line of ['1QR 6QX 200M-Z00M', '200M-Z00M 1QR 6QX', 'V1CT0RIA 1QR 6QX', '1QR 6QX 1CTORA']) {
+      const read = extractPlateCandidates(line);
+      expect(read[0]).toBe('1QR6QX');
+      for (const t of read) expect(['1QR6QX', '1QR', '6QX']).toContain(t);
+    }
+    // Nothing is joined across the words taken out.
+    expect(extractPlateCandidates('1QR 200M-Z00M 6QX')).not.toContain('1QR6QX');
+  });
 });
 
 describe('BADGE_WORDS', () => {
